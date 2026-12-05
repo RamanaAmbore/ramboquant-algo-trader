@@ -96,7 +96,7 @@ class PaperTradeEngine:
 
       `quote_source`   — required; supplies bid/ask each tick.
       `label`          — short tag for log lines / detail strings
-                         ("sim" or "paper"). Default "paper".
+                         ("sim", "paper", or "replay"). Default "paper".
       `get_max_attempts` — zero-arg callable returning the chase cap.
                           Default reads `simulator.chase_max_attempts`
                           live so a /admin/settings tweak applies on
@@ -728,17 +728,37 @@ class PaperTradeEngine:
         per-strategy view falls back to AlgoOrder.pnl SUM for
         un-ledgered fills.
 
-        SIM SUPPRESSION (slice 7d). Sim runs are ephemeral — operator
+        NON-LIVE SUPPRESSION (slice 7d, widened Sprint 13 of the
+        execution-mode rework). A real `StrategyLot` row must come
+        only from a genuine broker fill — never a fabricated or
+        mark-to-market-only one. Sim runs are ephemeral (operator
         runs a scenario, the engine fires fills, the simulator clears
-        state on the next /clear call. Writing those fills to the
-        live lot ledger would pollute real per-strategy attribution
-        (a sim "filled" a 100-lot NIFTY SHORT against the operator's
-        actual strategy's open lots). Skip ledger writes when this
-        engine instance is the simulator. Paper + live engines
-        (whose fills DO mean real positions on the broker, even if
-        paper is broker-side mark-to-market) still write through.
+        state on the next /clear call); paper fills are simulated
+        against a live price feed with no broker order ever placed;
+        replay fills are a historical-OHLCV backtest. None of the
+        three represent a real position change on the broker, so all
+        three would pollute real per-strategy attribution the same
+        way a sim fill would (a paper/replay "fill" closing 100 lots
+        of NIFTY against the operator's actual strategy's open live
+        lots). "shadow" is included too, defensively — `ShadowTradeEngine`
+        is a separate class that never calls this method today (it
+        only makes a margin-check call, no fill), so this branch is
+        currently unreachable for that label, but it costs nothing to
+        guard against a future refactor that constructs a
+        `PaperTradeEngine(label="shadow")`.
+
+        No `PaperTradeEngine` instance anywhere in this codebase
+        represents a genuine live fill — there is no `label="live"`
+        instance (confirmed by grep: only "sim", "paper" and "replay"
+        are ever constructed). A real live fill's lot-ledger write
+        happens entirely outside this class, via
+        `orders_postback.py`'s own `_pb_write_ledger_fills()` →
+        `record_fill()` call on a confirmed broker postback/reconcile.
+        As a direct consequence, this method is now a no-op for every
+        current `PaperTradeEngine` caller — that is the intended
+        effect of this change, not a bug.
         """
-        if self._label == "sim":
+        if self._label in ("sim", "paper", "replay", "shadow"):
             return
         strategy_id = order.get("strategy_id")
         if not strategy_id:
