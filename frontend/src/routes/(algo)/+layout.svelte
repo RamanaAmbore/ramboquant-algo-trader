@@ -674,10 +674,13 @@
       // Fallback so the chip is selectable even when the API is unreachable.
       // Sprint 6 (D1) — prod's own fallback list is now ['live', 'halt'],
       // matching the backend's _PROD_MODES removal of paper/shadow/sim/
-      // replay. Dev's fallback list is untouched (unrelated branch).
+      // replay. Sprint 8 — 'shadow' is reachable from the navbar again,
+      // but dev-only (prod stays live-only per Sprints 6-7); added to
+      // dev's fallback list only, so the chip stays selectable even on a
+      // transient API-unreachable blip.
       allowedModes = paperStatus?.branch === 'main'
         ? ['live', 'halt']
-        : ['paper', 'sim', 'replay'];
+        : ['paper', 'sim', 'shadow', 'replay'];
     }
   }
 

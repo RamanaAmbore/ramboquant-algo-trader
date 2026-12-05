@@ -58,9 +58,17 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
                    Reached on prod whenever the kill switch is on, OR
                    the fire is a manual one-shot trigger (force_paper,
                    e.g. Test Fire — OD-2), OR agent.trade_mode != 'live'.
+      * 'shadow' — mode 5: real data, real broker margin-check call, no
+                   fill/position tracked. Reached on dev ONLY when
+                   `execution.shadow_mode` is on AND the fire isn't a
+                   manual `force_paper` one-shot (Sprint 8 — shadow
+                   moves from prod-only, Sprint 4/5, to dev-only, since
+                   prod has no non-live destination left at all as of
+                   Sprint 6/7).
       * 'paper'  — mode 2: real data, paper order. Reached on dev for
-                   every broker-hitting action, unconditionally — prod
-                   has NO paper destination any more (see below).
+                   every broker-hitting action whenever shadow_mode is
+                   off (or force_paper is set) — prod has NO paper
+                   destination any more (see below).
       * 'live'   — mode 3: real data, real order. Reached on prod ONLY
                    when halt is off AND force_paper is absent AND
                    agent.trade_mode == 'live'. The ONE other prod outcome.
@@ -68,8 +76,9 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
                    (send_summary, log, help, …) runs as-is
 
     Precedence:
-      sim > replay > (prod-branch check) > halt > force_paper >
-      agent.trade_mode
+      sim > replay > (prod-branch check) >
+        dev: force_paper > shadow_mode > paper
+        prod: halt > force_paper > agent.trade_mode
 
     Sprint 6 (D1) — prod's chain is now a STRICT two-outcome decision:
     `"live"` iff `not halt and not force_paper and trade_mode == "live"`,
@@ -103,6 +112,19 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
     so this function stays sync and cheap to call per-action (see
     `execute()`'s own comment for why the read-through happens exactly
     once per call, not once per action).
+
+    Sprint 8 — dev's branch is no longer an unconditional "paper,
+    always". SHADOW moved from prod-only (Sprint 4/5) to dev-only, since
+    prod has no non-live destination left at all (Sprint 6/7). On dev:
+    `force_paper` (OD-2, Test Fire) is checked FIRST and always wins —
+    a manual one-shot test fire must never place a real shadow-mode
+    broker margin-check call, same "bypasses gates, never touches Kite"
+    guarantee the prod branch already gives it. Then
+    `execution.shadow_mode` (a cached `get_bool()` read — dev runs
+    `--workers 1`, so there is no cross-worker staleness concern here
+    the way `execution.halt_live_trading` has on prod; see
+    `execution.py:_get_current_mode`'s own comment on this). Anything
+    else falls through to "paper", unchanged from before this sprint.
     """
     if context.get("sim_mode"):
         return "sim"
@@ -112,7 +134,18 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
         return "noop"
     from backend.shared.helpers.utils import is_prod_branch
     if not is_prod_branch():
-        return "paper"                         # dev never hits broker
+        # Sprint 8 — force_paper (Test Fire) wins ahead of shadow_mode,
+        # same precedence idea the prod branch below uses for its own
+        # halt/force_paper check. Dev DOES now hit the broker when
+        # shadow_mode is on (a real margin-check call, no fill/position
+        # tracked) — the old "dev never hits broker" comment this
+        # replaces is no longer true for that one case.
+        if context.get("force_paper"):
+            return "paper"
+        from backend.shared.helpers.settings import get_bool
+        if get_bool("execution.shadow_mode", False):
+            return "shadow"
+        return "paper"
     # Sprint 6 (D1) — the prod kill switch, and the one other reason to
     # refuse ("force_paper" — OD-2), both win ahead of trade_mode. See
     # this function's own docstring for why shadow/paper_trading_mode
@@ -942,9 +975,11 @@ async def execute(agent, actions: list, context: dict):
     # immediately rather than only after THIS process's settings cache
     # happens to reload. `_resolve_mode()` stays sync and reads this
     # context key — see its own docstring. Dev is skipped entirely (no
-    # DB round-trip): dev's `_resolve_mode()` returns "paper" before the
-    # halt check is ever reached, so the flag would never be consulted
-    # there anyway.
+    # DB round-trip): dev's `_resolve_mode()` returns "paper" or "shadow"
+    # (Sprint 8) before the halt check is ever reached — that check sits
+    # on the prod-only side of the `is_prod_branch()` split inside
+    # `_resolve_mode()` — so the flag would never be consulted there
+    # anyway.
     from backend.shared.helpers.utils import is_prod_branch
     if is_prod_branch():
         from backend.shared.helpers.settings import get_bool_fresh

@@ -463,7 +463,9 @@ class TestVisibleCriterionRoutesReadResolvedValue:
             resp = await get_mode_fn(controller)
 
         assert resp.branch == "dev"
-        assert resp.allowed_modes == ["idle", "paper", "sim", "replay"]
+        # Sprint 8 — 'shadow' joined the dev-branch navbar list (moved
+        # from prod-only, since prod has no non-live destination left).
+        assert resp.allowed_modes == ["idle", "paper", "shadow", "sim", "replay"]
 
     @pytest.mark.asyncio
     async def test_live_status_route_branch_field_follows_resolved_value(self, monkeypatch):

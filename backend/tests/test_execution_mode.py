@@ -107,6 +107,77 @@ class TestGetMode:
         assert mode == "live"
 
     @pytest.mark.asyncio
+    async def test_get_mode_shadow_on_dev(self):
+        """Sprint 8 — dev + dev_active=True + shadow_mode=True → 'shadow'.
+        SHADOW moved from prod-only (Sprint 4/5) to dev-only here, since
+        prod has no non-live destination left at all as of Sprint 6/7."""
+        from backend.api.routes.execution import _get_current_mode
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE",
+                   _mock_settings(paper_mode=False, shadow_mode=True, dev_active=True)):
+            mode = _get_current_mode(is_prod=False)
+
+        assert mode == "shadow"
+
+    @pytest.mark.asyncio
+    async def test_get_mode_dev_active_false_still_idle_even_with_shadow_mode_true(self):
+        """Regression — the outer `dev_active` gate is unchanged: when
+        it's False the chip still reads 'idle', regardless of what
+        `shadow_mode` holds (same unchanged precedence `dev_active=False
+        → idle` already had before Sprint 8)."""
+        from backend.api.routes.execution import _get_current_mode
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE",
+                   _mock_settings(paper_mode=False, shadow_mode=True, dev_active=False)):
+            mode = _get_current_mode(is_prod=False)
+
+        assert mode == "idle"
+
+    @pytest.mark.asyncio
+    async def test_get_mode_dev_active_true_shadow_false_still_paper(self):
+        """Regression — dev_active=True + shadow_mode=False → 'paper',
+        byte-identical to pre-Sprint-8 behavior."""
+        from backend.api.routes.execution import _get_current_mode
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE",
+                   _mock_settings(paper_mode=True, shadow_mode=False, dev_active=True)):
+            mode = _get_current_mode(is_prod=False)
+
+        assert mode == "paper"
+
+    @pytest.mark.asyncio
+    async def test_get_mode_prod_branch_unaffected_by_shadow_sprint8(self):
+        """Regression — Sprint 8 only touches the dev branch of
+        `_get_current_mode()`. Prod's own strict two-outcome chip
+        (halt/live, Sprint 6) must stay byte-identical: a stale
+        shadow_mode=True row still resolves 'live' when halt is off,
+        same as `test_get_mode_shadow_on_prod_now_dead_weight_resolves_live`
+        above already proves for Sprint 6."""
+        from backend.api.routes.execution import _get_current_mode
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE",
+                   _mock_settings(paper_mode=False, shadow_mode=True, dev_active=True)):
+            mode = _get_current_mode(is_prod=True)
+
+        assert mode == "live"
+
+    @pytest.mark.asyncio
     async def test_get_mode_halt_on_prod_wins_regardless_of_legacy_flags(self):
         """Prod + halt_live_trading=True → 'halt', even with the now-dead
         shadow_mode/paper_trading_mode flags also set — halt is the
@@ -124,15 +195,17 @@ class TestGetMode:
         assert mode == "halt"
 
     def test_allowed_modes_constants(self):
-        """Sprint 6 (D1) — prod is now live-only. Dev: idle / paper /
-        sim / replay (LIVE + SHADOW + HALT are excluded because dev
-        forces paper regardless and the kill switch has no dev
-        meaning). Prod: live / halt — ONLY. `paper`/`shadow`/`sim`/
-        `replay` are REMOVED from `_PROD_MODES` (they were ADD-only
-        through Sprint 4/5; this sprint is the removal)."""
+        """Sprint 6 (D1) — prod is now live-only. Sprint 8 — SHADOW moves
+        from prod-only to dev-only (prod has no non-live destination
+        left at all). Dev: idle / paper / shadow / sim / replay (LIVE +
+        HALT are excluded because dev forces paper/shadow regardless and
+        the kill switch has no dev meaning). Prod: live / halt — ONLY.
+        `paper`/`shadow`/`sim`/`replay` are REMOVED from `_PROD_MODES`
+        (they were ADD-only through Sprint 4/5; Sprint 6 is the
+        removal)."""
         from backend.api.routes.execution import _DEV_MODES, _PROD_MODES
 
-        assert _DEV_MODES == ["idle", "paper", "sim", "replay"]
+        assert _DEV_MODES == ["idle", "paper", "shadow", "sim", "replay"]
         assert _PROD_MODES == ["live", "halt"]
         # `idle` is a dev-only kill-switch — keeps the engine off until
         # the operator picks PAPER. Prod's master flag is now halt_live_trading.
@@ -142,8 +215,12 @@ class TestGetMode:
         for m in ("live", "halt"):
             assert m not in _DEV_MODES
             assert m in _PROD_MODES
-        # paper/shadow/sim/replay are no longer reachable on prod at all
-        # — a navbar POST of any of them 403s via `target not in allowed`.
+        # SHADOW is dev-only as of Sprint 8 — the flip in the opposite
+        # direction from the five modes above.
+        assert "shadow" in _DEV_MODES
+        assert "shadow" not in _PROD_MODES
+        # paper/sim/replay are no longer reachable on prod at all — a
+        # navbar POST of any of them 403s via `target not in allowed`.
         for m in ("paper", "shadow", "sim", "replay"):
             assert m not in _PROD_MODES
 
@@ -219,10 +296,77 @@ class TestSetMode:
         assert "garbage" in str(exc_info.value.detail).lower()
 
     @pytest.mark.asyncio
+    async def test_set_mode_shadow_on_dev_succeeds_sets_flags_dev_active_and_rehydrates(self):
+        """Sprint 8 — POST 'shadow' on dev now succeeds (200, not 403):
+        it was previously unreachable (shadow was absent from
+        `_DEV_MODES`). Starts from a real IDLE state
+        (`execution.dev_active=false` in a real `_CACHE` dict, not a
+        mocked return value) and leaves `_get_current_mode` UNMOCKED —
+        so `resp.mode == "shadow"` actually proves the picked-up
+        `dev_active=True` write took effect on the very next read, not
+        just a mock's `return_value`. Also verifies:
+        paper_trading_mode=False, shadow_mode=True,
+        execution.dev_active=True, drivers stopped, and the ticker
+        rehydrate helper called (the line-274 tuple in execution.py now
+        includes 'shadow')."""
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        cache: dict[str, str] = {"execution.dev_active": "false"}
+
+        async def _fake_set_bool(key, value, *, category=None, description=None):
+            cache[key] = "true" if value else "false"
+
+        reload_cache_mock = AsyncMock()
+        stop_drivers_mock = MagicMock()
+        rehydrate_mock = AsyncMock()
+        inactive_drv = _make_inactive_driver()
+
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="shadow")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with patch("backend.shared.helpers.utils.config",
+                   {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.shared.helpers.settings._CACHE", cache), \
+             patch("backend.shared.helpers.settings.set_bool",
+                   new=AsyncMock(side_effect=_fake_set_bool)) as set_bool_mock, \
+             patch("backend.shared.helpers.settings.reload_cache", reload_cache_mock), \
+             patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
+             patch("backend.api.routes.execution._maybe_rehydrate_ticker", rehydrate_mock), \
+             patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=inactive_drv), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=inactive_drv):
+
+            resp = await set_mode_fn(controller, req)
+
+        # Real behavior, not a mocked return_value: IDLE → SHADOW.
+        assert resp.mode == "shadow"
+        assert cache["execution.dev_active"] == "true"
+        assert cache["execution.shadow_mode"] == "true"
+        assert cache["execution.paper_trading_mode"] == "false"
+
+        written = {
+            call.args[0]: call.args[1]
+            for call in set_bool_mock.await_args_list
+        }
+        assert written["execution.paper_trading_mode"] is False
+        assert written["execution.shadow_mode"] is True
+        assert written["execution.dev_active"] is True
+        rehydrate_mock.assert_awaited_once()
+
+        stop_drivers_mock.assert_called_once_with()
+        rehydrate_mock.assert_awaited_once()
+        reload_cache_mock.assert_awaited()
+
+    @pytest.mark.asyncio
     async def test_get_returns_allowed_modes_for_dev(self):
         """GET on dev → allowed_modes is the dev-branch navbar subset.
-        Post-Jun-2026 navbar design: idle / paper / sim / replay.
-        LIVE + SHADOW filtered out (dev forces paper)."""
+        Sprint 8: idle / paper / shadow / sim / replay. LIVE filtered out
+        (dev forces paper/shadow). SHADOW moved from prod-only (Sprint
+        4/5) to dev-only here, since prod has no non-live destination
+        left at all as of Sprint 6/7."""
         from backend.api.routes.execution import ExecutionController
 
         controller = ExecutionController.__new__(ExecutionController)
@@ -236,9 +380,9 @@ class TestSetMode:
 
             resp = await get_mode_fn(controller)
 
-        assert resp.allowed_modes == ["idle", "paper", "sim", "replay"]
+        assert resp.allowed_modes == ["idle", "paper", "shadow", "sim", "replay"]
         assert "live" not in resp.allowed_modes
-        assert "shadow" not in resp.allowed_modes
+        assert "shadow" in resp.allowed_modes
         assert resp.branch == "dev"
 
 

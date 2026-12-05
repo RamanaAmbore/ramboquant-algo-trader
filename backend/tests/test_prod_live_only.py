@@ -20,6 +20,18 @@ Covers:
   - Dev byte-identical regression — `_resolve_mode`, `_get_current_mode`
     and `_bk_resolve_effective_mode`'s own `is_prod=False` branches are
     completely unaffected by this sprint, over a representative grid.
+
+  Amended Sprint 8 — this "dev byte-identical" claim is now scoped to
+  `execution.shadow_mode=False`. Sprint 8 deliberately moves SHADOW
+  from prod-only to dev-only (prod has no non-live destination left at
+  all as of Sprint 6/7), so `_resolve_mode()` and `_get_current_mode()`
+  now intentionally resolve 'shadow' on dev when that flag is on — see
+  `test_get_current_mode_dev_grid`'s updated assertion below, and
+  `test_execution_mode.py` / `test_actions_coverage.py` for the
+  dedicated Sprint 8 shadow-on-dev tests. `_bk_resolve_effective_mode`
+  itself is untouched by Sprint 8 (only its CALLER's `shadow_on`
+  computation changed, in `orders_basket.py`), so this grid's own
+  byte-identical claim for that one function still holds in full.
 """
 
 from __future__ import annotations
@@ -534,7 +546,15 @@ class TestDevByteIdenticalRegression:
             "sim_mode": sim_mode, "replay_mode": replay_mode,
         }
 
-        with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False):
+        # Sprint 8 — dev's branch now also reads `execution.shadow_mode`
+        # (ahead of the bare 'paper' fallback). Pinned False here so this
+        # grid stays the byte-identical regression it always was for
+        # every combination of halt/force_paper/trade_mode — the
+        # dedicated shadow=True cases live in
+        # `test_actions_coverage.py::test_resolve_mode_dev_branch_shadow`
+        # and `..._shadow_force_paper_wins`.
+        with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False):
             mode = _resolve_mode("place_order", agent, context)
 
         if sim_mode:
@@ -542,8 +562,9 @@ class TestDevByteIdenticalRegression:
         elif replay_mode:
             assert mode == "replay"
         else:
-            # Dev's own branch is a bare, unconditional 'paper' for every
-            # broker action — untouched by halt/force_paper/trade_mode.
+            # Dev's own branch is a bare 'paper' for every broker action
+            # when shadow_mode is off — untouched by
+            # halt/force_paper/trade_mode.
             assert mode == "paper"
 
     @pytest.mark.parametrize("dev_active,halt,shadow,paper", [
@@ -567,7 +588,18 @@ class TestDevByteIdenticalRegression:
              patch("backend.shared.helpers.settings._CACHE", cache):
             mode = _get_current_mode(is_prod=False)
 
-        assert mode == ("paper" if dev_active else "idle")
+        # Sprint 8 — dev_active=True + shadow=True now resolves 'shadow'
+        # (SHADOW moved from prod-only to dev-only; see
+        # `test_execution_mode.py::test_get_mode_shadow_on_dev` for the
+        # dedicated case). Every other row in this grid has shadow=False
+        # and is unaffected: dev_active decides idle vs paper exactly as
+        # before this sprint.
+        if not dev_active:
+            assert mode == "idle"
+        elif shadow:
+            assert mode == "shadow"
+        else:
+            assert mode == "paper"
 
     @pytest.mark.parametrize("client_mode,halt,ptm,shadow_on", [
         ("live",  False, False, False),

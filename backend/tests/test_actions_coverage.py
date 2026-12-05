@@ -59,15 +59,60 @@ def test_resolve_mode_noop_non_broker_action():
 
 
 def test_resolve_mode_dev_branch_paper():
-    """Dev branch (not prod) always maps to paper."""
+    """Dev branch (not prod), shadow_mode off → paper. Unchanged by
+    Sprint 8 (regression)."""
     from backend.api.algo.actions import _resolve_mode
 
     agent = MagicMock()
     agent.trade_mode = "live"
 
-    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False):
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.shared.helpers.settings.get_bool", return_value=False):
         mode = _resolve_mode("place_order", agent, {})
         assert mode == "paper"
+
+
+def test_resolve_mode_dev_branch_shadow():
+    """Sprint 8 — dev branch, `execution.shadow_mode` on → 'shadow'.
+    SHADOW moved from prod-only (Sprint 4/5) to dev-only (prod has no
+    non-live destination left at all as of Sprint 6/7)."""
+    from backend.api.algo.actions import _resolve_mode
+
+    agent = MagicMock()
+    agent.trade_mode = "live"
+
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.shared.helpers.settings.get_bool",
+               side_effect=lambda key, default=False: key == "execution.shadow_mode"):
+        mode = _resolve_mode("place_order", agent, {})
+        assert mode == "shadow"
+
+
+def test_resolve_mode_dev_branch_shadow_force_paper_wins():
+    """Sprint 8 — a manual Test Fire (`force_paper`) still forces
+    'paper' on dev even when `execution.shadow_mode` is on — OD-2's
+    'bypasses gates, never touches the broker for real' guarantee must
+    hold for shadow's real margin-check call too, not just live."""
+    from backend.api.algo.actions import _resolve_mode
+
+    agent = MagicMock()
+    agent.trade_mode = "live"
+
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.shared.helpers.settings.get_bool",
+               side_effect=lambda key, default=False: key == "execution.shadow_mode"):
+        mode = _resolve_mode("place_order", agent, {"force_paper": True})
+        assert mode == "paper"
+
+
+# NOTE — a dedicated "_resolve_mode prod branch unaffected by Sprint 8"
+# test was considered here and dropped as redundant: the pre-existing
+# `test_resolve_mode_paper_trading_master_killswitch_halt_switch` above
+# already asserts the identical thing this sprint needs regression-
+# proven (prod branch resolves 'live' with `get_bool()` mocked to
+# always-True and asserts `mock_get_bool.assert_not_called()`) — adding
+# a byte-identical second test under a new name would only be
+# maintenance debt, not new coverage.
 
 
 def test_resolve_mode_paper_trading_master_killswitch_halt_switch():
@@ -457,6 +502,47 @@ async def test_execute_broker_action_paper_mode():
          patch("backend.api.algo.actions._al_dispatch_by_mode", new=AsyncMock(return_value=True)), \
          patch("backend.api.algo.actions._log_action_success", new=AsyncMock()):
         await execute(agent, actions, context)
+
+
+@pytest.mark.asyncio
+async def test_execute_broker_action_dev_shadow_mode_reaches_shadow_engine():
+    """Sprint 8 end-to-end agent-path proof: dev branch + real
+    (unmocked) `_resolve_mode` + real (unmocked) `_al_dispatch_by_mode`
+    + `execution.shadow_mode=True` → `ShadowTradeEngine.capture_order`
+    is actually awaited. Confirms `backend/api/algo/shadow.py` carries
+    no `is_prod_branch`/capability gate of its own that would make dev
+    shadow a silent no-op on the agent-dispatch path (verified by
+    inspection: `shadow.py` has no such check at all)."""
+    from backend.api.algo.actions import execute
+
+    agent = MagicMock()
+    agent.slug = "test-agent"
+    agent.id = 1
+    agent.trade_mode = "live"  # irrelevant on dev — shadow_mode wins
+
+    actions = [
+        {"type": "place_order",
+         "params": {"symbol": "NIFTY25JULFUT", "side": "BUY",
+                     "quantity": 1, "exchange": "NFO"}}
+    ]
+    context = {}
+
+    capture_order_mock = AsyncMock(return_value={"ok": True, "margin_info": {}})
+    shadow_engine_mock = MagicMock(capture_order=capture_order_mock)
+
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.shared.helpers.settings.get_bool",
+               side_effect=lambda key, default=False: key == "execution.shadow_mode"), \
+         patch("backend.api.algo.actions._exchange_gate_passes", return_value=(True, "")), \
+         patch("backend.api.algo.shadow.get_shadow_engine", return_value=shadow_engine_mock), \
+         patch("backend.api.algo.actions._log_action_success", new=AsyncMock()):
+        await execute(agent, actions, context)
+
+    capture_order_mock.assert_awaited_once()
+    _, kwargs = capture_order_mock.call_args
+    assert kwargs["agent"] is agent
+    assert kwargs["action_type"] == "place_order"
+    assert kwargs["resolved"]["symbol"] == "NIFTY25JULFUT"
 
 
 @pytest.mark.asyncio

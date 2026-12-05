@@ -465,23 +465,67 @@ class TestBasketPaperSource:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestBasketShadowSource:
-    """Sprint 6 (D1/OD-1) superseded this class's original scenario.
+    """Sprint 8 flips `basket_order_handler`'s own `_shadow_on = _shadow
+    and not is_prod_branch()` — shadow moves from prod-only (what this
+    class originally tested) to dev-only, since prod has no non-live
+    destination left at all as of Sprint 6/7. Two scenarios now:
 
-    `basket_order_handler` only ever sets `_shadow_on = _shadow and
-    _is_prod` (shadow is prod-gated here, pre-dating Sprint 8's planned
-    `and not is_prod_branch()` flip to dev-only) — so `is_prod_branch=
-    True, shadow=True` was the ONLY combination that ever reached the
-    `_dispatch_group` shadow branch this class used to test. That exact
-    combination is now rejected OUTRIGHT by the Sprint 6 prod-live-only
-    gate inside `_bk_resolve_effective_mode` (any non-'live' resolution
-    on prod 403s the whole basket) — before `_dispatch_group` is ever
-    called. Until Sprint 8 flips `_shadow_on` to dev-only, a basket's
-    SHADOW leg-dispatch branch (`mode='shadow'` AlgoOrder rows,
-    `status='SHADOW'` results) is structurally unreachable from either
-    branch — flagged, not a bug in this sprint's own scope."""
+    1. On DEV, `shadow_mode=True` makes `_shadow_on` True, so
+       `_bk_resolve_effective_mode` resolves 'shadow' and
+       `_dispatch_group`'s SHADOW branch is finally reachable —
+       `mode='shadow'` AlgoOrder rows, `status='SHADOW'` leg results.
+       This was structurally UNREACHABLE before Sprint 8 (flagged in
+       this class's prior docstring) and is the actual behavior unlock
+       this sprint delivers for the basket path.
+
+    2. On PROD, `shadow_mode=True` no longer makes `_shadow_on` True at
+       all — `basket_order_handler` always passes `shadow_on=False` to
+       `_bk_resolve_effective_mode` when `is_prod=True`, so a stale
+       `shadow_mode=true` row left over from before this sprint
+       deployed has ZERO effect on prod (same "no silent live exposure"
+       guarantee Sprint 6 already gives a stale `paper_trading_mode=
+       true` row — see `test_get_mode_shadow_on_prod_now_dead_weight_
+       resolves_live` in test_execution_mode.py for the matching
+       `_get_current_mode` case). The basket resolves via whatever
+       OTHER flag applies — `paper_trading_mode=True` here, which Sprint
+       6's prod-live-only gate still rejects outright (403), proving the
+       OD-1 gate itself is unaffected by this sprint."""
 
     @pytest.mark.asyncio
-    async def test_shadow_on_prod_now_rejects_the_whole_basket(
+    async def test_shadow_on_dev_now_dispatches_to_shadow_branch(
+        self, mock_request, mock_lot_sizes, mock_positions_df, mock_broker
+    ):
+        from backend.api.routes.orders_basket import basket_order_handler
+
+        leg = BasketLeg(
+            tradingsymbol="SBIN", exchange="NSE",
+            transaction_type="BUY", quantity=10, order_type="LIMIT",
+            price=500.0, chase=True,
+        )
+        request_data = BasketOrderRequest(groups=[
+            BasketGroup(account="TEST001", legs=[leg])
+        ])
+        positions_df = mock_positions_df("TEST001", [])
+        session_factory, _inst, added_rows = _session_mock(assigned_id=602)
+
+        patches = _basket_common_patches(
+            mock_broker, positions_df, mock_lot_sizes,
+            session_factory=session_factory,
+            is_prod_branch=False, shadow=True,
+        )
+
+        result = await _run_with_patches(
+            patches, lambda: basket_order_handler(request_data, mock_request)
+        )
+
+        leg_result = result.groups[0].results[0]
+        assert leg_result.status == "SHADOW", leg_result.error
+        assert len(added_rows) == 1
+        assert added_rows[0].source == "basket"
+        assert added_rows[0].mode == "shadow"
+
+    @pytest.mark.asyncio
+    async def test_shadow_on_prod_now_ignored_but_paper_trading_mode_still_rejects(
         self, mock_request, mock_lot_sizes, mock_positions_df, mock_broker
     ):
         from litestar.exceptions import HTTPException
@@ -501,7 +545,7 @@ class TestBasketShadowSource:
         patches = _basket_common_patches(
             mock_broker, positions_df, mock_lot_sizes,
             session_factory=session_factory,
-            is_prod_branch=True, shadow=True,
+            is_prod_branch=True, shadow=True, paper_trading_mode=True,
         )
 
         with pytest.raises(HTTPException) as exc_info:
@@ -511,8 +555,66 @@ class TestBasketShadowSource:
 
         assert exc_info.value.status_code == 403
         # Rejected before ANY leg ever reaches the DB — no row, shadow
-        # or otherwise, was added for this basket.
+        # or otherwise, was added for this basket. The 403 comes from
+        # Sprint 6's prod-live-only gate reacting to paper_trading_mode
+        # (resolved='paper'), NOT from shadow — proven directly (not
+        # just inferred from this 403) by the dedicated sentinel test
+        # below.
         assert added_rows == []
+
+    @pytest.mark.asyncio
+    async def test_shadow_on_is_false_at_the_caller_on_prod_regardless_of_other_flags(
+        self, mock_request, mock_lot_sizes, mock_positions_df, mock_broker
+    ):
+        """Direct proof (not inferred from a 403 that could have other
+        causes) that `basket_order_handler` never passes
+        `shadow_on=True` to `_bk_resolve_effective_mode` when
+        `is_prod=True` — the exact caller-side flip this sprint makes.
+        `_bk_resolve_effective_mode` is replaced with a sentinel mock
+        that raises immediately, so no leg-dispatch side effects run;
+        we only inspect what it was called with."""
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.orders_basket import basket_order_handler
+
+        leg = BasketLeg(
+            tradingsymbol="SBIN", exchange="NSE",
+            transaction_type="BUY", quantity=10, order_type="LIMIT",
+            price=500.0, chase=True,
+        )
+        request_data = BasketOrderRequest(groups=[
+            BasketGroup(account="TEST001", legs=[leg])
+        ])
+        positions_df = mock_positions_df("TEST001", [])
+        session_factory, _inst, added_rows = _session_mock(assigned_id=603)
+
+        sentinel_mock = MagicMock(
+            side_effect=HTTPException(status_code=418, detail="sentinel-stop")
+        )
+
+        patches = _basket_common_patches(
+            mock_broker, positions_df, mock_lot_sizes,
+            session_factory=session_factory,
+            is_prod_branch=True, shadow=True, paper_trading_mode=False,
+        ) + [
+            patch("backend.api.routes.orders_basket._bk_resolve_effective_mode",
+                  sentinel_mock),
+        ]
+
+        with pytest.raises(HTTPException) as exc_info:
+            await _run_with_patches(
+                patches, lambda: basket_order_handler(request_data, mock_request)
+            )
+
+        assert exc_info.value.status_code == 418  # the sentinel, not a real gate
+        sentinel_mock.assert_called_once()
+        _, kwargs = sentinel_mock.call_args
+        assert kwargs["is_prod"] is True
+        assert kwargs["shadow_on"] is False, (
+            "basket_order_handler must never pass shadow_on=True to "
+            "_bk_resolve_effective_mode when is_prod=True, even when "
+            "execution.shadow_mode is set — shadow is dev-only as of "
+            "Sprint 8."
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────────────

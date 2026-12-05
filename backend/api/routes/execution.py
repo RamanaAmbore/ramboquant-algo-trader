@@ -8,8 +8,10 @@ Endpoints
   GET  /api/admin/execution/mode  — current mode + allowed_modes
   POST /api/admin/execution/mode  — switch mode (updates settings flags)
 
-Admin-guarded. On dev branches only sim/replay/paper are valid targets;
-on prod replay/paper/shadow/live are valid.
+Admin-guarded. On dev branches idle/paper/shadow/sim/replay are valid
+targets; on prod, live/halt are the only two (Sprint 6/7 made prod
+live-only; Sprint 8 moved shadow to dev-only — see `_DEV_MODES` /
+`_PROD_MODES` below).
 """
 
 from __future__ import annotations
@@ -41,10 +43,15 @@ logger = get_logger(__name__)
 # setting via setExecutionMode; driver-active modes (sim/replay)
 # don't toggle a setting — clicking them navigates to
 # /admin/execution?mode=<slug> where the operator starts the driver.
-# Dev branch forces paper for any settings-toggle pick, so LIVE and
-# SHADOW are excluded from the dev list (clicking them would be a
-# silent no-op).
-_DEV_MODES  = ["idle", "paper", "sim", "replay"]
+# Dev branch forces paper for the LIVE pick (clicking it would be a
+# silent no-op), so LIVE stays excluded from the dev list. Sprint 8 —
+# SHADOW moves the other way: it used to be prod-only (a real broker
+# margin-check call with no fill/position tracked); now that prod is
+# live-only (Sprint 6/7), SHADOW's only reachable home is dev, where
+# all non-live validation now lives. Added to the dev list; see
+# `_get_current_mode`'s dev branch and `set_mode`'s `shadow` target
+# below for the matching read/write sides of this flip.
+_DEV_MODES  = ["idle", "paper", "shadow", "sim", "replay"]
 # Sprint 6 (D1) — prod is now live-only. `paper`/`shadow`/`sim`/`replay`
 # are REMOVED from this list (they were ADD-only through Sprint 4/5,
 # with the removal deliberately deferred to this sprint — see the
@@ -100,13 +107,23 @@ def _get_current_mode(is_prod: bool) -> str:
 
     if not is_prod:
         # Dev: IDLE when the engine kill-switch is off (default state on
-        # boot); PAPER once the operator picks PAPER from the navbar.
-        # Sim/replay drivers were already short-circuited above.
+        # boot); PAPER once the operator picks PAPER from the navbar, or
+        # SHADOW once the operator picks SHADOW. Sim/replay drivers were
+        # already short-circuited above.
         # UNCHANGED by Sprint 6 — this branch is dev-only and the whole
         # sprint is a prod-only removal; see test_execution_mode.py's
         # dedicated dev-byte-identical regression test.
         if not get_bool("execution.dev_active", False):
             return "idle"
+        # Sprint 8 — SHADOW is now a dev-only destination (prod is
+        # live-only as of Sprint 6/7). Checked ahead of the `paper`
+        # fallback, mirroring `set_mode`'s own `shadow` target, which
+        # writes `paper_trading_mode=false, shadow_mode=true` — so the
+        # two flags are mutually exclusive by construction and this
+        # check order never actually matters in practice, but it keeps
+        # the read side legible as "shadow wins if set".
+        if get_bool("execution.shadow_mode", False):
+            return "shadow"
         return "paper"
 
     # Sprint 6 (D1) — prod is now a strict two-outcome chip: HALT or
@@ -158,7 +175,9 @@ class ExecutionController(Controller):
         Switch execution mode.
 
         paper  → paper_trading_mode=True, shadow_mode=False
-        shadow → paper_trading_mode=False, shadow_mode=True   (prod only)
+        shadow → paper_trading_mode=False, shadow_mode=True    (dev only,
+                 Sprint 8 — was prod-only through Sprint 7; prod is now
+                 live-only and has no shadow destination left at all)
         live   → paper_trading_mode=False, shadow_mode=False, halt_live_trading=False
                  (prod only; also runs reset_to_live_mode())
         halt   → halt_live_trading=True                        (prod only, Sprint 4/D1)
@@ -210,6 +229,16 @@ class ExecutionController(Controller):
         elif target == "shadow":
             updates["execution.paper_trading_mode"] = "false"
             updates["execution.shadow_mode"]        = "true"
+            # Sprint 8 — shadow is dev-only now, so mirror the `paper`
+            # branch above: flip the engine on. Without this, picking
+            # SHADOW directly from IDLE (dev_active still False) would
+            # write shadow_mode=true but `_get_current_mode`'s outer
+            # `dev_active` gate would still return "idle" on the very
+            # next read — the shadow flag would be set but invisible.
+            # No-op on prod (never reached there; `shadow` is absent
+            # from `_PROD_MODES`).
+            if not is_prod:
+                updates["execution.dev_active"] = "true"
             _stop_drivers()
 
         elif target == "live":
@@ -271,7 +300,7 @@ class ExecutionController(Controller):
             # mode (no service restart needed). Prod's ticker is
             # already up from boot; this short-circuits there because
             # is_engine_idle() returns False before our call.
-            if not is_prod and target in ("paper", "sim", "replay"):
+            if not is_prod and target in ("paper", "shadow", "sim", "replay"):
                 await _maybe_rehydrate_ticker()
             # Await the reload synchronously — invalidate_cache schedules
             # a background task, but _get_current_mode below reads the
