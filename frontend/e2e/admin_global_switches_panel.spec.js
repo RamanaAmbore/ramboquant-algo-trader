@@ -49,13 +49,36 @@ test.describe('admin/settings — Global Switches panel', () => {
     expect(pageSrc).toMatch(/<h3 class="section-heading">Global Switches<\/h3>/);
   });
 
-  test('paper_trading_mode shows an explicit prod-wide risk warning', () => {
+  test('paper_trading_mode shows a dev-only kill-switch warning, not the stale prod-wide wording', () => {
     const section = pageSrc.slice(
       pageSrc.indexOf('Global Switches —'),
       pageSrc.indexOf('{#if execRows.length}')
     );
     expect(section).toMatch(/font-mono text-\[var\(--algo-sky\)\]">paper_trading_mode</);
-    expect(section).toMatch(/Affects every account, prod-wide — flips real-money execution\./);
+    // Sprint 6 (D1/OD-4b) made this dev-only — prod refuses the PATCH
+    // with 400 and has its own halt_live_trading switch on the navbar.
+    // The old "Affects every account, prod-wide" wording is gone; it
+    // would be actively wrong now (the flag has zero prod effect).
+    expect(section).not.toMatch(/Affects every account, prod-wide — flips real-money execution\./);
+    expect(section).toMatch(/Dev-wide kill switch for non-live modes/);
+    expect(section).toMatch(/Dev-only — prod uses the HALT toggle in the navbar instead\./);
+  });
+
+  test('paper_trading_mode toggle is branch-gated via the algoStatus context, disabled on prod', () => {
+    expect(pageSrc).toMatch(/const _algoStatus = getContext\('algoStatus'\);/);
+    expect(pageSrc).toMatch(/const _isProdBranch = \$derived\(_algoStatus\?\.branch === 'main'\);/);
+    const fn = pageSrc.slice(
+      pageSrc.indexOf('async function toggleGlobalPaperMode()'),
+      pageSrc.indexOf('async function toggleGlobalPaperMode()') + 200
+    );
+    // The handler itself refuses to act on prod (belt-and-braces — the
+    // button is also `disabled` in the template below).
+    expect(fn).toMatch(/if \(!globalSwitches \|\| _isProdBranch\) return;/);
+    const section = pageSrc.slice(
+      pageSrc.indexOf('Global Switches —'),
+      pageSrc.indexOf('{#if execRows.length}')
+    );
+    expect(section).toMatch(/disabled=\{globalSwitches == null \|\| _isProdBranch\}/);
   });
 
   test('Global Switches panel uses design tokens, not off-palette literals', () => {
@@ -267,6 +290,64 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
 
   // Lead-time live-DOM tests removed (2026-11-24, audit finding #17) —
   // the numeric inputs they drove no longer exist on the page.
+
+  // ── paper_trading_mode branch gating (Sprint 6, D1/OD-4b) ──────────
+  // The toggle reads branch from the 'algoStatus' context, which the
+  // layout derives from GET /api/charts/paper-status's `branch` field —
+  // mock that endpoint (not global-switches) to control it.
+  async function mockPaperStatusBranch(page, branch) {
+    await page.route('**/api/charts/paper-status', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ enabled: false, open_order_count: 0, branch }),
+      });
+    });
+  }
+
+  test('on prod (branch=main) the paper_trading_mode button is disabled and shows the dev-only copy', async ({ page }) => {
+    const { token } = await loginAsAdmin(page);
+    await skipUnlessCanManageSettings(page, token);
+
+    const patches = [];
+    await mockGlobalSwitches(page, patches);
+    await mockPaperStatusBranch(page, 'main');
+
+    await page.goto('/admin/settings');
+    const row = page.locator('.settings-row', { hasText: 'paper_trading_mode' });
+    await row.waitFor({ state: 'visible', timeout: 15000 });
+
+    await expect(row.getByText('Dev-only — prod uses the HALT toggle in the navbar instead.')).toBeVisible();
+    const flipBtn = row.getByRole('button', { name: /Flip to/ });
+    await expect(flipBtn).toBeDisabled();
+
+    // Even a forced click (bypassing the disabled attribute) must never
+    // fire a PATCH — the handler itself refuses on prod too.
+    await flipBtn.click({ force: true }).catch(() => {});
+    expect(patches.length).toBe(0);
+  });
+
+  test('on dev (branch=dev) the paper_trading_mode button stays enabled and PATCHes as before', async ({ page }) => {
+    const { token } = await loginAsAdmin(page);
+    await skipUnlessCanManageSettings(page, token);
+
+    const patches = [];
+    await mockGlobalSwitches(page, patches);
+    await mockPaperStatusBranch(page, 'dev');
+
+    await page.goto('/admin/settings');
+    const row = page.locator('.settings-row', { hasText: 'paper_trading_mode' });
+    await row.waitFor({ state: 'visible', timeout: 15000 });
+
+    const flipBtn = row.getByRole('button', { name: /Flip to/ });
+    await expect(flipBtn).toBeEnabled();
+    await flipBtn.click();
+
+    await expect(page.getByText('Switch to LIVE (global)?')).toBeVisible({ timeout: 5000 });
+    await page.getByRole('button', { name: 'Switch to LIVE' }).click();
+    await expect.poll(() => patches.length).toBe(1);
+    expect(patches[0]).toEqual({ paper_trading_mode: false });
+  });
 
   test('MCX/NFO expiry-close lead-time inputs are gone from the live page', async ({ page }) => {
     const { token } = await loginAsAdmin(page);
