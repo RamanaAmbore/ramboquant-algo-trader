@@ -53,33 +53,54 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
                    paper-trade writer (SimDriver owns the lifecycle)
       * 'replay' — agent was fired by the replay engine → route to replay
                    paper-trade writer (informational only)
-      * 'halt'   — prod kill switch (execution.halt_live_trading) is ON.
-                   Logged, never executed — no AlgoOrder row, no broker
-                   call. Prod only (Sprint 4, D1).
-      * 'shadow' — real data, log-only: captures exact Kite payload +
-                   basket_margin validation without executing. Prod only.
+      * 'halt'   — prod's ONLY non-live outcome (Sprint 6, D1). Logged,
+                   never executed — no AlgoOrder row, no broker call.
+                   Reached on prod whenever the kill switch is on, OR
+                   the fire is a manual one-shot trigger (force_paper,
+                   e.g. Test Fire — OD-2), OR agent.trade_mode != 'live'.
       * 'paper'  — mode 2: real data, paper order. Reached on dev for
-                   every action, on prod when execution.paper_trading_mode
-                   is True (master kill-switch) OR agent.trade_mode='paper'.
-      * 'live'   — mode 3: real data, real order. Reached on prod when
-                   halt is off, shadow is off, execution.paper_trading_mode
-                   is False AND agent.trade_mode='live'.
+                   every broker-hitting action, unconditionally — prod
+                   has NO paper destination any more (see below).
+      * 'live'   — mode 3: real data, real order. Reached on prod ONLY
+                   when halt is off AND force_paper is absent AND
+                   agent.trade_mode == 'live'. The ONE other prod outcome.
       * 'noop'   — non-broker action (no gate); the existing handler
                    (send_summary, log, help, …) runs as-is
 
     Precedence:
-      sim > replay > (prod-branch check) > halt >
-      shadow > execution.paper_trading_mode (master kill-switch) >
-      force_paper > agent.trade_mode
+      sim > replay > (prod-branch check) > halt > force_paper >
+      agent.trade_mode
 
-    Sprint 4 (D1) is a deliberate, two-step landing: `halt` is inserted
-    at the TOP of today's existing prod precedence here, on top of
-    everything else unchanged — it does NOT yet replace
-    shadow/paper_trading_mode/force_paper (that's Sprint 6, which turns
-    this into a strict two-outcome `live`/`halt` decision on prod). Reads
-    `context["halt_live_trading"]`, set once per `execute()` call via
-    `settings.get_bool_fresh()` — never a direct settings read here, so
-    this function stays sync and cheap to call per-action (see
+    Sprint 6 (D1) — prod's chain is now a STRICT two-outcome decision:
+    `"live"` iff `not halt and not force_paper and trade_mode == "live"`,
+    else `"halt"` for every other combination. `execution.shadow_mode`
+    and `execution.paper_trading_mode` are NO LONGER READ on prod at
+    all — Sprint 4/5 had them ahead of this check (shadow > paper >
+    force_paper > trade_mode); that whole precedence is retired, since
+    neither SHADOW nor PAPER has any live infrastructure left on prod
+    (see execution.py's `_PROD_MODES`). A leftover `shadow_mode=true`/
+    `paper_trading_mode=true` row from before this sprint deployed is
+    NOT a silent safety regression: the one-shot prod migration in
+    `paper.py` (`run_prod_live_only_migration()`) forces
+    `halt_live_trading=true` at the moment of cutover if either legacy
+    flag was still set, closing the window before this function could
+    ever see a stale flag resolve straight to "live".
+
+    `force_paper` (OD-2) is still an explicit check here, deliberately
+    — it is a context flag set only by `agents.py:_cmd_fire` (manual
+    Test Fire / `agent fire <slug>`), never a settings row, so it is
+    never stale the way shadow/paper_trading_mode could be. Dropping it
+    entirely would mean a Test Fire of a `trade_mode='live'` agent with
+    halt off resolves to "live" — a real broker order from a command
+    whose own purpose is "fire once now ... bypasses gates" without
+    ever touching Kite. It is mapped to "halt" (not the old "paper",
+    which no longer exists on prod) so Test Fire's own output can read
+    the real outcome off `_resolve_mode()` instead of a hardcoded string
+    — see `_cmd_fire`'s own OD-2 wiring.
+
+    Reads `context["halt_live_trading"]`, set once per `execute()` call
+    via `settings.get_bool_fresh()` — never a direct settings read here,
+    so this function stays sync and cheap to call per-action (see
     `execute()`'s own comment for why the read-through happens exactly
     once per call, not once per action).
     """
@@ -89,27 +110,19 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
         return "replay"
     if _action_type not in BROKER_ACTIONS:
         return "noop"
-    from backend.shared.helpers.utils    import is_prod_branch
-    from backend.shared.helpers.settings import get_bool
+    from backend.shared.helpers.utils import is_prod_branch
     if not is_prod_branch():
         return "paper"                         # dev never hits broker
-    # Sprint 4 (D1) — the prod kill switch. Wins over shadow and the
-    # paper master toggle; see this function's own docstring.
+    # Sprint 6 (D1) — the prod kill switch, and the one other reason to
+    # refuse ("force_paper" — OD-2), both win ahead of trade_mode. See
+    # this function's own docstring for why shadow/paper_trading_mode
+    # are gone from this chain entirely.
     if context.get("halt_live_trading"):
         return "halt"
-    if get_bool("execution.shadow_mode", False):
-        return "shadow"
-    # Master kill-switch wins over per-agent — operator can force every
-    # agent to paper from the navbar mode dropdown regardless of
-    # per-agent settings.
-    if get_bool("execution.paper_trading_mode", False):
-        return "paper"
-    # Manual one-shot triggers (agent fire / Test Fire) set this so the
-    # single fire stays paper regardless of the agent's trade_mode.
     if context.get("force_paper"):
-        return "paper"
-    # Per-agent decides: 'live' goes to the broker, anything else paper.
-    return "live" if getattr(agent, "trade_mode", "paper") == "live" else "paper"
+        return "halt"
+    # Per-agent decides: 'live' goes to the broker, anything else halts.
+    return "live" if getattr(agent, "trade_mode", "paper") == "live" else "halt"
 
 
 def _action_target_exchanges(action_type: str, params: dict, context: dict) -> list[str]:

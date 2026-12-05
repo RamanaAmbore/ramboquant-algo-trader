@@ -70,8 +70,17 @@ def test_resolve_mode_dev_branch_paper():
         assert mode == "paper"
 
 
-def test_resolve_mode_paper_trading_master_killswitch():
-    """Master paper_trading_mode wins over agent.trade_mode."""
+def test_resolve_mode_paper_trading_master_killswitch_halt_switch():
+    """Sprint 6 (D1) — renamed from
+    `test_resolve_mode_paper_trading_master_killswitch`. The OLD master
+    kill-switch (`execution.paper_trading_mode`) is no longer read by
+    `_resolve_mode()`'s prod branch AT ALL — it has zero effect now,
+    proven here by mocking `get_bool` to return True unconditionally
+    (if it were still read, this would force 'paper'/'halt' regardless
+    of trade_mode) and confirming the result still tracks
+    `agent.trade_mode` alone. `execution.halt_live_trading` — read via
+    `context['halt_live_trading']`, never `get_bool()` — is the ONLY
+    real kill switch left on prod."""
     from backend.api.algo.actions import _resolve_mode
 
     agent = MagicMock()
@@ -79,49 +88,65 @@ def test_resolve_mode_paper_trading_master_killswitch():
 
     with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
          patch("backend.shared.helpers.settings.get_bool") as mock_get_bool:
-        # paper_trading_mode = True
-        mock_get_bool.side_effect = lambda key, default: key == "execution.paper_trading_mode"
+        # paper_trading_mode = True (and everything else True too) —
+        # must have NO effect: _resolve_mode's prod branch no longer
+        # calls get_bool() at all.
+        mock_get_bool.return_value = True
         mode = _resolve_mode("place_order", agent, {})
-        assert mode == "paper"
+        assert mode == "live", (
+            "execution.paper_trading_mode must have ZERO effect on "
+            "prod after Sprint 6 — got %r" % mode
+        )
+        mock_get_bool.assert_not_called()
+
+    # The real kill switch: context['halt_live_trading'] still wins.
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
+        mode = _resolve_mode("place_order", agent, {"halt_live_trading": True})
+        assert mode == "halt"
 
 
 def test_resolve_mode_force_paper_context():
-    """force_paper in context overrides agent.trade_mode."""
+    """Sprint 6 (D1/OD-2) — `force_paper` in context still overrides
+    `agent.trade_mode`, but now maps to 'halt' (the only non-live prod
+    outcome left), never the old 'paper' — prod has no paper
+    destination any more. This is the exact mechanism that keeps
+    `agents.py:_cmd_fire` (Test Fire) off the real broker on prod."""
     from backend.api.algo.actions import _resolve_mode
 
     agent = MagicMock()
     agent.trade_mode = "live"
 
-    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
-         patch("backend.shared.helpers.settings.get_bool", return_value=False):
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
         mode = _resolve_mode("place_order", agent, {"force_paper": True})
-        assert mode == "paper"
+        assert mode == "halt"
 
 
 def test_resolve_mode_agent_trade_mode_live():
-    """When all conditions pass, agent.trade_mode='live' → live."""
+    """When halt is off and force_paper is absent, agent.trade_mode='live'
+    → live. No `get_bool` patch needed any more — the prod branch
+    doesn't call it."""
     from backend.api.algo.actions import _resolve_mode
 
     agent = MagicMock()
     agent.trade_mode = "live"
 
-    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
-         patch("backend.shared.helpers.settings.get_bool", return_value=False):
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
         mode = _resolve_mode("place_order", agent, {})
         assert mode == "live"
 
 
 def test_resolve_mode_agent_trade_mode_paper_default():
-    """When agent.trade_mode is not 'live', defaults to paper."""
+    """Sprint 6 (D1) — when `agent.trade_mode` is not 'live', prod's
+    strict two-outcome decision now resolves 'halt', never the old
+    'paper' (prod has no paper destination any more)."""
     from backend.api.algo.actions import _resolve_mode
 
     agent = MagicMock()
     agent.trade_mode = "paper"
 
-    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
-         patch("backend.shared.helpers.settings.get_bool", return_value=False):
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
         mode = _resolve_mode("place_order", agent, {})
-        assert mode == "paper"
+        assert mode == "halt"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

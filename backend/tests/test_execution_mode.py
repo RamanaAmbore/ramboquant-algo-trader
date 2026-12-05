@@ -75,8 +75,27 @@ class TestGetMode:
         assert mode == "live"
 
     @pytest.mark.asyncio
-    async def test_get_mode_shadow_on_prod(self):
-        """Prod + shadow_mode=True → 'shadow'."""
+    async def test_get_mode_shadow_on_prod_now_dead_weight_resolves_live(self):
+        """Sprint 6 (D1) — `_get_current_mode`'s prod branch no longer
+        reads `execution.shadow_mode` (or `execution.paper_trading_mode`)
+        AT ALL; it is a strict two-outcome chip (halt/live). A leftover
+        `shadow_mode=True` row (e.g. from before this sprint deployed)
+        has ZERO effect on the chip once `halt_live_trading` is False —
+        it resolves 'live', not 'shadow'.
+
+        NOTE on the plan-text mismatch: `.claude/PLAN.md`'s own S6 Tests
+        bullet says "prod shadow case → halt" for this test. The
+        sprint's literal item-1 instruction ("strip the shadow/paper_
+        trading_mode reads entirely ... return 'halt' or 'live', nothing
+        else") is unambiguous and is what's implemented here; the
+        plan-text's "→ halt" phrasing is read as shorthand for "this
+        test's old shadow-only scenario is retired", not a literal
+        shadow→halt mapping — flagged in the sprint report, not guessed
+        past silently. The real safety net for a stale shadow/paper
+        flag is the one-shot prod migration (`paper.py:
+        run_prod_live_only_migration()`), which forces halt_live_trading
+        TRUE at the moment of cutover if either legacy flag is still
+        set — see `test_prod_live_only.py`."""
         from backend.api.routes.execution import _get_current_mode
 
         with patch("backend.api.algo.replay.driver.get_replay_driver",
@@ -85,29 +104,73 @@ class TestGetMode:
                    _mock_settings(paper_mode=False, shadow_mode=True)):
             mode = _get_current_mode(is_prod=True)
 
-        assert mode == "shadow"
+        assert mode == "live"
+
+    @pytest.mark.asyncio
+    async def test_get_mode_halt_on_prod_wins_regardless_of_legacy_flags(self):
+        """Prod + halt_live_trading=True → 'halt', even with the now-dead
+        shadow_mode/paper_trading_mode flags also set — halt is the
+        ONLY non-live outcome left on prod."""
+        from backend.api.routes.execution import _get_current_mode
+
+        cache = _mock_settings(paper_mode=True, shadow_mode=True)
+        cache["execution.halt_live_trading"] = "true"
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE", cache):
+            mode = _get_current_mode(is_prod=True)
+
+        assert mode == "halt"
 
     def test_allowed_modes_constants(self):
-        """Picker constants reflect the post-Jun-2026 navbar design:
-        sim / replay are navbar-pickable workspaces that the controller
-        accepts as POST targets (sets dev_active + stops the opposite
-        driver). Dev: idle / paper / sim / replay (LIVE + SHADOW are
-        excluded because dev forces paper regardless). Prod: paper /
-        live / shadow / sim / replay / halt (all six navbar entries —
-        `halt` added Sprint 4/D1, additive only; its removal companions
-        shadow/paper/sim/replay stay on this list until Sprint 6/7)."""
+        """Sprint 6 (D1) — prod is now live-only. Dev: idle / paper /
+        sim / replay (LIVE + SHADOW + HALT are excluded because dev
+        forces paper regardless and the kill switch has no dev
+        meaning). Prod: live / halt — ONLY. `paper`/`shadow`/`sim`/
+        `replay` are REMOVED from `_PROD_MODES` (they were ADD-only
+        through Sprint 4/5; this sprint is the removal)."""
         from backend.api.routes.execution import _DEV_MODES, _PROD_MODES
 
         assert _DEV_MODES == ["idle", "paper", "sim", "replay"]
-        assert _PROD_MODES == ["paper", "live", "shadow", "sim", "replay", "halt"]
+        assert _PROD_MODES == ["live", "halt"]
         # `idle` is a dev-only kill-switch — keeps the engine off until
-        # the operator picks PAPER. Prod's master flag is paper_trading_mode.
+        # the operator picks PAPER. Prod's master flag is now halt_live_trading.
         assert "idle" not in _PROD_MODES
-        # LIVE / SHADOW / HALT are prod-only — dev forces paper, and the
-        # kill switch has no dev meaning at all (dev never reads it).
-        for m in ("live", "shadow", "halt"):
+        # LIVE / HALT are prod-only — dev forces paper, and the kill
+        # switch has no dev meaning at all (dev never reads it).
+        for m in ("live", "halt"):
             assert m not in _DEV_MODES
             assert m in _PROD_MODES
+        # paper/shadow/sim/replay are no longer reachable on prod at all
+        # — a navbar POST of any of them 403s via `target not in allowed`.
+        for m in ("paper", "shadow", "sim", "replay"):
+            assert m not in _PROD_MODES
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("target", ["paper", "shadow", "sim", "replay", "idle"])
+    async def test_set_mode_rejects_every_retired_prod_target(self, target):
+        """Sprint 6 (D1) — `set_mode`'s pre-existing `target not in
+        allowed` 403 is the ONLY code needed to refuse a navbar POST of
+        any of the five retired prod targets; no new branch was added
+        inside `set_mode` itself for this. Covers OD-1/S6's own 'Done
+        when' bullet: "a manual ... non-live ticket on prod ... fail
+        closed — proven by tests" extended to the navbar POST path too."""
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode=target)
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with patch("backend.shared.helpers.utils.config",
+                   {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"):
+            with pytest.raises(HTTPException) as exc_info:
+                await set_mode_fn(controller, req)
+
+        assert exc_info.value.status_code == 403
+        assert target in str(exc_info.value.detail).lower()
 
 
 class TestSetMode:

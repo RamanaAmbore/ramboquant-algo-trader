@@ -10598,6 +10598,21 @@ async def on_startup(app) -> None:
         await _session_guard()
     except Exception as _sg_exc:
         logger.warning("Background: session guard failed (non-fatal) — %s", _sg_exc)
+    # Sprint 6 (D1/OD-6) — one-shot prod live-only cutover migration.
+    # MUST run before a single `asyncio.create_task()` below so nothing
+    # can race it into re-registering a stray non-live row this
+    # migration is retiring (see `run_prod_live_only_migration()`'s own
+    # docstring for why "before `app.state.bg_tasks` exists at all" is
+    # the real guarantee, not merely "before `recover_from_db()`").
+    # No-op on dev and on every prod boot after the first.
+    try:
+        from backend.api.algo.paper import run_prod_live_only_migration
+        await run_prod_live_only_migration()
+    except Exception as _plo_exc:
+        logger.warning(
+            "Background: prod live-only migration failed (non-fatal) — %s",
+            _plo_exc,
+        )
     logger.info("Background: start_persist_flush done, creating tasks")
     app.state.bg_tasks = [
         # One-shot task (hydrate + spawn, returns quickly) — NOT wrapped in

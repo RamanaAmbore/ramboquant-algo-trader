@@ -259,10 +259,13 @@ class TestResolveModeHaltPrecedence:
 
         assert mode == "halt"
 
-    def test_halt_false_leaves_existing_precedence_byte_identical(self):
-        """Regression guard — with halt False/absent, the pre-Sprint-4
-        chain is untouched: paper_trading_mode master switch still wins
-        over trade_mode='live'."""
+    def test_halt_false_now_ignores_paper_trading_mode_entirely(self):
+        """Sprint 6 (D1) superseded this test's original S4-era claim
+        ("the pre-Sprint-4 chain is untouched: paper_trading_mode master
+        switch still wins over trade_mode='live'") — that precedence is
+        retired. With halt False/absent, `execution.paper_trading_mode`
+        now has ZERO effect: the result tracks `agent.trade_mode` alone
+        (and resolves 'live' here, never the old 'paper')."""
         from backend.api.algo.actions import _resolve_mode
 
         agent = MagicMock()
@@ -270,10 +273,11 @@ class TestResolveModeHaltPrecedence:
 
         with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
              patch("backend.shared.helpers.settings.get_bool") as mock_get_bool:
-            mock_get_bool.side_effect = lambda key, default: key == "execution.paper_trading_mode"
+            mock_get_bool.return_value = True  # would force 'paper'/'halt' if still read
             mode = _resolve_mode("place_order", agent, {"halt_live_trading": False})
 
-        assert mode == "paper"
+        assert mode == "live"
+        mock_get_bool.assert_not_called()
 
     def test_halt_absent_from_context_behaves_like_false(self):
         """A context dict that never had the key set at all (e.g. a
@@ -584,10 +588,16 @@ class TestSetModeHalt:
 
     @pytest.mark.parametrize("target", ["paper", "shadow"])
     async def test_set_mode_paper_and_shadow_never_touch_halt(self, target):
-        """Halt is NOT cleared by picking PAPER or SHADOW — only an
-        explicit LIVE pick clears it, so an operator who halts the
-        system and then (deliberately or accidentally) flips to PAPER
-        doesn't silently re-arm live trading."""
+        """Sprint 6 (D1) superseded this test's original scenario — an
+        operator can no longer pick PAPER or SHADOW on prod AT ALL
+        (`_PROD_MODES == ["live", "halt"]`); `set_mode`'s pre-existing
+        `target not in allowed` check 403s BEFORE any settings write.
+        The invariant this test protects ("halt is never cleared by a
+        non-LIVE pick") now holds even more strongly: `set_bool` is
+        never called at all for either target, so `execution.
+        halt_live_trading` — or any other setting — cannot possibly be
+        touched."""
+        from litestar.exceptions import HTTPException
         from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
 
         set_bool_mock = AsyncMock(return_value=None)
@@ -606,10 +616,12 @@ class TestSetModeHalt:
              patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
              patch("backend.api.routes.execution._get_current_mode", return_value=target):
 
-            await set_mode_fn(controller, req)
+            with pytest.raises(HTTPException) as exc_info:
+                await set_mode_fn(controller, req)
 
-        written_keys = {call.args[0] for call in set_bool_mock.await_args_list}
-        assert "execution.halt_live_trading" not in written_keys
+        assert exc_info.value.status_code == 403
+        set_bool_mock.assert_not_awaited()
+        stop_drivers_mock.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

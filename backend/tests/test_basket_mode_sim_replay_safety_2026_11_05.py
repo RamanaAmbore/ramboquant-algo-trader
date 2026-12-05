@@ -46,18 +46,33 @@ from backend.api.routes.orders_basket import _bk_resolve_effective_mode
 # ─────────────────────────────────────────────────────────────────────────
 
 class TestBkResolveEffectiveMode:
-    def test_shadow_wins_over_everything(self):
-        assert _bk_resolve_effective_mode(
-            "live", halt=False, paper_trading_mode=False, shadow_on=True, is_prod=True,
-        ) == "shadow"
+    def test_shadow_on_prod_now_rejected_outright(self):
+        """Sprint 6 (D1/OD-1) — superseded: this case used to return
+        'shadow' on prod (see `test_halt_false_leaves_every_existing_
+        precedence_byte_identical`'s old second assertion, below). Prod
+        no longer has a shadow destination at all, so the WHOLE basket
+        is now rejected outright (403) instead. The dev case (is_prod=
+        False) is completely unaffected — shadow still wins there."""
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=False, paper_trading_mode=False, shadow_on=True, is_prod=True,
+            )
+        assert exc_info.value.status_code == 403
+
         assert _bk_resolve_effective_mode(
             None, halt=False, paper_trading_mode=True, shadow_on=True, is_prod=False,
         ) == "shadow"
 
-    def test_paper_trading_mode_forces_paper_even_when_client_says_live(self):
-        assert _bk_resolve_effective_mode(
-            "live", halt=False, paper_trading_mode=True, shadow_on=False, is_prod=True,
-        ) == "paper"
+    def test_paper_trading_mode_on_prod_now_rejected_outright(self):
+        """Sprint 6 (D1/OD-1) — superseded: this used to force 'paper'
+        on prod. Prod no longer has a paper destination, so a stale
+        `execution.paper_trading_mode=true` row now rejects the WHOLE
+        basket (403) rather than silently degrading it."""
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=False, paper_trading_mode=True, shadow_on=False, is_prod=True,
+            )
+        assert exc_info.value.status_code == 403
 
     def test_non_prod_branch_forces_paper_even_when_client_says_live(self):
         assert _bk_resolve_effective_mode(
@@ -80,24 +95,40 @@ class TestBkResolveEffectiveMode:
         ) == "live"
 
     @pytest.mark.parametrize("client_mode", ["sim", "replay", "shadow", "paper", "SIM", " Sim "])
-    def test_any_non_live_client_mode_forces_paper_on_prod_with_ptm_off(self, client_mode):
-        """THE core fix: this is the exact scenario a Chain basket hits
-        while the navbar shows SIM/REPLAY on prod with paper_trading_mode
-        off. Before the fix there was no `client_mode` parameter at all,
-        and this would have gone 'live' — a real broker order placed
-        while the operator believed they were in SIM."""
+    def test_any_non_live_client_mode_on_prod_now_rejected_outright(self, client_mode):
+        """THE core fix (2026-11-05): this is the exact scenario a Chain
+        basket hits while the navbar shows SIM/REPLAY on prod with
+        paper_trading_mode off. Before THAT fix there was no
+        `client_mode` parameter at all, and this would have gone 'live'
+        — a real broker order placed while the operator believed they
+        were in SIM. Sprint 6 (D1/OD-1) tightens the outcome further:
+        prod no longer has a paper destination to degrade to at all, so
+        this now rejects the WHOLE basket outright (403) instead of the
+        old 'paper'."""
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                client_mode, halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
+            )
+        assert exc_info.value.status_code == 403
+
+        # Dev is unaffected — the same non-live client_mode still
+        # degrades to 'paper' there, never rejected.
         assert _bk_resolve_effective_mode(
-            client_mode, halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
+            client_mode, halt=False, paper_trading_mode=False, shadow_on=False, is_prod=False,
         ) == "paper"
 
-    def test_garbage_client_mode_also_fails_safe_to_paper(self):
+    def test_garbage_client_mode_on_prod_also_rejected_outright(self):
         """Defense in depth — any value that isn't the literal 'live'
         string is treated as 'please don't go live', including a value
         that doesn't correspond to any known mode at all (a future
-        client bug, or a malformed request)."""
-        assert _bk_resolve_effective_mode(
-            "totally-unknown-xyz", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
-        ) == "paper"
+        client bug, or a malformed request). On prod (Sprint 6) that
+        now means outright rejection, never a silent paper degrade."""
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "totally-unknown-xyz", halt=False, paper_trading_mode=False,
+                shadow_on=False, is_prod=True,
+            )
+        assert exc_info.value.status_code == 403
 
     def test_halt_default_is_false_for_a_caller_that_omits_it(self):
         """`halt` has a default so any pre-Sprint-5 caller this grep
@@ -158,19 +189,27 @@ class TestBkResolveEffectiveModeHalt:
             "live", halt=True, paper_trading_mode=False, shadow_on=False, is_prod=False,
         ) == "paper"
 
-    def test_halt_false_leaves_every_existing_precedence_byte_identical(self):
-        """Regression guard — the whole pre-Sprint-5 precedence table,
-        now with `halt=False` threaded through explicitly, must be
-        completely unaffected."""
+    def test_halt_false_leaves_dev_precedence_byte_identical_prod_now_two_outcome(self):
+        """Sprint 6 (D1/OD-1) superseded this test's original title claim
+        ("the whole pre-Sprint-5 precedence table ... completely
+        unaffected") for the PROD cases — those are the exact two this
+        sprint retires (shadow_on=True and paper_trading_mode=True on
+        prod both used to degrade to a non-live mode; they now reject
+        the whole basket outright). The genuinely LIVE prod case and
+        the DEV case are unaffected, proven here."""
         assert _bk_resolve_effective_mode(
             "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
         ) == "live"
-        assert _bk_resolve_effective_mode(
-            "live", halt=False, paper_trading_mode=False, shadow_on=True, is_prod=True,
-        ) == "shadow"
-        assert _bk_resolve_effective_mode(
-            "live", halt=False, paper_trading_mode=True, shadow_on=False, is_prod=True,
-        ) == "paper"
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=False, paper_trading_mode=False, shadow_on=True, is_prod=True,
+            )
+        assert exc_info.value.status_code == 403
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=False, paper_trading_mode=True, shadow_on=False, is_prod=True,
+            )
+        assert exc_info.value.status_code == 403
         assert _bk_resolve_effective_mode(
             "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=False,
         ) == "paper"
@@ -236,7 +275,9 @@ class TestBasketHandlerHonoursClientSimReplayMode:
         """THE regression guard for the live incident: a Chain basket
         submitted with mode='sim' (the navbar showing SIM) on a prod
         request with paper_trading_mode OFF must NEVER place a real
-        broker order."""
+        broker order. Sprint 6 (D1/OD-1) tightens this further: prod no
+        longer has a paper destination to silently degrade to either,
+        so the whole basket is now rejected outright (403)."""
         from backend.api.routes.orders_basket import basket_order_handler
         from backend.api.schemas import BasketOrderRequest, BasketGroup, BasketLeg
 
@@ -264,8 +305,10 @@ class TestBasketHandlerHonoursClientSimReplayMode:
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
              patch("backend.shared.helpers.settings.get_bool_fresh", new=AsyncMock(return_value=False)), \
              patch("backend.api.database.async_session"):
-            await basket_order_handler(data, mock_request)
+            with pytest.raises(HTTPException) as exc_info:
+                await basket_order_handler(data, mock_request)
 
+        assert exc_info.value.status_code == 403
         mock_broker.place_order.assert_not_called()
 
     @pytest.mark.asyncio

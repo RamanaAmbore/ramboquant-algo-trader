@@ -45,15 +45,18 @@ logger = get_logger(__name__)
 # SHADOW are excluded from the dev list (clicking them would be a
 # silent no-op).
 _DEV_MODES  = ["idle", "paper", "sim", "replay"]
-# "halt" (Sprint 4, D1) — the prod kill switch. ADD-only for this
-# sprint: today's shadow/paper/sim/replay precedence on prod is left
-# completely in place; halt is inserted at the TOP of it (see
-# `_get_current_mode`'s prod branch and `actions._resolve_mode` below).
-# Removing paper/shadow/sim/replay from this list is Sprint 6/7 — a
-# deliberately later, separate change — so prod stays a strict
-# two-outcome (live/halt) system only after that sprint lands, never
-# before.
-_PROD_MODES = ["paper", "live", "shadow", "sim", "replay", "halt"]
+# Sprint 6 (D1) — prod is now live-only. `paper`/`shadow`/`sim`/`replay`
+# are REMOVED from this list (they were ADD-only through Sprint 4/5,
+# with the removal deliberately deferred to this sprint — see the
+# removed comment this replaces). `set_mode()`'s own `target not in
+# allowed` 403 is therefore the ONLY code needed to refuse a navbar
+# POST of any of those four targets on prod — no new branch inside
+# `set_mode` itself. Sim/replay's own CODE-level prod refusal
+# (`assert_enabled()` / `ReplayDriver.start()` raising before
+# `is_enabled()`) is Sprint 7, separate scope — this list change alone
+# already makes `POST /mode` 403 them; Sprint 7 closes the matching
+# `/api/simulator/start` / `/api/replay/start` routes.
+_PROD_MODES = ["live", "halt"]
 
 
 class ExecutionModeResponse(msgspec.Struct):
@@ -99,24 +102,29 @@ def _get_current_mode(is_prod: bool) -> str:
         # Dev: IDLE when the engine kill-switch is off (default state on
         # boot); PAPER once the operator picks PAPER from the navbar.
         # Sim/replay drivers were already short-circuited above.
+        # UNCHANGED by Sprint 6 — this branch is dev-only and the whole
+        # sprint is a prod-only removal; see test_execution_mode.py's
+        # dedicated dev-byte-identical regression test.
         if not get_bool("execution.dev_active", False):
             return "idle"
         return "paper"
 
-    # Sprint 4 (D1) — halt wins ahead of shadow/paper on prod. Inserted
-    # at the TOP of the existing prod precedence, nothing else in this
-    # chain removed (that's Sprint 6). This read-site intentionally
-    # keeps the cached `get_bool()` — see `get_bool_fresh()`'s own
-    # docstring: cross-worker chip staleness here is a cosmetic lag the
-    # plan accepts; the safety-critical read-through is `execute()`'s
-    # job (and, from Sprint 5, the manual-ticket/basket gates), not the
-    # navbar display.
+    # Sprint 6 (D1) — prod is now a strict two-outcome chip: HALT or
+    # LIVE, nothing else. `execution.shadow_mode`/`execution.paper_
+    # trading_mode` are no longer read here AT ALL — Sprint 4/5 had them
+    # ahead of this check (shadow > paper > live); that whole precedence
+    # is retired. A leftover `shadow_mode=true`/`paper_trading_mode=true`
+    # row from before this sprint deployed has zero effect on the chip
+    # from here on (the one-shot prod migration in `paper.py` forces
+    # `halt_live_trading=true` at the moment of cutover if either was
+    # still set, so this is never a silent safety regression — see that
+    # migration's own docstring for the full rationale). This read-site
+    # intentionally keeps the cached `get_bool()` — see `get_bool_fresh()`'s
+    # own docstring: cross-worker chip staleness here is a cosmetic lag
+    # the plan accepts; the safety-critical read-through is `execute()`'s
+    # job (and the manual-ticket/basket gates), not the navbar display.
     if get_bool("execution.halt_live_trading", False):
         return "halt"
-    if get_bool("execution.shadow_mode", False):
-        return "shadow"
-    if get_bool("execution.paper_trading_mode", False):
-        return "paper"
     return "live"
 
 

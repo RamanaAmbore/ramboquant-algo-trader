@@ -1022,6 +1022,44 @@ def _ai_refine_lifespan_safe_to_write(
     )
 
 
+async def _cmd_fire_mode_label(agent, ctx: dict) -> str:
+    """Sprint 6 (OD-2) — the real `_resolve_mode()` outcome for a Test
+    Fire, rendered as `_cmd_fire`'s own output label. Reads the REAL
+    resolved mode (never a hardcoded string), so the message is
+    accurate on both branches:
+      - dev: `_resolve_mode()`'s dev branch always returns `"paper"`
+        for a broker action, unconditionally — unaffected by
+        `force_paper` or anything else. `_cmd_fire`'s Test Fire still
+        reports "(paper)" there, same as before this sprint.
+      - prod: `ctx["force_paper"]` (set by `_cmd_fire` itself, always
+        `True`) is now an explicit reason `_resolve_mode()` maps to
+        `"halt"` (OD-2) — never the old `"paper"`, which no longer
+        exists as a prod outcome after Sprint 6. This is the one place
+        that distinction needs to reach the operator.
+
+    `"place_order"` stands in for whichever broker action type this
+    fire actually has — `_resolve_mode`'s dev/prod branch doesn't vary
+    by the specific action, only by whether it's a `BROKER_ACTIONS`
+    member at all. An agent with no broker actions at all still gets a
+    meaningful label this way (what WOULD have happened had it tried
+    one), strictly more informative than the pre-Sprint-6 hardcoded
+    `"(paper)"` string that reported the same text regardless of mode.
+    """
+    from backend.api.algo.actions import _resolve_mode
+    from backend.shared.helpers.utils import is_prod_branch
+
+    resolve_ctx = dict(ctx)
+    if is_prod_branch():
+        from backend.shared.helpers.settings import get_bool_fresh
+        resolve_ctx["halt_live_trading"] = await get_bool_fresh(
+            "execution.halt_live_trading", False,
+        )
+    resolved = _resolve_mode("place_order", agent, resolve_ctx)
+    if resolved == "halt":
+        return "halt — Test Fire executes on dev only"
+    return resolved
+
+
 def _agent_to_info(a: Agent) -> AgentInfo:
     return AgentInfo(
         id=a.id, slug=a.slug, name=a.name,
@@ -2125,8 +2163,12 @@ class AgentController(Controller):
 
     async def _cmd_fire(self, slug: str) -> InterpretResponse:
         """Manually fire an agent right now — bypasses cooldown / schedule /
-        baseline / suppression. Forces paper mode regardless of agent.trade_mode
-        so a stray fire can never hit the broker. Returns whether the
+        baseline / suppression. `ctx["force_paper"]=True` keeps a stray
+        fire off the real broker regardless of agent.trade_mode — on
+        dev that still means paper; on prod (Sprint 6, OD-2) it means
+        halt, since prod no longer has a paper destination at all. The
+        reported label (`_cmd_fire_mode_label`) reads the real
+        `_resolve_mode()` outcome rather than assuming either. Returns whether the
         condition matched and any actions executed."""
         async with async_session() as session:
             result = await session.execute(select(Agent).where(Agent.slug == slug))
@@ -2187,8 +2229,9 @@ class AgentController(Controller):
             f"event={ev.event_type} · {ev.detail or ''}".strip(' ·')
             if ev else "no event recorded"
         )
+        mode_label = await _cmd_fire_mode_label(agent, ctx)
         return InterpretResponse(
-            output=(f"Fired '{slug}' (paper) — {verdict}\n"
+            output=(f"Fired '{slug}' ({mode_label}) — {verdict}\n"
                     f"View events: agent events {slug}")
         )
 
@@ -2331,7 +2374,8 @@ class AgentController(Controller):
   agent status <slug>               — detailed agent info
   agent activate <slug>             — activate agent
   agent deactivate <slug>           — deactivate agent
-  agent fire <slug>                 — fire once now (paper · bypasses gates)
+  agent fire <slug>                 — fire once now (paper on dev / halt on
+                                      prod · bypasses gates)
   agent events <slug>               — recent events
   agent config <slug> key=value     — update condition params
   agent ai create "<prompt>"        — draft an agent from natural language

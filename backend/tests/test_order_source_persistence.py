@@ -465,11 +465,26 @@ class TestBasketPaperSource:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestBasketShadowSource:
+    """Sprint 6 (D1/OD-1) superseded this class's original scenario.
+
+    `basket_order_handler` only ever sets `_shadow_on = _shadow and
+    _is_prod` (shadow is prod-gated here, pre-dating Sprint 8's planned
+    `and not is_prod_branch()` flip to dev-only) — so `is_prod_branch=
+    True, shadow=True` was the ONLY combination that ever reached the
+    `_dispatch_group` shadow branch this class used to test. That exact
+    combination is now rejected OUTRIGHT by the Sprint 6 prod-live-only
+    gate inside `_bk_resolve_effective_mode` (any non-'live' resolution
+    on prod 403s the whole basket) — before `_dispatch_group` is ever
+    called. Until Sprint 8 flips `_shadow_on` to dev-only, a basket's
+    SHADOW leg-dispatch branch (`mode='shadow'` AlgoOrder rows,
+    `status='SHADOW'` results) is structurally unreachable from either
+    branch — flagged, not a bug in this sprint's own scope."""
 
     @pytest.mark.asyncio
-    async def test_shadow_leg_row_gets_basket_source(
+    async def test_shadow_on_prod_now_rejects_the_whole_basket(
         self, mock_request, mock_lot_sizes, mock_positions_df, mock_broker
     ):
+        from litestar.exceptions import HTTPException
         from backend.api.routes.orders_basket import basket_order_handler
 
         leg = BasketLeg(
@@ -489,15 +504,15 @@ class TestBasketShadowSource:
             is_prod_branch=True, shadow=True,
         )
 
-        result = await _run_with_patches(
-            patches, lambda: basket_order_handler(request_data, mock_request)
-        )
+        with pytest.raises(HTTPException) as exc_info:
+            await _run_with_patches(
+                patches, lambda: basket_order_handler(request_data, mock_request)
+            )
 
-        leg_result = result.groups[0].results[0]
-        assert leg_result.status == "SHADOW", leg_result.error
-        assert len(added_rows) == 1
-        assert added_rows[0].source == "basket"
-        assert added_rows[0].mode == "shadow"
+        assert exc_info.value.status_code == 403
+        # Rejected before ANY leg ever reaches the DB — no row, shadow
+        # or otherwise, was added for this basket.
+        assert added_rows == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────

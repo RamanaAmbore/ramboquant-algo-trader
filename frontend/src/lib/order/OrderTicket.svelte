@@ -1056,12 +1056,21 @@
   // operator clicks Place, nothing visible happens.
   //
   // The new derivation normalises sim/replay/shadow → 'paper' (those
-  // modes route through the paper engine on the backend; the backend
-  // then decides whether they actually hit a broker based on
-  // SimDriver.active / execution.shadow_mode / etc). 'paper' and
-  // 'live' pass through unchanged. We never resolve to 'draft' from
-  // the store — drafts are a deliberate operator choice that requires
-  // an explicit `mode='draft'` prop from the caller.
+  // modes route through the paper engine on the backend — a manual
+  // ticket submitted as mode='paper' always goes to the paper writer,
+  // never the broker, regardless of SimDriver.active/shadow_mode/etc —
+  // see `_ticket_place_paper`). 'paper' and 'live' pass through
+  // unchanged. We never resolve to 'draft' from the store — drafts are
+  // a deliberate operator choice that requires an explicit
+  // `mode='draft'` prop from the caller.
+  //
+  // Sprint 6 (D1/OD-1) — on PROD, `$executionMode` can only ever be
+  // 'live' or 'halt' now (the navbar no longer offers paper/shadow/
+  // sim/replay there — see `_PROD_MODES` in execution.py), so this
+  // sim/replay/shadow→'paper' branch is in practice only ever
+  // exercised on dev. A mode='paper' ticket submitted to the backend
+  // on prod is refused outright with 403 (OD-1) — it is never silently
+  // routed anywhere.
   //
   // Sprint 5 (execution-mode rework) — 'halt' (the prod kill switch,
   // Sprint 4/D1) used to fall through the "anything else" branch and
@@ -2357,10 +2366,13 @@
     // ── paper / live / draft path ───────────────────────────────
     // LIVE submits straight through — no confirm dialog. The pre-submit
     // margin/cost row above the Submit button already tells the operator
-    // exactly what they're committing to. Backend still enforces both
-    // gates (prod-branch + execution.paper_trading_mode=False) before
-    // any broker call, so accidental clicks on dev or in paper mode
-    // can't reach Kite.
+    // exactly what they're committing to. Backend still enforces the
+    // real gate set before any broker call: on dev, mode='paper' never
+    // reaches `_ticket_place_live` at all; on prod (Sprint 6, OD-1) a
+    // mode OTHER than 'live' is refused outright with 403, and a
+    // mode='live' submission is further gated on HALT/SHADOW
+    // (`_opp_live_check_mode_gates`) — so an accidental click on dev,
+    // or a stale mode value reaching the backend, can't reach Kite.
     const submitCtx = {
       mode: _mode,
       action,

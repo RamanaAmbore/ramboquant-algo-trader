@@ -672,10 +672,11 @@
     }
     if (allowedModes.length === 0) {
       // Fallback so the chip is selectable even when the API is unreachable.
-      // 'halt' added Sprint 4 (D1) — matches backend's additive-only
-      // _PROD_MODES change.
+      // Sprint 6 (D1) — prod's own fallback list is now ['live', 'halt'],
+      // matching the backend's _PROD_MODES removal of paper/shadow/sim/
+      // replay. Dev's fallback list is untouched (unrelated branch).
       allowedModes = paperStatus?.branch === 'main'
-        ? ['paper', 'live', 'shadow', 'sim', 'replay', 'halt']
+        ? ['live', 'halt']
         : ['paper', 'sim', 'replay'];
     }
   }

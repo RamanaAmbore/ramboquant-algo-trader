@@ -10,6 +10,15 @@ request flows through as admin (otherwise on a `deploy_branch=main`
 test environment the guard tags the unauthenticated request as DEMO
 and the ticket route 403s with "Demo mode" before the account check
 runs).
+
+Sprint 6 (D1/OD-1) — `mode="live"`, not `"paper"`, in every payload
+below. This test environment resolves `is_prod_branch()` to True (the
+same `deploy_branch=main` test-environment fact the paragraph above
+already describes), and prod now refuses any `mode != "live"` ticket
+OUTRIGHT with 403 (`_ticket_reject_non_live_on_prod`), before the
+account-validation logic these tests exercise is ever reached. `mode`
+is immaterial to what these tests actually check (account validation
+runs well before the mode-specific dispatch branch either way).
 """
 
 import pytest
@@ -64,7 +73,7 @@ async def test_ticket_missing_account(async_client, stub_connections):
     test is actually exercising.
     """
     payload = {
-        "mode": "paper",
+        "mode": "live",
         "side": "BUY",
         "tradingsymbol": "NIFTY25APRFUT",
         "quantity": 1,
@@ -93,7 +102,7 @@ async def test_ticket_unknown_account(async_client, stub_connections):
     cold-cache environment.
     """
     payload = {
-        "mode": "paper",
+        "mode": "live",
         "side": "BUY",
         "tradingsymbol": "NIFTY25APRFUT",
         "quantity": 1,
@@ -119,14 +128,17 @@ async def test_ticket_valid_account_paper(async_client, stub_connections, reset_
     proceeds past the account validation (response may be other errors,
     but not account validation error).
 
-    Uses paper mode to avoid live-mode gating.
+    Sprint 6 (D1/OD-1) — uses `mode='live'`; `'paper'` would now be
+    rejected outright on prod (`_ticket_reject_non_live_on_prod`)
+    before ever reaching the account-validation logic this test
+    exercises.
     """
     from unittest.mock import patch, AsyncMock
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
 
     payload = {
-        "mode": "paper",
+        "mode": "live",
         "side": "BUY",
         "tradingsymbol": "NIFTY25APRFUT",
         "quantity": 1,

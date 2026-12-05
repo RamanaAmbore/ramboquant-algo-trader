@@ -89,6 +89,9 @@ def _fake_request(sub="alice", role="designated", user_id=7):
 
 @pytest.mark.asyncio
 async def test_patch_paper_trading_mode_writes_setting_and_audit_row():
+    """Sprint 6 (D1, OD-4) — `paper_trading_mode` is now dev-only; patched
+    `is_prod_branch=False` so this PATCH reaches the write path instead
+    of the new wrong-branch 400."""
     row_map = {"execution.default_agent_trade_mode": _FakeSettingRow(
         "execution.default_agent_trade_mode", "paper", "enum", {"enum": ["paper", "live"]})}
     session_factory, session = _mock_session(row_map)
@@ -97,6 +100,7 @@ async def test_patch_paper_trading_mode_writes_setting_and_audit_row():
     request = _fake_request()
 
     with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
          patch("backend.shared.helpers.settings.get_bool",
                side_effect=lambda k, d=False: False), \
          patch("backend.shared.helpers.settings.get_string",
@@ -136,6 +140,7 @@ async def test_patch_paper_trading_mode_true_also_clears_shadow_mode():
         return default
 
     with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
          patch("backend.shared.helpers.settings.get_bool", side_effect=_get_bool), \
          patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
          patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
@@ -180,6 +185,7 @@ async def test_patch_noop_when_value_unchanged_writes_nothing():
     request = _fake_request()
 
     with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
          patch("backend.shared.helpers.settings.get_bool", return_value=False), \
          patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
          patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
@@ -205,6 +211,148 @@ async def test_get_global_switches_reads_current_values():
 
     assert result.paper_trading_mode is True
     assert result.default_agent_trade_mode == "live"
+    # Sprint 6 (D1, OD-4) — the new prod kill-switch field is always
+    # present on the response shape.
+    assert result.halt_live_trading is True
+
+
+# ---------------------------------------------------------------------------
+# Sprint 6 (D1, OD-4) — halt_live_trading field + wrong-branch refusal
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_patch_halt_live_trading_writes_setting_and_audit_row_on_prod():
+    """`halt_live_trading` PATCHes through on prod, using the
+    read-through `get_bool_fresh` (not the cached `get_bool`) for its
+    own no-op detection — a stale cache on a sibling worker must never
+    make this kill-switch PATCH silently no-op."""
+    session_factory, session = _mock_session({})
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(halt_live_trading=True)
+    request = _fake_request()
+
+    fresh_mock = AsyncMock(return_value=False)  # currently OFF in the DB
+
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+         patch("backend.shared.helpers.settings.get_bool_fresh", fresh_mock), \
+         patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+         patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+         patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
+         patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()):
+        await _handler_fn(AdminController.update_global_switches)(controller, data, request)
+
+    fresh_mock.assert_awaited_once_with("execution.halt_live_trading", False)
+    assert session.add.call_count == 1
+    audit_row = session.add.call_args_list[0][0][0]
+    assert audit_row.target_id == "execution.halt_live_trading"
+    assert audit_row.summary == "execution.halt_live_trading: 'false' -> 'true'"
+    _up.assert_awaited_once()
+    args, kwargs = _up.call_args
+    assert args[0] == "execution.halt_live_trading"
+    assert args[1] == "true"
+
+
+@pytest.mark.asyncio
+async def test_patch_halt_live_trading_noop_when_fresh_value_already_matches():
+    """A stale cached `get_bool` saying OFF must not fool the no-op
+    check into writing when the FRESH DB value is already ON."""
+    session_factory, session = _mock_session({})
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(halt_live_trading=True)
+    request = _fake_request()
+
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+         patch("backend.shared.helpers.settings.get_bool_fresh",
+               new=AsyncMock(return_value=True)), \
+         patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+         patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+         patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
+         patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()) as _rc:
+        await _handler_fn(AdminController.update_global_switches)(controller, data, request)
+
+    session.add.assert_not_called()
+    _up.assert_not_awaited()
+    _rc.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_patch_paper_trading_mode_refused_on_prod():
+    """OD-4: `paper_trading_mode` is dev-only — refused with 400 on prod,
+    BEFORE any DB session is even opened."""
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(paper_trading_mode=True)
+    request = _fake_request()
+
+    session_factory = MagicMock(side_effect=AssertionError(
+        "async_session must never be opened — the branch check runs first"
+    ))
+
+    from litestar.exceptions import HTTPException
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
+        with pytest.raises(HTTPException) as exc_info:
+            await _handler_fn(AdminController.update_global_switches)(controller, data, request)
+
+    assert exc_info.value.status_code == 400
+    assert "dev-only" in str(exc_info.value.detail).lower()
+
+
+@pytest.mark.asyncio
+async def test_patch_halt_live_trading_refused_on_dev():
+    """OD-4: `halt_live_trading` is prod-only — refused with 400 on dev,
+    BEFORE any DB session is even opened."""
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(halt_live_trading=True)
+    request = _fake_request()
+
+    session_factory = MagicMock(side_effect=AssertionError(
+        "async_session must never be opened — the branch check runs first"
+    ))
+
+    from litestar.exceptions import HTTPException
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False):
+        with pytest.raises(HTTPException) as exc_info:
+            await _handler_fn(AdminController.update_global_switches)(controller, data, request)
+
+    assert exc_info.value.status_code == 400
+    assert "prod-only" in str(exc_info.value.detail).lower()
+
+
+@pytest.mark.asyncio
+async def test_patch_both_fields_omitted_never_triggers_branch_checks():
+    """Neither field set (e.g. only default_agent_trade_mode or a hold
+    field being patched) → both wrong-branch checks are no-ops on
+    either branch, regression-proofing every pre-existing hold-only
+    PATCH test in this file."""
+    row = _FakeSettingRow("execution.default_agent_trade_mode", "paper", "enum",
+                           {"enum": ["paper", "live"]})
+    session_factory, session = _mock_session({"execution.default_agent_trade_mode": row})
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(default_agent_trade_mode="live")
+    request = _fake_request()
+
+    for is_prod in (True, False):
+        with patch("backend.api.routes.admin.async_session", session_factory), \
+             patch("backend.shared.helpers.utils.is_prod_branch", return_value=is_prod), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+             patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()), \
+             patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()):
+            result = await _handler_fn(AdminController.update_global_switches)(
+                controller, data, request,
+            )
+        # get_string is mocked to always return "paper" (static,
+        # unaffected by the write — same pattern this file's other
+        # post-write assertions already use, e.g.
+        # test_patch_paper_trading_mode_writes_setting_and_audit_row's
+        # own "get_bool mocked to always False post-write" comment).
+        # What this test actually proves is that update_global_switches
+        # didn't raise on EITHER branch — the real assertion is the
+        # absence of an exception.
+        assert result.default_agent_trade_mode == "paper"
 
 
 # ---------------------------------------------------------------------------

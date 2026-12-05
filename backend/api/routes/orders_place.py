@@ -1961,6 +1961,47 @@ async def _ticket_place_paper(data, request, account: str, sym: str, side: str, 
     )
 
 
+def _ticket_reject_non_live_on_prod(mode: "str | None") -> None:
+    """Sprint 6 (D1/OD-1) — prod is live-only. A manual ticket's `mode`
+    other than the literal string `"live"` (today that's only `"paper"`
+    — `"draft"` never reaches the backend at all, see
+    `OrderTicket.svelte`'s own mode gate around its `placeTicketOrder()`
+    call) has no destination left on prod: `_ticket_place_paper()` uses
+    `get_prod_paper_engine()`, whose boot-time `recover_from_db()` only
+    ever re-registers rows for a future chase that no longer exists on
+    prod after this sprint (see `paper.py`'s one-shot live-only
+    migration). Refused OUTRIGHT, before any other validation runs, so
+    a non-live ticket never gets as far as a persisted `AlgoOrder` row.
+
+    Extracted as its own function (rather than an inline check in
+    `ticket_order_handler`) purely to keep that function's own
+    cyclomatic complexity under the push-gate threshold — same pattern
+    this module already uses for `_ticket_enforce_lot_and_fat_finger`
+    and friends.
+
+    Dev is UNAFFECTED — this is gated on `is_prod_branch()`, and dev's
+    own paper routing (`_ticket_place_paper`) is untouched; this check
+    is a complete no-op there.
+
+    The MCP `place_order` tool shares this exact pipeline
+    (`kite_server.py` → `POST /api/mcp/place-order` → `lab.py` →
+    `ticket_order_handler`) and its own `PlaceOrderRequest.mode`
+    defaults to `"paper"` — so on prod, MCP placement now requires an
+    EXPLICIT `mode="live"` or it 403s here, same as a manual ticket.
+    """
+    from backend.shared.helpers.utils import is_prod_branch
+
+    if is_prod_branch() and mode != "live":
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Non-live tickets are not available on prod — paper "
+                "trading runs on dev only. Submit with mode='live', or "
+                "use dev.ramboq.com for a paper order."
+            ),
+        )
+
+
 async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     """
     Full ticket-order logic extracted from OrdersController.ticket_order.
@@ -1976,9 +2017,16 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
         lots → contracts happens in `_ticket_validate_input`.
       - Downstream helpers keep receiving contracts — no signature
         changes across the postback / chase / template-attach paths.
+
+    Sprint 6 (OD-1) — `_ticket_reject_non_live_on_prod` runs FIRST, before
+    any other validation, so a non-live ticket on prod never persists
+    an `AlgoOrder` row or touches the lot/fat-finger/capacity/market-
+    hours checks below.
     """
     from backend.shared.helpers.utils import config
     from backend.shared.helpers.settings import get_bool
+
+    _ticket_reject_non_live_on_prod(data.mode)
 
     side, sym, qty, lot_size = await _ticket_validate_input(data, request)
     account = _ticket_validate_account(data)

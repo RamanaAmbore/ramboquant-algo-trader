@@ -492,8 +492,9 @@ class TestVisibleCriterionRoutesReadResolvedValue:
             resp = await get_mode_fn(controller)
 
         assert resp.branch == "main"
-        # 'halt' added Sprint 4 (D1) — additive-only change to _PROD_MODES.
-        assert resp.allowed_modes == ["paper", "live", "shadow", "sim", "replay", "halt"]
+        # Sprint 6 (D1) — paper/shadow/sim/replay removed from _PROD_MODES;
+        # prod is now strictly live-only (plus the HALT kill switch).
+        assert resp.allowed_modes == ["live", "halt"]
 
 
 # ---------------------------------------------------------------------------

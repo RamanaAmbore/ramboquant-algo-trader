@@ -230,14 +230,45 @@ class TestTicketOrderHandlerHaltShadow:
         assert "SHADOW" in str(exc_info.value.detail)
 
     @pytest.mark.asyncio
-    async def test_paper_mode_ticket_never_reaches_the_live_gate_even_under_halt(self):
-        """Confirms the intended reading of the brief: HALT only gates
-        `mode='live'` requests. A `mode='paper'` ticket routes straight
-        to `_ticket_place_paper` — it never calls
-        `_opp_live_check_mode_gates` at all, so the kill switch's value
-        is irrelevant to it. Asserted structurally (the live gate is
-        mocked to raise AssertionError if ever called), not merely by
-        absence of an exception."""
+    async def test_paper_mode_ticket_rejected_outright_on_prod(self):
+        """Sprint 6 (D1/OD-1) superseded this test's original scenario:
+        before this sprint, a `mode='paper'` ticket on prod routed
+        straight to `_ticket_place_paper`, bypassing the live gate
+        entirely (HALT had no effect on it, since HALT only ever gated
+        `mode='live'`). Prod has no paper destination any more at all
+        — `_ticket_reject_non_live_on_prod` now refuses it OUTRIGHT
+        with 403, before EITHER `_opp_live_check_mode_gates` or
+        `_ticket_place_paper` is ever reached. Asserted structurally
+        (both are mocked to raise AssertionError if ever called)."""
+        from backend.api.routes import orders_place as m
+
+        data = _ticket_data_stub("paper")
+        request = MagicMock()
+
+        def _must_not_be_called(*a, **kw):
+            raise AssertionError(
+                "neither _opp_live_check_mode_gates nor _ticket_place_paper "
+                "may be called for a paper-mode ticket on prod"
+            )
+
+        with patch.object(m, "_ticket_validate_input",
+                           new=AsyncMock(side_effect=_must_not_be_called)), \
+             patch.object(m, "_opp_live_check_mode_gates",
+                           new=AsyncMock(side_effect=_must_not_be_called)), \
+             patch.object(m, "_ticket_place_paper",
+                           new=AsyncMock(side_effect=_must_not_be_called)) as mock_paper, \
+             patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
+            with pytest.raises(HTTPException) as exc_info:
+                await m.ticket_order_handler(data, request)
+
+        assert exc_info.value.status_code == 403
+        mock_paper.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_paper_mode_ticket_still_works_on_dev(self):
+        """Dev regression guard — the exact pre-Sprint-6 scenario
+        (`mode='paper'` reaches `_ticket_place_paper` directly, never
+        the live gate) must be completely unaffected on dev."""
         from backend.api.routes import orders_place as m
 
         data = _ticket_data_stub("paper")
@@ -261,7 +292,7 @@ class TestTicketOrderHandlerHaltShadow:
                            new=AsyncMock(side_effect=_must_not_be_called)), \
              patch.object(m, "_ticket_place_paper",
                            new=AsyncMock(return_value=fake_paper_response)) as mock_paper, \
-             patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+             patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
              patch("backend.shared.helpers.settings.get_bool_fresh",
                    new=AsyncMock(return_value=True)), \
              patch("backend.shared.helpers.settings.get_bool", return_value=False):

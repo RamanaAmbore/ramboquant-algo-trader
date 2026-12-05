@@ -291,19 +291,45 @@ def _bk_resolve_effective_mode(
     when `is_prod` is also true (halt has no meaning on dev).
 
     Precedence: HALT (raises) > shadow > paper_trading_mode >
-    non-prod branch > client-requested-non-live > LIVE.
+    non-prod branch > client-requested-non-live > LIVE, followed by the
+    Sprint 6 (D1/OD-1) prod-live-only gate below.
+
+    Sprint 6 (D1/OD-1) — prod is live-only. Every branch above except
+    the final `return "live"` describes a reason this basket would have
+    been degraded to a PAPER or SHADOW dispatch — both retired from
+    prod. So once the ordinary precedence above has picked a `resolved`
+    value, a SECOND check rejects the WHOLE basket outright whenever
+    `is_prod` is true and `resolved != "live"` — mirroring the halt
+    check's own "reject outright, never silently degrade a multi-leg
+    request" shape, and `/ticket`'s OD-1 rule for the single-order path.
+    This also means a stale `shadow_mode`/`paper_trading_mode=true`
+    setting row left over from before this sprint deployed can no
+    longer silently route a prod basket to paper/shadow — it 403s
+    instead (see `paper.py`'s one-shot live-only migration for the
+    matching AGENT-dispatch-side safety net). Dev is completely
+    unaffected: `is_prod` is false there, so this check never fires.
     """
     if halt and is_prod:
         raise HTTPException(status_code=403,
             detail="LIVE halted — HALT switch is ON")
     _client_mode = (client_mode or "").strip().lower()
     if shadow_on:
-        return "shadow"
-    if (not is_prod) or paper_trading_mode:
-        return "paper"
-    if _client_mode and _client_mode != "live":
-        return "paper"
-    return "live"
+        resolved = "shadow"
+    elif (not is_prod) or paper_trading_mode:
+        resolved = "paper"
+    elif _client_mode and _client_mode != "live":
+        resolved = "paper"
+    else:
+        resolved = "live"
+    if is_prod and resolved != "live":
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Non-live baskets are not available on prod — paper/"
+                "shadow trading runs on dev only."
+            ),
+        )
+    return resolved
 
 
 async def basket_order_handler(
