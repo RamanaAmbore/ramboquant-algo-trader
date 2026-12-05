@@ -524,6 +524,9 @@ class TestSetModeHalt:
         set_bool_mock = AsyncMock(side_effect=order_tracker.set_bool)
         stop_drivers_mock = AsyncMock(side_effect=order_tracker.stop_drivers)
         reload_cache_mock = AsyncMock()
+        # Sprint 15 — `halt` now also releases any held paper/shadow
+        # session; mocked so this test never makes a real DB call.
+        release_mock = AsyncMock(return_value=False)
 
         controller = ExecutionController.__new__(ExecutionController)
         req = ExecutionModeRequest(mode="halt")
@@ -535,9 +538,12 @@ class TestSetModeHalt:
              patch("backend.shared.helpers.settings.get_bool", return_value=True), \
              patch("backend.shared.helpers.settings.reload_cache", reload_cache_mock), \
              patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
              patch("backend.api.routes.execution._get_current_mode", return_value="halt"):
 
             resp = await set_mode_fn(controller, req)
+
+        release_mock.assert_awaited_once_with()
 
         assert resp.mode == "halt"
         assert resp.halt_live_trading is True
@@ -560,6 +566,9 @@ class TestSetModeHalt:
         set_bool_mock = AsyncMock(return_value=None)
         reload_cache_mock = AsyncMock()
         stop_drivers_mock = AsyncMock()
+        # Sprint 15 — `live` now also releases any held paper/shadow
+        # session; mocked so this test never makes a real DB call.
+        release_mock = AsyncMock(return_value=False)
 
         controller = ExecutionController.__new__(ExecutionController)
         req = ExecutionModeRequest(mode="live")
@@ -571,12 +580,14 @@ class TestSetModeHalt:
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
              patch("backend.shared.helpers.settings.reload_cache", reload_cache_mock), \
              patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
              patch("backend.api.routes.execution._get_current_mode", return_value="live"):
 
             resp = await set_mode_fn(controller, req)
 
         assert resp.mode == "live"
         assert resp.halt_live_trading is False
+        release_mock.assert_awaited_once_with()
 
         written = {
             call.args[0]: call.args[1]

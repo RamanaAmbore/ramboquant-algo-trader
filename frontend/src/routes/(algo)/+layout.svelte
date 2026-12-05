@@ -6,6 +6,7 @@
   import { authStore, visibleInterval, executionMode, connStatus, startConnStatusPoller, startMarketStatusPoller, brokerHealthStore, startBrokerHealthPoller, activityModal, openActivityModal, closeActivityModal, setHibernationIdleMinutes, openOrderTicketModal, chartModal, openChartModal, chaseActiveCount, chaseDrawerOpen, kickChasePoll } from '$lib/stores';
   import ActivityLogModal from '$lib/ActivityLogModal.svelte';
   import ChartModal from '$lib/ChartModal.svelte';
+  import SessionOwnershipBanner from '$lib/execution/SessionOwnershipBanner.svelte';
   import {
     fetchSimStatus, fetchPaperStatus,
     fetchReplayStatus,
@@ -555,6 +556,14 @@
   let modeError         = $state('');
   let allowedModes      = $state(/** @type {string[]} */ ([]));
   let modeBranch        = $state('');
+  // Sprint 15 — who currently holds the system-wide non-live session
+  // (sim/replay/paper/shadow), surfaced via GET /mode's `session` field
+  // and rendered site-wide by SessionOwnershipBanner.svelte (mounted
+  // near ImpersonationBanner, see its render site below). Populated in
+  // loadMode() below — this is the ONE poller for this data; the
+  // banner component itself never fetches.
+  /** @type {{mode:string, owner:string|null, started_at:string|null} | null} */
+  let activeSession      = $state(null);
   /** @type {{ ask: (opts: any) => Promise<boolean> } | null} */
   let _liveConfirmRef   = $state(null);
   // Computed position for the mode dropdown — recalculated from the
@@ -667,6 +676,12 @@
         allowedModes = res.allowed_modes;
       }
       if (res?.branch)        modeBranch   = res.branch;
+      // Sprint 15 — `session` is null once free (idle/live/halt, or
+      // the holder released it); non-null means SOME operator
+      // (possibly this one) holds a sim/replay/paper/shadow session
+      // right now. `?? null` covers a not-yet-deployed backend that
+      // doesn't send this field at all.
+      activeSession = res?.session ?? null;
     } catch (e) {
       console.warn('[mode] /api/admin/execution/mode fetch failed:', e);
     }
@@ -736,19 +751,30 @@
       await _commitMode('halt');
       return;
     }
-    // PAPER / SHADOW: master-toggle only. Commit the flag, optimistically
-    // flip the chip, stay on the current page.
-    executionMode.set(/** @type {any} */ (mode));
+    // PAPER / SHADOW: master-toggle only. Commit the flag FIRST — stay
+    // on the current page. Sprint 15 — a conflicting owner now 409s
+    // (see `_commitMode` below), so the chip must not flip until the
+    // switch actually lands server-side. Previously set executionMode
+    // optimistically BEFORE awaiting _commitMode, which showed e.g.
+    // PAPER for up to 30s on a 409 until the next poll resynced it.
     await _commitMode(mode);
   }
 
-  async function _commitMode(/** @type {string} */ mode) {
+  async function _commitMode(/** @type {string} */ mode, /** @type {{force?: boolean}} */ opts = {}) {
     try {
-      const res = await setExecutionMode(mode);
+      const res = await setExecutionMode(mode, opts);
       if (res?.mode && get(executionMode) !== res.mode) executionMode.set(res.mode);
     } catch (e) {
       modeError = /** @type {any} */ (e)?.message ?? 'Mode change failed.';
       setTimeout(() => { modeError = ''; }, 3000);
+      // Sprint 15 — a 409 here means another operator's paper/shadow/
+      // sim/replay session already owns the system-wide slot. Re-poll
+      // so the chip reflects the real server state (it was never
+      // optimistically flipped above) and so SessionOwnershipBanner
+      // picks up the real owner for its own Close/Restart/Force-retry
+      // actions — the operator acts through that banner, not a second
+      // conflict UI crammed into this small dropdown.
+      if (/** @type {any} */ (e)?.status === 409) await loadMode();
     }
   }
 
@@ -1626,6 +1652,24 @@
     {/if}
 
     <ImpersonationBanner />
+
+    <!-- Sprint 15 — site-wide session-ownership banner. Rendered ONCE
+         here (sticky-flow, like ImpersonationBanner just above) rather
+         than duplicated inside the desktop/mobile mode-chip markup
+         further up this file: the chip markup is duplicated because
+         each responsive layout needs its OWN trigger element for
+         dropdown positioning, but this banner is a full-width strip
+         with two buttons + a conflict sub-state — cramming that into
+         the mobile nav's fixed h-12 row would overflow on a narrow
+         phone viewport (CLAUDE.md: "header overflow is absorbed by a
+         shrinking child, never by wrapping the row"). `isDemo` requires
+         `!$authStore.user`, and this banner only ever renders for
+         `$authStore.user` (allowedModes.length > 0 gate on the chip
+         above has the same shape), so this can never show alongside
+         the demo banner below. -->
+    {#if $authStore.user}
+      <SessionOwnershipBanner session={activeSession} onRefresh={loadMode} />
+    {/if}
 
     {#if isDemo && !_demoBannerDismissed}
       <div class="demo-banner" role="status">

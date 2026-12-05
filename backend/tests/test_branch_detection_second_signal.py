@@ -459,7 +459,11 @@ class TestVisibleCriterionRoutesReadResolvedValue:
         controller = ExecutionController.__new__(ExecutionController)
         get_mode_fn = ExecutionController.get_mode.fn
 
-        with patch("backend.api.routes.execution._get_current_mode", return_value="paper"):
+        # Sprint 15 — `current_mode_session` is mocked (no session held)
+        # so this test never makes a real DB call.
+        with patch("backend.api.routes.execution._get_current_mode", return_value="paper"), \
+             patch("backend.api.routes.execution.current_mode_session",
+                   new=AsyncMock(return_value=None)):
             resp = await get_mode_fn(controller)
 
         assert resp.branch == "dev"
@@ -496,11 +500,15 @@ class TestVisibleCriterionRoutesReadResolvedValue:
         controller = ExecutionController.__new__(ExecutionController)
         get_mode_fn = ExecutionController.get_mode.fn
 
+        # Sprint 15 — `current_mode_session` is mocked (no session held)
+        # so this test never makes a real DB call.
         with patch("backend.api.algo.replay.driver.get_replay_driver",
                    return_value=_make_inactive_driver()), \
              patch("backend.api.algo.sim.driver.get_driver",
                    return_value=_make_inactive_driver()), \
-             patch("backend.shared.helpers.settings.get_bool", return_value=False):
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.api.routes.execution.current_mode_session",
+                   new=AsyncMock(return_value=None)):
             resp = await get_mode_fn(controller)
 
         assert resp.branch == "main"

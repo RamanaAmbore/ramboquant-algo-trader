@@ -22,7 +22,7 @@ import uuid
 from datetime import datetime, timezone
 
 import msgspec
-from litestar import Controller, get, post
+from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
 
 from backend.api.auth_guard import admin_guard
@@ -48,10 +48,18 @@ logger = get_logger(__name__)
 # routes under SimulatorController's `/replay/*` sub-paths. Do not wire
 # session ownership into that class.
 #
-# Paper/shadow are Sprint 15's scope — this module intentionally does NOT
-# call acquire/release from `set_mode()`'s paper/shadow branches. The
-# primitives below are built generally enough that Sprint 15 can reuse
-# them unchanged.
+# Sprint 15 — `set_mode()`'s `paper`/`shadow` branches now acquire this
+# SAME `execution.active_session` row via the primitives below (unchanged
+# from Sprint 14), and `idle`/`live`/`halt` release it. Design decision
+# (see `set_mode`'s own docstring for the full reasoning): paper/shadow
+# share ONE unified exclusivity domain with sim/replay — there is only
+# ever one non-live session active system-wide, never a separate
+# paper-or-shadow slot alongside a separate sim-or-replay slot. This
+# matches the module-level framing two paragraphs up ("Only ONE non-live
+# session ... may be active system-wide at a time") and
+# `release_stale_sessions_on_boot()`'s own pre-existing comment, which
+# already described a `paper`/`shadow` row living in this exact row
+# (just not yet written there before this sprint).
 #
 # NOTE on the in-process settings cache (`_CACHE` in
 # backend/shared/helpers/settings.py): this module deliberately never
@@ -388,6 +396,17 @@ _DEV_MODES  = ["idle", "paper", "shadow", "sim", "replay"]
 _PROD_MODES = ["live", "halt"]
 
 
+class SessionInfo(msgspec.Struct):
+    """Sprint 15 — who currently holds the system-wide non-live session,
+    surfaced on `GET /mode` so the navbar can render an ownership banner.
+    Mirrors the subset of `current_mode_session()`'s dict shape the UI
+    actually needs; deliberately omits `owner_role`/`boot_id` to keep the
+    wire payload minimal."""
+    mode: str
+    owner: "str | None"
+    started_at: "str | None"
+
+
 class ExecutionModeResponse(msgspec.Struct):
     mode: str                 # current effective mode
     branch: str               # raw deploy_branch value
@@ -400,10 +419,24 @@ class ExecutionModeResponse(msgspec.Struct):
     # outside this module today, but this is additive either way) don't
     # break.
     halt_live_trading: bool = False
+    # Sprint 15 (D3 follow-on) — who holds the system-wide non-live
+    # session right now, or None when free. Additive/defaulted so no
+    # existing caller breaks. Populated on GET; POST deliberately leaves
+    # this None (the navbar re-reads via GET after a successful switch —
+    # see `set_mode`'s own docstring for why POST doesn't also pay for
+    # the extra read).
+    session: "SessionInfo | None" = None
 
 
 class ExecutionModeRequest(msgspec.Struct):
     mode: str
+    # Sprint 15 — admin-only override to take over the system-wide
+    # session lock from whoever currently holds it (paper/shadow via the
+    # navbar). Mirrors `SimStartRequest.force`/`ReplayStartRequest.force`
+    # from Sprint 14. Ignored (treated as a normal conflict) for any
+    # caller whose resolved role isn't "admin" — see `acquire_mode_
+    # session()`'s own force+role check.
+    force: bool = False
 
 
 def _get_current_mode(is_prod: bool) -> str:
@@ -467,6 +500,218 @@ def _get_current_mode(is_prod: bool) -> str:
     return "live"
 
 
+def _sm_resolve_identity(request: "Request | None") -> "tuple[str | None, str | None]":
+    """`set_mode()` helper — resolve the caller's identity the same way
+    the Sprint 14 simulator/replay routes already do (see
+    `SimulatorController.start()` / `ReplayController.start()`) —
+    `token_payload` is stashed on `request.state` by the auth
+    middleware. `request` defaults to None so a direct, non-HTTP call
+    (as every pre-Sprint-15 test in this module makes) still works; such
+    a caller simply resolves to an anonymous user/role, which is fine
+    for every target except a genuine `force=true` admin takeover."""
+    payload: dict = {}
+    if request is not None:
+        payload = getattr(request.state, "token_payload", {}) or {}
+    return payload.get("sub"), payload.get("role")
+
+
+async def _sm_apply_target(
+    target: str, is_prod: bool, data: "ExecutionModeRequest",
+    user: "str | None", role: "str | None",
+) -> "tuple[dict[str, str], str | None, str | None]":
+    """`set_mode()` helper — the per-target branch logic, factored out of
+    the route handler itself to keep that function's own cyclomatic
+    complexity under the project's D-grade gate (`radon cc -n D`).
+
+    Returns `(updates, acquired_session_value, acquired_session_mode)`.
+    The latter two are non-None only for a successful `paper`/`shadow`
+    acquire — `set_mode()`'s own `except Exception` clause uses them to
+    know what (if anything) to release on a downstream failure (e.g. a
+    `set_bool`/`reload_cache` error in `_sm_apply_updates()`). Lets
+    `ModeSessionConflict` from a failed `acquire_mode_session()` call
+    propagate as-is; the route handler maps it to HTTP 409.
+    """
+    from backend.shared.helpers.settings import set_bool
+
+    updates: dict[str, str] = {}
+    acquired_session_value: "str | None" = None
+    acquired_session_mode:  "str | None" = None
+
+    # Dev-only target — turn the engine OFF. KiteTicker (if running)
+    # stops; background tasks short-circuit; no broker calls until
+    # operator picks another mode. Prod can't reach this branch
+    # (target validated against _PROD_MODES which excludes 'idle').
+    if target == "idle":
+        updates["execution.dev_active"] = "false"
+        await _stop_drivers()
+        # Sprint 15 — release the system-wide session unconditionally
+        # (no mode filter), mirroring the pre-existing unconditional
+        # `_stop_drivers()` call above: IDLE already stops whatever
+        # driver is running with zero ownership check, so releasing
+        # whatever non-live session (sim/replay — already released by
+        # `_stop_drivers()`'s own driver.stop(), this is a harmless
+        # no-op there — or paper/shadow, which has no driver object
+        # and needs this explicit release) is currently held is the
+        # same pre-existing "IDLE always wins" behaviour, just now
+        # also clearing the settings-backed row.
+        await release_mode_session()
+        _stop_ticker_if_running()
+
+    elif target == "paper":
+        session = await acquire_mode_session(user, role, "paper", force=data.force)
+        acquired_session_value = session.get("_raw_value")
+        acquired_session_mode  = "paper"
+        # Sprint 15 — release-on-failure safety net for everything AFTER
+        # a successful acquire, scoped to this branch (mirrors
+        # `SimDriver.start()`'s own try/except around its post-acquire
+        # body). A failure here happens BEFORE this function returns, so
+        # `set_mode()`'s own outer `except Exception` — which only fires
+        # once this function's return value has been unpacked — would
+        # otherwise never see `acquired_session_value` and leak the lock.
+        try:
+            updates["execution.paper_trading_mode"] = "true"
+            updates["execution.shadow_mode"]        = "false"
+            # On dev, picking paper also flips the engine ON.
+            if not is_prod:
+                updates["execution.dev_active"] = "true"
+            # Stop any running sim/replay — including, on a forced
+            # takeover, the one whose session row this acquire just
+            # overwrote (see `set_mode`'s docstring's "force-taking-over"
+            # note).
+            await _stop_drivers()
+        except Exception:
+            await release_mode_session(
+                expected_value=acquired_session_value, mode=acquired_session_mode,
+            )
+            raise
+
+    elif target == "shadow":
+        session = await acquire_mode_session(user, role, "shadow", force=data.force)
+        acquired_session_value = session.get("_raw_value")
+        acquired_session_mode  = "shadow"
+        # Sprint 15 — same release-on-failure safety net as the `paper`
+        # branch above.
+        try:
+            updates["execution.paper_trading_mode"] = "false"
+            updates["execution.shadow_mode"]        = "true"
+            # Sprint 8 — shadow is dev-only now, so mirror the `paper`
+            # branch above: flip the engine on. Without this, picking
+            # SHADOW directly from IDLE (dev_active still False) would
+            # write shadow_mode=true but `_get_current_mode`'s outer
+            # `dev_active` gate would still return "idle" on the very
+            # next read — the shadow flag would be set but invisible.
+            # No-op on prod (never reached there; `shadow` is absent
+            # from `_PROD_MODES`).
+            if not is_prod:
+                updates["execution.dev_active"] = "true"
+            await _stop_drivers()
+        except Exception:
+            await release_mode_session(
+                expected_value=acquired_session_value, mode=acquired_session_mode,
+            )
+            raise
+
+    elif target == "live":
+        await reset_to_live_mode(reason="navbar mode chip")
+        # reset_to_live_mode already upserted the settings and stopped
+        # drivers directly (it's also called from login, which has no
+        # `updates` dict to batch through) — nothing left to add here.
+        # Sprint 4 (D1) — picking LIVE from the navbar is an explicit
+        # operator action and DOES clear the halt switch (distinct
+        # from D2's rule that a plain LOGIN never clears it — see
+        # `reset_to_live_mode`'s own docstring, which this branch
+        # deliberately does NOT route the halt-clear through, so an
+        # admin/designated login never clears halt as a side effect
+        # of calling the shared helper).
+        # Sprint 15 — also release any held paper/shadow session.
+        # `reset_to_live_mode()`'s own `_stop_drivers()` already
+        # released a sim/replay session (Sprint 14); this call is a
+        # harmless no-op in that case and the only thing that
+        # actually clears a settings-backed paper/shadow row (which
+        # has no driver object of its own to release it).
+        # Deliberately NOT added inside `reset_to_live_mode()`
+        # itself — that function is also called from `auth.py`'s
+        # login handler, which is out of this sprint's scope.
+        await release_mode_session()
+        await set_bool(
+            "execution.halt_live_trading", False, category="execution",
+            description="Set by /api/admin/execution/mode (navbar mode chip).",
+        )
+
+    elif target == "halt":
+        # Sprint 4 (D1) — prod kill switch. Stop any running
+        # sim/replay driver FIRST (same ordering `reset_to_live_mode`
+        # and the paper/shadow branches above already use) so an
+        # active driver's own check in `_get_current_mode` (which
+        # runs before the halt check) can never shadow the chip —
+        # without this, picking HALT while a sim/replay driver is
+        # still running on prod would leave the chip reading
+        # SIM/REPLAY instead of HALT.
+        await _stop_drivers()
+        # Sprint 15 — same unconditional release as `idle`/`live`
+        # above; paper/shadow are dev-only so this is normally a
+        # no-op on prod, but kept for symmetry/defensiveness (e.g. a
+        # leftover row from before a branch flip).
+        await release_mode_session()
+        updates["execution.halt_live_trading"] = "true"
+
+    elif target in ("sim", "replay"):
+        # The driver is started separately; we just validate and
+        # return. Stop the opposite driver if it is running.
+        # On dev, also flip the engine ON so SimDriver writes flow
+        # through the same code paths the live engine uses.
+        #
+        # Sprint 15 — deliberately does NOT acquire the session
+        # here. The navbar's sim/replay targets never actually
+        # start a driver (that happens via a separate
+        # /api/simulator/start or /api/replay/start call, which
+        # already does its own acquire/release — see
+        # `SimDriver.start()`/`ReplayDriver.start()`); acquiring a
+        # session here that nothing ever releases (no matching
+        # driver run to release it) would leak the lock.
+        if not is_prod:
+            updates["execution.dev_active"] = "true"
+        await _stop_drivers(exclude=target)
+
+    return updates, acquired_session_value, acquired_session_mode
+
+
+async def _sm_apply_updates(updates: "dict[str, str]", is_prod: bool, target: str) -> None:
+    """`set_mode()` helper — upsert the settings flags `_sm_apply_target()`
+    collected, rehydrate the ticker when relevant, and reload the cache.
+    No-op when `updates` is empty (the `live` target never populates it —
+    it writes its own flags directly inside `_sm_apply_target()`)."""
+    from backend.shared.helpers.settings import reload_cache, set_bool
+
+    if not updates:
+        return
+    # Upsert — these rows are intentionally not in SEEDS (the seeder
+    # auto-prunes them and the navbar combobox is the only writer),
+    # so a plain UPDATE would no-op silently when the row is absent.
+    # set_bool() does the actual upsert (same `settings` table, same
+    # shape as before this was factored out) — see
+    # backend/shared/helpers/settings.py:upsert_setting.
+    for key, val in updates.items():
+        await set_bool(
+            key, val == "true", category="execution",
+            description="Set by /api/admin/execution/mode (navbar mode chip).",
+        )
+    # Rehydrate the KiteTicker when leaving IDLE on dev — the
+    # ticker was either skipped at boot (engine was idle) or
+    # explicitly stopped when the operator picked IDLE earlier.
+    # The set_mode handler now also brings it back up so the
+    # operator gets live LTPs the moment they pick a working
+    # mode (no service restart needed). Prod's ticker is
+    # already up from boot; this short-circuits there because
+    # is_engine_idle() returns False before our call.
+    if not is_prod and target in ("paper", "shadow", "sim", "replay"):
+        await _maybe_rehydrate_ticker()
+    # Await the reload synchronously — invalidate_cache schedules
+    # a background task, but _get_current_mode below reads the
+    # cache and would race against the reload.
+    await reload_cache()
+
+
 class ExecutionController(Controller):
     path = "/api/admin/execution"
     guards = [admin_guard]
@@ -484,15 +729,30 @@ class ExecutionController(Controller):
         # navbar display intentionally doesn't pay for `get_bool_fresh()`.
         halt    = get_bool("execution.halt_live_trading", False) if is_prod else False
 
+        # Sprint 15 — fresh (never cached) read so the ownership banner
+        # can never show a stale owner after a release.
+        raw_session = await current_mode_session()
+        session = (
+            SessionInfo(
+                mode=str(raw_session.get("mode") or ""),
+                owner=raw_session.get("owner"),
+                started_at=raw_session.get("started_at"),
+            )
+            if raw_session else None
+        )
+
         return ExecutionModeResponse(
             mode=mode,
             branch=branch,
             allowed_modes=allowed,
             halt_live_trading=halt,
+            session=session,
         )
 
     @post("/mode")
-    async def set_mode(self, data: ExecutionModeRequest) -> ExecutionModeResponse:
+    async def set_mode(
+        self, data: ExecutionModeRequest, request: "Request | None" = None,
+    ) -> ExecutionModeResponse:
         """
         Switch execution mode.
 
@@ -510,9 +770,49 @@ class ExecutionController(Controller):
         separately via /api/simulator/start or /api/replay/start. The
         POST here only validates the mode is reachable and returns the
         resulting state.
+
+        Sprint 15 (D3 follow-on) — `paper`/`shadow` now acquire the SAME
+        system-wide `execution.active_session` lock Sprint 14 built for
+        sim/replay, via `acquire_mode_session()` (the per-target branch
+        logic itself lives in `_sm_apply_target()` below, factored out
+        to keep this handler's own cyclomatic complexity under the
+        project's D-grade gate). Raises HTTP 409 when another non-live
+        session (sim, replay, paper OR shadow) is already held by
+        someone else, unless the caller passes `force=true` AND resolves
+        to role "admin" — same semantics as `/api/simulator/start` /
+        `/api/replay/start`.
+
+        Design decision — UNIFIED exclusivity domain, not a separate
+        paper/shadow slot: this module's own top-of-file comment already
+        framed the invariant as "Only ONE non-live session ... active
+        system-wide at a time", and `release_stale_sessions_on_boot()`'s
+        pre-existing comment already described a `paper`/`shadow` row
+        living in this exact `execution.active_session` key (it just
+        wasn't written there yet before this sprint). A second,
+        independent CAS row for paper/shadow would let a sim run AND a
+        paper run be "active" at once, which is exactly the ambiguity
+        the navbar's single mode chip (and the ownership banner this
+        sprint adds) is meant to prevent. Picking PAPER while someone
+        else's SIM is running therefore now 409s (previously a silent
+        `_stop_drivers()` kill with zero ownership check) unless the
+        caller is an admin passing `force=true`.
+
+        What "force-taking-over via the navbar" actually does to a LIVE
+        `SimDriver`/`ReplayDriver` instance: `_stop_drivers()` already
+        runs unconditionally in `_sm_apply_target()`'s `paper`/`shadow`
+        branches (pre-existing behaviour, unchanged) — it stops
+        whichever driver is actually running AND releases its session
+        via the driver's own `stop()` (Sprint 14). So a force takeover
+        doesn't just overwrite the settings row out from under a
+        still-running driver: the driver itself is told to stop, in the
+        same call, right after the forced acquire succeeds. Ordering is
+        acquire (may force-overwrite the row) → apply flags →
+        `_stop_drivers()` (stops the real driver object) — see
+        `TestUnifiedDomainPaperVsLiveSimReplayDriver` in the test file
+        for the proof.
         """
         from backend.shared.helpers.utils import is_prod_branch, resolved_deploy_branch
-        from backend.shared.helpers.settings import get_bool, reload_cache, set_bool
+        from backend.shared.helpers.settings import get_bool
 
         branch  = resolved_deploy_branch() or "dev"
         is_prod = is_prod_branch()
@@ -527,119 +827,57 @@ class ExecutionController(Controller):
                         f"Allowed: {allowed}"),
             )
 
-        # Apply flags based on target mode.
-        updates: dict[str, str] = {}
+        user, role = _sm_resolve_identity(request)
 
-        # Dev-only target — turn the engine OFF. KiteTicker (if running)
-        # stops; background tasks short-circuit; no broker calls until
-        # operator picks another mode. Prod can't reach this branch
-        # (target validated against _PROD_MODES which excludes 'idle').
-        if target == "idle":
-            updates["execution.dev_active"] = "false"
-            await _stop_drivers()
-            _stop_ticker_if_running()
+        # Sprint 15 — the raw session value THIS call acquired (paper or
+        # shadow only), for an exact-match release if anything below
+        # fails after the acquire succeeded. None whenever this call
+        # never acquired anything (idle/live/halt/sim/replay, or a
+        # paper/shadow acquire that itself raised ModeSessionConflict —
+        # in which case there's nothing to release).
+        acquired_session_value: "str | None" = None
+        acquired_session_mode:  "str | None" = None
 
-        elif target == "paper":
-            updates["execution.paper_trading_mode"] = "true"
-            updates["execution.shadow_mode"]        = "false"
-            # On dev, picking paper also flips the engine ON.
-            if not is_prod:
-                updates["execution.dev_active"] = "true"
-            # Stop any running sim/replay.
-            await _stop_drivers()
-
-        elif target == "shadow":
-            updates["execution.paper_trading_mode"] = "false"
-            updates["execution.shadow_mode"]        = "true"
-            # Sprint 8 — shadow is dev-only now, so mirror the `paper`
-            # branch above: flip the engine on. Without this, picking
-            # SHADOW directly from IDLE (dev_active still False) would
-            # write shadow_mode=true but `_get_current_mode`'s outer
-            # `dev_active` gate would still return "idle" on the very
-            # next read — the shadow flag would be set but invisible.
-            # No-op on prod (never reached there; `shadow` is absent
-            # from `_PROD_MODES`).
-            if not is_prod:
-                updates["execution.dev_active"] = "true"
-            await _stop_drivers()
-
-        elif target == "live":
-            await reset_to_live_mode(reason="navbar mode chip")
-            # reset_to_live_mode already upserted the settings and stopped
-            # drivers directly (it's also called from login, which has no
-            # `updates` dict to batch through) — nothing left to add here.
-            # Sprint 4 (D1) — picking LIVE from the navbar is an explicit
-            # operator action and DOES clear the halt switch (distinct
-            # from D2's rule that a plain LOGIN never clears it — see
-            # `reset_to_live_mode`'s own docstring, which this branch
-            # deliberately does NOT route the halt-clear through, so an
-            # admin/designated login never clears halt as a side effect
-            # of calling the shared helper).
-            await set_bool(
-                "execution.halt_live_trading", False, category="execution",
-                description="Set by /api/admin/execution/mode (navbar mode chip).",
+        try:
+            updates, acquired_session_value, acquired_session_mode = (
+                await _sm_apply_target(target, is_prod, data, user, role)
             )
-            updates = {}
+            await _sm_apply_updates(updates, is_prod, target)
 
-        elif target == "halt":
-            # Sprint 4 (D1) — prod kill switch. Stop any running
-            # sim/replay driver FIRST (same ordering `reset_to_live_mode`
-            # and the paper/shadow branches above already use) so an
-            # active driver's own check in `_get_current_mode` (which
-            # runs before the halt check) can never shadow the chip —
-            # without this, picking HALT while a sim/replay driver is
-            # still running on prod would leave the chip reading
-            # SIM/REPLAY instead of HALT.
-            await _stop_drivers()
-            updates["execution.halt_live_trading"] = "true"
+            mode = _get_current_mode(is_prod)
+            logger.info(f"[execution] mode switched to '{target}' (effective: '{mode}') "
+                        f"on branch '{branch}'")
 
-        elif target in ("sim", "replay"):
-            # The driver is started separately; we just validate and
-            # return. Stop the opposite driver if it is running.
-            # On dev, also flip the engine ON so SimDriver writes flow
-            # through the same code paths the live engine uses.
-            if not is_prod:
-                updates["execution.dev_active"] = "true"
-            await _stop_drivers(exclude=target)
-
-        if updates:
-            # Upsert — these rows are intentionally not in SEEDS (the seeder
-            # auto-prunes them and the navbar combobox is the only writer),
-            # so a plain UPDATE would no-op silently when the row is absent.
-            # set_bool() does the actual upsert (same `settings` table, same
-            # shape as before this was factored out) — see
-            # backend/shared/helpers/settings.py:upsert_setting.
-            for key, val in updates.items():
-                await set_bool(
-                    key, val == "true", category="execution",
-                    description="Set by /api/admin/execution/mode (navbar mode chip).",
+            halt = get_bool("execution.halt_live_trading", False) if is_prod else False
+            return ExecutionModeResponse(
+                mode=mode,
+                branch=branch,
+                allowed_modes=allowed,
+                halt_live_trading=halt,
+            )
+        except ModeSessionConflict as e:
+            # Route-handler-level 409 mapping — same message shape Sprint
+            # 14 established in `routes/simulator.py` / `routes/replay.py`.
+            # Nothing to release here: a conflicting acquire never wrote
+            # anything (`_cas_acquire` leaves the occupying row untouched
+            # on a failed, non-forced acquire).
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; stop it or pass force=true (admin)"),
+            )
+        except Exception:
+            # A failure after a paper/shadow acquire succeeded (e.g. a
+            # `set_bool`/`reload_cache` DB error) must not leave the
+            # system-wide lock held by a mode switch that never actually
+            # completed — same release-on-failure safety net
+            # `SimDriver.start()`/`ReplayDriver.start()` already use
+            # (`_sd_release_own_session()` / its replay counterpart).
+            if acquired_session_value is not None:
+                await release_mode_session(
+                    expected_value=acquired_session_value, mode=acquired_session_mode,
                 )
-            # Rehydrate the KiteTicker when leaving IDLE on dev — the
-            # ticker was either skipped at boot (engine was idle) or
-            # explicitly stopped when the operator picked IDLE earlier.
-            # The set_mode handler now also brings it back up so the
-            # operator gets live LTPs the moment they pick a working
-            # mode (no service restart needed). Prod's ticker is
-            # already up from boot; this short-circuits there because
-            # is_engine_idle() returns False before our call.
-            if not is_prod and target in ("paper", "shadow", "sim", "replay"):
-                await _maybe_rehydrate_ticker()
-            # Await the reload synchronously — invalidate_cache schedules
-            # a background task, but _get_current_mode below reads the
-            # cache and would race against the reload.
-            await reload_cache()
-
-        mode = _get_current_mode(is_prod)
-        logger.info(f"[execution] mode switched to '{target}' (effective: '{mode}') "
-                    f"on branch '{branch}'")
-
-        halt = get_bool("execution.halt_live_trading", False) if is_prod else False
-        return ExecutionModeResponse(
-            mode=mode,
-            branch=branch,
-            allowed_modes=allowed,
-            halt_live_trading=halt,
-        )
+            raise
 
 
 async def reset_to_live_mode(reason: str) -> None:

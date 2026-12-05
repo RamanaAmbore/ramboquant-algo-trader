@@ -1425,9 +1425,15 @@ export const invalidatePersistence = (store, opts = {}) => {
 /** GET /api/admin/execution/mode — returns { mode, branch, allowed_modes }. */
 export const fetchExecutionMode = () => _get('/admin/execution/mode', { auth: true });
 
-/** POST /api/admin/execution/mode — body { mode }. Returns 200 or 403. */
-export const setExecutionMode = (mode) =>
-  _post('/admin/execution/mode', { mode }, { auth: true });
+/** POST /api/admin/execution/mode — body { mode, force }. Returns 200,
+ *  403, or 409 (Sprint 15 — another operator's paper/shadow/sim/replay
+ *  session already owns the system-wide non-live slot; see
+ *  `ExecutionModeRequest.force` in execution.py). `force` is admin-only;
+ *  sent on every call (false = normal behaviour, identical to omitting
+ *  the field) so there is exactly one place that builds this payload —
+ *  same convention as `startSim()`/`startReplay()`'s own `force` wiring. */
+export const setExecutionMode = (mode, opts = {}) =>
+  _post('/admin/execution/mode', { mode, force: !!opts.force }, { auth: true });
 
 // ── Order events (open orders for chase chip) ─────────────────────────
 /** GET /api/orders/events/recent?limit=N&status=open — recent order events. */

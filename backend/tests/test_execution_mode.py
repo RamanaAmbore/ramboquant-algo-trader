@@ -308,7 +308,11 @@ class TestSetMode:
         paper_trading_mode=False, shadow_mode=True,
         execution.dev_active=True, drivers stopped, and the ticker
         rehydrate helper called (the line-274 tuple in execution.py now
-        includes 'shadow')."""
+        includes 'shadow').
+
+        Sprint 15 — `acquire_mode_session` is mocked (returning the real
+        `_cas_acquire()` success shape) so this test never makes a real
+        DB call; also asserts the mode/force it was called with."""
         from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
 
         cache: dict[str, str] = {"execution.dev_active": "false"}
@@ -320,6 +324,11 @@ class TestSetMode:
         stop_drivers_mock = AsyncMock()
         rehydrate_mock = AsyncMock()
         inactive_drv = _make_inactive_driver()
+        acquire_mock = AsyncMock(return_value={
+            "mode": "shadow", "owner": None, "owner_role": None,
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": "boot-x",
+            "_raw_value": "raw-shadow-session",
+        })
 
         controller = ExecutionController.__new__(ExecutionController)
         req = ExecutionModeRequest(mode="shadow")
@@ -334,6 +343,7 @@ class TestSetMode:
              patch("backend.shared.helpers.settings.reload_cache", reload_cache_mock), \
              patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
              patch("backend.api.routes.execution._maybe_rehydrate_ticker", rehydrate_mock), \
+             patch("backend.api.routes.execution.acquire_mode_session", acquire_mock), \
              patch("backend.api.algo.replay.driver.get_replay_driver",
                    return_value=inactive_drv), \
              patch("backend.api.algo.sim.driver.get_driver",
@@ -360,13 +370,21 @@ class TestSetMode:
         rehydrate_mock.assert_awaited_once()
         reload_cache_mock.assert_awaited()
 
+        acquire_mock.assert_awaited_once()
+        acq_args, acq_kwargs = acquire_mock.await_args
+        assert acq_args[2] == "shadow"
+        assert acq_kwargs["force"] is False
+
     @pytest.mark.asyncio
     async def test_get_returns_allowed_modes_for_dev(self):
         """GET on dev → allowed_modes is the dev-branch navbar subset.
         Sprint 8: idle / paper / shadow / sim / replay. LIVE filtered out
         (dev forces paper/shadow). SHADOW moved from prod-only (Sprint
         4/5) to dev-only here, since prod has no non-live destination
-        left at all as of Sprint 6/7."""
+        left at all as of Sprint 6/7.
+
+        Sprint 15 — `current_mode_session` is mocked (returning None, no
+        session held) so this test never makes a real DB call."""
         from backend.api.routes.execution import ExecutionController
 
         controller = ExecutionController.__new__(ExecutionController)
@@ -376,7 +394,9 @@ class TestSetMode:
                    {"deploy_branch": "dev"}), \
              patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
              patch("backend.api.routes.execution._get_current_mode",
-                   return_value="paper"):
+                   return_value="paper"), \
+             patch("backend.api.routes.execution.current_mode_session",
+                   new=AsyncMock(return_value=None)):
 
             resp = await get_mode_fn(controller)
 
@@ -384,6 +404,7 @@ class TestSetMode:
         assert "live" not in resp.allowed_modes
         assert "shadow" in resp.allowed_modes
         assert resp.branch == "dev"
+        assert resp.session is None
 
 
 class TestSetModeLiveRefactorRegression:
@@ -416,6 +437,9 @@ class TestSetModeLiveRefactorRegression:
         set_bool_mock = AsyncMock(side_effect=order_tracker.set_bool)
         stop_drivers_mock = AsyncMock(side_effect=order_tracker.stop_drivers)
         reload_cache_mock = AsyncMock()
+        # Sprint 15 — `live` now also releases any held paper/shadow
+        # session; mocked so this test never makes a real DB call.
+        release_mock = AsyncMock(return_value=False)
 
         controller = ExecutionController.__new__(ExecutionController)
         req = ExecutionModeRequest(mode="live")
@@ -427,10 +451,13 @@ class TestSetModeLiveRefactorRegression:
              patch("backend.shared.helpers.settings.set_bool", set_bool_mock), \
              patch("backend.shared.helpers.settings.reload_cache", reload_cache_mock), \
              patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
              patch("backend.api.routes.execution._get_current_mode",
                    return_value="live"):
 
             resp = await set_mode_fn(controller, req)
+
+        release_mock.assert_awaited_once_with()
 
         assert resp.mode == "live"
 

@@ -21,6 +21,7 @@ docstring for why that distinction matters here specifically.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -617,3 +618,489 @@ class TestReplayRouteConflictMapping:
         assert kwargs["force"] is True
         assert kwargs["user"] == "dave"
         assert kwargs["role"] == "admin"
+
+
+# ---------------------------------------------------------------------------
+# Sprint 15 — set_mode('paper'/'shadow') join the SAME unified exclusivity
+# domain Sprint 14 built for sim/replay.
+# ---------------------------------------------------------------------------
+
+def _inactive_mock_driver():
+    drv = MagicMock()
+    drv.active = False
+    return drv
+
+
+@contextlib.contextmanager
+def _dev_branch_patches():
+    """Common dev-branch + settings-DB-bypass patches shared by every
+    `set_mode('paper'/'shadow'/'idle')` test below, combined into ONE
+    context manager (via `ExitStack`) so a call site can `with
+    _patch_async_session(session_factory), _dev_branch_patches():` —
+    `with` statements can't unpack a bare list of context managers with
+    `*`, which is why this is a context manager itself rather than a
+    plain list-returning helper."""
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}))
+        stack.enter_context(patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"))
+        stack.enter_context(patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()))
+        stack.enter_context(patch("backend.shared.helpers.settings.get_bool", return_value=False))
+        stack.enter_context(patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()))
+        stack.enter_context(
+            patch("backend.api.routes.execution._maybe_rehydrate_ticker", new=AsyncMock())
+        )
+        stack.enter_context(patch(
+            "backend.api.algo.replay.driver.get_replay_driver",
+            return_value=_inactive_mock_driver(),
+        ))
+        stack.enter_context(patch(
+            "backend.api.algo.sim.driver.get_driver",
+            return_value=_inactive_mock_driver(),
+        ))
+        yield
+
+
+class TestSetModePaperShadowAcquire:
+    """`set_mode('paper')`/`set_mode('shadow')` acquire the SAME
+    `execution.active_session` row `acquire_mode_session()` already
+    guards for sim/replay — the unified-domain design decision (see
+    `set_mode`'s own docstring in execution.py)."""
+
+    async def test_set_mode_paper_acquires_session_with_caller_identity(
+        self, session_factory,
+    ):
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, "")
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="paper")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             _dev_branch_patches():
+            await set_mode_fn(controller, req, _fake_request(sub="alice", role="trader"))
+
+        row = await _read_row(session_factory)
+        stored = json.loads(row.value)
+        assert stored["mode"] == "paper"
+        assert stored["owner"] == "alice"
+        assert stored["owner_role"] == "trader"
+
+    async def test_set_mode_shadow_acquires_session_with_caller_identity(
+        self, session_factory,
+    ):
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, "")
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="shadow")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             _dev_branch_patches():
+            await set_mode_fn(controller, req, _fake_request(sub="carol", role="admin"))
+
+        row = await _read_row(session_factory)
+        stored = json.loads(row.value)
+        assert stored["mode"] == "shadow"
+        assert stored["owner"] == "carol"
+
+    async def test_set_mode_paper_conflicts_while_shadow_already_held(
+        self, session_factory,
+    ):
+        """A second operator picking PAPER while a DIFFERENT operator's
+        SHADOW session is still active → HTTP 409, and the occupying row
+        is left untouched (no partial/overwritten state)."""
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        occupying = _occupied(mode="shadow", owner="alice", role="trader",
+                               started_at="2026-05-01T10:00:00+00:00")
+        await _seed_row(session_factory, occupying)
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="paper")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             _dev_branch_patches():
+            with pytest.raises(HTTPException) as exc_info:
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="trader"))
+
+        assert exc_info.value.status_code == 409
+        assert "shadow session owned by alice" in exc_info.value.detail
+        assert "force=true" in exc_info.value.detail
+
+        row = await _read_row(session_factory)
+        assert row.value == occupying
+
+    async def test_set_mode_shadow_force_non_admin_still_conflicts(self, session_factory):
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="paper", owner="alice", role="admin"))
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="shadow", force=True)
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             _dev_branch_patches():
+            with pytest.raises(HTTPException) as exc_info:
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="risk"))
+
+        assert exc_info.value.status_code == 409
+        row = await _read_row(session_factory)
+        assert json.loads(row.value)["owner"] == "alice"
+
+    async def test_set_mode_shadow_force_admin_takes_over_and_logs_warning(
+        self, session_factory,
+    ):
+        """An admin passing `force=true` overwrites whoever currently
+        holds the session and a WARNING names both parties — same
+        `_cas_acquire()` behaviour Sprint 14 already proved, now reached
+        via the navbar's own POST /mode."""
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="paper", owner="alice", role="trader"))
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="shadow", force=True)
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch.object(execmod, "logger") as mock_logger, \
+             _dev_branch_patches():
+            await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
+
+        row = await _read_row(session_factory)
+        stored = json.loads(row.value)
+        assert stored["mode"] == "shadow"
+        assert stored["owner"] == "bob"
+        warning_texts = [str(c.args[0]) for c in mock_logger.warning.call_args_list]
+        assert any("FORCE takeover" in t for t in warning_texts)
+        assert any("alice" in t and "bob" in t for t in warning_texts)
+
+    async def test_set_mode_paper_failure_after_acquire_releases_the_session(
+        self, session_factory,
+    ):
+        """A `set_mode('paper')` that acquires the session and then fails
+        for an unrelated reason must not leave the system-wide lock held
+        by a mode switch that never actually completed — same release-
+        on-failure safety net `SimDriver.start()` already uses."""
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, "")
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="paper")
+        set_mode_fn = ExecutionController.set_mode.fn
+        boom = AsyncMock(side_effect=RuntimeError("boom"))
+
+        with _patch_async_session(session_factory), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.api.routes.execution._stop_drivers", boom):
+            with pytest.raises(RuntimeError, match="boom"):
+                await set_mode_fn(controller, req)
+
+        row = await _read_row(session_factory)
+        assert row.value == "", "a failed set_mode('paper') must release what it acquired"
+
+
+class TestSetModeIdleLiveHaltReleaseHeldSession:
+    """`set_mode('idle'/'live'/'halt')` release whatever non-live session
+    (paper/shadow — sim/replay are already released by `_stop_drivers()`
+    itself) is currently held, matching the task's literal "Picking IDLE
+    releases it" instruction extended symmetrically to LIVE/HALT (both
+    already unconditionally stop any running sim/replay driver with no
+    ownership check — see `_stop_drivers()`'s pre-existing callers)."""
+
+    async def test_set_mode_idle_releases_held_paper_session(self, session_factory):
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="paper", owner="alice"))
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="idle")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.api.routes.execution._stop_ticker_if_running"), \
+             _dev_branch_patches():
+            await set_mode_fn(controller, req)
+
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+    async def test_set_mode_live_releases_held_shadow_session(self, session_factory):
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="shadow", owner="alice"))
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="live")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"), \
+             patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+             patch("backend.api.routes.execution._stop_drivers", new=AsyncMock()):
+            await set_mode_fn(controller, req)
+
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+    async def test_set_mode_halt_releases_held_paper_session(self, session_factory):
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="paper", owner="alice"))
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="halt")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"), \
+             patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+             patch("backend.api.routes.execution._stop_drivers", new=AsyncMock()):
+            await set_mode_fn(controller, req)
+
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+    async def test_set_mode_idle_on_a_free_session_is_a_safe_noop(self, session_factory):
+        """Releasing when nothing is held must never raise."""
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, "")
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="idle")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.api.routes.execution._stop_ticker_if_running"), \
+             _dev_branch_patches():
+            resp = await set_mode_fn(controller, req)  # must not raise
+
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+
+class TestUnifiedDomainPaperVsLiveSimReplayDriver:
+    """The sprint's own literal design-question scenario: picking PAPER
+    from the navbar while a REAL `SimDriver` run is still active must now
+    409 (previously a silent `_stop_drivers()` kill with zero ownership
+    check) — proving paper/shadow and sim/replay share ONE exclusivity
+    domain, not two separate ones."""
+
+    async def test_set_mode_paper_conflicts_with_a_live_sim_run(self, session_factory):
+        from litestar.exceptions import HTTPException
+        from backend.api.algo.sim.driver import SimDriver
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="sim", owner="alice",
+                                                     started_at="2026-06-01T09:00:00+00:00"))
+        sim = SimDriver.instance()
+        sim.active = True
+        sim._session_value = _occupied(mode="sim", owner="alice")
+        try:
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="paper")
+            set_mode_fn = ExecutionController.set_mode.fn
+
+            with _patch_async_session(session_factory), \
+                 patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+                 patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+                 patch("backend.api.algo.replay.driver.get_replay_driver",
+                       return_value=_inactive_mock_driver()), \
+                 patch("backend.api.algo.sim.driver.get_driver", return_value=sim):
+                with pytest.raises(HTTPException) as exc_info:
+                    await set_mode_fn(controller, req, _fake_request(sub="bob", role="trader"))
+
+            assert exc_info.value.status_code == 409
+            assert "sim session owned by alice" in exc_info.value.detail
+            # The conflicting acquire must never have touched the live
+            # driver instance — it fails BEFORE `_stop_drivers()` runs.
+            assert sim.active is True
+        finally:
+            sim.active = False
+            sim._session_value = None
+
+    async def test_set_mode_paper_force_admin_takeover_stops_the_live_sim_driver(
+        self, session_factory,
+    ):
+        """A forced admin takeover doesn't just overwrite the settings
+        row out from under a still-running driver — `_stop_drivers()`
+        (unconditional in the `paper`/`shadow` branches, pre-existing
+        behaviour) actually calls `.stop()` on the driver the force just
+        took the session away from, in the SAME `set_mode` call."""
+        from backend.api.algo.sim.driver import SimDriver
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="sim", owner="alice", role="admin"))
+        sim = SimDriver.instance()
+        sim.active = True
+        sim._session_value = _occupied(mode="sim", owner="alice")
+        stop_mock = AsyncMock()
+        try:
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="paper", force=True)
+            set_mode_fn = ExecutionController.set_mode.fn
+
+            with _patch_async_session(session_factory), \
+                 patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+                 patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+                 patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()), \
+                 patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+                 patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+                 patch("backend.api.routes.execution._maybe_rehydrate_ticker", new=AsyncMock()), \
+                 patch.object(sim, "stop", stop_mock), \
+                 patch("backend.api.algo.replay.driver.get_replay_driver",
+                       return_value=_inactive_mock_driver()), \
+                 patch("backend.api.algo.sim.driver.get_driver", return_value=sim):
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
+
+            # The real driver's own stop() was invoked — the forced
+            # takeover doesn't just rewrite the settings row, it also
+            # tells the live driver object to stop, in this same call.
+            stop_mock.assert_awaited_once()
+
+            row = await _read_row(session_factory)
+            stored = json.loads(row.value)
+            assert stored["mode"] == "paper"
+            assert stored["owner"] == "bob"
+        finally:
+            sim.active = False
+            sim._session_value = None
+
+
+class TestGetModeSessionField:
+    """`GET /mode`'s new `session` field — populated when held, `None`
+    when free."""
+
+    async def test_get_mode_session_populated_when_held(self, session_factory):
+        from backend.api.routes.execution import ExecutionController
+
+        await _seed_row(session_factory, _occupied(
+            mode="paper", owner="alice", started_at="2026-03-01T00:00:00+00:00",
+        ))
+        controller = ExecutionController.__new__(ExecutionController)
+        get_mode_fn = ExecutionController.get_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.api.routes.execution._get_current_mode", return_value="paper"), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False):
+            resp = await get_mode_fn(controller)
+
+        assert resp.session is not None
+        assert resp.session.mode == "paper"
+        assert resp.session.owner == "alice"
+        assert resp.session.started_at == "2026-03-01T00:00:00+00:00"
+
+    async def test_get_mode_session_none_when_free(self, session_factory):
+        from backend.api.routes.execution import ExecutionController
+
+        await _seed_row(session_factory, "")
+        controller = ExecutionController.__new__(ExecutionController)
+        get_mode_fn = ExecutionController.get_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.api.routes.execution._get_current_mode", return_value="idle"), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False):
+            resp = await get_mode_fn(controller)
+
+        assert resp.session is None
+
+    async def test_get_mode_session_none_when_row_absent(self, session_factory):
+        """No `_seed_row` call — the row genuinely does not exist yet
+        (e.g. a fresh/unseeded DB)."""
+        from backend.api.routes.execution import ExecutionController
+
+        controller = ExecutionController.__new__(ExecutionController)
+        get_mode_fn = ExecutionController.get_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.api.routes.execution._get_current_mode", return_value="idle"), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False):
+            resp = await get_mode_fn(controller)
+
+        assert resp.session is None
+
+
+class TestBootRecoveryParityRegression:
+    """Explicit regression pin (beyond Sprint 14's own
+    `TestReleaseStaleSessionsOnBoot::test_paper_row_is_left_untouched`)
+    — adding Sprint 15's paper/shadow acquire/release wiring to
+    `set_mode()` must NOT change `release_stale_sessions_on_boot()`
+    itself. A paper/shadow row legitimately survives a process restart
+    (settings-backed, per D3's own text); only a `sim`/`replay` row
+    (purely in-memory, cannot survive a restart) is ever cleared on
+    boot."""
+
+    async def test_stale_shadow_row_still_left_untouched_after_sprint_15(
+        self, session_factory,
+    ):
+        raw = _occupied(mode="shadow", boot_id="some-other-boot", owner="alice")
+        await _seed_row(session_factory, raw)
+        with _patch_async_session(session_factory):
+            await execmod.release_stale_sessions_on_boot()
+        row = await _read_row(session_factory)
+        assert row.value == raw
+
+    async def test_stale_sim_row_is_still_cleared_after_sprint_15(self, session_factory):
+        """Sanity companion — the sim/replay clearing behaviour itself
+        must stay byte-identical too."""
+        await _seed_row(session_factory, _occupied(mode="sim", boot_id="some-other-boot"))
+        with _patch_async_session(session_factory):
+            await execmod.release_stale_sessions_on_boot()
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+
+class TestSetModeSimReplayTargetNeverAcquires:
+    """`set_mode('sim'/'replay')`'s own branch inside `_sm_apply_target()`
+    — moved verbatim out of `set_mode()` by this sprint's CC-gate
+    refactor, logic otherwise unchanged from pre-Sprint-15. Deliberately
+    does NOT acquire a session (the navbar's sim/replay targets never
+    start a driver themselves — that happens via a separate
+    `/api/simulator/start` / `/api/replay/start` call, which already does
+    its own acquire/release); acquiring here with nothing to release it
+    would leak the lock. No pre-Sprint-15 test exercised this branch
+    directly (only the retired-prod-target 403 path touched it), so this
+    closes that pre-existing gap for the code this sprint's refactor
+    touched."""
+
+    async def test_set_mode_sim_target_does_not_acquire_and_stops_replay(
+        self, session_factory,
+    ):
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, "")
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="sim")
+        set_mode_fn = ExecutionController.set_mode.fn
+        acquire_mock = AsyncMock()
+        stop_drivers_mock = AsyncMock()
+
+        with _patch_async_session(session_factory), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+             patch("backend.api.routes.execution._maybe_rehydrate_ticker", new=AsyncMock()), \
+             patch("backend.api.routes.execution.acquire_mode_session", acquire_mock), \
+             patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock):
+            await set_mode_fn(controller, req)
+
+        acquire_mock.assert_not_awaited()
+        stop_drivers_mock.assert_called_once_with(exclude="sim")
+        # The row this call never touched stays exactly as seeded.
+        row = await _read_row(session_factory)
+        assert row.value == ""
