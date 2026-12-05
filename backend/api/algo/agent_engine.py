@@ -5813,6 +5813,27 @@ async def _cycle_load_agents(only_agent_ids: list[int] | None) -> list:
         return list(result.scalars().all())
 
 
+async def _cycle_resolve_log_records_by_agent(context: dict, agents: list) -> dict:
+    """Build this tick's `log_records_by_agent` map.
+
+    Sprint 10 — a sim/replay tick must never drain the live log-feed
+    cursor (log_feed.py keeps exactly ONE module/Redis high-water mark,
+    shared across every caller of `records_since_last_cycle()`). A
+    sim/replay run can fire `run_cycle()` many times per second; if it
+    consumed from the same cursor, a log record produced by something
+    else WHILE the run is in progress would be silently eaten before
+    any live log-driven agent's next real cycle ever saw it. Extracted
+    out of `run_cycle()` itself (rather than inlined there) so the
+    sim/replay branch doesn't add to that function's own cyclomatic
+    complexity grade.
+    """
+    if context.get("sim_mode") or context.get("replay_mode"):
+        return {}
+    from backend.api.algo import log_feed
+    new_log_rows = await log_feed.records_since_last_cycle()
+    return {a.id: new_log_rows for a in agents}
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 #  GIVEN server-evaluated bindings (RamboQL Part 2, 2026-10)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -7202,9 +7223,7 @@ async def run_cycle(context: dict, broadcast_fn=None,
     if not agents:
         return
 
-    from backend.api.algo import log_feed
-    new_log_rows = await log_feed.records_since_last_cycle()
-    context["log_records_by_agent"] = {a.id: new_log_rows for a in agents}
+    context["log_records_by_agent"] = await _cycle_resolve_log_records_by_agent(context, agents)
 
     # Build base context BEFORE _update_pnl_history (fix #6b — the
     # segment-open flags computed here drive whether/how this tick's P&L
