@@ -97,7 +97,7 @@ async def _do_login(role: str, is_prod: bool, cache: dict[str, str],
          patch("backend.shared.helpers.settings._CACHE", cache), \
          patch("backend.shared.helpers.settings.set_bool", set_bool_mock), \
          patch("backend.shared.helpers.settings.reload_cache", AsyncMock()), \
-         patch("backend.api.routes.execution._stop_drivers", MagicMock()):
+         patch("backend.api.routes.execution._stop_drivers", AsyncMock()):
 
         login_fn = AuthController.login.fn
         resp = await login_fn(AuthController.__new__(AuthController),

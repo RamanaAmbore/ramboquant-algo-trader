@@ -43,6 +43,7 @@ from backend.api.algo.sim.synthesize import synthesize_for_agent, SynthesizeErro
 from backend.api.rbac import cap_guard
 from backend.api.database import async_session
 from backend.api.models import Agent, AgentEvent, AlgoOrder, SimRecording
+from backend.api.routes.execution import ModeSessionConflict
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -107,6 +108,11 @@ class SimStartRequest(msgspec.Struct):
     # to re-emit the events at configurable speed.
     record_mode:     bool = False
     recording_label: Optional[str] = None
+    # Sprint 14 (D3) — admin-only override to take over the system-wide
+    # sim/replay session lock from whoever currently holds it. Ignored
+    # (treated as a normal conflict) for any caller whose resolved role
+    # isn't "admin"/"designated" — see `start()`'s own resolution below.
+    force: bool = False
 
 
 class SimRunRequest(msgspec.Struct):
@@ -406,13 +412,19 @@ class SimulatorController(Controller):
         return snap
 
     @post("/start-for-agent/{agent_id:int}")
-    async def start_for_agent(self, agent_id: int, rate_ms: int = 2000) -> dict:
+    async def start_for_agent(self, agent_id: int, request: Request, rate_ms: int = 2000) -> dict:
         """
         Start the sim against a scenario **synthesised from one agent's
         condition tree**. The scenario is built at call-time (nothing lives
         in scenarios.yaml for it) — zero maintenance when the agent catalog
         changes. Bypasses suppression + schedule gates so the operator
         gets immediate feedback.
+
+        Sprint 14 (D3) — no `force` param here (deliberate: a narrower,
+        already-privileged single-agent debug action — see `/start`'s own
+        `force` field for the operator-facing override). Still resolves
+        the calling user/role so a genuine conflict names the real
+        current owner, and still raises HTTP 409 on one.
         """
         await _sim_prewarm_special_sessions()
         _market_hours_block_check()
@@ -425,18 +437,28 @@ class SimulatorController(Controller):
             scen = synthesize_for_agent(row)
         except SynthesizeError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        payload = getattr(request.state, "token_payload", {}) or {}
         try:
-            return get_driver().start(
+            return await get_driver().start(
                 scen["slug"], rate_ms,
                 seed_mode="scripted",
                 only_agent_ids=[agent_id],
                 inline_scenario=scen,
+                user=payload.get("sub"),
+                role=payload.get("role"),
             )
         except SimGuardError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except ModeSessionConflict as e:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; stop it or pass force=true (admin)"),
+            )
 
     @post("/start")
-    async def start(self, data: SimStartRequest) -> dict:
+    async def start(self, data: SimStartRequest, request: Request) -> dict:
+        payload = getattr(request.state, "token_payload", {}) or {}
         try:
             await _sim_prewarm_special_sessions()
             _market_hours_block_check()
@@ -449,7 +471,7 @@ class SimulatorController(Controller):
                 max(0.0, float(data.spread_pct)) / 100.0
                 if data.spread_pct is not None else None
             )
-            return get_driver().start(
+            return await get_driver().start(
                 data.scenario, data.rate_ms,
                 seed_mode=data.seed_mode,
                 only_agent_ids=data.agent_ids,
@@ -465,13 +487,22 @@ class SimulatorController(Controller):
                 chase_max_attempts=data.chase_max_attempts,
                 record_mode=bool(data.record_mode),
                 recording_label=data.recording_label,
+                force=bool(data.force),
+                user=payload.get("sub"),
+                role=payload.get("role"),
             )
         except SimGuardError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except ModeSessionConflict as e:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; stop it or pass force=true (admin)"),
+            )
 
     @post("/stop")
     async def stop(self) -> dict:
-        return get_driver().stop()
+        return await get_driver().stop()
 
     @post("/step")
     async def step(self) -> dict:
@@ -799,6 +830,12 @@ class SimulatorController(Controller):
             )
         except SimGuardError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except ModeSessionConflict as e:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; stop it or pass force=true (admin)"),
+            )
 
     @get("/iterations")
     async def list_iterations(
@@ -884,6 +921,12 @@ class SimulatorController(Controller):
             )
         except SimGuardError as e:
             raise HTTPException(status_code=400, detail=str(e))
+        except ModeSessionConflict as e:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; stop it or pass force=true (admin)"),
+            )
 
     @get("/orders/recent")
     async def recent_orders(self, limit: Optional[int] = 50) -> list[SimOrderInfo]:

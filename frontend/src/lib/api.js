@@ -729,6 +729,9 @@ export const fetchSimStatus       = () => _get('/simulator/status', { auth: true
 //   symbols: array of tradingsymbols to restrict the sim to. After
 //       seeding, positions whose symbol isn't in this list are dropped.
 //       Empty / null = all positions.
+//   force: admin-only takeover of another operator/tab's already-active
+//       sim/replay session. Default false — the server returns 409 when
+//       another session owns the sandbox; passing true stops it first.
 export const startSim             = (scenario, rate_ms = 2000, opts = {}) =>
   _post('/simulator/start',
         { scenario, rate_ms,
@@ -741,7 +744,8 @@ export const startSim             = (scenario, rate_ms = 2000, opts = {}) =>
           spread_pct:              opts.spread_pct              ?? null,
           custom_positions:        opts.custom_positions        || null,
           record_mode:             !!opts.record_mode,
-          recording_label:         opts.recording_label || null },
+          recording_label:         opts.recording_label || null,
+          force:                   !!opts.force },
         { auth: true });
 export const stopSim              = () => _post('/simulator/stop', {}, { auth: true });
 export const stepSim              = () => _post('/simulator/step', {}, { auth: true });

@@ -522,7 +522,7 @@ class TestSetModeHalt:
 
         order_tracker = MagicMock()
         set_bool_mock = AsyncMock(side_effect=order_tracker.set_bool)
-        stop_drivers_mock = MagicMock(side_effect=order_tracker.stop_drivers)
+        stop_drivers_mock = AsyncMock(side_effect=order_tracker.stop_drivers)
         reload_cache_mock = AsyncMock()
 
         controller = ExecutionController.__new__(ExecutionController)
@@ -559,7 +559,7 @@ class TestSetModeHalt:
 
         set_bool_mock = AsyncMock(return_value=None)
         reload_cache_mock = AsyncMock()
-        stop_drivers_mock = MagicMock()
+        stop_drivers_mock = AsyncMock()
 
         controller = ExecutionController.__new__(ExecutionController)
         req = ExecutionModeRequest(mode="live")
@@ -602,7 +602,7 @@ class TestSetModeHalt:
 
         set_bool_mock = AsyncMock(return_value=None)
         reload_cache_mock = AsyncMock()
-        stop_drivers_mock = MagicMock()
+        stop_drivers_mock = AsyncMock()
 
         controller = ExecutionController.__new__(ExecutionController)
         req = ExecutionModeRequest(mode=target)
@@ -705,7 +705,7 @@ class TestResetToLiveModeNeverTouchesHalt:
 
         set_bool_mock = AsyncMock(return_value=None)
         reload_cache_mock = AsyncMock()
-        stop_drivers_mock = MagicMock()
+        stop_drivers_mock = AsyncMock()
 
         with patch("backend.shared.helpers.settings.set_bool", set_bool_mock), \
              patch("backend.shared.helpers.settings.reload_cache", reload_cache_mock), \

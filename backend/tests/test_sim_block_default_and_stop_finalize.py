@@ -294,7 +294,7 @@ async def test_stop_finalizes_stale_open_sim_order_to_cancelled(sim_driver_clean
         patch("backend.api.routes.orders._postback_broadcast_fanout", MagicMock()),
         patch("backend.shared.helpers.utils.mask_account", return_value="ZG####"),
     ):
-        d.stop()
+        await d.stop()
         # cancel_paper_order's DB write is fire-and-forget via
         # asyncio.create_task — drain the engine's own pending-update
         # bookkeeping set (same mechanism paper.py itself tracks) before
@@ -321,7 +321,7 @@ async def test_stop_is_a_noop_when_no_open_orders(sim_driver_clean):
     d._paper._open_orders = []
 
     with patch("backend.api.database.async_session") as mock_async_session:
-        d.stop()
+        await d.stop()
         await asyncio.sleep(0.01)
         mock_async_session.assert_not_called()
 
@@ -352,7 +352,7 @@ async def test_stop_finalizes_multiple_stale_open_orders(sim_driver_clean):
         rows[order_dict["algo_order_id"]].status = "CANCELLED"
 
     with patch.object(d._paper, "_safe_update_algo_order_cancel", _fake_safe_update_cancel):
-        d.stop()
+        await d.stop()
         pending = list(d._paper._pending_updates)
         if pending:
             await asyncio.gather(*pending)
@@ -418,7 +418,7 @@ async def test_internal_stop_recording_kind_stays_sim_stop_not_sim_stopped(
         patch("backend.api.background.kick_performance"),
         patch("asyncio.create_task") as mock_create_task,
     ):
-        d.stop()
+        await d.stop()
         # asyncio.create_task is mocked, so the real coroutine it was
         # handed (self._flush_recording()) is never actually scheduled
         # or awaited against the singleton driver — close it explicitly

@@ -115,29 +115,32 @@ class TestReplayStartProdRefusal:
     (module-singleton only via `get_replay_driver()`), so direct
     construction avoids any cross-test state leakage."""
 
-    def test_prod_raises_regardless_of_capability_flag_true(self):
+    @pytest.mark.asyncio
+    async def test_prod_raises_regardless_of_capability_flag_true(self):
         from backend.api.algo.replay.driver import ReplayDriver
 
         drv = ReplayDriver()
         with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
              patch("backend.shared.helpers.utils.is_enabled", return_value=True) as mock_enabled:
             with pytest.raises(RuntimeError, match="prod-disabled"):
-                drv.start(symbols=["NIFTY"], date_from=None, date_to=None)
+                await drv.start(symbols=["NIFTY"], date_from=None, date_to=None)
         mock_enabled.assert_not_called()
         # Must never have flipped `active` on the refused attempt.
         assert drv.active is False
 
-    def test_prod_raises_regardless_of_capability_flag_false(self):
+    @pytest.mark.asyncio
+    async def test_prod_raises_regardless_of_capability_flag_false(self):
         from backend.api.algo.replay.driver import ReplayDriver
 
         drv = ReplayDriver()
         with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
              patch("backend.shared.helpers.utils.is_enabled", return_value=False) as mock_enabled:
             with pytest.raises(RuntimeError, match="prod-disabled"):
-                drv.start(symbols=["NIFTY"], date_from=None, date_to=None)
+                await drv.start(symbols=["NIFTY"], date_from=None, date_to=None)
         mock_enabled.assert_not_called()
 
-    def test_dev_enabled_false_raises_original_disabled_message(self):
+    @pytest.mark.asyncio
+    async def test_dev_enabled_false_raises_original_disabled_message(self):
         """Regression: dev's pre-existing disabled-message raise is
         unchanged when the capability flag is off."""
         from backend.api.algo.replay.driver import ReplayDriver
@@ -147,9 +150,10 @@ class TestReplayStartProdRefusal:
              patch("backend.shared.helpers.utils.is_enabled", return_value=False), \
              patch("backend.shared.helpers.utils.resolved_deploy_branch", return_value="workshop"):
             with pytest.raises(RuntimeError, match="Replay is disabled"):
-                drv.start(symbols=["NIFTY"], date_from=None, date_to=None)
+                await drv.start(symbols=["NIFTY"], date_from=None, date_to=None)
 
-    def test_dev_enabled_true_proceeds_past_the_gate(self):
+    @pytest.mark.asyncio
+    async def test_dev_enabled_true_proceeds_past_the_gate(self):
         """Regression: on dev with the capability flag on, execution
         reaches PAST the (unchanged) is_enabled() gate into the
         pre-existing logic below it — proven here via the pre-existing
@@ -162,7 +166,7 @@ class TestReplayStartProdRefusal:
         with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
              patch("backend.shared.helpers.utils.is_enabled", return_value=True):
             with pytest.raises(RuntimeError, match="already running"):
-                drv.start(symbols=["NIFTY"], date_from=None, date_to=None)
+                await drv.start(symbols=["NIFTY"], date_from=None, date_to=None)
 
 
 # ---------------------------------------------------------------------------
@@ -702,7 +706,7 @@ class TestReplayStopFinalizesStaleOpenOrders:
             patch("backend.api.routes.orders._postback_broadcast_fanout", MagicMock()),
             patch("backend.shared.helpers.utils.mask_account", return_value="ZG####"),
         ):
-            drv.stop()
+            await drv.stop()
             pending = list(drv._paper._pending_updates)
             if pending:
                 await asyncio.gather(*pending)
@@ -733,7 +737,7 @@ class TestReplayStopFinalizesStaleOpenOrders:
             assert source == "replay_stop"
 
         with patch.object(drv._paper, "_safe_update_algo_order_cancel", _fake_safe_update_cancel):
-            drv.stop()
+            await drv.stop()
             pending = list(drv._paper._pending_updates)
             if pending:
                 await asyncio.gather(*pending)
@@ -746,18 +750,19 @@ class TestReplayStopFinalizesStaleOpenOrders:
         drv._paper._open_orders = []
 
         with patch("backend.api.database.async_session") as mock_async_session:
-            drv.stop()
+            await drv.stop()
             await asyncio.sleep(0.01)
             mock_async_session.assert_not_called()
 
-    def test_stop_when_paper_is_none_does_not_crash(self):
+    @pytest.mark.asyncio
+    async def test_stop_when_paper_is_none_does_not_crash(self):
         """Defensive guard: __init__ leaves self._paper as None until
         start() runs, so stop() must tolerate being called first."""
         from backend.api.algo.replay.driver import ReplayDriver
 
         drv = ReplayDriver()
         assert drv._paper is None
-        snap = drv.stop()  # must not raise
+        snap = await drv.stop()  # must not raise
         assert snap["active"] is False
 
     def test_finalize_reuses_cancel_paper_order_mechanism(self):

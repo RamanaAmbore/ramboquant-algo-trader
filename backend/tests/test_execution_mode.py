@@ -317,7 +317,7 @@ class TestSetMode:
             cache[key] = "true" if value else "false"
 
         reload_cache_mock = AsyncMock()
-        stop_drivers_mock = MagicMock()
+        stop_drivers_mock = AsyncMock()
         rehydrate_mock = AsyncMock()
         inactive_drv = _make_inactive_driver()
 
@@ -414,7 +414,7 @@ class TestSetModeLiveRefactorRegression:
 
         order_tracker = MagicMock()
         set_bool_mock = AsyncMock(side_effect=order_tracker.set_bool)
-        stop_drivers_mock = MagicMock(side_effect=order_tracker.stop_drivers)
+        stop_drivers_mock = AsyncMock(side_effect=order_tracker.stop_drivers)
         reload_cache_mock = AsyncMock()
 
         controller = ExecutionController.__new__(ExecutionController)

@@ -109,7 +109,39 @@ class ReplayDriver:
         self._quote_source = None
         self._loop_task: Optional[asyncio.Task] = None
 
-    def start(
+        # Sprint 14 (D3) — system-wide sim/replay session-ownership lock.
+        # The exact raw JSON string `acquire_mode_session()` wrote when
+        # THIS driver last acquired it. `None` when no session is held.
+        # Released via an exact-match CAS
+        # (`release_mode_session(expected_value=...)`), never a bare
+        # mode-match release, so a stop() racing a brand-new acquire from
+        # a different caller can never clear the wrong session.
+        self._session_value: Optional[str] = None
+
+    async def _rd_acquire_session_or_raise(
+        self, user: "str | None", role: "str | None", *, force: bool,
+    ) -> None:
+        """Acquire the system-wide sim/replay session lock for
+        mode='replay'. Lets `ModeSessionConflict` propagate — the route
+        layer maps it to HTTP 409."""
+        from backend.api.routes.execution import acquire_mode_session
+        session = await acquire_mode_session(user, role, "replay", force=force)
+        self._session_value = session.get("_raw_value")
+
+    async def _rd_release_own_session(self) -> None:
+        """Best-effort release of a session THIS driver holds. Never
+        raises."""
+        if self._session_value is None:
+            return
+        from backend.api.routes.execution import release_mode_session
+        value = self._session_value
+        self._session_value = None
+        try:
+            await release_mode_session(expected_value=value, mode="replay")
+        except Exception as e:
+            logger.error(f"[REPLAY] session release failed: {e}")
+
+    async def start(
         self,
         symbols: list[str],
         date_from: date,
@@ -118,10 +150,20 @@ class ReplayDriver:
         rate_ms: int = 100,
         agent_ids: Optional[list[int]] = None,
         spread_pct: float = 0.10,
+        *,
+        force: bool = False,
+        user: "str | None" = None,
+        role: "str | None" = None,
     ) -> dict:
         """
         Fetch historical data and kick off the replay loop.
         Raises on bad input or if already active.
+
+        Sprint 14 (D3) — acquires the system-wide sim/replay
+        session-ownership lock before mutating any state, raising
+        `ModeSessionConflict` (propagated as-is) when another sim/replay
+        session is already active, unless `force=True` and
+        `role == "admin"`.
         """
         from backend.shared.helpers.utils import is_enabled, is_prod_branch
 
@@ -160,58 +202,73 @@ class ReplayDriver:
         if (date_to - date_from).days > max_days:
             raise ValueError(f"Date range exceeds {max_days} days.")
 
-        # Reset state
-        self.active = True
-        self.started_at = datetime.now().isoformat(timespec="seconds")
-        self.tick_index = 0
-        self.date_from = date_from
-        self.date_to = date_to
-        self.interval = interval
-        self.rate_ms = max(10, rate_ms)
-        self.agent_ids = agent_ids
-        self._results = []
-        self._tick_log = deque(maxlen=TICK_LOG_LIMIT)
-        self._price_history = {}
-        self._candles = {}
-        self._candle_idx = {}
+        await self._rd_acquire_session_or_raise(user, role, force=force)
 
-        # Fetch historical data
-        self._fetch_all_history(symbols, date_from, date_to, interval)
-
-        if not self._candles:
-            self.active = False
-            raise RuntimeError("No historical data found for the given symbols/dates.")
-
-        # Total ticks = max candle count across symbols
-        self.total_ticks = max(len(c) for c in self._candles.values())
-
-        # Initialize quote source and paper engine
-        from backend.api.algo.quote.historical import HistoricalQuoteSource
-        from backend.api.algo.paper import PaperTradeEngine
-
-        self._quote_source = HistoricalQuoteSource(spread_pct=spread_pct)
-        self._paper = PaperTradeEngine(
-            quote_source=self._quote_source,
-            label="replay",
-        )
-
-        # Start the async loop
         try:
-            loop = asyncio.get_running_loop()
-            self._loop_task = loop.create_task(self._run_loop())
-        except RuntimeError:
-            pass
+            # Reset state
+            self.active = True
+            self.started_at = datetime.now().isoformat(timespec="seconds")
+            self.tick_index = 0
+            self.date_from = date_from
+            self.date_to = date_to
+            self.interval = interval
+            self.rate_ms = max(10, rate_ms)
+            self.agent_ids = agent_ids
+            self._results = []
+            self._tick_log = deque(maxlen=TICK_LOG_LIMIT)
+            self._price_history = {}
+            self._candles = {}
+            self._candle_idx = {}
 
-        logger.info(
-            f"[REPLAY] Started: {len(symbols)} symbols, "
-            f"{date_from} → {date_to}, {self.total_ticks} ticks, "
-            f"rate={rate_ms}ms, interval={interval}"
-        )
+            # Fetch historical data
+            self._fetch_all_history(symbols, date_from, date_to, interval)
 
-        return self.snapshot()
+            if not self._candles:
+                self.active = False
+                raise RuntimeError("No historical data found for the given symbols/dates.")
 
-    def stop(self) -> dict:
-        """Stop the replay and return final results."""
+            # Total ticks = max candle count across symbols
+            self.total_ticks = max(len(c) for c in self._candles.values())
+
+            # Initialize quote source and paper engine
+            from backend.api.algo.quote.historical import HistoricalQuoteSource
+            from backend.api.algo.paper import PaperTradeEngine
+
+            self._quote_source = HistoricalQuoteSource(spread_pct=spread_pct)
+            self._paper = PaperTradeEngine(
+                quote_source=self._quote_source,
+                label="replay",
+            )
+
+            # Start the async loop
+            try:
+                loop = asyncio.get_running_loop()
+                self._loop_task = loop.create_task(self._run_loop())
+            except RuntimeError:
+                pass
+
+            logger.info(
+                f"[REPLAY] Started: {len(symbols)} symbols, "
+                f"{date_from} → {date_to}, {self.total_ticks} ticks, "
+                f"rate={rate_ms}ms, interval={interval}"
+            )
+
+            return self.snapshot()
+        except Exception:
+            # A failure after the session was acquired (no historical
+            # data found, etc.) must not leave the system-wide lock held
+            # by a run that never actually started.
+            await self._rd_release_own_session()
+            raise
+
+    async def stop(self) -> dict:
+        """Stop the replay and return final results.
+
+        Sprint 14 (D3) — became `async` to release the system-wide
+        sim/replay session lock. Idempotent alongside `_run_loop()`'s own
+        `finally:` release (natural completion / auto-stop) — whichever
+        runs first wins the exact-match CAS, the other is a safe no-op.
+        """
         if self._loop_task and not self._loop_task.done():
             self._loop_task.cancel()
         self.active = False
@@ -223,6 +280,7 @@ class ReplayDriver:
         # `start()` runs, so `stop()` can in principle be called first.
         if self._paper is not None:
             self._finalize_stale_open_orders()
+        await self._rd_release_own_session()
         logger.info(f"[REPLAY] Stopped at tick {self.tick_index}/{self.total_ticks}")
         return self.snapshot()
 
@@ -356,6 +414,18 @@ class ReplayDriver:
             logger.error(f"[REPLAY] Loop error: {e}")
         finally:
             self.active = False
+            # Sprint 14 (D3) — natural completion (ticks exhausted) and
+            # the auto-stop `break` above both end the replay WITHOUT
+            # going through `stop()`. Release here so a replay that
+            # finishes on its own doesn't hold the system-wide lock
+            # forever. Idempotent alongside an external `stop()`'s own
+            # release (exact-match CAS — whichever runs first wins, the
+            # other is a safe no-op since `self._session_value` is
+            # cleared by whichever side actually released it).
+            try:
+                await self._rd_release_own_session()
+            except Exception as e:
+                logger.error(f"[REPLAY] session release in _run_loop failed: {e}")
             logger.info(
                 f"[REPLAY] Complete: {self.tick_index}/{self.total_ticks} ticks, "
                 f"{len(self._results)} agent fires"

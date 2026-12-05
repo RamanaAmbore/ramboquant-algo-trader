@@ -818,6 +818,24 @@ def _seed_execution_flags(session: "Any", existing_by_key: dict) -> None:
                 "Owned by /api/admin/execution/mode."
             ),
         ))
+    if "execution.active_session" not in existing_by_key:
+        session.add(Setting(
+            category="execution",
+            key="execution.active_session",
+            value_type="string",
+            value="",
+            default_value="",
+            description=(
+                "Sprint 14 (D3) — system-wide sim/replay session ownership "
+                "lock. Empty string = free. Occupied value is a JSON blob "
+                "{mode, owner, owner_role, started_at, boot_id} written "
+                "only by acquire_mode_session()/release_mode_session() in "
+                "backend/api/routes/execution.py. Direct PATCH of this key "
+                "via /api/admin/settings is refused (settings.py denylist) "
+                "— it is owned exclusively by the session-acquire/release "
+                "mechanism, never the generic settings editor."
+            ),
+        ))
 
 
 _OWNED_OUTSIDE_SEEDS_PREFIXES = (

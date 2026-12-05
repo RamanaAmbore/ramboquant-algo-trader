@@ -75,7 +75,7 @@ from backend.api.routes.pnl import PnLController
 from backend.api.routes.simulator import SimulatorController
 from backend.api.routes.replay import ReplayController
 from backend.api.routes.live import LiveController
-from backend.api.routes.execution import ExecutionController
+from backend.api.routes.execution import ExecutionController, release_stale_sessions_on_boot
 from backend.api.routes.logs import LogsController
 from backend.api.routes.messages import MessagesController
 from backend.api.routes.metrics import MetricsController
@@ -825,7 +825,7 @@ app = Litestar(
     cors_config=cors_config,
     openapi_config=openapi_config,
     compression_config=compression_config,
-    on_startup=[init_db, _rebuild_broker_connections, seed_hedge_proxies, exchange_clock_seed_and_warm, _start_kite_ticker, bg_startup, _start_write_queue, _start_event_queues, _start_log_store, _seed_event_agents, *_perf_on_startup],
+    on_startup=[init_db, release_stale_sessions_on_boot, _rebuild_broker_connections, seed_hedge_proxies, exchange_clock_seed_and_warm, _start_kite_ticker, bg_startup, _start_write_queue, _start_event_queues, _start_log_store, _seed_event_agents, *_perf_on_startup],
     on_shutdown=[bg_shutdown, _stop_kite_ticker, _stop_write_queue, _stop_event_queues, _stop_log_store, *_perf_on_shutdown],
     before_request=_log_visitor,
     # Audit middleware — writes one audit_log row per mutating

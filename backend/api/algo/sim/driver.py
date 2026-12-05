@@ -571,6 +571,23 @@ class SimDriver:
         self.market_state_preset: str = "mid_session"
         self._task: Optional[asyncio.Task] = None
 
+        # Sprint 14 (D3) — system-wide sim/replay session-ownership lock.
+        # The exact raw JSON string `acquire_mode_session()` wrote when
+        # THIS driver instance last acquired the lock (either from a
+        # plain `start()` call, or once from `start_run()` for the whole
+        # multi-iteration run). `None` whenever no session is held by
+        # this driver. Released via an exact-match CAS
+        # (`release_mode_session(expected_value=...)`), never a bare
+        # mode-match release, so a stop() racing a brand-new acquire from
+        # a different caller can never clear the wrong session. See
+        # `_internal_stop()` / `_check_auto_complete()` / `_run_loop()`'s
+        # crash handler / `_iteration_scheduler()`'s `finally:` for the
+        # release call sites, all gated on `not self._run_active` so a
+        # per-iteration `_internal_stop()` inside a multi-iteration run
+        # never releases the session the SCHEDULER (not the iteration)
+        # owns.
+        self._session_value: Optional[str] = None
+
         # Running per-symbol state. Holdings is deliberately unused (empty
         # forever) — positions-only sim. Kept here so `dataframes()` can
         # still return a valid empty sum_holdings frame.
@@ -1106,7 +1123,33 @@ class SimDriver:
         self._sd_apply_custom_and_filter(custom_positions, symbol_filter)
         self._sd_autoload_or_raise(seed_mode, scen)
 
-    def start(self, scenario_slug: str, rate_ms: int = 2000,
+    async def _sd_acquire_session_or_raise(
+        self, user: str | None, role: str | None, *, force: bool,
+    ) -> None:
+        """Acquire the system-wide sim/replay session lock for mode='sim'
+        and stash the exact raw value on `self._session_value` for an
+        exact-match release later. Lets `ModeSessionConflict` propagate —
+        callers map it to HTTP 409."""
+        from backend.api.routes.execution import acquire_mode_session
+        session = await acquire_mode_session(user, role, "sim", force=force)
+        self._session_value = session.get("_raw_value")
+
+    async def _sd_release_own_session(self) -> None:
+        """Best-effort release of a session THIS call acquired. Never
+        raises — a release failure here must never mask the real
+        exception already in flight (used from `start()`'s except
+        clause) or crash a background teardown path."""
+        if self._session_value is None:
+            return
+        from backend.api.routes.execution import release_mode_session
+        value = self._session_value
+        self._session_value = None
+        try:
+            await release_mode_session(expected_value=value, mode="sim")
+        except Exception as e:
+            logger.error(f"[SIM] session release failed: {e}")
+
+    async def start(self, scenario_slug: str, rate_ms: int = 2000,
               *, seed_mode: str = "scripted",
               only_agent_ids: list[int] | None = None,
               positions_every_n_ticks: int | None = None,
@@ -1124,85 +1167,118 @@ class SimDriver:
               accounts: list[str] | None = None,
               record_mode: bool = False,
               recording_label: str | None = None,
-              recording_owner_user_id: int | None = None) -> dict:
+              recording_owner_user_id: int | None = None,
+              force: bool = False,
+              user: str | None = None,
+              role: str | None = None,
+              _session_held: bool = False) -> dict:
         """
         Start the sim against a named scenario from scenarios.yaml, or an
         `inline_scenario` dict (same shape) built at call time by the
         synthesiser. Inline scenarios do not live in the YAML catalog —
         useful for per-agent auto-generated tests.
+
+        Sprint 14 (D3) — acquires the system-wide sim/replay
+        session-ownership lock before mutating any state, raising
+        `ModeSessionConflict` (propagated as-is; the route layer maps it
+        to HTTP 409) when another sim/replay session is already active,
+        unless `force=True` and `role == "admin"`.
+
+        `_session_held=True` is for `_iteration_scheduler()`'s own
+        per-iteration calls ONLY — `start_run()` acquires the session
+        ONCE for the whole multi-iteration run, so each individual
+        iteration's `start()` call must skip acquiring (and must never
+        release it on that iteration's own end either — see
+        `_internal_stop()` / `_check_auto_complete()` / `_run_loop()`'s
+        crash handler, all gated on `not self._run_active`).
         """
         assert_enabled()
         if self.active:
             raise SimGuardError("Sim is already running — stop it first.")
-        if inline_scenario is not None:
-            scen = inline_scenario
-            scenario_slug = scen.get("slug") or scenario_slug
-        else:
-            scen = get_scenario(scenario_slug)
-            if not scen:
-                raise SimGuardError(f"Unknown scenario '{scenario_slug}'")
-            # Realism check — non-inline scenarios are YAML-authored
-            # and should drive market change via underlying_* moves so
-            # derivatives reprice coherently off spot via BS. Direct-LTP
-            # primitives (pct/abs/random_walk/target_pnl) on positions
-            # scopes bypass the spot path and produce unrealistic option
-            # ticks. The synthesizer (inline_scenario != None) is exempt
-            # because it deliberately uses target_pnl to force agent
-            # thresholds. Soft warning only — operator may still want
-            # to run the scenario for ad-hoc testing.
-            _warn_unrealistic_moves(scen, scenario_slug)
 
-        scen = self._start_normalise_scenario(
-            scen, pct_overrides, walk_drift, walk_vol, walk_seed
-        )
+        acquired_here = False
+        if not _session_held:
+            await self._sd_acquire_session_or_raise(user, role, force=force)
+            acquired_here = True
 
-        self.scenario_slug = scenario_slug
-        self.scenario      = scen
-        self.seed_mode     = seed_mode
-        self._paper.reset()
+        try:
+            if inline_scenario is not None:
+                scen = inline_scenario
+                scenario_slug = scen.get("slug") or scenario_slug
+            else:
+                scen = get_scenario(scenario_slug)
+                if not scen:
+                    raise SimGuardError(f"Unknown scenario '{scenario_slug}'")
+                # Realism check — non-inline scenarios are YAML-authored
+                # and should drive market change via underlying_* moves so
+                # derivatives reprice coherently off spot via BS. Direct-LTP
+                # primitives (pct/abs/random_walk/target_pnl) on positions
+                # scopes bypass the spot path and produce unrealistic option
+                # ticks. The synthesizer (inline_scenario != None) is exempt
+                # because it deliberately uses target_pnl to force agent
+                # thresholds. Soft warning only — operator may still want
+                # to run the scenario for ad-hoc testing.
+                _warn_unrealistic_moves(scen, scenario_slug)
 
-        # Resolve run params first — recording setup reads self.started_at
-        # and self.rate_ms which are set here.
-        self._start_resolve_run_params(
-            scen, rate_ms, positions_every_n_ticks, spread_pct,
-            market_state_override, chase_max_attempts,
-            only_agent_ids, inputs, accounts,
-        )
-        self._start_init_recording(
-            record_mode, recording_label, recording_owner_user_id,
-            scenario_slug, seed_mode,
-        )
-        self._start_seed_state(seed_mode, scen, custom_positions, symbol_filter)
+            scen = self._start_normalise_scenario(
+                scen, pct_overrides, walk_drift, walk_vol, walk_seed
+            )
 
-        rng_seed = scen.get("seed")
-        self._rng = random.Random(rng_seed) if rng_seed is not None else random.Random()
+            self.scenario_slug = scenario_slug
+            self.scenario      = scen
+            self.seed_mode     = seed_mode
+            self._paper.reset()
 
-        self._tick_log.clear()
-        # Wipe price history so each sim run gets a clean chart. The chart
-        # panel keys on (mode, symbol) so a fresh start should look fresh.
-        self._price_history.clear()
-        self._underlying_history.clear()
-        # Detect derivatives in the seeded book, resolve each underlying's
-        # spot, and calibrate per-option IV against current LTP. Done before
-        # the run loop starts so the very first underlying_pct move re-prices
-        # everything correctly. Failures are logged but don't block start —
-        # a non-derivative book just leaves these dicts empty.
-        self._seed_derivatives(scen)
-        self._record_tick(
-            kind="started", moves=[], changes=[],
-            note=(f"{scenario_slug} · seed={self.seed_mode} · "
-                  f"{len(self._holdings_rows)} holdings · "
-                  f"{len(self._positions_rows)} positions"),
-        )
-        self.active = True
-        logger.warning(
-            f"[SIM] Started scenario={scenario_slug} seed={self.seed_mode} "
-            f"rate={self.rate_ms}ms agents={self.only_agent_ids or 'all'}"
-        )
-        self._task = asyncio.create_task(self._run_loop(), name="sim-driver")
-        return self.snapshot()
+            # Resolve run params first — recording setup reads self.started_at
+            # and self.rate_ms which are set here.
+            self._start_resolve_run_params(
+                scen, rate_ms, positions_every_n_ticks, spread_pct,
+                market_state_override, chase_max_attempts,
+                only_agent_ids, inputs, accounts,
+            )
+            self._start_init_recording(
+                record_mode, recording_label, recording_owner_user_id,
+                scenario_slug, seed_mode,
+            )
+            self._start_seed_state(seed_mode, scen, custom_positions, symbol_filter)
 
-    def stop(self) -> dict:
+            rng_seed = scen.get("seed")
+            self._rng = random.Random(rng_seed) if rng_seed is not None else random.Random()
+
+            self._tick_log.clear()
+            # Wipe price history so each sim run gets a clean chart. The chart
+            # panel keys on (mode, symbol) so a fresh start should look fresh.
+            self._price_history.clear()
+            self._underlying_history.clear()
+            # Detect derivatives in the seeded book, resolve each underlying's
+            # spot, and calibrate per-option IV against current LTP. Done before
+            # the run loop starts so the very first underlying_pct move re-prices
+            # everything correctly. Failures are logged but don't block start —
+            # a non-derivative book just leaves these dicts empty.
+            self._seed_derivatives(scen)
+            self._record_tick(
+                kind="started", moves=[], changes=[],
+                note=(f"{scenario_slug} · seed={self.seed_mode} · "
+                      f"{len(self._holdings_rows)} holdings · "
+                      f"{len(self._positions_rows)} positions"),
+            )
+            self.active = True
+            logger.warning(
+                f"[SIM] Started scenario={scenario_slug} seed={self.seed_mode} "
+                f"rate={self.rate_ms}ms agents={self.only_agent_ids or 'all'}"
+            )
+            self._task = asyncio.create_task(self._run_loop(), name="sim-driver")
+            return self.snapshot()
+        except Exception:
+            # A failure after the session was acquired (SimGuardError from
+            # an unknown scenario, an autoload failure in
+            # _sd_autoload_or_raise, etc.) must not leave the system-wide
+            # lock held by a run that never actually started.
+            if acquired_here:
+                await self._sd_release_own_session()
+            raise
+
+    async def stop(self) -> dict:
         """
         EXTERNAL stop — invoked by `/api/simulator/stop`. Cancels the
         in-flight iteration AND the iteration scheduler so remaining
@@ -1211,6 +1287,14 @@ class SimDriver:
         Internal end-of-iteration stops (book empty, time_limit) go
         through `_internal_stop()` instead — they keep the scheduler
         alive so it can roll over to the next iteration.
+
+        Sprint 14 (D3) — became `async` to release the system-wide
+        sim/replay session lock. `self._run_active` is flipped False
+        BELOW, before `_internal_stop()` runs, so `_internal_stop()`'s
+        own `not self._run_active` release gate correctly fires here
+        even for a multi-iteration run (the scheduler owns the session
+        across iterations, but an external Stop ends the WHOLE run, not
+        just the current iteration).
         """
         if not self.active and not self._run_active:
             return self.snapshot()
@@ -1222,7 +1306,7 @@ class SimDriver:
             self._scheduler_task.cancel()
             self._scheduler_task = None
             self._run_active = False
-        return self._internal_stop()
+        return await self._internal_stop()
 
     def _sd_finalize_stale_open_orders(self) -> list[dict]:
         """Force-finalize every paper order still OPEN when a sim run
@@ -1335,7 +1419,7 @@ class SimDriver:
             logger.debug(f"[SIM] kick_performance failed: {exc}")
         return stale_open_orders
 
-    def _internal_stop(self) -> dict:
+    async def _internal_stop(self) -> dict:
         """
         Per-iteration shutdown. Called from `_run_loop` when an
         auto-stop condition trips (book empty / time_limit / global
@@ -1343,6 +1427,16 @@ class SimDriver:
         is cancelled. Does NOT touch the scheduler — the scheduler
         observes `self.active == False` and rolls over to the next
         iteration.
+
+        Sprint 14 (D3) — became `async` so it can release the
+        system-wide sim/replay session lock. Releases ONLY when
+        `not self._run_active` — during a multi-iteration run (started
+        via `start_run()`) `_run_active` stays True across every
+        iteration boundary, and the session is owned by the SCHEDULER
+        for the whole run, not by any one iteration's own
+        `start()`/`_internal_stop()` pair. `stop()` (external, ends the
+        whole run) flips `_run_active` False BEFORE calling this, so the
+        release still happens correctly there.
         """
         if not self.active:
             return self.snapshot()
@@ -1353,6 +1447,8 @@ class SimDriver:
         self._finalize_iteration(
             "stopped", f"Stopped after {self.tick_index} ticks",
         )
+        if not self._run_active:
+            await self._sd_release_own_session()
         logger.warning(f"[SIM] Stopped after {self.tick_index} ticks")
         return self.snapshot()
 
@@ -1414,13 +1510,21 @@ class SimDriver:
         self._apply_next_tick()
         return self.snapshot()
 
-    def _sd_check_global_cap(self, auto_stop: Any) -> bool:
-        """Return True (and stop) if the global wall-clock cap has been hit."""
+    async def _sd_check_global_cap(self, auto_stop: Any) -> bool:
+        """Return True (and stop) if the global wall-clock cap has been hit.
+
+        Sprint 14 (D3) — became `async` (was sync) purely so it can
+        `await self._internal_stop()`, which itself became `async` to
+        release the session lock. Its only caller, `_run_loop()`, is
+        already `async` and already awaits its sibling
+        `_sd_check_iteration_cap()` the same way, so this is a small,
+        contained change.
+        """
         if datetime.now() - self.started_at > auto_stop:
             logger.warning(f"[SIM] Auto-stop after {auto_stop}")
             if not self.iteration_end_reason:
                 self.iteration_end_reason = "auto_stop"
-            self._internal_stop()
+            await self._internal_stop()
             return True
         return False
 
@@ -1437,8 +1541,26 @@ class SimDriver:
                 await self._force_close_open_positions("iteration time_limit")
             except Exception as e:
                 logger.error(f"[SIM] force-close failed: {e}")
-        self._internal_stop()
+        await self._internal_stop()
         return True
+
+    async def _sd_release_session_on_natural_end(self) -> None:
+        """Release the session-ownership lock for a sim that ended
+        WITHOUT going through `_internal_stop()` — natural completion
+        (`_check_auto_complete`) or a loop crash (this method's own
+        caller, `_run_loop`'s except block). Both of those set
+        `self.active = False` and call `_finalize_iteration()` directly,
+        bypassing `_internal_stop()` entirely, so without this helper a
+        naturally-completed or crashed sim would hold the system-wide
+        lock forever within that process's lifetime (the stale-session
+        boot recovery only helps across a RESTART, not within one).
+
+        Same `not self._run_active` gate as `_internal_stop()` — a
+        mid-run iteration ending this way must not release the session
+        the scheduler still owns for the rest of the multi-iteration run.
+        """
+        if not self._run_active:
+            await self._sd_release_own_session()
 
     async def _run_loop(self) -> None:
         """Async loop driving the scenario at `rate_ms` cadence.
@@ -1450,7 +1572,7 @@ class SimDriver:
         try:
             auto_stop = _auto_stop_after()
             while self.active:
-                if self._sd_check_global_cap(auto_stop):
+                if await self._sd_check_global_cap(auto_stop):
                     return
                 if await self._sd_check_iteration_cap():
                     return
@@ -1491,6 +1613,17 @@ class SimDriver:
                 except Exception as finalize_exc:
                     logger.error(
                         f"[SIM] finalize-on-crash itself failed: {finalize_exc}"
+                    )
+                # Sprint 14 (D3) — _check_auto_complete already finalized
+                # a flow that takes the already_finalized branch above, so
+                # the release there (see _check_auto_complete itself) is
+                # the one that fires. This branch covers the genuine crash
+                # case, which never goes through _internal_stop().
+                try:
+                    await self._sd_release_session_on_natural_end()
+                except Exception as rel_exc:
+                    logger.error(
+                        f"[SIM] session release on crash failed: {rel_exc}"
                     )
 
     @staticmethod
@@ -1609,6 +1742,18 @@ class SimDriver:
         assert_enabled()
         self._sd_validate_run_params(iterations, regimes)
         plan = self._sd_build_iter_plan(iterations, regimes, seed)
+
+        # Sprint 14 (D3) — acquire the session ONCE for the whole
+        # multi-iteration run, before `_run_active` flips True. Each
+        # individual iteration's own `self.start(..., _session_held=True)`
+        # call below (in `_iteration_scheduler()`) skips acquiring.
+        # Anonymous (user=None, role=None) — `start_run()` is not one of
+        # this sprint's route-wiring targets (`/api/simulator/start` and
+        # `/api/replay/start`/`/stop`), so no caller identity is threaded
+        # in here; mutual exclusion is still fully enforced, only
+        # attribution is anonymous for a batch run. See the Sprint 14
+        # handback report for this design decision.
+        await self._sd_acquire_session_or_raise(None, None, force=False)
 
         self._run_active = True
         self.parent_run_id = None
@@ -2743,6 +2888,18 @@ class SimDriver:
             "completed",
             "Simulation complete — no positions left to simulate.",
         )
+        # Sprint 14 (D3) — this method is sync and never goes through
+        # _internal_stop(), so without this the session-ownership lock
+        # would be held forever (within this process's lifetime) once a
+        # sim naturally runs out of positions to simulate. Fire-and-forget
+        # via asyncio.create_task — same convention _finalize_iteration()
+        # already uses just above for _flush_recording(). Gated the same
+        # way _internal_stop() is: never release mid-multi-iteration-run.
+        if not self._run_active and self._session_value is not None:
+            try:
+                asyncio.create_task(self._sd_release_own_session())
+            except Exception as e:
+                logger.debug(f"[SIM] could not schedule session release: {e}")
 
     def _change(self, section: str, row: dict, prev: float, new: float,
                 *, reason: str) -> dict:

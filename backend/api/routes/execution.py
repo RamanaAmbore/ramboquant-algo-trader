@@ -16,6 +16,11 @@ live-only; Sprint 8 moved shadow to dev-only — see `_DEV_MODES` /
 
 from __future__ import annotations
 
+import asyncio
+import json
+import uuid
+from datetime import datetime, timezone
+
 import msgspec
 from litestar import Controller, get, post
 from litestar.exceptions import HTTPException
@@ -24,6 +29,323 @@ from backend.api.auth_guard import admin_guard
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
+
+# ═════════════════════════════════════════════════════════════════════════
+#  Sprint 14 (D3) — system-wide sim/replay session ownership
+# ═════════════════════════════════════════════════════════════════════════
+#
+# Only ONE non-live session (sim OR replay) may be active system-wide at a
+# time. Backed by the `execution.active_session` settings row (seeded "" =
+# free in `backend/shared/helpers/settings.py:_seed_execution_flags`).
+# Occupied value is a JSON blob: {mode, owner, owner_role, started_at,
+# boot_id}.
+#
+# `SimDriver` (backend/api/algo/sim/driver.py) and `ReplayDriver`
+# (backend/api/algo/replay/driver.py) are the only two engines this applies
+# to. It does NOT apply to `SimReplayDriver`
+# (backend/api/algo/sim/replay_driver.py) — a wholly different feature
+# (recorded sim-scenario playback alongside a live sim run) with its own
+# routes under SimulatorController's `/replay/*` sub-paths. Do not wire
+# session ownership into that class.
+#
+# Paper/shadow are Sprint 15's scope — this module intentionally does NOT
+# call acquire/release from `set_mode()`'s paper/shadow branches. The
+# primitives below are built generally enough that Sprint 15 can reuse
+# them unchanged.
+#
+# NOTE on the in-process settings cache (`_CACHE` in
+# backend/shared/helpers/settings.py): this module deliberately never
+# touches it. `_CACHE` only backs `get_bool/get_int/get_float/get_string()`
+# reads; nothing in this mechanism (or anywhere else) reads
+# `execution.active_session` through that path — every reader goes through
+# `current_mode_session()`/`_cas_acquire()`'s own fresh, uncached DB read.
+# Reaching into settings.py's private `_CACHE` here would add a fragile
+# cross-module dependency for zero functional benefit.
+
+# Process-boot identifier — generated once at import time. Used by
+# `release_stale_sessions_on_boot()` to distinguish "this process's own
+# live session" from a session row left behind by a crashed/restarted
+# process (sim/replay drivers are purely in-memory, so a session whose
+# `boot_id` doesn't match THIS process's own boot can never still be
+# legitimately running).
+BOOT_ID = str(uuid.uuid4())
+
+_SESSION_KEY = "execution.active_session"
+
+# Belt-and-braces same-process serialization. The REAL cross-process /
+# cross-worker safety net is the atomic `UPDATE ... WHERE value=''` in
+# `_cas_acquire()` below — Postgres re-evaluates an UPDATE's WHERE clause
+# against the latest committed row before applying it, which gives correct
+# compare-and-set semantics with no extra locking. This lock only protects
+# against two coroutines racing inside the SAME process/worker (e.g. two
+# almost-simultaneous requests hitting the same uvicorn worker).
+_SESSION_LOCK = asyncio.Lock()
+
+
+class ModeSessionConflict(Exception):
+    """Raised by `acquire_mode_session()`/`_cas_acquire()` when the
+    sim/replay session is already held by someone else and the caller
+    didn't pass a valid admin `force=True`.
+
+    Deliberately subclasses plain `Exception` — NOT `RuntimeError`,
+    `ValueError`, or `SimGuardError` (the pre-existing sim-driver
+    precondition-failure exception). Several route handlers already map
+    `RuntimeError`/`ValueError`/`SimGuardError` to HTTP 400; if this
+    subclassed any of those, the 409 this exception is meant to produce
+    would be silently swallowed into a 400. Route handlers must add an
+    explicit `except ModeSessionConflict` branch.
+    """
+
+    def __init__(
+        self, *, owner: "str | None", mode: "str | None",
+        started_at: "str | None", owner_role: "str | None" = None,
+    ) -> None:
+        self.owner = owner
+        self.mode = mode
+        self.started_at = started_at
+        self.owner_role = owner_role
+        super().__init__(f"{mode} session owned by {owner} since {started_at}")
+
+
+def _session_dict(
+    mode: str, user: "str | None", role: "str | None",
+    *, boot_id: "str | None" = None, started_at: "str | None" = None,
+) -> dict:
+    return {
+        "mode": mode,
+        "owner": user,
+        "owner_role": role,
+        "started_at": started_at or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "boot_id": boot_id if boot_id is not None else BOOT_ID,
+    }
+
+
+def _parse_session_value(raw: "str | None") -> "dict | None":
+    """Parse the stored JSON string. Never raises — malformed/absent/
+    non-dict input returns None (treated as "no session"), so a corrupt
+    row can never make sim/replay permanently unusable."""
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError) as e:
+        logger.warning(
+            f"[execution] corrupt {_SESSION_KEY!r} value, treating as free: {e}"
+        )
+        return None
+    if not isinstance(parsed, dict):
+        logger.warning(
+            f"[execution] {_SESSION_KEY!r} value is not a JSON object, "
+            f"treating as free"
+        )
+        return None
+    return parsed
+
+
+async def _cas_acquire(
+    mode: str, user: "str | None", role: "str | None", *, force: bool = False,
+) -> dict:
+    """Lock-free, pure-DB compare-and-set acquire.
+
+    Exposed as its own function (rather than inlined into
+    `acquire_mode_session`) specifically so a concurrency test can prove
+    real cross-connection DB atomicity by calling this directly, bypassing
+    the process-local `_SESSION_LOCK` which would otherwise serialize a
+    10-way `asyncio.gather()` and hide a non-atomic implementation.
+
+    Returns the new session dict (plus an internal `_raw_value` key — the
+    exact JSON string written, so the caller can release with an
+    exact-match CAS later) on success. Raises `ModeSessionConflict` when
+    occupied and not force-overridden.
+    """
+    from sqlalchemy import select, update
+    from backend.api.database import async_session
+    from backend.api.models import Setting
+
+    new_value_str = json.dumps(_session_dict(mode, user, role))
+
+    async with async_session() as s:
+        stmt = (
+            update(Setting)
+            .where(Setting.key == _SESSION_KEY, Setting.value == "")
+            .values(value=new_value_str)
+        )
+        result = await s.execute(stmt)
+        if result.rowcount > 0:
+            await s.commit()
+            return {**_session_dict(mode, user, role), "_raw_value": new_value_str}
+
+        # Not free (or the row has never been seeded) — read it fresh.
+        row = (await s.execute(
+            select(Setting).where(Setting.key == _SESSION_KEY)
+        )).scalar_one_or_none()
+
+        if row is None:
+            # Row absent entirely — should not happen outside an unseeded
+            # test DB (prod/dev always seed it via _seed_execution_flags
+            # at boot). Insert it directly as occupied; a concurrent
+            # first-ever acquire racing on the same absent row hits the
+            # table's UNIQUE(key) constraint and falls into the except
+            # branch below, correctly failing as a conflict rather than
+            # risking two rows.
+            from backend.api.models import Setting as _Setting
+            s.add(_Setting(
+                category="execution", key=_SESSION_KEY, value_type="string",
+                value=new_value_str, default_value="",
+                description="Session ownership row (see settings.py seed comment).",
+            ))
+            try:
+                await s.commit()
+            except Exception:
+                await s.rollback()
+                raise ModeSessionConflict(owner=None, mode=None, started_at=None)
+            return {**_session_dict(mode, user, role), "_raw_value": new_value_str}
+
+        if force and role == "admin":
+            prior = _parse_session_value(row.value) or {}
+            row.value = new_value_str
+            await s.commit()
+            logger.warning(
+                f"[execution] FORCE takeover of active session — "
+                f"{user!r} (role={role}) is taking the {mode!r} session "
+                f"from {prior.get('owner')!r} "
+                f"(started {prior.get('started_at')!r})"
+            )
+            return {**_session_dict(mode, user, role), "_raw_value": new_value_str}
+
+        parsed = _parse_session_value(row.value)
+        await s.rollback()
+        if parsed is None:
+            raise ModeSessionConflict(owner=None, mode=None, started_at=None)
+        raise ModeSessionConflict(
+            owner=parsed.get("owner"), mode=parsed.get("mode"),
+            started_at=parsed.get("started_at"), owner_role=parsed.get("owner_role"),
+        )
+
+
+async def acquire_mode_session(
+    user: "str | None", role: "str | None", mode: str, *, force: bool = False,
+) -> dict:
+    """Acquire the system-wide sim/replay session lock for `mode`.
+
+    Raises `ModeSessionConflict` when already held, unless `force=True`
+    AND `role == "admin"` (OD-8), in which case the prior session is
+    overwritten unconditionally and a WARNING is logged naming both the
+    taking-over user and the prior owner.
+    """
+    async with _SESSION_LOCK:
+        return await _cas_acquire(mode, user, role, force=force)
+
+
+async def release_mode_session(
+    user: "str | None" = None, *, mode: "str | None" = None,
+    expected_value: "str | None" = None,
+) -> bool:
+    """Release the system-wide sim/replay session lock.
+
+    Never raises — returns False on any no-op/failure, True on an actual
+    release.
+
+    Two release modes:
+      - `expected_value` given (preferred — every driver call site passes
+        this, using the exact `_raw_value` its own `acquire_mode_session()`
+        call returned): an exact-match CAS release. This can never clear a
+        DIFFERENT session that raced in after this caller's own session
+        ended — e.g. replay A's stop() racing replay B's fresh acquire.
+      - `expected_value` omitted, `mode` given: read-then-CAS using the
+        value just read as the exact-match guard (so the tiny window
+        between the read and the CAS still can't clear a session that
+        changed in between) — a session whose stored `mode` doesn't match
+        is left untouched and this returns False.
+    """
+    from sqlalchemy import select, update
+    from backend.api.database import async_session
+    from backend.api.models import Setting
+
+    async with async_session() as s:
+        if expected_value is not None:
+            stmt = (
+                update(Setting)
+                .where(Setting.key == _SESSION_KEY, Setting.value == expected_value)
+                .values(value="")
+            )
+            result = await s.execute(stmt)
+            ok = result.rowcount > 0
+            await s.commit()
+            return ok
+
+        row = (await s.execute(
+            select(Setting).where(Setting.key == _SESSION_KEY)
+        )).scalar_one_or_none()
+        if row is None or not row.value:
+            await s.rollback()
+            return False
+        parsed = _parse_session_value(row.value)
+        if mode is not None and (parsed is None or parsed.get("mode") != mode):
+            await s.rollback()
+            return False
+        stmt = (
+            update(Setting)
+            .where(Setting.key == _SESSION_KEY, Setting.value == row.value)
+            .values(value="")
+        )
+        result = await s.execute(stmt)
+        ok = result.rowcount > 0
+        await s.commit()
+        return ok
+
+
+async def current_mode_session() -> "dict | None":
+    """Fresh (never cached) read of the current session, parsed, or None
+    when empty/absent/malformed."""
+    from sqlalchemy import select
+    from backend.api.database import async_session
+    from backend.api.models import Setting
+
+    async with async_session() as s:
+        row = (await s.execute(
+            select(Setting).where(Setting.key == _SESSION_KEY)
+        )).scalar_one_or_none()
+    if row is None:
+        return None
+    return _parse_session_value(row.value)
+
+
+async def release_stale_sessions_on_boot() -> None:
+    """Boot-time recovery — called from `app.py`'s `on_startup` list,
+    after `init_db` (so the settings row the session lives in has already
+    been seeded).
+
+    A `sim`/`replay` session row whose `boot_id` doesn't match THIS
+    process's own `BOOT_ID` can only be a stale leftover from a
+    crashed/restarted process — both drivers are purely in-memory, so
+    neither can have survived a restart. Such a row is cleared
+    unconditionally.
+
+    A `paper`/`shadow` row (Sprint 15's scope) is left untouched — those
+    modes are settings-backed and CAN legitimately survive a restart per
+    D3's own text. This function does not yet acquire/release for
+    paper/shadow at all (that wiring is Sprint 15's job); it only needs to
+    correctly leave such a row alone, which the `mode not in
+    ("sim", "replay")` check below already does.
+    """
+    session = await current_mode_session()
+    if session is None:
+        return
+    mode = session.get("mode")
+    if mode not in ("sim", "replay"):
+        return
+    if session.get("boot_id") == BOOT_ID:
+        # Structurally near-impossible (a fresh process can't already own
+        # a session at the moment this runs) — kept as a defensive no-op.
+        return
+    released = await release_mode_session(mode=mode)
+    if released:
+        logger.warning(
+            f"[execution] cleared stale {mode!r} session from a previous "
+            f"process on boot (owner={session.get('owner')!r}, "
+            f"started={session.get('started_at')!r})"
+        )
 
 # Navbar dropdown lists ONLY the persistent master-toggle modes
 # (LIVE / PAPER / SHADOW). SIM and REPLAY are transient workspaces —
@@ -214,7 +536,7 @@ class ExecutionController(Controller):
         # (target validated against _PROD_MODES which excludes 'idle').
         if target == "idle":
             updates["execution.dev_active"] = "false"
-            _stop_drivers()
+            await _stop_drivers()
             _stop_ticker_if_running()
 
         elif target == "paper":
@@ -224,7 +546,7 @@ class ExecutionController(Controller):
             if not is_prod:
                 updates["execution.dev_active"] = "true"
             # Stop any running sim/replay.
-            _stop_drivers()
+            await _stop_drivers()
 
         elif target == "shadow":
             updates["execution.paper_trading_mode"] = "false"
@@ -239,7 +561,7 @@ class ExecutionController(Controller):
             # from `_PROD_MODES`).
             if not is_prod:
                 updates["execution.dev_active"] = "true"
-            _stop_drivers()
+            await _stop_drivers()
 
         elif target == "live":
             await reset_to_live_mode(reason="navbar mode chip")
@@ -268,7 +590,7 @@ class ExecutionController(Controller):
             # without this, picking HALT while a sim/replay driver is
             # still running on prod would leave the chip reading
             # SIM/REPLAY instead of HALT.
-            _stop_drivers()
+            await _stop_drivers()
             updates["execution.halt_live_trading"] = "true"
 
         elif target in ("sim", "replay"):
@@ -278,7 +600,7 @@ class ExecutionController(Controller):
             # through the same code paths the live engine uses.
             if not is_prod:
                 updates["execution.dev_active"] = "true"
-            _stop_drivers(exclude=target)
+            await _stop_drivers(exclude=target)
 
         if updates:
             # Upsert — these rows are intentionally not in SEEDS (the seeder
@@ -366,7 +688,7 @@ async def reset_to_live_mode(reason: str) -> None:
     """
     from backend.shared.helpers.settings import reload_cache, set_bool
 
-    _stop_drivers()
+    await _stop_drivers()
 
     description = f"Reset to live: {reason}"
     await set_bool(
@@ -380,14 +702,19 @@ async def reset_to_live_mode(reason: str) -> None:
     await reload_cache()
 
 
-def _stop_drivers(exclude: str | None = None) -> None:
-    """Best-effort stop for sim and replay drivers."""
+async def _stop_drivers(exclude: str | None = None) -> None:
+    """Best-effort stop for sim and replay drivers.
+
+    Sprint 14 — `SimDriver.stop()` / `ReplayDriver.stop()` became `async`
+    (they now release the session-ownership lock as part of stopping), so
+    this wrapper and every one of its own callers below had to become
+    `async` too."""
     if exclude != "sim":
         try:
             from backend.api.algo.sim.driver import get_driver
             drv = get_driver()
             if drv.active:
-                drv.stop()
+                await drv.stop()
         except Exception:
             pass
 
@@ -396,7 +723,7 @@ def _stop_drivers(exclude: str | None = None) -> None:
             from backend.api.algo.replay.driver import get_replay_driver
             drv = get_replay_driver()
             if drv.active:
-                drv.stop()
+                await drv.stop()
         except Exception:
             pass
 
