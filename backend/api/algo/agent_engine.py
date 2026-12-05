@@ -2832,7 +2832,9 @@ async def _v2_send_rich_alert(agent, matches, now, sim_mode: bool = False,
     subject = (_subject_header_line[len("Agent: "):]
                if _subject_header_line.startswith("Agent: ")
                else _subject_header_line)
-    mode_tag   = _agent_execution_mode_tag(agent, sim_mode=sim_mode, replay_mode=replay_mode)
+    mode_tag   = await _agent_execution_mode_tag(
+        agent, sim_mode=sim_mode, replay_mode=replay_mode, context=context,
+    )
     # 2026-11-06 fix (operator-approved, source/alert-agent/trigger redesign) —
     # the log CALL ITSELF now carries the firing agent's real tier as its
     # Python logging level, not a hardcoded logger.info(...), so the new
@@ -2887,53 +2889,112 @@ async def _v2_send_rich_alert(agent, matches, now, sim_mode: bool = False,
     return True
 
 
-def _agent_execution_mode_tag(agent, *, sim_mode: bool = False,
-                              replay_mode: bool = False) -> str:
+async def _agent_execution_mode_tag(agent, *, sim_mode: bool = False,
+                                    replay_mode: bool = False,
+                                    context: dict | None = None) -> str:
     """
     Report which non-live mode (if any) this alert fired under, so an
     operator on Telegram/email can tell at a glance whether it reflects
-    a real breach or a backtest/paper run.
+    a real breach or a backtest/paper/shadow/halted run.
 
-    2026-10-31 fix (operator: "the alerts should show paper and
-    simulation mode explicitly in alert notification. wire it") — the
-    ONLY call site (`_v2_send_rich_alert`) used to blank this tag
-    entirely during sim mode (`mode_tag = '' if sim_mode else
-    _agent_execution_mode_tag(agent)`) and never considered replay_mode
-    at all, so a sim/replay alert that reached a channel (sim: only
-    when the operator has explicitly turned on
-    `simulator.notify_during_run`; replay: unconditionally — see the
-    separate replay-alert-suppression gap, not fixed here) looked
-    EXACTLY like a real live breach, with no distinguishing tag.
+    Sprint 16 rewrite — this used to re-derive its OWN precedence table
+    (replay > sim > paper > live), independently of
+    `actions._resolve_mode()` — the function that actually decides how
+    the SAME agent's action gets dispatched. That table went stale the
+    moment Sprints 6-9 rewrote `_resolve_mode()` to add `shadow`/`halt`
+    and to retire `execution.paper_trading_mode`/`execution.shadow_mode`
+    from the prod branch entirely: this function still unconditionally
+    returned `''` for ANY dev-branch agent (so a dev PAPER fire, a dev
+    SHADOW fire, and — if it were ever reachable — a dev `halt` fire all
+    looked identical to a real live breach), and it still read the
+    retired `execution.paper_trading_mode` flag directly on prod, which
+    per `_resolve_mode()`'s own docstring (Sprint 6, D1) no longer means
+    anything there at all (prod is strictly `"live"` or `"halt"` now).
 
-    Precedence: replay > sim > paper > live. replay/sim are properties
-    of the WHOLE cycle (synthetic/historical data), so they tag every
-    alert fired under them regardless of whether the specific agent has
-    a broker action — unlike the paper check below, which only tags an
-    agent that would actually place a (simulated) order.
+    Fix: delegate to `_resolve_mode()` itself, so this tag can never
+    drift from the real dispatch decision again. The one real wrinkle
+    is `_resolve_mode()`'s `context["halt_live_trading"]` key — the
+    ONLY place that normally populates it is `actions.execute()`'s own
+    fresh DB read (`get_bool_fresh("execution.halt_live_trading", ...)`,
+    prod-only), which runs LATER in the pipeline than this function
+    (`_v2_send_rich_alert` fires the rich alert BEFORE
+    `_ae_dispatch_survivor_entry` ever reaches `_ae_dispatch_actions()`
+    → `execute()` — see that function's own call order). So the
+    `context` dict this function receives can never be trusted to carry
+    a fresh (or even present) `halt_live_trading` value yet. On prod we
+    do the IDENTICAL fresh read `execute()` does, unconditionally —
+    never trusting whatever (stale/absent) value `context` might
+    already hold — so a genuinely halted prod agent's rich alert always
+    shows `[HALT]`, the one case that matters most for operator safety-
+    awareness. This function stays async for exactly that reason (its
+    one call site, inside `_v2_send_rich_alert`, is already async).
 
-      - replay_mode=True:  '[REPLAY]'
-      - sim_mode=True:     '[SIM]'
-      - non-main branch:   '' (live engine doesn't run on dev)
-      - main, no broker actions configured: '' (alert-only agent)
-      - main, paper_trading_mode=True:  '[PAPER]'
-      - main, paper_trading_mode=False: '' (live execution)
+    `force_paper` (OD-2, Test Fire) needs no special handling here: when
+    `_cmd_fire` builds its own `ctx["force_paper"] = True` and calls
+    `run_cycle(ctx, ...)`, that same dict reaches `_v2_send_rich_alert`
+    as `context` unmodified (`context=context` at the `_v2_send_rich_
+    alert(...)` call site) — so it's already present in `context` by
+    the time this function runs, and `_resolve_mode()` reads it as part
+    of its own normal precedence (dev: force_paper wins over shadow_mode;
+    prod: force_paper maps to "halt", same as the kill switch — see
+    `_resolve_mode()`'s own docstring for why Test Fire never reaches a
+    real broker either way).
+
+    `sim_mode`/`replay_mode` stay explicit keyword params (not read off
+    `context`) so this function keeps its pre-existing call contract —
+    they are copied into the local context copy below before delegating,
+    which matches `_resolve_mode()`'s own precedence (it checks
+    `context["sim_mode"]`/`context["replay_mode"]` FIRST, before even
+    looking at whether the agent has a broker action — so replay/sim
+    still tag an alert-only agent's fire, exactly as before this
+    rewrite).
+
+    Mapping from `_resolve_mode()`'s return value:
+      sim     -> '[SIM]'
+      replay  -> '[REPLAY]'
+      halt    -> '[HALT]'      (NEW — prod kill switch / force_paper)
+      shadow  -> '[SHADOW]'    (NEW — dev execution.shadow_mode)
+      paper   -> '[PAPER]'
+      live    -> ''
+      noop    -> ''            (non-broker / alert-only agent)
     """
-    if replay_mode:
-        return '[REPLAY]'
-    if sim_mode:
-        return '[SIM]'
-    from backend.shared.helpers.utils import is_prod_branch
-    from backend.shared.helpers.settings import get_bool
-    from backend.api.algo.actions import BROKER_ACTIONS
-    if not is_prod_branch():
-        return ''
-    types = {(a.get('type') or '') for a in (agent.actions or [])}
-    broker_types = types & BROKER_ACTIONS
-    if not broker_types:
-        return ''
-    if get_bool("execution.paper_trading_mode", False):
-        return '[PAPER]'
-    return ''
+    from backend.api.algo.actions import _resolve_mode, BROKER_ACTIONS
+
+    ctx = dict(context or {})
+    ctx['sim_mode'] = sim_mode
+    ctx['replay_mode'] = replay_mode
+
+    # `_resolve_mode()` checks sim_mode/replay_mode FIRST, before it
+    # ever looks at branch or halt — so the fresh DB read below can
+    # never change the outcome when either is set. Skip it entirely in
+    # that case: same "only pay for a DB round trip when it could
+    # actually matter" discipline `execute()` itself uses (it also
+    # skips the fresh read on dev, for the identical reason — see its
+    # own comment).
+    if not sim_mode and not replay_mode:
+        from backend.shared.helpers.utils import is_prod_branch
+        if is_prod_branch():
+            from backend.shared.helpers.settings import get_bool_fresh
+            ctx['halt_live_trading'] = await get_bool_fresh(
+                "execution.halt_live_trading", False,
+            )
+
+    # `_resolve_mode()` only cares whether THIS action type is a
+    # broker-hitting one (its `_action_type not in BROKER_ACTIONS` check
+    # short-circuits straight to "noop" otherwise) — it never inspects
+    # the agent's full action list itself. Picking the first broker
+    # action (if any) is enough to drive that one check correctly for
+    # every agent shape, including an alert-only agent with none.
+    action_type = next(
+        (a.get('type') or '' for a in (agent.actions or [])
+         if (a.get('type') or '') in BROKER_ACTIONS),
+        '',
+    )
+    resolved = _resolve_mode(action_type, agent, ctx)
+    return {
+        "sim": "[SIM]", "replay": "[REPLAY]", "halt": "[HALT]",
+        "shadow": "[SHADOW]", "paper": "[PAPER]", "live": "", "noop": "",
+    }.get(resolved, "")
 
 
 def _initial_shadow_remaining(agent) -> int | None:
