@@ -368,8 +368,11 @@ class SimulatorController(Controller):
 
     path = "/api/simulator"
     # Controller-level guard — every simulator route gated by
-    # `run_simulator` (admin / trader / risk / demo). Demo runs are
-    # ephemeral (no persisted state, auto-stop after the 30-min cap).
+    # `run_simulator` (designated / trader / risk / admin). 'demo' was
+    # removed from this capability (Sprint 3, 2026-12-05) — an
+    # anonymous caller could otherwise start/stop/clear another
+    # operator's sim run and call /seed-live, which makes a real
+    # broker call and (pre-fix) echoed back raw account codes.
     # Per-route overrides for routes that need stricter / looser caps.
     guards = [cap_guard("run_simulator")]
 

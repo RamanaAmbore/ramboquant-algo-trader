@@ -2746,14 +2746,24 @@ class SimDriver:
         positions: list[dict],
         margins: list[dict],
     ) -> dict:
-        """Build the seed_live() return manifest from seeded frames."""
+        """Build the seed_live() return manifest from seeded frames.
+
+        This manifest IS the HTTP response body for
+        `POST /api/simulator/seed-live` (Sprint 3, 2026-12-05) — any
+        account code it carries must be masked via `mask_account()`
+        before it leaves this function, same convention as every other
+        account-bearing response in this codebase. Only the `accounts`
+        list carries account data; `positions`/`margins` rows
+        themselves are never echoed back raw, only their counts.
+        """
+        from backend.shared.helpers.utils import mask_account
         return {
             "snapshot_at":     snap_at,
             "positions_count": len(positions),
             "margins_count":   len(margins),
             "watchlist_count": 0,
             "accounts": sorted({
-                str(r.get("account", ""))
+                mask_account(str(r.get("account", "")))
                 for r in positions + margins if r.get("account")
             }),
             "symbols": sorted({
