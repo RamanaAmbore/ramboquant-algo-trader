@@ -7658,6 +7658,23 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
     # a real live breach. See _agent_execution_mode_tag's docstring.
     replay_mode_p = entry.get('replay_mode', False)
 
+    # Sprint 11 — replay's result-capture hook. `context["on_fire"]` is
+    # only ever set by `ReplayDriver._async_run_cycle()`
+    # (backend/api/algo/replay/driver.py); every other caller (live
+    # run_cycle, the simulator) leaves it unset, making this a no-op
+    # everywhere except a real replay tick. Placed before the DB
+    # status write / rich-alert dispatch below, and wrapped in its own
+    # try/except, so a broken callback or a downstream alert exception
+    # can never suppress an already-observed replay result.
+    on_fire_cb = context.get("on_fire")
+    if on_fire_cb is not None:
+        try:
+            await on_fire_cb(agent, "triggered", result.detail)
+        except Exception as e:
+            logger.warning(
+                f"[REPLAY] on_fire callback failed for {agent.slug}: {e}"
+            )
+
     # Fix #7 — the per-key latch is already updated at buffer-time
     # (`_cycle_maybe_buffer_fire` → `_v2_reconcile_latch`), BEFORE
     # topic-tier suppression runs, so a suppressed fire's latch is

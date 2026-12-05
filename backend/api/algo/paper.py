@@ -58,6 +58,14 @@ _CANCEL_SOURCE_LABELS: dict[str, dict[str, str]] = {
         "by":             "sim session stop",
         "status_message": "sim session stopped — order abandoned",
     },
+    # Sprint 11, Bug 4 — mirrors "sim_stop" exactly for ReplayDriver's
+    # own stop()-time finalization (`_finalize_stale_open_orders()` in
+    # backend/api/algo/replay/driver.py).
+    "replay_stop": {
+        "note":           "replay session stopped — order abandoned",
+        "by":             "replay session stop",
+        "status_message": "replay session stopped — order abandoned",
+    },
     "operator": {
         "note":           "operator-initiated cancel",
         "by":             "operator",

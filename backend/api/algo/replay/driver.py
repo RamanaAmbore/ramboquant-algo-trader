@@ -30,6 +30,54 @@ TICK_LOG_LIMIT = 200
 PRICE_HISTORY_LIMIT = 600
 
 
+def _replay_now_from_ts(ts: str | None) -> datetime:
+    """Parse a replay tick's stringified candle timestamp into an aware
+    IST ``datetime`` for ``ctx["now"]`` (Sprint 11, Bug 1).
+
+    ``ts`` is built in ``_apply_next_tick()`` from a historical candle's
+    own ``date`` field — already a real ``datetime`` by the time it
+    reaches here. Confirmed on both paths this driver can run under: the
+    in-process Kite adapter parses Kite's raw string via
+    ``dateutil.parser.parse()`` (kiteconnect/connect.py), and
+    ``RemoteBroker.historical_data()`` (conn_service mode, prod default)
+    re-parses the wire string back into a ``datetime`` before returning
+    (``backend/brokers/client/remote_broker.py``) — so ``candle["date"]``
+    is never a bare string on either path. ``_apply_next_tick()`` then
+    stringifies it via ``str(candle_ts)``.
+
+    ``datetime.fromisoformat()`` round-trips that string back into an
+    aware datetime: confirmed directly against ``"YYYY-MM-DD
+    HH:MM:SS+05:30"`` (``str()`` on an aware datetime), the ``"T"``-
+    separated equivalent, and a 4-digit-offset variant — Python's
+    ``fromisoformat()`` (3.11+) accepts all three. A parsed result with
+    no tzinfo (shouldn't occur for a real Kite candle, kept defensive) is
+    interpreted as IST wall-clock time, never UTC — the same convention
+    ``payoff_clip._coerce_aware_ist()`` uses for a naive datetime
+    elsewhere in this codebase. An already-aware result is normalised to
+    ``INDIAN_TIMEZONE`` via ``.astimezone()`` so every ``now`` this driver
+    hands to ``run_cycle()`` carries one consistent tzinfo type.
+
+    ``agent_engine.run_cycle()`` and several grammar resolvers it calls
+    (``now.date()`` / ``now.time()``, no naive-safety guard) would crash
+    on a naive value reaching deep call sites, so a malformed/missing/
+    unparseable ``ts`` falls back to the real current IST time via
+    ``timestamp_indian()`` — never a naive ``datetime.now()``.
+    """
+    from backend.shared.helpers.date_time_utils import (
+        INDIAN_TIMEZONE, timestamp_indian,
+    )
+    if ts:
+        try:
+            parsed = datetime.fromisoformat(ts)
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            if parsed.tzinfo is None:
+                return parsed.replace(tzinfo=INDIAN_TIMEZONE)
+            return parsed.astimezone(INDIAN_TIMEZONE)
+    return timestamp_indian()
+
+
 class ReplayDriver:
     """Module-level singleton — one replay per process."""
 
@@ -167,8 +215,42 @@ class ReplayDriver:
         if self._loop_task and not self._loop_task.done():
             self._loop_task.cancel()
         self.active = False
+        # Sprint 11, Bug 4 — any paper order still OPEN when the operator
+        # stops a replay would otherwise be abandoned forever (same bug
+        # class SimDriver already fixed via
+        # `_sd_finalize_stale_open_orders()`, sim/driver.py). Guarded on
+        # `self._paper` because `__init__` leaves it `None` until
+        # `start()` runs, so `stop()` can in principle be called first.
+        if self._paper is not None:
+            self._finalize_stale_open_orders()
         logger.info(f"[REPLAY] Stopped at tick {self.tick_index}/{self.total_ticks}")
         return self.snapshot()
+
+    def _finalize_stale_open_orders(self) -> list[dict]:
+        """Force-cancel every paper order still OPEN when the replay
+        stops (Sprint 11, Bug 4).
+
+        Mirrors `SimDriver._sd_finalize_stale_open_orders()` exactly —
+        reuses `PaperTradeEngine.cancel_paper_order()` (the same
+        mechanism the ordinary operator Kill button and the MCP
+        cancel_order tool already use) rather than a second, independent
+        AlgoOrder-status-transition path. Returns the pre-cancel
+        snapshot (not a live re-read), since re-querying
+        `open_order_details()` after this runs would report 0.
+        """
+        stale_open_orders = self._paper.open_order_details()
+        for o in stale_open_orders:
+            algo_order_id = o.get("algo_order_id")
+            if algo_order_id is None:
+                continue
+            try:
+                self._paper.cancel_paper_order(algo_order_id, source="replay_stop")
+            except Exception as e:
+                logger.warning(
+                    f"[REPLAY] could not finalize stale open order "
+                    f"{algo_order_id} on stop: {e}"
+                )
+        return stale_open_orders
 
     def snapshot(self) -> dict:
         """Current state for the UI."""
@@ -388,14 +470,12 @@ class ReplayDriver:
             "sum_holdings": sum_holdings,
             "sum_positions": sum_positions,
             "df_margins": df_margins,
-            "now": ts or datetime.now().isoformat(),
+            "now": _replay_now_from_ts(ts),
             "ist_display": ts or timestamp_display(),
             "alert_state": {"replay_mode": True},
             "sim_mode": False,
             "replay_mode": True,
         }
-
-        results_before = len(self._results)
 
         async def on_fire(agent, event_type, detail, **kwargs):
             self._results.append({
@@ -407,10 +487,22 @@ class ReplayDriver:
                 "detail": detail,
             })
 
+        # Bug 3 fix — `on_fire` was defined but never wired anywhere, so
+        # `self._results` was always empty. `run_cycle()` has no
+        # `on_fire=` kwarg; the callback travels on the context dict and
+        # `_ae_dispatch_survivor_entry()` (agent_engine.py) invokes
+        # `context.get("on_fire")` for every surviving fire.
+        ctx["on_fire"] = on_fire
+
         try:
             await run_cycle(
                 ctx,
-                broadcast_fn=lambda evt: None,
+                # Bug 2 fix — every real broadcast_fn(...) call site in
+                # agent_engine.py / the channel grammar tokens passes
+                # TWO positional args (event name + payload dict); a
+                # one-arg lambda raised TypeError the instant any of
+                # them fired during a replay tick.
+                broadcast_fn=lambda *a, **k: None,
                 only_agent_ids=self.agent_ids,
                 bypass_schedule=True,
             )
