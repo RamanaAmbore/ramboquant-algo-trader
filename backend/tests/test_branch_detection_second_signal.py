@@ -492,7 +492,8 @@ class TestVisibleCriterionRoutesReadResolvedValue:
             resp = await get_mode_fn(controller)
 
         assert resp.branch == "main"
-        assert resp.allowed_modes == ["paper", "live", "shadow", "sim", "replay"]
+        # 'halt' added Sprint 4 (D1) — additive-only change to _PROD_MODES.
+        assert resp.allowed_modes == ["paper", "live", "shadow", "sim", "replay", "halt"]
 
 
 # ---------------------------------------------------------------------------

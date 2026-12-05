@@ -805,6 +805,19 @@ def _seed_execution_flags(session: "Any", existing_by_key: dict) -> None:
                          "puts every broker-hitting action into shadow "
                          "(log + basket_margin validation, no execution)."),
         ))
+    if "execution.halt_live_trading" not in existing_by_key:
+        session.add(Setting(
+            category="execution",
+            key="execution.halt_live_trading",
+            value_type="bool",
+            value="false",
+            default_value="false",
+            description=(
+                "Prod kill switch — when true every broker-hitting agent "
+                "action resolves to HALT (no order, no broker call). "
+                "Owned by /api/admin/execution/mode."
+            ),
+        ))
 
 
 _OWNED_OUTSIDE_SEEDS_PREFIXES = (
@@ -1134,3 +1147,54 @@ def get_bool(key: str, default: bool = False) -> bool:
 def get_string(key: str, default: str = "") -> str:
     raw = _lookup_raw(key)
     return raw if raw is not None else default
+
+
+async def get_bool_fresh(key: str, default: bool = False) -> bool:
+    """Read a bool setting straight from the DB, bypassing `_CACHE`
+    entirely — for a kill switch, not an ordinary setting.
+
+    `set_bool()` / `upsert_setting()` only update `_CACHE` in the
+    WRITING process (see `upsert_setting`'s own docstring); prod runs
+    `ramboq_api.service` with `--workers 2`, so the other worker process
+    never sees a flag flip until it happens to restart. For an ordinary
+    operator-facing setting that staleness is tolerable; for
+    `execution.halt_live_trading` (Sprint 4, D1) it is not — an operator
+    who flips the switch on worker A must not have worker B keep
+    dispatching live broker calls indefinitely.
+
+    One single-key `SELECT value FROM settings WHERE key=:k`, the exact
+    direct-SELECT-bypassing-`_CACHE` pattern
+    `backend/api/algo/entry_baseline_reconcile.py:_tr_read_mtd_synced_through()`
+    already uses for the identical cross-process-staleness reason (see
+    that function's own docstring) — reused here rather than inventing a
+    second shape.
+
+    On a DB error (connection blip, pool exhaustion, …) this falls back
+    to the CACHED `get_bool(key, default)`, never the bare `default` —
+    a transient DB hiccup must never silently un-halt a kill switch that
+    is actually ON; the last-known-good cached value is the safer
+    answer. Logs a WARNING either way so a persistent DB outage is
+    visible.
+
+    Missing row (never seeded, or deleted) → `default`, same contract
+    as `get_bool()`.
+    """
+    from sqlalchemy import select
+    from backend.api.models import Setting
+
+    try:
+        from backend.api.database import async_session
+        async with async_session() as session:
+            raw = (await session.execute(
+                select(Setting.value).where(Setting.key == key)
+            )).scalar_one_or_none()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            f"Settings: get_bool_fresh('{key}') DB read failed, "
+            f"falling back to cached value: {exc}"
+        )
+        return get_bool(key, default)
+
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")

@@ -607,7 +607,10 @@ export function withGuard(fn) {
  *  using the raw value — this helper is presentation-only. */
 /** Global execution-mode store.
  *  Read by OrderTicket on open to set the default mode pill.
- *  Values: 'sim' | 'replay' | 'paper' | 'shadow' | 'live'
+ *  Values: 'sim' | 'replay' | 'paper' | 'shadow' | 'live' | 'halt'
+ *  ('halt' added Sprint 4, D1 — prod kill switch. OrderTicket/SymbolPanel
+ *  still normalise an unknown mode to 'paper' as of this sprint — that's
+ *  Sprint 5's job, not fixed here; see CLAUDE.md's Sprint 4 entry.)
  *
  *  Initial value picks LIVE on prod and PAPER on dev so the navbar
  *  chip reads correctly during the brief window before
@@ -632,7 +635,7 @@ function _bootMode() {
   } catch { /* SSR / non-browser context */ }
   return 'live';
 }
-export const executionMode = writable(/** @type {'idle'|'sim'|'replay'|'paper'|'shadow'|'live'} */ (_bootMode()));
+export const executionMode = writable(/** @type {'idle'|'sim'|'replay'|'paper'|'shadow'|'live'|'halt'} */ (_bootMode()));
 
 export function branchLabel(/** @type {string|null|undefined} */ name) {
   if (!name) return '';

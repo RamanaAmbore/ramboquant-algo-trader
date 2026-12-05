@@ -45,13 +45,29 @@ logger = get_logger(__name__)
 # SHADOW are excluded from the dev list (clicking them would be a
 # silent no-op).
 _DEV_MODES  = ["idle", "paper", "sim", "replay"]
-_PROD_MODES = ["paper", "live", "shadow", "sim", "replay"]
+# "halt" (Sprint 4, D1) — the prod kill switch. ADD-only for this
+# sprint: today's shadow/paper/sim/replay precedence on prod is left
+# completely in place; halt is inserted at the TOP of it (see
+# `_get_current_mode`'s prod branch and `actions._resolve_mode` below).
+# Removing paper/shadow/sim/replay from this list is Sprint 6/7 — a
+# deliberately later, separate change — so prod stays a strict
+# two-outcome (live/halt) system only after that sprint lands, never
+# before.
+_PROD_MODES = ["paper", "live", "shadow", "sim", "replay", "halt"]
 
 
 class ExecutionModeResponse(msgspec.Struct):
     mode: str                 # current effective mode
     branch: str               # raw deploy_branch value
     allowed_modes: list[str]  # branch-filtered list
+    # Sprint 4 (D1) — surfaces the raw kill-switch flag alongside the
+    # resolved `mode` so a caller can distinguish "halted because the
+    # switch is on" from every other way `mode` can read `halt` in a
+    # future sprint. Defaults False so existing callers that construct
+    # this struct positionally/by-keyword without the field (none exist
+    # outside this module today, but this is additive either way) don't
+    # break.
+    halt_live_trading: bool = False
 
 
 class ExecutionModeRequest(msgspec.Struct):
@@ -87,6 +103,16 @@ def _get_current_mode(is_prod: bool) -> str:
             return "idle"
         return "paper"
 
+    # Sprint 4 (D1) — halt wins ahead of shadow/paper on prod. Inserted
+    # at the TOP of the existing prod precedence, nothing else in this
+    # chain removed (that's Sprint 6). This read-site intentionally
+    # keeps the cached `get_bool()` — see `get_bool_fresh()`'s own
+    # docstring: cross-worker chip staleness here is a cosmetic lag the
+    # plan accepts; the safety-critical read-through is `execute()`'s
+    # job (and, from Sprint 5, the manual-ticket/basket gates), not the
+    # navbar display.
+    if get_bool("execution.halt_live_trading", False):
+        return "halt"
     if get_bool("execution.shadow_mode", False):
         return "shadow"
     if get_bool("execution.paper_trading_mode", False):
@@ -101,16 +127,21 @@ class ExecutionController(Controller):
     @get("/mode")
     async def get_mode(self) -> ExecutionModeResponse:
         from backend.shared.helpers.utils import is_prod_branch, resolved_deploy_branch
+        from backend.shared.helpers.settings import get_bool
 
         branch  = resolved_deploy_branch() or "dev"
         is_prod = is_prod_branch()
         mode    = _get_current_mode(is_prod)
         allowed = _PROD_MODES if is_prod else _DEV_MODES
+        # Cached read — see `_get_current_mode`'s own comment on why the
+        # navbar display intentionally doesn't pay for `get_bool_fresh()`.
+        halt    = get_bool("execution.halt_live_trading", False) if is_prod else False
 
         return ExecutionModeResponse(
             mode=mode,
             branch=branch,
             allowed_modes=allowed,
+            halt_live_trading=halt,
         )
 
     @post("/mode")
@@ -120,7 +151,9 @@ class ExecutionController(Controller):
 
         paper  → paper_trading_mode=True, shadow_mode=False
         shadow → paper_trading_mode=False, shadow_mode=True   (prod only)
-        live   → paper_trading_mode=False, shadow_mode=False  (prod only)
+        live   → paper_trading_mode=False, shadow_mode=False, halt_live_trading=False
+                 (prod only; also runs reset_to_live_mode())
+        halt   → halt_live_trading=True                        (prod only, Sprint 4/D1)
         sim    → start sim driver if not running              (dev only)
         replay → start replay driver if not running           (both)
 
@@ -176,7 +209,30 @@ class ExecutionController(Controller):
             # reset_to_live_mode already upserted the settings and stopped
             # drivers directly (it's also called from login, which has no
             # `updates` dict to batch through) — nothing left to add here.
+            # Sprint 4 (D1) — picking LIVE from the navbar is an explicit
+            # operator action and DOES clear the halt switch (distinct
+            # from D2's rule that a plain LOGIN never clears it — see
+            # `reset_to_live_mode`'s own docstring, which this branch
+            # deliberately does NOT route the halt-clear through, so an
+            # admin/designated login never clears halt as a side effect
+            # of calling the shared helper).
+            await set_bool(
+                "execution.halt_live_trading", False, category="execution",
+                description="Set by /api/admin/execution/mode (navbar mode chip).",
+            )
             updates = {}
+
+        elif target == "halt":
+            # Sprint 4 (D1) — prod kill switch. Stop any running
+            # sim/replay driver FIRST (same ordering `reset_to_live_mode`
+            # and the paper/shadow branches above already use) so an
+            # active driver's own check in `_get_current_mode` (which
+            # runs before the halt check) can never shadow the chip —
+            # without this, picking HALT while a sim/replay driver is
+            # still running on prod would leave the chip reading
+            # SIM/REPLAY instead of HALT.
+            _stop_drivers()
+            updates["execution.halt_live_trading"] = "true"
 
         elif target in ("sim", "replay"):
             # The driver is started separately; we just validate and
@@ -218,10 +274,12 @@ class ExecutionController(Controller):
         logger.info(f"[execution] mode switched to '{target}' (effective: '{mode}') "
                     f"on branch '{branch}'")
 
+        halt = get_bool("execution.halt_live_trading", False) if is_prod else False
         return ExecutionModeResponse(
             mode=mode,
             branch=branch,
             allowed_modes=allowed,
+            halt_live_trading=halt,
         )
 
 
@@ -256,6 +314,18 @@ async def reset_to_live_mode(reason: str) -> None:
     overwrite the `False` this function just wrote, defeating the whole
     reset. Stopping first means any such revert lands before, and is then
     superseded by, our own writes.
+
+    Sprint 4 (D1/D2) — deliberately NEVER touches
+    `execution.halt_live_trading`. This function's two call sites are
+    the navbar's explicit `live` pick AND `auth.py`'s admin/designated
+    LOGIN handler; D2 requires a plain login to never clear the halt
+    kill switch as a side effect (a forgotten halt from a prior incident
+    must survive a fresh sign-in). The navbar `live` branch clears halt
+    itself, via its own separate `set_bool()` call AFTER this function
+    returns — see `set_mode`'s `elif target == "live":` branch — so the
+    one explicit operator action that DOES mean "go live, clear the
+    kill switch" stays distinct from the shared helper every login also
+    calls.
     """
     from backend.shared.helpers.settings import reload_cache, set_bool
 

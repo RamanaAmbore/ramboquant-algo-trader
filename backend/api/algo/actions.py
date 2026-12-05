@@ -53,20 +53,35 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
                    paper-trade writer (SimDriver owns the lifecycle)
       * 'replay' — agent was fired by the replay engine → route to replay
                    paper-trade writer (informational only)
+      * 'halt'   — prod kill switch (execution.halt_live_trading) is ON.
+                   Logged, never executed — no AlgoOrder row, no broker
+                   call. Prod only (Sprint 4, D1).
       * 'shadow' — real data, log-only: captures exact Kite payload +
                    basket_margin validation without executing. Prod only.
       * 'paper'  — mode 2: real data, paper order. Reached on dev for
                    every action, on prod when execution.paper_trading_mode
                    is True (master kill-switch) OR agent.trade_mode='paper'.
       * 'live'   — mode 3: real data, real order. Reached on prod when
-                   execution.paper_trading_mode is False AND
-                   agent.trade_mode='live'.
+                   halt is off, shadow is off, execution.paper_trading_mode
+                   is False AND agent.trade_mode='live'.
       * 'noop'   — non-broker action (no gate); the existing handler
                    (send_summary, log, help, …) runs as-is
 
     Precedence:
-      sim > replay > (prod-branch check) > shadow >
-      execution.paper_trading_mode (master kill-switch) > agent.trade_mode
+      sim > replay > (prod-branch check) > halt >
+      shadow > execution.paper_trading_mode (master kill-switch) >
+      force_paper > agent.trade_mode
+
+    Sprint 4 (D1) is a deliberate, two-step landing: `halt` is inserted
+    at the TOP of today's existing prod precedence here, on top of
+    everything else unchanged — it does NOT yet replace
+    shadow/paper_trading_mode/force_paper (that's Sprint 6, which turns
+    this into a strict two-outcome `live`/`halt` decision on prod). Reads
+    `context["halt_live_trading"]`, set once per `execute()` call via
+    `settings.get_bool_fresh()` — never a direct settings read here, so
+    this function stays sync and cheap to call per-action (see
+    `execute()`'s own comment for why the read-through happens exactly
+    once per call, not once per action).
     """
     if context.get("sim_mode"):
         return "sim"
@@ -78,6 +93,10 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
     from backend.shared.helpers.settings import get_bool
     if not is_prod_branch():
         return "paper"                         # dev never hits broker
+    # Sprint 4 (D1) — the prod kill switch. Wins over shadow and the
+    # paper master toggle; see this function's own docstring.
+    if context.get("halt_live_trading"):
+        return "halt"
     if get_bool("execution.shadow_mode", False):
         return "shadow"
     # Master kill-switch wins over per-agent — operator can force every
@@ -319,6 +338,37 @@ async def _dispatch_live_action(agent, action_type: str, params: dict, context: 
     await handler(agent, context, params)
 
 
+async def _al_dispatch_halt_action(agent, action_type: str, params: dict, context: dict) -> None:
+    """Sprint 4 (D1) — the HALT branch. Reached ONLY when `_resolve_mode()`
+    returned "halt" (prod `execution.halt_live_trading` is on). A pure
+    no-op-with-a-record: no `AlgoOrder` row, no broker call, and no
+    fall-through to `actions_paper._paper_trade` — the action is logged
+    as not-executed and nothing else happens.
+
+    Mirrors `_log_action_success`'s shape (logger line + `log_event`)
+    but with its own `action_halted` event type, so the Agents events
+    tab can distinguish "fired, halted" from "fired, succeeded".
+    """
+    halt_flag  = bool(context.get("halt_live_trading"))
+    trade_mode = getattr(agent, "trade_mode", "paper")
+    logger.info(
+        f"[HALT] Agent [{agent.slug}]: action '{action_type}' not executed "
+        f"— halt_live_trading={halt_flag} trade_mode={trade_mode}"
+    )
+    from backend.api.algo.events import log_event
+    detail = {
+        **params,
+        "agent_kind": getattr(agent, "kind", None),
+        "action_type": action_type,
+        "halt_live_trading": halt_flag,
+        "trade_mode": trade_mode,
+    }
+    await log_event(
+        agent, "action_halted", f"[HALT] Action: {action_type}", detail,
+        sim_mode=False,
+    )
+
+
 async def _al_run_noop_handler(
     agent, action_type: str, params: dict, context: dict,
 ) -> bool:
@@ -432,9 +482,11 @@ async def _al_dispatch_by_mode(
     """Dispatch one action to the appropriate mode handler.
 
     Returns True when the action succeeded and action_success should be
-    logged.  Returns False when a noop handler failed and the loop should
-    `continue` (success NOT logged).  Raises on hard errors so the
-    outer try/except can log action_failed.
+    logged.  Returns False when a noop handler failed, OR when mode is
+    "halt" (Sprint 4, D1 — logged via its own `action_halted` event,
+    never a success) and the loop should `continue` (success NOT
+    logged).  Raises on hard errors so the outer try/except can log
+    action_failed.
     """
     from backend.api.algo.actions_sim import (
         _sim_paper_trade, _replay_paper_trade, _shadow_trade,
@@ -445,6 +497,16 @@ async def _al_dispatch_by_mode(
         await _sim_paper_trade(agent, action_type, params, context)
     elif mode == "replay":
         await _replay_paper_trade(agent, action_type, params, context)
+    elif mode == "halt":
+        # Sprint 4 (D1) — prod kill switch. Logged, never executed: no
+        # AlgoOrder row, no broker call, no fall-through to
+        # `_paper_trade`. Returns False so `execute()`'s caller skips
+        # `_log_action_success` (the halt handler already logged its own
+        # `action_halted` event) and `continue`s to the next action —
+        # same "False means already handled, don't double-log" contract
+        # the noop branch below uses.
+        await _al_dispatch_halt_action(agent, action_type, params, context)
+        return False
     elif mode == "shadow":
         await _shadow_trade(agent, action_type, params, context)
     elif mode == "paper":
@@ -830,9 +892,9 @@ async def _al_log_action_skipped(
 async def execute(agent, actions: list, context: dict):
     """
     Execute action chain sequentially. Every broker-hitting action
-    routes through `_resolve_mode` to pick sim / paper / live; the
-    non-broker actions (send_summary, emit_log, set_flag, …) run
-    as-is regardless of mode.
+    routes through `_resolve_mode` to pick sim / paper / live / halt
+    (Sprint 4, D1 — prod kill switch) / shadow; the non-broker actions
+    (send_summary, emit_log, set_flag, …) run as-is regardless of mode.
 
     Args:
         agent: Agent DB row
@@ -860,12 +922,28 @@ async def execute(agent, actions: list, context: dict):
     # fired it, never a hardcoded placeholder.
     context["agent_id"] = getattr(agent, "id", None)
     context["agent_name"] = getattr(agent, "name", None)
+    # Sprint 4 (D1) — read the prod kill switch exactly ONCE per
+    # execute() call (never once per action inside the loop below), via
+    # the read-through `get_bool_fresh()` so a flag flip made on a
+    # sibling `ramboq_api.service --workers 2` process is visible
+    # immediately rather than only after THIS process's settings cache
+    # happens to reload. `_resolve_mode()` stays sync and reads this
+    # context key — see its own docstring. Dev is skipped entirely (no
+    # DB round-trip): dev's `_resolve_mode()` returns "paper" before the
+    # halt check is ever reached, so the flag would never be consulted
+    # there anyway.
+    from backend.shared.helpers.utils import is_prod_branch
+    if is_prod_branch():
+        from backend.shared.helpers.settings import get_bool_fresh
+        context["halt_live_trading"] = await get_bool_fresh(
+            "execution.halt_live_trading", False,
+        )
     for action in actions:
         action_type = action.get("type", "")
         params = action.get("params", {})
         mode = _resolve_mode(action_type, agent, context)
-        tag  = {"sim": "[SIM] ", "replay": "[REPLAY] ", "shadow": "[SHADOW] ",
-                "paper": "[PAPER] ", "live": "", "noop": ""}.get(mode, "")
+        tag  = {"sim": "[SIM] ", "replay": "[REPLAY] ", "halt": "[HALT] ",
+                "shadow": "[SHADOW] ", "paper": "[PAPER] ", "live": "", "noop": ""}.get(mode, "")
 
         # ── Sprint 16 — matched-row ($row) binding ──────────────────
         # Resolved FIRST, before the exchange gate (which needs the real

@@ -222,3 +222,50 @@ test.describe('DRAFT mode pill — unified to muted/dashed (was amber in ChaseCa
     }
   });
 });
+
+test.describe('HALT mode pill (Sprint 4, D1) — distinct from LIVE, never buried in the dropdown', () => {
+  // Same source-level regex guard pattern this whole file already uses
+  // for every other mode — extended here per this sprint's own brief,
+  // following the file's own established convention rather than adding
+  // a parallel one.
+
+  test('navbar MODE_COLOR includes a halt entry, distinct from live\'s own color', () => {
+    const map = layoutSrc.match(/const MODE_COLOR = \{[^}]*\}/s)?.[0] ?? '';
+    expect(map).not.toBe('');
+    expect(map).toMatch(/halt:\s*'#e2e8f0'/);
+  });
+
+  test('.algo-mode-badge[data-mode=\'halt\'] exists and is visually distinct from LIVE\'s solid-red treatment', () => {
+    const haltRule = layoutSrc.match(/\.algo-mode-badge\[data-mode='halt'\]\s*\{[^}]*\}/)?.[0] ?? '';
+    // There are TWO `[data-mode='live']` rules in this file (an earlier
+    // halo-only `box-shadow` rule, and the later color/background/
+    // border-color palette rule this test cares about) — match the one
+    // that actually sets `background`, never the first match blindly.
+    const liveRule = (layoutSrc.match(/\.algo-mode-badge\[data-mode='live'\]\s*\{[^}]*\}/g) ?? [])
+      .find((r) => r.includes('background')) ?? '';
+    expect(haltRule).not.toBe('');
+    expect(liveRule).not.toBe('');
+    // HALT uses --c-short only for its border (an accent), never as the
+    // fill/text color the way LIVE's own rule does — otherwise a halted
+    // chip would be indistinguishable at a glance from a live one, the
+    // exact confusion this spec file exists to prevent for every other
+    // mode pair.
+    expect(haltRule).toMatch(/border-color:\s*var\(--c-short\)/);
+    expect(haltRule).not.toMatch(/(?<!border-)color:\s*var\(--c-short\)/);
+    expect(liveRule).toMatch(/(?<!border-)color:\s*var\(--c-short\)/);
+  });
+
+  test('HALT has its own always-visible standalone toggle button, never rendered a second time inside the mode dropdown', () => {
+    expect(layoutSrc).toMatch(/class="algo-mode-badge algo-halt-toggle"/);
+    // The dropdown's own {#each} explicitly filters 'halt' out — this
+    // is the one place in this file that proves it was a deliberate
+    // exclusion, not an oversight.
+    expect(layoutSrc).toMatch(/allowedModes\.filter\(\(x\) => x !== 'halt'\)/);
+  });
+
+  test('HALT toggle disables once already halted (engage-only — the only way out is LIVE)', () => {
+    const toggleBlock = layoutSrc.match(/<button class="algo-mode-badge algo-halt-toggle"[^]*?<\/button>/)?.[0] ?? '';
+    expect(toggleBlock).not.toBe('');
+    expect(toggleBlock).toMatch(/disabled=\{\$executionMode === 'halt'\}/);
+  });
+});

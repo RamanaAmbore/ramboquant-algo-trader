@@ -93,16 +93,19 @@ class TestGetMode:
         accepts as POST targets (sets dev_active + stops the opposite
         driver). Dev: idle / paper / sim / replay (LIVE + SHADOW are
         excluded because dev forces paper regardless). Prod: paper /
-        live / shadow / sim / replay (all five navbar entries)."""
+        live / shadow / sim / replay / halt (all six navbar entries —
+        `halt` added Sprint 4/D1, additive only; its removal companions
+        shadow/paper/sim/replay stay on this list until Sprint 6/7)."""
         from backend.api.routes.execution import _DEV_MODES, _PROD_MODES
 
         assert _DEV_MODES == ["idle", "paper", "sim", "replay"]
-        assert _PROD_MODES == ["paper", "live", "shadow", "sim", "replay"]
+        assert _PROD_MODES == ["paper", "live", "shadow", "sim", "replay", "halt"]
         # `idle` is a dev-only kill-switch — keeps the engine off until
         # the operator picks PAPER. Prod's master flag is paper_trading_mode.
         assert "idle" not in _PROD_MODES
-        # LIVE / SHADOW are prod-only — dev forces paper.
-        for m in ("live", "shadow"):
+        # LIVE / SHADOW / HALT are prod-only — dev forces paper, and the
+        # kill switch has no dev meaning at all (dev never reads it).
+        for m in ("live", "shadow", "halt"):
             assert m not in _DEV_MODES
             assert m in _PROD_MODES
 

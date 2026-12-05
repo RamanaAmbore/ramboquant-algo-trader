@@ -192,6 +192,38 @@ class TestLoginResetsToLiveMode:
         set_bool_mock.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_admin_login_on_prod_leaves_halt_live_trading_untouched(self):
+        """Sprint 4 (D1/D2) — a plain admin/designated LOGIN must NEVER
+        clear `execution.halt_live_trading`, even though the exact same
+        login path DOES clear the two legacy flags above. The kill
+        switch's whole point is to survive a fresh sign-in; a login that
+        silently un-halted the system would defeat it."""
+        from backend.shared.helpers.settings import get_bool
+
+        cache, set_bool_mock = _mock_settings_cache({
+            "execution.paper_trading_mode": "true",
+            "execution.shadow_mode": "true",
+            "execution.halt_live_trading": "true",
+        })
+
+        with patch("backend.shared.helpers.settings._CACHE", cache):
+            resp = await _do_login(role="admin", is_prod=True,
+                                    cache=cache, set_bool_mock=set_bool_mock)
+
+            assert resp.access_token == "tok-123"
+            # The two legacy flags DID flip (existing, unchanged behavior).
+            assert get_bool("execution.paper_trading_mode") is False
+            assert get_bool("execution.shadow_mode") is False
+            # halt_live_trading did NOT — still "true" in the cache,
+            # untouched by login.
+            assert get_bool("execution.halt_live_trading") is True
+
+        written_keys = {
+            call.args[0] for call in set_bool_mock.await_args_list
+        }
+        assert "execution.halt_live_trading" not in written_keys
+
+    @pytest.mark.asyncio
     async def test_set_bool_failure_does_not_block_login(self):
         """A DB failure (or any exception) inside reset_to_live_mode's
         own set_bool call must never propagate out of login — login's
