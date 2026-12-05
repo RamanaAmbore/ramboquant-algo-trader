@@ -1270,6 +1270,71 @@ class SimDriver:
                 )
         return stale_open_orders
 
+    def _finalize_iteration(self, reason: str, note: str) -> list[dict]:
+        """Shared teardown for every path that ends a sim iteration: revert
+        the settings this run mutated, force-finalize any order still OPEN,
+        write a terminal tick-log entry, best-effort-flush the recording
+        buffer, and nudge the live performance loop. Extracted from
+        `_internal_stop` (Sprint 12) so `_run_loop`'s own crash handler and
+        `_check_auto_complete` get the same teardown `_internal_stop`
+        always gave a normal operator Stop.
+
+        Deliberately does NOT touch `self.active` or `self._task` —
+        callers differ on how/whether to cancel the task. `_internal_stop`
+        cancels an external, still-referenced task. `_check_auto_complete`
+        also self-cancels its own currently-running task (pre-existing
+        behaviour, unchanged here) — that cancellation only actually
+        takes effect at the loop's next `await`, so it does not race this
+        synchronous method. `_run_loop`'s own crash handler must never
+        attempt self-cancellation at all, since it is already running
+        INSIDE the coroutine `self._task` wraps. All three callers already
+        set `self.active = False` themselves at the appropriate point in
+        their own control flow.
+        """
+        self._revert_settings()
+        # Any order still OPEN at stop time would otherwise be abandoned
+        # forever — see _sd_finalize_stale_open_orders's own docstring.
+        stale_open_orders = self._sd_finalize_stale_open_orders()
+        self._record_tick(kind=reason, moves=[], changes=[], note=note)
+        # Recording — emit a terminal event with summary numbers before
+        # the buffer flushes. The flush itself is fire-and-forget via
+        # asyncio.create_task because the callers of this method are sync
+        # (or, for the crash handler, already inside an except block) and
+        # the DB writer is async; we don't want to block the operator's
+        # UI on a JSONB insert.
+        #
+        # The normal-stop event kind stays the literal "sim_stop" (not
+        # "sim_stopped") to keep _internal_stop's own recorded payload
+        # byte-identical to its pre-Sprint-12 shape — nothing today reads
+        # this kind string, but there is no reason to rename an existing,
+        # already-shipped recording event as a side effect of this
+        # refactor. The two reasons that never existed before this sprint
+        # ("failed", "completed") get their own distinct kind.
+        if self._recording_active:
+            record_kind = "sim_stop" if reason == "stopped" else f"sim_{reason}"
+            self._record(record_kind, {
+                "tick_index":     self.tick_index,
+                "positions_left": len(self._positions_rows),
+                "open_orders":    len(stale_open_orders),
+            })
+            try:
+                import asyncio
+                asyncio.create_task(self._flush_recording())
+            except Exception as e:
+                logger.error(f"[SIM] could not schedule recording flush: {e}")
+        # Nudge the live performance loop so the live engine resumes its
+        # run_cycle() within one broker round-trip instead of waiting for
+        # the next 5-min boundary. Without this, a sim auto_stop left
+        # neither engine running for up to 5 minutes — agents that should
+        # have fired in the gap silently missed their window. Best-effort
+        # import (background.py may not be loaded in unit-test contexts).
+        try:
+            from backend.api.background import kick_performance
+            kick_performance()
+        except Exception as exc:
+            logger.debug(f"[SIM] kick_performance failed: {exc}")
+        return stale_open_orders
+
     def _internal_stop(self) -> dict:
         """
         Per-iteration shutdown. Called from `_run_loop` when an
@@ -1285,42 +1350,10 @@ class SimDriver:
         if self._task and not self._task.done():
             self._task.cancel()
         self._task = None
-        self._revert_settings()
-        # Any order still OPEN at stop time would otherwise be abandoned
-        # forever — see _sd_finalize_stale_open_orders's own docstring.
-        stale_open_orders = self._sd_finalize_stale_open_orders()
-        self._record_tick(
-            kind="stopped", moves=[], changes=[],
-            note=f"Stopped after {self.tick_index} ticks",
+        self._finalize_iteration(
+            "stopped", f"Stopped after {self.tick_index} ticks",
         )
-        # Recording — emit a terminal sim_stop event with summary numbers
-        # before the buffer flushes. The flush itself is fire-and-forget
-        # via asyncio.create_task because stop() is sync and the DB
-        # writer is async; we don't want to block the operator's UI on
-        # a JSONB insert.
-        if self._recording_active:
-            self._record("sim_stop", {
-                "tick_index":     self.tick_index,
-                "positions_left": len(self._positions_rows),
-                "open_orders":    len(stale_open_orders),
-            })
-            try:
-                import asyncio
-                asyncio.create_task(self._flush_recording())
-            except Exception as e:
-                logger.error(f"[SIM] could not schedule recording flush: {e}")
         logger.warning(f"[SIM] Stopped after {self.tick_index} ticks")
-        # Nudge the live performance loop so the live engine resumes its
-        # run_cycle() within one broker round-trip instead of waiting for
-        # the next 5-min boundary. Without this, a sim auto_stop left
-        # neither engine running for up to 5 minutes — agents that should
-        # have fired in the gap silently missed their window. Best-effort
-        # import (background.py may not be loaded in unit-test contexts).
-        try:
-            from backend.api.background import kick_performance
-            kick_performance()
-        except Exception as exc:
-            logger.debug(f"[SIM] kick_performance failed: {exc}")
         return self.snapshot()
 
     async def _flush_recording(self) -> None:
@@ -1430,7 +1463,35 @@ class SimDriver:
             logger.error(f"[SIM] Loop crashed: {e}")
             if not self.iteration_end_reason:
                 self.iteration_end_reason = "failed"
+            # self.active may already be False here: _check_auto_complete
+            # (called synchronously from inside _apply_next_tick, further
+            # up this same try block) already finalized this iteration
+            # earlier in the SAME pass through the while-loop body before
+            # this crash happened on a later statement (e.g. inside
+            # _run_cycle_once or asyncio.sleep). Finalizing a second time
+            # would double the tick-log entry, the recording event and
+            # the kick_performance nudge for one iteration ending.
+            already_finalized = not self.active
             self.active = False
+            if not already_finalized:
+                # Run the same teardown _internal_stop() gives a normal
+                # operator Stop (Sprint 12). This except block is running
+                # INSIDE the coroutine that owns it, so cancelling its
+                # own wrapping task from here would be pointless (we're
+                # about to return anyway) — _finalize_iteration
+                # deliberately never touches the task reference, so no
+                # such call happens here. Wrapped in its own try/except
+                # so a secondary failure inside finalize (e.g. a DB
+                # error reverting settings) can never escape _run_loop
+                # — nothing awaits this task's result, but failing to
+                # contain it here would still leave an unretrieved
+                # exception sitting on the task.
+                try:
+                    self._finalize_iteration("failed", f"Loop crashed: {e}")
+                except Exception as finalize_exc:
+                    logger.error(
+                        f"[SIM] finalize-on-crash itself failed: {finalize_exc}"
+                    )
 
     @staticmethod
     def _sd_build_close_record(row: dict, reason: str) -> dict | None:
@@ -2660,22 +2721,28 @@ class SimDriver:
           - _positions_rows is empty (every position closed out — either
             via chase fills or a symbol filter that matched nothing), AND
           - no OPEN sim orders remain (so we're not mid-chase)
-        Records a 'completed' entry in the tick log before stopping so the
-        operator sees why the loop exited.
+        Records a 'completed' entry in the tick log (via the shared
+        _finalize_iteration teardown) so the operator sees why the loop
+        exited.
         """
         if not self.active:
             return
         if self._positions_rows or self._paper.has_open_orders():
             return
-        self._record_tick(
-            kind="completed", moves=[], changes=[],
-            note="Simulation complete — no positions left to simulate.",
-        )
         logger.warning("[SIM] Auto-completed — no positions remaining")
         self.active = False
         if self._task and not self._task.done():
             self._task.cancel()
         self._task = None
+        # Same teardown _internal_stop() gives a normal operator Stop
+        # (Sprint 12). Also records the terminal "completed" tick-log
+        # entry — this REPLACES the old standalone _record_tick call
+        # that used to sit here; do not restore it, or "completed" would
+        # be recorded twice.
+        self._finalize_iteration(
+            "completed",
+            "Simulation complete — no positions left to simulate.",
+        )
 
     def _change(self, section: str, row: dict, prev: float, new: float,
                 *, reason: str) -> dict:
