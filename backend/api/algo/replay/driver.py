@@ -75,7 +75,19 @@ class ReplayDriver:
         Fetch historical data and kick off the replay loop.
         Raises on bad input or if already active.
         """
-        from backend.shared.helpers.utils import is_enabled
+        from backend.shared.helpers.utils import is_enabled, is_prod_branch
+
+        # Sprint 7 (D6): refused on prod in CODE, before the capability
+        # flag is even consulted — same rationale as
+        # `backend.api.algo.sim.driver.assert_enabled()`: a capability
+        # flag can be overridden by a settings-DB row or fail to reach
+        # the live server because deploy.sh merges the server's prior
+        # `cap_in_prod` dict over the repo's own YAML on every deploy.
+        if is_prod_branch():
+            raise RuntimeError(
+                "Replay is prod-disabled — sim/replay run on dev only "
+                "(Sprint 7, D6)."
+            )
 
         if not is_enabled("replay"):
             from backend.shared.helpers.utils import resolved_deploy_branch

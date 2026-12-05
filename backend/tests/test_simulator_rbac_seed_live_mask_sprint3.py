@@ -469,6 +469,21 @@ class TestSeedLiveEndToEndHttpResponseNeverCarriesRawAccountCodes:
             return_value=(holdings, positions, margins),
         ), patch(
             "backend.api.database.async_session", _no_such_user_session_factory(),
+        ), patch(
+            # Sprint 7 (D6): this test exercises the REAL SimDriver
+            # singleton end-to-end (unlike the sibling guard-only tests
+            # above, which stub out get_driver() entirely), so it now
+            # also hits assert_enabled()'s new is_prod_branch() gate — and
+            # is_prod_branch() alone isn't enough to pass it: is_enabled()
+            # reads the literal `config.get('deploy_branch')` YAML scalar
+            # (committed as "main" on every branch, unaffected by mocking
+            # is_prod_branch), so it resolves cap_in_prod.simulator, which
+            # Sprint 7 (D6) also set to False by default. Mock both — this
+            # test's own concern is account masking, not capability/branch
+            # gating — same pattern as test_prod_live_only.py.
+            "backend.shared.helpers.utils.is_prod_branch", return_value=False,
+        ), patch(
+            "backend.shared.helpers.utils.is_enabled", return_value=True,
         ):
             resp = await async_client.post("/api/simulator/seed-live", json={})
 

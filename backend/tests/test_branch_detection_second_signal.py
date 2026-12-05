@@ -357,14 +357,24 @@ class TestSimDriverAssertEnabledReflectsResolvedValue:
         assert "cap_in_dev.simulator" in str(exc_info.value)
 
     def test_error_message_branch_reflects_resolved_main(self, monkeypatch):
+        """
+        Sprint 7 (D6) superseded this path's exact message for main: on
+        prod, `assert_enabled()` now raises the code-level prod-disabled
+        refusal BEFORE ever reaching the old branch/cap_in_prod message
+        (see test_sim_replay_prod_refusal.py for full D6 coverage). This
+        still proves the SSOT wiring this file is about — `is_prod_branch()`
+        underneath reads the exact SAME resolved `_RESOLVED_DEPLOY_BRANCH`
+        global this test sets, not a second, independent branch read.
+        """
         from backend.api.algo.sim import driver as sim_driver
 
         monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
-        with patch("backend.shared.helpers.utils.is_enabled", return_value=False):
+        with patch("backend.shared.helpers.utils.is_enabled", return_value=False) as mock_enabled:
             with pytest.raises(sim_driver.SimGuardError) as exc_info:
                 sim_driver.assert_enabled()
-        assert "branch: main" in str(exc_info.value)
-        assert "cap_in_prod.simulator" in str(exc_info.value)
+        assert "prod-disabled" in str(exc_info.value)
+        # The D6 gate short-circuits before is_enabled() is even consulted.
+        mock_enabled.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

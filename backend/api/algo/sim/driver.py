@@ -145,12 +145,27 @@ def assert_enabled() -> None:
     """
     Branch-aware simulator gate.
 
+    Sprint 7 (D6): refused on prod in CODE, before the capability flag is
+    even consulted. A capability flag alone is not a trustworthy kill
+    switch — it can be overridden by a settings-DB row
+    (`notifications.simulator_enabled`, see `is_enabled()`), and
+    `webhook/deploy.sh` merges the SERVER's existing `cap_in_prod` dict
+    OVER the repo's own YAML on every deploy, so a YAML-only flip may
+    never reach the live server. The real enforcement is this
+    `is_prod_branch()` check; the YAML/deploy.sh changes are belt-and-
+    braces documentation only.
+
     The simulator runs only when the capability flag for the current branch
     allows it. Default shipping values:
       - cap_in_prod.simulator: False  (prod won't run sim by default)
       - cap_in_dev.simulator:  True   (dev runs sim by default)
     """
-    from backend.shared.helpers.utils import is_enabled
+    from backend.shared.helpers.utils import is_enabled, is_prod_branch
+    if is_prod_branch():
+        raise SimGuardError(
+            "Simulator is prod-disabled — sim/replay run on dev only "
+            "(Sprint 7, D6)."
+        )
     if is_enabled("simulator"):
         return
     branch = resolved_deploy_branch()
