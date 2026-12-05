@@ -36,6 +36,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from litestar.exceptions import HTTPException
+
 from backend.api.routes.orders_basket import _bk_resolve_effective_mode
 
 
@@ -46,35 +48,35 @@ from backend.api.routes.orders_basket import _bk_resolve_effective_mode
 class TestBkResolveEffectiveMode:
     def test_shadow_wins_over_everything(self):
         assert _bk_resolve_effective_mode(
-            "live", paper_trading_mode=False, shadow_on=True, is_prod=True,
+            "live", halt=False, paper_trading_mode=False, shadow_on=True, is_prod=True,
         ) == "shadow"
         assert _bk_resolve_effective_mode(
-            None, paper_trading_mode=True, shadow_on=True, is_prod=False,
+            None, halt=False, paper_trading_mode=True, shadow_on=True, is_prod=False,
         ) == "shadow"
 
     def test_paper_trading_mode_forces_paper_even_when_client_says_live(self):
         assert _bk_resolve_effective_mode(
-            "live", paper_trading_mode=True, shadow_on=False, is_prod=True,
+            "live", halt=False, paper_trading_mode=True, shadow_on=False, is_prod=True,
         ) == "paper"
 
     def test_non_prod_branch_forces_paper_even_when_client_says_live(self):
         assert _bk_resolve_effective_mode(
-            "live", paper_trading_mode=False, shadow_on=False, is_prod=False,
+            "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=False,
         ) == "paper"
 
     def test_default_no_client_mode_goes_live_on_prod_with_ptm_off(self):
         """Baseline — unchanged legacy behaviour for a caller that never
         sends `mode` at all (an older client, or a direct API caller)."""
         assert _bk_resolve_effective_mode(
-            None, paper_trading_mode=False, shadow_on=False, is_prod=True,
+            None, halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
         ) == "live"
         assert _bk_resolve_effective_mode(
-            "", paper_trading_mode=False, shadow_on=False, is_prod=True,
+            "", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
         ) == "live"
 
     def test_client_mode_live_goes_live_on_prod_with_ptm_off(self):
         assert _bk_resolve_effective_mode(
-            "live", paper_trading_mode=False, shadow_on=False, is_prod=True,
+            "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
         ) == "live"
 
     @pytest.mark.parametrize("client_mode", ["sim", "replay", "shadow", "paper", "SIM", " Sim "])
@@ -85,7 +87,7 @@ class TestBkResolveEffectiveMode:
         and this would have gone 'live' — a real broker order placed
         while the operator believed they were in SIM."""
         assert _bk_resolve_effective_mode(
-            client_mode, paper_trading_mode=False, shadow_on=False, is_prod=True,
+            client_mode, halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
         ) == "paper"
 
     def test_garbage_client_mode_also_fails_safe_to_paper(self):
@@ -94,7 +96,83 @@ class TestBkResolveEffectiveMode:
         that doesn't correspond to any known mode at all (a future
         client bug, or a malformed request)."""
         assert _bk_resolve_effective_mode(
-            "totally-unknown-xyz", paper_trading_mode=False, shadow_on=False, is_prod=True,
+            "totally-unknown-xyz", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
+        ) == "paper"
+
+    def test_halt_default_is_false_for_a_caller_that_omits_it(self):
+        """`halt` has a default so any pre-Sprint-5 caller this grep
+        sweep missed keeps its exact prior behaviour."""
+        assert _bk_resolve_effective_mode(
+            "live", paper_trading_mode=False, shadow_on=False, is_prod=True,
+        ) == "live"
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 1b. _bk_resolve_effective_mode — Sprint 5 HALT kill switch
+# ─────────────────────────────────────────────────────────────────────────
+
+class TestBkResolveEffectiveModeHalt:
+    """Sprint 5 (execution-mode rework) — HALT refuses the WHOLE basket
+    outright (raises HTTPException 403) rather than degrading any leg
+    to paper. Every branch combination is exercised directly, per the
+    operator's standing branch-coverage instruction — not just one
+    happy path and one blocked path."""
+
+    def test_halt_true_and_prod_raises_403_before_any_other_precedence_check(self):
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=True, paper_trading_mode=False, shadow_on=False, is_prod=True,
+            )
+        assert exc_info.value.status_code == 403
+        assert "HALT" in str(exc_info.value.detail)
+
+    def test_halt_true_wins_even_when_shadow_also_on(self):
+        """HALT is checked FIRST — a basket must never resolve to
+        'shadow' (or any other non-live mode) while halted; it must be
+        refused outright."""
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=True, paper_trading_mode=False, shadow_on=True, is_prod=True,
+            )
+        assert exc_info.value.status_code == 403
+
+    def test_halt_true_wins_even_when_paper_trading_mode_also_on(self):
+        with pytest.raises(HTTPException):
+            _bk_resolve_effective_mode(
+                "live", halt=True, paper_trading_mode=True, shadow_on=False, is_prod=True,
+            )
+
+    def test_halt_true_wins_regardless_of_client_mode(self):
+        for client_mode in ("live", "paper", "sim", None, "garbage"):
+            with pytest.raises(HTTPException):
+                _bk_resolve_effective_mode(
+                    client_mode, halt=True, paper_trading_mode=False,
+                    shadow_on=False, is_prod=True,
+                )
+
+    def test_halt_true_but_not_prod_does_not_raise(self):
+        """HALT has no meaning on dev (it's a prod-only kill switch) —
+        `is_prod=False` must fall through to the ordinary non-prod-forces-
+        paper rule, never raise."""
+        assert _bk_resolve_effective_mode(
+            "live", halt=True, paper_trading_mode=False, shadow_on=False, is_prod=False,
+        ) == "paper"
+
+    def test_halt_false_leaves_every_existing_precedence_byte_identical(self):
+        """Regression guard — the whole pre-Sprint-5 precedence table,
+        now with `halt=False` threaded through explicitly, must be
+        completely unaffected."""
+        assert _bk_resolve_effective_mode(
+            "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
+        ) == "live"
+        assert _bk_resolve_effective_mode(
+            "live", halt=False, paper_trading_mode=False, shadow_on=True, is_prod=True,
+        ) == "shadow"
+        assert _bk_resolve_effective_mode(
+            "live", halt=False, paper_trading_mode=True, shadow_on=False, is_prod=True,
+        ) == "paper"
+        assert _bk_resolve_effective_mode(
+            "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=False,
         ) == "paper"
 
 
@@ -184,6 +262,7 @@ class TestBasketHandlerHonoursClientSimReplayMode:
              patch("backend.api.algo.agent_engine._build_now_ctx", return_value=MagicMock()), \
              patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.shared.helpers.settings.get_bool_fresh", new=AsyncMock(return_value=False)), \
              patch("backend.api.database.async_session"):
             await basket_order_handler(data, mock_request)
 
@@ -221,6 +300,7 @@ class TestBasketHandlerHonoursClientSimReplayMode:
              patch("backend.api.algo.agent_engine._build_now_ctx", return_value=MagicMock()), \
              patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.shared.helpers.settings.get_bool_fresh", new=AsyncMock(return_value=False)), \
              patch("backend.api.database.async_session", side_effect=lambda: _FakeAlgoOrderSession()):
             await basket_order_handler(data, mock_request)
 
@@ -256,6 +336,7 @@ class TestBasketHandlerHonoursClientSimReplayMode:
              patch("backend.api.algo.agent_engine._build_now_ctx", return_value=MagicMock()), \
              patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.shared.helpers.settings.get_bool_fresh", new=AsyncMock(return_value=False)), \
              patch("backend.api.database.async_session", side_effect=lambda: _FakeAlgoOrderSession()):
             await basket_order_handler(data, mock_request)
 

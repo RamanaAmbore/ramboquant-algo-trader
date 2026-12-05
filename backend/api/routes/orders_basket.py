@@ -256,7 +256,8 @@ async def _bk_validate_strategy_scope(data: BasketOrderRequest, request: Request
 
 
 def _bk_resolve_effective_mode(
-    client_mode: "str | None", *, paper_trading_mode: bool, shadow_on: bool, is_prod: bool,
+    client_mode: "str | None", *, halt: bool = False,
+    paper_trading_mode: bool, shadow_on: bool, is_prod: bool,
 ) -> str:
     """Resolve `basket_order_handler`'s effective dispatch mode — same
     gate as `/ticket`, PLUS the client's own resolved mode (2026-11-05
@@ -279,9 +280,22 @@ def _bk_resolve_effective_mode(
     unsafe to mirror exactly here, since a basket's `eff_mode` is
     resolved once for the whole request rather than per-order.
 
-    Precedence: shadow > paper_trading_mode > non-prod branch >
-    client-requested-non-live > LIVE.
+    Sprint 5 (execution-mode rework) — `halt` is the prod kill switch
+    (`execution.halt_live_trading`). Unlike shadow/paper_trading_mode,
+    which degrade a basket to a non-live dispatch mode, HALT refuses
+    the WHOLE basket outright (HTTPException 403) rather than resolving
+    any leg to paper — a basket groups several legs/accounts into one
+    request, and a halt must block all of them, not silently route some
+    of them to paper while the operator believes nothing was placed.
+    Checked first, before every other precedence rule below, and only
+    when `is_prod` is also true (halt has no meaning on dev).
+
+    Precedence: HALT (raises) > shadow > paper_trading_mode >
+    non-prod branch > client-requested-non-live > LIVE.
     """
+    if halt and is_prod:
+        raise HTTPException(status_code=403,
+            detail="LIVE halted — HALT switch is ON")
     _client_mode = (client_mode or "").strip().lower()
     if shadow_on:
         return "shadow"
@@ -317,7 +331,7 @@ async def basket_order_handler(
     from backend.api.database import async_session as _async_session2
     from backend.api.models import AlgoOrder as _AlgoOrder2
     from backend.shared.helpers.utils import is_prod_branch
-    from backend.shared.helpers.settings import get_bool as _get_bool
+    from backend.shared.helpers.settings import get_bool as _get_bool, get_bool_fresh as _get_bool_fresh
     from backend.api.cache import invalidate
 
     if getattr(request.state, "is_demo", False):
@@ -338,12 +352,16 @@ async def basket_order_handler(
     # Resolve effective mode — see `_bk_resolve_effective_mode`'s own
     # docstring for the full rationale (2026-11-05 CRITICAL money-safety
     # audit fix: `data.mode` is new, and is the only thing that lets this
-    # handler see the client's navbar state at all).
+    # handler see the client's navbar state at all; Sprint 5 2026-12
+    # adds the `halt` kill-switch check, which rejects the WHOLE basket
+    # rather than degrading it to paper — see that function's docstring).
+    _is_prod = is_prod_branch()
+    _halt = await _get_bool_fresh("execution.halt_live_trading", False)
     _ptm = _get_bool("execution.paper_trading_mode", False)
     _shadow = _get_bool("execution.shadow_mode", False)
-    _shadow_on = _shadow and is_prod_branch()
+    _shadow_on = _shadow and _is_prod
     eff_mode = _bk_resolve_effective_mode(
-        data.mode, paper_trading_mode=_ptm, shadow_on=_shadow_on, is_prod=is_prod_branch(),
+        data.mode, halt=_halt, paper_trading_mode=_ptm, shadow_on=_shadow_on, is_prod=_is_prod,
     )
 
     eff_target_pct = _resolve_target_pct(data.target_pct)

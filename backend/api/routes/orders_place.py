@@ -1553,20 +1553,51 @@ async def _ticket_handle_live_place_error(
     )
 
 
-def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int) -> str:
-    """Verify branch + paper_trading_mode gates and circuit-breaker.
-    Returns the rejection-tracker key on success. Raises HTTPException when
-    any gate blocks the order."""
+async def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int) -> str:
+    """Verify branch + halt/shadow/paper_trading_mode gates and
+    circuit-breaker. Returns the rejection-tracker key on success.
+    Raises HTTPException when any gate blocks the order.
+
+    Sprint 5 (execution-mode rework) — this is the ONE manual-order
+    mode gate; the MCP `place_order` tool (`kite_server.py` →
+    `POST /api/mcp/place-order` → `lab.py:place_order`) routes through
+    the same `TicketOrderRequest`/ticket pipeline and therefore inherits
+    every check here with no separate MCP-side gate needed.
+
+    Order of checks (most severe first), all scoped to `mode="live"`
+    on the PROD branch only (dev never reaches this function with
+    `is_prod_branch() is False` without already 403'ing above):
+      1. HALT (`execution.halt_live_trading`) — the prod kill switch.
+         Read via `get_bool_fresh()`, NOT the cached `get_bool()` —
+         prod runs multiple worker processes and a kill switch flipped
+         on worker A must be honoured by worker B's very next request,
+         not only after that worker happens to restart (see
+         `get_bool_fresh`'s own docstring).
+      2. SHADOW (`execution.shadow_mode`) — closes a pre-existing P1:
+         `set_mode("shadow")` writes `paper_trading_mode=false`, so
+         without this check a `mode="live"` ticket submitted while
+         shadow is "on" would reach the real broker. Shadow is a
+         settings toggle an operator flips deliberately (not a
+         cross-process emergency kill switch), so the ordinary cached
+         `get_bool()` is sufficient here.
+      3. `execution.paper_trading_mode` — pre-existing check, unchanged.
+    """
     from backend.api.routes.orders_helpers import (
         _REJECTION_THRESHOLD, _rejection_key, _rejection_count,
         _maybe_send_breaker_alert,
     )
     from backend.shared.helpers.utils import is_prod_branch, mask_account
-    from backend.shared.helpers.settings import get_bool
+    from backend.shared.helpers.settings import get_bool, get_bool_fresh
 
     if not is_prod_branch():
         raise HTTPException(status_code=403,
             detail="LIVE mode is disabled on non-prod branches; use PAPER on dev.")
+    if await get_bool_fresh("execution.halt_live_trading", False):
+        raise HTTPException(status_code=403,
+            detail="LIVE halted — HALT switch is ON")
+    if get_bool("execution.shadow_mode", False):
+        raise HTTPException(status_code=403,
+            detail="LIVE disabled — SHADOW is ON")
     if get_bool("execution.paper_trading_mode", False):
         raise HTTPException(status_code=403,
             detail="LIVE disabled — paper_trading_mode is ON. Toggle in /admin/execution (LIVE mode).")
@@ -1712,7 +1743,7 @@ async def _ticket_place_live(
         _REJECTION_THRESHOLD, _record_rejection, _maybe_send_breaker_alert,
     )
 
-    _bk_key = _opp_live_check_mode_gates(account, sym, side, qty)
+    _bk_key = await _opp_live_check_mode_gates(account, sym, side, qty)
 
     # _ticket_check_mcx_lot_cache was removed here: the function's return
     # value (_mcx_ls_for_translate) was never consumed — _ls_for_translate
