@@ -6418,6 +6418,7 @@ async def _cycle_claim_preamble_activation(
 async def _cycle_dispatch_preamble_entry(
     agent, entry: dict, etype: str, *, action_ctx: dict, sim_mode: bool,
     context: dict, broadcast_fn, can_fire_once: bool, alert_log_ready: bool,
+    replay_mode: bool = False,
 ) -> None:
     """Dispatch ONE preamble entry — extracted from `_cycle_run_preamble`
     to keep that function's own cyclomatic complexity under this
@@ -6428,7 +6429,13 @@ async def _cycle_dispatch_preamble_entry(
     if etype == "alert":
         # replay_mode is already handled by _cycle_run_preamble's own
         # top-of-function early return (the whole preamble is skipped
-        # in replay) — nothing replay-specific needed here.
+        # in replay) — this function's `replay_mode` param is always
+        # False in practice by construction. Threaded through to
+        # dispatch() anyway (2026-12-05, Sprint 9) as defense-in-depth,
+        # mirroring this file's own established convention elsewhere in
+        # this function (see the `skip_channels` comment just below) of
+        # not relying SOLELY on an upstream guard for a notification-
+        # shaped call.
         if not alert_log_ready:
             return
         events_list = entry.get("events") or []
@@ -6455,7 +6462,7 @@ async def _cycle_dispatch_preamble_entry(
         )
         await dispatch(
             shim, eval_result, broadcast_fn, sim_mode=sim_mode,
-            skip_channels=skip, context=context,
+            skip_channels=skip, context=context, replay_mode=replay_mode,
         )
         return
     if etype in _PREAMBLE_EVERY_CYCLE_TYPES:
@@ -6623,6 +6630,7 @@ async def _cycle_run_preamble(
                 agent, entry, etype, action_ctx=action_ctx, sim_mode=sim_mode,
                 context=context, broadcast_fn=broadcast_fn,
                 can_fire_once=can_fire_once, alert_log_ready=alert_log_ready,
+                replay_mode=replay_mode,
             )
         except Exception as e:
             logger.error(f"Agent [{agent.slug}]: preamble entry {etype!r} failed — {e}")
@@ -7732,7 +7740,7 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
             if (rich_sent or sim_notify_suppressed) else frozenset()
         )
         await dispatch(agent, result, broadcast_fn, sim_mode=sim_mode_p, skip_channels=skip,
-                       context=context)
+                       context=context, replay_mode=replay_mode_p)
         # The explicit-alert path still needs the UI "agent fired" websocket
         # broadcast — dispatch() above only broadcasts a websocket/inapp
         # event when `agent.events` itself names that channel; this is a

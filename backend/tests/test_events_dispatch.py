@@ -431,7 +431,11 @@ async def test_log_event_wrapper():
     with patch('backend.api.algo.events._log_event', new_callable=AsyncMock) as mock_log:
         await log_event(agent, "triggered", "test cond", {"detail": 1})
 
-        mock_log.assert_called_once_with(agent, "triggered", "test cond", {"detail": 1}, sim_mode=False)
+        # 2026-12-05 replay-seal fix (Sprint 9) — log_event() now also
+        # threads replay_mode through to _log_event(), defaulting False.
+        mock_log.assert_called_once_with(
+            agent, "triggered", "test cond", {"detail": 1}, sim_mode=False, replay_mode=False,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════

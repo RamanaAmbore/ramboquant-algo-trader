@@ -55,6 +55,7 @@ def _build_dispatch_email_body(
     ist_display: str,
     condition_text: str,
     sim_mode: bool,
+    replay_mode: bool = False,
 ) -> str:
     """Build the HTML email body for an agent dispatch notification.
 
@@ -84,13 +85,21 @@ def _build_dispatch_email_body(
     `_build_email_body()`. It is still true that this function keeps
     building its OWN identity/condition paragraphs rather than reusing
     `dispatch_payload()`'s table-shaped body — that part of the old
-    comment is unchanged."""
+    comment is unchanged.
+
+    2026-12-05 replay-seal fix — `replay_mode` is threaded through to
+    `_build_email_banners()` (which already supports it, same as
+    `sim_mode`): unlike `sim_tag` (a plain string, never actually read
+    in this function's body today — see the caller's own comment), the
+    `sim_mode` PARAMETER genuinely drives behaviour here (which banner
+    renders), so a real `replay_mode` parameter is required too, not
+    just a renamed tag string."""
     import html as _html
     from backend.shared.helpers.alert_utils import (
         format_notification_header, _build_email_banners,
         _EMAIL_AMBER, _EMAIL_TEXT_MUTED,
     )
-    banners = _build_email_banners(sim_mode, branch)
+    banners = _build_email_banners(sim_mode, branch, replay_mode=replay_mode)
     # format_notification_header's output carries both the "Agent:
     # {name} (#{id})" identity line AND the dual-tz timestamp — the one
     # and only identity mention in this body now. `branch_tag` is
@@ -114,7 +123,7 @@ def _build_dispatch_email_body(
 
 def _build_dispatch_bodies(
     message_text: str, agent, sim_tag: str, branch: str, branch_tag: str,
-    ist_display: str, sim_mode: bool,
+    ist_display: str, sim_mode: bool, replay_mode: bool = False,
 ) -> tuple[str, str, str, str]:
     """Build telegram/ntfy/email bodies for one alert message.
 
@@ -138,11 +147,19 @@ def _build_dispatch_bodies(
     banners, NOT `dispatch_payload()`'s), so its colors stay unchanged —
     `dispatch_payload()`'s own `email_html` output is deliberately
     discarded here.
+
+    2026-12-05 replay-seal fix (Sprint 9) — `replay_mode` threads
+    through to `dispatch_payload()` (which already supports it — see
+    its own docstring's "Every alert shows paper/sim/replay mode
+    explicitly" rationale) and to `_build_dispatch_email_body()`, so a
+    replay-fired explicit alert gets the exact same `[REPLAY]`
+    tag/banner treatment every other alert surface in this codebase
+    already gives sim and replay runs.
     """
     from backend.shared.helpers.alert_utils import dispatch_payload
     p = dispatch_payload(
         "alert", ist_display, f"Condition: {message_text}", email_table_html="",
-        subject_detail=agent.name, sim_mode=sim_mode,
+        subject_detail=agent.name, sim_mode=sim_mode, replay_mode=replay_mode,
         agent_name=agent.name, agent_id=agent.id,
     )
     telegram_body = p["telegram_msg"]
@@ -159,7 +176,8 @@ def _build_dispatch_bodies(
     ntfy_body = p["telegram_msg"]
     email_subject = p["email_subject"]
     email_body = _build_dispatch_email_body(
-        agent.name, agent.id, sim_tag, branch, branch_tag, ist_display, message_text, sim_mode
+        agent.name, agent.id, sim_tag, branch, branch_tag, ist_display, message_text, sim_mode,
+        replay_mode=replay_mode,
     )
     return telegram_body, ntfy_body, email_subject, email_body
 
@@ -393,7 +411,7 @@ def _resolve_given_message(value, agent, context: "dict | None"):
 
 def _classify_recorded_channel(
     ch: dict, agent, eval_result, condition_text: str, branch_tag: str, sim_mode: bool,
-    context: "dict | None" = None,
+    context: "dict | None" = None, replay_mode: bool = False,
 ) -> "tuple | None":
     """Build one channel's resolved record for the _RECORDED_CHANNELS path.
 
@@ -440,12 +458,24 @@ def _classify_recorded_channel(
         # it would re-match BREACH_AGENT's own condition on the next log
         # flush and loop forever.
         log_msg_text = custom_message if custom_message is not None else condition_text
-        log_sim_tag = "[SIM] " if sim_mode else ""
+        # 2026-12-05 replay-seal fix (Sprint 9) — precedence: replay wins
+        # if both are somehow set (mutually exclusive in practice — one
+        # cycle run is either sim or replay, never both — same
+        # precedence `_build_tg_warning_block`/`_build_email_banners`
+        # already use for the telegram/email surfaces of this same
+        # alert).
+        if replay_mode:
+            log_mode_tag = "[REPLAY] "
+        elif sim_mode:
+            log_mode_tag = "[SIM] "
+        else:
+            log_mode_tag = ""
         rec_ch["log_line"] = (
-            f"{log_sim_tag}ALERT [{agent.slug}]{branch_tag}: {agent.name} — {log_msg_text}"
+            f"{log_mode_tag}ALERT [{agent.slug}]{branch_tag}: {agent.name} — {log_msg_text}"
         )
         rec_ch["log_agent_slug"] = agent.slug
         rec_ch["log_sim_mode"] = bool(sim_mode)
+        rec_ch["log_replay_mode"] = bool(replay_mode)
     # Put a REAL (non-empty) custom message back on the record — popped
     # above only to decide grouping, but an operator reading `channels` in
     # a persisted agent_events row should still see which message this
@@ -459,7 +489,7 @@ def _classify_recorded_channel(
 def _emit_breach_record(
     agent, branch_tag: str, condition_text: str, channels: list,
     telegram_body: str, ntfy_body: str, email_subject: str, email_body: str,
-    sim_mode: bool,
+    sim_mode: bool, replay_mode: bool = False,
 ) -> None:
     """One 'ALERT recorded' log line — the single hand-off point into
     event_agents.py's BREACH_AGENT renderer. Shared by the default
@@ -483,7 +513,14 @@ def _emit_breach_record(
     whenever it had any rows to render), so this path never actually
     delivered ntfy for a cycle agent at all. Item 0.C's explicit-alert
     path (and the preamble `alert`/`log` entries) are the first real
-    callers that can reach here with ntfy NOT skipped."""
+    callers that can reach here with ntfy NOT skipped.
+
+    `replay_mode` (2026-12-05, Sprint 9) — stamped onto `extra` the
+    same way `sim_mode` already is. `event_agents.dispatch_rows()`
+    reads `extra["replay_mode"]` off this exact record to force
+    `_log_only=True` unconditionally (no opt-in, unlike sim's
+    `simulator.notify_during_run` setting) — this is the real seal
+    point for the explicit-alert/condition-breach path."""
     logger.info(
         f"ALERT recorded [{agent.slug}]{branch_tag}: {agent.name}",
         extra={
@@ -492,13 +529,15 @@ def _emit_breach_record(
             "channels": channels, "telegram_body": telegram_body,
             "ntfy_body": ntfy_body, "email_subject": email_subject,
             "email_body": email_body, "sim_mode": bool(sim_mode),
+            "replay_mode": bool(replay_mode),
             "tier": getattr(agent, "tier", None),
         },
     )
 
 
 async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False,
-                   skip_channels: frozenset = frozenset(), context: "dict | None" = None):
+                   skip_channels: frozenset = frozenset(), context: "dict | None" = None,
+                   replay_mode: bool = False):
     """
     Send alert through all enabled channels for an agent.
 
@@ -517,6 +556,22 @@ async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False
         sim_mode:    when True every surface (subjects, preambles, logs) is
                      prefixed with SIMULATOR so simulated fires are never
                      confused with real ones.
+        replay_mode: (2026-12-05, Sprint 9) when True every surface this
+                     function builds (subjects, preambles, logs) is
+                     prefixed with REPLAY instead, AND — unlike sim_mode,
+                     which has an operator opt-in
+                     (`simulator.notify_during_run`) — a replay-fired
+                     record is forced log-only downstream with NO opt-in
+                     at all: `_emit_breach_record()` stamps
+                     `extra["replay_mode"]=True`, and
+                     `event_agents.dispatch_rows()` reads that flag to
+                     set `_log_only=True` unconditionally, so telegram/
+                     email/ntfy never fire for a replay run. Replay is a
+                     deterministic re-run of history — there is no
+                     legitimate reason for it to ever page a real
+                     channel. Mutually exclusive with sim_mode in
+                     practice; if both are somehow set, replay wins (see
+                     the `sim_tag` precedence comment below).
 
     Alert message format (same across channels):
         Alert [branch] — <Agent Name>
@@ -538,7 +593,17 @@ async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False
 
     branch = resolved_deploy_branch()
     branch_tag = f" [{branch}]" if branch != "main" else ""
-    sim_tag    = "SIMULATOR " if sim_mode else ""
+    # Precedence: replay wins if both are somehow set. In practice the
+    # two are mutually exclusive (one cycle run is either sim or
+    # replay, never both) — same precedence convention
+    # `_build_tg_warning_block`/`_build_email_banners`/`dispatch_payload`
+    # (alert_utils.py) already use. NOTE: this `sim_tag` string is
+    # itself dead weight today — `_build_dispatch_email_body()` takes
+    # it as a parameter but never reads it in its body (only the real
+    # `sim_mode`/`replay_mode` booleans drive behaviour there, via
+    # `_build_email_banners`) — kept for positional-signature stability
+    # and because a future caller may start reading it.
+    sim_tag    = "REPLAY " if replay_mode else ("SIMULATOR " if sim_mode else "")
     ist_display = timestamp_display()
     condition_text = eval_result.condition_text or ""
 
@@ -555,6 +620,7 @@ async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False
 
     telegram_body, ntfy_body, email_subject, email_body = _build_dispatch_bodies(
         default_message_text, agent, sim_tag, branch, branch_tag, ist_display, sim_mode,
+        replay_mode=replay_mode,
     )
 
     # Resolve any `{"$ref": "<notify-fragment>"}` entries against the
@@ -579,7 +645,7 @@ async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False
         if ch.get("channel") in _RECORDED_CHANNELS:
             classified = _classify_recorded_channel(
                 ch, agent, eval_result, condition_text, branch_tag, sim_mode,
-                context=context,
+                context=context, replay_mode=replay_mode,
             )
             if classified is not None:
                 custom_message, rec_ch = classified
@@ -601,20 +667,26 @@ async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False
         _emit_breach_record(
             agent, branch_tag, condition_text, recorded_channels,
             telegram_body, ntfy_body, email_subject, email_body, sim_mode,
+            replay_mode=replay_mode,
         )
 
     for custom_message, rec_ch in custom_channels:
         msg_telegram_body, msg_ntfy_body, _msg_subject, msg_email_body = _build_dispatch_bodies(
             custom_message, agent, sim_tag, branch, branch_tag, ist_display, sim_mode,
+            replay_mode=replay_mode,
         )
         _emit_breach_record(
             agent, branch_tag, condition_text, [rec_ch],
             msg_telegram_body, msg_ntfy_body, email_subject, msg_email_body, sim_mode,
+            replay_mode=replay_mode,
         )
 
-    # Persist to agent_events table (sim_mode flag flows through)
+    # Persist to agent_events table (sim_mode flag flows through).
+    # replay_mode is deliberately NOT passed to _log_event/enqueue() —
+    # AgentEvent has no `replay_mode` column today; see _log_event's own
+    # docstring (Sprint 18 adds a persisted `AgentEvent.mode` column).
     await _log_event(agent, "triggered", condition_text, eval_result.detail,
-                     sim_mode=sim_mode)
+                     sim_mode=sim_mode, replay_mode=replay_mode)
 
 
 _RECORDED_CHANNELS = frozenset({"telegram", "email", "ntfy", "log"})
@@ -671,18 +743,35 @@ async def _dispatch_channel(
 
 
 async def log_event(agent, event_type: str, condition_text: str = "",
-                    detail: dict = None, sim_mode: bool = False):
+                    detail: dict = None, sim_mode: bool = False,
+                    replay_mode: bool = False):
     """Convenience wrapper for logging agent events."""
-    await _log_event(agent, event_type, condition_text, detail, sim_mode=sim_mode)
+    await _log_event(agent, event_type, condition_text, detail, sim_mode=sim_mode,
+                     replay_mode=replay_mode)
 
 
 async def _log_event(agent, event_type: str, condition_text: str = "",
-                     detail: dict = None, sim_mode: bool = False):
+                     detail: dict = None, sim_mode: bool = False,
+                     replay_mode: bool = False):
     """Enqueue an agent_events row for batched INSERT (1 s flush cycle).
 
     No longer opens a session per call — `agent_event_queue` coalesces
     N fires per cycle into one bulk INSERT so run_cycle() bursts don't
     generate N individual round-trips.
+
+    `replay_mode` (2026-12-05, Sprint 9) is accepted here so every
+    caller in this module can thread it through uniformly, but it is
+    deliberately NOT forwarded to `agent_event_queue.enqueue()` below:
+    the `AgentEvent` ORM model (backend/api/models.py) has only a
+    `sim_mode` boolean column today, no `replay_mode` column — and
+    `enqueue()` ultimately runs a bulk `insert(AgentEvent)` with the
+    kwargs dict verbatim, so passing an unknown column name would raise
+    at flush time. Persisting the resolved mode as a real DB column
+    (e.g. `AgentEvent.mode`) is Sprint 18's job, not this one — this
+    sprint only needs the alert-routing/suppression behaviour correct,
+    which is fully handled upstream (sim_mode/replay_mode are both
+    already baked into `extra` by `_emit_breach_record()` before this
+    function is ever reached).
     """
     try:
         await agent_event_queue.enqueue(

@@ -20,13 +20,13 @@ _EVENTS_LOGGER = get_logger("backend.api.algo.events")
 
 def _send_log_channel(title: str, body: str, tg: "str | None" = None, *,
                       log_line: "str | None" = None, agent_slug: "str | None" = None,
-                      sim_mode: bool = False, **_kw) -> None:
+                      sim_mode: bool = False, replay_mode: bool = False, **_kw) -> None:
     """Plain log write — the 'log' channel's entire delivery IS this
     logger.warning call. No broadcast_fn, no external service — fully
     self-contained, same as before this channel moved off
     events.py's old direct-dispatch `_log_channel`.
 
-    `log_line`/`agent_slug`/`sim_mode` are pre-built by
+    `log_line`/`agent_slug`/`sim_mode`/`replay_mode` are pre-built by
     events.py:_classify_recorded_channel onto this channel's own record
     (the generic `out` render tuple only carries the SHARED telegram/ntfy/
     email bodies, not a per-channel one) and threaded through by
@@ -35,12 +35,21 @@ def _send_log_channel(title: str, body: str, tg: "str | None" = None, *,
     doesn't pre-build a log line).
 
     The `extra` dict here is deliberately identical to the old
-    `_log_channel`'s shape — `tags`/`agent_slug`/`sim_mode` only, NEVER
-    `alert_event` — adding `alert_event: "breach"` would make this very
-    write re-match BREACH_AGENT's own log condition on the next flush and
-    loop forever.
+    `_log_channel`'s shape — `tags`/`agent_slug`/`sim_mode`/`replay_mode`
+    only, NEVER `alert_event` — adding `alert_event: "breach"` would make
+    this very write re-match BREACH_AGENT's own log condition on the next
+    flush and loop forever.
+
+    `replay_mode` (2026-12-05, Sprint 9) is purely informational on this
+    write — `log_line` already carries the correct `[REPLAY]`/`[SIM]`
+    bracket text baked in by `_classify_recorded_channel()` — but is
+    stamped onto `extra` the same way `sim_mode` already is, for any
+    future consumer that filters LogEvent rows by mode.
     """
     _EVENTS_LOGGER.warning(
         log_line or f"{title} — {body}",
-        extra={"tags": ["agent"], "agent_slug": agent_slug, "sim_mode": bool(sim_mode)},
+        extra={
+            "tags": ["agent"], "agent_slug": agent_slug,
+            "sim_mode": bool(sim_mode), "replay_mode": bool(replay_mode),
+        },
     )
