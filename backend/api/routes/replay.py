@@ -28,7 +28,7 @@ from backend.api.algo.replay.driver import get_replay_driver
 from backend.api.auth_guard import admin_guard, auth_or_demo_guard
 from backend.api.database import async_session
 from backend.api.models import AgentEvent, AlgoOrder
-from backend.api.routes.execution import ModeSessionConflict
+from backend.api.routes.execution import ModeSessionConflict, ensure_session_actor_allowed
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -127,8 +127,30 @@ class ReplayController(Controller):
             )
 
     @post("/stop")
-    async def stop(self) -> dict:
+    async def stop(self, request: Request) -> dict:
+        """
+        G5 (audit iteration 2) — ownership gate, mirroring the identical
+        fix on `SimulatorController.stop()`. `admin_guard` already
+        admits exactly `_FORCE_ROLES` (`admin`/`designated`) on this
+        whole controller, so every caller that can reach this route over
+        HTTP is force-capable by construction — this is defense in
+        depth should that guard ever widen, not a reachable 409 in
+        production today. See `execution.ensure_session_actor_allowed()`
+        for the full rule.
+        """
         drv = get_replay_driver()
+        payload = getattr(request.state, "token_payload", {}) or {}
+        try:
+            ensure_session_actor_allowed(
+                drv._session_value, payload.get("sub"), payload.get("role"),
+            )
+        except ModeSessionConflict as e:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; ask them to stop it, or use an "
+                        f"admin/designated account"),
+            )
         return await drv.stop()
 
     @get("/results")

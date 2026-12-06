@@ -43,7 +43,7 @@ from backend.api.algo.sim.synthesize import synthesize_for_agent, SynthesizeErro
 from backend.api.rbac import cap_guard
 from backend.api.database import async_session
 from backend.api.models import Agent, AgentEvent, AlgoOrder, SimRecording
-from backend.api.routes.execution import ModeSessionConflict
+from backend.api.routes.execution import ModeSessionConflict, ensure_session_actor_allowed
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -502,13 +502,61 @@ class SimulatorController(Controller):
             )
 
     @post("/stop")
-    async def stop(self) -> dict:
-        return await get_driver().stop()
+    async def stop(self, request: Request) -> dict:
+        """
+        G5 (audit iteration 2) — ownership gate. `stop()` previously took
+        no `Request` and threaded no caller identity at all, so ANY
+        caller admitted by `run_simulator` (designated/trader/risk/admin)
+        could stop ANOTHER operator's currently-running sim session.
+        Mirrors `start()`'s own identity-threading; see
+        `execution.ensure_session_actor_allowed()`'s own docstring for
+        the full ownership rule, why no separate `force=true` flag is
+        required here, and the `start_run()` owner=None residual.
+        """
+        drv = get_driver()
+        payload = getattr(request.state, "token_payload", {}) or {}
+        try:
+            ensure_session_actor_allowed(
+                drv._session_value, payload.get("sub"), payload.get("role"),
+            )
+        except ModeSessionConflict as e:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; ask them to stop it, or use an "
+                        f"admin/designated account"),
+            )
+        return await drv.stop()
 
     @post("/step")
-    async def step(self) -> dict:
+    async def step(self, request: Request) -> dict:
+        """
+        G5 (audit iteration 2) — same ownership gate as `stop()` above.
+        `_apply_next_tick()` mutates shared driver state (prices,
+        positions, the paper engine, `tick_index`) even while a run is
+        still active, so a non-owner stepping someone else's run is the
+        identical disruption class `stop()` already needed fixing for.
+        When this driver holds no session at all
+        (`drv._session_value is None`), `ensure_session_actor_allowed()`
+        is a guaranteed no-op — behavior is byte-identical to before
+        this fix, including `step()`'s own pre-existing `SimGuardError`
+        branches (branch-disabled / no scenario loaded).
+        """
+        drv = get_driver()
+        payload = getattr(request.state, "token_payload", {}) or {}
         try:
-            return get_driver().step()
+            ensure_session_actor_allowed(
+                drv._session_value, payload.get("sub"), payload.get("role"),
+            )
+        except ModeSessionConflict as e:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; ask them to step it, or use an "
+                        f"admin/designated account"),
+            )
+        try:
+            return drv.step()
         except SimGuardError as e:
             raise HTTPException(status_code=400, detail=str(e))
 

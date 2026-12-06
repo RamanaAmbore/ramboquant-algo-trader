@@ -828,6 +828,78 @@ async def ensure_session_release_allowed(
     )
 
 
+def ensure_session_actor_allowed(
+    session_value: "str | None", user: "str | None", role: "str | None",
+) -> None:
+    """G5 (audit iteration 2) — ownership gate for a route that wants to
+    stop/step a SPECIFIC driver's OWN in-flight session, given the exact
+    raw value that driver's own acquire stored on `self._session_value`
+    (e.g. `SimDriver._session_value` / `ReplayDriver._session_value`) —
+    deliberately NOT a fresh read of the shared `execution.active_session`
+    DB row the way `ensure_session_release_allowed()` above does. That
+    row can be held by an unrelated `paper`/`shadow` session while THIS
+    driver itself holds nothing (its own `_session_value` is `None`), and
+    a fresh DB read there would wrongly raise a conflict for a harmless
+    no-op stop/step that today's `SimDriver.stop()` /
+    `ReplayDriver.stop()` already treat as a pass-through. Reading the
+    driver's OWN recorded value instead makes "nothing running" a
+    guaranteed no-op here too, with no special-casing needed by the
+    caller.
+
+    `session_value is None` (this driver currently holds no session) is
+    always a no-op — never raises. A caller only needs to call this
+    right before actually stopping/stepping a driver that reports an
+    active run; the `None` branch means "there's nothing to protect".
+
+    Allowed when the caller IS the recorded owner, or when `role` is a
+    force-capable role (`_FORCE_ROLES` — `admin`/`designated`, the SAME
+    escalation `acquire_mode_session()` / `ensure_session_release_
+    allowed()` above already use). Deliberately does NOT require a
+    separate `force=true` opt-in flag the way those two do for a NEW
+    session's acquire/release — stopping or single-stepping ANOTHER
+    operator's already-running sim/replay from an already-privileged
+    admin/designated account is exactly the override `_FORCE_ROLES`
+    exists to allow, and `/api/simulator/stop`, `/api/simulator/step`
+    and `/api/replay/stop` take no request body today; requiring an
+    explicit `?force=true` there (with no frontend change in scope for
+    this fix) would make the override reachable only via a hand-crafted
+    API call — a regression from today's unrestricted `stop()`/`step()`,
+    not an improvement to it.
+
+    Raises `ModeSessionConflict` (mapped to HTTP 409 by the caller,
+    exactly like every other ownership conflict this module raises) when
+    `user`/`role` may not act on it.
+
+    Known, deliberate tradeoff — NOT fixed here: `SimDriver.start_run()`
+    acquires its multi-iteration session anonymously
+    (`user=None, role=None` — see that method's own docstring), so a
+    `start_run()` session's recorded `owner` is always `None`. This
+    function treats `owner=None` as FOREIGN, matching `_ensure_opposite_
+    driver_release_allowed()`'s own identical convention just below
+    (`user is not None and owner == user` can never be true for it). The
+    practical effect: a non-admin/designated caller who started their
+    OWN multi-iteration run via `/api/simulator/start-run` cannot stop it
+    through this gate — only an admin/designated account can, because no
+    identity was ever recorded for that run to match the caller against.
+    Fixing this would mean threading `user`/`role` through `start_run()`'s
+    own acquire, a change to that method's existing, documented Sprint 14
+    design decision — out of scope for this fix.
+    """
+    if session_value is None:
+        return
+    parsed = _parse_session_value(session_value)
+    owner = parsed.get("owner") if parsed else None
+    if user is not None and owner == user:
+        return
+    if _can_force(role):
+        return
+    raise ModeSessionConflict(
+        owner=owner, mode=(parsed.get("mode") if parsed else None),
+        started_at=(parsed.get("started_at") if parsed else None),
+        owner_role=(parsed.get("owner_role") if parsed else None),
+    )
+
+
 async def _ensure_opposite_driver_release_allowed(
     target: str, user: "str | None", role: "str | None", force: bool,
 ) -> None:
