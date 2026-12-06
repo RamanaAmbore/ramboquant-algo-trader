@@ -117,7 +117,18 @@ trap 'on_exit $?' EXIT
   # editor swap files) doesn't block the merge. The only "local changes" the
   # working tree carries are deploy-induced; treating them as authoritative
   # over origin caused 3 silent deploy-failures previously.
-  PREV_HEAD=$(git rev-parse HEAD)
+  # D15 (2026-12-06, live incident) — RAMBOQ_DEPLOY_PREV_HEAD carries the
+  # TRUE original PREV_HEAD through the D4 re-exec below, so CHANGED (and
+  # everything derived from it — BACKEND_TOUCHED, CONN_TOUCHED,
+  # DEPS_CHANGED) is computed against the state BEFORE this deploy started,
+  # never against the already-updated HEAD the re-exec'd process would
+  # otherwise see as its own fresh "PREV_HEAD" (identical to the new HEAD,
+  # producing an empty diff). Confirmed live: a push including both
+  # webhook/deploy.sh and dozens of real backend/*.py files deployed as
+  # "fe-only" with zero service restart — the running process never
+  # picked up the new backend code despite git HEAD being fully correct
+  # on disk.
+  PREV_HEAD="${RAMBOQ_DEPLOY_PREV_HEAD:-$(git rev-parse HEAD)}"
   git fetch origin "$BRANCH"
   git checkout -B "$BRANCH" "origin/$BRANCH" 2>/dev/null || git checkout "$BRANCH"
   git reset --hard "origin/$BRANCH"
@@ -127,8 +138,16 @@ trap 'on_exit $?' EXIT
   # `exec` replaces the current process so the original instance's
   # "Deployment complete" log + notify_deploy.py never fires — only ONE
   # Telegram/email alert per logical deploy.
-  if echo "$CHANGED" | grep -q "^webhook/deploy.sh$"; then
+  #
+  # D15 — the `-z "$RAMBOQ_DEPLOY_PREV_HEAD"` guard prevents an infinite
+  # re-exec loop: once already re-exec'd once, $APP_ROOT/webhook/deploy.sh
+  # ON DISK is already the latest version, so a second, correctly-computed
+  # "deploy.sh changed" reading (now diffed against the TRUE original
+  # PREV_HEAD, which still legitimately shows it changed) must not trigger
+  # a second exec into the exact same file.
+  if [ -z "$RAMBOQ_DEPLOY_PREV_HEAD" ] && echo "$CHANGED" | grep -q "^webhook/deploy.sh$"; then
       echo "[$TS] deploy.sh changed in this push — re-executing with new version (single notification)"
+      export RAMBOQ_DEPLOY_PREV_HEAD="$PREV_HEAD"
       exec bash "$APP_ROOT/webhook/deploy.sh" "$ENV" "$REF"
   fi
 
