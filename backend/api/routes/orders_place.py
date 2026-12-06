@@ -1980,6 +1980,128 @@ async def _ticket_place_paper(data, request, account: str, sym: str, side: str, 
     )
 
 
+async def _opp_shadow_persist_row(
+    data, request, account: str, sym: str, side: str, qty: int,
+) -> int:
+    """Persist the shadow AlgoOrder row (audit-1/F5 fix). Mirrors
+    `_opp_paper_persist_row`'s field shape (account/symbol/exchange/
+    quantity/price/strategy_id/product/source/detail/session_id), but
+    with `engine='shadow', mode='shadow'`, no `agent_id` lookup and no
+    chase registration — a shadow order is a dry-run (log + persist
+    only, no fill ever tracked), matching `basket_order_handler`'s own
+    `eff_mode == "shadow"` leg branch in `orders_basket.py`, which also
+    omits `agent_id` for the same reason (nothing is ever dispatched
+    for a shadow row, so there is no action to attribute to an agent).
+    Raises 500 on DB failure, same convention as the paper persist
+    helper."""
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
+    from backend.api.routes.orders_helpers import _resolve_target_pct
+
+    detail = (f"[SHADOW-TICKET] manual {side} {qty} {sym} "
+              f"@₹{data.price:.2f}" if data.price is not None
+              else f"[SHADOW-TICKET] manual {side} {qty} {sym} @MARKET")
+    _eff_target_pct = _resolve_target_pct(data.target_pct)
+    _req_id = (request.scope.get("state") or {}).get("request_id")
+    try:
+        async with async_session() as s:
+            row = AlgoOrder(
+                account=account, symbol=sym, exchange=(data.exchange or "NFO"),
+                transaction_type=side, quantity=qty,
+                initial_price=(float(data.price) if data.price is not None else None),
+                status="OPEN", engine="shadow", mode="shadow",
+                strategy_id=data.strategy_id,
+                request_id=_req_id,
+                target_pct=(_eff_target_pct if _eff_target_pct > 0 else None),
+                product=(data.product or "NRML"),
+                source=(data.source or "ticket"),
+                mcp_request_id=getattr(data, "mcp_request_id", None),
+                detail=detail,
+                session_id=get_current_history_id(),
+            )
+            s.add(row)
+            await s.commit()
+            return row.id
+    except Exception as e:
+        logger.error(f"[SHADOW-TICKET] DB write failed: {e}")
+        from backend.shared.helpers.utils import mask_account_in_text
+        _masked_e = mask_account_in_text(str(e)) or str(e)
+        raise HTTPException(status_code=500, detail=f"DB write failed: {_masked_e}")
+
+
+def _opp_shadow_write_placed_event(
+    algo_order_id: int, account: str, sym: str, side: str, qty: int, data,
+) -> None:
+    """Fire-and-forget: write the 'placed' AlgoOrderEvent for a shadow
+    ticket. Mirrors `_opp_paper_write_placed_event` but labeled
+    [SHADOW-TICKET], never [PAPER-TICKET] — the two must stay visibly
+    distinguishable in the order event log."""
+    try:
+        from backend.api.algo.order_events import write_event as _write_evt
+        asyncio.create_task(_write_evt(
+            algo_order_id, "placed",
+            f"[SHADOW-TICKET] manual {side} {qty} {sym} "
+            f"{'@₹' + f'{data.price:.2f}' if data.price is not None else '@MARKET'}",
+            payload={
+                "account": account, "price": data.price,
+                "exchange": data.exchange or "NFO",
+                "source": "ticket",
+            },
+        ))
+    except Exception:
+        pass
+
+
+async def _ticket_place_shadow(data, request, account: str, sym: str, side: str, qty: int):
+    """SHADOW branch orchestrator (dev only — audit-1/F5 fix).
+
+    Mirrors `basket_order_handler`'s own `eff_mode == "shadow"` leg
+    branch (`orders_basket.py`) exactly: persists an AlgoOrder row
+    (`engine='shadow', mode='shadow'`), logs the payload, and returns
+    without ever touching the broker, the chase loop, or the paper
+    engine — a shadow order is a dry-run, never a fill.
+
+    Reached from `ticket_order_handler` whenever a dev shadow session
+    is active (`execution.shadow_mode` on, on a non-prod branch) —
+    independent of `data.mode`, same as basket's own `shadow_on` check
+    unconditionally wins over `client_mode` in `_bk_resolve_effective_
+    mode()`. `mode='live'` already 403s earlier in
+    `_opp_live_check_mode_gates` before this branch is ever reached, so
+    there is no conflict between the two.
+
+    Before this fix, a ticket submitted while a dev shadow session was
+    active silently fell through to `_ticket_place_paper` instead —
+    the confirmed bug this function closes (CLAUDE.md audit-1/F5)."""
+    from backend.api.schemas import TicketOrderResponse
+    from backend.shared.helpers.utils import mask_account
+
+    algo_order_id = await _opp_shadow_persist_row(data, request, account, sym, side, qty)
+
+    masked = mask_account(account)
+    logger.info(f"Ticket shadow order: {algo_order_id} [{masked}] {side} {qty} {sym}")
+    _opp_shadow_write_placed_event(algo_order_id, account, sym, side, qty, data)
+
+    try:
+        from backend.api.algo.agent_engine import record_manual_event
+        asyncio.create_task(record_manual_event(
+            outcome="action_success", source=data.source or "ticket",
+            account=account, symbol=sym,
+            exchange=(data.exchange or "NFO"), side=side,
+            qty=qty, mode="shadow", order_id=str(algo_order_id),
+        ))
+    except Exception:
+        pass
+
+    return TicketOrderResponse(
+        order_id=str(algo_order_id),
+        mode="shadow",
+        status="OPEN",
+        detail=(f"Shadow order #{algo_order_id} logged — no broker call "
+                f"made (dev shadow session active)."),
+    )
+
+
 def _ticket_reject_non_live_on_prod(mode: "str | None") -> None:
     """Sprint 6 (D1/OD-1) — prod is live-only. A manual ticket's `mode`
     other than the literal string `"live"` (today that's only `"paper"`
@@ -2084,8 +2206,29 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
         f"branch={config.get('deploy_branch','?')!r}"
     )
 
+    # audit-1/F5 fix — a dev shadow session must resolve to SHADOW for a
+    # ticket exactly like it already does for a basket
+    # (`orders_basket.py:_bk_resolve_effective_mode`'s unconditional
+    # `if shadow_on: resolved = "shadow"`, which wins ahead of
+    # `client_mode` entirely). Before this fix, `ticket_order_handler`
+    # only ever branched on `data.mode == "live"` vs "everything else
+    # goes to paper" — there was no shadow destination for a ticket at
+    # all, so an active dev shadow session was silently ignored and
+    # every non-live ticket normalised to paper. `not is_prod_branch()`
+    # mirrors `_shadow_on`'s own `shadow_mode and not is_prod` exactly;
+    # a stale `shadow_mode=true` row has zero effect on prod either way,
+    # since `data.mode == "live"` already 403s via
+    # `_opp_live_check_mode_gates`'s unconditional dev-only refusal
+    # before this branch is ever reached, and this check itself is
+    # gated on `not is_prod_branch()`.
+    from backend.shared.helpers.utils import is_prod_branch as _opp_is_prod_branch
+    _shadow_active = _shadow_now and not _opp_is_prod_branch()
+
     if data.mode == "live":
         resp = await _ticket_place_live(data, request, account, sym, side, qty, lot_size)
+    elif _shadow_active:
+        # ── SHADOW branch (dev only) ─────────────────────────────────────
+        resp = await _ticket_place_shadow(data, request, account, sym, side, qty)
     else:
         # ── PAPER / default branch ────────────────────────────────────────
         resp = await _ticket_place_paper(data, request, account, sym, side, qty)

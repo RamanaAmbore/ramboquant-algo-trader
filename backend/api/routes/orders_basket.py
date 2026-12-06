@@ -291,8 +291,9 @@ def _bk_resolve_effective_mode(
     other precedence rule below, and only when `is_prod` is also true
     (halt has no meaning on dev).
 
-    Precedence: HALT (raises) > shadow > paper_trading_mode >
-    non-prod branch > client-requested-non-live > LIVE, followed by the
+    Precedence: HALT (raises) > explicit client-requested LIVE on dev
+    (raises, audit-1/F5) > shadow > paper_trading_mode > non-prod
+    branch > client-requested-non-live > LIVE, followed by the
     Sprint 6 (D1/OD-1) prod-live-only gate below.
 
     Sprint 8 — `shadow_on` is now computed by the CALLER
@@ -328,6 +329,31 @@ def _bk_resolve_effective_mode(
         raise HTTPException(status_code=403,
             detail="LIVE halted — HALT switch is ON")
     _client_mode = (client_mode or "").strip().lower()
+    # audit-1/F5 fix — an EXPLICIT client-requested `mode="live"` on dev
+    # must refuse outright, the exact same outcome `/ticket`'s own
+    # `_opp_live_check_mode_gates()` already gives (`"LIVE mode is
+    # disabled on non-prod branches; use PAPER on dev."`, HTTP 403).
+    # Before this fix, dev had no live-refusal branch at all here: the
+    # very next `elif (not is_prod) or paper_trading_mode` line resolves
+    # to "paper" unconditionally on dev regardless of what `client_mode`
+    # asked for, so a basket explicitly requesting `mode="live"` on dev
+    # silently degraded to a paper dispatch instead of being refused —
+    # the operator believed LIVE was attempted (or blocked) when it was
+    # actually quietly routed to paper. Checked ahead of `shadow_on` on
+    # purpose, mirroring `/ticket`'s own unconditional dev-only refusal
+    # (`_opp_live_check_mode_gates`'s `if not is_prod_branch(): raise`
+    # runs before that function ever looks at shadow/paper_trading_mode
+    # at all) — an explicit live request refuses the same way regardless
+    # of whether a shadow session happens to be active. A basket that
+    # does NOT explicitly ask for "live" (the ordinary case — `data.mode`
+    # defaults to `None`) is completely unaffected: `_client_mode` is
+    # `""` then, so this check never fires and `shadow_on`/`paper_
+    # trading_mode` resolve exactly as before.
+    if _client_mode == "live" and not is_prod:
+        raise HTTPException(
+            status_code=403,
+            detail="LIVE mode is disabled on non-prod branches; use PAPER on dev.",
+        )
     if shadow_on:
         resolved = "shadow"
     elif (not is_prod) or paper_trading_mode:
@@ -362,11 +388,21 @@ async def basket_order_handler(
         server-side).
       - PAPER mode: each leg is persisted as an AlgoOrder and registered
         with the prod paper engine.
-      - SHADOW mode (dev only, Sprint 8): logs the Kite payload +
-        computes basket_margin without executing.
+      - SHADOW mode (dev only, Sprint 8): logs the Kite payload and
+        persists an AlgoOrder row (`engine='shadow'`) without ever
+        calling the broker. (This line previously claimed the branch
+        "computes basket_margin" too — it never has; that computation
+        lives entirely in the separate `POST /orders/basket/margin`
+        route, `basket_margin_handler`, not in this dispatch loop.)
 
     Demo → 403 (consistent with /ticket).
-    Non-prod branch + mode=live → 403.
+    Non-prod branch + mode=live → 403 (audit-1/F5 fix, 2026-12 — this
+    line used to describe the INTENDED behavior only; before the fix,
+    `_bk_resolve_effective_mode()` had no dev-side live-refusal branch
+    at all and silently degraded an explicit `mode="live"` basket on
+    dev to a paper dispatch instead of refusing it, same outcome
+    `/ticket` already had. See that function's own docstring for the
+    exact fix).
     paper_trading_mode=ON + mode=live → 403.
     """
     from backend.api.database import async_session as _async_session2

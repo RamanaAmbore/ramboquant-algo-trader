@@ -75,9 +75,21 @@ class TestBkResolveEffectiveMode:
         assert exc_info.value.status_code == 403
 
     def test_non_prod_branch_forces_paper_even_when_client_says_live(self):
-        assert _bk_resolve_effective_mode(
-            "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=False,
-        ) == "paper"
+        """SUPERSEDED by audit-1/F5 (2026-12): this test's original title
+        claim no longer holds. An EXPLICIT client-requested `mode="live"`
+        on dev is no longer silently degraded to "paper" — it now refuses
+        outright (403), the exact same outcome `/ticket`'s own
+        `_opp_live_check_mode_gates()` already gave for this scenario
+        (see `test_order_mode_parity_audit1_f5.py` for the full
+        before/after coverage of this specific fix). Dev still forces
+        paper for every OTHER non-live `client_mode` value — see
+        `test_any_non_live_client_mode_on_prod_now_rejected_outright`'s
+        own dev assertion, which is unaffected by this fix."""
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=False,
+            )
+        assert exc_info.value.status_code == 403
 
     def test_default_no_client_mode_goes_live_on_prod_with_ptm_off(self):
         """Baseline — unchanged legacy behaviour for a caller that never
@@ -181,12 +193,18 @@ class TestBkResolveEffectiveModeHalt:
                     shadow_on=False, is_prod=True,
                 )
 
-    def test_halt_true_but_not_prod_does_not_raise(self):
+    def test_halt_true_but_not_prod_does_not_raise_FROM_HALT(self):
         """HALT has no meaning on dev (it's a prod-only kill switch) —
-        `is_prod=False` must fall through to the ordinary non-prod-forces-
-        paper rule, never raise."""
+        `is_prod=False` must fall through past the halt check without
+        raising FROM HALT. Updated for audit-1/F5 (2026-12): `client_
+        mode="live"` on dev now raises from the NEW dev-live-refusal
+        check instead (same 403 outcome, different reason) — proven
+        with a non-"live" client_mode here so the halt-specific
+        assertion stays isolated from the F5 fix; the exact "live"-on-
+        dev-after-halt interaction is covered by
+        `test_order_mode_parity_audit1_f5.py`."""
         assert _bk_resolve_effective_mode(
-            "live", halt=True, paper_trading_mode=False, shadow_on=False, is_prod=False,
+            "paper", halt=True, paper_trading_mode=False, shadow_on=False, is_prod=False,
         ) == "paper"
 
     def test_halt_false_leaves_dev_precedence_byte_identical_prod_now_two_outcome(self):
@@ -195,8 +213,18 @@ class TestBkResolveEffectiveModeHalt:
         unaffected") for the PROD cases — those are the exact two this
         sprint retires (shadow_on=True and paper_trading_mode=True on
         prod both used to degrade to a non-live mode; they now reject
-        the whole basket outright). The genuinely LIVE prod case and
-        the DEV case are unaffected, proven here."""
+        the whole basket outright). The genuinely LIVE prod case is
+        unaffected, proven here.
+
+        audit-1/F5 (2026-12) supersedes this test's DEV assertion a
+        second time: `client_mode="live"` on dev used to degrade to
+        "paper" (the exact confirmed bug — see
+        `test_order_mode_parity_audit1_f5.py`); it now refuses outright
+        (403), the same outcome `/ticket` already had for this case.
+        Dev still degrades every OTHER non-live `client_mode` value to
+        "paper" unchanged — see
+        `test_any_non_live_client_mode_on_prod_now_rejected_outright`'s
+        own dev assertion."""
         assert _bk_resolve_effective_mode(
             "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=True,
         ) == "live"
@@ -210,9 +238,11 @@ class TestBkResolveEffectiveModeHalt:
                 "live", halt=False, paper_trading_mode=True, shadow_on=False, is_prod=True,
             )
         assert exc_info.value.status_code == 403
-        assert _bk_resolve_effective_mode(
-            "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=False,
-        ) == "paper"
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=False, paper_trading_mode=False, shadow_on=False, is_prod=False,
+            )
+        assert exc_info.value.status_code == 403
 
 
 # ─────────────────────────────────────────────────────────────────────────

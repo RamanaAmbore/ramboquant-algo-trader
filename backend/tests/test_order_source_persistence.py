@@ -11,6 +11,9 @@ what the client sent. Covers every call site identified during the audit:
   - Ticket LIVE pre-persist (`_ticket_persist_live_algo_order`)
   - Ticket LIVE preflight-blocked REJECTED row (`_ticket_record_preflight_block`)
   - Ticket PAPER persist (`_opp_paper_persist_row`)
+  - Ticket SHADOW persist (`_opp_shadow_persist_row`, audit-1/F5, 2026-12 —
+    added once the ticket pipeline gained its own SHADOW destination;
+    mirrors `_opp_paper_persist_row`'s source-threading exactly)
   - Basket LIVE chase-pre-persist leg
   - Basket LIVE direct-place leg
   - Basket SHADOW leg
@@ -291,6 +294,154 @@ class TestTicketPaperPersistSource:
             )
 
         assert added_rows[0].source == "command"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Ticket SHADOW persist — _opp_shadow_persist_row (audit-1/F5, 2026-12)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestTicketShadowPersistSource:
+    """Direct coverage of `_opp_shadow_persist_row` — the row-shape half
+    of the F5 fix (see `test_order_mode_parity_audit1_f5.py` for the
+    dispatch-routing half, where `_ticket_place_shadow`/this function are
+    mocked out entirely)."""
+
+    @pytest.mark.asyncio
+    async def test_shadow_persist_writes_shadow_engine_mode_and_default_source(self):
+        from backend.api.routes.orders_place import _opp_shadow_persist_row
+
+        data = _fake_ticket_data(mode="paper")  # frontend's own normalised value
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        session_factory, _inst, added_rows = _session_mock(assigned_id=303)
+
+        with patch("backend.api.database.async_session", session_factory), \
+             patch("backend.api.routes.orders_helpers._resolve_target_pct",
+                   return_value=0.0):
+            row_id = await _opp_shadow_persist_row(
+                data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+            )
+
+        assert row_id == 303
+        row = added_rows[0]
+        assert row.engine == "shadow"
+        assert row.mode == "shadow"
+        assert row.status == "OPEN"
+        assert row.source == "ticket"
+        assert row.account == "ZG0790"
+        assert row.transaction_type == "BUY"
+        assert row.quantity == 50
+        assert "[SHADOW-TICKET]" in row.detail
+
+    @pytest.mark.asyncio
+    async def test_shadow_persist_writes_client_supplied_source(self):
+        from backend.api.routes.orders_place import _opp_shadow_persist_row
+
+        data = _fake_ticket_data(mode="paper", source="chain")
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        session_factory, _inst, added_rows = _session_mock(assigned_id=304)
+
+        with patch("backend.api.database.async_session", session_factory), \
+             patch("backend.api.routes.orders_helpers._resolve_target_pct",
+                   return_value=0.0):
+            await _opp_shadow_persist_row(
+                data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+            )
+
+        assert added_rows[0].source == "chain"
+
+    @pytest.mark.asyncio
+    async def test_shadow_persist_market_order_detail_has_no_price(self):
+        """`data.price is None` (market order) must render the @MARKET
+        detail text, not crash on `None:.2f` formatting."""
+        from backend.api.routes.orders_place import _opp_shadow_persist_row
+
+        data = _fake_ticket_data(mode="paper", price=None)
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        session_factory, _inst, added_rows = _session_mock(assigned_id=305)
+
+        with patch("backend.api.database.async_session", session_factory), \
+             patch("backend.api.routes.orders_helpers._resolve_target_pct",
+                   return_value=0.0):
+            await _opp_shadow_persist_row(
+                data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+            )
+
+        assert "@MARKET" in added_rows[0].detail
+        assert added_rows[0].initial_price is None
+
+    @pytest.mark.asyncio
+    async def test_shadow_persist_db_failure_raises_500_with_account_masked(self):
+        """Regression — mirrors `_opp_paper_persist_row`'s own DB-failure
+        convention exactly: a commit failure raises HTTP 500 with the
+        account masked in the error text, never the raw account code."""
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.orders_place import _opp_shadow_persist_row
+
+        data = _fake_ticket_data(mode="paper")
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        session_factory, _inst, _added_rows = _session_mock(
+            assigned_id=306, commit_raises=True,
+        )
+
+        with patch("backend.api.database.async_session", session_factory), \
+             patch("backend.api.routes.orders_helpers._resolve_target_pct",
+                   return_value=0.0):
+            with pytest.raises(HTTPException) as exc_info:
+                await _opp_shadow_persist_row(
+                    data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+                )
+
+        assert exc_info.value.status_code == 500
+        assert "DB write failed" in str(exc_info.value.detail)
+
+
+class TestTicketPlaceShadowOrchestrator:
+    """`_ticket_place_shadow` — persist mocked, proving it never touches
+    the paper engine or any broker, and that the returned response is
+    shaped like every other ticket mode's response."""
+
+    @pytest.mark.asyncio
+    async def test_ticket_place_shadow_returns_shadow_response_no_broker_no_paper_engine(self):
+        from backend.api.routes import orders_place as m
+
+        data = _fake_ticket_data(mode="paper")
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        with patch.object(m, "_opp_shadow_persist_row",
+                           new=AsyncMock(return_value=777)) as mock_persist, \
+             patch("backend.api.algo.paper.get_prod_paper_engine") as mock_engine, \
+             patch("backend.api.algo.order_events.write_event",
+                   new=AsyncMock()) as mock_write_event, \
+             patch("backend.api.algo.agent_engine.record_manual_event",
+                   new=AsyncMock()) as mock_manual_event:
+            resp = await m._ticket_place_shadow(
+                data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+            )
+
+        mock_persist.assert_awaited_once()
+        mock_engine.assert_not_called()
+        assert resp.order_id == "777"
+        assert resp.mode == "shadow"
+        assert resp.status == "OPEN"
+        assert "777" in resp.detail
+
+        # Fire-and-forget event writers are scheduled as asyncio tasks;
+        # yield once so they actually run before asserting on them.
+        import asyncio as _asyncio
+        await _asyncio.sleep(0)
+        mock_write_event.assert_awaited_once()
+        assert "[SHADOW-TICKET]" in mock_write_event.call_args.args[2]
+        mock_manual_event.assert_awaited_once()
+        assert mock_manual_event.call_args.kwargs["mode"] == "shadow"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

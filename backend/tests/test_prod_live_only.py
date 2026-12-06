@@ -602,11 +602,7 @@ class TestDevByteIdenticalRegression:
             assert mode == "paper"
 
     @pytest.mark.parametrize("client_mode,halt,ptm,shadow_on", [
-        ("live",  False, False, False),
         ("paper", False, False, False),
-        ("live",  False, True,  False),
-        ("live",  False, False, True),
-        ("live",  True,  False, False),
         (None,    False, False, False),
     ])
     def test_bk_resolve_effective_mode_dev_grid(self, client_mode, halt, ptm, shadow_on):
@@ -620,5 +616,33 @@ class TestDevByteIdenticalRegression:
         # non-live gate never fire. `shadow_on` still wins unconditionally
         # (unaffected by `is_prod` — see the function's own precedence);
         # every other combination degrades to 'paper', exactly as before
-        # this sprint.
+        # this sprint. (audit-1/F5, 2026-12: the "live" rows this grid
+        # used to include moved to
+        # `test_bk_resolve_effective_mode_dev_grid_live_now_refuses`
+        # below — they no longer degrade to paper/shadow at all.)
         assert mode == ("shadow" if shadow_on else "paper")
+
+    @pytest.mark.parametrize("halt,ptm,shadow_on", [
+        (False, False, False),
+        (False, True,  False),
+        (False, False, True),
+        (True,  False, False),
+    ])
+    def test_bk_resolve_effective_mode_dev_grid_live_now_refuses(self, halt, ptm, shadow_on):
+        """audit-1/F5 (2026-12) — superseded the pre-fix grid above for
+        every `client_mode="live"` row. An EXPLICIT client-requested
+        `mode="live"` on dev now refuses outright (403, same outcome
+        `/ticket`'s own `_opp_live_check_mode_gates()` already gave this
+        exact scenario) instead of silently degrading to "paper" (or,
+        when `shadow_on=True`, to "shadow") — the confirmed bug this fix
+        closes. Checked ahead of `shadow_on` unconditionally, same as
+        `/ticket`'s own `is_prod_branch()` check runs before that
+        function ever looks at shadow/paper_trading_mode at all."""
+        from backend.api.routes.orders_basket import _bk_resolve_effective_mode
+
+        with pytest.raises(HTTPException) as exc_info:
+            _bk_resolve_effective_mode(
+                "live", halt=halt, paper_trading_mode=ptm,
+                shadow_on=shadow_on, is_prod=False,
+            )
+        assert exc_info.value.status_code == 403
