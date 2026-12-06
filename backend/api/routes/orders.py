@@ -1001,6 +1001,88 @@ def _rco_kill_refuse_live_on_dev(row) -> None:
         _refuse_broker_mutation_on_dev("kill")
 
 
+async def _mo_refuse_halt_on_qty_increase(order_id: str, new_quantity: int) -> None:
+    """audit-1/F6 — refuse a quantity-INCREASING modify of a LIVE
+    AlgoOrder row while HALT (`execution.halt_live_trading`) is engaged.
+
+    `PUT /{order_id}` (`modify_order`, below) checked the dev-lockdown
+    guard (`_refuse_broker_mutation_on_dev`) but never read HALT at all,
+    so a resize-UP of a live order reached the broker even with HALT on
+    — the one manual-order path the ticket/basket halt gates
+    (`orders_place.py:_opp_live_check_mode_gates`,
+    `orders_basket.py`'s own `_halt` read) didn't cover. The MCP
+    `modify_order` tool (`lab.py:_mcp_modify_live`) calls
+    `OrdersController.modify_order.fn` directly, so it inherits this
+    fix with no separate edit.
+
+    Only a genuine size INCREASE is gated — a resize-DOWN, or a
+    price/trigger/order_type-only modify, is risk-REDUCING and stays
+    allowed, the same way cancel/kill already bypass HALT entirely
+    (HALT exists to stop NEW broker risk, not to freeze every mutation).
+    `modify_order` only calls this helper when `data.quantity is not
+    None`, so a price-only modify never reaches here at all.
+
+    Scoped to `(row.mode or "").lower() == "live"` — mirrors
+    `_rco_kill_refuse_live_on_dev`'s own mode-scoped-wrapper convention
+    immediately above (a dedicated helper, not inlined), even though
+    `modify_order`'s own `_refuse_broker_mutation_on_dev` dev-lockdown
+    call is deliberately UNCONDITIONAL (see that function's docstring:
+    modify_order "ALWAYS target[s] a real broker order by
+    construction"). HALT is specifically the prod kill switch for LIVE
+    trading actions, so this new gate classifies by the row's own
+    `mode` field the same way every other "is this a live action" check
+    in this codebase does (`_opp_live_check_mode_gates`,
+    `_bk_resolve_effective_mode`) — a paper/sim/shadow/replay AlgoOrder
+    row is never subject to this prod kill switch, regardless of
+    quantity direction.
+
+    Fails OPEN on a DB lookup failure or an unresolvable/missing row —
+    same convention as `cancel_order`'s own inline exchange lookup
+    elsewhere in this file, and `_al_modify_fetch_order_meta`'s own
+    docstring ("Returns (None, None) when the row does not exist or the
+    DB call fails"). Safe in practice: whenever a quantity is present,
+    `_al_modify_resolve_qty` (called later in `modify_order`) already
+    fails CLOSED on an unresolvable exchange/symbol for the SAME row —
+    a genuinely down DB still blocks the modify overall, just via that
+    existing message rather than this one.
+
+    Deliberately a SEPARATE query from `_al_modify_fetch_order_meta`
+    (not a shared/extended helper) — several existing tests
+    (`test_modify_order_route_mcx_qty.py`,
+    `test_actions_live_modify_qty_translate.py`) patch that function
+    and assert it returns a 2-tuple `(exchange, symbol)`; widening its
+    return shape would break those mocks for no benefit, since this
+    check needs different fields (`quantity`, `mode`) for a different
+    purpose (HALT gating, not lot-size translation).
+    """
+    try:
+        from sqlalchemy import select as _sel
+        from backend.api.database import async_session as _as
+        from backend.api.models import AlgoOrder as _AO
+        async with _as() as _s:
+            _row = (await _s.execute(
+                _sel(_AO).where(_AO.broker_order_id == order_id)
+            )).scalar_one_or_none()
+    except Exception:
+        return
+    if _row is None:
+        return
+    if (_row.mode or "").lower() != "live":
+        return
+    try:
+        _old_qty = int(_row.quantity or 0)
+    except (TypeError, ValueError):
+        _old_qty = 0
+    if int(new_quantity) <= _old_qty:
+        return
+    from backend.shared.helpers.settings import get_bool_fresh
+    if await get_bool_fresh("execution.halt_live_trading", False):
+        raise HTTPException(
+            status_code=403,
+            detail="LIVE halted — HALT switch is ON; quantity increase refused",
+        )
+
+
 async def _rco_kill_live_mode(row) -> str:
     """Cancel a live-mode chase row at the broker. Returns error string on
     failure, empty string on success. Marks the broker_order_id as killed
@@ -2463,6 +2545,14 @@ class OrdersController(Controller):
             raise HTTPException(status_code=403,
                 detail="Admin access required to modify orders.")
         _refuse_broker_mutation_on_dev("modification")
+        # audit-1/F6 — HALT must block a quantity-INCREASING modify of a
+        # LIVE order (new broker risk), the same way the ticket/basket
+        # halt gates already block a brand-new live order. A
+        # quantity-decrease or a price/trigger/order_type-only modify
+        # (data.quantity is None) is risk-reducing and stays allowed —
+        # see `_mo_refuse_halt_on_qty_increase`'s own docstring.
+        if data.quantity is not None:
+            await _mo_refuse_halt_on_qty_increase(order_id, int(data.quantity))
         broker = _broker_for(data.account)
         masked = mask_account(data.account)
         # 2026-10 fix: ModifyOrderRequest carries no exchange/tradingsymbol,
