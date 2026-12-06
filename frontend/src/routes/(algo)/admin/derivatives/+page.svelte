@@ -570,6 +570,21 @@
       _draftIncludeByUnderlying.set(key, false);
     }
   }
+  // Draft toggle inputs for OptionsPayoff (iteration 3 relocation) —
+  // same gate/key/on-state the removed CardHeader `right()` block used
+  // via {@const}, now computed once here and threaded down as
+  // includeDraft/onToggleDraft/draftToggleTitle props. `_hasDraftLeg`
+  // gates visibility — same `c.source === 'draft'` check the Legs-grid
+  // Clear button uses, so button visibility and the gate inside
+  // _isLegEnabled can never disagree on what counts as a draft.
+  // `.by()` (deferred-closure) form, not bare `$derived(...)` — matches
+  // this file's own existing convention for referencing `candidatePositions`
+  // before its own declaration further down the script (e.g.
+  // `_filteredLegCandidateRows` above) and avoids a genuine TDZ error
+  // svelte-check flags for a bare `$derived(candidatePositions...)`.
+  const _hasDraftLeg = $derived.by(() => candidatePositions.some(c => c.source === 'draft'));
+  const _draftToggleKey = $derived.by(() => selectedUnderlying.toUpperCase());
+  const _draftToggleOn = $derived.by(() => _draftIncludeByUnderlying.get(_draftToggleKey) !== false);
   // Composite key for the enabledSymbols map. Plain symbol collided
   // across accounts: a NIFTY24DEC25000PE held in both ZG#### and
   // ZJ#### would share one checkbox, and the candidatesActualPnl
@@ -6124,24 +6139,15 @@
         {#if _payoffStaleReason}
           <span class="payoff-stale-badge" title={_payoffStaleTitle}>{_payoffStaleReason}</span>
         {/if}
-        <!-- Scoped per-underlying draft-inclusion toggle (2026-10 round 2).
-             Visible only when the CURRENT underlying (candidatePositions
-             is already scoped to selectedUnderlying) has a draft leg —
-             same `c.source === 'draft'` check the Legs-grid Clear button
-             above uses, so button visibility and the gate inside
-             _isLegEnabled can never disagree on what counts as a draft. -->
-        {#if candidatePositions.some(c => c.source === 'draft')}
-          {@const _draftKey = selectedUnderlying.toUpperCase()}
-          {@const _draftOn = _draftIncludeByUnderlying.get(_draftKey) !== false}
-          <button type="button" class="payoff-draft-toggle"
-            class:is-on={_draftOn}
-            onclick={() => _toggleDraftInclude(_draftKey)}
-            title={_draftOn
-              ? `Draft legs on ${selectedUnderlying} count toward payoff/Greeks/Snapshot — click to exclude`
-              : `Draft legs on ${selectedUnderlying} are excluded from payoff/Greeks/Snapshot — click to include`}>
-            DRAFT {_draftOn ? 'ON' : 'OFF'}
-          </button>
-        {/if}
+        <!-- Scoped per-underlying draft-inclusion toggle relocated
+             (iteration 3) into the Payoff chart's own top-right corner
+             — see the includeDraft/onToggleDraft/draftToggleTitle props
+             passed to <OptionsPayoff> below. Gating logic
+             (candidatePositions.some(c => c.source === 'draft'), the
+             same check the Legs-grid Clear button above uses) and the
+             state/handler (_draftIncludeByUnderlying/
+             _toggleDraftInclude) are unchanged — only the render
+             location moved out of this CardHeader snippet. -->
       {/snippet}
     </CardHeader>
     <!--
@@ -6186,6 +6192,13 @@
         spotAnchor={payoffDisplay?.spotAnchor ?? null}
         includeHoldings={_includeHoldings}
         onToggleHoldings={_flipHoldings}
+        includeDraft={_hasDraftLeg ? _draftToggleOn : null}
+        onToggleDraft={_hasDraftLeg ? () => _toggleDraftInclude(_draftToggleKey) : null}
+        draftToggleTitle={_hasDraftLeg
+          ? (_draftToggleOn
+              ? `Draft legs on ${selectedUnderlying} count toward payoff/Greeks/Snapshot — click to exclude`
+              : `Draft legs on ${selectedUnderlying} are excluded from payoff/Greeks/Snapshot — click to include`)
+          : null}
         netCost={payoffDisplay?.netCost}
         loading={!payoffDisplay && (loading || _strategyStale)}
         legSignature={_legSignature}
@@ -8580,8 +8593,12 @@
   /* .cand-draft-payoff-bar / .cand-draft-payoff-toggle / .cand-draft-
      payoff-label (the former GLOBAL showDraftInPayoff toggle) REMOVED
      (2026-10 draft-simplification). A scoped, per-underlying replacement
-     (`.payoff-draft-toggle`, near the Payoff chart header) was reinstated
-     in round 2 — see that button's own CSS below. */
+     (`.payoff-draft-toggle`) was reinstated in round 2, originally near
+     the Payoff CardHeader. Iteration 3 relocated the BUTTON itself
+     (and therefore its scoped CSS) into OptionsPayoff.svelte's own
+     top-right toggle stack, since Svelte CSS is scoped per-component —
+     see that file for the current rule. The gating state/handler
+     (`_draftIncludeByUnderlying`/`_toggleDraftInclude`) stay here. */
 
   /* Legs grid header "Clear Selected Drafts (N)" button (2026-10, round 2:
      selection via long-press/right-click, not a checkbox) — same small
@@ -8617,28 +8634,10 @@
   }
   .legs-draft-cancel-btn:hover { color: var(--algo-slate); background: var(--close-btn-neutral-bg-hover); }
 
-  /* Payoff draft-inclusion toggle (2026-10 round 2) — scoped per-underlying
-     replacement for the deleted global showDraftInPayoff toggle. Lives in
-     the Payoff CardHeader's right() snippet, visible only when the
-     current underlying has a draft leg. Amber action-palette "on" state
-     (matches the app's action/amber convention for a live toggle),
-     neutral/muted when off. */
-  .payoff-draft-toggle {
-    padding: 2px 8px;
-    border: 1px solid var(--algo-amber-border, rgba(251,191,36,0.45));
-    border-radius: var(--btn-radius);
-    cursor: pointer;
-    font-size: var(--fs-sm);
-    flex-shrink: 0;
-    white-space: nowrap;
-    background: transparent;
-    color: var(--algo-muted);
-  }
-  .payoff-draft-toggle.is-on {
-    color: var(--c-action);
-    background: var(--algo-amber-bg, rgba(251,191,36,0.14));
-  }
-  .payoff-draft-toggle:hover { background: var(--algo-amber-bg, rgba(251,191,36,0.14)); }
+  /* .payoff-draft-toggle CSS relocated to OptionsPayoff.svelte
+     (iteration 3) — the button it styles now renders inside that
+     component's own top-right toggle stack, and Svelte scopes CSS
+     per-component, so the rule must live where the markup lives. */
 
   /* Payoff degraded/frozen-data marker (P2-A, 2026-11-29 audit) — same
      amber-pill shape/palette as `.rf-tick-stale-badge` (RefreshButton

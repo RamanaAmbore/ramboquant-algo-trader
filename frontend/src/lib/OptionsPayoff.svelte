@@ -38,6 +38,9 @@
    *   spotAnchor?:  {contract:string, source:string, expiryISO?:string} | null,
    *   includeHoldings?: boolean | null,
    *   onToggleHoldings?: (() => void) | null,
+   *   includeDraft?: boolean | null,
+   *   onToggleDraft?: (() => void) | null,
+   *   draftToggleTitle?: string | null,
    *   netCost?:     number|null,
    *   legSignature?: string,
    *   expPnlCostBasis?: number|null,
@@ -122,6 +125,20 @@
     // that don't expose holdings).
     includeHoldings = /** @type {boolean | null} */ (null),
     onToggleHoldings = /** @type {(() => void) | null} */ (null),
+    // Optional Draft toggle (iteration 3 relocation) — same prop-passing
+    // convention as includeHoldings/onToggleHoldings above: the caller
+    // (+page.svelte) owns the state (`_draftIncludeByUnderlying`) and
+    // click handler (`_toggleDraftInclude`), since both are keyed on
+    // `selectedUnderlying`, a page-level concern this chart component
+    // has no notion of. Omit both to hide the toggle entirely (default).
+    // `draftToggleTitle` carries the caller's own dynamic tooltip text
+    // (it names the current underlying) rather than this component
+    // re-deriving it — only the toggle's RENDER LOCATION moved from the
+    // CardHeader into this chart's top-right corner; its gating logic
+    // and click handler are unchanged.
+    includeDraft = /** @type {boolean | null} */ (null),
+    onToggleDraft = /** @type {(() => void) | null} */ (null),
+    draftToggleTitle = /** @type {string | null} */ (null),
     // Net strategy cost (total premium paid/received across all option legs).
     // Positive = net debit (operator paid premium); negative = net credit
     // (operator received premium). Rendered as a single horizontal dashed
@@ -1326,6 +1343,46 @@
       seeing was the fg curve drifting off the bg coordinate grid.
     -->
     <div class="payoff-svg-stack {_pulse.classOf('payoff')}" class:payoff-snap={_snapTransition}>
+    <!-- Top-right toggle stack (iteration 3 relocation) — mirrors
+         `.payoff-stats`'s top-left placement (position:absolute;
+         top:0.5rem) but anchored `right` instead of `left`, reclaiming
+         the chart canvas's genuinely empty top-right corner. Holdings
+         moved out of the bottom `.payoff-legend` row; Draft moved out
+         of the CardHeader `right()` snippet. Stacked two rows, Holdings
+         first. Both buttons reuse their existing classes verbatim
+         (`.legend-toggle`/`.legend-toggle-on`, `.payoff-draft-toggle`)
+         — only the render location changed, not the gating logic,
+         click handler, or button styling. -->
+    {#if (onToggleHoldings && includeHoldings !== null) || (onToggleDraft && includeDraft !== null)}
+      <div class="payoff-toggle-stack">
+        {#if onToggleHoldings && includeHoldings !== null}
+          <!-- Holdings toggle — compact press-button (slice AX). Default
+               OFF. Active state: cyan filled chip. Inactive: bare dim
+               outline. -->
+          <button type="button" class="legend-toggle"
+                  class:legend-toggle-on={includeHoldings}
+                  aria-pressed={includeHoldings}
+                  title={includeHoldings
+                    ? 'Holdings ON — equity holdings included in Legs + overlaid on payoff. Click to hide.'
+                    : 'Holdings OFF — equity holdings hidden. Click to include.'}
+                  onclick={() => onToggleHoldings && onToggleHoldings()}>HOLDINGS</button>
+        {/if}
+        {#if onToggleDraft && includeDraft !== null}
+          <!-- Draft toggle — relocated out of the CardHeader (iteration
+               3). Gating logic / click handler owned by the caller
+               (+page.svelte), unchanged — see onToggleDraft's own prop
+               comment above. -->
+          <button type="button" class="payoff-draft-toggle"
+                  class:is-on={includeDraft}
+                  onclick={() => onToggleDraft && onToggleDraft()}
+                  title={draftToggleTitle ?? (includeDraft
+                    ? 'Draft legs count toward payoff/Greeks/Snapshot — click to exclude'
+                    : 'Draft legs are excluded from payoff/Greeks/Snapshot — click to include')}>
+            DRAFT {includeDraft ? 'ON' : 'OFF'}
+          </button>
+        {/if}
+      </div>
+    {/if}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <!-- Payoff SVG: wheel-zoom + drag-pan + click-pin are pointer-native.
@@ -2453,21 +2510,12 @@
            operators who need to see which contract is driving the
            spot proxy; the legend-side duplicate was noise next to
            the SPOT readout. -->
-      {#if onToggleHoldings && includeHoldings !== null}
-        <!-- Holdings toggle — compact press-button (slice AX). Default
-             OFF. Active state: cyan filled chip. Inactive: bare dim
-             outline. Saves ~15px of legend real estate vs the prior
-             slider-style. Operator: "make hold as similar to a button
-             to press on and off. by default it is off. this will make
-             it reduce less space in payoff". -->
-        <button type="button" class="legend-toggle"
-                class:legend-toggle-on={includeHoldings}
-                aria-pressed={includeHoldings}
-                title={includeHoldings
-                  ? 'Holdings ON — equity holdings included in Legs + overlaid on payoff. Click to hide.'
-                  : 'Holdings OFF — equity holdings hidden. Click to include.'}
-                onclick={() => onToggleHoldings && onToggleHoldings()}>HOLDINGS</button>
-      {/if}
+      <!-- Holdings toggle moved out of this bottom legend row into the
+           chart canvas's top-right corner (iteration 3, stacked with
+           Draft) — see the `.payoff-toggle-stack` block at the top of
+           `.payoff-svg-stack` above. Narrows this row, reclaiming the
+           bottom-strip whitespace the operator asked for; every other
+           legend chip (Today/Day/Exp P&L/Breakeven/Spot) is unchanged. -->
     </div>
   {/if}
 </div>
@@ -2604,10 +2652,16 @@
   }
   .payoff-reset {
     position: absolute;
-    top: 0.4rem;
-    /* Sit to the LEFT of the 1.4rem icon RefreshButton at right: 0.6rem
-       (0.6 + 1.4 + 0.3 gap = 2.3 rem). */
-    right: 2.3rem;
+    /* Iteration 3 — the top-right corner now also hosts the Holdings/
+       Draft toggle stack (`.payoff-toggle-stack`, top:0.5rem; right:
+       0.6rem; up to two rows). Dropped below it (clearing the stack's
+       worst-case two-row height) and right-aligned to the SAME 0.6rem
+       edge, reading as a third row in that column rather than racing
+       the old 2.3rem reservation (which was sized for a RefreshButton
+       icon that, per the comment a few lines up this file's render
+       site, is no longer rendered on the chart canvas at all). */
+    top: 3.4rem;
+    right: 0.6rem;
     font-family: monospace;
     font-size: var(--fs-md);
     text-transform: uppercase;
@@ -2687,6 +2741,51 @@
   .legend-toggle-on:hover {
     background: rgba(125, 211, 252, 0.22);
   }
+  /* Top-right toggle stack (iteration 3 relocation) — mirrors
+     `.payoff-stats`'s top-left placement (position:absolute; top:
+     0.5rem) but anchored `right` instead of `left`, in the chart
+     canvas's own empty top-right corner. Holdings (`.legend-toggle`,
+     moved out of `.payoff-legend` below) and Draft (`.payoff-draft-
+     toggle`, moved out of +page.svelte's CardHeader) stack here,
+     Holdings first. z-index matches `.payoff-stats` — between the bg
+     SVG (z=1) and fg SVG (z=4) — so it reads consistently with the
+     existing top-left overlay. */
+  .payoff-toggle-stack {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.6rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.3rem;
+    z-index: 3;
+  }
+  /* Payoff draft-inclusion toggle (2026-10 round 2; relocated here from
+     +page.svelte iteration 3) — scoped per-underlying replacement for
+     the deleted global showDraftInPayoff toggle. Visible only when the
+     current underlying has a draft leg (gating logic lives in the
+     caller, +page.svelte — see the includeDraft/onToggleDraft prop
+     comments above). Amber action-palette "on" state (matches the
+     app's action/amber convention for a live toggle), neutral/muted
+     when off. Styling is byte-identical to the pre-relocation rule in
+     +page.svelte — only the render location (and therefore which
+     component's scoped CSS owns the rule) changed. */
+  .payoff-draft-toggle {
+    padding: 2px 8px;
+    border: 1px solid var(--algo-amber-border, rgba(251,191,36,0.45));
+    border-radius: var(--btn-radius);
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    flex-shrink: 0;
+    white-space: nowrap;
+    background: transparent;
+    color: var(--algo-muted);
+  }
+  .payoff-draft-toggle.is-on {
+    color: var(--c-action);
+    background: var(--algo-amber-bg, rgba(251,191,36,0.14));
+  }
+  .payoff-draft-toggle:hover { background: var(--algo-amber-bg, rgba(251,191,36,0.14)); }
   .legend-legs {
     display: inline-flex;
     align-items: baseline;
