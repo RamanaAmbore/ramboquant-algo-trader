@@ -1455,6 +1455,18 @@ export const setExecutionMode = (mode, opts = {}) =>
 export const fetchModeSessions = (opts = {}) =>
   _get(`/admin/execution/sessions?limit=${opts.limit ?? 50}`, { auth: true });
 
+/** POST /api/admin/execution/sessions/{id}/replay — Sprint 22b: re-run a
+ *  past sim/replay session from its own stored `start_params`, under
+ *  the CURRENT caller's identity. Body `{ force }` — admin-only
+ *  takeover of another operator's currently-active session, same
+ *  one-shot-override convention as `setExecutionMode()`/`startSim()`/
+ *  `startReplay()`. Returns the driver's own start() response on
+ *  success; throws (with `.status`/`.detail`/`.fullMessage`) on
+ *  404/400/409 — see `ExecutionController.replay_session()` in
+ *  execution.py for the exact mapping. */
+export const replayModeSession = (sessionId, opts = {}) =>
+  _post(`/admin/execution/sessions/${sessionId}/replay`, { force: !!opts.force }, { auth: true });
+
 // ── Order events (open orders for chase chip) ─────────────────────────
 /** GET /api/orders/events/recent?limit=N&status=open — recent order events. */
 export const fetchOrderEvents = (limit = 50, status = null) => {

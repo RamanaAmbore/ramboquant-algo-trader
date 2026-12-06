@@ -1125,13 +1125,22 @@ class SimDriver:
 
     async def _sd_acquire_session_or_raise(
         self, user: str | None, role: str | None, *, force: bool,
+        params: dict | None = None,
     ) -> None:
         """Acquire the system-wide sim/replay session lock for mode='sim'
         and stash the exact raw value on `self._session_value` for an
         exact-match release later. Lets `ModeSessionConflict` propagate —
-        callers map it to HTTP 409."""
+        callers map it to HTTP 409.
+
+        Sprint 22b — `params` (default `None`, additive) is forwarded to
+        `acquire_mode_session()` for durable storage on the new
+        `ModeSession.start_params` column. `start_run()`'s own
+        once-per-run acquire (line ~1761 as of this sprint) deliberately
+        omits it — a multi-iteration run already has its own, separate
+        replay mechanism (`SimIteration.params_json`), so this column is
+        left `None` there on purpose."""
         from backend.api.routes.execution import acquire_mode_session
-        session = await acquire_mode_session(user, role, "sim", force=force)
+        session = await acquire_mode_session(user, role, "sim", force=force, params=params)
         self._session_value = session.get("_raw_value")
 
     async def _sd_release_own_session(self) -> None:
@@ -1198,7 +1207,38 @@ class SimDriver:
 
         acquired_here = False
         if not _session_held:
-            await self._sd_acquire_session_or_raise(user, role, force=force)
+            # Sprint 22b — every kwarg that describes the SCENARIO being
+            # run (never `force`/`user`/`role`/`_session_held`, which
+            # describe the ACQUISITION itself, and never `record_mode`/
+            # `recording_label`/`recording_owner_user_id`, which describe
+            # THIS run's own recording bookkeeping, not the scenario — a
+            # replay-from-session re-runs the scenario with recording OFF
+            # by default, same as a fresh manual Start). Captured BEFORE
+            # the `inline_scenario` branch below can reassign
+            # `scenario_slug`, so a replay of an inline-scenario run
+            # stores the slug this call was actually invoked with.
+            _start_params = {
+                "scenario_slug": scenario_slug,
+                "rate_ms": rate_ms,
+                "seed_mode": seed_mode,
+                "only_agent_ids": only_agent_ids,
+                "positions_every_n_ticks": positions_every_n_ticks,
+                "market_state_override": market_state_override,
+                "inline_scenario": inline_scenario,
+                "pct_overrides": pct_overrides,
+                "symbol_filter": symbol_filter,
+                "spread_pct": spread_pct,
+                "custom_positions": custom_positions,
+                "walk_drift": walk_drift,
+                "walk_vol": walk_vol,
+                "walk_seed": walk_seed,
+                "chase_max_attempts": chase_max_attempts,
+                "inputs": inputs,
+                "accounts": accounts,
+            }
+            await self._sd_acquire_session_or_raise(
+                user, role, force=force, params=_start_params,
+            )
             acquired_here = True
 
         try:

@@ -6,7 +6,7 @@ import secrets as _secrets
 from datetime import date, datetime, time, timezone
 from typing import Optional
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, Time, UniqueConstraint, text
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, Time, UniqueConstraint, text
 from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -756,6 +756,39 @@ class ModeSession(Base):
     # distinguish "ended by the same process that started it" from "ended by
     # a DIFFERENT (restarted) process's boot-time stale cleanup".
     boot_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    # Sprint 22b — the full `SimDriver.start()` / `ReplayDriver.start()`
+    # kwargs this session was launched with (JSON-safe: dates serialized
+    # to ISO strings by the caller before this is populated), so a past
+    # sim/replay session can be re-run later via `POST /api/admin/
+    # execution/sessions/{id}/replay`. Deliberately `None` for paper and
+    # shadow (no scenario/date-range concept to replay — see that
+    # route's own docstring) and for a `start_run()`-driven multi-
+    # iteration run (which already has its own, separate replay
+    # mechanism — `SimIteration.params_json` /
+    # `POST /api/simulator/iterations/{slug}/replay` — this column is
+    # left `None` there on purpose, never a duplicate store). Also
+    # `None` when the acquiring caller's params weren't JSON-safe (see
+    # `_insert_mode_session_history()`'s best-effort guard) — a missing
+    # value here must never block the acquire that already succeeded.
+    #
+    # `JSON().with_variant(JSONB(), "postgresql")`, NOT bare `JSONB` —
+    # every other JSONB column in this file lives on a table this test
+    # suite only ever creates as a hand-rolled sqlite-compatible stand-in
+    # (see `test_agent_template_unification.py`'s own comment on `Agent`,
+    # and the Sprint 22a test file's hand-rolled `settings` table, for
+    # the identical reason). `test_mode_session_history_sprint22a.py`'s
+    # own fixture creates the REAL `ModeSession.__table__` directly via
+    # `Base.metadata.create_all(tables=[ModeSession.__table__, ...])`
+    # against sqlite — bare `postgresql.JSONB` does not compile there
+    # (confirmed: `SQLiteTypeCompiler` has no `visit_JSONB`). The
+    # generic `JSON` variant renders as sqlite's own native `JSON` type
+    # there, and as real `JSONB` on Postgres (the production/migration
+    # target — see `_migrate_mode_sessions_start_params()` in
+    # `database.py`, which still issues a raw-SQL `JSONB` column for an
+    # existing DB).
+    start_params: Mapped[Optional[dict]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=True,
+    )
 
 
 # ---------------------------------------------------------------------------

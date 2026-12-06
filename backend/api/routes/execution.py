@@ -281,20 +281,59 @@ async def _cas_acquire(
         )
 
 
+def _ims_safe_start_params(mode: str, params: "dict | None") -> "dict | None":
+    """`_insert_mode_session_history()` helper — a JSON round-trip
+    sanity check (`default=str` so a non-trivial value like a `date`
+    serializes rather than raising) on the caller's own `params` dict
+    BEFORE it's handed to the ORM insert.
+
+    Sprint 22b — this check must run (and degrade to `None` on failure)
+    BEFORE the insert, never after: the insert itself is wrapped in a
+    best-effort `except Exception: return None` that treats ANY failure
+    — including a bad `start_params` value — as "the whole history row
+    insert failed", which would silently regress Sprint 22a's own
+    history bookkeeping (no row at all) over a Sprint-22b-only field
+    that happens to be unserializable. Isolating the check here means a
+    bad `params` value only ever costs this one field, never the row."""
+    if params is None:
+        return None
+    import json as _json
+    try:
+        return _json.loads(_json.dumps(params, default=str))
+    except (TypeError, ValueError) as e:
+        logger.warning(
+            f"[execution] start_params not JSON-safe (mode={mode!r}), "
+            f"storing None instead: {e}"
+        )
+        return None
+
+
 async def _insert_mode_session_history(
     mode: str, user: "str | None", role: "str | None",
+    params: "dict | None" = None,
 ) -> "int | None":
     """Insert a new `ModeSession` history row for a freshly acquired
     session. Best-effort: ANY failure here (bad DB connection, migration
     not yet run, etc.) is logged at WARNING and returns `None` — history
     bookkeeping must never fail the acquire itself, which has already
-    succeeded by the time this is called."""
+    succeeded by the time this is called.
+
+    Sprint 22b — `params` (the acquiring driver's own `start()` kwargs,
+    `None` for paper/shadow and for `start_run()`'s multi-iteration
+    acquire) is stored on the new `start_params` column via
+    `_ims_safe_start_params()`'s pre-insert safety check — see that
+    helper's own docstring for why the check must happen BEFORE this
+    function's try/except, not inside it."""
     from backend.api.database import async_session
     from backend.api.models import ModeSession
 
+    safe_params = _ims_safe_start_params(mode, params)
     try:
         async with async_session() as s:
-            row = ModeSession(mode=mode, owner=user, owner_role=role, boot_id=BOOT_ID)
+            row = ModeSession(
+                mode=mode, owner=user, owner_role=role, boot_id=BOOT_ID,
+                start_params=safe_params,
+            )
             s.add(row)
             await s.commit()
             await s.refresh(row)
@@ -381,6 +420,7 @@ async def _patch_session_history_id(raw_value: "str | None", history_id: int) ->
 
 async def _ams_record_history(
     session: dict, mode: str, user: "str | None", role: "str | None",
+    params: "dict | None" = None,
 ) -> dict:
     """`acquire_mode_session()` helper — best-effort durable history
     bookkeeping for a session the CAS acquire above has ALREADY
@@ -391,7 +431,8 @@ async def _ams_record_history(
 
     1. Closes the DISPLACED session's history row (if this was a force
        takeover and that prior session had one).
-    2. Inserts a fresh history row for the newly acquired session.
+    2. Inserts a fresh history row for the newly acquired session,
+       carrying `params` on the new `start_params` column (Sprint 22b).
     3. Patches the stored JSON to carry the new row's id, so every
        exact-match release downstream (which reads `session["_raw_value"]`)
        uses the PATCHED string, not the pre-patch one `_cas_acquire()`
@@ -402,7 +443,7 @@ async def _ams_record_history(
     if displaced_history_id is not None:
         await _close_mode_session_history(displaced_history_id, "force_takeover")
 
-    history_id = await _insert_mode_session_history(mode, user, role)
+    history_id = await _insert_mode_session_history(mode, user, role, params)
     if history_id is None:
         return session
 
@@ -422,6 +463,7 @@ async def _ams_record_history(
 
 async def acquire_mode_session(
     user: "str | None", role: "str | None", mode: str, *, force: bool = False,
+    params: "dict | None" = None,
 ) -> dict:
     """Acquire the system-wide sim/replay session lock for `mode`.
 
@@ -442,10 +484,18 @@ async def acquire_mode_session(
     `TestRealConcurrencyProof` (which calls `_cas_acquire()` directly,
     bypassing this wrapper and its history bookkeeping entirely) stays
     valid.
+
+    Sprint 22b — `params` (default `None`, fully additive/backward-
+    compatible: every pre-existing caller that omits it is unaffected)
+    is the acquiring driver's own `start()` kwargs, stored on the new
+    `ModeSession.start_params` column so a past sim/replay session can
+    be re-run later. `paper`/`shadow` callers (`set_mode()`'s own
+    `_sm_apply_target()`) never pass it — see `ModeSession.start_params`'s
+    own docstring for why those two modes have nothing to replay.
     """
     async with _SESSION_LOCK:
         session = await _cas_acquire(mode, user, role, force=force)
-    return await _ams_record_history(session, mode, user, role)
+    return await _ams_record_history(session, mode, user, role, params)
 
 
 async def _rms_close_history(raw_value: "str | None", end_reason: str) -> None:
@@ -658,10 +708,29 @@ class ModeSessionInfo(msgspec.Struct):
     end_reason: "str | None"
     order_count: int
     event_count: int
+    # Sprint 22b — additive/defaulted so no existing caller breaks. Lets
+    # the frontend decide whether a row's "Replay" button is enabled
+    # without guessing from `mode` alone (paper/shadow never have
+    # `start_params`, but a pre-Sprint-22b sim/replay row doesn't either).
+    # Deliberately never the params payload itself — `custom_positions`/
+    # `accounts` can carry raw account codes, and this list endpoint has
+    # no reason to ship that over the wire for a row the operator hasn't
+    # asked to replay yet.
+    has_start_params: bool = False
 
 
 class ModeSessionListResponse(msgspec.Struct):
     sessions: list[ModeSessionInfo]
+
+
+class SessionReplayRequest(msgspec.Struct):
+    """Sprint 22b — body of `POST /sessions/{id}/replay`. Mirrors
+    `ExecutionModeRequest.force` / `SimStartRequest.force` /
+    `ReplayStartRequest.force`: admin-only takeover of another
+    operator's currently-active session, sent explicitly rather than
+    inferred, same one-shot-override convention as every other
+    `force` field in this effort."""
+    force: bool = False
 
 
 class SessionInfo(msgspec.Struct):
@@ -1173,9 +1242,147 @@ class ExecutionController(Controller):
                 end_reason=r.end_reason,
                 order_count=order_counts.get(r.id, 0),
                 event_count=event_counts.get(r.id, 0),
+                has_start_params=bool(r.start_params),
             )
             for r in rows
         ])
+
+    @post("/sessions/{session_id:int}/replay")
+    async def replay_session(
+        self, session_id: int, data: SessionReplayRequest,
+        request: "Request | None" = None,
+    ) -> dict:
+        """Sprint 22b — re-run a past sim/replay session from its own
+        stored `start_params`, under the CURRENT caller's own identity.
+
+        This is a FRESH acquire (like any other `/start`), never a
+        resurrection of the old session's ownership — a currently-active
+        session genuinely blocks a replay attempt the same way it'd
+        block a brand-new start (409, unless `force=true` + admin). This
+        is a DIFFERENT feature from `SessionOwnershipBanner.svelte`'s own
+        Restart action (Sprint 15), which restarts the CURRENTLY active
+        session from its own live state — never a past, closed one.
+
+        404 — no `ModeSession` row with this id.
+        400 — `mode` is paper/shadow (nothing stored to replay — see
+              `ModeSession.start_params`'s own docstring for why) or
+              `start_params` is `None` (a pre-Sprint-22b row, or one
+              whose acquire-time params failed the JSON-safety check).
+        409 — `ModeSessionConflict` from the fresh acquire this makes.
+        400 — `TypeError`/`RuntimeError` (incl. `SimGuardError`, a
+              `RuntimeError` subclass)/`ValueError` from the underlying
+              `start()` call, same mapping `/api/simulator/start` and
+              `/api/simulator/iterations/{slug}/replay` already use. A
+              `TypeError` specifically covers a stored params shape that
+              no longer matches the CURRENT driver signature (e.g. a
+              future kwarg rename) — never a 500 for that case.
+        """
+        row = await _rs_fetch_row(session_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Session #{session_id} not found")
+        if row.mode not in ("sim", "replay"):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Session #{session_id} is mode={row.mode!r} — only sim/replay "
+                    "sessions can be replayed; paper/shadow have no stored "
+                    "scenario or date range to re-run."
+                ),
+            )
+        if not row.start_params:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Session #{session_id} has no stored start params — it predates "
+                    "replay-from-session, or its params failed to serialize at "
+                    "acquire time. Nothing to replay."
+                ),
+            )
+        user, role = _sm_resolve_identity(request)
+        try:
+            if row.mode == "sim":
+                return await _rs_start_sim(row.start_params, data.force, user, role)
+            return await _rs_start_replay(row.start_params, data.force, user, role)
+        except ModeSessionConflict as e:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"{e.mode} session owned by {e.owner} since "
+                        f"{e.started_at}; stop it or pass force=true (admin)"),
+            )
+        except TypeError as e:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Stored start params incompatible with current driver signature: {e}",
+            )
+        except (RuntimeError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+
+async def _rs_fetch_row(session_id: int):
+    """`replay_session()` helper — the `ModeSession` row by id, or
+    `None`. A plain by-PK lookup, factored out so the route handler's
+    own body stays short (CC gate)."""
+    from sqlalchemy import select
+    from backend.api.database import async_session
+    from backend.api.models import ModeSession
+
+    async with async_session() as s:
+        return (await s.execute(
+            select(ModeSession).where(ModeSession.id == session_id)
+        )).scalar_one_or_none()
+
+
+_RS_RESERVED_KEYS = ("force", "user", "role", "_session_held")
+
+
+async def _rs_start_sim(
+    params: dict, force: bool, user: "str | None", role: "str | None",
+) -> dict:
+    """`replay_session()` helper — re-run a stored sim session's params
+    under the CALLING user's own identity (never the original owner's).
+    Runs the exact same prewarm + market-hours gate `/api/simulator/
+    start` runs, since this is a genuinely new start, not a resurrection.
+
+    `_RS_RESERVED_KEYS` is popped defensively — `SimDriver.start()` never
+    stores any of them in `start_params` (see that function's own
+    comment), so this is forward-compatible insurance, not a normal
+    code path. `record_mode`/`recording_label`/`recording_owner_user_id`
+    are deliberately NEVER stored by the acquire side either (Sprint
+    22b design decision — a replay-from-session re-runs the SCENARIO,
+    not the original run's own recording bookkeeping), so they fall
+    back to `SimDriver.start()`'s own defaults (no auto-recording) here.
+    """
+    from backend.api.algo.sim.driver import get_driver
+    from backend.api.routes.simulator import (
+        _market_hours_block_check, _sim_prewarm_special_sessions,
+    )
+
+    await _sim_prewarm_special_sessions()
+    _market_hours_block_check()
+    clean = {k: v for k, v in params.items() if k not in _RS_RESERVED_KEYS}
+    return await get_driver().start(**clean, force=force, user=user, role=role)
+
+
+async def _rs_start_replay(
+    params: dict, force: bool, user: "str | None", role: "str | None",
+) -> dict:
+    """`replay_session()` helper — re-run a stored replay session's
+    params under the CALLING user's own identity, reconstructing
+    `date_from`/`date_to` from the ISO strings `ReplayDriver.start()`
+    serialized them to at acquire time."""
+    from datetime import date as _date
+    from backend.api.algo.replay.driver import get_replay_driver
+
+    clean = {k: v for k, v in params.items() if k not in _RS_RESERVED_KEYS}
+    date_from_raw = clean.pop("date_from", None)
+    date_to_raw = clean.pop("date_to", None)
+    date_from = _date.fromisoformat(date_from_raw) if date_from_raw else None
+    date_to = _date.fromisoformat(date_to_raw) if date_to_raw else None
+    return await get_replay_driver().start(
+        date_from=date_from, date_to=date_to,
+        force=force, user=user, role=role,
+        **clean,
+    )
 
 
 async def _list_sessions_rows(limit: int) -> list:

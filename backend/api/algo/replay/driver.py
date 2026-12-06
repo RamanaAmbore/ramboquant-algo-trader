@@ -120,12 +120,21 @@ class ReplayDriver:
 
     async def _rd_acquire_session_or_raise(
         self, user: "str | None", role: "str | None", *, force: bool,
+        params: "dict | None" = None,
     ) -> None:
         """Acquire the system-wide sim/replay session lock for
         mode='replay'. Lets `ModeSessionConflict` propagate — the route
-        layer maps it to HTTP 409."""
+        layer maps it to HTTP 409.
+
+        Sprint 22b — `params` (default `None`, additive) is forwarded to
+        `acquire_mode_session()` for durable storage on the new
+        `ModeSession.start_params` column, so this replay session can be
+        re-run later via `POST /api/admin/execution/sessions/{id}/
+        replay`."""
         from backend.api.routes.execution import acquire_mode_session
-        session = await acquire_mode_session(user, role, "replay", force=force)
+        session = await acquire_mode_session(
+            user, role, "replay", force=force, params=params,
+        )
         self._session_value = session.get("_raw_value")
 
     async def _rd_release_own_session(self) -> None:
@@ -202,7 +211,25 @@ class ReplayDriver:
         if (date_to - date_from).days > max_days:
             raise ValueError(f"Date range exceeds {max_days} days.")
 
-        await self._rd_acquire_session_or_raise(user, role, force=force)
+        # Sprint 22b — every kwarg that describes the replay RUN itself,
+        # so it can be re-run later from `ModeSession.start_params`.
+        # `date_from`/`date_to` are real `date` objects, not JSON-safe
+        # directly — serialized as ISO strings here (matching
+        # `ReplayStartRequest`'s own `date.fromisoformat()` convention
+        # at the route layer for the reverse direction), reconstructed
+        # back into `date` objects by `execution.py:_rs_start_replay()`.
+        _start_params = {
+            "symbols": symbols,
+            "date_from": date_from.isoformat(),
+            "date_to": date_to.isoformat(),
+            "interval": interval,
+            "rate_ms": rate_ms,
+            "agent_ids": agent_ids,
+            "spread_pct": spread_pct,
+        }
+        await self._rd_acquire_session_or_raise(
+            user, role, force=force, params=_start_params,
+        )
 
         try:
             # Reset state

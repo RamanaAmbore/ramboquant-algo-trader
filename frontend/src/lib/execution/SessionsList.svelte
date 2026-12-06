@@ -5,13 +5,17 @@
   `fmtTsIST` date formatting) to cover every non-live execution mode,
   not just recorded sim runs.
 
-  Purely informational for now — no "replay this session" action yet
-  (that's Sprint 22b). The disabled placeholder button below reserves
-  the layout so a later sprint doesn't have to reshuffle columns.
+  Sprint 22b — the "Replay this session" action is wired: enabled for a
+  past (ended_at != null), closed sim/replay row whose `has_start_params`
+  is true. Paper/shadow rows and a still-RUNNING row stay disabled
+  (nothing stored to replay / would just 409 "already running") — same
+  "disable where the server would reject it anyway" convention as the
+  CHASE/DRAFT/HEDGE disable pattern elsewhere in this app.
 
-  Read-only: fetches GET /api/admin/execution/sessions via
+  Read-only list: fetches GET /api/admin/execution/sessions via
   `fetchModeSessions()` (api.js) and renders. Polled on a slow cadence
-  via `visibleInterval` so a background tab doesn't burn requests.
+  via `visibleInterval` so a background tab doesn't burn requests. The
+  Replay action itself is a one-off POST via `replayModeSession()`.
 -->
 <script>
   import { onMount, onDestroy } from 'svelte';
@@ -20,7 +24,8 @@
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import { visibleInterval } from '$lib/stores';
   import { fmtTsIST } from '$lib/dateFormat.js';
-  import { fetchModeSessions } from '$lib/api';
+  import { fetchModeSessions, replayModeSession } from '$lib/api';
+  import { toast } from '$lib/data/toastStore.svelte.js';
 
   // `null` = never loaded yet (distinct from "loaded, zero rows") so a
   // failed/404 first fetch never renders as a confirmed-empty list —
@@ -94,6 +99,62 @@
     if (['sim', 'replay', 'paper', 'shadow'].includes(m)) return `mode-pill-${m}`;
     return 'mode-pill-unknown';
   }
+
+  // ── Sprint 22b — "Replay this session" ──────────────────────────────
+
+  /** A row can be replayed only if the server would actually accept it:
+   *  sim/replay mode, closed (ended_at != null — a still-RUNNING row
+   *  would just 400 "already running"), and `has_start_params` true
+   *  (a pre-Sprint-22b row, or one whose params failed to serialize,
+   *  has nothing stored to replay). */
+  function _canReplay(s) {
+    return ['sim', 'replay'].includes(String(s.mode || '').toLowerCase())
+      && s.ended_at != null
+      && !!s.has_start_params;
+  }
+
+  /** @param {any} s */
+  function _replayTooltip(s) {
+    if (!['sim', 'replay'].includes(String(s.mode || '').toLowerCase())) {
+      return 'Paper/shadow sessions have no stored scenario or date range to replay.';
+    }
+    if (s.ended_at == null) {
+      return 'Still running — stop it first, or replay it once it ends.';
+    }
+    if (!s.has_start_params) {
+      return 'No stored start params for this session (predates replay-from-session).';
+    }
+    return 'Re-run this session with a fresh start, under your own identity.';
+  }
+
+  /** @type {number | null} */
+  let _replayingId = $state(null);
+  // Component-level conflict state — mirrors SimulatorPanel.svelte's own
+  // `_modeConflict` convention (409 surfaced with a one-click admin
+  // takeover retry), scoped here to the one row that triggered it.
+  let _modeConflict = $state(/** @type {{ sessionId: number, message: string } | null} */ (null));
+
+  /** @param {any} s @param {boolean} [force] */
+  async function _doReplay(s, force = false) {
+    _replayingId = s.id;
+    _modeConflict = null;
+    try {
+      await replayModeSession(s.id, { force });
+      toast.success(`Replaying session #${s.id} (${String(s.mode || '').toUpperCase()})`);
+      _load();
+    } catch (e) {
+      if (e?.status === 409) {
+        _modeConflict = {
+          sessionId: s.id,
+          message: e.fullMessage || e.detail || e.message || 'Session already active.',
+        };
+      } else {
+        toast.error(e?.fullMessage || e?.detail || e?.message || 'Replay failed.');
+      }
+    } finally {
+      _replayingId = null;
+    }
+  }
 </script>
 
 <section class="sl-card">
@@ -157,17 +218,29 @@
           <span class="sl-col-orders">{s.order_count ?? 0}</span>
           <span class="sl-col-events">{s.event_count ?? 0}</span>
           <span class="sl-col-action">
-            <!-- Placeholder for Sprint 22b's "Replay this session" action.
-                 Intentionally disabled and wired to nothing yet — reserves
-                 the column so the layout doesn't shift later. -->
-            <button type="button" class="sl-replay-btn" disabled
-                    title="Replay-from-session — coming in a later sprint">
-              Replay
+            <!-- Sprint 22b — "Replay this session". Disabled (greyed,
+                 with a reason tooltip) whenever the server would reject
+                 it anyway: paper/shadow, still-running, or no stored
+                 start_params. -->
+            <button type="button" class="sl-replay-btn"
+                    disabled={!_canReplay(s) || _replayingId === s.id}
+                    title={_replayTooltip(s)}
+                    onclick={() => _doReplay(s)}>
+              {_replayingId === s.id ? '…' : 'Replay'}
             </button>
           </span>
         </div>
         {#if s.end_reason}
           <div class="sl-reason">{s.end_reason}</div>
+        {/if}
+        {#if _modeConflict && _modeConflict.sessionId === s.id}
+          <div class="sl-conflict">
+            <span><b>Session conflict</b> — {_modeConflict.message}</span>
+            <button type="button" class="sl-conflict-retry"
+                    onclick={() => _doReplay(s, true)}>
+              Force takeover &amp; retry
+            </button>
+          </div>
         {/if}
       {/each}
     </div>
@@ -304,6 +377,16 @@
     color: rgba(180,200,230,0.45);
     cursor: not-allowed;
   }
+  /* Sprint 22b — enabled state (a replayable row): solid border, brighter
+     text, pointer cursor. The `:disabled` rule above stays the fallback
+     for a non-replayable row (paper/shadow, running, or no start_params). */
+  .sl-replay-btn:not(:disabled) {
+    background: rgba(126,151,184,0.14);
+    border: 1px solid rgba(180,200,230,0.35);
+    color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
+    cursor: pointer;
+  }
+  .sl-replay-btn:not(:disabled):hover { background: rgba(255,255,255,0.08); }
 
   .sl-reason {
     font-size: var(--fs-xs);
@@ -312,6 +395,33 @@
     padding: 0 0.6rem 0.2rem 0.6rem;
     margin-top: -0.15rem;
   }
+
+  /* Sprint 22b — per-row 409 conflict banner. Mirrors SimulatorPanel.
+     svelte's own `_modeConflict` banner colours (var(--c-short)). */
+  .sl-conflict {
+    font-size: var(--fs-sm);
+    color: var(--c-short);
+    background: var(--c-short-10);
+    border: 1px solid rgba(248,113,113,0.40);
+    border-radius: 3px;
+    padding: 0.3rem 0.5rem;
+    margin-top: -0.1rem;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .sl-conflict-retry {
+    margin-left: auto;
+    font-size: var(--fs-xs);
+    padding: 0.1rem 0.45rem;
+    border-radius: 3px;
+    border: 1px solid rgba(248,113,113,0.50);
+    background: transparent;
+    color: var(--c-short);
+    cursor: pointer;
+  }
+  .sl-conflict-retry:hover { background: var(--c-short-10); }
 
   @media (max-width: 640px) {
     .sl-row { grid-template-columns: 4.6rem 5rem 7.5rem 7.5rem 4.4rem 3.4rem 3.4rem 3.6rem; }

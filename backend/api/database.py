@@ -1677,6 +1677,30 @@ async def _migrate_mode_session_linkage_columns(conn) -> None:
     ))
 
 
+async def _migrate_mode_sessions_start_params(conn) -> None:
+    """Additive migration — `mode_sessions.start_params` (Sprint 22b —
+    stores the full `SimDriver.start()` / `ReplayDriver.start()` kwargs
+    a session was launched with, so a past sim/replay session can be
+    re-run via `POST /api/admin/execution/sessions/{id}/replay`).
+
+    Mirrors `_migrate_mode_session_linkage_columns`'s exact pattern:
+    runs inside init_db's normal `engine.begin()` transaction, `SET
+    LOCAL lock_timeout` bounds how long this can wait behind any
+    in-flight row lock, plain `ADD COLUMN IF NOT EXISTS` (nullable
+    JSONB, no default, no backfill) so it's a no-op on an
+    already-migrated DB and safe on a fresh one (where `create_all`
+    already created this column as part of the table itself, via the
+    `ModeSession.start_params` mapped_column added in the same sprint —
+    same "no-op there too" reasoning that migration's own docstring
+    gives for its two columns)."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE mode_sessions ADD COLUMN IF NOT EXISTS "
+        "start_params JSONB"
+    ))
+
+
 async def _migrate_agents_cli_source(conn) -> None:
     """Additive migration — `agents.cli_source` (Sprint 1 of the CLI/text
     grammar agent-authoring effort). Mirrors
@@ -2093,6 +2117,7 @@ async def init_db() -> None:
         await _migrate_algo_orders_sprint1a_columns(conn)
         await _migrate_algo_orders_mcp_request_id(conn)
         await _migrate_mode_session_linkage_columns(conn)
+        await _migrate_mode_sessions_start_params(conn)
         await _migrate_agents_cli_source(conn)
         await _migrate_agents_group_name(conn)
         await _migrate_agents_given(conn)
