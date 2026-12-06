@@ -107,11 +107,15 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
     the real outcome off `_resolve_mode()` instead of a hardcoded string
     — see `_cmd_fire`'s own OD-2 wiring.
 
-    Reads `context["halt_live_trading"]`, set once per `execute()` call
-    via `settings.get_bool_fresh()` — never a direct settings read here,
-    so this function stays sync and cheap to call per-action (see
-    `execute()`'s own comment for why the read-through happens exactly
-    once per call, not once per action).
+    Reads `context["halt_live_trading"]`, refreshed via `settings.
+    get_bool_fresh()` — never a direct settings read here, so this
+    function stays sync and cheap to call per-action. `execute()`
+    refreshes this key once before the first action and again before
+    every action AFTER the first in the SAME DO chain (audit-2/P1-2 —
+    see `execute()`'s own comment for why a single value shared across
+    an entire multi-action chain was unsafe: a broker-hitting action
+    earlier in the chain can run for real wall-clock time, during which
+    an operator can flip the flag).
 
     Sprint 8 — dev's branch is no longer an unconditional "paper,
     always". SHADOW moved from prod-only (Sprint 4/5) to dev-only, since
@@ -1014,7 +1018,30 @@ behaviour, byte for byte, including the "no wasted DB read when there
 is genuinely nothing to report" optimisation (`_v2_send_rich_alert`'s
 own `RICH_ALERT_NOTHING_TO_REPORT` early return, BEFORE it ever
 computes a mode tag — this helper is never even called on that path,
-memo or no memo)."""
+memo or no memo).
+
+audit-2/P1-2 amendment — the G4 amendment above closes the staleness
+gap ACROSS rows of a fan-out; it does not touch the staleness gap
+WITHIN one row's own `execute()` call when that row's agent has TWO OR
+MORE broker-hitting actions in its `DO` chain (e.g. `close_position(
+...); place_order(...)` — a "roll" pattern). Before this amendment,
+`execute()` resolved halt exactly ONCE, before its `for action in
+actions` loop, and every action in the chain shared that one value —
+so a chain's SECOND action dispatched against a value read before the
+FIRST action (which can itself run a real, slow broker round-trip, via
+`chase_order()`) even started. Fixed in `execute()` itself (not here):
+action 0 of any chain still resolves via whatever memo this call was
+handed (this constant's own one-memo-per-fire contract, including G4's
+row-0-vs-rows-1+ distinction, is completely unchanged), but every
+action AFTER the first gets an independent fresh read via `resolve_
+halt_once({})` — a brand-new, memo-free dict, so the read is always
+fresh and `context[_HALT_MEMO_KEY]` itself (and whatever memo object it
+references, which `execute()` does not own and must never mutate — see
+`execute()`'s own comment) is never touched for that extra read. The
+two axes (row and action) compose independently: a fan-out row's own
+memo source (G4) decides only where that row's ACTION 0 reads from;
+every action after the first, in every row, always re-reads fresh,
+regardless of which row it belongs to."""
 
 
 async def resolve_halt_once(context: dict, *, sim_mode: bool = False,
@@ -1091,40 +1118,73 @@ async def execute(agent, actions: list, context: dict):
     # fired it, never a hardcoded placeholder.
     context["agent_id"] = getattr(agent, "id", None)
     context["agent_name"] = getattr(agent, "name", None)
-    # Sprint 4 (D1) — read the prod kill switch exactly ONCE per
-    # execute() call (never once per action inside the loop below), via
-    # the read-through `get_bool_fresh()` so a flag flip is visible
-    # immediately rather than only after THIS process's settings cache
-    # happens to reload. This system requires exactly one API worker
-    # process (`ramboq_api.service` runs `--workers 1`); the
-    # read-through here is deliberately safe at any worker count
-    # regardless, but the background-task scheduler (no leader
-    # election), `chase.py`'s in-process kill-store and the
-    # per-process circuit-breaker counters are NOT — multi-worker
-    # remains unsupported without further work. `_resolve_mode()` stays
-    # sync and reads this context key — see its own docstring. Dev is
-    # skipped entirely (no DB round-trip): dev's `_resolve_mode()`
-    # returns "paper" or "shadow" (Sprint 8) before the halt check is
-    # ever reached — that check sits on the prod-only side of the
-    # `is_prod_branch()` split inside `_resolve_mode()` — so the flag
-    # would never be consulted there anyway.
+    # Sprint 4 (D1) — read the prod kill switch, via the read-through
+    # `get_bool_fresh()` so a flag flip is visible immediately rather
+    # than only after THIS process's settings cache happens to reload.
+    # This system requires exactly one API worker process
+    # (`ramboq_api.service` runs `--workers 1`); the read-through here
+    # is deliberately safe at any worker count regardless, but the
+    # background-task scheduler (no leader election), `chase.py`'s
+    # in-process kill-store and the per-process circuit-breaker
+    # counters are NOT — multi-worker remains unsupported without
+    # further work. `_resolve_mode()` stays sync and reads this context
+    # key — see its own docstring. Dev is skipped entirely (no DB
+    # round-trip): dev's `_resolve_mode()` returns "paper" or "shadow"
+    # (Sprint 8) before the halt check is ever reached — that check sits
+    # on the prod-only side of the `is_prod_branch()` split inside
+    # `_resolve_mode()` — so the flag would never be consulted there
+    # anyway.
     #
-    # audit-1/F7 fix — delegates to the shared `resolve_halt_once()`
-    # (see its own docstring, and `_HALT_MEMO_KEY`'s, for the full
-    # rationale) instead of reading fresh inline. When `agent_engine.
-    # _ae_dispatch_survivor_entry` has installed a per-entry memo on
-    # `context` AND `agent_engine._resolve_agent_mode_bare()` already
-    # ran for this SAME entry (the normal live path — the alert's mode
-    # tag is computed BEFORE this call), this reuses that ALREADY-
-    # resolved value rather than paying for a second, independent DB
-    # round-trip that could observe a different one if the flag
-    # flipped in between. Gating (`is_prod_branch()`, unconditional on
-    # sim/replay) is unchanged from before this fix — only the source
-    # of the value changed, never when/whether this reads at all.
+    # audit-1/F7 fix — the FIRST action's read delegates to the shared
+    # `resolve_halt_once()` (see its own docstring, and `_HALT_MEMO_
+    # KEY`'s, for the full rationale) instead of reading fresh inline.
+    # When `agent_engine._ae_dispatch_survivor_entry` has installed a
+    # per-entry memo on `context` AND `agent_engine.
+    # _resolve_agent_mode_bare()` already ran for this SAME entry (the
+    # normal live path — the alert's mode tag is computed BEFORE this
+    # call), this reuses that ALREADY-resolved value rather than paying
+    # for a second, independent DB round-trip that could observe a
+    # different one if the flag flipped in between. Gating (`is_prod_
+    # branch()`, unconditional on sim/replay) is unchanged from before
+    # this fix — only the source of the value changed, never when/
+    # whether this reads at all.
+    #
+    # audit-2/P1-2 fix — this read used to happen exactly ONCE per
+    # `execute()` call, before the `for action in actions` loop, with
+    # EVERY action in the chain sharing that one value. That was safe
+    # for a single-action chain, but a chain with two or more broker-
+    # hitting actions (e.g. `close_position(...); place_order(...)` — a
+    # "roll" pattern) could run its first action's own real broker call
+    # (`chase_order()` can take real wall-clock seconds-to-minutes) and
+    # then dispatch its SECOND action against a halt value read before
+    # the first action even started — the same staleness gap audit-2/G4
+    # closed across fan-out rows, reopened here across actions within
+    # ONE row's own chain. Fix: action 0 keeps the single shared read
+    # above (unchanged — it still shares whatever memo this call was
+    # handed, per `_HALT_MEMO_KEY`'s one-memo-per-fire contract,
+    # including G4's row-0-vs-rows-1+ distinction). Every action AFTER
+    # the first gets its own independent fresh read, via `resolve_halt_
+    # once({})` — a brand-new, memo-free dict passed in place of
+    # `context`, so the call can never read OR write `context[_HALT_
+    # MEMO_KEY]`. This is deliberate: `execute()` does not own
+    # `context` (callers reuse it — e.g. `_resolve_agent_mode_bare()`'s
+    # memo, or a direct caller that keeps its own `context` across
+    # several `execute()` calls), so writing into its memo in place
+    # would leak this chain's mid-chain re-read into a LATER, unrelated
+    # `execute()` call sharing the same memo object — reopening audit-
+    # 1/F7's cross-agent staleness bug from the opposite direction.
+    # Keyed on the loop's own action index, not on how many actions
+    # actually dispatched — an action skipped by the exchange gate (or
+    # by a $row/$given resolution failure) below still advances the
+    # index, so the NEXT real action still gets a fresh read exactly as
+    # if the skipped one had dispatched.
     from backend.shared.helpers.utils import is_prod_branch
-    if is_prod_branch():
+    _prod_branch = is_prod_branch()
+    if _prod_branch:
         context["halt_live_trading"] = await resolve_halt_once(context)
-    for action in actions:
+    for action_index, action in enumerate(actions):
+        if action_index > 0 and _prod_branch:
+            context["halt_live_trading"] = await resolve_halt_once({})
         action_type = action.get("type", "")
         params = action.get("params", {})
         mode = _resolve_mode(action_type, agent, context)

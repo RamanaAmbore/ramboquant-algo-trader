@@ -2954,6 +2954,16 @@ async def _resolve_agent_mode_bare(agent, *, sim_mode: bool = False,
     This function's own single call always resolves once, for the
     WHOLE entry's `matches_` — it was never "about" any one row past
     the first to begin with.
+
+    audit-2/P1-2 amendment — the same "never about any one row/action
+    past the first" scoping applies one level deeper: this function's
+    resolved value (and the rich-alert mode tag it feeds) describes
+    action 0 of the chain only. `execute()` now re-reads halt
+    independently for every action AFTER the first in the SAME DO
+    chain (see that fix's own comment in `actions.py`), so a multi-
+    action agent's action 1+ can legitimately dispatch under a
+    DIFFERENT halt outcome than this tag reports — an accepted
+    divergence, the same shape as the G4 amendment above for rows.
     """
     from backend.api.algo.actions import (
         resolve_halt_once, _resolve_mode, BROKER_ACTIONS,
@@ -8153,10 +8163,16 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
     # `resolve_halt_once()` call inside `execute()` always pays for a
     # new DB round-trip rather than reusing a value that may now be
     # stale — closing the staleness gap for every row an operator could
-    # plausibly intervene between. `execute()` itself still reads
-    # `resolve_halt_once()` exactly once per call (unchanged — see its
-    # own comment), so giving row N its own memo cannot introduce a
-    # SECOND disagreeing read within that same row's own dispatch.
+    # plausibly intervene between. `execute()` itself reads `resolve_
+    # halt_once()` exactly once PER ACTION in the row's own chain
+    # (audit-2/P1-2 narrowed this from "exactly once per call" to
+    # "once per action" — see that fix's own comment in `actions.py`
+    # for the within-chain staleness gap it closes), but still only
+    # ONE call into the memo this loop hands it — giving row N its own
+    # fresh memo here cannot introduce a SECOND disagreeing read for
+    # THAT row's own first action; every action after the first in
+    # that row's chain re-reads independently of this row-level memo
+    # entirely (P1-2 never reads or writes `_HALT_MEMO_KEY` for those).
     from backend.api.algo.actions import _HALT_MEMO_KEY
     for i, match_entry in enumerate(fanout):
         action_ctx = dict(context)

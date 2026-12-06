@@ -29,6 +29,16 @@ This file complements (does not duplicate) `test_audit1_f7_halt_
 resolve_once.py`, which pins the single-execution / one-entry-one-memo
 contract this fix leaves completely unchanged.
 
+Amended for audit-2/P1-2 — section 4 below (`TestNoDoubleReadWithin
+OneRowsExecuteCall`) originally proved "`execute()` reads halt exactly
+ONCE per call, regardless of action count"; that was itself the
+confirmed P1-2 bug (a chain's second broker-hitting action dispatching
+against a value read before the chain's FIRST action). The test is
+renamed and reasserted for the real, fixed behaviour — see that
+class's own comment, and `test_audit2_p1_2_halt_within_chain_
+staleness.py` for the dedicated fix coverage, including the row ×
+action composition proof.
+
 Two of the ORIGINAL task brief's test specs do not match the real
 code and are corrected here (confirmed via a fresh read of `execute()`
 and `_resolve_agent_mode_bare()`, and via advisor review):
@@ -343,21 +353,40 @@ class TestDevAndSimGatingUnaffected:
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  4. No new double-read race inside a single row's own `execute()` call.
+#
+#  SUPERSEDED by audit-2/P1-2 (see test_audit2_p1_2_halt_within_chain_
+#  staleness.py for the full fix and its own dedicated coverage). The
+#  class name/test below used to prove "execute() reads halt exactly
+#  ONCE per call, regardless of action count" — that was itself the
+#  confirmed P1-2 bug (a chain's second broker-hitting action could
+#  dispatch against a halt value read before the chain's first action,
+#  which can run a real, slow broker round-trip, even started). Kept
+#  here (renamed, reasserted) rather than deleted, because this test's
+#  OWN original purpose — proving a fan-out row's fresh per-row memo
+#  never causes a SECOND, independent read to disagree with the FIRST
+#  read for that SAME action — is still a real, valid property P1-2
+#  must not have broken: P1-2 adds one fresh read per action AFTER the
+#  first, but never a second read for one action.
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestNoDoubleReadWithinOneRowsExecuteCall:
     @pytest.mark.asyncio
-    async def test_execute_reads_halt_exactly_once_even_with_multiple_actions(self, monkeypatch):
-        """Giving a fan-out row its OWN fresh memo must not reopen a
-        DIFFERENT race: two independent reads disagreeing WITHIN that
-        one row's own `execute()` call. `execute()`'s own body (see
-        actions.py ~line 1108) calls `resolve_halt_once()` exactly
-        ONCE, before its per-action loop, regardless of how many
-        actions are in the chain — this is unchanged by the G4 fix
-        (which only changes what memo dict a ROW'S action_ctx carries
-        INTO execute(), never execute()'s own internal call count).
-        Proven here with the REAL execute(), two broker actions in one
-        agent, and a single fresh per-row memo dict."""
+    async def test_execute_reads_halt_once_per_action_never_twice_for_one_action(
+        self, monkeypatch,
+    ):
+        """audit-2/P1-2 narrowed this file's own original claim from
+        "exactly ONCE per call" to "exactly once PER ACTION" — proven
+        here with the REAL `execute()`, two broker actions in one
+        agent, and a single fresh per-row memo dict (exactly what row
+        1+ of a real fan-out would be handed). Two actions now cost
+        two fresh reads (one each), never one (the P1-2 bug) and never
+        more than two (which would mean some action read halt twice —
+        a new race P1-2 must not introduce). The row's OWN memo value
+        — written only by action 0's read, since action 1's read uses
+        a brand-new memo-free dict per P1-2's own design — must still
+        reflect action 0's read, never action 1's, proving P1-2's
+        extra read never leaks back into the row's shared memo
+        object."""
         monkeypatch.setattr("backend.shared.helpers.utils.is_prod_branch", lambda: True)
         fresh = AsyncMock(side_effect=[True, False])
         monkeypatch.setattr("backend.shared.helpers.settings.get_bool_fresh", fresh)
@@ -372,16 +401,27 @@ class TestNoDoubleReadWithinOneRowsExecuteCall:
         # real fan-out would be handed.
         action_ctx = {actions_mod._HALT_MEMO_KEY: {}}
         with (
-            patch.object(actions_mod, "_al_dispatch_by_mode", new=AsyncMock(return_value=True)),
+            patch.object(actions_mod, "_al_dispatch_by_mode",
+                         new=AsyncMock(return_value=True)) as mock_dispatch,
             patch.object(actions_mod, "_exchange_gate_passes", return_value=(True, "")),
             patch("backend.api.algo.events.log_event", new=AsyncMock()),
         ):
             await actions_mod.execute(agent, agent.actions, action_ctx)
 
-        assert fresh.await_count == 1, (
-            f"execute() must still read halt exactly ONCE per call, "
-            f"regardless of action count — got {fresh.await_count} reads"
+        assert fresh.await_count == 2, (
+            f"expected exactly 2 fresh reads (1 per action, P1-2), got "
+            f"{fresh.await_count} reads"
         )
+        seen_modes = [c.args[1] for c in mock_dispatch.call_args_list]
+        assert seen_modes == ["halt", "live"], (
+            f"action 0 observes the row memo's read (True/halt); action 1 "
+            f"independently observes the flipped second read (False/live) "
+            f"— got {seen_modes}"
+        )
+        # The row's own memo (what G4 hands to row 1+, or what the
+        # single-execution path shares with the alert tag) is written
+        # ONLY by action 0's shared read — action 1's P1-2 read uses a
+        # brand-new, memo-free dict and must never write back into it.
         assert action_ctx[actions_mod._HALT_MEMO_KEY]["value"] is True
 
 

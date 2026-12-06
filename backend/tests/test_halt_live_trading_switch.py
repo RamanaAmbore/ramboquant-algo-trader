@@ -457,9 +457,22 @@ class TestExecuteHaltIntegration:
         halted_calls = [c for c in mock_log_event.await_args_list if c.args[1] == "action_halted"]
         assert len(halted_calls) == 1
 
-    async def test_execute_only_reads_halt_once_per_call_not_per_action(self):
-        """Two broker actions in one execute() call must trigger exactly
-        ONE get_bool_fresh() read — not one per action."""
+    async def test_execute_reads_halt_fresh_per_action_after_the_first(self):
+        """audit-2/P1-2 — superseded this test's own original name/
+        contract ("exactly ONE get_bool_fresh() read — not one per
+        action"). That was the confirmed bug: a chain's first action
+        (e.g. close_position, whose own live dispatch can run a real,
+        slow broker round-trip) could read halt once, and a SECOND
+        broker-hitting action in the SAME chain would dispatch against
+        that same now-possibly-stale value, never re-checking even if
+        an operator flipped the flag in between. Fixed: action 0 shares
+        the pre-loop read (unchanged, still exactly one read for a
+        single-action chain — see test_execute_reads_halt_fresh_once_
+        and_dispatches_halt above), but every action AFTER the first
+        gets its own independent fresh read. Proven here with a flip
+        mid-chain: action A observes halt=True (dispatches halted),
+        action B observes the FLIPPED halt=False (dispatches live) —
+        two fresh reads for two actions, not one shared read."""
         from backend.api.algo.actions import execute
 
         agent = MagicMock()
@@ -473,13 +486,58 @@ class TestExecuteHaltIntegration:
             {"type": "close_position", "params": {"symbol": "B"}},
         ]
         context = {}
-        fresh_mock = AsyncMock(return_value=True)
+        fresh_mock = AsyncMock(side_effect=[True, False])
 
         with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
              patch("backend.shared.helpers.settings.get_bool_fresh", fresh_mock), \
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
              patch("backend.api.algo.actions._exchange_gate_passes", return_value=(True, "")), \
-             patch("backend.api.algo.events.log_event", new=AsyncMock()):
+             patch("backend.api.algo.events.log_event", new=AsyncMock()), \
+             patch("backend.api.algo.actions._al_dispatch_by_mode",
+                   new=AsyncMock(return_value=True)) as mock_dispatch:
+            await execute(agent, actions, context)
+
+        assert fresh_mock.await_count == 2, (
+            f"expected exactly 2 fresh reads for 2 actions (1 per action), "
+            f"got {fresh_mock.await_count}"
+        )
+        seen_modes = [c.args[1] for c in mock_dispatch.call_args_list]
+        assert seen_modes == ["halt", "live"], (
+            f"action A must observe the first read (halt=True -> 'halt'); "
+            f"action B must observe the FLIPPED second read (halt=False "
+            f"-> 'live') — got {seen_modes}"
+        )
+        # The final context value reflects the LAST action's own fresh
+        # read, not the first — a deliberate side effect of re-reading
+        # into the same scratch key every action uses to dispatch.
+        assert context["halt_live_trading"] is False
+
+    async def test_execute_single_action_chain_still_reads_halt_exactly_once(self):
+        """Regression — a 1-action chain is completely unaffected by
+        audit-2/P1-2: action 0 is the only action, so there is no
+        "after the first" to re-read for. Exactly 1 fresh read, exactly
+        like the pre-fix behaviour and like test_execute_reads_halt_
+        fresh_once_and_dispatches_halt above (kept as a separate,
+        narrower assertion focused purely on the read count)."""
+        from backend.api.algo.actions import execute
+
+        agent = MagicMock()
+        agent.slug = "test-agent"
+        agent.id = 1
+        agent.kind = "cycle"
+        agent.trade_mode = "live"
+
+        actions = [{"type": "close_position", "params": {"symbol": "A"}}]
+        context = {}
+        fresh_mock = AsyncMock(return_value=False)
+
+        with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+             patch("backend.shared.helpers.settings.get_bool_fresh", fresh_mock), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.api.algo.actions._exchange_gate_passes", return_value=(True, "")), \
+             patch("backend.api.algo.events.log_event", new=AsyncMock()), \
+             patch("backend.api.algo.actions._al_dispatch_by_mode",
+                   new=AsyncMock(return_value=True)):
             await execute(agent, actions, context)
 
         fresh_mock.assert_awaited_once()
