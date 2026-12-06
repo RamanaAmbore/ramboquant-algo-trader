@@ -309,6 +309,66 @@ async def require_capability(connection, cap: str) -> None:
         raise PermissionDeniedException(f"Capability '{cap}' required")
 
 
+async def require_any_capability(connection, caps: tuple[str, ...]) -> None:
+    """OR-semantics sibling of `require_capability` — admits a caller
+    holding ANY of `caps`, not all of them. Used where a single route
+    is legitimately reachable via two DIFFERENT capabilities granted to
+    two different roles for two different reasons (e.g.
+    `deactivate_agent`: a `trader`'s own-agent `manage_own_agents`, OR
+    `risk`'s firm-wide `disable_any_agent` — Wave 1/W5 Part 2).
+
+    Shares `require_capability`'s exact fail-closed-on-unknown-cap and
+    demo-vs-jwt-guard-selection behaviour, just unioned across every cap
+    in `caps`: demo-eligible overall iff ANY cap in `caps` admits demo.
+    """
+    from litestar.exceptions import PermissionDeniedException
+    from backend.api.auth_guard import jwt_guard, auth_or_demo_guard
+
+    allowed_sets = []
+    for cap in caps:
+        allowed = CAPS.get(cap)
+        if allowed is None:
+            raise ValueError(f"require_any_capability: unknown capability {cap!r}")
+        allowed_sets.append(allowed)
+    demo_eligible = any("demo" in allowed for allowed in allowed_sets)
+
+    if demo_eligible:
+        await auth_or_demo_guard(connection, None)
+    else:
+        await jwt_guard(connection, None)
+    role = resolve_role_from_connection(connection)
+    if not any(role in allowed for allowed in allowed_sets):
+        raise PermissionDeniedException(f"One of capabilities {caps!r} required")
+
+
+def cap_guard_any(*caps: str):
+    """Return a Litestar guard function admitting a caller holding ANY
+    of `caps` (OR semantics) — see `require_any_capability`. Litestar's
+    own `guards=[...]` list is AND-only (every guard in the list must
+    pass), so a route needing OR semantics across two caps needs this
+    single combined guard rather than two separate `cap_guard(...)`
+    entries.
+
+        @put("/{slug:str}/deactivate", guards=[cap_guard_any(
+            "manage_own_agents", "disable_any_agent")])
+
+    Fails fast at route-registration time on an unknown cap, same as
+    `cap_guard`.
+    """
+    from litestar.connection import ASGIConnection
+    from litestar.handlers.base import BaseRouteHandler
+
+    for cap in caps:
+        if CAPS.get(cap) is None:
+            raise ValueError(f"cap_guard_any: unknown capability {cap!r}")
+
+    async def _guard(connection: ASGIConnection, handler: BaseRouteHandler) -> None:  # noqa: ARG001
+        await require_any_capability(connection, caps)
+
+    _guard.__name__ = f"cap_guard_any__{'_'.join(caps)}"
+    return _guard
+
+
 def cap_guard(cap: str):
     """Return a Litestar guard function that requires `cap`. Use as:
 

@@ -168,6 +168,17 @@ def _handler_fn(handler):
     return handler.fn
 
 
+def _fake_request(role: str = "designated"):
+    """Wave 1/W5 RBAC fix (2026-12-06) — `delete_agent` now requires a
+    `request` param for the ownership gate. `designated` bypasses that
+    gate entirely, so control reaches the SAME pre-existing unconditional
+    builtin-delete block this file's tests assert on — the exact
+    "Cannot delete system agent" detail text is unchanged."""
+    req = MagicMock()
+    req.state.token_payload = {"role": role}
+    return req
+
+
 def _mock_session(existing=None):
     """Same MagicMock async_session() builder as
     test_event_agent_cli_contract.py's own helper."""
@@ -210,7 +221,7 @@ class TestDeleteAgentBlocksSeededEventAgents:
 
         with patch("backend.api.routes.agents.async_session", session_factory):
             with pytest.raises(HTTPException) as exc_info:
-                await _handler_fn(AgentController.delete_agent)(controller, slug)
+                await _handler_fn(AgentController.delete_agent)(controller, slug, _fake_request())
 
         # Same response shape as the existing is_system refusal — not a
         # new error string.
@@ -227,7 +238,9 @@ class TestDeleteAgentBlocksSeededEventAgents:
         controller = AgentController.__new__(AgentController)
 
         with patch("backend.api.routes.agents.async_session", session_factory):
-            result = await _handler_fn(AgentController.delete_agent)(controller, "my-operator-alert")
+            result = await _handler_fn(AgentController.delete_agent)(
+                controller, "my-operator-alert", _fake_request(),
+            )
 
         assert result == {"detail": "Agent 'my-operator-alert' deleted"}
         session.delete.assert_called_once()
@@ -243,7 +256,9 @@ class TestDeleteAgentBlocksSeededEventAgents:
 
         with patch("backend.api.routes.agents.async_session", session_factory):
             with pytest.raises(HTTPException) as exc_info:
-                await _handler_fn(AgentController.delete_agent)(controller, "loss-funds-negative")
+                await _handler_fn(AgentController.delete_agent)(
+                    controller, "loss-funds-negative", _fake_request(),
+                )
 
         assert exc_info.value.status_code == 403
         assert exc_info.value.detail == "Cannot delete system agent"

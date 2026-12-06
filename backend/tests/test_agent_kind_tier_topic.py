@@ -44,6 +44,22 @@ def _handler_fn(handler):
     return handler.fn
 
 
+def _fake_request(role: str = "designated"):
+    """Wave 1/W5 RBAC fix (2026-12-06) — create_agent/update_agent now
+    require a `request` param to resolve the caller's role for the new
+    ownership gate (`_age_check_mutation_auth`). `designated` bypasses
+    that gate entirely and never issues the extra owner-lookup
+    `session.execute` call `_age_resolve_actor_user_id` would otherwise
+    make — matching every test in this file's existing single-canned-
+    result `_mock_session()` helper, which returns the SAME `result`
+    mock for every `execute()` call regardless of query. None of this
+    file's tests are about ownership; they stay on `designated` so the
+    RBAC fix is a complete no-op for them."""
+    req = MagicMock()
+    req.state.token_payload = {"role": role}
+    return req
+
+
 def _mock_session(existing=None):
     """Build a MagicMock async_session() context manager whose
     execute().scalar_one_or_none() returns `existing` (None = no row)."""
@@ -148,7 +164,7 @@ async def test_update_agent_copies_tier_and_topic_onto_row():
     data = AgentUpdateRequest(tier="critical", topic="loss-breach")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     assert agent.tier == "critical", "tier update must persist onto the row"
@@ -164,7 +180,7 @@ async def test_update_agent_leaves_tier_topic_unchanged_when_omitted():
     data = AgentUpdateRequest(name="renamed only")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert agent.tier == "medium"
     assert agent.topic == "general"
@@ -237,7 +253,7 @@ async def test_create_agent_threshold_kind_stores_cycle_literally():
     )
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await _handler_fn(AgentController.create_agent)(controller, data)
+        await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     session.add.assert_called_once()
     added_agent = session.add.call_args[0][0]
@@ -268,7 +284,7 @@ async def test_create_agent_event_kind_valid_spec_persists():
     data = AgentCreateRequest(**_VALID_EVENT_CREATE_KW)
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert result == {"detail": "Agent 'evt-1' created"}
     session.add.assert_called_once()
@@ -286,7 +302,7 @@ async def test_create_agent_event_kind_rejects_unknown_log_tag():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown log tag" in exc_info.value.detail
@@ -303,7 +319,7 @@ async def test_create_agent_event_kind_rejects_unknown_renderer():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown renderer" in exc_info.value.detail
@@ -320,7 +336,7 @@ async def test_create_agent_event_kind_rejects_unknown_channel():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown channel" in exc_info.value.detail
@@ -340,7 +356,7 @@ async def test_update_agent_rejects_kind_change():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert exc_info.value.status_code == 400
     assert "kind cannot be changed" in exc_info.value.detail
@@ -359,7 +375,7 @@ async def test_update_agent_kind_resubmitted_unchanged_is_allowed():
     data = AgentUpdateRequest(kind="event", name="renamed")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     session.commit.assert_awaited_once()
@@ -383,7 +399,7 @@ async def test_update_agent_event_kind_validates_merged_spec_rejects_bad_actions
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert exc_info.value.status_code == 422
     session.commit.assert_not_awaited()
@@ -402,7 +418,7 @@ async def test_update_agent_event_kind_accepts_valid_merged_spec():
     data = AgentUpdateRequest(name="renamed event agent")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     session.commit.assert_awaited_once()
@@ -429,7 +445,7 @@ async def test_update_agent_cycle_kind_is_not_event_spec_validated():
     data = AgentUpdateRequest(conditions={"still": "anything goes"})
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     session.commit.assert_awaited_once()
@@ -455,7 +471,7 @@ async def test_create_agent_cycle_kind_rejects_unknown_metric_token():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown metric token" in exc_info.value.detail
@@ -477,7 +493,7 @@ async def test_create_agent_cycle_kind_rejects_malformed_call_syntax_token():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown metric token" in exc_info.value.detail
@@ -510,7 +526,7 @@ async def test_create_agent_cycle_kind_accepts_valid_call_syntax_token(monkeypat
     )
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert result == {"detail": "Agent 'thr-4' created"}
     session.commit.assert_awaited_once()
@@ -526,7 +542,7 @@ async def test_create_agent_empty_placeholder_conditions_still_saves():
     data = AgentCreateRequest(slug="thr-5", name="Placeholder agent", conditions={}, events=[])
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert result == {"detail": "Agent 'thr-5' created"}
     session.commit.assert_awaited_once()
@@ -548,7 +564,7 @@ async def test_update_agent_cycle_kind_rejects_unknown_metric_token():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown metric token" in exc_info.value.detail
@@ -575,7 +591,7 @@ async def test_create_agent_cycle_kind_rejects_unknown_action_type():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown action type" in exc_info.value.detail
@@ -595,7 +611,7 @@ async def test_create_agent_cycle_kind_rejects_action_missing_required_param():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "missing required param 'value'" in exc_info.value.detail
@@ -617,7 +633,7 @@ async def test_create_agent_cycle_kind_valid_actions_list_saves_fine():
     )
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert result == {"detail": "Agent 'act-3' created"}
     session.commit.assert_awaited_once()
@@ -632,7 +648,7 @@ async def test_create_agent_cycle_kind_empty_actions_list_saves_fine():
     )
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert result == {"detail": "Agent 'act-4' created"}
     session.commit.assert_awaited_once()
@@ -649,7 +665,7 @@ async def test_create_agent_event_kind_not_subject_to_action_entries_validation(
     data = AgentCreateRequest(**_VALID_EVENT_CREATE_KW)
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert result == {"detail": "Agent 'evt-1' created"}
     session.commit.assert_awaited_once()
@@ -667,7 +683,7 @@ async def test_update_agent_cycle_kind_rejects_unknown_action_type():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown action type" in exc_info.value.detail
@@ -690,7 +706,7 @@ async def test_update_agent_cycle_kind_re_validates_merged_actions_when_untouche
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "missing required param 'value'" in exc_info.value.detail
@@ -708,7 +724,7 @@ async def test_update_agent_cycle_kind_accepts_valid_merged_actions():
     data = AgentUpdateRequest(name="renamed only")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     session.commit.assert_awaited_once()
@@ -722,7 +738,7 @@ async def test_update_agent_cycle_kind_empty_actions_list_saves_fine():
     data = AgentUpdateRequest(name="renamed only")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     session.commit.assert_awaited_once()
@@ -764,7 +780,7 @@ async def test_update_agent_cycle_kind_re_validates_merged_conditions_when_untou
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+            await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert exc_info.value.status_code == 422
     session.commit.assert_not_awaited()
@@ -818,7 +834,7 @@ async def test_create_agent_with_cli_source_persists_it():
     )
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await _handler_fn(AgentController.create_agent)(controller, data)
+        await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     session.add.assert_called_once()
     added_agent = session.add.call_args[0][0]
@@ -835,7 +851,7 @@ async def test_create_agent_without_cli_source_leaves_it_none():
     data = AgentCreateRequest(slug="cli-2", name="Form agent", conditions={}, events=[])
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await _handler_fn(AgentController.create_agent)(controller, data)
+        await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     added_agent = session.add.call_args[0][0]
     assert added_agent.cli_source is None
@@ -850,7 +866,7 @@ async def test_update_agent_sets_cli_source():
     data = AgentUpdateRequest(cli_source="new source text")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     assert agent.cli_source == "new source text"
@@ -871,7 +887,7 @@ async def test_update_agent_without_cli_source_leaves_it_unchanged():
     data = AgentUpdateRequest(name="renamed only")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     assert agent.cli_source == "old source text"
@@ -933,7 +949,7 @@ async def test_create_agent_with_group_persists_it_as_group_name():
     )
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await _handler_fn(AgentController.create_agent)(controller, data)
+        await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     session.add.assert_called_once()
     added_agent = session.add.call_args[0][0]
@@ -950,7 +966,7 @@ async def test_create_agent_without_group_leaves_group_name_none():
     data = AgentCreateRequest(slug="grp-2", name="Plain agent", conditions={}, events=[])
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await _handler_fn(AgentController.create_agent)(controller, data)
+        await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     added_agent = session.add.call_args[0][0]
     assert added_agent.group_name is None
@@ -968,7 +984,7 @@ async def test_update_agent_sets_group_name():
     data = AgentUpdateRequest(group="new-group")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     assert agent.group_name == "new-group"
@@ -988,7 +1004,7 @@ async def test_update_agent_without_group_leaves_group_name_unchanged():
     data = AgentUpdateRequest(name="renamed only")
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data)
+        result = await _handler_fn(AgentController.update_agent)(controller, "t-agent", data, _fake_request())
 
     assert result == {"detail": "Agent 't-agent' updated"}
     assert agent.group_name == "old-group"
@@ -1058,7 +1074,7 @@ async def test_create_agent_then_get_agent_round_trips_group_and_cli_source():
     )
 
     with patch("backend.api.routes.agents.async_session", create_session_factory):
-        await _handler_fn(AgentController.create_agent)(controller, create_data)
+        await _handler_fn(AgentController.create_agent)(controller, create_data, _fake_request())
 
     created_row = create_session.add.call_args[0][0]
     assert created_row.group_name == "hedge-book"
@@ -1098,7 +1114,7 @@ async def test_list_agents_round_trips_group_and_cli_source():
     )
 
     with patch("backend.api.routes.agents.async_session", create_session_factory):
-        await _handler_fn(AgentController.create_agent)(controller, create_data)
+        await _handler_fn(AgentController.create_agent)(controller, create_data, _fake_request())
 
     created_row = create_session.add.call_args[0][0]
 

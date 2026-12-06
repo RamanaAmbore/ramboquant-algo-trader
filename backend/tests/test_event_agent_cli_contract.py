@@ -30,6 +30,16 @@ def _handler_fn(handler):
     return handler.fn
 
 
+def _fake_request(role: str = "designated"):
+    """Wave 1/W5 RBAC fix (2026-12-06) — create_agent/activate_agent/
+    delete_agent now require a `request` param for the new ownership
+    gate. `designated` bypasses that gate entirely, so every test in
+    this file (none of which are about ownership) is unaffected."""
+    req = MagicMock()
+    req.state.token_payload = {"role": role}
+    return req
+
+
 def _mock_session(existing=None):
     """Build a MagicMock async_session() context manager."""
     session = MagicMock()
@@ -129,7 +139,7 @@ async def test_create_event_agent_valid_payload_persists():
 
     with patch("backend.api.routes.agents.async_session", session_factory), \
          patch("backend.api.routes.agents.logger"):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert result == {"detail": "Agent 'cli-test-error-alert' created"}
     session.add.assert_called_once()
@@ -166,7 +176,7 @@ async def test_activate_event_agent_and_query_via_loader():
     with patch("backend.api.routes.agents.async_session", session_factory), \
          patch("backend.api.routes.agents.logger"):
         result = await _handler_fn(AgentController.activate_agent)(
-            controller, "cli-test-error-alert"
+            controller, "cli-test-error-alert", _fake_request(),
         )
 
     assert result == {"detail": "Agent 'cli-test-error-alert' activated"}
@@ -198,7 +208,7 @@ async def test_create_event_agent_missing_render_rejects_422():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown renderer" in exc_info.value.detail or "render" in exc_info.value.detail.lower()
@@ -227,7 +237,7 @@ async def test_create_event_agent_invalid_log_tag_rejects_422():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "unknown log tag" in exc_info.value.detail
@@ -276,7 +286,7 @@ async def test_create_event_agent_min_level_defaults_to_info():
 
     with patch("backend.api.routes.agents.async_session", session_factory), \
          patch("backend.api.routes.agents.logger"):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     # Should succeed (validation defaults to "INFO")
     assert result == {"detail": "Agent 'cli-test-default-level' created"}
@@ -302,7 +312,7 @@ async def test_create_event_agent_min_level_lowercased_input_uppercases():
 
     with patch("backend.api.routes.agents.async_session", session_factory), \
          patch("backend.api.routes.agents.logger"):
-        result = await _handler_fn(AgentController.create_agent)(controller, data)
+        result = await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     # Should succeed (validation normalizes to "ERROR")
     assert result == {"detail": "Agent 'cli-test-lowercase-level' created"}
@@ -328,7 +338,7 @@ async def test_create_event_agent_invalid_min_level_rejects_422():
     from litestar.exceptions import HTTPException
     with patch("backend.api.routes.agents.async_session", session_factory):
         with pytest.raises(HTTPException) as exc_info:
-            await _handler_fn(AgentController.create_agent)(controller, data)
+            await _handler_fn(AgentController.create_agent)(controller, data, _fake_request())
 
     assert exc_info.value.status_code == 422
     assert "min_level" in exc_info.value.detail.lower()
@@ -347,7 +357,7 @@ async def test_delete_event_agent_removes_row():
 
     with patch("backend.api.routes.agents.async_session", session_factory):
         result = await _handler_fn(AgentController.delete_agent)(
-            controller, "cli-test-delete"
+            controller, "cli-test-delete", _fake_request(),
         )
 
     assert result == {"detail": "Agent 'cli-test-delete' deleted"}

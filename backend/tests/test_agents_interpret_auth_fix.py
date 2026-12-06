@@ -30,6 +30,18 @@ def _handler_fn(handler):
     return handler.fn
 
 
+def _fake_request(role: str = "designated"):
+    """Wave 1/W5 RBAC fix (2026-12-06) — `_age_set_status`/
+    `_age_dispatch_slug_cmd`/`activate_agent` now require a `request`
+    param for the new ownership gate (`_age_check_mutation_auth`).
+    `designated` bypasses that gate entirely, so every pre-existing
+    test in THIS class (none of which are about ownership — see
+    `TestOwnershipGate` below for those) is unaffected by this fix."""
+    req = MagicMock()
+    req.state.token_payload = {"role": role}
+    return req
+
+
 class _FakeAgent:
     def __init__(self, slug="demo-agent", status="inactive"):
         self.slug = slug
@@ -183,7 +195,7 @@ class TestActivateDeactivateNoLongerThrows:
         session_factory, session = _mock_session_with_agent(agent)
 
         with patch("backend.api.routes.agents.async_session", session_factory):
-            result = await controller._age_set_status("foo", "active")
+            result = await controller._age_set_status("foo", "active", _fake_request())
 
         assert agent.status == "active"
         session.commit.assert_awaited_once()
@@ -196,7 +208,7 @@ class TestActivateDeactivateNoLongerThrows:
         session_factory, session = _mock_session_with_agent(agent)
 
         with patch("backend.api.routes.agents.async_session", session_factory):
-            result = await controller._age_set_status("foo", "inactive")
+            result = await controller._age_set_status("foo", "inactive", _fake_request())
 
         assert agent.status == "inactive"
         session.commit.assert_awaited_once()
@@ -211,7 +223,7 @@ class TestActivateDeactivateNoLongerThrows:
 
         with patch("backend.api.routes.agents.async_session", session_factory):
             with pytest.raises(HTTPException) as exc_info:
-                await controller._age_set_status("ghost", "active")
+                await controller._age_set_status("ghost", "active", _fake_request())
         assert exc_info.value.status_code == 404
 
     @pytest.mark.asyncio
@@ -226,7 +238,7 @@ class TestActivateDeactivateNoLongerThrows:
 
         with patch("backend.api.routes.agents.async_session", session_factory):
             resp = await controller._age_dispatch_slug_cmd(
-                "activate", ["agent", "activate", "foo"],
+                "activate", ["agent", "activate", "foo"], _fake_request(),
             )
 
         assert resp.success is True
@@ -241,7 +253,7 @@ class TestActivateDeactivateNoLongerThrows:
 
         with patch("backend.api.routes.agents.async_session", session_factory):
             resp = await controller._age_dispatch_slug_cmd(
-                "deactivate", ["agent", "deactivate", "foo"],
+                "deactivate", ["agent", "deactivate", "foo"], _fake_request(),
             )
 
         assert resp.success is True
@@ -257,7 +269,7 @@ class TestActivateDeactivateNoLongerThrows:
         session_factory, session = _mock_session_with_agent(agent)
 
         with patch("backend.api.routes.agents.async_session", session_factory):
-            result = await _handler_fn(AgentController.activate_agent)(controller, "foo")
+            result = await _handler_fn(AgentController.activate_agent)(controller, "foo", _fake_request())
 
         assert agent.status == "active"
         assert "activated" in result["detail"]

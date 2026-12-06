@@ -756,8 +756,17 @@ def _parse_lifespan(data: "PromoteRequest") -> tuple[str, int | None, datetime |
 def _build_agent(data: "PromoteRequest", slug: str, thread_id: int,
                  thread_symbol: str,
                  lifespan_type: str, lifespan_max_fires: int | None,
-                 lifespan_expires_at: "datetime | None") -> "Agent":
-    """Construct an Agent row from validated promote inputs (not yet added to session)."""
+                 lifespan_expires_at: "datetime | None",
+                 owner_user_id: int | None = None) -> "Agent":
+    """Construct an Agent row from validated promote inputs (not yet added to session).
+
+    `owner_user_id` (Wave 1/W5 RBAC fix, 2026-12-06) — missed in the
+    original fix: `promote_thread` is a SECOND trader-reachable agent
+    creation path (`manage_research_threads` also admits `trader`), so
+    without this the trader who just promoted their own thread into a
+    draft agent could never activate/edit/delete it afterward — the new
+    row would be born "unowned" and refused like any other legacy row.
+    Default `None` keeps every pre-existing call/test unaffected."""
     description = (
         data.description.strip()[:1024] if data.description
         else f"Promoted from research thread #{thread_id} ({thread_symbol})"
@@ -780,6 +789,7 @@ def _build_agent(data: "PromoteRequest", slug: str, thread_id: int,
         lifespan_expires_at=lifespan_expires_at,
         tags=list(data.tags or []),
         blackout_windows=list(data.blackout_windows or []),
+        owner_user_id=owner_user_id,
     )
 
 
@@ -1163,30 +1173,63 @@ def _res_agent_status_telegram_ping(
         logger.warning(f"MCP {action}_agent Telegram ping failed: {e}")
 
 
-async def _res_flip_agent_status_db(slug: str, new_status: str) -> None:
+async def _res_flip_agent_status_db(
+    slug: str, new_status: str, request: Request,
+) -> None:
     """Flip an agent's status column in the DB. Raises HTTPException 404 if
     the slug doesn't exist, 500 on unexpected DB error. Extracted from
-    _agent_status_change to reduce CC there."""
+    _agent_status_change to reduce CC there.
+
+    Wave 1/W5 RBAC fix (2026-12-06) — runs the SAME ownership/capability
+    check `routes/agents.py`'s REST activate/deactivate routes run
+    (`_age_check_mutation_auth`), via a function-local import (avoids a
+    module-level circular import between `agents.py` and `lab.py`).
+    Previously this flipped ANY agent's status for ANY caller holding
+    `use_mcp_tools` (designated or trader) with zero ownership check —
+    a `trader` could deactivate (or activate) another trader's agent,
+    or a built-in risk guard, through the MCP tool. Deliberately does
+    NOT route through `routes/agents.py:_age_set_status` itself — that
+    would start re-arming `preamble_fired_at`/`preamble_alert_last_
+    fired_at` on an MCP-initiated activation, a behaviour change outside
+    this fix's scope (flagged as a residual, not applied here); only
+    the shared AUTH CHECK is reused, not the full state-flip body.
+    `allow_disable_any` is passed for a deactivate (`new_status ==
+    "inactive"`) only, mirroring the REST route's `cap_guard_any`
+    scope — `use_mcp_tools` itself excludes `risk` entirely today, so
+    this is a no-op in practice until/unless that cap ever widens, but
+    it keeps the two deactivate paths' semantics identical regardless."""
+    from backend.api.routes.agents import _age_check_mutation_auth
     async with async_session() as s:
         agent = (await s.execute(
             select(Agent).where(Agent.slug == slug)
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status_code=404, detail=f"Agent '{slug}' not found")
+        await _age_check_mutation_auth(
+            s, request, agent, allow_disable_any=(new_status == "inactive"),
+        )
         agent.status = new_status
         await s.commit()
 
 
-async def _res_apply_agent_update_db(slug: str, filtered: dict) -> str:
+async def _res_apply_agent_update_db(
+    slug: str, filtered: dict, request: Request,
+) -> str:
     """Apply whitelisted field updates to an Agent row and return its
     current status string. Raises HTTPException 404/500. Extracted from
-    update_agent to reduce CC there."""
+    update_agent to reduce CC there.
+
+    Wave 1/W5 RBAC fix (2026-12-06) — see `_res_flip_agent_status_db`'s
+    docstring immediately above for the full rationale; identical
+    pattern here."""
+    from backend.api.routes.agents import _age_check_mutation_auth
     async with async_session() as s:
         agent = (await s.execute(
             select(Agent).where(Agent.slug == slug)
         )).scalar_one_or_none()
         if not agent:
             raise HTTPException(status_code=404, detail=f"Agent '{slug}' not found")
+        await _age_check_mutation_auth(s, request, agent)
         for key, val in filtered.items():
             setattr(agent, key, val)
         await s.commit()
@@ -1410,7 +1453,7 @@ class ResearchController(Controller):
             raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
 
     @post("/threads/{thread_id:int}/promote", guards=[cap_guard("manage_research_threads")])
-    async def promote_thread(self, thread_id: int, data: PromoteRequest) -> DraftInfo:
+    async def promote_thread(self, thread_id: int, data: PromoteRequest, request: Request) -> DraftInfo:
         """Promote a research thread into an inactive draft Agent.
 
         Creates a new agent row with status=inactive, sets
@@ -1443,9 +1486,21 @@ class ResearchController(Controller):
             base = _slugify(f"{thread.symbol}-{data.name}")[:48]
             slug = await _unique_slug(s, base)
 
+            # Wave 1/W5 RBAC fix (2026-12-06) — same owner-stamping rule
+            # as `agents.py:create_agent`/`_cmd_ai_create`: a trader's
+            # own promoted-draft agent is owned by them.
+            from backend.api.rbac import normalise_role, resolve_role_from_connection
+            from backend.api.routes.agents import _age_resolve_actor_user_id
+            owner_role = normalise_role(resolve_role_from_connection(request))
+            owner_user_id = (
+                await _age_resolve_actor_user_id(s, request)
+                if owner_role == "trader" else None
+            )
+
             agent = _build_agent(
                 data, slug, thread.id, thread.symbol,
                 lifespan_type, lifespan_max_fires, lifespan_expires_at,
+                owner_user_id=owner_user_id,
             )
             s.add(agent)
             await s.flush()           # populate agent.id
@@ -1822,7 +1877,7 @@ class McpController(Controller):
         # methods in route-handler objects.
         new_status, verb = _res_agent_action_labels(action)
         try:
-            await _res_flip_agent_status_db(slug, new_status)
+            await _res_flip_agent_status_db(slug, new_status, request)
         except HTTPException as e:
             await _audit("error", f"{e.status_code}: {e.detail}")
             raise
@@ -1916,7 +1971,7 @@ class McpController(Controller):
         # Apply the whitelisted fields inline (same pattern as
         # activate/deactivate — avoid the @put decorator wrapper).
         try:
-            current_status = await _res_apply_agent_update_db(slug, filtered)
+            current_status = await _res_apply_agent_update_db(slug, filtered, request)
         except HTTPException as e:
             await _audit("error", f"{e.status_code}: {e.detail}")
             raise
