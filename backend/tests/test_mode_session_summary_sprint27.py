@@ -175,6 +175,17 @@ class TestComputeSessionSummarySimByteIdentical:
             total_fees=expected_fees,
             extra={"lifespan_exhausted_agents": ["agent-a", "agent-b"]},
         )
+        # Sprint 28 — `win_count`/`loss_count`/`scratch_count`/
+        # `max_drawdown` are legitimately NEW keys the old inline formula
+        # never had. Both fixture orders are single-leg (no matching
+        # opposite-side fill within the window for the same symbol), so
+        # neither is FLAT — both are excluded from win/loss/scratch
+        # entirely (same as `non_flat`/`hung_positions`). No `pnl_history`
+        # was passed, so `max_drawdown` is the documented `0.0` default.
+        expected.update({
+            "win_count": 0, "loss_count": 0, "scratch_count": 0,
+            "max_drawdown": 0.0,
+        })
 
         with _patch_async_session(session_factory):
             actual = await compute_session_summary(
@@ -210,10 +221,15 @@ class TestComputeSessionSummarySimByteIdentical:
                 extra={"lifespan_exhausted_agents": []},
             )
 
+        # Sprint 28 — the lone SELL in-window is a single-leg (non-flat)
+        # order, so win/loss/scratch are all 0; no `pnl_history` passed,
+        # so `max_drawdown` is the documented `0.0` default.
         assert actual == {
             "tick_index": 7, "total_pnl_remaining": 100.0,
             "total_fees": 0.0, "net_pnl_remaining": 100.0,
             "hung_positions": 1, "regime": "chop",
+            "win_count": 0, "loss_count": 0, "scratch_count": 0,
+            "max_drawdown": 0.0,
             "lifespan_exhausted_agents": [],
         }
 
@@ -240,11 +256,15 @@ class TestReplayGrossPnlFlatSymbol:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
-        assert total_pnl == pytest.approx(1000.0)
-        assert non_flat == 0
+        assert result.total_pnl == pytest.approx(1000.0)
+        assert result.non_flat == 0
+        # A winning flat pair (sell 120 > buy 100) — Sprint 28.
+        assert result.win_count == 1
+        assert result.loss_count == 0
+        assert result.scratch_count == 0
 
     @pytest.mark.asyncio
     async def test_unfilled_and_rejected_rows_excluded(self, session_factory):
@@ -265,11 +285,14 @@ class TestReplayGrossPnlFlatSymbol:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
-        assert total_pnl == 0.0
-        assert non_flat == 0
+        assert result.total_pnl == 0.0
+        assert result.non_flat == 0
+        assert result.win_count == 0
+        assert result.loss_count == 0
+        assert result.scratch_count == 0
 
     @pytest.mark.asyncio
     async def test_end_to_end_via_compute_session_summary_positions_rows_none(
@@ -297,6 +320,13 @@ class TestReplayGrossPnlFlatSymbol:
         assert summary["regime"] is None
         # F&O (symbol ends FUT) + a SELL leg → nonzero fee.
         assert summary["total_fees"] > 0
+        # Sprint 28 — the flat pair closed with a real profit (sell 120 >
+        # buy 100) → one win, no loss, no scratch; no `pnl_history` was
+        # passed, so `max_drawdown` stays the documented `0.0` default.
+        assert summary["win_count"] == 1
+        assert summary["loss_count"] == 0
+        assert summary["scratch_count"] == 0
+        assert summary["max_drawdown"] == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -334,13 +364,18 @@ class TestReplayNonFlatSymbolExcluded:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
         # Only the flat symbol's 1000 counts — the non-flat symbol's
         # buy_value (500) must NEVER be subtracted into the total.
-        assert total_pnl == pytest.approx(1000.0)
-        assert non_flat == 1
+        assert result.total_pnl == pytest.approx(1000.0)
+        assert result.non_flat == 1
+        # Sprint 28 — the flat symbol is a win; the non-flat symbol is
+        # excluded from win/loss/scratch entirely, same as from total_pnl.
+        assert result.win_count == 1
+        assert result.loss_count == 0
+        assert result.scratch_count == 0
 
     @pytest.mark.asyncio
     async def test_multiple_non_flat_symbols_all_counted(self, session_factory):
@@ -357,11 +392,16 @@ class TestReplayNonFlatSymbolExcluded:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
-        assert total_pnl == 0.0
-        assert non_flat == 2
+        assert result.total_pnl == 0.0
+        assert result.non_flat == 2
+        # Sprint 28 — both symbols are non-flat → excluded from win/
+        # loss/scratch, same as from total_pnl.
+        assert result.win_count == 0
+        assert result.loss_count == 0
+        assert result.scratch_count == 0
 
 
 # ---------------------------------------------------------------------------
@@ -923,13 +963,17 @@ class TestGrossPnlFromFillRowsSkipBranches:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
         # If initial_price (999) were used instead, this would be 0 (both
         # legs at the same price) rather than 10*150 - 10*100 = 500.
-        assert total_pnl == pytest.approx(500.0)
-        assert non_flat == 0
+        assert result.total_pnl == pytest.approx(500.0)
+        assert result.non_flat == 0
+        # Sprint 28 — a realized profit (500 > 0) is a win.
+        assert result.win_count == 1
+        assert result.loss_count == 0
+        assert result.scratch_count == 0
 
     @pytest.mark.asyncio
     async def test_zero_or_negative_qty_skipped(self, session_factory):
@@ -943,10 +987,12 @@ class TestGrossPnlFromFillRowsSkipBranches:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
-        assert (total_pnl, non_flat) == (0.0, 0)
+        # Sprint 28 — 5-tuple shape now: (total_pnl, non_flat, win_count,
+        # loss_count, scratch_count).
+        assert result == (0.0, 0, 0, 0, 0)
 
     @pytest.mark.asyncio
     async def test_filled_row_with_no_price_skipped(self, session_factory):
@@ -960,10 +1006,12 @@ class TestGrossPnlFromFillRowsSkipBranches:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
-        assert (total_pnl, non_flat) == (0.0, 0)
+        # Sprint 28 — 5-tuple shape now: (total_pnl, non_flat, win_count,
+        # loss_count, scratch_count).
+        assert result == (0.0, 0, 0, 0, 0)
 
     @pytest.mark.asyncio
     async def test_zero_or_negative_price_skipped(self, session_factory):
@@ -977,10 +1025,12 @@ class TestGrossPnlFromFillRowsSkipBranches:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
-        assert (total_pnl, non_flat) == (0.0, 0)
+        # Sprint 28 — 5-tuple shape now: (total_pnl, non_flat, win_count,
+        # loss_count, scratch_count).
+        assert result == (0.0, 0, 0, 0, 0)
 
     @pytest.mark.asyncio
     async def test_non_buy_sell_side_skipped(self, session_factory):
@@ -994,16 +1044,18 @@ class TestGrossPnlFromFillRowsSkipBranches:
             await s.commit()
 
         with _patch_async_session(session_factory):
-            total_pnl, non_flat = await _gross_pnl_from_fill_rows(
+            result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
-        assert (total_pnl, non_flat) == (0.0, 0)
+        # Sprint 28 — 5-tuple shape now: (total_pnl, non_flat, win_count,
+        # loss_count, scratch_count).
+        assert result == (0.0, 0, 0, 0, 0)
 
     @pytest.mark.asyncio
     async def test_no_session_started_at_short_circuits(self):
         assert await _gross_pnl_from_fill_rows(
             mode="replay", session_started_at=None,
-        ) == (0.0, 0)
+        ) == (0.0, 0, 0, 0, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -1029,7 +1081,7 @@ class TestQueryFailureDegradesGracefully:
             result = await _gross_pnl_from_fill_rows(
                 mode="replay", session_started_at=BASE_T,
             )
-        assert result == (0.0, 0)
+        assert result == (0.0, 0, 0, 0, 0)
 
     @pytest.mark.asyncio
     async def test_compute_session_summary_tolerates_total_query_failure(self):
@@ -1043,6 +1095,12 @@ class TestQueryFailureDegradesGracefully:
         assert summary["total_pnl_remaining"] == 0.0
         assert summary["total_fees"] == 0.0
         assert summary["hung_positions"] == 0
+        # Sprint 28 — a query failure degrades win/loss/scratch and
+        # max_drawdown to their zero defaults too, never raising.
+        assert summary["win_count"] == 0
+        assert summary["loss_count"] == 0
+        assert summary["scratch_count"] == 0
+        assert summary["max_drawdown"] == 0.0
 
 
 # ---------------------------------------------------------------------------

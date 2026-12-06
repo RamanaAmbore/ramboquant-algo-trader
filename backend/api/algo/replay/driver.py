@@ -29,6 +29,13 @@ logger = get_logger(__name__)
 TICK_LOG_LIMIT = 200
 PRICE_HISTORY_LIMIT = 600
 
+# Sprint 28 — mirrors `mode_session_summary._FLAT_QTY_EPSILON` /
+# `_SCRATCH_EPSILON`. Duplicated rather than imported to keep this
+# module's own incremental fill-tracking free of a cross-module import
+# at class-definition time (the mirrored comparison-rule convention
+# `paper.py` already documents for its own epsilon duplication).
+_REPLAY_FLAT_QTY_EPSILON = 1e-6
+
 
 def _replay_now_from_ts(ts: str | None) -> datetime:
     """Parse a replay tick's stringified candle timestamp into an aware
@@ -103,6 +110,25 @@ class ReplayDriver:
         self._results: list[dict] = []
         self._tick_log: deque = deque(maxlen=TICK_LOG_LIMIT)
         self._price_history: dict[str, deque] = {}
+
+        # Sprint 28 — incremental, in-memory REALIZED-P&L tracker fed by
+        # `record_replay_fill()`, called from `actions_sim.py:
+        # _replay_paper_trade()` on every FILLED replay fill. Replay has
+        # no live positions book (see this class's own docstring), so
+        # unlike sim's `_pnl_history` (total P&L including open
+        # positions), this is a running total of REALIZED P&L from
+        # CLOSED trade cycles only — the same per-symbol flat-trade
+        # bucket math `mode_session_summary._gross_pnl_from_fill_rows()`
+        # already uses, kept incrementally here instead of re-querying
+        # the DB on every tick (which would be a real perf regression
+        # for a replay with hundreds/thousands of ticks).
+        self._replay_symbol_buckets: dict[str, dict[str, float]] = {}
+        self._replay_cumulative_pnl: float = 0.0
+        # `(tick_index, cumulative_realized_pnl)` pairs, sampled once per
+        # tick in `_apply_next_tick()`. Feeds `compute_session_summary()`'s
+        # `max_drawdown` via `_rd_release_own_session()`. In-memory/
+        # instance-scoped only — not persisted (Sprint 29's job).
+        self._replay_pnl_history: list[tuple[int, float]] = []
 
         # Engine
         self._paper = None
@@ -187,6 +213,7 @@ class ReplayDriver:
                 mode="replay",
                 session_started_at=session_started_at,
                 tick_index=self.tick_index,
+                pnl_history=self._replay_pnl_history,
             )
         except Exception as e:
             logger.warning(f"[REPLAY] session summary computation failed: {e}")
@@ -295,6 +322,10 @@ class ReplayDriver:
             self._price_history = {}
             self._candles = {}
             self._candle_idx = {}
+            # Sprint 28 — fresh incremental P&L tracking for every new run.
+            self._replay_symbol_buckets = {}
+            self._replay_cumulative_pnl = 0.0
+            self._replay_pnl_history = []
 
             # Fetch historical data
             self._fetch_all_history(symbols, date_from, date_to, interval)
@@ -507,6 +538,60 @@ class ReplayDriver:
                 f"{len(self._results)} agent fires"
             )
 
+    def record_replay_fill(
+        self, *, symbol: str, side: str, qty: "int | float", price: "int | float",
+    ) -> None:
+        """Best-effort, in-memory running REALIZED-P&L tracker for one
+        replay fill. Called by `actions_sim.py:_replay_paper_trade()`
+        immediately after a FILLED `AlgoOrder` row commits — this is
+        the ONE notification path from "a fill just landed" to "the
+        active replay driver's own running total" (same access pattern
+        `actions_sim.py:_replay_active_quote_source()` already uses:
+        `get_replay_driver()`, read/mutated directly from a sibling
+        module).
+
+        Accumulates a per-symbol buy/sell bucket (same bucket shape
+        `mode_session_summary._gross_pnl_from_fill_rows()` builds from a
+        batch DB read); the instant a symbol's net quantity returns to
+        flat (within `_REPLAY_FLAT_QTY_EPSILON`), that bucket's own
+        realized value (`sell_value - buy_value`) is folded into
+        `self._replay_cumulative_pnl` and the bucket is RESET — so a
+        later re-open/close cycle for the SAME symbol starts its own
+        fresh cost basis rather than silently reusing stale buy/sell
+        totals from a prior, already-closed cycle.
+
+        Never raises — a malformed/zero/negative input is silently
+        skipped (same discipline `_gross_pnl_from_fill_rows()`'s own
+        per-row skip branches use), since a tracking failure here must
+        never block the AlgoOrder write that already succeeded.
+        """
+        try:
+            side_u = str(side or "").upper()
+            qty_f = float(qty)
+            price_f = float(price)
+        except (TypeError, ValueError):
+            return
+        if qty_f <= 0 or price_f <= 0 or side_u not in ("BUY", "SELL"):
+            return
+
+        bucket = self._replay_symbol_buckets.setdefault(symbol, {
+            "buy_qty": 0.0, "sell_qty": 0.0, "buy_value": 0.0, "sell_value": 0.0,
+        })
+        value = qty_f * price_f
+        if side_u == "BUY":
+            bucket["buy_qty"] += qty_f
+            bucket["buy_value"] += value
+        else:
+            bucket["sell_qty"] += qty_f
+            bucket["sell_value"] += value
+
+        net_qty = bucket["buy_qty"] - bucket["sell_qty"]
+        if abs(net_qty) <= _REPLAY_FLAT_QTY_EPSILON:
+            self._replay_cumulative_pnl += bucket["sell_value"] - bucket["buy_value"]
+            self._replay_symbol_buckets[symbol] = {
+                "buy_qty": 0.0, "sell_qty": 0.0, "buy_value": 0.0, "sell_value": 0.0,
+            }
+
     def _apply_next_tick(self) -> None:
         """Advance all symbols by one candle and run the agent engine."""
         current_candles: dict[str, dict] = {}
@@ -537,6 +622,24 @@ class ReplayDriver:
 
         # Build positions from candle data and run agent engine
         self._run_agent_cycle(current_candles, ts)
+
+        # Sprint 28 — sample this tick's running realized-P&L total.
+        # NOTE (known limitation, documented not fixed): `_run_agent_
+        # cycle()` above schedules this tick's own agent cycle via
+        # `loop.create_task()` — it is NEVER awaited here — so a fill
+        # this very tick's agent cycle produces may not have reached
+        # `record_replay_fill()` yet when this sample is taken. The
+        # series is therefore best-effort/eventually-consistent, lagging
+        # by roughly one tick under fast `rate_ms` settings, never a
+        # synchronous, perfectly-real-time sample. Acceptable for this
+        # sprint's own scope (max_drawdown is directional/approximate,
+        # not a tick-exact ledger).
+        try:
+            self._replay_pnl_history.append(
+                (self.tick_index, self._replay_cumulative_pnl)
+            )
+        except Exception as e:
+            logger.debug(f"[REPLAY] pnl_history sample failed: {e}")
 
     def _capture_price(self, sym: str, candle: dict, ts: str | None) -> None:
         """Record price history for charts."""

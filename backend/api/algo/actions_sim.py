@@ -633,6 +633,15 @@ async def _replay_paper_trade(agent, action_type: str, params: dict, context: di
     deliberately bounded realism, not a full order-book simulation —
     still no OPEN/chase lifecycle; every row lands in a terminal status
     (FILLED / UNFILLED / REJECTED) on this one write.
+
+    Sprint 28 — on a successful FILLED write (and ONLY then — never on
+    UNFILLED/REJECTED, and never when the AlgoOrder write itself
+    failed), notifies the active `ReplayDriver`'s own incremental
+    realized-P&L tracker via `record_replay_fill()` — the one path from
+    "a fill just landed" to the driver's own running `_replay_
+    cumulative_pnl` / `_replay_pnl_history` series, which feeds
+    `compute_session_summary()`'s `max_drawdown` at session end. See
+    `replay/driver.py:ReplayDriver.record_replay_fill()`'s own docstring.
     """
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
@@ -695,6 +704,24 @@ async def _replay_paper_trade(agent, action_type: str, params: dict, context: di
             await s.commit()
     except Exception as e:
         logger.error(f"[REPLAY] paper-trade write failed: {e}")
+        return
+
+    # Sprint 28 — notify the active replay driver's own incremental
+    # realized-P&L tracker (`ReplayDriver.record_replay_fill()`) AFTER
+    # the AlgoOrder row has actually committed, and only for a genuinely
+    # executed trade — mirrors `_gross_pnl_from_fill_rows()`'s own
+    # `status == 'FILLED'` filter, since an UNFILLED/REJECTED row never
+    # traded. Best-effort: a tracking failure must never surface as a
+    # write failure the caller would retry — the AlgoOrder row already
+    # committed successfully above.
+    if status == "FILLED" and recorded_price is not None:
+        try:
+            from backend.api.algo.replay.driver import get_replay_driver
+            get_replay_driver().record_replay_fill(
+                symbol=symbol, side=side, qty=qty, price=recorded_price,
+            )
+        except Exception as e:
+            logger.debug(f"[REPLAY] record_replay_fill failed: {e}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

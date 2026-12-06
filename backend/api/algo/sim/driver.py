@@ -626,6 +626,17 @@ class SimDriver:
         # Rolling buffer of recent ticks surfaced via /api/simulator/ticks/recent.
         self._tick_log: deque[dict] = deque(maxlen=TICK_LOG_LIMIT)
 
+        # Sprint 28 — per-tick cumulative total-P&L series, sampled once
+        # per tick in `_apply_next_tick()` via `_sd_sample_pnl_history()`.
+        # `(tick_index, total_pnl)` pairs — the same metric
+        # `_gross_pnl_from_positions()` already sums for `total_pnl_
+        # remaining` (total P&L INCLUDING still-open positions, since sim
+        # tracks a live positions book). Feeds `compute_session_summary()`'s
+        # `max_drawdown`. In-memory/instance-scoped only — not persisted;
+        # that is Sprint 29's job, reusing this exact primitive. Reset on
+        # every `start()` via `_start_resolve_run_params()`.
+        self._pnl_history: list[tuple[int, float]] = []
+
         # Per-symbol price history surfaced via /api/charts/price-history?mode=sim.
         # `(ts_iso, ltp, bid, ask)` per tick. Capped per-symbol so memory stays
         # bounded even on a long run; oldest entries fall off the deque.
@@ -972,6 +983,9 @@ class SimDriver:
         self.rate_ms        = max(200, int(rate_ms))
         self.tick_index     = 0
         self.started_at     = datetime.now()
+        # Sprint 28 — fresh per-tick P&L series for every new run/iteration,
+        # same reset cadence as `self.tick_index`.
+        self._pnl_history   = []
         self.only_agent_ids = list(only_agent_ids) if only_agent_ids else None
         self.spread_pct = self._sd_resolve_spread(scen, spread_pct)
         self.positions_every_n_ticks = self._sd_resolve_positions_cadence(
@@ -1193,6 +1207,7 @@ class SimDriver:
                 tick_index=self.tick_index,
                 positions_rows=self._positions_rows,
                 regime=self.iteration_regime,
+                pnl_history=self._pnl_history,
                 extra={"lifespan_exhausted_agents": list(
                     self._sim_alert_state.get('lifespan_exhausted_agents') or []
                 )},
@@ -1945,6 +1960,7 @@ class SimDriver:
                 positions_rows=self._positions_rows,
                 regime=self.iteration_regime,
                 total_fees=0.0,
+                pnl_history=self._pnl_history,
                 extra={"lifespan_exhausted_agents": list(
                     self._sim_alert_state.get('lifespan_exhausted_agents') or []
                 )},
@@ -2020,6 +2036,7 @@ class SimDriver:
                     tick_index=self.tick_index,
                     positions_rows=self._positions_rows,
                     regime=self.iteration_regime,
+                    pnl_history=self._pnl_history,
                     extra={"lifespan_exhausted_agents": list(
                         self._sim_alert_state.get('lifespan_exhausted_agents') or []
                     )},
@@ -2196,7 +2213,25 @@ class SimDriver:
             ],
         })
         self._paper.step()
+        self._sd_sample_pnl_history()
         self._check_auto_complete()
+
+    def _sd_sample_pnl_history(self) -> None:
+        """Append this tick's cumulative total P&L (the SAME metric
+        `_gross_pnl_from_positions()` sums for `total_pnl_remaining` —
+        total P&L including still-open positions) to the in-memory
+        `_pnl_history` series. Sampled AFTER `self._paper.step()` so it
+        reflects this tick's fills.
+
+        Best-effort — a failure here must never abort the tick loop;
+        degrades to a skipped sample (never raises), same discipline
+        `_check_auto_complete()`'s own callers rely on."""
+        try:
+            from backend.api.algo.mode_session_summary import _gross_pnl_from_positions
+            total_pnl, _hung = _gross_pnl_from_positions(self._positions_rows)
+            self._pnl_history.append((self.tick_index, total_pnl))
+        except Exception as e:
+            logger.debug(f"[SIM] pnl_history sample failed: {e}")
 
     def _iter_rows(self, section: str):
         """Yield (row, section) pairs for a given section name."""
