@@ -29,7 +29,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { isEmptyValue, extractStaleMeta, markFetchFailedMeta, resolveTier2Hydration } from '$lib/data/dataStore.svelte.js';
+import { isEmptyValue, extractStaleMeta, markFetchFailedMeta, resolveTier2Hydration, shouldWriteTier2 } from '$lib/data/dataStore.svelte.js';
 
 // ── isEmptyValue ─────────────────────────────────────────────────────────
 
@@ -69,7 +69,7 @@ describe('isEmptyValue', () => {
 describe('extractStaleMeta', () => {
   it('returns degraded=false when no metaFn is supplied (default, non-book stores)', () => {
     const meta = extractStaleMeta({ rows: [], stale_accounts: ['ZG0790'] }, undefined);
-    expect(meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false });
+    expect(meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null });
   });
 
   it('returns degraded=false when metaFn reports an empty stale_accounts list', () => {
@@ -114,7 +114,7 @@ describe('extractStaleMeta', () => {
   it('defensively handles metaFn returning null/undefined', () => {
     const metaFn = () => null;
     const meta = extractStaleMeta({}, metaFn);
-    expect(meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false });
+    expect(meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null });
   });
 
   it('always sets fetchFailed=false — only markFetchFailedMeta sets it true', () => {
@@ -156,11 +156,18 @@ describe('markFetchFailedMeta', () => {
 
   it('defensively handles a null/undefined previous meta (first-ever fetch throws)', () => {
     expect(markFetchFailedMeta(null)).toEqual({
-      degraded: true, staleAccounts: [], asOf: null, fetchFailed: true, hydratedStale: false,
+      degraded: true, staleAccounts: [], asOf: null, fetchFailed: true, hydratedStale: false, nonLiveMode: null,
     });
     expect(markFetchFailedMeta(undefined)).toEqual({
-      degraded: true, staleAccounts: [], asOf: null, fetchFailed: true, hydratedStale: false,
+      degraded: true, staleAccounts: [], asOf: null, fetchFailed: true, hydratedStale: false, nonLiveMode: null,
     });
+  });
+
+  it('carries nonLiveMode forward from prevMeta unchanged (Sprint 23 — a failed fetch mid-sim/paper session leaves the last synthetic snapshot on screen, still correctly flagged)', () => {
+    const prev = { degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: 'sim' };
+    const next = markFetchFailedMeta(prev);
+    expect(next.nonLiveMode).toBe('sim');
+    expect(next.degraded).toBe(true);
   });
 });
 
@@ -359,5 +366,66 @@ describe('meta.hydratedStale lifecycle across the meta helpers', () => {
     const r = resolveTier2Hydration({ value: [{ pnl: 1 }], refreshed_at: 1, stale: true });
     expect(r).not.toHaveProperty('degraded');
     expect(r?.hydratedStale).toBe(true);
+  });
+});
+
+// ── nonLiveMode extraction + Tier-2 cache-write skip (Sprint 23) ──────────
+//
+// Sprint 23 (execution-mode architecture rework, frontend half) — a
+// PositionsResponse carrying `non_live_mode: 'paper'|'sim'` is the whole
+// paper/sim engine's own synthetic book, auto-swapped in by the backend
+// when a non-live session is active and the caller passed no explicit
+// `?mode=`. This must NEVER be written to Tier-2 (localStorage) — the
+// SAME "never persist a masked/substituted response" invariant the
+// `degraded` flag already enforces, applied to a different (non-
+// degraded, deliberately fabricated) reason. These are the two FAILURE
+// MODES this sprint exists to prevent:
+//   1. A real incoming tick painting over the synthetic price (covered
+//      in pulseUnified.test.js / pulseColumns.test.js below).
+//   2. A sim/paper snapshot surviving into the NEXT real page load via
+//      localStorage, presented as if it were a genuine last-known-good
+//      broker read (covered here).
+
+describe('extractStaleMeta — nonLiveMode extraction (Sprint 23)', () => {
+  it('extracts nonLiveMode from a metaFn that reports it', () => {
+    const metaFn = (r) => ({ staleAccounts: [], asOf: null, nonLiveMode: r?.non_live_mode ?? null });
+    const meta = extractStaleMeta({ non_live_mode: 'sim' }, metaFn);
+    expect(meta.nonLiveMode).toBe('sim');
+    // Independent from degraded — a live sim book is NOT a masked failure.
+    expect(meta.degraded).toBe(false);
+  });
+
+  it('defaults nonLiveMode to null when the metaFn omits it (holdings/funds — no such field in their response)', () => {
+    const metaFn = (r) => ({ staleAccounts: [], asOf: null });
+    expect(extractStaleMeta({}, metaFn).nonLiveMode).toBeNull();
+  });
+
+  it('defaults nonLiveMode to null when no metaFn is supplied at all', () => {
+    expect(extractStaleMeta({ non_live_mode: 'paper' }, undefined).nonLiveMode).toBeNull();
+  });
+});
+
+describe('shouldWriteTier2 — the Tier-2 cache-write guard (Sprint 23 proof #2: never cache it)', () => {
+  it('writes a normal, non-degraded, live response', () => {
+    expect(shouldWriteTier2({ degraded: false, nonLiveMode: null })).toBe(true);
+  });
+
+  it('skips a response flagged nonLiveMode — this is the real proof the sprint exists to deliver', () => {
+    expect(shouldWriteTier2({ degraded: false, nonLiveMode: 'sim' })).toBe(false);
+    expect(shouldWriteTier2({ degraded: false, nonLiveMode: 'paper' })).toBe(false);
+  });
+
+  it('still skips a degraded response, unchanged pre-existing behaviour', () => {
+    expect(shouldWriteTier2({ degraded: true, nonLiveMode: null })).toBe(false);
+  });
+
+  it('skips when BOTH degraded and nonLiveMode are set (defensive — should never co-occur in practice)', () => {
+    expect(shouldWriteTier2({ degraded: true, nonLiveMode: 'sim' })).toBe(false);
+  });
+
+  it('a missing/empty staleMeta (neither flag set) defaults to write — matches extractStaleMeta always returning both keys in real use', () => {
+    expect(shouldWriteTier2(undefined)).toBe(true);
+    expect(shouldWriteTier2(null)).toBe(true);
+    expect(shouldWriteTier2({})).toBe(true);
   });
 });

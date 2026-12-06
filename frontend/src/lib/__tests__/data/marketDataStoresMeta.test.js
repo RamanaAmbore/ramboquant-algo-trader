@@ -86,6 +86,69 @@ describe('_bookStaleMeta (pure mirror)', () => {
   });
 });
 
+// ── Pure-function mirror of _positionsStaleMeta (Sprint 23) ───────────────
+//
+// positionsStore/pulsePositionsStore alone (not holdings/funds) get an
+// extra `nonLiveMode` field off `non_live_mode` — see marketDataStores.
+// svelte.js's own doc comment on _positionsStaleMeta for why this is
+// positions-only and deliberately NOT folded into _bookStaleMeta itself.
+
+function positionsStaleMeta(r) {
+  return { ...bookStaleMeta(r), nonLiveMode: r?.non_live_mode ?? null };
+}
+
+describe('_positionsStaleMeta (pure mirror, Sprint 23)', () => {
+  it('extracts nonLiveMode alongside the inherited staleAccounts/asOf', () => {
+    const meta = positionsStaleMeta({ rows: [], stale_accounts: [], as_of: null, non_live_mode: 'sim' });
+    expect(meta.nonLiveMode).toBe('sim');
+    expect(meta.staleAccounts).toEqual([]);
+  });
+
+  it('defaults nonLiveMode to null for a normal live response', () => {
+    const meta = positionsStaleMeta({ rows: [] });
+    expect(meta.nonLiveMode).toBeNull();
+  });
+
+  it('handles a null/undefined response defensively', () => {
+    expect(positionsStaleMeta(null).nonLiveMode).toBeNull();
+    expect(positionsStaleMeta(undefined).nonLiveMode).toBeNull();
+  });
+});
+
+// ── Pure-function mirror of shouldPublishPositionsRows (Sprint 23) ───────
+//
+// Sprint 23 proof #2 (symbolStore poisoning guard): a non-null
+// `non_live_mode` on the raw response means every row is the paper/sim
+// engine's fabricated book — publishing `last_price` into symbolStore
+// under the REAL tradingsymbol key would leak the fabricated price to
+// every OTHER consumer of that symbol (watchlist, movers, derivatives
+// Chain). This mirrors the real exported predicate's trivial logic; the
+// source-scan below separately confirms both positions.parse() call
+// sites actually gate `_publishPositionsRows` on it.
+
+function publishGuard(raw) {
+  return raw?.non_live_mode == null;
+}
+
+describe('shouldPublishPositionsRows (pure mirror, Sprint 23)', () => {
+  it('returns true for a normal live response (non_live_mode absent)', () => {
+    expect(publishGuard({ rows: [] })).toBe(true);
+  });
+
+  it('returns false when non_live_mode is "sim" — must NOT publish fabricated ltp into symbolStore', () => {
+    expect(publishGuard({ rows: [], non_live_mode: 'sim' })).toBe(false);
+  });
+
+  it('returns false when non_live_mode is "paper"', () => {
+    expect(publishGuard({ rows: [], non_live_mode: 'paper' })).toBe(false);
+  });
+
+  it('handles a null/undefined response defensively (defaults to publish, matching extractStaleMeta/positionsStaleMeta\'s own null-safety)', () => {
+    expect(publishGuard(null)).toBe(true);
+    expect(publishGuard(undefined)).toBe(true);
+  });
+});
+
 // ── Source-scan — meta: _bookStaleMeta wired into all 5 book stores ──────
 
 describe('marketDataStores.svelte.js — meta extractor wired into every book store', () => {
@@ -117,13 +180,28 @@ describe('marketDataStores.svelte.js — meta extractor wired into every book st
     throw new Error(`unterminated block for ${storeName}`);
   }
 
-  const BOOK_STORES = [
-    'positionsStore',
-    'pulsePositionsStore',
-    'pulseHoldingsStore',
-    'holdingsStore',
-    'fundsStore',
-  ];
+  // positionsStore/pulsePositionsStore wire the POSITIONS-ONLY extractor
+  // (_positionsStaleMeta, Sprint 23) — holdings/funds have no
+  // non_live_mode field in their response shape and keep the original
+  // _bookStaleMeta wiring unchanged.
+  const POSITIONS_STORES = ['positionsStore', 'pulsePositionsStore'];
+  const BOOK_STORES = ['pulseHoldingsStore', 'holdingsStore', 'fundsStore'];
+
+  for (const name of POSITIONS_STORES) {
+    it(`${name} passes meta: _positionsStaleMeta to createDataStore (Sprint 23)`, () => {
+      const block = extractStoreBlock(name);
+      expect(block, `${name} must wire meta: _positionsStaleMeta`).toMatch(/meta:\s*_positionsStaleMeta,/);
+      // Must NOT regress to the plain extractor — that would silently
+      // drop non_live_mode from this store's meta again.
+      expect(block).not.toMatch(/meta:\s*_bookStaleMeta,/);
+    });
+
+    it(`${name}'s parse() skips publishing synthetic rows into symbolStore (shouldPublishPositionsRows guard)`, () => {
+      const block = extractStoreBlock(name);
+      expect(block, `${name} must gate _publishPositionsRows on shouldPublishPositionsRows`)
+        .toMatch(/if\s*\(shouldPublishPositionsRows\(r\)\)\s*_publishPositionsRows\(rows\);/);
+    });
+  }
 
   for (const name of BOOK_STORES) {
     it(`${name} passes meta: _bookStaleMeta to createDataStore`, () => {

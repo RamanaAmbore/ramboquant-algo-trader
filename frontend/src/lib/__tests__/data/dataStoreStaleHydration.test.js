@@ -217,7 +217,7 @@ describe('createDataStore — unchanged cold-start paths (regression guards)', (
     const store = createDataStore({ key, fetcher: deferredFetcher().fetcher, ttl: TTL.minute });
     expect(store.value).toBeNull();
     expect(store.lastFetch).toBe(0);
-    expect(store.meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false });
+    expect(store.meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null });
   });
 
   it('an entry older than the one-week stale ceiling is NOT hydrated (ancient data stays dropped)', () => {

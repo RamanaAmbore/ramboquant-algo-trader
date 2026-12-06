@@ -117,21 +117,30 @@ export function mkPnlCellClass({ RA, getMpFlash, getLtpFlashUp, getLtpFlashDown,
 export function mkResolveCellLtp({ getLiveLtpSnap }) {
   return (p) => {
     if (!p?.data) return null;
-    const snap = getLiveLtpSnap();
-    // For MCX mover rows, tradingsymbol is the bare commodity root
-    // (CRUDEOIL) while SSE ticks are keyed on the resolved front-month
-    // contract (CRUDEOIL26JUNFUT). Try quote_symbol first so the LTP
-    // cell reads the sub-second SSE value rather than falling through
-    // to the 30 s polled last_price.
-    const quoteSym = p.data.quote_symbol ? String(p.data.quote_symbol).toUpperCase() : null;
-    if (quoteSym) {
-      const liveBySym = snap[quoteSym];
-      if (typeof liveBySym === 'number' && liveBySym > 0) return liveBySym;
+    // Sprint 23: a row stamped `_nonLiveMode` by mergePositionRows is
+    // part of the paper/sim engine's synthetic book — a REAL tradingsymbol
+    // tick for the same symbol (e.g. a real NIFTY SSE tick while a SIM
+    // NIFTY position is showing) must never resolve here, or the cell
+    // would display the real market price instead of the fabricated one.
+    // Skip straight to the row's own polled/fabricated ltp.
+    if (!p.data._nonLiveMode) {
+      const snap = getLiveLtpSnap();
+      // For MCX mover rows, tradingsymbol is the bare commodity root
+      // (CRUDEOIL) while SSE ticks are keyed on the resolved front-month
+      // contract (CRUDEOIL26JUNFUT). Try quote_symbol first so the LTP
+      // cell reads the sub-second SSE value rather than falling through
+      // to the 30 s polled last_price.
+      const quoteSym = p.data.quote_symbol ? String(p.data.quote_symbol).toUpperCase() : null;
+      if (quoteSym) {
+        const liveBySym = snap[quoteSym];
+        if (typeof liveBySym === 'number' && liveBySym > 0) return liveBySym;
+      }
+      const sym  = String(p.data.tradingsymbol || '').toUpperCase();
+      const live = snap[sym];
+      if (typeof live === 'number' && live > 0) return live;
     }
-    const sym  = String(p.data.tradingsymbol || '').toUpperCase();
-    const live = snap[sym];
-    if (typeof live === 'number' && live > 0) return live;
     // p.data.ltp is the broker-seed value (ltp_ts=0); valid fallback before first SSE tick
+    // — also the ONLY path reachable for a `_nonLiveMode` row.
     const polled = Number(p.data.ltp);
     if (Number.isFinite(polled) && polled > 0) return polled;
     return null;
