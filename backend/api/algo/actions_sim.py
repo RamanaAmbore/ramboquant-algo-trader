@@ -78,9 +78,14 @@ async def _sim_write_algo_order_row(
     agent, account: str, symbol: str, exchange: str,
     side: str, qty: int, price: "float | None", pretty: str,
 ) -> "int | None":
-    """INSERT AlgoOrder(mode='sim') and return its id. Returns None on failure."""
+    """INSERT AlgoOrder(mode='sim') and return its id. Returns None on failure.
+
+    Sprint 22a — `session_id` is stamped from `execution.get_current_
+    history_id()`, the current non-live session's `ModeSession` history
+    row id (or None when no session is active)."""
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
     try:
         async with async_session() as s:
             row = AlgoOrder(
@@ -90,6 +95,7 @@ async def _sim_write_algo_order_row(
                 status="OPEN", engine="sim", mode="sim",
                 agent_id=getattr(agent, "id", None),
                 detail=pretty,
+                session_id=get_current_history_id(),
             )
             s.add(row)
             await s.commit()
@@ -413,9 +419,13 @@ async def _replay_paper_trade(agent, action_type: str, params: dict, context: di
     Replay-mode dispatcher — writes AlgoOrder(mode='replay') rows as a
     record of what the agent would have done at each historical tick.
     No fill lifecycle — replay orders are purely informational.
+
+    Sprint 22a — `session_id` stamped from `execution.get_current_
+    history_id()`.
     """
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
 
     account = str(params.get("account") or "REPLAY")
     symbol = str(params.get("symbol") or f"{agent.slug}-{action_type}")
@@ -443,6 +453,7 @@ async def _replay_paper_trade(agent, action_type: str, params: dict, context: di
                 status="FILLED", engine="replay", mode="replay",
                 agent_id=getattr(agent, "id", None),
                 detail=pretty,
+                session_id=get_current_history_id(),
             )
             s.add(row)
             await s.commit()

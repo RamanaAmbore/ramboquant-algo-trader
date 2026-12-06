@@ -1629,8 +1629,12 @@ class SimDriver:
     @staticmethod
     def _sd_build_close_record(row: dict, reason: str) -> dict | None:
         """Build an AlgoOrder close-record dict for one position row.
-        Returns None when qty == 0 (nothing to close)."""
+        Returns None when qty == 0 (nothing to close).
+
+        Sprint 22a — `session_id` stamped from `execution.get_current_
+        history_id()`, same as every other sim-mode AlgoOrder write."""
         from datetime import datetime as _dt, timezone as _tz
+        from backend.api.routes.execution import get_current_history_id
 
         qty = int(row.get("quantity") or 0)
         if qty == 0:
@@ -1653,6 +1657,7 @@ class SimDriver:
             "detail":           f"[SIM] force-close ({reason}) {side} {abs(qty)} {sym} @ ₹{fill:.2f}",
             "filled_at":        _dt.now(_tz.utc),
             "created_at":       _dt.now(_tz.utc),
+            "session_id":       get_current_history_id(),
         }
 
     async def _force_close_open_positions(self, reason: str) -> int:
@@ -1860,7 +1865,17 @@ class SimDriver:
 
                 params = dict(self._iter_start_params)
                 try:
-                    self.start(
+                    # Sprint 22a fix (pre-existing S14 defect found during
+                    # investigation) — `start()` is `async`; calling it
+                    # without `await` only ever constructed an un-awaited
+                    # coroutine, so NO iteration actually ever ran (`self.
+                    # active` stayed False, the `while self.active` loop
+                    # below exited on its first check). `_session_held=True`
+                    # is required too — `start_run()` already acquired the
+                    # session once for the whole run; without this flag
+                    # each iteration would try to acquire it again and
+                    # raise `ModeSessionConflict` against its own run.
+                    await self.start(
                         regime,
                         rate_ms=params.get("rate_ms") or 2000,
                         seed_mode=params.get("seed_mode") or "live",
@@ -1870,6 +1885,7 @@ class SimDriver:
                         walk_seed=iter_seed,
                         inputs=params.get("inputs"),
                         accounts=params.get("accounts"),
+                        _session_held=True,
                     )
                 except SimGuardError as e:
                     logger.warning(f"[SIM] iteration {idx} start failed: {e}")
@@ -1905,6 +1921,18 @@ class SimDriver:
         finally:
             self._run_active = False
             self._scheduler_task = None
+            # Sprint 22a fix (pre-existing S14 defect found during
+            # investigation) — `start_run()` acquires the system-wide
+            # session ONCE for the whole run, but neither `_internal_stop()`
+            # nor `_check_auto_complete()` ever releases it for a
+            # multi-iteration run (both gate their own release on `not
+            # self._run_active`, which stays True for every iteration
+            # boundary EXCEPT this one, reached only once, after the
+            # entire plan has been walked or the scheduler itself was
+            # cancelled/crashed). Without this, a successfully-completed
+            # multi-iteration run leaked the lock forever (within this
+            # process's lifetime).
+            await self._sd_release_own_session()
 
     def _build_iteration_slug(self, regime: str, idx: int) -> str:
         """Iteration slug. When the operator supplied a `run_name`, use it

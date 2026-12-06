@@ -5,8 +5,9 @@ Single source of truth for the mode picker: what mode is the system in right
 now, and which modes are available on the current branch.
 
 Endpoints
-  GET  /api/admin/execution/mode  — current mode + allowed_modes
-  POST /api/admin/execution/mode  — switch mode (updates settings flags)
+  GET  /api/admin/execution/mode      — current mode + allowed_modes
+  POST /api/admin/execution/mode      — switch mode (updates settings flags)
+  GET  /api/admin/execution/sessions  — session history (Sprint 22a)
 
 Admin-guarded. On dev branches idle/paper/shadow/sim/replay are valid
 targets; on prod, live/halt are the only two (Sprint 6/7 made prod
@@ -79,6 +80,48 @@ logger = get_logger(__name__)
 BOOT_ID = str(uuid.uuid4())
 
 _SESSION_KEY = "execution.active_session"
+
+# ═════════════════════════════════════════════════════════════════════════
+#  Sprint 22a — durable session history + the current-history-id accessor
+# ═════════════════════════════════════════════════════════════════════════
+#
+# `_CURRENT_HISTORY_ID` is a plain module-level global holding the id of
+# the `ModeSession` history row for whichever non-live (paper/shadow/sim/
+# replay) session is active RIGHT NOW in THIS process, or `None` when no
+# session is active. Set on a successful `acquire_mode_session()`, cleared
+# on the matching `release_mode_session()`, and rehydrated from the stored
+# CAS row's own `history_id` at boot (see `release_stale_sessions_on_boot()`
+# below) so a restart mid-session doesn't lose track of it.
+#
+# This is deliberately NOT threaded through `context` dicts into every
+# agent-action call site. A manual ticket or basket order placed directly
+# on dev never flows through an agent's `context` at all, so threading it
+# that way would silently miss exactly the call sites that most need the
+# stamp. A plain module-level global is instead read directly, at the
+# point an `AlgoOrder`/`AgentEvent` row is actually written (see
+# `backend/api/algo/events.py:_log_event()` and the non-live `AlgoOrder(...)`
+# constructor sites it's threaded into).
+#
+# Safety of a bare module-level global for this: paper/shadow/sim/replay
+# exist EXCLUSIVELY on dev (see `_DEV_MODES`/`_PROD_MODES` below), and dev
+# runs `--workers 1` (webhook/ramboq_dev_api.service) — a single process,
+# so there is no cross-worker staleness to defend against here, unlike the
+# genuinely unsafe cross-worker cache Sprint 4's halt-switch fix had to
+# work around with `get_bool_fresh()`. Do NOT "fix" this by threading the
+# value through `context` after all — that reintroduces exactly the gap
+# (manual tickets/baskets) this design avoids.
+_CURRENT_HISTORY_ID: "int | None" = None
+
+
+def get_current_history_id() -> "int | None":
+    """The `ModeSession.id` of whichever non-live session is active in
+    THIS process right now, or `None` when no session is active."""
+    return _CURRENT_HISTORY_ID
+
+
+def _set_current_history_id(value: "int | None") -> None:
+    global _CURRENT_HISTORY_ID
+    _CURRENT_HISTORY_ID = value
 
 # Belt-and-braces same-process serialization. The REAL cross-process /
 # cross-worker safety net is the atomic `UPDATE ... WHERE value=''` in
@@ -219,7 +262,14 @@ async def _cas_acquire(
                 f"from {prior.get('owner')!r} "
                 f"(started {prior.get('started_at')!r})"
             )
-            return {**_session_dict(mode, user, role), "_raw_value": new_value_str}
+            # Sprint 22a — surface the DISPLACED session's own history-row
+            # id (if it had one) as an internal key, popped off by
+            # `_ams_record_history()` and closed with end_reason=
+            # "force_takeover". Never leaked to any caller beyond that.
+            return {
+                **_session_dict(mode, user, role), "_raw_value": new_value_str,
+                "_displaced_history_id": prior.get("history_id"),
+            }
 
         parsed = _parse_session_value(row.value)
         await s.rollback()
@@ -231,6 +281,145 @@ async def _cas_acquire(
         )
 
 
+async def _insert_mode_session_history(
+    mode: str, user: "str | None", role: "str | None",
+) -> "int | None":
+    """Insert a new `ModeSession` history row for a freshly acquired
+    session. Best-effort: ANY failure here (bad DB connection, migration
+    not yet run, etc.) is logged at WARNING and returns `None` — history
+    bookkeeping must never fail the acquire itself, which has already
+    succeeded by the time this is called."""
+    from backend.api.database import async_session
+    from backend.api.models import ModeSession
+
+    try:
+        async with async_session() as s:
+            row = ModeSession(mode=mode, owner=user, owner_role=role, boot_id=BOOT_ID)
+            s.add(row)
+            await s.commit()
+            await s.refresh(row)
+            return row.id
+    except Exception as e:
+        logger.warning(f"[execution] history row insert failed (mode={mode!r}): {e}")
+        return None
+
+
+async def _close_mode_session_history(history_id: "int | None", end_reason: str) -> None:
+    """Stamp `ended_at`/`end_reason` on a `ModeSession` row. No-op for
+    `history_id=None` (a row that was never created, e.g. the insert
+    above failed). Idempotent — only matches a row that's still open
+    (`ended_at IS NULL`), so closing the same id twice is a harmless
+    second no-op rather than overwriting a real end reason/timestamp.
+    Never raises — a failure here must never block whatever release/
+    takeover/boot-cleanup path called it."""
+    if history_id is None:
+        return
+    from sqlalchemy import update as sa_update
+    from backend.api.database import async_session
+    from backend.api.models import ModeSession
+
+    try:
+        async with async_session() as s:
+            await s.execute(
+                sa_update(ModeSession)
+                .where(ModeSession.id == history_id, ModeSession.ended_at.is_(None))
+                .values(
+                    ended_at=datetime.now(timezone.utc),
+                    end_reason=end_reason,
+                )
+            )
+            await s.commit()
+    except Exception as e:
+        logger.warning(
+            f"[execution] history row close failed (id={history_id}, "
+            f"reason={end_reason!r}): {e}"
+        )
+
+
+async def _patch_session_history_id(raw_value: "str | None", history_id: int) -> "str | None":
+    """Exact-match CAS rewrite of the stored `execution.active_session`
+    JSON to add a `history_id` key, using `raw_value` (the exact string
+    `_cas_acquire()` just wrote) as the exact-match guard.
+
+    Returns the NEW, patched JSON string on success — callers must use
+    this as their own `_raw_value` from here on, since every release path
+    releases via an exact string match and the row's real value has now
+    changed. Returns `None` when the patch doesn't land (the row no
+    longer equals `raw_value` — e.g. a concurrent release/re-acquire
+    already changed it), in which case the caller's session is already
+    gone/invalid and there is nothing to patch."""
+    if raw_value is None:
+        return None
+    try:
+        parsed = json.loads(raw_value)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    parsed["history_id"] = history_id
+    patched = json.dumps(parsed)
+
+    from sqlalchemy import update as sa_update
+    from backend.api.database import async_session
+    from backend.api.models import Setting
+
+    try:
+        async with async_session() as s:
+            stmt = (
+                sa_update(Setting)
+                .where(Setting.key == _SESSION_KEY, Setting.value == raw_value)
+                .values(value=patched)
+            )
+            result = await s.execute(stmt)
+            ok = result.rowcount > 0
+            await s.commit()
+            return patched if ok else None
+    except Exception as e:
+        logger.warning(f"[execution] history_id patch failed: {e}")
+        return None
+
+
+async def _ams_record_history(
+    session: dict, mode: str, user: "str | None", role: "str | None",
+) -> dict:
+    """`acquire_mode_session()` helper — best-effort durable history
+    bookkeeping for a session the CAS acquire above has ALREADY
+    successfully granted. Never raises; any failure in here leaves
+    `session` unpatched (no `history_id`, `get_current_history_id()`
+    stays at its prior value) rather than undoing or blocking the
+    already-successful acquire.
+
+    1. Closes the DISPLACED session's history row (if this was a force
+       takeover and that prior session had one).
+    2. Inserts a fresh history row for the newly acquired session.
+    3. Patches the stored JSON to carry the new row's id, so every
+       exact-match release downstream (which reads `session["_raw_value"]`)
+       uses the PATCHED string, not the pre-patch one `_cas_acquire()`
+       originally wrote.
+    4. Updates the process-local `_CURRENT_HISTORY_ID` accessor.
+    """
+    displaced_history_id = session.pop("_displaced_history_id", None)
+    if displaced_history_id is not None:
+        await _close_mode_session_history(displaced_history_id, "force_takeover")
+
+    history_id = await _insert_mode_session_history(mode, user, role)
+    if history_id is None:
+        return session
+
+    raw_value = session.get("_raw_value")
+    patched = await _patch_session_history_id(raw_value, history_id)
+    if patched is None:
+        # The row we just inserted has no matching session anymore (the
+        # patch's exact-match CAS lost a race) — close it immediately
+        # rather than leaving an orphaned, permanently-open history row.
+        await _close_mode_session_history(history_id, "patch_race_lost")
+        return session
+
+    session["_raw_value"] = patched
+    _set_current_history_id(history_id)
+    return session
+
+
 async def acquire_mode_session(
     user: "str | None", role: "str | None", mode: str, *, force: bool = False,
 ) -> dict:
@@ -240,14 +429,49 @@ async def acquire_mode_session(
     AND `role == "admin"` (OD-8), in which case the prior session is
     overwritten unconditionally and a WARNING is logged naming both the
     taking-over user and the prior owner.
+
+    Sprint 22a — once the CAS acquire itself has succeeded (and
+    `_SESSION_LOCK` has been released — the history bookkeeping below
+    doesn't need same-process serialization; the DB CAS inside
+    `_cas_acquire()` is the only real atomicity guarantee, and it has
+    ALREADY run and committed by this point), records a durable
+    `ModeSession` history row via `_ams_record_history()`. That
+    bookkeeping is itself best-effort and cannot fail this acquire — see
+    that helper's own docstring. `_cas_acquire()`'s own CAS statement is
+    deliberately untouched by this sprint, so the real atomicity proof in
+    `TestRealConcurrencyProof` (which calls `_cas_acquire()` directly,
+    bypassing this wrapper and its history bookkeeping entirely) stays
+    valid.
     """
     async with _SESSION_LOCK:
-        return await _cas_acquire(mode, user, role, force=force)
+        session = await _cas_acquire(mode, user, role, force=force)
+    return await _ams_record_history(session, mode, user, role)
+
+
+async def _rms_close_history(raw_value: "str | None", end_reason: str) -> None:
+    """`release_mode_session()` helper — close the just-released session's
+    `ModeSession` history row (parsed out of the raw JSON that was just
+    cleared) and clear `_CURRENT_HISTORY_ID` IF that accessor still points
+    at the id being closed (it may already point at a DIFFERENT, newer
+    session's id — e.g. this release call is for a stale/displaced
+    session, not the current process's active one — in which case the
+    accessor is left alone). A row with no `history_id` (the insert at
+    acquire time failed, or this is a pre-Sprint-22a leftover) is a
+    silent no-op."""
+    parsed = _parse_session_value(raw_value)
+    if parsed is None:
+        return
+    history_id = parsed.get("history_id")
+    if history_id is None:
+        return
+    await _close_mode_session_history(history_id, end_reason)
+    if get_current_history_id() == history_id:
+        _set_current_history_id(None)
 
 
 async def release_mode_session(
     user: "str | None" = None, *, mode: "str | None" = None,
-    expected_value: "str | None" = None,
+    expected_value: "str | None" = None, end_reason: str = "released",
 ) -> bool:
     """Release the system-wide sim/replay session lock.
 
@@ -265,6 +489,12 @@ async def release_mode_session(
         between the read and the CAS still can't clear a session that
         changed in between) — a session whose stored `mode` doesn't match
         is left untouched and this returns False.
+
+    Sprint 22a — `end_reason` (default `"released"`, the ordinary
+    operator/driver-initiated stop) is stamped on the closed `ModeSession`
+    history row via `_rms_close_history()`, called only on an actual
+    release (never on a no-op `False` return). `release_stale_sessions_on_
+    boot()` passes `"stale_boot_cleanup"`.
     """
     from sqlalchemy import select, update
     from backend.api.database import async_session
@@ -280,6 +510,8 @@ async def release_mode_session(
             result = await s.execute(stmt)
             ok = result.rowcount > 0
             await s.commit()
+            if ok:
+                await _rms_close_history(expected_value, end_reason)
             return ok
 
         row = (await s.execute(
@@ -288,18 +520,26 @@ async def release_mode_session(
         if row is None or not row.value:
             await s.rollback()
             return False
-        parsed = _parse_session_value(row.value)
+        # Capture the raw value BEFORE the UPDATE/commit below — `s.commit()`
+        # expires this ORM object by default, so reading `row.value` AFTER
+        # commit would trigger a fresh SELECT and silently read back the
+        # NEW (post-update, now-empty) value instead of the one we're
+        # actually closing history for.
+        old_value = row.value
+        parsed = _parse_session_value(old_value)
         if mode is not None and (parsed is None or parsed.get("mode") != mode):
             await s.rollback()
             return False
         stmt = (
             update(Setting)
-            .where(Setting.key == _SESSION_KEY, Setting.value == row.value)
+            .where(Setting.key == _SESSION_KEY, Setting.value == old_value)
             .values(value="")
         )
         result = await s.execute(stmt)
         ok = result.rowcount > 0
         await s.commit()
+        if ok:
+            await _rms_close_history(old_value, end_reason)
         return ok
 
 
@@ -336,18 +576,28 @@ async def release_stale_sessions_on_boot() -> None:
     paper/shadow at all (that wiring is Sprint 15's job); it only needs to
     correctly leave such a row alone, which the `mode not in
     ("sim", "replay")` check below already does.
+
+    Sprint 22a — a surviving `paper`/`shadow` row's own `history_id` is
+    rehydrated into `_CURRENT_HISTORY_ID` HERE, before the `mode not in
+    ("sim", "replay")` early return — this is exactly the case that
+    rehydration exists for: a `sim`/`replay` session never survives a
+    restart (cleared below), so only `paper`/`shadow` ever reaches this
+    point with a session genuinely still open from before the restart.
     """
     session = await current_mode_session()
     if session is None:
         return
     mode = session.get("mode")
     if mode not in ("sim", "replay"):
+        history_id = session.get("history_id")
+        if history_id is not None:
+            _set_current_history_id(history_id)
         return
     if session.get("boot_id") == BOOT_ID:
         # Structurally near-impossible (a fresh process can't already own
         # a session at the moment this runs) — kept as a defensive no-op.
         return
-    released = await release_mode_session(mode=mode)
+    released = await release_mode_session(mode=mode, end_reason="stale_boot_cleanup")
     if released:
         logger.warning(
             f"[execution] cleared stale {mode!r} session from a previous "
@@ -394,6 +644,24 @@ _DEV_MODES  = ["idle", "paper", "shadow", "sim", "replay"]
 # already makes `POST /mode` 403 them; Sprint 7 closes the matching
 # `/api/simulator/start` / `/api/replay/start` routes.
 _PROD_MODES = ["live", "halt"]
+
+
+class ModeSessionInfo(msgspec.Struct):
+    """Sprint 22a — one row of `GET /api/admin/execution/sessions`'s
+    history list. Mirrors a `ModeSession` DB row plus the two counts a
+    consumer needs without a second round-trip."""
+    id: int
+    mode: str
+    owner: "str | None"
+    started_at: str
+    ended_at: "str | None"
+    end_reason: "str | None"
+    order_count: int
+    event_count: int
+
+
+class ModeSessionListResponse(msgspec.Struct):
+    sessions: list[ModeSessionInfo]
 
 
 class SessionInfo(msgspec.Struct):
@@ -878,6 +1146,77 @@ class ExecutionController(Controller):
                     expected_value=acquired_session_value, mode=acquired_session_mode,
                 )
             raise
+
+    @get("/sessions")
+    async def list_sessions(self, limit: int = 50) -> ModeSessionListResponse:
+        """Sprint 22a — paginated, newest-first history of every non-live
+        (paper/shadow/sim/replay) mode session, past and current.
+
+        `limit` is clamped to [1, 200] — this table grows unboundedly
+        (one row per acquire), so an unbounded list would get slower
+        every day the system runs.
+        """
+        # `limit or 50` would silently clamp an explicit `limit=0` up to
+        # 50 (since `0` is falsy) — resolve `None` to the 50 default
+        # first, then clamp the REAL value (including a real 0) to [1, 200].
+        limit = 50 if limit is None else int(limit)
+        limit = max(1, min(limit, 200))
+        rows = await _list_sessions_rows(limit)
+        order_counts, event_counts = await _list_sessions_counts(
+            [r.id for r in rows]
+        )
+        return ModeSessionListResponse(sessions=[
+            ModeSessionInfo(
+                id=r.id, mode=r.mode, owner=r.owner,
+                started_at=r.started_at.isoformat() if r.started_at else "",
+                ended_at=r.ended_at.isoformat() if r.ended_at else None,
+                end_reason=r.end_reason,
+                order_count=order_counts.get(r.id, 0),
+                event_count=event_counts.get(r.id, 0),
+            )
+            for r in rows
+        ])
+
+
+async def _list_sessions_rows(limit: int) -> list:
+    """`list_sessions()` helper — the newest-first `ModeSession` rows."""
+    from sqlalchemy import select, desc
+    from backend.api.database import async_session
+    from backend.api.models import ModeSession
+
+    async with async_session() as s:
+        result = await s.execute(
+            select(ModeSession).order_by(desc(ModeSession.started_at)).limit(limit)
+        )
+        return list(result.scalars().all())
+
+
+async def _list_sessions_counts(
+    session_ids: list[int],
+) -> "tuple[dict[int, int], dict[int, int]]":
+    """`list_sessions()` helper — `{session_id: count}` for `AlgoOrder`
+    and `AgentEvent` rows, in one grouped query each. Returns two empty
+    dicts for an empty `session_ids` list (no round-trip needed)."""
+    if not session_ids:
+        return {}, {}
+    from sqlalchemy import select, func
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder, AgentEvent
+
+    async with async_session() as s:
+        order_rows = (await s.execute(
+            select(AlgoOrder.session_id, func.count(AlgoOrder.id))
+            .where(AlgoOrder.session_id.in_(session_ids))
+            .group_by(AlgoOrder.session_id)
+        )).all()
+        event_rows = (await s.execute(
+            select(AgentEvent.session_id, func.count(AgentEvent.id))
+            .where(AgentEvent.session_id.in_(session_ids))
+            .group_by(AgentEvent.session_id)
+        )).all()
+    order_counts = {sid: int(cnt) for sid, cnt in order_rows}
+    event_counts = {sid: int(cnt) for sid, cnt in event_rows}
+    return order_counts, event_counts
 
 
 async def reset_to_live_mode(reason: str) -> None:

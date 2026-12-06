@@ -898,6 +898,16 @@ async def _log_event(agent, event_type: str, condition_text: str = "",
         a member of that endpoint's own valid-mode set.
       - Every other value (`sim`/`replay`/`halt`/`shadow`/`paper`/
         `live`) is persisted verbatim.
+
+    `session_id` (Sprint 22a) is NOT a parameter on this function at
+    all — it is read directly, right here, from `routes/execution.py`'s
+    `get_current_history_id()` module-level accessor. That accessor
+    already reflects whichever non-live session is active in THIS
+    process right now; no caller has any additional information to
+    offer beyond what the accessor already knows, so threading it as a
+    parameter through every one of this module's callers would be pure
+    ceremony. See `get_current_history_id()`'s own docstring for why a
+    plain module-level global is safe here (dev-only, `--workers 1`).
     """
     persisted_mode = mode
     if persisted_mode is None:
@@ -907,6 +917,8 @@ async def _log_event(agent, event_type: str, condition_text: str = "",
             persisted_mode = "replay"
     elif persisted_mode == "noop":
         persisted_mode = "live"
+    from backend.api.routes.execution import get_current_history_id
+    session_id = get_current_history_id()
     try:
         await agent_event_queue.enqueue(
             agent_id=agent.id,
@@ -915,6 +927,7 @@ async def _log_event(agent, event_type: str, condition_text: str = "",
             detail=json.dumps(detail) if detail else None,
             sim_mode=sim_mode,
             mode=persisted_mode,
+            session_id=session_id,
         )
     except Exception as e:
         logger.error(f"Agent event enqueue failed: {e}")

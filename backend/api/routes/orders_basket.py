@@ -371,6 +371,7 @@ async def basket_order_handler(
     """
     from backend.api.database import async_session as _async_session2
     from backend.api.models import AlgoOrder as _AlgoOrder2
+    from backend.api.routes.execution import get_current_history_id as _get_current_history_id
     from backend.shared.helpers.utils import is_prod_branch
     from backend.shared.helpers.settings import get_bool as _get_bool, get_bool_fresh as _get_bool_fresh
     from backend.api.cache import invalidate
@@ -881,6 +882,9 @@ async def basket_order_handler(
                         product=(leg.product or "NRML"),
                         source="basket",
                         detail=f"[SHADOW-BASKET] leg {i} tag={basket_id}",
+                        # Sprint 22a — session_id stamped from the current
+                        # non-live-session accessor.
+                        session_id=_get_current_history_id(),
                     )
                     _s.add(_r)
                     await _s.commit()
@@ -912,6 +916,9 @@ async def basket_order_handler(
                         product=(leg.product or "NRML"),
                         source="basket",
                         detail=_detail,
+                        # Sprint 22a — session_id stamped from the current
+                        # non-live-session accessor.
+                        session_id=_get_current_history_id(),
                     )
                     _s.add(_r)
                     await _s.commit()

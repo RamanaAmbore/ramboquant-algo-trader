@@ -39,9 +39,14 @@ async def _ap_persist_algo_order_row(
     account: str, symbol: str, exchange: str, side: str,
     qty: int, price, status: str, fake_order_id: str, pretty: str, agent
 ) -> int | None:
-    """Insert one AlgoOrder row. Returns the new row id, or None on error."""
+    """Insert one AlgoOrder row. Returns the new row id, or None on error.
+
+    Sprint 22a — `session_id` stamped from `execution.get_current_
+    history_id()`.
+    """
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
     try:
         async with async_session() as s:
             row = AlgoOrder(
@@ -52,6 +57,7 @@ async def _ap_persist_algo_order_row(
                 agent_id=getattr(agent, "id", None),
                 broker_order_id=fake_order_id,
                 detail=pretty,
+                session_id=get_current_history_id(),
             )
             s.add(row)
             await s.commit()

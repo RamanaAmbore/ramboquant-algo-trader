@@ -503,6 +503,7 @@ async def _opp_arm_tp_persist_row(
     from sqlalchemy import select as _sel, func as _func
     from backend.api.database import async_session as _async_session
     from backend.api.models import AlgoOrder as _AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
 
     async with _async_session() as _s:
         parent = (await _s.execute(
@@ -558,6 +559,15 @@ async def _opp_arm_tp_persist_row(
             # fixed origin tag (never client-supplied; this helper has no
             # caller-side source to thread through).
             source="take_profit",
+            # Sprint 22a — a TP child inherits `parent_mode`, so it only
+            # gets a session_id when the parent itself is non-live; a
+            # live parent's TP child must stay session_id=None, same as
+            # the parent. Uses the CURRENT accessor value (not the
+            # parent row's own stored session_id) — if the original
+            # session has since ended and a different one is active, the
+            # child is stamped to whichever session is active NOW, which
+            # may legitimately be None.
+            session_id=(get_current_history_id() if parent_mode != "live" else None),
         )
         _s.add(tp_row)
         await _s.commit()
@@ -1818,9 +1828,17 @@ async def _ticket_place_live(
 async def _opp_paper_persist_row(
     data, request, account: str, sym: str, side: str, qty: int,
 ) -> int:
-    """Persist the paper AlgoOrder row. Returns algo_order_id. Raises 500 on DB failure."""
+    """Persist the paper AlgoOrder row. Returns algo_order_id. Raises 500 on DB failure.
+
+    Sprint 22a — `session_id` stamped from `execution.get_current_
+    history_id()`. This is exactly the "manual ticket placed directly on
+    dev" call site that justified the module-level accessor design over
+    threading the value through an agent `context` dict — this route has
+    no such context at all.
+    """
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
     from backend.api.routes.orders_helpers import _resolve_target_pct
 
     detail = (f"[PAPER-TICKET] manual {side} {qty} {sym} "
@@ -1853,6 +1871,7 @@ async def _opp_paper_persist_row(
                 source=(data.source or "ticket"),
                 mcp_request_id=getattr(data, "mcp_request_id", None),
                 detail=detail,
+                session_id=get_current_history_id(),
             )
             s.add(row)
             await s.commit()

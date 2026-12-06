@@ -1440,6 +1440,21 @@ export const fetchExecutionMode = () => _get('/admin/execution/mode', { auth: tr
 export const setExecutionMode = (mode, opts = {}) =>
   _post('/admin/execution/mode', { mode, force: !!opts.force }, { auth: true });
 
+/** GET /api/admin/execution/sessions?limit=N — Sprint 22a: history list
+ *  of every past AND current paper/shadow/sim/replay session (who ran
+ *  it, when, duration, order/event counts). Newest-first, paginated.
+ *  Returns `{ sessions: [...] }`.
+ *
+ *  PATH GUESS — the backend half of this sprint is being built in
+ *  parallel and may land this endpoint at a slightly different final
+ *  path (e.g. under `/simulator/` instead of `/admin/execution/`). If
+ *  so, this is the ONE line to change to reconcile; the response SHAPE
+ *  (`{ sessions: [{ id, mode, owner, started_at, ended_at, end_reason,
+ *  order_count, event_count }] }`) is fixed per the agreed contract and
+ *  does not need to change. */
+export const fetchModeSessions = (opts = {}) =>
+  _get(`/admin/execution/sessions?limit=${opts.limit ?? 50}`, { auth: true });
+
 // ── Order events (open orders for chase chip) ─────────────────────────
 /** GET /api/orders/events/recent?limit=N&status=open — recent order events. */
 export const fetchOrderEvents = (limit = 50, status = null) => {

@@ -543,7 +543,7 @@ async def _migrate_create_tables(conn) -> None:
         CodeMetricsSnapshot, MarketLifecycleEvent, MarketHoliday,
         MarketSpecialSession, BrokerAccount, PerfSnapshot, AppMessage,
         ExchangeSchedule, TickerCalendarVerdict, BrokerPnlHistory,
-        FoEntryBaseline,
+        FoEntryBaseline, ModeSession,
     )
     from sqlalchemy import text
     _branch_local_tables = [
@@ -1634,6 +1634,49 @@ async def _migrate_algo_orders_mcp_request_id(conn) -> None:
     ))
 
 
+async def _migrate_mode_session_linkage_columns(conn) -> None:
+    """Additive migration — `algo_orders.session_id` / `agent_events.
+    session_id` (Sprint 22a — the new `mode_sessions` history table).
+
+    The `mode_sessions` TABLE ITSELF needs no migration here: it's a
+    brand-new `Base` subclass, so `_migrate_create_tables()` (which MUST
+    run, and does run, before this function in `init_db`'s call list)
+    already creates it via `Base.metadata.create_all(checkfirst=True)` —
+    both on a fresh DB and on an existing one that has never seen this
+    table before. These two `ALTER TABLE`s only need to add the new FK
+    column to the two PRE-EXISTING tables `create_all`'s `checkfirst=True`
+    will never touch again once they already exist.
+
+    Mirrors `_migrate_algo_orders_mcp_request_id`'s exact pattern: runs
+    inside init_db's normal `engine.begin()` transaction, `SET LOCAL
+    lock_timeout` bounds how long this can wait behind any in-flight row
+    lock, plain `ADD COLUMN IF NOT EXISTS` (nullable, no default, no
+    backfill) so it's a no-op on an already-migrated DB and safe on a
+    fresh one (where `create_all` already created both columns — with
+    their FK — as part of the table itself, making the `ADD COLUMN`
+    below a genuine no-op there too). The two indexes are added the same
+    idempotent way; `mapped_column(..., index=True)` only emits them via
+    `create_all` on a table `create_all` is actually creating fresh."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS "
+        "session_id INTEGER REFERENCES mode_sessions(id) ON DELETE SET NULL"
+    ))
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_algo_orders_session_id "
+        "ON algo_orders(session_id)"
+    ))
+    await conn.execute(text(
+        "ALTER TABLE agent_events ADD COLUMN IF NOT EXISTS "
+        "session_id INTEGER REFERENCES mode_sessions(id) ON DELETE SET NULL"
+    ))
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_agent_events_session_id "
+        "ON agent_events(session_id)"
+    ))
+
+
 async def _migrate_agents_cli_source(conn) -> None:
     """Additive migration — `agents.cli_source` (Sprint 1 of the CLI/text
     grammar agent-authoring effort). Mirrors
@@ -2049,6 +2092,7 @@ async def init_db() -> None:
         await _migrate_app_messages_table(conn)
         await _migrate_algo_orders_sprint1a_columns(conn)
         await _migrate_algo_orders_mcp_request_id(conn)
+        await _migrate_mode_session_linkage_columns(conn)
         await _migrate_agents_cli_source(conn)
         await _migrate_agents_group_name(conn)
         await _migrate_agents_given(conn)
