@@ -1648,9 +1648,11 @@ read `shadow_mode`/`paper_trading_mode` on prod. The manual-ticket gate `_opp_li
   `settings.get_bool_fresh()` ([settings.py:1170](backend/shared/helpers/settings.py#L1170)), never the
   per-process `_CACHE` — `ramboq_api` runs `--workers 1` (OD-7 resolved, audit-1/F2), so this is defense in
   depth for a hypothetical multi-worker future, not evidence of live cross-worker staleness today. Resolved
-  exactly once per dispatch event via `resolve_halt_once()` ([actions.py:1003](backend/api/algo/actions.py#L1003)),
+  once per dispatch entry via `resolve_halt_once()` ([actions.py:1003](backend/api/algo/actions.py#L1003)),
   shared between `execute()`'s own dispatch decision and the rich-alert mode tag via a per-entry memo
   (audit-1/F7 — closes a race where the two could independently observe different values across a flag flip).
+  Exception for a multi-row `$row` fan-out: row 0 still inherits the entry memo, but rows 1+ each get a fresh
+  `{}` memo, so a flag flip mid-fan-out is re-checked per row (audit-2/G4, below).
   Enforced in `execute()`, `_opp_live_check_mode_gates` ([orders_place.py:1605](backend/api/routes/orders_place.py#L1605))
   and the basket gate. A halted fire writes one `action_halted` `AgentEvent`, no order and no broker call. Also
   enforced on a HELD order's auto-release and manual release (`release_held_order`/
@@ -1715,8 +1717,8 @@ read `shadow_mode`/`paper_trading_mode` on prod. The manual-ticket gate `_opp_li
   without further work — no leader election on the background-task scheduler, `chase.py`'s kill-store is an
   in-process dict, circuit-breaker counters are per-process. OD-8 force admin or designated
   (`_FORCE_ROLES`, audit-1/F3). OD-9 HALT covers new broker actions, held-order release, quantity-increasing
-  modifies, and restart-time chase recovery (deferred while HALT is on, audit-1/F1); a running chase loop is
-  not stopped.
+  modifies, restart-time chase recovery (deferred while HALT is on, audit-1/F1), and the audit-2/G1–G2
+  stuck-OPEN retry and TP-arm paths below; a running chase loop is not stopped.
 - Invariant: prod never writes an order for a non-live fire. Every surface shows one mode per fire, derived from
   `_resolve_mode()`. A branch disagreement refuses to boot, never runs in the wrong mode. Sim and replay cannot
   start on prod regardless of any DB flag.
@@ -1724,6 +1726,90 @@ read `shadow_mode`/`paper_trading_mode` on prod. The manual-ticket gate `_opp_li
   `test_branch_detection_second_signal.py`, `test_mode_session_ownership.py`, `test_sim_replay_prod_refusal.py`,
   `test_mode_session_summary_sprint27..30.py`, `test_sim_positions_auto_swap_sprint23.py`,
   `test_dev_order_mutation_lockdown.py`, `test_cmd_fire_od2_halt_label.py`, `test_admin_global_switches.py`.
+  Full history: CLAUDE_HISTORY.md.
+
+**Execution-mode audit-2 — HALT coverage gaps, sim/replay cross-driver and ownership gates, fan-out
+freshness (2026-12; commits `f2db64436`, `76397d7e7`, `8547daf64`, `adf47476a`, `cfbce074f`, `b4966d565`,
+`c7b84f54b`)** — Seven fixes from a second read-only audit of the execution-mode system. Each restores one
+invariant the audit-1 F-items assumed but did not enforce on every path.
+- **G1 — HALT gates `_chase_released()` itself (`f2db64436`).** `_recover_stuck_open_agent_close_rows()`
+  ([background.py:7009](backend/api/background.py#L7009)) calls `_chase_released()` directly, bypassing the two
+  higher-level HALT checks in `release_held_order()` and `release_repeated_rejection_hold()`. The fresh HALT
+  read is now `_release_chase_halt_blocks()` ([order_release.py:650](backend/api/algo/order_release.py#L650)),
+  sitting INSIDE the try/finally around `chase_order()` so the pre-emptive active-chase mark is still released.
+  A halt-blocked call returns `"halt_blocked"` ([order_release.py:746](backend/api/algo/order_release.py#L746)),
+  and `_stuck_open_retry_chase()` ([background.py:6921](backend/api/background.py#L6921)) removes the row from
+  `_STUCK_OPEN_RETRIED`, so the next sweep retries it once HALT lifts. `_resume_chase_after_hold()` has no own
+  check and is out of scope by design ([order_release.py:907](backend/api/algo/order_release.py#L907)). The
+  same commit also closes an exposure-window gap this fix itself opened (widening the stuck-OPEN deferred
+  path from seconds to potentially hours of staleness): `_verify_stuck_open_resume()`
+  ([order_release.py:368](backend/api/algo/order_release.py#L368)) is a fresh, fail-closed re-check of the
+  position before ever reaching `_chase_released()`, called from `_stuck_open_retry_chase()`
+  ([background.py:6973](backend/api/background.py#L6973)) — note the call site's own in-code comment labels
+  this "G2 fix," a sequencing artifact from how the work was reviewed before commit; it is entirely part of
+  `f2db64436`/G1, confirmed via `git show --stat`, never touched by G2's own commit. A `"fail"` verdict is
+  additionally marked in `_STUCK_OPEN_ALERTED` so the sibling generic "still stuck after retry" alert does not
+  also fire a second, redundant alert for the same row.
+- **G2 — HALT blocks auto take-profit arming (`76397d7e7`).** `_arm_take_profit()`
+  ([orders_place.py:856](backend/api/routes/orders_place.py#L856)) checks HALT before any broker work
+  (docstring at [orders_place.py:731](backend/api/routes/orders_place.py#L731)). A HALT-skipped TP child row
+  is persisted with the `[HALT] TP arm deferred` marker ([orders_place.py:616](backend/api/routes/orders_place.py#L616)).
+  The deferred row is re-dispatched by `_opp_retry_halt_deferred_tp_arms_once()`
+  ([orders_place.py:986](backend/api/routes/orders_place.py#L986)), hosted in the `_task_order_poll` loop
+  ([order_poll.py:330](backend/api/algo/order_poll.py#L330)). This commit touches only `orders_place.py`/
+  `order_poll.py` (plus tests) — it does not touch `order_release.py`/`background.py` at all.
+- **G3 — same-owner sim/replay switch stops the opposite driver (`8547daf64`).** `SimDriver` and
+  `ReplayDriver` acquire the session lock directly, bypassing the navbar's `_sm_apply_target()` branch, which
+  was the only place that stopped the other driver. `ensure_opposite_driver_stopped()`
+  ([execution.py:944](backend/api/routes/execution.py#L944)) is now called from both
+  `_sd_acquire_session_or_raise()` ([sim/driver.py:1186](backend/api/algo/sim/driver.py#L1186)) and
+  `_rd_acquire_session_or_raise()` ([replay/driver.py:161](backend/api/algo/replay/driver.py#L161)), before
+  `acquire_mode_session()`. Stop-then-acquire, never the reverse, so `_cas_acquire()` cannot close the prior
+  driver's history row as `same_owner_switch` before its own `stop()` writes its summary. Before this, a
+  same-owner `ReplayDriver.start()` over a live sim left both engines running against shared paper tables.
+- **G5 — sim/replay stop and step require session ownership (`adf47476a`).** `ensure_session_actor_allowed()`
+  ([execution.py:831](backend/api/routes/execution.py#L831)) checks the driver's OWN recorded
+  `_session_value`, not a fresh read of `execution.active_session`. A fresh read would wrongly 409 a harmless
+  no-op stop when an unrelated paper/shadow session holds the lock. Allowed for the recorded owner or a
+  `_FORCE_ROLES` caller. Wired into `SimulatorController.stop()` ([simulator.py:507](backend/api/routes/simulator.py#L507),
+  [:534](backend/api/routes/simulator.py#L534)) and `ReplayController.stop()` ([replay.py:132](backend/api/routes/replay.py#L132)).
+- **G6 — boot-time stale-session cleanup resets `dev_active` (`cfbce074f`).**
+  `release_stale_sessions_on_boot()` ([execution.py:1137](backend/api/routes/execution.py#L1137)) clears a
+  `sim`/`replay` row left by a dead process, but never reset `execution.dev_active`. The F3/P2-5 fix had only
+  wired the drivers' own natural-end paths. A genuine release now calls `_restore_dev_active_after_session_end()`
+  ([execution.py:1053](backend/api/routes/execution.py#L1053)), which re-checks `current_mode_session() is None`
+  first, so it cannot clear a flag a new owner has just set.
+- **G7 — `SimReplayDriver` enforces the prod lockout and refuses to clobber an active sim (`b4966d565`).**
+  `start()` ([replay_driver.py:123](backend/api/algo/sim/replay_driver.py#L123)) calls `assert_enabled()` first,
+  reusing `SimGuardError` so the route's existing `RuntimeError`→400 mapping is unchanged. It then refuses
+  outright, with no force override, when `sim.active` or `sim._run_active` is set, instead of wiping SimDriver's
+  display buffers. The `_starting` flag ([replay_driver.py:97](backend/api/algo/sim/replay_driver.py#L97)) closes a
+  same-driver TOCTOU across the DB `await`. The refusal is synchronous, with no `await` before the buffer wipe.
+  Residual, accepted and not fixed: the reverse direction (a SimDriver start while a replay is active) still
+  wipes the buffers through SimDriver's own pre-existing logic.
+- **G4 — multi-row fan-out gets a fresh HALT read per row (`c7b84f54b`).** `_ae_dispatch_actions()`'s
+  `$row` fan-out built `action_ctx = dict(context)` as a SHALLOW copy, so every row shared one
+  `_HALT_MEMO_KEY` dict. Row 2's `resolve_halt_once()` reused row 1's possibly stale value. Confirmed
+  reproducible: with `get_bool_fresh` sequenced `[False, True, True]`, all three rows dispatched `live`. The
+  fix ([agent_engine.py:8126](backend/api/algo/agent_engine.py#L8126)) gives rows 1+ a fresh `{}` memo, and
+  row 0 keeps the entry memo, since that gap is the same one audit-1/F7 already accepts for the single-execution
+  path. The single-execution path is untouched.
+  - Residual, accepted: the batch rich alert's mode tag describes the whole entry and is computed once before
+    the loop. For a fan-out where the flag flips mid-dispatch, the tag can disagree with a later row's own
+    correctly re-checked outcome. Ground truth is each row's own `dispatched`/`action_halted` `AgentEvent`.
+  - Cost, deliberate: a prod fan-out of N rows now pays N-1 extra `get_bool_fresh()` settings-table reads
+    (a cheap DB read, not a broker call).
+- Invariant: HALT is read fresh at every path that can place or resume a broker order, including a sibling
+  retry path that bypasses a higher-level gate (G1, G2) and each row of a fan-out (G4). A sim or replay run
+  is never displaced or stopped by a caller that does not own it (G3, G5, G7), and a boot-time cleanup never
+  leaves `dev_active` set for a session that no longer exists (G6).
+  Tests: `test_g1_halt_blocks_chase_released.py`, `test_g2_stuck_open_pre_resume_check.py` (both committed as
+  part of G1/`f2db64436`, despite the second file's name — confirmed via `git show --stat`, G2's own commit
+  never touches `order_release.py`/`background.py`); `test_g2_halt_blocks_tp_arm.py` (G2); `test_mode_session_ownership.py` (G3 `ensure_opposite_driver_stopped`,
+  G6 `test_boot_release_resets_dev_active_when_release_succeeds`,
+  `test_stale_sim_row_cleared_on_boot_resets_dev_active_to_false`);
+  `test_mode_session_stop_step_ownership.py` (G5); `test_audit2_g4_halt_fanout_staleness.py` (8 tests, incl.
+  the `['live','halt','halt']` flip-mid-fan-out proof); `test_sim_replay_driver_g7_guards.py`.
   Full history: CLAUDE_HISTORY.md.
 
 ## Things to Avoid

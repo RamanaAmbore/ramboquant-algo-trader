@@ -2941,6 +2941,19 @@ async def _resolve_agent_mode_bare(agent, *, sim_mode: bool = False,
     which has no sibling `execute()` call for the SAME fire to agree
     with) still gets its own independent fresh read — exactly the
     pre-fix behaviour, byte for byte.
+
+    audit-2/G4 amendment — "execute()'s later call for the SAME fire"
+    above is accurate for the single-execution path and for row 0 of a
+    Sprint 16 `$row` fan-out, but a multi-row fan-out runs `execute()`
+    once PER ROW (`agent_engine._ae_dispatch_actions`), sequentially,
+    and each row AFTER the first deliberately gets its OWN fresh memo
+    rather than reusing this call's resolved value — see `_ae_dispatch_
+    actions`'s own fan-out loop comment for why (a later row's `execute()`
+    call can run well after an earlier row's slow broker round-trip, so
+    it must re-check rather than trust a value that may now be stale).
+    This function's own single call always resolves once, for the
+    WHOLE entry's `matches_` — it was never "about" any one row past
+    the first to begin with.
     """
     from backend.api.algo.actions import (
         resolve_halt_once, _resolve_mode, BROKER_ACTIONS,
@@ -3040,6 +3053,16 @@ async def _agent_execution_mode_tag(agent, *, sim_mode: bool = False,
     once()`'s own fallback — see that function's docstring. This
     function stays async for exactly that reason (its one call site,
     inside `_v2_send_rich_alert`, is already async).
+
+    audit-2/G4 amendment — "both sides... agree on the IDENTICAL
+    resolved value" above holds for the single-execution path and for
+    row 0 of a Sprint 16 `$row` fan-out. A multi-row fan-out calls
+    `execute()` once per row, sequentially (`_ae_dispatch_actions`),
+    and rows AFTER the first deliberately get their OWN fresh memo —
+    this tag (computed once, before the fan-out loop even starts, over
+    the WHOLE entry's matches) was never "about" any single row past
+    the first in the first place, so this is a scope clarification, not
+    a regression: see `_ae_dispatch_actions`'s own fan-out loop comment.
 
     `force_paper` (OD-2, Test Fire) needs no special handling here: when
     `_cmd_fire` builds its own `ctx["force_paper"] = True` and calls
@@ -8048,7 +8071,13 @@ async def _ae_dispatch_survivor_entry_body(
         # installed on `context`, via `resolve_halt_once()`. Whichever
         # of this call or the `_resolve_agent_mode_bare()` call above
         # ran first for this entry already paid the one DB round-trip;
-        # this reuses it.
+        # this reuses it — for the single-execution path, and for row 0
+        # of a multi-row fan-out. audit-2/G4 — `_ae_dispatch_actions`'s
+        # own fan-out loop gives every row AFTER the first its own
+        # fresh, independent memo instead, so a flag flip mid-fan-out
+        # (while an earlier row's `execute()` is still mid-broker-call)
+        # is always re-checked, never silently reused from a stale
+        # earlier read. See that function's own loop comment for why.
         await _ae_dispatch_actions(entry, agent, context, sim_mode_p)
 
 
@@ -8094,8 +8123,45 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
         # behavior — rather than silently firing zero times if some
         # future caller ever violates that invariant.
         fanout = [{}]
-    for match_entry in fanout:
+    # audit-2/G4 fix — `action_ctx = dict(context)` below is a SHALLOW
+    # copy: every row's `action_ctx[_HALT_MEMO_KEY]` is a reference to
+    # the SAME memo dict object `_ae_dispatch_survivor_entry` installed
+    # on the shared `context` for this whole entry (see that constant's
+    # own docstring). For a single-row fan-out that's fine — it's the
+    # same one-memo-per-entry contract the single-execution path above
+    # already relies on. But for a MULTI-row fan-out, `execute()` can
+    # run real broker calls (e.g. `chase_order()`) that take real
+    # wall-clock seconds-to-minutes per row, and rows are awaited
+    # sequentially in this loop — so row 2's `resolve_halt_once()` call
+    # was silently reusing row 1's now-possibly-stale cached value
+    # instead of re-checking the DB, even if an operator flipped
+    # `execution.halt_live_trading` on while row 1 was still running.
+    # Confirmed failure mode: LOCK is off when row 1 reads it; the
+    # operator flips LOCK on; rows 2..N still dispatch LIVE, frozen from
+    # before the operator's action — directly undermining the prod kill
+    # switch's core guarantee in exactly the scenario it exists for.
+    #
+    # Fix (per advisor review): row 0 keeps sharing the entry-level
+    # memo — its gap from the alert's own earlier read is the SAME gap
+    # the single-execution path above already accepts under audit-1/F7,
+    # and `_v2_send_rich_alert`'s mode tag is computed BEFORE this loop
+    # ever runs, so it's only ever meaningful for a single-row fan-out
+    # anyway (its own `matches_` param is the WHOLE entry's matches,
+    # not any one row — for a genuine multi-row fan-out there is no
+    # single row the alert's tag is "about"). Every row AFTER the
+    # first gets its OWN fresh, independent memo dict, so its
+    # `resolve_halt_once()` call inside `execute()` always pays for a
+    # new DB round-trip rather than reusing a value that may now be
+    # stale — closing the staleness gap for every row an operator could
+    # plausibly intervene between. `execute()` itself still reads
+    # `resolve_halt_once()` exactly once per call (unchanged — see its
+    # own comment), so giving row N its own memo cannot introduce a
+    # SECOND disagreeing read within that same row's own dispatch.
+    from backend.api.algo.actions import _HALT_MEMO_KEY
+    for i, match_entry in enumerate(fanout):
         action_ctx = dict(context)
+        if i > 0:
+            action_ctx[_HALT_MEMO_KEY] = {}
         acct = match_entry.get('account')
         # Classified by scope SHAPE (`_ae_is_aggregate_match`), not by
         # whether `account` happens to be None — see that function's

@@ -6882,20 +6882,163 @@ async def _agent_close_auto_release_sweep_once(now: "datetime | None" = None) ->
 # In-process dedup for the stuck-OPEN recovery below, same lifetime
 # convention as `_AUTO_RELEASE_FAILED_ALERTED` — one retry, then one
 # alert, per row id for the process lifetime (ids are never reused).
+#
+# G1 amendment (audit-2, 2026-12): a row's membership in
+# `_STUCK_OPEN_RETRIED` is no longer strictly monotonic for the process
+# lifetime. `_stuck_open_retry_chase()` below removes a row's id again
+# if the fired retry turns out to have been halt-blocked — so "one retry,
+# then one alert" above describes a GENUINELY-attempted retry only; a
+# halt-blocked one is treated as if it never happened, by design, so
+# the row gets a real retry attempt once halt_live_trading lifts.
+#
+# G2 amendment (audit-2, 2026-12): `_stuck_open_retry_chase()` can also
+# add a row's id directly to `_STUCK_OPEN_ALERTED` (below) — when
+# `order_release._verify_stuck_open_resume()`'s fresh pre-resume position
+# check refuses to resume the chase (verdict `"fail"`, already alerted
+# once from inside that function). This pre-empts the generic "still
+# stuck after retry" CRITICAL alert elsewhere in this sweep from firing a
+# SECOND, redundant alert for the same row on a later pass — the row
+# stays in `_STUCK_OPEN_RETRIED` either way, since this WAS a genuine,
+# attempted retry, just one that correctly declined to act.
 _STUCK_OPEN_RETRIED: set[int] = set()
 _STUCK_OPEN_ALERTED: set[int] = set()
+
+
+async def _stuck_open_halt_active() -> bool:
+    """Fresh HALT read-through for the stuck-OPEN retry sweep (G1 fix,
+    audit-2, 2026-12), read ONCE per sweep pass (not once per row) —
+    same `is_prod_branch()` + `get_bool_fresh()` convention
+    `order_release.py`'s own HALT checks already use. Kept as its own
+    tiny function so `_recover_stuck_open_agent_close_rows()`'s own
+    branching stays simple for the cyclomatic-complexity gate."""
+    from backend.shared.helpers.utils import is_prod_branch
+    if not is_prod_branch():
+        return False
+    from backend.shared.helpers.settings import get_bool_fresh
+    return await get_bool_fresh("execution.halt_live_trading", False)
+
+
+async def _stuck_open_retry_chase(
+    row_id, account, symbol, exchange, side, qty, product, agent_id,
+) -> None:
+    """Fire-and-forget wrapper around `order_release._chase_released()`
+    for the stuck-OPEN retry sweep (G1 fix, audit-2, 2026-12).
+
+    `_recover_stuck_open_agent_close_rows()` adds `row_id` to
+    `_STUCK_OPEN_RETRIED` SYNCHRONOUSLY, before this task is even
+    scheduled — so a halt-blocked attempt would otherwise be marked
+    "already retried once" forever, even after HALT lifts, with no
+    second retry and (once HALT lifts without the row ever resolving) no
+    alert either, since the alert branch only fires for a row already in
+    `_STUCK_OPEN_RETRIED`. This closes that: when `_chase_released()`
+    reports `"halt_blocked"` — including the narrow case where this
+    sweep's own pass-level `_stuck_open_halt_active()` read HALT as off
+    but `_chase_released()`'s own (later, fresher) read sees it flip on
+    before the broker call — this row's id is removed from
+    `_STUCK_OPEN_RETRIED`, so the NEXT sweep pass treats it as
+    not-yet-retried and tries again, matching F1's own "halt is a pause,
+    retry next pass" philosophy. A genuinely-attempted retry (HALT stays
+    off throughout) leaves the row marked, unchanged from before this
+    fix — the existing one-shot-per-row dedup for a real attempt is a
+    regression-covered no-op here.
+
+    G2 fix (audit-2, 2026-12): before ever reaching `_chase_released()`
+    (and therefore before `chase_order(..., intent="close")`), this now
+    calls `order_release._verify_stuck_open_resume()` — a fresh, fail-
+    closed re-check of the position this row claims to still need to
+    close. See that function's own docstring for the residual it closes
+    (G1's own HALT fix widened this deferred path's exposure window from
+    seconds to potentially hours) and its three non-"ok" outcomes:
+      - `"flat"`: the row has already been auto-resolved (CANCELLED) and
+        alerted inside `_verify_stuck_open_resume()` itself — this
+        wrapper does nothing further.
+      - `"fail"`: the position no longer supports the close for a reason
+        other than being flat (or the check itself failed/was stale).
+        Already alerted inside `_verify_stuck_open_resume()`. This row
+        is additionally added to `_STUCK_OPEN_ALERTED` here so the
+        sibling generic "still stuck after retry" CRITICAL alert in
+        `_recover_stuck_open_agent_close_rows()` does not ALSO fire a
+        second, redundant alert for the identical row on a later pass —
+        this retry slot genuinely ran and genuinely refused to resume,
+        which is a materially different (and more specific) finding than
+        "a retry ran and `chase_order()` itself never got the row to a
+        resolved state".
+      - `"skip"`: a benign race (someone/something else already acted on
+        the row). No alert, no state change here either.
+    Only `"ok"` proceeds to `_chase_released()`, exactly as before this
+    fix.
+    """
+    from backend.api.algo.order_release import _chase_released, _verify_stuck_open_resume
+    try:
+        verdict = await _verify_stuck_open_resume(row_id, actor="auto-release")
+    except Exception as e:
+        logger.error(
+            "[AUTO-RELEASE] stuck-OPEN pre-resume position check crashed "
+            "for order %s: %s", row_id, e,
+        )
+        return
+    if verdict == "fail":
+        _STUCK_OPEN_ALERTED.add(row_id)
+        return
+    if verdict != "ok":
+        # "flat" (already auto-resolved + alerted) or "skip" (benign
+        # race) — neither should resume a chase, and neither needs any
+        # further bookkeeping here.
+        return
+
+    try:
+        result = await _chase_released(
+            row_id, account, symbol, exchange, side, qty, product,
+            "med", agent_id=agent_id,
+        )
+    except Exception as e:
+        logger.error(
+            "[AUTO-RELEASE] stuck-OPEN retry task crashed for order %s: %s",
+            row_id, e,
+        )
+        return
+    if result == "halt_blocked":
+        _STUCK_OPEN_RETRIED.discard(row_id)
+        logger.info(
+            "[AUTO-RELEASE] stuck-OPEN order %s retry was halt-blocked — "
+            "removed from the retried-set so a later sweep pass retries "
+            "it again once halt_live_trading lifts", row_id,
+        )
 
 
 async def _recover_stuck_open_agent_close_rows() -> int:
     """Audit finding #2 (2026-11-24): `release_held_order()` commits
     `status='OPEN'` then fire-and-forgets `_chase_released()` via a bare
-    `asyncio.create_task`. If that task is refused, returns early (e.g.
-    `_verify_close_still_valid` fails), or the process restarts in the
+    `asyncio.create_task`. If that task crashes before it ever calls
+    `chase_order()`, is refused by HALT (G1 fix, audit-2, 2026-12 — see
+    `_chase_released()`'s own docstring), or the process restarts in the
     gap, nothing ever resolves the row — `order-poll` skips it (no
     `broker_order_id` to query), `recover_live_chases` needs
     `next_attempt_at` (never set, since no chase ever actually ran),
     and `_exp_leg_in_flight_this_session`/the AGENT_CLOSE sibling then
     treat `OPEN` as unconditionally in-flight forever.
+
+    FIXED (G2, audit-2, 2026-12) — this retry used to go straight to
+    `_chase_released()`/`chase_order(..., intent="close")` with the
+    row's own already-persisted quantity and NO fresh position check at
+    all. G1's own HALT fix above widened the exposure window for that
+    gap from "however long the fire-and-forget task took to crash"
+    (seconds) to "the full duration HALT stays on" (potentially hours) —
+    exactly the window in which an operator who halted live trading then
+    manually flattened or reversed the position via the broker's own app
+    would otherwise see a stale-persisted close resumed with no
+    re-check once HALT lifts. `_stuck_open_retry_chase()` (below) now
+    calls `order_release._verify_stuck_open_resume()` first, which
+    re-verifies the claimed close against a FRESH broker position read
+    — the same sign + magnitude + fail-closed-on-stale-data rule
+    `release_repeated_rejection_hold()`'s own `_verify_close_still_valid`
+    re-check already applies to this exact "resume a close-intent chase
+    after sitting unresolved for a while" shape — before
+    `_chase_released()` is ever reached. A confirmed-genuinely-flat
+    position auto-resolves the row (no chase, one alert); any other
+    mismatch or a failed/stale read refuses the resume outright (no
+    chase, one alert, row left OPEN for manual review). See that
+    function's own docstring for the full three-way outcome.
 
     Detector: `status='OPEN'`, `broker_order_id==''` (nothing was ever
     placed), `mode='live'`, and the row's own `detail` carries
@@ -6910,6 +7053,24 @@ async def _recover_stuck_open_agent_close_rows() -> int:
     Gated on `is_chase_active(row.id) is False` — the trap this fix
     must avoid: a chase genuinely still in progress must never be
     raced by a second placement attempt from here.
+
+    G1 fix (audit-2, 2026-12): this sweep calls `order_release.
+    _chase_released()` directly, bypassing both of `release_held_order()`/
+    `release_repeated_rejection_hold()`'s own HALT checks entirely — the
+    HALT gate now lives inside `_chase_released()` itself (see that
+    function's own docstring), reached by every call here. HALT is read
+    ONCE per sweep pass, before the per-row loop (`_stuck_open_halt_
+    active()`), to decide whether a not-yet-retried row should be
+    mark-and-fired at all: while halted, a not-yet-retried row is left
+    untouched (never added to `_STUCK_OPEN_RETRIED`, never given a task)
+    so the retry attempt genuinely happens on a LATER pass instead of a
+    no-op task being scheduled and logged every single pass. The
+    `_stuck_open_retry_chase()` wrapper around the fired task additionally
+    un-marks a row from `_STUCK_OPEN_RETRIED` if `_chase_released()`'s own
+    (later, fresher) HALT read catches a flip that happened in the gap
+    between this pass-level check and the broker-facing call — so a
+    halt-blocked attempt is never silently treated as "already retried
+    once" with no further retry and no alert.
 
     Returns the number of rows for which a retry was (re-)fired this
     sweep. Never raises — a failure here must not prevent the sibling
@@ -6929,23 +7090,47 @@ async def _recover_stuck_open_agent_close_rows() -> int:
             ).order_by(AlgoOrder.created_at.asc()).limit(200)
         )).scalars().all()
 
+    halted = False
+    if rows:
+        try:
+            halted = await _stuck_open_halt_active()
+        except Exception as exc:
+            # Fail closed: a transient failure reading the flag must not
+            # make this whole function raise (its own "never raises"
+            # contract above) — treat it as if halted, so this pass
+            # skips mark-and-fire for a not-yet-retried row rather than
+            # risking a stale/undetermined read deciding whether to fire
+            # a real broker-facing retry.
+            logger.warning(
+                "[AUTO-RELEASE] stuck-OPEN halt check failed — treating "
+                "this pass as halted (no new retries fired this pass): %s",
+                exc,
+            )
+            halted = True
+
     retried = 0
     for row in rows:
         try:
             if is_chase_active(row.id):
                 continue  # a real chase is genuinely still working this row
             if row.id not in _STUCK_OPEN_RETRIED:
+                if halted:
+                    # G1 fix (audit-2): never mark-and-fire a retry while
+                    # halt_live_trading is on — leave the row untouched
+                    # so the NEXT pass (once halt lifts) is the one that
+                    # genuinely attempts it, instead of burning the
+                    # one-shot dedup on a halt-blocked no-op.
+                    continue
                 _STUCK_OPEN_RETRIED.add(row.id)
                 logger.warning(
                     "[AUTO-RELEASE] stuck-OPEN order %s (%s, acct=%s) — released "
                     "but no broker order was ever placed and no chase is active; "
                     "retrying the chase once", row.id, row.symbol, row.account,
                 )
-                from backend.api.algo.order_release import _chase_released
-                asyncio.create_task(_chase_released(
+                asyncio.create_task(_stuck_open_retry_chase(
                     row.id, row.account, row.symbol, row.exchange,
                     row.transaction_type, int(row.quantity), row.product,
-                    "med", agent_id=row.agent_id,
+                    row.agent_id,
                 ))
                 retried += 1
                 continue

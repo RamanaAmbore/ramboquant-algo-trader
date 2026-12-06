@@ -119,6 +119,11 @@ async def sqlite_env():
         tags                 = Column(JSON, nullable=False, default=list)
         blackout_windows     = Column(JSON, nullable=False, default=list)
         is_system            = Column(Boolean, nullable=False, default=False)
+        # Wave 1/W5 RBAC fix (2026-12-06) — `create_agent` always passes
+        # `owner_user_id=...` to the ORM constructor now; this minimal
+        # sqlite stand-in needs the column or that kwarg raises
+        # TypeError regardless of caller role.
+        owner_user_id        = Column(Integer, nullable=True)
         created_at           = Column(DateTime, nullable=False,
                                        default=lambda: datetime.now(timezone.utc))
         updated_at           = Column(DateTime, nullable=False,
@@ -184,6 +189,18 @@ async def legacy_fragments_table(sqlite_env):
     yield factory, _Agent, _LEGACY_FRAGMENTS_TABLE
     async with engine.begin() as conn:
         await conn.run_sync(_LEGACY_FRAGMENTS_TABLE.metadata.drop_all)
+
+
+def _fake_request(role: str = "designated"):
+    """Wave 1/W5 RBAC fix (2026-12-06) — see the identical helper in
+    test_agent_kind_tier_topic.py for the full rationale. `designated`
+    bypasses the new ownership gate entirely, so every pre-existing
+    test in this file (none of which are about ownership) is
+    unaffected by this fix."""
+    from unittest.mock import MagicMock
+    req = MagicMock()
+    req.state.token_payload = {"role": role}
+    return req
 
 
 @pytest.fixture(autouse=True)
@@ -361,7 +378,7 @@ async def test_create_agent_persists_template_kind_end_to_end(sqlite_env):
         events=[{"channel": "telegram", "enabled": True}],
         actions=[], kind="template",
     )
-    result = await AgentController.create_agent.fn(controller, data)
+    result = await AgentController.create_agent.fn(controller, data, _fake_request())
     assert result == {"detail": "Agent 'cli-template-1' created"}
 
     async with factory() as s:
@@ -386,7 +403,7 @@ async def test_create_agent_rejects_both_conditions_and_events_for_template(sqli
         actions=[], kind="template",
     )
     with pytest.raises(HTTPException) as exc_info:
-        await AgentController.create_agent.fn(controller, data)
+        await AgentController.create_agent.fn(controller, data, _fake_request())
     assert exc_info.value.status_code == 400
 
 
@@ -400,7 +417,7 @@ async def test_create_agent_rejects_empty_body_for_template(sqlite_env):
         actions=[], kind="template",
     )
     with pytest.raises(HTTPException) as exc_info:
-        await AgentController.create_agent.fn(controller, data)
+        await AgentController.create_agent.fn(controller, data, _fake_request())
     assert exc_info.value.status_code == 400
 
 
@@ -415,7 +432,7 @@ async def test_create_agent_rejects_bad_slug_shape_for_template(sqlite_env):
         actions=[], kind="template",
     )
     with pytest.raises(HTTPException) as exc_info:
-        await AgentController.create_agent.fn(controller, data)
+        await AgentController.create_agent.fn(controller, data, _fake_request())
     assert exc_info.value.status_code == 400
 
 
@@ -435,7 +452,7 @@ async def test_create_agent_validates_condition_body_through_grammar_evaluator(s
         events=[], actions=[], kind="template",
     )
     with pytest.raises(HTTPException) as exc_info:
-        await AgentController.create_agent.fn(controller, data)
+        await AgentController.create_agent.fn(controller, data, _fake_request())
     assert exc_info.value.status_code == 422
 
 
@@ -453,7 +470,7 @@ async def test_update_agent_rejects_body_edit_on_system_template(sqlite_env):
     controller = AgentController.__new__(AgentController)
     data = AgentUpdateRequest(events=[{"channel": "telegram", "enabled": True}])
     with pytest.raises(HTTPException) as exc_info:
-        await AgentController.update_agent.fn(controller, "sys-tpl", data)
+        await AgentController.update_agent.fn(controller, "sys-tpl", data, _fake_request())
     assert exc_info.value.status_code == 400
 
 
@@ -470,7 +487,7 @@ async def test_update_agent_allows_body_edit_on_custom_template(sqlite_env):
 
     controller = AgentController.__new__(AgentController)
     data = AgentUpdateRequest(events=[{"channel": "telegram", "enabled": True}])
-    result = await AgentController.update_agent.fn(controller, "custom-tpl", data)
+    result = await AgentController.update_agent.fn(controller, "custom-tpl", data, _fake_request())
     assert result == {"detail": "Agent 'custom-tpl' updated"}
 
     async with factory() as s:
@@ -496,7 +513,7 @@ async def test_update_agent_sets_events_operator_edited_marker(sqlite_env):
 
     controller = AgentController.__new__(AgentController)
     data = AgentUpdateRequest(events=[{"channel": "log", "enabled": True}])
-    await AgentController.update_agent.fn(controller, "sys-events-edit", data)
+    await AgentController.update_agent.fn(controller, "sys-events-edit", data, _fake_request())
 
     async with factory() as s:
         row = (await s.execute(select(_Agent).where(_Agent.slug == "sys-events-edit"))).scalar_one()
@@ -510,7 +527,7 @@ async def test_update_agent_sets_events_operator_edited_marker(sqlite_env):
         await s.commit()
 
     data2 = AgentUpdateRequest(cooldown_minutes=45)
-    await AgentController.update_agent.fn(controller, "sys-events-untouched", data2)
+    await AgentController.update_agent.fn(controller, "sys-events-untouched", data2, _fake_request())
 
     async with factory() as s:
         row2 = (await s.execute(

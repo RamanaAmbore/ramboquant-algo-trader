@@ -2024,6 +2024,50 @@ async def _migrate_agents_strip_notify_from_actions(conn) -> None:
     """))
 
 
+async def _migrate_agents_owner_user_id(conn) -> None:
+    """Additive migration — `agents.owner_user_id` (Wave 1/W5 RBAC fix,
+    2026-12-06 — `update_agent`/`activate_agent`/`deactivate_agent`/
+    `delete_agent` had no ownership check at all, so any `trader` could
+    mutate ANY agent, including a built-in risk guard). Mirrors
+    `Strategy.owner_user_id`'s exact column shape: nullable INTEGER FK
+    to `users.id`, `ON DELETE SET NULL`, indexed (the ownership-gate
+    lookup in `routes/agents.py:_age_check_mutation_auth` filters by it
+    on every mutating call).
+
+    Backfill semantic, explicitly chosen (no backfill is performed —
+    every pre-existing row is left `owner_user_id = NULL`): a `trader`
+    caller is REFUSED on a NULL-owner row, exactly as if it were owned
+    by a different trader. This is the SAFER of the two options the
+    plan called out — the alternative ("any trader may still touch an
+    unowned legacy row") would let a trader freely rewrite every
+    pre-migration row, which includes every seeded BUILTIN loss-guard /
+    expiry-auto-close agent (none of those are ever backfilled with an
+    owner — see `routes/agents.py`'s create path and this column's own
+    model-comment in `models.py`). Only `designated` can touch an
+    unowned, non-builtin row; `risk`/`designated` can additionally
+    DEACTIVATE (never edit/activate/delete) any row regardless of this
+    column via the separate `disable_any_agent` capability.
+
+    `SET LOCAL lock_timeout` bounds how long this can wait behind any
+    in-flight row lock on `agents`, same pattern as every other
+    migration here. Plain `ADD COLUMN IF NOT EXISTS` (no DDL-level
+    default — NULL is the intended value for every existing row, not a
+    placeholder to be superseded) so this is a no-op on an
+    already-migrated DB, and a true no-op on a fresh DB too (where
+    `_migrate_create_tables`'s `metadata.create_all` already created
+    the column straight from the ORM model)."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE agents ADD COLUMN IF NOT EXISTS owner_user_id INTEGER "
+        "REFERENCES users(id) ON DELETE SET NULL"
+    ))
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_agents_owner_user_id "
+        "ON agents (owner_user_id)"
+    ))
+
+
 # `_migrate_agents_bracket_columns` removed (Bracket/Template-GTT
 # removal, T3.6, 2026-11) — it added `agents.legacy_template_id` +
 # `agents.bracket_config`, both dropped by
@@ -2157,6 +2201,7 @@ async def init_db() -> None:
         await _migrate_market_special_sessions_source(conn)
         await _migrate_kite_console_pnl_sync_columns(conn)
         await _migrate_kite_console_pnl_sync_broker(conn)
+        await _migrate_agents_owner_user_id(conn)
         # MUST run LAST in this transaction — drops order_templates and
         # the 6 AlgoOrder/Agent columns that pointed at it. See the
         # function's own docstring for the full rationale and ordering.

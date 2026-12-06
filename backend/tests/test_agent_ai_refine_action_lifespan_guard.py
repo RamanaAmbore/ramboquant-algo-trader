@@ -89,6 +89,16 @@ def _mock_session_with_agent(agent):
     return MagicMock(return_value=cm), session
 
 
+def _fake_request(role: str = "designated"):
+    """Wave 1/W5 RBAC fix (2026-12-06) — `_cmd_ai_refine` now requires a
+    `request` param for the new ownership gate. `designated` bypasses
+    that gate entirely (no extra DB query), so every test in this file
+    (none of which are about ownership) is unaffected."""
+    req = MagicMock()
+    req.state.token_payload = {"role": role}
+    return req
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  AgentDraft.clamp_effects — additive side-channel
 # ═══════════════════════════════════════════════════════════════════════
@@ -330,6 +340,7 @@ class TestCmdAiRefineActionLifespanGuard:
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt", return_value=fake_draft):
             resp = await controller._cmd_ai_refine(
                 "loss-pos-total-auto-close", "lower the cooldown to 5 minutes",
+                _fake_request(),
             )
 
         assert agent.actions == [{"type": "chase_close_positions", "params": {}}], (
@@ -383,6 +394,7 @@ class TestCmdAiRefineActionLifespanGuard:
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt", return_value=fake_draft):
             resp = await controller._cmd_ai_refine(
                 "live-nifty-agent", "add an action to cancel all orders",
+                _fake_request(),
             )
 
         assert agent.actions == [{"type": "log", "level": "info"}], (
@@ -424,7 +436,9 @@ class TestCmdAiRefineActionLifespanGuard:
         )
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt", return_value=fake_draft):
-            resp = await controller._cmd_ai_refine("persistent-watch", "lower the cooldown to 10 minutes")
+            resp = await controller._cmd_ai_refine(
+                "persistent-watch", "lower the cooldown to 10 minutes", _fake_request(),
+            )
 
         assert agent.lifespan_type == "persistent", (
             "an unrelated refine must never downgrade a persistent agent to one_shot"
@@ -465,7 +479,9 @@ class TestCmdAiRefineActionLifespanGuard:
         )
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt", return_value=fake_draft):
-            resp = await controller._cmd_ai_refine("one-shot-watch", "make this agent persistent")
+            resp = await controller._cmd_ai_refine(
+                "one-shot-watch", "make this agent persistent", _fake_request(),
+            )
 
         assert agent.lifespan_type == "persistent"
         assert "lifespan_type" in resp.output.split("Changed:")[1].split("\n")[0]
@@ -495,7 +511,7 @@ class TestCmdAiRefineActionLifespanGuard:
         )
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt", return_value=fake_draft):
-            resp = await controller._cmd_ai_refine("legacy-fake", "lower the cooldown")
+            resp = await controller._cmd_ai_refine("legacy-fake", "lower the cooldown", _fake_request())
 
         assert resp.success is True
         assert agent.cooldown_minutes == 7

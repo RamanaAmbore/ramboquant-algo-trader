@@ -11,7 +11,7 @@ from litestar.exceptions import HTTPException
 
 from backend.api.auth_guard import is_admin_request
 from backend.api.rbac import (
-    resolve_role_from_connection, user_scope_for_connection, normalise_role,
+    cap_guard, resolve_role_from_connection, user_scope_for_connection, normalise_role,
 )
 from backend.api.cache import get_or_fetch, invalidate, peek
 from backend.api.helpers.snapshot_gate import closed_hours_or_broker
@@ -216,23 +216,74 @@ def _fetch() -> FundsResponse:
     )
 
 
+#: Raw broker-shaped fields summed into the TOTAL row — mirrors
+#: `_SUM_COLS` exactly (the same raw columns `_append_total_row` sums
+#: for the firm-wide TOTAL). The two DERIVED convenience fields
+#: (`available_funds`, `available_cash`) are NOT summed here — like
+#: `_add_derived_columns`, they are recomputed below from the summed
+#: raw fields (`avail_margin`, `cash`, `option_premium`), never summed
+#: independently.
+_FUNDS_TOTAL_SUM_FIELDS = (
+    "cash", "live_cash", "avail_margin", "used_margin", "collateral", "option_premium",
+)
+
+
+def _funds_rebuild_total_row(scoped_rows: list) -> FundsRow:
+    """Recompute a TOTAL `FundsRow` from only the already-scoped
+    (non-TOTAL) per-account rows — mirrors `_append_total_row`'s own
+    missing-vs-zero semantics: a field stays `None` unless at least one
+    scoped row has a real (non-null) value for it, matching Polars'
+    `.sum()`-skips-nulls behaviour there instead of fabricating a
+    "confirmed zero" out of pure missing data.
+    """
+    sums: dict[str, float | None] = {}
+    for field in _FUNDS_TOTAL_SUM_FIELDS:
+        vals = [getattr(r, field, None) for r in scoped_rows]
+        real_vals = [v for v in vals if v is not None]
+        sums[field] = (sum(real_vals) if real_vals else None)
+    avail_margin = sums.get("avail_margin")
+    cash = sums.get("cash")
+    option_premium = sums.get("option_premium")
+    return FundsRow(
+        account="TOTAL",
+        cash=cash,
+        avail_margin=avail_margin,
+        used_margin=sums.get("used_margin"),
+        collateral=sums.get("collateral"),
+        live_cash=sums.get("live_cash"),
+        option_premium=option_premium,
+        available_funds=(avail_margin or 0.0),
+        available_cash=((cash or 0.0) - (option_premium or 0.0)),
+    )
+
+
 def _funds_scope_trader(resp: FundsResponse, allowed_set: set[str]) -> FundsResponse:
     """Narrow *resp* to a trader's allowed accounts.
 
-    TOTAL row is always preserved in `rows` so the firm-wide rollup stays
-    meaningful even after a scoped filter (matches holdings/positions
-    trader-scope behavior). `stale_accounts` never contains "TOTAL" (see
-    `_hydrate_row` — the TOTAL row is skipped from `account_stale`
-    tagging, and `_stale_flag_map` only records real per-account codes),
-    so a plain intersection against `allowed_set` is sufficient — same
-    scoping treatment as rows/summary in positions_helpers._apply_trader_scope
-    and holdings._scope_and_mask_holdings.
+    RBAC Wave 1 / W6 re-verification fix (2026-12-06): the TOTAL row in
+    `resp.rows` is built by `_fetch()`/`_append_total_row` BEFORE this
+    scoping ever runs, so it is a sum over EVERY account. The previous
+    filter (`account in allowed_set or account == "TOTAL"`) kept that
+    firm-wide TOTAL verbatim — leaking every out-of-scope account's
+    cash/margin figures into a trader-scoped response. The TOTAL row is
+    now REBUILT from only the scoped per-account rows
+    (`_funds_rebuild_total_row`), matching the identical fix applied to
+    `positions_helpers._apply_trader_scope` and
+    `holdings._scope_and_mask_holdings`.
+
+    `stale_accounts` never contains "TOTAL" (see `_hydrate_row` — the
+    TOTAL row is skipped from `account_stale` tagging, and
+    `_stale_flag_map` only records real per-account codes), so a plain
+    intersection against `allowed_set` is sufficient there.
     """
+    scoped_accounts = [
+        r for r in resp.rows
+        if str(getattr(r, "account", "")).upper() in allowed_set
+        and str(getattr(r, "account", "")).upper() != "TOTAL"
+    ]
     return msgspec.structs.replace(
         resp,
-        rows=[r for r in resp.rows
-              if str(getattr(r, "account", "")).upper() in allowed_set
-              or str(getattr(r, "account", "")).upper() == "TOTAL"],
+        rows=[*scoped_accounts, _funds_rebuild_total_row(scoped_accounts)],
         stale_accounts=[a for a in resp.stale_accounts
                         if str(a).upper() in allowed_set],
     )
@@ -303,6 +354,11 @@ async def order_margin_for(
 class FundsController(Controller):
     path = "/api/funds"
 
+    # `/order-margin` is explicitly OUT of scope for RBAC Wave 1 / W6 —
+    # tracked for Wave 2 (plan's N13: "anonymous data leaks via ...
+    # order-margin"). It is left unguarded here on purpose; do not add
+    # a guard to it as a side effect of this fix without a dedicated
+    # investigation of that route's own exploit scenario.
     @get("/order-margin")
     async def get_order_margin(
         self, account: str, symbol: str, exchange: str, side: str, qty: int,
@@ -313,7 +369,13 @@ class FundsController(Controller):
             product=product, order_type=order_type, price=price,
         )
 
-    @get("/")
+    # RBAC Wave 1 / W6 fix (2026-12-06) — see PositionsController's own
+    # comment in positions.py for the full exploit/fix rationale. Unlike
+    # Positions/Holdings (single-route controllers, guarded at the
+    # controller level), FundsController also carries `/order-margin`
+    # (above) which is a Wave 2 item — this guard is route-level, scoped
+    # to `/` (get_funds) only.
+    @get("/", guards=[cap_guard("view_all_books")])
     async def get_funds(
         self, request: Request, fresh: bool = False, skip_ltp: bool = False,
     ) -> FundsResponse:

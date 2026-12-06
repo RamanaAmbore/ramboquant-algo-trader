@@ -44,6 +44,16 @@ both agree LIVE" / every other mode ([SIM]/[REPLAY]/[SHADOW]/[PAPER]/
 blank) already lives in test_sprint17_explicit_alert_mode_tag.py's
 `TestSurvivorSiteModeTagWiring` (re-run, confirmed still green,
 unmodified) — not duplicated here.
+
+audit-2/G4 amendment — "exactly ONE per agent-action dispatch event"
+above holds for the single-execution path and for row 0 of a Sprint 16
+`$row` fan-out, but NOT for row 1+ of a MULTI-row fan-out:
+`agent_engine._ae_dispatch_actions` deliberately gives each row AFTER
+the first its own fresh, independent memo, so a flag flip mid-fan-out
+(while an earlier row's `execute()` call is still mid-broker-round-
+trip) is correctly re-checked rather than reused stale. This is a
+narrower, deliberate exception — not a regression of this file's own
+fix — closed separately in `test_audit2_g4_halt_fanout_staleness.py`.
 """
 from __future__ import annotations
 

@@ -384,6 +384,81 @@ def _audit_parse_summary(body_bytes: bytes) -> Optional[str]:
     return body_bytes.decode("utf-8", errors="replace").splitlines()[0][:2048]
 
 
+# ── Response-body summary suppression (RBAC wave-1/W3) ─────────────────
+#
+# `_audit_parse_summary()`'s fallback above stores the ENTIRE response
+# body (msgspec JSON responses are single-line) whenever the body has
+# no `detail` / `message` key. A handful of mutating routes return a
+# body that IS itself a secret: a fresh JWT (impersonate /
+# stop-impersonate / change-password — none of these use `detail` or
+# `message`, they return `LoginResponse{access_token, ...}` directly),
+# a long-lived LP investor-portal token (`POST .../investor-tokens`
+# mint — `MintTokenResponse{token, portal_url, ...}`), a short-TTL MCP
+# confirm-token (`POST /api/mcp/confirm-token` and its `/api/lab`
+# legacy alias — `MintTokenResponse{token, ...}`), or raw shell stdout
+# that can itself contain `secrets.yaml`'s own contents (`POST
+# /api/admin/exec` — `ExecResponse{stdout, stderr, ...}`).
+#
+# This is DELIBERATELY a separate mechanism from `_SUPPRESS_PREFIXES`
+# (which drops the whole audit row — appropriate for traffic that
+# already has its own specialized audit trail elsewhere, e.g. login).
+# These six routes still get a normal `audit_log` row (actor, path,
+# status, category, target_type/target_id via
+# `_resolve_target_from_path()`) — only the body-derived `summary`
+# column is ever suppressed, so "who hit this route and when" is never
+# lost even though "what the response contained" now is.
+#
+# No request-body (command-string) capture is added here for
+# `/api/admin/exec` — this middleware has no existing machinery that
+# reads the ASGI `receive()` body (only `send()` is wrapped, for the
+# response), and building that from scratch is explicitly out of scope
+# for this fix. `admin.py`'s own `logger.info(f"Admin exec: {cmd!r} ...")`
+# still records the command string to the application log file (not
+# this DB-backed `audit_log` table) — a residual, not a fix.
+_SUMMARY_SUPPRESS_PREFIXES = (
+    "/api/auth/impersonate",
+    "/api/auth/stop-impersonate",
+    "/api/auth/change-password",
+    "/api/mcp/confirm-token",
+    "/api/lab/confirm-token",  # LegacyLabMcpController alias mount
+    "/api/admin/exec",
+)
+
+# `POST .../investor-tokens` mints the LP portal token. The resource
+# sits at a dynamic `/api/admin/users/{id}/investor-tokens` path, so a
+# path-prefix match would have to cover every mutation under
+# `/api/admin/users/` (role changes, user creation, ...) to reach it —
+# far too broad, and it would swallow unrelated summaries too. Matched
+# by method + exact suffix instead. `GET .../investor-tokens` (list
+# preview) is already excluded upstream by the `_MUTATING` method
+# check; `DELETE .../investor-tokens/{token_id}` (revoke, 204 no body)
+# does not end in this exact suffix, so it is unaffected.
+_SUMMARY_SUPPRESS_POST_SUFFIXES = (
+    "/investor-tokens",
+)
+
+
+def _audit_is_summary_suppressed(method: str, path: str) -> bool:
+    """True when the response body for this (method, path) must never
+    be used to build the audit row's `summary` — see
+    `_SUMMARY_SUPPRESS_PREFIXES` above.
+
+    Boundary-aware on the prefix side: a bare `str.startswith` match
+    would let the short "/api/admin/exec" prefix silently swallow the
+    unrelated, longer "/api/admin/execution/mode" and
+    "/api/admin/execution/sessions" routes (same leading characters,
+    different endpoint — confirmed against `execution.py`'s real
+    routes before this shipped)."""
+    for p in _SUMMARY_SUPPRESS_PREFIXES:
+        if path == p or path.startswith(p + "/"):
+            return True
+    if method == "POST":
+        for suffix in _SUMMARY_SUPPRESS_POST_SUFFIXES:
+            if path.endswith(suffix):
+                return True
+    return False
+
+
 def _audit_schedule_write(
     actor_user_id: Optional[int],
     actor_username: str,
@@ -457,7 +532,14 @@ class AuditMiddleware(ASGIMiddleware):
         # Litestar's own stack order. See `_audit_make_send_wrapper`'s
         # docstring for the full root cause.
         body_bytes = _audit_decode_body(body_bytes, captured.get("content_encoding"))
-        summary = _audit_parse_summary(body_bytes)
+        # W3 (RBAC wave 1) — never let a token/secret-shaped response
+        # body become the stored summary. See
+        # `_audit_is_summary_suppressed()` for the full route list and
+        # rationale. The row itself is still written below.
+        summary = (
+            None if _audit_is_summary_suppressed(method, path)
+            else _audit_parse_summary(body_bytes)
+        )
         category = _derive_category_from_path(method, path)
 
         _audit_schedule_write(

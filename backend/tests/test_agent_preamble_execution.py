@@ -474,15 +474,15 @@ class TestHasExplicitAlertStructWiring:
         update_fn = AgentController.update_agent.fn
 
         with patch("backend.api.routes.agents.async_session", session_factory):
-            await update_fn(controller, "t-agent", AgentUpdateRequest(has_explicit_alert=True))
+            await update_fn(controller, "t-agent", AgentUpdateRequest(has_explicit_alert=True), _fake_request())
         assert agent.has_explicit_alert is True
 
         with patch("backend.api.routes.agents.async_session", session_factory):
-            await update_fn(controller, "t-agent", AgentUpdateRequest(has_explicit_alert=False))
+            await update_fn(controller, "t-agent", AgentUpdateRequest(has_explicit_alert=False), _fake_request())
         assert agent.has_explicit_alert is False
 
         with patch("backend.api.routes.agents.async_session", session_factory):
-            await update_fn(controller, "t-agent", AgentUpdateRequest(name="renamed only"))
+            await update_fn(controller, "t-agent", AgentUpdateRequest(name="renamed only"), _fake_request())
         assert agent.has_explicit_alert is False, "omitted field must stay unchanged"
 
 
@@ -516,6 +516,17 @@ def _mock_session(existing=None):
     return MagicMock(return_value=cm), session
 
 
+def _fake_request(role: str = "designated"):
+    """Wave 1/W5 RBAC fix (2026-12-06) — `update_agent`/`_age_set_status`
+    now require a `request` param for the new ownership gate.
+    `designated` bypasses that gate entirely (and never issues the
+    extra owner-lookup `session.execute` call), so every test in this
+    file — none of which are about ownership — is unaffected."""
+    req = MagicMock()
+    req.state.token_payload = {"role": role}
+    return req
+
+
 @pytest.mark.asyncio
 async def test_age_set_status_resets_preamble_fired_at_on_real_activation():
     from backend.api.routes.agents import AgentController
@@ -525,7 +536,7 @@ async def test_age_set_status_resets_preamble_fired_at_on_real_activation():
     controller = AgentController.__new__(AgentController)
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await controller._age_set_status("t-agent", "active")
+        await controller._age_set_status("t-agent", "active", _fake_request())
 
     assert agent.status == "active"
     assert agent.preamble_fired_at is None, (
@@ -548,7 +559,7 @@ async def test_age_set_status_does_not_reset_when_already_active():
     controller = AgentController.__new__(AgentController)
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await controller._age_set_status("t-agent", "active")
+        await controller._age_set_status("t-agent", "active", _fake_request())
 
     assert agent.status == "active"
     assert agent.preamble_fired_at == fired_at, (
@@ -567,7 +578,7 @@ async def test_age_set_status_deactivate_does_not_touch_preamble_fired_at():
     controller = AgentController.__new__(AgentController)
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await controller._age_set_status("t-agent", "inactive")
+        await controller._age_set_status("t-agent", "inactive", _fake_request())
 
     assert agent.status == "inactive"
     assert agent.preamble_fired_at == fired_at
@@ -588,7 +599,7 @@ async def test_age_set_status_cooldown_to_active_does_not_reset_preamble_fired_a
     controller = AgentController.__new__(AgentController)
 
     with patch("backend.api.routes.agents.async_session", session_factory):
-        await controller._age_set_status("t-agent", "active")
+        await controller._age_set_status("t-agent", "active", _fake_request())
 
     assert agent.status == "active"
     assert agent.preamble_fired_at == fired_at, (

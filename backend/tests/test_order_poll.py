@@ -398,6 +398,10 @@ class TestTaskOrderPoll:
                  return_value=_db_session(fresh_row),
              ), \
              patch("backend.api.routes.orders._subscribe_filled_pairs", new=AsyncMock()), \
+             patch(
+                 "backend.api.routes.orders_place._opp_retry_halt_deferred_tp_arms_once",
+                 new=AsyncMock(return_value=0),
+             ), \
              patch.object(op_mod, "logger") as mock_log:
             with pytest.raises(asyncio.CancelledError):
                 await op_mod._task_order_poll()
@@ -428,6 +432,10 @@ class TestTaskOrderPoll:
              patch.object(
                  op_mod, "_order_poll_candidate_rows",
                  new=AsyncMock(return_value=[]),
+             ), \
+             patch(
+                 "backend.api.routes.orders_place._opp_retry_halt_deferred_tp_arms_once",
+                 new=AsyncMock(return_value=0),
              ), \
              patch.object(op_mod, "logger") as mock_log:
             with pytest.raises(asyncio.CancelledError):
@@ -467,6 +475,10 @@ class TestTaskOrderPoll:
              patch(
                  "backend.api.routes.orders_helpers.get_broker_order_truth",
                  new=AsyncMock(return_value=truth),
+             ), \
+             patch(
+                 "backend.api.routes.orders_place._opp_retry_halt_deferred_tp_arms_once",
+                 new=AsyncMock(return_value=0),
              ), \
              patch.object(op_mod, "logger") as mock_log:
             with pytest.raises(asyncio.CancelledError):

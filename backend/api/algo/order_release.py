@@ -201,6 +201,55 @@ async def _resolve_resumed_chase_agent_id(row_agent_id: "int | None") -> "int | 
     return None if (manual_aid is not None and row_agent_id == manual_aid) else row_agent_id
 
 
+async def _verify_close_still_valid_with_net(
+    account: str, symbol: str, exchange: str, side: str, remaining_qty: int,
+) -> tuple[bool, str, "int | None"]:
+    """Shared position lookup backing `_verify_close_still_valid()`, plus
+    the observed NET quantity so a caller can tell "the position is
+    genuinely flat" apart from "the position no longer supports this
+    close for some other reason (wrong sign, stale/unreliable data)".
+
+    G2 fix (audit-2, 2026-12): added so
+    `_verify_stuck_open_resume()` (below) can distinguish a flat position
+    (auto-resolve) from any other mismatch (refuse and alert) without a
+    second, independent broker round-trip or a second copy of this sign
+    + magnitude rule. `_verify_close_still_valid()` is now a thin wrapper
+    around this function and its own (bool, str) contract — including its
+    exact reason strings — is unchanged; see that function's docstring
+    for the full rationale this helper implements.
+
+    @returns (ok, reason, net). `net` is `None` whenever no fresh net
+    quantity was actually observed — the vacuous `remaining_qty <= 0`
+    short-circuit (nothing was fetched) and the two fail-closed branches
+    (fetch exception, stale/unreliable data) all return `None` here, so a
+    caller can never read a provisional/fabricated net value off a
+    degraded read. Only a confirmed-fresh read ever sets a real `net`
+    value, matching the fail-closed comment on `_release_verify_position`
+    above ("a genuinely-stale '0' can never masquerade as settled").
+    """
+    if remaining_qty <= 0:
+        return True, "nothing remaining to close", None
+    try:
+        from backend.brokers import broker_apis
+        pos_dfs = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: broker_apis.fetch_positions(account=account))
+    except Exception as e:
+        return False, f"position check failed: {e}", None
+    if _positions_data_unreliable(pos_dfs):
+        return False, "position check failed: positions data stale or unavailable", None
+    positions = {"net": _positions_net_rows_from_dfs(pos_dfs)}
+    net = _find_net_qty(positions, symbol, exchange)
+    side_upper = (side or "").upper()
+    if side_upper == "SELL" and net > 0 and remaining_qty <= net:
+        return True, "ok", net
+    if side_upper == "BUY" and net < 0 and remaining_qty <= abs(net):
+        return True, "ok", net
+    return False, (
+        f"position no longer supports close: net={net}, "
+        f"remaining={remaining_qty}, side={side_upper}"
+    ), net
+
+
 async def _verify_close_still_valid(
     account: str, symbol: str, exchange: str, side: str, remaining_qty: int,
 ) -> tuple[bool, str]:
@@ -233,28 +282,17 @@ async def _verify_close_still_valid(
 
     @returns (ok, reason). `remaining_qty <= 0` (fully filled already,
     nothing left to resume) is vacuously True.
+
+    G2 fix (audit-2, 2026-12): now a thin wrapper around
+    `_verify_close_still_valid_with_net()` — this function's own (bool,
+    str) contract, including every reason string, is byte-for-byte
+    unchanged; only the implementation moved so the stuck-OPEN deferred
+    retry below can also read the observed net quantity.
     """
-    if remaining_qty <= 0:
-        return True, "nothing remaining to close"
-    try:
-        from backend.brokers import broker_apis
-        pos_dfs = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: broker_apis.fetch_positions(account=account))
-    except Exception as e:
-        return False, f"position check failed: {e}"
-    if _positions_data_unreliable(pos_dfs):
-        return False, "position check failed: positions data stale or unavailable"
-    positions = {"net": _positions_net_rows_from_dfs(pos_dfs)}
-    net = _find_net_qty(positions, symbol, exchange)
-    side_upper = (side or "").upper()
-    if side_upper == "SELL" and net > 0 and remaining_qty <= net:
-        return True, "ok"
-    if side_upper == "BUY" and net < 0 and remaining_qty <= abs(net):
-        return True, "ok"
-    return False, (
-        f"position no longer supports close: net={net}, "
-        f"remaining={remaining_qty}, side={side_upper}"
+    ok, reason, _net = await _verify_close_still_valid_with_net(
+        account, symbol, exchange, side, remaining_qty,
     )
+    return ok, reason
 
 
 async def _release_settle_flat(s, row, order_id: int, actor: str) -> dict:
@@ -298,6 +336,147 @@ async def _release_settle_flat(s, row, order_id: int, actor: str) -> dict:
         "ok": False, "status": "CANCELLED",
         "reason": "position already flat/settled — hold resolved",
     }
+
+
+async def _stuck_open_pre_resume_alert(
+    row_id: int, account: str, symbol: str, exchange: str, side: str,
+    remaining: int, error: str,
+) -> None:
+    """Fire one `send_order_failure_alert` for a stuck-OPEN deferred-retry
+    pre-resume check outcome (flat auto-resolve or a refused resume).
+    Factored out of `_verify_stuck_open_resume()` to keep that function's
+    own branching simple for the CC gate. Swallows its own failure — an
+    alerting hiccup must never be mistaken for the underlying check's own
+    outcome, which has already been decided and (for the flat case)
+    already committed by the time this runs.
+    """
+    try:
+        from backend.shared.helpers.alert_utils import send_order_failure_alert
+        send_order_failure_alert(
+            account=account, symbol=symbol, exchange=exchange,
+            side=side, qty=remaining, mode="live",
+            source="auto-release-stuck-open",
+            error=error, bypass_gates=True,
+        )
+    except Exception as alert_exc:
+        logger.warning(
+            "[RELEASE] stuck-OPEN order %s: pre-resume-check alert itself "
+            "failed: %s", row_id, alert_exc,
+        )
+
+
+async def _verify_stuck_open_resume(row_id: int, actor: str) -> str:
+    """Re-verify a stuck-OPEN row's claimed close-intent against the
+    broker's CURRENT position immediately before the deferred stuck-OPEN
+    retry sweep resumes its chase (G2 fix, audit-2, 2026-12).
+
+    The residual this closes: `_chase_released()` (via
+    `background.py:_stuck_open_retry_chase()`) used to go straight to
+    `chase_order(..., intent="close")` with the row's own already-
+    persisted quantity and NO fresh position check at all — a
+    PRE-EXISTING gap also present in `release_held_order()`'s own
+    IMMEDIATE path, but one G1's own HALT fix widened materially for
+    THIS deferred path: a stuck-OPEN row can now sit unresolved for the
+    full duration of a HALT episode (potentially hours), a process
+    restart, or simply several sweep passes, before this retry ever
+    fires — during which the live position can genuinely change
+    underneath it (e.g. an operator halts live trading, then flattens or
+    reverses the position directly in the broker's own app, then lifts
+    HALT). `release_held_order()`'s own immediate fire-and-forget call
+    is NOT widened the same way — it fires within seconds of a position
+    check `_release_verify_position()` already ran moments earlier — so
+    it is deliberately left untouched; see that call site for the
+    narrower, already-covered exposure.
+
+    Reuses `_verify_close_still_valid_with_net()` — the SAME sign +
+    magnitude + fail-closed-on-stale-data rule `release_repeated_
+    rejection_hold()` already applies to this exact "resume a close-
+    intent chase after sitting held/stuck for a while" shape — rather
+    than reimplementing it. The one addition over `_verify_close_still_
+    valid()`'s own (bool, str) contract: this function also reads the
+    observed NET quantity, so a position confirmed genuinely flat
+    (net == 0, from a FRESH read — never a stale/unreliable one) can be
+    auto-resolved via `_release_settle_flat()` — the identical
+    auto-resolve `release_held_order()`'s own `_release_verify_position()`
+    already uses for the identical "nothing left to close" shape —
+    instead of being refused forever as an unexplained mismatch.
+
+    Returns one of:
+      - `"ok"`: the close is still valid. The caller should proceed to
+        `_chase_released()` exactly as before this fix.
+      - `"flat"`: the position was confirmed genuinely flat on a fresh
+        read. The row has already been auto-resolved to CANCELLED (via
+        `_release_settle_flat()`, committed) and ONE alert has already
+        been sent. The caller must NOT call `_chase_released()`.
+      - `"fail"`: the position check itself failed (stale/unreliable
+        data, a fetch exception), or a fresh read shows the position no
+        longer supports this close for a reason OTHER than being flat
+        (wrong sign, insufficient remaining magnitude). ONE alert has
+        already been sent; the row is left exactly as found (still
+        OPEN, unresolved) for manual review. The caller must NOT call
+        `_chase_released()`.
+      - `"skip"`: a benign race — the row is no longer `status == "OPEN"`
+        with an empty `broker_order_id`, or a real chase is already
+        active for it, by the time this ran (someone/something else
+        already acted on it between the sweep's own SELECT and this
+        re-check). No alert, no mutation. The caller must NOT call
+        `_chase_released()`.
+
+    Re-selects the row with `.with_for_update()` — the same lock-then-
+    re-check convention every other release function in this module
+    uses — so a concurrent chase or reconcile that just picked the row
+    up cannot be raced into a CANCEL by the flat-auto-resolve branch.
+    """
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    from sqlalchemy import select
+    from backend.api.algo.chase import is_chase_active
+
+    async with async_session() as s:
+        row = (await s.execute(select(AlgoOrder).where(AlgoOrder.id == row_id)
+                               .with_for_update())).scalar_one_or_none()
+        if row is None or row.status != "OPEN" or bool(row.broker_order_id) \
+                or is_chase_active(row_id):
+            logger.info(
+                "[RELEASE] stuck-OPEN order %s: no longer eligible for the "
+                "deferred-retry pre-resume check (status=%s) — someone "
+                "else already acted on it; skipping this retry",
+                row_id, getattr(row, "status", "<missing>"),
+            )
+            return "skip"
+
+        account, symbol, exchange = row.account, row.symbol, row.exchange
+        side = row.transaction_type
+        remaining = int(row.quantity) - int(row.filled_quantity or 0)
+        ok, reason, net = await _verify_close_still_valid_with_net(
+            account, symbol, exchange, side, remaining,
+        )
+        if ok:
+            return "ok"
+
+        if net == 0:
+            await _release_settle_flat(s, row, row_id, actor)
+            verdict = "flat"
+            error = (
+                f"stuck-OPEN order {row_id} auto-resolved on deferred "
+                f"retry: position was already flat/settled before the "
+                f"close could be resumed — nothing to close"
+            )
+        else:
+            logger.warning(
+                "[RELEASE] stuck-OPEN order %s: refusing deferred-retry "
+                "resume — %s", row_id, reason,
+            )
+            verdict = "fail"
+            error = (
+                f"stuck-OPEN order {row_id}: refused to resume close-"
+                f"intent chase on deferred retry — {reason}"
+            )
+
+    await _stuck_open_pre_resume_alert(
+        row_id, account, symbol, exchange, side, remaining, error,
+    )
+    return verdict
 
 
 async def _release_verify_position(s, row, order_id: int, actor: str) -> "dict | None":
@@ -468,9 +647,64 @@ async def release_held_order(order_id: int, actor: str) -> dict:
     return {"ok": True, "reason": "released; chasing", "status": "OPEN"}
 
 
+async def _release_chase_halt_blocks(row_id: int) -> bool:
+    """Fresh HALT read-through for `_chase_released()`'s own broker-facing
+    call, same `is_prod_branch()` + `get_bool_fresh()` convention
+    `release_held_order()`/`release_repeated_rejection_hold()` already use
+    above. Factored into its own function (kept tiny on purpose, for the
+    cyclomatic-complexity gate) so `_chase_released()`'s own branching
+    stays easy to read.
+
+    G1 fix (audit-2, 2026-12): `_recover_stuck_open_agent_close_rows()`
+    (`backend/api/background.py`) calls `_chase_released()` DIRECTLY — it
+    never goes through either of the two higher-level functions above, so
+    their own HALT checks never ran for that sibling retry path. Gating
+    HERE, inside the one function BOTH live callers of `_chase_released()`
+    converge on (`release_held_order()` via its
+    `asyncio.create_task(_chase_released(...))`, and the stuck-OPEN sweep
+    directly), closes the gap for both of those paths and is future-proof
+    against any later caller of `_chase_released()` too.
+
+    (`release_repeated_rejection_hold()` spawns the sibling
+    `_resume_chase_after_hold()` instead — a DIFFERENT function — and
+    already has its own HALT check at its own entry point with no known
+    direct-call bypass, so it is out of this fix's scope; see
+    `_resume_chase_after_hold()`'s OWN docstring for that function's
+    explicit scope note.)
+
+    Returns True (and logs once) when HALT is on, prod branch only; False
+    otherwise, including on a non-prod branch (which never even reads the
+    flag, matching every other HALT check in this module).
+    """
+    from backend.shared.helpers.utils import is_prod_branch
+    if not is_prod_branch():
+        return False
+    from backend.shared.helpers.settings import get_bool_fresh
+    if not await get_bool_fresh("execution.halt_live_trading", False):
+        return False
+    logger.info(
+        f"[HALT] order {row_id}: release-chase refused — halt_live_trading "
+        f"is on (row left exactly as the caller found it; the stuck-OPEN "
+        f"sweep retries it again once halt lifts)"
+    )
+    return True
+
+
 async def _chase_released(row_id, account, symbol, exchange, side, qty, product,
                           level: str = "med", agent_id: "int | None" = None,
-                          rejection_hold_eligible: bool = False) -> None:
+                          rejection_hold_eligible: bool = False) -> "str | None":
+    """Resume/place the chase for a released close-intent row.
+
+    Returns `"halt_blocked"` when HALT refused the broker-facing call
+    (G1 fix, audit-2, 2026-12) so a caller that cares — currently only
+    `background.py:_recover_stuck_open_agent_close_rows()`'s own wrapper —
+    can tell "refused by halt, retry me again later" apart from "genuinely
+    attempted" (including a swallowed `chase_order()` exception, which
+    still returns `None` — unchanged prior behaviour: this function never
+    raises out to its caller either way). `release_held_order()` fires this
+    as a bare fire-and-forget task and does not read the return value,
+    which is unaffected by this change.
+    """
     from backend.api.algo.chase import chase_order, _ch_mark_chase_inactive
     from backend.api.routes.orders_helpers import _live_chase_config
     # P1 fix (2026-10): was a hardcoded MED tuple regardless of `level` —
@@ -501,6 +735,15 @@ async def _chase_released(row_id, account, symbol, exchange, side, qty, product,
                 f"it occurs: {e}"
             )
     try:
+        # G1 fix (audit-2, 2026-12): the fresh HALT check sits INSIDE this
+        # try, right before the broker-facing chase_order() call, so the
+        # `finally` below still releases `release_held_order()`'s
+        # pre-emptive active-chase mark on the halt-blocked path exactly
+        # as it would on a normal or failed attempt — see
+        # `_release_chase_halt_blocks()`'s own docstring for why this must
+        # never sit above the try/finally.
+        if await _release_chase_halt_blocks(row_id):
+            return "halt_blocked"
         await chase_order(account=account, symbol=symbol, transaction_type=side,
                           quantity=qty, cfg=cfg, algo_order_id=row_id,
                           agent_id=agent_id)
@@ -521,7 +764,11 @@ async def _chase_released(row_id, account, symbol, exchange, side, qty, product,
         # caller of this function (`background.py:_recover_stuck_open_
         # agent_close_rows`, which does not pre-mark) — `_ch_mark_chase_
         # inactive` on a key with no prior mark is a documented no-op.
+        # This release must run on the halt-blocked early return too —
+        # which is exactly why that check sits inside this try, not above
+        # it (see the G1 comment above).
         _ch_mark_chase_inactive(row_id)
+    return None
 
 
 async def release_repeated_rejection_hold(order_id: int, actor: str) -> dict:
@@ -661,6 +908,17 @@ async def _resume_chase_after_hold(
     row_id, account, symbol, exchange, side, qty, product, intent, already_filled,
     level: str = "med", agent_id: "int | None" = None,
 ) -> None:
+    """G1 scope note (audit-2, 2026-12): unlike `_chase_released()` above,
+    this function has no fresh HALT check of its own — it relies entirely
+    on `release_repeated_rejection_hold()`'s own HALT check at ITS entry
+    point (before this task is ever created), since there is no confirmed
+    sibling path that calls `_resume_chase_after_hold()` directly the way
+    `background.py:_recover_stuck_open_agent_close_rows()` calls
+    `_chase_released()` directly. G1 is scoped to that one confirmed bug.
+    If a future caller ever invokes this function directly (bypassing
+    `release_repeated_rejection_hold()`), it would need its own HALT gate
+    too — not covered here.
+    """
     from backend.api.algo.chase import chase_order, _ch_mark_chase_inactive
     from backend.api.routes.orders_helpers import _live_chase_config
     # P1 fix (2026-10): was a hardcoded MED tuple regardless of `level` —

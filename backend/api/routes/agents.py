@@ -22,9 +22,12 @@ from litestar import Controller, Request, delete, get, post, put
 from litestar.exceptions import HTTPException
 from sqlalchemy import select
 
-from backend.api.rbac import cap_guard, require_capability
+from backend.api.rbac import (
+    cap_guard, cap_guard_any, has_cap, normalise_role,
+    require_any_capability, require_capability, resolve_role_from_connection,
+)
 from backend.api.database import async_session
-from backend.api.models import Agent, AgentEvent
+from backend.api.models import Agent, AgentEvent, User
 from backend.api.routes.alerts import VALID_ALERT_MODES, agent_event_mode_filter_expr
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -163,6 +166,14 @@ class AgentInfo(msgspec.Struct):
     # column, never round-tripped from a client payload — same contract
     # as `resolved_channels` above.
     is_builtin_event:      bool       = False
+    # Wave 1/W5 RBAC fix (2026-12-06) — read-only display of
+    # `Agent.owner_user_id`. `None` for every builtin agent and every
+    # `designated`-authored agent; the creating trader's own `User.id`
+    # for a trader-authored one. Never round-tripped from a client
+    # payload — there is no `owner_user_id` field on
+    # `AgentCreateRequest`/`AgentUpdateRequest`; ownership is resolved
+    # server-side only (see `create_agent` / `_age_check_mutation_auth`).
+    owner_user_id:         int | None = None
 
 
 class AgentCreateRequest(msgspec.Struct):
@@ -746,6 +757,112 @@ def _is_builtin_seeded_event_agent(a: Agent) -> bool:
     return getattr(a, "slug", None) in {spec["slug"] for spec in SEEDED_AGENTS}
 
 
+def _age_is_builtin_agent(a: Agent) -> bool:
+    """True for ANY built-in agent, whatever its `kind` — the union of
+    `Agent.is_system` (`kind='cycle'` BUILTIN_AGENTS rows, plus the
+    now-inert bracket/template rows mirrored from the retired
+    `OrderTemplate` table) and `_is_builtin_seeded_event_agent` (the 23
+    code-seeded `kind='event'` rows, which never set `is_system`).
+
+    Used ONLY by the ownership gate below (`_age_check_mutation_auth`)
+    as a defense-in-depth check — a plain `trader` must never be able
+    to mutate a built-in agent regardless of what `owner_user_id`
+    happens to hold (it should always be NULL for a builtin row by
+    construction, but this check doesn't rely on that staying true).
+    This is DELIBERATELY the same `agent.is_system or
+    _is_builtin_seeded_event_agent(agent)` expression `delete_agent`
+    already used before this fix — reused here, not reinvented, so the
+    two call sites can never disagree on what counts as "built-in"."""
+    return bool(getattr(a, "is_system", False)) or _is_builtin_seeded_event_agent(a)
+
+
+async def _age_resolve_actor_user_id(session, request: Request) -> int | None:
+    """Resolve the calling user's `User.id` from the JWT `sub` claim
+    stamped on `request.state.token_payload`. Returns `None` for an
+    anonymous/demo caller (no payload) or a `sub` that no longer
+    resolves to a real `User` row. Mirrors
+    `strategies.py:_strat_check_update_auth`'s identical lookup —
+    reused by pattern, not by import, since that function is private to
+    its own module and this one needs to run inside an ALREADY-OPEN
+    session (the caller's own `async with async_session()` block, same
+    transaction as the mutation it's gating)."""
+    payload = getattr(request.state, "token_payload", None) or {}
+    username = str(payload.get("sub") or "").strip()
+    if not username:
+        return None
+    return (await session.execute(
+        select(User.id).where(User.username == username)
+    )).scalar_one_or_none()
+
+
+async def _age_check_mutation_auth(
+    session, request: Request, agent: Agent, *, allow_disable_any: bool = False,
+) -> None:
+    """Ownership + capability gate for a single agent mutation — the
+    Wave 1/W5 RBAC fix (2026-12-06). Call this AFTER fetching `agent`
+    and BEFORE mutating it, inside the same session/transaction, from
+    every one of `update_agent` / `activate_agent` / `deactivate_agent`
+    / `delete_agent` (REST) and their MCP equivalents
+    (`lab.py:_res_flip_agent_status_db` / `_res_apply_agent_update_db`).
+
+    Raises `HTTPException(403)` (matching this codebase's existing
+    ownership-refusal convention — see `strategies.py:
+    _strat_check_update_auth`) when the caller is not authorized.
+
+    Resolution order:
+      1. `designated` bypasses every check below — full matrix access,
+         same as every other `manage_own_agents`-gated route.
+      2. `allow_disable_any=True` (deactivate_agent ONLY) additionally
+         bypasses every check below for a caller holding
+         `disable_any_agent` (today: `risk`, in addition to
+         `designated` already covered by step 1) — Part 2 of the Wave
+         1/W5 fix. This is the ONE path that lets `risk` touch an agent
+         it doesn't own, or a built-in one, and it is intentionally
+         narrower than step 1: it is never consulted for update/
+         activate/delete, only for deactivate.
+      3. A built-in agent (`_age_is_builtin_agent`) refuses EVERY
+         remaining caller (i.e. every plain `trader`) — regardless of
+         `owner_user_id`. A builtin should never carry a non-NULL
+         owner in the first place, but this check does not depend on
+         that staying true.
+      4. Any other, non-`trader` caller that reaches this point is
+         refused outright — defensive: today the only roles that can
+         even reach this function are `designated`/`trader` (via
+         `manage_own_agents`) or, for deactivate, additionally `risk`
+         (via `disable_any_agent`, already handled by step 2) — but a
+         future cap-matrix edit must not silently fall through to the
+         ownership check below for some OTHER role that was never meant
+         to have agent-mutation rights at all.
+      5. A `trader` may act only on an agent whose `owner_user_id`
+         equals their own resolved `User.id`. An unowned (`NULL`) row
+         is refused — the same outcome as a row owned by a DIFFERENT
+         trader. See `Agent.owner_user_id`'s own model-column comment
+         and `database.py:_migrate_agents_owner_user_id`'s docstring
+         for why NULL was deliberately chosen to mean "not this
+         trader's", not "any trader's".
+    """
+    role = normalise_role(resolve_role_from_connection(request))
+    if role == "designated":
+        return
+    if allow_disable_any and has_cap(role, "disable_any_agent"):
+        return
+    if _age_is_builtin_agent(agent):
+        raise HTTPException(
+            status_code=403,
+            detail="Cannot modify a built-in agent. Ask a designated "
+                   "partner, or use risk's deactivate-any capability.",
+        )
+    if role != "trader":
+        raise HTTPException(status_code=403, detail="Not authorized to modify this agent.")
+    actor_id = await _age_resolve_actor_user_id(session, request)
+    if actor_id is None or getattr(agent, "owner_user_id", None) != actor_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only modify agents you own. Ask a designated "
+                   "partner to reassign ownership, or use an agent you own.",
+        )
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # `agent ai refine` channel-fork guard (2026-10 routing-tree activation
 # plan, Step 2 / council risk 2). `_cmd_ai_refine` genuinely writes
@@ -1094,6 +1211,7 @@ def _agent_to_info(a: Agent) -> AgentInfo:
         has_explicit_alert=bool(getattr(a, "has_explicit_alert", False)),
         resolved_channels=_event_agent_resolved_channels(a),
         is_builtin_event=_is_builtin_seeded_event_agent(a),
+        owner_user_id=getattr(a, "owner_user_id", None),
     )
 
 
@@ -1145,12 +1263,19 @@ def _age_apply_kv_to_conditions(conditions: dict, key: str, val: str) -> None:
 
 def _age_build_ai_agent_row(
     slug: str, prompt: str, draft: dict, why_summary: str,
+    owner_user_id: int | None = None,
 ) -> "Agent":
     """Build an Agent ORM row from an AI-generated draft dict.
 
     All `draft.get(key) or default` defaulting lives here so that
     _cmd_ai_create doesn't accumulate one CC point per `or` expression.
-    Extracted from _cmd_ai_create to reduce CC there."""
+    Extracted from _cmd_ai_create to reduce CC there.
+
+    `owner_user_id` (Wave 1/W5 RBAC fix, 2026-12-06) — same semantic as
+    `create_agent`'s own owner stamp: non-None only when the authoring
+    caller is a `trader`, so they can later activate/edit/delete their
+    own AI-drafted agent. Default `None` keeps every existing test call
+    site (which predates ownership entirely) unchanged."""
     return Agent(
         slug=slug,
         name=draft.get("name") or "AI agent",
@@ -1166,6 +1291,7 @@ def _age_build_ai_agent_row(
         lifespan_type=draft.get("lifespan_type") or "one_shot",
         trade_mode="paper",
         status="inactive",
+        owner_user_id=owner_user_id,
     )
 
 
@@ -1523,8 +1649,21 @@ class AgentController(Controller):
         return _agent_to_info(agent)
 
     @post("/", guards=[cap_guard("manage_own_agents")])
-    async def create_agent(self, data: AgentCreateRequest) -> dict:
+    async def create_agent(self, data: AgentCreateRequest, request: Request) -> dict:
         async with async_session() as session:
+            # Wave 1/W5 RBAC fix (2026-12-06) — a `trader`-created agent
+            # is owned by that trader going forward, so the ownership
+            # gate on update/activate/deactivate/delete has something
+            # real to check. A `designated`-created agent is left
+            # unowned (`None`) — `designated` already bypasses the
+            # ownership gate entirely, so stamping an owner here would
+            # be meaningless and could only ever confuse a later
+            # ownership decision.
+            owner_role = normalise_role(resolve_role_from_connection(request))
+            owner_user_id = (
+                await _age_resolve_actor_user_id(session, request)
+                if owner_role == "trader" else None
+            )
             existing = await session.execute(select(Agent).where(Agent.slug == data.slug))
             if existing.scalar_one_or_none():
                 raise HTTPException(status_code=409, detail=f"Agent '{data.slug}' already exists")
@@ -1574,6 +1713,7 @@ class AgentController(Controller):
                 given=list(data.given or []),
                 preamble=list(data.preamble or []),
                 has_explicit_alert=bool(data.has_explicit_alert),
+                owner_user_id=owner_user_id,
             )
             session.add(agent)
             await session.commit()
@@ -1653,12 +1793,16 @@ class AgentController(Controller):
         # `agent_engine.py` is unchanged).
 
     @put("/{slug:str}", guards=[cap_guard("manage_own_agents")])
-    async def update_agent(self, slug: str, data: AgentUpdateRequest) -> dict:
+    async def update_agent(self, slug: str, data: AgentUpdateRequest, request: Request) -> dict:
         async with async_session() as session:
             result = await session.execute(select(Agent).where(Agent.slug == slug))
             agent = result.scalar_one_or_none()
             if not agent:
                 raise HTTPException(status_code=404, detail=f"Agent '{slug}' not found")
+            # Wave 1/W5 RBAC fix (2026-12-06) — ownership gate, BEFORE
+            # any field is touched. See `_age_check_mutation_auth`'s own
+            # docstring.
+            await _age_check_mutation_auth(session, request, agent)
             self._age_guard_update_kind_and_content(agent, data)
             for field in ('name', 'long_name', 'description', 'conditions',
                           'events', 'actions', 'scope', 'schedule',
@@ -1725,7 +1869,10 @@ class AgentController(Controller):
         logger.info(f"Agent updated: {slug}")
         return {"detail": f"Agent '{slug}' updated"}
 
-    async def _age_set_status(self, slug: str, status: str) -> dict:
+    async def _age_set_status(
+        self, slug: str, status: str, request: Request,
+        *, allow_disable_any: bool = False,
+    ) -> dict:
         """Shared body for activate/deactivate — extracted so `/interpret`
         can call the plain function directly instead of invoking the
         `@put`-decorated route handler as if it were one (2026-09-27 audit
@@ -1733,12 +1880,24 @@ class AgentController(Controller):
         call the underlying async function at all — Litestar wraps a
         decorated method into a route-handler descriptor, and awaiting
         THAT object raises `TypeError: 'put' object can't be awaited`,
-        so activate/deactivate via the terminal always threw)."""
+        so activate/deactivate via the terminal always threw).
+
+        `allow_disable_any` (Wave 1/W5 Part 2, 2026-12-06) — set True
+        ONLY by the deactivate path (REST `deactivate_agent` and
+        `/interpret agent deactivate`), never by activate. Threaded into
+        `_age_check_mutation_auth`, which is what actually lets `risk`
+        deactivate an agent it doesn't own."""
         async with async_session() as session:
             result = await session.execute(select(Agent).where(Agent.slug == slug))
             agent = result.scalar_one_or_none()
             if not agent:
                 raise HTTPException(status_code=404, detail=f"Agent '{slug}' not found")
+            # Wave 1/W5 RBAC fix (2026-12-06) — ownership (or, for
+            # deactivate, `disable_any_agent`) gate, BEFORE any field is
+            # touched.
+            await _age_check_mutation_auth(
+                session, request, agent, allow_disable_any=allow_disable_any,
+            )
             # Grammar-unification plan (2026-10) — a genuine
             # inactive/paused -> active transition re-arms this agent's
             # once-per-activation preamble entries (order/close_position/
@@ -1771,20 +1930,38 @@ class AgentController(Controller):
         return {"detail": f"Agent '{slug}' {'activated' if status == 'active' else 'deactivated'}"}
 
     @put("/{slug:str}/activate", status_code=200, guards=[cap_guard("manage_own_agents")])
-    async def activate_agent(self, slug: str) -> dict:
-        return await self._age_set_status(slug, "active")
+    async def activate_agent(self, slug: str, request: Request) -> dict:
+        return await self._age_set_status(slug, "active", request)
 
-    @put("/{slug:str}/deactivate", status_code=200, guards=[cap_guard("manage_own_agents")])
-    async def deactivate_agent(self, slug: str) -> dict:
-        return await self._age_set_status(slug, "inactive")
+    # Wave 1/W5 RBAC fix, Part 2 (2026-12-06) — `cap_guard_any` (OR
+    # semantics), not `cap_guard`: this route must admit a caller
+    # holding EITHER `manage_own_agents` (designated/trader — the
+    # existing own-agent path, now ownership-checked inside
+    # `_age_set_status`) OR `disable_any_agent` (risk/designated — the
+    # new "kill ANY agent" path). `risk` holds only the latter, so a
+    # plain `cap_guard("manage_own_agents")` would 403 it before this
+    # handler ever ran.
+    @put("/{slug:str}/deactivate", status_code=200,
+         guards=[cap_guard_any("manage_own_agents", "disable_any_agent")])
+    async def deactivate_agent(self, slug: str, request: Request) -> dict:
+        return await self._age_set_status(slug, "inactive", request, allow_disable_any=True)
 
     @delete("/{slug:str}", status_code=200, guards=[cap_guard("manage_own_agents")])
-    async def delete_agent(self, slug: str) -> dict:
+    async def delete_agent(self, slug: str, request: Request) -> dict:
         async with async_session() as session:
             result = await session.execute(select(Agent).where(Agent.slug == slug))
             agent = result.scalar_one_or_none()
             if not agent:
                 raise HTTPException(status_code=404, detail=f"Agent '{slug}' not found")
+            # Wave 1/W5 RBAC fix (2026-12-06) — ownership gate for a
+            # `trader` (and, via `_age_is_builtin_agent`, a built-in
+            # refusal that also covers a `trader` here). Runs BEFORE the
+            # pre-existing unconditional builtin-delete block below,
+            # which stays unconditional ON PURPOSE: nobody — not even
+            # `designated` — may ever delete a built-in agent. That is a
+            # stronger, orthogonal rule to ownership and must not be
+            # weakened by this fix.
+            await _age_check_mutation_auth(session, request, agent)
             if agent.is_system or _is_builtin_seeded_event_agent(agent):
                 raise HTTPException(status_code=403, detail="Cannot delete system agent")
             deleted_kind = agent.kind
@@ -1958,30 +2135,41 @@ class AgentController(Controller):
         ]
 
     async def _age_dispatch_slug_cmd(
-        self, action: str, parts: list[str],
+        self, action: str, parts: list[str], request: Request,
     ) -> InterpretResponse | None:
         """Handle the five slug-argument sub-commands: status, activate,
         deactivate, events, config, fire.  Caller guarantees len(parts) > 2.
-        Returns None when action doesn't match any slug command."""
+        Returns None when action doesn't match any slug command.
+
+        Wave 1/W5 RBAC fix (2026-12-06) — `request` is threaded through
+        so `activate`/`deactivate`/`config` can run the SAME ownership
+        gate (`_age_check_mutation_auth`, via `_age_set_status` /
+        `_cmd_config`) the REST routes run. `status`/`events` are
+        read-only. `fire` is deliberately left ungated here: it never
+        persists an agent row (it runs `run_cycle` with `force_paper=
+        True`, which resolves to paper on dev and halt on prod — see
+        `_cmd_fire`'s own docstring), so it has no mutation for this
+        gate to protect and is a lower-severity residual, not fixed in
+        this pass."""
         slug = parts[2]
         if action == "status":
             return await self._cmd_status(slug)
         if action == "activate":
-            await self._age_set_status(slug, "active")
+            await self._age_set_status(slug, "active", request)
             return InterpretResponse(output=f"Agent '{slug}' activated")
         if action == "deactivate":
-            await self._age_set_status(slug, "inactive")
+            await self._age_set_status(slug, "inactive", request, allow_disable_any=True)
             return InterpretResponse(output=f"Agent '{slug}' deactivated")
         if action == "events":
             return await self._cmd_events(slug)
         if action == "config":
-            return await self._cmd_config(parts[2:])
+            return await self._cmd_config(parts[2:], request)
         if action == "fire":
             return await self._cmd_fire(slug)
         return None
 
     async def _age_interpret_dispatch(
-        self, action: str, parts: list[str], raw: str,
+        self, action: str, parts: list[str], raw: str, request: Request,
     ) -> InterpretResponse | None:
         """Route a parsed agent command to its handler.
 
@@ -1990,11 +2178,11 @@ class AgentController(Controller):
         if action == "list":
             return await self._cmd_list()
         if action == "ai":
-            return await self._dispatch_ai_command(parts, raw)
+            return await self._dispatch_ai_command(parts, raw, request)
         if action == "help":
             return InterpretResponse(output=self._help_text())
         if len(parts) > 2:
-            result = await self._age_dispatch_slug_cmd(action, parts)
+            result = await self._age_dispatch_slug_cmd(action, parts, request)
             if result is not None:
                 return result
         return None
@@ -2026,10 +2214,19 @@ class AgentController(Controller):
                 output="Usage: agent <command> [args]", success=False,
             )
         action = parts[1].lower() if len(parts) > 1 else "help"
-        if action in self._MUTATING_INTERPRET_ACTIONS:
+        # Wave 1/W5 RBAC fix, Part 2 (2026-12-06) — `deactivate` is the
+        # ONE mutating action `risk` may also reach (via
+        # `disable_any_agent`), matching the REST route's
+        # `cap_guard_any`. Every other mutating action keeps the plain
+        # `manage_own_agents`-only check it already had.
+        if action == "deactivate":
+            await require_any_capability(
+                request, ("manage_own_agents", "disable_any_agent"),
+            )
+        elif action in self._MUTATING_INTERPRET_ACTIONS:
             await require_capability(request, "manage_own_agents")
         result = await self._age_interpret_dispatch(
-            action, parts, data.command.strip()
+            action, parts, data.command.strip(), request,
         )
         if result is not None:
             return result
@@ -2039,7 +2236,7 @@ class AgentController(Controller):
         )
 
     async def _dispatch_ai_command(
-        self, parts: list[str], raw: str,
+        self, parts: list[str], raw: str, request: Request,
     ) -> InterpretResponse:
         """Route `agent ai create ...` / `agent ai refine <slug> ...` to
         the create + refine handlers respectively. Common quote-strip
@@ -2059,7 +2256,7 @@ class AgentController(Controller):
                     output="Usage: agent ai create \"<prompt>\"",
                     success=False,
                 )
-            return await self._cmd_ai_create(prompt)
+            return await self._cmd_ai_create(prompt, request)
         if sub == "refine" and len(parts) > 3:
             slug = parts[3]
             prompt = _extract_ai_prompt(
@@ -2070,7 +2267,7 @@ class AgentController(Controller):
                     output="Usage: agent ai refine <slug> \"<refinement prompt>\"",
                     success=False,
                 )
-            return await self._cmd_ai_refine(slug, prompt)
+            return await self._cmd_ai_refine(slug, prompt, request)
         return InterpretResponse(
             output=(
                 "Usage:\n"
@@ -2124,7 +2321,7 @@ class AgentController(Controller):
             lines.append(f"{t:<20} {e.event_type:<18} {cond[:50]}")
         return InterpretResponse(output="\n".join(lines))
 
-    async def _cmd_config(self, parts: list) -> InterpretResponse:
+    async def _cmd_config(self, parts: list, request: Request) -> InterpretResponse:
         slug = parts[0]
         kv_pairs = parts[1:]
         if not kv_pairs:
@@ -2135,6 +2332,11 @@ class AgentController(Controller):
             agent = result.scalar_one_or_none()
             if not agent:
                 return InterpretResponse(output=f"Agent '{slug}' not found", success=False)
+            # Wave 1/W5 RBAC fix (2026-12-06) — `agent config <slug>
+            # key=value` is `update_agent` under another name (it
+            # rewrites `conditions` on an existing row); it must get the
+            # identical ownership gate.
+            await _age_check_mutation_auth(session, request, agent)
 
             conditions = agent.conditions or {}
             for kv in kv_pairs:
@@ -2164,7 +2366,7 @@ class AgentController(Controller):
             n += 1
             slug = f"{base}-{n}"
 
-    async def _cmd_ai_create(self, prompt: str) -> InterpretResponse:
+    async def _cmd_ai_create(self, prompt: str, request: Request) -> InterpretResponse:
         """Build an agent draft from an NL prompt and persist it (inactive,
         paper, one_shot). Operator activates / widens via /agents."""
         from backend.api.algo.agent_ai import draft_agent_from_prompt
@@ -2178,8 +2380,18 @@ class AgentController(Controller):
         base = re.sub(r"[^a-z0-9]+", "-",
                       (draft.get("name") or "ai-agent").lower()).strip("-") or "ai-agent"
         async with async_session() as session:
+            # Wave 1/W5 RBAC fix (2026-12-06) — same owner-stamping rule
+            # as `create_agent`: a trader's AI-drafted agent is owned by
+            # them, so they can activate/edit/delete it afterward.
+            owner_role = normalise_role(resolve_role_from_connection(request))
+            owner_user_id = (
+                await _age_resolve_actor_user_id(session, request)
+                if owner_role == "trader" else None
+            )
             slug = await self._age_uniquify_ai_slug(session, base)
-            agent = _age_build_ai_agent_row(slug, prompt, draft, d.why_summary)
+            agent = _age_build_ai_agent_row(
+                slug, prompt, draft, d.why_summary, owner_user_id=owner_user_id,
+            )
             session.add(agent)
             await session.commit()
         warn_block = ("\n  ⚠ ".join(d.warnings)) if d.warnings else "(none)"
@@ -2265,7 +2477,7 @@ class AgentController(Controller):
                     f"View events: agent events {slug}")
         )
 
-    async def _cmd_ai_refine(self, slug: str, prompt: str) -> InterpretResponse:
+    async def _cmd_ai_refine(self, slug: str, prompt: str, request: Request) -> InterpretResponse:
         """Apply a natural-language refinement to an existing agent.
 
         Loads the current agent JSON, asks the LLM to produce an updated
@@ -2287,6 +2499,14 @@ class AgentController(Controller):
             agent = result.scalar_one_or_none()
         if not agent:
             return InterpretResponse(output=f"Agent '{slug}' not found", success=False)
+        # Wave 1/W5 RBAC fix (2026-12-06) — `agent ai refine` is
+        # `update_agent` under another name (it PATCHes the row in
+        # place below); run the SAME ownership gate. Checked BEFORE the
+        # LLM call further down (same reasoning as the trade-mode/
+        # channel-intent checks right below this one) so an
+        # unauthorized attempt never burns an LLM call.
+        async with async_session() as session:
+            await _age_check_mutation_auth(session, request, agent)
         # Reject BEFORE ever calling the LLM — the real protection is
         # `trade_mode` being permanently absent from
         # `_AI_REFINE_WRITABLE_FIELDS`, but an instruction that's clearly
