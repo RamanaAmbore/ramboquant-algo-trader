@@ -25,6 +25,7 @@ const EXPECTED_GAP_PX = 12; // 0.75rem at 16px root font
 test.describe('NavStrip P/M/H gap', () => {
   test('desktop: .ps-strip-scroll gap is 0.75rem', async ({ page }) => {
     await loginAsAdmin(page);
+    await page.goto('/dashboard');
     const scroll = page.locator('.ps-strip-scroll').first();
     await expect(scroll).toBeVisible({ timeout: 30000 });
     const gap = await scroll.evaluate((el) => getComputedStyle(el).columnGap || getComputedStyle(el).gap);
@@ -34,6 +35,7 @@ test.describe('NavStrip P/M/H gap', () => {
   test('mobile: .ps-strip-scroll gap matches desktop (no override)', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginAsAdmin(page);
+    await page.goto('/dashboard');
     const scroll = page.locator('.ps-strip-scroll').first();
     await expect(scroll).toBeVisible({ timeout: 30000 });
     const gap = await scroll.evaluate((el) => getComputedStyle(el).columnGap || getComputedStyle(el).gap);

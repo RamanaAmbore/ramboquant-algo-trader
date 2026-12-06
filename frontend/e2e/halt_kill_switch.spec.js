@@ -108,7 +108,7 @@ test.describe('HALT kill switch (Sprint 4, D1) — mocked prod branch', () => {
     await page.goto('/dashboard');
     await waitForModeBadge(page, 'live');
 
-    const haltBtn = page.locator('button.algo-halt-toggle').first();
+    const haltBtn = page.locator('button.algo-halt-toggle:visible').first();
     await expect(haltBtn).toBeVisible({ timeout: TIMEOUT });
     // Display-only rename (iteration 3) — the button's own data-mode
     // attribute and CSS class are still 'halt'/.algo-halt-toggle; only
@@ -119,7 +119,7 @@ test.describe('HALT kill switch (Sprint 4, D1) — mocked prod branch', () => {
     await expect(haltBtn).toBeEnabled();
 
     // Open the mode dropdown and confirm it has no second LOCK/HALT entry.
-    await page.locator('button.mode-trigger').first().click();
+    await page.locator('button.mode-trigger:visible').first().click();
     const dropdown = page.locator('ul.mode-combo-dropdown');
     await expect(dropdown).toBeVisible({ timeout: TIMEOUT });
     await expect(dropdown.locator('button:has-text("HALT")')).toHaveCount(0);
@@ -131,7 +131,7 @@ test.describe('HALT kill switch (Sprint 4, D1) — mocked prod branch', () => {
     await page.goto('/dashboard');
     await waitForModeBadge(page, 'live');
 
-    await page.locator('button.algo-halt-toggle').first().click();
+    await page.locator('button.algo-halt-toggle:visible').first().click();
 
     // `[role="dialog"]` alone also matches the (hidden) chase-drawer
     // overlay elsewhere on the page — ConfirmModal's own ModalShell
@@ -155,7 +155,7 @@ test.describe('HALT kill switch (Sprint 4, D1) — mocked prod branch', () => {
     await page.goto('/dashboard');
     await waitForModeBadge(page, 'live');
 
-    await page.locator('button.algo-halt-toggle').first().click();
+    await page.locator('button.algo-halt-toggle:visible').first().click();
     const modal = page.locator('[role="dialog"][aria-label="Confirm action"]').first();
     await expect(modal).toBeVisible({ timeout: TIMEOUT });
 
@@ -170,12 +170,12 @@ test.describe('HALT kill switch (Sprint 4, D1) — mocked prod branch', () => {
     // Mode badge shows "LOCK", never "HALT" (display-only rename,
     // iteration 3) — the underlying $executionMode/data-mode value is
     // still 'halt', asserted via waitForModeBadge above.
-    const modeBadge = page.locator('button.mode-trigger[data-mode="halt"]').first();
+    const modeBadge = page.locator('button.mode-trigger[data-mode="halt"]:visible').first();
     await expect(modeBadge).toHaveText(/LOCK/);
     await expect(modeBadge).not.toHaveText(/HALT/);
 
     // The toggle disables once already halted — the only way out is LIVE.
-    const haltBtn = page.locator('button.algo-halt-toggle').first();
+    const haltBtn = page.locator('button.algo-halt-toggle:visible').first();
     await expect(haltBtn).toBeDisabled();
     await expect(haltBtn).toHaveText(/LOCK/);
   });
