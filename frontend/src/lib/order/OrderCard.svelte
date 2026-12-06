@@ -1,15 +1,20 @@
 <script>
   /**
-   * OrderCard — single-source order-row card used by /orders (Order
-   * Activity book grid) AND every LogPanel Orders-tab surface
-   * (Activity modal, Order modal bottom panel, /console, /automation).
+   * OrderCard — single-source order-row card. Rendered only via
+   * OrderBook.svelte (the /orders Order Activity book, and the embedded
+   * order list inside SymbolPanel.svelte).
    *
-   * Earlier the two surfaces rendered orders differently: /orders
-   * drew bordered cards (algo-status-card / order-card); LogPanel
-   * streamed text-spans inside a <pre>. The result was that the
-   * Activity-modal "Orders" tab read as a terminal log, while the
-   * dedicated /orders page looked like a broker blotter — same data,
-   * different look. Operator asked for visual sync.
+   * Stale-comment correction (Sprint 19, 2026-12-05): this header used to
+   * claim OrderCard is ALSO rendered by "every LogPanel Orders-tab
+   * surface (Activity modal, Order modal bottom panel, /console,
+   * /automation)". That was never true at this component boundary —
+   * LogPanel.svelte's own `logTab === 'order'` branch renders its own
+   * plain `.log-row` divs (see that file's own comment at that branch),
+   * never `<OrderCard>`; grep confirms LogPanel.svelte has no
+   * `import OrderCard` / `<OrderCard` anywhere. Left here uncorrected
+   * since at least the 2026-10 round-2 pass that moved `.mode-pill*` CSS
+   * out of LogPanel.svelte (see that file's matching stale comment,
+   * fixed in the same pass as this one).
    *
    * Props:
    *   order             the AlgoOrder row (or broker order shape)
@@ -158,6 +163,37 @@
   }
 
   const _slip = $derived(_slippage(order));
+
+  /**
+   * Mode chip color class (Sprint 19 — "complete the order-display mode
+   * vocabulary"). Was a bare `.log-chip` plain-text value (`mode: live`),
+   * the only one of the four real mode-rendering surfaces
+   * (LogPanel's `.mode-pill-*`, ChaseCard's `.cc-mode-*`,
+   * OrderTimelineDrawer's `.otd-mode-*`) that didn't give an at-a-glance
+   * color signal — notable here because OrderBook.svelte's history list
+   * genuinely mixes rows placed under different modes over time, unlike
+   * ChaseCard's active-chases-only list. Whitelist mapper, same shape as
+   * ChaseCard's `_modeCls` — never interpolates the raw `order.mode`
+   * value into a class name, so an unrecognized value gets the neutral
+   * `.mode-pill-unknown` treatment instead of an unstyled class.
+   *
+   * NOTE: a broker-matched row (the real shape every LIVE order takes —
+   * `_fetchOrdersMerged()` in marketDataStores.svelte.js never copies
+   * `mode` onto a broker row) never reaches this function at all, since
+   * the `{#if order.mode}` guard around its one call site is falsy for
+   * those rows. LIVE orders show no mode chip today, before or after
+   * this change — not a regression introduced here.
+   * @param {string} m
+   */
+  function _modePillCls(m) {
+    const k = String(m || '').toLowerCase();
+    if (k === 'live')   return 'mode-pill-live';
+    if (k === 'paper')  return 'mode-pill-paper';
+    if (k === 'shadow') return 'mode-pill-shadow';
+    if (k === 'sim')    return 'mode-pill-sim';
+    if (k === 'replay') return 'mode-pill-replay';
+    return 'mode-pill-unknown';
+  }
 </script>
 
 <!-- Outer is a div role=button (not <button>) so inline action buttons
@@ -266,7 +302,15 @@
     {#if order.validity}<span class="log-chip"><span class="log-chip-key">validity:</span>{order.validity}</span>{/if}
     {#if order.product}<span class="log-chip"><span class="log-chip-key">product:</span>{order.product}</span>{/if}
     {#if order.variety}<span class="log-chip"><span class="log-chip-key">variety:</span>{order.variety}</span>{/if}
-    {#if order.mode}<span class="log-chip"><span class="log-chip-key">mode:</span>{order.mode}</span>{/if}
+    {#if order.mode}
+      {#if !isDraftOrderRow(order)}
+        <!-- Draft already shows its mode via the colored pill in the
+             primary status slot above (isDraftOrderRow branch, top of
+             this file) — suppressed here so a draft row doesn't show
+             DRAFT twice. -->
+        <span class="mode-pill {_modePillCls(order.mode)}">{order.mode.toUpperCase()}</span>
+      {/if}
+    {/if}
     {#if order.engine}<span class="log-chip"><span class="log-chip-key">engine:</span>{order.engine}</span>{/if}
     <!-- 2026-10-31 — "Agent: manual" / "Agent: <name>" on every order,
          same SSOT resolution (`resolve_origin()`) as every alert's own

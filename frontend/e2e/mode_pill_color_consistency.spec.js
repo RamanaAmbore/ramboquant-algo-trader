@@ -41,6 +41,19 @@ const logPanelSrc = readFileSync(
 const appCssSrc = readFileSync(
   new URL('../src/app.css', import.meta.url).pathname, 'utf8'
 );
+// Sprint 19 — the fourth real mode-rendering surface. OrderCard.svelte's
+// own "mode:" chip used to be a bare `.log-chip` plain-text value, the
+// only one of the four that gave no at-a-glance color signal.
+const orderCardSrc = readFileSync(
+  new URL('../src/lib/order/OrderCard.svelte', import.meta.url).pathname, 'utf8'
+);
+// Markup-only slice (excludes <script> and <style>) — same pattern
+// orderCardAgentChip.test.js / orderCardOriginChip.test.js already use,
+// needed here because `{#if order.mode}` also appears verbatim inside
+// the <script> block's own doc comment for `_modePillCls`.
+const orderCardMarkup = orderCardSrc.slice(
+  orderCardSrc.indexOf('</script>'), orderCardSrc.indexOf('<style>')
+);
 
 test.describe('mode-pill color consistency — LIVE is red everywhere, never green', () => {
   test('navbar MODE_COLOR is the canonical reference: live=red, sim/replay=green', () => {
@@ -267,5 +280,56 @@ test.describe('HALT mode pill (Sprint 4, D1) — distinct from LIVE, never burie
     const toggleBlock = layoutSrc.match(/<button class="algo-mode-badge algo-halt-toggle"[^]*?<\/button>/)?.[0] ?? '';
     expect(toggleBlock).not.toBe('');
     expect(toggleBlock).toMatch(/disabled=\{\$executionMode === 'halt'\}/);
+  });
+});
+
+test.describe('OrderCard mode chip — fourth real mode-rendering surface, upgraded from plain text (Sprint 19, 2026-12-05)', () => {
+  // OrderCard.svelte's "mode:" chip was a bare `.log-chip` plain-text
+  // value — the only one of the four real mode-rendering surfaces
+  // (LogPanel's `.mode-pill-*`, ChaseCard's `.cc-mode-*`,
+  // OrderTimelineDrawer's `.otd-mode-*`) with no color signal. Genuine
+  // gap, not a cosmetic choice: OrderBook.svelte's history list mixes
+  // rows placed under different modes over time, unlike ChaseCard's
+  // active-chases-only list.
+
+  test('_modePillCls maps every real mode to its own .mode-pill-* class, via a whitelist (never interpolates the raw value)', () => {
+    expect(orderCardSrc).toMatch(/if \(k === 'live'\)\s*return 'mode-pill-live'/);
+    expect(orderCardSrc).toMatch(/if \(k === 'paper'\)\s*return 'mode-pill-paper'/);
+    expect(orderCardSrc).toMatch(/if \(k === 'shadow'\)\s*return 'mode-pill-shadow'/);
+    expect(orderCardSrc).toMatch(/if \(k === 'sim'\)\s*return 'mode-pill-sim'/);
+    expect(orderCardSrc).toMatch(/if \(k === 'replay'\)\s*return 'mode-pill-replay'/);
+    // Falls through to the neutral unknown pill — never a bare
+    // `mode-pill-${order.mode}` interpolation, which would leave an
+    // unrecognized value with an unstyled class.
+    expect(orderCardSrc).toMatch(/return 'mode-pill-unknown'/);
+    expect(orderCardSrc).not.toMatch(/mode-pill-\{order\.mode\}/);
+    expect(orderCardSrc).not.toMatch(/mode-pill-\$\{.*order\.mode/);
+  });
+
+  test('the mode chip renders via the shared .mode-pill convention, not a bare log-chip text value', () => {
+    const idx = orderCardMarkup.indexOf('{#if order.mode}');
+    expect(idx).toBeGreaterThan(-1);
+    const block = orderCardMarkup.slice(idx, idx + 400);
+    expect(block).toMatch(/class="mode-pill \{_modePillCls\(order\.mode\)\}"/);
+    expect(block).toMatch(/\{order\.mode\.toUpperCase\(\)\}/);
+    // The old plain-text form must be gone, not left alongside the pill.
+    expect(block).not.toMatch(/log-chip-key">mode:</);
+  });
+
+  test('a draft row never shows the mode chip twice — suppressed here since the primary status slot already shows a colored DRAFT pill', () => {
+    const idx = orderCardMarkup.indexOf('{#if order.mode}');
+    const block = orderCardMarkup.slice(idx, idx + 400);
+    expect(block).toMatch(/\{#if !isDraftOrderRow\(order\)\}|\{#if isDraftOrderRow\(order\)\}/);
+  });
+
+  test('ordering is unchanged — mode chip still precedes the engine/agent/origin chips (regression guard for the two existing chip-order tests)', () => {
+    const modeIdx   = orderCardMarkup.indexOf('{#if order.mode}');
+    const engineIdx = orderCardMarkup.indexOf('{#if order.engine}');
+    const agentIdx  = orderCardMarkup.indexOf('{#if order.agent_origin}');
+    const originIdx = orderCardMarkup.indexOf('{#if order.source}');
+    expect(modeIdx).toBeGreaterThan(-1);
+    expect(engineIdx).toBeGreaterThan(modeIdx);
+    expect(agentIdx).toBeGreaterThan(engineIdx);
+    expect(originIdx).toBeGreaterThan(agentIdx);
   });
 });

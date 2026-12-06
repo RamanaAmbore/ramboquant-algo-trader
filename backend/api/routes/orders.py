@@ -1601,11 +1601,21 @@ class OrdersController(Controller):
         Recent agent-generated orders from the algo_orders table.
 
         `mode`:
-          - "all"  (default) → every row, newest first. Order-log tab on the
-            agents page uses this so operators see both real and simulated
-            fires with a single fetch.
-          - "live" → mode='live' only
-          - "sim"  → mode='sim'  only
+          - "all"  (default) → every row, newest first, including mode='draft'
+            rows. Order-log tab on the agents page uses this so operators see
+            every real/simulated/staged fire with a single fetch.
+          - "live" → mode='live'   only
+          - "sim"  → mode='sim'    only
+          - "paper" → mode='paper'  only
+          - "replay" → mode='replay' only
+          - "shadow" → mode='shadow' only
+          - "draft" → mode='draft'  only (staged orders that never reach a
+            broker — see the module-level draft-order notes above)
+
+        No validation is performed on `mode`: any other value, including a
+        typo, falls through to the unfiltered "all" behaviour with no 422.
+        This differs from `/api/admin/pnl/by-agent`, which rejects unknown
+        values.
 
         Response includes `initial_price` (the LIMIT price = sim's LTP at
         trigger time, or the broker-submitted price in live mode), so the

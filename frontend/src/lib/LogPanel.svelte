@@ -2787,12 +2787,16 @@
   /* .mode-pill / .mode-pill-* CSS MOVED to app.css (2026-10 round 2) — see
      that file's own comment. Was `:global()` here, which only loaded on
      routes that happen to also mount this component; OrderCard.svelte
-     (the shared order-row renderer used by both OrderBook.svelte and this
-     file's own Orders tab) needed the same classes available unconditionally
-     for its new DRAFT pill. The `_modePill`/`*_PILL` JS constants above
-     stay in this file (still no live caller here) — they document the
-     mode→pill mapping; deleting them is an operator decision, not this
-     fix's scope. */
+     needed the same classes available unconditionally for its DRAFT pill
+     (and, since Sprint 19, its live/paper/shadow/sim/replay mode chip
+     too). Stale-comment correction (Sprint 19, 2026-12-05): OrderCard.svelte
+     is rendered only via OrderBook.svelte — NOT by "this file's own Orders
+     tab", which was never true at this component boundary; that tab's
+     `logTab === 'order'` branch renders its own plain `.log-row` divs (see
+     the comment at that branch), never `<OrderCard>`. The `_modePill`/
+     `*_PILL` JS constants above stay in this file (still no live caller
+     here) — they document the mode→pill mapping; deleting them is an
+     operator decision, not this fix's scope. */
 
   /* Order-status row classes — supplement the existing log-agent-* set.
      CANCELLED: muted slate — the order is gone but not an error. Uses

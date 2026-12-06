@@ -154,3 +154,63 @@ async def test_algo_recent_mode_all_still_returns_every_row(
     ids = [r["id"] for r in response.json()]
     assert draft_id in ids
     assert live_id in ids
+
+
+# ── Sprint 19 — full six-mode coverage (docstring was stale, code already
+#    correct for every value; this proves it rather than just asserting it
+#    in prose) ─────────────────────────────────────────────────────────────
+
+_ALL_SIX_MODES = ("live", "sim", "paper", "replay", "shadow", "draft")
+
+
+@pytest_asyncio.fixture
+async def seeded_one_row_per_mode(sqlite_session_factory):
+    """One AlgoOrder row per mode in _ALL_SIX_MODES; return {mode: id}."""
+    from backend.api.models import AlgoOrder
+
+    ids: dict[str, int] = {}
+    async with sqlite_session_factory() as s:
+        for m in _ALL_SIX_MODES:
+            row = AlgoOrder(
+                account="ZG0790", symbol="NIFTY25APRFUT", exchange="NFO",
+                transaction_type="BUY", quantity=50, status="OPEN",
+                engine="manual", mode=m, detail=f"{m} row",
+            )
+            s.add(row)
+            await s.flush()
+            ids[m] = row.id
+        await s.commit()
+    return ids
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", _ALL_SIX_MODES)
+async def test_algo_recent_filters_to_exactly_one_mode(
+    async_client, sqlite_session_factory, seeded_one_row_per_mode, mode,
+):
+    """Every real AlgoOrder.mode value — live/sim/paper/replay/shadow/draft
+    — filters `?mode=X` down to exactly that mode's row, never falling
+    through to the unfiltered "all" behaviour. Dedicated per-function
+    coverage for the `mode in (...)` branch at
+    backend/api/routes/orders.py:list_algo_orders (the docstring there
+    was stale — it only documented "all"/"live"/"sim" — the code itself
+    already handled every value correctly; this test turns that
+    confirmation into real, enforced coverage)."""
+    ids = seeded_one_row_per_mode
+
+    with patch("backend.api.database.async_session", sqlite_session_factory), \
+         patch("backend.api.routes.orders.is_admin_request", return_value=True):
+        response = await async_client.get(
+            f"/api/orders/algo/recent?mode={mode}",
+            headers={"Authorization": "Bearer test"},
+        )
+
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    returned_ids = {r["id"] for r in rows}
+    returned_modes = {r["mode"] for r in rows}
+
+    assert returned_ids == {ids[mode]}, (
+        f"mode={mode} returned ids {returned_ids}, expected only {{{ids[mode]}}}"
+    )
+    assert returned_modes == {mode}
