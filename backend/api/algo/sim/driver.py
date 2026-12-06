@@ -1143,20 +1143,72 @@ class SimDriver:
         session = await acquire_mode_session(user, role, "sim", force=force, params=params)
         self._session_value = session.get("_raw_value")
 
-    async def _sd_release_own_session(self) -> None:
+    async def _sd_release_own_session(self, summary: Optional[dict] = None) -> None:
         """Best-effort release of a session THIS call acquired. Never
         raises — a release failure here must never mask the real
         exception already in flight (used from `start()`'s except
-        clause) or crash a background teardown path."""
+        clause) or crash a background teardown path.
+
+        Sprint 27 — `summary` (default `None`, additive) is the
+        end-of-run `ModeSession.summary` a call site computed via
+        `_sd_compute_session_summary()`. Deliberately `None` from the
+        `start()` failure path (nothing genuinely ran) and from the
+        multi-iteration scheduler's own run-level release (its own
+        per-iteration summaries already live on `SimIteration.
+        summary_json` — see `_sd_compute_session_summary()`'s own
+        docstring)."""
         if self._session_value is None:
             return
         from backend.api.routes.execution import release_mode_session
         value = self._session_value
         self._session_value = None
         try:
-            await release_mode_session(expected_value=value, mode="sim")
+            await release_mode_session(
+                expected_value=value, mode="sim", summary=summary,
+            )
         except Exception as e:
             logger.error(f"[SIM] session release failed: {e}")
+
+    async def _sd_compute_session_summary(self) -> Optional[dict]:
+        """Best-effort end-of-run `ModeSession.summary` for a genuine
+        SINGLE-run end (`_internal_stop()`, `_check_auto_complete()`,
+        `_run_loop()`'s own crash branch) — never for a multi-iteration
+        run. A multi-iteration run's own per-iteration summaries already
+        live on `SimIteration.summary_json` (written by
+        `_finalize_iteration_row()`); storing the same data again on the
+        run-level `ModeSession` row would duplicate it, with no single
+        iteration's summary being more "the" run summary than another.
+        Mirrors Sprint 22b's own `start_params` carve-out for
+        `start_run()` (see `_sd_acquire_session_or_raise()`'s docstring)
+        — same reasoning, now applied to `summary` too.
+
+        Never raises — a failure here must never block the release it
+        precedes; degrades to `{"error": str(e)}`, same convention
+        `_sd_finalize_aborted_iteration()` already uses."""
+        try:
+            from backend.api.algo.mode_session_summary import compute_session_summary
+            return await compute_session_summary(
+                mode="sim",
+                session_started_at=self.started_at,
+                tick_index=self.tick_index,
+                positions_rows=self._positions_rows,
+                regime=self.iteration_regime,
+                extra={"lifespan_exhausted_agents": list(
+                    self._sim_alert_state.get('lifespan_exhausted_agents') or []
+                )},
+            )
+        except Exception as e:
+            logger.warning(f"[SIM] session summary computation failed: {e}")
+            return {"error": str(e)}
+
+    async def _sd_release_with_computed_summary(self) -> None:
+        """Fire-and-forget helper for a SYNC caller (`_check_auto_
+        complete()`) — computes the summary and releases in one task,
+        since a sync method cannot await either step directly. Both
+        steps already swallow their own exceptions, so this task can
+        never raise unexpectedly even though nothing awaits it."""
+        summary = await self._sd_compute_session_summary()
+        await self._sd_release_own_session(summary=summary)
 
     async def start(self, scenario_slug: str, rate_ms: int = 2000,
               *, seed_mode: str = "scripted",
@@ -1488,7 +1540,9 @@ class SimDriver:
             "stopped", f"Stopped after {self.tick_index} ticks",
         )
         if not self._run_active:
-            await self._sd_release_own_session()
+            await self._sd_release_own_session(
+                summary=await self._sd_compute_session_summary(),
+            )
         logger.warning(f"[SIM] Stopped after {self.tick_index} ticks")
         return self.snapshot()
 
@@ -1600,7 +1654,9 @@ class SimDriver:
         the scheduler still owns for the rest of the multi-iteration run.
         """
         if not self._run_active:
-            await self._sd_release_own_session()
+            await self._sd_release_own_session(
+                summary=await self._sd_compute_session_summary(),
+            )
 
     async def _run_loop(self) -> None:
         """Async loop driving the scenario at `rate_ms` cadence.
@@ -1878,7 +1934,21 @@ class SimDriver:
             return
         reason = self.iteration_end_reason or end_reason
         try:
-            summary = self._compute_iteration_summary()
+            from backend.api.algo.mode_session_summary import compute_session_summary
+            # `total_fees=0.0` — preserves the pre-extraction behaviour of
+            # `_compute_iteration_summary()`'s own default (no DB fee
+            # query on an aborted/cancelled iteration).
+            summary = await compute_session_summary(
+                mode="sim",
+                session_started_at=self.iteration_started_at,
+                tick_index=self.tick_index,
+                positions_rows=self._positions_rows,
+                regime=self.iteration_regime,
+                total_fees=0.0,
+                extra={"lifespan_exhausted_agents": list(
+                    self._sim_alert_state.get('lifespan_exhausted_agents') or []
+                )},
+            )
         except Exception:
             err = crash_msg or "summary computation failed during cancel"
             summary = {"error": err}
@@ -1943,8 +2013,17 @@ class SimDriver:
                         "book_empty" if not self._positions_rows else "scenario_complete"
                     )
 
-                fees = await self._compute_iteration_fees()
-                summary = self._compute_iteration_summary(total_fees=fees)
+                from backend.api.algo.mode_session_summary import compute_session_summary
+                summary = await compute_session_summary(
+                    mode="sim",
+                    session_started_at=self.iteration_started_at,
+                    tick_index=self.tick_index,
+                    positions_rows=self._positions_rows,
+                    regime=self.iteration_regime,
+                    extra={"lifespan_exhausted_agents": list(
+                        self._sim_alert_state.get('lifespan_exhausted_agents') or []
+                    )},
+                )
                 await self._finalize_iteration_row(
                     row_id, end_reason=self.iteration_end_reason, summary=summary,
                 )
@@ -1992,73 +2071,15 @@ class SimDriver:
         ts = datetime.now().strftime("%H%M")
         return f"{regime}-{ts}-{idx:02d}"
 
-    def _compute_iteration_summary(self, *, total_fees: float = 0.0) -> dict:
-        """Cheap end-of-iteration stats — total P&L, position counts, etc.
-
-        Accepts an externally-computed `total_fees` (async helper does
-        the DB walk; this method stays sync because some callers (e.g.
-        the CancelledError handler) need to compute summary without
-        await). The net_pnl figure is what the operator would actually
-        keep after broker charges — typically 0.5-2% lower than gross.
-        """
-        rows = list(self._positions_rows)
-        total_pnl = sum(float(r.get("pnl") or 0) for r in rows)
-        hung      = sum(1 for r in rows if int(r.get("quantity") or 0) != 0)
-        # Shadow-lifespan: agents that hit their budget during this
-        # iteration. Captured so the report surfaces "agent X would
-        # have exhausted at fire #N under this regime" without the
-        # operator having to inspect every event row.
-        exhausted = list(self._sim_alert_state.get('lifespan_exhausted_agents') or [])
-
-        return {
-            "tick_index":          self.tick_index,
-            "total_pnl_remaining": total_pnl,   # P&L of still-open positions (gross)
-            "total_fees":          round(float(total_fees), 2),
-            "net_pnl_remaining":   round(total_pnl - float(total_fees), 2),
-            "hung_positions":      hung,
-            "regime":              self.iteration_regime,
-            "lifespan_exhausted_agents": exhausted,
-        }
-
-    async def _compute_iteration_fees(self) -> float:
-        """
-        Sum Kite-style brokerage + STT + ancillary + GST for every sim
-        AlgoOrder written within this iteration's timestamp window.
-        Called from the async scheduler before persisting the summary.
-        Best-effort: any DB/lookup error returns 0 so the scheduler
-        finalises without aborting.
-        """
-        if not self.iteration_started_at:
-            return 0.0
-        try:
-            from backend.shared.helpers.fees import compute_order_fees
-            from backend.api.database import async_session
-            from backend.api.models import AlgoOrder
-            from sqlalchemy import select, and_
-        except Exception as e:
-            logger.warning(f"[SIM] fee imports failed: {e}")
-            return 0.0
-        try:
-            async with async_session() as s:
-                rows = (await s.execute(
-                    select(AlgoOrder).where(and_(
-                        AlgoOrder.mode == 'sim',
-                        AlgoOrder.created_at >= self.iteration_started_at,
-                    ))
-                )).scalars().all()
-            fees = 0.0
-            for o in rows:
-                fees += compute_order_fees({
-                    "tradingsymbol":    o.symbol,
-                    "transaction_type": o.transaction_type,
-                    "quantity":         o.quantity,
-                    "fill_price":       o.fill_price,
-                    "initial_price":    o.initial_price,
-                })
-            return fees
-        except Exception as e:
-            logger.warning(f"[SIM] fee computation failed: {e}")
-            return 0.0
+    # `_compute_iteration_summary()` / `_compute_iteration_fees()` were
+    # extracted to `backend.api.algo.mode_session_summary.
+    # compute_session_summary()` (Sprint 27) — the shared function both
+    # `SimDriver` and `ReplayDriver` call. See that module's own
+    # docstring. Both call sites above pass `mode="sim"`,
+    # `positions_rows=self._positions_rows` (sim's own live book) and
+    # `self.iteration_started_at`/`self.iteration_regime` as the
+    # mode-specific parameters that used to be hardcoded in these two
+    # now-removed methods.
 
     async def _finalize_iteration_row(self, row_id: Optional[int], *,
                                        end_reason: str, summary: dict) -> None:
@@ -2965,7 +2986,11 @@ class SimDriver:
         # way _internal_stop() is: never release mid-multi-iteration-run.
         if not self._run_active and self._session_value is not None:
             try:
-                asyncio.create_task(self._sd_release_own_session())
+                # `_sd_release_with_computed_summary()` — this method is
+                # sync, so the summary computation (async) is scheduled
+                # inside the same fire-and-forget task as the release
+                # itself, not awaited here.
+                asyncio.create_task(self._sd_release_with_computed_summary())
             except Exception as e:
                 logger.debug(f"[SIM] could not schedule session release: {e}")
 

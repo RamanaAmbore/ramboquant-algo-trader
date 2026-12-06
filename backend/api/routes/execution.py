@@ -343,14 +343,40 @@ async def _insert_mode_session_history(
         return None
 
 
-async def _close_mode_session_history(history_id: "int | None", end_reason: str) -> None:
+def _close_safe_summary(summary: "dict | None") -> "dict | None":
+    """`_close_mode_session_history()` helper — a JSON round-trip sanity
+    check on the caller's own `summary` dict, mirroring `_ims_safe_
+    start_params()`'s exact precedent (same reason: this function's own
+    DB write is wrapped in a best-effort `except Exception`, so a bad
+    `summary` value must only ever cost this one field, never the whole
+    `ended_at`/`end_reason` close)."""
+    if summary is None:
+        return None
+    import json as _json
+    try:
+        return _json.loads(_json.dumps(summary, default=str))
+    except (TypeError, ValueError) as e:
+        logger.warning(f"[execution] summary not JSON-safe, storing None instead: {e}")
+        return None
+
+
+async def _close_mode_session_history(
+    history_id: "int | None", end_reason: str, summary: "dict | None" = None,
+) -> None:
     """Stamp `ended_at`/`end_reason` on a `ModeSession` row. No-op for
     `history_id=None` (a row that was never created, e.g. the insert
     above failed). Idempotent — only matches a row that's still open
     (`ended_at IS NULL`), so closing the same id twice is a harmless
     second no-op rather than overwriting a real end reason/timestamp.
     Never raises — a failure here must never block whatever release/
-    takeover/boot-cleanup path called it."""
+    takeover/boot-cleanup path called it.
+
+    Sprint 27 — `summary` (default `None`) is stamped onto the new
+    `ModeSession.summary` column alongside `ended_at`/`end_reason`, so a
+    past sim/replay session's end-of-run P&L summary is visible after the
+    run ends, not just in a live response. `None` leaves the column at
+    its default `NULL` (every pre-Sprint-27 caller, and every caller with
+    nothing to summarize)."""
     if history_id is None:
         return
     from sqlalchemy import update as sa_update
@@ -365,6 +391,7 @@ async def _close_mode_session_history(history_id: "int | None", end_reason: str)
                 .values(
                     ended_at=datetime.now(timezone.utc),
                     end_reason=end_reason,
+                    summary=_close_safe_summary(summary),
                 )
             )
             await s.commit()
@@ -498,7 +525,9 @@ async def acquire_mode_session(
     return await _ams_record_history(session, mode, user, role, params)
 
 
-async def _rms_close_history(raw_value: "str | None", end_reason: str) -> None:
+async def _rms_close_history(
+    raw_value: "str | None", end_reason: str, summary: "dict | None" = None,
+) -> None:
     """`release_mode_session()` helper — close the just-released session's
     `ModeSession` history row (parsed out of the raw JSON that was just
     cleared) and clear `_CURRENT_HISTORY_ID` IF that accessor still points
@@ -507,14 +536,21 @@ async def _rms_close_history(raw_value: "str | None", end_reason: str) -> None:
     session, not the current process's active one — in which case the
     accessor is left alone). A row with no `history_id` (the insert at
     acquire time failed, or this is a pre-Sprint-22a leftover) is a
-    silent no-op."""
+    silent no-op.
+
+    Sprint 27 — `summary` (default `None`, fully additive) is the
+    computed end-of-run P&L summary (`backend.api.algo.
+    mode_session_summary.compute_session_summary()`'s own return value)
+    a driver's own release call site passes through. `None` for every
+    pre-existing caller that omits it (e.g. `release_stale_sessions_on_
+    boot()`'s cleanup path, which has no live driver state to summarize)."""
     parsed = _parse_session_value(raw_value)
     if parsed is None:
         return
     history_id = parsed.get("history_id")
     if history_id is None:
         return
-    await _close_mode_session_history(history_id, end_reason)
+    await _close_mode_session_history(history_id, end_reason, summary)
     if get_current_history_id() == history_id:
         _set_current_history_id(None)
 
@@ -522,6 +558,7 @@ async def _rms_close_history(raw_value: "str | None", end_reason: str) -> None:
 async def release_mode_session(
     user: "str | None" = None, *, mode: "str | None" = None,
     expected_value: "str | None" = None, end_reason: str = "released",
+    summary: "dict | None" = None,
 ) -> bool:
     """Release the system-wide sim/replay session lock.
 
@@ -545,6 +582,13 @@ async def release_mode_session(
     history row via `_rms_close_history()`, called only on an actual
     release (never on a no-op `False` return). `release_stale_sessions_on_
     boot()` passes `"stale_boot_cleanup"`.
+
+    Sprint 27 — `summary` (default `None`, additive) is the driver's own
+    computed end-of-run P&L summary, forwarded to `_rms_close_history()`
+    only on the `expected_value` (preferred) release path — every driver
+    call site uses that path. The read-then-CAS fallback below has no
+    live driver state to summarize (it's used for a stale/third-party
+    release), so it never passes one.
     """
     from sqlalchemy import select, update
     from backend.api.database import async_session
@@ -561,7 +605,7 @@ async def release_mode_session(
             ok = result.rowcount > 0
             await s.commit()
             if ok:
-                await _rms_close_history(expected_value, end_reason)
+                await _rms_close_history(expected_value, end_reason, summary)
             return ok
 
         row = (await s.execute(

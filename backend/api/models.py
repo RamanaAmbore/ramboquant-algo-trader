@@ -789,6 +789,21 @@ class ModeSession(Base):
     start_params: Mapped[Optional[dict]] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql"), nullable=True,
     )
+    # Sprint 27 — the end-of-run P&L summary (`backend.api.algo.
+    # mode_session_summary.compute_session_summary()`'s own return value:
+    # total_pnl_remaining, total_fees, net_pnl_remaining, hung_positions,
+    # plus mode-specific extras like sim's own `lifespan_exhausted_agents`
+    # / `regime`), stamped at session-close time so a past sim/replay
+    # session's summary is visible after the run ends, not just in a live
+    # response. `None` for a session still open (`ended_at IS NULL`), for
+    # paper/shadow (no run to summarize), and for every pre-Sprint-27 row.
+    #
+    # Same `JSON().with_variant(JSONB(), "postgresql")` pattern as
+    # `start_params` above — NOT bare `JSONB`, for the identical sqlite
+    # test-fixture-compatibility reason documented on that column.
+    summary: Mapped[Optional[dict]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=True,
+    )
 
 
 # ---------------------------------------------------------------------------

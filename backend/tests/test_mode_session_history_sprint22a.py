@@ -465,8 +465,6 @@ class TestClosureOnMultiIterationRunSpansWholeRun:
         )
         drv._sd_insert_iteration_row = AsyncMock(return_value=1)
         drv._finalize_iteration_row = AsyncMock()
-        drv._compute_iteration_fees = AsyncMock(return_value=0.0)
-        drv._compute_iteration_summary = MagicMock(return_value={})
         drv._build_iteration_slug = MagicMock(return_value="slug-01")
 
         calls: list[dict] = []
@@ -480,19 +478,39 @@ class TestClosureOnMultiIterationRunSpansWholeRun:
 
         drv.start = fake_start
 
-        with patch("backend.api.algo.sim.driver.assert_enabled", return_value=None):
+        # Sprint 27 — `_compute_iteration_fees()` / `_compute_iteration_
+        # summary()` were extracted and removed; the scheduler now calls
+        # the shared `compute_session_summary()` directly. Stub it here
+        # (this test's own focus is session acquire/release counting,
+        # not summary content) rather than let the real DB-backed
+        # function run against this fixture's in-memory sqlite-free
+        # setup.
+        with (
+            patch("backend.api.algo.sim.driver.assert_enabled", return_value=None),
+            patch(
+                "backend.api.algo.mode_session_summary.compute_session_summary",
+                AsyncMock(return_value={}),
+            ),
+        ):
             await drv.start_run(
                 iterations=2, max_minutes=5, regimes=["regimeA", "regimeB"],
                 agent_ids=None, seed=None, force_close_on_timeout=True,
                 seed_mode="scripted", rate_ms=None, spread_pct=None,
                 custom_positions=None,
             )
-        # start_run() only SPAWNS the scheduler as a background task —
-        # await it directly so the whole plan runs to completion here.
-        await drv._scheduler_task
+            # start_run() only SPAWNS the scheduler as a background task —
+            # await it directly so the whole plan runs to completion here.
+            await drv._scheduler_task
 
         acquire_mock.assert_awaited_once()
         release_mock.assert_awaited_once()
+        # Sprint 27 — the scheduler's own run-level release (this
+        # `finally:` block) is a bare call, `summary=None` — a multi-
+        # iteration run's per-iteration summaries already live on
+        # `SimIteration.summary_json`; see `_sd_compute_session_
+        # summary()`'s own docstring for why the run-level `ModeSession`
+        # row deliberately never gets one of its own.
+        release_mock.assert_awaited_once_with()
         # Every per-iteration start() call must skip its own acquire.
         assert len(calls) == 2
         assert all(c.get("_session_held") is True for c in calls)

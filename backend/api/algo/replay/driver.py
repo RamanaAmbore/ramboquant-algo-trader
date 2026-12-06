@@ -139,14 +139,63 @@ class ReplayDriver:
 
     async def _rd_release_own_session(self) -> None:
         """Best-effort release of a session THIS driver holds. Never
-        raises."""
+        raises.
+
+        Sprint 27 — this is the ONE place a replay run genuinely "ends":
+        both `stop()` (operator-initiated) and `_run_loop()`'s own
+        `finally:` block (natural completion / auto-stop) funnel through
+        here (idempotent — `self._session_value is None` short-circuits
+        whichever of the two runs second). So this is also the single
+        place the end-of-run `ModeSession.summary` is computed —
+        satisfying "never compute it twice or in two different places"
+        without duplicating the summary call at both of replay's own
+        end-of-run sites.
+
+        Replay tracks no live positions book (see `actions_sim.py:
+        _replay_paper_trade()`'s own docstring — every `AlgoOrder(mode=
+        'replay')` row lands immediately in a terminal status with no
+        fill lifecycle), so `positions_rows` is omitted (`None`) — the
+        shared function then derives gross P&L from the `AlgoOrder(mode=
+        'replay')` FILL rows themselves. See `mode_session_summary.py`'s
+        own docstring for the full rationale.
+        """
         if self._session_value is None:
             return
         from backend.api.routes.execution import release_mode_session
+        from backend.api.algo.mode_session_summary import compute_session_summary
+
         value = self._session_value
         self._session_value = None
+
+        # `self.started_at` is a plain ISO string (`datetime.now().
+        # isoformat(timespec="seconds")`, set in `start()`) — parsed back
+        # into a `datetime` here, matching `SimDriver.iteration_started_at`'s
+        # own shape (`datetime.now()`, naive local time) so the two
+        # drivers feed the shared function the identical kind of value.
+        session_started_at = None
+        if self.started_at:
+            try:
+                session_started_at = datetime.fromisoformat(self.started_at)
+            except (TypeError, ValueError) as e:
+                logger.warning(
+                    f"[REPLAY] could not parse started_at={self.started_at!r} "
+                    f"for session summary: {e}"
+                )
+
         try:
-            await release_mode_session(expected_value=value, mode="replay")
+            summary = await compute_session_summary(
+                mode="replay",
+                session_started_at=session_started_at,
+                tick_index=self.tick_index,
+            )
+        except Exception as e:
+            logger.warning(f"[REPLAY] session summary computation failed: {e}")
+            summary = {"error": str(e)}
+
+        try:
+            await release_mode_session(
+                expected_value=value, mode="replay", summary=summary,
+            )
         except Exception as e:
             logger.error(f"[REPLAY] session release failed: {e}")
 
