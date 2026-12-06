@@ -1076,16 +1076,53 @@ class UpdateUserRequest(msgspec.Struct):
 
 
 class GlobalSwitchesRequest(msgspec.Struct):
-    """PATCH /api/admin/global-switches body. Both fields optional —
+    """PATCH /api/admin/global-switches body. Fields are optional —
     only the ones supplied are read/written; omitted ones are left
     untouched. None applied + no genuine value change ⇒ no audit row.
+
+    Sprint 6 (D1, OD-4 — "keep `paper_trading_mode` for dev and add a
+    separate `halt_live_trading` for prod, each refused on the wrong
+    branch", the plan's recommended option) — `paper_trading_mode` is
+    now DEV-ONLY (`_resolve_mode()`'s prod branch no longer reads
+    `execution.paper_trading_mode` at all; see `actions.py`) and
+    `halt_live_trading` is PROD-ONLY. Supplying the wrong one for the
+    current branch is refused with 400 BEFORE any write, same as a
+    wrong-branch `/api/admin/execution/mode` target 403s.
     """
-    # Master kill-switch. True forces EVERY live-routed agent/order into
-    # paper mode system-wide (same column _resolve_mode() already reads:
-    # execution.paper_trading_mode). Setting True also clears
-    # execution.shadow_mode (mirrors /api/admin/execution/mode's own
-    # paper-target semantics — paper and shadow are mutually exclusive).
+    # Dev's master kill-switch. True forces EVERY live-routed agent/
+    # order into paper mode on dev (the column `_resolve_mode()`'s DEV
+    # branch would read if it ever varied by it — today dev routes
+    # every broker action to paper unconditionally regardless of this
+    # flag's value; this switch's real effect is the navbar/`set_mode`
+    # paper-vs-idle distinction and `/api/live/status`'s informational
+    # field). Setting True also clears execution.shadow_mode (mirrors
+    # /api/admin/execution/mode's own paper-target semantics — paper
+    # and shadow are mutually exclusive). Refused with 400 on prod.
+    #
+    # Audit-1/F4 — `paper_trading_mode` writes the SAME `execution.
+    # paper_trading_mode`/`execution.shadow_mode` flags a navbar
+    # `paper`/`shadow` pick would, but with no `acquire_mode_session()`
+    # call of its own — a second writer that could otherwise silently
+    # flip a currently-OWNED shadow session's effective dispatch mode
+    # out from under its owner. Gated via `execution.
+    # ensure_session_release_allowed()` whenever this field would
+    # actually change anything (see `update_global_switches`'s own
+    # docstring) — `force` below is the SAME admin/designated-only
+    # override `/api/admin/execution/mode` already uses, reused rather
+    # than a second, independently-invented gate.
     paper_trading_mode: bool | None = None
+    # Audit-1/F4 — admin/designated-only override to take the ownership
+    # gate above past a session held by someone else. Mirrors
+    # `ExecutionModeRequest.force`. Ignored (treated as a normal
+    # conflict) for any caller whose resolved role isn't admin or
+    # designated.
+    force: bool = False
+    # Prod's kill switch (Sprint 4/6, D1) — `execution.halt_live_trading`.
+    # True forces every `trade_mode='live'` agent action on prod to
+    # resolve to "halt" (logged, no broker call, no AlgoOrder row — see
+    # `actions._resolve_mode()`). Refused with 400 on dev (halt has no
+    # dev meaning at all — dev's `_resolve_mode()` never reads it).
+    halt_live_trading: bool | None = None
     # Default trade_mode ('paper' or 'live') a newly-created agent with
     # no explicit trade_mode inherits at creation time (see
     # agents.py:_age_resolve_trade_mode). Does NOT retroactively change
@@ -1114,6 +1151,9 @@ class GlobalSwitchesResponse(msgspec.Struct):
     paper_trading_mode: bool
     default_agent_trade_mode: str
     expiry_close_hold_enabled: bool
+    # Sprint 6 (D1, OD-4) — prod's kill switch, always returned (reads
+    # `False` on dev, where the row is never written).
+    halt_live_trading: bool = False
 
 
 def _gs_collect_bool_hold_changes(
@@ -1169,6 +1209,126 @@ def _gs_collect_hold_changes(
     return _gs_collect_bool_hold_changes(data, get_bool)
 
 
+def _gs_reject_wrong_branch_fields(data: "GlobalSwitchesRequest", is_prod: bool) -> None:
+    """Sprint 6 (D1, OD-4) — refuse `paper_trading_mode` on prod and
+    `halt_live_trading` on dev, BEFORE any write. Factored out of
+    `update_global_switches` to keep that handler's cyclomatic
+    complexity under the push-gate D threshold (same pattern as
+    `_gs_collect_hold_changes`)."""
+    if data.paper_trading_mode is not None and is_prod:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "execution.paper_trading_mode is dev-only — prod has "
+                "no paper destination (Sprint 6). Use "
+                "halt_live_trading on prod."
+            ),
+        )
+    if data.halt_live_trading is not None and not is_prod:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "execution.halt_live_trading is prod-only — dev's "
+                "_resolve_mode() never reads it. Use "
+                "paper_trading_mode on dev."
+            ),
+        )
+
+
+def _gs_collect_paper_trading_mode_change(
+    data: "GlobalSwitchesRequest", get_bool,
+) -> list[tuple[str, str, str, str]]:
+    """`execution.paper_trading_mode` change (+ its shadow_mode clear
+    side effect) for PATCH /api/admin/global-switches. Factored out of
+    `update_global_switches` for the same CC-gate reason as
+    `_gs_collect_hold_changes`."""
+    out: list[tuple[str, str, str, str]] = []
+    if data.paper_trading_mode is None:
+        return out
+    new_bool = bool(data.paper_trading_mode)
+    new_val = "true" if new_bool else "false"
+    old_val = "true" if get_bool("execution.paper_trading_mode", False) else "false"
+    if new_val != old_val:
+        out.append(("execution.paper_trading_mode", old_val, new_val, "bool"))
+    if new_bool and get_bool("execution.shadow_mode", False):
+        out.append(("execution.shadow_mode", "true", "false", "bool"))
+    return out
+
+
+async def _gs_enforce_paper_trading_ownership(
+    pt_changes: list, payload: dict, force: bool,
+) -> None:
+    """`update_global_switches()` helper (audit-1/F4/P2-4) — gate the
+    `paper_trading_mode` write through the SAME system-wide
+    session-ownership check `/api/admin/execution/mode`'s `idle` target
+    uses (`execution.ensure_session_release_allowed()`), so this PATCH
+    can no longer silently flip a currently-OWNED shadow/paper
+    session's effective dispatch mode out from under its owner with no
+    `acquire_mode_session()` call of its own.
+
+    Gated ONLY when `pt_changes` is non-empty — i.e. this PATCH would
+    actually CHANGE `execution.paper_trading_mode`/`execution.
+    shadow_mode`. A PATCH that merely echoes the already-current value
+    (e.g. a full-form resend from a stale UI) changes nothing about
+    dispatch and must never 409 against an unrelated session it was
+    never going to touch.
+
+    `force` mirrors `ExecutionModeRequest.force` — admin/designated
+    only, enforced inside `ensure_session_release_allowed()` itself,
+    not re-checked here.
+
+    Raises `HTTPException(409)` (the SAME message shape `set_mode()`'s
+    own `ModeSessionConflict` mapping uses) when the session is held by
+    someone else without a valid force.
+    """
+    if not pt_changes:
+        return
+    from backend.api.routes.execution import (
+        ModeSessionConflict, ensure_session_release_allowed,
+    )
+    try:
+        await ensure_session_release_allowed(
+            payload.get("sub"), payload.get("role"), force=force,
+        )
+    except ModeSessionConflict as e:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{e.mode} session owned by {e.owner} since "
+                    f"{e.started_at}; stop it or pass force=true "
+                    f"(admin/designated)"),
+        )
+
+
+async def _gs_collect_halt_live_trading_change(
+    data: "GlobalSwitchesRequest", get_bool_fresh,
+) -> list[tuple[str, str, str, str]]:
+    """`execution.halt_live_trading` change for PATCH
+    /api/admin/global-switches. Read-through (`get_bool_fresh`, never
+    the cached `get_bool`) for its own no-op detection — this is the
+    kill switch: this system requires exactly one API worker process
+    (`ramboq_api.service` runs `--workers 1`) to run correctly; a stale
+    cache on a hypothetical sibling worker must never make this PATCH
+    read the WRONG current value and silently treat a genuine flip as
+    a no-op (see `get_bool_fresh`'s own docstring). That read-through's
+    own safety does not extend system-wide — the background-task
+    scheduler (no leader election), `chase.py`'s kill-store (in-process
+    dict) and the circuit-breaker counters (per-process) are NOT safe
+    under multi-worker, which remains unsupported without further work.
+    Factored out of `update_global_switches` for the same CC-gate reason
+    as `_gs_collect_hold_changes`."""
+    out: list[tuple[str, str, str, str]] = []
+    if data.halt_live_trading is None:
+        return out
+    new_bool = bool(data.halt_live_trading)
+    new_val = "true" if new_bool else "false"
+    old_val = "true" if await get_bool_fresh(
+        "execution.halt_live_trading", False,
+    ) else "false"
+    if new_val != old_val:
+        out.append(("execution.halt_live_trading", old_val, new_val, "bool"))
+    return out
+
+
 def _gs_snapshot() -> "GlobalSwitchesResponse":
     """Current effective values for all three global switches. Single
     source for both GET and the PATCH response so the two paths can't
@@ -1180,6 +1340,7 @@ def _gs_snapshot() -> "GlobalSwitchesResponse":
         default_agent_trade_mode=get_string("execution.default_agent_trade_mode", "paper"),
         # INVERSION: see _gs_collect_bool_hold_changes's docstring.
         expiry_close_hold_enabled=not get_bool(EXPIRY_CLOSE_RELEASED_KEY, False),
+        halt_live_trading=get_bool("execution.halt_live_trading", False),
     )
 
 
@@ -1988,14 +2149,31 @@ class AdminController(Controller):
         it's a narrower, synchronous kill-switch for out-of-band
         operator/automation use, not a replacement for the navbar mode
         picker.
+
+        Sprint 6 (D1, OD-4) — `paper_trading_mode` is refused with 400
+        on prod and `halt_live_trading` is refused with 400 on dev,
+        BEFORE any write — each is the wrong-branch switch's own
+        namesake field, mirroring `/api/admin/execution/mode`'s
+        `target not in allowed` 403 for the same wrong-branch target.
+
+        Audit-1/F4 (P2-4) — a `paper_trading_mode` change that would
+        actually flip the flag is refused with 409 when the system-wide
+        non-live session is currently held by someone ELSE, via the
+        SAME `execution.ensure_session_release_allowed()` gate the
+        navbar's `idle` target uses — unless the caller passes
+        `force=true` and resolves to `admin`/`designated`. See
+        `_gs_enforce_paper_trading_ownership()`'s own docstring.
         """
         import uuid as _uuid
         from sqlalchemy import select as _select
         from backend.api.models import AuditLog, Setting
         from backend.api.routes.settings import _validate
         from backend.shared.helpers.settings import (
-            get_bool, get_string, reload_cache, upsert_setting,
+            get_bool, get_bool_fresh, get_string, reload_cache, upsert_setting,
         )
+        from backend.shared.helpers.utils import is_prod_branch
+
+        _gs_reject_wrong_branch_fields(data, is_prod_branch())
 
         payload = getattr(request.state, "token_payload", None) or {}
         actor_username = str(payload.get("sub") or "system")
@@ -2006,17 +2184,16 @@ class AdminController(Controller):
         except (TypeError, ValueError):
             actor_user_id = None
 
+        # Audit-1/F4/P2-4 — computed BEFORE the write transaction so a
+        # 409 from the ownership gate below never opens one.
+        pt_changes = _gs_collect_paper_trading_mode_change(data, get_bool)
+        await _gs_enforce_paper_trading_ownership(pt_changes, payload, data.force)
+
         changes: list[tuple[str, str, str, str]] = []  # (key, old, new, value_type)
 
         async with async_session() as session:
-            if data.paper_trading_mode is not None:
-                new_bool = bool(data.paper_trading_mode)
-                new_val = "true" if new_bool else "false"
-                old_val = "true" if get_bool("execution.paper_trading_mode", False) else "false"
-                if new_val != old_val:
-                    changes.append(("execution.paper_trading_mode", old_val, new_val, "bool"))
-                if new_bool and get_bool("execution.shadow_mode", False):
-                    changes.append(("execution.shadow_mode", "true", "false", "bool"))
+            changes.extend(pt_changes)
+            changes.extend(await _gs_collect_halt_live_trading_change(data, get_bool_fresh))
 
             if data.default_agent_trade_mode is not None:
                 row = (await session.execute(

@@ -34,7 +34,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger(__name__)
 
 _VALID_PERIODS = {"today", "week", "month", "all"}
-_VALID_MODES = {"live", "paper", "all"}
+_VALID_MODES = {"live", "paper", "sim", "replay", "shadow", "all"}
 
 _OPERATOR_TICKET_NAME = "(Operator ticket)"
 
@@ -200,7 +200,7 @@ class PnLController(Controller):
 
         Query params:
           period  — today / week / month / all (default: today).
-          mode    — live / paper / all (default: all).
+          mode    — live / paper / sim / replay / shadow / all (default: all).
 
         Orders whose agent_id does not appear in the agents table (manual
         ticket orders) are grouped under agent_id=None with the display
@@ -229,9 +229,15 @@ class PnLController(Controller):
                 stmt = select(AlgoOrder)
                 if window is not None:
                     stmt = stmt.where(AlgoOrder.created_at >= window)
-                if mode in ("live", "paper", "sim"):
+                if mode != "all":
                     stmt = stmt.where(AlgoOrder.mode == mode)
-                # mode == "all" — no additional filter
+                # mode == "all" — no additional filter. Any other value is
+                # already rejected above by the _VALID_MODES check, so this
+                # single `!= "all"` branch covers every accepted mode
+                # (live/paper/sim/replay/shadow) without a second literal
+                # tuple that can drift out of sync with _VALID_MODES (the
+                # original bug: _VALID_MODES omitted "sim" while this
+                # filter already anticipated it).
                 orders = (await session.execute(stmt)).scalars().all()
 
                 # Fetch all agents for id → (slug, name) lookup.

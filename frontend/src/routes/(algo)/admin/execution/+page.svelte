@@ -29,9 +29,9 @@
 
   let _demoBlocked = $state(false);
 
-  // Active tab — 'sim' or 'replay'. Seeded from ?tab= or the legacy
-  // ?mode= (backward-compat for old SIM/REPLAY dropdown deep-links).
-  let tab = $state(/** @type {'sim'|'replay'} */ ('sim'));
+  // Active tab — 'sim' / 'replay' / 'sessions'. Seeded from ?tab= or the
+  // legacy ?mode= (backward-compat for old SIM/REPLAY dropdown deep-links).
+  let tab = $state(/** @type {'sim'|'replay'|'sessions'} */ ('sim'));
 
   // Panels are dynamic-imported so only the active tab's bundle lands
   // on first paint. Previously both SimulatorPanel + ReplayPanel were
@@ -40,11 +40,13 @@
   // scenario tables, hand-rolled SVG chart libs, etc.) blocked the
   // first-paint of /admin/execution. Lazy-loading drops the initial
   // JS payload of this page by ~50% and lets the header render
-  // immediately.
+  // immediately. SessionsList (Sprint 22a) follows the identical
+  // convention.
   let SimulatorPanel = $state(/** @type {any} */ (null));
   let ReplayPanel    = $state(/** @type {any} */ (null));
+  let SessionsList   = $state(/** @type {any} */ (null));
 
-  function loadPanel(/** @type {'sim'|'replay'} */ t) {
+  function loadPanel(/** @type {'sim'|'replay'|'sessions'} */ t) {
     if (t === 'sim' && !SimulatorPanel) {
       import('$lib/execution/SimulatorPanel.svelte')
         .then(m => { SimulatorPanel = m.default; })
@@ -53,6 +55,10 @@
       import('$lib/execution/ReplayPanel.svelte')
         .then(m => { ReplayPanel = m.default; })
         .catch(err => console.warn('[Lab] ReplayPanel load failed:', err));
+    } else if (t === 'sessions' && !SessionsList) {
+      import('$lib/execution/SessionsList.svelte')
+        .then(m => { SessionsList = m.default; })
+        .catch(err => console.warn('[Lab] SessionsList load failed:', err));
     }
   }
 
@@ -66,7 +72,7 @@
     if (!$authStore.user || (r !== 'admin' && r !== 'designated')) { goto('/signin'); return; }
     const params = page.url.searchParams;
     const want = params.get('tab') || params.get('mode');
-    if (want === 'sim' || want === 'replay') tab = want;
+    if (want === 'sim' || want === 'replay' || want === 'sessions') tab = want;
     loadPanel(tab);  // kick off the active panel's bundle fetch
   });
 
@@ -81,7 +87,7 @@
     setTimeout(() => { _refreshing = false; }, 400);
   }
 
-  function pickTab(/** @type {'sim'|'replay'} */ t) {
+  function pickTab(/** @type {'sim'|'replay'|'sessions'} */ t) {
     tab = t;
     loadPanel(t);
     const url = new URL(page.url);
@@ -116,8 +122,9 @@
 {:else}
   <AlgoTabs
     tabs={[
-      { id: 'sim',    label: 'Scenario' },
-      { id: 'replay', label: 'Backtest' },
+      { id: 'sim',      label: 'Scenario' },
+      { id: 'replay',   label: 'Backtest' },
+      { id: 'sessions', label: 'Sessions' },
     ]}
     bind:value={tab}
     onChange={pickTab}
@@ -127,6 +134,8 @@
       <span class="exec-tab-subtitle">fabricated moves</span>
     {:else if tab === 'replay'}
       <span class="exec-tab-subtitle">historical data</span>
+    {:else if tab === 'sessions'}
+      <span class="exec-tab-subtitle">every past &amp; current non-live session</span>
     {/if}
   </div>
 
@@ -140,6 +149,13 @@
   {:else if tab === 'replay'}
     {#if ReplayPanel}
       {@const Comp = ReplayPanel}
+      <Comp />
+    {:else}
+      <LoadingSkeleton variant="card" rows={5} />
+    {/if}
+  {:else if tab === 'sessions'}
+    {#if SessionsList}
+      {@const Comp = SessionsList}
       <Comp />
     {:else}
       <LoadingSkeleton variant="card" rows={5} />

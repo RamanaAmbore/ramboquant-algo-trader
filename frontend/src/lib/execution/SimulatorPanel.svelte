@@ -46,6 +46,15 @@
   let error     = $state('');
   let note      = $state('');
   let pickedSlug = $state('');
+  // 409 session-conflict surfacing (sim sandbox is single-owner — another
+  // operator/tab's sim or replay run blocks a new Start). `_modeConflict`
+  // holds the real backend detail text so the operator sees exactly what
+  // the server said, not a generic error string. `_forceStart` is the
+  // admin-only override threaded into the start payload as `force`;
+  // it resets after a successful start so it never silently carries over
+  // to an unrelated future Start click.
+  let _modeConflict = $state(/** @type {{ message: string } | null} */ (null));
+  let _forceStart    = $state(false);
 
   /** @type {{ ask: (opts: any) => Promise<boolean> } | null} */
   let _confirmRef = $state(null);
@@ -458,11 +467,16 @@
       opts.recording_label = (recordingLabel || '').trim()
                                || `${pickedSlug} @ ${new Date().toISOString().slice(0,16).replace('T', ' ')}`;
     }
+    // Admin-only takeover of another operator's active sim/replay
+    // session. Sent on every start attempt (false = normal behaviour,
+    // identical to omitting the field) so there is exactly one place
+    // that builds this payload.
+    opts.force = _forceStart;
     return opts;
   }
 
   async function doStart() {
-    error = ''; note = '';
+    error = ''; note = ''; _modeConflict = null;
     try {
       const opts = _buildSimPayload();
       status = await startSim(pickedSlug, rateMs, opts);
@@ -470,13 +484,28 @@
       const cadTag = ` · P:${status.positions_every_n_ticks}`;
       const msTag  = status.market_state_preset ? ` · market=${status.market_state_preset}` : '';
       note = `Started ${pickedSlug} · seed=${seedMode} · ${rateMs}ms${cadTag}${msTag}${tag}`;
+      // Reset the one-shot override now that the takeover (if any)
+      // succeeded — it must never silently apply to a later, unrelated
+      // Start click.
+      _forceStart = false;
       // Kick loadHot immediately so chartsBySymbol populates without
       // waiting for the next adaptive-poll tick (which can be up to
       // 30 s away if the previous status was idle). Without this, the
       // operator clicks Start and sees "Waiting for ticks…" for the
       // full slow-interval window before any chart appears.
       loadHot();
-    } catch (e) { error = e.message; }
+    } catch (e) {
+      // 409 = another non-live session already owns the sandbox (see
+      // POST /api/simulator/start). Surface the real backend detail
+      // text (untruncated — `e.message` is clamped to ~35 chars for the
+      // generic banner) and let the operator retry with force=true via
+      // the checkbox below, rather than just showing the clamped string.
+      if (e?.status === 409) {
+        _modeConflict = { message: e.fullMessage || e.detail || e.message || 'Session already active.' };
+      } else {
+        error = e.message;
+      }
+    }
   }
   async function doStop() {
     error = ''; note = '';
@@ -681,6 +710,21 @@
 {#if note}
   <div class="mb-3 p-2 rounded bg-emerald-500/10 text-emerald-300 text-[length:var(--fs-md)] border border-emerald-500/30">
     {note}
+  </div>
+{/if}
+
+<!-- Session-conflict banner — another operator/tab already owns the
+     sim/replay sandbox (409 from /api/simulator/start). Shows the real
+     backend detail text verbatim and offers a one-click admin takeover
+     retry, in addition to the Force takeover checkbox near Start. -->
+{#if _modeConflict}
+  <div class="mb-3 p-2 rounded bg-[var(--c-short)]/10 text-[var(--c-short)] text-[length:var(--fs-md)] border border-[var(--c-short)]/40 flex items-center flex-wrap gap-2">
+    <span><b>Session conflict</b> — {_modeConflict.message}</span>
+    <button type="button"
+            class="ml-auto text-[length:var(--fs-sm)] px-2 py-0.5 rounded border border-[var(--c-short)]/50 hover:bg-[var(--c-short)]/15"
+            onclick={() => { _forceStart = true; doStart(); }}>
+      Force takeover &amp; retry
+    </button>
   </div>
 {/if}
 
@@ -1281,6 +1325,17 @@
                bind:value={recordingLabel} />
       {/if}
     </div>
+    <!-- Force takeover — admin-only override for the single-owner sim
+         sandbox. A 409 from Start (another operator/tab's sim or
+         replay run is active) surfaces the Session conflict banner
+         above; checking this and retrying Start sends force=true so
+         the server stops that session and starts this one. -->
+    <div class="sim-field sim-field-force">
+      <label class="field-label sim-force-label" title="Admin-only. If another operator (or you, in a different tab) has a sim or replay session already running, the server normally refuses to start a new one (409). Check this to stop that session and start yours instead.">
+        <input type="checkbox" bind:checked={_forceStart} class="sim-force-cb" />
+        Force takeover (admin)
+      </label>
+    </div>
     {#if pctOverrides.length > 0}
       <div class="sim-field sim-field-pcts">
         <span class="field-label">Tick %</span>
@@ -1646,6 +1701,29 @@
     flex: 1;
     min-width: 0;
     font-size: var(--fs-sm);
+  }
+  /* Force-takeover toggle — admin-only override for the single-owner
+     sim sandbox. Amber (var(--c-action)) distinguishes it from the
+     purple Record toggle above. */
+  .sim-field-force {
+    flex: 2 1 0;
+    min-width: 170px;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .sim-force-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    color: var(--c-action);
+    font-weight: 700;
+  }
+  .sim-force-cb {
+    margin: 0;
+    accent-color: var(--c-action);
   }
   .sim-field-pcts {
     flex: 3 1 0;

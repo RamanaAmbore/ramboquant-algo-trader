@@ -1531,7 +1531,18 @@
   // orders on prod. Normalising here AND threading the result to the
   // backend (`basket_order_handler`'s own `data.mode` handling) closes
   // both the client-side and server-side halves of the gap.
+  //
+  // Sprint 5 (execution-mode rework) — 'halt' (the prod kill switch,
+  // Sprint 4/D1) used to fall through the `mode !== 'paper' && mode
+  // !== 'live'` branch and get silently normalised to 'paper', same
+  // bug class as OrderTicket's `_resolveInitialMode` before its own
+  // Sprint-5 fix: under HALT a Chain basket would have quietly
+  // submitted as a PAPER basket instead of being refused outright.
+  // 'halt' is now its own sentinel return value — `submitBasket()`
+  // checks for it BEFORE building `groups`/calling `placeBasket()` and
+  // aborts with a toast, never silently degrading to paper.
   async function _resolveBasketMode(/** @type {string} */ mode) {
+    if (mode === 'halt') return 'halt';
     if (mode === 'sim' || mode === 'replay' || mode === 'shadow') return 'paper';
     if (mode !== 'paper' && mode !== 'live') return 'paper';
     try {
@@ -1641,6 +1652,20 @@
 
     // Resolve effective mode from the global store (Phase B: no per-ticket override).
     const basketMode2 = await _resolveBasketMode($executionMode || 'paper');
+
+    // Sprint 5 (execution-mode rework) — HALT refuses the WHOLE basket
+    // outright, same as the backend's `_bk_resolve_effective_mode()`
+    // (which would raise a 403 "LIVE halted — HALT switch is ON" if
+    // this ever reached `placeBasket()`). Caught here first so the
+    // operator sees an immediate, specific toast instead of a generic
+    // network-error-shaped failure after a round trip.
+    if (basketMode2 === 'halt') {
+      const msg = 'Live trading halted';
+      basketResultMsg = msg;
+      toast.warning(msg);
+      basketSubmitting = false;
+      return;
+    }
 
     // Build groups: one group per distinct account.
     /** @type {Map<string, {legIndex: number, leg: any}[]>} */
@@ -1782,7 +1807,13 @@
       }
       // Full request failure — mark all legs failed.
       basketLegs.forEach((_, i) => failedIdx.add(i));
-      fails.push(/** @type {any} */ (e)?.message || 'Basket submit failed');
+      // Sprint 5 (execution-mode rework) — prefer `fullMessage` (api.js's
+      // untruncated detail, same precedent as OrderBook.svelte's cancel
+      // handler) over the trimmed `message` so a backend refusal reached
+      // despite the client-side `basketMode2 === 'halt'` short-circuit
+      // above (stale client state, a direct API call) is never cut off
+      // mid-word in the toast below.
+      fails.push(/** @type {any} */ (e)?.fullMessage || /** @type {any} */ (e)?.message || 'Basket submit failed');
     }
 
     basketSubmitting = false;

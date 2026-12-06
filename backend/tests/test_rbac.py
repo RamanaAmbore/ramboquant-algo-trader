@@ -150,3 +150,86 @@ class TestRBACUnknownCapability:
         """Unknown caps are false for all roles."""
         for role in ["admin", "trader", "designated", "partner", "risk"]:
             assert has_cap(role, "typo_capability") is False
+
+
+class TestRBACSimulatorAndReplayDemoRemoval:
+    """Sprint 3, 2026-12-05 — 'demo' removed from `run_simulator` and the
+    dead `run_replay` cap, closing the gap where an anonymous visitor
+    could start/stop/clear another operator's sim run and call
+    `/seed-live` (a real broker call). Every other role that held
+    `run_simulator` before this fix must be completely unaffected —
+    each gets its own dedicated assertion below, not a loop, so a
+    future narrowing regression on any ONE role fails on its own line.
+    """
+
+    # ── 'demo' is gone from both caps ─────────────────────────────────
+
+    def test_demo_absent_from_run_simulator(self):
+        assert "demo" not in CAPS["run_simulator"], (
+            "'demo' must be removed from CAPS['run_simulator'] — an "
+            "anonymous caller must not be able to run/stop/clear/seed "
+            "the simulator"
+        )
+
+    def test_demo_absent_from_run_replay(self):
+        assert "demo" not in CAPS["run_replay"], (
+            "'demo' must be removed from the dead CAPS['run_replay'] "
+            "entry too (cleaned up alongside run_simulator)"
+        )
+
+    def test_has_cap_demo_run_simulator_is_false(self):
+        """`has_cap()` itself (not just raw frozenset membership) must
+        agree — this is what the guard actually calls at request time."""
+        assert has_cap("demo", "run_simulator") is False
+
+    def test_has_cap_demo_run_replay_is_false(self):
+        assert has_cap("demo", "run_replay") is False
+
+    # ── every other role that held run_simulator keeps it, individually ──
+
+    def test_designated_still_has_run_simulator(self):
+        assert has_cap("designated", "run_simulator") is True
+
+    def test_trader_still_has_run_simulator(self):
+        assert has_cap("trader", "run_simulator") is True
+
+    def test_risk_still_has_run_simulator(self):
+        assert has_cap("risk", "run_simulator") is True
+
+    def test_admin_still_has_run_simulator(self):
+        assert has_cap("admin", "run_simulator") is True
+
+    # ── roles that never had it stay excluded (narrowing regression guard) ──
+
+    def test_partner_lacks_run_simulator(self):
+        """Partner never had `run_simulator` — must not gain it as a
+        side effect of this fix."""
+        assert has_cap("partner", "run_simulator") is False
+
+    # ── run_replay's surviving roles, individually ────────────────────
+
+    def test_designated_still_has_run_replay(self):
+        assert has_cap("designated", "run_replay") is True
+
+    def test_trader_still_has_run_replay(self):
+        assert has_cap("trader", "run_replay") is True
+
+    def test_risk_still_has_run_replay(self):
+        assert has_cap("risk", "run_replay") is True
+
+    def test_admin_lacks_run_replay(self):
+        """'admin' was never in `run_replay`'s allow-list — unaffected
+        by this fix, confirming we didn't accidentally ADD a role while
+        removing 'demo'."""
+        assert has_cap("admin", "run_replay") is False
+
+    def test_partner_lacks_run_replay(self):
+        assert has_cap("partner", "run_replay") is False
+
+    # ── both caps stay frozensets (immutability regression guard) ────
+
+    def test_run_simulator_is_frozenset(self):
+        assert isinstance(CAPS["run_simulator"], frozenset)
+
+    def test_run_replay_is_frozenset(self):
+        assert isinstance(CAPS["run_replay"], frozenset)

@@ -4,6 +4,7 @@
   // Seed list is the authoritative catalog of editable knobs; this page
   // renders it and writes back via PATCH.
 
+  import { getContext } from 'svelte';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
@@ -101,6 +102,14 @@
   // backend reader, order_hold_gate.py:cutoff_for()/before_cutoff(), had
   // zero live callers and was removed in the same commit. These two
   // fields moved a value nothing downstream ever read.
+  /** paper_trading_mode is dev-only as of Sprint 6 of the execution-mode
+   *  rework (D1/OD-4b): prod no longer reads it at all and refuses a
+   *  PATCH to it with 400. Prod's own kill switch is halt_live_trading,
+   *  controlled from the navbar's HALT toggle. `_isProdBranch` gates the
+   *  toggle below so this panel never shows a control that would 400. */
+  const _algoStatus = getContext('algoStatus');
+  const _isProdBranch = $derived(_algoStatus?.branch === 'main');
+
   /** @type {{paper_trading_mode:boolean, default_agent_trade_mode:string,
    *          expiry_close_hold_enabled:boolean}|null} */
   let globalSwitches = $state(null);
@@ -121,18 +130,16 @@
     } catch (e) { toast.error(`Update failed: ${e.message}`); }
   }
 
-  /** paper_trading_mode is a real risk switch — prod-wide, every account.
-   *  Confirm-gated (danger) like toggleTradeMode on /automation. The
-   *  canonical day-to-day control remains the navbar execution-mode
-   *  combobox (/api/admin/execution/mode); this panel is a direct
-   *  override of the same underlying flag (server clears shadow_mode
-   *  in lockstep when switching to paper, same as that combobox does). */
+  /** paper_trading_mode is a dev-only risk switch (Sprint 6, D1/OD-4b —
+   *  prod refuses this PATCH with 400 and has its own halt_live_trading
+   *  switch instead, on the navbar). Confirm-gated (danger) like
+   *  toggleTradeMode on /automation. */
   async function toggleGlobalPaperMode() {
-    if (!globalSwitches) return;
+    if (!globalSwitches || _isProdBranch) return;
     const next = !globalSwitches.paper_trading_mode;
     const ok = await _globalSwitchConfirmRef?.ask({
       title: next ? 'Switch to PAPER (global)?' : 'Switch to LIVE (global)?',
-      message: `This flips <b>execution.paper_trading_mode</b> for <b>every account, prod-wide</b> — ${next ? 'disables' : 'enables'} real broker orders platform-wide. Prefer the navbar execution-mode control for shadow/live nuance; this is a direct single-flag override.`,
+      message: `This flips <b>execution.paper_trading_mode</b> on dev — ${next ? 'disables' : 'enables'} the real paper-trade writer. Prefer the navbar execution-mode control for shadow/live nuance; this is a direct single-flag override.`,
       danger: true,
       confirmLabel: next ? 'Switch to PAPER' : 'Switch to LIVE',
       cancelLabel: 'Cancel',
@@ -501,18 +508,22 @@
 {#if error}<div class="mb-3 p-2 rounded bg-red-500/15 text-[var(--algo-red-text-bright)] text-[length:var(--fs-md)] border border-red-500/40">{error}</div>{/if}
 
 <!-- Global Switches — audit-logged master toggles via PATCH
-     /api/admin/global-switches. paper_trading_mode is a real risk
-     switch (prod-wide, every account) and gets its own explicit
-     danger-styled warning + confirm modal, distinct from the generic
-     settings rows below. -->
+     /api/admin/global-switches. paper_trading_mode is dev-only as of
+     Sprint 6 (D1/OD-4b) — prod refuses this PATCH with 400 and has its
+     own halt_live_trading switch on the navbar instead. Disabled with
+     corrected copy on prod rather than left to silently 400. -->
 <section class="algo-card mb-2 content-fade-in" data-status="inactive">
   <h3 class="section-heading">Global Switches</h3>
   <div class="settings-row py-1.5">
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <div>
         <span class="font-mono text-[var(--algo-sky)]">paper_trading_mode</span>
-        <div class="text-[length:var(--fs-xs)] text-[var(--algo-red-text-bright)] font-semibold mt-0.5">
-          ⚠ Affects every account, prod-wide — flips real-money execution.
+        <div class="text-[length:var(--fs-xs)] {_isProdBranch ? 'opacity-60' : 'text-[var(--algo-red-text-bright)] font-semibold'} mt-0.5">
+          {#if _isProdBranch}
+            Dev-only — prod uses the HALT toggle in the navbar instead.
+          {:else}
+            ⚠ Dev-wide kill switch for non-live modes — disables the real paper-trade writer.
+          {/if}
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -522,15 +533,20 @@
           {globalSwitches == null ? '…' : (globalSwitches.paper_trading_mode ? 'PAPER' : 'LIVE')}
         </span>
         <button type="button" class="btn-secondary text-[length:var(--fs-sm)] py-0.5 px-2"
-          disabled={globalSwitches == null}
+          disabled={globalSwitches == null || _isProdBranch}
+          title={_isProdBranch ? 'paper_trading_mode is dev-only — use the navbar HALT toggle on prod' : undefined}
           onclick={toggleGlobalPaperMode}>
           Flip to {globalSwitches?.paper_trading_mode ? 'LIVE' : 'PAPER'}
         </button>
       </div>
     </div>
     <p class="text-[length:var(--fs-xs)] opacity-60 mt-1">
-      Day-to-day shadow/live nuance belongs on the navbar execution-mode control —
-      this is a direct single-flag override of the same underlying setting.
+      {#if _isProdBranch}
+        This control is inert on prod. Day-to-day prod kill switching is the navbar's HALT toggle.
+      {:else}
+        Day-to-day shadow/live nuance belongs on the navbar execution-mode control —
+        this is a direct single-flag override of the same underlying setting.
+      {/if}
     </p>
   </div>
   <div class="settings-row py-1.5">

@@ -30,9 +30,9 @@
  *   store.loading     — boolean ($state)
  *   store.error       — string | null ($state)
  *   store.lastFetch   — epoch-ms of last successful (non-degraded-empty) fetch
- *   store.meta        — { degraded, staleAccounts, asOf, fetchFailed } ($state)
- *                        — see extractStaleMeta / markFetchFailedMeta / the
- *                        `meta` option below
+ *   store.meta        — { degraded, staleAccounts, asOf, fetchFailed, hydratedStale } ($state)
+ *                        — see extractStaleMeta / markFetchFailedMeta /
+ *                        resolveTier2Hydration / the `meta` option below
  *   store.load(opts)  — trigger fetch; opts.force=true skips dedup window
  *   store.invalidate()— wipe Tier 1 + localStorage; next load() re-fetches
  *   store.softInvalidate() — mark stale (lastFetch=0) but KEEP the value
@@ -91,15 +91,91 @@ export function isEmptyValue(v) {
  * is stable for every consumer, whether or not this cycle involved a
  * prior failure.
  *
+ * `nonLiveMode` (Sprint 23, execution-mode architecture rework) — a
+ * SEPARATE, independent signal from `degraded`. `PositionsResponse.
+ * non_live_mode` ('paper'|'sim'|null) means this entire response is the
+ * paper/sim engine's own synthetic book, not a broker read — it is
+ * deliberate, confirmed-fresh data, never a masked failure. Folding it
+ * into `degraded` would be wrong: `degraded` drives the dropEmpty "keep
+ * stale on empty" guard below and consumers' freeze-to-last-known-good
+ * behaviour (portfolioStore, PositionStrip's STALE badge) — a genuinely
+ * empty sim/paper book must still render as empty, not frozen on a
+ * remembered REAL position. `nonLiveMode` only ever gates the Tier-2
+ * cache-write skip (see `shouldWriteTier2` below) — same reasoning as
+ * the existing "never persist a degraded response" rule, applied to a
+ * different (non-degraded) reason a response must never be persisted.
+ *
  * @param {any} raw
- * @param {((raw: any) => { staleAccounts?: string[], asOf?: string|null }) | undefined} metaFn
- * @returns {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean }}
+ * @param {((raw: any) => { staleAccounts?: string[], asOf?: string|null, nonLiveMode?: string|null }) | undefined} metaFn
+ * @returns {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null }}
  */
 export function extractStaleMeta(raw, metaFn) {
   const m = typeof metaFn === 'function' ? (metaFn(raw) || {}) : null;
   const staleAccounts = Array.isArray(m?.staleAccounts) ? m.staleAccounts : [];
   const asOf = m?.asOf ?? null;
-  return { degraded: staleAccounts.length > 0, staleAccounts, asOf, fetchFailed: false };
+  const nonLiveMode = m?.nonLiveMode ?? null;
+  // hydratedStale is always false here — a response that actually arrived
+  // replaces whatever Tier-2 snapshot the store cold-started from.
+  return { degraded: staleAccounts.length > 0, staleAccounts, asOf, fetchFailed: false, hydratedStale: false, nonLiveMode };
+}
+
+/**
+ * Tier-2 (localStorage) cache-write guard — hoisted to module scope as a
+ * pure predicate so it's directly unit-testable without exercising the
+ * full $state-bearing `createDataStore` (Sprint 23).
+ *
+ * A response must never be persisted to disk when either:
+ *   - `degraded` — a masked/substituted broker failure (pre-existing rule)
+ *   - `nonLiveMode` — the whole response is the paper/sim engine's
+ *     synthetic book, not real broker data (new, Sprint 23). Writing a
+ *     sim/paper snapshot into the SAME Tier-2 slot a real broker response
+ *     uses would poison the disk cache: the next page load/reload (after
+ *     the sim/paper session ends) would cold-start from fabricated
+ *     numbers presented as if they were a real last-known-good snapshot.
+ *
+ * @param {{ degraded?: boolean, nonLiveMode?: string|null }} staleMeta
+ * @returns {boolean}
+ */
+export function shouldWriteTier2(staleMeta) {
+  return !staleMeta?.degraded && !staleMeta?.nonLiveMode;
+}
+
+/**
+ * Cold-start hydration decision (2026-12 "UI goes blank on tab return"
+ * fix — see persistentCache.js's STALE_READ_MAX_MS doc for the incident).
+ *
+ * Maps a `cachedRead(key, { allowStale: true })` result onto the three
+ * Tier-1 fields `_initFromCache` seeds. Hoisted to module scope (pure, no
+ * runes) so the decision is directly unit-testable.
+ *
+ *   - null / undefined value      → null (nothing to hydrate; store boots
+ *                                   empty exactly as before)
+ *   - fresh entry                 → { value, last: refreshed_at, hydratedStale: false }
+ *   - stale entry (past its TTL,  → { value, last: refreshed_at, hydratedStale: true }
+ *     within the stale ceiling)
+ *
+ * `last` is the entry's OWN refreshed_at, never "now" — every STALE@HH:MM
+ * badge in the app keys off `store.lastFetch`, so a hydrated-stale store
+ * reports the real age of what is on screen for free.
+ *
+ * `hydratedStale` is deliberately a SEPARATE flag from `degraded`.
+ * portfolioStore's `_portfolio` treats a degraded slice as "not landed"
+ * and falls back to its previous snapshot — on a cold start there is no
+ * previous snapshot, so flagging the hydrated value `degraded` would hide
+ * it behind `_EMPTY_POSITIONS` ("—") and reintroduce the exact blank this
+ * fix removes. Consumers that want the amber stale tint read
+ * `meta.hydratedStale` (PositionStrip's `_isStale`) alongside `degraded`.
+ *
+ * @param {{ value?: any, refreshed_at?: number, stale?: boolean } | null | undefined} cached
+ * @returns {{ value: any, last: number, hydratedStale: boolean } | null}
+ */
+export function resolveTier2Hydration(cached) {
+  if (!cached || cached.value === undefined || cached.value === null) return null;
+  return {
+    value:         cached.value,
+    last:          cached.refreshed_at ?? 0,
+    hydratedStale: cached.stale === true,
+  };
 }
 
 /**
@@ -130,15 +206,27 @@ export function extractStaleMeta(raw, metaFn) {
  * `extractStaleMeta()` on the NEXT successful fetch, which always sets
  * `fetchFailed: false` — no explicit reset needed here or in `invalidate()`.
  *
- * @param {{ degraded?: boolean, staleAccounts?: string[], asOf?: string|null, fetchFailed?: boolean } | null | undefined} prevMeta
- * @returns {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean }}
+ * `hydratedStale` is carried over from `prevMeta` unchanged: a failed
+ * fetch landed nothing, so whatever is on screen is still the Tier-2
+ * snapshot the store cold-started from (if it did) — the flag must keep
+ * describing that until a response actually replaces the value.
+ *
+ * `nonLiveMode` (Sprint 23) is likewise carried over from `prevMeta`
+ * unchanged — a failed fetch mid-sim/paper-session landed nothing, so
+ * whatever is still on screen is the last-good SYNTHETIC snapshot, not a
+ * real one; the flag must keep saying so until a response replaces it.
+ *
+ * @param {{ degraded?: boolean, staleAccounts?: string[], asOf?: string|null, fetchFailed?: boolean, hydratedStale?: boolean, nonLiveMode?: string|null } | null | undefined} prevMeta
+ * @returns {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null }}
  */
 export function markFetchFailedMeta(prevMeta) {
   return {
     degraded:      true,
     staleAccounts: Array.isArray(prevMeta?.staleAccounts) ? prevMeta.staleAccounts : [],
+    nonLiveMode:   prevMeta?.nonLiveMode ?? null,
     asOf:          prevMeta?.asOf ?? null,
     fetchFailed:   true,
+    hydratedStale: prevMeta?.hydratedStale === true,
   };
 }
 
@@ -194,8 +282,8 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
   // Defaults to non-degraded so stores that don't pass `meta` behave
   // exactly as before (keepStaleOnEmpty is the only guard in play).
   let _meta = $state(
-    /** @type {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean }} */
-    ({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false })
+    /** @type {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null }} */
+    ({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null })
   );
 
   // ── In-flight dedup ───────────────────────────────────────────────
@@ -223,12 +311,23 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
   // ── Initialise from Tier 2 synchronously ──────────────────────────
   // Run once at module-evaluation time so every component that reads
   // store.value immediately (before their onMount) sees cached data.
+  //
+  // `allowStale` (2026-12 "UI goes blank on tab return" fix): a cold start
+  // (deploy-reload deferred to tab-return, Safari background-tab eviction,
+  // F5) after an absence longer than the entry's TTL used to find nothing
+  // here — `cachedRead` dropped the expired entry — so every consumer
+  // painted "—"/0/empty until the first fetch landed. Now the expired
+  // snapshot (within STALE_READ_MAX_MS) is served as last-known-good with
+  // `meta.hydratedStale = true`; the very next load() replaces it and
+  // `_applyRaw` rebuilds `_meta` with `hydratedStale: false`. See
+  // resolveTier2Hydration's doc for why this is NOT `degraded`.
   (function _initFromCache() {
     try {
-      const cached = cachedRead(key);
-      if (cached?.value !== undefined && cached.value !== null) {
-        _value = cached.value;
-        _last  = cached.refreshed_at ?? 0;
+      const hyd = resolveTier2Hydration(cachedRead(key, { allowStale: true }));
+      if (hyd) {
+        _value = hyd.value;
+        _last  = hyd.last;
+        if (hyd.hydratedStale) _meta = { ..._meta, hydratedStale: true };
       }
     } catch { /* localStorage unavailable (SSR / private mode) */ }
   })();
@@ -275,12 +374,12 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
       if (!staleMeta.degraded) _last = Date.now();
       return;
     }
-    // Never persist a degraded response to Tier 2 — writing a masked/
-    // substituted payload to localStorage would poison the disk cache
-    // for the next page load/reload, long after this in-memory guard
-    // has moved on. A non-degraded response still writes through as
-    // before.
-    if (next !== undefined && next !== null && !staleMeta.degraded) {
+    // Never persist a degraded OR non-live (sim/paper synthetic book,
+    // Sprint 23) response to Tier 2 — writing either into localStorage
+    // would poison the disk cache for the next page load/reload, long
+    // after this in-memory guard has moved on. See shouldWriteTier2's
+    // doc for why these are two independent reasons, not one.
+    if (next !== undefined && next !== null && shouldWriteTier2(staleMeta)) {
       cachedWrite(key, next, ttl);
     }
     // Skip reactive write when value is reference-equal or passes
@@ -382,7 +481,7 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
     _value   = null;
     _last    = 0;
     _error   = null;
-    _meta    = { degraded: false, staleAccounts: [], asOf: null, fetchFailed: false };
+    _meta    = { degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null };
     cachedDelete(key);
   }
 
@@ -445,9 +544,15 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
     get loading()  { return _loading; },
     get error()    { return _error;   },
     get lastFetch(){ return _last;    },
-    /** { degraded, staleAccounts, asOf, fetchFailed } — see extractStaleMeta /
-     *  markFetchFailedMeta docs. `fetchFailed` is true only immediately
-     *  after a thrown fetch exception, cleared on the next success. */
+    /** { degraded, staleAccounts, asOf, fetchFailed, hydratedStale, nonLiveMode } — see
+     *  extractStaleMeta / markFetchFailedMeta / resolveTier2Hydration docs.
+     *  `fetchFailed` is true only immediately after a thrown fetch
+     *  exception, cleared on the next success. `hydratedStale` is true
+     *  from a cold start that served an expired Tier-2 snapshot until the
+     *  first response actually lands. `nonLiveMode` ('paper'|'sim'|null,
+     *  Sprint 23) is non-null only for a store whose `meta` extractor
+     *  reads it off the raw response (positions-only today — see
+     *  marketDataStores.svelte.js's `_positionsStaleMeta`). */
     get meta()     { return _meta;    },
     load,
     invalidate,

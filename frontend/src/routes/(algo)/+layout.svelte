@@ -6,6 +6,7 @@
   import { authStore, visibleInterval, executionMode, connStatus, startConnStatusPoller, startMarketStatusPoller, brokerHealthStore, startBrokerHealthPoller, activityModal, openActivityModal, closeActivityModal, setHibernationIdleMinutes, openOrderTicketModal, chartModal, openChartModal, chaseActiveCount, chaseDrawerOpen, kickChasePoll } from '$lib/stores';
   import ActivityLogModal from '$lib/ActivityLogModal.svelte';
   import ChartModal from '$lib/ChartModal.svelte';
+  import SessionOwnershipBanner from '$lib/execution/SessionOwnershipBanner.svelte';
   import {
     fetchSimStatus, fetchPaperStatus,
     fetchReplayStatus,
@@ -555,6 +556,14 @@
   let modeError         = $state('');
   let allowedModes      = $state(/** @type {string[]} */ ([]));
   let modeBranch        = $state('');
+  // Sprint 15 — who currently holds the system-wide non-live session
+  // (sim/replay/paper/shadow), surfaced via GET /mode's `session` field
+  // and rendered site-wide by SessionOwnershipBanner.svelte (mounted
+  // near ImpersonationBanner, see its render site below). Populated in
+  // loadMode() below — this is the ONE poller for this data; the
+  // banner component itself never fetches.
+  /** @type {{mode:string, owner:string|null, started_at:string|null} | null} */
+  let activeSession      = $state(null);
   /** @type {{ ask: (opts: any) => Promise<boolean> } | null} */
   let _liveConfirmRef   = $state(null);
   // Computed position for the mode dropdown — recalculated from the
@@ -609,6 +618,15 @@
   // convention for "real broker". Aligns with the LIVE banner red
   // and keeps the safe modes (paper sky, replay green, sim green,
   // shadow orange) visually distinct from the dangerous one.
+  // Sprint 4 (D1) — halt is the prod kill switch. Deliberately NOT the
+  // same color as live's own red (that would make the one "stopped,
+  // safe" state visually indistinguishable from the one "real broker,
+  // moving money" state — the exact confusion this file's existing
+  // comment on LIVE vs REPLAY green already warns against). Slate text
+  // on a near-black fill with a red outline reads as "halted/dormant,
+  // but still a real danger-adjacent control" — see the
+  // `.algo-mode-badge[data-mode='halt']` CSS rule below for the
+  // matching background/border.
   const MODE_COLOR = {
     idle:   '#94a3b8',   // slate-400 — engine dormant (dev only)
     sim:    'var(--c-long)',   // green-400 — matches replay (both safe/sandbox)
@@ -616,6 +634,7 @@
     paper:  '#7dd3fc',   // info-sky
     shadow: '#fb923c',   // short-orange
     live:   'var(--c-short)',   // red-400 — danger / real broker
+    halt:   '#e2e8f0',   // slate-200 — kill-switch engaged (prod only)
   };
   // ── Persistence refresh-cycle mode (slice AK) ───────────────────
   // Admin-only — surfaces when the operator has flipped persistence
@@ -657,14 +676,26 @@
         allowedModes = res.allowed_modes;
       }
       if (res?.branch)        modeBranch   = res.branch;
+      // Sprint 15 — `session` is null once free (idle/live/halt, or
+      // the holder released it); non-null means SOME operator
+      // (possibly this one) holds a sim/replay/paper/shadow session
+      // right now. `?? null` covers a not-yet-deployed backend that
+      // doesn't send this field at all.
+      activeSession = res?.session ?? null;
     } catch (e) {
       console.warn('[mode] /api/admin/execution/mode fetch failed:', e);
     }
     if (allowedModes.length === 0) {
       // Fallback so the chip is selectable even when the API is unreachable.
+      // Sprint 6 (D1) — prod's own fallback list is now ['live', 'halt'],
+      // matching the backend's _PROD_MODES removal of paper/shadow/sim/
+      // replay. Sprint 8 — 'shadow' is reachable from the navbar again,
+      // but dev-only (prod stays live-only per Sprints 6-7); added to
+      // dev's fallback list only, so the chip stays selectable even on a
+      // transient API-unreachable blip.
       allowedModes = paperStatus?.branch === 'main'
-        ? ['paper', 'live', 'shadow', 'sim', 'replay']
-        : ['paper', 'sim', 'replay'];
+        ? ['live', 'halt']
+        : ['paper', 'sim', 'shadow', 'replay'];
     }
   }
 
@@ -702,19 +733,48 @@
       await _commitMode('live');
       return;
     }
-    // PAPER / SHADOW: master-toggle only. Commit the flag, optimistically
-    // flip the chip, stay on the current page.
-    executionMode.set(/** @type {any} */ (mode));
+    // HALT — Sprint 4 (D1) prod kill switch. Reuses the same
+    // ConfirmModal instance LIVE uses above (one dress-rehearsal dialog
+    // per navbar, not a second parallel one) — a kill switch deserves
+    // the same confirm-before-commit treatment as switching TO live.
+    if (mode === 'halt') {
+      const ok = await _liveConfirmRef?.ask({
+        title: 'Halt all live agent actions?',
+        message: 'Every broker-hitting agent action will be logged and '
+                + 'skipped — no orders placed, no broker calls — until '
+                + 'an operator explicitly switches back to LIVE.',
+        danger: true,
+        confirmLabel: 'Halt',
+        cancelLabel: 'Cancel',
+      });
+      if (!ok) return;
+      await _commitMode('halt');
+      return;
+    }
+    // PAPER / SHADOW: master-toggle only. Commit the flag FIRST — stay
+    // on the current page. Sprint 15 — a conflicting owner now 409s
+    // (see `_commitMode` below), so the chip must not flip until the
+    // switch actually lands server-side. Previously set executionMode
+    // optimistically BEFORE awaiting _commitMode, which showed e.g.
+    // PAPER for up to 30s on a 409 until the next poll resynced it.
     await _commitMode(mode);
   }
 
-  async function _commitMode(/** @type {string} */ mode) {
+  async function _commitMode(/** @type {string} */ mode, /** @type {{force?: boolean}} */ opts = {}) {
     try {
-      const res = await setExecutionMode(mode);
+      const res = await setExecutionMode(mode, opts);
       if (res?.mode && get(executionMode) !== res.mode) executionMode.set(res.mode);
     } catch (e) {
       modeError = /** @type {any} */ (e)?.message ?? 'Mode change failed.';
       setTimeout(() => { modeError = ''; }, 3000);
+      // Sprint 15 — a 409 here means another operator's paper/shadow/
+      // sim/replay session already owns the system-wide slot. Re-poll
+      // so the chip reflects the real server state (it was never
+      // optimistically flipped above) and so SessionOwnershipBanner
+      // picks up the real owner for its own Close/Restart/Force-retry
+      // actions — the operator acts through that banner, not a second
+      // conflict UI crammed into this small dropdown.
+      if (/** @type {any} */ (e)?.status === 409) await loadMode();
     }
   }
 
@@ -1232,6 +1292,28 @@
           </div>
         {/if}
 
+        <!-- ── HALT kill switch (Sprint 4, D1) ───────────────────────
+             Deliberately NOT buried inside the mode dropdown above —
+             `allowedModes` is filtered to exclude 'halt' at the
+             dropdown's own render site below, and this standalone
+             button is the one place it's reachable: a kill switch
+             should be immediately visible and clickable, not three
+             clicks deep in a combobox. Only renders when the backend's
+             `allowed_modes` actually includes it (prod only — see
+             `_PROD_MODES`). Disabled (not hidden) once already
+             halted, since the only way out of HALT is the explicit
+             LIVE pick, never a second click on this same button. -->
+        {#if $authStore.user && allowedModes.includes('halt')}
+          <button class="algo-mode-badge algo-halt-toggle" data-mode="halt"
+                  disabled={$executionMode === 'halt'}
+                  onclick={() => pickMode('halt')}
+                  title={$executionMode === 'halt'
+                    ? 'Live trading is halted — switch to LIVE to resume.'
+                    : 'Kill switch — halt every live agent action immediately. No orders, no broker calls.'}>
+            HALT
+          </button>
+        {/if}
+
         <!-- ── Persistence refresh-cycle chip (slice AK) ─────────────
              Visible only when admin AND mode is non-default (soft/hard).
              Operator's reminder that they're skipping cache+DB — clicking
@@ -1352,6 +1434,20 @@
           </div>
         {/if}
 
+        <!-- Mobile HALT kill switch — mirrors the desktop standalone
+             button above (same reasoning: visible and clickable, never
+             buried in the dropdown). -->
+        {#if $authStore.user && allowedModes.includes('halt')}
+          <button class="algo-mode-badge algo-halt-toggle" data-mode="halt"
+                  disabled={$executionMode === 'halt'}
+                  onclick={() => pickMode('halt')}
+                  title={$executionMode === 'halt'
+                    ? 'Live trading is halted — switch to LIVE to resume.'
+                    : 'Kill switch — halt every live agent action immediately. No orders, no broker calls.'}>
+            HALT
+          </button>
+        {/if}
+
         <!-- ── Mode dropdown — single consolidated render path ───────
              Both the desktop and mobile trigger buttons above call the
              SAME openModeDropdown(), writing the SAME modeOpen /
@@ -1379,7 +1475,11 @@
                onclick={() => { modeOpen = false; }}></div>
           <ul class="mode-combo-dropdown" use:portal role="listbox"
               style="top:{modeDropdownPos.top}px; right:{modeDropdownPos.right}px">
-            {#each allowedModes as m}
+            <!-- 'halt' is deliberately excluded here — it has its own
+                 standalone, always-visible toggle button (see the
+                 comment at that button's render site above), so it is
+                 never rendered twice. -->
+            {#each allowedModes.filter((x) => x !== 'halt') as m}
               <li>
                 <button class="mode-combo-item {$executionMode === m ? 'mode-combo-item-active' : ''}"
                         style="--mc: {MODE_COLOR[m] ?? '#94a3b8'}"
@@ -1552,6 +1652,24 @@
     {/if}
 
     <ImpersonationBanner />
+
+    <!-- Sprint 15 — site-wide session-ownership banner. Rendered ONCE
+         here (sticky-flow, like ImpersonationBanner just above) rather
+         than duplicated inside the desktop/mobile mode-chip markup
+         further up this file: the chip markup is duplicated because
+         each responsive layout needs its OWN trigger element for
+         dropdown positioning, but this banner is a full-width strip
+         with two buttons + a conflict sub-state — cramming that into
+         the mobile nav's fixed h-12 row would overflow on a narrow
+         phone viewport (CLAUDE.md: "header overflow is absorbed by a
+         shrinking child, never by wrapping the row"). `isDemo` requires
+         `!$authStore.user`, and this banner only ever renders for
+         `$authStore.user` (allowedModes.length > 0 gate on the chip
+         above has the same shape), so this can never show alongside
+         the demo banner below. -->
+    {#if $authStore.user}
+      <SessionOwnershipBanner session={activeSession} onRefresh={loadMode} />
+    {/if}
 
     {#if isDemo && !_demoBannerDismissed}
       <div class="demo-banner" role="status">
@@ -2691,6 +2809,30 @@
   /* SIM uses green — matches REPLAY and CLAUDE.md spec: "SIM/REPLAY green". */
   .algo-mode-badge[data-mode='sim']    { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
   .algo-mode-badge[data-mode='replay'] { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
+  /* HALT (Sprint 4, D1) — slate-on-near-black with a red outline, so
+     it reads as "stopped" without being confusable with LIVE's own
+     solid-red "danger, real money" treatment. Both the main mode chip
+     (when $executionMode === 'halt') and the standalone toggle button
+     below share this rule via the same data-mode attribute. */
+  .algo-mode-badge[data-mode='halt']   { color:#e2e8f0; background:#1e293b; border-color:var(--c-short); }
+
+  /* Standalone HALT kill-switch button — always visible beside the
+     mode chip on prod, never buried in the dropdown (see its render
+     site above for why). Base layout matches .algo-mode-badge; the
+     colour comes from the [data-mode='halt'] rule above. */
+  .algo-halt-toggle {
+    cursor: pointer;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .algo-halt-toggle:hover:not(:disabled)  { filter: brightness(1.25); }
+  .algo-halt-toggle:active:not(:disabled) { filter: brightness(0.85); }
+  /* Disabled state = already halted. Dimmed, not hidden — the operator
+     must still see the switch is engaged; the only way out is LIVE. */
+  .algo-halt-toggle:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
 
   /* Full-viewport invisible overlay so clicking outside closes the dropdown.
      Must sit just below the dropdown itself, but above the order modal

@@ -414,6 +414,39 @@ class PositionsResponse(msgspec.Struct):
     # masking logic. Always `None` from this route going forward; a
     # caller must not rely on it.
     theoretical_daily_loss: Optional[float] = None
+    # Sprint 23 — set to "paper" / "sim" whenever EVERY row in this
+    # response is that engine's own synthetic book, never a broker read.
+    # Two producers, both in `routes/positions.py:get_positions()`:
+    #   - the automatic-swap branch (no explicit `?mode=` passed; an
+    #     active paper/sim session was running on a non-prod branch —
+    #     see `_resolve_auto_swap_mode()`), and
+    #   - the pre-existing explicit `?mode=paper` opt-in (every row
+    #     there is ALSO 100% synthetic, same as the auto-swap case).
+    # Deliberately left `None` for `?mode=both` — that response is a MIX
+    # of live + paper rows, so "every row is synthetic" would be false;
+    # a per-row flag would be needed to cover that case, and none exists
+    # today (`PositionRow.mode` already distinguishes rows within a
+    # `?mode=both` response, just not at the whole-response level this
+    # field operates at).
+    # `None` for every normal live response. This field is new
+    # (additive) this sprint, so setting it on the explicit `?mode=paper`
+    # path is not a behaviour change for any pre-existing consumer of
+    # that path — only an added field with a real, non-null value where
+    # there previously was no field at all.
+    # Consumers: the route handler uses it to skip the route-level TTL
+    # cache (`cache.py:get_or_fetch`) entirely for a swapped response;
+    # the frontend uses it (a) to show an explicit "SIM/PAPER data"
+    # banner on Pulse and (b) as `shouldPublishPositionsRows()`'s publish
+    # guard — a non-null value means `last_price` must NOT be published
+    # into `symbolStore` under the row's real tradingsymbol key, since
+    # every OTHER UI surface keyed on that same symbol (watchlist,
+    # movers, derivatives Chain) would otherwise show a fabricated price
+    # as if it were a genuine broker tick. Also the signal the frontend
+    # uses to skip persisting the response into its own Tier-2
+    # (localStorage) cache — same "never cache a known-synthetic/
+    # fallback response" convention as `source='snapshot-fallback'`
+    # elsewhere in this codebase.
+    non_live_mode: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

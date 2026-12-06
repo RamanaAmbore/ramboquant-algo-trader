@@ -1330,3 +1330,241 @@ async def test_agent_lifespan_until_date_expired_auto_completes():
     # DB update should have happened (status → completed)
     commit_count = sum(1 for s in sessions_created if s.commit.await_count > 0)
     assert commit_count >= 1
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Tests: Sprint 10 — sim/replay ticks must never drain the live log-feed
+#  cursor (log_feed.py keeps exactly ONE module/Redis high-water mark,
+#  shared by every caller of records_since_last_cycle()).
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _make_session_for_agents(agents_list):
+    s = AsyncMock()
+    s.execute = AsyncMock(return_value=MagicMock(
+        scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=agents_list)))
+    ))
+    s.commit = AsyncMock()
+    ctx = AsyncMock()
+    ctx.__aenter__ = AsyncMock(return_value=s)
+    ctx.__aexit__ = AsyncMock(return_value=False)
+    return ctx
+
+
+@pytest.mark.asyncio
+async def test_run_cycle_sim_mode_never_calls_log_feed():
+    """
+    Sprint 10 — context['sim_mode']=True must gate off the call into
+    log_feed.records_since_last_cycle() entirely, and leave
+    log_records_by_agent as an empty dict (never populated from a stale
+    or mocked feed).
+    """
+    from backend.api.algo import agent_engine
+
+    now = datetime(2026, 7, 11, 10, 0, 0, tzinfo=timezone.utc)
+    agent = _make_agent(id=1, slug="sim_agent", status="active")
+    agents_list = [agent]
+
+    context = {
+        "now": now,
+        "sim_mode": True,
+        "sum_positions": MagicMock(),
+        "sum_holdings": MagicMock(),
+        "df_margins": MagicMock(),
+        "alert_state": {"sim_mode": True},
+    }
+
+    with (
+        patch.object(agent_engine, "async_session", side_effect=lambda: _make_session_for_agents(agents_list)),
+        patch.object(agent_engine, "_build_context", return_value={"nse_open": True, "mcx_open": False}),
+        patch.object(agent_engine, "v2_evaluate", return_value=[]),
+        patch.object(agent_engine, "_v2_cfg", return_value={
+            "rate_window_min": 10, "baseline_offset_min": 15,
+            "cooldown_min": 30, "suppress_delta_abs": 15000, "suppress_delta_pct": 0.5,
+        }),
+        patch.object(agent_engine, "_update_pnl_history", return_value=None),
+        patch("backend.api.algo.log_feed.records_since_last_cycle", new=AsyncMock()) as feed_mock,
+    ):
+        await agent_engine.run_cycle(context=context, bypass_schedule=True)
+
+    feed_mock.assert_not_called()
+    assert context["log_records_by_agent"] == {}
+
+
+@pytest.mark.asyncio
+async def test_run_cycle_replay_mode_never_calls_log_feed():
+    """
+    Sprint 10 — same gate as the sim_mode test above, but for
+    context['replay_mode']=True (the replay driver's own signal, set at
+    replay/driver.py `_async_run_cycle`).
+    """
+    from backend.api.algo import agent_engine
+
+    now = datetime(2026, 7, 11, 10, 0, 0, tzinfo=timezone.utc)
+    agent = _make_agent(id=1, slug="replay_agent", status="active")
+    agents_list = [agent]
+
+    context = {
+        "now": now,
+        "replay_mode": True,
+        "sum_positions": MagicMock(),
+        "sum_holdings": MagicMock(),
+        "df_margins": MagicMock(),
+        "alert_state": {"replay_mode": True},
+    }
+
+    with (
+        patch.object(agent_engine, "async_session", side_effect=lambda: _make_session_for_agents(agents_list)),
+        patch.object(agent_engine, "_build_context", return_value={"nse_open": True, "mcx_open": False}),
+        patch.object(agent_engine, "v2_evaluate", return_value=[]),
+        patch.object(agent_engine, "_v2_cfg", return_value={
+            "rate_window_min": 10, "baseline_offset_min": 15,
+            "cooldown_min": 30, "suppress_delta_abs": 15000, "suppress_delta_pct": 0.5,
+        }),
+        patch.object(agent_engine, "_update_pnl_history", return_value=None),
+        patch("backend.api.algo.log_feed.records_since_last_cycle", new=AsyncMock()) as feed_mock,
+    ):
+        await agent_engine.run_cycle(context=context, bypass_schedule=True)
+
+    feed_mock.assert_not_called()
+    assert context["log_records_by_agent"] == {}
+
+
+@pytest.mark.asyncio
+async def test_run_cycle_live_mode_still_calls_log_feed_once_per_agent():
+    """
+    Sprint 10 regression — the pre-existing, correct live behavior is
+    unchanged: when neither sim_mode nor replay_mode is set,
+    run_cycle() calls log_feed.records_since_last_cycle() exactly once
+    and populates log_records_by_agent for every loaded agent from that
+    single real return value.
+    """
+    from backend.api.algo import agent_engine
+
+    now = datetime(2026, 7, 11, 10, 0, 0, tzinfo=timezone.utc)
+    agent1 = _make_agent(id=1, slug="agent_one", status="active")
+    agent2 = _make_agent(id=2, slug="agent_two", status="active")
+    agents_list = [agent1, agent2]
+
+    context = {
+        "now": now,
+        "sum_positions": MagicMock(),
+        "sum_holdings": MagicMock(),
+        "df_margins": MagicMock(),
+        "alert_state": {},
+    }
+
+    dummy_rows = [{"id": 99, "tags": ["orders"]}]
+
+    with (
+        patch.object(agent_engine, "async_session", side_effect=lambda: _make_session_for_agents(agents_list)),
+        patch.object(agent_engine, "_build_context", return_value={"nse_open": True, "mcx_open": False}),
+        patch.object(agent_engine, "v2_evaluate", return_value=[]),
+        patch.object(agent_engine, "_v2_cfg", return_value={
+            "rate_window_min": 10, "baseline_offset_min": 15,
+            "cooldown_min": 30, "suppress_delta_abs": 15000, "suppress_delta_pct": 0.5,
+        }),
+        patch.object(agent_engine, "_update_pnl_history", return_value=None),
+        patch("backend.api.algo.log_feed.records_since_last_cycle",
+              new=AsyncMock(return_value=dummy_rows)) as feed_mock,
+    ):
+        await agent_engine.run_cycle(context=context, bypass_schedule=True)
+
+    feed_mock.assert_called_once()
+    assert context["log_records_by_agent"] == {1: dummy_rows, 2: dummy_rows}
+
+
+@pytest.mark.asyncio
+async def test_sim_tick_leaves_live_log_feed_high_water_mark_untouched(monkeypatch):
+    """
+    Sprint 10 — genuine end-to-end proof, using the real
+    log_feed.records_since_last_cycle() cursor mechanism (no mocking of
+    log_feed itself, only Redis isolated via the same pattern
+    test_log_leaf.py uses): a sim-mode run_cycle() tick must leave the
+    single shared high-water mark exactly where a live cycle left it,
+    so that a record a live producer adds "while the sim run is in
+    progress" is still seen by the very next real (non-sim) fetch —
+    never silently consumed by the sim tick's own call into run_cycle().
+
+    The spy's injected `fetch` always returns id=11 whenever it is
+    actually invoked, so this test discriminates: remove the sim_mode
+    gate and the sim tick itself would consume id=11 off the shared
+    cursor, and the final real fetch below would then see nothing.
+    """
+    from backend.api.algo import agent_engine
+    from backend.api.algo import log_feed
+
+    log_feed.reset_for_tests()
+    # Isolate Redis entirely for this test — same pattern as
+    # test_log_leaf.py's test_feed_without_stored_mark_starts_at_newest.
+    monkeypatch.setattr(log_feed, "_load_stored_high_water", lambda: None)
+    monkeypatch.setattr(log_feed, "_store_high_water", lambda v: None)
+
+    async def newest():
+        return 10
+
+    async def fetch_none(after):
+        return []
+
+    # Establish real high-water state at id=10 via the real cursor
+    # mechanism — the same one a live cycle uses.
+    assert await log_feed.records_since_last_cycle(fetch=fetch_none, newest=newest) == []
+    assert log_feed._high_water == 10
+
+    now = datetime(2026, 7, 11, 10, 0, 0, tzinfo=timezone.utc)
+    agent = _make_agent(id=1, slug="sim_agent", status="active")
+    agents_list = [agent]
+
+    context = {
+        "now": now,
+        "sim_mode": True,
+        "sum_positions": MagicMock(),
+        "sum_holdings": MagicMock(),
+        "df_margins": MagicMock(),
+        "alert_state": {"sim_mode": True},
+    }
+
+    real_records_since = log_feed.records_since_last_cycle
+    spy_calls = []
+
+    async def _spy(*args, **kwargs):
+        # If the sim_mode gate ever fails to prevent this call, this
+        # injected fetch is what the sim tick would itself consume off
+        # the shared cursor — id=11, the record a live producer added
+        # "while the sim run was in progress".
+        spy_calls.append((args, kwargs))
+
+        async def fetch_during_sim_tick(after):
+            return [{"id": 11, "tags": ["orders"]}]
+
+        return await real_records_since(fetch=fetch_during_sim_tick, newest=newest)
+
+    try:
+        with (
+            patch.object(agent_engine, "async_session", side_effect=lambda: _make_session_for_agents(agents_list)),
+            patch.object(agent_engine, "_build_context", return_value={"nse_open": True, "mcx_open": False}),
+            patch.object(agent_engine, "v2_evaluate", return_value=[]),
+            patch.object(agent_engine, "_v2_cfg", return_value={
+                "rate_window_min": 10, "baseline_offset_min": 15,
+                "cooldown_min": 30, "suppress_delta_abs": 15000, "suppress_delta_pct": 0.5,
+            }),
+            patch.object(agent_engine, "_update_pnl_history", return_value=None),
+            patch("backend.api.algo.log_feed.records_since_last_cycle", side_effect=_spy),
+        ):
+            await agent_engine.run_cycle(context=context, bypass_schedule=True)
+
+        # The sim tick must never have reached the real cursor mechanism.
+        assert spy_calls == []
+        assert log_feed._high_water == 10
+
+        # A live producer's record (id=11) — the one the sim tick would
+        # have consumed above had the gate failed — must still be seen
+        # by the next REAL (non-sim) fetch.
+        async def fetch_after(after):
+            assert after == 10
+            return [{"id": 11, "tags": ["orders"]}]
+
+        rows = await log_feed.records_since_last_cycle(fetch=fetch_after, newest=newest)
+        assert [r["id"] for r in rows] == [11]
+        assert log_feed._high_water == 11
+    finally:
+        log_feed.reset_for_tests()

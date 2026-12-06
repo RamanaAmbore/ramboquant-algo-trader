@@ -124,6 +124,13 @@ class ShadowTradeEngine:
 
         algo_order_id = None
         try:
+            # Sprint 22a — `session_id` stamped from `execution.
+            # get_current_history_id()`. Note this contradicts an
+            # earlier assumption that shadow mode writes no AlgoOrder
+            # row at all — it does (confirmed by reading this exact
+            # constructor), so shadow needs the same stamping every
+            # other non-live mode gets.
+            from backend.api.routes.execution import get_current_history_id
             async with async_session() as s:
                 import json
                 row = AlgoOrder(
@@ -138,6 +145,7 @@ class ShadowTradeEngine:
                     mode="shadow",
                     broker_order_id=fake_id,
                     detail=pretty + f"\n--- KITE PAYLOAD ---\n{json.dumps(kite_payload, indent=2)}",
+                    session_id=get_current_history_id(),
                 )
                 s.add(row)
                 await s.commit()

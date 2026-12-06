@@ -264,7 +264,75 @@ This is the right move for "what-if" testing before you take a real trade — yo
 
 ## Execution mode — navbar dropdown only
 
+> **Superseded 2026-12 (execution-mode rework).** Prod now offers only LIVE and HALT. Paper,
+> shadow, sim and replay are dev-only. See "Execution modes — HALT, owned sessions" above and
+> [EXECUTION_MODES_SPEC.md](../specs/EXECUTION_MODES_SPEC.md). The text below is the pre-rework
+> description, kept for history.
+
 Five modes: SIM (rose) · PAPER (sky-blue) · LIVE (red) · SHADOW (orange) · REPLAY (green). Branch gate: `main` allows any; non-`main` forces PAPER. Confirm modal before LIVE → PAPER/SHADOW. Telegram tag: empty = LIVE, `[PAPER]` = PAPER mode.
+
+---
+
+## Execution modes — HALT, owned sessions, session history (2026-12)
+
+Prod runs LIVE or HALT only. Paper, shadow, sim and replay run on dev only. The full
+behavioural contract is [EXECUTION_MODES_SPEC.md](../specs/EXECUTION_MODES_SPEC.md).
+
+### HALT — the prod kill switch
+
+HALT stops every new agent action and every manual or basket order on prod from reaching the
+broker. Set it from the navbar mode chip on prod.
+
+| Action | Result |
+|---|---|
+| Pick **HALT** (a confirmation prompt appears first) | Chip shows HALT. Agent fires write an `action_halted` event on the Agents events tab. No order row, no broker call. |
+| Pick **LIVE** | Chip shows LIVE. Agent fires place real orders again. |
+| Log in as admin or designated | HALT is **not** cleared. Only LIVE clears it. |
+| Manual ticket or basket on prod while HALT is on | Refused with HTTP 403 "LIVE halted — HALT switch is ON". |
+
+What HALT does **not** do:
+
+- It does not stop an order already in flight. An open chase keeps running and can still
+  complete. Use the order's own Kill button for that (see the Orders page).
+- A *Test Fire* (`agent fire <slug>`) on prod never places an order. It reports "halt" in its own
+  output, because prod has no paper destination.
+
+Only the navbar and `/admin/execution` toggle HALT. Do not edit `execution.halt_live_trading` in
+`/admin/settings`; the settings page refuses that key with HTTP 400.
+
+### Owned sessions — what a 409 means
+
+On dev, only one paper, shadow, sim or replay session can run at a time. The owner is shown in the
+navbar banner ("SIM running — started by X at HH:MM").
+
+- **409 "… session owned by X since HH:MM; stop it or pass force=true (admin/designated)".** Another session
+  already holds the slot. Your start was refused and nothing changed.
+- **To proceed:** stop the owner's session (Close), or, if you are an admin and the owner is
+  stale, tick **force** and retry. A forced takeover logs a WARNING naming both users.
+- **Non-admin with force.** Still 409. Only admins can take over.
+- **After a dev restart,** a stale `sim` or `replay` session is cleared automatically. `paper` and
+  `shadow` sessions survive a restart and stay owned until stopped.
+
+### Session history and replaying a past session
+
+Every paper, shadow, sim and replay session is recorded (owner, mode, start, end and the reason it
+ended). Sim and replay sessions also keep their start parameters.
+
+- Open the Sessions list (the execution-page session history view; the page location is not
+  re-verified in this pass).
+- To replay a past sim or replay session, use the replay start control on `/admin/execution`
+  (the control that starts a new run from that session's stored parameters). Paper and shadow sessions have nothing stored to replay.
+
+### The Pulse "non-live" banner
+
+When a paper or sim session is active on dev, the **Pulse** grid shows that session's synthetic
+book, not the broker book. A banner at the top of Pulse (`pulse-non-live-banner`) names the mode.
+If you see that banner, the Pulse positions are simulated: do not read them as your real positions.
+
+**Known gap (not fixed).** The same synthetic book also reaches the other position views while a
+dev session runs: the navbar PositionStrip, the derivatives page and Performance. **Those views
+show no banner.** Treat any position or P&L figure on those pages as simulated while a paper or sim
+session is active on dev, and check the Pulse banner or the Sessions list first.
 
 ---
 
@@ -521,6 +589,10 @@ The seeder behaves well across deploys: it inserts new keys, refreshes descripti
 
 ### Execution mode banner
 
+> **Superseded 2026-12.** The banner's prod states are now LIVE and HALT only, and the
+> `execution.paper_trading_mode` toggle described below no longer drives prod. See
+> "Execution modes — HALT, owned sessions" above. The list below is the pre-rework text.
+
 The first thing you see on the page is the execution mode banner:
 
 - **Red — `LIVE mode`** — `execution.paper_trading_mode = False`. Every fired agent that wants to hit Kite places a real broker order. This is the seeded default on a fresh install.
@@ -568,6 +640,10 @@ the two displays never show stale/divergent values.
 
 ### The five execution modes
 
+> **Superseded 2026-12.** Prod is live-only (LIVE or HALT). Paper, shadow, sim and replay run on
+> dev only, and dev's shadow is reachable from the navbar. The table below predates that rework;
+> the current mode set is in [EXECUTION_MODES_SPEC.md](../specs/EXECUTION_MODES_SPEC.md) section 2.
+
 Every agent fire that touches the broker gets routed by mode:
 
 | Mode | Where it runs | Quote source | Trade engine |
@@ -588,6 +664,9 @@ Every alert email + Telegram message gets a tag so you can tell at a glance what
 | `[PAPER]` | Every broker action in this fire was paper (master toggle `execution.paper_trading_mode=True`) |
 
 ### Recommended promotion order
+
+> **Superseded 2026-12.** Non-live soak now happens on dev only (paper or shadow, owned sessions).
+> Prod has no PAPER step. HALT is the prod-side stop.
 
 Promotion is now a single master-toggle flip (`execution.paper_trading_mode`), not per-action flags. The recommended path:
 

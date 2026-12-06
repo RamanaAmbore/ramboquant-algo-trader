@@ -319,6 +319,19 @@
   let connEvents  = $state(/** @type {any[]} */ ([]));
   let simLog      = $state(/** @type {any[]} */ ([]));
   let alertsLog   = $state(/** @type {any[]} */ ([]));   // AlertEvent rows (agent-fire history)
+  // Alerts-tab mode filter (Sprint 18) — sent as the `mode` query param on
+  // GET /api/admin/alerts/history (live/paper/shadow/sim/replay/halt/all).
+  // Defaults to 'live' so an operator opening this tab sees real-money
+  // alerts first, matching the old standalone /admin/alerts page's
+  // implicit `sim_mode: false` default. Unlike `orderModeFilter` (a pure
+  // client-side filter over already-fetched rows — see `_applyModeFilter`
+  // below), this one is a SERVER-side filter: the endpoint caps at 200
+  // rows over the last 24h, so filtering client-side after that cap would
+  // silently drop other-mode rows rather than show them. Every chip
+  // click therefore also calls `_loadAlerts()` directly (see the om-bar
+  // markup near the alerts-tab render branch).
+  /** @type {'live'|'paper'|'shadow'|'sim'|'replay'|'halt'|'all'} */
+  let alertModeFilter = $state('live');
 
   // ── Tier-2 hydrate-and-persist ───────────────────────────────────────
   // The reload/tab-switch SWR extension (`createDataStore`, Tier-1 $state
@@ -344,15 +357,19 @@
   //     prop, mirroring the mode-switch-wipe effect's own clear scope.
   //   - agent tab keyed by `wantSim` (the same boolean `_loadAgents`
   //     computes from `simScope`/`gateByMode`+executionMode).
-  //   - alerts tab has no discriminator (`_loadAlerts` always fetches the
-  //     same params) — a single constant key.
+  //   - alerts tab keyed by `alertModeFilter` (Sprint 18 — the fetch is
+  //     now mode-scoped server-side, so a cache hit under the OLD single
+  //     constant key would mix a different mode's rows into the newly
+  //     selected one).
   function _logOrderTabCacheKey() {
     return `log.order.${mode ?? 'none'}`;
   }
   function _logAgentTabCacheKey(/** @type {boolean} */ wantSim) {
     return `log.agent.${wantSim ? 'sim' : 'real'}`;
   }
-  const _LOG_ALERTS_CACHE_KEY = 'log.alerts';
+  function _logAlertsTabCacheKey(/** @type {string} */ modeFilter) {
+    return `log.alerts.${modeFilter}`;
+  }
 
   function _persistOrderTabCache() {
     cachedWrite(_logOrderTabCacheKey(), { orderRows, orderEvents, gttRows }, TTL.minute);
@@ -361,15 +378,24 @@
     cachedWrite(_logAgentTabCacheKey(wantSim), agentLog, TTL.minute);
   }
   function _persistAlertsCache() {
-    cachedWrite(_LOG_ALERTS_CACHE_KEY, alertsLog, TTL.minute);
+    cachedWrite(_logAlertsTabCacheKey(alertModeFilter), alertsLog, TTL.minute);
   }
 
   // Synchronous read, BEFORE onMount's first fetch (this runs as part of
   // the component's own synchronous setup, which always completes before
   // any onMount callback fires).
+  //
+  // `allowStale` (2026-12 "UI goes blank on tab return" fix, same shared
+  // persistentCache option createDataStore's cold start uses): these
+  // entries are written with `TTL.minute` (15 min), so a deploy-reload
+  // deferred to tab-return after an off-hours absence found them expired
+  // and every tab came up empty until its first fetch. Log rows are
+  // append-only history, each carrying its own timestamp, so serving an
+  // older snapshot as last-known-good while `_guarded()` refetches is
+  // safe — the rows' own times ARE the staleness marker.
   (function _hydrateLogPanelTier2() {
     try {
-      const orderCached = cachedRead(_logOrderTabCacheKey());
+      const orderCached = cachedRead(_logOrderTabCacheKey(), { allowStale: true });
       const ov = orderCached?.value;
       if (ov && typeof ov === 'object') {
         if (Array.isArray(ov.orderRows))   orderRows   = ov.orderRows;
@@ -378,9 +404,9 @@
       }
       // Same `wantSim` computation _loadAgents uses — see that function.
       const _wantSimAtInit = simScope || (gateByMode && $executionMode === 'sim');
-      const agentCached = cachedRead(_logAgentTabCacheKey(_wantSimAtInit));
+      const agentCached = cachedRead(_logAgentTabCacheKey(_wantSimAtInit), { allowStale: true });
       if (Array.isArray(agentCached?.value)) agentLog = agentCached.value;
-      const alertsCached = cachedRead(_LOG_ALERTS_CACHE_KEY);
+      const alertsCached = cachedRead(_logAlertsTabCacheKey(alertModeFilter), { allowStale: true });
       if (Array.isArray(alertsCached?.value)) alertsLog = alertsCached.value;
     } catch { /* localStorage unavailable (SSR / private mode) */ }
     // Record the mode this hydration ran under — NOT `_lastMode` itself.
@@ -728,8 +754,16 @@
     try {
       // Sim mode (via simScope prop OR gateByMode+executionMode=sim):
       // use the sim-only event stream. All other modes share the
-      // real-mode stream (AgentEvent only has sim_mode bool, no
-      // paper/live/shadow field).
+      // real-mode stream. This binary split is a SEPARATE code path from
+      // the Alerts tab's own `mode` filter (Sprint 18 — see
+      // `alertModeFilter`/`_loadAlerts` below): `fetchRecentAgentEvents`/
+      // `fetchSimEvents` hit different endpoints than
+      // `/api/admin/alerts/history`, and are not touched by that change.
+      // Both read the same underlying `agent_events` table though, so the
+      // older claim here ("AgentEvent only has sim_mode bool, no
+      // paper/live/shadow field") may no longer hold once the backend's
+      // richer `mode` filtering lands on that table — not independently
+      // verified from the frontend side, flagged rather than assumed.
       const wantSim = simScope || (gateByMode && $executionMode === 'sim');
       const data = wantSim ? await fetchSimEvents(100)
                            : await fetchRecentAgentEvents(100);
@@ -754,7 +788,12 @@
   /**
    * Alerts tab loader — ports the real fetch call the old standalone
    * /admin/alerts page made (fetchAlertsHistory, same default params:
-   * last 24h, live events only, no agent/event-type narrowing). The
+   * last 24h, no agent/event-type narrowing). Sprint 18: the old
+   * hardcoded `sim_mode: false` (live-only) is replaced by the
+   * operator-selected `alertModeFilter`, sent as the new `mode` query
+   * param (live/paper/shadow/sim/replay/halt/all) — the backend keeps
+   * `sim_mode` as a back-compat alias for callers that don't pass
+   * `mode`, but this call site now always passes `mode` instead. The
    * backend guard (admin_guard) only admits role designated/admin
    * today, slightly narrower than the view_audit cap set (which also
    * admits 'risk') — a risk-role operator will see the tab but the
@@ -764,12 +803,26 @@
    */
   async function _loadAlerts() {
     try {
-      const data = await fetchAlertsHistory({ limit: 200, since_minutes: 1440, sim_mode: false });
+      const data = await fetchAlertsHistory({ limit: 200, since_minutes: 1440, mode: alertModeFilter });
       alertsLog = Array.isArray(data?.events) ? data.events : (Array.isArray(data) ? data : []);
       // Tier-2 persist — success path only.
       _persistAlertsCache();
     } catch (_) { /* keep last-good */ }
   }
+  // Alerts-tab mode chip strip (reuses the `.om-bar`/`.om-chip` markup +
+  // CSS the Order tab's own `_ORDER_MODE_TABS` already established — see
+  // that constant below for the sibling pattern). Order first per the
+  // operator-specified display order; values are the lowercase `mode`
+  // query-param tokens, labels are the capitalised display text.
+  const _ALERT_MODE_TABS = [
+    ['live',   'Live'],
+    ['paper',  'Paper'],
+    ['shadow', 'Shadow'],
+    ['sim',    'Sim'],
+    ['replay', 'Replay'],
+    ['halt',   'Halt'],
+    ['all',    'All'],
+  ];
 
   function _connEvtCls(/** @type {string} */ evType) {
     if (['login_ok','token_ok','fetch_ok','fetch_ok_recovery','circuit_close'].includes(evType)) return 'conn-ev-green';
@@ -2219,6 +2272,26 @@
      approach destroyed all row DOM identity on every poll,
      killing text selection inside the log). -->
 {/if}
+{#if logTab === 'alerts'}
+<!-- Alerts-tab mode filter (Sprint 18) — reuses the Order tab's own
+     `.om-bar`/`.om-chip` chip-strip markup+CSS verbatim (see
+     `_ORDER_MODE_TABS` below for the sibling pattern) rather than a new
+     dropdown widget, since this is the established in-file pattern for
+     a small per-tab mode filter. Unlike the Order-tab chips (pure
+     client-side filter over already-fetched rows), each click here also
+     re-fetches via `_loadAlerts()` — the mode is a server-side query
+     param, and the endpoint caps at 200 rows/24h, so client-side
+     filtering after that cap would silently hide other-mode rows
+     instead of fetching them. -->
+<div class="om-bar">
+  {#each _ALERT_MODE_TABS as [val, label]}
+    <button class="om-chip {alertModeFilter === val ? 'om-on' : ''} om-chip-{val}"
+            onclick={() => { alertModeFilter = /** @type {any} */ (val); _loadAlerts(); }}>
+      {label}
+    </button>
+  {/each}
+</div>
+{/if}
 {#if logTab !== 'news' && logTab !== 'order'}
 <!-- 2026-10-18 fix (operator: "in dashboard, I am seeing the area with
      the text no system area yet. It is showing for news tab... should
@@ -2714,12 +2787,16 @@
   /* .mode-pill / .mode-pill-* CSS MOVED to app.css (2026-10 round 2) — see
      that file's own comment. Was `:global()` here, which only loaded on
      routes that happen to also mount this component; OrderCard.svelte
-     (the shared order-row renderer used by both OrderBook.svelte and this
-     file's own Orders tab) needed the same classes available unconditionally
-     for its new DRAFT pill. The `_modePill`/`*_PILL` JS constants above
-     stay in this file (still no live caller here) — they document the
-     mode→pill mapping; deleting them is an operator decision, not this
-     fix's scope. */
+     needed the same classes available unconditionally for its DRAFT pill
+     (and, since Sprint 19, its live/paper/shadow/sim/replay mode chip
+     too). Stale-comment correction (Sprint 19, 2026-12-05): OrderCard.svelte
+     is rendered only via OrderBook.svelte — NOT by "this file's own Orders
+     tab", which was never true at this component boundary; that tab's
+     `logTab === 'order'` branch renders its own plain `.log-row` divs (see
+     the comment at that branch), never `<OrderCard>`. The `_modePill`/
+     `*_PILL` JS constants above stay in this file (still no live caller
+     here) — they document the mode→pill mapping; deleting them is an
+     operator decision, not this fix's scope. */
 
   /* Order-status row classes — supplement the existing log-agent-* set.
      CANCELLED: muted slate — the order is gone but not an error. Uses
@@ -2733,7 +2810,10 @@
   :global(.log-order-rejected)  { color: var(--c-short); }
   :global(.log-order-shadow-ok) { color: var(--algo-orange); }
 
-  /* Order-tab mode subnav — [All / Paper / Live / Sim] chip strip.
+  /* Mode-filter chip subnav — [All / Paper / Live / Sim / Shadow / Replay]
+     on the Order tab (`_ORDER_MODE_TABS`), plus [Live / Paper / Shadow /
+     Sim / Replay / Halt / All] on the Alerts tab (`_ALERT_MODE_TABS`,
+     Sprint 18) — same `.om-bar`/`.om-chip` markup reused across both.
      Colours mirror the .mode-pill-* tokens so the subnav reads as the
      same vocabulary the mode pills inside the rows already use. */
   .om-bar {
@@ -2790,6 +2870,14 @@
   .om-chip.om-on.om-chip-shadow { background: rgba(251,146,60,0.14); color: var(--algo-orange); border-color: rgba(251,146,60,0.45); }
   /* Replay — canonical green var(--c-long) */
   .om-chip.om-on.om-chip-replay { background: rgba(74,222,128,0.14); color: var(--c-long); border-color: rgba(74,222,128,0.45); }
+  /* Halt — Alerts-tab only (`_ALERT_MODE_TABS`). Mirrors the prod
+     kill-switch colour convention in `(algo)/+layout.svelte`'s
+     `MODE_COLOR.halt`/`.algo-mode-badge[data-mode='halt']` (slate-200
+     text, red-tinted border) — duplicated locally rather than imported,
+     since MODE_COLOR there is a page-local const, not an exported
+     module; see the Alerts-tab mode-filter comment near
+     `alertModeFilter` for the fuller note on why. */
+  .om-chip.om-on.om-chip-halt   { background: rgba(226,232,240,0.14); color: #e2e8f0; border-color: var(--c-short); }
 
   /* Agents-tab Level/Kind filter bar CSS removed (2026-10, operator:
      "remove log info level buttons and the other buttons like bracket,

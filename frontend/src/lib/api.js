@@ -729,6 +729,9 @@ export const fetchSimStatus       = () => _get('/simulator/status', { auth: true
 //   symbols: array of tradingsymbols to restrict the sim to. After
 //       seeding, positions whose symbol isn't in this list are dropped.
 //       Empty / null = all positions.
+//   force: admin-only takeover of another operator/tab's already-active
+//       sim/replay session. Default false — the server returns 409 when
+//       another session owns the sandbox; passing true stops it first.
 export const startSim             = (scenario, rate_ms = 2000, opts = {}) =>
   _post('/simulator/start',
         { scenario, rate_ms,
@@ -741,7 +744,8 @@ export const startSim             = (scenario, rate_ms = 2000, opts = {}) =>
           spread_pct:              opts.spread_pct              ?? null,
           custom_positions:        opts.custom_positions        || null,
           record_mode:             !!opts.record_mode,
-          recording_label:         opts.recording_label || null },
+          recording_label:         opts.recording_label || null,
+          force:                   !!opts.force },
         { auth: true });
 export const stopSim              = () => _post('/simulator/stop', {}, { auth: true });
 export const stepSim              = () => _post('/simulator/step', {}, { auth: true });
@@ -1391,6 +1395,11 @@ export async function fetchAlertsHistory(params = {}) {
   if (params.since_minutes != null) p.set('since_minutes', String(params.since_minutes));
   if (params.event_type)    p.set('event_type',   String(params.event_type));
   if (params.sim_mode != null) p.set('sim_mode',  String(params.sim_mode));
+  // `mode` (live/paper/shadow/sim/replay/halt/all) supersedes the legacy
+  // boolean `sim_mode` for callers that pass it — the backend keeps
+  // `sim_mode` as a back-compat alias for callers that don't. Additive:
+  // both params may be set, never one replacing the other at this layer.
+  if (params.mode != null)  p.set('mode',         String(params.mode));
   return _get(`/admin/alerts/history?${p}`, { auth: true });
 }
 
@@ -1421,9 +1430,42 @@ export const invalidatePersistence = (store, opts = {}) => {
 /** GET /api/admin/execution/mode — returns { mode, branch, allowed_modes }. */
 export const fetchExecutionMode = () => _get('/admin/execution/mode', { auth: true });
 
-/** POST /api/admin/execution/mode — body { mode }. Returns 200 or 403. */
-export const setExecutionMode = (mode) =>
-  _post('/admin/execution/mode', { mode }, { auth: true });
+/** POST /api/admin/execution/mode — body { mode, force }. Returns 200,
+ *  403, or 409 (Sprint 15 — another operator's paper/shadow/sim/replay
+ *  session already owns the system-wide non-live slot; see
+ *  `ExecutionModeRequest.force` in execution.py). `force` is admin-only;
+ *  sent on every call (false = normal behaviour, identical to omitting
+ *  the field) so there is exactly one place that builds this payload —
+ *  same convention as `startSim()`/`startReplay()`'s own `force` wiring. */
+export const setExecutionMode = (mode, opts = {}) =>
+  _post('/admin/execution/mode', { mode, force: !!opts.force }, { auth: true });
+
+/** GET /api/admin/execution/sessions?limit=N — Sprint 22a: history list
+ *  of every past AND current paper/shadow/sim/replay session (who ran
+ *  it, when, duration, order/event counts). Newest-first, paginated.
+ *  Returns `{ sessions: [...] }`.
+ *
+ *  PATH GUESS — the backend half of this sprint is being built in
+ *  parallel and may land this endpoint at a slightly different final
+ *  path (e.g. under `/simulator/` instead of `/admin/execution/`). If
+ *  so, this is the ONE line to change to reconcile; the response SHAPE
+ *  (`{ sessions: [{ id, mode, owner, started_at, ended_at, end_reason,
+ *  order_count, event_count }] }`) is fixed per the agreed contract and
+ *  does not need to change. */
+export const fetchModeSessions = (opts = {}) =>
+  _get(`/admin/execution/sessions?limit=${opts.limit ?? 50}`, { auth: true });
+
+/** POST /api/admin/execution/sessions/{id}/replay — Sprint 22b: re-run a
+ *  past sim/replay session from its own stored `start_params`, under
+ *  the CURRENT caller's identity. Body `{ force }` — admin-only
+ *  takeover of another operator's currently-active session, same
+ *  one-shot-override convention as `setExecutionMode()`/`startSim()`/
+ *  `startReplay()`. Returns the driver's own start() response on
+ *  success; throws (with `.status`/`.detail`/`.fullMessage`) on
+ *  404/400/409 — see `ExecutionController.replay_session()` in
+ *  execution.py for the exact mapping. */
+export const replayModeSession = (sessionId, opts = {}) =>
+  _post(`/admin/execution/sessions/${sessionId}/replay`, { force: !!opts.force }, { auth: true });
 
 // ── Order events (open orders for chase chip) ─────────────────────────
 /** GET /api/orders/events/recent?limit=N&status=open — recent order events. */

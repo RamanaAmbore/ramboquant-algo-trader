@@ -26,6 +26,31 @@ from backend.shared.helpers.settings import invalidate_cache
 
 logger = get_logger(__name__)
 
+# Sprint 14 (D3) — keys owned exclusively by `/api/admin/execution/mode`
+# (and, for `execution.active_session`, by `acquire_mode_session()`/
+# `release_mode_session()` directly). A direct PATCH/reset through this
+# generic settings editor must never be able to bypass the session-
+# ownership CAS, forge an occupied/free session state, or flip a
+# master-toggle mode flag out from under the dedicated endpoint that owns
+# it (`paper_trading_mode` / `shadow_mode` / `halt_live_trading` /
+# `dev_active`).
+_EXECUTION_OWNED_KEYS = frozenset({
+    "execution.active_session",
+    "execution.paper_trading_mode",
+    "execution.shadow_mode",
+    "execution.halt_live_trading",
+    "execution.dev_active",
+})
+
+
+def _refuse_execution_owned_key(key: str) -> None:
+    if key in _EXECUTION_OWNED_KEYS:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"{key!r} is owned by /api/admin/execution/mode and "
+                     "cannot be edited directly via /api/admin/settings."),
+        )
+
 
 # ---------------------------------------------------------------------------
 # Live-effect dispatch — settings whose runtime state must be re-applied
@@ -189,6 +214,7 @@ class SettingsController(Controller):
 
     @patch("/{key:str}", guards=[cap_guard("manage_settings")])
     async def update(self, key: str, data: SettingPatch) -> SettingInfo:
+        _refuse_execution_owned_key(key)
         async with async_session() as s:
             row = (await s.execute(
                 select(Setting).where(Setting.key == key)
@@ -205,6 +231,13 @@ class SettingsController(Controller):
 
     @post("/{key:str}/reset", guards=[cap_guard("manage_settings")])
     async def reset(self, key: str) -> SettingInfo:
+        # Sprint 14 — same denylist as PATCH above. The brief's own
+        # literal text names only PATCH; this additionally covers reset()
+        # because resetting `execution.active_session`/`halt_live_trading`
+        # etc. back to `default_value` is the identical class of bypass
+        # (forging the ownership row / a master-toggle flag outside the
+        # dedicated endpoint) via a different HTTP verb.
+        _refuse_execution_owned_key(key)
         async with async_session() as s:
             row = (await s.execute(
                 select(Setting).where(Setting.key == key)

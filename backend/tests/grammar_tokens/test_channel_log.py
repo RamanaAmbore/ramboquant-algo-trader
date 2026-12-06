@@ -13,7 +13,11 @@ def test_uses_prebuilt_log_line_and_extras(monkeypatch):
     assert len(calls) == 1
     msg, kwargs = calls[0]
     assert msg == "PREBUILT LINE"
-    assert kwargs["extra"] == {"tags": ["agent"], "agent_slug": "loss-funds", "sim_mode": True}
+    # 2026-12-05 replay-seal fix (Sprint 9) — _send_log_channel now also
+    # stamps replay_mode onto extra, mirroring sim_mode.
+    assert kwargs["extra"] == {
+        "tags": ["agent"], "agent_slug": "loss-funds", "sim_mode": True, "replay_mode": False,
+    }
 
 
 def test_falls_back_to_title_dash_body_without_prebuilt_line(monkeypatch):

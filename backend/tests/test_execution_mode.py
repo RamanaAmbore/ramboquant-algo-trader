@@ -50,8 +50,9 @@ class TestGetMode:
         """Dev branch always returns 'paper'; allowed_modes = [sim, replay, paper]."""
         from backend.api.routes.execution import _get_current_mode
 
-        # Patch at the module where is_prod_branch is defined (it's imported
-        # lazily inside _get_current_mode via `from ... import`).
+        # `is_prod` is passed explicitly here, so `_get_current_mode` never
+        # touches is_prod_branch()/config at all — this patch is a no-op
+        # kept for documentation of the scenario being exercised.
         with patch("backend.shared.helpers.utils.config",
                    {"deploy_branch": "dev"}), \
              patch("backend.shared.helpers.settings._CACHE",
@@ -74,8 +75,27 @@ class TestGetMode:
         assert mode == "live"
 
     @pytest.mark.asyncio
-    async def test_get_mode_shadow_on_prod(self):
-        """Prod + shadow_mode=True → 'shadow'."""
+    async def test_get_mode_shadow_on_prod_now_dead_weight_resolves_live(self):
+        """Sprint 6 (D1) — `_get_current_mode`'s prod branch no longer
+        reads `execution.shadow_mode` (or `execution.paper_trading_mode`)
+        AT ALL; it is a strict two-outcome chip (halt/live). A leftover
+        `shadow_mode=True` row (e.g. from before this sprint deployed)
+        has ZERO effect on the chip once `halt_live_trading` is False —
+        it resolves 'live', not 'shadow'.
+
+        NOTE on the plan-text mismatch: `.claude/PLAN.md`'s own S6 Tests
+        bullet says "prod shadow case → halt" for this test. The
+        sprint's literal item-1 instruction ("strip the shadow/paper_
+        trading_mode reads entirely ... return 'halt' or 'live', nothing
+        else") is unambiguous and is what's implemented here; the
+        plan-text's "→ halt" phrasing is read as shorthand for "this
+        test's old shadow-only scenario is retired", not a literal
+        shadow→halt mapping — flagged in the sprint report, not guessed
+        past silently. The real safety net for a stale shadow/paper
+        flag is the one-shot prod migration (`paper.py:
+        run_prod_live_only_migration()`), which forces halt_live_trading
+        TRUE at the moment of cutover if either legacy flag is still
+        set — see `test_prod_live_only.py`."""
         from backend.api.routes.execution import _get_current_mode
 
         with patch("backend.api.algo.replay.driver.get_replay_driver",
@@ -84,26 +104,150 @@ class TestGetMode:
                    _mock_settings(paper_mode=False, shadow_mode=True)):
             mode = _get_current_mode(is_prod=True)
 
+        assert mode == "live"
+
+    @pytest.mark.asyncio
+    async def test_get_mode_shadow_on_dev(self):
+        """Sprint 8 — dev + dev_active=True + shadow_mode=True → 'shadow'.
+        SHADOW moved from prod-only (Sprint 4/5) to dev-only here, since
+        prod has no non-live destination left at all as of Sprint 6/7."""
+        from backend.api.routes.execution import _get_current_mode
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE",
+                   _mock_settings(paper_mode=False, shadow_mode=True, dev_active=True)):
+            mode = _get_current_mode(is_prod=False)
+
         assert mode == "shadow"
 
+    @pytest.mark.asyncio
+    async def test_get_mode_dev_active_false_still_idle_even_with_shadow_mode_true(self):
+        """Regression — the outer `dev_active` gate is unchanged: when
+        it's False the chip still reads 'idle', regardless of what
+        `shadow_mode` holds (same unchanged precedence `dev_active=False
+        → idle` already had before Sprint 8)."""
+        from backend.api.routes.execution import _get_current_mode
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE",
+                   _mock_settings(paper_mode=False, shadow_mode=True, dev_active=False)):
+            mode = _get_current_mode(is_prod=False)
+
+        assert mode == "idle"
+
+    @pytest.mark.asyncio
+    async def test_get_mode_dev_active_true_shadow_false_still_paper(self):
+        """Regression — dev_active=True + shadow_mode=False → 'paper',
+        byte-identical to pre-Sprint-8 behavior."""
+        from backend.api.routes.execution import _get_current_mode
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE",
+                   _mock_settings(paper_mode=True, shadow_mode=False, dev_active=True)):
+            mode = _get_current_mode(is_prod=False)
+
+        assert mode == "paper"
+
+    @pytest.mark.asyncio
+    async def test_get_mode_prod_branch_unaffected_by_shadow_sprint8(self):
+        """Regression — Sprint 8 only touches the dev branch of
+        `_get_current_mode()`. Prod's own strict two-outcome chip
+        (halt/live, Sprint 6) must stay byte-identical: a stale
+        shadow_mode=True row still resolves 'live' when halt is off,
+        same as `test_get_mode_shadow_on_prod_now_dead_weight_resolves_live`
+        above already proves for Sprint 6."""
+        from backend.api.routes.execution import _get_current_mode
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE",
+                   _mock_settings(paper_mode=False, shadow_mode=True, dev_active=True)):
+            mode = _get_current_mode(is_prod=True)
+
+        assert mode == "live"
+
+    @pytest.mark.asyncio
+    async def test_get_mode_halt_on_prod_wins_regardless_of_legacy_flags(self):
+        """Prod + halt_live_trading=True → 'halt', even with the now-dead
+        shadow_mode/paper_trading_mode flags also set — halt is the
+        ONLY non-live outcome left on prod."""
+        from backend.api.routes.execution import _get_current_mode
+
+        cache = _mock_settings(paper_mode=True, shadow_mode=True)
+        cache["execution.halt_live_trading"] = "true"
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_make_inactive_driver()), \
+             patch("backend.shared.helpers.settings._CACHE", cache):
+            mode = _get_current_mode(is_prod=True)
+
+        assert mode == "halt"
+
     def test_allowed_modes_constants(self):
-        """Picker constants reflect the post-Jun-2026 navbar design:
-        sim / replay are navbar-pickable workspaces that the controller
-        accepts as POST targets (sets dev_active + stops the opposite
-        driver). Dev: idle / paper / sim / replay (LIVE + SHADOW are
-        excluded because dev forces paper regardless). Prod: paper /
-        live / shadow / sim / replay (all five navbar entries)."""
+        """Sprint 6 (D1) — prod is now live-only. Sprint 8 — SHADOW moves
+        from prod-only to dev-only (prod has no non-live destination
+        left at all). Dev: idle / paper / shadow / sim / replay (LIVE +
+        HALT are excluded because dev forces paper/shadow regardless and
+        the kill switch has no dev meaning). Prod: live / halt — ONLY.
+        `paper`/`shadow`/`sim`/`replay` are REMOVED from `_PROD_MODES`
+        (they were ADD-only through Sprint 4/5; Sprint 6 is the
+        removal)."""
         from backend.api.routes.execution import _DEV_MODES, _PROD_MODES
 
-        assert _DEV_MODES == ["idle", "paper", "sim", "replay"]
-        assert _PROD_MODES == ["paper", "live", "shadow", "sim", "replay"]
+        assert _DEV_MODES == ["idle", "paper", "shadow", "sim", "replay"]
+        assert _PROD_MODES == ["live", "halt"]
         # `idle` is a dev-only kill-switch — keeps the engine off until
-        # the operator picks PAPER. Prod's master flag is paper_trading_mode.
+        # the operator picks PAPER. Prod's master flag is now halt_live_trading.
         assert "idle" not in _PROD_MODES
-        # LIVE / SHADOW are prod-only — dev forces paper.
-        for m in ("live", "shadow"):
+        # LIVE / HALT are prod-only — dev forces paper, and the kill
+        # switch has no dev meaning at all (dev never reads it).
+        for m in ("live", "halt"):
             assert m not in _DEV_MODES
             assert m in _PROD_MODES
+        # SHADOW is dev-only as of Sprint 8 — the flip in the opposite
+        # direction from the five modes above.
+        assert "shadow" in _DEV_MODES
+        assert "shadow" not in _PROD_MODES
+        # paper/sim/replay are no longer reachable on prod at all — a
+        # navbar POST of any of them 403s via `target not in allowed`.
+        for m in ("paper", "shadow", "sim", "replay"):
+            assert m not in _PROD_MODES
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("target", ["paper", "shadow", "sim", "replay", "idle"])
+    async def test_set_mode_rejects_every_retired_prod_target(self, target):
+        """Sprint 6 (D1) — `set_mode`'s pre-existing `target not in
+        allowed` 403 is the ONLY code needed to refuse a navbar POST of
+        any of the five retired prod targets; no new branch was added
+        inside `set_mode` itself for this. Covers OD-1/S6's own 'Done
+        when' bullet: "a manual ... non-live ticket on prod ... fail
+        closed — proven by tests" extended to the navbar POST path too."""
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode=target)
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with patch("backend.shared.helpers.utils.config",
+                   {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"):
+            with pytest.raises(HTTPException) as exc_info:
+                await set_mode_fn(controller, req)
+
+        assert exc_info.value.status_code == 403
+        assert target in str(exc_info.value.detail).lower()
 
 
 class TestSetMode:
@@ -136,13 +280,14 @@ class TestSetMode:
         controller = ExecutionController.__new__(ExecutionController)
         req = ExecutionModeRequest(mode="garbage")
 
-        # is_prod_branch reads from backend.shared.helpers.utils.config;
-        # patch the dict so the branch check sees "main".
-        # Call the underlying function directly (Litestar wraps methods into
-        # route handler objects; the raw coroutine lives at fn.__func__).
+        # is_prod_branch() now reads the branch resolved once at import
+        # (Sprint 1 D4 — a second signal cross-checks the YAML scalar), so
+        # patching the raw `config` dict alone no longer flips it; the
+        # resolved cache must be patched too.
         set_mode_fn = ExecutionController.set_mode.fn
         with patch("backend.shared.helpers.utils.config",
-                   {"deploy_branch": "main"}):
+                   {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"):
 
             with pytest.raises(HTTPException) as exc_info:
                 await set_mode_fn(controller, req)
@@ -151,10 +296,95 @@ class TestSetMode:
         assert "garbage" in str(exc_info.value.detail).lower()
 
     @pytest.mark.asyncio
+    async def test_set_mode_shadow_on_dev_succeeds_sets_flags_dev_active_and_rehydrates(self):
+        """Sprint 8 — POST 'shadow' on dev now succeeds (200, not 403):
+        it was previously unreachable (shadow was absent from
+        `_DEV_MODES`). Starts from a real IDLE state
+        (`execution.dev_active=false` in a real `_CACHE` dict, not a
+        mocked return value) and leaves `_get_current_mode` UNMOCKED —
+        so `resp.mode == "shadow"` actually proves the picked-up
+        `dev_active=True` write took effect on the very next read, not
+        just a mock's `return_value`. Also verifies:
+        paper_trading_mode=False, shadow_mode=True,
+        execution.dev_active=True, drivers stopped, and the ticker
+        rehydrate helper called (the line-274 tuple in execution.py now
+        includes 'shadow').
+
+        Sprint 15 — `acquire_mode_session` is mocked (returning the real
+        `_cas_acquire()` success shape) so this test never makes a real
+        DB call; also asserts the mode/force it was called with."""
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        cache: dict[str, str] = {"execution.dev_active": "false"}
+
+        async def _fake_set_bool(key, value, *, category=None, description=None):
+            cache[key] = "true" if value else "false"
+
+        reload_cache_mock = AsyncMock()
+        stop_drivers_mock = AsyncMock()
+        rehydrate_mock = AsyncMock()
+        inactive_drv = _make_inactive_driver()
+        acquire_mock = AsyncMock(return_value={
+            "mode": "shadow", "owner": None, "owner_role": None,
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": "boot-x",
+            "_raw_value": "raw-shadow-session",
+        })
+
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="shadow")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with patch("backend.shared.helpers.utils.config",
+                   {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.shared.helpers.settings._CACHE", cache), \
+             patch("backend.shared.helpers.settings.set_bool",
+                   new=AsyncMock(side_effect=_fake_set_bool)) as set_bool_mock, \
+             patch("backend.shared.helpers.settings.reload_cache", reload_cache_mock), \
+             patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
+             patch("backend.api.routes.execution._maybe_rehydrate_ticker", rehydrate_mock), \
+             patch("backend.api.routes.execution.acquire_mode_session", acquire_mock), \
+             patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=inactive_drv), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=inactive_drv):
+
+            resp = await set_mode_fn(controller, req)
+
+        # Real behavior, not a mocked return_value: IDLE → SHADOW.
+        assert resp.mode == "shadow"
+        assert cache["execution.dev_active"] == "true"
+        assert cache["execution.shadow_mode"] == "true"
+        assert cache["execution.paper_trading_mode"] == "false"
+
+        written = {
+            call.args[0]: call.args[1]
+            for call in set_bool_mock.await_args_list
+        }
+        assert written["execution.paper_trading_mode"] is False
+        assert written["execution.shadow_mode"] is True
+        assert written["execution.dev_active"] is True
+        rehydrate_mock.assert_awaited_once()
+
+        stop_drivers_mock.assert_called_once_with()
+        rehydrate_mock.assert_awaited_once()
+        reload_cache_mock.assert_awaited()
+
+        acquire_mock.assert_awaited_once()
+        acq_args, acq_kwargs = acquire_mock.await_args
+        assert acq_args[2] == "shadow"
+        assert acq_kwargs["force"] is False
+
+    @pytest.mark.asyncio
     async def test_get_returns_allowed_modes_for_dev(self):
         """GET on dev → allowed_modes is the dev-branch navbar subset.
-        Post-Jun-2026 navbar design: idle / paper / sim / replay.
-        LIVE + SHADOW filtered out (dev forces paper)."""
+        Sprint 8: idle / paper / shadow / sim / replay. LIVE filtered out
+        (dev forces paper/shadow). SHADOW moved from prod-only (Sprint
+        4/5) to dev-only here, since prod has no non-live destination
+        left at all as of Sprint 6/7.
+
+        Sprint 15 — `current_mode_session` is mocked (returning None, no
+        session held) so this test never makes a real DB call."""
         from backend.api.routes.execution import ExecutionController
 
         controller = ExecutionController.__new__(ExecutionController)
@@ -162,15 +392,19 @@ class TestSetMode:
         get_mode_fn = ExecutionController.get_mode.fn
         with patch("backend.shared.helpers.utils.config",
                    {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
              patch("backend.api.routes.execution._get_current_mode",
-                   return_value="paper"):
+                   return_value="paper"), \
+             patch("backend.api.routes.execution.current_mode_session",
+                   new=AsyncMock(return_value=None)):
 
             resp = await get_mode_fn(controller)
 
-        assert resp.allowed_modes == ["idle", "paper", "sim", "replay"]
+        assert resp.allowed_modes == ["idle", "paper", "shadow", "sim", "replay"]
         assert "live" not in resp.allowed_modes
-        assert "shadow" not in resp.allowed_modes
+        assert "shadow" in resp.allowed_modes
         assert resp.branch == "dev"
+        assert resp.session is None
 
 
 class TestSetModeLiveRefactorRegression:
@@ -201,8 +435,11 @@ class TestSetModeLiveRefactorRegression:
 
         order_tracker = MagicMock()
         set_bool_mock = AsyncMock(side_effect=order_tracker.set_bool)
-        stop_drivers_mock = MagicMock(side_effect=order_tracker.stop_drivers)
+        stop_drivers_mock = AsyncMock(side_effect=order_tracker.stop_drivers)
         reload_cache_mock = AsyncMock()
+        # Sprint 15 — `live` now also releases any held paper/shadow
+        # session; mocked so this test never makes a real DB call.
+        release_mock = AsyncMock(return_value=False)
 
         controller = ExecutionController.__new__(ExecutionController)
         req = ExecutionModeRequest(mode="live")
@@ -210,13 +447,17 @@ class TestSetModeLiveRefactorRegression:
 
         with patch("backend.shared.helpers.utils.config",
                    {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"), \
              patch("backend.shared.helpers.settings.set_bool", set_bool_mock), \
              patch("backend.shared.helpers.settings.reload_cache", reload_cache_mock), \
              patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
              patch("backend.api.routes.execution._get_current_mode",
                    return_value="live"):
 
             resp = await set_mode_fn(controller, req)
+
+        release_mock.assert_awaited_once_with()
 
         assert resp.mode == "live"
 

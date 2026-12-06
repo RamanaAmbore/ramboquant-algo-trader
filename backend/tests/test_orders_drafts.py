@@ -405,6 +405,21 @@ def _patched_ticket_gates(mode: str, account: str, sym: str, qty: int, lot_size:
         "backend.shared.helpers.settings.get_bool", return_value=False))
     stack.enter_context(patch(
         "backend.shared.helpers.utils.config", {"deploy_branch": "dev"}))
+    # Sprint 1 (D4) made `is_prod_branch()` read the branch resolved
+    # ONCE at import (`_RESOLVED_DEPLOY_BRANCH`), not a live re-read of
+    # the `config` dict patched above — so that patch alone no longer
+    # flips it (same lesson as `test_execution_mode.py`'s
+    # `test_set_garbage_mode_rejected`). Sprint 6 (D1/OD-1) added the
+    # first real is_prod_branch()-gated check INSIDE
+    # `ticket_order_handler` itself (`_ticket_reject_non_live_on_prod`,
+    # which runs before every other gate this helper patches), so this
+    # test environment's otherwise-unaffected `is_prod_branch()` (True
+    # by default — see `conftest`/`resolve_deploy_branch`'s own "no
+    # signal → trust the YAML" rule) would now 403 a `mode='paper'`
+    # ticket before it ever reaches the gates below, unless this is
+    # also patched.
+    stack.enter_context(patch(
+        "backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"))
     return stack
 
 

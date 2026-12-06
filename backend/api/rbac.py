@@ -139,8 +139,16 @@ CAPS: dict[str, frozenset[str]] = {
     "manage_investor_tokens":   frozenset({"designated"}),
 
     # ── Sim / replay / lab ────────────────────────────────────────────
-    "run_simulator":            frozenset({"designated", "trader", "risk", "admin", "demo"}),  # demo session-only
-    "run_replay":               frozenset({"designated", "trader", "risk", "demo"}),
+    # 'demo' deliberately excluded (Sprint 3, 2026-12-05): an anonymous
+    # caller could otherwise start/stop/clear another operator's sim
+    # run and call /seed-live, which makes a real broker call. See
+    # SimulatorController's own docstring in routes/simulator.py.
+    "run_simulator":            frozenset({"designated", "trader", "risk", "admin"}),
+    # 'run_replay' has no live `cap_guard("run_replay")` caller anywhere
+    # in the codebase (confirmed via repo-wide grep) — `routes/replay.py`
+    # uses `admin_guard` instead. Kept as a dead, harmless entry; 'demo'
+    # removed in the same pass as `run_simulator` for consistency.
+    "run_replay":               frozenset({"designated", "trader", "risk"}),
     "manage_research_threads":  frozenset({"designated", "trader"}),
     "mint_mcp_token":           frozenset({"designated"}),
 

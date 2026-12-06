@@ -301,10 +301,14 @@ def _render_template_guard(rec: dict) -> tuple:
     2026-10 plain-text reversal: `template_guard_message()` now returns
     plain text (no `<b>`/`<code>`), used directly for ntfy/telegram with
     no `_html_to_plain` pass. The email body can no longer reuse `tg`
-    verbatim inside `<html><body>` — a bare `\\n` doesn't break a line in
-    HTML, and a raw `<` in `reason` (e.g. "qty < lot_size") would corrupt
-    the markup — so it wraps the ESCAPED plain text in `<pre>`, preserving
+    verbatim as-is — a bare `\\n` doesn't break a line in HTML, and a
+    raw `<` in `reason` (e.g. "qty < lot_size") would corrupt the
+    markup — so it wraps the ESCAPED plain text in `<pre>`, preserving
     both the line breaks and content.
+
+    2026-12-05 email-consistency fix — returns INNER content only (no
+    `<html><body>` of its own); wrapping happens once, in
+    `_send_channel`, via `alert_utils._build_email_body()`.
     """
     x = rec.get("extra") or {}
     keys = ("template_slug", "applies_to", "reason", "parent_order_id", "parent_side", "parent_qty",
@@ -312,11 +316,7 @@ def _render_template_guard(rec: dict) -> tuple:
     tg = _template_guard_message(**{k: x.get(k) for k in keys})
     title = "Template guard fired"
     email_subject = f"RamboQuant {title}: {x.get('parent_symbol') or ''}"
-    email_body = (
-        "<html><body style='font-family:sans-serif'>"
-        f"<pre style='white-space:pre-wrap;font-family:monospace'>{html.escape(tg)}</pre>"
-        "</body></html>"
-    )
+    email_body = f"<pre style='white-space:pre-wrap;font-family:monospace'>{html.escape(tg)}</pre>"
     return title, tg, tg, (email_subject, email_body)
 
 
@@ -370,7 +370,11 @@ def _render_attach_fail(rec: dict) -> tuple:
     2026-10 plain-text reversal — same shape as `_render_template_guard`:
     `_template_attach_fail_message()` returns plain text, used directly
     for ntfy/telegram, and the email body wraps the escaped plain text
-    in `<pre>` instead of reusing the old `<code>`-tagged HTML string."""
+    in `<pre>` instead of reusing the old `<code>`-tagged HTML string.
+
+    2026-12-05 email-consistency fix — returns INNER content only (no
+    `<html><body>` of its own); wrapping happens once, in
+    `_send_channel`, via `alert_utils._build_email_body()`."""
     x = rec.get("extra") or {}
     tg = _template_attach_fail_message(order_id=x.get("order_id"), symbol=x.get("symbol"),
                                        account=x.get("account"), err_summary=x.get("err_summary") or "",
@@ -378,11 +382,7 @@ def _render_attach_fail(rec: dict) -> tuple:
                                        placed_untracked_ids=x.get("placed_untracked_ids"))
     title = "Template attach failed"
     email_subject = f"RamboQuant {title}: {x.get('symbol') or ''}"
-    email_body = (
-        "<html><body style='font-family:sans-serif'>"
-        f"<pre style='white-space:pre-wrap;font-family:monospace'>{html.escape(tg)}</pre>"
-        "</body></html>"
-    )
+    email_body = f"<pre style='white-space:pre-wrap;font-family:monospace'>{html.escape(tg)}</pre>"
     return title, tg, tg, (email_subject, email_body)
 
 
@@ -1335,15 +1335,6 @@ def _agent_pill_html(agent, rec: dict) -> str:
     return f'<div style="margin-top:10px">{badges}</div>'
 
 
-def _append_agent_pill_to_html(html_body: str, pill_html: str) -> str:
-    """Insert the pill row just before `</body>` when present (keeps it
-    inside the real document); otherwise append — tolerant of any
-    renderer's exact HTML shape, never raises."""
-    if "</body>" in html_body:
-        return html_body.replace("</body>", f"{pill_html}</body>", 1)
-    return html_body + pill_html
-
-
 def _log_channel_send_trace_skipped(ch: dict, agent, capability) -> None:
     """2026-11-18 TEMPORARY audit-only diagnostic trace (see the
     send-attempt trace helpers below for the full rationale) — a
@@ -1492,27 +1483,34 @@ async def _send_channel(ch: dict, out: tuple, agent, rec: "dict | None" = None) 
         priority = _TIER_TO_NTFY_PRIORITY.get(getattr(agent, "tier", None))
     kwargs = {"priority": priority} if priority else {}
     if ch.get("channel") == "email":
-        # A renderer that never built a structured (subject, html_body)
+        # 2026-12-05 email-consistency fix — every renderer's email slot
+        # (`out[3]`, when present) is now INNER content only, never a
+        # full `<html><body>` document of its own (see
+        # `alert_utils._build_email_body()`'s own docstring for why: it
+        # is now the ONE shared wrapper, and the pill is a real
+        # parameter rendered inside its content div, never spliced into
+        # an already-closed document via the former
+        # `_append_agent_pill_to_html()`, which this replaces). A
+        # renderer that never built a structured (subject, inner_html)
         # pair (`len(out) <= 3` — e.g. `_render_chase_cancel`/
-        # `_render_order_correction`, both bare 2-tuples) still needs a
-        # real email body when routed to this channel — most commonly
-        # via `_apply_action_required_email_gate` synthesizing an entry
-        # for an agent whose renderer never anticipated email. Falls
-        # back to the plain `body` wrapped in `<pre>` so it's readable
-        # and a raw `<`/`>` in the text can't corrupt the markup.
+        # `_render_order_correction`) still needs a real email body when
+        # routed to this channel — most commonly via
+        # `_apply_action_required_email_gate` synthesizing an entry for
+        # an agent whose renderer never anticipated email. Falls back
+        # to the plain `body` wrapped in `<pre>` so it's readable and a
+        # raw `<`/`>` in the text can't corrupt the markup.
         email_payload = out[3] if len(out) > 3 else None
-        if not email_payload:
-            email_payload = (
+        if email_payload:
+            subject, inner_html = email_payload
+        else:
+            subject, inner_html = (
                 f"RamboQuant {title}",
-                f"<html><body><pre style='white-space:pre-wrap;font-family:monospace'>"
-                f"{html.escape(body)}</pre></body></html>",
+                f"<pre style='white-space:pre-wrap;font-family:monospace'>"
+                f"{html.escape(body)}</pre>",
             )
-        if rec is not None:
-            subject, html_body = email_payload
-            email_payload = (
-                subject, _append_agent_pill_to_html(html_body, _agent_pill_html(agent, rec)),
-            )
-        kwargs["email"] = email_payload
+        pill_html = _agent_pill_html(agent, rec) if rec is not None else ""
+        from backend.shared.helpers.alert_utils import _build_email_body
+        kwargs["email"] = (subject, _build_email_body(inner_html, tag_pill_html=pill_html))
         kwargs["recipients"] = ch.get("recipients")
     if ch.get("channel") == "log":
         kwargs["log_line"] = ch.get("log_line")
@@ -1538,6 +1536,14 @@ async def _send_channel(ch: dict, out: tuple, agent, rec: "dict | None" = None) 
         # producer, not just this one.
         kwargs["agent_slug"] = ch.get("log_agent_slug") or getattr(agent, "slug", None)
         kwargs["sim_mode"] = ch.get("log_sim_mode", False)
+        # 2026-12-05 replay-seal fix (Sprint 9) — mirrors the sim_mode
+        # read immediately above. `log_replay_mode` is pre-baked onto
+        # this channel's record by events.py's
+        # `_classify_recorded_channel()` (same mechanism as
+        # `log_sim_mode`); threaded to `_send_log_channel()` so a
+        # replay-fired log line's own `extra` carries `replay_mode`
+        # too, not just `sim_mode`.
+        kwargs["replay_mode"] = ch.get("log_replay_mode", False)
     # 2026-11-18 TEMPORARY audit-only diagnostic trace — see
     # `_log_channel_send_trace_outcome`'s own docstring for the full
     # rationale (live audit, ERROR_AGENT catch-all, non-alert-shaped
@@ -2202,26 +2208,36 @@ def _sim_notify_allowed() -> bool:
 async def dispatch_rows(rows: list[dict]) -> None:
     """Flush one batch of tagged log rows to any matching event agent.
 
-    Two independent gates normally suppress a row entirely: the deploy-
+    Three independent gates normally suppress a row entirely: the deploy-
     branch gate (`_alerts_enabled_here`, real notifications only fire from
-    the main-branch deploy) and the simulator notify-during-run gate
-    (`_sim_notify_allowed`). Both exist to stop telegram/email/ntfy from
-    paging a real phone/inbox from a dev instance or a fabricated
-    simulator run.
+    the main-branch deploy), the simulator notify-during-run gate
+    (`_sim_notify_allowed`), and the replay gate (unconditional, see
+    below). All three exist to stop telegram/email/ntfy from paging a
+    real phone/inbox from a dev instance, a fabricated simulator run, or
+    a historical backtest replay.
 
-    The 'log' channel is exempt from BOTH gates — it's a local log write
-    with no external notification cost, and its whole documented purpose
-    ("silent testing of new agents") requires it to keep working on dev
-    and during simulator runs. Earlier (pre-fix) this function dropped
-    the WHOLE row when a gate failed, which also silenced any 'log'
-    channel sharing that row — including a MIXED record (e.g. one agent
-    firing both 'telegram' and 'log' with no custom per-channel message,
-    which land in the SAME shared record per events.py's message-grouping
-    logic). Fix: never drop a row here for branch/sim reasons. Instead,
-    stamp it `_log_only` when either gate would have suppressed it, and
-    let `_dispatch_agent` filter at the CHANNEL level — 'log' always
-    passes, every other channel in that same record still correctly
-    stays dark.
+    The 'log' channel is exempt from ALL THREE gates — it's a local log
+    write with no external notification cost, and its whole documented
+    purpose ("silent testing of new agents") requires it to keep working
+    on dev, during simulator runs, and during replay. Earlier (pre-fix)
+    this function dropped the WHOLE row when a gate failed, which also
+    silenced any 'log' channel sharing that row — including a MIXED
+    record (e.g. one agent firing both 'telegram' and 'log' with no
+    custom per-channel message, which land in the SAME shared record per
+    events.py's message-grouping logic). Fix: never drop a row here for
+    branch/sim/replay reasons. Instead, stamp it `_log_only` when any
+    gate would have suppressed it, and let `_dispatch_agent` filter at
+    the CHANNEL level — 'log' always passes, every other channel in that
+    same record still correctly stays dark.
+
+    Replay has NO opt-in, unlike sim (2026-12-05, Sprint 9) — a replay-
+    originated record (`extra["replay_mode"]=True`) is ALWAYS forced
+    `_log_only=True`, regardless of `simulator.notify_during_run`'s
+    value or anything else. Sim has an opt-in because an operator may
+    deliberately want to see a sim run's alerts surface externally while
+    testing; replay is a deterministic re-run of history with no such
+    legitimate use case — there is no setting that can turn external
+    notification back on for a replay fire.
     """
     rows = [{**r, "extra": {**(r.get("extra") or {}), **(r.get("_bulk") or {})}} for r in rows]
     rows = [r for r in rows if (r.get("extra") or {}).get("origin") in (None, "main")]
@@ -2233,7 +2249,8 @@ async def dispatch_rows(rows: list[dict]) -> None:
         sim_ok = _sim_notify_allowed()
     for r in rows:
         is_sim = bool((r.get("extra") or {}).get("sim_mode"))
-        r["_log_only"] = (not branch_ok) or (is_sim and not sim_ok)
+        is_replay = bool((r.get("extra") or {}).get("replay_mode"))
+        r["_log_only"] = (not branch_ok) or (is_sim and not sim_ok) or is_replay
     try:
         agents = await load_agents()
         if agents and rows:

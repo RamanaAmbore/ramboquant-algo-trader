@@ -197,12 +197,24 @@
   // snapshot — stale-while-revalidate at the bridge.
   let positions = $state(/** @type {any[]} */ (pulsePositionsStore.value ?? []));
   let holdings  = $state(/** @type {any[]} */ (pulseHoldingsStore.value  ?? []));
+  // Sprint 23 (execution-mode architecture rework) — `non_live_mode`
+  // ('paper'|'sim'|null) off the CURRENT positions response, bridged
+  // through the exact same $effect → $state pattern as `positions`/
+  // `holdings` above (not read directly inside a $derived — see the
+  // "Svelte 5: bridge legacy stores via $state" memory/convention) so
+  // the flag and the rows it describes always flip ATOMICALLY in the
+  // same microtask. A torn read (new rows, stale flag — or vice versa)
+  // would either apply the live-tick overlay to a synthetic row for one
+  // frame, or suppress it on a real row for one frame.
+  let positionsNonLiveMode = $state(/** @type {string | null} */ (pulsePositionsStore.meta?.nonLiveMode ?? null));
   $effect(() => {
     const p = pulsePositionsStore.value;
     const h = pulseHoldingsStore.value;
+    const m = pulsePositionsStore.meta;
     untrack(() => {
       if (p != null) positions = p;
       if (h != null) holdings  = h;
+      positionsNonLiveMode = m?.nonLiveMode ?? null;
     });
   });
   // Pulse quote bag — bundles BOTH option-underlying quotes (keyed
@@ -3162,6 +3174,10 @@
       // remove() elsewhere (OrderTicket "Add to Payoff", derivatives page's
       // own × button) is picked up reactively by this $derived.by.
       [...payoffDrafts.value.values()],
+      // Sprint 23 — bridged $state (see the $effect above `positions`/
+      // `holdings` are bridged from), so unifiedRows recomputes with the
+      // live-tick-overlay guard in lockstep with the rows it applies to.
+      positionsNonLiveMode,
     );
   });
 
@@ -3196,7 +3212,7 @@
 
   // buildUnified — thin orchestrator. All logic is in pulseUnified.js helpers.
   // Called by the $derived.by(unifiedRows) derivation.
-  function buildUnified(actLists, pos, hold, pq, getInst, includePos, includeHold, moverRows, includeMovers, includeWatch = true, draftEntries = []) {
+  function buildUnified(actLists, pos, hold, pq, getInst, includePos, includeHold, moverRows, includeMovers, includeWatch = true, draftEntries = [], nonLiveMode = null) {
     const uq = pq?.underlyings || {};
     const cq = pq?.contracts   || {};
     /** @type {Record<string, any>} */
@@ -3208,7 +3224,11 @@
 
     // Context bags passed to each helper.
     const wlCtx  = { snapOf, getInst };
-    const posCtx = { snapOf, getInst, baseDayPnlForPosition };
+    // nonLiveMode (Sprint 23) — see mergePositionRows' own doc for why
+    // this is positions-only and must not be threaded into wlCtx/holdCtx/
+    // movCtx/anchCtx/draftCtx: only the positions grid's data is swapped
+    // to a synthetic book, never watchlist/holdings/movers/underlying rows.
+    const posCtx = { snapOf, getInst, baseDayPnlForPosition, nonLiveMode };
     const holdCtx = { snapOf, getInst, isMarketOpen };
     const anchCtx = { getInst, snapOf };
     const movCtx  = { snapOf };
@@ -4769,6 +4789,31 @@
       Each .mp-bucket-wrap carries its own header label + the
       ag-Grid container.
     -->
+    {#if positionsNonLiveMode}
+      <!--
+        Sprint 23 (execution-mode architecture rework) — unmissable,
+        full-width banner spanning the grid itself. Deliberately MORE
+        prominent than SessionOwnershipBanner.svelte (navbar-adjacent,
+        site-wide, narrower wording) — this one exists specifically so an
+        operator looking at the MAIN TRADING GRID is never left to infer
+        from a thin top-of-page strip that the numbers below are
+        fabricated. Scoped to POSITIONS only (the one data class the
+        backend actually swaps) — never implies holdings/watchlist/movers
+        are also synthetic, which they are not.
+      -->
+      <div
+        class="mp-nonlive-banner"
+        data-mode={positionsNonLiveMode}
+        data-testid="pulse-non-live-banner"
+        role="alert"
+      >
+        <span class="mode-pill mode-pill-{positionsNonLiveMode}">{positionsNonLiveMode.toUpperCase()}</span>
+        <span class="mp-nonlive-text">
+          ⚠ POSITIONS below are {positionsNonLiveMode === 'sim' ? 'SIMULATED' : 'PAPER'} data from the
+          active {positionsNonLiveMode} session — not your real broker positions. Holdings and watchlist stay live.
+        </span>
+      </div>
+    {/if}
     <div class="mp-layout">
       <div class="mp-col mp-col-left">
         <!--
@@ -5710,6 +5755,49 @@
      column is a flex stack so the cards inside flow naturally
      and independently — the left col having 4 cards vs the right
      having 2 doesn't try to align rows across columns. */
+  /* Sprint 23 — unmissable full-width banner spanning the grid, shown
+     whenever the positions grid is showing the paper/sim engine's own
+     synthetic book. Reuses the exact .mode-pill-sim/.mode-pill-paper
+     color tokens (app.css) already established for this vocabulary
+     elsewhere (navbar MODE_COLOR, ChaseCard, OrderTimelineDrawer) —
+     deliberately NOT a new palette. Bolder/louder than
+     SessionOwnershipBanner.svelte (thin, navbar-adjacent, site-wide) by
+     design: solid border + larger text, directly above the grid it
+     describes, not a thin top-of-page strip. */
+  .mp-nonlive-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    padding: 0.55rem 0.9rem;
+    margin-bottom: 0.4rem;
+    border-radius: 4px;
+    border-width: 2px;
+    border-style: solid;
+    font-family: var(--font-numeric);
+  }
+  .mp-nonlive-banner[data-mode='sim'] {
+    background: rgba(74, 222, 128, 0.14);
+    border-color: var(--c-long);
+  }
+  .mp-nonlive-banner[data-mode='paper'] {
+    background: var(--algo-sky-bg);
+    border-color: var(--algo-sky);
+  }
+  .mp-nonlive-banner .mode-pill { flex-shrink: 0; margin-right: 0; font-size: var(--fs-sm); }
+  .mp-nonlive-text {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--fs-md);
+    font-weight: 700;
+    color: rgba(226, 232, 240, 0.95);
+    line-height: 1.3;
+  }
+  @media (max-width: 640px) {
+    .mp-nonlive-banner { padding: 0.4rem 0.6rem; }
+    .mp-nonlive-text { font-size: var(--fs-sm); }
+  }
+
   .mp-layout {
     display: flex;
     flex-direction: column;

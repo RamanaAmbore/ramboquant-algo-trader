@@ -354,7 +354,35 @@ async def _release_verify_price(broker, row) -> "tuple[bool, float | None, str]"
 
 
 async def release_held_order(order_id: int, actor: str) -> dict:
-    """Return {'ok': bool, 'reason': str, 'status': str}. Sends and chases only when all checks pass."""
+    """Return {'ok': bool, 'reason': str, 'status': str}. Sends and chases only when all checks pass.
+
+    F1 fix (audit-1, 2026-12): HALT (`execution.halt_live_trading`) is
+    checked FIRST, before any broker-facing work (even before the row
+    is fetched) — same `is_prod_branch()` + `get_bool_fresh()`
+    read-through convention `actions.py:execute()` and the ticket/basket
+    gates already use, reused here, not reinvented. HALT is a PAUSE, not
+    an abort: the row stays HELD (never cancelled), and the caller
+    (`_agent_close_auto_release_sweep_once()` for the auto-release sweep,
+    the manual `/api/orders/held/{id}/release` route for an operator
+    click) sees `{"ok": False, "status": "HELD", ...}` — the exact same
+    shape either caller already treats as "not released yet, try again
+    later", so a halt-blocked release is retried at the next sweep pass
+    (or by the operator clicking again) rather than being treated as a
+    terminal failure.
+    """
+    from backend.shared.helpers.utils import is_prod_branch
+    if is_prod_branch():
+        from backend.shared.helpers.settings import get_bool_fresh
+        if await get_bool_fresh("execution.halt_live_trading", False):
+            logger.info(
+                f"[HALT] order {order_id}: release refused — "
+                f"halt_live_trading is on (row stays HELD)"
+            )
+            return {
+                "ok": False, "reason": "halt_live_trading is on",
+                "status": "HELD",
+            }
+
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
     from sqlalchemy import select
@@ -522,7 +550,28 @@ async def release_repeated_rejection_hold(order_id: int, actor: str) -> dict:
     On a failed re-verification the release is refused (row stays HELD,
     `hold_json` untouched, no chase resumed, operator alerted) instead of
     silently misfiring.
+
+    F1 fix (audit-1, 2026-12): HALT (`execution.halt_live_trading`) is
+    checked FIRST, before any broker-facing work — see
+    `release_held_order()`'s own docstring immediately above for the
+    full rationale (same convention, same "pause, not abort" contract,
+    same `{"ok": False, "status": "HELD", ...}` shape the auto-release
+    sweep and the manual release route both already treat as "retry
+    later").
     """
+    from backend.shared.helpers.utils import is_prod_branch
+    if is_prod_branch():
+        from backend.shared.helpers.settings import get_bool_fresh
+        if await get_bool_fresh("execution.halt_live_trading", False):
+            logger.info(
+                f"[HALT] order {order_id}: release refused — "
+                f"halt_live_trading is on (row stays HELD)"
+            )
+            return {
+                "ok": False, "reason": "halt_live_trading is on",
+                "status": "HELD",
+            }
+
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
     from sqlalchemy import select

@@ -29,7 +29,7 @@ afterEach(() => {
   _getInstrument.mockReset();
 });
 
-import { mkRightColDefs, mkPrevCol, dirCls, mkPnlCellClass, mkPosSummaryCols, mkHoldSummaryCols, mkDeltaCol, mkThetaCol, mkLtpCol, mkAcctColTrailing, ltpHeatVs, ltpHeatClasses, mkCaptPctCol, mkNavBreakdownCols } from '../../data/pulseColumns.js';
+import { mkRightColDefs, mkPrevCol, dirCls, mkPnlCellClass, mkPosSummaryCols, mkHoldSummaryCols, mkDeltaCol, mkThetaCol, mkLtpCol, mkResolveCellLtp, mkAcctColTrailing, ltpHeatVs, ltpHeatClasses, mkCaptPctCol, mkNavBreakdownCols } from '../../data/pulseColumns.js';
 import { mergePositionRows, finalizeRows } from '../../data/pulseUnified.js';
 import { baseDayPnlForPosition } from '../../data/nav.js';
 import { directional, pctFmtGrid as realPctFmtGrid } from '../../format.js';
@@ -1158,6 +1158,51 @@ describe('mkLtpCol — tooltipValueGetter', () => {
   it('tooltipValueGetter returns null when value is 0', () => {
     const col = makeLtpCol();
     expect(col.tooltipValueGetter({ value: 0 })).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// mkResolveCellLtp — row-aware `_nonLiveMode` guard (Sprint 23, execution-
+// mode architecture rework). The LTP column's valueGetter is shared by
+// every row in the right grid (positions AND holdings), so the guard must
+// be PER-ROW, not a global flag — a row stamped `_nonLiveMode` by
+// mergePositionRows (pulseUnified.js) must never resolve its displayed LTP
+// from the live symbolStore snap, even while an UNRELATED real holdings
+// row in the SAME grid instance keeps resolving its own LTP live as usual.
+// ---------------------------------------------------------------------------
+
+describe('mkResolveCellLtp — _nonLiveMode row guard (Sprint 23)', () => {
+  it('a normal row (no _nonLiveMode) resolves from the live snap as before', () => {
+    const resolve = mkResolveCellLtp({ getLiveLtpSnap: () => ({ NIFTY25AUG24000CE: 999 }) });
+    const p = { data: { tradingsymbol: 'NIFTY25AUG24000CE', ltp: 130 } };
+    expect(resolve(p)).toBe(999);
+  });
+
+  it('a row stamped _nonLiveMode never resolves from the live snap, even when a real tick for the SAME symbol exists', () => {
+    const resolve = mkResolveCellLtp({ getLiveLtpSnap: () => ({ NIFTY25AUG24000CE: 999 }) });
+    const p = { data: { tradingsymbol: 'NIFTY25AUG24000CE', ltp: 130, _nonLiveMode: 'sim' } };
+    expect(resolve(p)).toBe(130); // the row's own polled/fabricated ltp
+    expect(resolve(p)).not.toBe(999);
+  });
+
+  it('a row stamped _nonLiveMode also skips the quote_symbol lookup path (MCX-style resolution)', () => {
+    const resolve = mkResolveCellLtp({ getLiveLtpSnap: () => ({ CRUDEOIL26JANFUT: 7000 }) });
+    const p = { data: { tradingsymbol: 'CRUDEOIL', quote_symbol: 'CRUDEOIL26JANFUT', ltp: 6500, _nonLiveMode: 'paper' } };
+    expect(resolve(p)).toBe(6500);
+  });
+
+  it('two rows in the SAME grid — one _nonLiveMode, one real — resolve independently (proves the guard is per-row, not global)', () => {
+    const resolve = mkResolveCellLtp({ getLiveLtpSnap: () => ({ SIMSYM: 999, REALSYM: 888 }) });
+    const simRow  = { data: { tradingsymbol: 'SIMSYM',  ltp: 100, _nonLiveMode: 'sim' } };
+    const realRow = { data: { tradingsymbol: 'REALSYM', ltp: 200 } };
+    expect(resolve(simRow)).toBe(100);
+    expect(resolve(realRow)).toBe(888);
+  });
+
+  it('_nonLiveMode row with no positive polled ltp falls through to null (never a live tick)', () => {
+    const resolve = mkResolveCellLtp({ getLiveLtpSnap: () => ({ SIMSYM: 999 }) });
+    const p = { data: { tradingsymbol: 'SIMSYM', ltp: null, _nonLiveMode: 'sim' } };
+    expect(resolve(p)).toBeNull();
   });
 });
 

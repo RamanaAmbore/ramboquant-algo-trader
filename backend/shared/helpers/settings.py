@@ -805,6 +805,37 @@ def _seed_execution_flags(session: "Any", existing_by_key: dict) -> None:
                          "puts every broker-hitting action into shadow "
                          "(log + basket_margin validation, no execution)."),
         ))
+    if "execution.halt_live_trading" not in existing_by_key:
+        session.add(Setting(
+            category="execution",
+            key="execution.halt_live_trading",
+            value_type="bool",
+            value="false",
+            default_value="false",
+            description=(
+                "Prod kill switch — when true every broker-hitting agent "
+                "action resolves to HALT (no order, no broker call). "
+                "Owned by /api/admin/execution/mode."
+            ),
+        ))
+    if "execution.active_session" not in existing_by_key:
+        session.add(Setting(
+            category="execution",
+            key="execution.active_session",
+            value_type="string",
+            value="",
+            default_value="",
+            description=(
+                "Sprint 14 (D3) — system-wide sim/replay session ownership "
+                "lock. Empty string = free. Occupied value is a JSON blob "
+                "{mode, owner, owner_role, started_at, boot_id} written "
+                "only by acquire_mode_session()/release_mode_session() in "
+                "backend/api/routes/execution.py. Direct PATCH of this key "
+                "via /api/admin/settings is refused (settings.py denylist) "
+                "— it is owned exclusively by the session-acquire/release "
+                "mechanism, never the generic settings editor."
+            ),
+        ))
 
 
 _OWNED_OUTSIDE_SEEDS_PREFIXES = (
@@ -1134,3 +1165,60 @@ def get_bool(key: str, default: bool = False) -> bool:
 def get_string(key: str, default: str = "") -> str:
     raw = _lookup_raw(key)
     return raw if raw is not None else default
+
+
+async def get_bool_fresh(key: str, default: bool = False) -> bool:
+    """Read a bool setting straight from the DB, bypassing `_CACHE`
+    entirely — for a kill switch, not an ordinary setting.
+
+    `set_bool()` / `upsert_setting()` only update `_CACHE` in the
+    WRITING process (see `upsert_setting`'s own docstring). This system
+    requires exactly one API worker process to run correctly today —
+    `ramboq_api.service` runs `--workers 1`, and multi-worker is
+    unsupported without further work (no leader election on the
+    background-task scheduler, `chase.py`'s kill-store is an in-process
+    dict, circuit-breaker counters are per-process). This function's
+    own read-through is deliberately safe at ANY worker count anyway
+    (it bypasses `_CACHE` entirely) — for an ordinary operator-facing
+    setting, cross-worker cache staleness would be tolerable if
+    multi-worker were ever reintroduced; for
+    `execution.halt_live_trading` (Sprint 4, D1) it would not be — an
+    operator who flips the switch on one worker must not have another
+    worker keep dispatching live broker calls indefinitely.
+
+    One single-key `SELECT value FROM settings WHERE key=:k`, the exact
+    direct-SELECT-bypassing-`_CACHE` pattern
+    `backend/api/algo/entry_baseline_reconcile.py:_tr_read_mtd_synced_through()`
+    already uses for the identical cross-process-staleness reason (see
+    that function's own docstring) — reused here rather than inventing a
+    second shape.
+
+    On a DB error (connection blip, pool exhaustion, …) this falls back
+    to the CACHED `get_bool(key, default)`, never the bare `default` —
+    a transient DB hiccup must never silently un-halt a kill switch that
+    is actually ON; the last-known-good cached value is the safer
+    answer. Logs a WARNING either way so a persistent DB outage is
+    visible.
+
+    Missing row (never seeded, or deleted) → `default`, same contract
+    as `get_bool()`.
+    """
+    from sqlalchemy import select
+    from backend.api.models import Setting
+
+    try:
+        from backend.api.database import async_session
+        async with async_session() as session:
+            raw = (await session.execute(
+                select(Setting.value).where(Setting.key == key)
+            )).scalar_one_or_none()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            f"Settings: get_bool_fresh('{key}') DB read failed, "
+            f"falling back to cached value: {exc}"
+        )
+        return get_bool(key, default)
+
+    if raw is None:
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")

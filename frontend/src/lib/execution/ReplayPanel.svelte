@@ -33,6 +33,13 @@
   let error        = $state('');
   let loading      = $state(true);
   let starting     = $state(false);
+  // 409 session-conflict surfacing — mirrors SimulatorPanel.svelte.
+  // Another operator/tab's sim or replay run already owns the single-
+  // owner sandbox; `_modeConflict` holds the real backend detail text
+  // and `_forceStart` is the admin-only override threaded as `force`
+  // on the next Start attempt. Resets after a successful start.
+  let _modeConflict = $state(/** @type {{ message: string } | null} */ (null));
+  let _forceStart    = $state(false);
 
   /** @type {{ ask: (opts: any) => Promise<boolean> } | null} */
   let _confirmRef  = $state(null);
@@ -145,7 +152,7 @@
   onDestroy(() => refreshTeardown?.());
 
   async function handleStart() {
-    error = '';
+    error = ''; _modeConflict = null;
     starting = true;
     try {
       const aidList = agentIdList
@@ -159,10 +166,24 @@
         rate_ms:    rateMs,
         agent_ids:  aidList.length ? aidList : undefined,
         spread_pct: spreadPct,
+        force:      _forceStart,
       });
+      // Reset the one-shot override now that the takeover (if any)
+      // succeeded — it must never silently apply to a later, unrelated
+      // Start click.
+      _forceStart = false;
       await load();
     } catch (e) {
-      error = e.message;
+      // 409 = another non-live session already owns the sandbox (see
+      // POST /api/replay/start). Surface the real backend detail text
+      // (untruncated — `e.message` is clamped to ~35 chars for the
+      // generic banner) and let the operator retry with force=true via
+      // the checkbox below.
+      if (e?.status === 409) {
+        _modeConflict = { message: e.fullMessage || e.detail || e.message || 'Session already active.' };
+      } else {
+        error = e.message;
+      }
     } finally {
       starting = false;
     }
@@ -207,6 +228,21 @@
 
 {#if error}
   <div class="sim-banner sim-banner-error">{error}</div>
+{/if}
+
+<!-- Session-conflict banner — another operator/tab already owns the
+     sim/replay sandbox (409 from /api/replay/start). Mirrors the
+     SimulatorPanel conflict banner shape so the two sibling panels
+     read consistently. -->
+{#if _modeConflict}
+  <div class="mb-3 p-2 rounded bg-[var(--c-short)]/10 text-[var(--c-short)] text-[length:var(--fs-md)] border border-[var(--c-short)]/40 flex items-center flex-wrap gap-2">
+    <span><b>Session conflict</b> — {_modeConflict.message}</span>
+    <button type="button"
+            class="ml-auto text-[length:var(--fs-sm)] px-2 py-0.5 rounded border border-[var(--c-short)]/50 hover:bg-[var(--c-short)]/15"
+            onclick={() => { _forceStart = true; handleStart(); }}>
+      Force takeover &amp; retry
+    </button>
+  </div>
 {/if}
 
 <!-- Progress -->
@@ -303,6 +339,15 @@
       <button class="sim-btn sim-btn-stop" onclick={handleStop}>Stop</button>
     {/if}
     <button class="sim-btn sim-btn-clear" onclick={handleClear} disabled={status?.active}>Clear</button>
+    <!-- Force takeover — admin-only override for the single-owner
+         sim/replay sandbox. A 409 from Start (another operator/tab's
+         session is active) surfaces the Session conflict banner above;
+         checking this and retrying Start sends force=true so the
+         server stops that session and starts this one. -->
+    <label class="bt-force-label" title="Admin-only. If another operator (or you, in a different tab) has a sim or replay session already running, the server normally refuses to start a new one (409). Check this to stop that session and start yours instead.">
+      <input type="checkbox" bind:checked={_forceStart} class="bt-force-cb" />
+      Force takeover (admin)
+    </label>
   </div>
 </div>
 
@@ -444,8 +489,27 @@
   .bt-actions {
     grid-column: 1 / -1;
     display: flex;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 0.5rem;
     margin-top: 0.3rem;
+  }
+  /* Force-takeover toggle — admin-only override for the single-owner
+     sim/replay sandbox. Amber (var(--c-action)) marks it as an admin
+     control, mirroring SimulatorPanel's equivalent checkbox. */
+  .bt-force-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    color: var(--c-action);
+    font-weight: 700;
+    margin-left: 0.25rem;
+  }
+  .bt-force-cb {
+    margin: 0;
+    accent-color: var(--c-action);
   }
   /* Stepper — shared with iter-stepper. Re-declared locally so the
      panel renders the same regardless of cascade order. */

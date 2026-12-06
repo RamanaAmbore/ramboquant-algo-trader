@@ -169,6 +169,23 @@ for sect in ("cap_in_dev", "cap_in_prod"):
                 merged["simulator"] = merged["sim_mode"]
             merged.pop("sim_mode", None)
         new[sect] = merged
+# OD-5 (Sprint 7, D6) — one-shot forced override: simulator and replay
+# must never run on prod, regardless of what the server's prior
+# cap_in_prod dict carried forward (an operator flag flip or a stale
+# server-side value can't be trusted as the real kill switch — see
+# backend/api/algo/sim/driver.py:assert_enabled / backend/api/algo/
+# replay/driver.py:ReplayDriver.start for the actual, code-level
+# enforcement this merely documents/belt-and-braces). Force False
+# unconditionally on every prod deploy, and drop the dead
+# cap_in_prod.shadow key the merge might still carry forward from an
+# old server-side value — nothing calls is_enabled("shadow") any more.
+prod_caps = new.get("cap_in_prod")
+if not isinstance(prod_caps, dict):
+    prod_caps = {}
+prod_caps["simulator"] = False
+prod_caps["replay"] = False
+prod_caps.pop("shadow", None)
+new["cap_in_prod"] = prod_caps
 # macros block: same pattern as cap_in_dev — operator's hand-edited values
 # (latest RBI / CPI / IIP figures) survive a deploy. Repo defaults fill in
 # any missing keys so adding a new macro never requires a server edit.
