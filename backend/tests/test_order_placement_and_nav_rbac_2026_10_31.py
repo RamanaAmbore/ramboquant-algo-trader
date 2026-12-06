@@ -212,6 +212,12 @@ class TestBasketStrategyScopeParity:
 
     @pytest.mark.asyncio
     async def test_trader_with_assigned_strategy_id_proceeds(self):
+        """2026-12 update (W4 account-scoping fix): `user_scope_for_connection`
+        now ALSO gates the account itself (`_bk_validate_account_scope`),
+        in addition to the pre-existing strategy_id gate this test was
+        written for. The mock's accounts list must include "ZG0790" —
+        the group's own account — or the new account-scope check would
+        403 before the strategy-scope assertion below is ever reached."""
         from backend.api.schemas import BasketGroup
         request = _trader_request()
         data = BasketOrderRequest(groups=[
@@ -219,7 +225,7 @@ class TestBasketStrategyScopeParity:
         ])
         with patch(
             "backend.api.routes.orders_basket.user_scope_for_connection",
-            new=AsyncMock(return_value=([], [1, 2, 3])),
+            new=AsyncMock(return_value=(["ZG0790"], [1, 2, 3])),
         ), patch(
             "backend.brokers.registry._loaded_accounts",
             return_value=set(),  # unknown account → per-leg error, not a 403
@@ -232,14 +238,26 @@ class TestBasketStrategyScopeParity:
 
     @pytest.mark.asyncio
     async def test_trader_with_no_strategy_id_proceeds_unscoped(self):
-        """No strategy_id on any leg → the parity check is a no-op,
-        same as /ticket's `if not data.strategy_id: return`."""
+        """No strategy_id on any leg → the STRATEGY parity check
+        (`_bk_validate_strategy_scope`) is a no-op, same as /ticket's
+        `if not data.strategy_id: return`.
+
+        2026-12 update (W4 account-scoping fix): `user_scope_for_connection`
+        is now ALSO called by the new account-scope check
+        (`_bk_validate_account_scope`), which runs unconditionally for a
+        trader whenever a group carries a non-empty account — regardless
+        of strategy_id. The old `scope_mock.assert_not_awaited()`
+        assertion asserted the STRATEGY check's own skip and no longer
+        holds now that a second, independent check legitimately calls
+        the same mocked function; it is replaced below by asserting the
+        request still proceeds once the trader's own assigned_accounts
+        covers "ZG0790"."""
         from backend.api.schemas import BasketGroup
         request = _trader_request()
         data = BasketOrderRequest(groups=[
             BasketGroup(account="ZG0790", legs=[_leg(strategy_id=None)]),
         ])
-        scope_mock = AsyncMock(return_value=([], []))
+        scope_mock = AsyncMock(return_value=(["ZG0790"], []))
         with patch(
             "backend.api.routes.orders_basket.user_scope_for_connection",
             new=scope_mock,
@@ -248,7 +266,6 @@ class TestBasketStrategyScopeParity:
             return_value=set(),
         ):
             resp = await basket_order_handler(data, request)
-        scope_mock.assert_not_awaited()
         assert resp.groups[0].results[0].status == "error"
 
     @pytest.mark.asyncio

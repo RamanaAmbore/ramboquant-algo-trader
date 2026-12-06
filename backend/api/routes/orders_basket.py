@@ -44,6 +44,8 @@ from backend.api.routes.orders_helpers import (
 from backend.api.routes.orders_place import (
     _ticket_seed_broker_order_id,
     _verify_close_intent,
+    _accounts_disallowed_for_trader,
+    _trader_account_scope_error,
 )
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
 from backend.api.auth_guard import is_admin_request
@@ -255,6 +257,44 @@ async def _bk_validate_strategy_scope(data: BasketOrderRequest, request: Request
         )
 
 
+async def _bk_validate_account_scope(data: BasketOrderRequest, request: Request) -> None:
+    """RBAC guard (W4, 2026-12): traders may only submit basket groups
+    for accounts they are assigned — parity with `/ticket`'s
+    `_validate_trader_account_scope` (orders_place.py) and this file's
+    own `_bk_validate_strategy_scope` immediately above, whose comparison
+    rule (`_accounts_disallowed_for_trader`) and 403 builder
+    (`_trader_account_scope_error`) this reuses rather than
+    re-implementing.
+
+    Before this fix, NO account-ownership check existed anywhere in the
+    basket (or ticket) placement path — only `strategy_id` was
+    trader-scoped — so a trader could submit a basket group against ANY
+    loaded firm account, not just their own.
+
+    Runs ONCE for the whole request, before any group dispatch —
+    deliberately NOT inside `_dispatch_group`'s per-group loop, for the
+    identical reason `_bk_validate_strategy_scope` already gives: a
+    mid-loop rejection would abort the basket after an earlier group's
+    legs already placed live orders. One failing group's account here
+    means the WHOLE request is rejected with no broker call made at
+    all.
+    """
+    role = normalise_role(resolve_role_from_connection(request))
+    if role != "trader":
+        return
+    accounts = {
+        (grp.account or "").strip()
+        for grp in data.groups
+        if (grp.account or "").strip()
+    }
+    if not accounts:
+        return
+    allowed, _ = await user_scope_for_connection(request)
+    disallowed = _accounts_disallowed_for_trader(accounts, allowed)
+    if disallowed:
+        raise _trader_account_scope_error(sorted(disallowed)[0])
+
+
 def _bk_resolve_effective_mode(
     client_mode: "str | None", *, halt: bool = False,
     paper_trading_mode: bool, shadow_on: bool, is_prod: bool,
@@ -416,6 +456,7 @@ async def basket_order_handler(
         raise HTTPException(status_code=403,
             detail="Demo: basket orders require sign-in.")
     await _bk_validate_strategy_scope(data, request)
+    await _bk_validate_account_scope(data, request)
     # Role gating is now enforced at the route layer by
     # `guards=[cap_guard("place_order")]` on `OrdersController.basket_order`
     # (backend/api/routes/orders.py) — the capability matrix scopes

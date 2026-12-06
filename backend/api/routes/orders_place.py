@@ -1261,6 +1261,93 @@ def _ticket_validate_account(data) -> str:
     return account
 
 
+def _accounts_disallowed_for_trader(
+    requested: "set[str]", allowed: "list[str] | None",
+) -> "set[str]":
+    """Pure diff: which of `requested` account codes are NOT covered by
+    `allowed`. Case/whitespace-insensitive (mirrors
+    `admin.py:_coerce_assigned_accounts`'s own `.strip().upper()`
+    normalisation of a stored `assigned_accounts` list, so a DB value
+    saved in a different case than the request's `account` field still
+    matches).
+
+    `allowed=None` means "no restriction" — the caller's role is
+    firm-wide (`_FIRM_WIDE_ROLES` in rbac.py) and this function is a
+    no-op for it. `allowed=[]` (a trader with an empty
+    `assigned_accounts` list) is NOT the same thing — it disallows
+    every requested account, the documented fail-safe default in
+    `rbac.py`'s own "Horizontal scoping" section ("empty = NONE —
+    fail-safe").
+
+    Shared by `/ticket` (`_validate_trader_account_scope`, below — one
+    account) and `/basket` (`orders_basket.py:_bk_validate_account_scope`
+    — potentially several accounts across groups) so the comparison
+    rule lives in exactly one place, never duplicated.
+    """
+    if allowed is None:
+        return set()
+    allowed_norm = {str(a).strip().upper() for a in allowed if a}
+    return {a for a in requested if a.strip().upper() not in allowed_norm}
+
+
+def _trader_account_scope_error(account: str) -> HTTPException:
+    """403 for a trader-role caller whose requested account is outside
+    their own `assigned_accounts`.
+
+    Masked, unlike `_ticket_validate_account`'s "Unknown account"
+    message: by the time this raises, `account` has already passed
+    `_ticket_validate_account`'s/`_loaded_accounts()`'s "is this a real,
+    registered account" check — it is a genuine registered account
+    code, not the caller's own unregistered raw input (the exact
+    distinction `TestUnknownAccountMessageLeftUnmasked`
+    (`test_preflight_audit_db_account_mask_2026_12.py`) draws for why
+    THAT message is correctly left unmasked). This `detail` is
+    persisted into `audit_log.summary` (`AuditMiddleware`'s
+    `_audit_parse_summary` stores a 403 response's `detail` verbatim)
+    and into `mcp_audit.result_summary` (`lab.py`'s
+    `_audit("error", f"{e.status_code}: {e.detail}")`) — the same leak
+    class `_ticket_record_preflight_block` was fixed for in that same
+    test module."""
+    from backend.shared.helpers.utils import mask_account
+    masked = mask_account(account) if account else account
+    return HTTPException(
+        status_code=403,
+        detail=(
+            f"Account {masked} not in your assigned_accounts list. "
+            f"Ask an admin to grant access, or pick an account you own."
+        ),
+    )
+
+
+async def _validate_trader_account_scope(account: str, request) -> None:
+    """RBAC guard (W4, 2026-12): a `trader`-role caller may only place a
+    ticket order on an account in their own `assigned_accounts` list.
+
+    Runs ALONGSIDE (never instead of) `_ticket_validate_account`'s
+    existing "account is loaded in the system" check — a
+    loaded-but-unassigned account must still be refused for a trader.
+    Every other role (`_FIRM_WIDE_ROLES` in rbac.py: designated, risk,
+    admin, partner, demo) keeps full account visibility, unchanged —
+    same horizontal-scoping convention `_validate_ticket_strategy_scope`
+    (above) already applies to `strategy_id`.
+
+    Before this fix, this check did not exist anywhere in the ticket or
+    basket placement path — only `strategy_id` was trader-scoped — so a
+    trader could place a live order on ANY loaded firm account.
+    """
+    from backend.api.rbac import (
+        normalise_role, resolve_role_from_connection,
+        user_scope_for_connection,
+    )
+    role = normalise_role(resolve_role_from_connection(request))
+    if role != "trader":
+        return
+    allowed, _ = await user_scope_for_connection(request)
+    disallowed = _accounts_disallowed_for_trader({account.strip()}, allowed)
+    if disallowed:
+        raise _trader_account_scope_error(account)
+
+
 async def _ticket_enforce_lot_and_fat_finger(
     data, account: str, sym: str, contracts: int, lot_size: int,
 ) -> None:
@@ -2523,6 +2610,7 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
 
     side, sym, qty, lot_size = await _ticket_validate_input(data, request)
     account = _ticket_validate_account(data)
+    await _validate_trader_account_scope(account, request)
 
     # The Dhan-MCX-GTT-capability gate and the wing_premium_pct /
     # wing_max_spread_pct override-value guards were removed (Bracket/
