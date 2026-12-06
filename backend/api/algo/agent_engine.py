@@ -6542,9 +6542,20 @@ async def _cycle_dispatch_preamble_entry(
             frozenset({'telegram', 'email', 'ntfy'})
             if _ae_sim_notify_suppressed(agent, sim_mode) else frozenset()
         )
+        # Sprint 17 — resolved from the REAL `agent`, never `shim`:
+        # `_PreambleAlertAgentView` forces `shim.actions = []`, which
+        # would make `_agent_execution_mode_tag()`'s own `BROKER_ACTIONS`
+        # scan always find nothing and resolve to "noop" -> '' regardless
+        # of the agent's real trade_mode/branch/halt state. `agent`,
+        # `sim_mode`, `replay_mode` and `context` are all already in
+        # scope at this call site (see the function signature above).
+        mode_tag = await _agent_execution_mode_tag(
+            agent, sim_mode=sim_mode, replay_mode=replay_mode, context=context,
+        )
         await dispatch(
             shim, eval_result, broadcast_fn, sim_mode=sim_mode,
             skip_channels=skip, context=context, replay_mode=replay_mode,
+            mode_tag=mode_tag,
         )
         return
     if etype in _PREAMBLE_EVERY_CYCLE_TYPES:
@@ -7836,8 +7847,19 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
             frozenset({'telegram', 'email', 'ntfy'})
             if (rich_sent or sim_notify_suppressed) else frozenset()
         )
+        # Sprint 17 — resolved here, not on the RICH_ALERT_NOTHING_TO_
+        # REPORT early-exit path above (no wasted fresh halt-flag DB
+        # read when there's genuinely nothing to dispatch). On the rich
+        # path this is a second `_agent_execution_mode_tag()` call for
+        # this same fire (`_v2_send_rich_alert` already resolved its own
+        # copy above, for the rich-alert table) — an accepted, expected
+        # cost: it is the SAME per-fire cost `_v2_send_rich_alert`'s own
+        # call already pays on this sibling path, not a new multiplier.
+        mode_tag = await _agent_execution_mode_tag(
+            agent, sim_mode=sim_mode_p, replay_mode=replay_mode_p, context=context,
+        )
         await dispatch(agent, result, broadcast_fn, sim_mode=sim_mode_p, skip_channels=skip,
-                       context=context, replay_mode=replay_mode_p)
+                       context=context, replay_mode=replay_mode_p, mode_tag=mode_tag)
         # The explicit-alert path still needs the UI "agent fired" websocket
         # broadcast — dispatch() above only broadcasts a websocket/inapp
         # event when `agent.events` itself names that channel; this is a

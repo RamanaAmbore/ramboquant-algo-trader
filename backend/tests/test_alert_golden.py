@@ -1062,6 +1062,151 @@ async def test_breach_dispatch_custom_message_channel_golden_round_trip(monkeypa
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#  Sprint 17 (2026-12-05) — an explicit `mode_tag` reaches the
+#  EXPLICIT-ALERT path (events.dispatch()'s own condition-breach route,
+#  distinct from the rich-alert table path _v2_send_rich_alert/
+#  _agent_execution_mode_tag already covers — see
+#  test_rich_alert_mode_tag_resolved.py). Golden round trip, same shape
+#  as `test_breach_dispatch_default_group_golden_round_trip` above, but
+#  `mode_tag` is passed directly into `events.dispatch()` — proving it
+#  reaches the FINAL rendered Telegram/ntfy text and the email
+#  subject, not just the bare parameter value.
+# ═══════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode_tag", ["[PAPER]", "[SHADOW]", "[HALT]"])
+async def test_explicit_alert_dispatch_mode_tag_golden_round_trip(monkeypatch, mode_tag):
+    """A PAPER/SHADOW/HALT-tagged explicit alert must show the real
+    mode on every channel: the Telegram/ntfy body (via the merged
+    identity+timestamp line) and the email subject. `sim_mode`/
+    `replay_mode` stay False here — `mode_tag` is resolved upstream by
+    `agent_engine._agent_execution_mode_tag()`, never derived by
+    `dispatch()`/`dispatch_payload()` itself from sim_mode/replay_mode
+    for these three modes."""
+    from unittest.mock import AsyncMock
+    from backend.api.algo import events, event_agents
+    import backend.shared.helpers.utils as u
+    import backend.shared.helpers.alert_utils as au
+    import backend.shared.helpers.mail_utils as mu
+
+    monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
+    monkeypatch.setattr(events, "is_enabled", lambda cap: True)
+    monkeypatch.setattr(events, "_log_event", AsyncMock())
+    monkeypatch.setattr(u, "is_enabled", lambda cap: True)
+    monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
+    sent = {"tg": [], "ntfy": [], "mail": []}
+    monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
+    monkeypatch.setattr(au, "_send_telegram", lambda msg, **k: sent["tg"].append(msg))
+    monkeypatch.setattr(au, "send_ntfy_alert",
+                        lambda title, message, priority=None: sent["ntfy"].append((title, message, priority)))
+
+    firing_agent = SimpleNamespace(
+        id=42, name="Account funds gone negative", slug="loss-funds", tier="critical",
+        events=[{"channel": "telegram", "enabled": True},
+                {"channel": "ntfy", "enabled": True},
+                {"channel": "email", "enabled": True}],
+    )
+    eval_result = events.EvalResult(triggered=True, condition_text="cash < 0", detail={})
+
+    info_calls = []
+    monkeypatch.setattr(events.logger, "info", lambda msg, **kw: info_calls.append(kw.get("extra")))
+
+    await events.dispatch(firing_agent, eval_result, sim_mode=False, mode_tag=mode_tag)
+
+    assert len(info_calls) == 1
+    extra = info_calls[0]
+    assert extra["mode_tag"] == mode_tag, "the resolved mode_tag must be stamped onto the persisted extra"
+
+    rec = {"ts": _dt.datetime(2026, 10, 6, 9, 0, tzinfo=_dt.timezone.utc), "level": "INFO",
+           "logger": "backend.api.algo.events", "message": "x", "tags": ["info", "agent"],
+           "extra": extra}
+    breach_agent = SimpleNamespace(slug=event_agents.BREACH_AGENT["slug"],
+                                   **{k: event_agents.BREACH_AGENT.get(k, []) for k in ("conditions", "events", "actions")})
+    await event_agents.dispatch([rec], [breach_agent])
+
+    expected_body = (
+        f"Agent: Account funds gone negative (#42)\n{mode_tag} {_FIXED_TS}\n\n"
+        f"Condition: cash < 0"
+        f"\n#account_funds_gone_negative #via_cycle_breach_alert #info"
+    )
+    assert sent["tg"] == [expected_body], f"{mode_tag} must appear on the Telegram body's timestamp line"
+    assert sent["ntfy"] == [("Account funds gone negative", expected_body, "urgent")], (
+        f"{mode_tag} must appear on the ntfy body (shared with Telegram)"
+    )
+    assert len(sent["mail"]) == 1
+    _, addr, subj, body = sent["mail"][0]
+    assert addr == "a@x.com"
+    assert subj == f"Agent: Account funds gone negative {mode_tag} | {_FIXED_TS}", (
+        f"{mode_tag} must appear in the email subject"
+    )
+    assert mode_tag in body, f"{mode_tag} must also appear on the email BODY's timestamp line"
+
+
+@pytest.mark.asyncio
+async def test_explicit_alert_dispatch_sim_mode_unaffected_by_missing_mode_tag(monkeypatch):
+    """Regression — a caller that doesn't know about `mode_tag` (every
+    pre-Sprint-17 caller) keeps byte-identical sim/replay-derived
+    output. This is the SAME scenario
+    `test_breach_dispatch_default_group_golden_round_trip` covers for
+    `mode_tag=''`/live; here sim_mode=True proves the `[SIM]` fallback
+    is untouched."""
+    from unittest.mock import AsyncMock
+    from backend.api.algo import events, event_agents
+    import backend.shared.helpers.utils as u
+    import backend.shared.helpers.alert_utils as au
+    import backend.shared.helpers.mail_utils as mu
+
+    monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
+    monkeypatch.setattr(events, "is_enabled", lambda cap: True)
+    monkeypatch.setattr(events, "_log_event", AsyncMock())
+    monkeypatch.setattr(u, "is_enabled", lambda cap: True)
+    monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
+    sent = {"tg": [], "ntfy": [], "mail": []}
+    monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
+    monkeypatch.setattr(au, "_send_telegram", lambda msg, **k: sent["tg"].append(msg))
+    monkeypatch.setattr(au, "send_ntfy_alert",
+                        lambda title, message, priority=None: sent["ntfy"].append((title, message, priority)))
+
+    firing_agent = SimpleNamespace(
+        id=42, name="Account funds gone negative", slug="loss-funds", tier="critical",
+        events=[{"channel": "telegram", "enabled": True},
+                {"channel": "ntfy", "enabled": True},
+                {"channel": "email", "enabled": True}],
+    )
+    eval_result = events.EvalResult(triggered=True, condition_text="cash < 0", detail={})
+
+    info_calls = []
+    monkeypatch.setattr(events.logger, "info", lambda msg, **kw: info_calls.append(kw.get("extra")))
+
+    # No mode_tag passed at all — default '' — with sim_mode=True.
+    await events.dispatch(firing_agent, eval_result, sim_mode=True)
+
+    assert len(info_calls) == 1
+    extra = info_calls[0]
+    assert extra["mode_tag"] is None, "no explicit mode_tag -> extra['mode_tag'] stays None, never ''"
+    assert extra["sim_mode"] is True
+
+    rec = {"ts": _dt.datetime(2026, 10, 6, 9, 0, tzinfo=_dt.timezone.utc), "level": "INFO",
+           "logger": "backend.api.algo.events", "message": "x", "tags": ["info", "agent"],
+           "extra": extra}
+    breach_agent = SimpleNamespace(slug=event_agents.BREACH_AGENT["slug"],
+                                   **{k: event_agents.BREACH_AGENT.get(k, []) for k in ("conditions", "events", "actions")})
+    await event_agents.dispatch([rec], [breach_agent])
+
+    expected_body = (
+        f"Agent: Account funds gone negative (#42)\n[SIM] {_FIXED_TS}"
+        f"\n🚨 SIMULATOR RUN — fabricated market data\n\n"
+        f"Condition: cash < 0"
+        f"\n#account_funds_gone_negative #via_cycle_breach_alert #info"
+    )
+    assert sent["tg"] == [expected_body]
+    assert sent["ntfy"] == [("Account funds gone negative", expected_body, "urgent")]
+    assert len(sent["mail"]) == 1
+    _, addr, subj, body = sent["mail"][0]
+    assert subj == f"Agent: Account funds gone negative [SIM] | {_FIXED_TS}"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #  2026-11-02 — dispatch_payload() one-line agent-header merge (operator:
 #  the two-line "Agent: {name} (#{id})" / "Agent — {ts}" header read as a
 #  redundant duplicate — the word "Agent" literally repeated). The two

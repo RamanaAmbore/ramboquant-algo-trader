@@ -1005,3 +1005,179 @@ async def test_dispatch_default_message_unaffected_when_agent_has_no_actions():
         line for line in extra["telegram_body"].splitlines() if line.startswith("Condition:")
     ][0]
     assert condition_line == "Condition: pnl > 1000"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Sprint 17 (2026-12-05) — `mode_tag` plumbing unit coverage. The full
+#  round-trip golden proof (telegram/ntfy body + email subject/body
+#  through the real BREACH_AGENT renderer) lives in
+#  test_alert_golden.py's TestExplicitAlertDispatchModeTag* section —
+#  these are the per-function dedicated-branch tests for each of the
+#  four functions Sprint 17 touched.
+# ═══════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.asyncio
+async def test_build_dispatch_email_body_mode_tag_prefixes_timestamp_line():
+    """`mode_tag` prefixes the SECOND header line (the dual-tz
+    timestamp), mirroring dispatch_payload()'s `mode_pfx` placement on
+    its own Telegram timestamp line — never the first (identity) line,
+    which `branch_tag` already occupies."""
+    from backend.api.algo.events import _build_dispatch_email_body
+
+    html = _build_dispatch_email_body(
+        agent_name="MyAgent", agent_id=1,
+        sim_tag="",
+        branch="main",
+        branch_tag="",
+        ist_display="2026-07-26 10:00",
+        condition_text="loss > 5000",
+        sim_mode=False,
+        mode_tag="[PAPER]",
+    )
+    assert "Agent: MyAgent (#1)<br>[PAPER] 2026-07-26 10:00" in html, html
+
+
+@pytest.mark.asyncio
+async def test_build_dispatch_email_body_mode_tag_default_is_a_true_noop():
+    """Regression — the default `mode_tag=''` (every pre-Sprint-17
+    caller) must produce byte-identical output to before this
+    parameter existed."""
+    from backend.api.algo.events import _build_dispatch_email_body
+
+    html_without_param = _build_dispatch_email_body(
+        agent_name="MyAgent", agent_id=1, sim_tag="", branch="main",
+        branch_tag="", ist_display="2026-07-26 10:00",
+        condition_text="loss > 5000", sim_mode=False,
+    )
+    html_with_empty_mode_tag = _build_dispatch_email_body(
+        agent_name="MyAgent", agent_id=1, sim_tag="", branch="main",
+        branch_tag="", ist_display="2026-07-26 10:00",
+        condition_text="loss > 5000", sim_mode=False, mode_tag="",
+    )
+    assert html_without_param == html_with_empty_mode_tag
+
+
+@pytest.mark.asyncio
+async def test_build_dispatch_bodies_threads_mode_tag_to_dispatch_payload_and_email_body():
+    """Direct (non-full-round-trip) proof that `_build_dispatch_bodies`
+    forwards `mode_tag` to BOTH `dispatch_payload()` (telegram/ntfy
+    body + email subject) and `_build_dispatch_email_body()` (email
+    body)."""
+    from backend.api.algo.events import _build_dispatch_bodies
+
+    agent = MagicMock(name="Loss Guard", id=7)
+    agent.name = "Loss Guard"
+    agent.id = 7
+
+    telegram_body, ntfy_body, email_subject, email_body = _build_dispatch_bodies(
+        "pnl < -5000", agent, sim_tag="", branch="main", branch_tag="",
+        ist_display="2026-07-26 10:00", sim_mode=False, mode_tag="[SHADOW]",
+    )
+    assert "[SHADOW]" in telegram_body
+    assert "[SHADOW]" in ntfy_body
+    assert "[SHADOW]" in email_subject
+    assert "[SHADOW]" in email_body
+
+
+def test_classify_recorded_channel_log_mode_tag_explicit_wins_over_sim_mode():
+    """An explicit `mode_tag` (covering PAPER/SHADOW/HALT, which
+    sim_mode/replay_mode alone can never express) wins over the
+    sim_mode-derived `[SIM] ` fallback for the log channel's own
+    `log_line`."""
+    from backend.api.algo.events import _classify_recorded_channel, EvalResult
+
+    agent = MagicMock()
+    agent.slug = "test-agent"
+    agent.name = "Test Agent"
+    agent.tier = "medium"
+
+    ch = {"channel": "log", "enabled": True}
+    eval_result = EvalResult(triggered=True, condition_text="pnl < -5000", detail={})
+
+    classified = _classify_recorded_channel(
+        ch, agent, eval_result, "pnl < -5000", "", sim_mode=True,
+        mode_tag="[SHADOW]",
+    )
+    assert classified is not None
+    _custom_message, rec_ch = classified
+    assert rec_ch["log_line"].startswith("[SHADOW] ALERT ["), (
+        f"explicit mode_tag must win over the sim_mode-derived [SIM] fallback: {rec_ch['log_line']!r}"
+    )
+
+
+def test_classify_recorded_channel_log_mode_tag_default_derivation_unaffected():
+    """Regression — with no explicit `mode_tag` (the default `''`),
+    the log channel's sim/replay-only derivation is byte-identical to
+    before Sprint 17."""
+    from backend.api.algo.events import _classify_recorded_channel, EvalResult
+
+    agent = MagicMock()
+    agent.slug = "test-agent"
+    agent.name = "Test Agent"
+    agent.tier = "medium"
+
+    ch = {"channel": "log", "enabled": True}
+    eval_result = EvalResult(triggered=True, condition_text="pnl < -5000", detail={})
+
+    classified_sim = _classify_recorded_channel(
+        ch, agent, eval_result, "pnl < -5000", "", sim_mode=True,
+    )
+    assert classified_sim[1]["log_line"].startswith("[SIM] ALERT [")
+
+    classified_replay = _classify_recorded_channel(
+        ch, agent, eval_result, "pnl < -5000", "", sim_mode=False, replay_mode=True,
+    )
+    assert classified_replay[1]["log_line"].startswith("[REPLAY] ALERT [")
+
+    classified_live = _classify_recorded_channel(
+        ch, agent, eval_result, "pnl < -5000", "", sim_mode=False,
+    )
+    assert classified_live[1]["log_line"].startswith("ALERT [")
+
+
+def test_emit_breach_record_mode_tag_extra_field_present_when_resolved():
+    """`_emit_breach_record()` stamps the resolved `mode_tag` onto its
+    persisted `extra` dict, same forensic-metadata purpose `tier`
+    already serves on this record."""
+    from backend.api.algo.events import _emit_breach_record
+    from backend.api.algo import events
+
+    agent = MagicMock()
+    agent.slug = "test-agent"
+    agent.name = "Test Agent"
+    agent.id = 9
+    agent.tier = "high"
+
+    captured = []
+    with patch.object(events.logger, "info", side_effect=lambda msg, **kw: captured.append(kw.get("extra"))):
+        _emit_breach_record(
+            agent, "", "pnl < -5000", [{"channel": "log"}],
+            "tg body", "ntfy body", "subject", "email body",
+            sim_mode=False, mode_tag="[HALT]",
+        )
+    assert len(captured) == 1
+    assert captured[0]["mode_tag"] == "[HALT]"
+
+
+def test_emit_breach_record_mode_tag_absent_is_none_not_empty_string():
+    """Regression/contract — a falsy `mode_tag` (the default `''`, a
+    real live fire) stores `None`, never `''`, so a downstream reader
+    can test with a plain truthiness check."""
+    from backend.api.algo.events import _emit_breach_record
+    from backend.api.algo import events
+
+    agent = MagicMock()
+    agent.slug = "test-agent"
+    agent.name = "Test Agent"
+    agent.id = 9
+    agent.tier = "high"
+
+    captured = []
+    with patch.object(events.logger, "info", side_effect=lambda msg, **kw: captured.append(kw.get("extra"))):
+        _emit_breach_record(
+            agent, "", "pnl < -5000", [{"channel": "log"}],
+            "tg body", "ntfy body", "subject", "email body",
+            sim_mode=False,
+        )
+    assert len(captured) == 1
+    assert captured[0]["mode_tag"] is None
