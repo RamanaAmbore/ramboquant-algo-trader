@@ -184,10 +184,19 @@ class ReplayDriver:
         shared function then derives gross P&L from the `AlgoOrder(mode=
         'replay')` FILL rows themselves. See `mode_session_summary.py`'s
         own docstring for the full rationale.
+
+        Audit-1/F3/P2-5 — when this release GENUINELY clears the
+        system-wide session lock (never on a no-op, e.g. a forced
+        takeover already overwrote the row before this call ran), also
+        resets `execution.dev_active` back to `False` via `execution.
+        _restore_dev_active_after_session_end()` — mirrors `SimDriver.
+        _sd_release_own_session()`'s own identical fix.
         """
         if self._session_value is None:
             return
-        from backend.api.routes.execution import release_mode_session
+        from backend.api.routes.execution import (
+            _restore_dev_active_after_session_end, release_mode_session,
+        )
         from backend.api.algo.mode_session_summary import compute_session_summary
 
         value = self._session_value
@@ -220,12 +229,15 @@ class ReplayDriver:
             logger.warning(f"[REPLAY] session summary computation failed: {e}")
             summary = {"error": str(e)}
 
+        released = False
         try:
-            await release_mode_session(
+            released = await release_mode_session(
                 expected_value=value, mode="replay", summary=summary,
             )
         except Exception as e:
             logger.error(f"[REPLAY] session release failed: {e}")
+        if released is True:
+            await _restore_dev_active_after_session_end()
 
     async def start(
         self,

@@ -81,6 +81,19 @@ BOOT_ID = str(uuid.uuid4())
 
 _SESSION_KEY = "execution.active_session"
 
+# F3/P2-2 (audit iteration 1) — roles allowed to force-displace someone
+# else's session. `admin_guard` (the guard actually protecting every
+# route in this module) admits `role in ("designated", "admin")` —
+# `designated` is the firm-owner tier ABOVE `admin`, not a separate,
+# lesser one. Every force/override check in this module reads this one
+# tuple rather than re-deriving its own, so a future privileged role
+# only ever needs to be added here once.
+_FORCE_ROLES = ("admin", "designated")
+
+
+def _can_force(role: "str | None") -> bool:
+    return role in _FORCE_ROLES
+
 # ═════════════════════════════════════════════════════════════════════════
 #  Sprint 22a — durable session history + the current-history-id accessor
 # ═════════════════════════════════════════════════════════════════════════
@@ -104,12 +117,14 @@ _SESSION_KEY = "execution.active_session"
 #
 # Safety of a bare module-level global for this: paper/shadow/sim/replay
 # exist EXCLUSIVELY on dev (see `_DEV_MODES`/`_PROD_MODES` below), and dev
-# runs `--workers 1` (webhook/ramboq_dev_api.service) — a single process,
-# so there is no cross-worker staleness to defend against here, unlike the
-# genuinely unsafe cross-worker cache Sprint 4's halt-switch fix had to
-# work around with `get_bool_fresh()`. Do NOT "fix" this by threading the
-# value through `context` after all — that reintroduces exactly the gap
-# (manual tickets/baskets) this design avoids.
+# runs `--workers 1` (webhook/ramboq_dev_api.service), same as prod, so
+# there is no cross-worker staleness to defend against here in practice on
+# either branch today. `execution.halt_live_trading`'s own
+# `get_bool_fresh()` read-through on the prod side (Sprint 4's halt-switch
+# fix) is defense in depth for a hypothetical multi-worker future, not
+# evidence prod currently runs more than one worker. Do NOT "fix" this by
+# threading the value through `context` after all — that reintroduces
+# exactly the gap (manual tickets/baskets) this design avoids.
 _CURRENT_HISTORY_ID: "int | None" = None
 
 
@@ -134,9 +149,11 @@ _SESSION_LOCK = asyncio.Lock()
 
 
 class ModeSessionConflict(Exception):
-    """Raised by `acquire_mode_session()`/`_cas_acquire()` when the
-    sim/replay session is already held by someone else and the caller
-    didn't pass a valid admin `force=True`.
+    """Raised by `acquire_mode_session()`/`_cas_acquire()` (and by the
+    shared release-side gate `ensure_session_release_allowed()`/
+    `_ensure_opposite_driver_release_allowed()`) when the session is
+    held by someone ELSE and the caller didn't pass a valid
+    `force=True` from an `admin`/`designated` role (`_FORCE_ROLES`).
 
     Deliberately subclasses plain `Exception` — NOT `RuntimeError`,
     `ValueError`, or `SimGuardError` (the pre-existing sim-driver
@@ -207,7 +224,26 @@ async def _cas_acquire(
     Returns the new session dict (plus an internal `_raw_value` key — the
     exact JSON string written, so the caller can release with an
     exact-match CAS later) on success. Raises `ModeSessionConflict` when
-    occupied and not force-overridden.
+    occupied by someone else and not force-overridden.
+
+    F3/P2-2 (audit iteration 1) — the SAME caller re-acquiring their own
+    already-held session is never a conflict against themselves:
+      - identical mode re-pick (e.g. re-clicking PAPER while already
+        holding PAPER) is a true no-op — the row is left untouched and
+        the EXISTING session (with its own `history_id`, if any,
+        rehydrated into `_CURRENT_HISTORY_ID`) is returned verbatim, so
+        a harmless re-pick never opens a second `ModeSession` history
+        row for a session that never actually changed.
+      - a mode switch by the same owner (PAPER → SHADOW) overwrites the
+        row exactly like a force takeover would, but logs at INFO (not
+        a FORCE-takeover WARNING) and closes the prior history row with
+        end_reason `"same_owner_switch"` rather than `"force_takeover"`
+        — see `_ams_record_history()`'s `_displaced_end_reason` handling
+        below.
+
+    `force=True` only overrides a FOREIGN owner, and only for
+    `role in _FORCE_ROLES` (`admin`/`designated` — the two tiers
+    `admin_guard` itself admits on every route in this module).
     """
     from sqlalchemy import select, update
     from backend.api.database import async_session
@@ -252,32 +288,84 @@ async def _cas_acquire(
                 raise ModeSessionConflict(owner=None, mode=None, started_at=None)
             return {**_session_dict(mode, user, role), "_raw_value": new_value_str}
 
-        if force and role == "admin":
-            prior = _parse_session_value(row.value) or {}
+        parsed_existing = _parse_session_value(row.value)
+        same_owner = (
+            user is not None
+            and parsed_existing is not None
+            and parsed_existing.get("owner") == user
+        )
+
+        # The true no-op fast path is restricted to `paper`/`shadow`.
+        # `sim`/`replay` acquire exclusively through `SimDriver.start()`/
+        # `ReplayDriver.start()`, both of which already refuse a second
+        # start while `self.active` is True BEFORE ever reaching this
+        # function — so a same-owner/same-mode sim/replay acquire can
+        # only mean the row is stale relative to this process's own
+        # driver state. Reusing the EXISTING `_raw_value`/`history_id`
+        # there would attach a genuinely NEW run (with its own, possibly
+        # different, `start_params`) to the OLD history row, and a
+        # caller that later fails its own `start()` would release a row
+        # it never actually wrote. `sim`/`replay` instead fall through
+        # to the overwrite branch below, which always produces a FRESH
+        # `_raw_value` this caller genuinely owns end-to-end.
+        if same_owner and parsed_existing.get("mode") == mode and mode in ("paper", "shadow"):
+            # True no-op re-pick — leave the row (and its history row)
+            # exactly as-is. Capture `row.value` BEFORE `s.rollback()`
+            # — rollback expires this ORM object by default, so reading
+            # it afterward would trigger a lazy-load attempt outside
+            # any active transaction (same hazard `release_mode_
+            # session()`'s own comment already documents for `commit()`).
+            existing_raw = row.value
+            await s.rollback()
+            existing_history_id = parsed_existing.get("history_id")
+            if existing_history_id is not None:
+                _set_current_history_id(existing_history_id)
+            # `_noop_reacquire` is read (never popped) by `_sm_apply_
+            # target()`'s `paper`/`shadow` branches: a caller must treat
+            # this `_raw_value` as "nothing new was written" and must
+            # NEVER release it on a later, unrelated failure — that
+            # would destroy a session this call didn't create. See the
+            # release-on-failure safety net in both branches below.
+            return {
+                **parsed_existing, "_raw_value": existing_raw,
+                "_skip_history": True, "_noop_reacquire": True,
+            }
+
+        if same_owner or (force and _can_force(role)):
+            prior = parsed_existing or {}
             row.value = new_value_str
             await s.commit()
-            logger.warning(
-                f"[execution] FORCE takeover of active session — "
-                f"{user!r} (role={role}) is taking the {mode!r} session "
-                f"from {prior.get('owner')!r} "
-                f"(started {prior.get('started_at')!r})"
-            )
+            if same_owner:
+                end_reason = "same_owner_switch"
+                logger.info(
+                    f"[execution] {user!r} switched their own session "
+                    f"from {prior.get('mode')!r} to {mode!r}"
+                )
+            else:
+                end_reason = "force_takeover"
+                logger.warning(
+                    f"[execution] FORCE takeover of active session — "
+                    f"{user!r} (role={role}) is taking the {mode!r} session "
+                    f"from {prior.get('owner')!r} "
+                    f"(started {prior.get('started_at')!r})"
+                )
             # Sprint 22a — surface the DISPLACED session's own history-row
             # id (if it had one) as an internal key, popped off by
-            # `_ams_record_history()` and closed with end_reason=
-            # "force_takeover". Never leaked to any caller beyond that.
+            # `_ams_record_history()` and closed with `_displaced_
+            # end_reason`. Never leaked to any caller beyond that.
             return {
                 **_session_dict(mode, user, role), "_raw_value": new_value_str,
                 "_displaced_history_id": prior.get("history_id"),
+                "_displaced_end_reason": end_reason,
             }
 
-        parsed = _parse_session_value(row.value)
         await s.rollback()
-        if parsed is None:
+        if parsed_existing is None:
             raise ModeSessionConflict(owner=None, mode=None, started_at=None)
         raise ModeSessionConflict(
-            owner=parsed.get("owner"), mode=parsed.get("mode"),
-            started_at=parsed.get("started_at"), owner_role=parsed.get("owner_role"),
+            owner=parsed_existing.get("owner"), mode=parsed_existing.get("mode"),
+            started_at=parsed_existing.get("started_at"),
+            owner_role=parsed_existing.get("owner_role"),
         )
 
 
@@ -456,8 +544,15 @@ async def _ams_record_history(
     stays at its prior value) rather than undoing or blocking the
     already-successful acquire.
 
+    0. F3/P2-2 (audit iteration 1) — a true no-op same-owner/same-mode
+       re-pick sets `_skip_history` on `session`; this function returns
+       it unmodified (no new history row, no displaced-row close) since
+       nothing about the session actually changed.
     1. Closes the DISPLACED session's history row (if this was a force
-       takeover and that prior session had one).
+       takeover, or a same-owner mode switch, and that prior session had
+       one) with whichever `_displaced_end_reason` `_cas_acquire()` chose
+       (defaults to `"force_takeover"` for every pre-F3 caller that never
+       set this key, preserving their exact prior behaviour).
     2. Inserts a fresh history row for the newly acquired session,
        carrying `params` on the new `start_params` column (Sprint 22b).
     3. Patches the stored JSON to carry the new row's id, so every
@@ -466,9 +561,12 @@ async def _ams_record_history(
        originally wrote.
     4. Updates the process-local `_CURRENT_HISTORY_ID` accessor.
     """
+    if session.pop("_skip_history", False):
+        return session
     displaced_history_id = session.pop("_displaced_history_id", None)
+    displaced_end_reason = session.pop("_displaced_end_reason", "force_takeover")
     if displaced_history_id is not None:
-        await _close_mode_session_history(displaced_history_id, "force_takeover")
+        await _close_mode_session_history(displaced_history_id, displaced_end_reason)
 
     history_id = await _insert_mode_session_history(mode, user, role, params)
     if history_id is None:
@@ -494,10 +592,14 @@ async def acquire_mode_session(
 ) -> dict:
     """Acquire the system-wide sim/replay session lock for `mode`.
 
-    Raises `ModeSessionConflict` when already held, unless `force=True`
-    AND `role == "admin"` (OD-8), in which case the prior session is
+    Raises `ModeSessionConflict` when already held by someone else,
+    unless `force=True` AND `role in _FORCE_ROLES` (`admin`/
+    `designated` — OD-8, widened audit-1/F3/P2-2 to match everything
+    `admin_guard` itself admits), in which case the prior session is
     overwritten unconditionally and a WARNING is logged naming both the
-    taking-over user and the prior owner.
+    taking-over user and the prior owner. The SAME caller re-acquiring
+    their own already-held session is never a conflict against
+    themselves — see `_cas_acquire()`'s own docstring.
 
     Sprint 22a — once the CAS acquire itself has succeeded (and
     `_SESSION_LOCK` has been released — the history bookkeeping below
@@ -653,6 +755,171 @@ async def current_mode_session() -> "dict | None":
     return _parse_session_value(row.value)
 
 
+async def _read_session_raw() -> "tuple[str | None, dict | None]":
+    """Fresh (never cached) raw-plus-parsed read of the current session
+    row. `(None, None)` when the row is absent entirely, `("", None)`
+    when free, or `(raw_json_string, parsed_dict)` when occupied.
+
+    Exists so a caller that needs to both CHECK ownership and later
+    RELEASE with an exact-match CAS (`ensure_session_release_allowed()`
+    below) can do both from the SAME read, closing the gap between the
+    check and the release rather than re-reading (and potentially
+    racing) a second time."""
+    from sqlalchemy import select
+    from backend.api.database import async_session
+    from backend.api.models import Setting
+
+    async with async_session() as s:
+        row = (await s.execute(
+            select(Setting).where(Setting.key == _SESSION_KEY)
+        )).scalar_one_or_none()
+    if row is None:
+        return None, None
+    return row.value, _parse_session_value(row.value)
+
+
+async def ensure_session_release_allowed(
+    user: "str | None", role: "str | None", *, force: bool = False,
+) -> "str | None":
+    """F3/P2-3, F4/P2-4 (audit iteration 1) — shared ownership gate for
+    every path that clears/overwrites the system-wide non-live session
+    WITHOUT itself going through the normal `acquire_mode_session()`
+    acquire flow: dev's `idle` navbar target (`_sm_apply_target()`) and
+    `PATCH /api/admin/global-switches`'s `paper_trading_mode` writer
+    (`admin.py:update_global_switches`), which flips the exact same
+    settings `paper_trading_mode`/`shadow_mode` flags a navbar `paper`/
+    `shadow` pick would, but with no acquire of its own.
+
+    A free session, or one owned by `user` (the SAME caller), is always
+    allowed through with no force needed — mirrors `_cas_acquire()`'s
+    own same-owner carve-out on the acquire side. A session owned by
+    someone else raises `ModeSessionConflict` UNLESS `force=True` AND
+    `role` is in `_FORCE_ROLES` — the IDENTICAL escalation `_cas_
+    acquire()` already uses, reused here rather than a second,
+    independently-invented gate (same "conflict-then-force" shape
+    `set_mode()`'s own 409 mapping already understands).
+
+    Returns the session row's raw stored value (`""` when free, `None`
+    when the row doesn't exist at all, or the occupying JSON string) so
+    a caller that needs to release exactly what it just checked can do
+    so with `release_mode_session(expected_value=<that value>)` instead
+    of a second, separately-racing bare release.
+    """
+    raw, parsed = await _read_session_raw()
+    if not parsed:
+        return raw
+    owner = parsed.get("owner")
+    if user is not None and owner == user:
+        return raw
+    if force and _can_force(role):
+        logger.warning(
+            f"[execution] FORCE release of {parsed.get('mode')!r} session — "
+            f"{user!r} (role={role}) is clearing it from {owner!r} "
+            f"(started {parsed.get('started_at')!r})"
+        )
+        return raw
+    raise ModeSessionConflict(
+        owner=owner, mode=parsed.get("mode"),
+        started_at=parsed.get("started_at"), owner_role=parsed.get("owner_role"),
+    )
+
+
+async def _ensure_opposite_driver_release_allowed(
+    target: str, user: "str | None", role: "str | None", force: bool,
+) -> None:
+    """F3/P2-3 (audit iteration 1) — `_sm_apply_target()`'s `sim`/
+    `replay` branch helper. `_stop_drivers(exclude=target)` stops
+    whichever driver ISN'T `target` — so the only session that branch
+    can actually destroy is one whose `mode` is the OPPOSITE of
+    `target`. Gate on exactly that: picking SIM while someone ELSE's
+    SIM is already running destroys nothing (`exclude="sim"` protects
+    it), so that case must never 409 and block ordinary navbar
+    navigation to the workspace for no safety reason — only picking SIM
+    while someone else's REPLAY is active (or vice versa) is genuinely
+    destructive and needs this gate.
+
+    A session with `owner=None` (e.g. a `start_run()` multi-iteration
+    session, which omits a human owner) is still treated as FOREIGN —
+    `user is not None and owner == user` can never be true for it,
+    exactly like `ensure_session_release_allowed()`'s own same-owner
+    check.
+    """
+    other = "replay" if target == "sim" else "sim"
+    session = await current_mode_session()
+    if session is None or session.get("mode") != other:
+        return
+    owner = session.get("owner")
+    if user is not None and owner == user:
+        return
+    if force and _can_force(role):
+        logger.warning(
+            f"[execution] FORCE release of {other!r} session via the "
+            f"{target!r} navbar pick — {user!r} (role={role}) is "
+            f"clearing it from {owner!r} "
+            f"(started {session.get('started_at')!r})"
+        )
+        return
+    raise ModeSessionConflict(
+        owner=owner, mode=other,
+        started_at=session.get("started_at"), owner_role=session.get("owner_role"),
+    )
+
+
+async def _restore_dev_active_after_session_end() -> None:
+    """F3/P2-5 (audit iteration 1) — sim/replay natural-end helper,
+    called by `SimDriver._sd_release_own_session()` / `ReplayDriver.
+    _rd_release_own_session()` ONLY after their own `release_mode_
+    session()` call has genuinely, successfully cleared the system-wide
+    session lock (never on a no-op release — e.g. a forced takeover
+    already overwrote the row with a DIFFERENT session before this
+    driver's own release ran, in which case its release call is a
+    harmless CAS no-op and touching `dev_active` here would incorrectly
+    clear the flag the NEW session owner still needs; `_sm_apply_
+    updates()` always applies the new owner's own `dev_active` value
+    AFTER `_stop_drivers()` returns, so this function running first in
+    that sequence is harmless too — see `_sm_apply_target()`'s `paper`/
+    `shadow`/`sim`/`replay` branches for why the ordering always works
+    out).
+
+    `execution.dev_active` is set TRUE by `_sm_apply_target()`'s `sim`/
+    `replay` branch purely as a side effect — "so SimDriver/ReplayDriver
+    writes flow through the same code paths the live engine uses" (see
+    that branch's own comment) — it is NOT itself a record of "paper/
+    shadow was explicitly chosen". Once the session that flag was set
+    for has genuinely ended with nothing else having acquired it
+    meanwhile, there is no remaining reason for the engine to stay "on":
+    leaving it `true` is exactly P2-5's bug — the navbar keeps showing
+    PAPER, `is_engine_idle()` (background.py's task gate) never goes
+    back to idle, and agents keep writing paper `AlgoOrder` rows for a
+    session that is actually empty.
+
+    Best-effort: never raises. Branch-agnostic rather than guarded by
+    `is_prod_branch()` — this path is only ever reached from a sim/
+    replay driver natural end, which prod can't produce in the first
+    place (`assert_enabled()`/`ReplayDriver.start()` already refuse
+    there), so a stray call on prod would just be a no-op write to a
+    flag prod's own `_get_current_mode()` never reads.
+    """
+    try:
+        if await current_mode_session() is not None:
+            # Something else acquired the lock in the tiny window since
+            # our own release — leave dev_active alone; it's the NEW
+            # owner's concern now.
+            return
+        from backend.shared.helpers.settings import set_bool, reload_cache
+        await set_bool(
+            "execution.dev_active", False, category="execution",
+            description=(
+                "Reset by sim/replay natural end (audit-1/F3/P2-5) — the "
+                "session that set this flag true has ended and the "
+                "system-wide session lock is free."
+            ),
+        )
+        await reload_cache()
+    except Exception as e:
+        logger.warning(f"[execution] dev_active reset after session end failed: {e}")
+
+
 async def release_stale_sessions_on_boot() -> None:
     """Boot-time recovery — called from `app.py`'s `on_startup` list,
     after `init_db` (so the settings row the session lives in has already
@@ -783,10 +1050,10 @@ class ModeSessionListResponse(msgspec.Struct):
 class SessionReplayRequest(msgspec.Struct):
     """Sprint 22b — body of `POST /sessions/{id}/replay`. Mirrors
     `ExecutionModeRequest.force` / `SimStartRequest.force` /
-    `ReplayStartRequest.force`: admin-only takeover of another
-    operator's currently-active session, sent explicitly rather than
-    inferred, same one-shot-override convention as every other
-    `force` field in this effort."""
+    `ReplayStartRequest.force`: admin/designated-only (`_FORCE_ROLES`)
+    takeover of another operator's currently-active session, sent
+    explicitly rather than inferred, same one-shot-override convention
+    as every other `force` field in this effort."""
     force: bool = False
 
 
@@ -824,12 +1091,16 @@ class ExecutionModeResponse(msgspec.Struct):
 
 class ExecutionModeRequest(msgspec.Struct):
     mode: str
-    # Sprint 15 — admin-only override to take over the system-wide
-    # session lock from whoever currently holds it (paper/shadow via the
-    # navbar). Mirrors `SimStartRequest.force`/`ReplayStartRequest.force`
-    # from Sprint 14. Ignored (treated as a normal conflict) for any
-    # caller whose resolved role isn't "admin" — see `acquire_mode_
-    # session()`'s own force+role check.
+    # Sprint 15 — admin/designated-only (`_FORCE_ROLES`, widened
+    # audit-1/F3/P2-2) override to take over the system-wide session
+    # lock from whoever currently holds it (paper/shadow via the
+    # navbar, and now `idle`/`sim`/`replay`'s own release-path gates —
+    # see `ensure_session_release_allowed()`/`_ensure_opposite_driver_
+    # release_allowed()`). Mirrors `SimStartRequest.force`/
+    # `ReplayStartRequest.force` from Sprint 14. Ignored (treated as a
+    # normal conflict) for any caller whose resolved role isn't in
+    # `_FORCE_ROLES` — see `acquire_mode_session()`'s own force+role
+    # check.
     force: bool = False
 
 
@@ -886,9 +1157,11 @@ def _get_current_mode(is_prod: bool) -> str:
     # still set, so this is never a silent safety regression — see that
     # migration's own docstring for the full rationale). This read-site
     # intentionally keeps the cached `get_bool()` — see `get_bool_fresh()`'s
-    # own docstring: cross-worker chip staleness here is a cosmetic lag
-    # the plan accepts; the safety-critical read-through is `execute()`'s
-    # job (and the manual-ticket/basket gates), not the navbar display.
+    # own docstring: this system requires exactly one API worker process
+    # (`ramboq_api.service` runs `--workers 1`), so there is no cross-worker
+    # chip staleness to defend against here today; the safety-critical
+    # read-through is `execute()`'s job (and the manual-ticket/basket
+    # gates), not the navbar display.
     if get_bool("execution.halt_live_trading", False):
         return "halt"
     return "live"
@@ -936,24 +1209,38 @@ async def _sm_apply_target(
     # operator picks another mode. Prod can't reach this branch
     # (target validated against _PROD_MODES which excludes 'idle').
     if target == "idle":
+        # F3/P2-3 (audit iteration 1) — IDLE used to release whatever
+        # non-live session was held with ZERO ownership check (any
+        # admin picking IDLE could silently clear another operator's
+        # paper/shadow session). Gate FIRST, before any other side
+        # effect, mirroring the `paper`/`shadow` branches' own
+        # "acquire/check before touching anything else" ordering. Raises
+        # `ModeSessionConflict` (mapped to HTTP 409 by `set_mode()`) for
+        # a session owned by someone else without a valid force.
+        raw = await ensure_session_release_allowed(user, role, force=data.force)
         updates["execution.dev_active"] = "false"
         await _stop_drivers()
-        # Sprint 15 — release the system-wide session unconditionally
-        # (no mode filter), mirroring the pre-existing unconditional
-        # `_stop_drivers()` call above: IDLE already stops whatever
-        # driver is running with zero ownership check, so releasing
-        # whatever non-live session (sim/replay — already released by
-        # `_stop_drivers()`'s own driver.stop(), this is a harmless
-        # no-op there — or paper/shadow, which has no driver object
-        # and needs this explicit release) is currently held is the
-        # same pre-existing "IDLE always wins" behaviour, just now
-        # also clearing the settings-backed row.
-        await release_mode_session()
+        if raw:
+            # Release with the EXACT value just validated (closes the
+            # gap between the check and the release) rather than a bare
+            # unconditional `release_mode_session()`, which would
+            # re-read and clear whatever is THERE at release time —
+            # possibly a different session that raced in after the
+            # check above ran.
+            await release_mode_session(expected_value=raw)
         _stop_ticker_if_running()
 
     elif target == "paper":
         session = await acquire_mode_session(user, role, "paper", force=data.force)
-        acquired_session_value = session.get("_raw_value")
+        # F3/P2-2 (audit iteration 1) — a true no-op same-owner re-pick
+        # (`_cas_acquire()`'s `_noop_reacquire` marker) wrote NOTHING
+        # new; `acquired_session_value` must stay `None` so the
+        # release-on-failure safety net below (and `set_mode()`'s own
+        # outer one) can never release a PRE-EXISTING session this call
+        # didn't create.
+        acquired_session_value = (
+            None if session.get("_noop_reacquire") else session.get("_raw_value")
+        )
         acquired_session_mode  = "paper"
         # Sprint 15 — release-on-failure safety net for everything AFTER
         # a successful acquire, scoped to this branch (mirrors
@@ -974,14 +1261,18 @@ async def _sm_apply_target(
             # note).
             await _stop_drivers()
         except Exception:
-            await release_mode_session(
-                expected_value=acquired_session_value, mode=acquired_session_mode,
-            )
+            if acquired_session_value is not None:
+                await release_mode_session(
+                    expected_value=acquired_session_value, mode=acquired_session_mode,
+                )
             raise
 
     elif target == "shadow":
         session = await acquire_mode_session(user, role, "shadow", force=data.force)
-        acquired_session_value = session.get("_raw_value")
+        # F3/P2-2 — same no-op guard as the `paper` branch above.
+        acquired_session_value = (
+            None if session.get("_noop_reacquire") else session.get("_raw_value")
+        )
         acquired_session_mode  = "shadow"
         # Sprint 15 — same release-on-failure safety net as the `paper`
         # branch above.
@@ -1000,9 +1291,10 @@ async def _sm_apply_target(
                 updates["execution.dev_active"] = "true"
             await _stop_drivers()
         except Exception:
-            await release_mode_session(
-                expected_value=acquired_session_value, mode=acquired_session_mode,
-            )
+            if acquired_session_value is not None:
+                await release_mode_session(
+                    expected_value=acquired_session_value, mode=acquired_session_mode,
+                )
             raise
 
     elif target == "live":
@@ -1063,6 +1355,15 @@ async def _sm_apply_target(
         # `SimDriver.start()`/`ReplayDriver.start()`); acquiring a
         # session here that nothing ever releases (no matching
         # driver run to release it) would leak the lock.
+        #
+        # F3/P2-3 (audit iteration 1) — `_stop_drivers(exclude=target)`
+        # below kills whichever driver ISN'T `target` with ZERO
+        # ownership check (picking SIM while someone else's REPLAY is
+        # running used to silently stop it). Gate on exactly that
+        # opposite-driver session BEFORE stopping anything — picking
+        # SIM while someone else's SIM is already running destroys
+        # nothing (`exclude="sim"` protects it) and must never 409.
+        await _ensure_opposite_driver_release_allowed(target, user, role, data.force)
         if not is_prod:
             updates["execution.dev_active"] = "true"
         await _stop_drivers(exclude=target)
@@ -1173,8 +1474,23 @@ class ExecutionController(Controller):
         project's D-grade gate). Raises HTTP 409 when another non-live
         session (sim, replay, paper OR shadow) is already held by
         someone else, unless the caller passes `force=true` AND resolves
-        to role "admin" — same semantics as `/api/simulator/start` /
-        `/api/replay/start`.
+        to a role in `_FORCE_ROLES` (`admin`/`designated` — widened
+        audit-1/F3/P2-2 to match everything `admin_guard` itself admits
+        on this module's own routes) — same semantics as `/api/
+        simulator/start` / `/api/replay/start`.
+
+        Audit-1/F3/P2-3 — `idle` and `sim`/`replay` are gated by the
+        SAME conflict-then-force shape, via `ensure_session_release_
+        allowed()` / `_ensure_opposite_driver_release_allowed()`
+        respectively, for the ownership that branch's own release side
+        effect would otherwise bypass. `live`/`halt` are deliberately
+        LEFT UNGATED: both are prod-only targets (absent from `_DEV_
+        MODES`), sessions are dev-only by design (sim/replay refuse on
+        prod in code — see `ReplayDriver.start()`'s own `is_prod_
+        branch()` check, mirroring `SimDriver.assert_enabled()` — so
+        prod can never actually have one to protect), and HALT in
+        particular — the emergency kill switch — must never be
+        blockable by a 409.
 
         Design decision — UNIFIED exclusivity domain, not a separate
         paper/shadow slot: this module's own top-of-file comment already
@@ -1258,7 +1574,8 @@ class ExecutionController(Controller):
             raise HTTPException(
                 status_code=409,
                 detail=(f"{e.mode} session owned by {e.owner} since "
-                        f"{e.started_at}; stop it or pass force=true (admin)"),
+                        f"{e.started_at}; stop it or pass force=true "
+                        f"(admin/designated)"),
             )
         except Exception:
             # A failure after a paper/shadow acquire succeeded (e.g. a
@@ -1365,7 +1682,8 @@ class ExecutionController(Controller):
             raise HTTPException(
                 status_code=409,
                 detail=(f"{e.mode} session owned by {e.owner} since "
-                        f"{e.started_at}; stop it or pass force=true (admin)"),
+                        f"{e.started_at}; stop it or pass force=true "
+                        f"(admin/designated)"),
             )
         except TypeError as e:
             raise HTTPException(

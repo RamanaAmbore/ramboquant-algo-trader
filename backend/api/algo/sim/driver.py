@@ -1199,18 +1199,33 @@ class SimDriver:
         multi-iteration scheduler's own run-level release (its own
         per-iteration summaries already live on `SimIteration.
         summary_json` — see `_sd_compute_session_summary()`'s own
-        docstring)."""
+        docstring).
+
+        Audit-1/F3/P2-5 — when this release GENUINELY clears the
+        system-wide session lock (never on a no-op, e.g. a forced
+        takeover already overwrote the row before this call ran), also
+        resets `execution.dev_active` back to `False` via `execution.
+        _restore_dev_active_after_session_end()` — this is the ONE
+        choke point every sim end (operator `stop()`, auto-complete,
+        time-limit, a crash in `_run_loop()`) funnels through, so it is
+        the correct single place to close the "dev_active stuck true
+        after a natural end" gap."""
         if self._session_value is None:
             return
-        from backend.api.routes.execution import release_mode_session
+        from backend.api.routes.execution import (
+            _restore_dev_active_after_session_end, release_mode_session,
+        )
         value = self._session_value
         self._session_value = None
+        released = False
         try:
-            await release_mode_session(
+            released = await release_mode_session(
                 expected_value=value, mode="sim", summary=summary,
             )
         except Exception as e:
             logger.error(f"[SIM] session release failed: {e}")
+        if released is True:
+            await _restore_dev_active_after_session_end()
 
     async def _sd_compute_session_summary(self) -> Optional[dict]:
         """Best-effort end-of-run `ModeSession.summary` for a genuine

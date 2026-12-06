@@ -91,7 +91,14 @@ def _fake_request(sub="alice", role="designated", user_id=7):
 async def test_patch_paper_trading_mode_writes_setting_and_audit_row():
     """Sprint 6 (D1, OD-4) — `paper_trading_mode` is now dev-only; patched
     `is_prod_branch=False` so this PATCH reaches the write path instead
-    of the new wrong-branch 400."""
+    of the new wrong-branch 400.
+
+    Audit-1/F4 — `execution._read_session_raw` (the fresh read
+    `ensure_session_release_allowed()` uses) is mocked to a free
+    session so the new ownership gate is a no-op here, matching this
+    test's own "non-conflicting case" nature; this must never make a
+    REAL DB call via `backend.api.database.async_session`, which this
+    file never mocks."""
     row_map = {"execution.default_agent_trade_mode": _FakeSettingRow(
         "execution.default_agent_trade_mode", "paper", "enum", {"enum": ["paper", "live"]})}
     session_factory, session = _mock_session(row_map)
@@ -101,6 +108,8 @@ async def test_patch_paper_trading_mode_writes_setting_and_audit_row():
 
     with patch("backend.api.routes.admin.async_session", session_factory), \
          patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw",
+               new=AsyncMock(return_value=("", None))), \
          patch("backend.shared.helpers.settings.get_bool",
                side_effect=lambda k, d=False: False), \
          patch("backend.shared.helpers.settings.get_string",
@@ -141,6 +150,8 @@ async def test_patch_paper_trading_mode_true_also_clears_shadow_mode():
 
     with patch("backend.api.routes.admin.async_session", session_factory), \
          patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw",
+               new=AsyncMock(return_value=("", None))), \
          patch("backend.shared.helpers.settings.get_bool", side_effect=_get_bool), \
          patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
          patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
@@ -186,6 +197,8 @@ async def test_patch_noop_when_value_unchanged_writes_nothing():
 
     with patch("backend.api.routes.admin.async_session", session_factory), \
          patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw",
+               new=AsyncMock(return_value=("", None))), \
          patch("backend.shared.helpers.settings.get_bool", return_value=False), \
          patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
          patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
@@ -275,6 +288,200 @@ async def test_patch_halt_live_trading_noop_when_fresh_value_already_matches():
     session.add.assert_not_called()
     _up.assert_not_awaited()
     _rc.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# Audit-1/F4 (P2-4) — `paper_trading_mode` is gated by the SAME
+# system-wide session-ownership check `/api/admin/execution/mode`'s `idle`
+# target uses, whenever this PATCH would actually change the flag.
+# ---------------------------------------------------------------------------
+
+import json as _json
+
+
+def _occupied_session(mode="shadow", owner="bob", role="trader",
+                       started_at="2026-05-01T10:00:00+00:00"):
+    """Mirrors `test_mode_session_ownership.py`'s own `_occupied()` shape
+    — `(raw_json_string, parsed_dict)`, the exact tuple `execution.
+    _read_session_raw()` returns."""
+    parsed = {
+        "mode": mode, "owner": owner, "owner_role": role,
+        "started_at": started_at, "boot_id": "boot-a",
+    }
+    return _json.dumps(parsed), parsed
+
+
+@pytest.mark.asyncio
+async def test_patch_paper_trading_mode_refused_when_session_owned_by_other():
+    """A caller who is NOT the session's owner, with no force, gets a
+    409 naming the real owner — the write never reaches the DB."""
+    session_factory, session = _mock_session({})
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(paper_trading_mode=True)
+    request = _fake_request(sub="alice", role="designated")  # NOT "bob"
+
+    from litestar.exceptions import HTTPException
+
+    def _get_bool(key, default=False):
+        return False  # paper_trading_mode currently off -> this IS a real change
+
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw",
+               new=AsyncMock(return_value=_occupied_session(owner="bob"))), \
+         patch("backend.shared.helpers.settings.get_bool", side_effect=_get_bool), \
+         patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+         patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
+         patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()):
+        with pytest.raises(HTTPException) as exc_info:
+            await _handler_fn(AdminController.update_global_switches)(
+                controller, data, request,
+            )
+
+    assert exc_info.value.status_code == 409
+    assert "shadow session owned by bob" in exc_info.value.detail
+    session.add.assert_not_called()
+    _up.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_patch_paper_trading_mode_succeeds_when_caller_is_the_owner():
+    """The SAME caller who holds the session is never conflicted
+    against themselves — this is the non-conflicting case and must
+    write exactly as it did before this fix."""
+    session_factory, session = _mock_session({})
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(paper_trading_mode=True)
+    request = _fake_request(sub="alice", role="designated")
+
+    def _get_bool(key, default=False):
+        return False
+
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw",
+               new=AsyncMock(return_value=_occupied_session(owner="alice"))), \
+         patch("backend.shared.helpers.settings.get_bool", side_effect=_get_bool), \
+         patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+         patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
+         patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()):
+        await _handler_fn(AdminController.update_global_switches)(controller, data, request)
+
+    _up.assert_awaited_once()
+    assert session.add.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_patch_paper_trading_mode_force_admin_succeeds_when_owned_by_other():
+    session_factory, session = _mock_session({})
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(paper_trading_mode=True, force=True)
+    request = _fake_request(sub="alice", role="admin")
+
+    def _get_bool(key, default=False):
+        return False
+
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw",
+               new=AsyncMock(return_value=_occupied_session(owner="bob"))), \
+         patch("backend.shared.helpers.settings.get_bool", side_effect=_get_bool), \
+         patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+         patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
+         patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()):
+        await _handler_fn(AdminController.update_global_switches)(controller, data, request)
+
+    _up.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_patch_paper_trading_mode_force_designated_succeeds_when_owned_by_other():
+    session_factory, session = _mock_session({})
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(paper_trading_mode=True, force=True)
+    request = _fake_request(sub="alice", role="designated")
+
+    def _get_bool(key, default=False):
+        return False
+
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw",
+               new=AsyncMock(return_value=_occupied_session(owner="bob"))), \
+         patch("backend.shared.helpers.settings.get_bool", side_effect=_get_bool), \
+         patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+         patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
+         patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()):
+        await _handler_fn(AdminController.update_global_switches)(controller, data, request)
+
+    _up.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_patch_paper_trading_mode_force_non_privileged_role_still_refused():
+    """`force=true` from a role outside admin/designated (e.g. a
+    trader) must still 409 — force never widens past
+    `execution._FORCE_ROLES`."""
+    session_factory, session = _mock_session({})
+    controller = AdminController.__new__(AdminController)
+    data = GlobalSwitchesRequest(paper_trading_mode=True, force=True)
+    request = _fake_request(sub="alice", role="trader")
+
+    from litestar.exceptions import HTTPException
+
+    def _get_bool(key, default=False):
+        return False
+
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw",
+               new=AsyncMock(return_value=_occupied_session(owner="bob"))), \
+         patch("backend.shared.helpers.settings.get_bool", side_effect=_get_bool), \
+         patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+         patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
+         patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()):
+        with pytest.raises(HTTPException) as exc_info:
+            await _handler_fn(AdminController.update_global_switches)(
+                controller, data, request,
+            )
+
+    assert exc_info.value.status_code == 409
+    _up.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_patch_paper_trading_mode_noop_change_never_gated_even_when_other_owns():
+    """A PATCH that would NOT actually change `paper_trading_mode`
+    (already matches the current value) must never 409 against an
+    unrelated session it was never going to touch — the gate only
+    fires on a REAL change (`_gs_collect_paper_trading_mode_change`
+    returning non-empty)."""
+    session_factory, session = _mock_session({})
+    controller = AdminController.__new__(AdminController)
+    # Current value already True -> setting it True again is a no-op.
+    data = GlobalSwitchesRequest(paper_trading_mode=True)
+    request = _fake_request(sub="alice", role="trader")
+
+    read_raw_mock = AsyncMock(return_value=_occupied_session(owner="bob"))
+
+    def _get_bool(key, default=False):
+        if key == "execution.paper_trading_mode":
+            return True
+        return False
+
+    with patch("backend.api.routes.admin.async_session", session_factory), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+         patch("backend.api.routes.execution._read_session_raw", read_raw_mock), \
+         patch("backend.shared.helpers.settings.get_bool", side_effect=_get_bool), \
+         patch("backend.shared.helpers.settings.get_string", return_value="paper"), \
+         patch("backend.shared.helpers.settings.upsert_setting", new=AsyncMock()) as _up, \
+         patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()):
+        # Must not raise.
+        await _handler_fn(AdminController.update_global_switches)(controller, data, request)
+
+    # Never even consulted the session — nothing to gate.
+    read_raw_mock.assert_not_awaited()
+    _up.assert_not_awaited()
 
 
 @pytest.mark.asyncio

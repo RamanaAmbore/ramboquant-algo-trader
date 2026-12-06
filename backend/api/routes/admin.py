@@ -1098,7 +1098,25 @@ class GlobalSwitchesRequest(msgspec.Struct):
     # field). Setting True also clears execution.shadow_mode (mirrors
     # /api/admin/execution/mode's own paper-target semantics — paper
     # and shadow are mutually exclusive). Refused with 400 on prod.
+    #
+    # Audit-1/F4 — `paper_trading_mode` writes the SAME `execution.
+    # paper_trading_mode`/`execution.shadow_mode` flags a navbar
+    # `paper`/`shadow` pick would, but with no `acquire_mode_session()`
+    # call of its own — a second writer that could otherwise silently
+    # flip a currently-OWNED shadow session's effective dispatch mode
+    # out from under its owner. Gated via `execution.
+    # ensure_session_release_allowed()` whenever this field would
+    # actually change anything (see `update_global_switches`'s own
+    # docstring) — `force` below is the SAME admin/designated-only
+    # override `/api/admin/execution/mode` already uses, reused rather
+    # than a second, independently-invented gate.
     paper_trading_mode: bool | None = None
+    # Audit-1/F4 — admin/designated-only override to take the ownership
+    # gate above past a session held by someone else. Mirrors
+    # `ExecutionModeRequest.force`. Ignored (treated as a normal
+    # conflict) for any caller whose resolved role isn't admin or
+    # designated.
+    force: bool = False
     # Prod's kill switch (Sprint 4/6, D1) — `execution.halt_live_trading`.
     # True forces every `trade_mode='live'` agent action on prod to
     # resolve to "halt" (logged, no broker call, no AlgoOrder row — see
@@ -1235,6 +1253,50 @@ def _gs_collect_paper_trading_mode_change(
     if new_bool and get_bool("execution.shadow_mode", False):
         out.append(("execution.shadow_mode", "true", "false", "bool"))
     return out
+
+
+async def _gs_enforce_paper_trading_ownership(
+    pt_changes: list, payload: dict, force: bool,
+) -> None:
+    """`update_global_switches()` helper (audit-1/F4/P2-4) — gate the
+    `paper_trading_mode` write through the SAME system-wide
+    session-ownership check `/api/admin/execution/mode`'s `idle` target
+    uses (`execution.ensure_session_release_allowed()`), so this PATCH
+    can no longer silently flip a currently-OWNED shadow/paper
+    session's effective dispatch mode out from under its owner with no
+    `acquire_mode_session()` call of its own.
+
+    Gated ONLY when `pt_changes` is non-empty — i.e. this PATCH would
+    actually CHANGE `execution.paper_trading_mode`/`execution.
+    shadow_mode`. A PATCH that merely echoes the already-current value
+    (e.g. a full-form resend from a stale UI) changes nothing about
+    dispatch and must never 409 against an unrelated session it was
+    never going to touch.
+
+    `force` mirrors `ExecutionModeRequest.force` — admin/designated
+    only, enforced inside `ensure_session_release_allowed()` itself,
+    not re-checked here.
+
+    Raises `HTTPException(409)` (the SAME message shape `set_mode()`'s
+    own `ModeSessionConflict` mapping uses) when the session is held by
+    someone else without a valid force.
+    """
+    if not pt_changes:
+        return
+    from backend.api.routes.execution import (
+        ModeSessionConflict, ensure_session_release_allowed,
+    )
+    try:
+        await ensure_session_release_allowed(
+            payload.get("sub"), payload.get("role"), force=force,
+        )
+    except ModeSessionConflict as e:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{e.mode} session owned by {e.owner} since "
+                    f"{e.started_at}; stop it or pass force=true "
+                    f"(admin/designated)"),
+        )
 
 
 async def _gs_collect_halt_live_trading_change(
@@ -2093,6 +2155,14 @@ class AdminController(Controller):
         BEFORE any write — each is the wrong-branch switch's own
         namesake field, mirroring `/api/admin/execution/mode`'s
         `target not in allowed` 403 for the same wrong-branch target.
+
+        Audit-1/F4 (P2-4) — a `paper_trading_mode` change that would
+        actually flip the flag is refused with 409 when the system-wide
+        non-live session is currently held by someone ELSE, via the
+        SAME `execution.ensure_session_release_allowed()` gate the
+        navbar's `idle` target uses — unless the caller passes
+        `force=true` and resolves to `admin`/`designated`. See
+        `_gs_enforce_paper_trading_ownership()`'s own docstring.
         """
         import uuid as _uuid
         from sqlalchemy import select as _select
@@ -2114,10 +2184,15 @@ class AdminController(Controller):
         except (TypeError, ValueError):
             actor_user_id = None
 
+        # Audit-1/F4/P2-4 — computed BEFORE the write transaction so a
+        # 409 from the ownership gate below never opens one.
+        pt_changes = _gs_collect_paper_trading_mode_change(data, get_bool)
+        await _gs_enforce_paper_trading_ownership(pt_changes, payload, data.force)
+
         changes: list[tuple[str, str, str, str]] = []  # (key, old, new, value_type)
 
         async with async_session() as session:
-            changes.extend(_gs_collect_paper_trading_mode_change(data, get_bool))
+            changes.extend(pt_changes)
             changes.extend(await _gs_collect_halt_live_trading_change(data, get_bool_fresh))
 
             if data.default_agent_trade_mode is not None:

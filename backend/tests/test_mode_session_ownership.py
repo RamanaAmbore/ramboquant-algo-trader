@@ -187,6 +187,124 @@ class TestAcquireWhenOccupied:
         row = await _read_row(session_factory)
         assert json.loads(row.value)["owner"] == "alice"
 
+    async def test_acquire_force_designated_overwrites_and_logs_warning(
+        self, session_factory,
+    ):
+        """F3/P2-2 (audit iteration 1) — `admin_guard` (the guard that
+        actually protects every route in this module) admits
+        `designated` as well as `admin`; force must widen to match,
+        not stay literal `role == "admin"`."""
+        await _seed_row(session_factory, _occupied(owner="alice", role="admin"))
+        with _patch_async_session(session_factory), \
+             patch.object(execmod, "logger") as mock_logger:
+            session = await execmod.acquire_mode_session(
+                "bob", "designated", "replay", force=True,
+            )
+        assert session["owner"] == "bob"
+        assert session["mode"] == "replay"
+        warning_texts = [str(c.args[0]) for c in mock_logger.warning.call_args_list]
+        assert any("FORCE takeover" in t for t in warning_texts)
+        assert any("alice" in t and "bob" in t for t in warning_texts)
+
+
+class TestAcquireSameOwnerReacquire:
+    """F3/P2-2 (audit iteration 1) — the SAME caller re-acquiring their
+    own already-held session is never a conflict against themselves."""
+
+    async def test_identical_mode_repick_is_a_true_noop(self, session_factory):
+        raw = _occupied(mode="paper", owner="alice", role="trader",
+                         started_at="2026-05-01T10:00:00+00:00")
+        await _seed_row(session_factory, raw)
+        with _patch_async_session(session_factory):
+            session = await execmod._cas_acquire("paper", "alice", "trader")
+        assert session["owner"] == "alice"
+        assert session["mode"] == "paper"
+        assert session["_noop_reacquire"] is True
+        # The row is left exactly as it was — a true no-op, not a
+        # fresh overwrite with a new started_at.
+        row = await _read_row(session_factory)
+        assert row.value == raw
+
+    async def test_identical_mode_repick_via_public_acquire_is_a_true_noop(
+        self, session_factory,
+    ):
+        """Same scenario through the public `acquire_mode_session()`
+        wrapper (not `_cas_acquire()` directly) — the `_noop_reacquire`
+        marker must survive `_ams_record_history()`'s own pop of
+        `_skip_history`, since `_sm_apply_target()`'s `paper`/`shadow`
+        branches read it from THIS return value."""
+        raw = _occupied(mode="paper", owner="alice", role="trader")
+        await _seed_row(session_factory, raw)
+        with _patch_async_session(session_factory):
+            session = await execmod.acquire_mode_session("alice", "trader", "paper")
+        assert session.get("_noop_reacquire") is True
+        row = await _read_row(session_factory)
+        assert row.value == raw
+
+    async def test_identical_mode_repick_for_sim_takes_the_overwrite_path(
+        self, session_factory,
+    ):
+        """Unlike `paper`/`shadow`, a same-owner/same-mode `sim` (or
+        `replay`) re-acquire does NOT take the no-op fast path — it
+        falls through to the overwrite branch, generating a FRESH
+        `_raw_value` this caller genuinely owns end-to-end. `sim`/
+        `replay` only ever acquire through `SimDriver.start()`/
+        `ReplayDriver.start()`, both of which already refuse a second
+        start while `self.active` is True before reaching this point —
+        so reusing the OLD `_raw_value`/`history_id` here would risk
+        attaching a genuinely new run (with its own `start_params`) to
+        a stale history row."""
+        raw = _occupied(mode="sim", owner="alice", role="trader")
+        await _seed_row(session_factory, raw)
+        with _patch_async_session(session_factory):
+            session = await execmod._cas_acquire("sim", "alice", "trader")
+        assert "_noop_reacquire" not in session
+        assert session["_raw_value"] != raw
+        row = await _read_row(session_factory)
+        stored = json.loads(row.value)
+        assert stored["mode"] == "sim"
+        assert stored["owner"] == "alice"
+        # A genuinely NEW row — the row's own value must have changed
+        # even though mode/owner read the same.
+        assert row.value != raw
+
+    async def test_mode_switch_repick_by_same_owner_succeeds(self, session_factory):
+        raw = _occupied(mode="paper", owner="alice", role="trader")
+        await _seed_row(session_factory, raw)
+        with _patch_async_session(session_factory):
+            session = await execmod.acquire_mode_session("alice", "trader", "shadow")
+        assert session["owner"] == "alice"
+        assert session["mode"] == "shadow"
+        row = await _read_row(session_factory)
+        stored = json.loads(row.value)
+        assert stored["mode"] == "shadow"
+        assert stored["owner"] == "alice"
+
+    async def test_different_owner_still_conflicts(self, session_factory):
+        """Regression guard — the same-owner carve-out must never widen
+        to "anyone can re-pick"; a genuinely different owner still 409s
+        exactly as before this fix."""
+        await _seed_row(session_factory, _occupied(
+            mode="paper", owner="alice", started_at="2026-05-01T10:00:00+00:00",
+        ))
+        with _patch_async_session(session_factory):
+            with pytest.raises(execmod.ModeSessionConflict) as exc_info:
+                await execmod.acquire_mode_session("bob", "trader", "paper")
+        assert exc_info.value.owner == "alice"
+
+    async def test_two_anonymous_callers_never_match_as_the_same_owner(
+        self, session_factory,
+    ):
+        """A session with `owner=None` (e.g. a non-HTTP/anonymous
+        caller) must never be treated as "the same owner" by a
+        DIFFERENT anonymous caller — `user is not None` is required for
+        the same-owner match, or two unrelated anonymous acquires could
+        silently take over each other's session."""
+        await _seed_row(session_factory, _occupied(mode="paper", owner=None))
+        with _patch_async_session(session_factory):
+            with pytest.raises(execmod.ModeSessionConflict):
+                await execmod.acquire_mode_session(None, None, "paper")
+
 
 class TestRelease:
     async def test_release_when_occupied_succeeds(self, session_factory):
@@ -803,6 +921,38 @@ class TestSetModePaperShadowAcquire:
         row = await _read_row(session_factory)
         assert row.value == "", "a failed set_mode('paper') must release what it acquired"
 
+    async def test_same_owner_paper_repick_survives_an_unrelated_downstream_failure(
+        self, session_factory,
+    ):
+        """F3/P2-2 regression guard — a true no-op same-owner re-pick
+        (`_cas_acquire()`'s `_noop_reacquire` marker) must NEVER be
+        treated as "this call's own session" by the release-on-failure
+        safety net above. If it were, an UNRELATED downstream failure
+        (here, `_stop_drivers()` raising) would destroy a session that
+        existed BEFORE this call and that this call never created —
+        exactly the regression a stronger reviewer caught in this fix."""
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        raw = _occupied(mode="paper", owner="alice", role="trader")
+        await _seed_row(session_factory, raw)
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="paper")
+        set_mode_fn = ExecutionController.set_mode.fn
+        boom = AsyncMock(side_effect=RuntimeError("boom"))
+
+        with _patch_async_session(session_factory), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.api.routes.execution._stop_drivers", boom):
+            with pytest.raises(RuntimeError, match="boom"):
+                await set_mode_fn(controller, req, _fake_request(sub="alice", role="trader"))
+
+        row = await _read_row(session_factory)
+        assert row.value == raw, (
+            "a same-owner no-op re-pick must never release a PRE-EXISTING "
+            "session on an unrelated downstream failure"
+        )
+
 
 class TestSetModeIdleLiveHaltReleaseHeldSession:
     """`set_mode('idle'/'live'/'halt')` release whatever non-live session
@@ -810,9 +960,26 @@ class TestSetModeIdleLiveHaltReleaseHeldSession:
     itself) is currently held, matching the task's literal "Picking IDLE
     releases it" instruction extended symmetrically to LIVE/HALT (both
     already unconditionally stop any running sim/replay driver with no
-    ownership check — see `_stop_drivers()`'s pre-existing callers)."""
+    ownership check — see `_stop_drivers()`'s pre-existing callers).
+
+    Audit-1/F3/P2-3 — `idle` is now gated through `ensure_session_
+    release_allowed()` (see `TestSetModeIdleOwnershipBypassFix` below
+    for the actual bypass-fix scenarios); `live`/`halt` are DELIBERATELY
+    left byte-identical — both are prod-only targets (absent from
+    `_DEV_MODES`), sessions are dev-only by design so prod can never
+    have one to protect against, and HALT in particular must never be
+    blockable by a 409 (it is the emergency kill switch). The two
+    `live`/`halt` tests below therefore keep their pre-fix anonymous
+    caller unchanged; only the `idle` test below now passes the
+    session's OWN owner as caller, since idle's release is genuinely
+    gated now and an anonymous caller releasing a session owned by
+    someone else is exactly the bypass this fix closes (covered
+    separately below)."""
 
     async def test_set_mode_idle_releases_held_paper_session(self, session_factory):
+        """Same-owner case — the operator who holds the session is the
+        one picking IDLE, so this is a non-conflicting release and must
+        succeed exactly as it did before the ownership fix."""
         from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
 
         await _seed_row(session_factory, _occupied(mode="paper", owner="alice"))
@@ -823,7 +990,7 @@ class TestSetModeIdleLiveHaltReleaseHeldSession:
         with _patch_async_session(session_factory), \
              patch("backend.api.routes.execution._stop_ticker_if_running"), \
              _dev_branch_patches():
-            await set_mode_fn(controller, req)
+            await set_mode_fn(controller, req, _fake_request(sub="alice", role="admin"))
 
         row = await _read_row(session_factory)
         assert row.value == ""
@@ -884,6 +1051,262 @@ class TestSetModeIdleLiveHaltReleaseHeldSession:
 
         row = await _read_row(session_factory)
         assert row.value == ""
+
+
+class TestSetModeIdleOwnershipBypassFix:
+    """F3/P2-3 (audit iteration 1) — picking IDLE while someone ELSE
+    owns the session must 409 (naming the real owner, row untouched)
+    without force, and must actually release it with a valid
+    admin/designated force."""
+
+    async def test_idle_while_other_owns_without_force_409s(self, session_factory):
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        occupying = _occupied(mode="paper", owner="alice", role="trader",
+                               started_at="2026-05-01T10:00:00+00:00")
+        await _seed_row(session_factory, occupying)
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="idle")
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.api.routes.execution._stop_ticker_if_running"), \
+             _dev_branch_patches():
+            with pytest.raises(HTTPException) as exc_info:
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
+
+        assert exc_info.value.status_code == 409
+        assert "paper session owned by alice" in exc_info.value.detail
+        row = await _read_row(session_factory)
+        assert row.value == occupying
+
+    async def test_idle_while_other_owns_with_admin_force_succeeds(self, session_factory):
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="paper", owner="alice"))
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="idle", force=True)
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.api.routes.execution._stop_ticker_if_running"), \
+             _dev_branch_patches():
+            await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
+
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+    async def test_idle_while_other_owns_with_designated_force_succeeds(
+        self, session_factory,
+    ):
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="shadow", owner="alice"))
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="idle", force=True)
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.api.routes.execution._stop_ticker_if_running"), \
+             _dev_branch_patches():
+            await set_mode_fn(controller, req, _fake_request(sub="bob", role="designated"))
+
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+    async def test_idle_while_other_owns_with_non_privileged_force_still_409s(
+        self, session_factory,
+    ):
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        occupying = _occupied(mode="paper", owner="alice")
+        await _seed_row(session_factory, occupying)
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="idle", force=True)
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with _patch_async_session(session_factory), \
+             patch("backend.api.routes.execution._stop_ticker_if_running"), \
+             _dev_branch_patches():
+            with pytest.raises(HTTPException) as exc_info:
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="trader"))
+
+        assert exc_info.value.status_code == 409
+        row = await _read_row(session_factory)
+        assert row.value == occupying
+
+
+class TestSetModeSimReplayOwnershipBypassFix:
+    """F3/P2-3 (audit iteration 1) — picking SIM while someone else's
+    REPLAY session is active (or vice versa) must 409 without force and
+    succeed (actually stopping the opposite driver) with a valid
+    admin/designated force. Picking the SAME mode as what's already
+    running must never 409 — `_stop_drivers(exclude=target)` never
+    touches that driver at all."""
+
+    async def test_sim_while_other_owns_replay_without_force_409s(self, session_factory):
+        from litestar.exceptions import HTTPException
+        from backend.api.algo.replay.driver import ReplayDriver
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        occupying = _occupied(mode="replay", owner="alice",
+                               started_at="2026-06-01T09:00:00+00:00")
+        await _seed_row(session_factory, occupying)
+        replay = ReplayDriver()
+        replay.active = True
+        stop_mock = AsyncMock()
+        try:
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="sim")
+            set_mode_fn = ExecutionController.set_mode.fn
+
+            with _patch_async_session(session_factory), \
+                 patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+                 patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+                 patch.object(replay, "stop", stop_mock), \
+                 patch("backend.api.algo.replay.driver.get_replay_driver",
+                       return_value=replay), \
+                 patch("backend.api.algo.sim.driver.get_driver",
+                       return_value=_inactive_mock_driver()):
+                with pytest.raises(HTTPException) as exc_info:
+                    await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
+
+            assert exc_info.value.status_code == 409
+            assert "replay session owned by alice" in exc_info.value.detail
+            # The conflict must fire BEFORE `_stop_drivers()` ever runs.
+            stop_mock.assert_not_awaited()
+        finally:
+            replay.active = False
+
+    async def test_sim_while_other_owns_replay_with_force_stops_it(self, session_factory):
+        from backend.api.algo.replay.driver import ReplayDriver
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="replay", owner="alice"))
+        replay = ReplayDriver()
+        replay.active = True
+        stop_mock = AsyncMock()
+        try:
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="sim", force=True)
+            set_mode_fn = ExecutionController.set_mode.fn
+
+            with _patch_async_session(session_factory), \
+                 patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+                 patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+                 patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()), \
+                 patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+                 patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+                 patch.object(replay, "stop", stop_mock), \
+                 patch("backend.api.algo.replay.driver.get_replay_driver",
+                       return_value=replay), \
+                 patch("backend.api.algo.sim.driver.get_driver",
+                       return_value=_inactive_mock_driver()):
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
+
+            stop_mock.assert_awaited_once()
+        finally:
+            replay.active = False
+
+    async def test_replay_while_other_owns_sim_without_force_409s(self, session_factory):
+        from litestar.exceptions import HTTPException
+        from backend.api.algo.sim.driver import SimDriver
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        occupying = _occupied(mode="sim", owner="alice")
+        await _seed_row(session_factory, occupying)
+        sim = SimDriver.instance()
+        sim.active = True
+        stop_mock = AsyncMock()
+        try:
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="replay")
+            set_mode_fn = ExecutionController.set_mode.fn
+
+            with _patch_async_session(session_factory), \
+                 patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+                 patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+                 patch.object(sim, "stop", stop_mock), \
+                 patch("backend.api.algo.sim.driver.get_driver", return_value=sim), \
+                 patch("backend.api.algo.replay.driver.get_replay_driver",
+                       return_value=_inactive_mock_driver()):
+                with pytest.raises(HTTPException) as exc_info:
+                    await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
+
+            assert exc_info.value.status_code == 409
+            assert "sim session owned by alice" in exc_info.value.detail
+            stop_mock.assert_not_awaited()
+        finally:
+            sim.active = False
+
+    async def test_replay_while_other_owns_sim_with_designated_force_stops_it(
+        self, session_factory,
+    ):
+        from backend.api.algo.sim.driver import SimDriver
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="sim", owner="alice"))
+        sim = SimDriver.instance()
+        sim.active = True
+        stop_mock = AsyncMock()
+        try:
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="replay", force=True)
+            set_mode_fn = ExecutionController.set_mode.fn
+
+            with _patch_async_session(session_factory), \
+                 patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+                 patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+                 patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()), \
+                 patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+                 patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+                 patch.object(sim, "stop", stop_mock), \
+                 patch("backend.api.algo.sim.driver.get_driver", return_value=sim), \
+                 patch("backend.api.algo.replay.driver.get_replay_driver",
+                       return_value=_inactive_mock_driver()):
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="designated"))
+
+            stop_mock.assert_awaited_once()
+        finally:
+            sim.active = False
+
+    async def test_sim_while_someone_elses_sim_already_running_never_409s(
+        self, session_factory,
+    ):
+        """Picking SIM while someone ELSE's SIM is the one running must
+        NOT 409 — `_stop_drivers(exclude="sim")` never touches sim at
+        all, so there is nothing destructive to gate here."""
+        from backend.api.algo.sim.driver import SimDriver
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        await _seed_row(session_factory, _occupied(mode="sim", owner="alice"))
+        sim = SimDriver.instance()
+        sim.active = True
+        try:
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="sim")
+            set_mode_fn = ExecutionController.set_mode.fn
+
+            with _patch_async_session(session_factory), \
+                 patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+                 patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+                 patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()), \
+                 patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+                 patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+                 patch("backend.api.algo.sim.driver.get_driver", return_value=sim), \
+                 patch("backend.api.algo.replay.driver.get_replay_driver",
+                       return_value=_inactive_mock_driver()):
+                # Must not raise.
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="trader"))
+
+            row = await _read_row(session_factory)
+            # sim's own row is untouched (exclude="sim" protects it;
+            # _stop_drivers never calls sim.stop()).
+            assert json.loads(row.value)["owner"] == "alice"
+        finally:
+            sim.active = False
 
 
 class TestUnifiedDomainPaperVsLiveSimReplayDriver:
@@ -1102,5 +1525,274 @@ class TestSetModeSimReplayTargetNeverAcquires:
         acquire_mock.assert_not_awaited()
         stop_drivers_mock.assert_called_once_with(exclude="sim")
         # The row this call never touched stays exactly as seeded.
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+
+# ---------------------------------------------------------------------------
+# F3/P2-5 (audit iteration 1) — dev_active must not stay stuck true after
+# a sim/replay run ends NATURALLY (no accompanying set_mode() call).
+# ---------------------------------------------------------------------------
+
+class TestDevActiveResetOnSimReplayNaturalEnd:
+    """Unit-level: the release choke point calls the reset helper ONLY
+    when `release_mode_session()` genuinely, successfully cleared the
+    lock — never on a no-op (a forced takeover already overwrote the
+    row) and never for a merely-truthy mock that isn't the literal
+    `True` (several OTHER tests in this module mock `release_mode_
+    session` with a bare `AsyncMock()`, which resolves to a truthy
+    `MagicMock`; those must not start resetting dev_active as a side
+    effect of this fix)."""
+
+    async def test_sim_release_resets_dev_active_when_release_succeeds(self):
+        from backend.api.algo.sim.driver import SimDriver
+
+        sim = SimDriver.instance()
+        sim._session_value = "raw-sim-session"
+        release_mock = AsyncMock(return_value=True)
+        restore_mock = AsyncMock()
+        with patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await sim._sd_release_own_session()
+        release_mock.assert_awaited_once()
+        restore_mock.assert_awaited_once()
+        assert sim._session_value is None
+
+    async def test_sim_release_noop_does_not_reset_dev_active(self):
+        """`release_mode_session()` returning `False` (exact-match CAS
+        no-op — e.g. a forced takeover already overwrote the row before
+        this driver's own release ran) must never touch dev_active;
+        that flag is the NEW owner's concern now."""
+        from backend.api.algo.sim.driver import SimDriver
+
+        sim = SimDriver.instance()
+        sim._session_value = "raw-sim-session"
+        release_mock = AsyncMock(return_value=False)
+        restore_mock = AsyncMock()
+        with patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await sim._sd_release_own_session()
+        restore_mock.assert_not_awaited()
+
+    async def test_sim_release_bare_mock_truthy_not_true_does_not_reset(self):
+        """A bare `AsyncMock()` with no explicit `return_value` resolves
+        to a truthy `MagicMock`, not the literal bool `True` — the
+        `released is True` check (not a bare truthiness check) must
+        treat that as "unknown/not confirmed", never as a genuine
+        successful release."""
+        from backend.api.algo.sim.driver import SimDriver
+
+        sim = SimDriver.instance()
+        sim._session_value = "raw-sim-session"
+        release_mock = AsyncMock()  # truthy MagicMock, not True
+        restore_mock = AsyncMock()
+        with patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await sim._sd_release_own_session()
+        restore_mock.assert_not_awaited()
+
+    async def test_sim_release_exception_does_not_reset_and_does_not_raise(self):
+        from backend.api.algo.sim.driver import SimDriver
+
+        sim = SimDriver.instance()
+        sim._session_value = "raw-sim-session"
+        release_mock = AsyncMock(side_effect=RuntimeError("db boom"))
+        restore_mock = AsyncMock()
+        with patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await sim._sd_release_own_session()  # must not raise
+        restore_mock.assert_not_awaited()
+
+    async def test_replay_release_resets_dev_active_when_release_succeeds(self):
+        from backend.api.algo.replay.driver import ReplayDriver
+
+        replay = ReplayDriver()
+        replay._session_value = "raw-replay-session"
+        replay.started_at = None
+        release_mock = AsyncMock(return_value=True)
+        restore_mock = AsyncMock()
+        with patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock), \
+             patch("backend.api.algo.mode_session_summary.compute_session_summary",
+                   new=AsyncMock(return_value=None)):
+            await replay._rd_release_own_session()
+        restore_mock.assert_awaited_once()
+        assert replay._session_value is None
+
+    async def test_replay_release_noop_does_not_reset_dev_active(self):
+        from backend.api.algo.replay.driver import ReplayDriver
+
+        replay = ReplayDriver()
+        replay._session_value = "raw-replay-session"
+        replay.started_at = None
+        release_mock = AsyncMock(return_value=False)
+        restore_mock = AsyncMock()
+        with patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock), \
+             patch("backend.api.algo.mode_session_summary.compute_session_summary",
+                   new=AsyncMock(return_value=None)):
+            await replay._rd_release_own_session()
+        restore_mock.assert_not_awaited()
+
+
+class TestDevActiveFullNaturalEndSequence:
+    """Integration-level: a FULL pick→start→natural-end→check sequence
+    against the REAL `set_mode`/`acquire_mode_session`/`release_mode_
+    session`/`current_mode_session`/`set_bool`/`get_bool`/`reload_cache`
+    chain (only the broker/summary-computation side is mocked), proving
+    the POST-end state the operator actually sees is correct — not
+    merely that the reset helper was invoked.
+
+    Each test: (1) picks the mode via the REAL `set_mode()` route
+    handler, so `execution.dev_active` is written `true` through the
+    exact navbar code path, not seeded directly; (2) acquires via the
+    REAL `acquire_mode_session()`, mirroring what `SimDriver.start()`/
+    `ReplayDriver.start()` themselves do; (3) ends through the driver's
+    own REAL natural-end entrypoint — `_sd_release_session_on_natural_
+    end()` for sim (the wrapper `_check_auto_complete()`/`_run_loop()`'s
+    crash branch actually call, distinct from `stop()`'s own path) and
+    `_rd_release_own_session()` for replay (replay has no separate
+    wrapper — `_run_loop()`'s own `finally:` block calls this exact
+    function directly, so this already IS replay's real natural-end
+    path); (4) asserts BOTH `_get_current_mode(False) == "idle"` (what
+    the navbar shows) AND `is_engine_idle() is True` (the functional
+    consequence — background tasks actually stop hammering the broker,
+    not just a display artifact)."""
+
+    async def test_sim_natural_end_leaves_mode_idle_and_engine_asleep(
+        self, session_factory,
+    ):
+        from backend.api.algo.sim.driver import SimDriver
+        from backend.api.routes.execution import (
+            ExecutionController, ExecutionModeRequest, _get_current_mode,
+            acquire_mode_session,
+        )
+        from backend.shared.helpers import settings as settings_mod
+        from backend.shared.helpers.utils import is_engine_idle
+
+        await _seed_row(session_factory, "")
+        async with session_factory() as s:
+            s.add(Setting(
+                category="execution", key="execution.dev_active",
+                value_type="bool", value="false", default_value="false",
+                description="",
+            ))
+            await s.commit()
+
+        sim = SimDriver.instance()
+        sim.active = False
+        sim._session_value = None
+        sim._run_active = False
+
+        # `patch.object` swaps the module-level `_CACHE` binding for the
+        # duration of this test only, so this test can never leak state
+        # into the rest of the suite (the real settings cache is a
+        # process-global dict).
+        with _patch_async_session(session_factory), \
+             patch.object(settings_mod, "_CACHE", {}), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.api.routes.execution._maybe_rehydrate_ticker",
+                   new=AsyncMock()), \
+             patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=_inactive_mock_driver()), \
+             patch("backend.api.algo.sim.driver.get_driver", return_value=sim):
+            # Step 1 — the REAL navbar pick: dev_active=true gets
+            # written through the real set_mode()/set_bool() chain.
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="sim")
+            set_mode_fn = ExecutionController.set_mode.fn
+            await set_mode_fn(controller, req, _fake_request(sub="alice", role="trader"))
+            assert settings_mod.get_bool("execution.dev_active", False) is True
+
+            # Step 2 — a REAL acquire, mirroring SimDriver.start()'s own
+            # `_sd_acquire_session_or_raise()`, under the same identity.
+            session = await acquire_mode_session("alice", "trader", "sim")
+            sim._session_value = session["_raw_value"]
+            sim.active = True
+
+            # Step 3 — natural end via the driver's OWN real wrapper
+            # (not the lower-level release helper directly).
+            sim.active = False
+            await sim._sd_release_session_on_natural_end()
+
+            # Step 4 — both the display AND the functional consequence.
+            mode = _get_current_mode(is_prod=False)
+            idle = is_engine_idle()
+
+        assert mode == "idle"
+        assert idle is True
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+    async def test_replay_natural_end_leaves_mode_idle_and_engine_asleep(
+        self, session_factory,
+    ):
+        from backend.api.algo.replay.driver import ReplayDriver
+        from backend.api.routes.execution import (
+            ExecutionController, ExecutionModeRequest, _get_current_mode,
+            acquire_mode_session,
+        )
+        from backend.shared.helpers import settings as settings_mod
+        from backend.shared.helpers.utils import is_engine_idle
+
+        await _seed_row(session_factory, "")
+        async with session_factory() as s:
+            s.add(Setting(
+                category="execution", key="execution.dev_active",
+                value_type="bool", value="false", default_value="false",
+                description="",
+            ))
+            await s.commit()
+
+        replay = ReplayDriver()
+        replay.active = False
+        replay._session_value = None
+        replay.started_at = None
+
+        with _patch_async_session(session_factory), \
+             patch.object(settings_mod, "_CACHE", {}), \
+             patch("backend.shared.helpers.utils.config", {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.api.routes.execution._maybe_rehydrate_ticker",
+                   new=AsyncMock()), \
+             patch("backend.api.algo.sim.driver.get_driver",
+                   return_value=_inactive_mock_driver()), \
+             patch("backend.api.algo.replay.driver.get_replay_driver",
+                   return_value=replay), \
+             patch("backend.api.algo.mode_session_summary.compute_session_summary",
+                   new=AsyncMock(return_value=None)):
+            # Step 1 — the REAL navbar pick.
+            controller = ExecutionController.__new__(ExecutionController)
+            req = ExecutionModeRequest(mode="replay")
+            set_mode_fn = ExecutionController.set_mode.fn
+            await set_mode_fn(controller, req, _fake_request(sub="alice", role="trader"))
+            assert settings_mod.get_bool("execution.dev_active", False) is True
+
+            # Step 2 — a REAL acquire, mirroring ReplayDriver.start()'s
+            # own acquire call, under the same identity.
+            session = await acquire_mode_session("alice", "trader", "replay")
+            replay._session_value = session["_raw_value"]
+            replay.active = True
+
+            # Step 3 — natural end via replay's OWN real path: `_run_
+            # loop()`'s `finally:` block calls `_rd_release_own_session()`
+            # directly (replay has no separate natural-end wrapper, so
+            # this already IS the real entrypoint).
+            replay.active = False
+            await replay._rd_release_own_session()
+
+            # Step 4 — both the display AND the functional consequence.
+            mode = _get_current_mode(is_prod=False)
+            idle = is_engine_idle()
+
+        assert mode == "idle"
+        assert idle is True
         row = await _read_row(session_factory)
         assert row.value == ""
