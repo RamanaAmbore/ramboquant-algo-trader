@@ -1042,8 +1042,11 @@
        which silently undid this exact fix on mobile only — the operator
        confirmed the gap must be identical on both. The mobile media
        query below no longer sets `gap` at all, so it inherits this
-       value unconditionally. */
-    gap: 1rem;
+       value unconditionally. 2026-12-06: operator asked to reduce the
+       space before M and H slightly — tightened from 1rem to 0.75rem,
+       still shared identically by desktop and mobile per the correction
+       above. */
+    gap: 0.75rem;
     height: 100%;
     box-sizing: border-box;
     padding: 0 0.75rem 0 0.5rem;
