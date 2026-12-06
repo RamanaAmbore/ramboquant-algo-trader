@@ -414,6 +414,207 @@ async def _sim_paper_trade(agent, action_type: str, params: dict, context: dict)
 #  Mode-4 replay paper trade — informational order log for backtest results
 # ═══════════════════════════════════════════════════════════════════════════
 
+# Sprint 26 — liquidity sanity cap. A single replay fill consuming more
+# than this fraction of the current candle's own traded `volume` is
+# rejected rather than silently filled: this is deliberately a bounded
+# "participation rate" heuristic (the same kind several backtesting
+# frameworks use — e.g. Zipline's default volume-share slippage model
+# caps a single bar's fill at a fraction of that bar's own volume), NOT
+# a real order-book/market-impact model. 10% is a conservative, commonly
+# cited ceiling for "this order could plausibly have traded against this
+# bar's own liquidity without materially moving the price" — there's no
+# precise right answer here, just a documented, deliberately bounded
+# guard against an agent's replay order being wildly larger than what
+# the historical bar could ever have actually absorbed.
+_REPLAY_MAX_VOLUME_PARTICIPATION = 0.10
+
+
+def _replay_active_quote_source():
+    """Return the active `ReplayDriver`'s `HistoricalQuoteSource`, or
+    `None` when no replay is running (or none is wired up — e.g. this
+    function is reached without going through `ReplayDriver.start()`,
+    such as in most of this module's own unit tests).
+
+    Reads `ReplayDriver._quote_source` directly — the same "reach into
+    the driver's own state from a sibling module" convention
+    `_sim_prices_for()` above already uses for `SimDriver._positions_
+    rows`. `ReplayDriver`/`HistoricalQuoteSource` are both read-only
+    here — never constructed or mutated by this module.
+    """
+    try:
+        from backend.api.algo.replay.driver import get_replay_driver
+        return getattr(get_replay_driver(), "_quote_source", None)
+    except Exception:
+        return None
+
+
+def _replay_quote_for(symbol: str) -> tuple[float | None, float | None]:
+    """(bid, ask) for `symbol` from the active replay's quote source, or
+    (None, None) when no replay is active or no candle is loaded yet
+    for this symbol/tick (e.g. the symbol wasn't in the fetched history,
+    or this tick lands before/after this symbol's own candle data)."""
+    quote_source = _replay_active_quote_source()
+    if quote_source is None:
+        return None, None
+    try:
+        return quote_source.bid_ask_for_order({"symbol": symbol})
+    except Exception:
+        return None, None
+
+
+def _replay_candle_volume_for(symbol: str) -> float | None:
+    """Current candle's own traded `volume` for `symbol`, or `None` when
+    no replay is active, no candle is loaded, or `volume` is missing /
+    unparsable. Reads `HistoricalQuoteSource._current_candles` directly
+    (the same convention as `_replay_active_quote_source()` above) since
+    `bid_ask_for_order()` itself doesn't expose volume."""
+    quote_source = _replay_active_quote_source()
+    if quote_source is None:
+        return None
+    try:
+        candle = quote_source._current_candles.get(symbol)
+    except Exception:
+        return None
+    if not candle:
+        return None
+    volume = candle.get("volume")
+    if volume is None:
+        return None
+    try:
+        return float(volume)
+    except (TypeError, ValueError):
+        return None
+
+
+# MCX/NCO scope exclusion for the volume check (see `_replay_volume_check`'s
+# docstring). CLAUDE.md's "F&O order qty convention" + "Option qty vs
+# lot_size" entries document that Kite/Dhan ship several MCX-scoped fields
+# in LOTS rather than contracts, while this module's own internal `qty`
+# (unconverted — replay never calls `broker.translate_qty`, since it never
+# reaches a real broker call) is in CONTRACTS, matching the DSL's internal
+# convention. Kite's `historical_data()` `volume` field's unit for MCX
+# commodity derivatives specifically is NOT verified against that contracts
+# convention in this codebase (no live broker access from this sandbox to
+# confirm it). Rather than risk a silent `×lot_size` mis-scaled rejection on
+# every MCX replay order, the check is skipped (logged, never fabricated)
+# for these exchanges until an operator confirms the real unit.
+_REPLAY_VOLUME_CHECK_UNVERIFIED_UNITS_EXCHANGES = frozenset({"MCX", "NCO"})
+
+
+def _replay_volume_check(symbol: str, qty: int, exchange: str = "") -> tuple[bool, str]:
+    """
+    Basic liquidity sanity check — reject a fill whose `qty` is an
+    unrealistic share of the current candle's own traded volume (see
+    `_REPLAY_MAX_VOLUME_PARTICIPATION`'s docstring for the threshold
+    rationale).
+
+    Returns `(ok, note)`. `ok=False` means reject the fill outright —
+    replay has no OPEN/chase lifecycle to park a partially-filled
+    remainder in, so an oversized order is rejected whole rather than
+    silently capped to some fraction of itself. `note` is a short,
+    human-readable explanation, non-empty even when `ok=True` and the
+    check merely had nothing to check (volume unavailable, or skipped for
+    an exchange whose volume units aren't confirmed — see
+    `_REPLAY_VOLUME_CHECK_UNVERIFIED_UNITS_EXCHANGES`) — the caller logs
+    it at INFO so a skipped tick is visible, never silently treated as
+    "passed" with no trace.
+
+    A genuinely zero or missing `volume` ("the fallback must be 'no
+    check, log that volume was unavailable'" per this sprint's own spec)
+    is treated identically to a missing field — never rejected as "zero
+    liquidity," since that would be reading more certainty into a `0`
+    reading than this basic a check is entitled to (it could just as
+    easily be a data gap as a real zero-trade bar).
+    """
+    if qty <= 0:
+        return True, ""
+    if exchange.upper() in _REPLAY_VOLUME_CHECK_UNVERIFIED_UNITS_EXCHANGES:
+        return True, (
+            f"volume sanity check skipped for {exchange.upper()} — "
+            f"historical volume units unverified against this module's "
+            f"contracts-denominated qty (see CLAUDE.md F&O qty convention)"
+        )
+    volume = _replay_candle_volume_for(symbol)
+    if volume is None or volume <= 0:
+        return True, "volume unavailable for this candle — sanity check skipped"
+    participation = qty / volume
+    if participation > _REPLAY_MAX_VOLUME_PARTICIPATION:
+        return False, (
+            f"qty {qty} is {participation:.0%} of this candle's volume "
+            f"({volume:.0f}) — exceeds the {_REPLAY_MAX_VOLUME_PARTICIPATION:.0%} cap"
+        )
+    return True, ""
+
+
+def _replay_resolve_fill_price(
+    side: str, limit_price: float | None, symbol: str,
+) -> tuple[float | None, str]:
+    """
+    Resolve a replay fill price using the SAME bid/ask slippage
+    convention `PaperTradeEngine` already uses for sim/paper/live fills
+    (`paper.py:_paper_step_single_order` / `_paper_is_fillable`): BUY
+    fills at `ask`, SELL fills at `bid` — always the adverse side of the
+    spread, derived from `HistoricalQuoteSource.bid_ask_for_order()`.
+
+    A `limit_price` is a THRESHOLD, not a clamp to some other value —
+    exactly how the real chase engine's `_paper_is_fillable()` already
+    treats it: a BUY is only fillable when `ask <= limit_price` (so the
+    realised fill, `ask`, can never exceed the limit); a SELL is only
+    fillable when `bid >= limit_price`. `limit_price=None` (a market
+    order) always fills at the quote side with no threshold check —
+    this is also the fix for the pre-Sprint-26 bug where a market replay
+    order recorded NO fill price at all.
+
+    Returns `(fill_price, reason)`. `fill_price is None` means "could
+    not resolve a fill this tick" and `reason` explains why, for the
+    caller to decide the fallback:
+      - `"no_quote"`    — no candle loaded for this symbol/tick
+      - `"limit_unmet"` — a real quote exists but crossed the wrong way
+        for the given limit (replay has no chase lifecycle to re-quote
+        and retry, unlike the live/sim/paper engines)
+      - `""` — resolved normally, `fill_price` is set
+    """
+    bid, ask = _replay_quote_for(symbol)
+    if bid is None or ask is None:
+        return None, "no_quote"
+    if limit_price is None:
+        return (ask if side == "BUY" else bid), ""
+    from backend.api.algo.paper import _paper_is_fillable
+    fillable, fill_price = _paper_is_fillable(side, bid, ask, float(limit_price))
+    if not fillable:
+        return None, "limit_unmet"
+    return fill_price, ""
+
+
+def _replay_resolve_status_and_price(
+    side: str, limit_price: float | None, symbol: str,
+) -> tuple[str, float | None, str]:
+    """Combine `_replay_resolve_fill_price()`'s result into the
+    (status, recorded_price, log_note) triple `_replay_paper_trade()`
+    writes to the AlgoOrder row.
+
+    - Resolved normally               → FILLED,   fill price,     ""
+    - Quote crossed the limit wrong   → UNFILLED, the limit price (never
+      filled — no chase lifecycle in replay to re-quote and retry)
+    - No quote, but a price was given → FILLED,   that price (the
+      documented fallback: never fabricate a price from nothing, but a
+      caller-supplied reference price is not fabrication)
+    - No quote and no price at all    → None,     None            (the
+      caller skips writing a row entirely rather than record a priceless
+      fill — this is the other half of the pre-Sprint-26 market-order bug)
+    """
+    fill_price, reason = _replay_resolve_fill_price(side, limit_price, symbol)
+    if fill_price is not None:
+        return "FILLED", fill_price, ""
+    if reason == "limit_unmet":
+        return ("UNFILLED", (float(limit_price) if limit_price is not None else None),
+                "limit not met this tick — replay has no chase lifecycle")
+    if limit_price is not None:
+        return ("FILLED", float(limit_price),
+                "no candle loaded this tick — used the agent's requested price")
+    return None, None, "no quote available and no price given — skipping"
+
+
 async def _replay_paper_trade(agent, action_type: str, params: dict, context: dict):
     """
     Replay-mode dispatcher — writes AlgoOrder(mode='replay') rows as a
@@ -422,6 +623,16 @@ async def _replay_paper_trade(agent, action_type: str, params: dict, context: di
 
     Sprint 22a — `session_id` stamped from `execution.get_current_
     history_id()`.
+
+    Sprint 26 — fill price now comes from the active replay's own
+    bid/ask-slippage quote source (never the agent's raw requested price
+    verbatim, and never `None` for a market order when a quote is
+    available — see `_replay_resolve_status_and_price()`), and an
+    unrealistically large `qty` relative to the current candle's own
+    volume is rejected (see `_replay_volume_check()`). This is
+    deliberately bounded realism, not a full order-book simulation —
+    still no OPEN/chase lifecycle; every row lands in a terminal status
+    (FILLED / UNFILLED / REJECTED) on this one write.
     """
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
@@ -429,28 +640,53 @@ async def _replay_paper_trade(agent, action_type: str, params: dict, context: di
 
     account = str(params.get("account") or "REPLAY")
     symbol = str(params.get("symbol") or f"{agent.slug}-{action_type}")
-    side = params.get("side") or params.get("transaction_type") or "SELL"
+    # Normalised to upper-case so the BUY/SELL-exact-match convention
+    # `_paper_is_fillable()` (and the fill-side pick above) rely on
+    # behaves the same regardless of how an agent's own params spelled
+    # it — grammar-compiled params are already upper-case, so this is a
+    # no-op for the overwhelming majority of callers.
+    side = str(params.get("side") or params.get("transaction_type") or "SELL").upper()
     # Quantity accepts either `quantity` or `qty` (checked in that order) —
     # see `_sim_resolve_qty`'s docstring for the full rationale.
     qty = int(params.get("quantity") or params.get("qty") or 0)
-    price = params.get("price")
+    limit_price = params.get("price")
+    exchange = str(params.get("exchange") or "NFO")
 
-    price_str = f"@₹{price:,.2f}" if price is not None else "@MARKET"
-    pretty = (f"[REPLAY] {agent.slug} → {action_type}: {side} {qty} "
-              f"{symbol} {price_str}")
-    logger.warning(pretty)
+    qty_ok, vol_note = _replay_volume_check(symbol, qty, exchange)
+    if not qty_ok:
+        pretty = (f"[REPLAY] {agent.slug} → {action_type}: {side} {qty} "
+                  f"{symbol} REJECTED — {vol_note}")
+        logger.warning(pretty)
+        status, recorded_price = "REJECTED", None
+    else:
+        if vol_note:
+            logger.info(f"[REPLAY] {agent.slug} → {symbol}: {vol_note}")
+        status, recorded_price, note = _replay_resolve_status_and_price(
+            side, limit_price, symbol,
+        )
+        if status is None:
+            logger.warning(
+                f"[REPLAY] {agent.slug} → {action_type}: {side} {qty} "
+                f"{symbol} skipped — {note}"
+            )
+            return
+        price_str = f"@₹{recorded_price:,.2f}" if recorded_price is not None else "@MARKET"
+        pretty = (f"[REPLAY] {agent.slug} → {action_type}: {side} {qty} "
+                  f"{symbol} {price_str}" + (f" — {note}" if note else ""))
+        logger.warning(pretty)
 
     try:
         async with async_session() as s:
             row = AlgoOrder(
                 account=account, symbol=symbol,
-                exchange=str(params.get("exchange") or "NFO"),
+                exchange=exchange,
                 transaction_type=side, quantity=qty,
-                initial_price=(float(price) if price is not None else None),
+                initial_price=recorded_price,
                 # Replay orders are deterministic fills against historical
-                # candles — there's no fill lifecycle, so they land FILLED
+                # candles — there's no fill lifecycle, so every row lands
+                # in a terminal status (FILLED / UNFILLED / REJECTED)
                 # immediately. OPEN would incorrectly imply a pending chase.
-                status="FILLED", engine="replay", mode="replay",
+                status=status, engine="replay", mode="replay",
                 agent_id=getattr(agent, "id", None),
                 detail=pretty,
                 session_id=get_current_history_id(),
