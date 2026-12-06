@@ -18,6 +18,7 @@
   import Select from '$lib/Select.svelte';
   import DisclosureChevron from '$lib/DisclosureChevron.svelte';
   import ConfirmModal from '$lib/ConfirmModal.svelte';
+  import ModalShell from '$lib/ModalShell.svelte';
   import ConsoleTab from '$lib/automation/ConsoleTab.svelte';
   import {
     KIND_CARDS, classifyAgentCardId, groupRowsByGroup, kindCounts,
@@ -446,6 +447,133 @@
     setActiveTab('console');
   }
 
+  // ── Export CLI source (Sprint 21, execution-mode rework) ───────────────
+  // Lets an operator who validated an agent on dev get its real, pasteable
+  // CLI/DSL text, to recreate it by hand on prod (separate DB, no sync
+  // path, no cross-environment API call by design).
+  //
+  // ALWAYS live-decompiles from the row's CURRENT conditions/events/
+  // actions/given/preamble/name/description/tags/group — exactly the
+  // same `decompileAgent`/`decompileToken` call `editRow` above already
+  // uses — and NEVER reads the stored `cli_source` column. `cli_source`
+  // is write-once-per-CLI-save, not kept in sync with the row's real
+  // current state: two confirmed live backend paths mutate
+  // conditions/actions directly with no `cli_source` write at all —
+  // `agent ai refine <slug> "<prompt>"` (`backend/api/routes/agents.py`
+  // `_cmd_ai_refine`'s `setattr(row, fld, new[fld])` diff-apply loop;
+  // `cli_source` is absent from `_AI_REFINE_WRITABLE_FIELDS`) and
+  // `agent config <slug> key=value` (`_cmd_config`'s bare
+  // `agent.conditions = conditions; await session.commit()`, also no
+  // `cli_source` touch). Either path leaves `cli_source` describing the
+  // agent's ORIGINAL definition, not its real current one — exporting
+  // that stale text for a promote-to-prod paste would ship outdated
+  // logic while the operator believes it matches what they just
+  // validated on dev. So this mirrors `editRow`'s own per-kind dispatch
+  // (same `row.kind === 'template'` / `cardId` branches, same
+  // decompile-failure-shows-a-toast behaviour) but writes the result
+  // into a read-only export modal instead of switching to the Console
+  // tab for editing.
+  let _exportOpen     = $state(false);
+  let _exportText      = $state('');
+  let _exportRowName   = $state('');
+  let _exportTradeMode = $state('paper');
+  /** @type {string[]} */
+  let _exportOmitted   = $state([]);
+  let _exportAlertDrift = $state(false);
+
+  /** Fields the CLI grammar cannot express at all — see
+   *  `updateConsoleAgent`'s own doc in consoleDispatch.js ("every other
+   *  AgentUpdateRequest field ... is deliberately left undefined so
+   *  update_agent's own None/absent = leave unchanged convention
+   *  preserves whatever those fields were already set to"). `trade_mode`
+   *  is called out separately with its own safety-aware warning in the
+   *  modal body; this lists every OTHER value that differs from the
+   *  `Agent` model's own column default, so a paste onto prod doesn't
+   *  silently lose a deliberate customization. Only non-default values
+   *  are shown, to keep the modal short on the common case where
+   *  nothing else was customized (mobile-friendly). */
+  function _exportOmittedFieldsSummary(/** @type {any} */ row) {
+    const out = [];
+    if (row.schedule && row.schedule !== 'market_hours') out.push(`schedule: ${row.schedule}`);
+    if (typeof row.cooldown_minutes === 'number' && row.cooldown_minutes !== 30) out.push(`cooldown_minutes: ${row.cooldown_minutes}`);
+    if (typeof row.debounce_minutes === 'number' && row.debounce_minutes !== 0) out.push(`debounce_minutes: ${row.debounce_minutes}`);
+    if (row.tier && row.tier !== 'medium') out.push(`tier: ${row.tier}`);
+    if (row.topic && row.topic !== 'general') out.push(`topic: ${row.topic}`);
+    if (row.fire_at_time) out.push(`fire_at_time: ${row.fire_at_time}`);
+    if (row.lifespan_type && row.lifespan_type !== 'persistent') out.push(`lifespan_type: ${row.lifespan_type}`);
+    if (Array.isArray(row.blackout_windows) && row.blackout_windows.length) out.push(`blackout_windows: ${row.blackout_windows.length} window(s)`);
+    if (row.require_release === true) out.push(`require_release: true (release_timeout_minutes: ${row.release_timeout_minutes ?? 'never'})`);
+    return out;
+  }
+
+  async function exportRow(/** @type {string} */ cardId, /** @type {any} */ row) {
+    let catalog;
+    try { catalog = await _ensureEditCatalog(); }
+    catch { toast.error('CLI catalog unavailable'); return; }
+
+    let dec;
+    try {
+      if (row.kind === 'template') {
+        dec = decompileToken(row, catalog);
+      } else if (cardId === 'agents' || cardId === 'alerts') {
+        dec = decompileAgent(row, catalog);
+      } else {
+        return;
+      }
+    } catch (e) {
+      toast.error(`Decompile failed: ${(e?.message || 'unknown error').slice(0, 100)}`);
+      return;
+    }
+
+    if (!dec.text) {
+      toast.error((dec.errors?.[0]?.message || 'cannot be exported via CLI yet').slice(0, 120));
+      return;
+    }
+
+    _exportText       = dec.text;
+    _exportRowName     = row.name || row.slug;
+    _exportTradeMode   = row.trade_mode || 'paper';
+    _exportOmitted     = _exportOmittedFieldsSummary(row);
+    // `decompileAgent` renders ANY non-empty `events` list as `DO
+    // alert(...)` unconditionally (see updateConsoleAgent's own
+    // `hadExplicitAlert` doc) — a seed/form-default agent recreated from
+    // this text lands on prod with `has_explicit_alert: true`, replacing
+    // its rich kind/threshold/per-account alert table with a plain
+    // alert(). Flag it so the operator reviews channels after paste.
+    _exportAlertDrift  = row.has_explicit_alert !== true && Array.isArray(row.events) && row.events.length > 0;
+    _exportOpen        = true;
+  }
+
+  function _closeExport() {
+    _exportOpen = false;
+    _exportText = '';
+  }
+
+  // Escape-stack entry — same `layerStack.js` coordinator the
+  // click-to-describe panel above (`_paramDescEscapeLayerId`) uses.
+  /** @type {string | null} */
+  let _exportLayerId = null;
+  $effect(() => {
+    if (_exportOpen) {
+      _exportLayerId = pushLayer(() => { _exportOpen = false; });
+    } else if (_exportLayerId) {
+      popLayer(_exportLayerId);
+      _exportLayerId = null;
+    }
+  });
+
+  /** Same `navigator.clipboard.writeText` + toast idiom as
+   *  `/admin/mcp`'s own `copy()` helper — no generic clipboard wrapper
+   *  exists in `$lib/` to reuse instead. */
+  async function _copyExportText() {
+    try {
+      await navigator.clipboard.writeText(_exportText || '');
+      toast.success('CLI source copied', { timeoutMs: 1500 });
+    } catch (_) {
+      toast.error('Copy failed — clipboard not available');
+    }
+  }
+
   // 2026-11-06 (operator: "there should be reset button cli header so
   // that when pressed, the entry should be cleared. if editing an
   // existing agent, the edit should stop, the cli window should be
@@ -804,6 +932,43 @@
 
 <ConfirmModal bind:this={_liveAgentConfirmRef} />
 <ConfirmModal bind:this={_deleteConfirmRef} />
+
+<ModalShell open={_exportOpen} onClose={_closeExport} ariaLabel="Export CLI source">
+  <div class="aw-export-modal algo-modal" role="document">
+    <div class="aw-export-header canonical-modal-header">
+      <span class="aw-export-title">Export CLI source — {_exportRowName}</span>
+      <button type="button" class="aw-export-close" onclick={_closeExport} aria-label="Close">×</button>
+    </div>
+    <div class="aw-export-body">
+      <p class="aw-export-warn">
+        Remember to set <code>trade_mode: live</code> before using this agent on prod —
+        otherwise it will HALT (no broker action) until explicitly promoted.
+        {#if _exportTradeMode === 'live'}
+          <span class="aw-export-warn-note">This row is LIVE here, but a fresh paste on prod still lands PAPER by default — the DSL text itself carries no trade_mode.</span>
+        {/if}
+      </p>
+      {#if _exportAlertDrift}
+        <p class="aw-export-warn aw-export-warn-alert">
+          This agent's alert channels are seed/form-default, not an explicit <code>alert(...)</code> call.
+          Recreating it from this text will mark it explicit-alert on prod — review its notify channels after paste.
+        </p>
+      {/if}
+      {#if _exportOmitted.length}
+        <p class="aw-export-omitted-label">Not carried by this CLI text — set manually on prod if needed:</p>
+        <ul class="aw-export-omitted-list">
+          {#each _exportOmitted as line (line)}
+            <li>{line}</li>
+          {/each}
+        </ul>
+      {/if}
+      <textarea class="aw-export-textarea" readonly value={_exportText} onclick={(e) => e.currentTarget.select()}></textarea>
+    </div>
+    <div class="aw-export-footer">
+      <button type="button" class="aw-export-copy-btn" onclick={_copyExportText}>Copy</button>
+      <button type="button" class="aw-export-close-btn" onclick={_closeExport}>Close</button>
+    </div>
+  </div>
+</ModalShell>
 
 <svelte:head>
   <title>Automation | RamboQuant Analytics</title>
@@ -1178,6 +1343,9 @@
               {/if}
               <button type="button" onclick={(e) => { e.stopPropagation(); editRow(_activeCard, row); }}
                 class="text-[var(--c-action)] hover:underline">Edit</button>
+              <button type="button" onclick={(e) => { e.stopPropagation(); exportRow(_activeCard, row); }}
+                title="Export this agent's real, current CLI/DSL text — review and paste into prod's own Console to recreate it there."
+                class="text-[var(--algo-sky)] hover:underline">Export CLI</button>
               {#if !(row.is_system) && !(row.is_builtin_event)}
                 <button type="button" onclick={(e) => { e.stopPropagation(); deleteRow(_activeCard, row); }}
                   class="text-[var(--c-short)] hover:underline">Delete</button>
@@ -1777,6 +1945,121 @@
     background: rgba(126,151,184,0.10);
     color: var(--algo-slate-muted);
     border: 1px solid rgba(255,255,255,0.12);
+  }
+
+  /* ── Export CLI source modal (Sprint 21) — `.algo-modal` + canonical
+     header chrome, bespoke width/height like ConfirmModal/AgentFireModal.
+     Header is OUTSIDE the scrolling `.aw-export-body` (and the footer's
+     Copy/Close are OUTSIDE it too) per the NavBreakdown popup invariant —
+     a dismissible overlay's header/controls must never sit inside an
+     `overflow-y: auto` sibling. */
+  .aw-export-modal {
+    width: min(40rem, 92vw);
+    max-height: min(34rem, 88vh);
+  }
+  .aw-export-header {
+    justify-content: space-between;
+  }
+  .aw-export-title {
+    font-weight: 600;
+    font-size: var(--fs-md);
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .aw-export-close {
+    background: none;
+    border: none;
+    color: var(--c-muted);
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 0.2rem;
+    flex-shrink: 0;
+  }
+  .aw-export-close:hover { color: var(--text-primary); }
+  .aw-export-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.7rem 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .aw-export-warn {
+    font-size: var(--fs-sm);
+    color: var(--algo-amber, #fbbf24);
+    background: var(--algo-amber-18, rgba(251,191,36,0.18));
+    border: 1px solid rgba(251,191,36,0.4);
+    border-radius: 4px;
+    padding: 0.4rem 0.6rem;
+    margin: 0;
+  }
+  .aw-export-warn-alert {
+    color: var(--algo-sky);
+    background: var(--algo-sky-bg);
+    border-color: var(--algo-sky-border-soft);
+  }
+  .aw-export-warn-note {
+    display: block;
+    font-size: var(--fs-xs);
+    opacity: 0.85;
+    margin-top: 0.2rem;
+  }
+  .aw-export-omitted-label {
+    font-size: var(--fs-xs);
+    color: var(--c-muted);
+    margin: 0;
+  }
+  .aw-export-omitted-list {
+    font-size: var(--fs-xs);
+    color: var(--text-lo);
+    margin: 0;
+    padding-left: 1.1rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .aw-export-textarea {
+    flex: 1;
+    min-height: 10rem;
+    width: 100%;
+    resize: vertical;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: var(--fs-sm);
+    background: rgba(8,12,20,0.35);
+    color: var(--text-primary);
+    border: 1px solid rgba(126,151,184,0.25);
+    border-radius: 4px;
+    padding: 0.5rem;
+    box-sizing: border-box;
+  }
+  .aw-export-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.5rem 0.85rem;
+    border-top: 1px solid rgba(126,151,184,0.15);
+    flex-shrink: 0;
+  }
+  .aw-export-copy-btn, .aw-export-close-btn {
+    font-size: var(--fs-sm);
+    padding: 0.3rem 0.8rem;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .aw-export-copy-btn {
+    background: var(--c-action-14);
+    color: var(--c-action);
+    border: 1px solid rgba(251,191,36,0.4);
+  }
+  .aw-export-close-btn {
+    background: transparent;
+    color: var(--c-muted);
+    border: 1px solid rgba(126,151,184,0.25);
+  }
+  @media (max-width: 600px) {
+    .aw-export-modal { width: 94vw; max-height: 90vh; }
   }
 
 </style>

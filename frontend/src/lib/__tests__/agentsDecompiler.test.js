@@ -1794,3 +1794,103 @@ describe('a stored action notify[] sibling key is a hard decompile error (channe
     expect(r.errors.some(e => /notify=\.\.\. channel selection has been removed/.test(e.message))).toBe(true);
   });
 });
+
+// ── Sprint 21 — Export CLI source action (/automation page) ────────────────
+//
+// The export feature's whole correctness case rests on ONE design decision:
+// an agent row's real current CLI/DSL text must be resolved by LIVE
+// decompile from `conditions`/`events`/`actions`/`given`/`preamble`/`name`/
+// `description`/`tags`/`group` — never by reading the stored `cli_source`
+// column — because `cli_source` is confirmed to go stale relative to a
+// row's real current definition (two live backend paths,
+// `agent ai refine <slug> "<prompt>"` and `agent config <slug> key=value`,
+// mutate `conditions`/`actions` directly in `backend/api/routes/agents.py`
+// with no `cli_source` write at all — see `exportRow()`'s own doc comment
+// in `frontend/src/routes/(algo)/automation/+page.svelte`).
+//
+// `decompileAgent({ conditions, events, actions, given, preamble, name,
+// description, tags, group }, catalog, opts)` destructures ONLY those
+// fields (agents.js ~line 8181) — a `cli_source` property present on the
+// same object is simply never read. These tests prove that structural
+// fact end-to-end: a row carrying a DELIBERATELY STALE `cli_source` string
+// (describing conditions the row no longer has) still decompiles-then-
+// recompiles to the row's REAL, CURRENT `conditions`/`events`/`actions` —
+// never to whatever the stale text says — for both a row with
+// `cli_source` set and one built with no `cli_source` at all (the
+// decompile-fallback shape `editRow`/`exportRow` already rely on for
+// every agent, CLI-authored or not).
+describe('Sprint 21 — Export CLI source: a stale cli_source is never trusted, live-decompile always wins', () => {
+  /** A row whose `conditions` were changed via `agent ai refine`/
+   *  `agent config` AFTER its `cli_source` was last written — the exact
+   *  shape of the confirmed staleness bug. `cli_source` describes the
+   *  OLD threshold (-30000); `conditions` holds the REAL, current one
+   *  (-50000). */
+  const staleRow = {
+    conditions: { metric: 'day_val', scope: 'positions.any_acct', op: '<=', value: -50000 },
+    events: [{ channel: 'telegram', enabled: true }, { channel: 'log', enabled: true }],
+    actions: [],
+    name: 'loss-guard-refined',
+    description: 'refined via agent ai refine after CLI creation',
+    has_explicit_alert: true,
+    cli_source: 'WHEN day_val<=-30000 @positions.any_acct\nDO\nalert(telegram, log)\n#name=loss-guard-refined',
+  };
+
+  /** The byte-for-byte equivalent row with NO `cli_source` at all — the
+   *  shape of any agent never authored via the CLI (AI-drafted, seeded,
+   *  or hand-built via the JSON/Structured tab). Exporting this must
+   *  produce the SAME real conditions as `staleRow` above, proving the
+   *  export path does not special-case "has cli_source" vs "doesn't". */
+  const noSourceRow = { ...staleRow };
+  delete noSourceRow.cli_source;
+
+  it('decompileAgent ignores a present cli_source entirely — the real `conditions` win', () => {
+    const dec = decompile(staleRow);
+    expect(dec.errors).toEqual([]);
+    expect(typeof dec.text).toBe('string');
+    // The exported text reflects the REAL -50000 threshold, never the
+    // stale cli_source's -30000.
+    expect(dec.text).toMatch(/-50000/);
+    expect(dec.text).not.toMatch(/-30000/);
+  });
+
+  it('a row WITH a stale cli_source and the byte-identical row WITHOUT any cli_source export to the SAME text', () => {
+    const withSource = decompile(staleRow);
+    const withoutSource = decompile(noSourceRow);
+    expect(withSource.errors).toEqual([]);
+    expect(withoutSource.errors).toEqual([]);
+    expect(withSource.text).toBe(withoutSource.text);
+  });
+
+  it('round-trip: the exported text recompiles to the row\'s REAL current conditions/events/actions, for both the stale-cli_source row and the no-cli_source row', () => {
+    for (const row of [staleRow, noSourceRow]) {
+      const dec = decompile(row);
+      expect(dec.errors).toEqual([]);
+      const recompiled = compile(dec.text);
+      expect(recompiled.ok).toBe(true);
+      // Semantic equivalence against the row's REAL current fields —
+      // never against the (possibly absent, possibly stale) cli_source
+      // string. `cli_source` itself is not part of `compiled.agent`'s
+      // shape, so comparing against the row minus `cli_source` is the
+      // correct equivalence check.
+      const { cli_source: _ignored, ...expected } = row;
+      expect(recompiled.agent).toEqual(expected);
+    }
+  });
+
+  it('a genuinely fresh, never-refined agent (cli_source in sync) still exports correctly — this design decision changes nothing for the common case', () => {
+    const freshRow = {
+      conditions: { metric: 'pnl_pct', scope: 'positions.total', op: '<=', value: -5 },
+      events: [{ channel: 'telegram', enabled: true }, { channel: 'log', enabled: true }],
+      actions: [],
+      name: 'fresh-agent',
+      has_explicit_alert: true,
+      cli_source: 'WHEN pnl_pct<=-5 @positions.total\nDO\nalert(telegram, log)\n#name=fresh-agent',
+    };
+    const dec = decompile(freshRow);
+    expect(dec.errors).toEqual([]);
+    const recompiled = compile(dec.text);
+    expect(recompiled.ok).toBe(true);
+    const { cli_source: _ignored, ...expected } = freshRow;
+    expect(recompiled.agent).toEqual(expected);
+  });
+});
