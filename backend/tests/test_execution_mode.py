@@ -18,6 +18,17 @@ from unittest.mock import patch, AsyncMock, MagicMock
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _fake_request(sub="alice", role="designated"):
+    """Iteration 3 — `set_mode('live'/'halt')` now 403s any caller whose
+    resolved role isn't `designated` (see `_sm_require_live_lock_role()`
+    in execution.py). Mirrors `test_mode_session_ownership.py`'s own
+    `_fake_request()` so every pre-existing live-target test in this
+    file keeps exercising its own (unrelated) side effects rather than
+    tripping the new role gate."""
+    req = MagicMock()
+    req.state.token_payload = {"sub": sub, "role": role}
+    return req
+
 def _mock_settings(paper_mode: bool = True, shadow_mode: bool = False,
                    dev_active: bool = True):
     """Return a _CACHE dict that makes get_bool work without DB.
@@ -455,7 +466,7 @@ class TestSetModeLiveRefactorRegression:
              patch("backend.api.routes.execution._get_current_mode",
                    return_value="live"):
 
-            resp = await set_mode_fn(controller, req)
+            resp = await set_mode_fn(controller, req, _fake_request())
 
         release_mock.assert_awaited_once_with()
 
@@ -483,3 +494,212 @@ class TestSetModeLiveRefactorRegression:
         assert call_names.index("stop_drivers") < call_names.index("set_bool")
 
         reload_cache_mock.assert_awaited()
+
+
+# ---------------------------------------------------------------------------
+# Iteration 3 — designated-only LOCK/UNLOCK enforcement
+# ---------------------------------------------------------------------------
+
+class TestDesignatedOnlyLiveLock:
+    """`_sm_require_live_lock_role()` (and its shared predicate,
+    `_can_toggle_live_lock()`) restrict the `live`/`halt` targets to the
+    `designated` role only — a stricter check than this whole
+    controller's own `admin_guard` (admin+designated). Every dev-only
+    target (paper/shadow/sim/replay/idle) is deliberately UNAFFECTED —
+    those keep relying on `admin_guard` alone, same as before this
+    iteration."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("target", ["live", "halt"])
+    async def test_designated_caller_can_set_live_or_halt(self, target):
+        """(a) — a designated-role caller succeeds for both prod-only
+        lock/unlock targets."""
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode=target)
+        set_mode_fn = ExecutionController.set_mode.fn
+
+        with patch("backend.shared.helpers.utils.config",
+                   {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"), \
+             patch("backend.shared.helpers.settings.set_bool", new=AsyncMock()), \
+             patch("backend.shared.helpers.settings.get_bool",
+                   return_value=(target == "halt")), \
+             patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+             patch("backend.api.routes.execution._stop_drivers", new=AsyncMock()), \
+             patch("backend.api.routes.execution.release_mode_session",
+                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.routes.execution._get_current_mode", return_value=target):
+
+            resp = await set_mode_fn(controller, req, _fake_request(role="designated"))
+
+        assert resp.mode == target
+        assert resp.can_toggle_live_lock is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("target", ["live", "halt"])
+    @pytest.mark.parametrize("role", ["admin", "trader", None])
+    async def test_non_designated_caller_refused_for_live_or_halt(self, target, role):
+        """(b) — an admin (or any other non-designated) caller now gets
+        exactly the new 403, never reaching any session-acquire or
+        settings-write side effect. `role=None` covers a direct,
+        non-HTTP call (no request at all) as well as an authenticated
+        caller with no recognised role."""
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        set_bool_mock = AsyncMock()
+        stop_drivers_mock = AsyncMock()
+        release_mock = AsyncMock()
+        acquire_mock = AsyncMock()
+
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode=target)
+        set_mode_fn = ExecutionController.set_mode.fn
+        request = _fake_request(role=role) if role is not None else None
+
+        with patch("backend.shared.helpers.utils.config",
+                   {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"), \
+             patch("backend.shared.helpers.settings.set_bool", set_bool_mock), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.api.routes.execution._stop_drivers", stop_drivers_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution.acquire_mode_session", acquire_mock):
+
+            with pytest.raises(HTTPException) as exc_info:
+                await set_mode_fn(controller, req, request)
+
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.detail == (
+            "Only the designated partner can lock or unlock live trading"
+        )
+        # Refused BEFORE any side effect — never reaches
+        # _sm_apply_target()/_sm_apply_updates() at all.
+        set_bool_mock.assert_not_awaited()
+        stop_drivers_mock.assert_not_called()
+        release_mock.assert_not_awaited()
+        acquire_mock.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("role", ["admin", "trader", None])
+    async def test_non_designated_caller_still_sets_dev_only_target(self, role):
+        """(c) — proves the narrowing didn't widen: a non-designated
+        caller (including admin, and a direct non-HTTP call with no
+        role at all) can still set a dev-only target (`paper`) exactly
+        as before this iteration. Only `live`/`halt` are gated."""
+        from backend.api.routes.execution import ExecutionController, ExecutionModeRequest
+
+        cache: dict[str, str] = {"execution.dev_active": "false"}
+
+        async def _fake_set_bool(key, value, *, category=None, description=None):
+            cache[key] = "true" if value else "false"
+
+        acquire_mock = AsyncMock(return_value={
+            "mode": "paper", "owner": None, "owner_role": None,
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": "boot-x",
+            "_raw_value": "raw-paper-session",
+        })
+
+        controller = ExecutionController.__new__(ExecutionController)
+        req = ExecutionModeRequest(mode="paper")
+        set_mode_fn = ExecutionController.set_mode.fn
+        request = _fake_request(role=role) if role is not None else None
+
+        with patch("backend.shared.helpers.utils.config",
+                   {"deploy_branch": "dev"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
+             patch("backend.shared.helpers.settings._CACHE", cache), \
+             patch("backend.shared.helpers.settings.set_bool",
+                   new=AsyncMock(side_effect=_fake_set_bool)), \
+             patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
+             patch("backend.api.routes.execution._stop_drivers", new=AsyncMock()), \
+             patch("backend.api.routes.execution._maybe_rehydrate_ticker", new=AsyncMock()), \
+             patch("backend.api.routes.execution.acquire_mode_session", acquire_mock), \
+             patch("backend.api.routes.execution._get_current_mode",
+                   return_value="paper"):
+
+            resp = await set_mode_fn(controller, req, request)
+
+        assert resp.mode == "paper"
+        acquire_mock.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("role,expected", [
+        ("designated", True),
+        ("admin", False),
+        ("trader", False),
+        (None, False),
+    ])
+    async def test_get_mode_can_toggle_live_lock_field(self, role, expected):
+        """(d) — `GET /mode` returns `can_toggle_live_lock` resolved from
+        the identical role check `set_mode()` enforces."""
+        from backend.api.routes.execution import ExecutionController
+
+        controller = ExecutionController.__new__(ExecutionController)
+        get_mode_fn = ExecutionController.get_mode.fn
+        request = _fake_request(role=role) if role is not None else None
+
+        with patch("backend.shared.helpers.utils.config",
+                   {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"), \
+             patch("backend.api.routes.execution._get_current_mode",
+                   return_value="live"), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.api.routes.execution.current_mode_session",
+                   new=AsyncMock(return_value=None)):
+
+            resp = await get_mode_fn(controller, request)
+
+        assert resp.can_toggle_live_lock is expected
+
+    @pytest.mark.asyncio
+    async def test_http_designated_gets_true_admin_gets_false_on_get_mode(self, app):
+        """Full-HTTP-stack proof (mirrors
+        `test_admin_exec_designated_guard.py`'s own pattern): a real JWT
+        role, carried through the real auth middleware's `token_payload`
+        assignment and the real Litestar route-injection of `request`
+        into `get_mode()`, resolves to the exact same
+        `can_toggle_live_lock` value the unit-level tests above assert
+        directly. This is the one pre-prod proof that the deployed
+        request actually carries `role` through to this field — the
+        unit tests above all fabricate `request.state.token_payload`
+        with a bare MagicMock and so can't catch a wiring break between
+        the auth middleware and this route."""
+        from litestar.testing import AsyncTestClient
+
+        def _patch_jwt_guard_for_role(role: str):
+            async def _inner(connection, handler):  # noqa: ARG001
+                connection.state.token_payload = {"sub": "testuser", "role": role}
+            return patch("backend.api.auth_guard.jwt_guard", new=AsyncMock(side_effect=_inner))
+
+        with patch("backend.shared.helpers.utils.config", {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"), \
+             patch("backend.api.routes.execution._get_current_mode", return_value="live"), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.api.routes.execution.current_mode_session",
+                   new=AsyncMock(return_value=None)), \
+             _patch_jwt_guard_for_role("designated"):
+            async with AsyncTestClient(app=app) as client:
+                resp = await client.get(
+                    "/api/admin/execution/mode",
+                    headers={"Authorization": "Bearer faketoken"},
+                )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["can_toggle_live_lock"] is True
+
+        with patch("backend.shared.helpers.utils.config", {"deploy_branch": "main"}), \
+             patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main"), \
+             patch("backend.api.routes.execution._get_current_mode", return_value="live"), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False), \
+             patch("backend.api.routes.execution.current_mode_session",
+                   new=AsyncMock(return_value=None)), \
+             _patch_jwt_guard_for_role("admin"):
+            async with AsyncTestClient(app=app) as client:
+                resp = await client.get(
+                    "/api/admin/execution/mode",
+                    headers={"Authorization": "Bearer faketoken"},
+                )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["can_toggle_live_lock"] is False

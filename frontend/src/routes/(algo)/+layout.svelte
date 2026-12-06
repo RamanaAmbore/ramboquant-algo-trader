@@ -564,6 +564,13 @@
   // banner component itself never fetches.
   /** @type {{mode:string, owner:string|null, started_at:string|null} | null} */
   let activeSession      = $state(null);
+  // Iteration 3 — mirrors backend's `role == 'designated'` check on
+  // GET /mode's `can_toggle_live_lock` field. This is the ONE source of
+  // truth the frontend gates the HALT button / dropdown's 'live' entry
+  // on; it is NOT a second, independent permission check — it reflects
+  // the exact same role test `set_mode()` enforces server-side. Defaults
+  // false (fail closed) until the first successful loadMode() response.
+  let canToggleLiveLock  = $state(false);
   /** @type {{ ask: (opts: any) => Promise<boolean> } | null} */
   let _liveConfirmRef   = $state(null);
   // Computed position for the mode dropdown — recalculated from the
@@ -636,6 +643,75 @@
     live:   'var(--c-short)',   // red-400 — danger / real broker
     halt:   '#e2e8f0',   // slate-200 — kill-switch engaged (prod only)
   };
+  // Iteration 3 — operator-facing rename of 'halt' to "LOCK" (display
+  // only). The underlying `halt_live_trading` flag, `$executionMode`
+  // value ('halt'), `data-mode="halt"` attributes and CSS class names
+  // (`algo-halt-toggle`, MODE_COLOR['halt'], etc.) are all UNCHANGED —
+  // this helper only swaps the TEXT shown to the operator.
+  function displayModeLabel(/** @type {string} */ mode) {
+    return (mode === 'halt' ? 'LOCK' : mode).toUpperCase();
+  }
+  // Iteration 3 — prod-branch check for the LOCK/UNLOCK gates (dropdown's
+  // 'live' entry + the GET-/mode-unreachable fallback below). Treats an
+  // UNKNOWN branch (paperStatus hasn't resolved yet — `pollPaper()` and
+  // `loadMode()` fire with no await between them at mount, so a fast
+  // 403/failure on this request can race ahead of that one) the SAME as
+  // a confirmed 'main', never as dev. The opposite (treating "unknown"
+  // as dev) was a real bug: a prod session that 403s before paperStatus
+  // resolves would get the DEV fallback list (['paper','sim','shadow',
+  // 'replay']) — a non-empty array, so the `allowedModes.length === 0`
+  // retry below would never re-run and the wrong list would stick for
+  // the rest of the session. Failing closed on "unknown" instead means
+  // a slow paperStatus resolution only ever delays the correct answer
+  // (briefly empty `allowedModes`, retried on the next 30s loadMode()
+  // poll) — it can never show a privileged-looking fabricated list.
+  function _isProdOrUnknownBranch() {
+    return !paperStatus?.branch || paperStatus.branch === 'main';
+  }
+  // Iteration 3 — the SAME selectable-mode list the dropdown's own
+  // `{#each}` renders, hoisted to one shared function so the badge's
+  // own caret/click-affordance (below) can check "is there anything to
+  // pick at all" without a second, independently-maintained copy of
+  // this filter. 'halt' always has its own standalone button; 'live' is
+  // additionally excluded on prod for a non-designated session. For a
+  // non-designated prod session with allowed_modes=['live','halt'] (the
+  // only two prod modes), this returns []  — the dropdown would have
+  // nothing to show, so the badge hides its caret and the click no-ops
+  // instead of opening a bordered-but-empty popup (a real one would
+  // look broken, not "read-only").
+  function _selectableDropdownModes() {
+    return allowedModes.filter((x) => x !== 'halt' && !(x === 'live' && _isProdOrUnknownBranch() && !canToggleLiveLock));
+  }
+  // Iteration 3 — mode-pill/connectivity visual link. The mode badge and
+  // the broker connectivity chip are deliberately NOT merged (independent
+  // failure info — see the broker-chip render site below); the link is
+  // computed at each mode-badge RENDER SITE via `{@const}` (same pattern
+  // the broker chip itself already uses for its own `_chipState`, and
+  // the project's own documented convention for avoiding a `$derived`
+  // reading `$store.x` stale-caching — see "Svelte 5: bridge legacy
+  // stores via $state" in this repo's operator memory), never a
+  // top-level `$derived(...)` over the raw stores.
+  //
+  // Deliberately excludes the 'idle' chip state, even though it is not
+  // 'ok' — a calendar-confirmed-closed ticker (every evening, every
+  // weekend, every holiday) is NOT a connectivity failure (see
+  // brokerHealthState.js's own docstring: "it is not a failure signal");
+  // flagging it here would turn the mode badge amber every single night
+  // for a routine, expected, non-alert state. Only 'down' (red) and
+  // 'partial' (amber, a real account failure) count as degraded.
+  //
+  // Deliberately does NOT additionally check `$connStatus.loaded <
+  // $connStatus.total` (a literal reading of "connectivity is less
+  // than total"). Checked against the real backend
+  // (`backend/api/routes/brokers.py:list_accounts()`): a deliberately
+  // DISABLED spare account still appears in the list and reports
+  // `loaded: false` (it is never connected by design), so that check
+  // would leave the badge permanently amber for any operator who keeps
+  // a spare/disabled account configured — a false alarm on every page
+  // load, not a real degraded-connectivity signal. `brokerChipState()`
+  // already reflects genuine per-account HEALTH (red/amber from a real
+  // auth/fetch failure), which is the correct signal here; a raw
+  // loaded/total count mismatch is not.
   // ── Persistence refresh-cycle mode (slice AK) ───────────────────
   // Admin-only — surfaces when the operator has flipped persistence
   // bypass on so it stays visible from every algo page (otherwise
@@ -676,6 +752,10 @@
         allowedModes = res.allowed_modes;
       }
       if (res?.branch)        modeBranch   = res.branch;
+      // Iteration 3 — mirrors backend's designated-only LOCK/UNLOCK gate.
+      // Explicit `=== true` so a not-yet-deployed backend (field absent)
+      // or any non-boolean value fails closed rather than defaulting open.
+      canToggleLiveLock = res?.can_toggle_live_lock === true;
       // Sprint 15 — `session` is null once free (idle/live/halt, or
       // the holder released it); non-null means SOME operator
       // (possibly this one) holds a sim/replay/paper/shadow session
@@ -687,14 +767,17 @@
     }
     if (allowedModes.length === 0) {
       // Fallback so the chip is selectable even when the API is unreachable.
-      // Sprint 6 (D1) — prod's own fallback list is now ['live', 'halt'],
-      // matching the backend's _PROD_MODES removal of paper/shadow/sim/
-      // replay. Sprint 8 — 'shadow' is reachable from the navbar again,
-      // but dev-only (prod stays live-only per Sprints 6-7); added to
-      // dev's fallback list only, so the chip stays selectable even on a
-      // transient API-unreachable blip.
-      allowedModes = paperStatus?.branch === 'main'
-        ? ['live', 'halt']
+      // Sprint 6 (D1) — prod's own fallback list used to be ['live', 'halt']
+      // unconditionally, which meant a weaker role that can't even reach
+      // GET /mode (403) saw a fabricated privileged-looking HALT/LIVE UI
+      // that would then itself 403 on click. Iteration 3 — fail CLOSED on
+      // prod instead: an unreachable/403'd GET /mode means no mode UI at
+      // all, never a guessed-at mode list. Dev's own fallback is
+      // unaffected — a transient API-unreachable blip there still keeps
+      // the chip selectable, since dev has no designated-only gate on
+      // these targets.
+      allowedModes = _isProdOrUnknownBranch()
+        ? []
         : ['paper', 'sim', 'shadow', 'replay'];
     }
   }
@@ -1272,18 +1355,26 @@
              Replaces the old "MODE: PAPER ▾" button and the transient
              mode-* badges below — one element does both jobs. -->
         {#if $authStore.user && allowedModes.length > 0}
+          {@const _mbChipState = $connStatus.total > 0
+            ? brokerChipState($brokerHealthStore.worstState, $brokerHealthStore.tickerIdle)
+            : 'ok'}
+          {@const _modeBadgeDegraded = _mbChipState === 'down' || _mbChipState === 'partial'}
+          {@const _selectable = _selectableDropdownModes()}
           <div class="mode-combo-wrap">
-            <button class="algo-mode-badge mode-trigger"
+            <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
                     bind:this={_modeTriggerEl}
                     data-mode={$executionMode ?? 'live'}
-                    onclick={() => openModeDropdown(_modeTriggerEl)}
-                    aria-haspopup="listbox" aria-expanded={modeOpen}
-                    title="Click to change execution mode">
-              {($executionMode ?? 'live').toUpperCase()}
-              <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                      stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
+                    onclick={() => { if (_selectable.length > 0) openModeDropdown(_modeTriggerEl); }}
+                    aria-haspopup={_selectable.length > 0 ? 'listbox' : undefined}
+                    aria-expanded={_selectable.length > 0 ? modeOpen : undefined}
+                    title={_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)'}>
+              {displayModeLabel($executionMode ?? 'live')}
+              {#if _selectable.length > 0}
+                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                        stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              {/if}
             </button>
             <!-- Dropdown itself renders ONCE, consolidated below (outside
                  the responsive lg:/mobile split) — see the comment at its
@@ -1292,7 +1383,7 @@
           </div>
         {/if}
 
-        <!-- ── HALT kill switch (Sprint 4, D1) ───────────────────────
+        <!-- ── LOCK kill switch (Sprint 4, D1; renamed LOCK, iteration 3) ─
              Deliberately NOT buried inside the mode dropdown above —
              `allowedModes` is filtered to exclude 'halt' at the
              dropdown's own render site below, and this standalone
@@ -1300,17 +1391,22 @@
              should be immediately visible and clickable, not three
              clicks deep in a combobox. Only renders when the backend's
              `allowed_modes` actually includes it (prod only — see
-             `_PROD_MODES`). Disabled (not hidden) once already
+             `_PROD_MODES`) AND `canToggleLiveLock` is true — only the
+             designated role may lock/unlock live trading (iteration 3);
+             admin and every weaker role see the read-only mode badge but
+             never this button. Disabled (not hidden) once already
              halted, since the only way out of HALT is the explicit
-             LIVE pick, never a second click on this same button. -->
-        {#if $authStore.user && allowedModes.includes('halt')}
+             LIVE pick, never a second click on this same button. Text
+             reads "LOCK" (display only — see displayModeLabel, the
+             underlying 'halt' value/attribute/class are unchanged). -->
+        {#if $authStore.user && allowedModes.includes('halt') && canToggleLiveLock}
           <button class="algo-mode-badge algo-halt-toggle" data-mode="halt"
                   disabled={$executionMode === 'halt'}
                   onclick={() => pickMode('halt')}
                   title={$executionMode === 'halt'
-                    ? 'Live trading is halted — switch to LIVE to resume.'
-                    : 'Kill switch — halt every live agent action immediately. No orders, no broker calls.'}>
-            HALT
+                    ? 'Live trading is locked — switch to LIVE to resume.'
+                    : 'Kill switch — lock out every live agent action immediately. No orders, no broker calls.'}>
+            {displayModeLabel('halt')}
           </button>
         {/if}
 
@@ -1416,35 +1512,43 @@
         {/if}
         <!-- Mobile mode chip — same chip-as-combobox pattern as desktop. -->
         {#if $authStore.user && allowedModes.length > 0}
+          {@const _mbChipState = $connStatus.total > 0
+            ? brokerChipState($brokerHealthStore.worstState, $brokerHealthStore.tickerIdle)
+            : 'ok'}
+          {@const _modeBadgeDegraded = _mbChipState === 'down' || _mbChipState === 'partial'}
+          {@const _selectable = _selectableDropdownModes()}
           <div class="mode-combo-wrap">
-            <button class="algo-mode-badge mode-trigger"
+            <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
                     bind:this={_modeTriggerElMobile}
                     data-mode={$executionMode ?? 'live'}
-                    onclick={() => openModeDropdown(_modeTriggerElMobile)}
-                    aria-haspopup="listbox" aria-expanded={modeOpen}
-                    title="Click to change execution mode">
-              {($executionMode ?? 'live').toUpperCase()}
-              <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                      stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
+                    onclick={() => { if (_selectable.length > 0) openModeDropdown(_modeTriggerElMobile); }}
+                    aria-haspopup={_selectable.length > 0 ? 'listbox' : undefined}
+                    aria-expanded={_selectable.length > 0 ? modeOpen : undefined}
+                    title={_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)'}>
+              {displayModeLabel($executionMode ?? 'live')}
+              {#if _selectable.length > 0}
+                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                        stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              {/if}
             </button>
             <!-- Dropdown itself renders ONCE, consolidated below. -->
             {#if modeError}<span class="mode-combo-error">{modeError}</span>{/if}
           </div>
         {/if}
 
-        <!-- Mobile HALT kill switch — mirrors the desktop standalone
+        <!-- Mobile LOCK kill switch — mirrors the desktop standalone
              button above (same reasoning: visible and clickable, never
-             buried in the dropdown). -->
-        {#if $authStore.user && allowedModes.includes('halt')}
+             buried in the dropdown; same designated-only gate, iteration 3). -->
+        {#if $authStore.user && allowedModes.includes('halt') && canToggleLiveLock}
           <button class="algo-mode-badge algo-halt-toggle" data-mode="halt"
                   disabled={$executionMode === 'halt'}
                   onclick={() => pickMode('halt')}
                   title={$executionMode === 'halt'
-                    ? 'Live trading is halted — switch to LIVE to resume.'
-                    : 'Kill switch — halt every live agent action immediately. No orders, no broker calls.'}>
-            HALT
+                    ? 'Live trading is locked — switch to LIVE to resume.'
+                    : 'Kill switch — lock out every live agent action immediately. No orders, no broker calls.'}>
+            {displayModeLabel('halt')}
           </button>
         {/if}
 
@@ -1478,8 +1582,16 @@
             <!-- 'halt' is deliberately excluded here — it has its own
                  standalone, always-visible toggle button (see the
                  comment at that button's render site above), so it is
-                 never rendered twice. -->
-            {#each allowedModes.filter((x) => x !== 'halt') as m}
+                 never rendered twice. On prod, picking 'live' from this
+                 dropdown is how an operator exits LOCK/HALT — the only
+                 other reachable path to LIVE — so it carries the same
+                 designated-only `canToggleLiveLock` gate (iteration 3).
+                 Dev's mode list never includes 'live' as a selectable
+                 dev mode, so this filter is a no-op there.
+                 `_selectableDropdownModes()` is the SAME function the
+                 badge's own caret-visibility check above uses — one
+                 source of truth for "is there anything to pick". -->
+            {#each _selectableDropdownModes() as m}
               <li>
                 <button class="mode-combo-item {$executionMode === m ? 'mode-combo-item-active' : ''}"
                         style="--mc: {MODE_COLOR[m] ?? '#94a3b8'}"
@@ -2659,6 +2771,14 @@
       font-size: var(--fs-xs);
       letter-spacing: -0.015em;
     }
+    /* Mobile-only: LIVE/HALT mode badge text crowded the hamburger menu
+       for space (operator). Matches `.broker-chip`'s own font-size
+       (--fs-sm) at this breakpoint rather than the desktop --fs-md
+       (set on the base .algo-mode-badge rule earlier in this file,
+       which is unchanged) — a mobile-scoped override only. */
+    .algo-mode-badge {
+      font-size: var(--fs-sm);
+    }
   }
 
   /* ≤480px `.algo-ts` ellipsis rule REMOVED (2026-10-23) — `.algo-ts` is
@@ -2815,6 +2935,20 @@
      (when $executionMode === 'halt') and the standalone toggle button
      below share this rule via the same data-mode attribute. */
   .algo-mode-badge[data-mode='halt']   { color:#e2e8f0; background:#1e293b; border-color:var(--c-short); }
+
+  /* Mode-pill/connectivity visual link (iteration 3) — the mode badge
+     and the broker connectivity chip stay separate (independent failure
+     info, deliberately not merged — see _modeBadgeDegraded's own
+     comment at its computation site), but the mode badge takes a
+     warning OUTLINE whenever broker connectivity isn't fully healthy.
+     Amber (--c-action), CLAUDE.md's "action" palette token — distinct
+     from the badge's own per-mode fill/border colour above, which is
+     untouched. Outline only, so it layers over any data-mode colour
+     without changing the badge's text or background. */
+  .mode-badge-degraded {
+    outline: 2px solid var(--c-action);
+    outline-offset: 1px;
+  }
 
   /* Standalone HALT kill-switch button — always visible beside the
      mode chip on prod, never buried in the dropdown (see its render

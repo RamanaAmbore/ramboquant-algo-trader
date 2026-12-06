@@ -5,14 +5,24 @@
  * backend setting mutation — same convention `cancel_all_orders_cli.spec.js`
  * and `console_relocation_cli_scope.spec.js` already established for
  * `/api/admin/execution/mode`):
- *   1. The standalone HALT toggle button is visible beside the mode chip
- *      on prod — never buried inside the mode dropdown.
+ *   1. The standalone LOCK (ex-HALT) toggle button is visible beside the
+ *      mode chip on prod — never buried inside the mode dropdown.
  *   2. Clicking it opens the danger ConfirmModal with the expected
  *      title/message, BEFORE any POST reaches the backend.
  *   3. Confirming posts `{ mode: 'halt' }` to
- *      `/api/admin/execution/mode` and the navbar chip updates to HALT.
+ *      `/api/admin/execution/mode` and the navbar chip updates to show
+ *      "LOCK" (display-only rename — the wire value is still 'halt',
+ *      see iteration 3's `displayModeLabel()`).
  *   4. Cancelling the dialog never posts anything and the chip stays
  *      unchanged.
+ *
+ * Iteration 3 — the LOCK/UNLOCK button and the dropdown's 'live' entry
+ * are gated on `can_toggle_live_lock` (mirrors the backend's
+ * designated-only enforcement). This spec mocks a capable
+ * (`can_toggle_live_lock: true`) session throughout, since its purpose
+ * is exercising the kill-switch MECHANICS, not the role gate itself —
+ * see `execution_mode_lock_gating.spec.js` for the designated-vs-admin
+ * visibility coverage.
  *
  * `GET`/`POST /api/admin/execution/mode` are mocked at the network
  * boundary via a small stateful handler — never a real backend flag
@@ -50,6 +60,10 @@ function mockExecutionMode(/** @type {import('@playwright/test').Page} */ page) 
         body: JSON.stringify({
           mode: state.mode, branch: 'main', allowed_modes,
           halt_live_trading: state.halt_live_trading,
+          // Iteration 3 — this spec exercises the LOCK/UNLOCK mechanics
+          // on a designated-capable session; role-gating itself is
+          // covered separately in execution_mode_lock_gating.spec.js.
+          can_toggle_live_lock: true,
         }),
       });
       return;
@@ -71,6 +85,7 @@ function mockExecutionMode(/** @type {import('@playwright/test').Page} */ page) 
       body: JSON.stringify({
         mode: state.mode, branch: 'main', allowed_modes,
         halt_live_trading: state.halt_live_trading,
+        can_toggle_live_lock: true,
       }),
     });
   });
@@ -79,7 +94,7 @@ function mockExecutionMode(/** @type {import('@playwright/test').Page} */ page) 
 }
 
 async function waitForModeBadge(/** @type {import('@playwright/test').Page} */ page, /** @type {string} */ mode) {
-  await expect(page.locator(`button.mode-trigger[data-mode="${mode}"]`).first())
+  await expect(page.locator(`button.mode-trigger[data-mode="${mode}"]:visible`).first())
     .toBeVisible({ timeout: TIMEOUT });
 }
 
@@ -88,21 +103,27 @@ test.describe('HALT kill switch (Sprint 4, D1) — mocked prod branch', () => {
     await loginAsAdmin(page);
   });
 
-  test('HALT toggle is visible beside the mode chip on prod, never inside the dropdown', async ({ page }) => {
+  test('LOCK toggle is visible beside the mode chip on prod, never inside the dropdown', async ({ page }) => {
     mockExecutionMode(page);
     await page.goto('/dashboard');
     await waitForModeBadge(page, 'live');
 
     const haltBtn = page.locator('button.algo-halt-toggle').first();
     await expect(haltBtn).toBeVisible({ timeout: TIMEOUT });
-    await expect(haltBtn).toHaveText(/HALT/);
+    // Display-only rename (iteration 3) — the button's own data-mode
+    // attribute and CSS class are still 'halt'/.algo-halt-toggle; only
+    // the operator-facing text changed.
+    await expect(haltBtn).toHaveText(/LOCK/);
+    await expect(haltBtn).not.toHaveText(/HALT/);
+    await expect(haltBtn).toHaveAttribute('data-mode', 'halt');
     await expect(haltBtn).toBeEnabled();
 
-    // Open the mode dropdown and confirm it has no second HALT entry.
+    // Open the mode dropdown and confirm it has no second LOCK/HALT entry.
     await page.locator('button.mode-trigger').first().click();
     const dropdown = page.locator('ul.mode-combo-dropdown');
     await expect(dropdown).toBeVisible({ timeout: TIMEOUT });
     await expect(dropdown.locator('button:has-text("HALT")')).toHaveCount(0);
+    await expect(dropdown.locator('button:has-text("LOCK")')).toHaveCount(0);
   });
 
   test('clicking HALT opens the danger confirm dialog before any POST fires', async ({ page }) => {
@@ -146,8 +167,16 @@ test.describe('HALT kill switch (Sprint 4, D1) — mocked prod branch', () => {
     // the fields this test actually cares about, not the full body shape.
     expect(posted.body).toMatchObject({ mode: 'halt' });
 
+    // Mode badge shows "LOCK", never "HALT" (display-only rename,
+    // iteration 3) — the underlying $executionMode/data-mode value is
+    // still 'halt', asserted via waitForModeBadge above.
+    const modeBadge = page.locator('button.mode-trigger[data-mode="halt"]').first();
+    await expect(modeBadge).toHaveText(/LOCK/);
+    await expect(modeBadge).not.toHaveText(/HALT/);
+
     // The toggle disables once already halted — the only way out is LIVE.
     const haltBtn = page.locator('button.algo-halt-toggle').first();
     await expect(haltBtn).toBeDisabled();
+    await expect(haltBtn).toHaveText(/LOCK/);
   });
 });

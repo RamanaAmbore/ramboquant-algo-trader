@@ -1275,7 +1275,11 @@ class TestSetModeIdleLiveHaltReleaseHeldSession:
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
              patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
              patch("backend.api.routes.execution._stop_drivers", new=AsyncMock()):
-            await set_mode_fn(controller, req)
+            # Iteration 3 — `live`/`halt` now 403 any non-`designated`
+            # caller (see `_sm_require_live_lock_role()` in execution.py);
+            # this test's own scenario (shadow-session release ordering)
+            # is unrelated to that gate, so resolve as `designated`.
+            await set_mode_fn(controller, req, _fake_request(role="designated"))
 
         row = await _read_row(session_factory)
         assert row.value == ""
@@ -1295,7 +1299,8 @@ class TestSetModeIdleLiveHaltReleaseHeldSession:
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
              patch("backend.shared.helpers.settings.reload_cache", new=AsyncMock()), \
              patch("backend.api.routes.execution._stop_drivers", new=AsyncMock()):
-            await set_mode_fn(controller, req)
+            # Iteration 3 — see comment above.
+            await set_mode_fn(controller, req, _fake_request(role="designated"))
 
         row = await _read_row(session_factory)
         assert row.value == ""

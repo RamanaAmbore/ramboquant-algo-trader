@@ -1322,6 +1322,18 @@ class ExecutionModeResponse(msgspec.Struct):
     # see `set_mode`'s own docstring for why POST doesn't also pay for
     # the extra read).
     session: "SessionInfo | None" = None
+    # Iteration 3 — true iff the caller's resolved role is `designated`,
+    # i.e. the ONE role `_can_toggle_live_lock()` allows to lock (HALT)
+    # or unlock (LIVE) live trading. Mirrors the EXACT SAME role check
+    # `set_mode()` enforces (`_sm_require_live_lock_role()`) — this is
+    # not a second, independent check; it's the one source of truth the
+    # frontend gates its interactive HALT/LIVE controls on, so a
+    # non-designated caller (including `admin`) never sees a control
+    # that would just 403 when clicked. Populated on both GET and POST
+    # (POST reflects the role that just attempted the switch — since a
+    # non-designated live/halt attempt never reaches the POST success
+    # path at all, this is always accurate there too).
+    can_toggle_live_lock: bool = False
 
 
 class ExecutionModeRequest(msgspec.Struct):
@@ -1410,11 +1422,40 @@ def _sm_resolve_identity(request: "Request | None") -> "tuple[str | None, str | 
     middleware. `request` defaults to None so a direct, non-HTTP call
     (as every pre-Sprint-15 test in this module makes) still works; such
     a caller simply resolves to an anonymous user/role, which is fine
-    for every target except a genuine `force=true` admin takeover."""
+    for every target except a genuine `force=true` admin takeover, or
+    (iteration 3) an attempt to toggle LIVE/HALT — see
+    `_can_toggle_live_lock()`."""
     payload: dict = {}
     if request is not None:
         payload = getattr(request.state, "token_payload", {}) or {}
     return payload.get("sub"), payload.get("role")
+
+
+def _can_toggle_live_lock(role: "str | None") -> bool:
+    """Iteration 3 — the ONE role check that decides whether a caller may
+    lock (HALT) or unlock (LIVE) live trading. Shared by `set_mode()`'s
+    own enforcement gate, `get_mode()`'s `can_toggle_live_lock` field and
+    `set_mode()`'s own POST response, so the three can never disagree.
+
+    Narrower than `admin_guard` (which still gates every route on this
+    controller, including every dev-only target) and narrower than
+    `_FORCE_ROLES` (admin+designated, used for session-ownership
+    takeovers) — only `designated` may flip the prod kill switch."""
+    return role == "designated"
+
+
+def _sm_require_live_lock_role(target: str, role: "str | None") -> None:
+    """`set_mode()` helper — refuses a non-`designated` caller BEFORE any
+    session-acquire or settings-write side effect. Scoped to the `live`/
+    `halt` targets only (both already prod-only, absent from
+    `_DEV_MODES`); every dev-only target keeps using the controller-level
+    `admin_guard` (admin+designated) unchanged — this does not widen or
+    narrow anything for paper/shadow/sim/replay/idle."""
+    if target in ("live", "halt") and not _can_toggle_live_lock(role):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the designated partner can lock or unlock live trading",
+        )
 
 
 async def _sm_apply_target(
@@ -1647,7 +1688,7 @@ class ExecutionController(Controller):
     guards = [admin_guard]
 
     @get("/mode")
-    async def get_mode(self) -> ExecutionModeResponse:
+    async def get_mode(self, request: "Request | None" = None) -> ExecutionModeResponse:
         from backend.shared.helpers.utils import is_prod_branch, resolved_deploy_branch
         from backend.shared.helpers.settings import get_bool
 
@@ -1658,6 +1699,12 @@ class ExecutionController(Controller):
         # Cached read — see `_get_current_mode`'s own comment on why the
         # navbar display intentionally doesn't pay for `get_bool_fresh()`.
         halt    = get_bool("execution.halt_live_trading", False) if is_prod else False
+
+        # Iteration 3 — the SAME role check `set_mode()` enforces (see
+        # `_can_toggle_live_lock()`), so the frontend has one source of
+        # truth to gate its interactive HALT/LIVE controls on.
+        _, role = _sm_resolve_identity(request)
+        can_toggle_live_lock = _can_toggle_live_lock(role)
 
         # Sprint 15 — fresh (never cached) read so the ownership banner
         # can never show a stale owner after a release.
@@ -1677,6 +1724,7 @@ class ExecutionController(Controller):
             allowed_modes=allowed,
             halt_live_trading=halt,
             session=session,
+            can_toggle_live_lock=can_toggle_live_lock,
         )
 
     @post("/mode")
@@ -1721,13 +1769,18 @@ class ExecutionController(Controller):
         allowed()` / `_ensure_opposite_driver_release_allowed()`
         respectively, for the ownership that branch's own release side
         effect would otherwise bypass. `live`/`halt` are deliberately
-        LEFT UNGATED: both are prod-only targets (absent from `_DEV_
-        MODES`), sessions are dev-only by design (sim/replay refuse on
-        prod in code — see `ReplayDriver.start()`'s own `is_prod_
-        branch()` check, mirroring `SimDriver.assert_enabled()` — so
-        prod can never actually have one to protect), and HALT in
-        particular — the emergency kill switch — must never be
-        blockable by a 409.
+        LEFT UNGATED BY SESSION OWNERSHIP: both are prod-only targets
+        (absent from `_DEV_MODES`), sessions are dev-only by design
+        (sim/replay refuse on prod in code — see `ReplayDriver.start()`'s
+        own `is_prod_branch()` check, mirroring `SimDriver.
+        assert_enabled()` — so prod can never actually have one to
+        protect), and HALT in particular — the emergency kill switch —
+        must never be blockable by a 409. They are, however,
+        ROLE-GATED to `designated` only (iteration 3 — see
+        `_sm_require_live_lock_role()` / `_can_toggle_live_lock()`):
+        locking or unlocking live trading is a stricter action than the
+        `admin_guard` this whole controller already enforces, and an
+        `admin`-role caller now gets a 403 attempting either target.
 
         Design decision — UNIFIED exclusivity domain, not a separate
         paper/shadow slot: this module's own top-of-file comment already
@@ -1776,6 +1829,14 @@ class ExecutionController(Controller):
 
         user, role = _sm_resolve_identity(request)
 
+        # Iteration 3 — designated-only LOCK/UNLOCK. Raised BEFORE the
+        # try: block below, so a refused caller never reaches any
+        # session-acquire or settings-write side effect (and never
+        # passes through the release-on-failure `except Exception`
+        # clause, since it never acquired anything in the first place).
+        # See `_can_toggle_live_lock()` for the single shared role check.
+        _sm_require_live_lock_role(target, role)
+
         # Sprint 15 — the raw session value THIS call acquired (paper or
         # shadow only), for an exact-match release if anything below
         # fails after the acquire succeeded. None whenever this call
@@ -1801,6 +1862,7 @@ class ExecutionController(Controller):
                 branch=branch,
                 allowed_modes=allowed,
                 halt_live_trading=halt,
+                can_toggle_live_lock=_can_toggle_live_lock(role),
             )
         except ModeSessionConflict as e:
             # Route-handler-level 409 mapping — same message shape Sprint

@@ -573,6 +573,18 @@ class TestExecuteHaltIntegration:
 # execution.py — set_mode('halt'), set_mode('live') halt-clear, non-touch
 # ---------------------------------------------------------------------------
 
+def _fake_request(sub="alice", role="designated"):
+    """Iteration 3 — `set_mode('live'/'halt')` now 403s any caller whose
+    resolved role isn't `designated` (see `_sm_require_live_lock_role()`
+    in execution.py). Every pre-existing test in this class exercises
+    live/halt side effects that are unrelated to that gate, so they must
+    resolve to `designated` to keep exercising those side effects —
+    mirrors `test_mode_session_ownership.py`'s own `_fake_request()`."""
+    req = MagicMock()
+    req.state.token_payload = {"sub": sub, "role": role}
+    return req
+
+
 class TestSetModeHalt:
 
     async def test_set_mode_halt_stops_drivers_before_writing_flag(self):
@@ -599,7 +611,7 @@ class TestSetModeHalt:
              patch("backend.api.routes.execution.release_mode_session", release_mock), \
              patch("backend.api.routes.execution._get_current_mode", return_value="halt"):
 
-            resp = await set_mode_fn(controller, req)
+            resp = await set_mode_fn(controller, req, _fake_request())
 
         release_mock.assert_awaited_once_with()
 
@@ -641,7 +653,7 @@ class TestSetModeHalt:
              patch("backend.api.routes.execution.release_mode_session", release_mock), \
              patch("backend.api.routes.execution._get_current_mode", return_value="live"):
 
-            resp = await set_mode_fn(controller, req)
+            resp = await set_mode_fn(controller, req, _fake_request())
 
         assert resp.mode == "live"
         assert resp.halt_live_trading is False

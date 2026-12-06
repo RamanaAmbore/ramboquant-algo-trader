@@ -97,6 +97,23 @@ them re-derives the mode.
   not fall through to the paper writer. It writes one `action_halted` `AgentEvent` (visible on the
   Agents events tab and in the Alerts tab under `halt`).
 - **Login does not clear HALT.** `reset_to_live_mode()` never writes this key (section 7).
+- **Who may lock or unlock (iteration 3, as built).** Only the `designated` role may set the mode to
+  `halt` (LOCK) or `live` (UNLOCK) through `POST /api/admin/execution/mode`. Any other role gets HTTP
+  403, "Only the designated partner can lock or unlock live trading". The check runs in `set_mode()`
+  before any session-acquire or settings write
+  ([execution.py:1447](../../backend/api/routes/execution.py#L1447), called at
+  [:1838](../../backend/api/routes/execution.py#L1838)). Dev-only targets keep the controller-level
+  `admin_guard` (admin and designated) and are unaffected.
+- **`can_toggle_live_lock` (iteration 3).** `GET /api/admin/execution/mode` returns this boolean. It
+  mirrors the same role check `set_mode()` enforces, so the frontend never shows a LOCK or UNLOCK
+  control that would then 403. The navbar shows the LOCK button and the prod `live` dropdown entry only
+  when it is `true`. A missing field fails closed.
+- **Operator label: LOCK.** The operator sees "LOCK" where the mode value is `halt`. The flag
+  `execution.halt_live_trading`, the `halt` mode value, `data-mode="halt"` and the CSS class names keep
+  their original names. Terms in this document still say HALT, and they refer to the same state.
+- **Fail-closed mode controls on prod.** If `GET /mode` is unreachable or returns 403, prod shows no
+  mode controls. It never falls back to a guessed `live`/`halt` list. Dev keeps its paper/sim/shadow/
+  replay fallback.
 - **Scope (OD-9, as built).** HALT gates new agent actions and manual or basket placement. It does
   not stop in-flight chases. `chase.py` contains no reference to `halt_live_trading`; in-flight
   chases keep their own kill path (`kill_chase`, `mark_killed()`).

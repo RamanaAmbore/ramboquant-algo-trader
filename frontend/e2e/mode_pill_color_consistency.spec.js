@@ -268,12 +268,21 @@ test.describe('HALT mode pill (Sprint 4, D1) — distinct from LIVE, never burie
     expect(liveRule).toMatch(/(?<!border-)color:\s*var\(--c-short\)/);
   });
 
-  test('HALT has its own always-visible standalone toggle button, never rendered a second time inside the mode dropdown', () => {
+  test('HALT (now displayed "LOCK") has its own always-visible standalone toggle button, never rendered a second time inside the mode dropdown', () => {
     expect(layoutSrc).toMatch(/class="algo-mode-badge algo-halt-toggle"/);
     // The dropdown's own {#each} explicitly filters 'halt' out — this
     // is the one place in this file that proves it was a deliberate
-    // exclusion, not an oversight.
-    expect(layoutSrc).toMatch(/allowedModes\.filter\(\(x\) => x !== 'halt'\)/);
+    // exclusion, not an oversight. Iteration 3 extended the SAME filter
+    // expression to also exclude 'live' on prod for a non-designated
+    // session (canToggleLiveLock gate) — assert the 'halt' exclusion
+    // is still present as a substring of that wider expression, rather
+    // than requiring the filter call to contain nothing else.
+    expect(layoutSrc).toMatch(/allowedModes\.filter\(\(x\) => x !== 'halt' && /);
+    // Iteration 3 — the designated-only LOCK/UNLOCK gate on the
+    // dropdown's 'live' entry. Uses the shared `_isProdOrUnknownBranch()`
+    // helper (fail-closed-on-unknown-branch fix), not a raw
+    // `paperStatus?.branch === 'main'` inline check.
+    expect(layoutSrc).toMatch(/x === 'live' && _isProdOrUnknownBranch\(\) && !canToggleLiveLock/);
   });
 
   test('HALT toggle disables once already halted (engage-only — the only way out is LIVE)', () => {
