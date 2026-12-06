@@ -456,7 +456,13 @@ async def test_order_failure_golden_text_channels_and_html(monkeypatch):
     # text past its own cell background). SHA re-derived by running the
     # real pipeline; the body diff is scoped to that style-attribute
     # change only (verified via a direct re-render + style-string diff).
-    assert hashlib.sha256(body.encode()).hexdigest() == "2958523fce14650e66b46a9e0a360d57fb30008669111e7aa9e012ef1ccfdd51"
+    #
+    # 2026-12-05 email-consistency fix — SHA re-derived again by
+    # actually running the real fixed dispatch: `order_failure_messages()`
+    # now returns INNER content only (no `<html><body>` of its own, and
+    # the heading colour moved from a hardcoded `#c0392b` to the shared
+    # `_EMAIL_RED` token), wrapped exactly once by `_build_email_body()`.
+    assert hashlib.sha256(body.encode()).hexdigest() == "ba49b0edb7c48f452c13463d84a78cfd0894a7fbd39442a0e57a6e81ffa7f322"
 
 
 @pytest.mark.asyncio
@@ -745,10 +751,18 @@ async def test_deploy_sync_reaches_only_the_dedicated_telegram_deploy_channel(mo
     # 2026-11-06 — SHAs re-derived again: the trailing pill row gains a
     # 3rd badge (this fixture's own level, "info" — no process badge,
     # since this fixture carries no `source_type`).
+    #
+    # 2026-12-05 email-consistency fix — SHAs re-derived again by
+    # actually running the real fixed dispatch: the email body is now
+    # produced by `_build_email_body()` (dark body, left-aligned —
+    # never centered — content column, pill rendered INSIDE that
+    # column) instead of `_email_message()`'s own former
+    # `<html><body>...<div style='margin:0 auto'>` wrapper with the
+    # pill spliced in afterwards outside it.
     ("live", False, "", "Agent — 10:15:30 IST", "RamboQuant Agent: ZG0790 summary",
-     "2b945dfd31812fecd0f6fe5e20ed510fa6bd24cb91185620f55e28e15ceb40ea", "Agent — 10:15:30 IST"),
+     "b4e14dfb0705f0812ae8bae5d09826347723fd0680f3cc9d8327bdfef1ec27f8", "Agent — 10:15:30 IST"),
     ("paper", False, "[PAPER]", "Agent — 10:15:30 IST", "RamboQuant Agent:  [PAPER]ZG0790 summary",
-     "2b945dfd31812fecd0f6fe5e20ed510fa6bd24cb91185620f55e28e15ceb40ea", "Agent [PAPER] — 10:15:30 IST"),
+     "b4e14dfb0705f0812ae8bae5d09826347723fd0680f3cc9d8327bdfef1ec27f8", "Agent [PAPER] — 10:15:30 IST"),
     # 2026-10-31 fix (operator: "the alerts should show paper and
     # simulation mode explicitly ... wire it") — dispatch_payload() now
     # auto-derives the [SIM] bracket tag from sim_mode=True whenever the
@@ -756,7 +770,7 @@ async def test_deploy_sync_reaches_only_the_dedicated_telegram_deploy_channel(mo
     # case), instead of leaving it blank as before. Subject and TG head
     # updated to match.
     ("sim", True, "", "SIMULATOR Agent — 10:15:30 IST", "SIMULATOR RamboQuant Agent:  [SIM]ZG0790 summary",
-     "5762018c0cb80b61e6978bd74268967faa3e2049c05d32e53f999a9af92669f0", "SIMULATOR Agent [SIM] — 10:15:30 IST"),
+     "125ac042d71b72bd714c16dda8388ac658d7301924216908325a0fef8685479e", "SIMULATOR Agent [SIM] — 10:15:30 IST"),
 ])
 async def test_rich_alert_matches_the_pre_migration_dispatch(monkeypatch, name, sim, mode_tag,
                                                               expected_title, expected_subject,
@@ -914,7 +928,7 @@ async def test_breach_dispatch_default_group_golden_round_trip(monkeypatch):
     import backend.shared.helpers.alert_utils as au
     import backend.shared.helpers.mail_utils as mu
 
-    monkeypatch.setattr(events, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(events, "is_enabled", lambda cap: True)
     monkeypatch.setattr(events, "_log_event", AsyncMock())
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
@@ -973,7 +987,11 @@ async def test_breach_dispatch_default_group_golden_round_trip(monkeypatch):
     _, addr, subj, body = sent["mail"][0]
     assert addr == "a@x.com"
     assert subj == f"Agent: Account funds gone negative | {_FIXED_TS}"
-    assert "<p><b>Condition:</b> cash < 0</p>" in body
+    # 2026-12-05 email-consistency fix — `_build_dispatch_email_body()`
+    # colours the "Condition:" label (dark-palette muted text) and no
+    # longer returns a bare `<html><body>` document (wrapping happens
+    # once, centrally, in `_send_channel`).
+    assert "<p><b style='color:#a3b9d0'>Condition:</b> cash < 0</p>" in body
 
 
 @pytest.mark.asyncio
@@ -987,7 +1005,7 @@ async def test_breach_dispatch_custom_message_channel_golden_round_trip(monkeypa
     import backend.shared.helpers.alert_utils as au
     import backend.shared.helpers.mail_utils as mu
 
-    monkeypatch.setattr(events, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(events, "is_enabled", lambda cap: True)
     monkeypatch.setattr(events, "_log_event", AsyncMock())
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
@@ -1041,6 +1059,151 @@ async def test_breach_dispatch_custom_message_channel_golden_round_trip(monkeypa
     assert sent["ntfy"] == [("Account funds gone negative", custom_body, "urgent")]
     assert len(sent["mail"]) == 1
     assert sent["mail"][0][2] == f"Agent: Account funds gone negative | {_FIXED_TS}"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Sprint 17 (2026-12-05) — an explicit `mode_tag` reaches the
+#  EXPLICIT-ALERT path (events.dispatch()'s own condition-breach route,
+#  distinct from the rich-alert table path _v2_send_rich_alert/
+#  _agent_execution_mode_tag already covers — see
+#  test_rich_alert_mode_tag_resolved.py). Golden round trip, same shape
+#  as `test_breach_dispatch_default_group_golden_round_trip` above, but
+#  `mode_tag` is passed directly into `events.dispatch()` — proving it
+#  reaches the FINAL rendered Telegram/ntfy text and the email
+#  subject, not just the bare parameter value.
+# ═══════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode_tag", ["[PAPER]", "[SHADOW]", "[HALT]"])
+async def test_explicit_alert_dispatch_mode_tag_golden_round_trip(monkeypatch, mode_tag):
+    """A PAPER/SHADOW/HALT-tagged explicit alert must show the real
+    mode on every channel: the Telegram/ntfy body (via the merged
+    identity+timestamp line) and the email subject. `sim_mode`/
+    `replay_mode` stay False here — `mode_tag` is resolved upstream by
+    `agent_engine._agent_execution_mode_tag()`, never derived by
+    `dispatch()`/`dispatch_payload()` itself from sim_mode/replay_mode
+    for these three modes."""
+    from unittest.mock import AsyncMock
+    from backend.api.algo import events, event_agents
+    import backend.shared.helpers.utils as u
+    import backend.shared.helpers.alert_utils as au
+    import backend.shared.helpers.mail_utils as mu
+
+    monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
+    monkeypatch.setattr(events, "is_enabled", lambda cap: True)
+    monkeypatch.setattr(events, "_log_event", AsyncMock())
+    monkeypatch.setattr(u, "is_enabled", lambda cap: True)
+    monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
+    sent = {"tg": [], "ntfy": [], "mail": []}
+    monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
+    monkeypatch.setattr(au, "_send_telegram", lambda msg, **k: sent["tg"].append(msg))
+    monkeypatch.setattr(au, "send_ntfy_alert",
+                        lambda title, message, priority=None: sent["ntfy"].append((title, message, priority)))
+
+    firing_agent = SimpleNamespace(
+        id=42, name="Account funds gone negative", slug="loss-funds", tier="critical",
+        events=[{"channel": "telegram", "enabled": True},
+                {"channel": "ntfy", "enabled": True},
+                {"channel": "email", "enabled": True}],
+    )
+    eval_result = events.EvalResult(triggered=True, condition_text="cash < 0", detail={})
+
+    info_calls = []
+    monkeypatch.setattr(events.logger, "info", lambda msg, **kw: info_calls.append(kw.get("extra")))
+
+    await events.dispatch(firing_agent, eval_result, sim_mode=False, mode_tag=mode_tag)
+
+    assert len(info_calls) == 1
+    extra = info_calls[0]
+    assert extra["mode_tag"] == mode_tag, "the resolved mode_tag must be stamped onto the persisted extra"
+
+    rec = {"ts": _dt.datetime(2026, 10, 6, 9, 0, tzinfo=_dt.timezone.utc), "level": "INFO",
+           "logger": "backend.api.algo.events", "message": "x", "tags": ["info", "agent"],
+           "extra": extra}
+    breach_agent = SimpleNamespace(slug=event_agents.BREACH_AGENT["slug"],
+                                   **{k: event_agents.BREACH_AGENT.get(k, []) for k in ("conditions", "events", "actions")})
+    await event_agents.dispatch([rec], [breach_agent])
+
+    expected_body = (
+        f"Agent: Account funds gone negative (#42)\n{mode_tag} {_FIXED_TS}\n\n"
+        f"Condition: cash < 0"
+        f"\n#account_funds_gone_negative #via_cycle_breach_alert #info"
+    )
+    assert sent["tg"] == [expected_body], f"{mode_tag} must appear on the Telegram body's timestamp line"
+    assert sent["ntfy"] == [("Account funds gone negative", expected_body, "urgent")], (
+        f"{mode_tag} must appear on the ntfy body (shared with Telegram)"
+    )
+    assert len(sent["mail"]) == 1
+    _, addr, subj, body = sent["mail"][0]
+    assert addr == "a@x.com"
+    assert subj == f"Agent: Account funds gone negative {mode_tag} | {_FIXED_TS}", (
+        f"{mode_tag} must appear in the email subject"
+    )
+    assert mode_tag in body, f"{mode_tag} must also appear on the email BODY's timestamp line"
+
+
+@pytest.mark.asyncio
+async def test_explicit_alert_dispatch_sim_mode_unaffected_by_missing_mode_tag(monkeypatch):
+    """Regression — a caller that doesn't know about `mode_tag` (every
+    pre-Sprint-17 caller) keeps byte-identical sim/replay-derived
+    output. This is the SAME scenario
+    `test_breach_dispatch_default_group_golden_round_trip` covers for
+    `mode_tag=''`/live; here sim_mode=True proves the `[SIM]` fallback
+    is untouched."""
+    from unittest.mock import AsyncMock
+    from backend.api.algo import events, event_agents
+    import backend.shared.helpers.utils as u
+    import backend.shared.helpers.alert_utils as au
+    import backend.shared.helpers.mail_utils as mu
+
+    monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
+    monkeypatch.setattr(events, "is_enabled", lambda cap: True)
+    monkeypatch.setattr(events, "_log_event", AsyncMock())
+    monkeypatch.setattr(u, "is_enabled", lambda cap: True)
+    monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
+    sent = {"tg": [], "ntfy": [], "mail": []}
+    monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
+    monkeypatch.setattr(au, "_send_telegram", lambda msg, **k: sent["tg"].append(msg))
+    monkeypatch.setattr(au, "send_ntfy_alert",
+                        lambda title, message, priority=None: sent["ntfy"].append((title, message, priority)))
+
+    firing_agent = SimpleNamespace(
+        id=42, name="Account funds gone negative", slug="loss-funds", tier="critical",
+        events=[{"channel": "telegram", "enabled": True},
+                {"channel": "ntfy", "enabled": True},
+                {"channel": "email", "enabled": True}],
+    )
+    eval_result = events.EvalResult(triggered=True, condition_text="cash < 0", detail={})
+
+    info_calls = []
+    monkeypatch.setattr(events.logger, "info", lambda msg, **kw: info_calls.append(kw.get("extra")))
+
+    # No mode_tag passed at all — default '' — with sim_mode=True.
+    await events.dispatch(firing_agent, eval_result, sim_mode=True)
+
+    assert len(info_calls) == 1
+    extra = info_calls[0]
+    assert extra["mode_tag"] is None, "no explicit mode_tag -> extra['mode_tag'] stays None, never ''"
+    assert extra["sim_mode"] is True
+
+    rec = {"ts": _dt.datetime(2026, 10, 6, 9, 0, tzinfo=_dt.timezone.utc), "level": "INFO",
+           "logger": "backend.api.algo.events", "message": "x", "tags": ["info", "agent"],
+           "extra": extra}
+    breach_agent = SimpleNamespace(slug=event_agents.BREACH_AGENT["slug"],
+                                   **{k: event_agents.BREACH_AGENT.get(k, []) for k in ("conditions", "events", "actions")})
+    await event_agents.dispatch([rec], [breach_agent])
+
+    expected_body = (
+        f"Agent: Account funds gone negative (#42)\n[SIM] {_FIXED_TS}"
+        f"\n🚨 SIMULATOR RUN — fabricated market data\n\n"
+        f"Condition: cash < 0"
+        f"\n#account_funds_gone_negative #via_cycle_breach_alert #info"
+    )
+    assert sent["tg"] == [expected_body]
+    assert sent["ntfy"] == [("Account funds gone negative", expected_body, "urgent")]
+    assert len(sent["mail"]) == 1
+    _, addr, subj, body = sent["mail"][0]
+    assert subj == f"Agent: Account funds gone negative [SIM] | {_FIXED_TS}"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1220,7 +1383,14 @@ class TestEmailMessageSubjectReshapeAndBodyRelabel:
     not merged) is unchanged throughout — only the subject's shape
     changed, and the label word is back to its original "Agent:".
     Verified by actually running the real `_email_message()`, not
-    hand-computed."""
+    hand-computed.
+
+    2026-12-05 email-consistency fix — `_email_message()` now returns
+    INNER content only (no `<html><body><div>` of its own); wrapping
+    (dark body, left-aligned — never centered — content column,
+    optional pill) happens once, centrally, in
+    `event_agents._send_channel`, via `alert_utils._build_email_body()`.
+    """
 
     def test_known_agent_subject_and_body_say_agent(self):
         from backend.shared.helpers.alert_utils import _email_message
@@ -1238,16 +1408,16 @@ class TestEmailMessageSubjectReshapeAndBodyRelabel:
             "Agent: MCX pre-close (#93) | Mon 02 Nov 22:59 IST | Mon 02 Nov 12:29 EST"
         )
         # Both header paragraphs say "Agent" — exact real-output body,
-        # confirmed by running the real function.
+        # confirmed by running the real function. INNER content only —
+        # no `<html><body>` shell (that's `_build_email_body()`'s job).
         assert body_known == (
-            "<html><body style='font-family:sans-serif;background-color:#0c1830;"
-            "color:#c8d8f0;margin:0;padding:18px'><div style='max-width:760px;"
-            "margin:0 auto'><p style='font-size:13px;color:#a3b9d0;margin:0 0 10px 0'>"
+            "<p style='font-size:13px;color:#a3b9d0;margin:0 0 10px 0'>"
             "Agent: MCX pre-close (#93)</p><p style='font-size:14px;color:#fbbf24;"
             "letter-spacing:0.04em;margin:0 0 14px 0'><b>Agent — Mon 02 Nov 22:59 IST "
-            "| Mon 02 Nov 12:29 EST</b></p><p>x</p></div></body></html>"
+            "| Mon 02 Nov 12:29 EST</b></p><p>x</p>"
         )
         assert "Alert" not in body_known
+        assert "<html>" not in body_known and "<body" not in body_known
         # Still two SEPARATE paragraphs — structure is not merged.
         assert body_known.count("<p") >= 3  # agent_line_html + bold ts + table
 
@@ -1270,13 +1440,12 @@ class TestEmailMessageSubjectReshapeAndBodyRelabel:
         )
         assert subj_unknown == "RamboQuant Agent: MCX pre-close (#93)"
         assert body_unknown == (
-            "<html><body style='font-family:sans-serif;background-color:#0c1830;"
-            "color:#c8d8f0;margin:0;padding:18px'><div style='max-width:760px;"
-            "margin:0 auto'><p style='font-size:14px;color:#fbbf24;"
+            "<p style='font-size:14px;color:#fbbf24;"
             "letter-spacing:0.04em;margin:0 0 14px 0'><b>Agent — Mon 02 Nov 22:59 IST "
-            "| Mon 02 Nov 12:29 EST</b></p><p>x</p></div></body></html>"
+            "| Mon 02 Nov 12:29 EST</b></p><p>x</p>"
         )
         assert "Alert" not in body_unknown
+        assert "<html>" not in body_unknown and "<body" not in body_unknown
 
     def test_summary_msg_type_prefix_never_contains_agent_word_unaffected(self):
         """Open/close summary prefixes ("Open Summary", "SIMULATOR
@@ -1302,10 +1471,19 @@ class TestEmailAlertBodyTableOverflowFix:
     grid. `_email_alert_body()`'s data cells (`td`) had
     `white-space:nowrap` combined with the table's own `width:100%`,
     so any cell content longer than its column's available width
-    pushed the table past its container. Headers (`th`) stay
-    `nowrap` — short, fixed labels. Data cells now wrap."""
+    pushed the table past its container. Headers (`th`) used to stay
+    `nowrap` (short, fixed labels, so this table's own headers never
+    actually overflowed) while data cells wrapped.
 
-    def test_td_style_no_longer_nowrap_th_still_does(self):
+    2026-12-05 email-consistency fix — `_email_alert_body()` now builds
+    its table through the shared `_html_table()` (see that function's
+    and this one's own docstrings), whose headers wrap too — so this
+    table's headers are now byte-identical in styling to every other
+    email table's headers in the system, even though (as before) this
+    particular table's own header labels are short enough to never
+    overflow in practice."""
+
+    def test_th_and_td_style_both_wrap_not_nowrap(self):
         import re
         from backend.shared.helpers.alert_utils import _email_alert_body
 
@@ -1315,7 +1493,12 @@ class TestEmailAlertBodyTableOverflowFix:
             'threshold': '-1.0%', 'underlyings_breakdown': [],
         }
         html = _email_alert_body([row])
-        assert "<th style='" in html and "white-space:nowrap" in html.split("<td")[0]
+        th_styles = re.findall(r"<th style='([^']*)'", html)
+        assert th_styles, "expected at least one <th> in the rendered table"
+        for style in th_styles:
+            assert "white-space:nowrap" not in style
+            assert "word-break:break-word" in style
+            assert "overflow-wrap:break-word" in style
         # Every <td ...> style attribute must NOT contain nowrap, and
         # must carry both wrap-safety properties.
         td_styles = re.findall(r"<td style='([^']*)'", html)

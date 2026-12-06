@@ -454,6 +454,115 @@ describe('mergePositionRows — row.close falls back to prev_close (item 2)', ()
 });
 
 // ============================================================================
+// mergePositionRows — live-tick-overlay suppression while a non-live
+// (paper/sim) session's synthetic book is showing (Sprint 23, execution-
+// mode architecture rework).
+//
+// This is Sprint 23's REQUIRED proof #1: a direct unit test of the merge
+// function itself (not a mocked-response Playwright DOM assertion, which
+// cannot exhibit a REAL incoming tick racing the response) — confirms
+// mergePositionRows genuinely skips applying snap/liveQ onto the row when
+// ctx.nonLiveMode is set, and applies it normally (unchanged, pre-Sprint-23
+// behaviour) when it is not.
+// ============================================================================
+
+describe('mergePositionRows — ctx.nonLiveMode suppresses the live-tick overlay (Sprint 23)', () => {
+  /** @param {Record<string, any>} snapMap @param {string|null} nonLiveMode */
+  function makeNonLiveCtx(snapMap, nonLiveMode) {
+    return { ...makeCtx(snapMap), nonLiveMode };
+  }
+
+  it('nonLiveMode unset (null) — unchanged baseline: a real SSE tick DOES overlay ltp/pnl', () => {
+    const byKey = {};
+    const row = makeOvernightPositionRow({ last_price: 130, pnl: 500 });
+    const ctx = makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 999 } }, null);
+
+    mergePositionRows(byKey, [row], true, {}, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    expect(result.ltp).toBe(999);
+    expect(result._nonLiveMode).toBeUndefined();
+  });
+
+  it('nonLiveMode="sim" — ltp falls back to r.last_price, NEVER the live SSE tick (the real failure mode this sprint prevents)', () => {
+    const byKey = {};
+    const row = makeOvernightPositionRow({ last_price: 130, pnl: 500 });
+    // A REAL tick for the SAME tradingsymbol has arrived in symbolStore
+    // (ltp: 999) — e.g. a genuine NIFTY tick while a SIM NIFTY position
+    // is on screen. It must never reach the row.
+    const ctx = makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 999 } }, 'sim');
+
+    mergePositionRows(byKey, [row], true, {}, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    expect(result.ltp).toBe(130);           // r.last_price, not the live 999
+    expect(result.ltp).not.toBe(999);
+    expect(result._nonLiveMode).toBe('sim'); // stamped for the render-time guard
+  });
+
+  it('nonLiveMode="paper" — same suppression, stamps _nonLiveMode="paper"', () => {
+    const byKey = {};
+    const row = makeOvernightPositionRow({ last_price: 130 });
+    const ctx = makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 999 } }, 'paper');
+
+    mergePositionRows(byKey, [row], true, {}, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    expect(result.ltp).toBe(130);
+    expect(result._nonLiveMode).toBe('paper');
+  });
+
+  it('nonLiveMode="sim" — the REST contracts-quote-bag (cq) overlay is suppressed too, not just the SSE snap', () => {
+    const byKey = {};
+    const row = makeOvernightPositionRow({ last_price: 130 });
+    const cq = { 'NFO:NIFTY25AUG24000CE': { ltp: 777 } };
+    const ctx = makeNonLiveCtx({}, 'sim'); // no symbolStore snap at all — only cq
+
+    mergePositionRows(byKey, [row], true, cq, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    expect(result.ltp).toBe(130);
+    expect(result.ltp).not.toBe(777);
+  });
+
+  it('nonLiveMode="sim" — lifetime P&L (row.pnl) falls back to r.pnl, never recomputed from the live tick', () => {
+    const byKey = {};
+    const row = makeOvernightPositionRow({ pnl: 500, average_price: 120, quantity: 50 });
+    // If the live tick (999) were used: pnl = (999-120)*50 + realised(0) = 43,950.
+    // Suppressed: pnl must stay the broker-seed r.pnl = 500.
+    const ctx = makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 999 } }, 'sim');
+
+    mergePositionRows(byKey, [row], true, {}, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    expect(result.pnl).toBe(500);
+    expect(result.pnl).not.toBe(43950);
+  });
+
+  it('nonLiveMode unset — lifetime P&L (row.pnl) DOES recompute from the live tick (unchanged baseline, proves the above is a real suppression, not a pre-existing no-op)', () => {
+    const byKey = {};
+    const row = makeOvernightPositionRow({ pnl: 500, average_price: 120, quantity: 50 });
+    const ctx = makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 999 } }, null);
+
+    mergePositionRows(byKey, [row], true, {}, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    expect(result.pnl).toBe((999 - 120) * 50 + 0);
+  });
+
+  it('no nonLiveMode key at all in ctx (defensive default) — behaves exactly like null', () => {
+    const byKey = {};
+    const row = makeOvernightPositionRow({ last_price: 130 });
+    const ctx = makeCtx({ NIFTY25AUG24000CE: { ltp: 999 } }); // no nonLiveMode key
+
+    mergePositionRows(byKey, [row], true, {}, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    expect(result.ltp).toBe(999);
+  });
+});
+
+// ============================================================================
 // mergePositionRows — position-state field propagation (2026-10 fix,
 // REWRITTEN 2026-10 Part A)
 //

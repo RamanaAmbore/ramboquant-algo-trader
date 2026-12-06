@@ -11,6 +11,9 @@ what the client sent. Covers every call site identified during the audit:
   - Ticket LIVE pre-persist (`_ticket_persist_live_algo_order`)
   - Ticket LIVE preflight-blocked REJECTED row (`_ticket_record_preflight_block`)
   - Ticket PAPER persist (`_opp_paper_persist_row`)
+  - Ticket SHADOW persist (`_opp_shadow_persist_row`, audit-1/F5, 2026-12 —
+    added once the ticket pipeline gained its own SHADOW destination;
+    mirrors `_opp_paper_persist_row`'s source-threading exactly)
   - Basket LIVE chase-pre-persist leg
   - Basket LIVE direct-place leg
   - Basket SHADOW leg
@@ -294,6 +297,154 @@ class TestTicketPaperPersistSource:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Ticket SHADOW persist — _opp_shadow_persist_row (audit-1/F5, 2026-12)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestTicketShadowPersistSource:
+    """Direct coverage of `_opp_shadow_persist_row` — the row-shape half
+    of the F5 fix (see `test_order_mode_parity_audit1_f5.py` for the
+    dispatch-routing half, where `_ticket_place_shadow`/this function are
+    mocked out entirely)."""
+
+    @pytest.mark.asyncio
+    async def test_shadow_persist_writes_shadow_engine_mode_and_default_source(self):
+        from backend.api.routes.orders_place import _opp_shadow_persist_row
+
+        data = _fake_ticket_data(mode="paper")  # frontend's own normalised value
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        session_factory, _inst, added_rows = _session_mock(assigned_id=303)
+
+        with patch("backend.api.database.async_session", session_factory), \
+             patch("backend.api.routes.orders_helpers._resolve_target_pct",
+                   return_value=0.0):
+            row_id = await _opp_shadow_persist_row(
+                data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+            )
+
+        assert row_id == 303
+        row = added_rows[0]
+        assert row.engine == "shadow"
+        assert row.mode == "shadow"
+        assert row.status == "OPEN"
+        assert row.source == "ticket"
+        assert row.account == "ZG0790"
+        assert row.transaction_type == "BUY"
+        assert row.quantity == 50
+        assert "[SHADOW-TICKET]" in row.detail
+
+    @pytest.mark.asyncio
+    async def test_shadow_persist_writes_client_supplied_source(self):
+        from backend.api.routes.orders_place import _opp_shadow_persist_row
+
+        data = _fake_ticket_data(mode="paper", source="chain")
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        session_factory, _inst, added_rows = _session_mock(assigned_id=304)
+
+        with patch("backend.api.database.async_session", session_factory), \
+             patch("backend.api.routes.orders_helpers._resolve_target_pct",
+                   return_value=0.0):
+            await _opp_shadow_persist_row(
+                data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+            )
+
+        assert added_rows[0].source == "chain"
+
+    @pytest.mark.asyncio
+    async def test_shadow_persist_market_order_detail_has_no_price(self):
+        """`data.price is None` (market order) must render the @MARKET
+        detail text, not crash on `None:.2f` formatting."""
+        from backend.api.routes.orders_place import _opp_shadow_persist_row
+
+        data = _fake_ticket_data(mode="paper", price=None)
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        session_factory, _inst, added_rows = _session_mock(assigned_id=305)
+
+        with patch("backend.api.database.async_session", session_factory), \
+             patch("backend.api.routes.orders_helpers._resolve_target_pct",
+                   return_value=0.0):
+            await _opp_shadow_persist_row(
+                data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+            )
+
+        assert "@MARKET" in added_rows[0].detail
+        assert added_rows[0].initial_price is None
+
+    @pytest.mark.asyncio
+    async def test_shadow_persist_db_failure_raises_500_with_account_masked(self):
+        """Regression — mirrors `_opp_paper_persist_row`'s own DB-failure
+        convention exactly: a commit failure raises HTTP 500 with the
+        account masked in the error text, never the raw account code."""
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.orders_place import _opp_shadow_persist_row
+
+        data = _fake_ticket_data(mode="paper")
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        session_factory, _inst, _added_rows = _session_mock(
+            assigned_id=306, commit_raises=True,
+        )
+
+        with patch("backend.api.database.async_session", session_factory), \
+             patch("backend.api.routes.orders_helpers._resolve_target_pct",
+                   return_value=0.0):
+            with pytest.raises(HTTPException) as exc_info:
+                await _opp_shadow_persist_row(
+                    data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+                )
+
+        assert exc_info.value.status_code == 500
+        assert "DB write failed" in str(exc_info.value.detail)
+
+
+class TestTicketPlaceShadowOrchestrator:
+    """`_ticket_place_shadow` — persist mocked, proving it never touches
+    the paper engine or any broker, and that the returned response is
+    shaped like every other ticket mode's response."""
+
+    @pytest.mark.asyncio
+    async def test_ticket_place_shadow_returns_shadow_response_no_broker_no_paper_engine(self):
+        from backend.api.routes import orders_place as m
+
+        data = _fake_ticket_data(mode="paper")
+        request = MagicMock()
+        request.scope = {"state": {"request_id": None}}
+
+        with patch.object(m, "_opp_shadow_persist_row",
+                           new=AsyncMock(return_value=777)) as mock_persist, \
+             patch("backend.api.algo.paper.get_prod_paper_engine") as mock_engine, \
+             patch("backend.api.algo.order_events.write_event",
+                   new=AsyncMock()) as mock_write_event, \
+             patch("backend.api.algo.agent_engine.record_manual_event",
+                   new=AsyncMock()) as mock_manual_event:
+            resp = await m._ticket_place_shadow(
+                data, request, "ZG0790", "NIFTY25JUL24000CE", "BUY", 50,
+            )
+
+        mock_persist.assert_awaited_once()
+        mock_engine.assert_not_called()
+        assert resp.order_id == "777"
+        assert resp.mode == "shadow"
+        assert resp.status == "OPEN"
+        assert "777" in resp.detail
+
+        # Fire-and-forget event writers are scheduled as asyncio tasks;
+        # yield once so they actually run before asserting on them.
+        import asyncio as _asyncio
+        await _asyncio.sleep(0)
+        mock_write_event.assert_awaited_once()
+        assert "[SHADOW-TICKET]" in mock_write_event.call_args.args[2]
+        mock_manual_event.assert_awaited_once()
+        assert mock_manual_event.call_args.kwargs["mode"] == "shadow"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Legacy v1 take-profit shim — _opp_arm_tp_persist_row
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -465,11 +616,70 @@ class TestBasketPaperSource:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestBasketShadowSource:
+    """Sprint 8 flips `basket_order_handler`'s own `_shadow_on = _shadow
+    and not is_prod_branch()` — shadow moves from prod-only (what this
+    class originally tested) to dev-only, since prod has no non-live
+    destination left at all as of Sprint 6/7. Two scenarios now:
+
+    1. On DEV, `shadow_mode=True` makes `_shadow_on` True, so
+       `_bk_resolve_effective_mode` resolves 'shadow' and
+       `_dispatch_group`'s SHADOW branch is finally reachable —
+       `mode='shadow'` AlgoOrder rows, `status='SHADOW'` leg results.
+       This was structurally UNREACHABLE before Sprint 8 (flagged in
+       this class's prior docstring) and is the actual behavior unlock
+       this sprint delivers for the basket path.
+
+    2. On PROD, `shadow_mode=True` no longer makes `_shadow_on` True at
+       all — `basket_order_handler` always passes `shadow_on=False` to
+       `_bk_resolve_effective_mode` when `is_prod=True`, so a stale
+       `shadow_mode=true` row left over from before this sprint
+       deployed has ZERO effect on prod (same "no silent live exposure"
+       guarantee Sprint 6 already gives a stale `paper_trading_mode=
+       true` row — see `test_get_mode_shadow_on_prod_now_dead_weight_
+       resolves_live` in test_execution_mode.py for the matching
+       `_get_current_mode` case). The basket resolves via whatever
+       OTHER flag applies — `paper_trading_mode=True` here, which Sprint
+       6's prod-live-only gate still rejects outright (403), proving the
+       OD-1 gate itself is unaffected by this sprint."""
 
     @pytest.mark.asyncio
-    async def test_shadow_leg_row_gets_basket_source(
+    async def test_shadow_on_dev_now_dispatches_to_shadow_branch(
         self, mock_request, mock_lot_sizes, mock_positions_df, mock_broker
     ):
+        from backend.api.routes.orders_basket import basket_order_handler
+
+        leg = BasketLeg(
+            tradingsymbol="SBIN", exchange="NSE",
+            transaction_type="BUY", quantity=10, order_type="LIMIT",
+            price=500.0, chase=True,
+        )
+        request_data = BasketOrderRequest(groups=[
+            BasketGroup(account="TEST001", legs=[leg])
+        ])
+        positions_df = mock_positions_df("TEST001", [])
+        session_factory, _inst, added_rows = _session_mock(assigned_id=602)
+
+        patches = _basket_common_patches(
+            mock_broker, positions_df, mock_lot_sizes,
+            session_factory=session_factory,
+            is_prod_branch=False, shadow=True,
+        )
+
+        result = await _run_with_patches(
+            patches, lambda: basket_order_handler(request_data, mock_request)
+        )
+
+        leg_result = result.groups[0].results[0]
+        assert leg_result.status == "SHADOW", leg_result.error
+        assert len(added_rows) == 1
+        assert added_rows[0].source == "basket"
+        assert added_rows[0].mode == "shadow"
+
+    @pytest.mark.asyncio
+    async def test_shadow_on_prod_now_ignored_but_paper_trading_mode_still_rejects(
+        self, mock_request, mock_lot_sizes, mock_positions_df, mock_broker
+    ):
+        from litestar.exceptions import HTTPException
         from backend.api.routes.orders_basket import basket_order_handler
 
         leg = BasketLeg(
@@ -486,18 +696,76 @@ class TestBasketShadowSource:
         patches = _basket_common_patches(
             mock_broker, positions_df, mock_lot_sizes,
             session_factory=session_factory,
-            is_prod_branch=True, shadow=True,
+            is_prod_branch=True, shadow=True, paper_trading_mode=True,
         )
 
-        result = await _run_with_patches(
-            patches, lambda: basket_order_handler(request_data, mock_request)
+        with pytest.raises(HTTPException) as exc_info:
+            await _run_with_patches(
+                patches, lambda: basket_order_handler(request_data, mock_request)
+            )
+
+        assert exc_info.value.status_code == 403
+        # Rejected before ANY leg ever reaches the DB — no row, shadow
+        # or otherwise, was added for this basket. The 403 comes from
+        # Sprint 6's prod-live-only gate reacting to paper_trading_mode
+        # (resolved='paper'), NOT from shadow — proven directly (not
+        # just inferred from this 403) by the dedicated sentinel test
+        # below.
+        assert added_rows == []
+
+    @pytest.mark.asyncio
+    async def test_shadow_on_is_false_at_the_caller_on_prod_regardless_of_other_flags(
+        self, mock_request, mock_lot_sizes, mock_positions_df, mock_broker
+    ):
+        """Direct proof (not inferred from a 403 that could have other
+        causes) that `basket_order_handler` never passes
+        `shadow_on=True` to `_bk_resolve_effective_mode` when
+        `is_prod=True` — the exact caller-side flip this sprint makes.
+        `_bk_resolve_effective_mode` is replaced with a sentinel mock
+        that raises immediately, so no leg-dispatch side effects run;
+        we only inspect what it was called with."""
+        from litestar.exceptions import HTTPException
+        from backend.api.routes.orders_basket import basket_order_handler
+
+        leg = BasketLeg(
+            tradingsymbol="SBIN", exchange="NSE",
+            transaction_type="BUY", quantity=10, order_type="LIMIT",
+            price=500.0, chase=True,
+        )
+        request_data = BasketOrderRequest(groups=[
+            BasketGroup(account="TEST001", legs=[leg])
+        ])
+        positions_df = mock_positions_df("TEST001", [])
+        session_factory, _inst, added_rows = _session_mock(assigned_id=603)
+
+        sentinel_mock = MagicMock(
+            side_effect=HTTPException(status_code=418, detail="sentinel-stop")
         )
 
-        leg_result = result.groups[0].results[0]
-        assert leg_result.status == "SHADOW", leg_result.error
-        assert len(added_rows) == 1
-        assert added_rows[0].source == "basket"
-        assert added_rows[0].mode == "shadow"
+        patches = _basket_common_patches(
+            mock_broker, positions_df, mock_lot_sizes,
+            session_factory=session_factory,
+            is_prod_branch=True, shadow=True, paper_trading_mode=False,
+        ) + [
+            patch("backend.api.routes.orders_basket._bk_resolve_effective_mode",
+                  sentinel_mock),
+        ]
+
+        with pytest.raises(HTTPException) as exc_info:
+            await _run_with_patches(
+                patches, lambda: basket_order_handler(request_data, mock_request)
+            )
+
+        assert exc_info.value.status_code == 418  # the sentinel, not a real gate
+        sentinel_mock.assert_called_once()
+        _, kwargs = sentinel_mock.call_args
+        assert kwargs["is_prod"] is True
+        assert kwargs["shadow_on"] is False, (
+            "basket_order_handler must never pass shadow_on=True to "
+            "_bk_resolve_effective_mode when is_prod=True, even when "
+            "execution.shadow_mode is set — shadow is dev-only as of "
+            "Sprint 8."
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────────────

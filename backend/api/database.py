@@ -12,21 +12,29 @@ The deploy_branch in backend_config.yaml determines which DB to use.
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
-from backend.shared.helpers.utils import config, secrets
+from backend.shared.helpers.utils import config, is_prod_branch, secrets
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
 
 def _build_url() -> str:
-    """Build the PostgreSQL URL from secrets.yaml + deploy_branch."""
+    """
+    Build the PostgreSQL URL from secrets.yaml + the resolved deploy branch.
+
+    Uses `is_prod_branch()` (resolved once at `backend.shared.helpers.utils`
+    import time from the committed YAML scalar cross-checked against the
+    real on-disk install path / an explicit env override) rather than a raw
+    `config.get("deploy_branch")` read — this is the exact scenario Sprint 1
+    (D4) exists to protect: a lost server-side branch patch must never
+    silently point dev at the prod database.
+    """
     user     = secrets.get("db_user", "rambo_admin")
     password = secrets.get("db_password", "")
     host     = secrets.get("db_host", "localhost")
     port     = secrets.get("db_port", 5432)
 
-    branch  = config.get("deploy_branch", "dev")
-    db_name = "ramboq" if branch == "main" else "ramboq_dev"
+    db_name = "ramboq" if is_prod_branch() else "ramboq_dev"
 
     url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{db_name}"
     logger.info(f"Database: PostgreSQL → {db_name} on {host}:{port}")
@@ -535,7 +543,7 @@ async def _migrate_create_tables(conn) -> None:
         CodeMetricsSnapshot, MarketLifecycleEvent, MarketHoliday,
         MarketSpecialSession, BrokerAccount, PerfSnapshot, AppMessage,
         ExchangeSchedule, TickerCalendarVerdict, BrokerPnlHistory,
-        FoEntryBaseline,
+        FoEntryBaseline, ModeSession,
     )
     from sqlalchemy import text
     _branch_local_tables = [
@@ -601,6 +609,35 @@ async def _migrate_agent_events_rename(conn) -> None:
           END IF;
         END$$;
     """))
+
+
+async def _migrate_agent_events_mode(conn) -> None:
+    """One-shot add of agent_events.mode + sim-row backfill (Sprint 18, D5).
+
+    Idempotent on both halves:
+      - `ADD COLUMN IF NOT EXISTS` makes the column-add a no-op on a
+        second run.
+      - The backfill UPDATE only ever touches rows where `mode IS NULL`
+        (and `sim_mode` is true), so once every sim row has been
+        backfilled a second run matches zero rows.
+
+    A pre-existing `sim_mode=False` row is deliberately LEFT
+    `mode=NULL` here, never backfilled to 'live' — `AgentEvent.mode`'s
+    own column comment (backend/api/models.py) and
+    `events._log_event()`'s docstring both document why NULL safely
+    coalesces to 'live' on every read path, and why a pre-Sprint-18
+    REPLAY-fired row (also written `sim_mode=False`, with no other
+    replay marker in this table) is a permanent, accepted residual that
+    will always read as 'live' after this migration — there is no data
+    in this table to recover that distinction from.
+    """
+    from sqlalchemy import text
+    await conn.execute(text(
+        "ALTER TABLE agent_events ADD COLUMN IF NOT EXISTS mode VARCHAR(8)"
+    ))
+    await conn.execute(text(
+        "UPDATE agent_events SET mode = 'sim' WHERE sim_mode AND mode IS NULL"
+    ))
 
 
 async def _migrate_agents_columns(conn) -> None:
@@ -1597,6 +1634,96 @@ async def _migrate_algo_orders_mcp_request_id(conn) -> None:
     ))
 
 
+async def _migrate_mode_session_linkage_columns(conn) -> None:
+    """Additive migration — `algo_orders.session_id` / `agent_events.
+    session_id` (Sprint 22a — the new `mode_sessions` history table).
+
+    The `mode_sessions` TABLE ITSELF needs no migration here: it's a
+    brand-new `Base` subclass, so `_migrate_create_tables()` (which MUST
+    run, and does run, before this function in `init_db`'s call list)
+    already creates it via `Base.metadata.create_all(checkfirst=True)` —
+    both on a fresh DB and on an existing one that has never seen this
+    table before. These two `ALTER TABLE`s only need to add the new FK
+    column to the two PRE-EXISTING tables `create_all`'s `checkfirst=True`
+    will never touch again once they already exist.
+
+    Mirrors `_migrate_algo_orders_mcp_request_id`'s exact pattern: runs
+    inside init_db's normal `engine.begin()` transaction, `SET LOCAL
+    lock_timeout` bounds how long this can wait behind any in-flight row
+    lock, plain `ADD COLUMN IF NOT EXISTS` (nullable, no default, no
+    backfill) so it's a no-op on an already-migrated DB and safe on a
+    fresh one (where `create_all` already created both columns — with
+    their FK — as part of the table itself, making the `ADD COLUMN`
+    below a genuine no-op there too). The two indexes are added the same
+    idempotent way; `mapped_column(..., index=True)` only emits them via
+    `create_all` on a table `create_all` is actually creating fresh."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS "
+        "session_id INTEGER REFERENCES mode_sessions(id) ON DELETE SET NULL"
+    ))
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_algo_orders_session_id "
+        "ON algo_orders(session_id)"
+    ))
+    await conn.execute(text(
+        "ALTER TABLE agent_events ADD COLUMN IF NOT EXISTS "
+        "session_id INTEGER REFERENCES mode_sessions(id) ON DELETE SET NULL"
+    ))
+    await conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_agent_events_session_id "
+        "ON agent_events(session_id)"
+    ))
+
+
+async def _migrate_mode_sessions_start_params(conn) -> None:
+    """Additive migration — `mode_sessions.start_params` (Sprint 22b —
+    stores the full `SimDriver.start()` / `ReplayDriver.start()` kwargs
+    a session was launched with, so a past sim/replay session can be
+    re-run via `POST /api/admin/execution/sessions/{id}/replay`).
+
+    Mirrors `_migrate_mode_session_linkage_columns`'s exact pattern:
+    runs inside init_db's normal `engine.begin()` transaction, `SET
+    LOCAL lock_timeout` bounds how long this can wait behind any
+    in-flight row lock, plain `ADD COLUMN IF NOT EXISTS` (nullable
+    JSONB, no default, no backfill) so it's a no-op on an
+    already-migrated DB and safe on a fresh one (where `create_all`
+    already created this column as part of the table itself, via the
+    `ModeSession.start_params` mapped_column added in the same sprint —
+    same "no-op there too" reasoning that migration's own docstring
+    gives for its two columns)."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE mode_sessions ADD COLUMN IF NOT EXISTS "
+        "start_params JSONB"
+    ))
+
+
+async def _migrate_mode_sessions_summary(conn) -> None:
+    """Additive migration — `mode_sessions.summary` (Sprint 27 — stores
+    the driver's own end-of-run P&L summary, computed by `backend.api.
+    algo.mode_session_summary.compute_session_summary()` and stamped at
+    session-close time, so a past sim/replay session's summary survives
+    after the run ends rather than only existing in a live response).
+
+    Mirrors `_migrate_mode_sessions_start_params`'s exact pattern: runs
+    inside init_db's normal `engine.begin()` transaction, `SET LOCAL
+    lock_timeout` bounds how long this can wait behind any in-flight row
+    lock, plain `ADD COLUMN IF NOT EXISTS` (nullable JSONB, no default,
+    no backfill) so it's a no-op on an already-migrated DB and safe on a
+    fresh one (where `create_all` already created this column as part of
+    the table itself, via the `ModeSession.summary` mapped_column added
+    in the same sprint)."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE mode_sessions ADD COLUMN IF NOT EXISTS "
+        "summary JSONB"
+    ))
+
+
 async def _migrate_agents_cli_source(conn) -> None:
     """Additive migration — `agents.cli_source` (Sprint 1 of the CLI/text
     grammar agent-authoring effort). Mirrors
@@ -1981,6 +2108,7 @@ async def init_db() -> None:
         await _migrate_create_tables(conn)
         await _migrate_algo_orders_base(conn)
         await _migrate_agent_events_rename(conn)
+        await _migrate_agent_events_mode(conn)
         await _migrate_agents_columns(conn)
         await _migrate_users_columns(conn)
         await _migrate_audit_and_request(conn)
@@ -2011,6 +2139,9 @@ async def init_db() -> None:
         await _migrate_app_messages_table(conn)
         await _migrate_algo_orders_sprint1a_columns(conn)
         await _migrate_algo_orders_mcp_request_id(conn)
+        await _migrate_mode_session_linkage_columns(conn)
+        await _migrate_mode_sessions_start_params(conn)
+        await _migrate_mode_sessions_summary(conn)
         await _migrate_agents_cli_source(conn)
         await _migrate_agents_group_name(conn)
         await _migrate_agents_given(conn)

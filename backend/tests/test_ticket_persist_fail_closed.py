@@ -46,7 +46,7 @@ async def test_ticket_place_live_aborts_when_pre_persist_returns_none():
     data = _fake_data()
     request = MagicMock()
 
-    with patch.object(m, "_opp_live_check_mode_gates", return_value="bk-key"), \
+    with patch.object(m, "_opp_live_check_mode_gates", new=AsyncMock(return_value="bk-key")), \
          patch.object(m, "_ticket_run_preflight", new=AsyncMock(return_value={"ok": True})), \
          patch.object(m, "_ticket_check_mcx_size_cap"), \
          patch.object(m, "_ticket_persist_live_algo_order",
@@ -72,7 +72,7 @@ async def test_ticket_place_live_proceeds_when_pre_persist_succeeds():
     data = _fake_data()
     request = MagicMock()
 
-    with patch.object(m, "_opp_live_check_mode_gates", return_value="bk-key"), \
+    with patch.object(m, "_opp_live_check_mode_gates", new=AsyncMock(return_value="bk-key")), \
          patch.object(m, "_ticket_run_preflight", new=AsyncMock(return_value={"ok": True})), \
          patch.object(m, "_ticket_check_mcx_size_cap"), \
          patch.object(m, "_ticket_persist_live_algo_order",

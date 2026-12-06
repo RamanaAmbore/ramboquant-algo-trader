@@ -1056,16 +1056,35 @@
   // operator clicks Place, nothing visible happens.
   //
   // The new derivation normalises sim/replay/shadow → 'paper' (those
-  // modes route through the paper engine on the backend; the backend
-  // then decides whether they actually hit a broker based on
-  // SimDriver.active / execution.shadow_mode / etc). 'paper' and
-  // 'live' pass through unchanged. We never resolve to 'draft' from
-  // the store — drafts are a deliberate operator choice that requires
-  // an explicit `mode='draft'` prop from the caller.
+  // modes route through the paper engine on the backend — a manual
+  // ticket submitted as mode='paper' always goes to the paper writer,
+  // never the broker, regardless of SimDriver.active/shadow_mode/etc —
+  // see `_ticket_place_paper`). 'paper' and 'live' pass through
+  // unchanged. We never resolve to 'draft' from the store — drafts are
+  // a deliberate operator choice that requires an explicit
+  // `mode='draft'` prop from the caller.
+  //
+  // Sprint 6 (D1/OD-1) — on PROD, `$executionMode` can only ever be
+  // 'live' or 'halt' now (the navbar no longer offers paper/shadow/
+  // sim/replay there — see `_PROD_MODES` in execution.py), so this
+  // sim/replay/shadow→'paper' branch is in practice only ever
+  // exercised on dev. A mode='paper' ticket submitted to the backend
+  // on prod is refused outright with 403 (OD-1) — it is never silently
+  // routed anywhere.
+  //
+  // Sprint 5 (execution-mode rework) — 'halt' (the prod kill switch,
+  // Sprint 4/D1) used to fall through the "anything else" branch and
+  // get silently normalised to 'paper', exactly like sim/replay/shadow.
+  // That was a real bug: under HALT a manual ticket would have quietly
+  // submitted as a PAPER order instead of being blocked, giving the
+  // operator no sign that LIVE was refused. 'halt' is now preserved
+  // verbatim — `validationErr`'s `_validateHaltMode` check (below)
+  // disables Submit whenever `_mode === 'halt'`, it is never re-mapped.
   function _resolveInitialMode() {
     // Wave-C / dead-prop sweep: defaultMode + availableModes props
     // removed; the navbar's executionMode store is the sole source.
     const fromStore = get(executionMode) || 'paper';
+    if (fromStore === 'halt') return 'halt';
     if (fromStore === 'sim' || fromStore === 'replay' || fromStore === 'shadow') return 'paper';
     if (fromStore === 'paper' || fromStore === 'live') return fromStore;
     return 'paper';
@@ -1076,7 +1095,7 @@
   // /_setChaseAgg` funnel writes to both the bound prop AND the
   // internal backing so each side stays in sync without an explicit
   // round-trip.
-  let _modeInternal     = $state(/** @type {'draft'|'paper'|'live'} */ (untrack(_resolveInitialMode)));
+  let _modeInternal     = $state(/** @type {'draft'|'paper'|'live'|'halt'} */ (untrack(_resolveInitialMode)));
   let _chaseInternal    = $state(true);
   let _chaseAggInternal = $state(/** @type {'low'|'med'|'high'} */ ('low'));
   // Live-track the navbar mode store. When operator changes the
@@ -1088,7 +1107,12 @@
   // bug) lingered for the entire modal lifetime.
   $effect(() => {
     const m = $executionMode || 'paper';
-    const normalised = (m === 'sim' || m === 'replay' || m === 'shadow') ? 'paper'
+    // Sprint 5 — 'halt' is preserved verbatim, same rationale as
+    // `_resolveInitialMode` above: silently re-mapping it to 'paper'
+    // would let a HALT-blocked ticket submit as paper with no sign
+    // anything was refused.
+    const normalised = (m === 'halt') ? 'halt'
+                     : (m === 'sim' || m === 'replay' || m === 'shadow') ? 'paper'
                      : (m === 'paper' || m === 'live') ? m
                      : 'paper';
     untrack(() => {
@@ -1100,6 +1124,12 @@
   const _mode     = $derived(mode      !== undefined ? mode      : _modeInternal);
   const _chase    = $derived(chase     !== undefined ? chase     : _chaseInternal);
   const _chaseAgg = $derived(chaseAgg  !== undefined ? chaseAgg  : _chaseAggInternal);
+  // Note: `_setMode` is currently unused dead code (no call site in this
+  // file writes through it) — its param type is intentionally kept
+  // narrower than `_modeInternal`'s own ('halt' excluded) because it
+  // assigns directly into the `mode` bindable prop, whose declared type
+  // has no 'halt' member; `_modeInternal` itself is written with 'halt'
+  // only via the store-driven paths above, never through this function.
   function _setMode(/** @type {'draft'|'paper'|'live'} */ v) {
     _modeInternal = v;
     if (mode !== undefined) mode = v;
@@ -1739,6 +1769,32 @@
     return null;
   }
 
+  /**
+   * Sprint 5 (execution-mode rework) — refuse Submit outright while the
+   * navbar's resolved mode is 'halt' (the prod kill switch). Skipped
+   * while Draft mode is on (the `draftMode` boolean toggle, not the
+   * `mode==='draft'` stored-draft literal) — "Add to Payoff" never
+   * places a broker order, so HALT (a broker-call kill switch) has
+   * nothing to refuse there; same carve-out `_validatePriceTrigger`
+   * already uses just below.
+   *
+   * This is the ONE place that blocks a HALTed Submit: it feeds
+   * `validationErr`, which (a) disables every Submit-shaped button in
+   * this component via `!!validationErr`, (b) is piped to the host via
+   * `onValidationChange` so SymbolPanel's shared common-action footer
+   * surfaces it as a toast through `_modalFireSubmit()` BEFORE it ever
+   * bumps `triggerSubmit`, and (c) is re-checked by `submit()`'s own
+   * `if (validationErr) return;` guard as defense-in-depth for any
+   * path that reaches `submit()` without going through a disabled
+   * button at all.
+   * @param {string} mode
+   * @returns {string | null}
+   */
+  function _validateHaltMode(mode) {
+    if (mode === 'halt') return 'Live trading halted';
+    return null;
+  }
+
   const validationErr = $derived.by(() =>
     _validateQtyLots(Number(_qty), Number(_lots), _lotSize, symbol) ??
     _validateLotSizeResolved(_resolvedSymbol || symbol, _lotSize, action) ??
@@ -1752,6 +1808,7 @@
     // in SymbolPanel's `_modalFireSubmit`) when no live depth quote had
     // arrived, which is routine and expected whenever market is closed.
     (draftMode ? null : _validatePriceTrigger(showLimit, showTrigger, Number(_price), Number(_trigger), _tickSize, _tickDecimals)) ??
+    (draftMode ? null : _validateHaltMode(_mode)) ??
     _validateOrderContext(_mode, _account) ??
     ''
   );
@@ -2309,10 +2366,13 @@
     // ── paper / live / draft path ───────────────────────────────
     // LIVE submits straight through — no confirm dialog. The pre-submit
     // margin/cost row above the Submit button already tells the operator
-    // exactly what they're committing to. Backend still enforces both
-    // gates (prod-branch + execution.paper_trading_mode=False) before
-    // any broker call, so accidental clicks on dev or in paper mode
-    // can't reach Kite.
+    // exactly what they're committing to. Backend still enforces the
+    // real gate set before any broker call: on dev, mode='paper' never
+    // reaches `_ticket_place_live` at all; on prod (Sprint 6, OD-1) a
+    // mode OTHER than 'live' is refused outright with 403, and a
+    // mode='live' submission is further gated on HALT/SHADOW
+    // (`_opp_live_check_mode_gates`) — so an accidental click on dev,
+    // or a stale mode value reaching the backend, can't reach Kite.
     const submitCtx = {
       mode: _mode,
       action,
@@ -3137,7 +3197,7 @@
                     class:ot-submit-demo={_isDemo}
                     class:ot-submit-depth-pending={!_isDemo && !draftMode && _depthPending}
                     disabled={_isDemo ? false : (!!validationErr || submitting || _noSymbol || (!draftMode && _depthPending))}
-                    title={_isDemo ? 'Demo mode — click to learn how to enable real orders' : (draftMode ? 'Add leg to payoff chart (no broker order)' : (_depthPending ? 'Waiting for market depth (bid/ask) for this strike' : ''))}
+                    title={_isDemo ? 'Demo mode — click to learn how to enable real orders' : (_mode === 'halt' ? 'Live trading halted' : (draftMode ? 'Add leg to payoff chart (no broker order)' : (_depthPending ? 'Waiting for market depth (bid/ask) for this strike' : '')))}
                     onclick={submit}>
               {#if _isDemo}Submit (Demo){:else if submitting}…
               {:else if draftMode}Add to Payoff

@@ -256,7 +256,8 @@ async def _bk_validate_strategy_scope(data: BasketOrderRequest, request: Request
 
 
 def _bk_resolve_effective_mode(
-    client_mode: "str | None", *, paper_trading_mode: bool, shadow_on: bool, is_prod: bool,
+    client_mode: "str | None", *, halt: bool = False,
+    paper_trading_mode: bool, shadow_on: bool, is_prod: bool,
 ) -> str:
     """Resolve `basket_order_handler`'s effective dispatch mode — same
     gate as `/ticket`, PLUS the client's own resolved mode (2026-11-05
@@ -279,17 +280,97 @@ def _bk_resolve_effective_mode(
     unsafe to mirror exactly here, since a basket's `eff_mode` is
     resolved once for the whole request rather than per-order.
 
-    Precedence: shadow > paper_trading_mode > non-prod branch >
-    client-requested-non-live > LIVE.
+    Sprint 5 (execution-mode rework) — `halt` is the prod kill switch
+    (`execution.halt_live_trading`). Unlike paper_trading_mode (and,
+    through Sprint 7, shadow), which degrade a basket to a non-live
+    dispatch mode, HALT refuses the WHOLE basket outright (HTTPException
+    403) rather than resolving any leg to paper — a basket groups
+    several legs/accounts into one request, and a halt must block all
+    of them, not silently route some of them to paper while the
+    operator believes nothing was placed. Checked first, before every
+    other precedence rule below, and only when `is_prod` is also true
+    (halt has no meaning on dev).
+
+    Precedence: HALT (raises) > explicit client-requested LIVE on dev
+    (raises, audit-1/F5) > shadow > paper_trading_mode > non-prod
+    branch > client-requested-non-live > LIVE, followed by the
+    Sprint 6 (D1/OD-1) prod-live-only gate below.
+
+    Sprint 8 — `shadow_on` is now computed by the CALLER
+    (`basket_order_handler`) as `shadow_mode and not is_prod`, so it can
+    only ever be True when `is_prod` is False here. This function's own
+    `if shadow_on: resolved = "shadow"` branch is unchanged — it simply
+    never fires with `is_prod=True` as an input anymore, so the Sprint 6
+    prod-live-only gate below never sees a `resolved == "shadow"` value
+    to reject. Shadow moved from prod-only (Sprint 4/5) to dev-only,
+    since prod has no non-live destination left at all as of Sprint
+    6/7 — see `orders_basket.py`'s own `_shadow_on` computation for the
+    full rationale.
+
+    Sprint 6 (D1/OD-1) — prod is live-only. Every branch above except
+    the final `return "live"` describes a reason this basket would have
+    been degraded to a PAPER dispatch (or, through Sprint 7, SHADOW) —
+    both retired from prod. So once the ordinary precedence above has
+    picked a `resolved` value, a SECOND check rejects the WHOLE basket
+    outright whenever `is_prod` is true and `resolved != "live"` —
+    mirroring the halt check's own "reject outright, never silently
+    degrade a multi-leg request" shape, and `/ticket`'s OD-1 rule for
+    the single-order path. This also means a stale
+    `paper_trading_mode=true` setting row left over from before Sprint 6
+    deployed can no longer silently route a prod basket to paper — it
+    403s instead (see `paper.py`'s one-shot live-only migration for the
+    matching AGENT-dispatch-side safety net). A stale `shadow_mode=true`
+    row has no effect on prod at all as of Sprint 8 — the caller never
+    passes `shadow_on=True` when `is_prod=True`, so this branch cannot
+    even see it. Dev is completely unaffected by this gate: `is_prod` is
+    false there, so this check never fires.
     """
+    if halt and is_prod:
+        raise HTTPException(status_code=403,
+            detail="LIVE halted — HALT switch is ON")
     _client_mode = (client_mode or "").strip().lower()
+    # audit-1/F5 fix — an EXPLICIT client-requested `mode="live"` on dev
+    # must refuse outright, the exact same outcome `/ticket`'s own
+    # `_opp_live_check_mode_gates()` already gives (`"LIVE mode is
+    # disabled on non-prod branches; use PAPER on dev."`, HTTP 403).
+    # Before this fix, dev had no live-refusal branch at all here: the
+    # very next `elif (not is_prod) or paper_trading_mode` line resolves
+    # to "paper" unconditionally on dev regardless of what `client_mode`
+    # asked for, so a basket explicitly requesting `mode="live"` on dev
+    # silently degraded to a paper dispatch instead of being refused —
+    # the operator believed LIVE was attempted (or blocked) when it was
+    # actually quietly routed to paper. Checked ahead of `shadow_on` on
+    # purpose, mirroring `/ticket`'s own unconditional dev-only refusal
+    # (`_opp_live_check_mode_gates`'s `if not is_prod_branch(): raise`
+    # runs before that function ever looks at shadow/paper_trading_mode
+    # at all) — an explicit live request refuses the same way regardless
+    # of whether a shadow session happens to be active. A basket that
+    # does NOT explicitly ask for "live" (the ordinary case — `data.mode`
+    # defaults to `None`) is completely unaffected: `_client_mode` is
+    # `""` then, so this check never fires and `shadow_on`/`paper_
+    # trading_mode` resolve exactly as before.
+    if _client_mode == "live" and not is_prod:
+        raise HTTPException(
+            status_code=403,
+            detail="LIVE mode is disabled on non-prod branches; use PAPER on dev.",
+        )
     if shadow_on:
-        return "shadow"
-    if (not is_prod) or paper_trading_mode:
-        return "paper"
-    if _client_mode and _client_mode != "live":
-        return "paper"
-    return "live"
+        resolved = "shadow"
+    elif (not is_prod) or paper_trading_mode:
+        resolved = "paper"
+    elif _client_mode and _client_mode != "live":
+        resolved = "paper"
+    else:
+        resolved = "live"
+    if is_prod and resolved != "live":
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Non-live baskets are not available on prod — paper/"
+                "shadow trading runs on dev only."
+            ),
+        )
+    return resolved
 
 
 async def basket_order_handler(
@@ -307,17 +388,28 @@ async def basket_order_handler(
         server-side).
       - PAPER mode: each leg is persisted as an AlgoOrder and registered
         with the prod paper engine.
-      - SHADOW mode: logs the Kite payload + computes basket_margin
-        without executing.
+      - SHADOW mode (dev only, Sprint 8): logs the Kite payload and
+        persists an AlgoOrder row (`engine='shadow'`) without ever
+        calling the broker. (This line previously claimed the branch
+        "computes basket_margin" too — it never has; that computation
+        lives entirely in the separate `POST /orders/basket/margin`
+        route, `basket_margin_handler`, not in this dispatch loop.)
 
     Demo → 403 (consistent with /ticket).
-    Non-prod branch + mode=live → 403.
+    Non-prod branch + mode=live → 403 (audit-1/F5 fix, 2026-12 — this
+    line used to describe the INTENDED behavior only; before the fix,
+    `_bk_resolve_effective_mode()` had no dev-side live-refusal branch
+    at all and silently degraded an explicit `mode="live"` basket on
+    dev to a paper dispatch instead of refusing it, same outcome
+    `/ticket` already had. See that function's own docstring for the
+    exact fix).
     paper_trading_mode=ON + mode=live → 403.
     """
     from backend.api.database import async_session as _async_session2
     from backend.api.models import AlgoOrder as _AlgoOrder2
+    from backend.api.routes.execution import get_current_history_id as _get_current_history_id
     from backend.shared.helpers.utils import is_prod_branch
-    from backend.shared.helpers.settings import get_bool as _get_bool
+    from backend.shared.helpers.settings import get_bool as _get_bool, get_bool_fresh as _get_bool_fresh
     from backend.api.cache import invalidate
 
     if getattr(request.state, "is_demo", False):
@@ -338,12 +430,24 @@ async def basket_order_handler(
     # Resolve effective mode — see `_bk_resolve_effective_mode`'s own
     # docstring for the full rationale (2026-11-05 CRITICAL money-safety
     # audit fix: `data.mode` is new, and is the only thing that lets this
-    # handler see the client's navbar state at all).
+    # handler see the client's navbar state at all; Sprint 5 2026-12
+    # adds the `halt` kill-switch check, which rejects the WHOLE basket
+    # rather than degrading it to paper — see that function's docstring).
+    _is_prod = is_prod_branch()
+    _halt = await _get_bool_fresh("execution.halt_live_trading", False)
     _ptm = _get_bool("execution.paper_trading_mode", False)
     _shadow = _get_bool("execution.shadow_mode", False)
-    _shadow_on = _shadow and is_prod_branch()
+    # Sprint 8 — shadow flips from prod-only to dev-only (prod has no
+    # non-live destination left at all as of Sprint 6/7; see
+    # `_bk_resolve_effective_mode`'s own docstring for the full
+    # rationale). `shadow_on` is therefore only ever True on dev now —
+    # a stale `shadow_mode=true` row left over from before this sprint
+    # deployed has zero effect here on prod, same "no silent live
+    # exposure" guarantee the Sprint 6 OD-1 gate below already gives a
+    # stale `paper_trading_mode=true` row.
+    _shadow_on = _shadow and not _is_prod
     eff_mode = _bk_resolve_effective_mode(
-        data.mode, paper_trading_mode=_ptm, shadow_on=_shadow_on, is_prod=is_prod_branch(),
+        data.mode, halt=_halt, paper_trading_mode=_ptm, shadow_on=_shadow_on, is_prod=_is_prod,
     )
 
     eff_target_pct = _resolve_target_pct(data.target_pct)
@@ -814,6 +918,9 @@ async def basket_order_handler(
                         product=(leg.product or "NRML"),
                         source="basket",
                         detail=f"[SHADOW-BASKET] leg {i} tag={basket_id}",
+                        # Sprint 22a — session_id stamped from the current
+                        # non-live-session accessor.
+                        session_id=_get_current_history_id(),
                     )
                     _s.add(_r)
                     await _s.commit()
@@ -845,6 +952,9 @@ async def basket_order_handler(
                         product=(leg.product or "NRML"),
                         source="basket",
                         detail=_detail,
+                        # Sprint 22a — session_id stamped from the current
+                        # non-live-session accessor.
+                        session_id=_get_current_history_id(),
                     )
                     _s.add(_r)
                     await _s.commit()

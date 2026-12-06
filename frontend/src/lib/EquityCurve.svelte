@@ -16,15 +16,52 @@
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import ChartPopup from '$lib/ChartPopup.svelte';
+  import {
+    buildIndexSamples, indexXDomain, valueYDomain, buildLinePath,
+    buildFilledAreaPath, buildYTicksFromDomain, buildIndexXLabels,
+    nearestIndexSample,
+  } from '$lib/data/equityCurveGeom.js';
 
   /** @type {{
-   *   ticks?:      Array<{ts: string, pnl: number}>,
-   *   height?:     number,
-   *   title?:      string,
-   *   scrubbedTs?: string | null,
+   *   ticks?:          Array<{ts: string, pnl: number}>,
+   *   height?:         number,
+   *   title?:          string,
+   *   scrubbedTs?:     string | null,
+   *   points?:         Array<[number, number]> | null,
+   *   benchmarkPoints?: Array<[number, number]> | null,
    * }} */
   const { ticks = [], height = 180, title = 'Equity curve',
-          scrubbedTs = null } = $props();
+          scrubbedTs = null, points = null, benchmarkPoints = null } = $props();
+
+  // Sprint 29 — SessionsList.svelte's completed-session equity curve
+  // comes as [tick_index, value] pairs (no real timestamp — the
+  // backend's `compute_session_summary()` downsamples a tick-INDEXED
+  // series, not a wall-clock one; see mode_session_summary.py). `points`
+  // is the alternate data source for that shape: when non-null
+  // (including `[]` — a session with zero recorded ticks, a real,
+  // confirmed answer, not "no data yet"), every derived value below
+  // branches to read from it instead of `ticks`. When `points` stays
+  // null (every existing caller — SimulatorPanel's live, in-progress
+  // run), each derived below falls through to its ORIGINAL, untouched
+  // `ticks`-based code — see equityCurvePointsMode.test.js for the
+  // byte-for-byte regression pin on that fallback.
+  const _ptSamples = $derived.by(() => buildIndexSamples(points));
+  const _hasData = $derived(points != null ? _ptSamples.length > 0 : ticks.length > 0);
+
+  // Sprint 30 — optional buy-and-hold benchmark overlay, SAME [tick_index,
+  // value] shape as `points`, reusing the identical `buildIndexSamples()`/
+  // `buildLinePath()` geometry helpers (no new pure-function math needed —
+  // only the domain union below is new). `null`/`[]` (the default, and
+  // every pre-Sprint-30 caller) means "no benchmark" — `_hasBenchmark` is
+  // false, the domain/line-building below is a complete no-op for this
+  // prop, and every existing `points`-only caller renders byte-identically
+  // to before this sprint (see equityCurveBenchmarkOverlay.test.js).
+  // Strategy-only elements (the fill area, `finalPnl` chip, `_hasData`,
+  // and the hover/crosshair/tooltip) deliberately stay keyed to `points`/
+  // `ticks` ALONE — the benchmark is a second line only, never a second
+  // "did this run make money" headline figure.
+  const _benchSamples = $derived.by(() => buildIndexSamples(benchmarkPoints));
+  const _hasBenchmark = $derived(points != null && _benchSamples.length > 0);
 
   const _pulse = createChartRefreshPulse();
   $effect(() => {
@@ -40,7 +77,17 @@
   const innerH  = $derived(height - PAD_T - PAD_B);
 
   // ── Domains ──────────────────────────────────────────────────────
+  // Sprint 30 — the domain union below only ever fires when a benchmark
+  // is actually present (`_hasBenchmark`); the `points`-only branch is
+  // the exact pre-Sprint-30 call (`indexXDomain(_ptSamples)` /
+  // `valueYDomain(_ptSamples)`), so a `points`-only caller's chart frame
+  // is byte-identical to before this sprint.
   const xDomain = $derived.by(() => {
+    if (points != null) {
+      return _hasBenchmark
+        ? indexXDomain([..._ptSamples, ..._benchSamples])
+        : indexXDomain(_ptSamples);
+    }
     if (!ticks.length) return null;
     const ts = ticks.map((t) => Date.parse(t.ts)).filter(Number.isFinite);
     if (!ts.length) return null;
@@ -53,6 +100,11 @@
   // Pad by 10 % of the range so the top/bottom values don't sit flush
   // against the axis frame.
   const yDomain = $derived.by(() => {
+    if (points != null) {
+      return _hasBenchmark
+        ? valueYDomain([..._ptSamples, ..._benchSamples])
+        : valueYDomain(_ptSamples);
+    }
     if (!ticks.length) return { lo: -1, hi: 1 };
     const pnls = ticks.map((t) => Number(t.pnl) || 0);
     let lo = Math.min(0, ...pnls);
@@ -71,6 +123,7 @@
 
   // ── Line + zero ref ──────────────────────────────────────────────
   const linePath = $derived.by(() => {
+    if (points != null) return buildLinePath(_ptSamples, xOf, yOf);
     if (!ticks.length || !xDomain) return '';
     let d = '';
     for (let i = 0; i < ticks.length; i++) {
@@ -84,11 +137,21 @@
     return d;
   });
 
+  // Sprint 30 — buy-and-hold benchmark line, built with the SAME
+  // `buildLinePath()` helper the strategy's own `points` branch already
+  // uses (no new geometry function needed). Empty string (no path drawn)
+  // whenever there's no benchmark to show.
+  const benchLinePath = $derived.by(() => {
+    if (!_hasBenchmark) return '';
+    return buildLinePath(_benchSamples, xOf, yOf);
+  });
+
   // Fill polygon — area between the line and zero (green above,
   // red below). Two paths so each side gets its own fill colour.
   // Both polygons are clipped at y=yOf(0) so the operator sees a
   // sharp transition where P&L crosses zero.
   const filledArea = $derived.by(() => {
+    if (points != null) return buildFilledAreaPath(_ptSamples, xOf, yOf);
     if (!ticks.length || !xDomain) return '';
     let d = '';
     for (let i = 0; i < ticks.length; i++) {
@@ -107,6 +170,7 @@
 
   // ── Y-axis ticks (5 evenly spaced) + 0 always included ───────────
   const yTicks = $derived.by(() => {
+    if (points != null) return buildYTicksFromDomain(yDomain, _ptSamples.length > 0);
     if (!ticks.length) return [];
     const out = [];
     const step = (yDomain.hi - yDomain.lo) / 4;
@@ -119,6 +183,7 @@
   // ── X-axis labels (4 evenly spaced HH:MM:SS) ─────────────────────
   const xLabels = $derived.by(() => {
     if (!xDomain) return [];
+    if (points != null) return buildIndexXLabels(xDomain, xOf);
     const out = [];
     for (let i = 0; i < 4; i++) {
       const t = xDomain.lo + ((xDomain.hi - xDomain.lo) * i) / 3;
@@ -132,9 +197,19 @@
   });
 
   // ── Hover crosshair — find nearest tick to pointer x ─────────────
-  /** @type {{x:number,y:number,ts:string,pnl:number}|null} */
+  /** @type {{x:number,y:number,ts?:string,idx?:number,pnl:number}|null} */
   let hover = $state(null);
   function onPointerMove(/** @type {PointerEvent} */ ev) {
+    if (points != null) {
+      if (!_ptSamples.length || !xDomain) { hover = null; return; }
+      const svg = /** @type {SVGSVGElement} */ (ev.currentTarget);
+      const rect = svg.getBoundingClientRect();
+      const xRel = ((ev.clientX - rect.left) / rect.width) * W;
+      const idxVal = xDomain.lo + ((xRel - PAD_L) / innerW) * (xDomain.hi - xDomain.lo);
+      const best = nearestIndexSample(_ptSamples, idxVal);
+      hover = best ? { x: xOf(best.idx), y: yOf(best.pnl), idx: best.idx, pnl: best.pnl } : null;
+      return;
+    }
     if (!ticks.length || !xDomain) { hover = null; return; }
     const svg = /** @type {SVGSVGElement} */ (ev.currentTarget);
     const rect = svg.getBoundingClientRect();
@@ -151,10 +226,19 @@
   }
   function onPointerLeave() { hover = null; }
 
+  // Sprint 29 — hover label text; branches once here instead of inline
+  // in the template, since the two modes have no shared timestamp to
+  // format ("Tick N" vs. an HH:MM:SS slice of a real ISO string).
+  const _hoverLabel = $derived.by(() => {
+    if (!hover) return '';
+    if (points != null) return `Tick ${hover.idx}`;
+    return (hover.ts || '').slice(11, 19);
+  });
+
   // ── Final P&L value for the header chip ──────────────────────────
-  const finalPnl = $derived(ticks.length
-    ? Number(ticks[ticks.length - 1].pnl) || 0
-    : 0);
+  const finalPnl = $derived(points != null
+    ? (_ptSamples.length ? Number(_ptSamples[_ptSamples.length - 1].pnl) || 0 : 0)
+    : (ticks.length ? Number(ticks[ticks.length - 1].pnl) || 0 : 0));
   const pnlClass = $derived(
     finalPnl > 0 ? 'eq-final-up'
     : finalPnl < 0 ? 'eq-final-down' : 'eq-final-flat'
@@ -166,15 +250,23 @@
     {#if title}
       <div class="eq-header">{title}</div>
     {/if}
-    {#if ticks.length}
+    {#if _hasData}
       <span class="eq-final {pnlClass}">
         {finalPnl >= 0 ? '+' : ''}₹{priceFmt(finalPnl)}
       </span>
     {/if}
   </div>
 
-  {#if !ticks.length}
-    <div class="eq-empty">No P&amp;L history yet. Start the sim to populate.</div>
+  {#if !_hasData}
+    <!-- Sprint 29 — the `points` path needs its own empty-state copy: a
+         completed session with a genuinely empty equity_curve ([]) is a
+         real, confirmed answer ("no ticks were recorded"), distinct
+         from the live-sim "hasn't started yet" case below. -->
+    <div class="eq-empty">
+      {points != null
+        ? 'No tick data recorded for this session.'
+        : 'No P&L history yet. Start the sim to populate.'}
+    </div>
   {:else}
     <div class="cp-frame">
     <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none"
@@ -224,6 +316,20 @@
             stroke-linejoin="round" stroke-linecap="round"
             class="data-path"/>
 
+      <!-- Sprint 30 — buy-and-hold benchmark overlay. Deliberately NOT
+           amber/dashed (the scrubber anchor just below already uses
+           amber dashed, and the strategy line above is solid amber) —
+           a distinct hue (cyan, `--algo-cyan`) keeps the two lines
+           unambiguous at a glance. Own `eq-benchmark-path` class so a
+           Playwright spec can assert the distinct stroke/dash. -->
+      {#if _hasBenchmark}
+        <path d={benchLinePath} fill="none"
+              stroke="var(--algo-cyan)" stroke-width="1.6"
+              stroke-dasharray="6 3"
+              stroke-linejoin="round" stroke-linecap="round"
+              class="eq-benchmark-path"/>
+      {/if}
+
       <!-- Replay-scrubber anchor (shared across all Lab charts via
            the scrubbedTs prop). When set and not over-ridden by a
            live hover, draws a vertical amber dashed line at the
@@ -253,7 +359,7 @@
     </svg>
     {#if hover}
       <ChartPopup x={hover?.x} y={hover?.y} viewW={W} viewH={height}>
-        <div class="chart-tooltip-ts">{hover?.ts?.slice(11, 19)}</div>
+        <div class="chart-tooltip-ts">{_hoverLabel}</div>
         <div class="chart-tooltip-row">
           <span class="chart-tooltip-value" class:up={(hover?.pnl ?? 0) >= 0} class:down={(hover?.pnl ?? 0) < 0}>
             {(hover?.pnl ?? 0) >= 0 ? '+' : ''}₹{priceFmt(hover?.pnl)}
@@ -262,6 +368,22 @@
       </ChartPopup>
     {/if}
     </div>
+    {#if _hasBenchmark}
+      <!-- Sprint 30 — legend, same swatch+label convention
+           MultiPriceChart.svelte's `.mpc-legend` already uses (Svelte
+           scopes styles per component, so these are this component's
+           own `eq-legend*` classes, not a shared import). -->
+      <div class="eq-legend">
+        <span class="eq-legend-row">
+          <span class="eq-swatch eq-swatch-strategy"></span>
+          Strategy
+        </span>
+        <span class="eq-legend-row">
+          <span class="eq-swatch eq-swatch-benchmark"></span>
+          Buy &amp; Hold
+        </span>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -311,5 +433,40 @@
     font-size: var(--fs-sm);
     text-align: center;
     padding: 1.2rem 0;
+  }
+
+  /* Sprint 30 — benchmark legend. Same swatch+label shape as
+     MultiPriceChart.svelte's `.mpc-legend`/`.mpc-legend-row`/
+     `.mpc-swatch`, scoped locally since Svelte styles don't cross
+     component boundaries. */
+  .eq-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem 1rem;
+    margin-top: 0.4rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--algo-amber-border-soft);
+  }
+  .eq-legend-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-family: var(--font-numeric);
+    font-size: var(--fs-xs);
+    color: var(--algo-muted);
+  }
+  .eq-swatch {
+    display: inline-block;
+    width: 14px;
+    height: 0;
+    border-top: 2px solid;
+  }
+  .eq-swatch-strategy {
+    border-top-color: #fbbf24;
+    border-top-style: solid;
+  }
+  .eq-swatch-benchmark {
+    border-top-color: var(--algo-cyan);
+    border-top-style: dashed;
   }
 </style>

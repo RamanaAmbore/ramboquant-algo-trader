@@ -12,6 +12,12 @@ Covers:
   - _sim_paper_trade: mode-1 dispatcher
   - _replay_paper_trade: mode-4 informational writer
   - _shadow_trade: mode-5 shadow writer
+
+  Sprint 26 additions:
+  - _replay_volume_check: liquidity sanity check vs. candle volume
+  - _replay_resolve_fill_price: bid/ask slippage + limit-threshold model
+  - _replay_resolve_status_and_price: fallback/skip resolution
+  - _replay_paper_trade: now wired to the above (slippage + volume gate)
 """
 
 import pytest
@@ -759,6 +765,474 @@ async def test_replay_paper_trade_db_error():
         await _replay_paper_trade(agent, "place_order", params, context)
 
     mock_logger.error.assert_called_once()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Sprint 26 — replay slippage model + volume sanity check
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _make_replay_driver_with_candle(symbol: str, close: float, volume=0,
+                                     spread_pct: float = 0.10, omit_volume: bool = False):
+    """Build a bare driver stand-in exposing `_quote_source` wired to a
+    real `HistoricalQuoteSource` with one candle loaded for `symbol` —
+    the same construction `test_sim_replay_prod_refusal.py` already
+    uses for `ReplayDriver._quote_source`."""
+    from backend.api.algo.quote.historical import HistoricalQuoteSource
+
+    quote_source = HistoricalQuoteSource(spread_pct=spread_pct)
+    candle = {"close": close}
+    if not omit_volume:
+        candle["volume"] = volume
+    quote_source.set_candles({symbol: candle})
+    driver = MagicMock()
+    driver._quote_source = quote_source
+    return driver
+
+
+def _replay_mock_session_capturing():
+    """Returns (mock_session, captured_dict, capture_fn) — `capture_fn`
+    is passed as `AlgoOrder`'s `side_effect` so every kwarg the writer
+    passes lands in `captured_dict`."""
+    captured: dict = {}
+    mock_row = MagicMock()
+    mock_session = AsyncMock()
+    entered = MagicMock()
+    entered.add = MagicMock()
+    entered.commit = AsyncMock()
+    mock_session.__aenter__.return_value = entered
+
+    def _capture_order(*args, **kwargs):
+        captured.update(kwargs)
+        return mock_row
+
+    return mock_session, captured, _capture_order
+
+
+def _replay_agent():
+    agent = MagicMock()
+    agent.slug = "replay-test-agent"
+    agent.id = 1
+    return agent
+
+
+class TestReplaySlippageModel:
+    """`_replay_paper_trade()` fills against the active replay's own
+    `HistoricalQuoteSource` (BUY -> ask, SELL -> bid) — the identical
+    convention `PaperTradeEngine._paper_step_single_order()` /
+    `_paper_is_fillable()` already use for sim/paper/live fills — instead
+    of echoing the agent's raw requested price verbatim, or recording no
+    price at all for a market order."""
+
+    @pytest.mark.asyncio
+    async def test_buy_fills_at_ask_not_mid_or_bid(self):
+        """spread_pct=0.10 → half_spread=0.0005 → ask = 100 * 1.0005 =
+        100.05. A market BUY (no `price` param) must fill at the ASK,
+        proving real slippage is applied, not the raw candle mid."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle("NIFTY25JULFUT", close=100.0, volume=100000)
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 1,
+                  "side": "BUY", "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "FILLED"
+        assert captured["initial_price"] == pytest.approx(100.05)
+        assert captured["initial_price"] != pytest.approx(100.0)  # proves slippage, not mid
+
+    @pytest.mark.asyncio
+    async def test_sell_fills_at_bid_not_mid_or_ask(self):
+        """Mirror of the BUY case: a market SELL must fill at the BID
+        (99.95), the adverse side for a seller."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle("NIFTY25JULFUT", close=100.0, volume=100000)
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 1,
+                  "side": "SELL", "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "FILLED"
+        assert captured["initial_price"] == pytest.approx(99.95)
+        assert captured["initial_price"] != pytest.approx(100.0)
+
+    @pytest.mark.asyncio
+    async def test_market_order_gets_a_real_fill_price_never_none(self):
+        """Pre-Sprint-26 bug: a market order (no `price` param) recorded
+        `initial_price=None` unconditionally. With a candle loaded, it
+        must now record a real, non-None price."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle("NIFTY25JULFUT", close=250.0, volume=5000)
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 1,
+                  "side": "BUY", "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["initial_price"] is not None
+        assert captured["status"] == "FILLED"
+
+    @pytest.mark.asyncio
+    async def test_zero_spread_reproduces_exact_candle_close(self):
+        """spread_pct=0 is a regression guard: with slippage configured
+        off, the realised fill must equal the historical candle's close
+        exactly — proving the realism model changes nothing when
+        disabled, per the plan's explicit requirement."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle(
+            "NIFTY25JULFUT", close=100.0, volume=100000, spread_pct=0.0,
+        )
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 1,
+                  "side": "BUY", "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["initial_price"] == pytest.approx(100.0)
+        assert captured["status"] == "FILLED"
+
+    @pytest.mark.asyncio
+    async def test_limit_order_never_fills_worse_than_its_own_limit(self):
+        """BUY limit=100.0 with ask=100.05 (spread 0.10%) is NOT
+        marketable — the limit is a threshold, never crossed, so this
+        must land UNFILLED (no chase lifecycle in replay to re-quote and
+        wait), never forced through at an adverse slipped price."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle("NIFTY25JULFUT", close=100.0, volume=100000)
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 1,
+                  "side": "BUY", "price": 100.0, "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "UNFILLED"
+        assert captured["initial_price"] == pytest.approx(100.0)
+
+    @pytest.mark.asyncio
+    async def test_limit_order_fills_at_quote_never_above_its_own_limit(self):
+        """BUY limit=100.10 is marketable (ask=100.05 <= limit) — fills
+        at the real quote (100.05), which is itself <= the limit. Proves
+        the cap: the realised fill can never exceed the limit price."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle("NIFTY25JULFUT", close=100.0, volume=100000)
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 1,
+                  "side": "BUY", "price": 100.10, "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "FILLED"
+        assert captured["initial_price"] == pytest.approx(100.05)
+        assert captured["initial_price"] <= 100.10
+
+    @pytest.mark.asyncio
+    async def test_no_candle_falls_back_to_requested_price(self):
+        """No candle loaded for this symbol/tick (quote source returns
+        (None, None)), but the agent gave an explicit `price` — fall
+        back to it rather than skip or fabricate a different number."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = MagicMock()
+        driver._quote_source = None  # no active replay / no candle
+        agent = _replay_agent()
+        params = {"symbol": "UNKNOWNSYM", "account": "REPLAY", "quantity": 1,
+                  "side": "BUY", "price": 55.0, "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "FILLED"
+        assert captured["initial_price"] == pytest.approx(55.0)
+
+    @pytest.mark.asyncio
+    async def test_sell_limit_met_fills_at_bid(self):
+        """SELL limit=99.90 with bid=99.95 (spread 0.10%) IS marketable
+        (bid >= limit) — fills at the real bid, never a different
+        number, and the realised fill is >= the limit (a seller's own
+        cap direction)."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle("NIFTY25JULFUT", close=100.0, volume=100000)
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 1,
+                  "side": "SELL", "price": 99.90, "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "FILLED"
+        assert captured["initial_price"] == pytest.approx(99.95)
+        assert captured["initial_price"] >= 99.90
+
+    @pytest.mark.asyncio
+    async def test_sell_limit_unmet_lands_unfilled(self):
+        """SELL limit=100.0 with bid=99.95 is NOT marketable (bid < limit)
+        — must land UNFILLED, never forced through below the limit."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle("NIFTY25JULFUT", close=100.0, volume=100000)
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 1,
+                  "side": "SELL", "price": 100.0, "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "UNFILLED"
+        assert captured["initial_price"] == pytest.approx(100.0)
+
+    @pytest.mark.asyncio
+    async def test_no_candle_and_no_price_skips_with_log_never_fabricates(self):
+        """No candle AND no requested price — nothing to anchor a fill
+        to. Must skip entirely (no AlgoOrder row written) with a clear
+        warning log, never fabricate a price."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = MagicMock()
+        driver._quote_source = None
+        agent = _replay_agent()
+        params = {"symbol": "UNKNOWNSYM", "account": "REPLAY", "quantity": 1,
+                  "side": "BUY", "exchange": "NFO"}  # no price
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.algo.actions_sim.logger") as mock_logger, \
+             patch("backend.api.models.AlgoOrder") as mock_order_class:
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        mock_order_class.assert_not_called()
+        mock_logger.warning.assert_called_once()
+        assert "skipped" in mock_logger.warning.call_args[0][0]
+
+    def test_active_quote_source_swallows_get_replay_driver_exception(self):
+        """If `get_replay_driver()` itself raises (e.g. mid-teardown), the
+        helper degrades to 'no quote source' rather than propagating —
+        a diagnostic plumbing failure must never abort an agent's whole
+        action dispatch."""
+        from backend.api.algo.actions_sim import _replay_active_quote_source
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver",
+                    side_effect=RuntimeError("boom")):
+            assert _replay_active_quote_source() is None
+
+    def test_quote_for_swallows_bid_ask_for_order_exception(self):
+        """If the quote source's own `bid_ask_for_order()` raises, the
+        helper degrades to (None, None) — the same 'no quote this tick'
+        signal as a genuine cache miss, never a propagated exception."""
+        from backend.api.algo.actions_sim import _replay_quote_for
+
+        driver = MagicMock()
+        driver._quote_source = MagicMock()
+        driver._quote_source.bid_ask_for_order.side_effect = RuntimeError("boom")
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver):
+            assert _replay_quote_for("NIFTY25JULFUT") == (None, None)
+
+
+class TestReplayVolumeSanityCheck:
+    """`_replay_paper_trade()` rejects a fill whose `qty` is an
+    unrealistic share of the current candle's own traded volume (the
+    `_REPLAY_MAX_VOLUME_PARTICIPATION = 0.10` cap)."""
+
+    @pytest.mark.asyncio
+    async def test_realistic_qty_fills_normally(self):
+        """qty=50 vs. candle volume=1000 (5%) is well under the 10% cap
+        — regression: a normal-sized order still fills."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle(
+            "NIFTY25JULFUT", close=100.0, volume=1000, spread_pct=0.0,
+        )
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 50,
+                  "side": "BUY", "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "FILLED"
+        assert captured["initial_price"] == pytest.approx(100.0)
+
+    @pytest.mark.asyncio
+    async def test_unrealistic_qty_is_rejected_not_fabricated_or_partial(self):
+        """qty=200 vs. candle volume=1000 (20%) exceeds the 10% cap —
+        rejected outright (no partial-fill bookkeeping in this
+        no-lifecycle model), with no price recorded."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle(
+            "NIFTY25JULFUT", close=100.0, volume=1000, spread_pct=0.0,
+        )
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 200,
+                  "side": "BUY", "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn):
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "REJECTED"
+        assert captured["initial_price"] is None
+        assert captured["quantity"] == 200  # the full requested qty, not a cap-fraction
+
+    @pytest.mark.asyncio
+    async def test_volume_unavailable_skips_check_never_fabricates_a_volume(self):
+        """Candle has no `volume` field at all (can genuinely happen for
+        a thin MCX contract / partial feed) — the sanity check must be
+        skipped (never substitute a fabricated volume), logged, and the
+        fill proceeds normally even for a qty that would otherwise be
+        flagged as unrealistic against some assumed volume."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle(
+            "NIFTY25JULFUT", close=100.0, spread_pct=0.0, omit_volume=True,
+        )
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 100000,
+                  "side": "BUY", "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn), \
+             patch("backend.api.algo.actions_sim.logger") as mock_logger:
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "FILLED"
+        assert captured["initial_price"] == pytest.approx(100.0)
+        # "volume unavailable" is logged at INFO — never silently passed.
+        assert mock_logger.info.called
+        assert any("volume unavailable" in str(c) for c in mock_logger.info.call_args_list)
+
+    @pytest.mark.asyncio
+    async def test_zero_qty_action_skips_volume_check_entirely(self):
+        """A non-sizing action (e.g. cancel_order with qty=0) must never
+        be rejected by the volume gate — there's nothing to check."""
+        from backend.api.algo.actions_sim import _replay_volume_check
+
+        ok, note = _replay_volume_check("NIFTY25JULFUT", 0)
+        assert ok is True
+        assert note == ""
+
+    @pytest.mark.asyncio
+    async def test_explicit_zero_volume_is_treated_as_unavailable_not_rejected(self):
+        """Per this sprint's own spec, `volume=None` OR `0` are BOTH
+        "genuinely unavailable" — an explicit `volume=0` candle must take
+        the identical skip-and-log path as a missing `volume` field,
+        never a rejection (a `0` reading is as plausibly a data gap as a
+        genuine zero-trade bar; this check isn't entitled to assume the
+        latter)."""
+        from backend.api.algo.actions_sim import _replay_paper_trade
+
+        driver = _make_replay_driver_with_candle(
+            "NIFTY25JULFUT", close=100.0, volume=0, spread_pct=0.0,
+        )
+        agent = _replay_agent()
+        params = {"symbol": "NIFTY25JULFUT", "account": "REPLAY", "quantity": 500,
+                  "side": "BUY", "exchange": "NFO"}
+
+        mock_session, captured, capture_fn = _replay_mock_session_capturing()
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver), \
+             patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.models.AlgoOrder", side_effect=capture_fn), \
+             patch("backend.api.algo.actions_sim.logger") as mock_logger:
+            await _replay_paper_trade(agent, "place_order", params, {})
+
+        assert captured["status"] == "FILLED"
+        assert captured["initial_price"] == pytest.approx(100.0)
+        assert any("volume unavailable" in str(c) for c in mock_logger.info.call_args_list)
+
+    def test_unparsable_volume_is_treated_as_unavailable(self):
+        """A non-numeric `volume` value (malformed feed data) must
+        degrade to 'unavailable', never raise and never be coerced into
+        a number that could fabricate a result."""
+        from backend.api.algo.actions_sim import _replay_volume_check
+        from backend.api.algo.quote.historical import HistoricalQuoteSource
+
+        quote_source = HistoricalQuoteSource(spread_pct=0.0)
+        quote_source.set_candles({"NIFTY25JULFUT": {"close": 100.0, "volume": "not-a-number"}})
+        driver = MagicMock()
+        driver._quote_source = quote_source
+
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver):
+            ok, note = _replay_volume_check("NIFTY25JULFUT", 99999, "NFO")
+
+        assert ok is True
+        assert "unavailable" in note
+
+    def test_mcx_exchange_skips_check_unverified_units(self):
+        """MCX's historical `volume` unit (lots vs. contracts) is
+        unverified against this module's contracts-denominated `qty` —
+        the check must skip (never silently reject on a possibly
+        mis-scaled ratio) and say so explicitly."""
+        from backend.api.algo.actions_sim import _replay_volume_check
+
+        driver = _make_replay_driver_with_candle(
+            "CRUDEOIL26JANFUT", close=100.0, volume=10, spread_pct=0.0,
+        )
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver):
+            ok, note = _replay_volume_check("CRUDEOIL26JANFUT", 99999, "MCX")
+
+        assert ok is True
+        assert "MCX" in note
+        assert "unverified" in note
+
+    def test_nco_exchange_also_skips_check_unverified_units(self):
+        """Same exclusion applies to NCO (the other lots-denominated
+        commodity exchange named in CLAUDE.md)."""
+        from backend.api.algo.actions_sim import _replay_volume_check
+
+        driver = _make_replay_driver_with_candle(
+            "SOMENCOFUT", close=100.0, volume=10, spread_pct=0.0,
+        )
+        with patch("backend.api.algo.replay.driver.get_replay_driver", return_value=driver):
+            ok, note = _replay_volume_check("SOMENCOFUT", 99999, "NCO")
+
+        assert ok is True
+        assert "NCO" in note
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -413,6 +413,20 @@ export function mergeWatchlistRows(byKey, actLists, ctx) {
  * realised-today carry, Contract A branch, and price_source / is_animating
  * propagation.
  *
+ * `ctx.nonLiveMode` ('paper'|'sim'|null, Sprint 23) — when set, the
+ * `pos` rows are the paper/sim engine's own synthetic book (backend
+ * auto-swap on GET /api/positions while a non-live session is active and
+ * the caller passed no explicit `?mode=`). Live SSE ticks / REST batch
+ * quotes (`snap`/`liveQ`, both keyed on the SAME real tradingsymbol a
+ * genuine position would use) are real market data and must never paint
+ * over the synthetic price — both the LTP overlay (_applyQuoteFields)
+ * and the live lifetime-P&L recompute (posLiveLtp) are skipped, falling
+ * back to the row's own broker-seed fields (`r.last_price`/`r.pnl`)
+ * instead. `row._nonLiveMode` is stamped on each affected row so a
+ * render-time resolver (pulseColumns.js:mkResolveCellLtp) can apply the
+ * SAME guard for that one row without re-threading the flag through
+ * every column.
+ *
  * @param {Record<string, any>} byKey
  * @param {any[]} pos
  * @param {boolean} includePos
@@ -421,12 +435,13 @@ export function mergeWatchlistRows(byKey, actLists, ctx) {
  *   snapOf: (sym: string) => any,
  *   getInst: ((s: string) => any) | null,
  *   baseDayPnlForPosition: (r: any) => number,
+ *   nonLiveMode?: string | null,
  * }} ctx
  */
 export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
   if (includePos === false) return;
   const get = makeRowFactory(byKey);
-  const { snapOf, getInst, baseDayPnlForPosition } = ctx;
+  const { snapOf, getInst, baseDayPnlForPosition, nonLiveMode = null } = ctx;
   for (const r of pos) {
     const exch = r.exchange || 'NFO';
     const sym  = String(r.symbol || r.tradingsymbol || '').toUpperCase();
@@ -543,11 +558,20 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
       row.lot_piece_label = r.lot_piece_label;
     }
     // Market fields — symbolStore first, then contracts quote bag fallback.
-    const snap  = snapOf(sym);
-    const liveQ = cq?.[`${exch}:${sym}`];
+    // Sprint 23: while a non-live session's synthetic book is showing
+    // (ctx.nonLiveMode set), skip the live-tick overlay entirely — `snap`
+    // (SSE) and `liveQ` (REST batch quote bag) are both real market data
+    // keyed on this row's REAL tradingsymbol, which would silently paint
+    // over the fabricated sim/paper price. Stamp the row so a render-time
+    // resolver can apply the identical guard (see mkResolveCellLtp).
+    const snap  = nonLiveMode ? null : snapOf(sym);
+    const liveQ = nonLiveMode ? null : cq?.[`${exch}:${sym}`];
+    if (nonLiveMode) row._nonLiveMode = nonLiveMode;
     const _hadLtp = _applyQuoteFields(row, snap, liveQ);
     if (!_hadLtp && row.ltp == null) {
       // r.last_price is the broker-seed value (ltp_ts=0); valid fallback before first SSE tick
+      // — also the ONLY source for ltp while nonLiveMode is set, since the
+      // branch above never populates snap/liveQ for a synthetic-book row.
       row.ltp = r.last_price ?? null;
     }
     // Fallback to broker prev_close (mirrors mergeHoldingRows' fallback at
@@ -564,6 +588,10 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // Total P&L (lifetime, not Day P&L) still recomputes live from the
     // freshest LTP available — this is a distinct metric from Day P&L and
     // is intentionally still tick-sensitive (matches the "P" lifetime pill).
+    // Sprint 23: `snap`/`liveQ` are already forced null above while
+    // nonLiveMode is set, so posLiveLtp naturally resolves to null and
+    // this recompute falls through to the broker-seed `r.pnl` branch —
+    // no separate nonLiveMode check needed here.
     const _snapLtp   = snap?.ltp;
     const posLiveLtp = (_snapLtp != null && Number(_snapLtp) > 0) ? Number(_snapLtp)
                      : (Number(liveQ?.ltp) > 0 ? Number(liveQ.ltp) : null);

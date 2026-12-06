@@ -42,10 +42,16 @@ cap_in_dev:
   replay:           True   # /api/replay backtest engine (dev default: on)
 
 cap_in_prod:
-  simulator:        True   # /api/simulator market simulator — opt-in via navbar SIM mode.
-                           # Sim writes mode='sim' AlgoOrder rows only; real broker state untouched.
-  replay:           True   # /api/replay backtest engine (prod: on — uses historical data, no risk)
-  shadow:           True   # /api/shadow shadow mode (prod: on — logs without executing)
+  simulator:        False  # /api/simulator market simulator — refused on prod regardless of
+                           # this flag (Sprint 7, D6): backend/api/algo/sim/driver.py:assert_enabled()
+                           # raises on is_prod_branch() before this is even consulted. This flag
+                           # is documentation/belt-and-braces only — do not rely on flipping it
+                           # alone to re-enable the simulator on prod.
+  replay:           False  # /api/replay backtest engine — refused on prod regardless of this
+                           # flag (Sprint 7, D6): backend/api/algo/replay/driver.py:ReplayDriver.start()
+                           # raises on is_prod_branch() before this is even consulted. Replaying
+                           # historical data against real broker/account state on prod IS a risk
+                           # this sprint closes, not "no risk" as a prior comment here claimed.
 
 # `genai_thinking_budget` moved to DB (`genai.thinking_budget`).
 

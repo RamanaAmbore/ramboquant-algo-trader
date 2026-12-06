@@ -883,7 +883,12 @@ async def test_log_channel_entry_logs_via_logger_warning(monkeypatch):
     assert len(captured) == 1
     msg, extra = captured[0]
     assert msg == "ALERT [loss-funds]: Account funds gone negative — cash < 0"
-    assert extra == {"tags": ["agent"], "agent_slug": "loss-funds", "sim_mode": False}
+    # 2026-12-05 replay-seal fix (Sprint 9) — _send_log_channel now also
+    # stamps replay_mode onto extra, mirroring sim_mode.
+    assert extra == {
+        "tags": ["agent"], "agent_slug": "loss-funds",
+        "sim_mode": False, "replay_mode": False,
+    }
     assert "alert_event" not in extra, (
         "must never carry alert_event — would re-match BREACH_AGENT's own "
         "condition on the next log flush and loop forever"
@@ -926,7 +931,10 @@ async def test_log_channel_falls_back_to_title_and_body_without_prebuilt_line(mo
 
     assert sent is True
     assert captured[0][0] == "Some Title — Some Body"
-    assert captured[0][1] == {"tags": ["agent"], "agent_slug": "x", "sim_mode": False}
+    # 2026-12-05 replay-seal fix (Sprint 9) — mirrors sim_mode.
+    assert captured[0][1] == {
+        "tags": ["agent"], "agent_slug": "x", "sim_mode": False, "replay_mode": False,
+    }
 
 
 @pytest.mark.asyncio

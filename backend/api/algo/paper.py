@@ -58,10 +58,27 @@ _CANCEL_SOURCE_LABELS: dict[str, dict[str, str]] = {
         "by":             "sim session stop",
         "status_message": "sim session stopped — order abandoned",
     },
+    # Sprint 11, Bug 4 — mirrors "sim_stop" exactly for ReplayDriver's
+    # own stop()-time finalization (`_finalize_stale_open_orders()` in
+    # backend/api/algo/replay/driver.py).
+    "replay_stop": {
+        "note":           "replay session stopped — order abandoned",
+        "by":             "replay session stop",
+        "status_message": "replay session stopped — order abandoned",
+    },
     "operator": {
         "note":           "operator-initiated cancel",
         "by":             "operator",
         "status_message": "operator cancel",
+    },
+    # Sprint 6 (D1/OD-6) — the one-shot prod live-only cutover migration
+    # (`run_prod_live_only_migration()` below). Distinct from "operator"
+    # so the event/detail text correctly names WHY a row that was never
+    # touched by a human got cancelled.
+    "prod_live_only_migration": {
+        "note":           "prod live-only cutover — stray non-live order cancelled",
+        "by":             "prod live-only migration",
+        "status_message": "cancelled — prod is live-only (Sprint 6); this mode has no live infrastructure on prod",
     },
 }
 
@@ -79,7 +96,7 @@ class PaperTradeEngine:
 
       `quote_source`   — required; supplies bid/ask each tick.
       `label`          — short tag for log lines / detail strings
-                         ("sim" or "paper"). Default "paper".
+                         ("sim", "paper", or "replay"). Default "paper".
       `get_max_attempts` — zero-arg callable returning the chase cap.
                           Default reads `simulator.chase_max_attempts`
                           live so a /admin/settings tweak applies on
@@ -711,17 +728,37 @@ class PaperTradeEngine:
         per-strategy view falls back to AlgoOrder.pnl SUM for
         un-ledgered fills.
 
-        SIM SUPPRESSION (slice 7d). Sim runs are ephemeral — operator
+        NON-LIVE SUPPRESSION (slice 7d, widened Sprint 13 of the
+        execution-mode rework). A real `StrategyLot` row must come
+        only from a genuine broker fill — never a fabricated or
+        mark-to-market-only one. Sim runs are ephemeral (operator
         runs a scenario, the engine fires fills, the simulator clears
-        state on the next /clear call. Writing those fills to the
-        live lot ledger would pollute real per-strategy attribution
-        (a sim "filled" a 100-lot NIFTY SHORT against the operator's
-        actual strategy's open lots). Skip ledger writes when this
-        engine instance is the simulator. Paper + live engines
-        (whose fills DO mean real positions on the broker, even if
-        paper is broker-side mark-to-market) still write through.
+        state on the next /clear call); paper fills are simulated
+        against a live price feed with no broker order ever placed;
+        replay fills are a historical-OHLCV backtest. None of the
+        three represent a real position change on the broker, so all
+        three would pollute real per-strategy attribution the same
+        way a sim fill would (a paper/replay "fill" closing 100 lots
+        of NIFTY against the operator's actual strategy's open live
+        lots). "shadow" is included too, defensively — `ShadowTradeEngine`
+        is a separate class that never calls this method today (it
+        only makes a margin-check call, no fill), so this branch is
+        currently unreachable for that label, but it costs nothing to
+        guard against a future refactor that constructs a
+        `PaperTradeEngine(label="shadow")`.
+
+        No `PaperTradeEngine` instance anywhere in this codebase
+        represents a genuine live fill — there is no `label="live"`
+        instance (confirmed by grep: only "sim", "paper" and "replay"
+        are ever constructed). A real live fill's lot-ledger write
+        happens entirely outside this class, via
+        `orders_postback.py`'s own `_pb_write_ledger_fills()` →
+        `record_fill()` call on a confirmed broker postback/reconcile.
+        As a direct consequence, this method is now a no-op for every
+        current `PaperTradeEngine` caller — that is the intended
+        effect of this change, not a bug.
         """
-        if self._label == "sim":
+        if self._label in ("sim", "paper", "replay", "shadow"):
             return
         strategy_id = order.get("strategy_id")
         if not strategy_id:
@@ -1291,6 +1328,19 @@ def get_prod_paper_engine() -> PaperTradeEngine:
     Note: SimDriver owns a *separate* PaperTradeEngine instance fed by
     SimQuoteSource for the scenario simulator (mode 1).  This singleton
     is the real-data paper engine and is independent of branch.
+
+    Sprint 6 (D1) — on dev this is still exactly what the paragraph
+    above describes (every broker action routes to paper there,
+    unconditionally). On PROD, `actions._resolve_mode()` no longer ever
+    returns `"paper"` — its only outcomes are `"live"`/`"halt"` — so
+    this singleton's own `recover_from_db()`/`tick_loop` keep running
+    on prod (the `on_startup` call site is unchanged, and the name is
+    still accurate: it IS "the real-data paper engine" on whichever
+    branch something still writes to it) but nothing on prod writes a
+    NEW `mode='paper'` row into it any more. See
+    `run_prod_live_only_migration()` below for the one-shot cutover
+    that retires whatever OLD such rows a pre-Sprint-6 prod deploy left
+    behind.
     """
     global _prod_paper_engine
     if _prod_paper_engine is None:
@@ -1300,3 +1350,181 @@ def get_prod_paper_engine() -> PaperTradeEngine:
             label="paper",
         )
     return _prod_paper_engine
+
+
+# ═════════════════════════════════════════════════════════════════════════
+#  Sprint 6 (D1/OD-6) — one-shot prod live-only cutover migration
+# ═════════════════════════════════════════════════════════════════════════
+
+async def _prod_live_only_cancel_stale_open_orders() -> int:
+    """Cancel every OPEN `AlgoOrder` row with `mode IN ('paper','shadow',
+    'sim','replay')` directly via a status-guarded SQL UPDATE.
+
+    Deliberately NOT implemented as "register each row into
+    `get_prod_paper_engine()` then call `cancel_paper_order()`" — that
+    public method only finds a target inside the ENGINE's own in-memory
+    `_open_orders` list, and `recover_from_db()` (the only populator of
+    that list) only ever re-registers `mode='paper'` rows, never
+    shadow/sim/replay. It would also schedule its own DB write as a
+    fire-and-forget `asyncio.create_task`, with no guarantee the write
+    lands before this function's caller proceeds to call
+    `recover_from_db()` right afterward — a genuine race that could let
+    a row this migration is trying to retire get re-queried as still
+    OPEN and re-registered into the live chase loop regardless.
+
+    The `WHERE status='OPEN'` on the UPDATE itself (re-checked at
+    UPDATE time, not just at the earlier SELECT) is the real guard
+    against two concurrent callers (e.g. two `--workers` processes
+    booting at once, or a genuine concurrent fill/cancel racing this
+    migration) ever double-cancelling or clobbering a row that already
+    moved to a different terminal state in between.
+
+    Returns the count of rows actually transitioned (via `RETURNING`,
+    never the earlier SELECT's row count, which could over-report under
+    the exact race this function exists to guard against).
+    """
+    from backend.api.database import async_session
+    from backend.api.models  import AlgoOrder
+    from sqlalchemy          import select, update, and_
+
+    async with async_session() as s:
+        stale_rows = (await s.execute(
+            select(AlgoOrder.id, AlgoOrder.mode).where(and_(
+                AlgoOrder.mode.in_(("paper", "shadow", "sim", "replay")),
+                AlgoOrder.status == "OPEN",
+            ))
+        )).all()
+        if not stale_rows:
+            return 0
+        stale_ids = [r[0] for r in stale_rows]
+        mode_by_id = {r[0]: r[1] for r in stale_rows}
+        result = await s.execute(
+            update(AlgoOrder)
+            .where(and_(
+                AlgoOrder.id.in_(stale_ids),
+                AlgoOrder.status == "OPEN",
+            ))
+            .values(
+                status="CANCELLED",
+                detail=f"[PROD-LIVE-ONLY-MIGRATION] "
+                       f"{_cancel_source_label('prod_live_only_migration', 'status_message')}",
+            )
+            .returning(AlgoOrder.id)
+        )
+        cancelled_ids = [row[0] for row in result.fetchall()]
+        await s.commit()
+
+    if cancelled_ids:
+        from backend.api.algo.order_events import write_event
+        _note = _cancel_source_label("prod_live_only_migration", "note")
+        for oid in cancelled_ids:
+            try:
+                _tag = (mode_by_id.get(oid) or "paper").upper()
+                await write_event(
+                    oid, "cancel", f"[{_tag}] {_note}",
+                    payload={"source": "prod_live_only_migration"},
+                )
+            except Exception as e:
+                logger.warning(
+                    f"[PROD-LIVE-ONLY-MIGRATION] event write failed "
+                    f"(id={oid}): {e}"
+                )
+    return len(cancelled_ids)
+
+
+async def run_prod_live_only_migration() -> dict:
+    """Sprint 6 (D1/OD-6) — one-shot prod boot migration. No-op on dev,
+    and a no-op on every prod boot after the first (guarded by the
+    `task_markers.prod_live_only_migration_done` marker, same DB-backed
+    one-shot pattern `entry_baseline_reconcile.py` uses for its own
+    per-root resume cursors).
+
+    MUST be awaited from `background.py:on_startup` BEFORE
+    `app.state.bg_tasks` is populated with any task — i.e. before any
+    background loop (in particular `get_prod_paper_engine().
+    recover_from_db()`, called a few lines later in the same function)
+    gets a chance to run. `asyncio.create_task()` only SCHEDULES a
+    coroutine; it doesn't run until the caller's own code yields the
+    event loop. Calling this migration before a single task has been
+    created removes the race entirely, rather than trying to out-race
+    an already-scheduled task.
+
+    Two jobs, both scoped to the single deploy transition from "prod
+    still has paper/shadow infrastructure" to "prod is live-only":
+
+      1. **Deploy-transition safety net.** If `execution.
+         paper_trading_mode` or `execution.shadow_mode` is still TRUE in
+         the DB the moment prod boots on the Sprint-6 codebase, every
+         `trade_mode='live'` agent would otherwise SILENTLY start
+         placing real broker orders on its very next fire —
+         `actions._resolve_mode()`'s prod branch no longer reads either
+         flag at all, so a stale `true` that used to mean "force paper"
+         now means NOTHING, and the two-outcome decision falls straight
+         through to `trade_mode`. D1's own constraint is "no
+         intermediate state is less safe than today" — so this forces
+         `execution.halt_live_trading=true` FIRST (closing that window
+         before a single agent cycle can run) and logs CRITICAL, which
+         reaches the operator via the existing ERROR_AGENT catch-all
+         (see CLAUDE.md "CRITICAL alerts match ERROR_AGENT") rather than
+         silently inheriting a now-dead flag's old meaning. The operator
+         clears HALT explicitly from the navbar once they've confirmed
+         it's safe to go live.
+      2. **OD-6 — cancel stray non-live OPEN orders**, via
+         `_prod_live_only_cancel_stale_open_orders()` above.
+
+    Returns `{"forced_halt": bool, "cancelled": int}` for the caller's
+    log line (also useful directly from a test).
+    """
+    from backend.shared.helpers.utils import is_prod_branch
+    if not is_prod_branch():
+        return {"forced_halt": False, "cancelled": 0}
+
+    from backend.shared.helpers.settings import get_bool, get_bool_fresh, set_bool
+
+    if get_bool("task_markers.prod_live_only_migration_done", False):
+        return {"forced_halt": False, "cancelled": 0}
+
+    forced_halt = False
+    try:
+        stale_paper  = await get_bool_fresh("execution.paper_trading_mode", False)
+        stale_shadow = await get_bool_fresh("execution.shadow_mode", False)
+    except Exception as e:
+        logger.warning(f"[PROD-LIVE-ONLY-MIGRATION] legacy-flag read failed: {e}")
+        stale_paper = stale_shadow = False
+
+    if stale_paper or stale_shadow:
+        logger.critical(
+            "[PROD-LIVE-ONLY-MIGRATION] execution.paper_trading_mode="
+            f"{stale_paper} execution.shadow_mode={stale_shadow} still "
+            "TRUE at the Sprint 6 prod live-only cutover — forcing "
+            "execution.halt_live_trading=True so no trade_mode='live' "
+            "agent silently starts placing real orders on this boot. "
+            "Clear HALT explicitly from the navbar once confirmed safe."
+        )
+        await set_bool(
+            "execution.halt_live_trading", True, category="execution",
+            description=(
+                "Forced TRUE by the Sprint 6 prod live-only migration — "
+                "a stale paper_trading_mode/shadow_mode=true was found "
+                "still set at cutover. See "
+                "paper.py:run_prod_live_only_migration()."
+            ),
+        )
+        forced_halt = True
+
+    cancelled = await _prod_live_only_cancel_stale_open_orders()
+
+    await set_bool(
+        "task_markers.prod_live_only_migration_done", True,
+        category="task_markers",
+        description=(
+            "One-shot Sprint 6 migration guard — see "
+            "run_prod_live_only_migration() in paper.py."
+        ),
+    )
+    if forced_halt or cancelled:
+        logger.info(
+            f"[PROD-LIVE-ONLY-MIGRATION] done — forced_halt={forced_halt} "
+            f"cancelled={cancelled} stray non-live OPEN order(s)"
+        )
+    return {"forced_halt": forced_halt, "cancelled": cancelled}

@@ -218,18 +218,21 @@ class TestCircuitBreakerDetailAccountMasking:
     the same way `_ticket_handle_live_place_error` masks its own
     account-bearing text."""
 
-    def test_423_detail_never_leaks_raw_account(self):
+    @pytest.mark.asyncio
+    async def test_423_detail_never_leaks_raw_account(self):
         from backend.api.routes import orders_place as m
 
         with patch("backend.shared.helpers.utils.is_prod_branch",
                     return_value=True), \
              patch("backend.shared.helpers.settings.get_bool",
                    return_value=False), \
+             patch("backend.shared.helpers.settings.get_bool_fresh",
+                   new=AsyncMock(return_value=False)), \
              patch("backend.api.routes.orders_helpers._rejection_count",
                    return_value=99), \
              patch("backend.api.routes.orders_helpers._maybe_send_breaker_alert"):
             with pytest.raises(HTTPException) as exc_info:
-                m._opp_live_check_mode_gates(
+                await m._opp_live_check_mode_gates(
                     _RAW_ACCOUNT, "NIFTY26OCTFUT", "BUY", 50,
                 )
 

@@ -3433,8 +3433,10 @@ async def _task_expiry_check() -> None:
     broker-touching daily check wants this time slot.
 
     SAFETY GATE — prod only. expiry.py → chase.py::_place_order calls
-    broker.place_order() directly with NO paper_trading_mode / branch
-    check, so without this gate dev would race prod to close the same
+    broker.place_order() (via chase_order(), which itself aborts on a
+    non-prod branch — chase.py:3713). This task-level gate additionally
+    stops a non-prod run from running the expiry close path at all.
+    Without it dev would race prod to close the same
     Kite-account positions tomorrow (both environments share
     secrets.yaml::kite_accounts). The bg-expiry task itself runs on
     both, but exits immediately on non-main branches.
@@ -7028,6 +7030,14 @@ async def _task_agent_close_auto_release() -> None:
     it fired. A missing agent row (deleted, or `agent_id` somehow unset)
     also blocks release — fail closed, no agent to check means no
     release.
+
+    F1 Part B fix (audit-1, 2026-12): this loop also hosts a THIRD scan,
+    `_recover_halt_deferred_live_chases_once()` — the retry path for a
+    live chase `recover_live_chases()` deferred at startup because HALT
+    was on. It is hosted here (rather than a brand-new task) because
+    this loop already runs multiple independent recovery scans with
+    separate try/except blocks on the same cadence; see that function's
+    own docstring for the full HALT rationale.
     """
     import asyncio as _asyncio
     from backend.shared.helpers.settings import get_int
@@ -7048,6 +7058,13 @@ async def _task_agent_close_auto_release() -> None:
             await _recover_stuck_open_agent_close_rows()
         except Exception as exc:
             logger.warning("[AUTO-RELEASE] stuck-OPEN recovery iteration failed: %s", exc)
+        # F1 Part B fix (audit-1, 2026-12): third independent scan, same
+        # separate-try/except convention — a failure here must never
+        # block the other two scans above, and vice versa.
+        try:
+            await _recover_halt_deferred_live_chases_once()
+        except Exception as exc:
+            logger.warning("[CHASE-RECOVERY] halt-deferred sweep iteration failed: %s", exc)
 
 
 async def _snapshot_book_symbols(days: int = 7) -> list[tuple[str, str]]:
@@ -9508,6 +9525,89 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
     return already_filled, avg_price
 
 
+# F1 Part B fix (audit-1, 2026-12) — a service restart during HALT must
+# not resume an interrupted live chase's own re-placement cycle (see
+# `recover_live_chases()`'s own docstring below for the full rationale).
+# `recover_live_chases()` itself runs exactly ONCE, at startup, so a row
+# it defers here has no later pass of ITS OWN to retry on — this set is
+# the handoff to `_recover_halt_deferred_live_chases_once()`, which runs
+# on the SAME 30s loop `_task_agent_close_auto_release` already hosts
+# two other recovery scans on. In-process only (same lifetime convention
+# as `_AUTO_RELEASE_FAILED_ALERTED`/`_STUCK_OPEN_RETRIED` above) — a
+# second restart before HALT lifts simply re-derives the same deferred
+# set fresh from the DB query below, so losing this set on a crash is
+# never a correctness problem, only a one-cycle delay.
+_HALT_DEFERRED_LIVE_CHASE_ROWS: set[int] = set()
+
+
+async def _recover_one_live_chase_row(row) -> bool:
+    """Resume a single interrupted live chase for *row* — the per-row
+    body shared by `recover_live_chases()` (the boot-time sweep) and
+    `_recover_halt_deferred_live_chases_once()` (the HALT-deferred retry
+    sweep). Builds a `ChaseConfig` from `_chase_default_cfg()`, threads
+    the row's own `intent`/`exchange`/`product`, reconciles the true
+    already-filled quantity (cancelling any orphaned resting order in
+    the process), and calls `chase_order(..., cfg=cfg, ...)` as a
+    tracked background task.
+
+    Returns True when a `chase_order()` task was actually launched,
+    False when this row was skipped (fill-state unverifiable) or failed
+    to recover. Never raises — a failure here must not abort the rest
+    of either caller's own loop.
+    """
+    from backend.api.algo.chase import chase_order, ChaseConfig, _chase_default_cfg
+    from backend.api.routes.orders_helpers import _LIVE_CHASE_TASKS
+
+    try:
+        cfg: ChaseConfig = _chase_default_cfg()
+        _intent = getattr(row, "intent", None)
+        if _intent is not None:
+            cfg.intent = _intent
+        cfg.exchange = getattr(row, "exchange", None) or cfg.exchange
+        cfg.product  = getattr(row, "product",  None) or cfg.product
+
+        # C4 — reconcile the true fill state (+ cancel any orphaned
+        # resting order) BEFORE restarting the chase, so the first
+        # attempt doesn't size off the full original quantity.
+        _recovered = await _recover_chase_already_filled(row, cfg)
+        if _recovered is None:
+            logger.warning(
+                "[CHASE-RECOVERY] skipping order #%s this cycle — "
+                "live broker state could not be verified", row.id,
+            )
+            return False
+        already_filled, already_filled_price = _recovered
+
+        task = asyncio.create_task(
+            chase_order(
+                algo_order_id=row.id,
+                account=row.account,
+                symbol=row.symbol,
+                transaction_type=row.transaction_type,
+                quantity=row.quantity,
+                cfg=cfg,
+                already_filled=already_filled,
+                already_filled_price=already_filled_price,
+                agent_id=getattr(row, "agent_id", None),
+            ),
+            name=f"bg-chase-recovery-{row.id}",
+        )
+        _LIVE_CHASE_TASKS.add(task)
+        task.add_done_callback(_LIVE_CHASE_TASKS.discard)
+        logger.info(
+            "[CHASE-RECOVERY] restarting chase for order #%s %s "
+            "(already_filled=%s/%s)",
+            row.id, row.symbol, already_filled, row.quantity,
+        )
+        return True
+    except Exception as e:
+        logger.warning(
+            "[CHASE-RECOVERY] failed to restart chase for order #%s: %s",
+            row.id, e,
+        )
+        return False
+
+
 async def recover_live_chases() -> None:
     """Restart chase_order tasks for live AlgoOrder rows that were interrupted
     by a service restart.
@@ -9515,12 +9615,34 @@ async def recover_live_chases() -> None:
     Criteria: status='OPEN', engine='live', next_attempt_at IS NOT NULL,
     and updated_at older than 120 seconds (grace period to avoid restarting
     chases that are still being initialised).
+
+    F1 Part B fix (audit-1, 2026-12) — HALT (`execution.halt_live_trading`)
+    is resolved ONCE for this whole call (never per row — the same
+    "resolve once" discipline `actions.py:execute()` already models for
+    this exact flag), via `is_prod_branch()` + `get_bool_fresh()`, the
+    identical convention `order_release.py`'s two release functions now
+    use for the same flag. When HALT is on, a candidate row is deferred
+    — added to `_HALT_DEFERRED_LIVE_CHASE_ROWS`, no `chase_order()` call
+    at all — rather than resumed: its existing resting broker order (if
+    any) is left completely untouched, since HALT blocks a NEW broker
+    action, never an already-placed one. The per-row resume body itself
+    (build a `ChaseConfig` from `_chase_default_cfg()`, thread `intent`/
+    exchange/product, and call `chase_order(..., cfg=cfg, ...)`) now
+    lives in the shared helper `_recover_one_live_chase_row()` above,
+    reused by the halt-deferred retry sweep below.
+
+    This function runs exactly once, at startup (`on_startup`'s `await
+    recover_live_chases()` after a 3s DB-pool-settle `asyncio.sleep`) —
+    so a row deferred here has no later call of THIS function to retry
+    on. `_recover_halt_deferred_live_chases_once()` is the retry path,
+    hosted on the same 30s loop `_task_agent_close_auto_release` already
+    runs its other two recovery scans on.
     """
     from datetime import datetime, timezone, timedelta
     from sqlalchemy import select
     from backend.api.models import AlgoOrder
-    from backend.api.algo.chase import chase_order, ChaseConfig, _chase_default_cfg
-    from backend.api.routes.orders_helpers import _LIVE_CHASE_TASKS
+    from backend.shared.helpers.utils import is_prod_branch
+    from backend.shared.helpers.settings import get_bool_fresh
 
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=120)
     try:
@@ -9537,53 +9659,94 @@ async def recover_live_chases() -> None:
         logger.warning(f"[CHASE-RECOVERY] DB query failed: {e}")
         return
 
+    halt = is_prod_branch() and await get_bool_fresh("execution.halt_live_trading", False)
+
     for row in rows:
-        try:
-            cfg: ChaseConfig = _chase_default_cfg()
-            _intent = getattr(row, "intent", None)
-            if _intent is not None:
-                cfg.intent = _intent
-            cfg.exchange = getattr(row, "exchange", None) or cfg.exchange
-            cfg.product  = getattr(row, "product",  None) or cfg.product
-
-            # C4 — reconcile the true fill state (+ cancel any orphaned
-            # resting order) BEFORE restarting the chase, so the first
-            # attempt doesn't size off the full original quantity.
-            _recovered = await _recover_chase_already_filled(row, cfg)
-            if _recovered is None:
-                logger.warning(
-                    "[CHASE-RECOVERY] skipping order #%s this cycle — "
-                    "live broker state could not be verified", row.id,
-                )
-                continue
-            already_filled, already_filled_price = _recovered
-
-            task = asyncio.create_task(
-                chase_order(
-                    algo_order_id=row.id,
-                    account=row.account,
-                    symbol=row.symbol,
-                    transaction_type=row.transaction_type,
-                    quantity=row.quantity,
-                    cfg=cfg,
-                    already_filled=already_filled,
-                    already_filled_price=already_filled_price,
-                    agent_id=getattr(row, "agent_id", None),
-                ),
-                name=f"bg-chase-recovery-{row.id}",
-            )
-            _LIVE_CHASE_TASKS.add(task)
-            task.add_done_callback(_LIVE_CHASE_TASKS.discard)
+        if halt:
+            _HALT_DEFERRED_LIVE_CHASE_ROWS.add(row.id)
             logger.info(
-                "[CHASE-RECOVERY] restarting chase for order #%s %s "
-                "(already_filled=%s/%s)",
-                row.id, row.symbol, already_filled, row.quantity,
+                "[HALT] order #%s: chase recovery deferred at startup — "
+                "halt_live_trading is on; its existing resting broker "
+                "order (if any) is untouched, and this row is retried "
+                "once HALT is lifted", row.id,
             )
+            continue
+        await _recover_one_live_chase_row(row)
+
+
+async def _recover_halt_deferred_live_chases_once() -> int:
+    """Retry side of the F1 Part B HALT fix (audit-1): `recover_live_chases()`
+    runs exactly once, at startup — a row it would otherwise have
+    restarted gets deferred into `_HALT_DEFERRED_LIVE_CHASE_ROWS` instead
+    of being permanently abandoned when HALT is on at that moment. This
+    sweep, hosted on the same 30s loop as `_task_agent_close_auto_release`'s
+    other two recovery scans, re-checks HALT and resumes any still-
+    eligible deferred row once it is lifted — the chase equivalent of
+    the auto-release sweep's own "not released yet, retry next pass"
+    contract for a HELD row.
+
+    A deferred row is re-verified fresh from the DB before resuming — it
+    may have been reconciled to a terminal status by `_task_order_poll`
+    or a manual operator action in the meantime, or (defensively, should
+    never happen in practice, since nothing else in this process starts
+    a chase for a row this function itself skipped) already picked up by
+    a genuinely active chase. Either case drops it from the deferred set
+    with no resume attempt, since resuming it would risk a duplicate
+    broker action — the one outcome every recovery path in this module
+    is designed to avoid. A row whose fill-state simply couldn't be
+    verified this pass (the same unverifiable-broker-read case
+    `recover_live_chases()` itself skips) is left in the set and retried
+    next sweep instead, since no broker action was taken either way.
+
+    Returns the number of rows actually resumed this pass.
+    """
+    if not _HALT_DEFERRED_LIVE_CHASE_ROWS:
+        return 0
+
+    from backend.shared.helpers.utils import is_prod_branch
+    from backend.shared.helpers.settings import get_bool_fresh
+    if is_prod_branch() and await get_bool_fresh("execution.halt_live_trading", False):
+        return 0  # still halted — nothing to do yet, try again next sweep
+
+    from sqlalchemy import select as _sel
+    from backend.api.models import AlgoOrder
+    from backend.api.algo.chase import is_chase_active
+
+    resumed = 0
+    for row_id in list(_HALT_DEFERRED_LIVE_CHASE_ROWS):
+        try:
+            async with async_session() as s:
+                row = (await s.execute(
+                    _sel(AlgoOrder).where(AlgoOrder.id == row_id)
+                )).scalar_one_or_none()
+            if row is None or row.status != "OPEN" or row.engine != "live":
+                # Resolved by something else in the meantime (filled,
+                # cancelled, manually reconciled) — no longer eligible.
+                _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
+                continue
+            if is_chase_active(row_id):
+                # Already being managed some other way — never race it.
+                _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
+                continue
+            if await _recover_one_live_chase_row(row):
+                resumed += 1
+                _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
+            # else: fill-state unverifiable this pass (no chase_order()
+            # was launched, so nothing to undo) — left in the set for a
+            # retry next sweep, same "never give up without a reason"
+            # shape as the rest of this fix.
         except Exception as e:
             logger.warning(
-                "[CHASE-RECOVERY] failed to restart chase for order #%s: %s",
-                row.id, e,
+                "[CHASE-RECOVERY] halt-deferred retry failed for order #%s: %s",
+                row_id, e,
             )
+            # Leave it in the set — retried again next sweep.
+    if resumed:
+        logger.info(
+            "[CHASE-RECOVERY] resumed %s halt-deferred chase(s) after HALT lifted",
+            resumed,
+        )
+    return resumed
 
 
 async def _task_broker_issue_daily() -> None:
@@ -10598,6 +10761,21 @@ async def on_startup(app) -> None:
         await _session_guard()
     except Exception as _sg_exc:
         logger.warning("Background: session guard failed (non-fatal) — %s", _sg_exc)
+    # Sprint 6 (D1/OD-6) — one-shot prod live-only cutover migration.
+    # MUST run before a single `asyncio.create_task()` below so nothing
+    # can race it into re-registering a stray non-live row this
+    # migration is retiring (see `run_prod_live_only_migration()`'s own
+    # docstring for why "before `app.state.bg_tasks` exists at all" is
+    # the real guarantee, not merely "before `recover_from_db()`").
+    # No-op on dev and on every prod boot after the first.
+    try:
+        from backend.api.algo.paper import run_prod_live_only_migration
+        await run_prod_live_only_migration()
+    except Exception as _plo_exc:
+        logger.warning(
+            "Background: prod live-only migration failed (non-fatal) — %s",
+            _plo_exc,
+        )
     logger.info("Background: start_persist_flush done, creating tasks")
     app.state.bg_tasks = [
         # One-shot task (hydrate + spawn, returns quickly) — NOT wrapped in

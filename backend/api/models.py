@@ -6,7 +6,7 @@ import secrets as _secrets
 from datetime import date, datetime, time, timezone
 from typing import Optional
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, Time, UniqueConstraint, text
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, Time, UniqueConstraint, text
 from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -700,6 +700,113 @@ class Strategy(Base):
 
 
 # ---------------------------------------------------------------------------
+# Mode session — durable history of every non-live (paper/shadow/sim/replay)
+# execution-mode session. Sprint 22a.
+#
+# Deliberately a NEW, separate table — not an extension of `SimRecording`
+# (below) or `SimIteration` (below). `SimRecording` is an OPT-IN tick/event
+# log for DISPLAY PLAYBACK, written only when `record_mode=True` is passed
+# to `SimDriver.start()`, and consumed by `SimReplayDriver` /
+# `RecordingsPanel.svelte`, both of which expect every row to carry a real,
+# non-trivial `payload`. `SimIteration` is per-iteration metadata for the
+# sim multi-run scheduler, already reused verbatim by
+# `POST /api/simulator/iterations/{slug}/replay` to re-run a past iteration
+# from its own stored `params_json`. Repurposing either table for this
+# sprint's narrower need (one row per session: who, which mode, when it
+# started/ended, closed via four distinct lifecycle paths) would risk an
+# existing reader encountering a payload-less / scenario-less row shape it
+# was never built to expect. A new table keeps this sprint's scope
+# (lifecycle bookkeeping + `AlgoOrder`/`AgentEvent` traceability) fully
+# independent of sim's own replay machinery — explicitly NOT this sprint's
+# job (see the S22b follow-on).
+#
+# One row per `execution.active_session` acquire. Written in
+# `routes/execution.py:acquire_mode_session()` (via `_ams_record_history()`)
+# right after a successful CAS acquire; `ended_at` is stamped on every one
+# of that module's release paths — a normal release, a force takeover
+# displacing the prior holder (`end_reason="force_takeover"`), boot-time
+# stale-session cleanup (`end_reason="stale_boot_cleanup"`), and — for a
+# multi-iteration sim run (`SimDriver.start_run()`) — once for the WHOLE
+# run, never once per iteration.
+# ---------------------------------------------------------------------------
+
+class ModeSession(Base):
+    __tablename__ = "mode_sessions"
+    __table_args__ = (
+        Index("ix_mode_sessions_started_at", "started_at"),
+    )
+
+    id: Mapped[int]         = mapped_column(primary_key=True, autoincrement=True)
+    # sim / replay / paper / shadow — never "live" (live has no session
+    # concept; `acquire_mode_session()` is only ever called for these four).
+    mode: Mapped[str]       = mapped_column(String(8), nullable=False, index=True)
+    owner: Mapped[Optional[str]]      = mapped_column(String(64), nullable=True)
+    owner_role: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    ended_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+    )
+    # 'released' | 'force_takeover' | 'stale_boot_cleanup' | 'patch_race_lost'
+    # | None (still open — no end stamped yet).
+    end_reason: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    # The acquiring process's own `execution.BOOT_ID` — lets a future audit
+    # distinguish "ended by the same process that started it" from "ended by
+    # a DIFFERENT (restarted) process's boot-time stale cleanup".
+    boot_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    # Sprint 22b — the full `SimDriver.start()` / `ReplayDriver.start()`
+    # kwargs this session was launched with (JSON-safe: dates serialized
+    # to ISO strings by the caller before this is populated), so a past
+    # sim/replay session can be re-run later via `POST /api/admin/
+    # execution/sessions/{id}/replay`. Deliberately `None` for paper and
+    # shadow (no scenario/date-range concept to replay — see that
+    # route's own docstring) and for a `start_run()`-driven multi-
+    # iteration run (which already has its own, separate replay
+    # mechanism — `SimIteration.params_json` /
+    # `POST /api/simulator/iterations/{slug}/replay` — this column is
+    # left `None` there on purpose, never a duplicate store). Also
+    # `None` when the acquiring caller's params weren't JSON-safe (see
+    # `_insert_mode_session_history()`'s best-effort guard) — a missing
+    # value here must never block the acquire that already succeeded.
+    #
+    # `JSON().with_variant(JSONB(), "postgresql")`, NOT bare `JSONB` —
+    # every other JSONB column in this file lives on a table this test
+    # suite only ever creates as a hand-rolled sqlite-compatible stand-in
+    # (see `test_agent_template_unification.py`'s own comment on `Agent`,
+    # and the Sprint 22a test file's hand-rolled `settings` table, for
+    # the identical reason). `test_mode_session_history_sprint22a.py`'s
+    # own fixture creates the REAL `ModeSession.__table__` directly via
+    # `Base.metadata.create_all(tables=[ModeSession.__table__, ...])`
+    # against sqlite — bare `postgresql.JSONB` does not compile there
+    # (confirmed: `SQLiteTypeCompiler` has no `visit_JSONB`). The
+    # generic `JSON` variant renders as sqlite's own native `JSON` type
+    # there, and as real `JSONB` on Postgres (the production/migration
+    # target — see `_migrate_mode_sessions_start_params()` in
+    # `database.py`, which still issues a raw-SQL `JSONB` column for an
+    # existing DB).
+    start_params: Mapped[Optional[dict]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=True,
+    )
+    # Sprint 27 — the end-of-run P&L summary (`backend.api.algo.
+    # mode_session_summary.compute_session_summary()`'s own return value:
+    # total_pnl_remaining, total_fees, net_pnl_remaining, hung_positions,
+    # plus mode-specific extras like sim's own `lifespan_exhausted_agents`
+    # / `regime`), stamped at session-close time so a past sim/replay
+    # session's summary is visible after the run ends, not just in a live
+    # response. `None` for a session still open (`ended_at IS NULL`), for
+    # paper/shadow (no run to summarize), and for every pre-Sprint-27 row.
+    #
+    # Same `JSON().with_variant(JSONB(), "postgresql")` pattern as
+    # `start_params` above — NOT bare `JSONB`, for the identical sqlite
+    # test-fixture-compatibility reason documented on that column.
+    summary: Mapped[Optional[dict]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=True,
+    )
+
+
+# ---------------------------------------------------------------------------
 
 # 2026-09-27 audit fix — full terminal-status vocabulary for AlgoOrder.status
 # (informational/query use — e.g. "is this row done, one way or another").
@@ -934,6 +1041,18 @@ class AlgoOrder(Base):
     # AlgoOrder it created. Nullable: only set on MCP-sourced tickets
     # (source="mcp"); every other order path leaves this NULL.
     mcp_request_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
+    # Sprint 22a — which non-live (paper/shadow/sim/replay) `ModeSession`
+    # history row was active, system-wide, at the moment this row was
+    # written. NULL for a live order, a draft, or any row written while no
+    # non-live session was active — including every pre-Sprint-22a row.
+    # `ondelete="SET NULL"` — this table has no delete UI today, but a
+    # future prune of old `mode_sessions` history must never cascade into
+    # deleting the real order rows it merely links back to.
+    session_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("mode_sessions.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
 
     # Sprint E (audit #7) — composite (mode, status) index. The trail-
     # stop poller, OCO pair-watcher, and paper recovery all hit
@@ -1284,11 +1403,13 @@ class Agent(Base):
     # ZONE handling; engine parses "HH:MM" at evaluation time.
     fire_at_time: Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
 
-    # Per-agent trade routing — paper / live. Per-agent override
-    # consulted by actions._resolve_mode AFTER the dev / shadow gates;
-    # default seeded from execution.default_agent_trade_mode at create
-    # time. Keeps the master execution.paper_trading_mode kill-switch
-    # working as a global "force paper" override.
+    # Per-agent trade routing — paper / live. Consulted by
+    # actions._resolve_mode. Prod precedence: HALT > force_paper >
+    # trade_mode (live only when trade_mode == 'live', HALT off, no
+    # force_paper). Dev ignores it: dev resolves to shadow or paper from
+    # the active session. Default seeded from
+    # execution.default_agent_trade_mode at create time. The
+    # execution.paper_trading_mode flag is not read by _resolve_mode.
     trade_mode: Mapped[str]      = mapped_column(String(8), nullable=False, default="paper")
 
     # ── Sprint 3 (auto-close-short-option plan) — generic per-agent
@@ -1528,6 +1649,48 @@ class AgentEvent(Base):
     # created explicitly in init_db regardless.
     sim_mode: Mapped[bool]       = mapped_column(
         Boolean, nullable=False, default=False, index=False,
+    )
+    # mode — Sprint 18 (D5). The resolved bare execution-mode word
+    # (`_resolve_mode()`'s own vocabulary: sim/replay/halt/shadow/paper/
+    # live — never "noop", normalized to "live" at the `_log_event()`
+    # persistence boundary) — the real mode-identity SSOT going forward,
+    # replacing `sim_mode`'s bare boolean, which could only ever say
+    # "sim or not" and silently coerced a replay-fired row to
+    # `sim_mode=False` (indistinguishable from a genuine live event) with
+    # no way to represent paper/shadow/halt at all. `sim_mode` is KEPT
+    # (still read by several existing queries/surfaces) — this column is
+    # purely additive, never a replacement migration.
+    #
+    # Nullable: a pre-Sprint-18 row (and any row whose caller genuinely
+    # has neither a resolved mode nor sim_mode/replay_mode to fall back
+    # on) is left NULL — "unknown", not coerced to a guess. Every read
+    # path treats NULL via `COALESCE(mode, CASE WHEN sim_mode THEN
+    # 'sim' ELSE 'live' END)` (see `routes/alerts.py`'s
+    # `agent_event_mode_filter_expr()`), so a NULL row still resolves to
+    # a sensible default: 'sim' if its own `sim_mode` was true, else
+    # 'live'. One accepted, permanent residual from this: a pre-Sprint-18
+    # REPLAY-fired row was written with `sim_mode=False` and carries no
+    # other replay marker in this table — it is indistinguishable from a
+    # live row after this migration and will always coalesce to 'live'.
+    #
+    # No new composite index is added for this column. The read-side
+    # predicate (`COALESCE(...) = :mode`) is not sargable against a
+    # plain btree index regardless, and every real caller (`routes/
+    # alerts.py:alert_history`, `routes/agents.py:get_recent_events`)
+    # already bounds the query by `since_dt`/`LIMIT` and/or `agent_id` —
+    # the existing `agent_id`/`timestamp` indexes (and the
+    # `ix_agent_events_simmode_agent_ts` composite, still used by the
+    # exact `sim_mode`-only queries that predate this column) already
+    # keep those bounded scans cheap. Revisit if `agent_events`' own
+    # per-day row growth makes a `mode`-keyed full scan measurable.
+    mode: Mapped[Optional[str]]  = mapped_column(String(8), nullable=True)
+    # Sprint 22a — same `ModeSession` linkage as `AlgoOrder.session_id`
+    # (see that column's own comment for the full rationale). NULL for a
+    # live-fired event, or any event fired while no non-live session was
+    # active — including every pre-Sprint-22a row.
+    session_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("mode_sessions.id", ondelete="SET NULL"),
+        nullable=True, index=True,
     )
     # Indexed — every list query orders by timestamp DESC and most filter
     # by a recent time range.

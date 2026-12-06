@@ -2717,6 +2717,150 @@ async def _build_paper_positions_response() -> PositionsResponse:
     )
 
 
+async def _build_sim_positions_response() -> PositionsResponse:
+    """Synthesize positions from the running SimDriver's own fabricated
+    book (Sprint 23). Mirrors `_build_paper_positions_response()`'s own
+    structure/discipline above — same "DataFrame → fillna → PositionRow
+    per record → summary/symbol_summary" shape, same account-masking
+    discipline (account is left RAW here; `apply_scope_and_mask` in the
+    route handler masks it exactly once, same as the paper path — never
+    mask inside this builder) — diverging only where sim's own data
+    genuinely differs from paper's:
+
+      - Sim's `_positions_rows` already carry a continuously-recomputed
+        `last_price` / `pnl` / `day_change_val` / `bid` / `ask`
+        (`sim/driver.py:_recompute_position_row()`, run at seed time
+        AND on every scenario tick/move). There is no real KiteTicker
+        tick or `daily_book` settlement snapshot to patch from — sim IS
+        its own mark-to-market authority — so the ticker-LTP-patch and
+        close-snapshot-override steps `_build_paper_positions_response`
+        runs are skipped entirely here.
+      - No `_pin_pending_open_rows` pending-open pin / `_apply_pending_
+        open_tag` call. That pin protects a REAL pre-open LTP from
+        moving before a REAL exchange segment has opened; the sim book
+        is fully fabricated and has no real-exchange pre-open-gap
+        exposure to guard against.
+      - `SimDriver._margins_rows` has no analog built here —
+        `PositionsResponse` carries no margin-shaped field at all
+        (margins live on the separate `/api/funds` route, which is
+        explicitly out of this sprint's `/api/positions`-only scope).
+      - `realised` / `unrealised` are NEVER carried through from a
+        LIVE-seeded row (scenarios.yaml ships no `initial:` blocks today,
+        so `_sd_autoload_or_raise` falls through to the live broker book
+        for nearly every real sim run — these two columns are then the
+        BROKER's own frozen-at-seed-time values).
+        `_recompute_position_row()` only ever rewrites `pnl` /
+        `day_change_val` / `day_change` / `bid` / `ask` on every tick —
+        it never touches `realised`/`unrealised` — so a stale nonzero
+        `unrealised` would otherwise WIN over `pnl` in
+        `positions_helpers.py:_row_baseline_diff_day_pnl`'s SSOT (which
+        only falls back to `pnl` when realised AND unrealised are BOTH
+        exactly 0 — `pnl_math.resolve_realised_unrealised`), freezing
+        every account/symbol Day P&L rollup at its seed-time value while
+        sim keeps ticking `pnl`. Dropped unconditionally so the fallback
+        always engages — paper's own synthesized rows never carry these
+        two fields either, for the identical reason.
+      - `prev_close` / `prev_settlement_pnl` are derived from sim's own
+        `close_price` + `day_change_val` (not left at PositionRow's bare
+        defaults) so the baseline-diff SSOT (`pnl − prev_settlement_pnl`,
+        now that realised/unrealised are dropped so it reduces to
+        exactly that) reproduces sim's OWN `day_change_val` on the nose:
+        a row with a real `close_price` (carried-over / live-seeded —
+        has a genuine baseline) gets `prev_settlement_pnl = pnl −
+        day_change_val`; a row with no `close_price` (fresh/custom, no
+        baseline yet) gets `None`, the same "opened today" convention
+        `_build_paper_positions_response` uses for a same-day paper
+        position.
+
+    Returns a PositionsResponse whose rows all carry mode='sim'. The
+    caller (route handler) is responsible for setting
+    `PositionsResponse.non_live_mode` — this function doesn't set it,
+    matching `_build_paper_positions_response()`'s own division of
+    responsibility (the explicit `?mode=paper`/`?mode=both` route
+    branches call that builder too, and must NOT get `non_live_mode`
+    set).
+    """
+    from backend.api.algo.sim.driver import get_driver
+
+    driver = get_driver()
+    raw_dicts = list(driver._positions_rows)
+    if not raw_dicts:
+        return PositionsResponse(rows=[], summary=[], refreshed_at=timestamp_display())
+
+    raw = pd.DataFrame(raw_dicts)
+
+    # `_apply_legacy_patch()` (sim/driver.py) can append a bare stub row
+    # — `{"account": account}` plus whatever single column the legacy
+    # dotted-key patch touched — straight into `_positions_rows` with no
+    # `tradingsymbol`/`exchange`/`product`/`quantity`/`average_price` at
+    # all. A row missing `tradingsymbol` (PositionRow's required field
+    # with no default) is not a position this response can describe —
+    # drop it rather than constructing a garbage PositionRow (NaN in a
+    # required string field) that would poison JSON serialisation
+    # downstream. A row with a real tradingsymbol always has one here;
+    # every seeding path (`seed_live`, `_sd_parse_custom_row`, a
+    # scripted YAML `initial.positions` entry) sets it.
+    if 'tradingsymbol' not in raw.columns:
+        return PositionsResponse(rows=[], summary=[], refreshed_at=timestamp_display())
+    raw = raw[raw['tradingsymbol'].notna() & (raw['tradingsymbol'].astype(str).str.strip() != '')]
+    if raw.empty:
+        return PositionsResponse(rows=[], summary=[], refreshed_at=timestamp_display())
+
+    # Never trust a live-seeded row's frozen realised/unrealised — see
+    # docstring above. Dropping the columns (rather than zeroing them)
+    # means PositionRow's own 0.0 defaults apply, which is exactly the
+    # (0, 0) pair `resolve_realised_unrealised` needs to trigger its
+    # pnl-fallback branch.
+    raw = raw.drop(columns=[c for c in ('realised', 'unrealised') if c in raw.columns])
+
+    # prev_close / prev_settlement_pnl — derived from sim's own
+    # close_price + day_change_val (see docstring above for the exact
+    # algebra). Computed BEFORE the blanket fillna(0) below so a missing
+    # close_price/day_change_val/pnl reads as 0, matching
+    # _recompute_position_row's own `.get(..., 0)` convention.
+    if 'close_price' in raw.columns:
+        _close = pd.to_numeric(raw['close_price'], errors='coerce').fillna(0)
+        _pnl   = pd.to_numeric(raw.get('pnl', 0.0), errors='coerce').fillna(0)
+        _dcv   = pd.to_numeric(raw.get('day_change_val', 0.0), errors='coerce').fillna(0)
+        raw['prev_close'] = _close
+        _has_baseline = _close > 0
+        raw['prev_settlement_pnl'] = (_pnl - _dcv).where(_has_baseline, other=float('nan'))
+    elif 'prev_settlement_pnl' not in raw.columns:
+        # No daily_book/fill-ledger lineage of its own and no
+        # close_price to derive one from — every row is "opened this
+        # run". Left as NaN so the blanket fillna(0) below (which
+        # explicitly excludes this column, same guard
+        # _build_paper_positions_response uses) converts it to
+        # PositionRow's `None` "no baseline yet" convention rather than
+        # a fabricated 0.
+        raw['prev_settlement_pnl'] = float('nan')
+
+    # prev_settlement_pnl is deliberately excluded from the blanket
+    # numeric fillna(0) below — same reasoning as the paper builder
+    # above: NaN there must reach PositionRow as None, not a coerced 0.
+    numeric = raw.select_dtypes(include='number').columns
+    numeric = numeric.drop('prev_settlement_pnl', errors='ignore')
+    raw[numeric] = raw[numeric].fillna(0)
+
+    rows: list[PositionRow] = []
+    valid = set(PositionRow.__struct_fields__)
+    for r in raw.to_dict(orient='records'):
+        kwargs = {k: (r[k] if r[k] is not None else 0) for k in r}
+        if 'prev_settlement_pnl' in kwargs and pd.isna(kwargs['prev_settlement_pnl']):
+            kwargs['prev_settlement_pnl'] = None
+        kwargs.setdefault('last_price_stale', False)
+        kwargs['mode'] = 'sim'
+        kwargs = {k: v for k, v in kwargs.items() if k in valid}
+        rows.append(PositionRow(**kwargs))
+
+    summary = build_summary_from_rows(rows)
+    symbol_summary = build_symbol_summary_from_rows(rows)
+    return PositionsResponse(
+        rows=rows, summary=summary, refreshed_at=timestamp_display(),
+        symbol_summary=symbol_summary,
+    )
+
+
 def _batch_fetch_spots(underlying_keys: set[str]) -> dict[str, float]:
     """Fetch last_price for each key in *underlying_keys* via one broker.quote() call.
 
@@ -3814,6 +3958,39 @@ async def _resolve_positions_source(
     return await _broker_fn()
 
 
+async def _resolve_auto_swap_mode() -> Optional[str]:
+    """Return 'paper' / 'sim' when `GET /api/positions` (no explicit
+    `?mode=` param) should automatically swap to that engine's own
+    synthetic book, else None.
+
+    Sprint 23. Hard-gated on `not is_prod_branch()` FIRST, before any
+    session read — prod never reaches `current_mode_session()` at all,
+    regardless of whatever session-existence invariant happens to hold
+    true today (an explicit guard, not an implicit "no session can
+    exist on prod" safety net — see this sprint's dedicated prod-
+    regression test).
+
+    Reads `execution.current_mode_session()` (a fresh, uncached DB
+    read) for the one globally-active mode-session. `shadow` and
+    `replay` — and "no session at all" — all resolve to None: shadow
+    makes a real broker call against real state (nothing synthetic to
+    swap in) and replay's own fills are purely informational (no real
+    qty), so neither has a positions book worth showing in place of the
+    real one. Only `paper` and `sim` have a genuine synthetic book.
+    """
+    from backend.shared.helpers.utils import is_prod_branch
+    if is_prod_branch():
+        return None
+    from backend.api.routes.execution import current_mode_session
+    try:
+        session = await current_mode_session()
+    except Exception as e:
+        logger.warning(f"[POSITIONS-AUTO-SWAP] current_mode_session() failed: {e}")
+        return None
+    active_mode = (session or {}).get("mode")
+    return active_mode if active_mode in ("paper", "sim") else None
+
+
 class PositionsController(Controller):
     path = "/api/positions"
 
@@ -3833,12 +4010,53 @@ class PositionsController(Controller):
         ?skip_ltp=1 — force daily_book snapshot path even when a segment is
                      open (RefreshButton uses this during both-markets-closed
                      click so cash/margins refresh without a broker LTP fetch).
-        (no param)  — same as 'live' for backward compatibility
+        (no param)  — same as 'live' for backward compatibility UNLESS an
+                     active paper/sim session is running on a non-prod
+                     branch (Sprint 23), in which case that engine's own
+                     synthetic book is served automatically and tagged
+                     `non_live_mode` — see `_resolve_auto_swap_mode()`.
+                     Never fires when the caller passes an explicit
+                     `?mode=` of any kind — those paths are unchanged.
         """
+        # ── Automatic paper/sim swap (Sprint 23) ─────────────────────────────
+        # Only when no explicit ?mode= was passed. Never touches the
+        # route-level cache (`cache.py:get_or_fetch`, keyed "positions")
+        # — _resolve_positions_source()/_fetch() are never called on
+        # this branch, so a swapped response can neither read nor
+        # populate that cache.
+        if mode is None:
+            auto_mode = await _resolve_auto_swap_mode()
+            if auto_mode is not None:
+                try:
+                    import msgspec as _msc
+                    if auto_mode == "paper":
+                        resp = await _build_paper_positions_response()
+                    else:
+                        resp = await _build_sim_positions_response()
+                    resp = _msc.structs.replace(resp, non_live_mode=auto_mode)
+                    return await apply_scope_and_mask(resp, request)
+                except Exception as e:
+                    logger.error(f"Auto-swap ({auto_mode}) positions API error: {e}")
+                    raise HTTPException(status_code=500, detail=str(e))
+
         # ── Paper-only fast path ─────────────────────────────────────────────
         if mode == "paper":
             try:
                 resp = await _build_paper_positions_response()
+                # Set non_live_mode here too (not only on the automatic-swap
+                # branch above) — EVERY row in an explicit ?mode=paper
+                # response is synthetic, same as the auto-swap case, and
+                # the frontend's publish-guard contract
+                # (marketDataStores.svelte.js:shouldPublishPositionsRows)
+                # is "non_live_mode means every row in THIS response is
+                # fabricated" — it must hold for this path too, or a
+                # caller of this pre-existing explicit opt-in would
+                # publish fabricated LTPs into symbolStore under the
+                # real tradingsymbol key. ?mode=both is deliberately NOT
+                # tagged below — that response is a MIX of live and
+                # paper rows, so "every row is synthetic" would be false.
+                import msgspec as _msc
+                resp = _msc.structs.replace(resp, non_live_mode="paper")
                 return await apply_scope_and_mask(resp, request)
             except Exception as e:
                 logger.error(f"Paper positions API error: {e}")

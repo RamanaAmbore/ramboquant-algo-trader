@@ -95,6 +95,25 @@ export function publishPositionsRows(rows) { _publishPositionsRows(rows); }
 export function publishHoldingsRows(rows)  { _publishHoldingsRows(rows);  }
 export function publishMoverRows(rows)     { _publishMoverRows(rows);     }
 
+/**
+ * Sim/paper synthetic-book publish guard (Sprint 23, execution-mode
+ * architecture rework). `PositionsResponse.non_live_mode` ('paper'|'sim')
+ * means every row in THIS response is the paper/sim engine's own
+ * fabricated book, not a broker read. Publishing its `last_price` into
+ * symbolStore under the symbol's REAL tradingsymbol key would poison
+ * every OTHER consumer of that same symbol — watchlist, movers,
+ * derivatives Chain — which would show the fabricated price as if it
+ * were a genuine broker tick until the next real one happens to arrive
+ * for that symbol (which may never happen for an illiquid/after-hours
+ * name). Hoisted + exported as a pure predicate so it's directly
+ * unit-testable without the $state-bearing createDataStore machinery.
+ * @param {any} raw
+ * @returns {boolean}
+ */
+export function shouldPublishPositionsRows(raw) {
+  return raw?.non_live_mode == null;
+}
+
 /** @param {any[]} rows */
 function _publishPositionsRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
@@ -319,6 +338,23 @@ function _bookStaleMeta(r) {
   return { staleAccounts: r?.stale_accounts ?? [], asOf: r?.as_of ?? null };
 }
 
+/**
+ * Positions-only meta extractor (Sprint 23) — extends `_bookStaleMeta`
+ * with `non_live_mode` ('paper'|'sim'|null), the backend's whole-response
+ * signal that GET /api/positions auto-swapped to the paper/sim engine's
+ * own synthetic book because a non-live session is active AND the caller
+ * did not pass an explicit `?mode=`. Positions-only — holdings/funds
+ * responses carry no such field, so `_bookStaleMeta` stays unchanged and
+ * is still used by every non-positions book store below. See
+ * dataStore.svelte.js's extractStaleMeta/shouldWriteTier2 docs for how
+ * `nonLiveMode` is consumed (cache-write skip only — deliberately NOT
+ * folded into `degraded`).
+ * @param {any} r
+ */
+function _positionsStaleMeta(r) {
+  return { ..._bookStaleMeta(r), nonLiveMode: r?.non_live_mode ?? null };
+}
+
 // ── Positions ─────────────────────────────────────────────────────────────
 
 /**
@@ -330,11 +366,11 @@ export const positionsStore = createDataStore({
   key:     'md.positions',
   fetcher: fetchPositions,
   ttl:     TTL.minute,
-  meta:    _bookStaleMeta,
+  meta:    _positionsStaleMeta,
   /** @param {any} r */
   parse:   (r) => {
     const rows = r?.rows ?? [];
-    _publishPositionsRows(rows);
+    if (shouldPublishPositionsRows(r)) _publishPositionsRows(rows);
     return rows;
   },
 });
@@ -350,11 +386,11 @@ export const pulsePositionsStore = createDataStore({
   key:     'md.pulse.positions',
   fetcher: fetchPositions,
   ttl:     TTL.minute,
-  meta:    _bookStaleMeta,
+  meta:    _positionsStaleMeta,
   /** @param {any} r */
   parse:   (r) => {
     const rows = r?.rows ?? [];
-    _publishPositionsRows(rows);
+    if (shouldPublishPositionsRows(r)) _publishPositionsRows(rows);
     return rows;
   },
 });

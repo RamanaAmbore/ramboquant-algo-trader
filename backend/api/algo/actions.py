@@ -53,20 +53,81 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
                    paper-trade writer (SimDriver owns the lifecycle)
       * 'replay' — agent was fired by the replay engine → route to replay
                    paper-trade writer (informational only)
-      * 'shadow' — real data, log-only: captures exact Kite payload +
-                   basket_margin validation without executing. Prod only.
+      * 'halt'   — prod's ONLY non-live outcome (Sprint 6, D1). Logged,
+                   never executed — no AlgoOrder row, no broker call.
+                   Reached on prod whenever the kill switch is on, OR
+                   the fire is a manual one-shot trigger (force_paper,
+                   e.g. Test Fire — OD-2), OR agent.trade_mode != 'live'.
+      * 'shadow' — mode 5: real data, real broker margin-check call, no
+                   fill/position tracked. Reached on dev ONLY when
+                   `execution.shadow_mode` is on AND the fire isn't a
+                   manual `force_paper` one-shot (Sprint 8 — shadow
+                   moves from prod-only, Sprint 4/5, to dev-only, since
+                   prod has no non-live destination left at all as of
+                   Sprint 6/7).
       * 'paper'  — mode 2: real data, paper order. Reached on dev for
-                   every action, on prod when execution.paper_trading_mode
-                   is True (master kill-switch) OR agent.trade_mode='paper'.
-      * 'live'   — mode 3: real data, real order. Reached on prod when
-                   execution.paper_trading_mode is False AND
-                   agent.trade_mode='live'.
+                   every broker-hitting action whenever shadow_mode is
+                   off (or force_paper is set) — prod has NO paper
+                   destination any more (see below).
+      * 'live'   — mode 3: real data, real order. Reached on prod ONLY
+                   when halt is off AND force_paper is absent AND
+                   agent.trade_mode == 'live'. The ONE other prod outcome.
       * 'noop'   — non-broker action (no gate); the existing handler
                    (send_summary, log, help, …) runs as-is
 
     Precedence:
-      sim > replay > (prod-branch check) > shadow >
-      execution.paper_trading_mode (master kill-switch) > agent.trade_mode
+      sim > replay > (prod-branch check) >
+        dev: force_paper > shadow_mode > paper
+        prod: halt > force_paper > agent.trade_mode
+
+    Sprint 6 (D1) — prod's chain is now a STRICT two-outcome decision:
+    `"live"` iff `not halt and not force_paper and trade_mode == "live"`,
+    else `"halt"` for every other combination. `execution.shadow_mode`
+    and `execution.paper_trading_mode` are NO LONGER READ on prod at
+    all — Sprint 4/5 had them ahead of this check (shadow > paper >
+    force_paper > trade_mode); that whole precedence is retired, since
+    neither SHADOW nor PAPER has any live infrastructure left on prod
+    (see execution.py's `_PROD_MODES`). A leftover `shadow_mode=true`/
+    `paper_trading_mode=true` row from before this sprint deployed is
+    NOT a silent safety regression: the one-shot prod migration in
+    `paper.py` (`run_prod_live_only_migration()`) forces
+    `halt_live_trading=true` at the moment of cutover if either legacy
+    flag was still set, closing the window before this function could
+    ever see a stale flag resolve straight to "live".
+
+    `force_paper` (OD-2) is still an explicit check here, deliberately
+    — it is a context flag set only by `agents.py:_cmd_fire` (manual
+    Test Fire / `agent fire <slug>`), never a settings row, so it is
+    never stale the way shadow/paper_trading_mode could be. Dropping it
+    entirely would mean a Test Fire of a `trade_mode='live'` agent with
+    halt off resolves to "live" — a real broker order from a command
+    whose own purpose is "fire once now ... bypasses gates" without
+    ever touching Kite. It is mapped to "halt" (not the old "paper",
+    which no longer exists on prod) so Test Fire's own output can read
+    the real outcome off `_resolve_mode()` instead of a hardcoded string
+    — see `_cmd_fire`'s own OD-2 wiring.
+
+    Reads `context["halt_live_trading"]`, set once per `execute()` call
+    via `settings.get_bool_fresh()` — never a direct settings read here,
+    so this function stays sync and cheap to call per-action (see
+    `execute()`'s own comment for why the read-through happens exactly
+    once per call, not once per action).
+
+    Sprint 8 — dev's branch is no longer an unconditional "paper,
+    always". SHADOW moved from prod-only (Sprint 4/5) to dev-only, since
+    prod has no non-live destination left at all (Sprint 6/7). On dev:
+    `force_paper` (OD-2, Test Fire) is checked FIRST and always wins —
+    a manual one-shot test fire must never place a real shadow-mode
+    broker margin-check call, same "bypasses gates, never touches Kite"
+    guarantee the prod branch already gives it. Then
+    `execution.shadow_mode` (a cached `get_bool()` read — dev runs
+    `--workers 1`, same as prod, so there is no cross-worker staleness
+    in practice on either branch today; `execution.halt_live_trading`'s
+    own `get_bool_fresh()` read-through on the prod side is defense in
+    depth for a hypothetical multi-worker future, not evidence prod
+    currently runs more than one worker — see
+    `execution.py:_get_current_mode`'s own comment on this). Anything
+    else falls through to "paper", unchanged from before this sprint.
     """
     if context.get("sim_mode"):
         return "sim"
@@ -74,23 +135,30 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
         return "replay"
     if _action_type not in BROKER_ACTIONS:
         return "noop"
-    from backend.shared.helpers.utils    import is_prod_branch
-    from backend.shared.helpers.settings import get_bool
+    from backend.shared.helpers.utils import is_prod_branch
     if not is_prod_branch():
-        return "paper"                         # dev never hits broker
-    if get_bool("execution.shadow_mode", False):
-        return "shadow"
-    # Master kill-switch wins over per-agent — operator can force every
-    # agent to paper from the navbar mode dropdown regardless of
-    # per-agent settings.
-    if get_bool("execution.paper_trading_mode", False):
+        # Sprint 8 — force_paper (Test Fire) wins ahead of shadow_mode,
+        # same precedence idea the prod branch below uses for its own
+        # halt/force_paper check. Dev DOES now hit the broker when
+        # shadow_mode is on (a real margin-check call, no fill/position
+        # tracked) — the old "dev never hits broker" comment this
+        # replaces is no longer true for that one case.
+        if context.get("force_paper"):
+            return "paper"
+        from backend.shared.helpers.settings import get_bool
+        if get_bool("execution.shadow_mode", False):
+            return "shadow"
         return "paper"
-    # Manual one-shot triggers (agent fire / Test Fire) set this so the
-    # single fire stays paper regardless of the agent's trade_mode.
+    # Sprint 6 (D1) — the prod kill switch, and the one other reason to
+    # refuse ("force_paper" — OD-2), both win ahead of trade_mode. See
+    # this function's own docstring for why shadow/paper_trading_mode
+    # are gone from this chain entirely.
+    if context.get("halt_live_trading"):
+        return "halt"
     if context.get("force_paper"):
-        return "paper"
-    # Per-agent decides: 'live' goes to the broker, anything else paper.
-    return "live" if getattr(agent, "trade_mode", "paper") == "live" else "paper"
+        return "halt"
+    # Per-agent decides: 'live' goes to the broker, anything else halts.
+    return "live" if getattr(agent, "trade_mode", "paper") == "live" else "halt"
 
 
 def _action_target_exchanges(action_type: str, params: dict, context: dict) -> list[str]:
@@ -319,6 +387,45 @@ async def _dispatch_live_action(agent, action_type: str, params: dict, context: 
     await handler(agent, context, params)
 
 
+async def _al_dispatch_halt_action(agent, action_type: str, params: dict, context: dict) -> None:
+    """Sprint 4 (D1) — the HALT branch. Reached ONLY when `_resolve_mode()`
+    returned "halt" (prod `execution.halt_live_trading` is on). A pure
+    no-op-with-a-record: no `AlgoOrder` row, no broker call, and no
+    fall-through to `actions_paper._paper_trade` — the action is logged
+    as not-executed and nothing else happens.
+
+    Mirrors `_log_action_success`'s shape (logger line + `log_event`)
+    but with its own `action_halted` event type, so the Agents events
+    tab can distinguish "fired, halted" from "fired, succeeded".
+    """
+    halt_flag  = bool(context.get("halt_live_trading"))
+    trade_mode = getattr(agent, "trade_mode", "paper")
+    logger.info(
+        f"[HALT] Agent [{agent.slug}]: action '{action_type}' not executed "
+        f"— halt_live_trading={halt_flag} trade_mode={trade_mode}"
+    )
+    from backend.api.algo.events import log_event
+    detail = {
+        **params,
+        "agent_kind": getattr(agent, "kind", None),
+        "action_type": action_type,
+        "halt_live_trading": halt_flag,
+        "trade_mode": trade_mode,
+    }
+    await log_event(
+        agent, "action_halted", f"[HALT] Action: {action_type}", detail,
+        sim_mode=False,
+        # Sprint 18 (D5) — this branch is reached ONLY when
+        # `_resolve_mode()` already returned "halt" (see this
+        # function's own docstring), so the mode is known literally,
+        # never re-derived. Without it, a halted-action row persists
+        # `mode=NULL`, which coalesces to "live" on every read path —
+        # `mode="halt"` would then return nothing for exactly the rows
+        # it exists for.
+        mode="halt",
+    )
+
+
 async def _al_run_noop_handler(
     agent, action_type: str, params: dict, context: dict,
 ) -> bool:
@@ -362,9 +469,19 @@ async def _dispatch_noop_action(agent, action_type: str, params: dict, context: 
 
 
 async def _log_action_success(
-    agent, action_type: str, params: dict, tag: str, sim_mode: bool
+    agent, action_type: str, params: dict, tag: str, sim_mode: bool,
+    mode: "str | None" = None,
 ) -> None:
-    """Log a successful action dispatch: logger line + log_event + optional audit."""
+    """Log a successful action dispatch: logger line + log_event + optional audit.
+
+    `mode` (2026-12-05, Sprint 18, D5) — the caller's ALREADY-RESOLVED
+    bare execution-mode word (`execute()`'s own loop computes it once
+    per action, right alongside `tag`, before either `_al_dispatch_by_
+    mode()` or this function is ever reached), forwarded unmodified to
+    `log_event()`. `None` (the default) leaves `log_event()`'s own
+    sim_mode/replay_mode fallback in charge — see that function's
+    docstring.
+    """
     logger.info(f"{tag}Agent [{agent.slug}]: action '{action_type}' completed")
     from backend.api.algo.events import log_event
     # agent_kind rides on the persisted AgentEvent.detail (not just the
@@ -375,7 +492,7 @@ async def _log_action_success(
     # already in hand at this call site.
     detail = {**params, "agent_kind": getattr(agent, "kind", None)}
     await log_event(agent, "action_success", f"{tag}Action: {action_type}",
-                    detail, sim_mode=sim_mode)
+                    detail, sim_mode=sim_mode, mode=mode)
     # Audit trail for every agent-triggered action that mutates state.
     # Skipped when sim — sim_mode actions are already isolated in their own
     # logs + don't touch real broker / DB state beyond agent_events.
@@ -400,14 +517,20 @@ async def _log_action_success(
 
 async def _al_action_failed_audit(
     agent, action_type: str, params: dict, tag: str, sim_mode: bool, exc: Exception,
+    mode: "str | None" = None,
 ) -> None:
-    """Log action_failed event + optional audit trail (fire-and-forget)."""
+    """Log action_failed event + optional audit trail (fire-and-forget).
+
+    `mode` (2026-12-05, Sprint 18, D5) — same already-resolved bare
+    execution-mode word `_log_action_success()` accepts; see that
+    function's docstring.
+    """
     logger.error(f"{tag}Agent [{agent.slug}]: action '{action_type}' failed: {exc}")
     from backend.api.algo.events import log_event
     detail = {**params, "agent_kind": getattr(agent, "kind", None)}
     await log_event(agent, "action_failed",
                     f"{tag}Action: {action_type} — {exc}",
-                    detail, sim_mode=sim_mode)
+                    detail, sim_mode=sim_mode, mode=mode)
     if sim_mode:
         return
     try:
@@ -432,9 +555,11 @@ async def _al_dispatch_by_mode(
     """Dispatch one action to the appropriate mode handler.
 
     Returns True when the action succeeded and action_success should be
-    logged.  Returns False when a noop handler failed and the loop should
-    `continue` (success NOT logged).  Raises on hard errors so the
-    outer try/except can log action_failed.
+    logged.  Returns False when a noop handler failed, OR when mode is
+    "halt" (Sprint 4, D1 — logged via its own `action_halted` event,
+    never a success) and the loop should `continue` (success NOT
+    logged).  Raises on hard errors so the outer try/except can log
+    action_failed.
     """
     from backend.api.algo.actions_sim import (
         _sim_paper_trade, _replay_paper_trade, _shadow_trade,
@@ -445,6 +570,16 @@ async def _al_dispatch_by_mode(
         await _sim_paper_trade(agent, action_type, params, context)
     elif mode == "replay":
         await _replay_paper_trade(agent, action_type, params, context)
+    elif mode == "halt":
+        # Sprint 4 (D1) — prod kill switch. Logged, never executed: no
+        # AlgoOrder row, no broker call, no fall-through to
+        # `_paper_trade`. Returns False so `execute()`'s caller skips
+        # `_log_action_success` (the halt handler already logged its own
+        # `action_halted` event) and `continue`s to the next action —
+        # same "False means already handled, don't double-log" contract
+        # the noop branch below uses.
+        await _al_dispatch_halt_action(agent, action_type, params, context)
+        return False
     elif mode == "shadow":
         await _shadow_trade(agent, action_type, params, context)
     elif mode == "paper":
@@ -806,12 +941,17 @@ def _coerce_expr_result(action_type: str, key: str, field_type: str, result: Any
 
 async def _al_log_action_skipped(
     agent, action_type: str, params: dict, reason: str, tag: str,
-    sim_mode: bool, *, level: str = "info",
+    sim_mode: bool, *, level: str = "info", mode: "str | None" = None,
 ) -> None:
     """Shared `action_skipped` audit-log write for `execute()`'s two skip
     gates ($row resolution failure, exchange-closed gate) — kept as one
     helper so both call sites log identically and `execute()` stays
-    below the radon complexity gate."""
+    below the radon complexity gate.
+
+    `mode` (2026-12-05, Sprint 18, D5) — the caller's own `mode` local
+    (already resolved before either skip gate runs — see `execute()`'s
+    own loop), forwarded unmodified to `log_event()`.
+    """
     log_fn = logger.warning if level == "warning" else logger.info
     log_fn(f"{tag}Agent [{agent.slug}]: skipping action '{action_type}' — {reason}")
     try:
@@ -821,18 +961,92 @@ async def _al_log_action_skipped(
             f"{tag}Action {action_type} skipped: {reason}",
             {"action_type": action_type, "params": params, "skip_reason": reason,
              "agent_kind": getattr(agent, "kind", None)},
-            sim_mode=sim_mode,
+            sim_mode=sim_mode, mode=mode,
         )
     except Exception as e:
         logger.warning(f"action_skipped log_event failed: {e}")
 
 
+_HALT_MEMO_KEY = "_halt_live_trading_memo"
+"""Context key for a per-dispatch-event memo dict (audit-1/F7).
+
+Installed ONLY by `agent_engine._ae_dispatch_survivor_entry`, as a
+fresh empty dict, at the start of its own per-entry processing, and
+removed again (in a `finally`) once that one entry's processing is
+fully done — including any `execute()` fan-out calls. `resolve_halt_
+once()` below reads/writes `context[_HALT_MEMO_KEY]["value"]` when a
+memo is present, so `execute()` and `agent_engine._resolve_agent_mode_
+bare()` share exactly ONE fresh `execution.halt_live_trading` read for
+THIS ONE agent-action fire.
+
+Scoping the memo to one entry (not the whole `run_cycle()` tick, which
+shares the SAME outer `context` dict across every agent evaluated that
+tick — `_cycle_dispatch_survivors` passes the identical `context`
+object to every entry in `pending_dispatches`) is deliberate and load-
+bearing: a tick-wide cache would let agent B's dispatch (and its
+`execute()` halt-gating decision) silently reuse agent A's earlier
+read, even if the flag flipped between A's and B's fires — exactly
+the kind of two-different-moments disagreement this fix exists to
+close, just moved from "alert vs. dispatch of the SAME agent" to
+"agent A vs. agent B". A `context` with no memo installed (a direct
+unit-test call to `execute()`/`_resolve_agent_mode_bare()`, or the
+preamble side-effecting-action path, `_cycle_dispatch_preamble_entry`,
+which has no sibling alert-tag call for the SAME fire to agree with)
+always does its own independent fresh read — exactly the pre-fix
+behaviour, byte for byte, including the "no wasted DB read when there
+is genuinely nothing to report" optimisation (`_v2_send_rich_alert`'s
+own `RICH_ALERT_NOTHING_TO_REPORT` early return, BEFORE it ever
+computes a mode tag — this helper is never even called on that path,
+memo or no memo)."""
+
+
+async def resolve_halt_once(context: dict, *, sim_mode: bool = False,
+                             replay_mode: bool = False) -> bool:
+    """Resolve `execution.halt_live_trading`, reusing an in-flight
+    per-dispatch-event memo (see `_HALT_MEMO_KEY`'s own docstring)
+    when one is present on `context`, so `execute()` (decides the
+    REAL dispatch outcome: does the action really get halted or does
+    it really go live) and `agent_engine._resolve_agent_mode_bare()`
+    (feeds the rich-alert mode tag) agree on the IDENTICAL value for
+    one agent-action fire — never two independent `get_bool_fresh()`
+    calls at two different moments that could disagree on a flag flip
+    in between (audit-1/F7's confirmed finding).
+
+    Gating mirrors `_resolve_agent_mode_bare()`'s own gate (skip
+    entirely when `sim_mode`/`replay_mode` is set — the eventual mode
+    is "sim"/"replay" regardless of halt either way — or on dev,
+    where `_resolve_mode()` never reaches the halt check at all)
+    rather than `execute()`'s own slightly looser one (unconditional
+    on `is_prod_branch()`, even under sim/replay on prod): that
+    difference can never cause the two sides to disagree, since
+    `_resolve_mode()` checks sim_mode/replay_mode FIRST, before ever
+    looking at halt.
+
+    When no memo is present on `context` (see `_HALT_MEMO_KEY`'s own
+    docstring for exactly which call sites that is), this always does
+    its own fresh read — identical to the pre-fix behaviour.
+    """
+    if sim_mode or replay_mode:
+        return False
+    from backend.shared.helpers.utils import is_prod_branch
+    if not is_prod_branch():
+        return False
+    memo = context.get(_HALT_MEMO_KEY)
+    if memo is not None and "value" in memo:
+        return memo["value"]
+    from backend.shared.helpers.settings import get_bool_fresh
+    value = await get_bool_fresh("execution.halt_live_trading", False)
+    if memo is not None:
+        memo["value"] = value
+    return value
+
+
 async def execute(agent, actions: list, context: dict):
     """
     Execute action chain sequentially. Every broker-hitting action
-    routes through `_resolve_mode` to pick sim / paper / live; the
-    non-broker actions (send_summary, emit_log, set_flag, …) run
-    as-is regardless of mode.
+    routes through `_resolve_mode` to pick sim / paper / live / halt
+    (Sprint 4, D1 — prod kill switch) / shadow; the non-broker actions
+    (send_summary, emit_log, set_flag, …) run as-is regardless of mode.
 
     Args:
         agent: Agent DB row
@@ -860,12 +1074,45 @@ async def execute(agent, actions: list, context: dict):
     # fired it, never a hardcoded placeholder.
     context["agent_id"] = getattr(agent, "id", None)
     context["agent_name"] = getattr(agent, "name", None)
+    # Sprint 4 (D1) — read the prod kill switch exactly ONCE per
+    # execute() call (never once per action inside the loop below), via
+    # the read-through `get_bool_fresh()` so a flag flip is visible
+    # immediately rather than only after THIS process's settings cache
+    # happens to reload. This system requires exactly one API worker
+    # process (`ramboq_api.service` runs `--workers 1`); the
+    # read-through here is deliberately safe at any worker count
+    # regardless, but the background-task scheduler (no leader
+    # election), `chase.py`'s in-process kill-store and the
+    # per-process circuit-breaker counters are NOT — multi-worker
+    # remains unsupported without further work. `_resolve_mode()` stays
+    # sync and reads this context key — see its own docstring. Dev is
+    # skipped entirely (no DB round-trip): dev's `_resolve_mode()`
+    # returns "paper" or "shadow" (Sprint 8) before the halt check is
+    # ever reached — that check sits on the prod-only side of the
+    # `is_prod_branch()` split inside `_resolve_mode()` — so the flag
+    # would never be consulted there anyway.
+    #
+    # audit-1/F7 fix — delegates to the shared `resolve_halt_once()`
+    # (see its own docstring, and `_HALT_MEMO_KEY`'s, for the full
+    # rationale) instead of reading fresh inline. When `agent_engine.
+    # _ae_dispatch_survivor_entry` has installed a per-entry memo on
+    # `context` AND `agent_engine._resolve_agent_mode_bare()` already
+    # ran for this SAME entry (the normal live path — the alert's mode
+    # tag is computed BEFORE this call), this reuses that ALREADY-
+    # resolved value rather than paying for a second, independent DB
+    # round-trip that could observe a different one if the flag
+    # flipped in between. Gating (`is_prod_branch()`, unconditional on
+    # sim/replay) is unchanged from before this fix — only the source
+    # of the value changed, never when/whether this reads at all.
+    from backend.shared.helpers.utils import is_prod_branch
+    if is_prod_branch():
+        context["halt_live_trading"] = await resolve_halt_once(context)
     for action in actions:
         action_type = action.get("type", "")
         params = action.get("params", {})
         mode = _resolve_mode(action_type, agent, context)
-        tag  = {"sim": "[SIM] ", "replay": "[REPLAY] ", "shadow": "[SHADOW] ",
-                "paper": "[PAPER] ", "live": "", "noop": ""}.get(mode, "")
+        tag  = {"sim": "[SIM] ", "replay": "[REPLAY] ", "halt": "[HALT] ",
+                "shadow": "[SHADOW] ", "paper": "[PAPER] ", "live": "", "noop": ""}.get(mode, "")
 
         # ── Sprint 16 — matched-row ($row) binding ──────────────────
         # Resolved FIRST, before the exchange gate (which needs the real
@@ -877,7 +1124,7 @@ async def execute(agent, actions: list, context: dict):
         if row_ref_error:
             await _al_log_action_skipped(
                 agent, action_type, params, row_ref_error, tag, sim_mode,
-                level="warning",
+                level="warning", mode=mode,
             )
             continue
 
@@ -892,7 +1139,7 @@ async def execute(agent, actions: list, context: dict):
         if given_ref_error:
             await _al_log_action_skipped(
                 agent, action_type, params, given_ref_error, tag, sim_mode,
-                level="warning",
+                level="warning", mode=mode,
             )
             continue
 
@@ -904,7 +1151,7 @@ async def execute(agent, actions: list, context: dict):
         allowed, reason = _exchange_gate_passes(action_type, params, context)
         if not allowed:
             await _al_log_action_skipped(
-                agent, action_type, params, reason, tag, sim_mode,
+                agent, action_type, params, reason, tag, sim_mode, mode=mode,
             )
             continue
 
@@ -913,9 +1160,9 @@ async def execute(agent, actions: list, context: dict):
             ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
             if not ok:
                 continue
-            await _log_action_success(agent, action_type, params, tag, sim_mode)
+            await _log_action_success(agent, action_type, params, tag, sim_mode, mode=mode)
         except Exception as e:
-            await _al_action_failed_audit(agent, action_type, params, tag, sim_mode, e)
+            await _al_action_failed_audit(agent, action_type, params, tag, sim_mode, e, mode=mode)
             continue
 
 

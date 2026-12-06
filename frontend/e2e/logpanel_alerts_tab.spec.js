@@ -493,3 +493,97 @@ test.describe('Width consistency — strip vs modal LogPanel content', () => {
     expect(delta, `strip width ${stripBox?.width} vs modal width ${modalBox?.width} — delta ${delta}px`).toBeLessThanOrEqual(2);
   });
 });
+
+// ── Mode filter chip strip (Sprint 18) ─────────────────────────────────────
+// The tab's loader used to hardcode `sim_mode: false` (live-only, no way
+// to see paper/shadow/sim/replay/halt rows, no unfiltered "all" view).
+// It now sends an operator-selectable `mode` query param
+// (live/paper/shadow/sim/replay/halt/all) on every
+// GET /api/admin/alerts/history call — this spec intercepts that request
+// and asserts the real query-string value, for both the default selection
+// and after switching chips, rather than only checking which chip looks
+// highlighted in the DOM.
+test.describe('Alerts tab mode filter — `mode` query param on the real request', () => {
+  test.setTimeout(60_000);
+
+  test('defaults to mode=live, and switching to Replay re-fetches with mode=replay', async ({ page }) => {
+    await loginAsAdmin(page);
+
+    /** @type {string[]} */
+    const modesRequested = [];
+    await page.route('**/api/admin/alerts/history**', async (route) => {
+      const url = new URL(route.request().url());
+      modesRequested.push(url.searchParams.get('mode'));
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ events: [] }),
+      });
+    });
+
+    await page.goto('/automation', { waitUntil: 'domcontentloaded' });
+    const alertsTab = page.getByRole('tab', { name: 'Alerts', exact: true });
+    await expect(alertsTab).toBeVisible({ timeout: 15_000 });
+    await alertsTab.click();
+
+    // LogPanel fetches the Alerts tab unconditionally on mount (not
+    // gated on which tab is active), so the default-mode request may
+    // already have landed before the click above — either way, by now
+    // at least one request must have carried mode=live and no other
+    // value, and the Live chip must be the one shown as selected.
+    await expect.poll(() => modesRequested.length > 0, { timeout: 10_000 }).toBe(true);
+    for (const m of modesRequested) {
+      expect(m, 'every request before any chip click must carry mode=live').toBe('live');
+    }
+    const liveChip = page.locator('.om-chip.om-chip-live');
+    await expect(liveChip).toBeVisible({ timeout: 10_000 });
+    await expect(liveChip).toHaveClass(/om-on/);
+
+    // Switch to Replay — must re-fetch immediately with mode=replay,
+    // and the Replay chip (not Live) must now show as selected.
+    const countBefore = modesRequested.length;
+    const replayChip = page.locator('.om-chip.om-chip-replay');
+    await replayChip.click();
+    await expect.poll(() => modesRequested.length > countBefore, { timeout: 10_000 }).toBe(true);
+    expect(modesRequested[modesRequested.length - 1], 'switching to Replay sends mode=replay').toBe('replay');
+    await expect(replayChip).toHaveClass(/om-on/);
+    await expect(liveChip).not.toHaveClass(/om-on/);
+  });
+
+  test('every mode chip (Live/Paper/Shadow/Sim/Replay/Halt/All) sends its own lowercase `mode` value', async ({ page }) => {
+    await loginAsAdmin(page);
+
+    /** @type {string[]} */
+    const modesRequested = [];
+    await page.route('**/api/admin/alerts/history**', async (route) => {
+      const url = new URL(route.request().url());
+      modesRequested.push(url.searchParams.get('mode'));
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ events: [] }),
+      });
+    });
+
+    await page.goto('/automation', { waitUntil: 'domcontentloaded' });
+    const alertsTab = page.getByRole('tab', { name: 'Alerts', exact: true });
+    await expect(alertsTab).toBeVisible({ timeout: 15_000 });
+    await alertsTab.click();
+    await expect.poll(() => modesRequested.length > 0, { timeout: 10_000 }).toBe(true);
+
+    const chips = [
+      ['live', 'Live'], ['paper', 'Paper'], ['shadow', 'Shadow'],
+      ['sim', 'Sim'], ['replay', 'Replay'], ['halt', 'Halt'], ['all', 'All'],
+    ];
+    for (const [val, label] of chips) {
+      const before = modesRequested.length;
+      const chip = page.locator(`.om-chip.om-chip-${val}`);
+      await expect(chip, `"${label}" chip is rendered`).toBeVisible({ timeout: 10_000 });
+      await expect(chip).toHaveText(label);
+      await chip.click();
+      await expect.poll(() => modesRequested.length > before, { timeout: 10_000 }).toBe(true);
+      expect(modesRequested[modesRequested.length - 1], `"${label}" chip sends mode=${val}`).toBe(val);
+      await expect(chip).toHaveClass(/om-on/);
+    }
+  });
+});

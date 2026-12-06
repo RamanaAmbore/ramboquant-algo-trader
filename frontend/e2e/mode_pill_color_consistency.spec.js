@@ -41,6 +41,19 @@ const logPanelSrc = readFileSync(
 const appCssSrc = readFileSync(
   new URL('../src/app.css', import.meta.url).pathname, 'utf8'
 );
+// Sprint 19 — the fourth real mode-rendering surface. OrderCard.svelte's
+// own "mode:" chip used to be a bare `.log-chip` plain-text value, the
+// only one of the four that gave no at-a-glance color signal.
+const orderCardSrc = readFileSync(
+  new URL('../src/lib/order/OrderCard.svelte', import.meta.url).pathname, 'utf8'
+);
+// Markup-only slice (excludes <script> and <style>) — same pattern
+// orderCardAgentChip.test.js / orderCardOriginChip.test.js already use,
+// needed here because `{#if order.mode}` also appears verbatim inside
+// the <script> block's own doc comment for `_modePillCls`.
+const orderCardMarkup = orderCardSrc.slice(
+  orderCardSrc.indexOf('</script>'), orderCardSrc.indexOf('<style>')
+);
 
 test.describe('mode-pill color consistency — LIVE is red everywhere, never green', () => {
   test('navbar MODE_COLOR is the canonical reference: live=red, sim/replay=green', () => {
@@ -220,5 +233,103 @@ test.describe('DRAFT mode pill — unified to muted/dashed (was amber in ChaseCa
       expect(rule).toMatch(/var\(--algo-muted\)/);
       expect(rule).toMatch(/border-style:\s*dashed/);
     }
+  });
+});
+
+test.describe('HALT mode pill (Sprint 4, D1) — distinct from LIVE, never buried in the dropdown', () => {
+  // Same source-level regex guard pattern this whole file already uses
+  // for every other mode — extended here per this sprint's own brief,
+  // following the file's own established convention rather than adding
+  // a parallel one.
+
+  test('navbar MODE_COLOR includes a halt entry, distinct from live\'s own color', () => {
+    const map = layoutSrc.match(/const MODE_COLOR = \{[^}]*\}/s)?.[0] ?? '';
+    expect(map).not.toBe('');
+    expect(map).toMatch(/halt:\s*'#e2e8f0'/);
+  });
+
+  test('.algo-mode-badge[data-mode=\'halt\'] exists and is visually distinct from LIVE\'s solid-red treatment', () => {
+    const haltRule = layoutSrc.match(/\.algo-mode-badge\[data-mode='halt'\]\s*\{[^}]*\}/)?.[0] ?? '';
+    // There are TWO `[data-mode='live']` rules in this file (an earlier
+    // halo-only `box-shadow` rule, and the later color/background/
+    // border-color palette rule this test cares about) — match the one
+    // that actually sets `background`, never the first match blindly.
+    const liveRule = (layoutSrc.match(/\.algo-mode-badge\[data-mode='live'\]\s*\{[^}]*\}/g) ?? [])
+      .find((r) => r.includes('background')) ?? '';
+    expect(haltRule).not.toBe('');
+    expect(liveRule).not.toBe('');
+    // HALT uses --c-short only for its border (an accent), never as the
+    // fill/text color the way LIVE's own rule does — otherwise a halted
+    // chip would be indistinguishable at a glance from a live one, the
+    // exact confusion this spec file exists to prevent for every other
+    // mode pair.
+    expect(haltRule).toMatch(/border-color:\s*var\(--c-short\)/);
+    expect(haltRule).not.toMatch(/(?<!border-)color:\s*var\(--c-short\)/);
+    expect(liveRule).toMatch(/(?<!border-)color:\s*var\(--c-short\)/);
+  });
+
+  test('HALT has its own always-visible standalone toggle button, never rendered a second time inside the mode dropdown', () => {
+    expect(layoutSrc).toMatch(/class="algo-mode-badge algo-halt-toggle"/);
+    // The dropdown's own {#each} explicitly filters 'halt' out — this
+    // is the one place in this file that proves it was a deliberate
+    // exclusion, not an oversight.
+    expect(layoutSrc).toMatch(/allowedModes\.filter\(\(x\) => x !== 'halt'\)/);
+  });
+
+  test('HALT toggle disables once already halted (engage-only — the only way out is LIVE)', () => {
+    const toggleBlock = layoutSrc.match(/<button class="algo-mode-badge algo-halt-toggle"[^]*?<\/button>/)?.[0] ?? '';
+    expect(toggleBlock).not.toBe('');
+    expect(toggleBlock).toMatch(/disabled=\{\$executionMode === 'halt'\}/);
+  });
+});
+
+test.describe('OrderCard mode chip — fourth real mode-rendering surface, upgraded from plain text (Sprint 19, 2026-12-05)', () => {
+  // OrderCard.svelte's "mode:" chip was a bare `.log-chip` plain-text
+  // value — the only one of the four real mode-rendering surfaces
+  // (LogPanel's `.mode-pill-*`, ChaseCard's `.cc-mode-*`,
+  // OrderTimelineDrawer's `.otd-mode-*`) with no color signal. Genuine
+  // gap, not a cosmetic choice: OrderBook.svelte's history list mixes
+  // rows placed under different modes over time, unlike ChaseCard's
+  // active-chases-only list.
+
+  test('_modePillCls maps every real mode to its own .mode-pill-* class, via a whitelist (never interpolates the raw value)', () => {
+    expect(orderCardSrc).toMatch(/if \(k === 'live'\)\s*return 'mode-pill-live'/);
+    expect(orderCardSrc).toMatch(/if \(k === 'paper'\)\s*return 'mode-pill-paper'/);
+    expect(orderCardSrc).toMatch(/if \(k === 'shadow'\)\s*return 'mode-pill-shadow'/);
+    expect(orderCardSrc).toMatch(/if \(k === 'sim'\)\s*return 'mode-pill-sim'/);
+    expect(orderCardSrc).toMatch(/if \(k === 'replay'\)\s*return 'mode-pill-replay'/);
+    // Falls through to the neutral unknown pill — never a bare
+    // `mode-pill-${order.mode}` interpolation, which would leave an
+    // unrecognized value with an unstyled class.
+    expect(orderCardSrc).toMatch(/return 'mode-pill-unknown'/);
+    expect(orderCardSrc).not.toMatch(/mode-pill-\{order\.mode\}/);
+    expect(orderCardSrc).not.toMatch(/mode-pill-\$\{.*order\.mode/);
+  });
+
+  test('the mode chip renders via the shared .mode-pill convention, not a bare log-chip text value', () => {
+    const idx = orderCardMarkup.indexOf('{#if order.mode}');
+    expect(idx).toBeGreaterThan(-1);
+    const block = orderCardMarkup.slice(idx, idx + 400);
+    expect(block).toMatch(/class="mode-pill \{_modePillCls\(order\.mode\)\}"/);
+    expect(block).toMatch(/\{order\.mode\.toUpperCase\(\)\}/);
+    // The old plain-text form must be gone, not left alongside the pill.
+    expect(block).not.toMatch(/log-chip-key">mode:</);
+  });
+
+  test('a draft row never shows the mode chip twice — suppressed here since the primary status slot already shows a colored DRAFT pill', () => {
+    const idx = orderCardMarkup.indexOf('{#if order.mode}');
+    const block = orderCardMarkup.slice(idx, idx + 400);
+    expect(block).toMatch(/\{#if !isDraftOrderRow\(order\)\}|\{#if isDraftOrderRow\(order\)\}/);
+  });
+
+  test('ordering is unchanged — mode chip still precedes the engine/agent/origin chips (regression guard for the two existing chip-order tests)', () => {
+    const modeIdx   = orderCardMarkup.indexOf('{#if order.mode}');
+    const engineIdx = orderCardMarkup.indexOf('{#if order.engine}');
+    const agentIdx  = orderCardMarkup.indexOf('{#if order.agent_origin}');
+    const originIdx = orderCardMarkup.indexOf('{#if order.source}');
+    expect(modeIdx).toBeGreaterThan(-1);
+    expect(engineIdx).toBeGreaterThan(modeIdx);
+    expect(agentIdx).toBeGreaterThan(engineIdx);
+    expect(originIdx).toBeGreaterThan(agentIdx);
   });
 });

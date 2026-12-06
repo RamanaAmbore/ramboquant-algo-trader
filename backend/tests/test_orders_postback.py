@@ -137,6 +137,27 @@ class TestPbWriteLedgerFillsSchedulesEntryBaselineCapture:
         assert len(specs) == 2
 
     @pytest.mark.asyncio
+    async def test_live_fill_with_strategy_id_still_calls_record_fill_sprint13(self):
+        """Sprint 13 regression guard: the genuine live-fill ledger-write
+        choke point (`_pb_write_ledger_fills` → `record_fill`) is
+        completely untouched by the paper/replay/shadow suppression
+        added to `PaperTradeEngine._schedule_ledger_write` — a row with
+        a real `strategy_id` still reaches `record_fill` exactly once
+        here, independent of label/mode."""
+        from backend.api.routes.orders_postback import _pb_write_ledger_fills
+
+        rows = [_fake_filled_row(id=1, strategy_id=42)]
+        with patch("backend.api.algo.lot_ledger.record_fill", new=AsyncMock()) as mock_record, \
+             patch("backend.api.algo.fill_notify.notify_fills", new=AsyncMock()), \
+             patch("backend.api.algo.entry_baseline.schedule_entry_baseline_capture"):
+            await _pb_write_ledger_fills(AsyncMock(), rows, source="kite_postback")
+
+        mock_record.assert_awaited_once()
+        _, kwargs = mock_record.call_args
+        assert kwargs["strategy_id"] == 42
+        assert kwargs["algo_order_id"] == 1
+
+    @pytest.mark.asyncio
     async def test_capture_module_exception_never_propagates_to_the_caller(self):
         """A SYNCHRONOUS failure scheduling the capture (e.g. a
         programming error building the specs) must never break the

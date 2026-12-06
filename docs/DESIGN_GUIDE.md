@@ -2273,6 +2273,18 @@ History: the chase loop existed first (single ticket → place + chase to fill).
 
 **Gotcha:** the chase loop runs the same code regardless of mode. Paper mode is achieved by injecting the paper engine's `place_order` adapter at the broker registry boundary. Don't add `if mode == 'live'` branches inside chase — the abstraction is the broker registry, not the chase.
 
+### 8.3a Execution modes after the 2026-12 rework (current)
+
+The mode set above is historical for prod. As of 2026-12, prod resolves only to `live` or `halt`
+(`_PROD_MODES`, `execution.py`). `paper`, `shadow`, `sim` and `replay` exist only on dev
+(`_DEV_MODES`). `_resolve_mode()` in `actions.py` is still the single decision point, and the
+resolved value is stamped on `AlgoOrder.mode`, `AgentEvent.mode` and every alert tag. A kill switch
+(`execution.halt_live_trading`) is read from the database on each live-bound decision. Non-live dev
+sessions are owned through one compare-and-set settings row, `execution.active_session`, and each
+session is recorded in the `mode_sessions` table (`ModeSession`). The full contract, including the
+branch fail-closed rule and the operator decisions, is in
+[EXECUTION_MODES_SPEC.md](specs/EXECUTION_MODES_SPEC.md).
+
 ---
 
 # Part III — Templates + exits

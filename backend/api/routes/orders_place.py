@@ -503,6 +503,7 @@ async def _opp_arm_tp_persist_row(
     from sqlalchemy import select as _sel, func as _func
     from backend.api.database import async_session as _async_session
     from backend.api.models import AlgoOrder as _AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
 
     async with _async_session() as _s:
         parent = (await _s.execute(
@@ -558,6 +559,15 @@ async def _opp_arm_tp_persist_row(
             # fixed origin tag (never client-supplied; this helper has no
             # caller-side source to thread through).
             source="take_profit",
+            # Sprint 22a — a TP child inherits `parent_mode`, so it only
+            # gets a session_id when the parent itself is non-live; a
+            # live parent's TP child must stay session_id=None, same as
+            # the parent. Uses the CURRENT accessor value (not the
+            # parent row's own stored session_id) — if the original
+            # session has since ended and a different one is active, the
+            # child is stamped to whichever session is active NOW, which
+            # may legitimately be None.
+            session_id=(get_current_history_id() if parent_mode != "live" else None),
         )
         _s.add(tp_row)
         await _s.commit()
@@ -1553,20 +1563,54 @@ async def _ticket_handle_live_place_error(
     )
 
 
-def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int) -> str:
-    """Verify branch + paper_trading_mode gates and circuit-breaker.
-    Returns the rejection-tracker key on success. Raises HTTPException when
-    any gate blocks the order."""
+async def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int) -> str:
+    """Verify branch + halt/shadow/paper_trading_mode gates and
+    circuit-breaker. Returns the rejection-tracker key on success.
+    Raises HTTPException when any gate blocks the order.
+
+    Sprint 5 (execution-mode rework) — this is the ONE manual-order
+    mode gate; the MCP `place_order` tool (`kite_server.py` →
+    `POST /api/mcp/place-order` → `lab.py:place_order`) routes through
+    the same `TicketOrderRequest`/ticket pipeline and therefore inherits
+    every check here with no separate MCP-side gate needed.
+
+    Only reached for a `mode="live"` request (the caller on the live
+    path). Order of checks, first refusal wins, all 403 except the
+    circuit breaker (423):
+      0. Branch — any non-prod branch (dev) refuses outright with 403
+         ("LIVE mode is disabled on non-prod branches"). Dev never
+         places a live order.
+      1. HALT (`execution.halt_live_trading`) — the prod kill switch.
+         Read via `get_bool_fresh()`, NOT the cached `get_bool()`.
+         This is defense in depth for a hypothetical multi-worker
+         future; `ramboq_api` runs `--workers 1` today (see
+         `get_bool_fresh`'s own docstring).
+      2. SHADOW (`execution.shadow_mode`) — cached `get_bool()`. A
+         `mode="live"` ticket must not reach the broker while the
+         shadow setting is on, since `set_mode("shadow")` leaves
+         `paper_trading_mode` false.
+      3. `execution.paper_trading_mode` — cached `get_bool()`. Still
+         read here as a stale-row guard; the prod ticket path does not
+         otherwise consult it (see `execution.py` `_PROD_MODES`).
+      4. Circuit breaker — `_REJECTION_THRESHOLD` rejections per
+         (account, symbol, side, qty) in the last hour → 423.
+    """
     from backend.api.routes.orders_helpers import (
         _REJECTION_THRESHOLD, _rejection_key, _rejection_count,
         _maybe_send_breaker_alert,
     )
     from backend.shared.helpers.utils import is_prod_branch, mask_account
-    from backend.shared.helpers.settings import get_bool
+    from backend.shared.helpers.settings import get_bool, get_bool_fresh
 
     if not is_prod_branch():
         raise HTTPException(status_code=403,
             detail="LIVE mode is disabled on non-prod branches; use PAPER on dev.")
+    if await get_bool_fresh("execution.halt_live_trading", False):
+        raise HTTPException(status_code=403,
+            detail="LIVE halted — HALT switch is ON")
+    if get_bool("execution.shadow_mode", False):
+        raise HTTPException(status_code=403,
+            detail="LIVE disabled — SHADOW is ON")
     if get_bool("execution.paper_trading_mode", False):
         raise HTTPException(status_code=403,
             detail="LIVE disabled — paper_trading_mode is ON. Toggle in /admin/execution (LIVE mode).")
@@ -1712,7 +1756,7 @@ async def _ticket_place_live(
         _REJECTION_THRESHOLD, _record_rejection, _maybe_send_breaker_alert,
     )
 
-    _bk_key = _opp_live_check_mode_gates(account, sym, side, qty)
+    _bk_key = await _opp_live_check_mode_gates(account, sym, side, qty)
 
     # _ticket_check_mcx_lot_cache was removed here: the function's return
     # value (_mcx_ls_for_translate) was never consumed — _ls_for_translate
@@ -1787,9 +1831,17 @@ async def _ticket_place_live(
 async def _opp_paper_persist_row(
     data, request, account: str, sym: str, side: str, qty: int,
 ) -> int:
-    """Persist the paper AlgoOrder row. Returns algo_order_id. Raises 500 on DB failure."""
+    """Persist the paper AlgoOrder row. Returns algo_order_id. Raises 500 on DB failure.
+
+    Sprint 22a — `session_id` stamped from `execution.get_current_
+    history_id()`. This is exactly the "manual ticket placed directly on
+    dev" call site that justified the module-level accessor design over
+    threading the value through an agent `context` dict — this route has
+    no such context at all.
+    """
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
     from backend.api.routes.orders_helpers import _resolve_target_pct
 
     detail = (f"[PAPER-TICKET] manual {side} {qty} {sym} "
@@ -1822,6 +1874,7 @@ async def _opp_paper_persist_row(
                 source=(data.source or "ticket"),
                 mcp_request_id=getattr(data, "mcp_request_id", None),
                 detail=detail,
+                session_id=get_current_history_id(),
             )
             s.add(row)
             await s.commit()
@@ -1930,6 +1983,169 @@ async def _ticket_place_paper(data, request, account: str, sym: str, side: str, 
     )
 
 
+async def _opp_shadow_persist_row(
+    data, request, account: str, sym: str, side: str, qty: int,
+) -> int:
+    """Persist the shadow AlgoOrder row (audit-1/F5 fix). Mirrors
+    `_opp_paper_persist_row`'s field shape (account/symbol/exchange/
+    quantity/price/strategy_id/product/source/detail/session_id), but
+    with `engine='shadow', mode='shadow'`, no `agent_id` lookup and no
+    chase registration — a shadow order is a dry-run (log + persist
+    only, no fill ever tracked), matching `basket_order_handler`'s own
+    `eff_mode == "shadow"` leg branch in `orders_basket.py`, which also
+    omits `agent_id` for the same reason (nothing is ever dispatched
+    for a shadow row, so there is no action to attribute to an agent).
+    Raises 500 on DB failure, same convention as the paper persist
+    helper."""
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    from backend.api.routes.execution import get_current_history_id
+    from backend.api.routes.orders_helpers import _resolve_target_pct
+
+    detail = (f"[SHADOW-TICKET] manual {side} {qty} {sym} "
+              f"@₹{data.price:.2f}" if data.price is not None
+              else f"[SHADOW-TICKET] manual {side} {qty} {sym} @MARKET")
+    _eff_target_pct = _resolve_target_pct(data.target_pct)
+    _req_id = (request.scope.get("state") or {}).get("request_id")
+    try:
+        async with async_session() as s:
+            row = AlgoOrder(
+                account=account, symbol=sym, exchange=(data.exchange or "NFO"),
+                transaction_type=side, quantity=qty,
+                initial_price=(float(data.price) if data.price is not None else None),
+                status="OPEN", engine="shadow", mode="shadow",
+                strategy_id=data.strategy_id,
+                request_id=_req_id,
+                target_pct=(_eff_target_pct if _eff_target_pct > 0 else None),
+                product=(data.product or "NRML"),
+                source=(data.source or "ticket"),
+                mcp_request_id=getattr(data, "mcp_request_id", None),
+                detail=detail,
+                session_id=get_current_history_id(),
+            )
+            s.add(row)
+            await s.commit()
+            return row.id
+    except Exception as e:
+        logger.error(f"[SHADOW-TICKET] DB write failed: {e}")
+        from backend.shared.helpers.utils import mask_account_in_text
+        _masked_e = mask_account_in_text(str(e)) or str(e)
+        raise HTTPException(status_code=500, detail=f"DB write failed: {_masked_e}")
+
+
+def _opp_shadow_write_placed_event(
+    algo_order_id: int, account: str, sym: str, side: str, qty: int, data,
+) -> None:
+    """Fire-and-forget: write the 'placed' AlgoOrderEvent for a shadow
+    ticket. Mirrors `_opp_paper_write_placed_event` but labeled
+    [SHADOW-TICKET], never [PAPER-TICKET] — the two must stay visibly
+    distinguishable in the order event log."""
+    try:
+        from backend.api.algo.order_events import write_event as _write_evt
+        asyncio.create_task(_write_evt(
+            algo_order_id, "placed",
+            f"[SHADOW-TICKET] manual {side} {qty} {sym} "
+            f"{'@₹' + f'{data.price:.2f}' if data.price is not None else '@MARKET'}",
+            payload={
+                "account": account, "price": data.price,
+                "exchange": data.exchange or "NFO",
+                "source": "ticket",
+            },
+        ))
+    except Exception:
+        pass
+
+
+async def _ticket_place_shadow(data, request, account: str, sym: str, side: str, qty: int):
+    """SHADOW branch orchestrator (dev only — audit-1/F5 fix).
+
+    Mirrors `basket_order_handler`'s own `eff_mode == "shadow"` leg
+    branch (`orders_basket.py`) exactly: persists an AlgoOrder row
+    (`engine='shadow', mode='shadow'`), logs the payload, and returns
+    without ever touching the broker, the chase loop, or the paper
+    engine — a shadow order is a dry-run, never a fill.
+
+    Reached from `ticket_order_handler` whenever a dev shadow session
+    is active (`execution.shadow_mode` on, on a non-prod branch) —
+    independent of `data.mode`, same as basket's own `shadow_on` check
+    unconditionally wins over `client_mode` in `_bk_resolve_effective_
+    mode()`. `mode='live'` already 403s earlier in
+    `_opp_live_check_mode_gates` before this branch is ever reached, so
+    there is no conflict between the two.
+
+    Before this fix, a ticket submitted while a dev shadow session was
+    active silently fell through to `_ticket_place_paper` instead —
+    the confirmed bug this function closes (CLAUDE.md audit-1/F5)."""
+    from backend.api.schemas import TicketOrderResponse
+    from backend.shared.helpers.utils import mask_account
+
+    algo_order_id = await _opp_shadow_persist_row(data, request, account, sym, side, qty)
+
+    masked = mask_account(account)
+    logger.info(f"Ticket shadow order: {algo_order_id} [{masked}] {side} {qty} {sym}")
+    _opp_shadow_write_placed_event(algo_order_id, account, sym, side, qty, data)
+
+    try:
+        from backend.api.algo.agent_engine import record_manual_event
+        asyncio.create_task(record_manual_event(
+            outcome="action_success", source=data.source or "ticket",
+            account=account, symbol=sym,
+            exchange=(data.exchange or "NFO"), side=side,
+            qty=qty, mode="shadow", order_id=str(algo_order_id),
+        ))
+    except Exception:
+        pass
+
+    return TicketOrderResponse(
+        order_id=str(algo_order_id),
+        mode="shadow",
+        status="OPEN",
+        detail=(f"Shadow order #{algo_order_id} logged — no broker call "
+                f"made (dev shadow session active)."),
+    )
+
+
+def _ticket_reject_non_live_on_prod(mode: "str | None") -> None:
+    """Sprint 6 (D1/OD-1) — prod is live-only. A manual ticket's `mode`
+    other than the literal string `"live"` (today that's only `"paper"`
+    — `"draft"` never reaches the backend at all, see
+    `OrderTicket.svelte`'s own mode gate around its `placeTicketOrder()`
+    call) has no destination left on prod: `_ticket_place_paper()` uses
+    `get_prod_paper_engine()`, whose boot-time `recover_from_db()` only
+    ever re-registers rows for a future chase that no longer exists on
+    prod after this sprint (see `paper.py`'s one-shot live-only
+    migration). Refused OUTRIGHT, before any other validation runs, so
+    a non-live ticket never gets as far as a persisted `AlgoOrder` row.
+
+    Extracted as its own function (rather than an inline check in
+    `ticket_order_handler`) purely to keep that function's own
+    cyclomatic complexity under the push-gate threshold — same pattern
+    this module already uses for `_ticket_enforce_lot_and_fat_finger`
+    and friends.
+
+    Dev is UNAFFECTED — this is gated on `is_prod_branch()`, and dev's
+    own paper routing (`_ticket_place_paper`) is untouched; this check
+    is a complete no-op there.
+
+    The MCP `place_order` tool shares this exact pipeline
+    (`kite_server.py` → `POST /api/mcp/place-order` → `lab.py` →
+    `ticket_order_handler`) and its own `PlaceOrderRequest.mode`
+    defaults to `"paper"` — so on prod, MCP placement now requires an
+    EXPLICIT `mode="live"` or it 403s here, same as a manual ticket.
+    """
+    from backend.shared.helpers.utils import is_prod_branch
+
+    if is_prod_branch() and mode != "live":
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Non-live tickets are not available on prod — paper "
+                "trading runs on dev only. Submit with mode='live', or "
+                "use dev.ramboq.com for a paper order."
+            ),
+        )
+
+
 async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     """
     Full ticket-order logic extracted from OrdersController.ticket_order.
@@ -1945,9 +2161,16 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
         lots → contracts happens in `_ticket_validate_input`.
       - Downstream helpers keep receiving contracts — no signature
         changes across the postback / chase / template-attach paths.
+
+    Sprint 6 (OD-1) — `_ticket_reject_non_live_on_prod` runs FIRST, before
+    any other validation, so a non-live ticket on prod never persists
+    an `AlgoOrder` row or touches the lot/fat-finger/capacity/market-
+    hours checks below.
     """
     from backend.shared.helpers.utils import config
     from backend.shared.helpers.settings import get_bool
+
+    _ticket_reject_non_live_on_prod(data.mode)
 
     side, sym, qty, lot_size = await _ticket_validate_input(data, request)
     account = _ticket_validate_account(data)
@@ -1986,8 +2209,29 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
         f"branch={config.get('deploy_branch','?')!r}"
     )
 
+    # audit-1/F5 fix — a dev shadow session must resolve to SHADOW for a
+    # ticket exactly like it already does for a basket
+    # (`orders_basket.py:_bk_resolve_effective_mode`'s unconditional
+    # `if shadow_on: resolved = "shadow"`, which wins ahead of
+    # `client_mode` entirely). Before this fix, `ticket_order_handler`
+    # only ever branched on `data.mode == "live"` vs "everything else
+    # goes to paper" — there was no shadow destination for a ticket at
+    # all, so an active dev shadow session was silently ignored and
+    # every non-live ticket normalised to paper. `not is_prod_branch()`
+    # mirrors `_shadow_on`'s own `shadow_mode and not is_prod` exactly;
+    # a stale `shadow_mode=true` row has zero effect on prod either way,
+    # since `data.mode == "live"` already 403s via
+    # `_opp_live_check_mode_gates`'s unconditional dev-only refusal
+    # before this branch is ever reached, and this check itself is
+    # gated on `not is_prod_branch()`.
+    from backend.shared.helpers.utils import is_prod_branch as _opp_is_prod_branch
+    _shadow_active = _shadow_now and not _opp_is_prod_branch()
+
     if data.mode == "live":
         resp = await _ticket_place_live(data, request, account, sym, side, qty, lot_size)
+    elif _shadow_active:
+        # ── SHADOW branch (dev only) ─────────────────────────────────────
+        resp = await _ticket_place_shadow(data, request, account, sym, side, qty)
     else:
         # ── PAPER / default branch ────────────────────────────────────────
         resp = await _ticket_place_paper(data, request, account, sym, side, qty)

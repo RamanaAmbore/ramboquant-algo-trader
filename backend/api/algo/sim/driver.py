@@ -42,7 +42,7 @@ import pandas as pd
 import yaml
 
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.shared.helpers.utils import config
+from backend.shared.helpers.utils import resolved_deploy_branch
 
 logger = get_logger(__name__)
 
@@ -145,15 +145,30 @@ def assert_enabled() -> None:
     """
     Branch-aware simulator gate.
 
+    Sprint 7 (D6): refused on prod in CODE, before the capability flag is
+    even consulted. A capability flag alone is not a trustworthy kill
+    switch — it can be overridden by a settings-DB row
+    (`notifications.simulator_enabled`, see `is_enabled()`), and
+    `webhook/deploy.sh` merges the SERVER's existing `cap_in_prod` dict
+    OVER the repo's own YAML on every deploy, so a YAML-only flip may
+    never reach the live server. The real enforcement is this
+    `is_prod_branch()` check; the YAML/deploy.sh changes are belt-and-
+    braces documentation only.
+
     The simulator runs only when the capability flag for the current branch
     allows it. Default shipping values:
       - cap_in_prod.simulator: False  (prod won't run sim by default)
       - cap_in_dev.simulator:  True   (dev runs sim by default)
     """
-    from backend.shared.helpers.utils import is_enabled
+    from backend.shared.helpers.utils import is_enabled, is_prod_branch
+    if is_prod_branch():
+        raise SimGuardError(
+            "Simulator is prod-disabled — sim/replay run on dev only "
+            "(Sprint 7, D6)."
+        )
     if is_enabled("simulator"):
         return
-    branch = config.get("deploy_branch", "dev")
+    branch = resolved_deploy_branch()
     section = "cap_in_prod" if branch == "main" else "cap_in_dev"
     raise SimGuardError(
         f"Market simulator is disabled. Set {section}.simulator: True in "
@@ -556,6 +571,23 @@ class SimDriver:
         self.market_state_preset: str = "mid_session"
         self._task: Optional[asyncio.Task] = None
 
+        # Sprint 14 (D3) — system-wide sim/replay session-ownership lock.
+        # The exact raw JSON string `acquire_mode_session()` wrote when
+        # THIS driver instance last acquired the lock (either from a
+        # plain `start()` call, or once from `start_run()` for the whole
+        # multi-iteration run). `None` whenever no session is held by
+        # this driver. Released via an exact-match CAS
+        # (`release_mode_session(expected_value=...)`), never a bare
+        # mode-match release, so a stop() racing a brand-new acquire from
+        # a different caller can never clear the wrong session. See
+        # `_internal_stop()` / `_check_auto_complete()` / `_run_loop()`'s
+        # crash handler / `_iteration_scheduler()`'s `finally:` for the
+        # release call sites, all gated on `not self._run_active` so a
+        # per-iteration `_internal_stop()` inside a multi-iteration run
+        # never releases the session the SCHEDULER (not the iteration)
+        # owns.
+        self._session_value: Optional[str] = None
+
         # Running per-symbol state. Holdings is deliberately unused (empty
         # forever) — positions-only sim. Kept here so `dataframes()` can
         # still return a valid empty sum_holdings frame.
@@ -594,10 +626,33 @@ class SimDriver:
         # Rolling buffer of recent ticks surfaced via /api/simulator/ticks/recent.
         self._tick_log: deque[dict] = deque(maxlen=TICK_LOG_LIMIT)
 
+        # Sprint 28 — per-tick cumulative total-P&L series, sampled once
+        # per tick in `_apply_next_tick()` via `_sd_sample_pnl_history()`.
+        # `(tick_index, total_pnl)` pairs — the same metric
+        # `_gross_pnl_from_positions()` already sums for `total_pnl_
+        # remaining` (total P&L INCLUDING still-open positions, since sim
+        # tracks a live positions book). Feeds `compute_session_summary()`'s
+        # `max_drawdown`. In-memory/instance-scoped only — not persisted;
+        # that is Sprint 29's job, reusing this exact primitive. Reset on
+        # every `start()` via `_start_resolve_run_params()`.
+        self._pnl_history: list[tuple[int, float]] = []
+
         # Per-symbol price history surfaced via /api/charts/price-history?mode=sim.
-        # `(ts_iso, ltp, bid, ask)` per tick. Capped per-symbol so memory stays
-        # bounded even on a long run; oldest entries fall off the deque.
+        # `(ts_iso, ltp, bid, ask, tick)` per tick. Capped per-symbol so memory
+        # stays bounded even on a long run; oldest entries fall off the deque.
+        # Sprint 30 — each entry also carries the sampling `tick` index (the
+        # SAME `self.tick_index` value `_sd_sample_pnl_history()` records for
+        # that same tick), so `_sd_benchmark_price_series()` can align its
+        # buy-and-hold benchmark exactly onto `_pnl_history`'s own tick grid.
         self._price_history: dict[str, deque] = {}
+        # Sprint 30 — per-symbol (tick, price) at the FIRST valid observation
+        # this run, kept forever (never evicted by `PRICE_HISTORY_LIMIT`) so
+        # a run longer than the 600-tick price-history window still anchors
+        # its buy-and-hold benchmark to the run's REAL opening price, not
+        # whichever entry happens to be oldest-surviving in the capped deque.
+        # See `_sd_benchmark_price_series()`'s own docstring for the residual
+        # this does NOT fix (an evicted middle of the series).
+        self._benchmark_first_price: dict[str, tuple[int, float]] = {}
 
         # Derivatives state — populated at seed time so options re-price
         # coherently off underlying moves. `_underlyings` maps underlying
@@ -936,10 +991,30 @@ class SimDriver:
         self.started_at and self.rate_ms.
         """
         self.inputs = self._sd_resolve_inputs(inputs)
-        self.accounts       = [str(a).strip().upper() for a in (accounts or []) if a]
+        # Sprint 31 (2026-12-06) — `GET /api/simulator/defaults` now masks
+        # `available_accounts` (backend/api/routes/simulator.py), and the
+        # frontend's Accounts multi-select (SimulatorPanel.svelte) uses
+        # those masked codes as BOTH the option value and label. So a
+        # masked code (e.g. "Z1####") can arrive here via `/start-run`'s
+        # `accounts` field. `unmask_account()` resolves it back to the
+        # real broker code before this scopes `self.accounts` / downstream
+        # `_sd_filter_by_accounts()` comparisons, which compare against
+        # RAW codes read straight off broker rows. A raw code (e.g. a
+        # direct API caller who never went through the masked dropdown)
+        # passes through unchanged — `unmask_account()` only matches an
+        # already-masked form, never a raw one, and degrades to its input
+        # unchanged when nothing in the live registry matches.
+        from backend.shared.helpers.utils import unmask_account
+        self.accounts = [
+            unmask_account(str(a).strip()).strip().upper()
+            for a in (accounts or []) if a
+        ]
         self.rate_ms        = max(200, int(rate_ms))
         self.tick_index     = 0
         self.started_at     = datetime.now()
+        # Sprint 28 — fresh per-tick P&L series for every new run/iteration,
+        # same reset cadence as `self.tick_index`.
+        self._pnl_history   = []
         self.only_agent_ids = list(only_agent_ids) if only_agent_ids else None
         self.spread_pct = self._sd_resolve_spread(scen, spread_pct)
         self.positions_every_n_ticks = self._sd_resolve_positions_cadence(
@@ -1091,7 +1166,111 @@ class SimDriver:
         self._sd_apply_custom_and_filter(custom_positions, symbol_filter)
         self._sd_autoload_or_raise(seed_mode, scen)
 
-    def start(self, scenario_slug: str, rate_ms: int = 2000,
+    async def _sd_acquire_session_or_raise(
+        self, user: str | None, role: str | None, *, force: bool,
+        params: dict | None = None,
+    ) -> None:
+        """Acquire the system-wide sim/replay session lock for mode='sim'
+        and stash the exact raw value on `self._session_value` for an
+        exact-match release later. Lets `ModeSessionConflict` propagate —
+        callers map it to HTTP 409.
+
+        Sprint 22b — `params` (default `None`, additive) is forwarded to
+        `acquire_mode_session()` for durable storage on the new
+        `ModeSession.start_params` column. `start_run()`'s own
+        once-per-run acquire (line ~1761 as of this sprint) deliberately
+        omits it — a multi-iteration run already has its own, separate
+        replay mechanism (`SimIteration.params_json`), so this column is
+        left `None` there on purpose."""
+        from backend.api.routes.execution import acquire_mode_session
+        session = await acquire_mode_session(user, role, "sim", force=force, params=params)
+        self._session_value = session.get("_raw_value")
+
+    async def _sd_release_own_session(self, summary: Optional[dict] = None) -> None:
+        """Best-effort release of a session THIS call acquired. Never
+        raises — a release failure here must never mask the real
+        exception already in flight (used from `start()`'s except
+        clause) or crash a background teardown path.
+
+        Sprint 27 — `summary` (default `None`, additive) is the
+        end-of-run `ModeSession.summary` a call site computed via
+        `_sd_compute_session_summary()`. Deliberately `None` from the
+        `start()` failure path (nothing genuinely ran) and from the
+        multi-iteration scheduler's own run-level release (its own
+        per-iteration summaries already live on `SimIteration.
+        summary_json` — see `_sd_compute_session_summary()`'s own
+        docstring).
+
+        Audit-1/F3/P2-5 — when this release GENUINELY clears the
+        system-wide session lock (never on a no-op, e.g. a forced
+        takeover already overwrote the row before this call ran), also
+        resets `execution.dev_active` back to `False` via `execution.
+        _restore_dev_active_after_session_end()` — this is the ONE
+        choke point every sim end (operator `stop()`, auto-complete,
+        time-limit, a crash in `_run_loop()`) funnels through, so it is
+        the correct single place to close the "dev_active stuck true
+        after a natural end" gap."""
+        if self._session_value is None:
+            return
+        from backend.api.routes.execution import (
+            _restore_dev_active_after_session_end, release_mode_session,
+        )
+        value = self._session_value
+        self._session_value = None
+        released = False
+        try:
+            released = await release_mode_session(
+                expected_value=value, mode="sim", summary=summary,
+            )
+        except Exception as e:
+            logger.error(f"[SIM] session release failed: {e}")
+        if released is True:
+            await _restore_dev_active_after_session_end()
+
+    async def _sd_compute_session_summary(self) -> Optional[dict]:
+        """Best-effort end-of-run `ModeSession.summary` for a genuine
+        SINGLE-run end (`_internal_stop()`, `_check_auto_complete()`,
+        `_run_loop()`'s own crash branch) — never for a multi-iteration
+        run. A multi-iteration run's own per-iteration summaries already
+        live on `SimIteration.summary_json` (written by
+        `_finalize_iteration_row()`); storing the same data again on the
+        run-level `ModeSession` row would duplicate it, with no single
+        iteration's summary being more "the" run summary than another.
+        Mirrors Sprint 22b's own `start_params` carve-out for
+        `start_run()` (see `_sd_acquire_session_or_raise()`'s docstring)
+        — same reasoning, now applied to `summary` too.
+
+        Never raises — a failure here must never block the release it
+        precedes; degrades to `{"error": str(e)}`, same convention
+        `_sd_finalize_aborted_iteration()` already uses."""
+        try:
+            from backend.api.algo.mode_session_summary import compute_session_summary
+            return await compute_session_summary(
+                mode="sim",
+                session_started_at=self.started_at,
+                tick_index=self.tick_index,
+                positions_rows=self._positions_rows,
+                regime=self.iteration_regime,
+                pnl_history=self._pnl_history,
+                price_history=self._sd_benchmark_price_series(),
+                extra={"lifespan_exhausted_agents": list(
+                    self._sim_alert_state.get('lifespan_exhausted_agents') or []
+                )},
+            )
+        except Exception as e:
+            logger.warning(f"[SIM] session summary computation failed: {e}")
+            return {"error": str(e)}
+
+    async def _sd_release_with_computed_summary(self) -> None:
+        """Fire-and-forget helper for a SYNC caller (`_check_auto_
+        complete()`) — computes the summary and releases in one task,
+        since a sync method cannot await either step directly. Both
+        steps already swallow their own exceptions, so this task can
+        never raise unexpectedly even though nothing awaits it."""
+        summary = await self._sd_compute_session_summary()
+        await self._sd_release_own_session(summary=summary)
+
+    async def start(self, scenario_slug: str, rate_ms: int = 2000,
               *, seed_mode: str = "scripted",
               only_agent_ids: list[int] | None = None,
               positions_every_n_ticks: int | None = None,
@@ -1109,85 +1288,154 @@ class SimDriver:
               accounts: list[str] | None = None,
               record_mode: bool = False,
               recording_label: str | None = None,
-              recording_owner_user_id: int | None = None) -> dict:
+              recording_owner_user_id: int | None = None,
+              force: bool = False,
+              user: str | None = None,
+              role: str | None = None,
+              _session_held: bool = False) -> dict:
         """
         Start the sim against a named scenario from scenarios.yaml, or an
         `inline_scenario` dict (same shape) built at call time by the
         synthesiser. Inline scenarios do not live in the YAML catalog —
         useful for per-agent auto-generated tests.
+
+        Sprint 14 (D3) — acquires the system-wide sim/replay
+        session-ownership lock before mutating any state, raising
+        `ModeSessionConflict` (propagated as-is; the route layer maps it
+        to HTTP 409) when another sim/replay session is already active,
+        unless `force=True` and `role in execution._FORCE_ROLES`
+        (`admin` or `designated`).
+
+        `_session_held=True` is for `_iteration_scheduler()`'s own
+        per-iteration calls ONLY — `start_run()` acquires the session
+        ONCE for the whole multi-iteration run, so each individual
+        iteration's `start()` call must skip acquiring (and must never
+        release it on that iteration's own end either — see
+        `_internal_stop()` / `_check_auto_complete()` / `_run_loop()`'s
+        crash handler, all gated on `not self._run_active`).
         """
         assert_enabled()
         if self.active:
             raise SimGuardError("Sim is already running — stop it first.")
-        if inline_scenario is not None:
-            scen = inline_scenario
-            scenario_slug = scen.get("slug") or scenario_slug
-        else:
-            scen = get_scenario(scenario_slug)
-            if not scen:
-                raise SimGuardError(f"Unknown scenario '{scenario_slug}'")
-            # Realism check — non-inline scenarios are YAML-authored
-            # and should drive market change via underlying_* moves so
-            # derivatives reprice coherently off spot via BS. Direct-LTP
-            # primitives (pct/abs/random_walk/target_pnl) on positions
-            # scopes bypass the spot path and produce unrealistic option
-            # ticks. The synthesizer (inline_scenario != None) is exempt
-            # because it deliberately uses target_pnl to force agent
-            # thresholds. Soft warning only — operator may still want
-            # to run the scenario for ad-hoc testing.
-            _warn_unrealistic_moves(scen, scenario_slug)
 
-        scen = self._start_normalise_scenario(
-            scen, pct_overrides, walk_drift, walk_vol, walk_seed
-        )
+        acquired_here = False
+        if not _session_held:
+            # Sprint 22b — every kwarg that describes the SCENARIO being
+            # run (never `force`/`user`/`role`/`_session_held`, which
+            # describe the ACQUISITION itself, and never `record_mode`/
+            # `recording_label`/`recording_owner_user_id`, which describe
+            # THIS run's own recording bookkeeping, not the scenario — a
+            # replay-from-session re-runs the scenario with recording OFF
+            # by default, same as a fresh manual Start). Captured BEFORE
+            # the `inline_scenario` branch below can reassign
+            # `scenario_slug`, so a replay of an inline-scenario run
+            # stores the slug this call was actually invoked with.
+            _start_params = {
+                "scenario_slug": scenario_slug,
+                "rate_ms": rate_ms,
+                "seed_mode": seed_mode,
+                "only_agent_ids": only_agent_ids,
+                "positions_every_n_ticks": positions_every_n_ticks,
+                "market_state_override": market_state_override,
+                "inline_scenario": inline_scenario,
+                "pct_overrides": pct_overrides,
+                "symbol_filter": symbol_filter,
+                "spread_pct": spread_pct,
+                "custom_positions": custom_positions,
+                "walk_drift": walk_drift,
+                "walk_vol": walk_vol,
+                "walk_seed": walk_seed,
+                "chase_max_attempts": chase_max_attempts,
+                "inputs": inputs,
+                "accounts": accounts,
+            }
+            await self._sd_acquire_session_or_raise(
+                user, role, force=force, params=_start_params,
+            )
+            acquired_here = True
 
-        self.scenario_slug = scenario_slug
-        self.scenario      = scen
-        self.seed_mode     = seed_mode
-        self._paper.reset()
+        try:
+            if inline_scenario is not None:
+                scen = inline_scenario
+                scenario_slug = scen.get("slug") or scenario_slug
+            else:
+                scen = get_scenario(scenario_slug)
+                if not scen:
+                    raise SimGuardError(f"Unknown scenario '{scenario_slug}'")
+                # Realism check — non-inline scenarios are YAML-authored
+                # and should drive market change via underlying_* moves so
+                # derivatives reprice coherently off spot via BS. Direct-LTP
+                # primitives (pct/abs/random_walk/target_pnl) on positions
+                # scopes bypass the spot path and produce unrealistic option
+                # ticks. The synthesizer (inline_scenario != None) is exempt
+                # because it deliberately uses target_pnl to force agent
+                # thresholds. Soft warning only — operator may still want
+                # to run the scenario for ad-hoc testing.
+                _warn_unrealistic_moves(scen, scenario_slug)
 
-        # Resolve run params first — recording setup reads self.started_at
-        # and self.rate_ms which are set here.
-        self._start_resolve_run_params(
-            scen, rate_ms, positions_every_n_ticks, spread_pct,
-            market_state_override, chase_max_attempts,
-            only_agent_ids, inputs, accounts,
-        )
-        self._start_init_recording(
-            record_mode, recording_label, recording_owner_user_id,
-            scenario_slug, seed_mode,
-        )
-        self._start_seed_state(seed_mode, scen, custom_positions, symbol_filter)
+            scen = self._start_normalise_scenario(
+                scen, pct_overrides, walk_drift, walk_vol, walk_seed
+            )
 
-        rng_seed = scen.get("seed")
-        self._rng = random.Random(rng_seed) if rng_seed is not None else random.Random()
+            self.scenario_slug = scenario_slug
+            self.scenario      = scen
+            self.seed_mode     = seed_mode
+            self._paper.reset()
 
-        self._tick_log.clear()
-        # Wipe price history so each sim run gets a clean chart. The chart
-        # panel keys on (mode, symbol) so a fresh start should look fresh.
-        self._price_history.clear()
-        self._underlying_history.clear()
-        # Detect derivatives in the seeded book, resolve each underlying's
-        # spot, and calibrate per-option IV against current LTP. Done before
-        # the run loop starts so the very first underlying_pct move re-prices
-        # everything correctly. Failures are logged but don't block start —
-        # a non-derivative book just leaves these dicts empty.
-        self._seed_derivatives(scen)
-        self._record_tick(
-            kind="started", moves=[], changes=[],
-            note=(f"{scenario_slug} · seed={self.seed_mode} · "
-                  f"{len(self._holdings_rows)} holdings · "
-                  f"{len(self._positions_rows)} positions"),
-        )
-        self.active = True
-        logger.warning(
-            f"[SIM] Started scenario={scenario_slug} seed={self.seed_mode} "
-            f"rate={self.rate_ms}ms agents={self.only_agent_ids or 'all'}"
-        )
-        self._task = asyncio.create_task(self._run_loop(), name="sim-driver")
-        return self.snapshot()
+            # Resolve run params first — recording setup reads self.started_at
+            # and self.rate_ms which are set here.
+            self._start_resolve_run_params(
+                scen, rate_ms, positions_every_n_ticks, spread_pct,
+                market_state_override, chase_max_attempts,
+                only_agent_ids, inputs, accounts,
+            )
+            self._start_init_recording(
+                record_mode, recording_label, recording_owner_user_id,
+                scenario_slug, seed_mode,
+            )
+            self._start_seed_state(seed_mode, scen, custom_positions, symbol_filter)
 
-    def stop(self) -> dict:
+            rng_seed = scen.get("seed")
+            self._rng = random.Random(rng_seed) if rng_seed is not None else random.Random()
+
+            self._tick_log.clear()
+            # Wipe price history so each sim run gets a clean chart. The chart
+            # panel keys on (mode, symbol) so a fresh start should look fresh.
+            self._price_history.clear()
+            self._underlying_history.clear()
+            # Sprint 30 — same reset cadence as `_price_history`/`_pnl_
+            # history`: a fresh run's benchmark must never anchor to a
+            # prior run's opening price.
+            self._benchmark_first_price.clear()
+            # Detect derivatives in the seeded book, resolve each underlying's
+            # spot, and calibrate per-option IV against current LTP. Done before
+            # the run loop starts so the very first underlying_pct move re-prices
+            # everything correctly. Failures are logged but don't block start —
+            # a non-derivative book just leaves these dicts empty.
+            self._seed_derivatives(scen)
+            self._record_tick(
+                kind="started", moves=[], changes=[],
+                note=(f"{scenario_slug} · seed={self.seed_mode} · "
+                      f"{len(self._holdings_rows)} holdings · "
+                      f"{len(self._positions_rows)} positions"),
+            )
+            self.active = True
+            logger.warning(
+                f"[SIM] Started scenario={scenario_slug} seed={self.seed_mode} "
+                f"rate={self.rate_ms}ms agents={self.only_agent_ids or 'all'}"
+            )
+            self._task = asyncio.create_task(self._run_loop(), name="sim-driver")
+            return self.snapshot()
+        except Exception:
+            # A failure after the session was acquired (SimGuardError from
+            # an unknown scenario, an autoload failure in
+            # _sd_autoload_or_raise, etc.) must not leave the system-wide
+            # lock held by a run that never actually started.
+            if acquired_here:
+                await self._sd_release_own_session()
+            raise
+
+    async def stop(self) -> dict:
         """
         EXTERNAL stop — invoked by `/api/simulator/stop`. Cancels the
         in-flight iteration AND the iteration scheduler so remaining
@@ -1196,6 +1444,14 @@ class SimDriver:
         Internal end-of-iteration stops (book empty, time_limit) go
         through `_internal_stop()` instead — they keep the scheduler
         alive so it can roll over to the next iteration.
+
+        Sprint 14 (D3) — became `async` to release the system-wide
+        sim/replay session lock. `self._run_active` is flipped False
+        BELOW, before `_internal_stop()` runs, so `_internal_stop()`'s
+        own `not self._run_active` release gate correctly fires here
+        even for a multi-iteration run (the scheduler owns the session
+        across iterations, but an external Stop ends the WHOLE run, not
+        just the current iteration).
         """
         if not self.active and not self._run_active:
             return self.snapshot()
@@ -1207,7 +1463,7 @@ class SimDriver:
             self._scheduler_task.cancel()
             self._scheduler_task = None
             self._run_active = False
-        return self._internal_stop()
+        return await self._internal_stop()
 
     def _sd_finalize_stale_open_orders(self) -> list[dict]:
         """Force-finalize every paper order still OPEN when a sim run
@@ -1255,36 +1511,49 @@ class SimDriver:
                 )
         return stale_open_orders
 
-    def _internal_stop(self) -> dict:
+    def _finalize_iteration(self, reason: str, note: str) -> list[dict]:
+        """Shared teardown for every path that ends a sim iteration: revert
+        the settings this run mutated, force-finalize any order still OPEN,
+        write a terminal tick-log entry, best-effort-flush the recording
+        buffer, and nudge the live performance loop. Extracted from
+        `_internal_stop` (Sprint 12) so `_run_loop`'s own crash handler and
+        `_check_auto_complete` get the same teardown `_internal_stop`
+        always gave a normal operator Stop.
+
+        Deliberately does NOT touch `self.active` or `self._task` —
+        callers differ on how/whether to cancel the task. `_internal_stop`
+        cancels an external, still-referenced task. `_check_auto_complete`
+        also self-cancels its own currently-running task (pre-existing
+        behaviour, unchanged here) — that cancellation only actually
+        takes effect at the loop's next `await`, so it does not race this
+        synchronous method. `_run_loop`'s own crash handler must never
+        attempt self-cancellation at all, since it is already running
+        INSIDE the coroutine `self._task` wraps. All three callers already
+        set `self.active = False` themselves at the appropriate point in
+        their own control flow.
         """
-        Per-iteration shutdown. Called from `_run_loop` when an
-        auto-stop condition trips (book empty / time_limit / global
-        auto_stop), and from the public `stop()` after the scheduler
-        is cancelled. Does NOT touch the scheduler — the scheduler
-        observes `self.active == False` and rolls over to the next
-        iteration.
-        """
-        if not self.active:
-            return self.snapshot()
-        self.active = False
-        if self._task and not self._task.done():
-            self._task.cancel()
-        self._task = None
         self._revert_settings()
         # Any order still OPEN at stop time would otherwise be abandoned
         # forever — see _sd_finalize_stale_open_orders's own docstring.
         stale_open_orders = self._sd_finalize_stale_open_orders()
-        self._record_tick(
-            kind="stopped", moves=[], changes=[],
-            note=f"Stopped after {self.tick_index} ticks",
-        )
-        # Recording — emit a terminal sim_stop event with summary numbers
-        # before the buffer flushes. The flush itself is fire-and-forget
-        # via asyncio.create_task because stop() is sync and the DB
-        # writer is async; we don't want to block the operator's UI on
-        # a JSONB insert.
+        self._record_tick(kind=reason, moves=[], changes=[], note=note)
+        # Recording — emit a terminal event with summary numbers before
+        # the buffer flushes. The flush itself is fire-and-forget via
+        # asyncio.create_task because the callers of this method are sync
+        # (or, for the crash handler, already inside an except block) and
+        # the DB writer is async; we don't want to block the operator's
+        # UI on a JSONB insert.
+        #
+        # The normal-stop event kind stays the literal "sim_stop" (not
+        # "sim_stopped") to keep _internal_stop's own recorded payload
+        # byte-identical to its pre-Sprint-12 shape — nothing today reads
+        # this kind string, but there is no reason to rename an existing,
+        # already-shipped recording event as a side effect of this
+        # refactor. The two reasons that never existed before this sprint
+        # ("failed", "completed") get their own distinct kind.
         if self._recording_active:
-            self._record("sim_stop", {
+            record_kind = "sim_stop" if reason == "stopped" else f"sim_{reason}"
+            self._record(record_kind, {
                 "tick_index":     self.tick_index,
                 "positions_left": len(self._positions_rows),
                 "open_orders":    len(stale_open_orders),
@@ -1294,7 +1563,6 @@ class SimDriver:
                 asyncio.create_task(self._flush_recording())
             except Exception as e:
                 logger.error(f"[SIM] could not schedule recording flush: {e}")
-        logger.warning(f"[SIM] Stopped after {self.tick_index} ticks")
         # Nudge the live performance loop so the live engine resumes its
         # run_cycle() within one broker round-trip instead of waiting for
         # the next 5-min boundary. Without this, a sim auto_stop left
@@ -1306,6 +1574,41 @@ class SimDriver:
             kick_performance()
         except Exception as exc:
             logger.debug(f"[SIM] kick_performance failed: {exc}")
+        return stale_open_orders
+
+    async def _internal_stop(self) -> dict:
+        """
+        Per-iteration shutdown. Called from `_run_loop` when an
+        auto-stop condition trips (book empty / time_limit / global
+        auto_stop), and from the public `stop()` after the scheduler
+        is cancelled. Does NOT touch the scheduler — the scheduler
+        observes `self.active == False` and rolls over to the next
+        iteration.
+
+        Sprint 14 (D3) — became `async` so it can release the
+        system-wide sim/replay session lock. Releases ONLY when
+        `not self._run_active` — during a multi-iteration run (started
+        via `start_run()`) `_run_active` stays True across every
+        iteration boundary, and the session is owned by the SCHEDULER
+        for the whole run, not by any one iteration's own
+        `start()`/`_internal_stop()` pair. `stop()` (external, ends the
+        whole run) flips `_run_active` False BEFORE calling this, so the
+        release still happens correctly there.
+        """
+        if not self.active:
+            return self.snapshot()
+        self.active = False
+        if self._task and not self._task.done():
+            self._task.cancel()
+        self._task = None
+        self._finalize_iteration(
+            "stopped", f"Stopped after {self.tick_index} ticks",
+        )
+        if not self._run_active:
+            await self._sd_release_own_session(
+                summary=await self._sd_compute_session_summary(),
+            )
+        logger.warning(f"[SIM] Stopped after {self.tick_index} ticks")
         return self.snapshot()
 
     async def _flush_recording(self) -> None:
@@ -1366,13 +1669,21 @@ class SimDriver:
         self._apply_next_tick()
         return self.snapshot()
 
-    def _sd_check_global_cap(self, auto_stop: Any) -> bool:
-        """Return True (and stop) if the global wall-clock cap has been hit."""
+    async def _sd_check_global_cap(self, auto_stop: Any) -> bool:
+        """Return True (and stop) if the global wall-clock cap has been hit.
+
+        Sprint 14 (D3) — became `async` (was sync) purely so it can
+        `await self._internal_stop()`, which itself became `async` to
+        release the session lock. Its only caller, `_run_loop()`, is
+        already `async` and already awaits its sibling
+        `_sd_check_iteration_cap()` the same way, so this is a small,
+        contained change.
+        """
         if datetime.now() - self.started_at > auto_stop:
             logger.warning(f"[SIM] Auto-stop after {auto_stop}")
             if not self.iteration_end_reason:
                 self.iteration_end_reason = "auto_stop"
-            self._internal_stop()
+            await self._internal_stop()
             return True
         return False
 
@@ -1389,8 +1700,28 @@ class SimDriver:
                 await self._force_close_open_positions("iteration time_limit")
             except Exception as e:
                 logger.error(f"[SIM] force-close failed: {e}")
-        self._internal_stop()
+        await self._internal_stop()
         return True
+
+    async def _sd_release_session_on_natural_end(self) -> None:
+        """Release the session-ownership lock for a sim that ended
+        WITHOUT going through `_internal_stop()` — natural completion
+        (`_check_auto_complete`) or a loop crash (this method's own
+        caller, `_run_loop`'s except block). Both of those set
+        `self.active = False` and call `_finalize_iteration()` directly,
+        bypassing `_internal_stop()` entirely, so without this helper a
+        naturally-completed or crashed sim would hold the system-wide
+        lock forever within that process's lifetime (the stale-session
+        boot recovery only helps across a RESTART, not within one).
+
+        Same `not self._run_active` gate as `_internal_stop()` — a
+        mid-run iteration ending this way must not release the session
+        the scheduler still owns for the rest of the multi-iteration run.
+        """
+        if not self._run_active:
+            await self._sd_release_own_session(
+                summary=await self._sd_compute_session_summary(),
+            )
 
     async def _run_loop(self) -> None:
         """Async loop driving the scenario at `rate_ms` cadence.
@@ -1402,7 +1733,7 @@ class SimDriver:
         try:
             auto_stop = _auto_stop_after()
             while self.active:
-                if self._sd_check_global_cap(auto_stop):
+                if await self._sd_check_global_cap(auto_stop):
                     return
                 if await self._sd_check_iteration_cap():
                     return
@@ -1415,13 +1746,56 @@ class SimDriver:
             logger.error(f"[SIM] Loop crashed: {e}")
             if not self.iteration_end_reason:
                 self.iteration_end_reason = "failed"
+            # self.active may already be False here: _check_auto_complete
+            # (called synchronously from inside _apply_next_tick, further
+            # up this same try block) already finalized this iteration
+            # earlier in the SAME pass through the while-loop body before
+            # this crash happened on a later statement (e.g. inside
+            # _run_cycle_once or asyncio.sleep). Finalizing a second time
+            # would double the tick-log entry, the recording event and
+            # the kick_performance nudge for one iteration ending.
+            already_finalized = not self.active
             self.active = False
+            if not already_finalized:
+                # Run the same teardown _internal_stop() gives a normal
+                # operator Stop (Sprint 12). This except block is running
+                # INSIDE the coroutine that owns it, so cancelling its
+                # own wrapping task from here would be pointless (we're
+                # about to return anyway) — _finalize_iteration
+                # deliberately never touches the task reference, so no
+                # such call happens here. Wrapped in its own try/except
+                # so a secondary failure inside finalize (e.g. a DB
+                # error reverting settings) can never escape _run_loop
+                # — nothing awaits this task's result, but failing to
+                # contain it here would still leave an unretrieved
+                # exception sitting on the task.
+                try:
+                    self._finalize_iteration("failed", f"Loop crashed: {e}")
+                except Exception as finalize_exc:
+                    logger.error(
+                        f"[SIM] finalize-on-crash itself failed: {finalize_exc}"
+                    )
+                # Sprint 14 (D3) — _check_auto_complete already finalized
+                # a flow that takes the already_finalized branch above, so
+                # the release there (see _check_auto_complete itself) is
+                # the one that fires. This branch covers the genuine crash
+                # case, which never goes through _internal_stop().
+                try:
+                    await self._sd_release_session_on_natural_end()
+                except Exception as rel_exc:
+                    logger.error(
+                        f"[SIM] session release on crash failed: {rel_exc}"
+                    )
 
     @staticmethod
     def _sd_build_close_record(row: dict, reason: str) -> dict | None:
         """Build an AlgoOrder close-record dict for one position row.
-        Returns None when qty == 0 (nothing to close)."""
+        Returns None when qty == 0 (nothing to close).
+
+        Sprint 22a — `session_id` stamped from `execution.get_current_
+        history_id()`, same as every other sim-mode AlgoOrder write."""
         from datetime import datetime as _dt, timezone as _tz
+        from backend.api.routes.execution import get_current_history_id
 
         qty = int(row.get("quantity") or 0)
         if qty == 0:
@@ -1444,6 +1818,7 @@ class SimDriver:
             "detail":           f"[SIM] force-close ({reason}) {side} {abs(qty)} {sym} @ ₹{fill:.2f}",
             "filled_at":        _dt.now(_tz.utc),
             "created_at":       _dt.now(_tz.utc),
+            "session_id":       get_current_history_id(),
         }
 
     async def _force_close_open_positions(self, reason: str) -> int:
@@ -1534,6 +1909,18 @@ class SimDriver:
         self._sd_validate_run_params(iterations, regimes)
         plan = self._sd_build_iter_plan(iterations, regimes, seed)
 
+        # Sprint 14 (D3) — acquire the session ONCE for the whole
+        # multi-iteration run, before `_run_active` flips True. Each
+        # individual iteration's own `self.start(..., _session_held=True)`
+        # call below (in `_iteration_scheduler()`) skips acquiring.
+        # Anonymous (user=None, role=None) — `start_run()` is not one of
+        # this sprint's route-wiring targets (`/api/simulator/start` and
+        # `/api/replay/start`/`/stop`), so no caller identity is threaded
+        # in here; mutual exclusion is still fully enforced, only
+        # attribution is anonymous for a batch run. See the Sprint 14
+        # handback report for this design decision.
+        await self._sd_acquire_session_or_raise(None, None, force=False)
+
         self._run_active = True
         self.parent_run_id = None
         self.iterations_total = iterations
@@ -1612,7 +1999,23 @@ class SimDriver:
             return
         reason = self.iteration_end_reason or end_reason
         try:
-            summary = self._compute_iteration_summary()
+            from backend.api.algo.mode_session_summary import compute_session_summary
+            # `total_fees=0.0` — preserves the pre-extraction behaviour of
+            # `_compute_iteration_summary()`'s own default (no DB fee
+            # query on an aborted/cancelled iteration).
+            summary = await compute_session_summary(
+                mode="sim",
+                session_started_at=self.iteration_started_at,
+                tick_index=self.tick_index,
+                positions_rows=self._positions_rows,
+                regime=self.iteration_regime,
+                total_fees=0.0,
+                pnl_history=self._pnl_history,
+                price_history=self._sd_benchmark_price_series(),
+                extra={"lifespan_exhausted_agents": list(
+                    self._sim_alert_state.get('lifespan_exhausted_agents') or []
+                )},
+            )
         except Exception:
             err = crash_msg or "summary computation failed during cancel"
             summary = {"error": err}
@@ -1639,7 +2042,17 @@ class SimDriver:
 
                 params = dict(self._iter_start_params)
                 try:
-                    self.start(
+                    # Sprint 22a fix (pre-existing S14 defect found during
+                    # investigation) — `start()` is `async`; calling it
+                    # without `await` only ever constructed an un-awaited
+                    # coroutine, so NO iteration actually ever ran (`self.
+                    # active` stayed False, the `while self.active` loop
+                    # below exited on its first check). `_session_held=True`
+                    # is required too — `start_run()` already acquired the
+                    # session once for the whole run; without this flag
+                    # each iteration would try to acquire it again and
+                    # raise `ModeSessionConflict` against its own run.
+                    await self.start(
                         regime,
                         rate_ms=params.get("rate_ms") or 2000,
                         seed_mode=params.get("seed_mode") or "live",
@@ -1649,6 +2062,7 @@ class SimDriver:
                         walk_seed=iter_seed,
                         inputs=params.get("inputs"),
                         accounts=params.get("accounts"),
+                        _session_held=True,
                     )
                 except SimGuardError as e:
                     logger.warning(f"[SIM] iteration {idx} start failed: {e}")
@@ -1666,8 +2080,19 @@ class SimDriver:
                         "book_empty" if not self._positions_rows else "scenario_complete"
                     )
 
-                fees = await self._compute_iteration_fees()
-                summary = self._compute_iteration_summary(total_fees=fees)
+                from backend.api.algo.mode_session_summary import compute_session_summary
+                summary = await compute_session_summary(
+                    mode="sim",
+                    session_started_at=self.iteration_started_at,
+                    tick_index=self.tick_index,
+                    positions_rows=self._positions_rows,
+                    regime=self.iteration_regime,
+                    pnl_history=self._pnl_history,
+                    price_history=self._sd_benchmark_price_series(),
+                    extra={"lifespan_exhausted_agents": list(
+                        self._sim_alert_state.get('lifespan_exhausted_agents') or []
+                    )},
+                )
                 await self._finalize_iteration_row(
                     row_id, end_reason=self.iteration_end_reason, summary=summary,
                 )
@@ -1684,6 +2109,18 @@ class SimDriver:
         finally:
             self._run_active = False
             self._scheduler_task = None
+            # Sprint 22a fix (pre-existing S14 defect found during
+            # investigation) — `start_run()` acquires the system-wide
+            # session ONCE for the whole run, but neither `_internal_stop()`
+            # nor `_check_auto_complete()` ever releases it for a
+            # multi-iteration run (both gate their own release on `not
+            # self._run_active`, which stays True for every iteration
+            # boundary EXCEPT this one, reached only once, after the
+            # entire plan has been walked or the scheduler itself was
+            # cancelled/crashed). Without this, a successfully-completed
+            # multi-iteration run leaked the lock forever (within this
+            # process's lifetime).
+            await self._sd_release_own_session()
 
     def _build_iteration_slug(self, regime: str, idx: int) -> str:
         """Iteration slug. When the operator supplied a `run_name`, use it
@@ -1703,73 +2140,15 @@ class SimDriver:
         ts = datetime.now().strftime("%H%M")
         return f"{regime}-{ts}-{idx:02d}"
 
-    def _compute_iteration_summary(self, *, total_fees: float = 0.0) -> dict:
-        """Cheap end-of-iteration stats — total P&L, position counts, etc.
-
-        Accepts an externally-computed `total_fees` (async helper does
-        the DB walk; this method stays sync because some callers (e.g.
-        the CancelledError handler) need to compute summary without
-        await). The net_pnl figure is what the operator would actually
-        keep after broker charges — typically 0.5-2% lower than gross.
-        """
-        rows = list(self._positions_rows)
-        total_pnl = sum(float(r.get("pnl") or 0) for r in rows)
-        hung      = sum(1 for r in rows if int(r.get("quantity") or 0) != 0)
-        # Shadow-lifespan: agents that hit their budget during this
-        # iteration. Captured so the report surfaces "agent X would
-        # have exhausted at fire #N under this regime" without the
-        # operator having to inspect every event row.
-        exhausted = list(self._sim_alert_state.get('lifespan_exhausted_agents') or [])
-
-        return {
-            "tick_index":          self.tick_index,
-            "total_pnl_remaining": total_pnl,   # P&L of still-open positions (gross)
-            "total_fees":          round(float(total_fees), 2),
-            "net_pnl_remaining":   round(total_pnl - float(total_fees), 2),
-            "hung_positions":      hung,
-            "regime":              self.iteration_regime,
-            "lifespan_exhausted_agents": exhausted,
-        }
-
-    async def _compute_iteration_fees(self) -> float:
-        """
-        Sum Kite-style brokerage + STT + ancillary + GST for every sim
-        AlgoOrder written within this iteration's timestamp window.
-        Called from the async scheduler before persisting the summary.
-        Best-effort: any DB/lookup error returns 0 so the scheduler
-        finalises without aborting.
-        """
-        if not self.iteration_started_at:
-            return 0.0
-        try:
-            from backend.shared.helpers.fees import compute_order_fees
-            from backend.api.database import async_session
-            from backend.api.models import AlgoOrder
-            from sqlalchemy import select, and_
-        except Exception as e:
-            logger.warning(f"[SIM] fee imports failed: {e}")
-            return 0.0
-        try:
-            async with async_session() as s:
-                rows = (await s.execute(
-                    select(AlgoOrder).where(and_(
-                        AlgoOrder.mode == 'sim',
-                        AlgoOrder.created_at >= self.iteration_started_at,
-                    ))
-                )).scalars().all()
-            fees = 0.0
-            for o in rows:
-                fees += compute_order_fees({
-                    "tradingsymbol":    o.symbol,
-                    "transaction_type": o.transaction_type,
-                    "quantity":         o.quantity,
-                    "fill_price":       o.fill_price,
-                    "initial_price":    o.initial_price,
-                })
-            return fees
-        except Exception as e:
-            logger.warning(f"[SIM] fee computation failed: {e}")
-            return 0.0
+    # `_compute_iteration_summary()` / `_compute_iteration_fees()` were
+    # extracted to `backend.api.algo.mode_session_summary.
+    # compute_session_summary()` (Sprint 27) — the shared function both
+    # `SimDriver` and `ReplayDriver` call. See that module's own
+    # docstring. Both call sites above pass `mode="sim"`,
+    # `positions_rows=self._positions_rows` (sim's own live book) and
+    # `self.iteration_started_at`/`self.iteration_regime` as the
+    # mode-specific parameters that used to be hardcoded in these two
+    # now-removed methods.
 
     async def _finalize_iteration_row(self, row_id: Optional[int], *,
                                        end_reason: str, summary: dict) -> None:
@@ -1886,7 +2265,25 @@ class SimDriver:
             ],
         })
         self._paper.step()
+        self._sd_sample_pnl_history()
         self._check_auto_complete()
+
+    def _sd_sample_pnl_history(self) -> None:
+        """Append this tick's cumulative total P&L (the SAME metric
+        `_gross_pnl_from_positions()` sums for `total_pnl_remaining` —
+        total P&L including still-open positions) to the in-memory
+        `_pnl_history` series. Sampled AFTER `self._paper.step()` so it
+        reflects this tick's fills.
+
+        Best-effort — a failure here must never abort the tick loop;
+        degrades to a skipped sample (never raises), same discipline
+        `_check_auto_complete()`'s own callers rely on."""
+        try:
+            from backend.api.algo.mode_session_summary import _gross_pnl_from_positions
+            total_pnl, _hung = _gross_pnl_from_positions(self._positions_rows)
+            self._pnl_history.append((self.tick_index, total_pnl))
+        except Exception as e:
+            logger.debug(f"[SIM] pnl_history sample failed: {e}")
 
     def _iter_rows(self, section: str):
         """Yield (row, section) pairs for a given section name."""
@@ -2645,22 +3042,44 @@ class SimDriver:
           - _positions_rows is empty (every position closed out — either
             via chase fills or a symbol filter that matched nothing), AND
           - no OPEN sim orders remain (so we're not mid-chase)
-        Records a 'completed' entry in the tick log before stopping so the
-        operator sees why the loop exited.
+        Records a 'completed' entry in the tick log (via the shared
+        _finalize_iteration teardown) so the operator sees why the loop
+        exited.
         """
         if not self.active:
             return
         if self._positions_rows or self._paper.has_open_orders():
             return
-        self._record_tick(
-            kind="completed", moves=[], changes=[],
-            note="Simulation complete — no positions left to simulate.",
-        )
         logger.warning("[SIM] Auto-completed — no positions remaining")
         self.active = False
         if self._task and not self._task.done():
             self._task.cancel()
         self._task = None
+        # Same teardown _internal_stop() gives a normal operator Stop
+        # (Sprint 12). Also records the terminal "completed" tick-log
+        # entry — this REPLACES the old standalone _record_tick call
+        # that used to sit here; do not restore it, or "completed" would
+        # be recorded twice.
+        self._finalize_iteration(
+            "completed",
+            "Simulation complete — no positions left to simulate.",
+        )
+        # Sprint 14 (D3) — this method is sync and never goes through
+        # _internal_stop(), so without this the session-ownership lock
+        # would be held forever (within this process's lifetime) once a
+        # sim naturally runs out of positions to simulate. Fire-and-forget
+        # via asyncio.create_task — same convention _finalize_iteration()
+        # already uses just above for _flush_recording(). Gated the same
+        # way _internal_stop() is: never release mid-multi-iteration-run.
+        if not self._run_active and self._session_value is not None:
+            try:
+                # `_sd_release_with_computed_summary()` — this method is
+                # sync, so the summary computation (async) is scheduled
+                # inside the same fire-and-forget task as the release
+                # itself, not awaited here.
+                asyncio.create_task(self._sd_release_with_computed_summary())
+            except Exception as e:
+                logger.debug(f"[SIM] could not schedule session release: {e}")
 
     def _change(self, section: str, row: dict, prev: float, new: float,
                 *, reason: str) -> dict:
@@ -2746,14 +3165,24 @@ class SimDriver:
         positions: list[dict],
         margins: list[dict],
     ) -> dict:
-        """Build the seed_live() return manifest from seeded frames."""
+        """Build the seed_live() return manifest from seeded frames.
+
+        This manifest IS the HTTP response body for
+        `POST /api/simulator/seed-live` (Sprint 3, 2026-12-05) — any
+        account code it carries must be masked via `mask_account()`
+        before it leaves this function, same convention as every other
+        account-bearing response in this codebase. Only the `accounts`
+        list carries account data; `positions`/`margins` rows
+        themselves are never echoed back raw, only their counts.
+        """
+        from backend.shared.helpers.utils import mask_account
         return {
             "snapshot_at":     snap_at,
             "positions_count": len(positions),
             "margins_count":   len(margins),
             "watchlist_count": 0,
             "accounts": sorted({
-                str(r.get("account", ""))
+                mask_account(str(r.get("account", "")))
                 for r in positions + margins if r.get("account")
             }),
             "symbols": sorted({
@@ -2860,7 +3289,23 @@ class SimDriver:
     # ── Price history ────────────────────────────────────────────────
 
     def _sd_capture_position_prices(self, ts: str) -> None:
-        """Append ltp/bid/ask for every position row to _price_history."""
+        """Append ltp/bid/ask for every position row to _price_history.
+
+        Sprint 30 — also stamps `"tick": self.tick_index` on each entry
+        (the SAME value `_sd_sample_pnl_history()` records for this
+        same tick, called right after this in `_apply_next_tick()`), so
+        `_sd_benchmark_price_series()` can align its buy-and-hold
+        benchmark exactly onto `_pnl_history`'s own tick grid — never
+        reconstructed from deque POSITION, which breaks the moment a
+        symbol's `ltp` is momentarily invalid (silently skipped below)
+        or the position stops being captured (closed/removed). Purely
+        additive — `charts.py`'s `price_history()` consumer only reads
+        `ts`/`ltp`/`bid`/`ask`, so the extra key is inert there.
+
+        Also records the FIRST valid price ever observed for a symbol
+        this run into `_benchmark_first_price` (never evicted by
+        `PRICE_HISTORY_LIMIT`) — see that dict's own `__init__` comment.
+        """
         for r in self._positions_rows:
             sym = str(r.get("tradingsymbol") or "")
             if not sym:
@@ -2868,15 +3313,19 @@ class SimDriver:
             ltp = r.get("last_price")
             if ltp is None or float(ltp) <= 0:
                 continue
+            ltp_f = float(ltp)
+            if sym not in self._benchmark_first_price:
+                self._benchmark_first_price[sym] = (self.tick_index, ltp_f)
             buf = self._price_history.get(sym)
             if buf is None:
                 buf = deque(maxlen=PRICE_HISTORY_LIMIT)
                 self._price_history[sym] = buf
             buf.append({
-                "ts":  ts,
-                "ltp": float(ltp),
-                "bid": float(r["bid"]) if r.get("bid") is not None else None,
-                "ask": float(r["ask"]) if r.get("ask") is not None else None,
+                "ts":   ts,
+                "ltp":  ltp_f,
+                "bid":  float(r["bid"]) if r.get("bid") is not None else None,
+                "ask":  float(r["ask"]) if r.get("ask") is not None else None,
+                "tick": self.tick_index,
             })
 
     def _sd_capture_underlying_prices(self, ts: str) -> None:
@@ -2929,6 +3378,41 @@ class SimDriver:
         names = {s for s, buf in self._price_history.items() if buf}
         names.update(s for s, buf in self._underlying_history.items() if buf)
         return sorted(names)
+
+    def _sd_benchmark_price_series(self) -> dict[str, list[tuple[int, float]]]:
+        """Sprint 30 — normalize `_price_history` into the plain
+        `{symbol: [(tick_index, price), ...]}` shape `compute_session_
+        summary()`'s buy-and-hold benchmark (`price_history=`) expects.
+
+        Only POSITION-level prices (`_price_history`), never
+        `_underlying_history` — the benchmark is buy-and-hold of the
+        actual TRADED instrument (the tradingsymbol an `AlgoOrder` row
+        is keyed on), never its underlying index.
+
+        Each entry's own stamped `"tick"` (added by `_sd_capture_
+        position_prices()`) is used directly — no positional
+        reconstruction. When `PRICE_HISTORY_LIMIT` has evicted a
+        symbol's true opening observation (a run longer than 600
+        ticks), `_benchmark_first_price`'s own, never-evicted record is
+        prepended so the benchmark's baseline price is always the
+        run's REAL first observation. This leaves a gap between that
+        prepended point and the deque's own oldest surviving entry —
+        `_build_benchmark_return_series()`'s forward-fill treats that
+        gap as a flat (unchanging) price, which understates any real
+        move inside it. Documented residual, not a full fix: the
+        evicted MIDDLE of a very long run's price history still isn't
+        anywhere in this series.
+        """
+        out: dict[str, list[tuple[int, float]]] = {}
+        for sym, buf in self._price_history.items():
+            series = [(int(d["tick"]), float(d["ltp"])) for d in buf if "tick" in d]
+            if not series:
+                continue
+            first = self._benchmark_first_price.get(sym)
+            if first is not None and series[0][0] != first[0]:
+                series = [first] + series
+            out[sym] = series
+        return out
 
     def underlying_for(self, symbol: str) -> str | None:
         """Return the underlying name for a contract, or None if `symbol`

@@ -25,6 +25,7 @@ from sqlalchemy import select
 from backend.api.rbac import cap_guard, require_capability
 from backend.api.database import async_session
 from backend.api.models import Agent, AgentEvent
+from backend.api.routes.alerts import VALID_ALERT_MODES, agent_event_mode_filter_expr
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -89,9 +90,10 @@ class AgentInfo(msgspec.Struct):
     # Phase 22 — free-form tags + IST blackout windows.
     tags:                 list       = msgspec.field(default_factory=list)
     blackout_windows:     list       = msgspec.field(default_factory=list)
-    # Per-agent trade routing — 'paper' or 'live'. Resolved by
-    # actions._resolve_mode AFTER dev/shadow gates and the master
-    # execution.paper_trading_mode kill-switch.
+    # Per-agent trade routing — 'paper' or 'live'. Consulted by
+    # actions._resolve_mode. On prod only `trade_mode == 'live'` can
+    # resolve to live, and only with HALT off and no force_paper; on dev
+    # it is ignored (dev resolves to shadow or paper from the session).
     trade_mode:           str        = "paper"
     # 'cycle' (ordinary metric-threshold agent, evaluated every engine
     # tick) or 'event' (matches each new log record — see
@@ -1022,6 +1024,45 @@ def _ai_refine_lifespan_safe_to_write(
     )
 
 
+async def _cmd_fire_mode_label(agent, ctx: dict) -> str:
+    """Sprint 6 (OD-2) — the real `_resolve_mode()` outcome for a Test
+    Fire, rendered as `_cmd_fire`'s own output label. Reads the REAL
+    resolved mode (never a hardcoded string), so the message is
+    accurate on both branches:
+      - dev: `_resolve_mode()`'s dev branch returns `"paper"` when
+        `force_paper` is set (Test Fire always does), otherwise
+        `"shadow"` when `execution.shadow_mode` is on, otherwise
+        `"paper"`. So a Test Fire reports "(paper)" on dev, and a normal
+        fire reports the active dev session's own mode.
+      - prod: `ctx["force_paper"]` (set by `_cmd_fire` itself, always
+        `True`) is now an explicit reason `_resolve_mode()` maps to
+        `"halt"` (OD-2) — never the old `"paper"`, which no longer
+        exists as a prod outcome after Sprint 6. This is the one place
+        that distinction needs to reach the operator.
+
+    `"place_order"` stands in for whichever broker action type this
+    fire actually has — `_resolve_mode`'s dev/prod branch doesn't vary
+    by the specific action, only by whether it's a `BROKER_ACTIONS`
+    member at all. An agent with no broker actions at all still gets a
+    meaningful label this way (what WOULD have happened had it tried
+    one), strictly more informative than the pre-Sprint-6 hardcoded
+    `"(paper)"` string that reported the same text regardless of mode.
+    """
+    from backend.api.algo.actions import _resolve_mode
+    from backend.shared.helpers.utils import is_prod_branch
+
+    resolve_ctx = dict(ctx)
+    if is_prod_branch():
+        from backend.shared.helpers.settings import get_bool_fresh
+        resolve_ctx["halt_live_trading"] = await get_bool_fresh(
+            "execution.halt_live_trading", False,
+        )
+    resolved = _resolve_mode("place_order", agent, resolve_ctx)
+    if resolved == "halt":
+        return "halt — Test Fire executes on dev only"
+    return resolved
+
+
 def _agent_to_info(a: Agent) -> AgentInfo:
     return AgentInfo(
         id=a.id, slug=a.slug, name=a.name,
@@ -1844,13 +1885,27 @@ class AgentController(Controller):
         """
         Recent agent events across every agent.
 
-        `mode` filters by sim_mode:
+        `mode` (2026-12-05, Sprint 18, D5 — widened from the original
+        live/sim/all vocabulary) filters by the resolved `AgentEvent.mode`
+        column (falling back to `sim_mode` for a pre-Sprint-18 NULL row —
+        see `routes/alerts.py:agent_event_mode_filter_expr()`, the exact
+        same expression `alert_history()` uses, so the two endpoints can
+        never disagree on how a NULL row resolves):
           - "live" (default) → only real fires. This is what the /agents
             page wants so simulated fires from a finished sim don't
             linger in the agent log after Stop.
-          - "sim"   → only sim_mode=True fires (same data /api/simulator/events
+          - "sim"   → only sim-resolved fires (same data /api/simulator/events
             returns, exposed here for convenience).
-          - "all"   → both.
+          - "paper"/"shadow"/"replay"/"halt" — NEW — the other modes the
+            execution ladder can resolve to.
+          - "all"   → every mode.
+        An unknown value raises 422 (mirrors `alerts.py:alert_history`'s
+        own `event_type` validation pattern) — BEHAVIOUR CHANGE: before
+        Sprint 18 an unrecognised value silently fell through to "all"
+        (no filter) rather than erroring. No current caller (frontend
+        `fetchRecentAgentEvents()`) passes `mode` at all, so this is safe
+        in practice; flagged here in case a caller is added later that
+        relied on the old silent fallback.
 
         Excludes events attributed to the built-in `MANUAL_AGENT` sentinel
         (slug='manual') — those rows exist only so order-origin labeling
@@ -1863,6 +1918,16 @@ class AgentController(Controller):
         slug. Applied in SQL, before LIMIT, so a manual-origin row can
         never displace a real agent event out of the `n`-row window.
         """
+        if mode not in VALID_ALERT_MODES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"mode must be one of {sorted(VALID_ALERT_MODES)}",
+            )
+        # `mode` here is never `None` (default `"live"`) — no `sim_mode`
+        # back-compat alias exists for this endpoint, so `resolve_
+        # effective_mode()` would be a pure passthrough; used directly
+        # instead for clarity.
+        effective_mode = mode
         async with async_session() as session:
             query = (
                 select(AgentEvent)
@@ -1872,11 +1937,14 @@ class AgentController(Controller):
                 .order_by(AgentEvent.id.desc())
                 .limit(n)
             )
-            if mode == "live":
-                query = query.where(AgentEvent.sim_mode.is_(False))
-            elif mode == "sim":
-                query = query.where(AgentEvent.sim_mode.is_(True))
-            # "all" → no filter
+            if effective_mode != "all":
+                # `AgentEvent` here resolves through THIS module's own
+                # (possibly test-monkeypatched) module-level name — see
+                # `agent_event_mode_filter_expr()`'s own docstring for
+                # why passing it explicitly (never the function's
+                # default, which is `routes/alerts.py`'s OWN `AgentEvent`
+                # binding) matters.
+                query = query.where(agent_event_mode_filter_expr(AgentEvent) == effective_mode)
             result = await session.execute(query)
             events = result.scalars().all()
         return [
@@ -2125,8 +2193,12 @@ class AgentController(Controller):
 
     async def _cmd_fire(self, slug: str) -> InterpretResponse:
         """Manually fire an agent right now — bypasses cooldown / schedule /
-        baseline / suppression. Forces paper mode regardless of agent.trade_mode
-        so a stray fire can never hit the broker. Returns whether the
+        baseline / suppression. `ctx["force_paper"]=True` keeps a stray
+        fire off the real broker regardless of agent.trade_mode — on
+        dev that still means paper; on prod (Sprint 6, OD-2) it means
+        halt, since prod no longer has a paper destination at all. The
+        reported label (`_cmd_fire_mode_label`) reads the real
+        `_resolve_mode()` outcome rather than assuming either. Returns whether the
         condition matched and any actions executed."""
         async with async_session() as session:
             result = await session.execute(select(Agent).where(Agent.slug == slug))
@@ -2187,8 +2259,9 @@ class AgentController(Controller):
             f"event={ev.event_type} · {ev.detail or ''}".strip(' ·')
             if ev else "no event recorded"
         )
+        mode_label = await _cmd_fire_mode_label(agent, ctx)
         return InterpretResponse(
-            output=(f"Fired '{slug}' (paper) — {verdict}\n"
+            output=(f"Fired '{slug}' ({mode_label}) — {verdict}\n"
                     f"View events: agent events {slug}")
         )
 
@@ -2331,7 +2404,8 @@ class AgentController(Controller):
   agent status <slug>               — detailed agent info
   agent activate <slug>             — activate agent
   agent deactivate <slug>           — deactivate agent
-  agent fire <slug>                 — fire once now (paper · bypasses gates)
+  agent fire <slug>                 — fire once now (paper on dev / halt on
+                                      prod · bypasses gates)
   agent events <slug>               — recent events
   agent config <slug> key=value     — update condition params
   agent ai create "<prompt>"        — draft an agent from natural language
