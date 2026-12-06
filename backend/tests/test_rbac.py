@@ -233,3 +233,107 @@ class TestRBACSimulatorAndReplayDemoRemoval:
 
     def test_run_replay_is_frozenset(self):
         assert isinstance(CAPS["run_replay"], frozenset)
+
+
+class TestRBACViewBrokersDemoRemoval:
+    """Wave 1/W1, 2026-12-06 — `/api/admin/brokers/*` returned raw,
+    completely unmasked `api_key` / `client_id` (Dhan numeric client
+    id) / `source_ip` / `notes` / `extra_config` for EVERY caller that
+    reached `BrokersController._to_info()`, including a fully
+    anonymous request (`auth_or_demo_guard` admits anonymous callers
+    whenever 'demo' is in the cap's role set, tagging them
+    `is_demo=True`). The `"demo with masked secrets"` comment this
+    replaced was false — `_to_info()` never masked anything.
+
+    Investigated whether any real UI surface needs demo-level broker
+    visibility before deciding how to fix this (per the plan's own
+    guidance): the `/admin/brokers` nav entry in the frontend algo
+    layout is `adminOnly: true` and is explicitly filtered OUT of the
+    nav while `isDemo` is true — confirmed via
+    `frontend/src/routes/(algo)/+layout.svelte`. No demo-facing
+    consumer exists, so the fix removes 'demo' from the cap entirely
+    (the simpler, safer default this plan calls for absent a
+    confirmed need) rather than building a masking path for a caller
+    class that should never reach this endpoint.
+
+    Same test shape as `TestRBACSimulatorAndReplayDemoRemoval` above
+    (Sprint 3, 2026-12-05) — one dedicated assertion per surviving
+    role so a future narrowing regression on any ONE role fails on its
+    own line, not buried in a loop.
+    """
+
+    # ── 'demo' is gone ────────────────────────────────────────────────
+
+    def test_demo_absent_from_view_brokers(self):
+        assert "demo" not in CAPS["view_brokers"], (
+            "'demo' must be removed from CAPS['view_brokers'] — an "
+            "anonymous caller must not be able to read raw broker "
+            "api_key / client_id / source_ip via /api/admin/brokers/*"
+        )
+
+    def test_has_cap_demo_view_brokers_is_false(self):
+        """`has_cap()` itself (what the guard actually calls at
+        request time) must agree with the raw frozenset membership."""
+        assert has_cap("demo", "view_brokers") is False
+
+    # ── every other role that held view_brokers keeps it, individually ──
+
+    def test_designated_still_has_view_brokers(self):
+        assert has_cap("designated", "view_brokers") is True
+
+    def test_admin_still_has_view_brokers(self):
+        assert has_cap("admin", "view_brokers") is True
+
+    def test_risk_still_has_view_brokers(self):
+        assert has_cap("risk", "view_brokers") is True
+
+    # ── roles that never had it stay excluded (narrowing regression guard) ──
+
+    def test_trader_lacks_view_brokers(self):
+        """Trader never had `view_brokers` — must not gain it as a
+        side effect of this fix."""
+        assert has_cap("trader", "view_brokers") is False
+
+    def test_partner_lacks_view_brokers(self):
+        assert has_cap("partner", "view_brokers") is False
+
+    # ── stays a frozenset (immutability regression guard) ─────────────
+
+    def test_view_brokers_is_frozenset(self):
+        assert isinstance(CAPS["view_brokers"], frozenset)
+
+
+class TestRBACViewSettingsReadonlyUnchanged:
+    """Wave 1/W7, 2026-12-06 — companion fix to W1 above, but for
+    `/api/admin/settings/*` the right answer is different: a genuine,
+    confirmed demo-facing consumer exists (`(algo)/+layout.svelte`'s
+    boot sequence reads `polling.idle_timeout_min` /
+    `polling.book_live_ms` / `polling.book_closed_ms` /
+    `polling.slow_ms` from this exact endpoint on EVERY page load,
+    including an anonymous/demo visitor). So 'demo' is deliberately
+    KEPT in `view_settings_readonly` — the fix instead masks the three
+    settings whose VALUE is itself a raw account code
+    (`orders.default_account`, `connections.price_account`,
+    `connections.sparkline_account`) at the route layer
+    (`settings.py:_mask_account_shaped_setting`). This test pins the
+    "demo stays" half of that decision so a future, well-intentioned
+    cleanup pass doesn't remove 'demo' here under the mistaken
+    assumption that W1's fix generalises to W7.
+    """
+
+    def test_demo_still_in_view_settings_readonly(self):
+        assert "demo" in CAPS["view_settings_readonly"], (
+            "'demo' must remain in CAPS['view_settings_readonly'] — "
+            "the frontend boot sequence reads polling.* settings via "
+            "this endpoint for every visitor, including anonymous. "
+            "The W7 fix masks account-shaped VALUES at the route "
+            "layer instead of removing access; see settings.py."
+        )
+
+    def test_risk_and_admin_and_designated_still_have_it(self):
+        for role in ("designated", "risk", "admin"):
+            assert has_cap(role, "view_settings_readonly") is True
+
+    def test_trader_and_partner_still_lack_it(self):
+        for role in ("trader", "partner"):
+            assert has_cap(role, "view_settings_readonly") is False

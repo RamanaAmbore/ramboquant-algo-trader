@@ -95,7 +95,26 @@ CAPS: dict[str, frozenset[str]] = {
     "view_settings_readonly":   frozenset({"designated", "risk", "admin", "demo"}),
     "view_audit":               frozenset({"designated", "risk", "admin"}),
     "view_users":               frozenset({"designated"}),
-    "view_brokers":             frozenset({"designated", "admin", "risk", "demo"}),  # demo with masked secrets
+    # 'demo' deliberately excluded (Wave 1/W1, 2026-12-06): an anonymous
+    # caller previously got the raw, unmasked api_key / client_id /
+    # source_ip for every broker account via `/api/admin/brokers/*` —
+    # the "demo with masked secrets" comment this replaced was false,
+    # `brokers.py:_to_info()` never masked anything. A SECOND leak sat
+    # under the same cap: `GET /api/admin/brokers/order` returns
+    # `{raw_account: display_order}` — raw account codes as dict KEYS —
+    # for any caller that reaches it; removing 'demo' here closes that
+    # route too. Confirmed no real UI surface needs this: the
+    # `/admin/brokers` nav link is `adminOnly: true` and filtered out
+    # of the nav entirely while `isDemo` (frontend `+layout.svelte`),
+    # and every real frontend consumer of these endpoints
+    # (`loadAccountOrder()` in `accountSort.js`, `fetchBrokerCapabilities`
+    # in `OrderTicket.svelte`, the dashboard's connStatus branch) already
+    # catches a failed fetch silently and degrades gracefully — so
+    # there is no demo-facing consumer of this data to preserve, and no
+    # visible regression from rejecting it outright. `_handle401()`
+    # (frontend `api.js`) is also a no-op for an anonymous caller — it
+    # only redirects to /signin when the caller HAD a token.
+    "view_brokers":             frozenset({"designated", "admin", "risk"}),
     "view_research":            frozenset({"designated", "trader", "risk", "demo"}),
     "view_pulse":               frozenset({"designated", "trader", "risk", "admin", "demo"}),
     "view_charts":              frozenset({"designated", "trader", "risk", "admin", "demo"}),
