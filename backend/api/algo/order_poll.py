@@ -321,6 +321,13 @@ async def _task_order_poll() -> None:
     from backend.api.background import (
         _resolve_market_status_today, is_any_segment_open_cached,
     )
+    # G2 audit fix (audit-2, 2026-12) — the TP-arming feature's own
+    # HALT-deferred-retry sweep. Hosted here (not a new task in
+    # background.py) because this sweep already runs on the right cadence
+    # with the right idle/closed-hours gates already applied; see
+    # `orders_place.py:_opp_retry_halt_deferred_tp_arms_once`'s own
+    # docstring for why a retry is needed at all.
+    from backend.api.routes.orders_place import _opp_retry_halt_deferred_tp_arms_once
 
     while True:
         interval_s = _order_poll_interval_seconds()
@@ -331,6 +338,12 @@ async def _task_order_poll() -> None:
             await _resolve_market_status_today()
             if not is_any_segment_open_cached():
                 continue
+            tp_resumed = await _opp_retry_halt_deferred_tp_arms_once()
+            if tp_resumed:
+                logger.info(
+                    "[ORDER-POLL] resumed %s halt-deferred TP arm(s)",
+                    tp_resumed,
+                )
             cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
             rows = await _order_poll_candidate_rows(cutoff)
             if not rows:
