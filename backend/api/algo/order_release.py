@@ -340,28 +340,36 @@ async def _release_settle_flat(s, row, order_id: int, actor: str) -> dict:
 
 async def _stuck_open_pre_resume_alert(
     row_id: int, account: str, symbol: str, exchange: str, side: str,
-    remaining: int, error: str,
+    remaining: int, error: str, *, source: str = "auto-release-stuck-open",
 ) -> None:
-    """Fire one `send_order_failure_alert` for a stuck-OPEN deferred-retry
-    pre-resume check outcome (flat auto-resolve or a refused resume).
+    """Fire one `send_order_failure_alert` for a pre-resume position-check
+    outcome (flat auto-resolve or a refused resume) on a close-intent
+    chase being resumed after sitting unresolved for a while.
     Factored out of `_verify_stuck_open_resume()` to keep that function's
     own branching simple for the CC gate. Swallows its own failure — an
     alerting hiccup must never be mistaken for the underlying check's own
     outcome, which has already been decided and (for the flat case)
     already committed by the time this runs.
+
+    P1-1 fix (iteration-3 audit, 2026-12): added the `source` kwarg —
+    default unchanged, so the stuck-OPEN sweep's own existing alert
+    `source` value is byte-for-byte identical to before this fix — so
+    `_verify_close_resume_after_fill_reconcile()` (the HALT-deferred
+    restart-recovery sibling check, below) can reuse this exact alert
+    helper under its own distinct source tag instead of duplicating it.
     """
     try:
         from backend.shared.helpers.alert_utils import send_order_failure_alert
         send_order_failure_alert(
             account=account, symbol=symbol, exchange=exchange,
             side=side, qty=remaining, mode="live",
-            source="auto-release-stuck-open",
+            source=source,
             error=error, bypass_gates=True,
         )
     except Exception as alert_exc:
         logger.warning(
-            "[RELEASE] stuck-OPEN order %s: pre-resume-check alert itself "
-            "failed: %s", row_id, alert_exc,
+            "[RELEASE] order %s (%s): pre-resume-check alert itself "
+            "failed: %s", row_id, source, alert_exc,
         )
 
 
@@ -475,6 +483,112 @@ async def _verify_stuck_open_resume(row_id: int, actor: str) -> str:
 
     await _stuck_open_pre_resume_alert(
         row_id, account, symbol, exchange, side, remaining, error,
+    )
+    return verdict
+
+
+async def _verify_close_resume_after_fill_reconcile(
+    row_id: int, account: str, symbol: str, exchange: str, side: str,
+    remaining_qty: int, *, source: str,
+) -> str:
+    """P1-1 fix (iteration-3 audit, 2026-12) — the restart-recovery
+    sibling of `_verify_stuck_open_resume()` above, for a HALT-deferred
+    live chase row being resumed by `background.
+    _recover_halt_deferred_live_chases_once()` (via
+    `_recover_one_live_chase_row(..., verify_close_before_resume=True)`).
+
+    The residual this closes: that resume path used to go straight from
+    `_recover_chase_already_filled()` (which reconciles the row's true
+    fill state and cancels any still-resting broker order) to
+    `chase_order(..., intent=row.intent)` with NO fresh position check
+    at all. A HALT-deferred row can sit unresolved for the full duration
+    of a HALT episode (potentially hours), a process restart, or several
+    sweep passes, before this retry ever fires — during which the live
+    position can genuinely change underneath it (an operator halts live
+    trading, then flattens or reverses the position directly in the
+    broker's own app, then lifts HALT). Resuming a stale `intent="close"`
+    chase unconditionally would then place a FRESH, uncapped order in
+    the wrong direction, since `intent="close"` bypasses both the G2
+    fat-finger/lot-cap guard and the 50-lot adapter ceiling.
+
+    `_verify_stuck_open_resume()` (above) cannot be reused directly at
+    this call site: its own eligibility gate treats ANY row with a
+    non-empty `broker_order_id` as a benign "skip" — correct for the
+    stuck-OPEN sweep, whose own detector (`detail LIKE '%released by
+    %'`, `broker_order_id==""`) guarantees no broker order was ever
+    placed for that row. A HALT-deferred row is selected on
+    `next_attempt_at IS NOT NULL`, and `chase.py`'s own `_ch_apply_
+    broker_sync_fields()` always writes `next_attempt_at` together with
+    `broker_order_id` on every cancel-and-replace — so this row almost
+    always HAS a (now-reconciled/cancelled) resting broker order, and
+    `_verify_stuck_open_resume()` would silently "skip" — never actually
+    re-verify — nearly every one of them.
+
+    Caller contract: `remaining_qty` MUST already reflect `_recover_
+    chase_already_filled()`'s own post-reconcile already-filled figure
+    (`row.quantity - already_filled`) — never the DB's raw
+    `filled_quantity` column directly, which can lag a resting order's
+    real fill state across a HALT/restart window. This is why the check
+    is placed AFTER that reconcile call, not before it — see
+    `_recover_one_live_chase_row()`'s own call site.
+
+    Reuses `_verify_close_still_valid_with_net()` — the identical sign +
+    magnitude + fail-closed-on-stale-data rule every other close-resume
+    path in this module already applies — and `_stuck_open_pre_resume_
+    alert()` for the one alert on a non-"ok" outcome.
+
+    Returns one of:
+      - `"ok"`: the close is still valid (or nothing remains to close —
+        `remaining_qty <= 0`). The caller should proceed to relaunch
+        `chase_order()`, exactly as before this fix.
+      - `"flat"`: a FRESH read shows the position genuinely flat
+        (net == 0). ONE alert has already been sent. Unlike
+        `_verify_stuck_open_resume()`'s own "flat" branch, this does
+        NOT mark the row CANCELLED: by the time this runs, `_recover_
+        chase_already_filled()` has already cancelled/reconciled any
+        resting broker order for THIS row, so there is nothing left to
+        orphan by leaving the row as-is — it is simply left OPEN, for
+        `_task_order_poll`'s ordinary reconcile sweep to carry it to a
+        terminal status from broker truth, same as any other left-OPEN
+        row. The caller must NOT relaunch `chase_order()`.
+      - `"fail"`: the position check itself failed (stale/unreliable
+        data, a fetch exception), or a fresh read shows the position no
+        longer supports this close for a reason OTHER than being flat
+        (wrong sign, insufficient remaining magnitude). ONE alert has
+        already been sent; the row is left exactly as found (OPEN) for
+        manual review. The caller must NOT relaunch `chase_order()`.
+
+    Never returns `"skip"` — eligibility (row still OPEN/live, not
+    already chase-active, not resolved by something else in the
+    meantime) is the CALLER's own responsibility, already re-checked by
+    `_recover_halt_deferred_live_chases_once()`'s loop before
+    `_recover_one_live_chase_row()` is ever reached. Only applies to a
+    close-intent row — an open-intent resume has no equivalent "is this
+    still a valid close" question (same convention `release_repeated_
+    rejection_hold()` already uses for this same intent gate); gating on
+    `row.intent == "close"` is the CALLER's responsibility too, not this
+    function's.
+    """
+    if remaining_qty <= 0:
+        return "ok"
+    ok, reason, net = await _verify_close_still_valid_with_net(
+        account, symbol, exchange, side, remaining_qty,
+    )
+    if ok:
+        return "ok"
+
+    verdict = "flat" if net == 0 else "fail"
+    logger.warning(
+        "[CHASE-RECOVERY] order %s (%s): refusing post-HALT resume — %s",
+        row_id, source, reason,
+    )
+    error = (
+        f"order {row_id} ({source}): refused to resume close-intent "
+        f"chase after a HALT-deferred restart recovery — {reason}"
+    )
+    await _stuck_open_pre_resume_alert(
+        row_id, account, symbol, exchange, side, remaining_qty, error,
+        source=source,
     )
     return verdict
 

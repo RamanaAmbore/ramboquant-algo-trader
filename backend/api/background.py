@@ -9725,7 +9725,9 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
 _HALT_DEFERRED_LIVE_CHASE_ROWS: set[int] = set()
 
 
-async def _recover_one_live_chase_row(row) -> bool:
+async def _recover_one_live_chase_row(
+    row, *, verify_close_before_resume: bool = False,
+) -> str:
     """Resume a single interrupted live chase for *row* — the per-row
     body shared by `recover_live_chases()` (the boot-time sweep) and
     `_recover_halt_deferred_live_chases_once()` (the HALT-deferred retry
@@ -9735,10 +9737,46 @@ async def _recover_one_live_chase_row(row) -> bool:
     the process), and calls `chase_order(..., cfg=cfg, ...)` as a
     tracked background task.
 
-    Returns True when a `chase_order()` task was actually launched,
-    False when this row was skipped (fill-state unverifiable) or failed
-    to recover. Never raises — a failure here must not abort the rest
-    of either caller's own loop.
+    Returns one of:
+      - `"launched"`: a `chase_order()` task was actually launched.
+      - `"skipped_unverifiable"`: the row's live fill-state could not be
+        verified this pass (broker read failed, or an unexpected
+        exception was raised) — unchanged meaning from this function's
+        pre-fix plain `False`. The caller should retry on a later pass.
+      - `"refused"`: `verify_close_before_resume=True` and the fresh
+        post-reconcile position re-check (`order_release.
+        _verify_close_resume_after_fill_reconcile()`) declined to
+        resume this close-intent chase — already alerted once inside
+        that call. This is a terminal decision for this recovery
+        attempt; the caller should NOT retry it.
+    Never raises — a failure here must not abort the rest of either
+    caller's own loop.
+
+    `verify_close_before_resume` (P1-1 fix, iteration-3 audit, 2026-12):
+    opt-in, defaulting False so `recover_live_chases()` — the boot-time
+    sweep, which already discards this function's return value entirely
+    — stays byte-for-byte unchanged. `_recover_halt_deferred_live_
+    chases_once()` passes `True`; see that function's own docstring for
+    the HALT-deferred exposure window this closes (a stale `intent=
+    "close"` chase resumed with no fresh check against a position an
+    operator may have flattened or reversed elsewhere while HALT was
+    on — dangerous because `intent="close"` bypasses both the G2
+    fat-finger/lot-cap guard and the 50-lot adapter ceiling).
+
+    Deliberately placed AFTER `_recover_chase_already_filled()` rather
+    than before it: that call has already cancelled any still-resting
+    broker order and derived the TRUE already-filled quantity, so
+    `remaining = row.quantity - already_filled` here is accurate;
+    checking before it would risk a false "fail" verdict off the DB's
+    own `filled_quantity` column, which can lag the resting order's
+    real fill state during a HALT/restart window. Only applies when the
+    row's own resolved `cfg.intent == "close"` — an open-intent resume
+    has no equivalent "is this still a valid close" question (same
+    convention `release_repeated_rejection_hold()` already uses for
+    this same intent gate); a stale-price re-entry for an open-intent
+    row is a separate, lower-severity, deliberately NOT-yet-addressed
+    residual risk (see the P1-1 fix notes in CLAUDE.md / the audit
+    report for this iteration).
     """
     from backend.api.algo.chase import chase_order, ChaseConfig, _chase_default_cfg
     from backend.api.routes.orders_helpers import _LIVE_CHASE_TASKS
@@ -9760,8 +9798,29 @@ async def _recover_one_live_chase_row(row) -> bool:
                 "[CHASE-RECOVERY] skipping order #%s this cycle — "
                 "live broker state could not be verified", row.id,
             )
-            return False
+            return "skipped_unverifiable"
         already_filled, already_filled_price = _recovered
+
+        # P1-1 fix (iteration-3 audit, 2026-12): fresh, fail-closed
+        # position re-check for a close-intent resume ONLY — see this
+        # function's own docstring above.
+        if verify_close_before_resume and cfg.intent == "close":
+            from backend.api.algo.order_release import (
+                _verify_close_resume_after_fill_reconcile,
+            )
+            remaining = int(row.quantity or 0) - int(already_filled or 0)
+            verdict = await _verify_close_resume_after_fill_reconcile(
+                row.id, row.account, row.symbol, cfg.exchange,
+                row.transaction_type, remaining,
+                source="halt-deferred-chase-recovery",
+            )
+            if verdict != "ok":
+                logger.warning(
+                    "[CHASE-RECOVERY] order #%s: resume refused by the "
+                    "post-reconcile position re-check (verdict=%s) — "
+                    "chase_order() NOT relaunched", row.id, verdict,
+                )
+                return "refused"
 
         task = asyncio.create_task(
             chase_order(
@@ -9784,13 +9843,13 @@ async def _recover_one_live_chase_row(row) -> bool:
             "(already_filled=%s/%s)",
             row.id, row.symbol, already_filled, row.quantity,
         )
-        return True
+        return "launched"
     except Exception as e:
         logger.warning(
             "[CHASE-RECOVERY] failed to restart chase for order #%s: %s",
             row.id, e,
         )
-        return False
+        return "skipped_unverifiable"
 
 
 async def recover_live_chases() -> None:
@@ -9883,6 +9942,31 @@ async def _recover_halt_deferred_live_chases_once() -> int:
     `recover_live_chases()` itself skips) is left in the set and retried
     next sweep instead, since no broker action was taken either way.
 
+    P1-1 fix (iteration-3 audit, 2026-12): this sweep now runs through
+    `_recover_one_live_chase_row(row, verify_close_before_resume=True)`
+    — a fresh, fail-closed position re-check for a close-intent row (see
+    that function's own docstring, and `order_release.
+    _verify_close_resume_after_fill_reconcile()`) runs BEFORE
+    `chase_order()` is ever relaunched. G1's own HALT fix (audit-1,
+    2026-12, F1 Part B — the `_HALT_DEFERRED_LIVE_CHASE_ROWS` mechanism
+    itself) widened this path's exposure window from "however long the
+    interrupted-chase gap took" to "the full duration HALT stays on"
+    (potentially hours) — exactly the window in which an operator who
+    halted live trading, then manually flattened or reversed the
+    position some other way, would otherwise see a stale close-intent
+    chase resumed with no re-check once HALT lifted. A `"refused"`
+    result (the fresh check declined to resume — already alerted once)
+    is DISCARDED from the deferred set, same as a successful resume,
+    never retried: the position mismatch will not self-heal by waiting
+    for the next 30s pass, and the row is left OPEN for `_task_order_
+    poll`'s own ordinary reconcile sweep to carry it to a terminal
+    status from broker truth. This dedup-by-discard is sufficient on its
+    own — no second `_STUCK_OPEN_ALERTED`-style set was needed, since
+    (unlike the stuck-OPEN sweep's own one-shot-then-retry contract) a
+    row dropped from `_HALT_DEFERRED_LIVE_CHASE_ROWS` is never re-added
+    by anything else in this process; only `recover_live_chases()`
+    populates it, and that function runs exactly once, at startup.
+
     Returns the number of rows actually resumed this pass.
     """
     if not _HALT_DEFERRED_LIVE_CHASE_ROWS:
@@ -9913,13 +9997,23 @@ async def _recover_halt_deferred_live_chases_once() -> int:
                 # Already being managed some other way — never race it.
                 _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
                 continue
-            if await _recover_one_live_chase_row(row):
+            result = await _recover_one_live_chase_row(
+                row, verify_close_before_resume=True,
+            )
+            if result == "launched":
                 resumed += 1
                 _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
-            # else: fill-state unverifiable this pass (no chase_order()
-            # was launched, so nothing to undo) — left in the set for a
-            # retry next sweep, same "never give up without a reason"
-            # shape as the rest of this fix.
+            elif result == "refused":
+                # P1-1 fix (iteration-3 audit, 2026-12): the fresh
+                # post-reconcile position re-check declined to resume
+                # this close-intent chase — already alerted once inside
+                # _recover_one_live_chase_row(). Discard rather than
+                # retry: see this function's own docstring for why.
+                _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
+            # else "skipped_unverifiable": fill-state unverifiable this
+            # pass (no chase_order() was launched, so nothing to undo) —
+            # left in the set for a retry next sweep, same "never give
+            # up without a reason" shape as the rest of this fix.
         except Exception as e:
             logger.warning(
                 "[CHASE-RECOVERY] halt-deferred retry failed for order #%s: %s",
