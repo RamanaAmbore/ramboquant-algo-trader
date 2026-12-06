@@ -13,6 +13,7 @@ from backend.api.algo.pnl_math import (
     naive_day_pnl,
     recompute_row_percentages,
 )
+from backend.api.rbac import cap_guard
 from backend.api.cache import get_or_fetch, invalidate
 from backend.api.helpers.ltp_patch import apply_ltp_patch, positions_policy
 from backend.api.helpers.price_resolver import resolve_current_price
@@ -3992,6 +3993,29 @@ async def _resolve_auto_swap_mode() -> Optional[str]:
 
 
 class PositionsController(Controller):
+    # RBAC Wave 1 / W6 fix (2026-12-06): this controller carried NO guard
+    # at all — confirmed by an AST-level route inventory. Because no
+    # guard ever ran, `connection.state.token_payload` was never
+    # populated, so `rbac.resolve_role_from_connection` always fell
+    # back to the anonymous default role and every `role == "trader"`
+    # branch in `apply_scope_and_mask`/`_apply_trader_scope`
+    # (positions_helpers.py) was dead code — an anonymous OR
+    # `partner` caller saw every firm account's positions (account
+    # codes masked, but full P&L/greeks detail, including the
+    # firm-wide `theoretical_daily_loss` that `_apply_trader_scope`
+    # was specifically written to null for a trader).
+    #
+    # `view_all_books` is the pre-existing (previously unused)
+    # capability in rbac.py built for exactly this: demo-eligible
+    # (`auth_or_demo_guard` stamps `token_payload={"role": "demo", ...}`
+    # for a genuinely anonymous caller, so the real public `/performance`
+    # page — confirmed via `frontend/src/routes/(public)/performance` —
+    # keeps working unauthenticated) but excludes `partner`, matching
+    # both the frontend's own `FALLBACK_CAPS` mirror (rbac.js) and the
+    # fact that no per-account LP-linkage mechanism exists anywhere in
+    # this codebase for `partner` — a partner's correctly-scoped view is
+    # the units-based `/api/nav/me`, a completely separate surface.
+    guards = [cap_guard("view_all_books")]
     path = "/api/positions"
 
     @get("/")

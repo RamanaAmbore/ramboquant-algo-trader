@@ -3,15 +3,25 @@ NAV — firm-level daily NAV time series + ad-hoc recompute.
 
 Read endpoints:
     GET /api/nav/                 — list NAV history (paginated by days)
+    GET /api/nav/by-account       — per-account LIVE NAV breakdown
     GET /api/nav/latest           — most recent NAV row + diff vs prior day
 
 Write endpoints:
     POST /api/nav/compute         — operator-triggered recompute (admin / ops)
     POST /api/nav/{date}/note     — operator note on a historical row
 
-All gated by the slice-7j caps `view_nav` (broad — admin / trader /
-risk / ops / observer / demo) and `trigger_nav_compute` (admin / ops).
-Demo can read but not trigger; trader / risk / observer are read-only.
+Most routes are gated by the slice-7j caps `view_nav` (broad — admin /
+trader / risk / ops / observer / demo) and `trigger_nav_compute`
+(admin / ops). Demo can read but not trigger; trader / risk / observer
+are read-only.
+
+`GET /api/nav/by-account` is the one exception: it carries
+`cap_guard("view_all_books")` instead of `view_nav` (RBAC Wave 1 / W6
+fix, 2026-12-06 — see that route's own docstring for the full
+rationale). `view_all_books` is demo-eligible like `view_nav`, but
+excludes `partner` (where `view_nav` admits it) — matching the three
+sibling routes `/api/positions`, `/api/holdings`, `/api/funds`, which
+`nav_by_account` has always mirrored for masking/scoping purposes.
 """
 
 from __future__ import annotations
@@ -246,19 +256,28 @@ def _nav_caller_role_from_header(request: Request) -> Optional[str]:
     """Decode the raw Authorization header's JWT role claim directly —
     deliberately NOT via `rbac.resolve_role_from_connection`.
 
-    `nav_by_account` carries no guard, so no guard ever populates
-    `connection.state.token_payload` for this specific route. Every
-    caller — including `designated`/`admin` — therefore resolves
-    through `resolve_role_from_connection`'s `{}` → `normalise_role(None)`
-    fallback to `"partner"`, regardless of who's actually calling. Using
-    that resolver for a partner-only check here would misclassify every
-    other role as partner too and blank the grid for everyone. This
-    helper mirrors `auth_guard.is_admin_request`'s own pattern (decode
-    the header independent of any guard state) instead, returning the
+    HISTORICAL rationale (RBAC Wave 1 / W6, 2026-12-06): `nav_by_account`
+    USED TO carry no guard at all, so no guard ever populated
+    `connection.state.token_payload` for this specific route, and every
+    caller — including `designated`/`admin` — resolved through
+    `resolve_role_from_connection`'s `{}` → `normalise_role(None)`
+    fallback to `"partner"`, regardless of who was actually calling.
+    `nav_by_account` now carries `cap_guard("view_all_books")` (see that
+    route's own docstring), which populates `token_payload` for real and
+    already rejects a genuine `partner` caller with a 403 BEFORE this
+    function is ever reached — so for a real HTTP request, the inline
+    check below is unreachable for `partner` specifically. This helper
+    (and the inline check that calls it) are kept, unchanged, as
+    defense-in-depth and because the pre-existing direct-`.fn()`-call
+    test style used by `test_nav_by_account_route.py` and
+    `test_order_placement_and_nav_rbac_2026_10_31.py` bypasses Litestar
+    guards entirely and still exercises this exact path — removing it
+    would require editing those test files, which was out of scope for
+    the W6 fix. It mirrors `auth_guard.is_admin_request`'s own pattern
+    (decode the header independent of any guard state), returning the
     RAW claimed role (or None) with no `normalise_role` fallback — a
-    missing/invalid/absent header must read as "unknown", never as
-    "partner" by default, or this check would re-create the exact trap
-    it exists to avoid.
+    missing/invalid/absent header reads as "unknown", never as
+    "partner" by default.
     """
     try:
         auth_header = request.headers.get("Authorization", "")
@@ -412,17 +431,24 @@ class NavController(Controller):
 
         2026-10-31 security fix: `partner` must not see the firm-wide NAV
         time series here — their correctly-scoped view is `/api/nav/me`
-        / `/me/history`. Unlike `nav_by_account` just below, THIS route
-        carries `guards=[cap_guard("view_nav")]`, and `view_nav` is
-        demo-eligible, so `cap_guard` already ran `auth_or_demo_guard`
-        before this handler — `connection.state.token_payload` is
-        reliably fresh from the DB by the time we get here. So this
-        check uses `resolve_role_from_connection` directly, NOT the
-        header-decode helper `nav_by_account` needs — the two routes
-        resolve role differently on purpose; do not "simplify" them to
-        share one mechanism without first fixing `nav_by_account`'s
-        missing guard (a larger, out-of-scope change — see that route's
-        own docstring).
+        / `/me/history`. THIS route carries
+        `guards=[cap_guard("view_nav")]`, and `view_nav` is demo-eligible,
+        so `cap_guard` already ran `auth_or_demo_guard` before this
+        handler — `connection.state.token_payload` is reliably fresh
+        from the DB by the time we get here. So this check uses
+        `resolve_role_from_connection` directly.
+
+        `nav_by_account` (just below) now ALSO carries a guard
+        (`cap_guard("view_all_books")`, RBAC Wave 1 / W6, 2026-12-06),
+        which excludes `partner` outright (403) rather than this route's
+        "admit then return empty" shape — the two routes still resolve
+        role via two different mechanisms (this one via
+        `resolve_role_from_connection`, that one via the header-decode
+        `_nav_caller_role_from_header`, kept as defense-in-depth — see
+        that helper's own updated docstring for why), a historical
+        difference that is no longer required for correctness but was
+        left as-is rather than touching `nav_by_account`'s pre-existing
+        direct-`.fn()`-call test coverage, which was out of scope here.
         """
         from backend.api.rbac import normalise_role, resolve_role_from_connection
         if normalise_role(resolve_role_from_connection(request)) == "partner":
@@ -438,7 +464,7 @@ class NavController(Controller):
             )).scalars().all()
         return NavListResponse(rows=[_to_row(r) for r in rows], days=days)
 
-    @get("/by-account")
+    @get("/by-account", guards=[cap_guard("view_all_books")])
     async def nav_by_account(self, request: Request) -> NavByAccountResponse:
         """Per-account LIVE NAV breakdown — the SAME per-account computation
         `compute_firm_nav()` uses for the firm total
@@ -452,26 +478,39 @@ class NavController(Controller):
         removed 2026-09) — that formula had drifted (missing `realised`,
         no unrealised qty!=0 gate, no holdings ticker-rescue fallback).
 
-        Deliberately unguarded — this route follows the SAME public/masked
-        pattern `/api/funds`, `/api/positions`, `/api/holdings` already use
-        (see `backend/api/routes/funds.py:get_funds`): real live numbers
-        for every visitor (anonymous /performance investors included, same
-        as NavCard's public firm-aggregate panel), account codes masked
-        for non-admin/non-designated callers via `mask_account`, and
-        `trader` role horizontally scoped to `assigned_accounts`. This
-        does NOT expose anything the three underlying routes don't already
-        expose individually — it's an aggregate view over the same data.
+        RBAC Wave 1 / W6 fix (2026-12-06): this route previously carried
+        NO guard at all (confirmed via AST-level route inventory, same
+        gap as `/api/positions`, `/api/holdings`, `/api/funds` — see
+        each of those controllers' own comments). It now carries
+        `cap_guard("view_all_books")`, the SAME cap applied to those
+        three routes — demo-eligible, so the real public `/performance`
+        page (anonymous /performance investors, same as NavCard's public
+        firm-aggregate panel) keeps working unauthenticated, exactly as
+        before. Account codes are masked for non-admin/non-designated
+        callers via `mask_account`, and `trader` is horizontally scoped
+        to `assigned_accounts` (`_nav_scoped_accounts`). This does NOT
+        expose anything the three underlying routes don't already expose
+        individually — it's an aggregate view over the same data.
 
-        2026-10-31 security fix: a `partner` (LP) caller must not see the
-        firm-wide per-account breakdown here — partner's own correctly-
-        scoped view is `GET /api/nav/me` / `/me/history` (the units-based
-        `InvestorSlice`). Checked via `_nav_caller_role_from_header`, NOT
-        `resolve_role_from_connection` (see that helper's own docstring —
-        this route's missing guard means the latter misclassifies every
-        caller as partner). An empty breakdown (no rows, no total) is
-        returned rather than a 403, mirroring the existing `trader`-with-
-        no-assigned-accounts convention in `_nav_scoped_accounts()` and
-        avoiding a 403 toast on a route the frontend polls.
+        2026-10-31 security fix (kept as defense-in-depth): a `partner`
+        (LP) caller must not see the firm-wide per-account breakdown
+        here — partner's own correctly-scoped view is `GET /api/nav/me`
+        / `/me/history` (the units-based `InvestorSlice`); no per-account
+        LP-linkage mechanism exists anywhere in this codebase. `partner`
+        is now ALSO rejected outright (403) by the `cap_guard` above
+        before this handler ever runs, since `view_all_books` excludes
+        `partner` — matching the frontend's own `FALLBACK_CAPS` mirror.
+        The inline `_nav_caller_role_from_header` check below is now
+        unreachable for a genuine `partner` HTTP request (the guard
+        rejects it first) but is left in place: it is still exercised by
+        the pre-existing direct-`.fn()`-call test style this codebase
+        uses (`test_nav_by_account_route.py`,
+        `test_order_placement_and_nav_rbac_2026_10_31.py`), which bypass
+        Litestar guards entirely, and removing it would require editing
+        those test files — out of scope here. `_nav_scoped_accounts`
+        (trader) is unaffected by the guard and continues to use
+        `resolve_role_from_connection`, which is now reliable for real
+        requests since the guard populates `token_payload`.
         """
         from backend.api.algo.nav import compute_firm_nav as _algo_compute_firm_nav
         from backend.api.auth_guard import is_admin_request

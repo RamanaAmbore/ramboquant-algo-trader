@@ -13,7 +13,7 @@ from litestar.exceptions import HTTPException
 
 from backend.api.auth_guard import is_admin_request
 from backend.api.rbac import (
-    resolve_role_from_connection, user_scope_for_connection, normalise_role,
+    cap_guard, resolve_role_from_connection, user_scope_for_connection, normalise_role,
 )
 from backend.api.algo.pnl_math import recompute_row_percentages
 from backend.api.cache import get_or_fetch, invalidate
@@ -262,6 +262,32 @@ def _build_holdings_summary(
         day_change_percentage=total_dcv / total_prev * 100.0 if total_prev else 0.0,
     ))
     return summary
+
+
+def _rebuild_holdings_summary_from_rows(rows: list) -> list[HoldingsSummaryRow]:
+    """Recompute per-account + TOTAL summary rows from an already-scoped
+    `rows` list (e.g. a trader's own `assigned_accounts` subset).
+
+    RBAC Wave 1 / W6 re-verification fix (2026-12-06): `_build_holdings_summary`
+    builds summary (and its TOTAL row) ONCE from every account's rows.
+    Filtering that pre-built list down to the trader's accounts + the
+    literal `account == "TOTAL"` row (the old behaviour) kept the
+    FIRM-WIDE total verbatim — leaking every out-of-scope account's
+    P&L/value into a trader-scoped response. Re-derive the by-account
+    maps from the (already-scoped) rows instead, so the TOTAL this
+    function returns is genuinely a sum of ONLY the scoped rows.
+    """
+    inv_by_account: dict[str, float] = {}
+    cur_by_account: dict[str, float] = {}
+    pnl_by_account: dict[str, float] = {}
+    dcv_by_account: dict[str, float] = {}
+    for r in rows:
+        acct = str(getattr(r, "account", ""))
+        inv_by_account[acct] = inv_by_account.get(acct, 0.0) + float(getattr(r, "inv_val", 0.0) or 0.0)
+        cur_by_account[acct] = cur_by_account.get(acct, 0.0) + float(getattr(r, "cur_val", 0.0) or 0.0)
+        pnl_by_account[acct] = pnl_by_account.get(acct, 0.0) + float(getattr(r, "pnl", 0.0) or 0.0)
+        dcv_by_account[acct] = dcv_by_account.get(acct, 0.0) + float(getattr(r, "day_change_val", 0.0) or 0.0)
+    return _build_holdings_summary(inv_by_account, cur_by_account, pnl_by_account, dcv_by_account)
 
 
 async def _holdings_snapshot() -> Optional[HoldingsResponse]:
@@ -927,13 +953,19 @@ async def _scope_and_mask_holdings(
     if role == "trader":
         allowed, _ = await user_scope_for_connection(request)
         allowed_set = {str(a).upper() for a in (allowed or [])}
+        scoped_rows = [r for r in resp.rows
+                       if str(getattr(r, "account", "")).upper() in allowed_set]
         resp = _msc.structs.replace(
             resp,
-            rows=[r for r in resp.rows
-                  if str(getattr(r, "account", "")).upper() in allowed_set],
-            summary=[s for s in resp.summary
-                     if str(getattr(s, "account", "")).upper() in allowed_set
-                     or str(getattr(s, "account", "")).upper() == "TOTAL"],
+            rows=scoped_rows,
+            # RBAC Wave 1 / W6 re-verification fix (2026-12-06): `summary`
+            # must be REBUILT from `scoped_rows`, never filtered from the
+            # pre-existing (firm-wide) list — that list's own TOTAL row
+            # was already summed over EVERY account before scoping ran,
+            # so keeping `account == "TOTAL"` verbatim leaked every
+            # out-of-scope account's P&L/value into a trader-scoped
+            # response's TOTAL row.
+            summary=_rebuild_holdings_summary_from_rows(scoped_rows),
             # stale_accounts scoped the same way as rows/summary — a
             # trader-scoped session must not see raw codes for accounts
             # it can't otherwise see.
@@ -949,6 +981,10 @@ async def _scope_and_mask_holdings(
 
 
 class HoldingsController(Controller):
+    # RBAC Wave 1 / W6 fix (2026-12-06) — see PositionsController's own
+    # comment in positions.py for the full exploit/fix rationale; this
+    # controller had the identical gap (no guard at all).
+    guards = [cap_guard("view_all_books")]
     path = "/api/holdings"
 
     @get("/")
