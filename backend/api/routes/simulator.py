@@ -709,9 +709,12 @@ class SimulatorController(Controller):
 
     # ── Replay control plane — consume a saved recording and re-emit ──
     #
-    # SimReplayDriver runs in parallel with SimDriver but only one can
-    # be active at a time (the SimDriver wipes its display state on
-    # replay start). UI offers play/pause/step/stop + a speed selector.
+    # SimReplayDriver re-emits a recorded sim run into SimDriver's own
+    # display buffers, so only one can be genuinely active at a time.
+    # SimReplayDriver.start() (G7, audit iteration 2) refuses outright
+    # — no force-override — whenever SimDriver is already active,
+    # rather than wiping its display state out from under it as before.
+    # UI offers play/pause/step/stop + a speed selector.
 
     @get("/replay/status")
     async def replay_status(self) -> dict:
