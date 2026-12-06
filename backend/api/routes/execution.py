@@ -869,6 +869,115 @@ async def _ensure_opposite_driver_release_allowed(
     )
 
 
+async def ensure_opposite_driver_stopped(
+    target: str, user: "str | None", role: "str | None", force: bool,
+) -> None:
+    """G3 (audit iteration 2) — closes a confirmed cross-driver
+    concurrency bug: `SimDriver.start()` / `ReplayDriver.start()`
+    acquire the system-wide session lock directly via `_sd_acquire_
+    session_or_raise()` / `_rd_acquire_session_or_raise()`, bypassing
+    the navbar's own `_sm_apply_target()` `sim`/`replay` branch — the
+    ONLY place that previously paired `_ensure_opposite_driver_release_
+    allowed()` with an actual `_stop_drivers(exclude=target)` call.
+
+    A same-owner (or forced) cross-mode switch — e.g. the same operator
+    already owns a `sim` run and calls `ReplayDriver.start()` directly
+    — resolved as a harmless `same_owner_switch` in `_cas_acquire()`'s
+    own DB row: ownership is overwritten with ZERO effect on the
+    previously-active driver's own in-memory `active`/`_run_active`
+    state or its `_run_loop()` background task. Both engines then ran
+    genuinely concurrently against the same shared dev state (e.g.
+    `backend/api/algo/paper.py`'s paper-trading tables). A FORCED
+    takeover of a DIFFERENT owner's opposite-mode driver had the
+    identical gap — `_cas_acquire()`'s force branch overwrites the row
+    but never touches the real driver object either.
+
+    Called from `SimDriver._sd_acquire_session_or_raise()` and
+    `ReplayDriver._rd_acquire_session_or_raise()`, BEFORE their own
+    `acquire_mode_session()` call — stop-then-acquire, never the
+    reverse. Acquiring first would let `_cas_acquire()` close the prior
+    driver's history row as `same_owner_switch` with no summary before
+    that driver's own `stop()` ever computes one (Sprint 27/28), and a
+    fail-closed refusal below would then have an already-mutated DB row
+    to roll back. Stopping first means a refusal here never touches the
+    session row at all — `acquired_here` stays unset, nothing to
+    release.
+
+    Two steps:
+      1. `_ensure_opposite_driver_release_allowed()` — the SAME
+         ownership gate the navbar path already uses. A genuine
+         conflict (a DIFFERENT owner, no force) raises
+         `ModeSessionConflict`/409 exactly as before this fix, with NO
+         change to that existing protection — `stop()` is never even
+         reached in that case.
+      2. If the opposite driver is genuinely running (`active` OR, for
+         `SimDriver`'s multi-iteration `start_run()`, `_run_active` —
+         `self.active` alone can read False BETWEEN iterations while
+         the run is still genuinely in flight), call its real `stop()`.
+         A `stop()` failure does not itself refuse the new start — this
+         function re-checks the driver's own flags AFTER the `stop()`
+         attempt and refuses (fails closed) only if the opposite driver
+         still reads as running. `stop()`'s own internal teardown
+         (recording flush, summary computation) can raise without the
+         driver itself having failed to actually stop; re-checking the
+         OBSERVED post-state, not the exception, avoids refusing a
+         start that the stop actually completed.
+
+    Never called for a same-mode start (sim→sim, replay→replay) — both
+    drivers already refuse a second start via their own `self.active`/
+    `self._run_active` pre-check (`start()`'s own guard, `start_run()`'s
+    `_sd_validate_run_params()`) BEFORE ever reaching `_sd_acquire_
+    session_or_raise()`/`_rd_acquire_session_or_raise()`, so this
+    function is only ever reached on a genuine CROSS-mode acquire
+    attempt.
+
+    Raises `SimGuardError` (sim side) or `RuntimeError` (replay side)
+    on a confirmed stop failure, matching each route's own existing
+    exception-to-HTTP-400 mapping (`SimulatorController.start()` catches
+    `SimGuardError`; `ReplayController.start()` catches `RuntimeError`)
+    rather than a bare exception type one of the two routes wouldn't
+    map, which would surface as an unexplained 500.
+    """
+    other = "replay" if target == "sim" else "sim"
+    if other == "replay":
+        from backend.api.algo.replay.driver import get_replay_driver
+        drv = get_replay_driver()
+    else:
+        from backend.api.algo.sim.driver import get_driver
+        drv = get_driver()
+
+    def _is_running() -> bool:
+        return bool(getattr(drv, "active", False)) or bool(
+            getattr(drv, "_run_active", False)
+        )
+
+    if not _is_running():
+        return
+
+    # Ownership gate FIRST, before touching the driver at all — mirrors
+    # `_sm_apply_target()`'s own "gate, then stop" ordering. Raises
+    # ModeSessionConflict for a different, non-forcing owner.
+    await _ensure_opposite_driver_release_allowed(target, user, role, force)
+
+    try:
+        await drv.stop()
+    except Exception as e:
+        logger.error(
+            f"[execution] {other!r} driver's own stop() raised while "
+            f"confirm-stopping it before starting {target!r}: {e}"
+        )
+
+    if _is_running():
+        msg = (
+            f"Could not confirm the active {other} session has stopped "
+            f"before starting {target} — refusing to start concurrently."
+        )
+        if target == "sim":
+            from backend.api.algo.sim.driver import SimGuardError
+            raise SimGuardError(msg)
+        raise RuntimeError(msg)
+
+
 async def _restore_dev_active_after_session_end() -> None:
     """F3/P2-5 (audit iteration 1) — sim/replay natural-end helper,
     called by `SimDriver._sd_release_own_session()` / `ReplayDriver.

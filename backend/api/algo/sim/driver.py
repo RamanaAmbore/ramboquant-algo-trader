@@ -1181,8 +1181,20 @@ class SimDriver:
         once-per-run acquire (line ~1761 as of this sprint) deliberately
         omits it — a multi-iteration run already has its own, separate
         replay mechanism (`SimIteration.params_json`), so this column is
-        left `None` there on purpose."""
-        from backend.api.routes.execution import acquire_mode_session
+        left `None` there on purpose.
+
+        G3 (audit iteration 2) — before acquiring, confirm-stops a
+        same-owner (or forced) opposite `replay` driver via
+        `execution.ensure_opposite_driver_stopped()`, so a cross-mode
+        switch never leaves the previously-active driver running
+        concurrently with this one. See that function's own docstring
+        for the full defect and fix. A conflict from a DIFFERENT,
+        non-forcing owner still raises `ModeSessionConflict` here,
+        exactly as before this fix — unchanged."""
+        from backend.api.routes.execution import (
+            acquire_mode_session, ensure_opposite_driver_stopped,
+        )
+        await ensure_opposite_driver_stopped("sim", user, role, force)
         session = await acquire_mode_session(user, role, "sim", force=force, params=params)
         self._session_value = session.get("_raw_value")
 
