@@ -778,6 +778,13 @@ class SimulatorController(Controller):
                     available_accounts = sorted(
                         r["account"] for r in list_remote_accounts() if r.get("account")
                     )
+            # Raw broker account codes must never leave this route —
+            # same masking convention as `/seed-live`'s
+            # `_sd_build_live_manifest()` (algo/sim/driver.py).
+            from backend.shared.helpers.utils import mask_account
+            available_accounts = sorted({
+                mask_account(str(a)) for a in available_accounts if a
+            })
         except Exception:
             available_accounts = []
         await _sim_prewarm_special_sessions()

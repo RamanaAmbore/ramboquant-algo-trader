@@ -83,8 +83,13 @@ const FALLBACK_CAPS = /** @type {Record<string, ReadonlyArray<string>>} */ ({
   impersonate:              ['designated'],
   manage_investor_tokens:   ['designated'],
   // sim / replay / lab
-  run_simulator:            ['designated', 'trader', 'risk', 'demo'],
-  run_replay:               ['designated', 'trader', 'risk', 'demo'],
+  // Mirrors backend/api/rbac.py::CAPS — 'demo' deliberately excluded from
+  // both (Sprint 3, 2026-12-05): an anonymous caller could otherwise
+  // start/stop/clear another operator's sim run and call /seed-live,
+  // which makes a real broker call. 'admin' is present on run_simulator
+  // only (backend grants it there, not on run_replay).
+  run_simulator:            ['designated', 'trader', 'risk', 'admin'],
+  run_replay:               ['designated', 'trader', 'risk'],
   manage_research_threads:  ['designated', 'trader'],
   mint_mcp_token:           ['designated'],
   export_reports:           ['designated', 'trader', 'risk', 'admin', 'partner'],

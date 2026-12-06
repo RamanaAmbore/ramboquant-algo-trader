@@ -991,7 +991,24 @@ class SimDriver:
         self.started_at and self.rate_ms.
         """
         self.inputs = self._sd_resolve_inputs(inputs)
-        self.accounts       = [str(a).strip().upper() for a in (accounts or []) if a]
+        # Sprint 31 (2026-12-06) — `GET /api/simulator/defaults` now masks
+        # `available_accounts` (backend/api/routes/simulator.py), and the
+        # frontend's Accounts multi-select (SimulatorPanel.svelte) uses
+        # those masked codes as BOTH the option value and label. So a
+        # masked code (e.g. "Z1####") can arrive here via `/start-run`'s
+        # `accounts` field. `unmask_account()` resolves it back to the
+        # real broker code before this scopes `self.accounts` / downstream
+        # `_sd_filter_by_accounts()` comparisons, which compare against
+        # RAW codes read straight off broker rows. A raw code (e.g. a
+        # direct API caller who never went through the masked dropdown)
+        # passes through unchanged — `unmask_account()` only matches an
+        # already-masked form, never a raw one, and degrades to its input
+        # unchanged when nothing in the live registry matches.
+        from backend.shared.helpers.utils import unmask_account
+        self.accounts = [
+            unmask_account(str(a).strip()).strip().upper()
+            for a in (accounts or []) if a
+        ]
         self.rate_ms        = max(200, int(rate_ms))
         self.tick_index     = 0
         self.started_at     = datetime.now()
