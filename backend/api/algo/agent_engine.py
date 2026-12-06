@@ -2921,8 +2921,30 @@ async def _resolve_agent_mode_bare(agent, *, sim_mode: bool = False,
     outcome) and the broker-action-type derivation. Nothing about that
     reasoning changed; only the return type did (bare word, not
     bracket).
+
+    audit-1/F7 fix — this function used to ALWAYS do its own fresh
+    `get_bool_fresh()` read here, independently of `actions.execute()`
+    's own fresh read for the SAME agent-action dispatch event (the
+    alert this function's result tags fires BEFORE `execute()` ever
+    runs — see `_ae_dispatch_survivor_entry`'s own call order). Two
+    independent reads at two different moments could disagree on a
+    flag flip in between, tagging an alert `[LIVE]` for an action that
+    was actually halted, or the reverse. Fix: delegate to `actions.
+    resolve_halt_once()`, which reuses an in-flight per-entry memo
+    (installed on `context` by `_ae_dispatch_survivor_entry`, see
+    `actions._HALT_MEMO_KEY`'s own docstring) when one is present, so
+    this call and `execute()`'s later call for the SAME fire share the
+    IDENTICAL resolved value — whichever of the two runs first for
+    this entry pays the one DB round-trip, the other reuses it. A
+    caller with no memo installed (a direct unit-test call, or the
+    preamble-alert dispatch path at `_cycle_dispatch_preamble_entry`,
+    which has no sibling `execute()` call for the SAME fire to agree
+    with) still gets its own independent fresh read — exactly the
+    pre-fix behaviour, byte for byte.
     """
-    from backend.api.algo.actions import _resolve_mode, BROKER_ACTIONS
+    from backend.api.algo.actions import (
+        resolve_halt_once, _resolve_mode, BROKER_ACTIONS,
+    )
 
     ctx = dict(context or {})
     ctx['sim_mode'] = sim_mode
@@ -2938,9 +2960,8 @@ async def _resolve_agent_mode_bare(agent, *, sim_mode: bool = False,
     if not sim_mode and not replay_mode:
         from backend.shared.helpers.utils import is_prod_branch
         if is_prod_branch():
-            from backend.shared.helpers.settings import get_bool_fresh
-            ctx['halt_live_trading'] = await get_bool_fresh(
-                "execution.halt_live_trading", False,
+            ctx['halt_live_trading'] = await resolve_halt_once(
+                context if context is not None else ctx,
             )
 
     # `_resolve_mode()` only cares whether THIS action type is a
@@ -2981,21 +3002,44 @@ async def _agent_execution_mode_tag(agent, *, sim_mode: bool = False,
 
     Fix: delegate to `_resolve_mode()` itself, so this tag can never
     drift from the real dispatch decision again. The one real wrinkle
-    is `_resolve_mode()`'s `context["halt_live_trading"]` key — the
-    ONLY place that normally populates it is `actions.execute()`'s own
-    fresh DB read (`get_bool_fresh("execution.halt_live_trading", ...)`,
-    prod-only), which runs LATER in the pipeline than this function
-    (`_v2_send_rich_alert` fires the rich alert BEFORE
+    is `_resolve_mode()`'s `context["halt_live_trading"]` key — before
+    `actions.execute()` ran, it was never populated by the time this
+    function runs (`_v2_send_rich_alert` fires the rich alert BEFORE
     `_ae_dispatch_survivor_entry` ever reaches `_ae_dispatch_actions()`
-    → `execute()` — see that function's own call order). So the
-    `context` dict this function receives can never be trusted to carry
-    a fresh (or even present) `halt_live_trading` value yet. On prod we
-    do the IDENTICAL fresh read `execute()` does, unconditionally —
-    never trusting whatever (stale/absent) value `context` might
-    already hold — so a genuinely halted prod agent's rich alert always
-    shows `[HALT]`, the one case that matters most for operator safety-
-    awareness. This function stays async for exactly that reason (its
-    one call site, inside `_v2_send_rich_alert`, is already async).
+    → `execute()` — see that function's own call order), so on prod
+    `_resolve_agent_mode_bare()` used to do its OWN independent fresh
+    read here, same as `execute()` does later — two separate reads at
+    two separate moments that could disagree on a flag flip in
+    between (audit-1/F7).
+
+    Fixed (audit-1/F7): `_ae_dispatch_survivor_entry` now installs a
+    fresh, empty per-entry memo on `context` (`actions._HALT_MEMO_KEY`
+    — see that constant's own docstring) at the start of its own
+    per-entry processing, and removes it again once that one entry's
+    processing (including any `execute()` fan-out) is fully done.
+    `_resolve_agent_mode_bare()` (which this function delegates to)
+    and `execute()`'s own later read both go through `actions.
+    resolve_halt_once()`, which fills that memo on whichever of the
+    two runs FIRST for this entry and lets the other reuse it —
+    lazily, never an eager pre-resolution, so an alert-only agent that
+    turns out to have genuinely nothing to report (`_v2_send_rich_
+    alert`'s own `RICH_ALERT_NOTHING_TO_REPORT` early return, BEFORE
+    it ever computes a mode tag) still pays zero DB round-trips for
+    halt, exactly as before this fix. Both sides of the alert-tag/
+    dispatch-outcome pair now agree on the IDENTICAL resolved value,
+    never two independent `get_bool_fresh()` calls — and, just as
+    important, never a value borrowed from a DIFFERENT agent's fire
+    in the same `run_cycle()` tick (the memo is scoped to one entry
+    only, not the whole tick's shared `context` object — see `_HALT_
+    MEMO_KEY`'s own docstring for why that distinction is load-
+    bearing). A genuinely halted prod agent's rich alert still always
+    shows `[HALT]`. A caller with no memo installed (a direct unit-
+    test call, or the preamble-alert dispatch path, which has no
+    sibling `execute()` call for the SAME fire to agree with) still
+    gets the exact pre-fix fresh-read behaviour via `resolve_halt_
+    once()`'s own fallback — see that function's docstring. This
+    function stays async for exactly that reason (its one call site,
+    inside `_v2_send_rich_alert`, is already async).
 
     `force_paper` (OD-2, Test Fire) needs no special handling here: when
     `_cmd_fire` builds its own `ctx["force_paper"] = True` and calls
@@ -7791,6 +7835,49 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
     # a real live breach. See _agent_execution_mode_tag's docstring.
     replay_mode_p = entry.get('replay_mode', False)
 
+    # audit-1/F7 fix — install a fresh, empty per-ENTRY memo on the
+    # shared `context` dict for the duration of this one agent-action
+    # fire only (see `actions._HALT_MEMO_KEY`'s own docstring for why
+    # this must be scoped to one entry, never the whole `run_cycle()`
+    # tick: `context` is the SAME object shared across every agent
+    # evaluated this tick, so a tick-wide cache would let a LATER
+    # agent's dispatch silently reuse an EARLIER agent's halt read,
+    # even if the flag flipped in between — the identical class of bug
+    # this fix exists to close, just moved from "alert vs. dispatch of
+    # the SAME agent" to "agent A vs. agent B"). `actions.
+    # resolve_halt_once()` — called from both `_v2_send_rich_alert`'s
+    # own `_agent_execution_mode_tag()` → `_resolve_agent_mode_bare()`
+    # below AND `execute()` later in this function via `_ae_dispatch_
+    # actions` — fills this memo on whichever of the two runs FIRST
+    # for this entry and lets the other reuse it; this is lazy, not an
+    # eager pre-resolution, so an alert-only agent with genuinely
+    # nothing to report still pays zero DB round-trips for halt (see
+    # the `RICH_ALERT_NOTHING_TO_REPORT` branch below). The `finally`
+    # removes the memo unconditionally, so a raised exception anywhere
+    # in this entry's processing can never leak it into the next
+    # entry's turn.
+    from backend.api.algo.actions import _HALT_MEMO_KEY
+    context[_HALT_MEMO_KEY] = {}
+    try:
+        await _ae_dispatch_survivor_entry_body(
+            entry, now, context, broadcast_fn, agent=agent,
+            matches_=matches_, result=result, sim_mode_p=sim_mode_p,
+            replay_mode_p=replay_mode_p,
+        )
+    finally:
+        context.pop(_HALT_MEMO_KEY, None)
+
+
+async def _ae_dispatch_survivor_entry_body(
+    entry: dict, now, context: dict, broadcast_fn, *, agent, matches_,
+    result, sim_mode_p: bool, replay_mode_p: bool,
+) -> None:
+    """The real body of `_ae_dispatch_survivor_entry`, extracted so the
+    per-entry halt-memo install/cleanup (`try`/`finally` in the caller)
+    wraps the WHOLE entry — including any `execute()` fan-out inside
+    `_ae_dispatch_actions` below — without this function itself having
+    to re-derive `agent`/`matches_`/`result`/`sim_mode_p`/`replay_mode_p`
+    from `entry` a second time."""
     # Sprint 11 — replay's result-capture hook. `context["on_fire"]` is
     # only ever set by `ReplayDriver._async_run_cycle()`
     # (backend/api/algo/replay/driver.py); every other caller (live
@@ -7875,7 +7962,11 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
     # different surfaces instead of removing it. DB status/cooldown
     # bookkeeping above is UNCHANGED either way, preserving today's
     # re-check cadence (see `_v2_expiry_preclose_alert_section`'s own
-    # docstring).
+    # docstring). audit-1/F7: this early-exit path never touches the
+    # per-entry halt memo installed by the caller — `_resolve_agent_
+    # mode_bare()` is never reached here, so `resolve_halt_once()` is
+    # never called, so there is still zero DB round-trip cost on this
+    # path, exactly as before this fix.
     if rich_result != RICH_ALERT_NOTHING_TO_REPORT:
         rich_sent = bool(rich_result)
         # Rich alert (telegram+email+ntfy table) runs first via alert_utils._dispatch
@@ -7909,20 +8000,27 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
             if (rich_sent or sim_notify_suppressed) else frozenset()
         )
         # Sprint 17 — resolved here, not on the RICH_ALERT_NOTHING_TO_
-        # REPORT early-exit path above (no wasted fresh halt-flag DB
-        # read when there's genuinely nothing to dispatch). On the rich
-        # path this is a second `_resolve_agent_mode_bare()` call for
-        # this same fire (`_v2_send_rich_alert` already resolved its own
-        # copy above, for the rich-alert table) — an accepted, expected
-        # cost: it is the SAME per-fire cost `_v2_send_rich_alert`'s own
-        # call already pays on this sibling path, not a new multiplier.
+        # REPORT early-exit path above (no wasted halt-flag resolution
+        # when there's genuinely nothing to dispatch). On the rich path
+        # this is a second `_resolve_agent_mode_bare()` CALL for this
+        # same fire (`_v2_send_rich_alert` already resolved its own
+        # copy above, for the rich-alert table) — but, as of audit-1/F7
+        # (the per-entry halt memo the caller installs; see `actions.
+        # _HALT_MEMO_KEY`'s own docstring), it no longer costs a second
+        # DB round-trip: both this call and the one inside `_v2_send_
+        # rich_alert` go through `resolve_halt_once()`, which fills the
+        # memo on the FIRST of the two calls and lets the second reuse
+        # it. Only the function CALL itself (the action-type scan, the
+        # `_resolve_mode()` precedence check) is repeated, which is
+        # cheap.
         #
         # Sprint 18 — calls `_resolve_agent_mode_bare()` directly (not
-        # `_agent_execution_mode_tag()`), so THIS call pays for exactly
-        # one halt-freshness-safe resolution, yielding both `mode_tag`
-        # (via the shared `_MODE_TAG_FOR` lookup) and the bare
-        # `resolved_mode` `dispatch()` persists into the new
-        # `AgentEvent.mode` column — not two.
+        # `_agent_execution_mode_tag()`), so THIS call yields both
+        # `mode_tag` (via the shared `_MODE_TAG_FOR` lookup) and the
+        # bare `resolved_mode` `dispatch()` persists into the new
+        # `AgentEvent.mode` column — from the one value the shared
+        # per-entry halt memo already fixed for this whole dispatch
+        # event.
         resolved_mode = await _resolve_agent_mode_bare(
             agent, sim_mode=sim_mode_p, replay_mode=replay_mode_p, context=context,
         )
@@ -7944,6 +8042,13 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
                 'sim_mode': sim_mode_p,
             })
     if agent.actions:
+        # audit-1/F7 — `execute()` (reached inside `_ae_dispatch_
+        # actions`, possibly multiple times for a Sprint 16 row-ref
+        # fan-out) shares the SAME per-entry halt memo the caller
+        # installed on `context`, via `resolve_halt_once()`. Whichever
+        # of this call or the `_resolve_agent_mode_bare()` call above
+        # ran first for this entry already paid the one DB round-trip;
+        # this reuses it.
         await _ae_dispatch_actions(entry, agent, context, sim_mode_p)
 
 

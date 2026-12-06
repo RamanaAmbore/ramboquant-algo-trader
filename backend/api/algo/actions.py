@@ -967,6 +967,80 @@ async def _al_log_action_skipped(
         logger.warning(f"action_skipped log_event failed: {e}")
 
 
+_HALT_MEMO_KEY = "_halt_live_trading_memo"
+"""Context key for a per-dispatch-event memo dict (audit-1/F7).
+
+Installed ONLY by `agent_engine._ae_dispatch_survivor_entry`, as a
+fresh empty dict, at the start of its own per-entry processing, and
+removed again (in a `finally`) once that one entry's processing is
+fully done — including any `execute()` fan-out calls. `resolve_halt_
+once()` below reads/writes `context[_HALT_MEMO_KEY]["value"]` when a
+memo is present, so `execute()` and `agent_engine._resolve_agent_mode_
+bare()` share exactly ONE fresh `execution.halt_live_trading` read for
+THIS ONE agent-action fire.
+
+Scoping the memo to one entry (not the whole `run_cycle()` tick, which
+shares the SAME outer `context` dict across every agent evaluated that
+tick — `_cycle_dispatch_survivors` passes the identical `context`
+object to every entry in `pending_dispatches`) is deliberate and load-
+bearing: a tick-wide cache would let agent B's dispatch (and its
+`execute()` halt-gating decision) silently reuse agent A's earlier
+read, even if the flag flipped between A's and B's fires — exactly
+the kind of two-different-moments disagreement this fix exists to
+close, just moved from "alert vs. dispatch of the SAME agent" to
+"agent A vs. agent B". A `context` with no memo installed (a direct
+unit-test call to `execute()`/`_resolve_agent_mode_bare()`, or the
+preamble side-effecting-action path, `_cycle_dispatch_preamble_entry`,
+which has no sibling alert-tag call for the SAME fire to agree with)
+always does its own independent fresh read — exactly the pre-fix
+behaviour, byte for byte, including the "no wasted DB read when there
+is genuinely nothing to report" optimisation (`_v2_send_rich_alert`'s
+own `RICH_ALERT_NOTHING_TO_REPORT` early return, BEFORE it ever
+computes a mode tag — this helper is never even called on that path,
+memo or no memo)."""
+
+
+async def resolve_halt_once(context: dict, *, sim_mode: bool = False,
+                             replay_mode: bool = False) -> bool:
+    """Resolve `execution.halt_live_trading`, reusing an in-flight
+    per-dispatch-event memo (see `_HALT_MEMO_KEY`'s own docstring)
+    when one is present on `context`, so `execute()` (decides the
+    REAL dispatch outcome: does the action really get halted or does
+    it really go live) and `agent_engine._resolve_agent_mode_bare()`
+    (feeds the rich-alert mode tag) agree on the IDENTICAL value for
+    one agent-action fire — never two independent `get_bool_fresh()`
+    calls at two different moments that could disagree on a flag flip
+    in between (audit-1/F7's confirmed finding).
+
+    Gating mirrors `_resolve_agent_mode_bare()`'s own gate (skip
+    entirely when `sim_mode`/`replay_mode` is set — the eventual mode
+    is "sim"/"replay" regardless of halt either way — or on dev,
+    where `_resolve_mode()` never reaches the halt check at all)
+    rather than `execute()`'s own slightly looser one (unconditional
+    on `is_prod_branch()`, even under sim/replay on prod): that
+    difference can never cause the two sides to disagree, since
+    `_resolve_mode()` checks sim_mode/replay_mode FIRST, before ever
+    looking at halt.
+
+    When no memo is present on `context` (see `_HALT_MEMO_KEY`'s own
+    docstring for exactly which call sites that is), this always does
+    its own fresh read — identical to the pre-fix behaviour.
+    """
+    if sim_mode or replay_mode:
+        return False
+    from backend.shared.helpers.utils import is_prod_branch
+    if not is_prod_branch():
+        return False
+    memo = context.get(_HALT_MEMO_KEY)
+    if memo is not None and "value" in memo:
+        return memo["value"]
+    from backend.shared.helpers.settings import get_bool_fresh
+    value = await get_bool_fresh("execution.halt_live_trading", False)
+    if memo is not None:
+        memo["value"] = value
+    return value
+
+
 async def execute(agent, actions: list, context: dict):
     """
     Execute action chain sequentially. Every broker-hitting action
@@ -1017,12 +1091,22 @@ async def execute(agent, actions: list, context: dict):
     # ever reached — that check sits on the prod-only side of the
     # `is_prod_branch()` split inside `_resolve_mode()` — so the flag
     # would never be consulted there anyway.
+    #
+    # audit-1/F7 fix — delegates to the shared `resolve_halt_once()`
+    # (see its own docstring, and `_HALT_MEMO_KEY`'s, for the full
+    # rationale) instead of reading fresh inline. When `agent_engine.
+    # _ae_dispatch_survivor_entry` has installed a per-entry memo on
+    # `context` AND `agent_engine._resolve_agent_mode_bare()` already
+    # ran for this SAME entry (the normal live path — the alert's mode
+    # tag is computed BEFORE this call), this reuses that ALREADY-
+    # resolved value rather than paying for a second, independent DB
+    # round-trip that could observe a different one if the flag
+    # flipped in between. Gating (`is_prod_branch()`, unconditional on
+    # sim/replay) is unchanged from before this fix — only the source
+    # of the value changed, never when/whether this reads at all.
     from backend.shared.helpers.utils import is_prod_branch
     if is_prod_branch():
-        from backend.shared.helpers.settings import get_bool_fresh
-        context["halt_live_trading"] = await get_bool_fresh(
-            "execution.halt_live_trading", False,
-        )
+        context["halt_live_trading"] = await resolve_halt_once(context)
     for action in actions:
         action_type = action.get("type", "")
         params = action.get("params", {})
