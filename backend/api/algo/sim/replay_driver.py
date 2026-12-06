@@ -22,8 +22,10 @@ with the playhead like a media player.
 
 The replay driver shares the SimDriver SINGLETON's surface attrs (so
 the existing /api/simulator/status snapshot Just Works during replay).
-A `_replay_active` flag distinguishes "live sim" from "replay" so the
-real run path can never step on the playhead.
+This driver's own `active` attribute marks a replay in progress; `start()`
+refuses while it (or `_starting`, during the DB load) is set, and refuses
+when a live SimDriver run is active, so the real run path can never step
+on the playhead.
 
 Industry analogue: NinjaTrader Market Replay's playback engine.
 

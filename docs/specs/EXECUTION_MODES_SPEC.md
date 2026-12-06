@@ -100,6 +100,14 @@ them re-derives the mode.
 - **Scope (OD-9, as built).** HALT gates new agent actions and manual or basket placement. It does
   not stop in-flight chases. `chase.py` contains no reference to `halt_live_trading`; in-flight
   chases keep their own kill path (`kill_chase`, `mark_killed()`).
+- **Gated paths (audit-2, as built).** HALT is also read fresh by the stuck-OPEN retry
+  (`_chase_released()` itself, [order_release.py:650](../../backend/api/algo/order_release.py#L650);
+  a halt-blocked row is retried on a later sweep) and by the deferred take-profit arm retry
+  (`_opp_retry_halt_deferred_tp_arms_once()`, [orders_place.py:986](../../backend/api/routes/orders_place.py#L986)).
+  Each row of a multi-row `$row` agent fan-out gets its own fresh read after the first row (row 0
+  shares the per-entry read used by the rich alert). The batch alert's mode tag is computed once for
+  the whole entry, so it can disagree with a later row's own outcome; each row's `AgentEvent` is the
+  ground truth.
 
 ---
 
@@ -150,9 +158,17 @@ Non-live sessions on dev are owned. Only one paper, shadow, sim or replay sessio
   is an exact-match CAS on the raw value the caller acquired. It never clears a session that
   replaced the caller's own. It never raises.
 - **Boot recovery.** `release_stale_sessions_on_boot()`
-  ([execution.py:656](../../backend/api/routes/execution.py#L656)) clears a `sim`/`replay` row whose
+  ([execution.py:1137](../../backend/api/routes/execution.py#L1137)) clears a `sim`/`replay` row whose
   `boot_id` differs from this process, because both drivers are in-memory. `paper`/`shadow` rows
-  survive a restart and their history id is rehydrated.
+  survive a restart and their history id is rehydrated. A genuine boot-time release also resets
+  `execution.dev_active`, only if no new session has acquired the lock in the meantime.
+- **Ownership on stop and step (audit-2).** `ensure_session_actor_allowed()`
+  ([execution.py:831](../../backend/api/routes/execution.py#L831)) gates `SimDriver` and `ReplayDriver`
+  stop and step against the driver's own recorded session value, not the shared row. The recorded owner
+  or a `_FORCE_ROLES` caller may act. A driver with no recorded session is a no-op.
+- **Cross-driver switch (audit-2).** A `SimDriver` or `ReplayDriver` start first calls
+  `ensure_opposite_driver_stopped()` ([execution.py:944](../../backend/api/routes/execution.py#L944)),
+  so the opposite driver is stopped before the session lock is acquired, never after.
 - **Settings denylist.** `PATCH /api/admin/settings/{key}` refuses `execution.active_session`,
   `execution.paper_trading_mode`, `execution.shadow_mode`, `execution.halt_live_trading` and
   `execution.dev_active` with HTTP 400, "owned by /api/admin/execution/mode"
