@@ -6,10 +6,47 @@
  * (method + id) so a spec can assert exactly which drafts were deleted.
  */
 
+/**
+ * Builds a `{ROOT}{YY}{MMM}FUT` symbol (e.g. "NIFTY27MARFUT") for a month
+ * safely in the future relative to whenever this suite actually runs — a
+ * hardcoded month/year goes stale and expires off the real instrument
+ * master, silently dropping the mocked draft row (MarketPulse's row build
+ * drops any draft whose symbol can't be resolved; see instrumentGate.js's
+ * own docstring). +3 months gives margin against running near a month
+ * boundary, since the exact monthly-expiry date varies by root/exchange.
+ * Deliberately +1 (near month), not further out: NSE/MCX only keep a
+ * handful of months forward listed on the real instrument master at any
+ * time, so a far-month guess risks NOT being listed yet, which drops the
+ * draft row exactly the same way an already-expired symbol does. Near
+ * month is always listed and always still unexpired, since it only
+ * expires at ITS OWN month's end, never partway through.
+ * `monthAbbr(offsetMonths)` is exported too, for a spec's own locator text
+ * (e.g. `{ hasText: monthAbbr(1) + yearSuffix(1) }`) to stay in sync.
+ */
+const MONTH_ABBR = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+function futureContractDate(offsetMonths = 1) {
+  const d = new Date();
+  d.setUTCMonth(d.getUTCMonth() + offsetMonths);
+  return d;
+}
+
+export function monthAbbr(offsetMonths = 1) {
+  return MONTH_ABBR[futureContractDate(offsetMonths).getUTCMonth()];
+}
+
+export function yearSuffix(offsetMonths = 1) {
+  return String(futureContractDate(offsetMonths).getUTCFullYear()).slice(-2);
+}
+
+export function futSymbol(root, offsetMonths = 1) {
+  return `${root}${yearSuffix(offsetMonths)}${monthAbbr(offsetMonths)}FUT`;
+}
+
 export const DRAFT_ROWS = [
-  { id: 9001, symbol: 'NIFTY26OCTFUT', exchange: 'NFO', transaction_type: 'BUY',
+  { id: 9001, symbol: futSymbol('NIFTY'), exchange: 'NFO', transaction_type: 'BUY',
     quantity: 75, initial_price: 25000, account: 'ZG0790' },
-  { id: 9002, symbol: 'CRUDEOIL26NOVFUT', exchange: 'MCX', transaction_type: 'SELL',
+  { id: 9002, symbol: futSymbol('CRUDEOIL'), exchange: 'MCX', transaction_type: 'SELL',
     quantity: 100, initial_price: 6500, account: 'ZG0790' },
 ];
 

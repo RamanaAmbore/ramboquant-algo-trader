@@ -2659,8 +2659,13 @@
        edge, reading as a third row in that column rather than racing
        the old 2.3rem reservation (which was sized for a RefreshButton
        icon that, per the comment a few lines up this file's render
-       site, is no longer rendered on the chart canvas at all). */
-    top: 3.4rem;
+       site, is no longer rendered on the chart canvas at all).
+       3.4rem was a pre-deploy estimate that proved too tight — a real
+       Playwright bounding-box measurement against the live two-row
+       stack (derivatives_payoff_toggle_relocation.spec.js's own
+       worst-case overlap test) found a genuine few-px overlap, not a
+       test artifact. Bumped to 4.2rem with real margin. */
+    top: 4.2rem;
     right: 0.6rem;
     font-family: monospace;
     font-size: var(--fs-md);

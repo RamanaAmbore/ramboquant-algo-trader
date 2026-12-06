@@ -28,12 +28,16 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockDrafts } from './fixtures/draftsMock.js';
+import { mockDrafts, futSymbol, monthAbbr, yearSuffix } from './fixtures/draftsMock.js';
 import { skipUnlessRendered } from './fixtures/instrumentGate.js';
 
 const DERIV = '/admin/derivatives?u=NIFTY';
+// Near-month (+1), never hardcoded — see draftsMock.js's own comment on why
+// a fixed month/year goes stale and silently drops the draft row once that
+// contract expires off the real instrument master.
+const NIFTY_LEG_LABEL = monthAbbr(1) + yearSuffix(1); // e.g. "JAN27"
 const NIFTY_ROWS = [
-  { id: 9001, symbol: 'NIFTY26OCTFUT', exchange: 'NFO', transaction_type: 'BUY',
+  { id: 9001, symbol: futSymbol('NIFTY', 1), exchange: 'NFO', transaction_type: 'BUY',
     quantity: 75, initial_price: 25000, account: 'ZG0790' },
 ];
 
@@ -80,8 +84,8 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-    const leg = page.locator('.cand-row.cand-draft', { hasText: 'OCT26' }).first();
-    await skipUnlessRendered(leg, 'OCT26 draft leg');
+    const leg = page.locator('.cand-row.cand-draft', { hasText: NIFTY_LEG_LABEL }).first();
+    await skipUnlessRendered(leg, `${NIFTY_LEG_LABEL} draft leg`);
 
     const card = page.locator('.opt-payoff').first();
     const stack = card.locator('.payoff-toggle-stack');
@@ -139,8 +143,8 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-    const leg = page.locator('.cand-row.cand-draft', { hasText: 'OCT26' }).first();
-    await skipUnlessRendered(leg, 'OCT26 draft leg');
+    const leg = page.locator('.cand-row.cand-draft', { hasText: NIFTY_LEG_LABEL }).first();
+    await skipUnlessRendered(leg, `${NIFTY_LEG_LABEL} draft leg`);
 
     const card = page.locator('.opt-payoff').first();
     const stack = card.locator('.payoff-toggle-stack');
