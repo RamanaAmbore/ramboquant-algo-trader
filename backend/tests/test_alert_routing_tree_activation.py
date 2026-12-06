@@ -100,6 +100,16 @@ def _mock_session_with_agent(agent):
     return MagicMock(return_value=cm), session
 
 
+def _fake_request(role: str = "designated"):
+    """Wave 1/W5 RBAC fix (2026-12-06) — `_cmd_ai_refine` now requires a
+    `request` param for the new ownership gate. `designated` bypasses
+    that gate entirely, so every test in this file (none of which are
+    about ownership) is unaffected."""
+    req = MagicMock()
+    req.state.token_payload = {"role": role}
+    return req
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  Step 1 — AgentInfo.resolved_channels
 # ═══════════════════════════════════════════════════════════════════════
@@ -213,7 +223,9 @@ class TestCmdAiRefineChannelForkGuard:
 
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt") as fake_draft:
-            resp = await controller._cmd_ai_refine("fill-alert", "send this to telegram too")
+            resp = await controller._cmd_ai_refine(
+                "fill-alert", "send this to telegram too", _fake_request(),
+            )
 
         fake_draft.assert_not_called()
         assert resp.success is False
@@ -245,7 +257,9 @@ class TestCmdAiRefineChannelForkGuard:
         )
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt", return_value=fake_draft):
-            resp = await controller._cmd_ai_refine("fill-alert", "lower the cooldown to 5 minutes")
+            resp = await controller._cmd_ai_refine(
+                "fill-alert", "lower the cooldown to 5 minutes", _fake_request(),
+            )
 
         assert agent.events == [], "events must never be written for a tree-driven agent"
         assert resp.success is True
@@ -276,7 +290,9 @@ class TestCmdAiRefineChannelForkGuard:
         )
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt", return_value=fake_draft):
-            resp = await controller._cmd_ai_refine("my-custom-agent", "switch notifications to email")
+            resp = await controller._cmd_ai_refine(
+                "my-custom-agent", "switch notifications to email", _fake_request(),
+            )
 
         assert agent.events == [{"channel": "email", "enabled": True}]
         assert "events" in resp.output
@@ -426,7 +442,9 @@ class TestCmdAiRefineTradeModeGuard:
         )
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt", return_value=fake_draft):
-            resp = await controller._cmd_ai_refine("live-nifty-agent", "lower the cooldown to 5 minutes")
+            resp = await controller._cmd_ai_refine(
+                "live-nifty-agent", "lower the cooldown to 5 minutes", _fake_request(),
+            )
 
         assert agent.trade_mode == "live", "trade_mode must never be written by a refine"
         assert resp.success is True
@@ -446,7 +464,9 @@ class TestCmdAiRefineTradeModeGuard:
 
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt") as fake_draft:
-            resp = await controller._cmd_ai_refine("live-nifty-agent", "switch this to live")
+            resp = await controller._cmd_ai_refine(
+                "live-nifty-agent", "switch this to live", _fake_request(),
+            )
 
         fake_draft.assert_not_called()
         assert resp.success is False
@@ -465,7 +485,7 @@ class TestCmdAiRefineTradeModeGuard:
 
         with patch("backend.api.routes.agents.async_session", session_factory), \
              patch("backend.api.algo.agent_ai.draft_agent_from_prompt") as fake_draft:
-            resp = await controller._cmd_ai_refine("fill-alert", "set to live")
+            resp = await controller._cmd_ai_refine("fill-alert", "set to live", _fake_request())
 
         fake_draft.assert_not_called()
         assert resp.success is False

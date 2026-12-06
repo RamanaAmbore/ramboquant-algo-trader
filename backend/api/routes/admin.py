@@ -3,12 +3,16 @@ Admin-only endpoints.
 
 GET  /api/admin/logs               — tail the app log file (last N lines)
 POST /api/admin/exec               — run a shell command and return output
+                                      (designated-only — raw shell is
+                                      firm-owner-only by nature, see
+                                      guards=[designated_guard] below)
 GET  /api/admin/users              — list all users (no password hashes)
 DELETE /api/admin/users/{username}  — deactivate a user
 GET  /api/admin/pnl/range          — date-range P&L breakdown
 POST /api/admin/pnl/upload-csv     — backfill daily_book from Kite Console CSV
 
-All routes require admin JWT via admin_guard.
+Most routes require admin JWT via admin_guard (controller default); a few
+narrow ones (noted above/below) are tightened to designated_guard.
 """
 
 import io
@@ -1374,8 +1378,22 @@ class AdminController(Controller):
             )
         return await _tail_log_response(log_path, n)
 
-    @post("/exec")
+    @post("/exec", guards=[designated_guard])
     async def exec_command(self, data: ExecRequest) -> ExecResponse:
+        # Firm-owner-only (W2 RBAC fix, 2026-12): raw
+        # asyncio.create_subprocess_shell() is unrestricted shell
+        # execution in the repo root — a caller can read
+        # backend/config/secrets.yaml (jwt_secret, broker credentials,
+        # DB password) and forge a designated JWT directly. The
+        # controller-level admin_guard (admits `admin` OR `designated`)
+        # is too wide for this; rbac.py documents `admin` as
+        # "operational support... No trading rights," which does not
+        # extend to arbitrary shell access. Investigated 2026-12:
+        # no live frontend caller exists today — the former Console
+        # tab's raw shell passthrough was retired 2026-10-17 (see
+        # ConsoleTab.svelte / consoleDispatch.js comments) and nothing
+        # replaced it, so this override is a pure restriction with no
+        # narrower admin-tier replacement needed.
         cmd = data.command.strip()
         if not cmd:
             raise HTTPException(status_code=422, detail="Empty command")

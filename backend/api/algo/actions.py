@@ -979,6 +979,23 @@ memo is present, so `execute()` and `agent_engine._resolve_agent_mode_
 bare()` share exactly ONE fresh `execution.halt_live_trading` read for
 THIS ONE agent-action fire.
 
+audit-2/G4 amendment — "exactly ONE fresh read for this one agent-
+action fire" is still true for the single-execution path and for row
+0 of a Sprint 16 `$row` fan-out (`agent_engine._ae_dispatch_actions`),
+but NOT for row 1+ of a multi-row fan-out: `_ae_dispatch_actions`
+deliberately gives each row AFTER the first its own fresh, independent
+memo dict (never this shared one), so a later row's `resolve_halt_
+once()` call always pays for a new DB round-trip rather than reusing a
+value that may have gone stale while an EARLIER row's `execute()` call
+was busy with a real, possibly slow, broker round-trip. See `_ae_
+dispatch_actions`'s own fan-out loop comment for the full rationale —
+this is a deliberate, narrower exception to the "one memo, one read"
+rule above, not a violation of it: it exists because the batch's rich
+alert (`_v2_send_rich_alert`, computed once, before this loop, over the
+WHOLE entry's matches) was never "about" any one row past the first
+anyway, so there is no promise left to keep for rows 1+ — only the
+staleness gap to close.
+
 Scoping the memo to one entry (not the whole `run_cycle()` tick, which
 shares the SAME outer `context` dict across every agent evaluated that
 tick — `_cycle_dispatch_survivors` passes the identical `context`

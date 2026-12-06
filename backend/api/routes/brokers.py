@@ -590,14 +590,21 @@ class BrokersController(Controller):
     path = "/api/admin/brokers"
     # No controller-level guard — each route declares its own
     # capability via `cap_guard`. Read routes (list / detail / caps
-    # query) are gated by `view_brokers` which includes ops + risk +
-    # demo (masked secrets). Mutating routes (create / patch / delete
-    # / test) are gated by `manage_brokers` / `test_broker_connection`
-    # which restrict to admin + ops. This is the first controller
-    # migrated off the binary admin_guard pattern; further controllers
-    # follow the same split.
+    # query) are gated by `view_brokers` which admits designated / ops
+    # (admin) / risk only — 'demo' (anonymous) was removed from this
+    # cap (Wave 1/W1, 2026-12-06): `_to_info()` below returns raw,
+    # unmasked `api_key` / `client_id` / `source_ip` / `notes` /
+    # `extra_config` for EVERY caller that reaches it, so an
+    # unauthenticated caller must never reach it at all. There is no
+    # demo-facing UI consumer of this endpoint (the `/admin/brokers`
+    # nav entry is `adminOnly: true` and hidden while `isDemo`).
+    # Mutating routes (create / patch / delete / test) are gated by
+    # `manage_brokers` / `test_broker_connection` which restrict to
+    # admin + ops. This is the first controller migrated off the
+    # binary admin_guard pattern; further controllers follow the same
+    # split.
 
-    # ── List + read (view_brokers cap — admin / ops / risk / demo) ────
+    # ── List + read (view_brokers cap — designated / admin / risk) ───
 
     @get("/", guards=[cap_guard("view_brokers")])
     async def list_accounts(self) -> list[BrokerAccountInfo]:

@@ -156,8 +156,18 @@ class ReplayDriver:
         `acquire_mode_session()` for durable storage on the new
         `ModeSession.start_params` column, so this replay session can be
         re-run later via `POST /api/admin/execution/sessions/{id}/
-        replay`."""
-        from backend.api.routes.execution import acquire_mode_session
+        replay`.
+
+        G3 (audit iteration 2) — before acquiring, confirm-stops a
+        same-owner (or forced) opposite `sim` driver via `execution.
+        ensure_opposite_driver_stopped()` — see that function's own
+        docstring for the full defect and fix. A conflict from a
+        DIFFERENT, non-forcing owner still raises `ModeSessionConflict`
+        here, exactly as before this fix — unchanged."""
+        from backend.api.routes.execution import (
+            acquire_mode_session, ensure_opposite_driver_stopped,
+        )
+        await ensure_opposite_driver_stopped("replay", user, role, force)
         session = await acquire_mode_session(
             user, role, "replay", force=force, params=params,
         )

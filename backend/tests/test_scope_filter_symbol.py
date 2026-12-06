@@ -307,9 +307,17 @@ class TestSavePath:
                 "scope_filter": {"symbol": _SYM_A},
             },
         )
+        # Wave 1/W5 RBAC fix (2026-12-06) — create_agent now requires a
+        # `request` param to resolve the caller's role (for ownership
+        # stamping). `designated` skips the owner-lookup query entirely,
+        # so this keeps the single mocked `session.execute` return value
+        # above matched 1:1 to the one real query this test cares about
+        # (the slug-exists check).
+        fake_request = MagicMock()
+        fake_request.state.token_payload = {"role": "designated"}
 
         with _patch("backend.api.routes.agents.async_session", session_factory):
-            out = await AgentController.create_agent.fn(controller, data)
+            out = await AgentController.create_agent.fn(controller, data, fake_request)
 
         assert out == {"detail": f"Agent '{data.slug}' created"}
         session.commit.assert_awaited_once()

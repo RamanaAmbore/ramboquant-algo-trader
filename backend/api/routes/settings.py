@@ -14,10 +14,11 @@ Endpoints
 from __future__ import annotations
 
 import msgspec
-from litestar import Controller, get, patch, post
+from litestar import Controller, Request, get, patch, post
 from litestar.exceptions import HTTPException
 from sqlalchemy import select
 
+from backend.api.auth_guard import is_admin_request
 from backend.api.rbac import cap_guard
 from backend.api.database import async_session
 from backend.api.models import Setting
@@ -25,6 +26,20 @@ from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings import invalidate_cache
 
 logger = get_logger(__name__)
+
+# Wave 1/W7 (2026-12-06) — settings whose VALUE is itself a raw broker
+# account code, never metadata. `orders.py`'s own `/api/orders/accounts`
+# route already has a deliberate mask for `orders.default_account`
+# ("the raw default code would leak the unmasked ID") — this generic
+# settings-read route was defeating that protection entirely by
+# exposing the identical value, unmasked, via a different path. Found
+# by reading every SEEDS entry; these three are the only settings
+# whose value is an account code (confirmed via grep, not assumed).
+_ACCOUNT_SHAPED_SETTING_KEYS: frozenset[str] = frozenset({
+    "orders.default_account",
+    "connections.price_account",
+    "connections.sparkline_account",
+})
 
 # Sprint 14 (D3) — keys owned exclusively by `/api/admin/execution/mode`
 # (and, for `execution.active_session`, by `acquire_mode_session()`/
@@ -187,30 +202,66 @@ def _to_info(r: Setting) -> SettingInfo:
     )
 
 
+def _mask_account_shaped_setting(info: SettingInfo) -> SettingInfo:
+    """Return *info* unchanged unless its key is in
+    `_ACCOUNT_SHAPED_SETTING_KEYS`, in which case `value` and
+    `default_value` are replaced with their masked form.
+
+    Every other setting (polling cadence, alert thresholds, ...) is
+    returned byte-identical — this is a narrow fix for the specific
+    "value IS an account code" case, not a general demo-content filter.
+    """
+    if info.key not in _ACCOUNT_SHAPED_SETTING_KEYS:
+        return info
+    from backend.shared.helpers.utils import mask_account
+    return msgspec.structs.replace(
+        info,
+        value=mask_account(info.value),
+        default_value=mask_account(info.default_value),
+    )
+
+
 class SettingsController(Controller):
     path = "/api/admin/settings"
     # Per-route caps. Reads gated by `view_settings_readonly` (admin /
-    # risk / ops / demo — demo gets read-only browse so the showcase
-    # tour shows the operator-tunable knobs). Mutations + reset gated
-    # by `manage_settings` (admin only).
+    # risk / ops / demo — demo gets read-only browse; confirmed genuine
+    # need: `(algo)/+layout.svelte`'s boot sequence reads
+    # `polling.idle_timeout_min` / `polling.book_live_ms` /
+    # `polling.book_closed_ms` / `polling.slow_ms` from this exact
+    # endpoint, unconditionally, on EVERY page load including an
+    # anonymous/demo visitor). Mutations + reset gated by
+    # `manage_settings` (admin only).
+    #
+    # Wave 1/W7 (2026-12-06): a non-privileged (non-admin-tier) caller
+    # gets every setting's VALUE except the three whose value is itself
+    # a raw broker account code (`_ACCOUNT_SHAPED_SETTING_KEYS`) — those
+    # are masked via `mask_account()`, the same helper + the same
+    # `is_admin_request()` privilege check `orders.py` already uses for
+    # this exact purpose elsewhere.
 
     @get("/", guards=[cap_guard("view_settings_readonly")])
-    async def list_all(self) -> list[SettingInfo]:
+    async def list_all(self, request: Request) -> list[SettingInfo]:
         async with async_session() as s:
             rows = (await s.execute(
                 select(Setting).order_by(Setting.category, Setting.key)
             )).scalars().all()
-        return [_to_info(r) for r in rows]
+        infos = [_to_info(r) for r in rows]
+        if not is_admin_request(request):
+            infos = [_mask_account_shaped_setting(i) for i in infos]
+        return infos
 
     @get("/{key:str}", guards=[cap_guard("view_settings_readonly")])
-    async def read_one(self, key: str) -> SettingInfo:
+    async def read_one(self, request: Request, key: str) -> SettingInfo:
         async with async_session() as s:
             row = (await s.execute(
                 select(Setting).where(Setting.key == key)
             )).scalar_one_or_none()
         if not row:
             raise HTTPException(status_code=404, detail=f"Setting {key!r} not found")
-        return _to_info(row)
+        info = _to_info(row)
+        if not is_admin_request(request):
+            info = _mask_account_shaped_setting(info)
+        return info
 
     @patch("/{key:str}", guards=[cap_guard("manage_settings")])
     async def update(self, key: str, data: SettingPatch) -> SettingInfo:

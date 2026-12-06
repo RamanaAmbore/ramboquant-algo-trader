@@ -96,6 +96,8 @@ async def test_order_poll_fetches_broker_book_and_reconciles_when_open():
          patch("backend.api.routes.orders_helpers._broker_order_snapshot", snapshot), \
          patch.object(op, "reconcile_row_and_followup", reconcile), \
          patch.object(op, "_order_poll_interval_seconds", return_value=1), \
+         patch("backend.api.routes.orders_place._opp_retry_halt_deferred_tp_arms_once",
+               new=AsyncMock(return_value=0)), \
          patch("asyncio.sleep", new=_stop_on_second_sleep()):
         with pytest.raises(_StopLoop):
             await op._task_order_poll()

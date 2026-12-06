@@ -22,10 +22,19 @@ with the playhead like a media player.
 
 The replay driver shares the SimDriver SINGLETON's surface attrs (so
 the existing /api/simulator/status snapshot Just Works during replay).
-A `_replay_active` flag distinguishes "live sim" from "replay" so the
-real run path can never step on the playhead.
+This driver's own `active` attribute marks a replay in progress; `start()`
+refuses while it (or `_starting`, during the DB load) is set, and refuses
+when a live SimDriver run is active, so the real run path can never step
+on the playhead.
 
 Industry analogue: NinjaTrader Market Replay's playback engine.
+
+G7 (audit iteration 2) — `start()` now (a) refuses on prod via the same
+`assert_enabled()` every sibling sim/replay entry point already uses,
+and (b) refuses outright, with no force-override, when a genuinely
+active SimDriver session (`sim.active` or `sim._run_active`) would
+otherwise have its display buffers wiped out from under it. See
+`start()`'s own docstring for the full story.
 """
 
 from __future__ import annotations
@@ -79,6 +88,15 @@ class SimReplayDriver:
         self._task: Optional[asyncio.Task] = None
         # Recording-event count cached for snapshot.
         self.total_events: int = 0
+        # G7 (audit iteration 2) — set synchronously, BEFORE the DB
+        # `await` in start(), and cleared in a `finally`. Closes a
+        # same-driver TOCTOU: two near-simultaneous start() calls both
+        # pass the `if self.active` guard (which is only set AFTER the
+        # DB load), both wipe SimDriver's display buffers, and both
+        # create a task — the second overwrites `self._task`, orphaning
+        # the first `_run_loop`, which keeps writing. See start()'s own
+        # docstring for the full race.
+        self._starting: bool = False
 
     @classmethod
     def instance(cls) -> "SimReplayDriver":
@@ -105,52 +123,109 @@ class SimReplayDriver:
     # ── Lifecycle ────────────────────────────────────────────────────
 
     async def start(self, recording_id: int, speed: float = 1.0) -> dict:
-        """Load the recording from DB and start playback in a background task."""
-        if self.active:
+        """Load the recording from DB and start playback in a background task.
+
+        G7 (audit iteration 2) — two confirmed bugs fixed here, both
+        pre-existing since this driver was first built:
+
+          1. **No prod-disable check.** Every sibling sim/replay entry
+             point (`SimDriver.start()`, `ReplayDriver.start()`) refuses
+             on prod via `assert_enabled()`/`is_prod_branch()` before any
+             other gate is even consulted — this one had none, so the
+             genuine `/api/simulator/replay/start` route (reachable by
+             any designated/trader/risk/admin caller, bypassing only the
+             frontend's greyed-out button) would actually run on prod.
+             Fixed by calling the SAME `assert_enabled()` SimDriver
+             itself uses, as the very first line — reusing its
+             `SimGuardError` (a `RuntimeError` subclass) so the route's
+             existing `except RuntimeError` mapping to HTTP 400 needs no
+             change.
+          2. **Unconditional clobber of a genuinely active SimDriver
+             session.** This method used to wipe `sim._tick_log`,
+             `sim._paper`, `sim._price_history` and
+             `sim._underlying_history` with NO check that a real sim run
+             was using them — starting a replay while a sim was active
+             silently destroyed that run's own tick log, paper-trade
+             book and chart history out from under it, whether owned by
+             this operator or a different one. There is no legitimate
+             reason to displace a genuinely active sim (confirmed via
+             advisor consultation): the operator must stop it first, so
+             this refuses outright with no force-override — simpler and
+             strictly safer than the `_FORCE_ROLES` escalation pattern
+             G3/G5 use for the actual `execution.active_session` CAS
+             lock. `SimReplayDriver` deliberately does NOT participate
+             in that lock: `sim._paper` is a `PaperTradeEngine` instance
+             constructed privately inside `SimDriver.__init__()` (a
+             separate instance from the one dev/prod "paper" execution
+             mode constructs for itself, per that code's own comment),
+             so a local `sim.active`/`sim._run_active` check is
+             sufficient — no cross-driver state to coordinate via the
+             session lock. Checked synchronously, with NO `await`
+             between the check and the wipe, so a `SimDriver.start()`
+             landing during this method's own DB load (the one `await`
+             above it) cannot race past the check.
+        """
+        from backend.api.algo.sim.driver import assert_enabled
+        assert_enabled()
+
+        if self.active or self._starting:
             raise RuntimeError("Replay already running — stop it first.")
+        self._starting = True
+        try:
+            from sqlalchemy import select
+            from backend.api.database import async_session
+            from backend.api.models import SimRecording
 
-        from sqlalchemy import select
-        from backend.api.database import async_session
-        from backend.api.models import SimRecording
+            async with async_session() as s:
+                row = await s.execute(
+                    select(SimRecording).where(SimRecording.id == recording_id)
+                )
+                rec = row.scalars().first()
+            if rec is None:
+                raise RuntimeError(f"Recording id={recording_id} not found")
 
-        async with async_session() as s:
-            row = await s.execute(
-                select(SimRecording).where(SimRecording.id == recording_id)
+            events = (rec.payload or {}).get("events") or []
+            if not events:
+                raise RuntimeError(f"Recording id={recording_id} has no events")
+
+            # Refuse to clobber a genuinely active SimDriver session —
+            # see this method's own docstring (bug 2) for the full
+            # story. Checked synchronously, right before the wipe, with
+            # no `await` in between.
+            from backend.api.algo.sim.driver import SimDriver
+            sim = SimDriver.instance()
+            if sim.active or getattr(sim, "_run_active", False):
+                raise RuntimeError(
+                    "A live simulator run is active — stop it before "
+                    "starting replay."
+                )
+
+            # Wipe the SimDriver's display state so the operator's screen
+            # starts from a clean slate. Replay re-emits events into the
+            # same buffers the original run wrote to.
+            sim._tick_log.clear()
+            sim._paper.reset()
+            sim._price_history.clear()
+            sim._underlying_history.clear()
+
+            self.active = True
+            self.paused = False
+            self.recording_id = recording_id
+            self.recording_label = rec.label or f"recording #{recording_id}"
+            self.events = events
+            self.total_events = len(events)
+            self.cursor = 0
+            self.speed = max(0.05, float(speed))   # guard against 0/negative
+            self.started_at = datetime.now()
+
+            self._task = asyncio.create_task(self._run_loop())
+            logger.info(
+                f"[REPLAY] starting #{recording_id} ({self.total_events} events) "
+                f"at {self.speed}x"
             )
-            rec = row.scalars().first()
-        if rec is None:
-            raise RuntimeError(f"Recording id={recording_id} not found")
-
-        events = (rec.payload or {}).get("events") or []
-        if not events:
-            raise RuntimeError(f"Recording id={recording_id} has no events")
-
-        # Wipe the SimDriver's display state so the operator's screen
-        # starts from a clean slate. Replay re-emits events into the
-        # same buffers the original run wrote to.
-        from backend.api.algo.sim.driver import SimDriver
-        sim = SimDriver.instance()
-        sim._tick_log.clear()
-        sim._paper.reset()
-        sim._price_history.clear()
-        sim._underlying_history.clear()
-
-        self.active = True
-        self.paused = False
-        self.recording_id = recording_id
-        self.recording_label = rec.label or f"recording #{recording_id}"
-        self.events = events
-        self.total_events = len(events)
-        self.cursor = 0
-        self.speed = max(0.05, float(speed))   # guard against 0/negative
-        self.started_at = datetime.now()
-
-        self._task = asyncio.create_task(self._run_loop())
-        logger.info(
-            f"[REPLAY] starting #{recording_id} ({self.total_events} events) "
-            f"at {self.speed}x"
-        )
-        return self.snapshot()
+            return self.snapshot()
+        finally:
+            self._starting = False
 
     def reset(self) -> None:
         """Reset to idle state. Called by tests and stop() to clear stale playhead."""
@@ -166,6 +241,7 @@ class SimReplayDriver:
         self.started_at = None
         self._task = None
         self.total_events = 0
+        self._starting = False
 
     async def stop(self) -> dict:
         if not self.active:

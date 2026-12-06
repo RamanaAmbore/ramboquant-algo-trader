@@ -606,6 +606,111 @@ async def _opp_arm_tp_paper_register(
         logger.warning(f"[TP] paper engine register failed for tp #{tp_id}: {_pe}")
 
 
+# G2 audit fix (audit-2, 2026-12): the marker `_opp_mark_tp_halt_deferred`
+# writes into a HALT-skipped TP child's own `detail` field, so
+# `_opp_retry_halt_deferred_tp_arms_once()` can find it again later. Scoping
+# by this exact literal — never a looser "any OPEN TP row" query — keeps the
+# retry sweep from also picking up a row that failed for an unrelated reason
+# (the G1 sub-lot guard, a broker exception), which is a pre-existing gap
+# outside this fix's scope.
+_TP_HALT_DEFER_MARKER = "[HALT] TP arm deferred"
+# A row the retry sweep has claimed for one in-flight attempt carries this
+# marker INSTEAD of `_TP_HALT_DEFER_MARKER` (never both at once — see
+# `_opp_claim_tp_for_retry`'s own docstring for why this must be a REPLACE,
+# not an append).
+_TP_HALT_RETRY_CLAIMED_MARKER = "[HALT] TP retry claimed"
+
+
+async def _opp_mark_tp_halt_deferred(tp_id: int, parent_row_id: int) -> bool:
+    """Write `_TP_HALT_DEFER_MARKER` onto a TP child row's own `detail`,
+    row-locked read-then-write. Returns True on a successful commit, False
+    when the row is already gone or no longer eligible (defensive — should
+    not happen in practice: this is the only writer that sets this marker,
+    and `_opp_arm_tp_persist_row`'s own idempotency check means nothing else
+    ever creates a second TP row for the same parent). Never raises.
+
+    A row already carrying `_TP_HALT_RETRY_CLAIMED_MARKER` (HALT flipped
+    back on while a claimed retry attempt's own fresh halt check in
+    `_opp_arm_tp_live_place` re-detects it) gets that marker SWAPPED for
+    the deferred one, not a second deferred marker appended alongside it —
+    keeps `detail` from growing unbounded across halt/retry cycles, and
+    re-arms the row for the next sweep pass."""
+    from sqlalchemy import select as _sel
+    from backend.api.database import async_session as _async_session3
+    from backend.api.models import AlgoOrder as _AO3
+    try:
+        async with _async_session3() as _s3:
+            row = (await _s3.execute(
+                _sel(_AO3).where(_AO3.id == tp_id).with_for_update()
+            )).scalar_one_or_none()
+            if row is None or row.status != "OPEN" or (row.broker_order_id or ""):
+                return False
+            detail = row.detail or ""
+            if _TP_HALT_RETRY_CLAIMED_MARKER in detail:
+                row.detail = detail.replace(
+                    _TP_HALT_RETRY_CLAIMED_MARKER, _TP_HALT_DEFER_MARKER
+                )
+            elif _TP_HALT_DEFER_MARKER not in detail:
+                row.detail = f"{detail} · {_TP_HALT_DEFER_MARKER}"
+            await _s3.commit()
+        return True
+    except Exception as _me:
+        logger.warning(f"[TP] failed to mark halt-deferred for tp #{tp_id}: {_me}")
+        return False
+
+
+async def _opp_claim_tp_for_retry(tp_id: int) -> bool:
+    """Atomically claim a halt-deferred TP row for ONE retry attempt.
+
+    G2 audit fix, round 2 (advisor review): `_opp_arm_tp_live_place`
+    returning "failed" is genuinely AMBIGUOUS — it covers both "the broker
+    call never happened" and "the broker call may have SUCCEEDED but the
+    DB write that records `broker_order_id` then raised" (a real
+    network/DB-timing race, not hypothetical). Before this fix, a "failed"
+    or "blocked" row stayed eligible for the DB-marker scope query forever,
+    so the NEXT sweep pass would place it again — a resting TP order
+    placed twice is a live-money duplicate (both fill, the account ends up
+    net short/long by one TP's worth).
+
+    Row-locked read-then-write: re-verifies the row is still OPEN, still
+    has no `broker_order_id`, and still carries `_TP_HALT_DEFER_MARKER`,
+    then REPLACES that marker with `_TP_HALT_RETRY_CLAIMED_MARKER` (never
+    appends) and commits — so a row mid-attempt no longer matches the
+    retry sweep's own candidate query, and a SECOND concurrent/later sweep
+    pass finds nothing to retry while this attempt is in flight. Returns
+    True only when the claim itself committed; False when the row is no
+    longer eligible (already placed, already claimed by an earlier pass,
+    or genuinely gone) — the caller must skip it, never place.
+
+    An outcome after a successful claim is then LOST, not DOUBLED, on any
+    non-"placed" result — `_opp_arm_tp_live_place`'s own `[TP-G1] BLOCKED`
+    / `[TP] live TP placement failed` logs already surface it loudly; see
+    `_opp_mark_tp_halt_deferred`'s own docstring for the one case (HALT
+    flips back on mid-attempt) where the row legitimately re-arms instead
+    of staying claimed forever. Never raises."""
+    from sqlalchemy import select as _sel
+    from backend.api.database import async_session as _async_session8
+    from backend.api.models import AlgoOrder as _AO8
+    try:
+        async with _async_session8() as _s8:
+            row = (await _s8.execute(
+                _sel(_AO8).where(_AO8.id == tp_id).with_for_update()
+            )).scalar_one_or_none()
+            if row is None or row.status != "OPEN" or (row.broker_order_id or ""):
+                return False
+            detail = row.detail or ""
+            if _TP_HALT_DEFER_MARKER not in detail:
+                return False
+            row.detail = detail.replace(
+                _TP_HALT_DEFER_MARKER, _TP_HALT_RETRY_CLAIMED_MARKER
+            )
+            await _s8.commit()
+        return True
+    except Exception as _ce:
+        logger.warning(f"[TP] failed to claim halt-deferred tp #{tp_id} for retry: {_ce}")
+        return False
+
+
 async def _opp_arm_tp_live_place(
     tp_id: int,
     parent_row_id: int,
@@ -616,9 +721,54 @@ async def _opp_arm_tp_live_place(
     qty: int,
     tp_price: float,
     parent_product: str,
-) -> None:
-    """Place the live TP limit order at the broker and link broker_order_id."""
+) -> str:
+    """Place the live TP limit order at the broker and link broker_order_id.
+
+    Returns one of "placed" / "deferred" / "blocked" / "failed" so the
+    caller (`_opl_arm_tp_dispatch` → `_arm_take_profit`) can log the real
+    outcome instead of unconditionally claiming "armed".
+
+    G2 audit fix (audit-2, 2026-12): HALT (`execution.halt_live_trading`)
+    is checked FIRST, before any broker-facing work — the SAME
+    `is_prod_branch()` + `get_bool_fresh()` read-through convention every
+    other HALT gate in this codebase already uses
+    (`orders_place.py:_opp_live_check_mode_gates`,
+    `order_release.py:release_held_order`). Unlike those, this function is
+    reached only from a fire-and-forget `asyncio.create_task(_arm_take_profit(...))`
+    (chase's own terminal-fill handling in `chase.py:_ch_maybe_fire_auto_tp`,
+    and the postback handler in `orders_postback.py:_pb_dispatch_take_profit_arm`)
+    — both callers already ignore this coroutine's return value and never
+    await the task itself, so there was never any risk of a skipped TP
+    crashing either fill-handling flow; this function still never raises,
+    matching its pre-existing `except Exception` contract.
+
+    On HALT: the TP child row (already persisted by
+    `_opp_arm_tp_persist_row` BEFORE this function ever runs) is marked with
+    `_TP_HALT_DEFER_MARKER` and left exactly as it is — status OPEN,
+    broker_order_id empty, no broker call made. The underlying parent
+    position is unaffected either way; only the NEW resting TP order is
+    skipped. `_opp_retry_halt_deferred_tp_arms_once()` (hosted on the
+    existing order-poll sweep) finds it again by that marker once HALT
+    lifts — see that function's own docstring for why a dedicated retry is
+    needed here (nothing else in this codebase ever attempts to PLACE a
+    brand-new broker order for a row that was never placed in the first
+    place; every other recovery path only reconciles an EXISTING
+    broker_order_id against broker truth).
+    """
     try:
+        from backend.shared.helpers.utils import is_prod_branch
+        if is_prod_branch():
+            from backend.shared.helpers.settings import get_bool_fresh
+            if await get_bool_fresh("execution.halt_live_trading", False):
+                logger.info(
+                    f"[HALT] TP arm deferred — parent #{parent_row_id} "
+                    f"tp #{tp_id} ({parent_exchange}/{parent_symbol}): "
+                    f"halt_live_trading is on; no broker order placed, row "
+                    f"stays OPEN, retried via order-poll once HALT lifts"
+                )
+                await _opp_mark_tp_halt_deferred(tp_id, parent_row_id)
+                return "deferred"
+
         from sqlalchemy import select as _sel
         from backend.api.routes.orders_helpers import _broker_for
         from backend.brokers.adapters.kite import get_lot_size
@@ -636,7 +786,7 @@ async def _opp_arm_tp_live_place(
                 f"({parent_exchange}/{parent_symbol}). "
                 f"Refusing to arm TP to avoid sub-lot order."
             )
-            return
+            return "blocked"
         _kq = broker.translate_qty(parent_exchange, qty, _ls)
         kite_order_id = broker.place_order(
             variety="regular",
@@ -660,18 +810,26 @@ async def _opp_arm_tp_live_place(
             await _s2.commit()
         logger.info(f"[TP] live TP order placed: broker={kite_order_id} "
                     f"tp_id={tp_id} parent={parent_row_id}")
+        return "placed"
     except Exception as _le:
         logger.error(f"[TP] live TP placement failed for parent #{parent_row_id}: {_le}")
+        return "failed"
 
 
 async def _opl_arm_tp_dispatch(
     tp_id: int, parent_row_id: int, parent_account: str,
     parent_symbol: str, parent_exchange: str, tp_side: str,
     tp_price: float, parent_mode: str, parent_product: str,
-) -> None:
+) -> str:
     """Resolve qty from the TP row and dispatch paper/live branch.
 
-    Extracted from _arm_take_profit to reduce CC there."""
+    Extracted from _arm_take_profit to reduce CC there.
+
+    Returns "paper" / "skipped" / or the live-path outcome string from
+    `_opp_arm_tp_live_place` ("placed" / "deferred" / "blocked" / "failed")
+    — G2 audit fix (audit-2, 2026-12): `_arm_take_profit`'s own final log
+    line must not claim "armed" when the live path actually deferred the
+    order for HALT."""
     from sqlalchemy import select as _sel
     from backend.api.database import async_session as _async_session
     from backend.api.models import AlgoOrder as _AlgoOrder
@@ -686,11 +844,13 @@ async def _opl_arm_tp_dispatch(
             tp_id, parent_row_id, parent_account, parent_symbol,
             parent_exchange, tp_side, qty, tp_price,
         )
-    elif parent_mode == "live":
-        await _opp_arm_tp_live_place(
+        return "paper"
+    if parent_mode == "live":
+        return await _opp_arm_tp_live_place(
             tp_id, parent_row_id, parent_account, parent_symbol,
             parent_exchange, tp_side, qty, tp_price, parent_product,
         )
+    return "skipped"
 
 
 async def _arm_take_profit(
@@ -739,15 +899,204 @@ async def _arm_take_profit(
         if result is None:
             return
         tp_id, tp_side, tp_price = result
-        await _opl_arm_tp_dispatch(
+        outcome = await _opl_arm_tp_dispatch(
             tp_id, parent_row_id, parent_account, parent_symbol,
             parent_exchange, tp_side, tp_price, parent_mode, parent_product,
         )
-        logger.info(f"[TP] armed: tp_id={tp_id} parent={parent_row_id} "
-                    f"side={tp_side} limit=₹{tp_price:.2f} mode={parent_mode}")
+        # G2 audit fix (audit-2, 2026-12): a HALT-deferred TP never placed
+        # a broker order, so this must not log "armed" — that would claim
+        # a real resting order exists when it does not.
+        if outcome == "deferred":
+            logger.info(
+                f"[TP] arm deferred (HALT): tp_id={tp_id} parent={parent_row_id} "
+                f"side={tp_side} limit=₹{tp_price:.2f} — retried via "
+                f"order-poll once HALT lifts"
+            )
+        else:
+            logger.info(f"[TP] armed: tp_id={tp_id} parent={parent_row_id} "
+                        f"side={tp_side} limit=₹{tp_price:.2f} mode={parent_mode}")
 
     except Exception as _e:
         logger.warning(f"[TP] _arm_take_profit failed for parent #{parent_row_id}: {_e}")
+
+
+# ── HALT-deferred TP arm retry (G2, audit-2, 2026-12) ────────────────────────
+#
+# Investigated before building this: does anything already re-trigger a
+# HALT-skipped TP arm once HALT lifts, or does the position simply sit
+# without one forever? `_opp_arm_tp_persist_row` commits the TP child row
+# (status='OPEN', engine='target', broker_order_id empty) BEFORE any broker
+# call is attempted, and its own idempotency check (one TP row per parent,
+# ever — see that function's own docstring) means `_arm_take_profit` is
+# never invoked a second time for the same parent. So nothing re-creates the
+# row, and nothing re-dispatches it either:
+#   - `order_poll.py:reconcile_row_and_followup` returns early on an empty
+#     `broker_order_id` — it only reconciles an EXISTING broker order
+#     against broker truth, never places a brand-new one.
+#   - `background.py:_recover_stuck_open_agent_close_rows` is scoped to rows
+#     carrying `release_held_order()`'s own literal "released by" detail
+#     marker; a TP row's `detail` never contains that text.
+#   - `background.py:recover_live_chases` requires `engine=='live'` AND a
+#     non-null `next_attempt_at`; a TP row has `engine='target'` and never
+#     sets `next_attempt_at` at all.
+# Conclusion: no natural re-trigger exists. Without a dedicated retry, a
+# HALT-skipped TP is lost forever — the fill happened, the TP never arms,
+# even after HALT lifts. This section is that retry, modelled on F1's own
+# `_HALT_DEFERRED_LIVE_CHASE_ROWS` pattern (`background.py`) but DB-marker
+# driven rather than in-memory-set driven: the TP row itself (durable across
+# a restart) is the queue, found again by `_TP_HALT_DEFER_MARKER` in its own
+# `detail` field, so there is no in-memory state to lose on a crash.
+
+async def _opp_fetch_parent_row(parent_order_id: "int | None"):
+    """Fetch the TP child's own parent AlgoOrder row, or None."""
+    if parent_order_id is None:
+        return None
+    from sqlalchemy import select as _sel
+    from backend.api.database import async_session as _async_session4
+    from backend.api.models import AlgoOrder as _AO4
+    async with _async_session4() as _s4:
+        return (await _s4.execute(
+            _sel(_AO4).where(_AO4.id == parent_order_id)
+        )).scalar_one_or_none()
+
+
+async def _opp_cancel_stale_tp_row(tp_id: int, reason: str) -> None:
+    """Mark a halt-deferred TP child row CANCELLED. No broker order was
+    ever placed for it (that is the whole point of the HALT defer), so
+    there is nothing to cancel AT the broker — this only stops the row
+    from being retried as a phantom forever. Never raises."""
+    from sqlalchemy import select as _sel
+    from backend.api.database import async_session as _async_session5
+    from backend.api.models import AlgoOrder as _AO5
+    try:
+        async with _async_session5() as _s5:
+            row = (await _s5.execute(
+                _sel(_AO5).where(_AO5.id == tp_id).with_for_update()
+            )).scalar_one_or_none()
+            if row is None or row.status != "OPEN":
+                return
+            row.status = "CANCELLED"
+            row.detail = f"{row.detail or ''} · TP arm abandoned — {reason}"
+            await _s5.commit()
+        logger.warning(f"[TP] halt-deferred tp #{tp_id} abandoned: {reason}")
+    except Exception as _ce:
+        logger.warning(f"[TP] failed to cancel stale halt-deferred tp #{tp_id}: {_ce}")
+
+
+async def _opp_retry_halt_deferred_tp_arms_once() -> int:
+    """Resume every TP child row `_opp_arm_tp_live_place` deferred while
+    HALT was on. Hosted on the EXISTING `order_poll.py:_task_order_poll`
+    sweep (one added call) rather than a new periodic task registered in
+    `background.py` — this module owns the TP-arming feature end to end,
+    and `order_poll.py` is not claimed by any other in-flight fix.
+
+    Scoped ONLY to rows carrying `_TP_HALT_DEFER_MARKER` — the same
+    "scope by our own literal detail marker" convention
+    `_recover_stuck_open_agent_close_rows` already uses for its own sibling
+    case (a different stuck-OPEN shape). This deliberately does NOT retry a
+    TP row that is OPEN/unplaced for any OTHER reason (the G1 sub-lot
+    guard, a broker exception) — that is a pre-existing gap outside this
+    fix's scope, and conflating the two would silently change behaviour for
+    rows this fix was never asked to touch.
+
+    Two safety checks before a deferred TP is actually resumed — HALT can
+    last arbitrarily long, and the world can change underneath a stale TP
+    while it waits:
+      1. Session staleness — the TP order is `validity='DAY'`; once the
+         trading session has rolled over since the row was created
+         (`expiry_freeze.session_date_of`), that limit price is priced off
+         a prior session's fill and must never reach the broker. The row is
+         marked CANCELLED instead (never retried again).
+      2. Close-intent re-verification — reuses `_verify_close_intent` (the
+         same sign+magnitude check the ticket/basket live path already
+         trusts) against the PARENT's own product. A deferred TP whose
+         target position no longer matches (closed manually, expiry-closed,
+         flattened by chase in the meantime) is left ALONE — not cancelled,
+         just skipped this pass — because `_verify_close_intent` fails
+         closed on a transient position-fetch error too, and a transient
+         error must never permanently abandon a legitimate retry. The
+         downside (a genuinely-closed-forever position's TP row stays OPEN,
+         skipped every pass, forever) is a cosmetic phantom row, not a
+         live-money risk — the safer failure direction.
+
+    Once both checks pass, `_opp_claim_tp_for_retry` atomically claims the
+    row (replaces the deferred marker so no later sweep pass can pick up
+    the SAME row mid-attempt) before `_opp_arm_tp_live_place` is ever
+    called — an ambiguous "failed" outcome from that call must never be
+    retried again as a fresh attempt, since the broker call behind it may
+    have already succeeded (see that function's own docstring for the
+    full reasoning: a double-placed TP is a live-money duplicate).
+
+    Never raises — a failure here must not crash the order-poll sweep's own
+    loop. Returns the number of rows actually placed this pass."""
+    from backend.shared.helpers.utils import is_prod_branch
+    from backend.shared.helpers.settings import get_bool_fresh
+    if is_prod_branch() and await get_bool_fresh("execution.halt_live_trading", False):
+        return 0  # still halted — nothing to do yet, try again next sweep
+
+    from sqlalchemy import select as _sel, or_ as _or
+    from backend.api.database import async_session as _async_session6
+    from backend.api.models import AlgoOrder as _AO6
+    from backend.api.algo.expiry_freeze import session_date_of
+    from datetime import datetime, timezone
+
+    try:
+        async with _async_session6() as _s6:
+            rows = (await _s6.execute(
+                _sel(_AO6).where(
+                    _AO6.status == "OPEN",
+                    _AO6.mode == "live",
+                    _AO6.engine == "target",
+                    _or(_AO6.broker_order_id.is_(None), _AO6.broker_order_id == ""),
+                    _AO6.detail.like(f"%{_TP_HALT_DEFER_MARKER}%"),
+                ).order_by(_AO6.created_at.asc()).limit(50)
+            )).scalars().all()
+    except Exception as _qe:
+        logger.warning(f"[TP] halt-deferred retry candidate query failed: {_qe}")
+        return 0
+    if not rows:
+        return 0
+
+    today_session = session_date_of(datetime.now(timezone.utc))
+    resumed = 0
+    for row in rows:
+        try:
+            if session_date_of(row.created_at) != today_session:
+                await _opp_cancel_stale_tp_row(
+                    row.id, "session rolled over while HALT was engaged"
+                )
+                continue
+            parent = await _opp_fetch_parent_row(row.parent_order_id)
+            if parent is None:
+                await _opp_cancel_stale_tp_row(row.id, "parent order no longer exists")
+                continue
+            verified = await _verify_close_intent(
+                row.symbol, row.exchange, row.transaction_type, row.account,
+                int(row.quantity or 0), product=parent.product,
+            )
+            if not verified:
+                logger.info(
+                    f"[TP] halt-deferred retry skipped for tp #{row.id} "
+                    f"parent #{row.parent_order_id} — position no longer "
+                    f"verifiably matches; retried again next sweep"
+                )
+                continue
+            # Claim BEFORE placing — an ambiguous "failed" outcome from
+            # this attempt (broker call may have succeeded, DB write then
+            # raised) must never be retried again next sweep as if nothing
+            # happened; see `_opp_claim_tp_for_retry`'s own docstring.
+            if not await _opp_claim_tp_for_retry(row.id):
+                continue
+            outcome = await _opp_arm_tp_live_place(
+                row.id, row.parent_order_id, row.account, row.symbol,
+                row.exchange, row.transaction_type, int(row.quantity or 0),
+                float(row.initial_price or 0.0), parent.product or "NRML",
+            )
+            if outcome == "placed":
+                resumed += 1
+        except Exception as _re:
+            logger.warning(f"[TP] halt-deferred retry failed for tp #{row.id}: {_re}")
+    return resumed
 
 
 # ── Ticket order handler ──────────────────────────────────────────────────────
@@ -910,6 +1259,93 @@ def _ticket_validate_account(data) -> str:
     if account not in _loaded_accounts():
         raise HTTPException(status_code=400, detail=f"Unknown account: {account}.")
     return account
+
+
+def _accounts_disallowed_for_trader(
+    requested: "set[str]", allowed: "list[str] | None",
+) -> "set[str]":
+    """Pure diff: which of `requested` account codes are NOT covered by
+    `allowed`. Case/whitespace-insensitive (mirrors
+    `admin.py:_coerce_assigned_accounts`'s own `.strip().upper()`
+    normalisation of a stored `assigned_accounts` list, so a DB value
+    saved in a different case than the request's `account` field still
+    matches).
+
+    `allowed=None` means "no restriction" — the caller's role is
+    firm-wide (`_FIRM_WIDE_ROLES` in rbac.py) and this function is a
+    no-op for it. `allowed=[]` (a trader with an empty
+    `assigned_accounts` list) is NOT the same thing — it disallows
+    every requested account, the documented fail-safe default in
+    `rbac.py`'s own "Horizontal scoping" section ("empty = NONE —
+    fail-safe").
+
+    Shared by `/ticket` (`_validate_trader_account_scope`, below — one
+    account) and `/basket` (`orders_basket.py:_bk_validate_account_scope`
+    — potentially several accounts across groups) so the comparison
+    rule lives in exactly one place, never duplicated.
+    """
+    if allowed is None:
+        return set()
+    allowed_norm = {str(a).strip().upper() for a in allowed if a}
+    return {a for a in requested if a.strip().upper() not in allowed_norm}
+
+
+def _trader_account_scope_error(account: str) -> HTTPException:
+    """403 for a trader-role caller whose requested account is outside
+    their own `assigned_accounts`.
+
+    Masked, unlike `_ticket_validate_account`'s "Unknown account"
+    message: by the time this raises, `account` has already passed
+    `_ticket_validate_account`'s/`_loaded_accounts()`'s "is this a real,
+    registered account" check — it is a genuine registered account
+    code, not the caller's own unregistered raw input (the exact
+    distinction `TestUnknownAccountMessageLeftUnmasked`
+    (`test_preflight_audit_db_account_mask_2026_12.py`) draws for why
+    THAT message is correctly left unmasked). This `detail` is
+    persisted into `audit_log.summary` (`AuditMiddleware`'s
+    `_audit_parse_summary` stores a 403 response's `detail` verbatim)
+    and into `mcp_audit.result_summary` (`lab.py`'s
+    `_audit("error", f"{e.status_code}: {e.detail}")`) — the same leak
+    class `_ticket_record_preflight_block` was fixed for in that same
+    test module."""
+    from backend.shared.helpers.utils import mask_account
+    masked = mask_account(account) if account else account
+    return HTTPException(
+        status_code=403,
+        detail=(
+            f"Account {masked} not in your assigned_accounts list. "
+            f"Ask an admin to grant access, or pick an account you own."
+        ),
+    )
+
+
+async def _validate_trader_account_scope(account: str, request) -> None:
+    """RBAC guard (W4, 2026-12): a `trader`-role caller may only place a
+    ticket order on an account in their own `assigned_accounts` list.
+
+    Runs ALONGSIDE (never instead of) `_ticket_validate_account`'s
+    existing "account is loaded in the system" check — a
+    loaded-but-unassigned account must still be refused for a trader.
+    Every other role (`_FIRM_WIDE_ROLES` in rbac.py: designated, risk,
+    admin, partner, demo) keeps full account visibility, unchanged —
+    same horizontal-scoping convention `_validate_ticket_strategy_scope`
+    (above) already applies to `strategy_id`.
+
+    Before this fix, this check did not exist anywhere in the ticket or
+    basket placement path — only `strategy_id` was trader-scoped — so a
+    trader could place a live order on ANY loaded firm account.
+    """
+    from backend.api.rbac import (
+        normalise_role, resolve_role_from_connection,
+        user_scope_for_connection,
+    )
+    role = normalise_role(resolve_role_from_connection(request))
+    if role != "trader":
+        return
+    allowed, _ = await user_scope_for_connection(request)
+    disallowed = _accounts_disallowed_for_trader({account.strip()}, allowed)
+    if disallowed:
+        raise _trader_account_scope_error(account)
 
 
 async def _ticket_enforce_lot_and_fat_finger(
@@ -2174,6 +2610,7 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
 
     side, sym, qty, lot_size = await _ticket_validate_input(data, request)
     account = _ticket_validate_account(data)
+    await _validate_trader_account_scope(account, request)
 
     # The Dhan-MCX-GTT-capability gate and the wing_premium_pct /
     # wing_max_spread_pct override-value guards were removed (Bracket/

@@ -828,6 +828,78 @@ async def ensure_session_release_allowed(
     )
 
 
+def ensure_session_actor_allowed(
+    session_value: "str | None", user: "str | None", role: "str | None",
+) -> None:
+    """G5 (audit iteration 2) — ownership gate for a route that wants to
+    stop/step a SPECIFIC driver's OWN in-flight session, given the exact
+    raw value that driver's own acquire stored on `self._session_value`
+    (e.g. `SimDriver._session_value` / `ReplayDriver._session_value`) —
+    deliberately NOT a fresh read of the shared `execution.active_session`
+    DB row the way `ensure_session_release_allowed()` above does. That
+    row can be held by an unrelated `paper`/`shadow` session while THIS
+    driver itself holds nothing (its own `_session_value` is `None`), and
+    a fresh DB read there would wrongly raise a conflict for a harmless
+    no-op stop/step that today's `SimDriver.stop()` /
+    `ReplayDriver.stop()` already treat as a pass-through. Reading the
+    driver's OWN recorded value instead makes "nothing running" a
+    guaranteed no-op here too, with no special-casing needed by the
+    caller.
+
+    `session_value is None` (this driver currently holds no session) is
+    always a no-op — never raises. A caller only needs to call this
+    right before actually stopping/stepping a driver that reports an
+    active run; the `None` branch means "there's nothing to protect".
+
+    Allowed when the caller IS the recorded owner, or when `role` is a
+    force-capable role (`_FORCE_ROLES` — `admin`/`designated`, the SAME
+    escalation `acquire_mode_session()` / `ensure_session_release_
+    allowed()` above already use). Deliberately does NOT require a
+    separate `force=true` opt-in flag the way those two do for a NEW
+    session's acquire/release — stopping or single-stepping ANOTHER
+    operator's already-running sim/replay from an already-privileged
+    admin/designated account is exactly the override `_FORCE_ROLES`
+    exists to allow, and `/api/simulator/stop`, `/api/simulator/step`
+    and `/api/replay/stop` take no request body today; requiring an
+    explicit `?force=true` there (with no frontend change in scope for
+    this fix) would make the override reachable only via a hand-crafted
+    API call — a regression from today's unrestricted `stop()`/`step()`,
+    not an improvement to it.
+
+    Raises `ModeSessionConflict` (mapped to HTTP 409 by the caller,
+    exactly like every other ownership conflict this module raises) when
+    `user`/`role` may not act on it.
+
+    Known, deliberate tradeoff — NOT fixed here: `SimDriver.start_run()`
+    acquires its multi-iteration session anonymously
+    (`user=None, role=None` — see that method's own docstring), so a
+    `start_run()` session's recorded `owner` is always `None`. This
+    function treats `owner=None` as FOREIGN, matching `_ensure_opposite_
+    driver_release_allowed()`'s own identical convention just below
+    (`user is not None and owner == user` can never be true for it). The
+    practical effect: a non-admin/designated caller who started their
+    OWN multi-iteration run via `/api/simulator/start-run` cannot stop it
+    through this gate — only an admin/designated account can, because no
+    identity was ever recorded for that run to match the caller against.
+    Fixing this would mean threading `user`/`role` through `start_run()`'s
+    own acquire, a change to that method's existing, documented Sprint 14
+    design decision — out of scope for this fix.
+    """
+    if session_value is None:
+        return
+    parsed = _parse_session_value(session_value)
+    owner = parsed.get("owner") if parsed else None
+    if user is not None and owner == user:
+        return
+    if _can_force(role):
+        return
+    raise ModeSessionConflict(
+        owner=owner, mode=(parsed.get("mode") if parsed else None),
+        started_at=(parsed.get("started_at") if parsed else None),
+        owner_role=(parsed.get("owner_role") if parsed else None),
+    )
+
+
 async def _ensure_opposite_driver_release_allowed(
     target: str, user: "str | None", role: "str | None", force: bool,
 ) -> None:
@@ -869,14 +941,125 @@ async def _ensure_opposite_driver_release_allowed(
     )
 
 
-async def _restore_dev_active_after_session_end() -> None:
-    """F3/P2-5 (audit iteration 1) — sim/replay natural-end helper,
-    called by `SimDriver._sd_release_own_session()` / `ReplayDriver.
-    _rd_release_own_session()` ONLY after their own `release_mode_
-    session()` call has genuinely, successfully cleared the system-wide
-    session lock (never on a no-op release — e.g. a forced takeover
-    already overwrote the row with a DIFFERENT session before this
-    driver's own release ran, in which case its release call is a
+async def ensure_opposite_driver_stopped(
+    target: str, user: "str | None", role: "str | None", force: bool,
+) -> None:
+    """G3 (audit iteration 2) — closes a confirmed cross-driver
+    concurrency bug: `SimDriver.start()` / `ReplayDriver.start()`
+    acquire the system-wide session lock directly via `_sd_acquire_
+    session_or_raise()` / `_rd_acquire_session_or_raise()`, bypassing
+    the navbar's own `_sm_apply_target()` `sim`/`replay` branch — the
+    ONLY place that previously paired `_ensure_opposite_driver_release_
+    allowed()` with an actual `_stop_drivers(exclude=target)` call.
+
+    A same-owner (or forced) cross-mode switch — e.g. the same operator
+    already owns a `sim` run and calls `ReplayDriver.start()` directly
+    — resolved as a harmless `same_owner_switch` in `_cas_acquire()`'s
+    own DB row: ownership is overwritten with ZERO effect on the
+    previously-active driver's own in-memory `active`/`_run_active`
+    state or its `_run_loop()` background task. Both engines then ran
+    genuinely concurrently against the same shared dev state (e.g.
+    `backend/api/algo/paper.py`'s paper-trading tables). A FORCED
+    takeover of a DIFFERENT owner's opposite-mode driver had the
+    identical gap — `_cas_acquire()`'s force branch overwrites the row
+    but never touches the real driver object either.
+
+    Called from `SimDriver._sd_acquire_session_or_raise()` and
+    `ReplayDriver._rd_acquire_session_or_raise()`, BEFORE their own
+    `acquire_mode_session()` call — stop-then-acquire, never the
+    reverse. Acquiring first would let `_cas_acquire()` close the prior
+    driver's history row as `same_owner_switch` with no summary before
+    that driver's own `stop()` ever computes one (Sprint 27/28), and a
+    fail-closed refusal below would then have an already-mutated DB row
+    to roll back. Stopping first means a refusal here never touches the
+    session row at all — `acquired_here` stays unset, nothing to
+    release.
+
+    Two steps:
+      1. `_ensure_opposite_driver_release_allowed()` — the SAME
+         ownership gate the navbar path already uses. A genuine
+         conflict (a DIFFERENT owner, no force) raises
+         `ModeSessionConflict`/409 exactly as before this fix, with NO
+         change to that existing protection — `stop()` is never even
+         reached in that case.
+      2. If the opposite driver is genuinely running (`active` OR, for
+         `SimDriver`'s multi-iteration `start_run()`, `_run_active` —
+         `self.active` alone can read False BETWEEN iterations while
+         the run is still genuinely in flight), call its real `stop()`.
+         A `stop()` failure does not itself refuse the new start — this
+         function re-checks the driver's own flags AFTER the `stop()`
+         attempt and refuses (fails closed) only if the opposite driver
+         still reads as running. `stop()`'s own internal teardown
+         (recording flush, summary computation) can raise without the
+         driver itself having failed to actually stop; re-checking the
+         OBSERVED post-state, not the exception, avoids refusing a
+         start that the stop actually completed.
+
+    Never called for a same-mode start (sim→sim, replay→replay) — both
+    drivers already refuse a second start via their own `self.active`/
+    `self._run_active` pre-check (`start()`'s own guard, `start_run()`'s
+    `_sd_validate_run_params()`) BEFORE ever reaching `_sd_acquire_
+    session_or_raise()`/`_rd_acquire_session_or_raise()`, so this
+    function is only ever reached on a genuine CROSS-mode acquire
+    attempt.
+
+    Raises `SimGuardError` (sim side) or `RuntimeError` (replay side)
+    on a confirmed stop failure, matching each route's own existing
+    exception-to-HTTP-400 mapping (`SimulatorController.start()` catches
+    `SimGuardError`; `ReplayController.start()` catches `RuntimeError`)
+    rather than a bare exception type one of the two routes wouldn't
+    map, which would surface as an unexplained 500.
+    """
+    other = "replay" if target == "sim" else "sim"
+    if other == "replay":
+        from backend.api.algo.replay.driver import get_replay_driver
+        drv = get_replay_driver()
+    else:
+        from backend.api.algo.sim.driver import get_driver
+        drv = get_driver()
+
+    def _is_running() -> bool:
+        return bool(getattr(drv, "active", False)) or bool(
+            getattr(drv, "_run_active", False)
+        )
+
+    if not _is_running():
+        return
+
+    # Ownership gate FIRST, before touching the driver at all — mirrors
+    # `_sm_apply_target()`'s own "gate, then stop" ordering. Raises
+    # ModeSessionConflict for a different, non-forcing owner.
+    await _ensure_opposite_driver_release_allowed(target, user, role, force)
+
+    try:
+        await drv.stop()
+    except Exception as e:
+        logger.error(
+            f"[execution] {other!r} driver's own stop() raised while "
+            f"confirm-stopping it before starting {target!r}: {e}"
+        )
+
+    if _is_running():
+        msg = (
+            f"Could not confirm the active {other} session has stopped "
+            f"before starting {target} — refusing to start concurrently."
+        )
+        if target == "sim":
+            from backend.api.algo.sim.driver import SimGuardError
+            raise SimGuardError(msg)
+        raise RuntimeError(msg)
+
+
+async def _restore_dev_active_after_session_end(
+    reason: str = "sim/replay natural end (audit-1/F3/P2-5)",
+) -> None:
+    """F3/P2-5 (audit iteration 1) — sim/replay session-end helper.
+    Originally called ONLY by `SimDriver._sd_release_own_session()` /
+    `ReplayDriver._rd_release_own_session()` after their own `release_
+    mode_session()` call has genuinely, successfully cleared the
+    system-wide session lock (never on a no-op release — e.g. a forced
+    takeover already overwrote the row with a DIFFERENT session before
+    this driver's own release ran, in which case its release call is a
     harmless CAS no-op and touching `dev_active` here would incorrectly
     clear the flag the NEW session owner still needs; `_sm_apply_
     updates()` always applies the new owner's own `dev_active` value
@@ -885,24 +1068,51 @@ async def _restore_dev_active_after_session_end() -> None:
     `shadow`/`sim`/`replay` branches for why the ordering always works
     out).
 
-    `execution.dev_active` is set TRUE by `_sm_apply_target()`'s `sim`/
-    `replay` branch purely as a side effect — "so SimDriver/ReplayDriver
-    writes flow through the same code paths the live engine uses" (see
-    that branch's own comment) — it is NOT itself a record of "paper/
-    shadow was explicitly chosen". Once the session that flag was set
-    for has genuinely ended with nothing else having acquired it
-    meanwhile, there is no remaining reason for the engine to stay "on":
-    leaving it `true` is exactly P2-5's bug — the navbar keeps showing
-    PAPER, `is_engine_idle()` (background.py's task gate) never goes
-    back to idle, and agents keep writing paper `AlgoOrder` rows for a
-    session that is actually empty.
+    G6 (audit iteration 2) — also called by `release_stale_sessions_on_
+    boot()` after it clears a stale `sim`/`replay` row left over from a
+    crashed/restarted process (see that function's own docstring). Same
+    guard, same reasoning: there is only ONE system-wide session row, so
+    if boot cleanup is clearing a `sim`/`replay` row there is, by
+    construction, no concurrently-active `paper`/`shadow` row for this
+    call to disturb — and `on_startup` finishes before Litestar serves
+    any request, so nothing can race in and re-acquire the lock between
+    the boot cleanup's own release and this function's own re-check
+    below. The `current_mode_session() is not None` guard still applies
+    unconditionally regardless of caller, so this is defense in depth,
+    not something boot-time needed a special case for.
+
+    `execution.dev_active` is set TRUE by `_sm_apply_target()`'s `paper`/
+    `shadow`/`sim`/`replay` branches purely as a side effect — "so
+    SimDriver/ReplayDriver writes flow through the same code paths the
+    live engine uses" (see those branches' own comments) — it is NOT
+    itself a record of "paper/shadow was explicitly chosen". Once the
+    session that flag was set for has genuinely ended with nothing else
+    having acquired it meanwhile, there is no remaining reason for the
+    engine to stay "on": leaving it `true` is exactly P2-5's bug — the
+    navbar keeps showing PAPER, `is_engine_idle()` (background.py's task
+    gate) never goes back to idle, and agents keep writing paper
+    `AlgoOrder` rows for a session that is actually empty. G6 closes the
+    same gap for the boot-time cleanup path: without this call, a stale
+    `sim`/`replay` row cleared on boot left `dev_active` stuck `true`
+    forever (until some unrelated later event happened to flip it),
+    because the prior fix only wired the two drivers' own NATURAL-end
+    paths, never the boot-time STALE-cleanup path.
+
+    `reason` (default: the original sim/replay natural-end wording) is
+    folded into the persisted `Setting.description` only — purely
+    cosmetic, never read back by any code path — so a boot-time caller
+    can pass a description that doesn't misleadingly claim a natural
+    end happened.
 
     Best-effort: never raises. Branch-agnostic rather than guarded by
-    `is_prod_branch()` — this path is only ever reached from a sim/
-    replay driver natural end, which prod can't produce in the first
-    place (`assert_enabled()`/`ReplayDriver.start()` already refuse
-    there), so a stray call on prod would just be a no-op write to a
-    flag prod's own `_get_current_mode()` never reads.
+    `is_prod_branch()` — every caller (sim/replay driver natural end,
+    and now boot-time stale-session cleanup) is itself already
+    unreachable on prod (`assert_enabled()`/`ReplayDriver.start()`
+    refuse there, and `release_stale_sessions_on_boot()`'s own `mode not
+    in ("sim", "replay")` early return means a stale row can only ever
+    be `sim`/`replay`, which prod cannot have produced), so a stray call
+    on prod would just be a no-op write to a flag prod's own `_get_
+    current_mode()` never reads.
     """
     try:
         if await current_mode_session() is not None:
@@ -914,9 +1124,9 @@ async def _restore_dev_active_after_session_end() -> None:
         await set_bool(
             "execution.dev_active", False, category="execution",
             description=(
-                "Reset by sim/replay natural end (audit-1/F3/P2-5) — the "
-                "session that set this flag true has ended and the "
-                "system-wide session lock is free."
+                f"Reset by {reason} — the session that set this flag "
+                "true has ended and the system-wide session lock is "
+                "free."
             ),
         )
         await reload_cache()
@@ -949,6 +1159,14 @@ async def release_stale_sessions_on_boot() -> None:
     rehydration exists for: a `sim`/`replay` session never survives a
     restart (cleared below), so only `paper`/`shadow` ever reaches this
     point with a session genuinely still open from before the restart.
+
+    G6 (audit iteration 2) — a genuine release below also resets
+    `execution.dev_active` via `_restore_dev_active_after_session_end()`,
+    mirroring `SimDriver`/`ReplayDriver`'s own natural-end release paths.
+    See that helper's own docstring for the full reasoning and why this
+    is always safe (there is only one session row, so clearing a stale
+    `sim`/`replay` row here can never coincide with a genuinely active
+    `paper`/`shadow` row needing the same flag).
     """
     session = await current_mode_session()
     if session is None:
@@ -969,6 +1187,18 @@ async def release_stale_sessions_on_boot() -> None:
             f"[execution] cleared stale {mode!r} session from a previous "
             f"process on boot (owner={session.get('owner')!r}, "
             f"started={session.get('started_at')!r})"
+        )
+        # G6 (audit iteration 2) — mirrors `SimDriver._sd_release_own_
+        # session()` / `ReplayDriver._rd_release_own_session()`'s own
+        # "only on a genuine release" call of this same helper. Without
+        # this, `execution.dev_active` stayed stuck `true` forever after
+        # a crash/restart cleared a stale sim/replay row, because the
+        # prior fix (F3/P2-5) only wired the two drivers' own natural-end
+        # paths, never this boot-time stale-cleanup path. See that
+        # helper's own docstring for why this can never stomp a
+        # different, still-genuinely-active session.
+        await _restore_dev_active_after_session_end(
+            reason="a stale sim/replay session cleared on boot (audit-2/G6)",
         )
 
 # Navbar dropdown lists ONLY the persistent master-toggle modes

@@ -1615,6 +1615,39 @@ class Agent(Base):
     #   Grafana silences.
     blackout_windows: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
 
+    # Owning user (Wave 1/W5 RBAC fix, 2026-12-06) — drives the
+    # `manage_own_agents` cap's horizontal scoping: a `trader`-role
+    # caller may update/activate/delete, and (absent `disable_any_agent`)
+    # deactivate, only an agent they themselves own. Mirrors
+    # `Strategy.owner_user_id`'s exact shape (nullable FK to `users.id`,
+    # `ON DELETE SET NULL`, indexed for the per-user lookup).
+    #
+    # NULL = unowned. Set automatically to the creating trader's own
+    # user id on `POST /api/agents/` when the caller's role is `trader`
+    # (see `routes/agents.py:create_agent`); left NULL for a
+    # `designated`-authored agent and for EVERY pre-existing row
+    # (migration `_migrate_agents_owner_user_id` in `database.py` adds
+    # this column with no backfill). An unowned row — which includes
+    # every seeded BUILTIN agent (`is_system=True` cycle rows, and every
+    # code-seeded `kind='event'` row — see `_is_builtin_seeded_event_agent`)
+    # — is treated the SAME as a row owned by a DIFFERENT trader: a
+    # `trader` caller is refused (the safer of the two possible
+    # interpretations the migration had to choose between, since the
+    # alternative would let any trader edit a firm-wide risk guard).
+    # Only `designated` can touch an unowned non-builtin row; a builtin
+    # row additionally refuses EVERY `trader`, regardless of ownership,
+    # via an explicit defense-in-depth check (`routes/agents.py:
+    # _age_check_mutation_auth`) — it never relies on this column alone
+    # staying NULL for builtins.
+    #
+    # `risk` (and `designated`) can additionally DEACTIVATE — never
+    # edit/activate/delete — ANY agent regardless of this column, via
+    # the separate `disable_any_agent` capability (Wave 1/W5 Part 2).
+    owner_user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+
     # Meta
     is_system: Mapped[bool]      = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(

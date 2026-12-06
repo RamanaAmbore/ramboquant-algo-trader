@@ -5,8 +5,20 @@ per-account breakdown PerformancePage's NAV grid now consumes instead of
 the removed client-side `navRowForAccount`/`navByAccount` formula.
 
 Follows the SAME public/masked pattern funds.py/positions.py/holdings.py
-already use: unguarded route, account codes masked for non-admin callers,
-trader role horizontally scoped to assigned_accounts.
+already use: account codes masked for non-admin callers, trader role
+horizontally scoped to assigned_accounts.
+
+RBAC Wave 1 / W6 update (2026-12-06): this route now carries
+`guards=[cap_guard("view_all_books")]` — it is no longer unguarded, and
+`partner` is rejected (403) at the guard layer rather than resolved to
+an empty 200 inside the handler. This file's own tests below call
+`.fn()` directly (see the next paragraph), which bypasses Litestar's
+`guards=[...]` entirely, so every test here is unaffected by that fix
+and continues to exercise the handler's own (still-present,
+defense-in-depth) role-resolution logic exactly as before. The
+dedicated guard-level tests for this route live in
+`test_rbac_wave1_w6_positions_holdings_funds_nav_guards.py` and
+`test_rbac_wave1_w6_http_e2e.py`.
 
 Invoked via `.fn(self=None, request=...)` — the raw handler underneath
 Litestar's `@get` decorator — matching the established pattern in

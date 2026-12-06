@@ -612,20 +612,34 @@ async def _apply_trader_scope(
     resp: PositionsResponse,
     request: object,
 ) -> PositionsResponse:
-    """Narrow `resp` to only the accounts the trader role is allowed to see."""
+    """Narrow `resp` to only the accounts the trader role is allowed to see.
+
+    RBAC Wave 1 / W6 re-verification fix (2026-12-06): this function was
+    dead code until the controller-level guard started populating
+    `token_payload`/role for real (see `PositionsController`'s own
+    comment). Once it started running, `summary` was filtering the
+    PRE-EXISTING `resp.summary` list — which already carries ONE
+    firm-wide TOTAL row built from EVERY account's rows
+    (`build_summary_from_rows`) — and keeping that `account == "TOTAL"`
+    row verbatim. That leaked every other (out-of-scope) account's
+    P&L/day-change into a trader-scoped response's TOTAL row, right next
+    to their own correctly-scoped per-account rows. `symbol_summary` was
+    already correctly REBUILT from `scoped_rows` (not filtered) just
+    below — `summary` must get the identical treatment.
+    """
     allowed, _ = await user_scope_for_connection(request)
     allowed_set = {str(a).upper() for a in (allowed or [])}
     scoped_rows = [r for r in resp.rows
                    if str(getattr(r, "account", "")).upper() in allowed_set]
-    # symbol_summary aggregates ACROSS accounts (no `account` field to filter
-    # on) — must be rebuilt from the scoped rows, not filtered, or a trader
-    # would see other accounts' contributions baked into the symbol totals.
+    # summary + symbol_summary both aggregate ACROSS accounts (summary's
+    # own TOTAL row sums every account) — both must be REBUILT from the
+    # scoped rows, never filtered from the pre-existing (firm-wide) list,
+    # or a trader would see other accounts' contributions baked into the
+    # TOTAL/symbol totals.
     return msgspec.structs.replace(
         resp,
         rows=scoped_rows,
-        summary=[s for s in resp.summary
-                 if str(getattr(s, "account", "")).upper() in allowed_set
-                 or str(getattr(s, "account", "")).upper() == "TOTAL"],
+        summary=build_summary_from_rows(scoped_rows),  # type: ignore[arg-type]
         symbol_summary=build_symbol_summary_from_rows(scoped_rows),  # type: ignore[arg-type]
         # stale_accounts carries raw account codes — must be scoped the
         # same way as rows/summary, or a trader-scoped session leaks

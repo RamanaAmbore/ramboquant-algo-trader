@@ -1279,7 +1279,28 @@ class TestApplyTraderScopeTheoreticalDailyLossMasking:
     @pytest.mark.asyncio
     async def test_rows_and_summary_scoping_unaffected(self, monkeypatch):
         """Regression guard — the theoretical_daily_loss nulling must not
-        disturb the existing rows/summary/stale_accounts scoping."""
+        disturb the existing rows/summary/stale_accounts scoping.
+
+        RBAC Wave 1 / W6 re-verification update (2026-12-06): this test
+        previously asserted `{s.account for s in out.summary} ==
+        {"ZG0790"}` — correct under the OLD (buggy) behaviour, where
+        `summary` was FILTERED from the caller's hand-built list (which
+        had no "TOTAL" row at all). `_apply_trader_scope` now REBUILDS
+        `summary` via `build_summary_from_rows(scoped_rows)` instead of
+        filtering the pre-existing list (fixing a real leak:
+        `build_summary_from_rows` always appends one TOTAL row summed
+        over every account passed to it, and the OLD filter kept a
+        pre-existing, already-firm-wide TOTAL row verbatim whenever one
+        existed upstream — see `positions.py`'s real caller, where
+        `resp.summary` always carries that firm-wide TOTAL before
+        scoping runs). The scoped output now correctly carries its OWN
+        TOTAL row, summed over ONLY the trader's visible account(s) —
+        `{"ZG0790", "TOTAL"}`, not a bare `{"ZG0790"}`. See
+        `test_rbac_wave1_w6_trader_scope_total_recompute.py` for the
+        dedicated fix-verification test proving the TOTAL figure itself
+        (not just its presence) is genuinely recomputed from the scoped
+        rows.
+        """
         from backend.api.routes import positions_helpers
         from backend.api.schemas import PositionRow, PositionsSummaryRow, PositionsResponse
 
@@ -1310,5 +1331,10 @@ class TestApplyTraderScopeTheoreticalDailyLossMasking:
         out = await positions_helpers._apply_trader_scope(resp, request=object())
 
         assert [r.account for r in out.rows] == ["ZG0790"]
-        assert {s.account for s in out.summary} == {"ZG0790"}
+        assert {s.account for s in out.summary} == {"ZG0790", "TOTAL"}
+        summary_total = next(s for s in out.summary if s.account == "TOTAL")
+        assert summary_total.pnl == pytest.approx(50.0), (
+            "TOTAL must be recomputed from the SCOPED row only (50.0), "
+            "never the out-of-scope account's 10.0 baked in"
+        )
         assert out.theoretical_daily_loss is None
