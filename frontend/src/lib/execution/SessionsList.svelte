@@ -22,10 +22,12 @@
   import CardHeader from '$lib/CardHeader.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
+  import EquityCurve from '$lib/EquityCurve.svelte';
   import { visibleInterval } from '$lib/stores';
   import { fmtTsIST } from '$lib/dateFormat.js';
   import { fetchModeSessions, replayModeSession } from '$lib/api';
   import { toast } from '$lib/data/toastStore.svelte.js';
+  import { aggFmt } from '$lib/format';
 
   // `null` = never loaded yet (distinct from "loaded, zero rows") so a
   // failed/404 first fetch never renders as a confirmed-empty list —
@@ -155,6 +157,51 @@
       _replayingId = null;
     }
   }
+
+  // ── Sprint 29 — completed-session equity curve + stats detail ───────
+
+  // Single accordion slot (never a Set of ids): EquityCurve.svelte's
+  // SVG hardcodes `id="eq-grad-up"` on its own gradient def, which only
+  // ever behaves correctly today because it has exactly one existing
+  // caller in the DOM at a time (SimulatorPanel.svelte, mutually
+  // exclusive with this tab in the parent +page.svelte's own
+  // {#if}/{:else if} tab switch). Two EquityCurve instances expanded
+  // simultaneously here would share that one id and could render with
+  // the wrong instance's gradient split. One-row-open-at-a-time avoids
+  // that entirely, without needing to touch EquityCurve's own markup.
+  let expandedId = $state(/** @type {number | null} */ (null));
+
+  /** A row has nothing to expand into when the backend never computed
+   *  (or never persisted) a summary for it — a still-running session, a
+   *  paper/shadow session, or a pre-Sprint-27 row. `== null` on purpose
+   *  (not `!s.summary`) so a confirmed-empty `{}` summary — which can't
+   *  happen today but costs nothing to guard — wouldn't be mistaken for
+   *  "no summary at all". */
+  function _hasSummary(s) {
+    return s.summary != null;
+  }
+
+  /** @param {number} id */
+  function _toggleExpand(id) {
+    expandedId = expandedId === id ? null : id;
+  }
+
+  /** Same '₹' + aggFmt(v) convention PnlPanel.svelte already uses —
+   *  aggFmt itself renders the leading "-" for a negative value and no
+   *  "+" for a positive one (format.js's own documented rule; color
+   *  coding carries direction instead). */
+  function _fmtMoney(v) {
+    return '₹' + aggFmt(Number(v) || 0);
+  }
+
+  /** `max_drawdown` (`mode_session_summary.py:_compute_max_drawdown()`)
+   *  is always a non-negative peak-to-trough MAGNITUDE, never a signed
+   *  P&L value — negated before formatting so it reads as the decline
+   *  it represents, distinct from the signed Net P&L stat beside it. */
+  function _fmtDrawdown(v) {
+    const n = Number(v) || 0;
+    return n > 0 ? _fmtMoney(-n) : _fmtMoney(0);
+  }
 </script>
 
 <section class="sl-card">
@@ -186,6 +233,7 @@
   {:else}
     <div class="sl-table">
       <div class="sl-row sl-row-head">
+        <span class="sl-col-toggle"></span>
         <span class="sl-col-mode">Mode</span>
         <span class="sl-col-owner">Owner</span>
         <span class="sl-col-started">Started</span>
@@ -198,6 +246,28 @@
       {#each sessions as s (s.id)}
         {@const isActive = s.ended_at == null}
         <div class="sl-row" class:sl-row-active={isActive}>
+          <span class="sl-col-toggle">
+            <!-- Sprint 29 — equity curve + stats detail for a completed
+                 run. No affordance at all when the backend never
+                 computed/persisted a summary (still running, paper/
+                 shadow, or a pre-Sprint-27 row) — never a clickable
+                 control that would open onto a broken/empty chart. -->
+            {#if _hasSummary(s)}
+              <button type="button" class="sl-expand-btn"
+                      aria-expanded={expandedId === s.id}
+                      aria-label={expandedId === s.id
+                        ? `Collapse detail for session #${s.id}`
+                        : `Expand detail for session #${s.id}`}
+                      onclick={() => _toggleExpand(s.id)}>
+                <span class="sl-expand-chevron"
+                      class:sl-expand-chevron-open={expandedId === s.id}
+                      aria-hidden="true">▸</span>
+              </button>
+            {:else}
+              <span class="sl-expand-none" aria-hidden="true"
+                    title="No summary recorded for this session">·</span>
+            {/if}
+          </span>
           <span class="sl-col-mode">
             <span class="mode-pill {_modeClass(s.mode)}">{String(s.mode || '?').toUpperCase()}</span>
           </span>
@@ -240,6 +310,45 @@
                     onclick={() => _doReplay(s, true)}>
               Force takeover &amp; retry
             </button>
+          </div>
+        {/if}
+        {#if expandedId === s.id && _hasSummary(s)}
+          <!-- Sprint 29 — win/loss/drawdown/fees stats + the completed
+               run's equity curve. EquityCurve itself renders its own
+               "No tick data recorded for this session." empty state
+               when `equity_curve` is `[]` — never a blank/broken SVG. -->
+          <div class="sl-detail">
+            <div class="sl-detail-stats">
+              <div class="sl-stat">
+                <span class="sl-stat-label">Net P&amp;L</span>
+                <span class="sl-stat-value"
+                      class:sl-stat-up={(s.summary.net_pnl_remaining ?? 0) > 0}
+                      class:sl-stat-down={(s.summary.net_pnl_remaining ?? 0) < 0}>
+                  {_fmtMoney(s.summary.net_pnl_remaining)}
+                </span>
+              </div>
+              <div class="sl-stat">
+                <span class="sl-stat-label">Win / Loss / Scratch</span>
+                <span class="sl-stat-value">
+                  {s.summary.win_count ?? 0} / {s.summary.loss_count ?? 0} / {s.summary.scratch_count ?? 0}
+                </span>
+              </div>
+              <div class="sl-stat">
+                <span class="sl-stat-label">Max Drawdown</span>
+                <span class="sl-stat-value">{_fmtDrawdown(s.summary.max_drawdown)}</span>
+              </div>
+              <div class="sl-stat">
+                <span class="sl-stat-label">Fees</span>
+                <span class="sl-stat-value">{_fmtMoney(s.summary.total_fees)}</span>
+              </div>
+              {#if (s.summary.hung_positions ?? 0) > 0}
+                <div class="sl-stat">
+                  <span class="sl-stat-label">Hung positions</span>
+                  <span class="sl-stat-value">{s.summary.hung_positions}</span>
+                </div>
+              {/if}
+            </div>
+            <EquityCurve points={s.summary.equity_curve ?? []} height={150} title="" />
           </div>
         {/if}
       {/each}
@@ -298,7 +407,7 @@
   }
   .sl-row {
     display: grid;
-    grid-template-columns: 5.2rem 6rem 8.5rem 8.5rem 5rem 4rem 4rem 4.2rem;
+    grid-template-columns: 1.4rem 5.2rem 6rem 8.5rem 8.5rem 5rem 4rem 4rem 4.2rem;
     /* Tracks sum to ~42rem, wider than the mobile breakpoint below.
        Without this, the row (a stretched flex item) clips its own
        border/background at container width while content spills into
@@ -423,7 +532,74 @@
   }
   .sl-conflict-retry:hover { background: var(--c-short-10); }
 
+  /* Sprint 29 — expand/collapse toggle column (leftmost). */
+  .sl-col-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .sl-expand-btn {
+    background: transparent;
+    border: none;
+    color: rgba(180,200,230,0.55);
+    cursor: pointer;
+    padding: 0.1rem 0.2rem;
+    line-height: 1;
+  }
+  .sl-expand-btn:hover { color: color-mix(in srgb, var(--algo-slate) 85%, transparent); }
+  .sl-expand-chevron {
+    display: inline-block;
+    transition: transform 0.12s ease;
+  }
+  .sl-expand-chevron-open { transform: rotate(90deg); }
+  /* No summary recorded — a muted, non-interactive placeholder, never a
+     clickable control that would open onto a broken/empty chart. */
+  .sl-expand-none {
+    color: rgba(180,200,230,0.25);
+    cursor: default;
+  }
+
+  /* Sprint 29 — expanded detail: win/loss/drawdown/fees stats + the
+     completed run's equity curve. A plain block below the row (not a
+     grid-template-columns participant), so it's free to just fill the
+     row's own rendered width at any viewport, including mobile. */
+  .sl-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem 0.6rem 0.65rem 0.6rem;
+    margin-top: -0.15rem;
+    background: rgba(255,255,255,0.025);
+    border: 1px solid rgba(180,200,230,0.12);
+    border-top: none;
+    border-radius: 0 0 4px 4px;
+  }
+  .sl-detail-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+  }
+  .sl-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  .sl-stat-label {
+    font-size: var(--fs-xs);
+    color: rgba(180,200,230,0.55);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .sl-stat-value {
+    font-size: var(--fs-sm);
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    color: rgba(200,216,240,0.9);
+  }
+  .sl-stat-up   { color: var(--c-long); }
+  .sl-stat-down { color: var(--c-short); }
+
   @media (max-width: 640px) {
-    .sl-row { grid-template-columns: 4.6rem 5rem 7.5rem 7.5rem 4.4rem 3.4rem 3.4rem 3.6rem; }
+    .sl-row { grid-template-columns: 1.2rem 4.6rem 5rem 7.5rem 7.5rem 4.4rem 3.4rem 3.4rem 3.6rem; }
   }
 </style>

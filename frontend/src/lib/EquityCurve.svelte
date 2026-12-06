@@ -16,15 +16,36 @@
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import ChartPopup from '$lib/ChartPopup.svelte';
+  import {
+    buildIndexSamples, indexXDomain, valueYDomain, buildLinePath,
+    buildFilledAreaPath, buildYTicksFromDomain, buildIndexXLabels,
+    nearestIndexSample,
+  } from '$lib/data/equityCurveGeom.js';
 
   /** @type {{
    *   ticks?:      Array<{ts: string, pnl: number}>,
    *   height?:     number,
    *   title?:      string,
    *   scrubbedTs?: string | null,
+   *   points?:     Array<[number, number]> | null,
    * }} */
   const { ticks = [], height = 180, title = 'Equity curve',
-          scrubbedTs = null } = $props();
+          scrubbedTs = null, points = null } = $props();
+
+  // Sprint 29 — SessionsList.svelte's completed-session equity curve
+  // comes as [tick_index, value] pairs (no real timestamp — the
+  // backend's `compute_session_summary()` downsamples a tick-INDEXED
+  // series, not a wall-clock one; see mode_session_summary.py). `points`
+  // is the alternate data source for that shape: when non-null
+  // (including `[]` — a session with zero recorded ticks, a real,
+  // confirmed answer, not "no data yet"), every derived value below
+  // branches to read from it instead of `ticks`. When `points` stays
+  // null (every existing caller — SimulatorPanel's live, in-progress
+  // run), each derived below falls through to its ORIGINAL, untouched
+  // `ticks`-based code — see equityCurvePointsMode.test.js for the
+  // byte-for-byte regression pin on that fallback.
+  const _ptSamples = $derived.by(() => buildIndexSamples(points));
+  const _hasData = $derived(points != null ? _ptSamples.length > 0 : ticks.length > 0);
 
   const _pulse = createChartRefreshPulse();
   $effect(() => {
@@ -41,6 +62,7 @@
 
   // ── Domains ──────────────────────────────────────────────────────
   const xDomain = $derived.by(() => {
+    if (points != null) return indexXDomain(_ptSamples);
     if (!ticks.length) return null;
     const ts = ticks.map((t) => Date.parse(t.ts)).filter(Number.isFinite);
     if (!ts.length) return null;
@@ -53,6 +75,7 @@
   // Pad by 10 % of the range so the top/bottom values don't sit flush
   // against the axis frame.
   const yDomain = $derived.by(() => {
+    if (points != null) return valueYDomain(_ptSamples);
     if (!ticks.length) return { lo: -1, hi: 1 };
     const pnls = ticks.map((t) => Number(t.pnl) || 0);
     let lo = Math.min(0, ...pnls);
@@ -71,6 +94,7 @@
 
   // ── Line + zero ref ──────────────────────────────────────────────
   const linePath = $derived.by(() => {
+    if (points != null) return buildLinePath(_ptSamples, xOf, yOf);
     if (!ticks.length || !xDomain) return '';
     let d = '';
     for (let i = 0; i < ticks.length; i++) {
@@ -89,6 +113,7 @@
   // Both polygons are clipped at y=yOf(0) so the operator sees a
   // sharp transition where P&L crosses zero.
   const filledArea = $derived.by(() => {
+    if (points != null) return buildFilledAreaPath(_ptSamples, xOf, yOf);
     if (!ticks.length || !xDomain) return '';
     let d = '';
     for (let i = 0; i < ticks.length; i++) {
@@ -107,6 +132,7 @@
 
   // ── Y-axis ticks (5 evenly spaced) + 0 always included ───────────
   const yTicks = $derived.by(() => {
+    if (points != null) return buildYTicksFromDomain(yDomain, _ptSamples.length > 0);
     if (!ticks.length) return [];
     const out = [];
     const step = (yDomain.hi - yDomain.lo) / 4;
@@ -119,6 +145,7 @@
   // ── X-axis labels (4 evenly spaced HH:MM:SS) ─────────────────────
   const xLabels = $derived.by(() => {
     if (!xDomain) return [];
+    if (points != null) return buildIndexXLabels(xDomain, xOf);
     const out = [];
     for (let i = 0; i < 4; i++) {
       const t = xDomain.lo + ((xDomain.hi - xDomain.lo) * i) / 3;
@@ -132,9 +159,19 @@
   });
 
   // ── Hover crosshair — find nearest tick to pointer x ─────────────
-  /** @type {{x:number,y:number,ts:string,pnl:number}|null} */
+  /** @type {{x:number,y:number,ts?:string,idx?:number,pnl:number}|null} */
   let hover = $state(null);
   function onPointerMove(/** @type {PointerEvent} */ ev) {
+    if (points != null) {
+      if (!_ptSamples.length || !xDomain) { hover = null; return; }
+      const svg = /** @type {SVGSVGElement} */ (ev.currentTarget);
+      const rect = svg.getBoundingClientRect();
+      const xRel = ((ev.clientX - rect.left) / rect.width) * W;
+      const idxVal = xDomain.lo + ((xRel - PAD_L) / innerW) * (xDomain.hi - xDomain.lo);
+      const best = nearestIndexSample(_ptSamples, idxVal);
+      hover = best ? { x: xOf(best.idx), y: yOf(best.pnl), idx: best.idx, pnl: best.pnl } : null;
+      return;
+    }
     if (!ticks.length || !xDomain) { hover = null; return; }
     const svg = /** @type {SVGSVGElement} */ (ev.currentTarget);
     const rect = svg.getBoundingClientRect();
@@ -151,10 +188,19 @@
   }
   function onPointerLeave() { hover = null; }
 
+  // Sprint 29 — hover label text; branches once here instead of inline
+  // in the template, since the two modes have no shared timestamp to
+  // format ("Tick N" vs. an HH:MM:SS slice of a real ISO string).
+  const _hoverLabel = $derived.by(() => {
+    if (!hover) return '';
+    if (points != null) return `Tick ${hover.idx}`;
+    return (hover.ts || '').slice(11, 19);
+  });
+
   // ── Final P&L value for the header chip ──────────────────────────
-  const finalPnl = $derived(ticks.length
-    ? Number(ticks[ticks.length - 1].pnl) || 0
-    : 0);
+  const finalPnl = $derived(points != null
+    ? (_ptSamples.length ? Number(_ptSamples[_ptSamples.length - 1].pnl) || 0 : 0)
+    : (ticks.length ? Number(ticks[ticks.length - 1].pnl) || 0 : 0));
   const pnlClass = $derived(
     finalPnl > 0 ? 'eq-final-up'
     : finalPnl < 0 ? 'eq-final-down' : 'eq-final-flat'
@@ -166,15 +212,23 @@
     {#if title}
       <div class="eq-header">{title}</div>
     {/if}
-    {#if ticks.length}
+    {#if _hasData}
       <span class="eq-final {pnlClass}">
         {finalPnl >= 0 ? '+' : ''}₹{priceFmt(finalPnl)}
       </span>
     {/if}
   </div>
 
-  {#if !ticks.length}
-    <div class="eq-empty">No P&amp;L history yet. Start the sim to populate.</div>
+  {#if !_hasData}
+    <!-- Sprint 29 — the `points` path needs its own empty-state copy: a
+         completed session with a genuinely empty equity_curve ([]) is a
+         real, confirmed answer ("no ticks were recorded"), distinct
+         from the live-sim "hasn't started yet" case below. -->
+    <div class="eq-empty">
+      {points != null
+        ? 'No tick data recorded for this session.'
+        : 'No P&L history yet. Start the sim to populate.'}
+    </div>
   {:else}
     <div class="cp-frame">
     <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none"
@@ -253,7 +307,7 @@
     </svg>
     {#if hover}
       <ChartPopup x={hover?.x} y={hover?.y} viewW={W} viewH={height}>
-        <div class="chart-tooltip-ts">{hover?.ts?.slice(11, 19)}</div>
+        <div class="chart-tooltip-ts">{_hoverLabel}</div>
         <div class="chart-tooltip-row">
           <span class="chart-tooltip-value" class:up={(hover?.pnl ?? 0) >= 0} class:down={(hover?.pnl ?? 0) < 0}>
             {(hover?.pnl ?? 0) >= 0 ? '+' : ''}₹{priceFmt(hover?.pnl)}

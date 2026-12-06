@@ -761,6 +761,18 @@ class ModeSessionInfo(msgspec.Struct):
     # no reason to ship that over the wire for a row the operator hasn't
     # asked to replay yet.
     has_start_params: bool = False
+    # Sprint 29 — `ModeSession.summary` verbatim (the end-of-run P&L
+    # summary `compute_session_summary()` already computes and stamps
+    # onto the row at session-close time, Sprint 27/28, now carrying a
+    # downsampled `equity_curve` key too). Exposed as ONE dict field
+    # rather than flattened into several `ModeSessionInfo` fields,
+    # because a detail/chart view needs several of its keys together at
+    # once, and a single field absorbs a future shape change to
+    # `compute_session_summary()`'s own return dict with zero schema
+    # churn here. `None` for a session still open, for paper/shadow (no
+    # run to summarize), and for any pre-Sprint-27 row — never a crash,
+    # never a required field.
+    summary: "dict | None" = None
 
 
 class ModeSessionListResponse(msgspec.Struct):
@@ -1287,6 +1299,7 @@ class ExecutionController(Controller):
                 order_count=order_counts.get(r.id, 0),
                 event_count=event_counts.get(r.id, 0),
                 has_start_params=bool(r.start_params),
+                summary=r.summary,
             )
             for r in rows
         ])

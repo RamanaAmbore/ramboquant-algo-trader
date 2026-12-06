@@ -182,9 +182,12 @@ class TestComputeSessionSummarySimByteIdentical:
         # neither is FLAT — both are excluded from win/loss/scratch
         # entirely (same as `non_flat`/`hung_positions`). No `pnl_history`
         # was passed, so `max_drawdown` is the documented `0.0` default.
+        # Sprint 29 — `equity_curve` is likewise a legitimately NEW key,
+        # downsampled from the same (absent) `pnl_history` → `[]`.
         expected.update({
             "win_count": 0, "loss_count": 0, "scratch_count": 0,
             "max_drawdown": 0.0,
+            "equity_curve": [],
         })
 
         with _patch_async_session(session_factory):
@@ -223,13 +226,15 @@ class TestComputeSessionSummarySimByteIdentical:
 
         # Sprint 28 — the lone SELL in-window is a single-leg (non-flat)
         # order, so win/loss/scratch are all 0; no `pnl_history` passed,
-        # so `max_drawdown` is the documented `0.0` default.
+        # so `max_drawdown` is the documented `0.0` default. Sprint 29 —
+        # `equity_curve` downsamples that same absent `pnl_history` → `[]`.
         assert actual == {
             "tick_index": 7, "total_pnl_remaining": 100.0,
             "total_fees": 0.0, "net_pnl_remaining": 100.0,
             "hung_positions": 1, "regime": "chop",
             "win_count": 0, "loss_count": 0, "scratch_count": 0,
             "max_drawdown": 0.0,
+            "equity_curve": [],
             "lifespan_exhausted_agents": [],
         }
 

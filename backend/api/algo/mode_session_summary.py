@@ -92,8 +92,30 @@ sim's series is total P&L including unrealized (mirrors its own
 `total_pnl_remaining`), replay's is a running total of REALIZED P&L from
 closed-trade cycles only (replay has no live positions book to re-value
 each tick). The series itself stays in-memory/instance-scoped only — no
-persistence, no downsampling — that is Sprint 29's job, which reuses this
-exact primitive.
+persistence, no downsampling, at the point it is SAMPLED.
+
+Sprint 29 — persisted, downsampled equity curve.
+
+`compute_session_summary()` now ALSO downsamples that same `pnl_history`
+input (via `_downsample_pnl_history()`, below) into an `equity_curve` key
+on its own returned dict — the SAME dict that was already being stamped
+onto `ModeSession.summary` at session-close time (Sprint 27). No second
+persistence path, no second column: a past session's equity curve is
+simply one more key inside the summary JSON blob that already exists.
+
+`_downsample_pnl_history()` buckets the (normalized) series into at most
+`max_points // 2` contiguous, chronological buckets and keeps BOTH the
+min-value point and the max-value point from every bucket (deduplicated
+to one point when they're the same index — e.g. a flat bucket). This is
+deliberately NOT a naive uniform stride (`series[::stride]`): a stride
+can step clean over a sharp spike/dip sitting between two sampled
+indices, silently contradicting `max_drawdown`'s own already-computed
+value (a chart that doesn't show the dip the number claims happened).
+Because every bucket's own min and max are always kept, the downsampled
+series' global min and global max are PROVABLY identical to the full
+series' global min/max — see
+`TestDownsamplePnlHistory::test_downsampled_global_min_max_matches_full_series`
+and the dedicated between-two-stride-points dip test.
 """
 
 from __future__ import annotations
@@ -364,6 +386,121 @@ def _compute_max_drawdown(
     return max_dd
 
 
+# Sprint 29 — equity-curve downsampling cap. The plan's own text says "a
+# few hundred points"; 300 sits in the middle of that range and, at
+# `max_points // 2 = 150` buckets × 2 points/bucket, produces a curve
+# detailed enough to show real shape on a chart without storing an
+# unbounded series (a long-running sim/replay session samples once per
+# tick, so an uncapped series could run into the tens of thousands of
+# points).
+_EQUITY_CURVE_MAX_POINTS = 300
+
+
+def _normalize_pnl_history_points(
+    pnl_history: Optional[Sequence[PnlHistorySample]],
+) -> list[tuple[int, float]]:
+    """Parse `pnl_history` into an ordered list of real `(tick_index,
+    value)` pairs, skipping any unparseable entry — the same leniency
+    `_compute_max_drawdown()` already applies, kept as a SEPARATE helper
+    here (rather than reusing that function's own inline loop) because
+    downsampling needs the index half of each sample too, which
+    `_compute_max_drawdown()` deliberately discards.
+
+    A plain-number entry (no tuple/list — e.g. the hand-written
+    `[0, 100, 50, 150, 30, 200]` fixtures throughout this module's own
+    test suite) is assigned its own position in the sequence (the
+    `enumerate()` index) as its tick_index, since there is no other
+    index to recover. A `(tick_index, value)` pair uses its own first
+    element verbatim.
+    """
+    if not pnl_history:
+        return []
+    points: list[tuple[int, float]] = []
+    for i, item in enumerate(pnl_history):
+        if isinstance(item, (tuple, list)):
+            if not item:
+                continue
+            idx_raw = item[0] if len(item) > 1 else i
+            raw = item[-1]
+        else:
+            idx_raw = i
+            raw = item
+        try:
+            idx = int(idx_raw)
+        except (TypeError, ValueError):
+            idx = i
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        points.append((idx, value))
+    return points
+
+
+def _downsample_pnl_history(
+    pnl_history: Optional[Sequence[PnlHistorySample]],
+    max_points: int = _EQUITY_CURVE_MAX_POINTS,
+) -> list[list[Union[int, float]]]:
+    """Downsample a driver's raw `pnl_history` series into a chart-ready
+    equity curve, never losing the series' own true global min/max point.
+
+    Output shape: a list of `[tick_index, value]` PAIRS (plain lists, not
+    tuples — tuples don't round-trip through JSON the same way a list
+    does, and this dict is persisted verbatim onto `ModeSession.summary`,
+    a JSON column). `tick_index` is a plain `int`, `value` a plain
+    `float` — both JSON-safe.
+
+    `None` or an empty series → `[]`, never a missing key, never `None`.
+
+    A series with `<= max_points` real (parseable) points is returned
+    UNCHANGED (every point kept, same values, normalized to the
+    `[idx, value]` list shape) — the common case for a short sim/replay
+    run, where downsampling would just be lossy for no benefit.
+
+    A longer series is split into `max(1, max_points // 2)` contiguous,
+    chronological buckets (each bucket a plain slice of the ORIGINAL,
+    time-ordered series — never a value-sorted resequencing). From each
+    bucket, both the point with the bucket's own minimum value and the
+    point with its own maximum value are kept (in their original
+    chronological order within the bucket), collapsed to a single point
+    when they're the same index (e.g. a perfectly flat bucket). This
+    keeps the output at or under `max_points` in the typical case, while
+    GUARANTEEING the downsampled series' global min and max exactly
+    equal the full series' global min and max: the full series' true
+    global min point sits inside exactly one bucket, and that bucket's
+    own per-bucket min is (by definition) that same point — so it is
+    never dropped. The identical argument holds for the global max.
+    """
+    points = _normalize_pnl_history_points(pnl_history)
+    if not points:
+        return []
+    if len(points) <= max_points:
+        return [[idx, val] for idx, val in points]
+
+    num_buckets = max(1, max_points // 2)
+    n = len(points)
+    bucket_size = n / num_buckets  # float — spreads buckets evenly.
+
+    out: list[list[Union[int, float]]] = []
+    for b in range(num_buckets):
+        start = int(b * bucket_size)
+        end = int((b + 1) * bucket_size) if b < num_buckets - 1 else n
+        if start >= end:
+            continue
+        bucket = points[start:end]
+        min_point = min(bucket, key=lambda p: p[1])
+        max_point = max(bucket, key=lambda p: p[1])
+        if min_point[0] == max_point[0]:
+            out.append([min_point[0], min_point[1]])
+        elif min_point[0] < max_point[0]:
+            out.append([min_point[0], min_point[1]])
+            out.append([max_point[0], max_point[1]])
+        else:
+            out.append([max_point[0], max_point[1]])
+            out.append([min_point[0], min_point[1]])
+    return out
+
+
 async def compute_session_summary(
     *,
     mode: str,
@@ -417,7 +554,9 @@ async def compute_session_summary(
         Caller's own in-memory, per-tick cumulative-P&L series (see
         `_compute_max_drawdown()`'s own docstring for the accepted
         shapes). `None` (the default) → `max_drawdown: 0.0`, never a
-        missing key.
+        missing key. Sprint 29 — this SAME input also feeds
+        `equity_curve` (via `_downsample_pnl_history()`); `None`/empty
+        → `equity_curve: []`, never a missing key either.
     extra:
         Caller-specific additions merged into the returned dict (e.g.
         sim's own `lifespan_exhausted_agents`). Applied last, so an
@@ -452,6 +591,7 @@ async def compute_session_summary(
         total_pnl, hung = fill_result.total_pnl, fill_result.non_flat
 
     max_drawdown = _compute_max_drawdown(pnl_history)
+    equity_curve = _downsample_pnl_history(pnl_history)
 
     summary: dict[str, Any] = {
         "tick_index":          tick_index,
@@ -464,6 +604,7 @@ async def compute_session_summary(
         "loss_count":          fill_result.loss_count,
         "scratch_count":       fill_result.scratch_count,
         "max_drawdown":        max_drawdown,
+        "equity_curve":        equity_curve,
     }
     if extra:
         summary.update(extra)
