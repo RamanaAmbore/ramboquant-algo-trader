@@ -433,8 +433,10 @@ async def test_log_event_wrapper():
 
         # 2026-12-05 replay-seal fix (Sprint 9) — log_event() now also
         # threads replay_mode through to _log_event(), defaulting False.
+        # 2026-12-05 Sprint 18 (D5) — and `mode`, defaulting None.
         mock_log.assert_called_once_with(
             agent, "triggered", "test cond", {"detail": 1}, sim_mode=False, replay_mode=False,
+            mode=None,
         )
 
 

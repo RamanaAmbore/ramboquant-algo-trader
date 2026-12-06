@@ -2889,6 +2889,74 @@ async def _v2_send_rich_alert(agent, matches, now, sim_mode: bool = False,
     return True
 
 
+_MODE_TAG_FOR = {
+    "sim": "[SIM]", "replay": "[REPLAY]", "halt": "[HALT]",
+    "shadow": "[SHADOW]", "paper": "[PAPER]", "live": "", "noop": "",
+}
+"""Shared bracket-display mapping for `_resolve_agent_mode_bare()`'s own
+bare-word vocabulary. Hoisted to module level (Sprint 18) so every call
+site that already has a bare resolved mode in hand (e.g. after calling
+`_resolve_agent_mode_bare()` directly) can derive its display tag with a
+plain dict lookup — no second halt-freshness-safe resolution call, and
+no re-parsing of the bracket text back into a bare word (lossy: "live"
+and "noop" both render as the same empty bracket)."""
+
+
+async def _resolve_agent_mode_bare(agent, *, sim_mode: bool = False,
+                                   replay_mode: bool = False,
+                                   context: dict | None = None) -> str:
+    """
+    Resolve the bare execution-mode word (`actions._resolve_mode()`'s
+    own vocabulary: sim/replay/halt/shadow/paper/live/noop) this agent
+    would fire — or did just fire — under. This is the halt-freshness-
+    safe, ground-truth resolution; `_agent_execution_mode_tag()` below
+    is now a thin wrapper around this function's result, and Sprint 18's
+    persistence need (`AgentEvent.mode`) reads this function's return
+    value directly rather than re-deriving it from the display bracket.
+
+    Extracted from `_agent_execution_mode_tag()` (Sprint 16) verbatim —
+    see that function's own docstring for the halt-freshness-fix
+    rationale (the fresh `execution.halt_live_trading` DB read on prod,
+    skipped entirely when sim_mode/replay_mode already decide the
+    outcome) and the broker-action-type derivation. Nothing about that
+    reasoning changed; only the return type did (bare word, not
+    bracket).
+    """
+    from backend.api.algo.actions import _resolve_mode, BROKER_ACTIONS
+
+    ctx = dict(context or {})
+    ctx['sim_mode'] = sim_mode
+    ctx['replay_mode'] = replay_mode
+
+    # `_resolve_mode()` checks sim_mode/replay_mode FIRST, before it
+    # ever looks at branch or halt — so the fresh DB read below can
+    # never change the outcome when either is set. Skip it entirely in
+    # that case: same "only pay for a DB round trip when it could
+    # actually matter" discipline `execute()` itself uses (it also
+    # skips the fresh read on dev, for the identical reason — see its
+    # own comment).
+    if not sim_mode and not replay_mode:
+        from backend.shared.helpers.utils import is_prod_branch
+        if is_prod_branch():
+            from backend.shared.helpers.settings import get_bool_fresh
+            ctx['halt_live_trading'] = await get_bool_fresh(
+                "execution.halt_live_trading", False,
+            )
+
+    # `_resolve_mode()` only cares whether THIS action type is a
+    # broker-hitting one (its `_action_type not in BROKER_ACTIONS` check
+    # short-circuits straight to "noop" otherwise) — it never inspects
+    # the agent's full action list itself. Picking the first broker
+    # action (if any) is enough to drive that one check correctly for
+    # every agent shape, including an alert-only agent with none.
+    action_type = next(
+        (a.get('type') or '' for a in (agent.actions or [])
+         if (a.get('type') or '') in BROKER_ACTIONS),
+        '',
+    )
+    return _resolve_mode(action_type, agent, ctx)
+
+
 async def _agent_execution_mode_tag(agent, *, sim_mode: bool = False,
                                     replay_mode: bool = False,
                                     context: dict | None = None) -> str:
@@ -2957,44 +3025,19 @@ async def _agent_execution_mode_tag(agent, *, sim_mode: bool = False,
       paper   -> '[PAPER]'
       live    -> ''
       noop    -> ''            (non-broker / alert-only agent)
+
+    Sprint 18 rewrite — this function's own body (the halt-freshness
+    fresh-read, the broker-action-type derivation, the `_resolve_mode()`
+    call) was extracted VERBATIM into `_resolve_agent_mode_bare()`; this
+    function is now a one-line delegate to it plus the bracket-display
+    lookup. Behaviour is byte-identical to before this rewrite — see
+    `_resolve_agent_mode_bare()`'s own docstring for why Sprint 18 needed
+    the bare word exposed separately (persisting `AgentEvent.mode`).
     """
-    from backend.api.algo.actions import _resolve_mode, BROKER_ACTIONS
-
-    ctx = dict(context or {})
-    ctx['sim_mode'] = sim_mode
-    ctx['replay_mode'] = replay_mode
-
-    # `_resolve_mode()` checks sim_mode/replay_mode FIRST, before it
-    # ever looks at branch or halt — so the fresh DB read below can
-    # never change the outcome when either is set. Skip it entirely in
-    # that case: same "only pay for a DB round trip when it could
-    # actually matter" discipline `execute()` itself uses (it also
-    # skips the fresh read on dev, for the identical reason — see its
-    # own comment).
-    if not sim_mode and not replay_mode:
-        from backend.shared.helpers.utils import is_prod_branch
-        if is_prod_branch():
-            from backend.shared.helpers.settings import get_bool_fresh
-            ctx['halt_live_trading'] = await get_bool_fresh(
-                "execution.halt_live_trading", False,
-            )
-
-    # `_resolve_mode()` only cares whether THIS action type is a
-    # broker-hitting one (its `_action_type not in BROKER_ACTIONS` check
-    # short-circuits straight to "noop" otherwise) — it never inspects
-    # the agent's full action list itself. Picking the first broker
-    # action (if any) is enough to drive that one check correctly for
-    # every agent shape, including an alert-only agent with none.
-    action_type = next(
-        (a.get('type') or '' for a in (agent.actions or [])
-         if (a.get('type') or '') in BROKER_ACTIONS),
-        '',
+    resolved = await _resolve_agent_mode_bare(
+        agent, sim_mode=sim_mode, replay_mode=replay_mode, context=context,
     )
-    resolved = _resolve_mode(action_type, agent, ctx)
-    return {
-        "sim": "[SIM]", "replay": "[REPLAY]", "halt": "[HALT]",
-        "shadow": "[SHADOW]", "paper": "[PAPER]", "live": "", "noop": "",
-    }.get(resolved, "")
+    return _MODE_TAG_FOR.get(resolved, "")
 
 
 def _initial_shadow_remaining(agent) -> int | None:
@@ -6544,18 +6587,28 @@ async def _cycle_dispatch_preamble_entry(
         )
         # Sprint 17 — resolved from the REAL `agent`, never `shim`:
         # `_PreambleAlertAgentView` forces `shim.actions = []`, which
-        # would make `_agent_execution_mode_tag()`'s own `BROKER_ACTIONS`
+        # would make `_resolve_agent_mode_bare()`'s own `BROKER_ACTIONS`
         # scan always find nothing and resolve to "noop" -> '' regardless
         # of the agent's real trade_mode/branch/halt state. `agent`,
         # `sim_mode`, `replay_mode` and `context` are all already in
         # scope at this call site (see the function signature above).
-        mode_tag = await _agent_execution_mode_tag(
+        #
+        # Sprint 18 — calls `_resolve_agent_mode_bare()` directly (not
+        # `_agent_execution_mode_tag()`) so this one halt-freshness-safe
+        # resolution yields BOTH the display `mode_tag` (via the shared
+        # `_MODE_TAG_FOR` lookup) and the bare `resolved_mode` dispatch()
+        # needs to persist into the new `AgentEvent.mode` column — a
+        # second call to `_agent_execution_mode_tag()` here would have
+        # paid for a second fresh `get_bool_fresh()` DB round-trip on
+        # prod for the exact same fire.
+        resolved_mode = await _resolve_agent_mode_bare(
             agent, sim_mode=sim_mode, replay_mode=replay_mode, context=context,
         )
+        mode_tag = _MODE_TAG_FOR.get(resolved_mode, "")
         await dispatch(
             shim, eval_result, broadcast_fn, sim_mode=sim_mode,
             skip_channels=skip, context=context, replay_mode=replay_mode,
-            mode_tag=mode_tag,
+            mode_tag=mode_tag, resolved_mode=resolved_mode,
         )
         return
     if etype in _PREAMBLE_EVERY_CYCLE_TYPES:
@@ -7518,6 +7571,14 @@ async def _ae_dispatch_suppressed_entry(entry: dict, suppressed_ids: dict,
             # incorrectly appear "never fired" after a deploy.
             detail=detail,
             sim_mode=sim_mode_p,
+            # Sprint 18 (D5) — threaded so `_log_event()`'s own mode
+            # fallback (sim/replay/None, when no resolved `mode` is
+            # passed) can tell a suppressed REPLAY fire apart from a
+            # suppressed live one. No action/alert is dispatched for a
+            # suppressed entry, so there is no resolved bare mode to
+            # pass here — only the fallback applies, same as every
+            # other pre-Sprint-18 `log_event()` caller.
+            replay_mode=replay_mode_p,
         )
     except Exception as _le:
         logger.debug(f"suppressed-event log failed: {_le}")
@@ -7850,16 +7911,25 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
         # Sprint 17 — resolved here, not on the RICH_ALERT_NOTHING_TO_
         # REPORT early-exit path above (no wasted fresh halt-flag DB
         # read when there's genuinely nothing to dispatch). On the rich
-        # path this is a second `_agent_execution_mode_tag()` call for
+        # path this is a second `_resolve_agent_mode_bare()` call for
         # this same fire (`_v2_send_rich_alert` already resolved its own
         # copy above, for the rich-alert table) — an accepted, expected
         # cost: it is the SAME per-fire cost `_v2_send_rich_alert`'s own
         # call already pays on this sibling path, not a new multiplier.
-        mode_tag = await _agent_execution_mode_tag(
+        #
+        # Sprint 18 — calls `_resolve_agent_mode_bare()` directly (not
+        # `_agent_execution_mode_tag()`), so THIS call pays for exactly
+        # one halt-freshness-safe resolution, yielding both `mode_tag`
+        # (via the shared `_MODE_TAG_FOR` lookup) and the bare
+        # `resolved_mode` `dispatch()` persists into the new
+        # `AgentEvent.mode` column — not two.
+        resolved_mode = await _resolve_agent_mode_bare(
             agent, sim_mode=sim_mode_p, replay_mode=replay_mode_p, context=context,
         )
+        mode_tag = _MODE_TAG_FOR.get(resolved_mode, "")
         await dispatch(agent, result, broadcast_fn, sim_mode=sim_mode_p, skip_channels=skip,
-                       context=context, replay_mode=replay_mode_p, mode_tag=mode_tag)
+                       context=context, replay_mode=replay_mode_p, mode_tag=mode_tag,
+                       resolved_mode=resolved_mode)
         # The explicit-alert path still needs the UI "agent fired" websocket
         # broadcast — dispatch() above only broadcasts a websocket/inapp
         # event when `agent.events` itself names that channel; this is a

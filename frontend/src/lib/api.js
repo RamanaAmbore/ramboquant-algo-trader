@@ -1395,6 +1395,11 @@ export async function fetchAlertsHistory(params = {}) {
   if (params.since_minutes != null) p.set('since_minutes', String(params.since_minutes));
   if (params.event_type)    p.set('event_type',   String(params.event_type));
   if (params.sim_mode != null) p.set('sim_mode',  String(params.sim_mode));
+  // `mode` (live/paper/shadow/sim/replay/halt/all) supersedes the legacy
+  // boolean `sim_mode` for callers that pass it — the backend keeps
+  // `sim_mode` as a back-compat alias for callers that don't. Additive:
+  // both params may be set, never one replacing the other at this layer.
+  if (params.mode != null)  p.set('mode',         String(params.mode));
   return _get(`/admin/alerts/history?${p}`, { auth: true });
 }
 

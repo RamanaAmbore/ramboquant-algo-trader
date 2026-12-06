@@ -1529,6 +1529,40 @@ class AgentEvent(Base):
     sim_mode: Mapped[bool]       = mapped_column(
         Boolean, nullable=False, default=False, index=False,
     )
+    # mode — Sprint 18 (D5). The resolved bare execution-mode word
+    # (`_resolve_mode()`'s own vocabulary: sim/replay/halt/shadow/paper/
+    # live — never "noop", normalized to "live" at the `_log_event()`
+    # persistence boundary) — the real mode-identity SSOT going forward,
+    # replacing `sim_mode`'s bare boolean, which could only ever say
+    # "sim or not" and silently coerced a replay-fired row to
+    # `sim_mode=False` (indistinguishable from a genuine live event) with
+    # no way to represent paper/shadow/halt at all. `sim_mode` is KEPT
+    # (still read by several existing queries/surfaces) — this column is
+    # purely additive, never a replacement migration.
+    #
+    # Nullable: a pre-Sprint-18 row (and any row whose caller genuinely
+    # has neither a resolved mode nor sim_mode/replay_mode to fall back
+    # on) is left NULL — "unknown", not coerced to a guess. Every read
+    # path treats NULL via `COALESCE(mode, CASE WHEN sim_mode THEN
+    # 'sim' ELSE 'live' END)` (see `routes/alerts.py`'s
+    # `agent_event_mode_filter_expr()`), so a NULL row still resolves to
+    # a sensible default: 'sim' if its own `sim_mode` was true, else
+    # 'live'. One accepted, permanent residual from this: a pre-Sprint-18
+    # REPLAY-fired row was written with `sim_mode=False` and carries no
+    # other replay marker in this table — it is indistinguishable from a
+    # live row after this migration and will always coalesce to 'live'.
+    #
+    # No new composite index is added for this column. The read-side
+    # predicate (`COALESCE(...) = :mode`) is not sargable against a
+    # plain btree index regardless, and every real caller (`routes/
+    # alerts.py:alert_history`, `routes/agents.py:get_recent_events`)
+    # already bounds the query by `since_dt`/`LIMIT` and/or `agent_id` —
+    # the existing `agent_id`/`timestamp` indexes (and the
+    # `ix_agent_events_simmode_agent_ts` composite, still used by the
+    # exact `sim_mode`-only queries that predate this column) already
+    # keep those bounded scans cheap. Revisit if `agent_events`' own
+    # per-day row growth makes a `mode`-keyed full scan measurable.
+    mode: Mapped[Optional[str]]  = mapped_column(String(8), nullable=True)
     # Indexed — every list query orders by timestamp DESC and most filter
     # by a recent time range.
     timestamp: Mapped[datetime]  = mapped_column(

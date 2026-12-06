@@ -611,6 +611,35 @@ async def _migrate_agent_events_rename(conn) -> None:
     """))
 
 
+async def _migrate_agent_events_mode(conn) -> None:
+    """One-shot add of agent_events.mode + sim-row backfill (Sprint 18, D5).
+
+    Idempotent on both halves:
+      - `ADD COLUMN IF NOT EXISTS` makes the column-add a no-op on a
+        second run.
+      - The backfill UPDATE only ever touches rows where `mode IS NULL`
+        (and `sim_mode` is true), so once every sim row has been
+        backfilled a second run matches zero rows.
+
+    A pre-existing `sim_mode=False` row is deliberately LEFT
+    `mode=NULL` here, never backfilled to 'live' — `AgentEvent.mode`'s
+    own column comment (backend/api/models.py) and
+    `events._log_event()`'s docstring both document why NULL safely
+    coalesces to 'live' on every read path, and why a pre-Sprint-18
+    REPLAY-fired row (also written `sim_mode=False`, with no other
+    replay marker in this table) is a permanent, accepted residual that
+    will always read as 'live' after this migration — there is no data
+    in this table to recover that distinction from.
+    """
+    from sqlalchemy import text
+    await conn.execute(text(
+        "ALTER TABLE agent_events ADD COLUMN IF NOT EXISTS mode VARCHAR(8)"
+    ))
+    await conn.execute(text(
+        "UPDATE agent_events SET mode = 'sim' WHERE sim_mode AND mode IS NULL"
+    ))
+
+
 async def _migrate_agents_columns(conn) -> None:
     """Add lifespan, trade_mode, tier/topic, debounce, tags columns to agents."""
     from sqlalchemy import text
@@ -1989,6 +2018,7 @@ async def init_db() -> None:
         await _migrate_create_tables(conn)
         await _migrate_algo_orders_base(conn)
         await _migrate_agent_events_rename(conn)
+        await _migrate_agent_events_mode(conn)
         await _migrate_agents_columns(conn)
         await _migrate_users_columns(conn)
         await _migrate_audit_and_request(conn)

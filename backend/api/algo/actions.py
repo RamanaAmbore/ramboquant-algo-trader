@@ -412,6 +412,14 @@ async def _al_dispatch_halt_action(agent, action_type: str, params: dict, contex
     await log_event(
         agent, "action_halted", f"[HALT] Action: {action_type}", detail,
         sim_mode=False,
+        # Sprint 18 (D5) — this branch is reached ONLY when
+        # `_resolve_mode()` already returned "halt" (see this
+        # function's own docstring), so the mode is known literally,
+        # never re-derived. Without it, a halted-action row persists
+        # `mode=NULL`, which coalesces to "live" on every read path —
+        # `mode="halt"` would then return nothing for exactly the rows
+        # it exists for.
+        mode="halt",
     )
 
 
@@ -458,9 +466,19 @@ async def _dispatch_noop_action(agent, action_type: str, params: dict, context: 
 
 
 async def _log_action_success(
-    agent, action_type: str, params: dict, tag: str, sim_mode: bool
+    agent, action_type: str, params: dict, tag: str, sim_mode: bool,
+    mode: "str | None" = None,
 ) -> None:
-    """Log a successful action dispatch: logger line + log_event + optional audit."""
+    """Log a successful action dispatch: logger line + log_event + optional audit.
+
+    `mode` (2026-12-05, Sprint 18, D5) — the caller's ALREADY-RESOLVED
+    bare execution-mode word (`execute()`'s own loop computes it once
+    per action, right alongside `tag`, before either `_al_dispatch_by_
+    mode()` or this function is ever reached), forwarded unmodified to
+    `log_event()`. `None` (the default) leaves `log_event()`'s own
+    sim_mode/replay_mode fallback in charge — see that function's
+    docstring.
+    """
     logger.info(f"{tag}Agent [{agent.slug}]: action '{action_type}' completed")
     from backend.api.algo.events import log_event
     # agent_kind rides on the persisted AgentEvent.detail (not just the
@@ -471,7 +489,7 @@ async def _log_action_success(
     # already in hand at this call site.
     detail = {**params, "agent_kind": getattr(agent, "kind", None)}
     await log_event(agent, "action_success", f"{tag}Action: {action_type}",
-                    detail, sim_mode=sim_mode)
+                    detail, sim_mode=sim_mode, mode=mode)
     # Audit trail for every agent-triggered action that mutates state.
     # Skipped when sim — sim_mode actions are already isolated in their own
     # logs + don't touch real broker / DB state beyond agent_events.
@@ -496,14 +514,20 @@ async def _log_action_success(
 
 async def _al_action_failed_audit(
     agent, action_type: str, params: dict, tag: str, sim_mode: bool, exc: Exception,
+    mode: "str | None" = None,
 ) -> None:
-    """Log action_failed event + optional audit trail (fire-and-forget)."""
+    """Log action_failed event + optional audit trail (fire-and-forget).
+
+    `mode` (2026-12-05, Sprint 18, D5) — same already-resolved bare
+    execution-mode word `_log_action_success()` accepts; see that
+    function's docstring.
+    """
     logger.error(f"{tag}Agent [{agent.slug}]: action '{action_type}' failed: {exc}")
     from backend.api.algo.events import log_event
     detail = {**params, "agent_kind": getattr(agent, "kind", None)}
     await log_event(agent, "action_failed",
                     f"{tag}Action: {action_type} — {exc}",
-                    detail, sim_mode=sim_mode)
+                    detail, sim_mode=sim_mode, mode=mode)
     if sim_mode:
         return
     try:
@@ -914,12 +938,17 @@ def _coerce_expr_result(action_type: str, key: str, field_type: str, result: Any
 
 async def _al_log_action_skipped(
     agent, action_type: str, params: dict, reason: str, tag: str,
-    sim_mode: bool, *, level: str = "info",
+    sim_mode: bool, *, level: str = "info", mode: "str | None" = None,
 ) -> None:
     """Shared `action_skipped` audit-log write for `execute()`'s two skip
     gates ($row resolution failure, exchange-closed gate) — kept as one
     helper so both call sites log identically and `execute()` stays
-    below the radon complexity gate."""
+    below the radon complexity gate.
+
+    `mode` (2026-12-05, Sprint 18, D5) — the caller's own `mode` local
+    (already resolved before either skip gate runs — see `execute()`'s
+    own loop), forwarded unmodified to `log_event()`.
+    """
     log_fn = logger.warning if level == "warning" else logger.info
     log_fn(f"{tag}Agent [{agent.slug}]: skipping action '{action_type}' — {reason}")
     try:
@@ -929,7 +958,7 @@ async def _al_log_action_skipped(
             f"{tag}Action {action_type} skipped: {reason}",
             {"action_type": action_type, "params": params, "skip_reason": reason,
              "agent_kind": getattr(agent, "kind", None)},
-            sim_mode=sim_mode,
+            sim_mode=sim_mode, mode=mode,
         )
     except Exception as e:
         logger.warning(f"action_skipped log_event failed: {e}")
@@ -1003,7 +1032,7 @@ async def execute(agent, actions: list, context: dict):
         if row_ref_error:
             await _al_log_action_skipped(
                 agent, action_type, params, row_ref_error, tag, sim_mode,
-                level="warning",
+                level="warning", mode=mode,
             )
             continue
 
@@ -1018,7 +1047,7 @@ async def execute(agent, actions: list, context: dict):
         if given_ref_error:
             await _al_log_action_skipped(
                 agent, action_type, params, given_ref_error, tag, sim_mode,
-                level="warning",
+                level="warning", mode=mode,
             )
             continue
 
@@ -1030,7 +1059,7 @@ async def execute(agent, actions: list, context: dict):
         allowed, reason = _exchange_gate_passes(action_type, params, context)
         if not allowed:
             await _al_log_action_skipped(
-                agent, action_type, params, reason, tag, sim_mode,
+                agent, action_type, params, reason, tag, sim_mode, mode=mode,
             )
             continue
 
@@ -1039,9 +1068,9 @@ async def execute(agent, actions: list, context: dict):
             ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
             if not ok:
                 continue
-            await _log_action_success(agent, action_type, params, tag, sim_mode)
+            await _log_action_success(agent, action_type, params, tag, sim_mode, mode=mode)
         except Exception as e:
-            await _al_action_failed_audit(agent, action_type, params, tag, sim_mode, e)
+            await _al_action_failed_audit(agent, action_type, params, tag, sim_mode, e, mode=mode)
             continue
 
 

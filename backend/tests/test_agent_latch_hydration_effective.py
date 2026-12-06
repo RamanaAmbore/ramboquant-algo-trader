@@ -310,7 +310,8 @@ class TestLatchedMatchesFieldAndFallback:
         }
         captured = {}
 
-        async def _fake_log_event(agent_, event_type, text, detail=None, sim_mode=False):
+        async def _fake_log_event(agent_, event_type, text, detail=None, sim_mode=False,
+                                   replay_mode=False, mode=None):
             captured['detail'] = detail
 
         with patch.object(agent_engine, "log_event", new=_fake_log_event):
@@ -337,7 +338,8 @@ class TestLatchedMatchesFieldAndFallback:
         }
         captured = {}
 
-        async def _fake_log_event(agent_, event_type, text, detail=None, sim_mode=False):
+        async def _fake_log_event(agent_, event_type, text, detail=None, sim_mode=False,
+                                   replay_mode=False, mode=None):
             captured['detail'] = detail
 
         with patch.object(agent_engine, "log_event", new=_fake_log_event):

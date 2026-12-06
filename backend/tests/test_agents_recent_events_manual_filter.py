@@ -77,6 +77,13 @@ async def sqlite_env():
         trigger_condition = Column(Text, nullable=True)
         detail    = Column(Text, nullable=True)
         sim_mode  = Column(Boolean, nullable=False, default=False)
+        # Sprint 18 (D5) — mirrors the real `AgentEvent.mode` column so
+        # `get_recent_events()`'s `agent_event_mode_filter_expr(AgentEvent)`
+        # call (which reads `.mode`/`.sim_mode` off whatever class this
+        # fixture patches `routes.agents.AgentEvent` to) finds a real
+        # column rather than raising AttributeError or (pre-fix) silently
+        # resolving against a DIFFERENT mapped class.
+        mode      = Column(String(8), nullable=True)
         timestamp = Column(DateTime, nullable=False,
                             default=lambda: datetime.now(timezone.utc))
 

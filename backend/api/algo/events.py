@@ -595,7 +595,8 @@ def _emit_breach_record(
 
 async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False,
                    skip_channels: frozenset = frozenset(), context: "dict | None" = None,
-                   replay_mode: bool = False, mode_tag: str = ''):
+                   replay_mode: bool = False, mode_tag: str = '',
+                   resolved_mode: "str | None" = None):
     """
     Send alert through all enabled channels for an agent.
 
@@ -647,6 +648,23 @@ async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False
                      default `''` is a true no-op — every pre-Sprint-17
                      caller (which only ever passed `sim_mode`/
                      `replay_mode`) gets byte-identical output.
+        resolved_mode: (2026-12-05, Sprint 18) the BARE resolved
+                     execution-mode word (e.g. `"paper"`, `"shadow"`,
+                     `"halt"`, `"sim"`, `"replay"`, `"live"`) that the
+                     caller already resolved via `agent_engine.
+                     _resolve_agent_mode_bare()` — the SAME halt-
+                     freshness-safe resolution `mode_tag` was itself
+                     derived from (never re-parsed back out of
+                     `mode_tag`'s bracket text, which is lossy: both
+                     "live" and "noop" render as the same empty
+                     bracket). Threaded straight through, unmodified,
+                     to this function's own final `_log_event(...)`
+                     call below so the persisted `AgentEvent.mode`
+                     column agrees with the mode this exact alert fired
+                     under. `None` (the default — every pre-Sprint-18
+                     caller) leaves `_log_event()`'s own sim_mode/
+                     replay_mode fallback in charge, byte-identical to
+                     pre-Sprint-18 behaviour.
 
     Alert message format (same across channels):
         Alert [branch] — <Agent Name>
@@ -759,9 +777,10 @@ async def dispatch(agent, eval_result, broadcast_fn=None, sim_mode: bool = False
     # Persist to agent_events table (sim_mode flag flows through).
     # replay_mode is deliberately NOT passed to _log_event/enqueue() —
     # AgentEvent has no `replay_mode` column today; see _log_event's own
-    # docstring (Sprint 18 adds a persisted `AgentEvent.mode` column).
+    # docstring. `resolved_mode` (Sprint 18) IS forwarded — it is the
+    # new `AgentEvent.mode` column's value for this exact fire.
     await _log_event(agent, "triggered", condition_text, eval_result.detail,
-                     sim_mode=sim_mode, replay_mode=replay_mode)
+                     sim_mode=sim_mode, replay_mode=replay_mode, mode=resolved_mode)
 
 
 _RECORDED_CHANNELS = frozenset({"telegram", "email", "ntfy", "log"})
@@ -819,15 +838,21 @@ async def _dispatch_channel(
 
 async def log_event(agent, event_type: str, condition_text: str = "",
                     detail: dict = None, sim_mode: bool = False,
-                    replay_mode: bool = False):
-    """Convenience wrapper for logging agent events."""
+                    replay_mode: bool = False, mode: "str | None" = None):
+    """Convenience wrapper for logging agent events.
+
+    `mode` (2026-12-05, Sprint 18) — the caller's own already-resolved
+    bare execution-mode word, forwarded unmodified to `_log_event()`.
+    `None` (the default — every pre-Sprint-18 caller) leaves
+    `_log_event()`'s own sim_mode/replay_mode fallback in charge.
+    """
     await _log_event(agent, event_type, condition_text, detail, sim_mode=sim_mode,
-                     replay_mode=replay_mode)
+                     replay_mode=replay_mode, mode=mode)
 
 
 async def _log_event(agent, event_type: str, condition_text: str = "",
                      detail: dict = None, sim_mode: bool = False,
-                     replay_mode: bool = False):
+                     replay_mode: bool = False, mode: "str | None" = None):
     """Enqueue an agent_events row for batched INSERT (1 s flush cycle).
 
     No longer opens a session per call — `agent_event_queue` coalesces
@@ -837,17 +862,51 @@ async def _log_event(agent, event_type: str, condition_text: str = "",
     `replay_mode` (2026-12-05, Sprint 9) is accepted here so every
     caller in this module can thread it through uniformly, but it is
     deliberately NOT forwarded to `agent_event_queue.enqueue()` below:
-    the `AgentEvent` ORM model (backend/api/models.py) has only a
-    `sim_mode` boolean column today, no `replay_mode` column — and
-    `enqueue()` ultimately runs a bulk `insert(AgentEvent)` with the
-    kwargs dict verbatim, so passing an unknown column name would raise
-    at flush time. Persisting the resolved mode as a real DB column
-    (e.g. `AgentEvent.mode`) is Sprint 18's job, not this one — this
-    sprint only needs the alert-routing/suppression behaviour correct,
-    which is fully handled upstream (sim_mode/replay_mode are both
-    already baked into `extra` by `_emit_breach_record()` before this
-    function is ever reached).
+    the `AgentEvent` ORM model (backend/api/models.py) has no
+    `replay_mode` column — and `enqueue()` ultimately runs a bulk
+    `insert(AgentEvent)` with the kwargs dict verbatim, so passing an
+    unknown column name would raise at flush time. `replay_mode` DOES
+    feed `mode`'s own normalization below.
+
+    `mode` (2026-12-05, Sprint 18, D5) — the resolved bare execution-
+    mode word (`sim`/`replay`/`halt`/`shadow`/`paper`/`live`/`noop`),
+    persisted into the new, real `AgentEvent.mode` column. Normalized
+    in exactly ONE place (here) before every `enqueue()` call, so every
+    caller in this module gets the identical rule rather than each
+    reimplementing it:
+
+      - `None` (the default — every pre-Sprint-18 caller, and any
+        caller with no real resolution to offer) falls back to
+        `sim_mode`/`replay_mode`, using `_resolve_mode()`'s OWN
+        precedence (sim checked before replay — never the opposite):
+        `sim_mode=True` -> `"sim"`; else `replay_mode=True` ->
+        `"replay"`; else left `None` (genuinely unknown — no caller-
+        specific guess). This is what closes the D5 bug for every
+        existing `log_event()`/`_log_event()` call site that already
+        threads `replay_mode` through but never had a `mode` column to
+        persist it into.
+      - `"noop"` (an alert-only agent, or a non-broker action — see
+        `agent_engine._resolve_agent_mode_bare()`/`actions._resolve_
+        mode()`) is persisted as `"live"`, never literally `"noop"`:
+        the engine itself is genuinely running live (or whatever the
+        real branch/trade_mode would otherwise resolve to for a
+        broker-hitting action), there is simply no broker action for
+        `_resolve_mode()` to gate on this particular fire. Persisting
+        the literal string `"noop"` would also silently drop every
+        alert-only agent's fires out of the default `mode="live"` view
+        on `/api/admin/alerts/history` — `"noop"` is deliberately not
+        a member of that endpoint's own valid-mode set.
+      - Every other value (`sim`/`replay`/`halt`/`shadow`/`paper`/
+        `live`) is persisted verbatim.
     """
+    persisted_mode = mode
+    if persisted_mode is None:
+        if sim_mode:
+            persisted_mode = "sim"
+        elif replay_mode:
+            persisted_mode = "replay"
+    elif persisted_mode == "noop":
+        persisted_mode = "live"
     try:
         await agent_event_queue.enqueue(
             agent_id=agent.id,
@@ -855,6 +914,7 @@ async def _log_event(agent, event_type: str, condition_text: str = "",
             trigger_condition=condition_text,
             detail=json.dumps(detail) if detail else None,
             sim_mode=sim_mode,
+            mode=persisted_mode,
         )
     except Exception as e:
         logger.error(f"Agent event enqueue failed: {e}")

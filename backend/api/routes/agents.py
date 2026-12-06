@@ -25,6 +25,7 @@ from sqlalchemy import select
 from backend.api.rbac import cap_guard, require_capability
 from backend.api.database import async_session
 from backend.api.models import Agent, AgentEvent
+from backend.api.routes.alerts import VALID_ALERT_MODES, agent_event_mode_filter_expr
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -1882,13 +1883,27 @@ class AgentController(Controller):
         """
         Recent agent events across every agent.
 
-        `mode` filters by sim_mode:
+        `mode` (2026-12-05, Sprint 18, D5 — widened from the original
+        live/sim/all vocabulary) filters by the resolved `AgentEvent.mode`
+        column (falling back to `sim_mode` for a pre-Sprint-18 NULL row —
+        see `routes/alerts.py:agent_event_mode_filter_expr()`, the exact
+        same expression `alert_history()` uses, so the two endpoints can
+        never disagree on how a NULL row resolves):
           - "live" (default) → only real fires. This is what the /agents
             page wants so simulated fires from a finished sim don't
             linger in the agent log after Stop.
-          - "sim"   → only sim_mode=True fires (same data /api/simulator/events
+          - "sim"   → only sim-resolved fires (same data /api/simulator/events
             returns, exposed here for convenience).
-          - "all"   → both.
+          - "paper"/"shadow"/"replay"/"halt" — NEW — the other modes the
+            execution ladder can resolve to.
+          - "all"   → every mode.
+        An unknown value raises 422 (mirrors `alerts.py:alert_history`'s
+        own `event_type` validation pattern) — BEHAVIOUR CHANGE: before
+        Sprint 18 an unrecognised value silently fell through to "all"
+        (no filter) rather than erroring. No current caller (frontend
+        `fetchRecentAgentEvents()`) passes `mode` at all, so this is safe
+        in practice; flagged here in case a caller is added later that
+        relied on the old silent fallback.
 
         Excludes events attributed to the built-in `MANUAL_AGENT` sentinel
         (slug='manual') — those rows exist only so order-origin labeling
@@ -1901,6 +1916,16 @@ class AgentController(Controller):
         slug. Applied in SQL, before LIMIT, so a manual-origin row can
         never displace a real agent event out of the `n`-row window.
         """
+        if mode not in VALID_ALERT_MODES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"mode must be one of {sorted(VALID_ALERT_MODES)}",
+            )
+        # `mode` here is never `None` (default `"live"`) — no `sim_mode`
+        # back-compat alias exists for this endpoint, so `resolve_
+        # effective_mode()` would be a pure passthrough; used directly
+        # instead for clarity.
+        effective_mode = mode
         async with async_session() as session:
             query = (
                 select(AgentEvent)
@@ -1910,11 +1935,14 @@ class AgentController(Controller):
                 .order_by(AgentEvent.id.desc())
                 .limit(n)
             )
-            if mode == "live":
-                query = query.where(AgentEvent.sim_mode.is_(False))
-            elif mode == "sim":
-                query = query.where(AgentEvent.sim_mode.is_(True))
-            # "all" → no filter
+            if effective_mode != "all":
+                # `AgentEvent` here resolves through THIS module's own
+                # (possibly test-monkeypatched) module-level name — see
+                # `agent_event_mode_filter_expr()`'s own docstring for
+                # why passing it explicitly (never the function's
+                # default, which is `routes/alerts.py`'s OWN `AgentEvent`
+                # binding) matters.
+                query = query.where(agent_event_mode_filter_expr(AgentEvent) == effective_mode)
             result = await session.execute(query)
             events = result.scalars().all()
         return [

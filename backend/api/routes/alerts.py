@@ -25,7 +25,7 @@ from typing import Optional
 import msgspec
 from litestar import Controller, get
 from litestar.exceptions import HTTPException
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 
 from backend.api.auth_guard import admin_guard
 from backend.api.database import async_session
@@ -36,6 +36,66 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger(__name__)
 
 _VALID_EVENT_TYPES = {"triggered", "action_success", "action_failed", "cooldown"}
+
+# ── Sprint 18 (D5) — AgentEvent.mode filter, shared with routes/agents.py ──
+#
+# `"all"` is the one sentinel that bypasses the filter entirely, never a
+# real persisted value (`AgentEvent.mode` never stores the literal string
+# "all" — see `events._log_event()`'s own normalization). "noop" is
+# deliberately NOT a member: a non-broker/alert-only agent's resolved
+# "noop" mode is normalized to "live" at the `_log_event()` persistence
+# boundary, so it is never a value this filter needs to match against.
+VALID_ALERT_MODES = frozenset({
+    "live", "paper", "shadow", "sim", "replay", "halt", "all",
+})
+
+
+def resolve_effective_mode(mode: Optional[str], sim_mode: Optional[bool]) -> str:
+    """Resolve the one effective mode filter value from the two overlapping
+    query params `alert_history`/`get_recent_events` accept.
+
+    Precedence: an explicit `mode` always wins (callers passing BOTH are
+    assumed to mean the newer, more specific param). Otherwise, for
+    back-compat with every caller written before this column existed:
+    `sim_mode=True` maps to `"sim"`; anything else (including `sim_mode`
+    omitted/`None`, or explicitly `False`) maps to `"live"` — the exact
+    default both endpoints already documented before Sprint 18.
+    """
+    if mode is not None:
+        return mode
+    if sim_mode is True:
+        return "sim"
+    return "live"
+
+
+def agent_event_mode_filter_expr(agent_event_model=None):
+    """SQLAlchemy column expression resolving `AgentEvent`'s EFFECTIVE
+    mode for the SQL `WHERE` filter — shared by `routes/alerts.py` and
+    `routes/agents.py` so the two endpoints can never drift on how a
+    NULL `mode` (a pre-Sprint-18 row, or any row whose caller had
+    neither a resolved mode nor sim_mode/replay_mode to offer — see
+    `events._log_event()`'s own docstring) resolves: `sim_mode=True` ->
+    `"sim"`, else `"live"` — never a guess for a value this table has
+    no way to recover.
+
+    `agent_event_model` defaults to THIS module's own `AgentEvent`
+    binding (the real `backend.api.models.AgentEvent`). A caller in a
+    DIFFERENT module (`routes/agents.py`) must pass ITS OWN module-level
+    `AgentEvent` name explicitly, never rely on this default — a test
+    that monkeypatches `routes.agents.AgentEvent` to a hand-rolled sqlite
+    stand-in (a SEPARATE mapped class sharing the same `__tablename__`)
+    would otherwise get a column expression built against the REAL
+    model while the surrounding `select(AgentEvent)` query uses the
+    patched one — two distinct mapped classes for one table name,
+    producing a cartesian-product self-join ("ambiguous column name")
+    at execution time. Confirmed via
+    `test_agents_recent_events_manual_filter.py`.
+    """
+    model = agent_event_model if agent_event_model is not None else AgentEvent
+    return func.coalesce(
+        model.mode,
+        case((model.sim_mode.is_(True), "sim"), else_="live"),
+    )
 
 # `event_type` literal for a LogEvent-sourced row — distinguishes it
 # from the four real AgentEvent lifecycle values above; never matched
@@ -138,21 +198,30 @@ def _truncate(text: Optional[str], limit: int = 240) -> str:
 
 
 def _build_history_stmt(
-    sim_mode: bool,
+    effective_mode: str,
     effective_limit: int,
     since_dt: Optional[datetime],
     agent_id: Optional[int],
     agent_slug: Optional[str],
     event_type: Optional[str],
 ):
-    """Construct the SQLAlchemy select statement for alert_history queries."""
+    """Construct the SQLAlchemy select statement for alert_history queries.
+
+    `effective_mode` (2026-12-05, Sprint 18, D5) — the already-resolved
+    mode filter value (`resolve_effective_mode()`'s output), replacing
+    the old bare `sim_mode: bool` param. `"all"` bypasses the filter
+    entirely (no `WHERE` clause on mode at all) — every other value is
+    matched against `agent_event_mode_filter_expr()`'s coalesced
+    resolution, never the raw `AgentEvent.sim_mode` column alone.
+    """
     stmt = (
         select(AgentEvent, Agent)
         .join(Agent, AgentEvent.agent_id == Agent.id)
-        .where(AgentEvent.sim_mode == sim_mode)
         .order_by(AgentEvent.timestamp.desc())
         .limit(effective_limit)
     )
+    if effective_mode != "all":
+        stmt = stmt.where(agent_event_mode_filter_expr(AgentEvent) == effective_mode)
     if since_dt is not None:
         stmt = stmt.where(AgentEvent.timestamp >= since_dt)
     if agent_id is not None:
@@ -187,6 +256,37 @@ def _build_log_alert_stmt(effective_limit: int, since_dt: Optional[datetime]):
     if since_dt is not None:
         stmt = stmt.where(LogEvent.ts >= since_dt)
     return stmt
+
+
+def _log_event_bare_mode(extra: dict) -> str:
+    """Classify one LogEvent-sourced row's execution mode from its own
+    `extra` booleans (2026-12-05, Sprint 18, D5) — `replay_mode` checked
+    BEFORE `sim_mode` (the same precedence `_resolve_mode()`/`dispatch()`'s
+    own `sim_tag` already use), `"live"` otherwise.
+
+    This is the `alert_history()` merge branch's half of the D5 fix: a
+    LogEvent-sourced row (order-failure, fill, chase-cancel, …) has no
+    real `AgentEvent`/`Agent` row behind it and no `mode` column at all
+    — only whatever `_emit_breach_record()`/`dispatch_payload()` stamped
+    into its own `extra` dict. Before this fix, the merge checked ONLY
+    `extra.get("sim_mode")`, so a replay-fired record (written with
+    `sim_mode=False`, same as a genuine live one) silently showed up in
+    the default `mode="live"` view — the exact "replay coerced to live"
+    bug D5 names, just on this sibling data source instead of
+    `AgentEvent`.
+
+    Deliberately NEVER parses the display-only bracket `mode_tag`
+    string some records also carry (`"[PAPER]"`, `"[SHADOW]"`, …): a
+    LogEvent-sourced row can never truthfully BE paper/shadow/halt (no
+    broker-action resolution happens for one of these producers), so
+    those three values simply never match a LogEvent row — only
+    `"live"`, `"sim"`, `"replay"` or the `"all"` bypass can.
+    """
+    if extra.get("replay_mode"):
+        return "replay"
+    if extra.get("sim_mode"):
+        return "sim"
+    return "live"
 
 
 def _log_event_agent_label(logger_name: Optional[str]) -> str:
@@ -279,7 +379,8 @@ class AlertsController(Controller):
         agent_slug: Optional[str] = None,
         since_minutes: int = 1440,
         event_type: Optional[str] = None,
-        sim_mode: bool = False,
+        sim_mode: Optional[bool] = None,
+        mode: Optional[str] = None,
     ) -> list[AlertEvent]:
         """
         Return recent agent_events ordered newest-first.
@@ -295,8 +396,16 @@ class AlertsController(Controller):
                            filter entirely (return everything).
           event_type     — one of triggered/action_success/action_failed/cooldown
                            (omit for all types).
-          sim_mode       — False (default) returns live events;
-                           True returns simulator events.
+          mode           — (2026-12-05, Sprint 18, D5) one of
+                           live/paper/shadow/sim/replay/halt/all. An
+                           explicit `mode` always wins over `sim_mode`
+                           below. Omitted (the default) falls back to
+                           `sim_mode` for back-compat — see
+                           `resolve_effective_mode()`.
+          sim_mode       — BACK-COMPAT ALIAS, pre-dates `mode`. Omitted
+                           or False (default) means "live" unless
+                           `mode` is also passed; True means "sim".
+                           Prefer `mode` for anything beyond live/sim.
 
         Also merges in `LogEvent` rows tagged `"alert"` (2026-10) — see
         the module docstring. Skipped entirely when `agent_id`,
@@ -309,6 +418,12 @@ class AlertsController(Controller):
                 status_code=422,
                 detail=f"event_type must be one of {sorted(_VALID_EVENT_TYPES)} or omitted",
             )
+        if mode is not None and mode not in VALID_ALERT_MODES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"mode must be one of {sorted(VALID_ALERT_MODES)} or omitted",
+            )
+        effective_mode = resolve_effective_mode(mode, sim_mode)
 
         effective_limit = max(1, min(int(limit), 1000))
         # since_minutes <= 0 disables the time filter entirely (the "All"
@@ -322,7 +437,7 @@ class AlertsController(Controller):
         try:
             async with async_session() as session:
                 stmt = _build_history_stmt(
-                    sim_mode, effective_limit, since_dt,
+                    effective_mode, effective_limit, since_dt,
                     agent_id, agent_slug, event_type,
                 )
                 rows = (await session.execute(stmt)).all()
@@ -357,11 +472,16 @@ class AlertsController(Controller):
                 log_rows = []
             for log_event in log_rows:
                 extra = log_event.extra or {}
-                # `sim_mode` lives in JSONB `extra`, not a dedicated
-                # column — absent means False (CLAUDE.md missing-vs-zero
-                # convention: a producer that never set it is a live
-                # record, not an unknown one).
-                if bool(extra.get("sim_mode", False)) != sim_mode:
+                # Sprint 18 (D5) fix — this used to compare only
+                # `extra.get("sim_mode")` against the old bare `sim_mode`
+                # param, so a replay-fired LogEvent row (written with
+                # `sim_mode=False`, same as a genuine live one) silently
+                # passed the default live filter. Now classified via
+                # `_log_event_bare_mode()` (replay > sim > live — see
+                # its own docstring) against the SAME `effective_mode`
+                # the AgentEvent query above uses. `"all"` bypasses this
+                # check entirely, same as the AgentEvent branch.
+                if effective_mode != "all" and _log_event_bare_mode(extra) != effective_mode:
                     continue
                 items.append((log_event.ts, _log_event_to_alert(log_event)))
 

@@ -484,6 +484,7 @@ async def test_log_event_wrapper_threads_replay_mode():
 
         mock_log.assert_called_once_with(
             agent, "triggered", "test cond", {"detail": 1}, sim_mode=False, replay_mode=True,
+            mode=None,
         )
 
 
