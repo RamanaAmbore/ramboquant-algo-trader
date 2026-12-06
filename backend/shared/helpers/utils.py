@@ -187,9 +187,13 @@ def resolved_deploy_branch() -> str:
 def is_prod_branch() -> bool:
     """
     True on the main (prod) branch, False on any dev branch. This is the
-    hard outer gate for mode 2 vs mode 3 — on non-main every broker-
-    hitting action writes mode='paper' regardless of any DB flag; on
-    main the `execution.paper_trading_mode` master toggle decides.
+    hard outer gate for the prod/dev split: prod resolves every broker-
+    hitting action to LIVE or HALT, dev to paper/shadow (see
+    `actions._resolve_mode()` and the execution-mode spec, Sprint 6/8).
+    `actions._resolve_mode()` and the navbar chip no longer read the
+    `execution.paper_trading_mode` toggle on prod. The manual-ticket gate
+    (`orders_place._opp_live_check_mode_gates`) still refuses on it as a
+    defence-in-depth 403.
 
     Reads the branch resolved once at import by `resolve_deploy_branch()`
     (env override, or the real on-disk install path, cross-checked against

@@ -667,7 +667,8 @@ async def release_stale_sessions_on_boot() -> None:
     A `paper`/`shadow` row (Sprint 15's scope) is left untouched — those
     modes are settings-backed and CAN legitimately survive a restart per
     D3's own text. This function does not yet acquire/release for
-    paper/shadow at all (that wiring is Sprint 15's job); it only needs to
+    paper/shadow here (the owned paper/shadow session wiring shipped in
+    Sprint 15, via `set_mode`); this function only needs to
     correctly leave such a row alone, which the `mode not in
     ("sim", "replay")` check below already does.
 
@@ -700,7 +701,7 @@ async def release_stale_sessions_on_boot() -> None:
         )
 
 # Navbar dropdown lists ONLY the persistent master-toggle modes
-# (LIVE / PAPER / SHADOW). SIM and REPLAY are transient workspaces —
+# (prod: LIVE / HALT. Dev: PAPER / SHADOW, Sprint 8). SIM and REPLAY are transient workspaces —
 # they live on /admin/execution as tabs and surface as banners under
 # the navbar when active. Mixing transient and persistent modes in
 # one dropdown was the root cause of the "what does REPLAY mean?"
@@ -844,8 +845,8 @@ def _get_current_mode(is_prod: bool) -> str:
     except Exception:
         pass
 
-    # Check sim driver. Available on both branches now that sim is a
-    # navbar mode option on prod too.
+    # Check sim driver. Dev-only since Sprint 7 (D6): SimDriver.assert_enabled()
+    # refuses on prod, so this check is a no-op there.
     try:
         from backend.api.algo.sim.driver import get_driver
         if get_driver().active:

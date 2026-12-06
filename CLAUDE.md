@@ -1627,6 +1627,73 @@ purged only by age.
   Tests: `backend/tests/test_news_daily_reset.py`, `backend/tests/test_market_news_shared_generation.py`,
   `backend/tests/test_market_outlook.py`.
 
+## Execution modes — dev/prod split, HALT, owned sessions, backtest analytics (2026-12)
+
+Full behavioural contract: [docs/specs/EXECUTION_MODES_SPEC.md](docs/specs/EXECUTION_MODES_SPEC.md).
+History: CLAUDE_HISTORY.md "2026-12 — Execution-mode architecture rework". Operator steps:
+[ADMIN_GUIDE.md](docs/guides/ADMIN_GUIDE.md) "Execution modes — HALT, owned sessions".
+
+**Prod is LIVE or HALT; every non-live mode is dev-only (Sprints 6–8).** `_PROD_MODES = ["live","halt"]`,
+`_DEV_MODES = ["idle","paper","shadow","sim","replay"]` ([execution.py:728](backend/api/routes/execution.py#L728),
+[:740](backend/api/routes/execution.py#L740)). `_resolve_mode()` ([actions.py:49](backend/api/algo/actions.py#L49))
+is the single source of truth. Prod returns `halt` iff `halt_live_trading` or `force_paper`, else `live` iff
+`trade_mode == "live"`, else `halt`. Dev returns `paper`/`shadow`. `_resolve_mode()` and the navbar chip do not
+read `shadow_mode`/`paper_trading_mode` on prod. The manual-ticket gate `_opp_live_check_mode_gates`
+([orders_place.py:1608](backend/api/routes/orders_place.py#L1608)) still reads both on prod as a 403 backstop.
+- **Mode identity SSOT.** Rich-alert tag (`_agent_execution_mode_tag`, [agent_engine.py:2960](backend/api/algo/agent_engine.py#L2960)),
+  explicit-alert prefix and audit summary, `AgentEvent.mode` ([models.py:1684](backend/api/models.py#L1684),
+  migration `_migrate_agent_events_mode`, [database.py:614](backend/api/database.py#L614)) and order pills all derive
+  from `_resolve_mode()`. Never re-derive a mode in a second place.
+- **HALT (S4–S6, OD-9).** Flag `execution.halt_live_trading`. Read through `settings.get_bool_fresh()`
+  ([settings.py:1170](backend/shared/helpers/settings.py#L1170)), never the per-process `_CACHE`, because
+  `ramboq_api` runs multiple workers. Enforced in `execute()`, `_opp_live_check_mode_gates`
+  ([orders_place.py:1605](backend/api/routes/orders_place.py#L1605)) and the basket gate. A halted fire writes one
+  `action_halted` `AgentEvent`, no order and no broker call. HALT does not touch in-flight chases (no halt
+  reference in `chase.py`). Login never clears it (`reset_to_live_mode`, [execution.py:1486](backend/api/routes/execution.py#L1486)).
+- **Branch detection fails closed (S1, OD-3).** `resolve_deploy_branch()` ([utils.py:143](backend/shared/helpers/utils.py#L143))
+  cross-checks the committed YAML `deploy_branch` against `RAMBOQ_BRANCH` or the install root (`/opt/ramboq` = main,
+  `/opt/ramboq_dev` = dev). On disagreement: CRITICAL `[BRANCH-MISMATCH]`, stderr, and **raise** (refuse to boot).
+  Result is cached at import; `is_prod_branch()` ([utils.py:187](backend/shared/helpers/utils.py#L187)) reads it.
+- **Owned sessions (S14–S15, OD-8).** One CAS row `execution.active_session` ([execution.py:82](backend/api/routes/execution.py#L82)).
+  `acquire_mode_session()` ([:491](backend/api/routes/execution.py#L491)) runs `_cas_acquire()` under `_SESSION_LOCK`.
+  Conflict raises `ModeSessionConflict` ([:136](backend/api/routes/execution.py#L136)), mapped to HTTP 409. `force`
+  is admin-only. `release_mode_session()` ([:558](backend/api/routes/execution.py#L558)) is an exact-match CAS.
+  `release_stale_sessions_on_boot()` ([:656](backend/api/routes/execution.py#L656)) clears stale `sim`/`replay` rows
+  (in-memory drivers). The generic settings PATCH refuses the five owned keys ([settings.py:37](backend/api/routes/settings.py#L37)).
+- **Sim/replay refused on prod in code (S7, OD-5).** `SimDriver.assert_enabled()` ([sim/driver.py:144](backend/api/algo/sim/driver.py#L144))
+  and `ReplayDriver.start()` raise on prod before any cap is read. YAML caps are documentation.
+  `deploy.sh` one-shot override ([webhook/deploy.sh:172](webhook/deploy.sh#L172)).
+- **Session history (S22a/b).** `ModeSession` ([models.py:733](backend/api/models.py#L733), `mode_sessions`). Every
+  acquire inserts a row; release closes it with an `end_reason`. Replay-a-past-session uses `ModeSession.start_params`.
+- **Pulse non-live swap (S23, scope-limited).** `_resolve_auto_swap_mode()` ([positions.py:3961](backend/api/routes/positions.py#L3961))
+  swaps `GET /api/positions` to the paper or sim synthetic book on dev only. Shadow and replay do not swap. The
+  Pulse row builder skips the live-tick overlay under `nonLiveMode` ([pulseUnified.js:416](frontend/src/lib/data/pulseUnified.js#L416)).
+  The banner is `.mp-nonlive-banner` in `MarketPulse.svelte` ([:4805](frontend/src/lib/MarketPulse.svelte#L4805)).
+  **Known gap, open:** the swap is in `/api/positions`, so PositionStrip (NavStrip P slot), the derivatives page
+  and PerformancePage also receive the synthetic book with NO banner (none reads `non_live_mode`). Firm NAV
+  (`nav.py`, `_positions_snapshot()`) is a separate path and is unaffected.
+- **Backtest analytics (S26–S30).** All in [mode_session_summary.py](backend/api/algo/mode_session_summary.py),
+  `compute_session_summary()` ([:804](backend/api/algo/mode_session_summary.py#L804)). Win/loss/scratch counts, max
+  drawdown ([:448](backend/api/algo/mode_session_summary.py#L448)), `equity_curve` downsampled to
+  `_EQUITY_CURVE_MAX_POINTS = 300` ([:501](backend/api/algo/mode_session_summary.py#L501)) keeping per-bucket min/max.
+  `benchmark_curve` is an equal-weight buy-and-hold over involved symbols. Pre-first-tick contributes 0, no
+  interpolation, a symbol missing first or last price is excluded, scaled by the sum of first-fill `qty×price`.
+  Replay fill participation cap `_REPLAY_MAX_VOLUME_PARTICIPATION = 0.10` ([actions_sim.py:429](backend/api/algo/actions_sim.py#L429)).
+- **OD outcomes (plan text in `.claude/PLAN.md`).** OD-1 manual non-live tickets on prod rejected
+  ([orders_place.py:1983](backend/api/routes/orders_place.py#L1983)). OD-2 Test Fire on prod → `halt`. OD-3 refuse to
+  boot. OD-4(b) `paper_trading_mode` dev-only, `halt_live_trading` prod-only ([admin.py:1083](backend/api/routes/admin.py#L1083)).
+  OD-5 deploy.sh one-shot. OD-6 one-shot OPEN-row cancel migration, marker `task_markers.prod_live_only_migration_done`
+  ([paper.py:1435](backend/api/algo/paper.py#L1435)). **OD-7 open:** `webhook/ramboq_api.service:14` still
+  `--workers 2`. OD-8 force admin-only. OD-9 HALT covers new actions only.
+- Invariant: prod never writes an order for a non-live fire. Every surface shows one mode per fire, derived from
+  `_resolve_mode()`. A branch disagreement refuses to boot, never runs in the wrong mode. Sim and replay cannot
+  start on prod regardless of any DB flag.
+- Tests: `test_execution_mode.py`, `test_halt_live_trading_switch.py`, `test_prod_live_only.py`,
+  `test_branch_detection_second_signal.py`, `test_mode_session_ownership.py`, `test_sim_replay_prod_refusal.py`,
+  `test_mode_session_summary_sprint27..30.py`, `test_sim_positions_auto_swap_sprint23.py`,
+  `test_dev_order_mutation_lockdown.py`, `test_cmd_fire_od2_halt_label.py`, `test_admin_global_switches.py`.
+  Full history: CLAUDE_HISTORY.md.
+
 ## Things to Avoid
 
 - Don't mock broker API calls — `@for_all_accounts` and singleton behave differently

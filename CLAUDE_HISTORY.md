@@ -1097,6 +1097,46 @@ through two full re-enable cycles before this fix.
   one account, dated the last real completed trading session — never a weekend/holiday date, never
   touching any other account's snapshot, and never written twice for the same session.
 
+## 2026-12 — Execution-mode architecture rework (Sprints 1–31)
+
+A 31-sprint effort (plan: `.claude/PLAN.md`, revision 3, 2026-12-05). Goal: prod is LIVE or HALT
+only, every non-live mode is dev-only, the resolved mode is one source of truth for every alert,
+audit row and order display, and non-live sessions are owned. Designed and delivered one sprint per
+commit, each deployable on its own, `workshop` branch.
+
+- **Prerequisites (S1–S3).** Branch detection fails closed on install-path/YAML disagreement, and
+  refuses to boot (OD-3). Dev can no longer modify, cancel or kill live broker orders. Demo lost
+  simulator control and seed-live account codes are masked.
+- **HALT kill switch (S4–S6).** `execution.halt_live_trading`, read through the DB, not the cache.
+  Manual, basket and MCP placement honour HALT and SHADOW (closes the shadow P1, where a manual live
+  ticket could reach the broker). Paper and shadow removed from prod's mode set.
+- **Sim/replay refused on prod in code (S7).** Driver guards plus YAML and a `deploy.sh` one-shot
+  override. Prior flags were DB-overridable and the server merge kept stale `True` values.
+- **Dev shadow (S8).** Reachable from the navbar, agents and basket.
+- **Replay made real (S9–S13).** Replay alerts log-only. Sim and replay ticks stop draining the shared
+  log-feed cursor. Replay crash fixes, results populated, stop finalizes. Sim crash and
+  auto-complete run the full finalize path. Paper and replay fills never touch the strategy lot ledger.
+- **Owned sessions (S14–S15).** CAS row, 409 on conflict, admin force takeover (OD-8), boot cleanup,
+  settings-PATCH denylist, navbar ownership banner with separate Close and Restart controls.
+- **One mode identity (S16–S19).** Rich-alert tags, explicit-alert prefix, audit summary,
+  `AgentEvent.mode` column (D5) and Alerts-tab mode filter, and order-display vocabulary all derive
+  from `_resolve_mode()`.
+- **Promotion and history (S21–S22).** Agent dev-to-prod promotion via exportable CLI source.
+  Unified session history (`ModeSession`) with replay-a-past-session.
+- **Pulse non-live (S23).** `/api/positions` swaps to the paper or sim synthetic book on dev with a
+  non-live marker. Scope limited to the positions route (see CLAUDE.md Execution modes section).
+- **Replay fill realism (S26).** Replay fills use the quote source, with a 10% volume participation cap.
+- **Backtest analytics (S27–S30).** Shared `compute_session_summary()` for sim and replay: P&L and
+  fees, win/loss/scratch, max drawdown, downsampled equity curve, equal-weight buy-and-hold benchmark.
+- **RBAC parity (S31).** Frontend capability checks match the backend.
+- **Also in the range.** LICENSE added (S24). Stale-while-revalidate survives a cold start after tab
+  return (S25).
+
+Operator decisions (OD-1..OD-9) and their outcomes are recorded in
+[docs/specs/EXECUTION_MODES_SPEC.md](docs/specs/EXECUTION_MODES_SPEC.md) section 13. Open after this
+rework: OD-7 (`ramboq_api.service` still `--workers 2`) and the S23 Pulse swap's scope gap (the
+synthetic book also reaches PositionStrip, derivatives and Performance with no banner).
+
 ## 2026-11-02 — Execution mode resets to LIVE on admin/designated prod login
 
 **Execution mode resets to LIVE on admin/designated prod login (2026-11-02; commit `c7e66df7`)** — A
