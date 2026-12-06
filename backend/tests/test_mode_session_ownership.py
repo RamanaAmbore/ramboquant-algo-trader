@@ -492,6 +492,269 @@ class TestReleaseStaleSessionsOnBoot:
 
 
 # ---------------------------------------------------------------------------
+# G6 (audit iteration 2) — `release_stale_sessions_on_boot()` must also
+# reset `execution.dev_active` on a genuine release, mirroring the F3/P2-5
+# mechanism the two drivers' own natural-end paths already use.
+# ---------------------------------------------------------------------------
+
+class TestDevActiveResetOnBootStaleCleanup:
+    """Unit-level: the boot-time release choke point calls the shared
+    reset helper ONLY when `release_mode_session()` genuinely cleared
+    the lock — never on a no-op, and never for the pre-existing
+    "nothing to clean up" early-return paths this sprint deliberately
+    left untouched."""
+
+    async def test_boot_release_resets_dev_active_when_release_succeeds(self):
+        release_mock = AsyncMock(return_value=True)
+        restore_mock = AsyncMock()
+        session_mock = AsyncMock(return_value={
+            "mode": "sim", "owner": "alice", "owner_role": "admin",
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": "some-other-boot",
+        })
+        with patch("backend.api.routes.execution.current_mode_session", session_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await execmod.release_stale_sessions_on_boot()
+        release_mock.assert_awaited_once()
+        restore_mock.assert_awaited_once()
+        # The boot-time call site passes its own `reason=` so the
+        # persisted Setting.description never misleadingly claims a
+        # natural end happened for what was actually a crash/restart
+        # cleanup.
+        _, kwargs = restore_mock.call_args
+        assert "boot" in kwargs.get("reason", "")
+
+    async def test_boot_release_noop_does_not_reset_dev_active(self):
+        """`release_mode_session()` returning `False` (e.g. the row
+        changed between the boot-time read and the release's own
+        read-then-CAS — a genuine race, not the structurally-impossible
+        `boot_id == BOOT_ID` case covered separately below) must never
+        touch dev_active."""
+        release_mock = AsyncMock(return_value=False)
+        restore_mock = AsyncMock()
+        session_mock = AsyncMock(return_value={
+            "mode": "replay", "owner": "bob", "owner_role": "admin",
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": "some-other-boot",
+        })
+        with patch("backend.api.routes.execution.current_mode_session", session_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await execmod.release_stale_sessions_on_boot()
+        release_mock.assert_awaited_once()
+        restore_mock.assert_not_awaited()
+
+    async def test_boot_release_exception_does_not_reset_and_propagates(self):
+        """`release_mode_session()` itself never raises (per its own
+        docstring — "Never raises — returns False on any no-op/
+        failure"), but this proves the boot call site doesn't swallow a
+        genuinely unexpected exception from it either, and that such a
+        failure never reaches the reset helper."""
+        release_mock = AsyncMock(side_effect=RuntimeError("db boom"))
+        restore_mock = AsyncMock()
+        session_mock = AsyncMock(return_value={
+            "mode": "sim", "owner": "alice", "owner_role": "admin",
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": "some-other-boot",
+        })
+        with patch("backend.api.routes.execution.current_mode_session", session_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            with pytest.raises(RuntimeError):
+                await execmod.release_stale_sessions_on_boot()
+        restore_mock.assert_not_awaited()
+
+    async def test_paper_row_early_return_never_calls_release_or_restore(self):
+        """The pre-existing `mode not in ("sim", "replay")` early return
+        (a surviving paper/shadow row) must stay completely unaffected
+        by this fix — it returns before `release_mode_session()` is
+        ever called, so the new reset call is never reached either."""
+        release_mock = AsyncMock(return_value=True)
+        restore_mock = AsyncMock()
+        session_mock = AsyncMock(return_value={
+            "mode": "paper", "owner": "alice", "owner_role": "admin",
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": "some-other-boot",
+        })
+        with patch("backend.api.routes.execution.current_mode_session", session_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await execmod.release_stale_sessions_on_boot()
+        release_mock.assert_not_awaited()
+        restore_mock.assert_not_awaited()
+
+    async def test_own_boot_id_early_return_never_calls_release_or_restore(self):
+        """The pre-existing `boot_id == BOOT_ID` defensive no-op must
+        also stay unaffected — nothing was released, so nothing should
+        be restored."""
+        release_mock = AsyncMock(return_value=True)
+        restore_mock = AsyncMock()
+        session_mock = AsyncMock(return_value={
+            "mode": "sim", "owner": "alice", "owner_role": "admin",
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": execmod.BOOT_ID,
+        })
+        with patch("backend.api.routes.execution.current_mode_session", session_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await execmod.release_stale_sessions_on_boot()
+        release_mock.assert_not_awaited()
+        restore_mock.assert_not_awaited()
+
+    async def test_session_none_early_return_never_calls_release_or_restore(self):
+        """`session is None` (nothing to clean up at all) must also stay
+        unaffected."""
+        release_mock = AsyncMock(return_value=True)
+        restore_mock = AsyncMock()
+        session_mock = AsyncMock(return_value=None)
+        with patch("backend.api.routes.execution.current_mode_session", session_mock), \
+             patch("backend.api.routes.execution.release_mode_session", release_mock), \
+             patch("backend.api.routes.execution._restore_dev_active_after_session_end",
+                   restore_mock):
+            await execmod.release_stale_sessions_on_boot()
+        release_mock.assert_not_awaited()
+        restore_mock.assert_not_awaited()
+
+
+class TestDevActiveResetOnBootStaleCleanupIntegration:
+    """Integration-level: a REAL stale sim/replay row, cleared through
+    the REAL `release_mode_session()`/`current_mode_session()`/
+    `set_bool()`/`reload_cache()` chain — proving the actual persisted
+    `execution.dev_active` value (not just that the reset helper was
+    invoked) flips back to `false` after a boot-time cleanup, and that
+    the guard inside `_restore_dev_active_after_session_end()` still
+    protects a genuinely different new owner even when reached from
+    this new boot-time call site."""
+
+    async def test_stale_sim_row_cleared_on_boot_resets_dev_active_to_false(
+        self, session_factory,
+    ):
+        from backend.shared.helpers import settings as settings_mod
+
+        await _seed_row(session_factory, _occupied(mode="sim", boot_id="some-other-boot"))
+        async with session_factory() as s:
+            s.add(Setting(
+                category="execution", key="execution.dev_active",
+                value_type="bool", value="true", default_value="false",
+                description="",
+            ))
+            await s.commit()
+
+        with _patch_async_session(session_factory), \
+             patch.object(settings_mod, "_CACHE", {}):
+            await execmod.release_stale_sessions_on_boot()
+            assert settings_mod.get_bool("execution.dev_active", True) is False
+
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+    async def test_stale_replay_row_cleared_on_boot_resets_dev_active_to_false(
+        self, session_factory,
+    ):
+        from backend.shared.helpers import settings as settings_mod
+
+        await _seed_row(session_factory, _occupied(mode="replay", boot_id="some-other-boot"))
+        async with session_factory() as s:
+            s.add(Setting(
+                category="execution", key="execution.dev_active",
+                value_type="bool", value="true", default_value="false",
+                description="",
+            ))
+            await s.commit()
+
+        with _patch_async_session(session_factory), \
+             patch.object(settings_mod, "_CACHE", {}):
+            await execmod.release_stale_sessions_on_boot()
+            assert settings_mod.get_bool("execution.dev_active", True) is False
+
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+    async def test_paper_row_survives_boot_leaves_dev_active_untouched(
+        self, session_factory,
+    ):
+        """Regression companion to `TestReleaseStaleSessionsOnBoot.
+        test_paper_row_is_left_untouched` — proves the session row AND
+        `dev_active` both survive a boot cleanup for a legitimately
+        surviving paper/shadow row."""
+        from backend.shared.helpers import settings as settings_mod
+
+        raw = _occupied(mode="paper", boot_id="some-other-boot")
+        await _seed_row(session_factory, raw)
+        async with session_factory() as s:
+            s.add(Setting(
+                category="execution", key="execution.dev_active",
+                value_type="bool", value="true", default_value="false",
+                description="",
+            ))
+            await s.commit()
+
+        with _patch_async_session(session_factory), \
+             patch.object(settings_mod, "_CACHE", {}):
+            await execmod.release_stale_sessions_on_boot()
+            # Force a fresh read into the patched (empty) cache — the
+            # untouched-case assertion must prove the DB value itself
+            # survived, not merely that nothing populated the cache.
+            await settings_mod.reload_cache()
+            assert settings_mod.get_bool("execution.dev_active", False) is True
+
+        row = await _read_row(session_factory)
+        assert row.value == raw
+
+    async def test_race_with_new_owner_between_release_and_guard_leaves_dev_active_true(
+        self, session_factory,
+    ):
+        """Simulates the tiny-window race `_restore_dev_active_after_
+        session_end()`'s own guard exists for: by the time the guard
+        re-reads `current_mode_session()`, a DIFFERENT session has
+        already been acquired. `release_mode_session()` and the DB row
+        clear are REAL (the stale row genuinely gets released); only
+        `current_mode_session()` is mocked, so its first call (boot's
+        own top-level read) returns the real stale session and its
+        second call (the guard's re-check, reached only after the real
+        release already ran) returns a stand-in for a new owner —
+        proving the guard, not a boot-specific special case, is what
+        keeps this safe."""
+        from backend.shared.helpers import settings as settings_mod
+
+        await _seed_row(session_factory, _occupied(mode="sim", boot_id="some-other-boot"))
+        async with session_factory() as s:
+            s.add(Setting(
+                category="execution", key="execution.dev_active",
+                value_type="bool", value="true", default_value="false",
+                description="",
+            ))
+            await s.commit()
+
+        stale_session = {
+            "mode": "sim", "owner": "alice", "owner_role": "admin",
+            "started_at": "2026-01-01T00:00:00+00:00", "boot_id": "some-other-boot",
+        }
+        new_owner_session = {
+            "mode": "paper", "owner": "carol", "owner_role": "admin",
+            "started_at": "2026-01-02T00:00:00+00:00", "boot_id": execmod.BOOT_ID,
+        }
+        session_mock = AsyncMock(side_effect=[stale_session, new_owner_session])
+
+        with _patch_async_session(session_factory), \
+             patch.object(settings_mod, "_CACHE", {}), \
+             patch("backend.api.routes.execution.current_mode_session", session_mock):
+            await execmod.release_stale_sessions_on_boot()
+            # Force a fresh read into the patched (empty) cache — see
+            # the comment in the paper-row-survives test above.
+            await settings_mod.reload_cache()
+            # Guard fired (saw new_owner_session) — dev_active must be
+            # left exactly as it was, never reset.
+            assert settings_mod.get_bool("execution.dev_active", False) is True
+
+        # The real release still genuinely cleared the stale row —
+        # the race is only about the dev_active side effect.
+        row = await _read_row(session_factory)
+        assert row.value == ""
+
+
+# ---------------------------------------------------------------------------
 # Cross-driver mutual exclusion — SimDriver vs ReplayDriver
 # ---------------------------------------------------------------------------
 

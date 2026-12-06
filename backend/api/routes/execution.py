@@ -1050,14 +1050,16 @@ async def ensure_opposite_driver_stopped(
         raise RuntimeError(msg)
 
 
-async def _restore_dev_active_after_session_end() -> None:
-    """F3/P2-5 (audit iteration 1) — sim/replay natural-end helper,
-    called by `SimDriver._sd_release_own_session()` / `ReplayDriver.
-    _rd_release_own_session()` ONLY after their own `release_mode_
-    session()` call has genuinely, successfully cleared the system-wide
-    session lock (never on a no-op release — e.g. a forced takeover
-    already overwrote the row with a DIFFERENT session before this
-    driver's own release ran, in which case its release call is a
+async def _restore_dev_active_after_session_end(
+    reason: str = "sim/replay natural end (audit-1/F3/P2-5)",
+) -> None:
+    """F3/P2-5 (audit iteration 1) — sim/replay session-end helper.
+    Originally called ONLY by `SimDriver._sd_release_own_session()` /
+    `ReplayDriver._rd_release_own_session()` after their own `release_
+    mode_session()` call has genuinely, successfully cleared the
+    system-wide session lock (never on a no-op release — e.g. a forced
+    takeover already overwrote the row with a DIFFERENT session before
+    this driver's own release ran, in which case its release call is a
     harmless CAS no-op and touching `dev_active` here would incorrectly
     clear the flag the NEW session owner still needs; `_sm_apply_
     updates()` always applies the new owner's own `dev_active` value
@@ -1066,24 +1068,51 @@ async def _restore_dev_active_after_session_end() -> None:
     `shadow`/`sim`/`replay` branches for why the ordering always works
     out).
 
-    `execution.dev_active` is set TRUE by `_sm_apply_target()`'s `sim`/
-    `replay` branch purely as a side effect — "so SimDriver/ReplayDriver
-    writes flow through the same code paths the live engine uses" (see
-    that branch's own comment) — it is NOT itself a record of "paper/
-    shadow was explicitly chosen". Once the session that flag was set
-    for has genuinely ended with nothing else having acquired it
-    meanwhile, there is no remaining reason for the engine to stay "on":
-    leaving it `true` is exactly P2-5's bug — the navbar keeps showing
-    PAPER, `is_engine_idle()` (background.py's task gate) never goes
-    back to idle, and agents keep writing paper `AlgoOrder` rows for a
-    session that is actually empty.
+    G6 (audit iteration 2) — also called by `release_stale_sessions_on_
+    boot()` after it clears a stale `sim`/`replay` row left over from a
+    crashed/restarted process (see that function's own docstring). Same
+    guard, same reasoning: there is only ONE system-wide session row, so
+    if boot cleanup is clearing a `sim`/`replay` row there is, by
+    construction, no concurrently-active `paper`/`shadow` row for this
+    call to disturb — and `on_startup` finishes before Litestar serves
+    any request, so nothing can race in and re-acquire the lock between
+    the boot cleanup's own release and this function's own re-check
+    below. The `current_mode_session() is not None` guard still applies
+    unconditionally regardless of caller, so this is defense in depth,
+    not something boot-time needed a special case for.
+
+    `execution.dev_active` is set TRUE by `_sm_apply_target()`'s `paper`/
+    `shadow`/`sim`/`replay` branches purely as a side effect — "so
+    SimDriver/ReplayDriver writes flow through the same code paths the
+    live engine uses" (see those branches' own comments) — it is NOT
+    itself a record of "paper/shadow was explicitly chosen". Once the
+    session that flag was set for has genuinely ended with nothing else
+    having acquired it meanwhile, there is no remaining reason for the
+    engine to stay "on": leaving it `true` is exactly P2-5's bug — the
+    navbar keeps showing PAPER, `is_engine_idle()` (background.py's task
+    gate) never goes back to idle, and agents keep writing paper
+    `AlgoOrder` rows for a session that is actually empty. G6 closes the
+    same gap for the boot-time cleanup path: without this call, a stale
+    `sim`/`replay` row cleared on boot left `dev_active` stuck `true`
+    forever (until some unrelated later event happened to flip it),
+    because the prior fix only wired the two drivers' own NATURAL-end
+    paths, never the boot-time STALE-cleanup path.
+
+    `reason` (default: the original sim/replay natural-end wording) is
+    folded into the persisted `Setting.description` only — purely
+    cosmetic, never read back by any code path — so a boot-time caller
+    can pass a description that doesn't misleadingly claim a natural
+    end happened.
 
     Best-effort: never raises. Branch-agnostic rather than guarded by
-    `is_prod_branch()` — this path is only ever reached from a sim/
-    replay driver natural end, which prod can't produce in the first
-    place (`assert_enabled()`/`ReplayDriver.start()` already refuse
-    there), so a stray call on prod would just be a no-op write to a
-    flag prod's own `_get_current_mode()` never reads.
+    `is_prod_branch()` — every caller (sim/replay driver natural end,
+    and now boot-time stale-session cleanup) is itself already
+    unreachable on prod (`assert_enabled()`/`ReplayDriver.start()`
+    refuse there, and `release_stale_sessions_on_boot()`'s own `mode not
+    in ("sim", "replay")` early return means a stale row can only ever
+    be `sim`/`replay`, which prod cannot have produced), so a stray call
+    on prod would just be a no-op write to a flag prod's own `_get_
+    current_mode()` never reads.
     """
     try:
         if await current_mode_session() is not None:
@@ -1095,9 +1124,9 @@ async def _restore_dev_active_after_session_end() -> None:
         await set_bool(
             "execution.dev_active", False, category="execution",
             description=(
-                "Reset by sim/replay natural end (audit-1/F3/P2-5) — the "
-                "session that set this flag true has ended and the "
-                "system-wide session lock is free."
+                f"Reset by {reason} — the session that set this flag "
+                "true has ended and the system-wide session lock is "
+                "free."
             ),
         )
         await reload_cache()
@@ -1130,6 +1159,14 @@ async def release_stale_sessions_on_boot() -> None:
     rehydration exists for: a `sim`/`replay` session never survives a
     restart (cleared below), so only `paper`/`shadow` ever reaches this
     point with a session genuinely still open from before the restart.
+
+    G6 (audit iteration 2) — a genuine release below also resets
+    `execution.dev_active` via `_restore_dev_active_after_session_end()`,
+    mirroring `SimDriver`/`ReplayDriver`'s own natural-end release paths.
+    See that helper's own docstring for the full reasoning and why this
+    is always safe (there is only one session row, so clearing a stale
+    `sim`/`replay` row here can never coincide with a genuinely active
+    `paper`/`shadow` row needing the same flag).
     """
     session = await current_mode_session()
     if session is None:
@@ -1150,6 +1187,18 @@ async def release_stale_sessions_on_boot() -> None:
             f"[execution] cleared stale {mode!r} session from a previous "
             f"process on boot (owner={session.get('owner')!r}, "
             f"started={session.get('started_at')!r})"
+        )
+        # G6 (audit iteration 2) — mirrors `SimDriver._sd_release_own_
+        # session()` / `ReplayDriver._rd_release_own_session()`'s own
+        # "only on a genuine release" call of this same helper. Without
+        # this, `execution.dev_active` stayed stuck `true` forever after
+        # a crash/restart cleared a stale sim/replay row, because the
+        # prior fix (F3/P2-5) only wired the two drivers' own natural-end
+        # paths, never this boot-time stale-cleanup path. See that
+        # helper's own docstring for why this can never stomp a
+        # different, still-genuinely-active session.
+        await _restore_dev_active_after_session_end(
+            reason="a stale sim/replay session cleared on boot (audit-2/G6)",
         )
 
 # Navbar dropdown lists ONLY the persistent master-toggle modes
