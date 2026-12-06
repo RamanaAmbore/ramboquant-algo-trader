@@ -316,7 +316,13 @@
           <!-- Sprint 29 — win/loss/drawdown/fees stats + the completed
                run's equity curve. EquityCurve itself renders its own
                "No tick data recorded for this session." empty state
-               when `equity_curve` is `[]` — never a blank/broken SVG. -->
+               when `equity_curve` is `[]` — never a blank/broken SVG.
+               Sprint 30 — `benchmarkPoints` overlays the buy-and-hold
+               comparison when `benchmark_curve` is non-empty; `?? []`
+               (never `?? null`) matches `equity_curve`'s own
+               always-an-array contract, so EquityCurve's `points != null
+               && benchmarkPoints.length > 0` gate is the only thing
+               deciding whether the second line actually draws. -->
           <div class="sl-detail">
             <div class="sl-detail-stats">
               <div class="sl-stat">
@@ -348,7 +354,9 @@
                 </div>
               {/if}
             </div>
-            <EquityCurve points={s.summary.equity_curve ?? []} height={150} title="" />
+            <EquityCurve points={s.summary.equity_curve ?? []}
+                         benchmarkPoints={s.summary.benchmark_curve ?? []}
+                         height={150} title="" />
           </div>
         {/if}
       {/each}

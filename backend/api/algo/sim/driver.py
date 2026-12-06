@@ -638,9 +638,21 @@ class SimDriver:
         self._pnl_history: list[tuple[int, float]] = []
 
         # Per-symbol price history surfaced via /api/charts/price-history?mode=sim.
-        # `(ts_iso, ltp, bid, ask)` per tick. Capped per-symbol so memory stays
-        # bounded even on a long run; oldest entries fall off the deque.
+        # `(ts_iso, ltp, bid, ask, tick)` per tick. Capped per-symbol so memory
+        # stays bounded even on a long run; oldest entries fall off the deque.
+        # Sprint 30 — each entry also carries the sampling `tick` index (the
+        # SAME `self.tick_index` value `_sd_sample_pnl_history()` records for
+        # that same tick), so `_sd_benchmark_price_series()` can align its
+        # buy-and-hold benchmark exactly onto `_pnl_history`'s own tick grid.
         self._price_history: dict[str, deque] = {}
+        # Sprint 30 — per-symbol (tick, price) at the FIRST valid observation
+        # this run, kept forever (never evicted by `PRICE_HISTORY_LIMIT`) so
+        # a run longer than the 600-tick price-history window still anchors
+        # its buy-and-hold benchmark to the run's REAL opening price, not
+        # whichever entry happens to be oldest-surviving in the capped deque.
+        # See `_sd_benchmark_price_series()`'s own docstring for the residual
+        # this does NOT fix (an evicted middle of the series).
+        self._benchmark_first_price: dict[str, tuple[int, float]] = {}
 
         # Derivatives state — populated at seed time so options re-price
         # coherently off underlying moves. `_underlyings` maps underlying
@@ -1208,6 +1220,7 @@ class SimDriver:
                 positions_rows=self._positions_rows,
                 regime=self.iteration_regime,
                 pnl_history=self._pnl_history,
+                price_history=self._sd_benchmark_price_series(),
                 extra={"lifespan_exhausted_agents": list(
                     self._sim_alert_state.get('lifespan_exhausted_agents') or []
                 )},
@@ -1357,6 +1370,10 @@ class SimDriver:
             # panel keys on (mode, symbol) so a fresh start should look fresh.
             self._price_history.clear()
             self._underlying_history.clear()
+            # Sprint 30 — same reset cadence as `_price_history`/`_pnl_
+            # history`: a fresh run's benchmark must never anchor to a
+            # prior run's opening price.
+            self._benchmark_first_price.clear()
             # Detect derivatives in the seeded book, resolve each underlying's
             # spot, and calibrate per-option IV against current LTP. Done before
             # the run loop starts so the very first underlying_pct move re-prices
@@ -1961,6 +1978,7 @@ class SimDriver:
                 regime=self.iteration_regime,
                 total_fees=0.0,
                 pnl_history=self._pnl_history,
+                price_history=self._sd_benchmark_price_series(),
                 extra={"lifespan_exhausted_agents": list(
                     self._sim_alert_state.get('lifespan_exhausted_agents') or []
                 )},
@@ -2037,6 +2055,7 @@ class SimDriver:
                     positions_rows=self._positions_rows,
                     regime=self.iteration_regime,
                     pnl_history=self._pnl_history,
+                    price_history=self._sd_benchmark_price_series(),
                     extra={"lifespan_exhausted_agents": list(
                         self._sim_alert_state.get('lifespan_exhausted_agents') or []
                     )},
@@ -3237,7 +3256,23 @@ class SimDriver:
     # ── Price history ────────────────────────────────────────────────
 
     def _sd_capture_position_prices(self, ts: str) -> None:
-        """Append ltp/bid/ask for every position row to _price_history."""
+        """Append ltp/bid/ask for every position row to _price_history.
+
+        Sprint 30 — also stamps `"tick": self.tick_index` on each entry
+        (the SAME value `_sd_sample_pnl_history()` records for this
+        same tick, called right after this in `_apply_next_tick()`), so
+        `_sd_benchmark_price_series()` can align its buy-and-hold
+        benchmark exactly onto `_pnl_history`'s own tick grid — never
+        reconstructed from deque POSITION, which breaks the moment a
+        symbol's `ltp` is momentarily invalid (silently skipped below)
+        or the position stops being captured (closed/removed). Purely
+        additive — `charts.py`'s `price_history()` consumer only reads
+        `ts`/`ltp`/`bid`/`ask`, so the extra key is inert there.
+
+        Also records the FIRST valid price ever observed for a symbol
+        this run into `_benchmark_first_price` (never evicted by
+        `PRICE_HISTORY_LIMIT`) — see that dict's own `__init__` comment.
+        """
         for r in self._positions_rows:
             sym = str(r.get("tradingsymbol") or "")
             if not sym:
@@ -3245,15 +3280,19 @@ class SimDriver:
             ltp = r.get("last_price")
             if ltp is None or float(ltp) <= 0:
                 continue
+            ltp_f = float(ltp)
+            if sym not in self._benchmark_first_price:
+                self._benchmark_first_price[sym] = (self.tick_index, ltp_f)
             buf = self._price_history.get(sym)
             if buf is None:
                 buf = deque(maxlen=PRICE_HISTORY_LIMIT)
                 self._price_history[sym] = buf
             buf.append({
-                "ts":  ts,
-                "ltp": float(ltp),
-                "bid": float(r["bid"]) if r.get("bid") is not None else None,
-                "ask": float(r["ask"]) if r.get("ask") is not None else None,
+                "ts":   ts,
+                "ltp":  ltp_f,
+                "bid":  float(r["bid"]) if r.get("bid") is not None else None,
+                "ask":  float(r["ask"]) if r.get("ask") is not None else None,
+                "tick": self.tick_index,
             })
 
     def _sd_capture_underlying_prices(self, ts: str) -> None:
@@ -3306,6 +3345,41 @@ class SimDriver:
         names = {s for s, buf in self._price_history.items() if buf}
         names.update(s for s, buf in self._underlying_history.items() if buf)
         return sorted(names)
+
+    def _sd_benchmark_price_series(self) -> dict[str, list[tuple[int, float]]]:
+        """Sprint 30 — normalize `_price_history` into the plain
+        `{symbol: [(tick_index, price), ...]}` shape `compute_session_
+        summary()`'s buy-and-hold benchmark (`price_history=`) expects.
+
+        Only POSITION-level prices (`_price_history`), never
+        `_underlying_history` — the benchmark is buy-and-hold of the
+        actual TRADED instrument (the tradingsymbol an `AlgoOrder` row
+        is keyed on), never its underlying index.
+
+        Each entry's own stamped `"tick"` (added by `_sd_capture_
+        position_prices()`) is used directly — no positional
+        reconstruction. When `PRICE_HISTORY_LIMIT` has evicted a
+        symbol's true opening observation (a run longer than 600
+        ticks), `_benchmark_first_price`'s own, never-evicted record is
+        prepended so the benchmark's baseline price is always the
+        run's REAL first observation. This leaves a gap between that
+        prepended point and the deque's own oldest surviving entry —
+        `_build_benchmark_return_series()`'s forward-fill treats that
+        gap as a flat (unchanging) price, which understates any real
+        move inside it. Documented residual, not a full fix: the
+        evicted MIDDLE of a very long run's price history still isn't
+        anywhere in this series.
+        """
+        out: dict[str, list[tuple[int, float]]] = {}
+        for sym, buf in self._price_history.items():
+            series = [(int(d["tick"]), float(d["ltp"])) for d in buf if "tick" in d]
+            if not series:
+                continue
+            first = self._benchmark_first_price.get(sym)
+            if first is not None and series[0][0] != first[0]:
+                series = [first] + series
+            out[sym] = series
+        return out
 
     def underlying_for(self, symbol: str) -> str | None:
         """Return the underlying name for a contract, or None if `symbol`

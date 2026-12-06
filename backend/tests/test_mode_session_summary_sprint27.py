@@ -184,10 +184,13 @@ class TestComputeSessionSummarySimByteIdentical:
         # was passed, so `max_drawdown` is the documented `0.0` default.
         # Sprint 29 — `equity_curve` is likewise a legitimately NEW key,
         # downsampled from the same (absent) `pnl_history` → `[]`.
+        # Sprint 30 — `benchmark_curve` is likewise a legitimately NEW
+        # key; no `price_history` was passed, so it degrades to `[]`.
         expected.update({
             "win_count": 0, "loss_count": 0, "scratch_count": 0,
             "max_drawdown": 0.0,
             "equity_curve": [],
+            "benchmark_curve": [],
         })
 
         with _patch_async_session(session_factory):
@@ -228,6 +231,8 @@ class TestComputeSessionSummarySimByteIdentical:
         # order, so win/loss/scratch are all 0; no `pnl_history` passed,
         # so `max_drawdown` is the documented `0.0` default. Sprint 29 —
         # `equity_curve` downsamples that same absent `pnl_history` → `[]`.
+        # Sprint 30 — no `price_history` passed, so `benchmark_curve` is
+        # likewise `[]`.
         assert actual == {
             "tick_index": 7, "total_pnl_remaining": 100.0,
             "total_fees": 0.0, "net_pnl_remaining": 100.0,
@@ -235,6 +240,7 @@ class TestComputeSessionSummarySimByteIdentical:
             "win_count": 0, "loss_count": 0, "scratch_count": 0,
             "max_drawdown": 0.0,
             "equity_curve": [],
+            "benchmark_curve": [],
             "lifespan_exhausted_agents": [],
         }
 

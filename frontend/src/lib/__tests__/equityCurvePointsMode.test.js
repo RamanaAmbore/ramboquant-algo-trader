@@ -100,12 +100,21 @@ describe('EquityCurve.svelte — ticks path is untouched by the new `points` pro
 
 describe('EquityCurve.svelte — new `points` path', () => {
   it('defaults `points` to null so every existing caller is unaffected', () => {
-    expect(EQUITY_SRC).toMatch(/points\s*=\s*null\s*\}\s*=\s*\$props\(\)/);
+    // Sprint 30 — `benchmarkPoints` was added to the same destructure,
+    // after `points`, so the regex now allows (but doesn't require)
+    // trailing props before the closing `}`.
+    expect(EQUITY_SRC).toMatch(/points\s*=\s*null,?[^}]*\}\s*=\s*\$props\(\)/);
   });
 
   it('branches on `points != null` (never truthiness — `[]` must still select the points path)', () => {
-    expect(EQUITY_SRC).toContain('if (points != null) return indexXDomain(_ptSamples);');
-    expect(EQUITY_SRC).toContain('if (points != null) return valueYDomain(_ptSamples);');
+    // Sprint 30 — xDomain/yDomain gained a `_hasBenchmark` ternary
+    // (the "no benchmark" branch below is byte-identical to this
+    // test's own pre-Sprint-30 literal); linePath/filledArea are
+    // completely untouched by Sprint 30 (the benchmark gets its own,
+    // separate `benchLinePath` derived — see
+    // equityCurveBenchmarkOverlay.test.js).
+    expect(EQUITY_SRC).toContain(': indexXDomain(_ptSamples);');
+    expect(EQUITY_SRC).toContain(': valueYDomain(_ptSamples);');
     expect(EQUITY_SRC).toContain('if (points != null) return buildLinePath(_ptSamples, xOf, yOf);');
     expect(EQUITY_SRC).toContain('if (points != null) return buildFilledAreaPath(_ptSamples, xOf, yOf);');
   });

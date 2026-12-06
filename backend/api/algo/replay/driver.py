@@ -214,6 +214,7 @@ class ReplayDriver:
                 session_started_at=session_started_at,
                 tick_index=self.tick_index,
                 pnl_history=self._replay_pnl_history,
+                price_history=self._rd_benchmark_price_series(),
             )
         except Exception as e:
             logger.warning(f"[REPLAY] session summary computation failed: {e}")
@@ -659,6 +660,46 @@ class ReplayDriver:
             "low": candle.get("low"),
             "volume": candle.get("volume"),
         })
+
+    def _rd_benchmark_price_series(self) -> dict[str, list[tuple[int, float]]]:
+        """Sprint 30 — `{symbol: [(tick_index, close_price), ...]}` for
+        `compute_session_summary()`'s buy-and-hold benchmark
+        (`price_history=`), built from the REAL, uncapped `self.
+        _candles[sym]` list — NEVER the capped `self._price_history`
+        deque (`PRICE_HISTORY_LIMIT`), which can evict a long run's
+        early entries and silently shift the benchmark's "first price"
+        baseline forward in time.
+
+        Candle `i` is consumed at tick `i`: `_apply_next_tick()`
+        increments `self._candle_idx[sym]` exactly once per tick this
+        symbol had an unconsumed candle, starting from `0`, and
+        `self.tick_index` itself only advances AFTER `_apply_next_tick()`
+        returns (see `_run_loop()`) — so `self._candle_idx[sym]` is
+        exactly the count of candles genuinely replayed for `sym`, and
+        candle position == tick index with no reconstruction needed.
+        Walking only `range(self._candle_idx[sym])` (never the full
+        `len(candles)`) also means a run that stopped early (operator
+        stop, auto-stop) never includes a candle that was fetched up
+        front but never actually replayed.
+        """
+        out: dict[str, list[tuple[int, float]]] = {}
+        for sym, candles in self._candles.items():
+            consumed = min(self._candle_idx.get(sym, 0), len(candles))
+            series: list[tuple[int, float]] = []
+            for i in range(consumed):
+                close = candles[i].get("close")
+                if close is None:
+                    continue
+                try:
+                    price = float(close)
+                except (TypeError, ValueError):
+                    continue
+                if price <= 0:
+                    continue
+                series.append((i, price))
+            if series:
+                out[sym] = series
+        return out
 
     def _run_agent_cycle(self, current_candles: dict[str, dict], ts: str | None) -> None:
         """Build a synthetic context and run the agent engine."""
