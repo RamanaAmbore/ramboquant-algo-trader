@@ -108,7 +108,8 @@ class SimStartRequest(msgspec.Struct):
     # to re-emit the events at configurable speed.
     record_mode:     bool = False
     recording_label: Optional[str] = None
-    # Sprint 14 (D3) — admin-only override to take over the system-wide
+    # Sprint 14 (D3) — admin/designated-only (`execution._FORCE_ROLES`)
+    # override to take over the system-wide
     # sim/replay session lock from whoever currently holds it. Ignored
     # (treated as a normal conflict) for any caller whose resolved role
     # isn't "admin"/"designated" — see `start()`'s own resolution below.
@@ -453,7 +454,7 @@ class SimulatorController(Controller):
             raise HTTPException(
                 status_code=409,
                 detail=(f"{e.mode} session owned by {e.owner} since "
-                        f"{e.started_at}; stop it or pass force=true (admin)"),
+                        f"{e.started_at}; stop it or pass force=true (admin/designated)"),
             )
 
     @post("/start")
@@ -497,7 +498,7 @@ class SimulatorController(Controller):
             raise HTTPException(
                 status_code=409,
                 detail=(f"{e.mode} session owned by {e.owner} since "
-                        f"{e.started_at}; stop it or pass force=true (admin)"),
+                        f"{e.started_at}; stop it or pass force=true (admin/designated)"),
             )
 
     @post("/stop")
@@ -841,7 +842,7 @@ class SimulatorController(Controller):
             raise HTTPException(
                 status_code=409,
                 detail=(f"{e.mode} session owned by {e.owner} since "
-                        f"{e.started_at}; stop it or pass force=true (admin)"),
+                        f"{e.started_at}; stop it or pass force=true (admin/designated)"),
             )
 
     @get("/iterations")
@@ -932,7 +933,7 @@ class SimulatorController(Controller):
             raise HTTPException(
                 status_code=409,
                 detail=(f"{e.mode} session owned by {e.owner} since "
-                        f"{e.started_at}; stop it or pass force=true (admin)"),
+                        f"{e.started_at}; stop it or pass force=true (admin/designated)"),
             )
 
     @get("/orders/recent")

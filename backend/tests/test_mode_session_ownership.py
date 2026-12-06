@@ -796,13 +796,15 @@ class TestSetModePaperShadowAcquire:
 
         with _patch_async_session(session_factory), \
              _dev_branch_patches():
-            await set_mode_fn(controller, req, _fake_request(sub="alice", role="trader"))
+            # `.fn` bypasses admin_guard, so the caller role here is only the
+            # identity set_mode records. Use a role admin_guard really admits.
+            await set_mode_fn(controller, req, _fake_request(sub="alice", role="admin"))
 
         row = await _read_row(session_factory)
         stored = json.loads(row.value)
         assert stored["mode"] == "paper"
         assert stored["owner"] == "alice"
-        assert stored["owner_role"] == "trader"
+        assert stored["owner_role"] == "admin"
 
     async def test_set_mode_shadow_acquires_session_with_caller_identity(
         self, session_factory,
@@ -842,7 +844,7 @@ class TestSetModePaperShadowAcquire:
         with _patch_async_session(session_factory), \
              _dev_branch_patches():
             with pytest.raises(HTTPException) as exc_info:
-                await set_mode_fn(controller, req, _fake_request(sub="bob", role="trader"))
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
 
         assert exc_info.value.status_code == 409
         assert "shadow session owned by alice" in exc_info.value.detail
@@ -945,7 +947,7 @@ class TestSetModePaperShadowAcquire:
              patch("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev"), \
              patch("backend.api.routes.execution._stop_drivers", boom):
             with pytest.raises(RuntimeError, match="boom"):
-                await set_mode_fn(controller, req, _fake_request(sub="alice", role="trader"))
+                await set_mode_fn(controller, req, _fake_request(sub="alice", role="admin"))
 
         row = await _read_row(session_factory)
         assert row.value == raw, (
@@ -1299,7 +1301,7 @@ class TestSetModeSimReplayOwnershipBypassFix:
                  patch("backend.api.algo.replay.driver.get_replay_driver",
                        return_value=_inactive_mock_driver()):
                 # Must not raise.
-                await set_mode_fn(controller, req, _fake_request(sub="bob", role="trader"))
+                await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
 
             row = await _read_row(session_factory)
             # sim's own row is untouched (exclude="sim" protects it;
@@ -1338,7 +1340,7 @@ class TestUnifiedDomainPaperVsLiveSimReplayDriver:
                        return_value=_inactive_mock_driver()), \
                  patch("backend.api.algo.sim.driver.get_driver", return_value=sim):
                 with pytest.raises(HTTPException) as exc_info:
-                    await set_mode_fn(controller, req, _fake_request(sub="bob", role="trader"))
+                    await set_mode_fn(controller, req, _fake_request(sub="bob", role="admin"))
 
             assert exc_info.value.status_code == 409
             assert "sim session owned by alice" in exc_info.value.detail
@@ -1708,12 +1710,12 @@ class TestDevActiveFullNaturalEndSequence:
             controller = ExecutionController.__new__(ExecutionController)
             req = ExecutionModeRequest(mode="sim")
             set_mode_fn = ExecutionController.set_mode.fn
-            await set_mode_fn(controller, req, _fake_request(sub="alice", role="trader"))
+            await set_mode_fn(controller, req, _fake_request(sub="alice", role="admin"))
             assert settings_mod.get_bool("execution.dev_active", False) is True
 
             # Step 2 — a REAL acquire, mirroring SimDriver.start()'s own
             # `_sd_acquire_session_or_raise()`, under the same identity.
-            session = await acquire_mode_session("alice", "trader", "sim")
+            session = await acquire_mode_session("alice", "admin", "sim")
             sim._session_value = session["_raw_value"]
             sim.active = True
 
@@ -1772,12 +1774,12 @@ class TestDevActiveFullNaturalEndSequence:
             controller = ExecutionController.__new__(ExecutionController)
             req = ExecutionModeRequest(mode="replay")
             set_mode_fn = ExecutionController.set_mode.fn
-            await set_mode_fn(controller, req, _fake_request(sub="alice", role="trader"))
+            await set_mode_fn(controller, req, _fake_request(sub="alice", role="admin"))
             assert settings_mod.get_bool("execution.dev_active", False) is True
 
             # Step 2 — a REAL acquire, mirroring ReplayDriver.start()'s
             # own acquire call, under the same identity.
-            session = await acquire_mode_session("alice", "trader", "replay")
+            session = await acquire_mode_session("alice", "admin", "replay")
             replay._session_value = session["_raw_value"]
             replay.active = True
 

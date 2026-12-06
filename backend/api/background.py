@@ -3433,8 +3433,10 @@ async def _task_expiry_check() -> None:
     broker-touching daily check wants this time slot.
 
     SAFETY GATE — prod only. expiry.py → chase.py::_place_order calls
-    broker.place_order() directly with NO paper_trading_mode / branch
-    check, so without this gate dev would race prod to close the same
+    broker.place_order() (via chase_order(), which itself aborts on a
+    non-prod branch — chase.py:3713). This task-level gate additionally
+    stops a non-prod run from running the expiry close path at all.
+    Without it dev would race prod to close the same
     Kite-account positions tomorrow (both environments share
     secrets.yaml::kite_accounts). The bg-expiry task itself runs on
     both, but exits immediately on non-main branches.

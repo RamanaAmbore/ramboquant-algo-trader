@@ -67,7 +67,7 @@ async function authOnce(page) {
 }
 
 const CONFLICT_DETAIL =
-  'sim session owned by alice since 2026-12-05T09:14:32+05:30; stop it or pass force=true (admin)';
+  'sim session owned by alice since 2026-12-05T09:14:32+05:30; stop it or pass force=true (admin/designated)';
 
 /** Deterministic status — never depends on any other real session's
  *  live state on the shared dev sandbox. */

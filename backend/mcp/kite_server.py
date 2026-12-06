@@ -715,11 +715,15 @@ async def place_order(
     don't match what the operator typed when minting, the call
     returns 403 — change nothing, ask the operator to re-mint.
 
-    Mode resolution (server-side, cannot be overridden):
-      - dev branch: forces paper regardless of `mode`.
-      - prod + execution.paper_trading_mode=True: forces paper.
-      - prod + execution.paper_trading_mode=False + mode='live':
-        real Kite order via the existing chase engine.
+    Mode resolution (server-side, cannot be overridden; enforced by the
+    ticket pipeline this tool forwards to, not by this MCP wrapper):
+      - dev branch: mode='live' is refused (403). Any other mode
+        resolves to the active dev session: shadow when a shadow session
+        is on, otherwise paper.
+      - prod: any mode other than 'live' is refused (403). mode='live'
+        places a real Kite order via the existing chase engine only when
+        HALT (`execution.halt_live_trading`) is off; HALT refuses it.
+        `execution.paper_trading_mode` is not the prod gate.
     Default `mode='paper'` is intentional — the LLM should never
     ASK for live; the operator picks live by minting a token with
     mode='live'.
@@ -1405,8 +1409,9 @@ async def update_agent(
         cooldown_minutes, fire_at_time, description
     status / trade_mode / lifespan_* are silently dropped. The LLM
     cannot flip an agent active or live through update_agent — that's
-    what activate_agent is for, and even there mode='live' requires
-    the master execution.paper_trading_mode flag.
+    what activate_agent is for, and even there mode='live' is only a
+    per-agent setting: it fires live only on prod, only while HALT
+    (`execution.halt_live_trading`) is off, and never on dev.
 
     Recommended pattern:
       1. Propose the full diff as a JSON dict to the operator.

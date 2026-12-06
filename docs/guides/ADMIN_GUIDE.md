@@ -305,7 +305,7 @@ Only the navbar and `/admin/execution` toggle HALT. Do not edit `execution.halt_
 On dev, only one paper, shadow, sim or replay session can run at a time. The owner is shown in the
 navbar banner ("SIM running — started by X at HH:MM").
 
-- **409 "… session owned by X since HH:MM; stop it or pass force=true (admin)".** Another session
+- **409 "… session owned by X since HH:MM; stop it or pass force=true (admin/designated)".** Another session
   already holds the slot. Your start was refused and nothing changed.
 - **To proceed:** stop the owner's session (Close), or, if you are an admin and the owner is
   stale, tick **force** and retry. A forced takeover logs a WARNING naming both users.

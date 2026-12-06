@@ -1644,22 +1644,49 @@ read `shadow_mode`/`paper_trading_mode` on prod. The manual-ticket gate `_opp_li
   explicit-alert prefix and audit summary, `AgentEvent.mode` ([models.py:1684](backend/api/models.py#L1684),
   migration `_migrate_agent_events_mode`, [database.py:614](backend/api/database.py#L614)) and order pills all derive
   from `_resolve_mode()`. Never re-derive a mode in a second place.
-- **HALT (S4–S6, OD-9).** Flag `execution.halt_live_trading`. Read through `settings.get_bool_fresh()`
-  ([settings.py:1170](backend/shared/helpers/settings.py#L1170)), never the per-process `_CACHE`, because
-  `ramboq_api` runs multiple workers. Enforced in `execute()`, `_opp_live_check_mode_gates`
-  ([orders_place.py:1605](backend/api/routes/orders_place.py#L1605)) and the basket gate. A halted fire writes one
-  `action_halted` `AgentEvent`, no order and no broker call. HALT does not touch in-flight chases (no halt
-  reference in `chase.py`). Login never clears it (`reset_to_live_mode`, [execution.py:1486](backend/api/routes/execution.py#L1486)).
+- **HALT (S4–S6, OD-9; audit-1/F1/F6/F7).** Flag `execution.halt_live_trading`. Read through
+  `settings.get_bool_fresh()` ([settings.py:1170](backend/shared/helpers/settings.py#L1170)), never the
+  per-process `_CACHE` — `ramboq_api` runs `--workers 1` (OD-7 resolved, audit-1/F2), so this is defense in
+  depth for a hypothetical multi-worker future, not evidence of live cross-worker staleness today. Resolved
+  exactly once per dispatch event via `resolve_halt_once()` ([actions.py:1003](backend/api/algo/actions.py#L1003)),
+  shared between `execute()`'s own dispatch decision and the rich-alert mode tag via a per-entry memo
+  (audit-1/F7 — closes a race where the two could independently observe different values across a flag flip).
+  Enforced in `execute()`, `_opp_live_check_mode_gates` ([orders_place.py:1605](backend/api/routes/orders_place.py#L1605))
+  and the basket gate. A halted fire writes one `action_halted` `AgentEvent`, no order and no broker call. Also
+  enforced on a HELD order's auto-release and manual release (`release_held_order`/
+  `release_repeated_rejection_hold`, [order_release.py:356](backend/api/algo/order_release.py#L356) — audit-1/F1;
+  the row stays HELD and the auto-release sweep retries it every pass until HALT lifts), on a quantity-increasing
+  manual order modify (`_mo_refuse_halt_on_qty_increase`, [orders.py:1004](backend/api/routes/orders.py#L1004) —
+  audit-1/F6; a decrease or price-only modify is never gated), and on restart-time chase recovery
+  (`recover_live_chases()` defers every candidate row into `_HALT_DEFERRED_LIVE_CHASE_ROWS` instead of relaunching
+  it, [background.py:9609](backend/api/background.py#L9609) — audit-1/F1 Part B, per explicit operator decision;
+  a periodic retry sweep, `_recover_halt_deferred_live_chases_once()`, resumes a deferred row automatically once
+  HALT lifts). HALT does not stop an ALREADY-RUNNING chase loop (no halt reference inside `chase_order()`'s own
+  cancel-and-replace cycle, [chase.py:3713](backend/api/algo/chase.py#L3713) — OD-9's accepted boundary; use the
+  chase's own Kill path for that). Login never clears it (`reset_to_live_mode`,
+  [execution.py:1486](backend/api/routes/execution.py#L1486)).
 - **Branch detection fails closed (S1, OD-3).** `resolve_deploy_branch()` ([utils.py:143](backend/shared/helpers/utils.py#L143))
   cross-checks the committed YAML `deploy_branch` against `RAMBOQ_BRANCH` or the install root (`/opt/ramboq` = main,
   `/opt/ramboq_dev` = dev). On disagreement: CRITICAL `[BRANCH-MISMATCH]`, stderr, and **raise** (refuse to boot).
   Result is cached at import; `is_prod_branch()` ([utils.py:187](backend/shared/helpers/utils.py#L187)) reads it.
-- **Owned sessions (S14–S15, OD-8).** One CAS row `execution.active_session` ([execution.py:82](backend/api/routes/execution.py#L82)).
-  `acquire_mode_session()` ([:491](backend/api/routes/execution.py#L491)) runs `_cas_acquire()` under `_SESSION_LOCK`.
-  Conflict raises `ModeSessionConflict` ([:136](backend/api/routes/execution.py#L136)), mapped to HTTP 409. `force`
-  is admin-only. `release_mode_session()` ([:558](backend/api/routes/execution.py#L558)) is an exact-match CAS.
-  `release_stale_sessions_on_boot()` ([:656](backend/api/routes/execution.py#L656)) clears stale `sim`/`replay` rows
-  (in-memory drivers). The generic settings PATCH refuses the five owned keys ([settings.py:37](backend/api/routes/settings.py#L37)).
+- **Owned sessions (S14–S15, OD-8; audit-1/F3/F4).** One CAS row `execution.active_session`
+  ([execution.py:82](backend/api/routes/execution.py#L82)). `acquire_mode_session()`
+  ([:491](backend/api/routes/execution.py#L491)) runs `_cas_acquire()` under `_SESSION_LOCK`. Conflict raises
+  `ModeSessionConflict` ([:136](backend/api/routes/execution.py#L136)), mapped to HTTP 409. `force` is admin OR
+  designated (`execution._FORCE_ROLES = ("admin", "designated")`, [:91](backend/api/routes/execution.py#L91) — widened
+  in audit-1/F3 to match what `admin_guard` actually admits). A same-owner re-pick is never a conflict (identical
+  mode is a no-op; a mode switch logs and overwrites, `end_reason="same_owner_switch"`). Picking `idle`, or
+  picking `sim` while someone else's `replay` is running (or vice versa), now also requires `force` from a
+  `_FORCE_ROLES` caller before displacing someone else's session — `ensure_session_release_allowed()`/
+  `_ensure_opposite_driver_release_allowed()` ([:781](backend/api/routes/execution.py#L781),
+  [:827](backend/api/routes/execution.py#L827)) — previously these bypassed ownership entirely with no 409.
+  `PATCH /api/admin/global-switches`'s `paper_trading_mode` field reuses the same ownership check (it was
+  previously an un-gated second writer to this state). `release_mode_session()`
+  ([:558](backend/api/routes/execution.py#L558)) is an exact-match CAS. `release_stale_sessions_on_boot()`
+  ([:656](backend/api/routes/execution.py#L656)) clears stale `sim`/`replay` rows (in-memory drivers). The generic
+  settings PATCH refuses the five owned keys ([settings.py:37](backend/api/routes/settings.py#L37)). A sim/replay
+  run's natural end now also resets the stale `dev_active` flag at the driver's own release choke point
+  (audit-1/F3/P2-5) — previously the navbar could keep showing PAPER with no owned session after a run ended.
 - **Sim/replay refused on prod in code (S7, OD-5).** `SimDriver.assert_enabled()` ([sim/driver.py:144](backend/api/algo/sim/driver.py#L144))
   and `ReplayDriver.start()` raise on prod before any cap is read. YAML caps are documentation.
   `deploy.sh` one-shot override ([webhook/deploy.sh:172](webhook/deploy.sh#L172)).
@@ -1683,8 +1710,13 @@ read `shadow_mode`/`paper_trading_mode` on prod. The manual-ticket gate `_opp_li
   ([orders_place.py:1983](backend/api/routes/orders_place.py#L1983)). OD-2 Test Fire on prod → `halt`. OD-3 refuse to
   boot. OD-4(b) `paper_trading_mode` dev-only, `halt_live_trading` prod-only ([admin.py:1083](backend/api/routes/admin.py#L1083)).
   OD-5 deploy.sh one-shot. OD-6 one-shot OPEN-row cancel migration, marker `task_markers.prod_live_only_migration_done`
-  ([paper.py:1435](backend/api/algo/paper.py#L1435)). **OD-7 open:** `webhook/ramboq_api.service:14` still
-  `--workers 2`. OD-8 force admin-only. OD-9 HALT covers new actions only.
+  ([paper.py:1435](backend/api/algo/paper.py#L1435)). **OD-7 resolved (audit-1/F2):** the repo unit
+  `webhook/ramboq_api.service` says `--workers 1`, matching deployed reality. Multi-worker stays unsupported
+  without further work — no leader election on the background-task scheduler, `chase.py`'s kill-store is an
+  in-process dict, circuit-breaker counters are per-process. OD-8 force admin or designated
+  (`_FORCE_ROLES`, audit-1/F3). OD-9 HALT covers new broker actions, held-order release, quantity-increasing
+  modifies, and restart-time chase recovery (deferred while HALT is on, audit-1/F1); a running chase loop is
+  not stopped.
 - Invariant: prod never writes an order for a non-live fire. Every surface shows one mode per fire, derived from
   `_resolve_mode()`. A branch disagreement refuses to boot, never runs in the wrong mode. Sim and replay cannot
   start on prod regardless of any DB flag.

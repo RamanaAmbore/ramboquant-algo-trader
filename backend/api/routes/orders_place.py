@@ -1574,23 +1574,26 @@ async def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int
     the same `TicketOrderRequest`/ticket pipeline and therefore inherits
     every check here with no separate MCP-side gate needed.
 
-    Order of checks (most severe first), all scoped to `mode="live"`
-    on the PROD branch only (dev never reaches this function with
-    `is_prod_branch() is False` without already 403'ing above):
+    Only reached for a `mode="live"` request (the caller on the live
+    path). Order of checks, first refusal wins, all 403 except the
+    circuit breaker (423):
+      0. Branch — any non-prod branch (dev) refuses outright with 403
+         ("LIVE mode is disabled on non-prod branches"). Dev never
+         places a live order.
       1. HALT (`execution.halt_live_trading`) — the prod kill switch.
-         Read via `get_bool_fresh()`, NOT the cached `get_bool()` —
-         prod runs multiple worker processes and a kill switch flipped
-         on worker A must be honoured by worker B's very next request,
-         not only after that worker happens to restart (see
+         Read via `get_bool_fresh()`, NOT the cached `get_bool()`.
+         This is defense in depth for a hypothetical multi-worker
+         future; `ramboq_api` runs `--workers 1` today (see
          `get_bool_fresh`'s own docstring).
-      2. SHADOW (`execution.shadow_mode`) — closes a pre-existing P1:
-         `set_mode("shadow")` writes `paper_trading_mode=false`, so
-         without this check a `mode="live"` ticket submitted while
-         shadow is "on" would reach the real broker. Shadow is a
-         settings toggle an operator flips deliberately (not a
-         cross-process emergency kill switch), so the ordinary cached
-         `get_bool()` is sufficient here.
-      3. `execution.paper_trading_mode` — pre-existing check, unchanged.
+      2. SHADOW (`execution.shadow_mode`) — cached `get_bool()`. A
+         `mode="live"` ticket must not reach the broker while the
+         shadow setting is on, since `set_mode("shadow")` leaves
+         `paper_trading_mode` false.
+      3. `execution.paper_trading_mode` — cached `get_bool()`. Still
+         read here as a stale-row guard; the prod ticket path does not
+         otherwise consult it (see `execution.py` `_PROD_MODES`).
+      4. Circuit breaker — `_REJECTION_THRESHOLD` rejections per
+         (account, symbol, side, qty) in the last hour → 423.
     """
     from backend.api.routes.orders_helpers import (
         _REJECTION_THRESHOLD, _rejection_key, _rejection_count,

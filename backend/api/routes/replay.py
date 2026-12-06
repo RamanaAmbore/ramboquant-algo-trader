@@ -46,8 +46,9 @@ class ReplayStartRequest(msgspec.Struct):
     rate_ms: int = 100
     agent_ids: Optional[list[int]] = None
     spread_pct: float = 0.10
-    # Sprint 14 (D3) — admin-only override to take over the system-wide
-    # sim/replay session lock from whoever currently holds it.
+    # Sprint 14 (D3) — admin/designated-only (`execution._FORCE_ROLES`)
+    # override to take over the system-wide sim/replay session lock from
+    # whoever currently holds it.
     force: bool = False
 
 
@@ -122,7 +123,7 @@ class ReplayController(Controller):
             raise HTTPException(
                 status_code=409,
                 detail=(f"{e.mode} session owned by {e.owner} since "
-                        f"{e.started_at}; stop it or pass force=true (admin)"),
+                        f"{e.started_at}; stop it or pass force=true (admin/designated)"),
             )
 
     @post("/stop")

@@ -168,9 +168,9 @@ Prod has no owned non-live session because prod has no non-live mode (section 8)
 - **Login reset.** On admin or designated login, `reset_to_live_mode()`
   ([execution.py:1486](../../backend/api/routes/execution.py#L1486)) stops the drivers and clears the
   legacy `paper_trading_mode` and `shadow_mode` values. Per plan (D2), it never touches
-  `halt_live_trading`. A dedicated regression test for that was planned
-  (`test_login_reset_leaves_halt_live_trading_untouched`); a grep found no such test name in
-  `backend/tests/`, so the guarantee is currently unverified by a named test.
+  `halt_live_trading`. This is pinned by
+  `backend/tests/test_auth_login_reset_to_live.py::test_admin_login_on_prod_leaves_halt_live_trading_untouched`
+  ([test_auth_login_reset_to_live.py:195](../../backend/tests/test_auth_login_reset_to_live.py#L195)).
 - **One-shot prod migration (OD-6, as built).** `run_prod_live_only_migration()`
   ([paper.py:1435](../../backend/api/algo/paper.py#L1435)) is guarded by
   `task_markers.prod_live_only_migration_done`. It cancels OPEN non-live `AlgoOrder` rows with
@@ -233,7 +233,9 @@ that engine's synthetic book instead of the broker book.
   returns `None` on prod before reading any session. It returns `paper` or `sim` only. `shadow` and
   `replay` resolve to `None` because they have no synthetic book.
 - **Response marker.** The swapped response carries `non_live_mode` (`"paper"` or `"sim"`).
-  Explicit `?mode=paper` and `?mode=both` paths never set it.
+  An explicit `?mode=paper` response sets `non_live_mode="paper"` too, since every row in it is
+  synthetic ([positions.py](../../backend/api/routes/positions.py), paper-only fast path). An explicit
+  `?mode=both` response never sets it, because it mixes live and paper rows.
 - **Frontend, Pulse only.** `MarketPulse.svelte` reads `non_live_mode` from the Pulse positions
   store meta (`positionsNonLiveMode`, [MarketPulse.svelte:209](../../frontend/src/lib/MarketPulse.svelte#L209)).
   The Pulse row builder skips the live-tick overlay and stamps `row._nonLiveMode`
@@ -337,8 +339,8 @@ code or tests confirmed the behaviour in this pass.
 | OD-5 | deploy.sh one-shot override of sim/replay caps | **Implemented** one-shot override; `cap_in_prod.shadow` removed | [deploy.sh:172-190](../../webhook/deploy.sh#L172), [backend_config.yaml:44-54](../../backend/config/backend_config.yaml#L44); verified |
 | OD-6 | Stray non-live OPEN rows on prod | **Implemented** one-shot cancel, marker-guarded | [paper.py:1435](../../backend/api/algo/paper.py#L1435) (`prod_live_only_migration_done`); verified |
 | OD-7 | `ramboq_api.service` `--workers 2` vs memory `--workers 1` | **Resolved.** Repo unit now says `--workers 1`, matching deployed reality. D1's read-through is correct at any worker count, but the background-task scheduler (no leader election), `chase.py`'s kill-store (in-process dict) and the circuit-breaker counters (per-process) are NOT — multi-worker remains unsupported without further work | [webhook/ramboq_api.service:14](../../webhook/ramboq_api.service#L14); verified (unit text) |
-| OD-8 | Force takeover: admin only or admin plus designated | **Admin only** | [execution.py:498](../../backend/api/routes/execution.py#L498); verified |
-| OD-9 | HALT scope: new actions only or also kill open chases | **New actions only.** In-flight chases unchanged | No halt reference in `chase.py`; verified by absence |
+| OD-8 | Force takeover: admin only or admin plus designated | **Admin or designated** (`_FORCE_ROLES`, widened audit-1/F3 to match what `admin_guard` admits) | [execution.py:91](../../backend/api/routes/execution.py#L91); verified |
+| OD-9 | HALT scope: new actions only or also kill open chases | **New broker actions, held-order release, quantity-increasing manual modifies (audit-1/F1, F6), and restart-time live-chase recovery.** `recover_live_chases()` defers an OPEN live chase while HALT is on and retries it on a 30s sweep once HALT lifts (audit-1/F1 Part B, [background.py:9611](../../backend/api/background.py#L9611)). An already-running chase's loop is not stopped by HALT (no halt reference in `chase.py`) | No halt reference in `chase.py`'s live loop; verified by absence |
 
 Items marked "verified" were confirmed in source.
 

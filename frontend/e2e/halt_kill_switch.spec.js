@@ -36,7 +36,11 @@ function mockExecutionMode(/** @type {import('@playwright/test').Page} */ page) 
   /** @type {{ mode: string } | null} */
   const posted = { body: null };
 
-  const allowed_modes = ['paper', 'live', 'shadow', 'sim', 'replay', 'halt'];
+  // Real prod shape — `execution.py` `_PROD_MODES = ["live", "halt"]`.
+  // Prod is live-only: paper/shadow/sim/replay are dev-only and must never
+  // appear in a branch:'main' response, or this spec would not exercise the
+  // real prod dropdown it is testing HALT against.
+  const allowed_modes = ['live', 'halt'];
 
   page.route('**/api/admin/execution/mode', async (route) => {
     const req = route.request();
@@ -138,7 +142,9 @@ test.describe('HALT kill switch (Sprint 4, D1) — mocked prod branch', () => {
     await expect(modal).not.toBeVisible({ timeout: TIMEOUT });
 
     await waitForModeBadge(page, 'halt');
-    expect(posted.body).toEqual({ mode: 'halt' });
+    // api.js always sends a `force` field (S15, owned sessions) — match on
+    // the fields this test actually cares about, not the full body shape.
+    expect(posted.body).toMatchObject({ mode: 'halt' });
 
     // The toggle disables once already halted — the only way out is LIVE.
     const haltBtn = page.locator('button.algo-halt-toggle').first();

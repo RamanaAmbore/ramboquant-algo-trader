@@ -35,8 +35,8 @@ logger = get_logger(__name__)
 #  Sprint 14 (D3) — system-wide sim/replay session ownership
 # ═════════════════════════════════════════════════════════════════════════
 #
-# Only ONE non-live session (sim OR replay) may be active system-wide at a
-# time. Backed by the `execution.active_session` settings row (seeded "" =
+# Only ONE non-live session (sim, replay, paper or shadow) may be active
+# system-wide at a time. Backed by the `execution.active_session` settings row (seeded "" =
 # free in `backend/shared/helpers/settings.py:_seed_execution_flags`).
 # Occupied value is a JSON blob: {mode, owner, owner_role, started_at,
 # boot_id}.
@@ -57,7 +57,8 @@ logger = get_logger(__name__)
 # ever one non-live session active system-wide, never a separate
 # paper-or-shadow slot alongside a separate sim-or-replay slot. This
 # matches the module-level framing two paragraphs up ("Only ONE non-live
-# session ... may be active system-wide at a time") and
+# session ... may be active system-wide at a time", covering all four
+# modes) and
 # `release_stale_sessions_on_boot()`'s own pre-existing comment, which
 # already described a `paper`/`shadow` row living in this exact row
 # (just not yet written there before this sprint).
@@ -590,7 +591,9 @@ async def acquire_mode_session(
     user: "str | None", role: "str | None", mode: str, *, force: bool = False,
     params: "dict | None" = None,
 ) -> dict:
-    """Acquire the system-wide sim/replay session lock for `mode`.
+    """Acquire the system-wide non-live session lock for `mode`
+    (sim, replay, paper or shadow — one shared `execution.active_session`
+    row covers all four).
 
     Raises `ModeSessionConflict` when already held by someone else,
     unless `force=True` AND `role in _FORCE_ROLES` (`admin`/
@@ -662,7 +665,8 @@ async def release_mode_session(
     expected_value: "str | None" = None, end_reason: str = "released",
     summary: "dict | None" = None,
 ) -> bool:
-    """Release the system-wide sim/replay session lock.
+    """Release the system-wide non-live session lock (sim, replay, paper
+    or shadow).
 
     Never raises — returns False on any no-op/failure, True on an actual
     release.
@@ -985,8 +989,9 @@ async def release_stale_sessions_on_boot() -> None:
 # setting via setExecutionMode; driver-active modes (sim/replay)
 # don't toggle a setting — clicking them navigates to
 # /admin/execution?mode=<slug> where the operator starts the driver.
-# Dev branch forces paper for the LIVE pick (clicking it would be a
-# silent no-op), so LIVE stays excluded from the dev list. Sprint 8 —
+# Dev never resolves to live (`_get_current_mode`'s dev branch returns only
+# idle/paper/shadow/sim/replay), so LIVE stays excluded from the dev list —
+# picking it there would be a silent no-op. Sprint 8 —
 # SHADOW moves the other way: it used to be prod-only (a real broker
 # margin-check call with no fill/position tracked); now that prod is
 # live-only (Sprint 6/7), SHADOW's only reachable home is dev, where
@@ -1458,13 +1463,15 @@ class ExecutionController(Controller):
         live   → paper_trading_mode=False, shadow_mode=False, halt_live_trading=False
                  (prod only; also runs reset_to_live_mode())
         halt   → halt_live_trading=True                        (prod only, Sprint 4/D1)
-        sim    → start sim driver if not running              (dev only)
-        replay → start replay driver if not running           (both)
+        sim    → validates reachability only; never starts a driver (dev only)
+        replay → validates reachability only; never starts a driver
+                 (dev only — prod refuses replay in code)
 
-        For sim/replay the caller is expected to configure the driver
-        separately via /api/simulator/start or /api/replay/start. The
-        POST here only validates the mode is reachable and returns the
-        resulting state.
+        `set_mode()` never starts a sim or replay driver. For sim/replay
+        the caller starts the driver separately via /api/simulator/start
+        or /api/replay/start, which own the session acquire. The POST here
+        only validates the mode is reachable, applies the target's own
+        release/stop side effects, and returns the resulting state.
 
         Sprint 15 (D3 follow-on) — `paper`/`shadow` now acquire the SAME
         system-wide `execution.active_session` lock Sprint 14 built for

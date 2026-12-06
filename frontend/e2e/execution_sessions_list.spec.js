@@ -346,7 +346,7 @@ test.describe('Replay this session (Sprint 22b)', () => {
         status: 409, contentType: 'application/json',
         body: JSON.stringify({
           detail: 'sim session owned by zoe since 2026-12-01T09:00:00+05:30; '
-            + 'stop it or pass force=true (admin)',
+            + 'stop it or pass force=true (admin/designated)',
         }),
       });
     });

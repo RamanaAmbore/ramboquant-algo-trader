@@ -90,9 +90,10 @@ class AgentInfo(msgspec.Struct):
     # Phase 22 — free-form tags + IST blackout windows.
     tags:                 list       = msgspec.field(default_factory=list)
     blackout_windows:     list       = msgspec.field(default_factory=list)
-    # Per-agent trade routing — 'paper' or 'live'. Resolved by
-    # actions._resolve_mode AFTER dev/shadow gates and the master
-    # execution.paper_trading_mode kill-switch.
+    # Per-agent trade routing — 'paper' or 'live'. Consulted by
+    # actions._resolve_mode. On prod only `trade_mode == 'live'` can
+    # resolve to live, and only with HALT off and no force_paper; on dev
+    # it is ignored (dev resolves to shadow or paper from the session).
     trade_mode:           str        = "paper"
     # 'cycle' (ordinary metric-threshold agent, evaluated every engine
     # tick) or 'event' (matches each new log record — see
@@ -1028,10 +1029,11 @@ async def _cmd_fire_mode_label(agent, ctx: dict) -> str:
     Fire, rendered as `_cmd_fire`'s own output label. Reads the REAL
     resolved mode (never a hardcoded string), so the message is
     accurate on both branches:
-      - dev: `_resolve_mode()`'s dev branch always returns `"paper"`
-        for a broker action, unconditionally — unaffected by
-        `force_paper` or anything else. `_cmd_fire`'s Test Fire still
-        reports "(paper)" there, same as before this sprint.
+      - dev: `_resolve_mode()`'s dev branch returns `"paper"` when
+        `force_paper` is set (Test Fire always does), otherwise
+        `"shadow"` when `execution.shadow_mode` is on, otherwise
+        `"paper"`. So a Test Fire reports "(paper)" on dev, and a normal
+        fire reports the active dev session's own mode.
       - prod: `ctx["force_paper"]` (set by `_cmd_fire` itself, always
         `True`) is now an explicit reason `_resolve_mode()` maps to
         `"halt"` (OD-2) — never the old `"paper"`, which no longer

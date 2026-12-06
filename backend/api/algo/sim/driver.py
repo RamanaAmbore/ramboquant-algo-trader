@@ -1303,7 +1303,8 @@ class SimDriver:
         session-ownership lock before mutating any state, raising
         `ModeSessionConflict` (propagated as-is; the route layer maps it
         to HTTP 409) when another sim/replay session is already active,
-        unless `force=True` and `role == "admin"`.
+        unless `force=True` and `role in execution._FORCE_ROLES`
+        (`admin` or `designated`).
 
         `_session_held=True` is for `_iteration_scheduler()`'s own
         per-iteration calls ONLY — `start_run()` acquires the session

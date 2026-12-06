@@ -261,7 +261,7 @@ class ReplayDriver:
         session-ownership lock before mutating any state, raising
         `ModeSessionConflict` (propagated as-is) when another sim/replay
         session is already active, unless `force=True` and
-        `role == "admin"`.
+        `role in execution._FORCE_ROLES` (`admin` or `designated`).
         """
         from backend.shared.helpers.utils import is_enabled, is_prod_branch
 

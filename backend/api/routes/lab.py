@@ -1621,9 +1621,11 @@ class McpController(Controller):
         from /confirm-token. The MCP place_order tool calls this. Every
         call (success or failure) is recorded in the mcp_audit table.
 
-        Mode resolution: dev branch forces paper regardless of `mode`;
-        on prod, mode='live' goes live only when execution.paper_trading_mode
-        is False (matches the existing /api/orders/ticket gate)."""
+        Mode resolution is delegated to the ticket pipeline
+        (`/api/orders/ticket`, `orders_place.py`): on dev, mode='live' is
+        refused and other modes resolve to the active dev session (shadow
+        or paper); on prod, non-live modes are refused and mode='live'
+        places a real order only while HALT is off."""
         # Compute purpose hash from the LLM's payload first — the
         # validator checks this against the token's stored hash.
         acct, sym, side, qty, order_type, mode = _res_normalize_place_inputs(data)

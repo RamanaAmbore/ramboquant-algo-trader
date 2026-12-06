@@ -1403,11 +1403,13 @@ class Agent(Base):
     # ZONE handling; engine parses "HH:MM" at evaluation time.
     fire_at_time: Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
 
-    # Per-agent trade routing — paper / live. Per-agent override
-    # consulted by actions._resolve_mode AFTER the dev / shadow gates;
-    # default seeded from execution.default_agent_trade_mode at create
-    # time. Keeps the master execution.paper_trading_mode kill-switch
-    # working as a global "force paper" override.
+    # Per-agent trade routing — paper / live. Consulted by
+    # actions._resolve_mode. Prod precedence: HALT > force_paper >
+    # trade_mode (live only when trade_mode == 'live', HALT off, no
+    # force_paper). Dev ignores it: dev resolves to shadow or paper from
+    # the active session. Default seeded from
+    # execution.default_agent_trade_mode at create time. The
+    # execution.paper_trading_mode flag is not read by _resolve_mode.
     trade_mode: Mapped[str]      = mapped_column(String(8), nullable=False, default="paper")
 
     # ── Sprint 3 (auto-close-short-option plan) — generic per-agent
