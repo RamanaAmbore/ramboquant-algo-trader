@@ -121,8 +121,11 @@ def _resolve_mode(_action_type: str, agent, context: dict) -> str:
     broker margin-check call, same "bypasses gates, never touches Kite"
     guarantee the prod branch already gives it. Then
     `execution.shadow_mode` (a cached `get_bool()` read — dev runs
-    `--workers 1`, so there is no cross-worker staleness concern here
-    the way `execution.halt_live_trading` has on prod; see
+    `--workers 1`, same as prod, so there is no cross-worker staleness
+    in practice on either branch today; `execution.halt_live_trading`'s
+    own `get_bool_fresh()` read-through on the prod side is defense in
+    depth for a hypothetical multi-worker future, not evidence prod
+    currently runs more than one worker — see
     `execution.py:_get_current_mode`'s own comment on this). Anything
     else falls through to "paper", unchanged from before this sprint.
     """
@@ -999,16 +1002,21 @@ async def execute(agent, actions: list, context: dict):
     context["agent_name"] = getattr(agent, "name", None)
     # Sprint 4 (D1) — read the prod kill switch exactly ONCE per
     # execute() call (never once per action inside the loop below), via
-    # the read-through `get_bool_fresh()` so a flag flip made on a
-    # sibling `ramboq_api.service --workers 2` process is visible
+    # the read-through `get_bool_fresh()` so a flag flip is visible
     # immediately rather than only after THIS process's settings cache
-    # happens to reload. `_resolve_mode()` stays sync and reads this
-    # context key — see its own docstring. Dev is skipped entirely (no
-    # DB round-trip): dev's `_resolve_mode()` returns "paper" or "shadow"
-    # (Sprint 8) before the halt check is ever reached — that check sits
-    # on the prod-only side of the `is_prod_branch()` split inside
-    # `_resolve_mode()` — so the flag would never be consulted there
-    # anyway.
+    # happens to reload. This system requires exactly one API worker
+    # process (`ramboq_api.service` runs `--workers 1`); the
+    # read-through here is deliberately safe at any worker count
+    # regardless, but the background-task scheduler (no leader
+    # election), `chase.py`'s in-process kill-store and the
+    # per-process circuit-breaker counters are NOT — multi-worker
+    # remains unsupported without further work. `_resolve_mode()` stays
+    # sync and reads this context key — see its own docstring. Dev is
+    # skipped entirely (no DB round-trip): dev's `_resolve_mode()`
+    # returns "paper" or "shadow" (Sprint 8) before the halt check is
+    # ever reached — that check sits on the prod-only side of the
+    # `is_prod_branch()` split inside `_resolve_mode()` — so the flag
+    # would never be consulted there anyway.
     from backend.shared.helpers.utils import is_prod_branch
     if is_prod_branch():
         from backend.shared.helpers.settings import get_bool_fresh

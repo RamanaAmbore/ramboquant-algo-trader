@@ -79,13 +79,20 @@ them re-derives the mode.
   owned by `/api/admin/execution/mode`; direct PATCH is refused (section 5).
 - **Read-through, not cached.** `settings.get_bool_fresh(key, default)`
   ([settings.py:1170](../../backend/shared/helpers/settings.py#L1170)) issues a single-key SELECT.
-  `_CACHE` is per-process, and `ramboq_api` runs more than one worker, so a cached read could keep
-  live orders flowing after HALT was set on another worker. Safety-critical reads use the fresh
-  read: the agent `execute()` path, the manual ticket gate (`_opp_live_check_mode_gates`,
-  [orders_place.py:1605](../../backend/api/routes/orders_place.py#L1605)) and the basket gate.
+  `_CACHE` is per-process; `ramboq_api.service` runs `--workers 1` today, the one supported
+  configuration (see OD-7 in §13 below), so there is no live cross-worker staleness in practice —
+  but this read-through is deliberately safe at any worker count anyway, as defense in depth.
+  Safety-critical reads use the fresh read: the agent `execute()` path, the manual ticket gate
+  (`_opp_live_check_mode_gates`, [orders_place.py:1605](../../backend/api/routes/orders_place.py#L1605))
+  and the basket gate. This read-through's own safety does not extend system-wide: the
+  background-task scheduler has no leader election, `chase.py`'s kill-store is an in-process dict,
+  and circuit-breaker counters are per-process — multi-worker remains unsupported without further
+  work.
 - **Display read is cached.** `_get_current_mode()` and `GET /mode` use `get_bool()`
-  ([execution.py:891](../../backend/api/routes/execution.py#L891)). A stale navbar chip is a cosmetic
-  lag; the gates above are the enforcement.
+  ([execution.py:891](../../backend/api/routes/execution.py#L891)). Under today's single-worker
+  deployment this cache is never actually stale (the one process that writes is the one that reads);
+  the cached read is kept as defense in depth for a hypothetical multi-worker future — the
+  safety-critical gates above never rely on it.
 - **Outcome.** A fire that resolves to `halt` writes no `AlgoOrder`, makes no broker call and does
   not fall through to the paper writer. It writes one `action_halted` `AgentEvent` (visible on the
   Agents events tab and in the Alerts tab under `halt`).
@@ -329,11 +336,11 @@ code or tests confirmed the behaviour in this pass.
 | OD-4 | Global-switches `paper_trading_mode` | **(b)**: `paper_trading_mode` dev-only, new `halt_live_trading` prod-only, each refused on the wrong branch | [admin.py:1083](../../backend/api/routes/admin.py#L1083), [:1195](../../backend/api/routes/admin.py#L1195); tests `test_admin_global_switches.py`; verified |
 | OD-5 | deploy.sh one-shot override of sim/replay caps | **Implemented** one-shot override; `cap_in_prod.shadow` removed | [deploy.sh:172-190](../../webhook/deploy.sh#L172), [backend_config.yaml:44-54](../../backend/config/backend_config.yaml#L44); verified |
 | OD-6 | Stray non-live OPEN rows on prod | **Implemented** one-shot cancel, marker-guarded | [paper.py:1435](../../backend/api/algo/paper.py#L1435) (`prod_live_only_migration_done`); verified |
-| OD-7 | `ramboq_api.service` `--workers 2` vs memory `--workers 1` | **Unresolved.** Repo unit still says `--workers 2`. D1 read-through makes HALT correct at any worker count | [webhook/ramboq_api.service:14](../../webhook/ramboq_api.service#L14); verified (unit text) |
+| OD-7 | `ramboq_api.service` `--workers 2` vs memory `--workers 1` | **Resolved.** Repo unit now says `--workers 1`, matching deployed reality. D1's read-through is correct at any worker count, but the background-task scheduler (no leader election), `chase.py`'s kill-store (in-process dict) and the circuit-breaker counters (per-process) are NOT — multi-worker remains unsupported without further work | [webhook/ramboq_api.service:14](../../webhook/ramboq_api.service#L14); verified (unit text) |
 | OD-8 | Force takeover: admin only or admin plus designated | **Admin only** | [execution.py:498](../../backend/api/routes/execution.py#L498); verified |
 | OD-9 | HALT scope: new actions only or also kill open chases | **New actions only.** In-flight chases unchanged | No halt reference in `chase.py`; verified by absence |
 
-Items marked "verified" were confirmed in source. OD-7 stays open and needs an operator decision.
+Items marked "verified" were confirmed in source.
 
 ---
 

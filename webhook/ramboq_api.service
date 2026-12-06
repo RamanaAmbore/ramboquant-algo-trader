@@ -11,7 +11,7 @@ ExecStart=/bin/bash -c 'source /opt/ramboq/venv/bin/activate && \
   uvicorn backend.api.app:app \
     --host 0.0.0.0 \
     --port 8000 \
-    --workers 2 \
+    --workers 1 \
     --log-level warning \
     2>&1 | tee -a /opt/ramboq/.log/api_error_file'
 Restart=always

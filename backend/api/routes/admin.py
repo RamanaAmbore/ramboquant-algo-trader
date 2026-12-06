@@ -1243,11 +1243,17 @@ async def _gs_collect_halt_live_trading_change(
     """`execution.halt_live_trading` change for PATCH
     /api/admin/global-switches. Read-through (`get_bool_fresh`, never
     the cached `get_bool`) for its own no-op detection — this is the
-    kill switch: a stale cache on a sibling `--workers 2` process must
-    never make this PATCH read the WRONG current value and silently
-    treat a genuine flip as a no-op (see `get_bool_fresh`'s own
-    docstring). Factored out of `update_global_switches` for the same
-    CC-gate reason as `_gs_collect_hold_changes`."""
+    kill switch: this system requires exactly one API worker process
+    (`ramboq_api.service` runs `--workers 1`) to run correctly; a stale
+    cache on a hypothetical sibling worker must never make this PATCH
+    read the WRONG current value and silently treat a genuine flip as
+    a no-op (see `get_bool_fresh`'s own docstring). That read-through's
+    own safety does not extend system-wide — the background-task
+    scheduler (no leader election), `chase.py`'s kill-store (in-process
+    dict) and the circuit-breaker counters (per-process) are NOT safe
+    under multi-worker, which remains unsupported without further work.
+    Factored out of `update_global_switches` for the same CC-gate reason
+    as `_gs_collect_hold_changes`."""
     out: list[tuple[str, str, str, str]] = []
     if data.halt_live_trading is None:
         return out

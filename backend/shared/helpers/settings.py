@@ -1172,13 +1172,19 @@ async def get_bool_fresh(key: str, default: bool = False) -> bool:
     entirely — for a kill switch, not an ordinary setting.
 
     `set_bool()` / `upsert_setting()` only update `_CACHE` in the
-    WRITING process (see `upsert_setting`'s own docstring); prod runs
-    `ramboq_api.service` with `--workers 2`, so the other worker process
-    never sees a flag flip until it happens to restart. For an ordinary
-    operator-facing setting that staleness is tolerable; for
-    `execution.halt_live_trading` (Sprint 4, D1) it is not — an operator
-    who flips the switch on worker A must not have worker B keep
-    dispatching live broker calls indefinitely.
+    WRITING process (see `upsert_setting`'s own docstring). This system
+    requires exactly one API worker process to run correctly today —
+    `ramboq_api.service` runs `--workers 1`, and multi-worker is
+    unsupported without further work (no leader election on the
+    background-task scheduler, `chase.py`'s kill-store is an in-process
+    dict, circuit-breaker counters are per-process). This function's
+    own read-through is deliberately safe at ANY worker count anyway
+    (it bypasses `_CACHE` entirely) — for an ordinary operator-facing
+    setting, cross-worker cache staleness would be tolerable if
+    multi-worker were ever reintroduced; for
+    `execution.halt_live_trading` (Sprint 4, D1) it would not be — an
+    operator who flips the switch on one worker must not have another
+    worker keep dispatching live broker calls indefinitely.
 
     One single-key `SELECT value FROM settings WHERE key=:k`, the exact
     direct-SELECT-bypassing-`_CACHE` pattern
