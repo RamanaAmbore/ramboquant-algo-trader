@@ -268,27 +268,33 @@ test.describe('HALT mode pill (Sprint 4, D1) — distinct from LIVE, never burie
     expect(liveRule).toMatch(/(?<!border-)color:\s*var\(--c-short\)/);
   });
 
-  test('HALT (now displayed "LOCK") has its own always-visible standalone toggle button, never rendered a second time inside the mode dropdown', () => {
-    expect(layoutSrc).toMatch(/class="algo-mode-badge algo-halt-toggle"/);
-    // The dropdown's own {#each} explicitly filters 'halt' out — this
-    // is the one place in this file that proves it was a deliberate
-    // exclusion, not an oversight. Iteration 3 extended the SAME filter
-    // expression to also exclude 'live' on prod for a non-designated
-    // session (canToggleLiveLock gate) — assert the 'halt' exclusion
-    // is still present as a substring of that wider expression, rather
-    // than requiring the filter call to contain nothing else.
-    expect(layoutSrc).toMatch(/allowedModes\.filter\(\(x\) => x !== 'halt' && /);
-    // Iteration 3 — the designated-only LOCK/UNLOCK gate on the
-    // dropdown's 'live' entry. Uses the shared `_isProdOrUnknownBranch()`
-    // helper (fail-closed-on-unknown-branch fix), not a raw
-    // `paperStatus?.branch === 'main'` inline check.
-    expect(layoutSrc).toMatch(/x === 'live' && _isProdOrUnknownBranch\(\) && !canToggleLiveLock/);
+  test('HALT (now displayed "LOCK") is the merged mode pill, not a second button — no standalone .algo-halt-toggle markup', () => {
+    // Pill-merge fix (2026-12): the LIVE/LOCK pill is the one kill switch.
+    // The standalone `class="algo-mode-badge algo-halt-toggle"` button is gone.
+    expect(layoutSrc).not.toMatch(/class="algo-mode-badge algo-halt-toggle"/);
+    // Both the desktop and mobile instances render the merged pill.
+    expect(layoutSrc.match(/class="algo-mode-badge mode-trigger/g)?.length ?? 0).toBe(2);
+    expect(layoutSrc).toMatch(/data-pill-action=\{_directToggle \? 'toggle' : \(_selectable\.length > 0 \? 'menu' : 'none'\)\}/);
+    expect(layoutSrc).toMatch(/onclick=\{\(\) => _onModeTriggerClick\(_modeTriggerEl\)\}/);
   });
 
-  test('HALT toggle disables once already halted (engage-only — the only way out is LIVE)', () => {
-    const toggleBlock = layoutSrc.match(/<button class="algo-mode-badge algo-halt-toggle"[^]*?<\/button>/)?.[0] ?? '';
-    expect(toggleBlock).not.toBe('');
-    expect(toggleBlock).toMatch(/disabled=\{\$executionMode === 'halt'\}/);
+  test('mode dropdown filter excludes halt and live (both owned by the merged pill on prod)', () => {
+    // `_selectableDropdownModes()` — the dropdown's own {#each} source.
+    expect(layoutSrc).toMatch(/return allowedModes\.filter\(\(x\) => x !== 'halt' && x !== 'live'\);/);
+    expect(layoutSrc).toMatch(/\{#each _selectableDropdownModes\(\) as m\}/);
+  });
+
+  test('direct-toggle gate: canToggleLiveLock + prod live/halt + the opposite mode allowed (_isDirectLockToggle)', () => {
+    expect(layoutSrc).toMatch(/function _isDirectLockToggle\(/);
+    expect(layoutSrc).toMatch(/return canToggleLiveLock\s+&&\s+\(mode === 'live' \|\| mode === 'halt'\)/);
+    // Both directions route through the SAME confirm-gated pickMode().
+    expect(layoutSrc).toMatch(/pickMode\(m === 'live' \? 'halt' : 'live'\)/);
+  });
+
+  test('merged pill is never disabled by $executionMode (LOCK->LIVE must stay clickable)', () => {
+    // The old engage-only `disabled={$executionMode === 'halt'}` lived on the
+    // standalone button, which is deleted. The pill itself must not carry it.
+    expect(layoutSrc).not.toMatch(/disabled=\{\$executionMode === 'halt'\}/);
   });
 });
 

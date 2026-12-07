@@ -983,6 +983,133 @@ def _update_portfolio_theo_total_history(alert_state: dict, now, position_rows,
         del bucket[:len(bucket) - _PNL_HISTORY_CAP]
 
 
+# ── Portfolio-wide underlying-divergence rate-of-change window (2026-12
+#    redesign of `loss-positions-underlying-divergence` from a per-
+#    underlying guard to one portfolio-wide number) ───────────────────────
+#
+# Mirrors `_update_portfolio_theo_total_history` immediately above —
+# same outage guards, same composition-guard shape, same cap — applied
+# to the SIGNED (market − theoretical) divergence total instead of the
+# raw theoretical total. See `grammar_tokens.metric_underlying_loss_
+# divergence_total_signed` for the shared per-underlying walk both this
+# writer and the metric resolver read, so the two can never drift onto
+# different "which underlyings are available this tick" answers.
+
+_PORTFOLIO_DIVERGENCE_TOTAL_COMPOSITION_KEY = '_portfolio_divergence_total_composition'
+
+
+def _update_portfolio_divergence_total_history(alert_state: dict, now, position_rows,
+                                               spot_prices: dict, df_margins,
+                                               *, sum_positions=None,
+                                               market_state: dict | None = None) -> None:
+    """Writer for the portfolio-wide underlying-divergence guard's own
+    rate-of-change window — appends a `(now, value, pct)` sample to
+    `alert_state['pnl_history'][grammar.PORTFOLIO_DIVERGENCE_RATE_KEY]`
+    once per tick, where `value` is `grammar_tokens.metric_underlying_
+    loss_divergence_total_signed._portfolio_underlying_divergence_
+    total()`'s own output and `pct` is that value expressed as a % of
+    the TOTAL account margin base (`pnl_math.account_margin_base` — the
+    SAME denominator `day_pct`/`pnl_pct`/leaf 2's theo-total sibling
+    already use), so `divergence_total_rate_pct` isn't permanently None.
+    `pct` is None (not 0) when margin data is unavailable — missing-vs-
+    zero convention.
+
+    Outage guards mirror `_update_portfolio_theo_total_history` exactly:
+    skips entirely (no append, no composition update) on a closed-
+    market tick (`market_state` gated), an empty `position_rows` (full-
+    outage/never-fetched tick), or a partial-outage-flagged `sum_
+    positions`. A tick where `value` itself is None (no F&O book at all,
+    or nothing resolved this tick) also records nothing — never a fake
+    0.
+
+    Composition guard: two independent signals, both must stay
+    unchanged for the rate window to survive this tick — (1) the exact
+    leg set `(symbol, qty)`, reused UNCHANGED via `_portfolio_theo_
+    total_composition` (a trade is a trade, regardless of which rate
+    bucket is watching it); (2) which underlyings successfully
+    contributed to THIS metric's own total this tick
+    (`_portfolio_underlying_divergence_contributing`, NOT the theo-only
+    `_portfolio_theoretical_contributing_underlyings` sibling — the two
+    availability rules are confirmed to disagree on a qty=0-leg
+    underlying, see that function's own docstring). Either signal
+    changing clears the bucket, never just one.
+    """
+    if market_state is not None:
+        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open'))
+        if not any_open:
+            return  # closed-market tick — don't record the noise
+    if not position_rows or _ae_sum_positions_partial_outage(sum_positions):
+        return
+
+    # Local import — matches this module's existing convention of never
+    # importing grammar.py/grammar_tokens at module top (see `_update_
+    # portfolio_theo_total_history`'s own local-import comment).
+    from backend.api.algo.grammar import PORTFOLIO_DIVERGENCE_RATE_KEY
+    from backend.api.algo.grammar_tokens.metric_underlying_loss_divergence_total_signed import (
+        _portfolio_underlying_divergence_total, _portfolio_underlying_divergence_contributing,
+    )
+    from types import SimpleNamespace
+
+    hist_map = alert_state.setdefault('pnl_history', {})
+    key = PORTFOLIO_DIVERGENCE_RATE_KEY
+
+    ctx_like = SimpleNamespace(
+        position_rows=position_rows, spot_prices=spot_prices or {},
+        alert_state=alert_state, now=now,
+    )
+
+    leg_composition = _portfolio_theo_total_composition(position_rows)
+    contributing = _portfolio_underlying_divergence_contributing(ctx_like)
+    composition = (leg_composition, contributing)
+    prior = alert_state.get(_PORTFOLIO_DIVERGENCE_TOTAL_COMPOSITION_KEY)
+    if prior is not None and prior != composition:
+        hist_map.pop(key, None)  # composition changed — restart the rate window clean
+    alert_state[_PORTFOLIO_DIVERGENCE_TOTAL_COMPOSITION_KEY] = composition
+
+    value = _portfolio_underlying_divergence_total(ctx_like)
+    if value is None:
+        return  # nothing to record this tick — not a 0, not a failure
+
+    pct = None
+    try:
+        from backend.api.algo.pnl_math import account_margin_base
+        base = account_margin_base(df_margins, 'TOTAL')
+        if base:
+            pct = (value / base) * 100.0
+    except Exception:
+        pct = None
+
+    bucket = hist_map.setdefault(key, [])
+    bucket.append((now, value, pct))
+    if len(bucket) > _PNL_HISTORY_CAP:
+        del bucket[:len(bucket) - _PNL_HISTORY_CAP]
+
+
+def _ae_dispatch_divergence_total_history_writer(
+    alert_state: dict, now, position_rows, context: dict, sum_positions,
+    *, bypass_schedule: bool, base_ctx,
+) -> None:
+    """Thin wrapper around `_update_portfolio_divergence_total_history`
+    for `run_cycle`'s own single call site — isolates the try/except
+    here so `run_cycle` itself gains only ONE extra line (a bare call),
+    not a second inline try/except block, keeping `run_cycle` under the
+    radon complexity gate. Mirrors the theo-total writer's own inline
+    try/except shape exactly — this sits upstream of EVERY agent's
+    evaluation this tick, so a failure here must never abort the whole
+    cycle for every other agent too."""
+    try:
+        _update_portfolio_divergence_total_history(
+            alert_state, now, position_rows, context.get("spot_prices") or {},
+            context.get("df_margins"), sum_positions=sum_positions,
+            market_state=None if bypass_schedule else base_ctx,
+        )
+    except Exception as exc:
+        logger.warning(
+            f"[AGENT-ENGINE] portfolio divergence-total history writer "
+            f"failed (non-fatal, skipping this tick's sample): {exc}"
+        )
+
+
 # ── Live-read publish of leaf 3 (`theoretical_daily_loss`) for the HTTP
 #    layer — NavStrip's "Adjusted Market Change" node (2026-11-28/29) ──────
 #
@@ -1480,21 +1607,35 @@ def _ae_funds_pnl(metric: str, value, row: dict) -> float:
     return float(value) if value is not None else 0.0
 
 
-# 2026-11-28 `loss-positions-total` redesign — these 4 metrics compute a
-# THEORETICAL value that has no relationship to the row's own market
+# 2026-11-28 `loss-positions-total` redesign — these metrics compute a
+# MODEL-DERIVED value that has no relationship to the row's own market
 # `pnl`/`day_change_val` fields at all (they read `ctx.position_rows`/
 # `ctx.spot_prices`/`ctx.alert_state`, not `row`). Without this set,
 # `_v2_extract_pnl_fields`'s generic Positions fallback below would show
 # the row's raw market `pnl` as the rendered "pnl" field right next to a
-# theoretical threshold — a confirmed, misleading mismatch flagged before
-# this shipped (the operator's whole point in redesigning this agent was
-# to decouple it from market P&L). Trusting the match's own already-
-# resolved `value` directly mirrors `_ae_funds_pnl`'s existing precedent
-# (Fix #3/#4) of trusting a resolver's own value over independently
-# re-reading raw columns.
+# theoretical/divergence threshold — a confirmed, misleading mismatch
+# flagged before `loss-positions-total` shipped (the operator's whole
+# point in redesigning that agent was to decouple it from market P&L).
+# Trusting the match's own already-resolved `value` directly mirrors
+# `_ae_funds_pnl`'s existing precedent (Fix #3/#4) of trusting a
+# resolver's own value over independently re-reading raw columns.
+#
+# 2026-12 extension — the 3 `divergence_*`/`underlying_loss_divergence_
+# total_signed` tokens from the `loss-positions-underlying-divergence`
+# total-portfolio redesign are ADDED here for the identical reason: that
+# metric is ALSO `market − theoretical` (a derived scalar, not `row[
+# 'pnl']`), so a raw market "by und:"/"rate:" readout next to it would
+# be equally misleading (see `_v2_enrich_position_alert`'s own docstring
+# just below, which suppresses both enrichments for every token in this
+# set). The frozenset name is kept as-is (not renamed) to avoid touching
+# every one of this set's existing comment/reference sites for a
+# cosmetic rename; "theoretical" is read loosely here as "model-derived,
+# not a raw row read."
 _THEORETICAL_LOSS_METRICS = frozenset({
     'theoretical_total_loss', 'theoretical_daily_loss',
     'theo_total_rate_abs', 'theo_total_rate_pct',
+    'underlying_loss_divergence_total_signed',
+    'divergence_total_rate_abs', 'divergence_total_rate_pct',
 })
 
 
@@ -3297,59 +3438,101 @@ _LOSS_AGENTS = [
     # grammar_tokens/metric_underlying_market_loss.py's `_metric_underlying_market_loss` docstring. Fixed and
     # activated the same day; status now defaults to "active" via
     # `_LOSS_AGENT_DEFAULTS` like every other non-destructive loss agent.
+    #
+    # 2026-12 redesign — PORTFOLIO-WIDE, not per-underlying (operator:
+    # raise the per-underlying -₹100k threshold to -₹5L and evaluate the
+    # "total account" instead of per-underlying). Investigation confirmed
+    # the agent was already cross-ACCOUNT (it sums every account's P&L
+    # for a given underlying before comparing — the signed metric reused
+    # here is unchanged); the only axis still splitting was per-
+    # UNDERLYING. Confirmed via AskUserQuestion mid-investigation that
+    # the intent is to flatten further, to one single portfolio-wide
+    # number — mirroring `loss-positions-total`'s own leaf 1/leaf 2
+    # pattern (`theoretical_total_loss` + its gated `theo_total_rate_
+    # abs`/`theo_total_rate_pct` pair) exactly, applied here to the
+    # SIGNED divergence instead of the raw theoretical value.
+    #
+    # Scope `positions.any_underlying` -> `positions.total` (reusing
+    # `scope_positions_total.py` unchanged — the exact same TOTAL-row
+    # scope `loss-positions-total` already uses). Metric `underlying_
+    # loss_divergence_signed` -> `underlying_loss_divergence_total_
+    # signed` (new resolver, Σ market−theoretical across every F&O
+    # underlying, skip-not-zero-fill on an unavailable underlying — see
+    # `grammar_tokens/metric_underlying_loss_divergence_total_signed.py`'s
+    # own module docstring). Rate leaves `pnl_rate_abs`/`pnl_rate_pct`
+    # (which tracked each underlying's own RAW MARKET P&L burn rate) ->
+    # new `divergence_total_rate_abs`/`divergence_total_rate_pct` (which
+    # track the rate of change of the NEW portfolio-wide DIVERGENCE total
+    # itself — a genuinely different, and more faithful to this agent's
+    # own "divergence" framing, rate signal than reusing the pre-existing
+    # `positions.total`-scoped `pnl_rate_abs`/`pnl_rate_pct` tokens, which
+    # already exist and would have measured raw market burn instead).
+    # New module-level rate-history bucket, `grammar.PORTFOLIO_
+    # DIVERGENCE_RATE_KEY`, written each tick by `agent_engine._update_
+    # portfolio_divergence_total_history` — mirrors `_update_portfolio_
+    # theo_total_history`'s own composition guard (leg-set changed, OR
+    # an underlying's own availability flipped) so the rate window can
+    # never silently misrepresent a changed book.
+    #
+    # The per-underlying SIGNED sibling metric (`underlying_loss_
+    # divergence_signed`) and its own scope (`positions.any_underlying`)
+    # are UNCHANGED and left in place — both remain catalog-registered
+    # DSL tokens (`agent_grammar.yaml`) any custom/operator agent can
+    # still author against; this redesign only changes what THIS
+    # BUILTIN agent's own condition tree reads.
+    #
+    # `cooldown_minutes` 0 -> 30. The OLD `0` value (see the retired
+    # per-underlying comment block immediately above) existed SOLELY to
+    # stop one underlying's agent-level cooldown from silencing a
+    # DIFFERENT underlying's breach — with a single portfolio-wide latch
+    # there is only one key left to silence, so that rationale no longer
+    # applies. 30 matches this file's own `_LOSS_AGENT_DEFAULTS` stock
+    # value and `loss-positions-acct`'s cooldown — chosen over `loss-
+    # positions-total`'s 45 because this agent's rate leaf is tuned
+    # tighter (-₹10k/min vs -₹6k/min), i.e. it is meant to catch a
+    # faster-moving signal, so a shorter re-alert window is the more
+    # consistent choice.
     dict(slug="loss-positions-underlying-divergence",
-         long_name="when:positions.any_underlying.signed_divergence<=-100k AND pnl_rate   alert:critical/tg+ntfy+log   do:notify-only",
+         long_name="when:positions.total.divergence_signed<=-5L AND rate   alert:critical/tg+ntfy+log   do:notify-only",
          tier="critical",
          topic="positions_loss",
-         name="Per-underlying adverse divergence + burn-rate guardrail",
+         name="Portfolio-wide adverse divergence + burn-rate guardrail",
          description=(
-             "Fires when an underlying's actual day P&L UNDERPERFORMS its "
-             "own Greeks/theta-model-predicted path by more than ₹100k "
-             "(moving away from the expected decay trajectory, not just "
-             "making the already-priced-in move) AND that same underlying "
-             "is also burning fast (-₹10k/min). Never fires when the "
-             "underlying is OUTPERFORMING the model, however large that "
-             "gap — this is a deliberate, signed, adverse-only redesign "
-             "(2026-11-26) of the agent's original unsigned abs() form. "
-             "The condition tree also carries a pnl_rate_pct (%/min) leaf "
-             "to match the %/min vs ₹/min pairing every other burn-rate "
-             "agent uses, but it is currently INERT for this scope — no "
-             "per-underlying margin denominator exists yet (see "
-             "pnl_rate_pct's own docstring) — so only the ₹/min leaf can "
-             "fire today."
+             "2026-12 redesign (operator: raise the per-underlying "
+             "threshold to ₹5L and evaluate the 'total account' instead "
+             "of per-underlying) — this agent is now a single PORTFOLIO-"
+             "WIDE guard, not a per-underlying one. Fires when the Σ "
+             "(market − theoretical) signed day-loss divergence across "
+             "every F&O underlying currently held (skipping, never "
+             "zero-filling, any underlying whose own divergence can't "
+             "resolve this tick) UNDERPERFORMS its own Greeks/theta-"
+             "model-predicted path by more than ₹500k (moving away from "
+             "the expected decay trajectory, not just making the "
+             "already-priced-in move) AND that same portfolio-wide total "
+             "is also burning fast (-₹10k/min or -0.25%/min of total "
+             "margin). Never fires when the portfolio total is "
+             "OUTPERFORMING the model, however large that gap — "
+             "unchanged from the original 2026-11-26 signed, adverse-"
+             "only design; only the SCOPE (per-underlying -> portfolio-"
+             "total) and the threshold (-₹100k -> -₹500k) changed here. "
+             "The rate leaves now track the rate of change of this "
+             "agent's OWN portfolio-wide divergence total (divergence_"
+             "total_rate_abs/pct), not raw market P&L burn — see "
+             "CLAUDE.md's dated entry for the full rationale, including "
+             "why the old agent-level cooldown=0 workaround (needed only "
+             "to stop one underlying's cooldown from silencing a "
+             "different underlying's breach) is no longer needed with a "
+             "single portfolio-wide latch."
          ),
          conditions={"all": [
-             {"metric": "underlying_loss_divergence_signed", "scope": "positions.any_underlying",
-              "op": "<=", "value": -100000},
+             {"metric": "underlying_loss_divergence_total_signed", "scope": "positions.total",
+              "op": "<=", "value": -500000},
              {"any": [
-                 {"metric": "pnl_rate_abs", "scope": "positions.any_underlying", "op": "<=", "value": -10000},
-                 {"metric": "pnl_rate_pct", "scope": "positions.any_underlying", "op": "<=", "value": -0.25},
+                 {"metric": "divergence_total_rate_abs", "scope": "positions.total", "op": "<=", "value": -10000},
+                 {"metric": "divergence_total_rate_pct", "scope": "positions.total", "op": "<=", "value": -0.25},
              ]},
          ]},
-         # 2026-11-26 — fixes a confirmed, pre-existing bug independent of
-         # the signed-metric redesign above: ANY nonzero `cooldown_minutes`
-         # here trips the generic AGENT-level cooldown gate
-         # (`_cycle_in_cooldown`, which checks `agent.status == "cooldown"`
-         # — set unconditionally by `_cycle_compute_post_fire_status` for
-         # ANY persistent agent that fires, not only action-executing
-         # ones). Once underlying A fires, the WHOLE agent stops being
-         # evaluated for the cooldown window, silencing a genuinely
-         # different underlying B's breach in that same window — not just
-         # re-firing on A. Same defect class `exit-tp-short-option-90`
-         # already worked around (see that agent's own comment block).
-         # Fix: `cooldown_minutes=0` disables ONLY the agent-level gate
-         # (`elapsed < 0` is never true); per-underlying dedup still
-         # applies via `_v2_apply_escalation_gate`'s own fallback —
-         # `agent.cooldown_minutes or get_int('alerts.cooldown_minutes',
-         # 30)` — so each underlying gets an independent ~30-min per-leaf
-         # cooldown with no cross-underlying silencing. This supersedes an
-         # earlier same-session edit that (wrongly) raised this to 45 —
-         # that value would have made the cross-underlying silencing
-         # window LONGER, the opposite of a fix. Per-underlying latch
-         # keying is unaffected by any of this: two DIFFERENT underlyings
-         # diverging at once still fire independently via their own latch
-         # keys (see test_two_underlyings_breaching_same_tick_get_distinct_latches).
-         cooldown_minutes=0,
+         cooldown_minutes=30,
          ),
 
     # ── Positions: total guardrail (critical tier) ──────────────────────
@@ -4960,6 +5143,33 @@ _LOSS_POSITIONS_TOTAL_PRE_FLOOR_BUMP_COND = {"any": [
 ]}
 
 
+# 2026-12 — total-portfolio redesign of `loss-positions-underlying-
+# divergence` (see that agent's own BUILTIN_AGENTS comment block for the
+# full rationale). The shape below is the EXACT per-underlying signed
+# `-100000` tree this agent shipped with since the 2026-11-26 signed-
+# divergence redesign — copied byte-for-byte from the pre-edit
+# BUILTIN_AGENTS entry's own `conditions=` value — the one trigger shape
+# an already-seeded row must exactly match to force-upgrade to the NEW
+# portfolio-wide `underlying_loss_divergence_total_signed <= -500000`
+# shape now in `BUILTIN_AGENTS`. Checked as an explicit branch, same
+# reason `_LOSS_POSITIONS_TOTAL_PRE_FLOOR_BUMP_COND` is: `_AE_CONTENT_
+# MATCHED_COND_MIGRATIONS` already holds the slot for this slug's OLDER
+# (2026-10-22, unsigned `abs()`) shape, and that dict keeps only one
+# trigger shape per slug — this is the SECOND possible old shape for the
+# same slug. An operator who customized this agent's conditions in any
+# way (including one who manually set a different custom threshold) is
+# left on their own shape, same safety contract as every other entry in
+# this file.
+_LOSS_POSITIONS_UNDERLYING_DIVERGENCE_PRE_TOTAL_COND = {"all": [
+    {"metric": "underlying_loss_divergence_signed", "scope": "positions.any_underlying",
+     "op": "<=", "value": -100000},
+    {"any": [
+        {"metric": "pnl_rate_abs", "scope": "positions.any_underlying", "op": "<=", "value": -10000},
+        {"metric": "pnl_rate_pct", "scope": "positions.any_underlying", "op": "<=", "value": -0.25},
+    ]},
+]}
+
+
 def _ae_apply_content_matched_cond_migration(existing, agent_def: dict) -> None:
     """Apply a table-driven content-matched one-time migration (see
     `_AE_CONTENT_MATCHED_COND_MIGRATIONS` above) when `existing.
@@ -4981,16 +5191,34 @@ def _ae_apply_content_matched_cond_migration(existing, agent_def: dict) -> None:
     rows still at the pre-`9d4dadc6c` theoretical -100000 shape (see
     `_LOSS_POSITIONS_TOTAL_PRE_FLOOR_BUMP_COND`'s own comment for why
     this can't just be a second dict entry for the same slug). Same
-    description-sync-inside-the-match-branch contract as above."""
+    description-sync-inside-the-match-branch contract as above.
+
+    A third, explicit branch catches `loss-positions-underlying-
+    divergence` rows still at the 2026-11-26 per-underlying signed
+    -100000 shape (see `_LOSS_POSITIONS_UNDERLYING_DIVERGENCE_PRE_
+    TOTAL_COND`'s own comment). `cooldown_minutes` is force-synced
+    INSIDE this one branch only — gating it on the exact conditions
+    match (rather than a standalone `existing.cooldown_minutes == 0`
+    value-gate) means it can only ever touch a row we've just confirmed
+    is genuinely un-migrated stock, never a row an operator later
+    deliberately set back to 0 under the NEW portfolio-wide shape."""
     old_cond = _AE_CONTENT_MATCHED_COND_MIGRATIONS.get(agent_def.get("slug", ""))
     if old_cond is not None and existing.conditions == old_cond:
         existing.conditions = agent_def["conditions"]
         _ae_sync_loss_positions_total_description(existing, agent_def)
+        _ae_sync_loss_positions_underlying_divergence_identity(existing, agent_def)
         return
     if (agent_def.get("slug") == "loss-positions-total"
             and existing.conditions == _LOSS_POSITIONS_TOTAL_PRE_FLOOR_BUMP_COND):
         existing.conditions = agent_def["conditions"]
         _ae_sync_loss_positions_total_description(existing, agent_def)
+        return
+    if (agent_def.get("slug") == "loss-positions-underlying-divergence"
+            and existing.conditions == _LOSS_POSITIONS_UNDERLYING_DIVERGENCE_PRE_TOTAL_COND):
+        existing.conditions = agent_def["conditions"]
+        existing.cooldown_minutes = agent_def.get(
+            "cooldown_minutes", existing.cooldown_minutes)
+        _ae_sync_loss_positions_underlying_divergence_identity(existing, agent_def)
 
 
 def _ae_sync_loss_positions_total_description(existing, agent_def: dict) -> None:
@@ -5011,6 +5239,47 @@ def _ae_sync_loss_positions_total_description(existing, agent_def: dict) -> None
     attribute (defensive; the real `Agent` model always does)."""
     if agent_def.get("slug") != "loss-positions-total":
         return
+    new_desc = agent_def.get("description")
+    if new_desc and getattr(existing, "description", None) != new_desc:
+        try:
+            existing.description = new_desc
+        except AttributeError:
+            pass
+
+
+def _ae_sync_loss_positions_underlying_divergence_identity(existing, agent_def: dict) -> None:
+    """Slug-scoped `name` + `description` sync for the 2026-12 portfolio-
+    total redesign of `loss-positions-underlying-divergence` — a row
+    migrated to the new condition shape but left with its OLD per-
+    underlying `name`/`description` would still show "Per-underlying
+    adverse divergence..." on /agents right after a genuine migration.
+
+    Called ONLY from inside `_ae_apply_content_matched_cond_migration`'s
+    own one-time old-shape-match branches for THIS slug (both the
+    ancient unsigned `abs()` shape via the dict-driven branch, and the
+    2026-11-26 signed per-underlying -100000 shape via the explicit
+    branch), so this never fires on an already-migrated or operator-
+    customized row — same contract as `_ae_sync_loss_positions_total_
+    description`.
+
+    Syncs BOTH `name` and `description` — unlike that sibling helper
+    (description only) — because `name` is never force-synced anywhere
+    else in this file (see `_ae_sync_expiry_risk_alert_split`'s own
+    docstring: "name/description are never force-synced anywhere
+    else"), so without this an already-migrated row's NAME would stay
+    stuck on the retired per-underlying wording forever even though its
+    conditions correctly moved to the portfolio-wide shape.
+    `getattr(existing, <field>, None)` degrades gracefully if `existing`
+    itself has no such attribute (defensive; the real `Agent` model
+    always does — mirrors the sibling helper's own guard)."""
+    if agent_def.get("slug") != "loss-positions-underlying-divergence":
+        return
+    new_name = agent_def.get("name")
+    if new_name and getattr(existing, "name", None) != new_name:
+        try:
+            existing.name = new_name
+        except AttributeError:
+            pass
     new_desc = agent_def.get("description")
     if new_desc and getattr(existing, "description", None) != new_desc:
         try:
@@ -5221,15 +5490,34 @@ def _ae_sync_divergence_cooldown(existing, agent_def: dict) -> None:
     """One-time cooldown migration — `cooldown_minutes` is never
     force-synced on an ordinary restart (see `_ae_sync_existing_builtin`'s
     own docstring), so dropping `loss-positions-underlying-divergence`'s
-    stock 10-min cooldown to 0 in code alone would be inert against an
-    already-seeded row. The 0 value is not a noise tweak — it fixes a
-    confirmed bug (see the BUILTIN_AGENTS entry's own comment): any
-    nonzero cooldown here trips the generic agent-level cooldown gate,
-    which silences a genuinely different underlying's breach for the
-    whole window once any one underlying fires. Value-gated to the exact
-    old stock value — same safety contract as every other migration in
-    this file — so an operator who already customized this agent's
-    cooldown is left alone."""
+    original stock 10-min cooldown in code alone would be inert against
+    an already-seeded row. Originally (2026-11-26) this moved the value
+    to 0 — not a noise tweak, it fixed a confirmed bug (see the retired
+    per-underlying BUILTIN_AGENTS comment block, preserved above the
+    current entry): any nonzero cooldown here tripped the generic
+    agent-level cooldown gate, silencing a genuinely different
+    underlying's breach for the whole window once any one underlying
+    fired. Value-gated to the exact 10-min old stock value — same safety
+    contract as every other migration in this file — so an operator who
+    already customized this agent's cooldown is left alone.
+
+    Amended 2026-12: this function's own value-gate (`== 10`) and its
+    `agent_def.get("cooldown_minutes", ...)` read are UNCHANGED, but
+    `agent_def["cooldown_minutes"]` itself is now `30` (the portfolio-
+    wide redesign's value — see the current BUILTIN_AGENTS entry), so an
+    ANCIENT row still stuck at the original stock `10` (one that never
+    went through the 2026-11-26 migration at all, e.g. a never-restarted
+    fresh dev clone) jumps straight from 10 to 30, skipping the
+    intermediate `0` state entirely. That intermediate state was never
+    meant to be durably observed — it only ever existed as a one-tick
+    restart-time value on an already-running process — so skipping it
+    is harmless. A row already sitting at 0 (one that DID go through the
+    2026-11-26 migration) does not match this function's `== 10` gate
+    and is instead handled by the explicit `_LOSS_POSITIONS_UNDERLYING_
+    DIVERGENCE_PRE_TOTAL_COND` branch in `_ae_apply_content_matched_
+    cond_migration`, which gates the 0->30 cooldown bump on the
+    CONDITIONS match rather than a standalone value-gate — see that
+    branch's own comment for why."""
     if (agent_def.get("slug") == "loss-positions-underlying-divergence"
             and existing.cooldown_minutes == 10):
         existing.cooldown_minutes = agent_def.get(
@@ -7506,6 +7794,21 @@ async def run_cycle(context: dict, broadcast_fn=None,
                 f"[AGENT-ENGINE] portfolio theo-total history writer failed "
                 f"(non-fatal, skipping this tick's sample): {_theo_hist_exc}"
             )
+
+        # Portfolio-wide underlying-divergence rate history (2026-12
+        # `loss-positions-underlying-divergence` total-portfolio
+        # redesign) — same call site, same tick, feeds the divergence
+        # agent's own rate leaf (divergence_total_rate_abs/pct). The
+        # try/except is extracted to `_ae_dispatch_divergence_total_
+        # history_writer` (not inlined here) so this call site costs
+        # `run_cycle` a single extra line, keeping it under the radon
+        # complexity gate — the theo-total writer's own INLINE try/
+        # except immediately above already pushes this function close
+        # to the threshold on its own.
+        _ae_dispatch_divergence_total_history_writer(
+            _alert_state, now, _position_rows, context, _sum_positions,
+            bypass_schedule=bypass_schedule, base_ctx=base_ctx,
+        )
 
         # NavStrip "Adjusted Market Change" live-read cache — same call
         # site, same tick, same inputs already assembled above. `sim_mode`/

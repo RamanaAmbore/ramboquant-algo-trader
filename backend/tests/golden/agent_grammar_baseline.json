@@ -717,6 +717,33 @@
     },
     {
       "grammar_kind": "condition",
+      "token_kind": "metric",
+      "token": "underlying_loss_divergence_total_signed",
+      "value_type": "number",
+      "units": "₹",
+      "description": "PORTFOLIO-WIDE signed (market − theoretical) day-loss divergence, summed across every F&O underlying currently held (2026-12 redesign of loss-positions-underlying-divergence from a per-underlying guard to one portfolio-wide number). Skips (does not zero-fill) any underlying where either side is unavailable; None only when nothing resolved at all. Reuses underlying_market_loss / underlying_theoretical_loss unchanged.",
+      "resolver": "backend.api.algo.grammar_tokens.metric_underlying_loss_divergence_total_signed._metric_underlying_loss_divergence_total_signed"
+    },
+    {
+      "grammar_kind": "condition",
+      "token_kind": "metric",
+      "token": "divergence_total_rate_abs",
+      "value_type": "number",
+      "units": "₹/min",
+      "description": "Rate of change of underlying_loss_divergence_total_signed, in ₹ per minute over the last window (leaf 2 of the loss-positions-underlying-divergence total-portfolio redesign).",
+      "resolver": "backend.api.algo.grammar_tokens.metric_divergence_total_rate_abs._metric_divergence_total_rate_abs"
+    },
+    {
+      "grammar_kind": "condition",
+      "token_kind": "metric",
+      "token": "divergence_total_rate_pct",
+      "value_type": "number",
+      "units": "%/min",
+      "description": "Rate of change of underlying_loss_divergence_total_signed, expressed as a percent-per-minute of the TOTAL account margin base, over the last window (leaf 2 of the loss-positions-underlying-divergence total-portfolio redesign).",
+      "resolver": "backend.api.algo.grammar_tokens.metric_divergence_total_rate_pct._metric_divergence_total_rate_pct"
+    },
+    {
+      "grammar_kind": "condition",
       "token_kind": "scope",
       "token": "holdings.total",
       "value_type": "object",

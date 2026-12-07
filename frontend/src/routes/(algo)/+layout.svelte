@@ -646,8 +646,11 @@
   // Iteration 3 — operator-facing rename of 'halt' to "LOCK" (display
   // only). The underlying `halt_live_trading` flag, `$executionMode`
   // value ('halt'), `data-mode="halt"` attributes and CSS class names
-  // (`algo-halt-toggle`, MODE_COLOR['halt'], etc.) are all UNCHANGED —
-  // this helper only swaps the TEXT shown to the operator.
+  // (MODE_COLOR['halt'], etc.) are all UNCHANGED — this helper only
+  // swaps the TEXT shown to the operator. (The standalone
+  // `.algo-halt-toggle` button this comment used to also name was
+  // removed in the pill-merge fix below — the merged `.mode-trigger`
+  // pill now carries this rename for both directions.)
   function displayModeLabel(/** @type {string} */ mode) {
     return (mode === 'halt' ? 'LOCK' : mode).toUpperCase();
   }
@@ -672,15 +675,60 @@
   // `{#each}` renders, hoisted to one shared function so the badge's
   // own caret/click-affordance (below) can check "is there anything to
   // pick at all" without a second, independently-maintained copy of
-  // this filter. 'halt' always has its own standalone button; 'live' is
-  // additionally excluded on prod for a non-designated session. For a
-  // non-designated prod session with allowed_modes=['live','halt'] (the
-  // only two prod modes), this returns []  — the dropdown would have
-  // nothing to show, so the badge hides its caret and the click no-ops
-  // instead of opening a bordered-but-empty popup (a real one would
-  // look broken, not "read-only").
+  // this filter.
+  //
+  // Pill-merge fix — 'halt' and 'live' are BOTH excluded here
+  // unconditionally now (previously only 'halt' always was, and 'live'
+  // only on prod for a non-designated session). On prod, those two
+  // modes are the only ones that ever appear in `allowedModes`
+  // (`_PROD_MODES`), and the single merged `.mode-trigger` pill now
+  // owns BOTH of them directly — a designated operator toggles between
+  // them with one click (`_onModeTriggerClick()` below, bypassing this
+  // dropdown entirely), and a non-designated prod viewer was never
+  // offered either as a dropdown entry in the first place. So on prod
+  // this always returns `[]`: there is nothing left for the dropdown to
+  // do — the badge hides its caret and the click either direct-toggles
+  // or no-ops, instead of opening a bordered-but-empty popup (a real
+  // one would look broken, not "read-only"). Dev's own `allowedModes`
+  // never includes 'live'/'halt' at all (prod-only modes), so this is a
+  // no-op there — dev's idle/paper/sim/shadow/replay dropdown is
+  // unaffected.
   function _selectableDropdownModes() {
-    return allowedModes.filter((x) => x !== 'halt' && !(x === 'live' && _isProdOrUnknownBranch() && !canToggleLiveLock));
+    return allowedModes.filter((x) => x !== 'halt' && x !== 'live');
+  }
+  // Pill-merge fix — true only for the prod-only direct-toggle case: a
+  // designated operator (`canToggleLiveLock`) viewing the pill while
+  // `mode` is 'live' or 'halt' (the only two prod modes), AND the mode
+  // it would toggle TO is actually one the backend currently allows
+  // (`allowedModes.includes(...)`) — restores the exact gate parity the
+  // old standalone LOCK button (`allowedModes.includes('halt') &&
+  // canToggleLiveLock`) and the old dropdown's 'live' entry
+  // (`allowedModes.includes('live')`) each enforced on their own before
+  // the merge. Pure and parameterised (never reads the store itself) so
+  // BOTH the template's `{@const _directToggle = ...}` (reactive via
+  // `$executionMode`) and the click handler (via `get(executionMode)`)
+  // read the identical condition with no second, independently
+  // maintained copy of the gate.
+  function _isDirectLockToggle(/** @type {string} */ mode) {
+    return canToggleLiveLock
+      && (mode === 'live' || mode === 'halt')
+      && allowedModes.includes(mode === 'live' ? 'halt' : 'live');
+  }
+  // Pill-merge fix — the merged `.mode-trigger` pill's single onclick,
+  // shared by the desktop and mobile triggers. When the direct-toggle
+  // condition holds, this calls the EXISTING confirm-dialog-gated
+  // `pickMode()` (and, through it, `_commitMode()`) completely
+  // unchanged — the same flow the old standalone LOCK button and the
+  // old dropdown's 'live' entry each used on their own, now both
+  // directions on one pill. Otherwise, falls back to the original
+  // dropdown-open-or-no-op behaviour untouched.
+  function _onModeTriggerClick(/** @type {HTMLButtonElement | null} */ triggerEl) {
+    const m = get(executionMode);
+    if (_isDirectLockToggle(m)) {
+      pickMode(m === 'live' ? 'halt' : 'live');
+      return;
+    }
+    if (_selectableDropdownModes().length > 0) openModeDropdown(triggerEl);
   }
   // Iteration 3 — mode-pill/connectivity visual link. The mode badge and
   // the broker connectivity chip are deliberately NOT merged (independent
@@ -1353,23 +1401,42 @@
         <!-- ── Execution-mode chip + dropdown ──────────────────────
              This is BOTH the current-mode badge AND the picker trigger.
              Replaces the old "MODE: PAPER ▾" button and the transient
-             mode-* badges below — one element does both jobs. -->
+             mode-* badges below — one element does both jobs.
+             Pill-merge fix (2026-12) — this one pill ALSO now owns the
+             prod LOCK kill switch, which used to be a second, separate
+             `.algo-halt-toggle` button rendered right beside it (and
+             could show "LOCK" on screen at the SAME time as this badge
+             during a halt — a real duplicate-text bug). For a
+             designated operator (`canToggleLiveLock`) on prod, where
+             `$executionMode` is 'live' or 'halt' (the only two prod
+             modes), a click here direct-toggles LIVE<->HALT via the
+             SAME confirm-dialog-gated `pickMode()` flow the old
+             standalone button used — see `_onModeTriggerClick()` /
+             `_isDirectLockToggle()`. Everyone else (dev, or a
+             non-designated prod viewer) keeps the original
+             dropdown-trigger behaviour, unchanged. -->
         {#if $authStore.user && allowedModes.length > 0}
           {@const _mbChipState = $connStatus.total > 0
             ? brokerChipState($brokerHealthStore.worstState, $brokerHealthStore.tickerIdle)
             : 'ok'}
           {@const _modeBadgeDegraded = _mbChipState === 'down' || _mbChipState === 'partial'}
           {@const _selectable = _selectableDropdownModes()}
+          {@const _directToggle = _isDirectLockToggle($executionMode)}
           <div class="mode-combo-wrap">
             <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
                     bind:this={_modeTriggerEl}
                     data-mode={$executionMode ?? 'live'}
-                    onclick={() => { if (_selectable.length > 0) openModeDropdown(_modeTriggerEl); }}
-                    aria-haspopup={_selectable.length > 0 ? 'listbox' : undefined}
-                    aria-expanded={_selectable.length > 0 ? modeOpen : undefined}
-                    title={_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)'}>
+                    data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
+                    onclick={() => _onModeTriggerClick(_modeTriggerEl)}
+                    aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
+                    aria-expanded={!_directToggle && _selectable.length > 0 ? modeOpen : undefined}
+                    title={_directToggle
+                      ? ($executionMode === 'halt'
+                          ? 'Live trading is locked — click to switch to LIVE.'
+                          : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
+                      : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
               {displayModeLabel($executionMode ?? 'live')}
-              {#if _selectable.length > 0}
+              {#if !_directToggle && _selectable.length > 0}
                 <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
                   <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
                         stroke-linecap="round" stroke-linejoin="round"/>
@@ -1381,33 +1448,6 @@
                  render site for why there used to be two copies. -->
             {#if modeError}<span class="mode-combo-error">{modeError}</span>{/if}
           </div>
-        {/if}
-
-        <!-- ── LOCK kill switch (Sprint 4, D1; renamed LOCK, iteration 3) ─
-             Deliberately NOT buried inside the mode dropdown above —
-             `allowedModes` is filtered to exclude 'halt' at the
-             dropdown's own render site below, and this standalone
-             button is the one place it's reachable: a kill switch
-             should be immediately visible and clickable, not three
-             clicks deep in a combobox. Only renders when the backend's
-             `allowed_modes` actually includes it (prod only — see
-             `_PROD_MODES`) AND `canToggleLiveLock` is true — only the
-             designated role may lock/unlock live trading (iteration 3);
-             admin and every weaker role see the read-only mode badge but
-             never this button. Disabled (not hidden) once already
-             halted, since the only way out of HALT is the explicit
-             LIVE pick, never a second click on this same button. Text
-             reads "LOCK" (display only — see displayModeLabel, the
-             underlying 'halt' value/attribute/class are unchanged). -->
-        {#if $authStore.user && allowedModes.includes('halt') && canToggleLiveLock}
-          <button class="algo-mode-badge algo-halt-toggle" data-mode="halt"
-                  disabled={$executionMode === 'halt'}
-                  onclick={() => pickMode('halt')}
-                  title={$executionMode === 'halt'
-                    ? 'Live trading is locked — switch to LIVE to resume.'
-                    : 'Kill switch — lock out every live agent action immediately. No orders, no broker calls.'}>
-            {displayModeLabel('halt')}
-          </button>
         {/if}
 
         <!-- ── Persistence refresh-cycle chip (slice AK) ─────────────
@@ -1510,23 +1550,31 @@
         {#if isDemo}
           <span class="algo-mode-badge algo-mode-demo" title="Demo mode — paper-only">DEMO</span>
         {/if}
-        <!-- Mobile mode chip — same chip-as-combobox pattern as desktop. -->
+        <!-- Mobile mode chip — same chip-as-combobox / direct-toggle
+             pill-merge pattern as desktop (see the comment at the
+             desktop render site above). -->
         {#if $authStore.user && allowedModes.length > 0}
           {@const _mbChipState = $connStatus.total > 0
             ? brokerChipState($brokerHealthStore.worstState, $brokerHealthStore.tickerIdle)
             : 'ok'}
           {@const _modeBadgeDegraded = _mbChipState === 'down' || _mbChipState === 'partial'}
           {@const _selectable = _selectableDropdownModes()}
+          {@const _directToggle = _isDirectLockToggle($executionMode)}
           <div class="mode-combo-wrap">
             <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
                     bind:this={_modeTriggerElMobile}
                     data-mode={$executionMode ?? 'live'}
-                    onclick={() => { if (_selectable.length > 0) openModeDropdown(_modeTriggerElMobile); }}
-                    aria-haspopup={_selectable.length > 0 ? 'listbox' : undefined}
-                    aria-expanded={_selectable.length > 0 ? modeOpen : undefined}
-                    title={_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)'}>
+                    data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
+                    onclick={() => _onModeTriggerClick(_modeTriggerElMobile)}
+                    aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
+                    aria-expanded={!_directToggle && _selectable.length > 0 ? modeOpen : undefined}
+                    title={_directToggle
+                      ? ($executionMode === 'halt'
+                          ? 'Live trading is locked — click to switch to LIVE.'
+                          : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
+                      : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
               {displayModeLabel($executionMode ?? 'live')}
-              {#if _selectable.length > 0}
+              {#if !_directToggle && _selectable.length > 0}
                 <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
                   <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
                         stroke-linecap="round" stroke-linejoin="round"/>
@@ -1536,20 +1584,6 @@
             <!-- Dropdown itself renders ONCE, consolidated below. -->
             {#if modeError}<span class="mode-combo-error">{modeError}</span>{/if}
           </div>
-        {/if}
-
-        <!-- Mobile LOCK kill switch — mirrors the desktop standalone
-             button above (same reasoning: visible and clickable, never
-             buried in the dropdown; same designated-only gate, iteration 3). -->
-        {#if $authStore.user && allowedModes.includes('halt') && canToggleLiveLock}
-          <button class="algo-mode-badge algo-halt-toggle" data-mode="halt"
-                  disabled={$executionMode === 'halt'}
-                  onclick={() => pickMode('halt')}
-                  title={$executionMode === 'halt'
-                    ? 'Live trading is locked — switch to LIVE to resume.'
-                    : 'Kill switch — lock out every live agent action immediately. No orders, no broker calls.'}>
-            {displayModeLabel('halt')}
-          </button>
         {/if}
 
         <!-- ── Mode dropdown — single consolidated render path ───────
@@ -1579,15 +1613,15 @@
                onclick={() => { modeOpen = false; }}></div>
           <ul class="mode-combo-dropdown" use:portal role="listbox"
               style="top:{modeDropdownPos.top}px; right:{modeDropdownPos.right}px">
-            <!-- 'halt' is deliberately excluded here — it has its own
-                 standalone, always-visible toggle button (see the
-                 comment at that button's render site above), so it is
-                 never rendered twice. On prod, picking 'live' from this
-                 dropdown is how an operator exits LOCK/HALT — the only
-                 other reachable path to LIVE — so it carries the same
-                 designated-only `canToggleLiveLock` gate (iteration 3).
-                 Dev's mode list never includes 'live' as a selectable
-                 dev mode, so this filter is a no-op there.
+            <!-- 'halt' AND 'live' are both deliberately excluded here
+                 (pill-merge fix, 2026-12) — the merged `.mode-trigger`
+                 pill now owns both of them directly: a designated
+                 operator toggles LIVE<->HALT with one click on the
+                 badge itself (`_onModeTriggerClick()`), bypassing this
+                 dropdown entirely, and a non-designated prod viewer was
+                 never offered either as a dropdown entry. Dev's mode
+                 list never includes 'live'/'halt' as a selectable dev
+                 mode, so this filter is a no-op there.
                  `_selectableDropdownModes()` is the SAME function the
                  badge's own caret-visibility check above uses — one
                  source of truth for "is there anything to pick". -->
@@ -2918,6 +2952,20 @@
   .mode-trigger:hover  { filter: brightness(1.2); }
   .mode-trigger:active { filter: brightness(0.85); }
   .mode-trigger-caret  { flex-shrink: 0; opacity: 0.7; pointer-events: none; }
+  /* Pill-merge fix — `data-pill-action='none'` is the fully-inert case
+     (a non-designated prod viewer, or any read-only session with
+     nothing to pick): the click is already a no-op in script (see
+     `_onModeTriggerClick()`), this just stops the pointer cursor and
+     hover/active brightness shift from implying the pill is
+     clickable. `'toggle'` (designated direct LIVE<->HALT) and `'menu'`
+     (dev's dropdown trigger) both keep the normal affordance above. */
+  .mode-trigger[data-pill-action='none'] {
+    cursor: default;
+  }
+  .mode-trigger[data-pill-action='none']:hover,
+  .mode-trigger[data-pill-action='none']:active {
+    filter: none;
+  }
   /* Per-mode colour override via data-mode attribute so the trigger
      matches the colour scheme previously applied via inline style. */
   .algo-mode-badge[data-mode='idle']   { color:#94a3b8; background:rgba(148,163,184,0.10);  border-color:rgba(148,163,184,0.45); }
@@ -2931,9 +2979,11 @@
   .algo-mode-badge[data-mode='replay'] { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
   /* HALT (Sprint 4, D1) — slate-on-near-black with a red outline, so
      it reads as "stopped" without being confusable with LIVE's own
-     solid-red "danger, real money" treatment. Both the main mode chip
-     (when $executionMode === 'halt') and the standalone toggle button
-     below share this rule via the same data-mode attribute. */
+     solid-red "danger, real money" treatment. The one merged mode pill
+     (`.mode-trigger`) picks this up via the same data-mode attribute
+     whenever `$executionMode === 'halt'` — the standalone toggle button
+     that used to also read this rule was removed in the pill-merge fix
+     (2026-12). */
   .algo-mode-badge[data-mode='halt']   { color:#e2e8f0; background:#1e293b; border-color:var(--c-short); }
 
   /* Mode-pill/connectivity visual link (iteration 3) — the mode badge
@@ -2950,23 +3000,15 @@
     outline-offset: 1px;
   }
 
-  /* Standalone HALT kill-switch button — always visible beside the
-     mode chip on prod, never buried in the dropdown (see its render
-     site above for why). Base layout matches .algo-mode-badge; the
-     colour comes from the [data-mode='halt'] rule above. */
-  .algo-halt-toggle {
-    cursor: pointer;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-  }
-  .algo-halt-toggle:hover:not(:disabled)  { filter: brightness(1.25); }
-  .algo-halt-toggle:active:not(:disabled) { filter: brightness(0.85); }
-  /* Disabled state = already halted. Dimmed, not hidden — the operator
-     must still see the switch is engaged; the only way out is LIVE. */
-  .algo-halt-toggle:disabled {
-    opacity: 0.55;
-    cursor: default;
-  }
+  /* Standalone `.algo-halt-toggle` kill-switch button REMOVED
+     (pill-merge fix, 2026-12) — it used to render beside the mode chip
+     on prod and could show "LOCK" on screen at the SAME time as this
+     badge during a halt (a real duplicate-text bug). The merged
+     `.mode-trigger` pill above now owns the LIVE<->HALT toggle
+     directly for a designated operator; its hover/active affordance
+     and [data-mode='halt'] colour come from the existing
+     `.mode-trigger`/`.algo-mode-badge[data-mode='halt']` rules, so no
+     replacement CSS is needed here. */
 
   /* Full-viewport invisible overlay so clicking outside closes the dropdown.
      Must sit just below the dropdown itself, but above the order modal

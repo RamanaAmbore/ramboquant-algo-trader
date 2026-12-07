@@ -106,8 +106,12 @@ them re-derives the mode.
   `admin_guard` (admin and designated) and are unaffected.
 - **`can_toggle_live_lock` (iteration 3).** `GET /api/admin/execution/mode` returns this boolean. It
   mirrors the same role check `set_mode()` enforces, so the frontend never shows a LOCK or UNLOCK
-  control that would then 403. The navbar shows the LOCK button and the prod `live` dropdown entry only
-  when it is `true`. A missing field fails closed.
+  control that would then 403. The navbar's single mode pill
+  (`button.algo-mode-badge.mode-trigger`) becomes a one-click LIVE↔LOCK toggle only when it
+  is `true` (`data-pill-action="toggle"`, gated by `_isDirectLockToggle()` in
+  [+layout.svelte](<../../frontend/src/routes/(algo)/+layout.svelte#L712>)). For other viewers
+  the pill is a dev dropdown trigger or fully inert. No separate LOCK button exists.
+  A missing field fails closed.
 - **Operator label: LOCK.** The operator sees "LOCK" where the mode value is `halt`. The flag
   `execution.halt_live_trading`, the `halt` mode value, `data-mode="halt"` and the CSS class names keep
   their original names. Terms in this document still say HALT, and they refer to the same state.

@@ -1045,8 +1045,8 @@
        value unconditionally. 2026-12-06: operator asked to reduce the
        space before M and H slightly — tightened from 1rem to 0.75rem,
        still shared identically by desktop and mobile per the correction
-       above. */
-    gap: 0.75rem;
+       above. 2026-12-07: tightened again, to 0.5rem. */
+    gap: 0.5rem;
     height: 100%;
     box-sizing: border-box;
     padding: 0 0.75rem 0 0.5rem;

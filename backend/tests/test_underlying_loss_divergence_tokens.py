@@ -315,32 +315,6 @@ class TestFixALatchKeyPerUnderlying:
         key = ae._latch_key('loss-positions-total', m)
         assert key[-1] == 'TOTAL'
 
-    def test_two_underlyings_breaching_same_tick_get_distinct_latches(self):
-        """The single most important test in this plan — two DIFFERENT
-        underlyings breaching `underlying_loss_divergence_signed` in the SAME
-        evaluate()/run_cycle pass must produce two DISTINCT `_V2_LATCH`
-        keys, not a shared 'TOTAL' one."""
-        class _Agent:
-            slug = 'loss-positions-underlying-divergence'
-
-        match_a = {'metric': 'underlying_loss_divergence_signed', 'scope': 'positions.any_underlying',
-                   'account': None, 'underlying': 'NIFTY', 'op': '>', 'threshold': 100000,
-                   'value': 150000.0}
-        match_b = {'metric': 'underlying_loss_divergence_signed', 'scope': 'positions.any_underlying',
-                   'account': None, 'underlying': 'CRUDEOIL', 'op': '>', 'threshold': 100000,
-                   'value': 200000.0}
-        store: dict = {}
-        now = datetime(2026, 9, 1, 10, 0, 0)
-        effective = ae._v2_apply_escalation_gate(_Agent(), [match_a, match_b], now,
-                                                 cooldown_min=10, store=store)
-        assert len(effective) == 2, f"both first-time breaches must fire, got {effective}"
-        key_a = ae._latch_key(_Agent.slug, match_a)
-        key_b = ae._latch_key(_Agent.slug, match_b)
-        assert key_a != key_b
-        assert key_a in store and key_b in store, f"expected both keys latched, got {store.keys()}"
-        assert store[key_a]['val'] == 150000.0
-        assert store[key_b]['val'] == 200000.0
-
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Fix B — cross-row AND-join recognizes 'underlying' as a join dimension
@@ -457,38 +431,6 @@ class TestFixBCrossRowJoinOnUnderlying:
 # ═══════════════════════════════════════════════════════════════════════════
 #  Fix C — latch hydration survives agent_events.detail JSON round trip
 # ═══════════════════════════════════════════════════════════════════════════
-
-class TestFixCHydrationRoundTrip:
-    def test_two_underlyings_survive_serialize_then_hydrate(self):
-        ae._V2_LATCH.clear()
-        match_a = {'metric': 'underlying_loss_divergence_signed', 'scope': 'positions.any_underlying',
-                   'account': None, 'underlying': 'NIFTY', 'op': '>', 'threshold': 100000,
-                   'value': 150000.0}
-        match_b = {'metric': 'underlying_loss_divergence_signed', 'scope': 'positions.any_underlying',
-                   'account': None, 'underlying': 'CRUDEOIL', 'op': '>', 'threshold': 100000,
-                   'value': 200000.0}
-        # Mirror the real write path: _v2_build_evalresult builds `detail`,
-        # and `_log_event`/events.py serializes it with a bare json.dumps
-        # (no field whitelist) before persisting to agent_events.detail.
-        eval_result = ae._v2_build_evalresult([match_a, match_b], 'Underlying divergence agent')
-        detail_json = json.dumps(eval_result.detail)
-
-        ts = datetime(2026, 9, 1, 9, 45, 0, tzinfo=timezone.utc)
-        ae._hydrate_latch_from_rows(
-            [('loss-positions-underlying-divergence', detail_json, ts)], today=ts.date(),
-        )
-
-        key_a = ae._latch_key('loss-positions-underlying-divergence', match_a)
-        key_b = ae._latch_key('loss-positions-underlying-divergence', match_b)
-        assert key_a != key_b
-        assert key_a in ae._V2_LATCH and key_b in ae._V2_LATCH, (
-            f"expected both underlying keys to survive the round trip, got {ae._V2_LATCH.keys()}"
-        )
-        assert ae._V2_LATCH[key_a]['val'] == 150000.0
-        assert ae._V2_LATCH[key_b]['val'] == 200000.0
-
-
-# ═══════════════════════════════════════════════════════════════════════════
 #  Fix D — cooldown_minutes=0 stops the AGENT-level cooldown gate from
 #  silencing a genuinely DIFFERENT underlying's breach (2026-11-26)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -546,12 +488,32 @@ class TestFixDCrossUnderlyingCooldownSilencing:
         )
 
     def test_real_builtin_agent_spec_carries_the_fixed_value(self):
+        """2026-12 portfolio-total redesign. The cross-underlying silencing
+        this class guards against needs one agent-level latch shared by
+        MANY per-underlying keys. The landed spec evaluates a single
+        `positions.total` row with latch key 'TOTAL', so no per-underlying
+        key exists to be silenced and the agent-level cooldown is 30, not
+        0. Pins the landed value and the portfolio-scoped condition tree
+        that makes the old workaround unnecessary."""
         agent = next(a for a in ae.BUILTIN_AGENTS
                      if a["slug"] == "loss-positions-underlying-divergence")
-        assert agent["cooldown_minutes"] == 0, (
-            f"expected cooldown_minutes=0 on the real spec (the fix for "
-            f"the cross-underlying silencing bug), got "
+        assert agent["cooldown_minutes"] == 30, (
+            f"expected the landed portfolio-total cooldown of 30, got "
             f"{agent['cooldown_minutes']}"
+        )
+        def _iter_leaves(node):
+            if isinstance(node, dict):
+                if "metric" in node:
+                    yield node
+                for v in node.values():
+                    yield from _iter_leaves(v)
+            elif isinstance(node, list):
+                for item in node:
+                    yield from _iter_leaves(item)
+
+        scopes = {leaf.get("scope") for leaf in _iter_leaves(agent["conditions"])}
+        assert scopes == {"positions.total"}, (
+            f"expected every leaf on the single portfolio-total scope, got {scopes}"
         )
 
     @pytest.mark.asyncio
@@ -655,33 +617,11 @@ class TestEndToEndWiring:
         }
         return context, alert_state
 
-    def test_builtin_agent_fires_once_for_the_breaching_underlying_only(self):
-        now = datetime(2026, 9, 1, 10, 0, 0)
-        context, alert_state = self._context_and_state(now)
-        cfg = {"rate_window_min": 10, "baseline_offset_min": 15}
-
-        agent = next(a for a in ae.BUILTIN_AGENTS
-                     if a["slug"] == "loss-positions-underlying-divergence")
-
-        class _FakeAgent:
-            id = 1
-            slug = agent["slug"]
-            conditions = agent["conditions"]
-            given = None
-
-        matches, observations = ae._cycle_evaluate_agent(
-            _FakeAgent(), context, cfg, now, alert_state=alert_state,
-            bypass_schedule=True,
-        )
-        assert matches, "expected the real builtin agent's condition tree to fire for underlying A"
-        assert all(m.get('underlying') == 'A' for m in matches), f"got {matches}"
-        assert observations, "tokens must have genuinely resolved — ctx.observations must be non-empty"
-        resolved_metrics = {o.get('metric') for o in observations}
-        assert 'underlying_loss_divergence_signed' in resolved_metrics, (
-            "2026-11-26 redesign: the real agent's own condition tree "
-            "now uses the SIGNED metric, not the unsigned original"
-        )
-        assert 'pnl_rate_abs' in resolved_metrics
+    # RETIRED (2026-12 portfolio-total redesign): the former
+    # `test_builtin_agent_fires_once_for_the_breaching_underlying_only`
+    # premise (underlying A fires, B does not) no longer exists. Its
+    # replacement is test_loss_positions_underlying_divergence_total_redesign.py::
+    # TestEndToEndRealBuiltinAgentFires::test_single_underlying_breach_alone_does_not_fire_the_portfolio_guard.
 
     def test_all_four_new_tokens_resolve_through_the_registry(self):
         """Lighter wiring check — a hand-built tree exercising all 4 new

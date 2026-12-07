@@ -738,18 +738,18 @@ class TestConditionTreeStructure:
 # because cooldown_minutes is never force-synced on an ordinary restart.
 
 class TestDivergenceAgentCooldownReduction:
-    def test_spec_cooldown_is_0(self):
-        """2026-11-26 — superseded from an earlier same-session 45-minute
-        edit. 0 is correct: it fixes a confirmed cross-underlying
-        cooldown-silencing bug (see
-        test_underlying_loss_divergence_tokens.py::TestFixDCrossUnderlyingCooldownSilencing).
-        A nonzero AGENT-level cooldown here would silence a genuinely
-        DIFFERENT underlying's breach for the whole window once any one
-        underlying fires — 45 would have made that window longer, not
-        fixed it. Per-underlying dedup still applies via the per-leaf
-        escalation gate's own fallback to `alerts.cooldown_minutes`."""
+    def test_spec_cooldown_is_30(self):
+        """2026-12 portfolio-total redesign. The agent now evaluates ONE
+        portfolio-wide total with ONE latch key ('TOTAL'), so a nonzero
+        agent-level cooldown can no longer silence a different
+        underlying's breach — there is no per-underlying key left to
+        silence. The old cooldown=0 workaround (see
+        test_underlying_loss_divergence_tokens.py::TestFixDCrossUnderlyingCooldownSilencing)
+        is therefore retired and the landed value is 30 minutes."""
         a = _agent("loss-positions-underlying-divergence")
-        assert a["cooldown_minutes"] == 0
+        assert a["cooldown_minutes"] == 30, (
+            f"expected the landed portfolio-total cooldown of 30, got {a['cooldown_minutes']}"
+        )
 
     def test_sync_force_upgrades_a_stale_stock_row(self):
         from backend.api.algo.agent_engine import _ae_sync_divergence_cooldown
@@ -763,7 +763,10 @@ class TestDivergenceAgentCooldownReduction:
 
         _ae_sync_divergence_cooldown(existing, agent_def)
 
-        assert existing.cooldown_minutes == 0
+        assert existing.cooldown_minutes == 30, (
+            f"a stale 10-min row must force-upgrade to the landed value "
+            f"(30), got {existing.cooldown_minutes}"
+        )
 
     def test_sync_leaves_an_operator_customized_cooldown_alone(self):
         from backend.api.algo.agent_engine import _ae_sync_divergence_cooldown
@@ -825,12 +828,16 @@ class TestDivergenceAgentSignedConditionMigration:
         _ae_apply_content_matched_cond_migration(existing, agent_def)
 
         assert existing.conditions == agent_def["conditions"], (
-            "a stock unsigned-abs row must force-upgrade to the new "
-            "signed condition tree on restart"
+            "a stock unsigned-abs row must force-upgrade to the landed "
+            "portfolio-total condition tree on restart"
         )
-        assert existing.conditions["all"][0]["metric"] == "underlying_loss_divergence_signed"
-        assert existing.conditions["all"][0]["op"] == "<="
-        assert existing.conditions["all"][0]["value"] == -100000
+        leaf = existing.conditions["all"][0]
+        assert leaf["metric"] == "underlying_loss_divergence_total_signed", (
+            f"expected the portfolio-total signed metric, got {leaf['metric']}"
+        )
+        assert leaf["scope"] == "positions.total", f"expected scope positions.total, got {leaf['scope']}"
+        assert leaf["op"] == "<=", f"expected op <=, got {leaf['op']}"
+        assert leaf["value"] == -500000, f"expected threshold -500000, got {leaf['value']}"
 
     def test_operator_customized_row_is_left_alone(self):
         from backend.api.algo.agent_engine import _ae_apply_content_matched_cond_migration

@@ -57,6 +57,8 @@ function mockExecutionMode(
   { mode = 'live', canToggleLiveLock = true } = {}
 ) {
   const state = { mode, halt_live_trading: mode === 'halt' };
+  /** @type {{ body: any }} — last POST body, null until one is sent */
+  const posted = { body: null };
   const allowed_modes = ['live', 'halt'];
 
   page.route('**/api/admin/execution/mode', async (route) => {
@@ -73,6 +75,7 @@ function mockExecutionMode(
       return;
     }
     const body = req.postDataJSON();
+    posted.body = body;
     if (body?.mode === 'halt') {
       state.mode = 'halt';
       state.halt_live_trading = true;
@@ -89,6 +92,16 @@ function mockExecutionMode(
       }),
     });
   });
+  return posted;
+}
+
+/** The visible merged pill for a mode (desktop or mobile instance). */
+function pill(/** @type {import('@playwright/test').Page} */ page, /** @type {string} */ mode) {
+  return page.locator(`button.mode-trigger[data-mode="${mode}"]:visible`).first();
+}
+
+function confirmDialog(/** @type {import('@playwright/test').Page} */ page) {
+  return page.locator('[role="dialog"][aria-label="Confirm action"]').first();
 }
 
 /**
@@ -141,57 +154,88 @@ test.describe('Execution-mode LOCK gating (iteration 3) — can_toggle_live_lock
     mockProdBranch(page);
   });
 
-  test('(a) a can_toggle_live_lock:true session sees the LOCK button and the live dropdown entry on prod', async ({ page }) => {
-    mockExecutionMode(page, { mode: 'live', canToggleLiveLock: true });
+  test('(a) a can_toggle_live_lock:true session gets a direct-toggle pill on prod: LIVE click opens the LOCK confirm, no dropdown', async ({ page }) => {
+    const posted = mockExecutionMode(page, { mode: 'live', canToggleLiveLock: true });
     await page.goto('/dashboard');
     await waitForModeBadge(page, 'live');
 
-    const haltBtn = page.locator('button.algo-halt-toggle:visible').first();
-    await expect(haltBtn).toBeVisible({ timeout: TIMEOUT });
+    const p = pill(page, 'live');
+    await expect(p).toHaveAttribute('data-pill-action', 'toggle');
+    await expect(p.locator('.mode-trigger-caret')).toHaveCount(0);
+    await expect(p).toBeEnabled();
 
-    await page.locator('button.mode-trigger:visible').first().click();
-    const dropdown = page.locator('ul.mode-combo-dropdown');
-    await expect(dropdown).toBeVisible({ timeout: TIMEOUT });
-    await expect(dropdown.locator('button:has-text("LIVE")')).toHaveCount(1);
+    await p.click();
+    await expect(confirmDialog(page)).toContainText('Halt all live agent actions?', { timeout: TIMEOUT });
+    await expect(page.locator('ul.mode-combo-dropdown')).toHaveCount(0);
+    expect(posted.body).toBeNull();
+    await confirmDialog(page).locator('.cm-cancel, button:has-text("Cancel")').first().click();
   });
 
-  test('(a) a can_toggle_live_lock:false session (e.g. admin) sees neither the LOCK button nor a live dropdown entry on prod', async ({ page }) => {
-    mockExecutionMode(page, { mode: 'live', canToggleLiveLock: false });
+  test('(a) a can_toggle_live_lock:true session on LOCK: click opens the LIVE confirm, no dropdown', async ({ page }) => {
+    const posted = mockExecutionMode(page, { mode: 'halt', canToggleLiveLock: true });
+    await page.goto('/dashboard');
+    await waitForModeBadge(page, 'halt');
+
+    const p = pill(page, 'halt');
+    await expect(p).toHaveAttribute('data-pill-action', 'toggle');
+    await expect(p.locator('.mode-trigger-caret')).toHaveCount(0);
+
+    await p.click();
+    await expect(confirmDialog(page)).toContainText('Switch to LIVE mode?', { timeout: TIMEOUT });
+    await expect(page.locator('ul.mode-combo-dropdown')).toHaveCount(0);
+    expect(posted.body).toBeNull();
+    await confirmDialog(page).locator('.cm-cancel, button:has-text("Cancel")').first().click();
+  });
+
+  test('(a) a can_toggle_live_lock:false session (e.g. admin) gets an inert pill on prod: no caret, click is a no-op', async ({ page }) => {
+    const posted = mockExecutionMode(page, { mode: 'live', canToggleLiveLock: false });
     await page.goto('/dashboard');
     await waitForModeBadge(page, 'live');
 
-    // Read-only mode badge still renders — only the interactive LOCK
-    // toggle is gated.
+    // Read-only pill: no LOCK toggle, no dropdown entry on prod.
+    const p = pill(page, 'live');
+    await expect(p).toHaveAttribute('data-pill-action', 'none');
+    await expect(p).not.toHaveAttribute('aria-haspopup', 'listbox');
+    await expect(p.locator('.mode-trigger-caret')).toHaveCount(0);
     await expect(page.locator('button.algo-halt-toggle')).toHaveCount(0);
 
-    // allowed_modes=['live','halt'] — 'halt' always excluded (own
-    // standalone button); 'live' is now ALSO excluded on prod for a
-    // non-designated session, leaving nothing selectable. The badge
-    // itself reflects that: no caret, no aria-haspopup, and a click
-    // no-ops instead of opening a bordered-but-empty dropdown (fixed
-    // during review — an empty popup would look broken, not read-only).
-    const badge = page.locator('button.mode-trigger[data-mode="live"]:visible').first();
-    await expect(badge).not.toHaveAttribute('aria-haspopup', 'listbox');
-    await expect(badge.locator('.mode-trigger-caret')).toHaveCount(0);
-
-    await badge.click();
-    const dropdown = page.locator('ul.mode-combo-dropdown');
-    await expect(dropdown).not.toBeVisible();
+    await p.click();
+    await expect(confirmDialog(page)).toHaveCount(0);
+    await expect(page.locator('ul.mode-combo-dropdown')).toHaveCount(0);
+    expect(posted.body).toBeNull();
   });
 
-  test('(b) mode badge shows "LOCK" text while halted, never "HALT" — underlying data-mode stays "halt"', async ({ page }) => {
+  test('(a) exactly one mode pill is visible per viewport — no second LOCK/LIVE/HALT control', async ({ page }) => {
     mockExecutionMode(page, { mode: 'halt', canToggleLiveLock: true });
     await page.goto('/dashboard');
     await waitForModeBadge(page, 'halt');
 
-    const badge = page.locator('button.mode-trigger[data-mode="halt"]:visible').first();
+    // Desktop viewport (the file's chromium-desktop project, 1400x900).
+    await expect(page.locator('button.mode-trigger:visible')).toHaveCount(1);
+    await expect(page.locator('button:visible').filter({ hasText: /^\s*(LOCK|HALT|LIVE)\s*$/ })).toHaveCount(1);
+    await expect(page.locator('button.algo-halt-toggle')).toHaveCount(0);
+  });
+
+  test('(a) exactly one mode pill is visible on a mobile-portrait viewport too', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    mockExecutionMode(page, { mode: 'halt', canToggleLiveLock: true });
+    await page.goto('/dashboard');
+    await waitForModeBadge(page, 'halt');
+
+    await expect(page.locator('button.mode-trigger:visible')).toHaveCount(1);
+    await expect(page.locator('button:visible').filter({ hasText: /^\s*(LOCK|HALT|LIVE)\s*$/ })).toHaveCount(1);
+    await expect(page.locator('button.algo-halt-toggle')).toHaveCount(0);
+  });
+
+  test('(b) mode pill shows "LOCK" text while halted, never "HALT" — underlying data-mode stays "halt"', async ({ page }) => {
+    mockExecutionMode(page, { mode: 'halt', canToggleLiveLock: true });
+    await page.goto('/dashboard');
+    await waitForModeBadge(page, 'halt');
+
+    const badge = pill(page, 'halt');
     await expect(badge).toHaveText(/LOCK/);
     await expect(badge).not.toHaveText(/HALT/);
-
-    const haltBtn = page.locator('button.algo-halt-toggle:visible').first();
-    await expect(haltBtn).toHaveText(/LOCK/);
-    await expect(haltBtn).not.toHaveText(/HALT/);
-    await expect(haltBtn).toHaveAttribute('data-mode', 'halt');
+    await expect(badge).toHaveAttribute('data-mode', 'halt');
   });
 
   test('(c) mode badge carries mode-badge-degraded when broker connectivity is not fully healthy', async ({ page }) => {

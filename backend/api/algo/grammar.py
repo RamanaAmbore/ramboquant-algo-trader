@@ -914,6 +914,23 @@ def _portfolio_theoretical_contributing_underlyings(ctx) -> frozenset:
 PORTFOLIO_THEO_TOTAL_RATE_KEY = ('positions_theoretical_total', 'TOTAL')
 
 
+# Shared history-bucket key for the PORTFOLIO-WIDE underlying-divergence
+# guard's own rate-of-change window (2026-12 redesign of
+# `loss-positions-underlying-divergence` from a per-underlying agent to
+# one single portfolio-wide number — operator: raise the threshold and
+# evaluate the "total account" instead of per-underlying). Written once
+# per tick by `agent_engine._update_portfolio_divergence_total_history`,
+# read by `ctx.rate_abs`/`ctx.rate_pct` via the `divergence_total_rate_
+# abs`/`divergence_total_rate_pct` metric resolvers — defined ONCE here,
+# same pattern as `PORTFOLIO_THEO_TOTAL_RATE_KEY` immediately above, so
+# the writer and both readers can never drift onto different keys. The
+# per-underlying `underlying_loss_divergence_signed` metric and its own
+# `positions.any_underlying` scope are UNCHANGED and left in place — see
+# `grammar_tokens/metric_underlying_loss_divergence_total_signed.py`'s
+# own module docstring for why.
+PORTFOLIO_DIVERGENCE_RATE_KEY = ('positions_divergence_total', 'TOTAL')
+
+
 # ── "Worst case" scope selectors — collapse N per-account agents to 1 ─────
 #
 # Returns the SINGLE row with the largest drawdown in the chosen dimension.

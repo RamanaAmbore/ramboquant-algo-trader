@@ -1,153 +1,65 @@
-# Plan: Execution-mode iteration 3 — LOCK gating, label, mode-pill linkage, Payoff chart cleanup
+# Plan: Loss-divergence total redesign, LIVE/LOCK pill merge, NavStrip gap
 
 ## Context
 
-Resuming the execution-mode audit iteration 3 work. The two P1 fixes from that audit (fresh HALT
-read per fan-out row, HALT-deferred chase re-verification) are already committed and deployed —
-confirmed live on both dev and prod at `182cf5a18`. This plan covers the remaining items the
-operator raised in this session:
+Three operator-requested changes, bundled into one implementation pass since they are small and independent (country-code/exchange-selection work is explicitly deferred to its own separate plan, per operator instruction).
 
-1. Investigation found a real inconsistency: the navbar's actual HALT/LIVE toggle route
-   (`ExecutionController`, `admin_guard`) admits both `admin` and `designated`, while the Settings
-   page's route for the same flag (`manage_settings` cap) is `designated`-only. Operator decision:
-   **designated is the sole role allowed to lock (HALT) or unlock (LIVE) trading** — narrow the
-   navbar path to match, not widen the Settings path.
-2. No HALT→LOCK rename was ever formally documented anywhere (checked CLAUDE.md, the execution
-   modes spec, docs, and git log) — this was a misstatement in an earlier summary. Operator wants
-   the user-facing label to read "LOCK" without an invasive full-codebase rename of the
-   `halt_live_trading` flag, internal mode value, or any of the dozens of existing log
-   lines/tests/specs that say HALT.
-3. The navbar's "5/5" pill is broker connectivity health (accounts loaded vs configured) —
-   unrelated to execution mode. Agreed: don't merge it into the mode pill (would hide independent
-   failure info); instead, visually link them — the mode pill takes a warning treatment when
-   connectivity is degraded.
-4. Also found, while investigating: the frontend's `allowedModes` fallback (on any `GET /mode`
-   fetch failure, e.g. a 403 for a weaker role) defaults to `['live','halt']` unconditionally on
-   prod — meaning a trader/risk/partner currently sees a HALT button that would then 403 if
-   clicked. This is a real bug the designated-only fix should also close.
-5. Separately, the operator asked to relocate the Payoff chart's Holdings toggle (currently at the
-   bottom of the chart, in `.payoff-legend`) and Draft toggle (currently top-right of the
-   *CardHeader*, next to the download/fullscreen icons) into the chart canvas's own top-right
-   corner — which is genuinely empty space mirroring the existing top-left Spot/DTE/σ overlay —
-   stacked in two rows, to reclaim the bottom strip.
+1. **NavStrip P/M/H gap** — already implemented and verified (`frontend/src/lib/PositionStrip.svelte` gap 0.75rem → 0.5rem, test updated in `frontend/e2e/navstrip_pmh_gap.spec.js`, svelte-check clean). Just needs to ship in this same commit.
 
-The Market Outlook 05:30 refresh investigation is still running in the background and is NOT part
-of this plan — it will be handled as a separate follow-up once that agent reports back.
+2. **`loss-positions-underlying-divergence` alert** — operator asked to raise the threshold to 5 lakh and evaluate "total account" instead of per-account. Investigation (Explore agent, confirmed via `agent_engine.py:3300-3353`, `grammar_tokens/metric_underlying_loss_divergence_signed.py`, `scope_positions_any_underlying.py`) found the alert is **already** cross-account (it sums every account's P&L for a given underlying before comparing) — the only dimension it currently splits by is **underlying**. So "total account" cannot mean "stop per-account splitting" (nothing does that); the operator confirmed (via AskUserQuestion) the intent is to **flatten further, to one single portfolio-wide number**, mirroring the existing `loss-positions-total` guard's pattern (`_portfolio_theoretical_loss_since_entry`/`_daily` in `grammar.py:824-885`).
 
-## 1. Backend — designated-only LOCK/UNLOCK enforcement
+3. **LIVE/LOCK pill merge** — today prod shows TWO elements that can both read "LOCK" simultaneously during a halt: the main `.algo-mode-badge` dropdown-trigger and a separate standalone `.algo-halt-toggle` button. Operator confirmed (via AskUserQuestion) the fix is to merge into **one pill** that is always clickable for a designated operator (click toggles live↔halt directly, confirm-dialog-gated, same as today), and purely inert/read-only for anyone else — this is "Design B" from the investigation, reusing all of today's `pickMode()`/`_commitMode()`/confirm-dialog plumbing untouched.
 
-**File:** `backend/api/routes/execution.py`
+## Task
 
-- In `set_mode()` (~line 1682), right after `user, role = _sm_resolve_identity(request)` (~1777),
-  add: when `target in ("live", "halt")`, raise `HTTPException(403, "Only the designated partner
-  can lock or unlock live trading")` unless `role == "designated"`. This only narrows the
-  already-prod-only live/halt targets — dev-only targets (paper/shadow/sim/replay/idle) keep their
-  existing `admin_guard` (admin+designated) gating unchanged, since the operator's ask was
-  specifically about lock/unlock, not session/driver ownership.
-- In `get_mode()` (~line 1649), add `request: "Request | None" = None` param (mirroring
-  `set_mode`'s own signature) and resolve `_, role = _sm_resolve_identity(request)`. Add a new
-  field to `ExecutionModeResponse` — `can_toggle_live_lock: bool`, true iff `role == "designated"`.
-  This is the one source of truth the frontend gates its interactive controls on; it is NOT a
-  second, independent check — it mirrors the exact same role test `set_mode()` enforces.
-- Check `backend/api/schemas.py` (or wherever `ExecutionModeResponse` is defined) for the model
-  definition to add the field.
-- Leave the Settings-page route (`PATCH /api/admin/global-switches`, `manage_settings` cap,
-  already `designated`-only) untouched — it already matches the desired outcome.
-
-## 2. Frontend — gate the interactive controls, fix the unsafe fallback, swap the label
-
-**File:** `frontend/src/routes/(algo)/+layout.svelte` (desktop block ~1274-1316, mobile block
-~1418-1447, dropdown render ~1476-1482, `allowedModes` fetch ~657-699)
-
-- Add `let canToggleLiveLock = $state(false)` populated from `res.can_toggle_live_lock` alongside
-  the existing `allowedModes = res.allowed_modes` assignment (~676).
-- Fix the unsafe fallback (~688-699): remove the `['live','halt']` default on a fetch failure —
-  fail closed to `[]` instead, so a role that can't even reach `GET /mode` (403) sees no mode UI at
-  all, rather than a fabricated privileged state.
-- Standalone HALT button (desktop ~1306-1315, mobile ~1440-1447): add `canToggleLiveLock` to the
-  existing `{#if}` guard (alongside `allowedModes.includes('halt')`), so only the designated role
-  sees it. Non-designated (including admin) sees the read-only mode badge but not this button.
-- Dropdown's "live" entry (~1482, `allowedModes.filter((x) => x !== 'halt')`): on prod, this is the
-  only way to switch out of HALT back to LIVE — needs the same `canToggleLiveLock` gate for the
-  `live` item specifically when `is_prod` (the dropdown is otherwise unaffected on dev, where
-  `live` isn't a selectable dev mode at all).
-- Label swap: add a small `displayModeLabel(mode)` helper that returns `'LOCK'` for `'halt'` and
-  the mode's own uppercase value otherwise. Use it at the mode-badge text (~1282,
-  `{($executionMode ?? 'live').toUpperCase()}`), the standalone button's literal `HALT` text (~1313
-  and its mobile twin ~1447), and in the two tooltip strings (~1310-1312) that currently say
-  "halted"/"HALT" — reword to "locked"/"LOCK". The underlying `$executionMode === 'halt'` checks,
-  `data-mode="halt"` attributes, and CSS class names (`algo-halt-toggle`, etc.) are UNCHANGED — this
-  is a display-only swap, not a rename of the flag or internal mode value.
-- Mode-pill/connectivity visual link: where the broker chip's `_chipState` is computed (~1354,
-  `brokerChipState(_worst, _idle)`), read the same resolved state where the mode badge renders
-  (~1276) and apply a warning class (e.g. `mode-badge-degraded`) to `.algo-mode-badge` whenever
-  `_chipState` is not the healthy/green state — a CSS-only addition (warning border/outline), never
-  changing the badge's own text/value.
-
-## 3. Payoff chart — relocate Holdings + Draft into the canvas's empty top-right corner
-
-**Files:** `frontend/src/lib/OptionsPayoff.svelte` (Holdings toggle ~2456-2469, `.payoff-legend`
-~2361-2473, `.payoff-stats` top-left overlay ~2775-2795, `.payoff-reset` zoom pill ~2605-2623),
-`frontend/src/routes/(algo)/admin/derivatives/+page.svelte` (Draft toggle ~6133-6144, inside
-CardHeader's `right()` snippet ~6119-6145)
-
-- Move the Holdings toggle out of `.payoff-legend` (bottom row) into a new absolutely-positioned
-  wrapper inside `.payoff-svg-stack`, top-right, mirroring `.payoff-stats`'s existing top-left
-  placement (`position:absolute; top:0.5rem`), but `right` instead of `left`. Reuse the existing
-  `.legend-toggle`/`.legend-toggle-on` pill classes verbatim — no new CSS, just a new position.
-- Move the Draft toggle out of the CardHeader `right()` snippet into the same new top-right wrapper,
-  stacked as the second row beneath Holdings. Reuse `.payoff-draft-toggle` verbatim. The toggle's
-  own gating logic (`candidatePositions.some(c => c.source === 'draft')`) and click handler are
-  unchanged — only its render location moves. This requires passing the toggle's state/handler from
-  `+page.svelte` down into `OptionsPayoff.svelte` as a prop (or lifting it, whichever this
-  component's existing prop-passing convention already uses for other cross-component toggles —
-  check how `OptionsPayoff.svelte` already receives other callback props before choosing).
-- Must clear the conditional `.payoff-reset` zoom pill's existing `right: 2.3rem` reservation — the
-  two-row toggle stack should sit above/beside it without overlapping when both are visible.
-- `.payoff-legend` (the bottom row) keeps its other legend chips (Today/Day/Exp P&L/Breakeven/Spot)
-  unchanged — only the Holdings toggle leaves that row, narrowing it, which is the "reclaimed
-  whitespace" the operator asked for.
+Redesign the divergence loss guard to a single portfolio-wide metric at a −500000 threshold with a live-row migration; merge the navbar's LIVE/LOCK badge and standalone toggle into one pill with the confirmed Design B interaction; ship the already-done NavStrip gap tweak in the same commit. All three are independent changes to separate files — no shared code path.
 
 ## Agents
 
-- `frontend`: items 2 and 3 above (navbar gating/label/pill-link, Payoff chart relocation) — one
-  agent, since both touch overlapping navbar/derivatives frontend conventions and are easier to keep
-  consistent in one pass.
-- `backend`: item 1 above (designated-only enforcement + `can_toggle_live_lock` field).
-- `backend-test`: cover the new 403 enforcement (designated succeeds, admin now refused for
-  live/halt targets specifically, dev-only targets unaffected) and the `can_toggle_live_lock` field
-  on `GET /mode`.
-- `playwright`: cover the frontend gating (non-designated sees no HALT button / no live dropdown
-  entry on prod, degraded connectivity shows the mode-badge warning treatment) and the Payoff chart
-  layout (Holdings + Draft render top-right in two rows, bottom legend row no longer shows
-  Holdings).
-- `doc`: update CLAUDE.md's "Execution modes" section with the designated-only LOCK/UNLOCK
-  invariant and the LOCK label convention; update `docs/specs/EXECUTION_MODES_SPEC.md` similarly.
+- **backend**: Redesign `loss-positions-underlying-divergence` (`backend/api/algo/agent_engine.py` ~3300-3353) to a portfolio-total guard:
+  - New metric resolver (new file, e.g. `backend/api/algo/grammar_tokens/metric_underlying_loss_divergence_total_signed.py`): for every underlying with position rows, compute `market − theo` using the existing `_metric_underlying_market_loss` (`metric_underlying_market_loss.py`) and `_underlying_theoretical_loss` (`grammar.py:558`) helpers — reuse them, don't reimplement. Skip (never zero-fill) any underlying where either side resolves to `None`. Sum only the underlyings that resolved; return `None` only if nothing resolved at all. Model the skip-not-zero-fill summation exactly on `_portfolio_theoretical_loss_since_entry`/`_daily` (`grammar.py:824-885`).
+  - New rate leaves: `pnl_rate_abs`/`pnl_rate_pct` are keyed per-underlying and can't be reused as-is. Add a new module-level rate-history bucket in `agent_engine.py` (e.g. `PORTFOLIO_DIVERGENCE_RATE_KEY`), written once per tick, modeled directly on `PORTFOLIO_THEO_TOTAL_RATE_KEY`/`_update_portfolio_theo_total_history` (~line 900) including its composition guard (reset on any trade, or on an underlying flipping availability) so the rate window can't silently misrepresent a changed book. New resolvers mirroring `metric_theo_total_rate_abs.py`/`metric_theo_total_rate_pct.py`.
+  - Update the agent spec: conditions use the new total metric (threshold **−500000**) plus the new rate metrics, all scoped `"positions.total"` (reuse `scope_positions_total.py`, exactly as `loss-positions-total` does). Revisit `cooldown_minutes` — it is currently `0` specifically to prevent one underlying's cooldown from silencing another's; with a single portfolio-wide latch that rationale is gone, so set a normal cooldown (pick something consistent with this file's other single-leaf critical alerts, e.g. 30–45 min). Update `name`/`description`/`long_name` to describe the new total-portfolio design, not per-underlying.
+  - Add a migration: `_AE_CONTENT_MATCHED_COND_MIGRATIONS["loss-positions-underlying-divergence"]` must recognize the CURRENT per-underlying signed `-100000` shape as "old" and force-upgrade already-seeded rows to the new total `-500000` shape. If the description/long_name also needs syncing on existing rows, add a dedicated sync helper scoped to this one slug, following `_ae_sync_loss_positions_total_description()`'s pattern.
+  - Before touching the OLD per-underlying metric/scope files (`metric_underlying_loss_divergence_signed.py`, `scope_positions_any_underlying.py`), grep for any other live caller (e.g. alert-body enrichment/breakdown rendering). Only remove if genuinely orphaned after this change; otherwise leave them in place — they are not required to be deleted.
+  - Test coverage (write directly, or hand off specifics to backend-test — see below): the new metric's skip-vs-zero-fill behavior, the new rate bucket's composition guard, and the migration round-trip (old per-underlying shaped row → new total shape).
+
+- **frontend**: Merge the LIVE/LOCK badge and standalone toggle into one pill in `frontend/src/routes/(algo)/+layout.svelte`:
+  - Delete the standalone `.algo-halt-toggle` button blocks (desktop ~1402-1411, mobile ~1544-1553) and their CSS (~2953-2969).
+  - Modify both mode-trigger `onclick` handlers (desktop ~1367, mobile ~1524): when `canToggleLiveLock` is true and `$executionMode` is `'live'` or `'halt'` (the prod case), clicking calls `pickMode($executionMode === 'live' ? 'halt' : 'live')` directly — reuse the existing confirm-dialog-gated `pickMode()`/`_commitMode()` flow (~785-862) completely unchanged, for both directions. Otherwise (dev, or a non-designated prod viewer), keep today's behavior exactly: open the dropdown if `_selectable.length > 0`, else no-op.
+  - Simplify `_selectableDropdownModes()` (~682-683) so the dropdown is no longer involved in the prod live/halt toggle at all (it's now a direct click); keep `'halt'` excluded from the dropdown list as today (unchanged — it never had an entry).
+  - Caret: must not render for the direct-toggle prod case (a single click, not a pick-from-list affordance) — only render when the DEV dropdown actually has entries, so a designated prod operator's pill is clickable but shows no misleading caret.
+  - `mode-badge-degraded` and the mobile font-size fix need no change — both already key off `.algo-mode-badge`, which the merged pill still uses.
+  - Confirm dev's own dropdown (idle/paper/sim/shadow/replay) and its `pickMode()` branches are completely untouched by this change — it's scoped to the prod live/halt pill only.
+  - Also commit the already-made NavStrip gap change (`PositionStrip.svelte`, 0.75rem → 0.5rem) — no further edit needed there, just include it in this same commit.
+
+- **playwright**: Update the three specs covering this control:
+  - `halt_kill_switch.spec.js`: replace `.algo-halt-toggle` selectors with the merged `.mode-trigger[data-mode=...]` pill; re-verify confirm-dialog-before-POST for BOTH directions (live→halt and halt→live) now firing from the single pill's own click handler.
+  - `execution_mode_lock_gating.spec.js`: re-verify `canToggleLiveLock:true` → pill clickable, triggers confirm flow; `canToggleLiveLock:false` → pill fully inert (no click effect, no caret); confirm exactly ONE pill-type element ever renders on prod (no duplicate "LOCK" anywhere) — this directly targets the duplication bug that motivated the merge.
+  - `mode_pill_color_consistency.spec.js`: rewrite the brittle source-regex assertions (the `class="algo-mode-badge algo-halt-toggle"` substring, the old dropdown-filter expression, the `disabled={$executionMode === 'halt'}` substring) to match the new single-pill source; confirm both `[data-mode='live']` CSS rules (halo + palette, lines ~2086-2088 and ~2927) are untouched.
+
+- **backend-test**: Write/extend pytest coverage for the new total-divergence metric and rate bucket (skip-not-zero-fill summation across underlyings with one unresolved, cross-account sum within an underlying, composition-guard reset on trade/availability flip) and the migration (old per-underlying `-100000` row force-upgrades to new total `-500000` shape). Update `backend/tests/test_loss_agents.py`'s pinned `-100000` condition/migration-safety tests to the new `-500000` total shape. In `backend/tests/test_underlying_loss_divergence_tokens.py`, retire only the tests specifically pinning per-underlying latch *isolation* for this one agent (they become obsolete under one portfolio-wide latch) — leave any generic latch/hydration mechanics tests alone if other agents still exercise them through this same metric family.
+
+- **doc**: Update CLAUDE.md's "Per-underlying divergence alert is SIGNED" entry to describe the new portfolio-total design (new metric name, −500000 threshold, revised cooldown, the migration), in the same style as the adjacent `loss-positions-total` entry. Append a dated addendum to the "Execution-mode iteration 3" entry describing the pill merge (single unified pill, confirmed Design B semantics, standalone button removed) without altering the unchanged designated-only-gating description. Check `docs/specs/EXECUTION_MODES_SPEC.md` for any two-pill UI description and update if present.
 
 ## Tests
+
 - pytest: yes
 - svelte-check: yes
-- playwright: yes
+- playwright: yes (`halt_kill_switch`, `execution_mode_lock_gating`, `mode_pill_color_consistency`, plus the already-green `navstrip_pmh_gap` and `derivatives_payoff_toggle_relocation`)
 
 ## Commit message
 
-Two commits, in order:
-
-`fix(execution): iteration-3 — designated-only LOCK/UNLOCK; LOCK label; mode-pill connectivity link`
-`fix(derivatives): iteration-3 — relocate Payoff Holdings/Draft toggles to top-right, two rows`
+```
+fix(agents): flatten underlying-divergence loss guard to one portfolio-wide number at -5L
+feat(execution): merge LIVE/LOCK badge and standalone toggle into one actionable pill
+fix(navstrip): tighten P/M/H gap to 0.5rem
+```
+(Refine against the real diff per /impl's own commit-message verification step.)
 
 ## Done when
 
-- A `designated`-role caller can flip LIVE↔HALT via the navbar; an `admin`-role caller gets a 403
-  on the same action and sees no HALT button or live-dropdown-entry on prod.
-- The HALT button and mode badge display "LOCK" instead of "HALT" to the operator; the
-  `halt_live_trading` flag, `$executionMode` value, `data-mode` attributes, and CSS class names are
-  byte-identical to before.
-- The mode badge shows a visibly different (warning) treatment when broker connectivity is
-  degraded, without changing its text.
-- The Payoff chart's bottom legend row no longer shows the Holdings toggle; both Holdings and Draft
-  render in the canvas's top-right corner, stacked two rows, with no visual collision with the
-  conditional zoom-reset pill.
-- Full backend suite green, svelte-check 0 errors, new Playwright specs pass.
-- Committed to `workshop`, then `/ddev` and `/dprod` run (operator said "deploy") — all three
-  branches end in sync at the same commit.
+- `loss-positions-underlying-divergence` fires exactly once, portfolio-wide, at −500000, with a correct migration upgrading any already-seeded per-underlying row; full pytest suite green including new/updated tests; broker/API coverage thresholds hold.
+- The navbar shows exactly one LIVE/LOCK pill on prod — directly clickable (confirm-gated, both directions) for a designated operator, fully inert for everyone else, no duplicate "LOCK" text anywhere; svelte-check 0 errors; the three updated Playwright specs green.
+- NavStrip P/M/H gap confirmed shipped at 0.5rem.
+- Every existing invariant (confirm-before-POST, designated-only gating, fail-closed prod `allowed_modes` fallback, dev's untouched 5-mode dropdown) still holds per the updated specs.
