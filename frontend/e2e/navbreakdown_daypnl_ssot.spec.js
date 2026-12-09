@@ -244,7 +244,7 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
     const csvEnd = source.indexOf("} else if (activeSlot === 'M')", csvStart);
     const csvBlock = source.slice(csvStart, csvEnd);
     const headerOrder = [...csvBlock.matchAll(/header:\s*'([^']+)'/g)].map((m) => m[1]);
-    expect(headerOrder).toEqual(['Account', 'Market P&L', 'Model P&L', 'P&L', 'Expiry P&L']);
+    expect(headerOrder).toEqual(['Account', 'Day Market P&L', 'Day Model P&L', 'P&L', 'Expiry P&L']);
   });
 
   // 2026-12-03: `_pByAcct` reads each row's contribution through the
@@ -301,14 +301,14 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
     );
   });
 
-  test('CSV export for the P slot includes the Model P&L column', () => {
+  test('CSV export for the P slot includes the Day Model P&L column', () => {
     const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
     const csvStart = source.indexOf("if (activeSlot === 'P') {", source.indexOf('_downloadCsv'));
     const csvEnd = source.indexOf("} else if (activeSlot === 'M')", csvStart);
     const csvBlock = source.slice(csvStart, csvEnd);
     expect(csvBlock, 'CSV rows must carry modelDayPnl on TOTAL').toMatch(/modelDayPnl:\s*_pTotal\.modelDayPnl/);
-    expect(csvBlock, 'CSV column headers must include Model P&L').toMatch(
-      /header:\s*'Model P&L',\s*key:\s*'modelDayPnl'/
+    expect(csvBlock, 'CSV column headers must include Day Model P&L').toMatch(
+      /header:\s*'Day Model P&L',\s*key:\s*'modelDayPnl'/
     );
   });
 

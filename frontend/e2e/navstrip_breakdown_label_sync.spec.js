@@ -1,23 +1,31 @@
 /**
  * navstrip_breakdown_label_sync.spec.js
  *
- * Cross-surface label sync regression (2026-12). NavStrip's P pill slot 1
- * ("Market P&L") and slot 2 ("Model P&L") each expose a click-to-pin label
- * popup (`data-testid` ps-p1-label-trigger / ps-p2-label-trigger, an
- * InfoHint with `hideButton` + `anchor`). The value-click breakdown popup
- * (NavBreakdown.svelte) shows the same two metrics as grid headers, a
- * caption, and CSV headers. This spec pins that all of those surfaces use
- * the same wording, and that the label popup is a separate control from
- * the value-click breakdown.
+ * Cross-surface label sync regression (2026-12). P1 ("Day Market P&L") and
+ * P2 ("Day Model P&L") originally each got their own per-slot click-to-pin
+ * label popup (`data-testid` ps-p1/ps-p2-label-trigger). That trigger's own
+ * visible "i" icon introduced a spacing inconsistency against slots 3/4,
+ * which have no such icon (operator: "Make P1, P2 look like P3 and P4 in
+ * nav strip") — the per-slot triggers are REMOVED. P1-P4 are now
+ * structurally identical: a plain value span, then a pipe separator.
+ *
+ * Label info for all four slots now lives ONLY in the shared group "P"
+ * InfoHint (the info-btn beside the "P" key label). This spec pins that
+ * the group popup, and the value-click NavBreakdown breakdown popup, agree
+ * on wording and on the Market -> Model -> P&L -> Expiry P&L order — the
+ * popup wording uses the explicit "Day" prefix ("Day Market P&L" / "Day
+ * Model P&L"), even though the compact NavStrip pill text itself dropped
+ * it (operator decision, 2026-12-08).
  *
  * Verifies:
- *   1. P1 / P2 label popups open with their own title ("Market P&L" /
- *      "Model P&L") and a one-slot explanation.
- *   2. Clicking a P1 / P2 label trigger opens ONLY the label popup, never
- *      the NavBreakdown panel (`.ps-breakdown-panel` stays absent).
- *   3. The label-popup titles, NavBreakdown grid headers and NavBreakdown
- *      caption agree on wording, and the Market -> Model order matches
- *      the grid's left-to-right column order.
+ *   1. P1-P4 render as four plain, structurally identical value spans with
+ *      no per-slot label trigger — `ps-p1-label-trigger`/`ps-p2-label-trigger`
+ *      and `.ps-label-trigger` are gone entirely.
+ *   2. The shared group "P" InfoHint popup names all four metrics, with
+ *      "Day Market P&L" and "Day Model P&L" (not the short pill text).
+ *   3. The group popup wording, the NavBreakdown grid headers and the
+ *      NavBreakdown caption agree, in the same Day Market -> Day Model
+ *      order.
  *
  * CSV headers are pinned by navbreakdown_daypnl_ssot.spec.js (static
  * source check), not re-downloaded here.
@@ -29,8 +37,8 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const MARKET = 'Market P&L';
-const MODEL = 'Model P&L';
+const DAY_MARKET = 'Day Market P&L';
+const DAY_MODEL = 'Day Model P&L';
 
 /** @param {import('@playwright/test').Page} page */
 async function openPulse(page) {
@@ -41,71 +49,57 @@ async function openPulse(page) {
   await expect(page.locator('.ps-strip')).toBeVisible({ timeout: 20000 });
 }
 
-/** The single pinned InfoHint panel currently rendered (singleton). */
-function labelPanel(page) {
-  return page.locator('.info-popout.ih-panel');
-}
-
-test.describe('NavStrip P pill label popups stay in sync with NavBreakdown', () => {
-  test('P1 label popup is titled "Market P&L" and explains realised + unrealised vs prior settlement', async ({ page }) => {
+test.describe('NavStrip P pill — no per-slot label triggers; group popup and NavBreakdown agree', () => {
+  test('P1-P4 have no per-slot label trigger — the icon that caused the spacing bug is gone', async ({ page }) => {
     test.setTimeout(60000);
     await openPulse(page);
 
-    await page.getByTestId('ps-p1-label-trigger').click();
-    const panel = labelPanel(page);
-    await expect(panel).toBeVisible();
-    await expect(panel.locator('.ih-panel-title')).toHaveText(MARKET);
-    await expect(panel).toContainText('prior settlement snapshot');
-    await expect(panel).toContainText('all accounts');
+    await expect(page.getByTestId('ps-p1-label-trigger')).toHaveCount(0);
+    await expect(page.getByTestId('ps-p2-label-trigger')).toHaveCount(0);
+    await expect(page.locator('.ps-label-trigger')).toHaveCount(0);
+
+    // All four P-slot values render as plain, clickable spans.
+    const pValues = page.locator('.ps-strip .ps-agg').first().locator('.ps-agg-v');
+    await expect(pValues).toHaveCount(4);
   });
 
-  test('P2 label popup is titled "Model P&L" and carries the frozen-vol / F&O-only definition', async ({ page }) => {
+  test('group P InfoHint popup names all four metrics with the Day-prefixed wording', async ({ page }) => {
     test.setTimeout(60000);
     await openPulse(page);
 
-    await page.getByTestId('ps-p2-label-trigger').click();
-    const panel = labelPanel(page);
-    await expect(panel).toBeVisible();
-    await expect(panel.locator('.ih-panel-title')).toHaveText(MODEL);
-    await expect(panel).toContainText('F&O');
-    await expect(panel).toContainText('frozen-vol');
-    await expect(panel).toContainText("since this morning's baseline");
+    const chip = page.locator('.ps-strip .ps-k-p .info-btn').first();
+    await expect(chip).toBeVisible({ timeout: 10000 });
+    await chip.click();
+
+    const popout = page.locator('.info-popout');
+    await expect(popout).toBeVisible();
+    const text = await popout.innerText();
+
+    expect(text).toContain(`${DAY_MARKET}:`);
+    expect(text).toContain(`${DAY_MODEL}:`);
+    expect(text).toContain('Lifetime P&L:');
+    expect(text).toContain('Expiry P&L:');
+    // Market must precede Model, matching NavStrip's own left-to-right order.
+    expect(text.indexOf(DAY_MARKET)).toBeLessThan(text.indexOf(DAY_MODEL));
+
+    await chip.click(); // close, so it doesn't bleed into the next test
   });
 
-  test('clicking a P1 or P2 label trigger opens only its label popup, never the NavBreakdown panel', async ({ page }) => {
-    test.setTimeout(60000);
-    await openPulse(page);
-
-    for (const testId of ['ps-p1-label-trigger', 'ps-p2-label-trigger']) {
-      await page.getByTestId(testId).click();
-      await expect(labelPanel(page)).toBeVisible();
-      // The value-click breakdown must stay closed: the label is a
-      // sibling element with its own handler, not a value span.
-      await expect(page.locator('.ps-breakdown-panel')).toHaveCount(0);
-      // Dismiss by re-clicking the same trigger before the next loop turn.
-      await page.getByTestId(testId).click();
-      await expect(labelPanel(page)).toBeHidden();
-    }
-  });
-
-  test('label-popup titles, NavBreakdown grid headers and caption agree, in Market -> Model order', async ({ page }) => {
+  test('group popup wording, NavBreakdown grid headers and caption agree, in Day Market -> Day Model order', async ({ page }) => {
     test.setTimeout(90000);
     await openPulse(page);
 
-    // 1. Read the two label-popup titles. textContent, not innerText: the
-    //    panel title is CSS text-transform:uppercase, which innerText applies.
-    await page.getByTestId('ps-p1-label-trigger').click();
-    const p1Title = (await labelPanel(page).locator('.ih-panel-title').textContent() ?? '').trim();
-    await page.getByTestId('ps-p1-label-trigger').click();
-    await expect(labelPanel(page)).toBeHidden();
-
-    await page.getByTestId('ps-p2-label-trigger').click();
-    const p2Title = (await labelPanel(page).locator('.ih-panel-title').textContent() ?? '').trim();
-    await page.getByTestId('ps-p2-label-trigger').click();
-    await expect(labelPanel(page)).toBeHidden();
-
-    expect(p1Title).toBe(MARKET);
-    expect(p2Title).toBe(MODEL);
+    // 1. Group popup text (all four slots' definitions in one panel).
+    const chip = page.locator('.ps-strip .ps-k-p .info-btn').first();
+    await expect(chip).toBeVisible({ timeout: 10000 });
+    await chip.click();
+    const popout = page.locator('.info-popout');
+    await expect(popout).toBeVisible();
+    const popoutText = await popout.innerText();
+    expect(popoutText).toContain(DAY_MARKET);
+    expect(popoutText).toContain(DAY_MODEL);
+    await chip.click();
+    await expect(popout).toBeHidden();
 
     // 2. Open the value-click breakdown for the P pill (slot 1 value).
     const pValue = page.locator('.ps-strip .ps-agg').first().locator('.ps-agg-v').first();
@@ -115,26 +109,23 @@ test.describe('NavStrip P pill label popups stay in sync with NavBreakdown', () 
 
     // 3. Grid headers, left to right.
     const grid = panel.locator('.nav-bd-ag');
-    await expect(grid.locator('.ag-header-cell-text').filter({ hasText: MARKET })).toBeVisible({ timeout: 15000 });
+    await expect(grid.locator('.ag-header-cell-text').filter({ hasText: DAY_MARKET })).toBeVisible({ timeout: 15000 });
     const headers = (await grid.locator('.ag-header-cell-text').allTextContents()).map((h) => h.trim());
-    const idxMarket = headers.indexOf(p1Title);
-    const idxModel = headers.indexOf(p2Title);
-    expect(idxMarket, `grid must have a "${p1Title}" header`).toBeGreaterThan(-1);
-    expect(idxModel, `grid must have a "${p2Title}" header`).toBeGreaterThan(-1);
-    expect(idxMarket, 'Market P&L must sit left of Model P&L').toBeLessThan(idxModel);
+    const idxMarket = headers.indexOf(DAY_MARKET);
+    const idxModel = headers.indexOf(DAY_MODEL);
+    expect(idxMarket, `grid must have a "${DAY_MARKET}" header`).toBeGreaterThan(-1);
+    expect(idxModel, `grid must have a "${DAY_MODEL}" header`).toBeGreaterThan(-1);
+    expect(idxMarket, 'Day Market P&L must sit left of Day Model P&L').toBeLessThan(idxModel);
 
     // 4. Caption names the same two metrics, in the same order as the grid.
     const caption = (await panel.locator('.nav-bd-caption span').textContent() ?? '').trim();
-    const capMarket = caption.indexOf(p1Title);
-    const capModel = caption.indexOf(p2Title);
-    expect(capMarket, `caption must name "${p1Title}"`).toBeGreaterThan(-1);
-    expect(capModel, `caption must name "${p2Title}"`).toBeGreaterThan(-1);
-    expect(capMarket, 'caption must list Market P&L before Model P&L').toBeLessThan(capModel);
-    // Caption must not carry the retired "Day" wording for either metric.
-    expect(caption).not.toContain('Day Market P&L');
-    expect(caption).not.toContain('Day Model P&L');
+    const capMarket = caption.indexOf(DAY_MARKET);
+    const capModel = caption.indexOf(DAY_MODEL);
+    expect(capMarket, `caption must name "${DAY_MARKET}"`).toBeGreaterThan(-1);
+    expect(capModel, `caption must name "${DAY_MODEL}"`).toBeGreaterThan(-1);
+    expect(capMarket, 'caption must list Day Market P&L before Day Model P&L').toBeLessThan(capModel);
 
-    // 5. Caption's Model clause matches the label popup's definition
+    // 5. Caption's Model clause matches the group popup's definition
     //    substance (same frozen-vol, since-this-morning reprice basis).
     expect(caption).toContain('frozen-vol');
     expect(caption).toContain("since this morning's baseline");

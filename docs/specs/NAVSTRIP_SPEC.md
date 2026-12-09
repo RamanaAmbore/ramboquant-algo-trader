@@ -804,25 +804,35 @@ File changed: `frontend/src/lib/BrokerHealthBadge.svelte`
 
 ### Per-slot info hints
 
-Each slot value has an **ⓘ** icon immediately to its right, using the parent pill's accent
-color. P:1 and P:2 (2026-12-08) also carry a dedicated label-level ⓘ trigger beside the value,
-separate from the value span, so clicking the value still opens the breakdown and clicking the
-trigger opens only the label popup. The icon is low-opacity (0.5) at rest,
-full-opacity on hover OR while pinned open. Behavior:
+Each pill GROUP (P, M, H) has one shared **ⓘ** icon, beside the group's key letter at the
+left of the pill (`.ps-k-p`/`.ps-k-m`/`.ps-k-h`), using the parent pill's accent color. Its
+popup panel describes every slot in that group, one definition after another in the same
+left-to-right order the slots render in. No individual slot has its own dedicated trigger —
+P:1/P:2 briefly carried one (2026-12-08, `data-testid` ps-p1/ps-p2-label-trigger), but its own
+visible glyph introduced a spacing inconsistency against P:3/P:4 (which have none); it was
+removed the same day so all four P slots render as structurally identical plain value spans.
+The icon is low-opacity (0.5) at rest, full-opacity on hover OR while pinned open. Behavior:
 
 - Hovering the icon shows a transient preview of the panel — moving the mouse away hides it again, nothing persists.
 - Clicking the icon pins the panel open — it now survives the mouse moving away.
 - Clicking the icon again, clicking elsewhere, or pressing Escape dismisses the pinned panel.
-- Hovering a DIFFERENT slot's icon while one panel is pinned open does not close the pinned one (previews are independent of the pinned state).
 - Touch devices: tapping pins directly, with no preview phase first (there's no hover concept on touch).
-- The popup panel describes what the slot measures and how the value is computed.
+- The popup panel describes what each slot in the group measures and how the value is computed.
 
-Slot hint content by position:
+**P:1/P:2 wording split (2026-12-08 operator decision).** The compact NavStrip pill text
+stays short — "Market P&L" / "Model P&L", no "Day" prefix. Every POPUP surface that names
+these two metrics — the group "P" InfoHint panel (`_P1_HINT_TEXT`/`_P2_HINT_TEXT`,
+PositionStrip.svelte) and the value-click NavBreakdown breakdown panel (grid headers, caption,
+CSV export) — uses the explicit "Day Market P&L" / "Day Model P&L" wording instead. The pill is
+the only short-label surface.
 
-| Slot | Title | Content |
+Slot hint content by position (title/content below is the POPUP wording — the compact pill
+text itself drops "Day" per the split above):
+
+| Slot | Popup title | Content |
 |---|---|---|
-| P:1 Market P&L | "Market P&L" | Realised + unrealised − prior settlement snapshot, all accounts (`_P1_HINT_TEXT`, PositionStrip.svelte). |
-| P:2 Model P&L | "Model P&L" | Model-derived F&O-only counterpart to Market P&L: frozen-vol Black-Scholes/Black-76 reprice delta since this morning's baseline. Blind to equity P&L and to vega moves (`_P2_HINT_TEXT`, PositionStrip.svelte). |
+| P:1 Market P&L | "Day Market P&L" | Realised + unrealised − prior settlement snapshot, all accounts (`_P1_HINT_TEXT`, PositionStrip.svelte). |
+| P:2 Model P&L | "Day Model P&L" | Model-derived F&O-only counterpart to Day Market P&L: frozen-vol Black-Scholes/Black-76 reprice delta since this morning's baseline. Blind to equity P&L and to vega moves (`_P2_HINT_TEXT`, PositionStrip.svelte). |
 | P:3 Lifetime P&L | "Lifetime P&L" | Cumulative P&L since position opened. Includes realised + unrealised. |
 | P:4 Expiry P&L | "Expiry P&L" | Projected P&L at expiry using lognormal model. Shows what the F&O portfolio returns if held to expiry at current spot. |
 | M:1 Available Margin | "Available Margin" | Cash deployable right now for new orders. = Total margin − used margin. Updated after every order fill. |

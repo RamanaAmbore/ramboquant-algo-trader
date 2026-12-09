@@ -208,28 +208,17 @@
   // there) — a small separate trigger element next to the value, never the
   // value span itself, so clicking it never fires `_openBreakdown` above.
   //
-  // One-sentence constants, extracted (not duplicated) so the per-slot
-  // popups below and the shared group "P" InfoHint panel template read
-  // from the SAME copy — the exact three-way drift this 2026-12 rename
-  // exists to close (see NavBreakdown.svelte's own grid/caption/CSV sync
-  // for the other half of that fix).
-  const _P1_HINT_TEXT = '<b>Market P&L:</b> (realised + unrealised) − prior settlement snapshot, all accounts.';
-  const _P2_HINT_TEXT = '<b>Model P&L:</b> Model-derived (mark-to-model) F&O-only counterpart to Market P&L — frozen-vol (Black-Scholes/Black-76) reprice delta since this morning\'s baseline. Blind to equity P&L and to vega (volatility) moves, since the vol input is frozen at this morning\'s value.';
+  // One-sentence constants, extracted (not duplicated) so the shared group
+  // "P" InfoHint panel template and NavBreakdown.svelte's grid/caption/CSV
+  // read from the SAME copy — the exact three-way drift this 2026-12
+  // rename exists to close. P1/P2 use the "Day" prefix here (popup/label
+  // surfaces) even though the compact NavStrip pill text dropped it — the
+  // pill stays short for space, the popup stays explicit for clarity.
+  const _P1_HINT_TEXT = '<b>Day Market P&L:</b> (realised + unrealised) − prior settlement snapshot, all accounts.';
+  const _P2_HINT_TEXT = '<b>Day Model P&L:</b> Model-derived (mark-to-model) F&O-only counterpart to Day Market P&L — frozen-vol (Black-Scholes/Black-76) reprice delta since this morning\'s baseline. Blind to equity P&L and to vega (volatility) moves, since the vol input is frozen at this morning\'s value.';
   const _P3_HINT_TEXT = '<b>Lifetime P&L:</b> Cumulative since position opened. Includes realised + unrealised.';
   const _P4_HINT_TEXT = '<b>Expiry P&L:</b> Projected F&O value at expiry — intrinsic value (option payoff at spot, or spot itself for futures) minus cost basis, plus any realised P&L on the position.';
   const _P_GROUP_HINT_TEXT = `${_P1_HINT_TEXT}<br><br>${_P2_HINT_TEXT}<br><br>${_P3_HINT_TEXT}<br><br>${_P4_HINT_TEXT}`;
-  /** @type {HTMLElement | null} */
-  let _p1InfoAnchor = $state(null);
-  let _p1InfoOpen = $state(false);
-  function _p1InfoKeydown(/** @type {KeyboardEvent} */ e) {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _p1InfoOpen = !_p1InfoOpen; }
-  }
-  /** @type {HTMLElement | null} */
-  let _p2InfoAnchor = $state(null);
-  let _p2InfoOpen = $state(false);
-  function _p2InfoKeydown(/** @type {KeyboardEvent} */ e) {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _p2InfoOpen = !_p2InfoOpen; }
-  }
 
   // 2026-10-17 fix — found while verifying the close-button gap fix
   // below: the breakdown overlay's own `onkeydown={(e) => e.key ===
@@ -874,17 +863,7 @@
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
       >{fmtMoney(dispPositionsToday)}</span
-    ><span class="ps-label-trigger"
-      data-testid="ps-p1-label-trigger"
-      bind:this={_p1InfoAnchor}
-      role="button" tabindex="0"
-      aria-expanded={_p1InfoOpen}
-      title="Market P&L — click for details"
-      onclick={() => { _p1InfoOpen = !_p1InfoOpen; }}
-      onkeydown={_p1InfoKeydown}>i</span
-    ><InfoHint popup hideButton id="p1-info-hint" anchor={_p1InfoAnchor} bind:open={_p1InfoOpen}
-      panel title="Market P&L" accentColor="#fbbf24"
-      text={_P1_HINT_TEXT} /><span class="ps-agg-sep">|</span
+    ><span class="ps-agg-sep">|</span
     ><!-- Model P&L — MODEL-DERIVED (frozen-vol reprice), distinct
          from the raw/actual Market P&L to its left. .ps-model signals
          "model, not actual" without borrowing another pill's hue.
@@ -903,17 +882,7 @@
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
       >{fmtMoney(_modelDayPnl)}</span
-    ><span class="ps-label-trigger"
-      data-testid="ps-p2-label-trigger"
-      bind:this={_p2InfoAnchor}
-      role="button" tabindex="0"
-      aria-expanded={_p2InfoOpen}
-      title="Model P&L — click for details"
-      onclick={() => { _p2InfoOpen = !_p2InfoOpen; }}
-      onkeydown={_p2InfoKeydown}>i</span
-    ><InfoHint popup hideButton id="p2-info-hint" anchor={_p2InfoAnchor} bind:open={_p2InfoOpen}
-      panel title="Model P&L" accentColor="#fbbf24"
-      text={_P2_HINT_TEXT} /><span class="ps-agg-sep">|</span
+    ><span class="ps-agg-sep">|</span
     ><span class={'ps-agg-v ' + (_livePositionsPnl > 0 ? 'ps-pos' : _livePositionsPnl < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('P')}
       style="cursor:pointer" role="button" tabindex="0"
       onclick={(e) => _openBreakdown(e, 'P')}
@@ -1248,42 +1217,6 @@
     line-height: inherit;
   }
 
-  /* P:1 / P:2 per-slot label-popup trigger (2026-12) — a small, separate
-     "i" chip next to each value, distinct from the value span itself so
-     clicking it never fires `_openBreakdown`. Glyph stays visually small
-     (font-size) so it costs almost no extra width on the already-tight
-     mobile strip, but `padding` enlarges the real tap target without
-     growing the glyph — mobile fingers need a bigger hit area than a
-     mouse cursor does. `.ps-strip-scroll`'s horizontal scroll is the
-     fallback if it still doesn't fit. `.ps-agg` is `display:inline-flex`
-     (see above), so `vertical-align` has no effect on a flex child — the
-     "raise it like a superscript" look instead uses a relative `top`
-     offset. */
-  .ps-label-trigger {
-    /* Horizontal padding kept near-zero so this trigger sits flush
-       against its neighbours, matching .ps-agg-sep's own "zero
-       margin/gap, flush" intent (see that rule's comment above) — a
-       visible gap before the pipe here (vs. none before the P3|P4
-       pipe, which has no trigger) read as inconsistent spacing.
-       Vertical padding (tap-target height) is untouched. */
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-left: 0;
-    padding: 0.3rem 0.02rem;
-    font-size: 0.55em;
-    font-style: italic;
-    font-weight: 700;
-    color: var(--algo-muted);
-    cursor: pointer;
-    line-height: 1;
-    position: relative;
-    top: -0.35em;
-  }
-  .ps-label-trigger:hover,
-  .ps-label-trigger[aria-expanded="true"] {
-    color: var(--c-action);
-  }
   @media (max-width: 640px) {
     /* Pills flow left-to-right; .ps-strip-scroll scrolls horizontally
        when content overflows. Right side clips cleanly — no overlapping.

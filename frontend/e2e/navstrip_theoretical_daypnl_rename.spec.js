@@ -20,9 +20,19 @@
  * Relabeled once more in 2026-12 (pure rename, dropping "Day"): "Day Market
  * P&L" -> "Market P&L", "Day Model P&L" -> "Model P&L". Spec kept in place
  * and updated, following the convention of the earlier renames in this
- * file's own history (commits ffafe59e7, 39d381c51). Slot 1/2 now also
- * expose a per-slot label popup (`data-testid` ps-p1/ps-p2-label-trigger);
- * the cross-surface wording sync is pinned in navstrip_breakdown_label_sync.spec.js.
+ * file's own history (commits ffafe59e7, 39d381c51).
+ *
+ * Amended 2026-12-08, two steps in one session:
+ *   (a) Slot 1/2 briefly grew a per-slot label popup (`data-testid`
+ *       ps-p1/ps-p2-label-trigger) whose own visible "i" icon introduced a
+ *       spacing inconsistency vs. slots 3/4 (operator: "Make P1, P2 look
+ *       like P3 and P4 in nav strip") — the per-slot triggers are REMOVED;
+ *       P1-P4 are now structurally identical (plain value span + pipe).
+ *   (b) Operator decision: the compact NavStrip PILL text stays short
+ *       ("Market P&L" / "Model P&L", no "Day"), but every POPUP window
+ *       (the shared group "P" InfoHint, and the value-click NavBreakdown
+ *       breakdown panel) shows the explicit "Day Market P&L" / "Day Model
+ *       P&L" wording instead. The pill is the only short-label surface now.
  *
  * Day Model P&L (`portfolioAggregates.modelDayPnl`) is a
  * PORTFOLIO-WIDE scalar (`get_live_theoretical_daily_loss()`,
@@ -30,11 +40,12 @@
  * surfaced as a caption figure, not a 4th grid column.
  *
  * Verifies:
- *   1. The P pill's group InfoHint popup text says "Model P&L" and
- *      "Market P&L", never "Day Model P&L" or "Adjusted Market Change".
- *   2. The P pill slot 2 value span's `title` attribute says "Model P&L".
+ *   1. The P pill's group InfoHint popup text says "Day Model P&L" and
+ *      "Day Market P&L" (popup wording), never "Adjusted Market Change".
+ *   2. The P pill slot 2 value span's `title` attribute says "Model P&L"
+ *      (compact pill wording, unchanged by (b) above).
  *   3. Clicking a P pill value opens NavBreakdown, whose caption mentions
- *      "Model P&L" (reconciled below).
+ *      "Day Model P&L" (popup wording, reconciled below).
  *
  * Run:
  *   cd frontend && npx playwright test navstrip_theoretical_daypnl_rename
@@ -74,7 +85,7 @@ async function requirePsStrip(page) {
 }
 
 test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
-  test('group P InfoHint popup text says Model P&L, never Day Model P&L or Adjusted Market Change', async ({ page }) => {
+  test('group P InfoHint popup text says Day Model P&L / Day Market P&L, never Adjusted Market Change', async ({ page }) => {
     test.setTimeout(60000);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -89,10 +100,8 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
     await expect(infoPopout).toBeVisible();
 
     const popoutText = await infoPopout.innerText();
-    expect(popoutText).toContain('Model P&L:');
-    expect(popoutText).toContain('Market P&L:');
-    expect(popoutText).not.toContain('Day Model P&L');
-    expect(popoutText).not.toContain('Day Market P&L');
+    expect(popoutText).toContain('Day Model P&L:');
+    expect(popoutText).toContain('Day Market P&L:');
     expect(popoutText).not.toContain('Adjusted Market Change');
 
     await chip.click(); // close, so it doesn't bleed into the next test
@@ -137,8 +146,7 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
     const caption = panel.locator('.nav-bd-caption');
     await expect(caption).toBeVisible();
     const captionText = await caption.innerText();
-    expect(captionText).toContain('Model P&L');
-    expect(captionText).not.toContain('Day Model P&L');
+    expect(captionText).toContain('Day Model P&L');
   });
 
   test('no stray ">" character before the Model P&L slot, and no dashed underline', async ({ page }) => {
