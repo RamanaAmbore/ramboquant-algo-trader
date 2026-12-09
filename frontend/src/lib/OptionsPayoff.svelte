@@ -2521,25 +2521,27 @@
     {#if _showDteSlider}
       <div class="payoff-dte-shell">
         <div class="payoff-dte-header">
-          <span class="payoff-dte-title">What-if DTE</span>
-          {#if _dteIsWhatIf}
-            <span class="payoff-dte-mode payoff-dte-mode-whatif">WHAT-IF · {_dteSliderValue} DTE</span>
-          {:else}
-            <span class="payoff-dte-mode payoff-dte-mode-live">LIVE · {_dteSliderValue} DTE</span>
-          {/if}
+          <span class="payoff-dte-title">What-if Days to Expiry (DTE)</span>
           <!-- Refresh spinner (2026-12, operator: "when slider changes,
                the payoff chart should show some kind of indication...
                rotating circle like refresh process is on") — same SVG
                + global `rbq-spin` keyframe CardHeader.svelte's own
                spinner uses (app.css), so a drag's in-flight re-fetch
                looks identical to every other loading indicator in the
-               app, not a one-off invention. Placed right after the mode
-               pill (which carries `margin-left:auto`, pushing both it
-               and this spinner to the row's far right) — the exact spot
-               the operator is looking at while dragging — rather than
-               relying on the much smaller, easy-to-miss CardHeader
-               spinner above the chart, which stays wired to the
-               identical `_strategyInFlight` signal. -->
+               app, not a one-off invention.
+               Placed BEFORE the mode pill (2026-12 follow-up, operator:
+               "move the circle before the pill for slider so that it
+               does not shift the pill whenever it is displayed") —
+               the mode pill carries `margin-left:auto`, which pushes
+               ITSELF (and consumes all space before it) to the row's
+               far right. With the spinner living AFTER the pill, its
+               conditional presence changed how much trailing content
+               the auto-margin had to clear, visibly shifting the pill
+               left/right each time the spinner toggled. With the
+               spinner BEFORE the pill instead, nothing ever follows
+               the auto-margined pill, so it stays pinned to the exact
+               same right-edge position regardless of whether the
+               spinner is showing. -->
           {#if refreshing}
             <span class="payoff-dte-spin" aria-hidden="true">
               <svg viewBox="0 0 16 16" width="11" height="11">
@@ -2549,6 +2551,11 @@
                   stroke-dasharray="9 30" />
               </svg>
             </span>
+          {/if}
+          {#if _dteIsWhatIf}
+            <span class="payoff-dte-mode payoff-dte-mode-whatif">WHAT-IF · {_dteSliderValue} DTE</span>
+          {:else}
+            <span class="payoff-dte-mode payoff-dte-mode-live">LIVE · {_dteSliderValue} DTE</span>
           {/if}
         </div>
         <input type="range" class="payoff-dte-slider"
