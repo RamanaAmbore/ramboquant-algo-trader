@@ -304,4 +304,43 @@ test.describe('/pulse — column order: Chg % before Close', () => {
     expect(result.modelIdx, 'Model header must immediately follow Lots').toBe(result.lotsIdx + 1);
   });
 
+  // ── 7. Metric rename isolation: Positions "Market P&L" + "Model P&L",
+  //    Holdings keeps its own "Day P&L" and has no Model P&L column ─────────
+  test('7. Rename isolation: Positions shows Market P&L + Model P&L; Holdings keeps Day P&L', async ({ page }) => {
+    test.setTimeout(90_000);
+    const vp = page.viewportSize();
+    if (vp && vp.width < 1000) { test.skip(); return; }
+
+    await gotoWithAuth(page);
+    await page.waitForSelector('.mp-bucket-positions .ag-theme-algo .ag-header-cell', { state: 'visible', timeout: 30_000 });
+    await page.waitForSelector('.mp-bucket-holdings .ag-theme-algo .ag-header-cell', { state: 'visible', timeout: 30_000 });
+
+    const headers = async (bucket) => page.evaluate((cls) => {
+      const grid = document.querySelector(`.${cls} .ag-theme-algo.bucket-grid`);
+      if (!grid) return null;
+      return Array.from(grid.querySelectorAll('.ag-header-cell'))
+        .map(h => (h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim())
+        .filter(Boolean);
+    }, bucket);
+
+    const positions = await headers('mp-bucket-positions');
+    const holdings  = await headers('mp-bucket-holdings');
+    console.log(`Positions headers: [${positions?.join(', ')}]`);
+    console.log(`Holdings headers:  [${holdings?.join(', ')}]`);
+    expect(positions, 'Positions grid must render').not.toBeNull();
+    expect(holdings, 'Holdings grid must render').not.toBeNull();
+
+    // 1. Positions day_pnl column is headed "Market P&L" (not the old "Day P&L").
+    expect(positions, 'Positions must show "Market P&L"').toContain('Market P&L');
+    expect(positions, 'Positions must not show the old "Day P&L" header').not.toContain('Day P&L');
+
+    // 2. Holdings day_pnl column keeps its own "Day P&L" header, not "Market P&L".
+    expect(holdings, 'Holdings must keep "Day P&L"').toContain('Day P&L');
+    expect(holdings, 'Holdings must NOT be relabelled "Market P&L"').not.toContain('Market P&L');
+
+    // 3. "Model P&L" exists on Positions only.
+    expect(positions, 'Positions must show "Model P&L"').toContain('Model P&L');
+    expect(holdings, 'Holdings must NOT show "Model P&L"').not.toContain('Model P&L');
+  });
+
 });

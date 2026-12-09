@@ -750,7 +750,16 @@ export function mkRightColDefs({
       valueFormatter: (p) => (p.data?._isTotal) ? '' : numFmt({ value: p.value }),
       headerTooltip: 'Weighted average entry across positions + holdings.' },
     prevCol,
-    { field: 'day_pnl', headerName: 'Day P&L', width: 58, minWidth: 45, maxWidth: 72,
+    // Renamed "Day P&L" → "Market P&L" (2026-12), alongside the NavStrip
+    // P:1 rename, to pair cleanly with the new "Model P&L" column right
+    // after it. This base definition is shared with the Holdings grid via
+    // `rightColDefs` in MarketPulse.svelte — holdings' own day_pnl is a
+    // genuinely different formula ((ltp − prev_close) × qty, not this
+    // realised+unrealised baseline-diff), so MarketPulse.svelte's
+    // `holdingsColDefs` builder clones this column back to the original
+    // "Day P&L" header for that grid specifically; only the Positions
+    // grid shows "Market P&L".
+    { field: 'day_pnl', headerName: 'Market P&L', width: 58, minWidth: 45, maxWidth: 72,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'day_pnl'),
       // baseline_stale (2026-11 Day P&L audit; 6D follow-up fixed a loss-
@@ -761,7 +770,32 @@ export function mkRightColDefs({
       // Day P&L for this row — render "—" rather than that substitute,
       // which would misleadingly read as today's real move.
       valueFormatter: (p) => p.data?.baseline_stale === true ? '—' : aggFmtGrid(p),
-      headerTooltip: 'Day P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.' },
+      headerTooltip: 'Market P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.' },
+    // Model P&L (2026-12) — new column, immediately after the renamed
+    // Market P&L column. Reads the RAW per-row `model_day_pnl` field
+    // directly (never `modelDayPnlContribution()`'s F&O actual-P&L
+    // fallback, which exists only to keep the NavStrip P:2 TOTAL from
+    // excluding a leg with no resolved baseline yet — applying it per-cell
+    // here would misrepresent that leg's own model value as a substituted
+    // actual-P&L number). Null-guard structure mirrors `model_price` above
+    // (`_isTotal` → blank, else null → "—"), but the VALUE formatter is
+    // `aggFmtGrid`/`aggCompact` (money-aggregate style, matching Market
+    // P&L beside it), not `numFmt`/`priceFmt` (per-share tick precision —
+    // wrong formatter class for a P&L amount). TOTAL row is blanked for a
+    // DIFFERENT reason than model_price's "a price can't be summed": a raw
+    // sum of this column's own per-row values would disagree with the
+    // NavStrip P:2 TOTAL (`portfolioAggregates.modelDayPnl` /
+    // `sumModelDayPnl()`), which applies the F&O actual-P&L fallback this
+    // per-cell column deliberately does not — showing a different number
+    // under the same "Model P&L" name would be its own drift. Excluded
+    // from the Holdings grid in MarketPulse.svelte (F&O-only concept,
+    // same as model_price).
+    { field: 'model_day_pnl', headerName: 'Model P&L', colId: 'model_day_pnl',
+      width: 68, minWidth: 58, maxWidth: 88,
+      type: 'numericColumn', headerClass: numericHdr,
+      cellClass: (p) => pnlCellClass(p, 'model_day_pnl'),
+      valueFormatter: (p) => (p.data?._isTotal) ? '' : (p.value == null ? '—' : aggFmtGrid(p)),
+      headerTooltip: 'Model-derived (mark-to-model) Day P&L — frozen-vol Black-Scholes/Black-76 reprice since this morning\'s baseline. Options and futures only.' },
     { field: 'pnl', headerName: 'P&L', width: 58, minWidth: 45, maxWidth: 72,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'pnl'),
@@ -818,7 +852,11 @@ export function mkRightColDefs({
 // ─── Summary / Funds column arrays ───────────────────────────────────
 
 /**
- * Positions-summary grid columns (Account | Day P&L | Day % | P&L).
+ * Positions-summary grid columns (Account | Market P&L | Day % | P&L).
+ * "Day P&L" renamed to "Market P&L" (2026-12), matching the renamed
+ * NavStrip P:1 and the main Positions grid's own `day_pnl` column —
+ * this summary grid is positions-only, so the metric is the same one
+ * (`baseDayPnlForPosition`), unlike `mkHoldSummaryCols` below.
  * Note: the pnlCellClass here is called without a `field` arg because
  * the summary rows have no tick-flash key — they use it only for
  * directional tinting.
@@ -838,7 +876,7 @@ export function mkPosSummaryCols({ numericHdr, pnlCellClass, dirCellClass, aggFm
     // 2026-11-29 cross-grid width consistency pass) — see mkAcctColTrailing's comment above.
     { field: 'account',               headerName: 'Account', width: 90, minWidth: 70, maxWidth: 110,
       cellClass: 'ag-col-fill' },
-    { field: 'day_pnl',               headerName: 'Day P&L', width: 78,
+    { field: 'day_pnl',               headerName: 'Market P&L', width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
     { field: 'day_change_percentage', headerName: 'Chg %',   width: 60,
@@ -852,6 +890,11 @@ export function mkPosSummaryCols({ numericHdr, pnlCellClass, dirCellClass, aggFm
 
 /**
  * Holdings-summary grid columns (Account | Day P&L | Day % | P&L | P&L % | Value | Invested).
+ * "Day P&L" here is left UNRENAMED on purpose (2026-12 audit) — holdings'
+ * day_pnl is a genuinely different formula ((ltp − prev_close) × held qty,
+ * see pulseUnified.js) from positions' Market P&L (baseDayPnlForPosition),
+ * so it keeps its own generic label rather than borrowing the Positions
+ * grid's new "Market P&L" name for a different metric.
  *
  * @param {{
  *   RA: string | ((p: any) => string | string[]),

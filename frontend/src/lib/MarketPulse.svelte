@@ -4029,14 +4029,35 @@
     // pinnedBottomRowData semantics).
     // Holdings grid omits the pos_state column (pair/orphan/GTT state
     // is a positions-only concept; showing it on holdings rows misleads).
-    // capt_pct and model_price are F&O-only concepts too (lifetime P&L vs.
-    // theoretical Exp P&L, and the frozen-vol Black-Scholes/Black-76 model
-    // reprice) — equity holdings have no model-derived price or theoretical
-    // payoff to compare against, so both are excluded here (2026-12-03).
+    // capt_pct, model_price and model_day_pnl are F&O-only concepts too
+    // (lifetime P&L vs. theoretical Exp P&L, and the frozen-vol
+    // Black-Scholes/Black-76 model reprice + its Day P&L delta) — equity
+    // holdings have no model-derived price/P&L or theoretical payoff to
+    // compare against, so all three are excluded here (2026-12-03,
+    // model_day_pnl added 2026-12).
     const holdingsColDefs = (() => {
       const cols = rightColDefs.filter(c =>
-        !['pos_state', 'exp_pnl', 'extrinsic', 'capt_pct', 'model_price'].includes(c.colId)
-      );
+        !['pos_state', 'exp_pnl', 'extrinsic', 'capt_pct', 'model_price', 'model_day_pnl'].includes(c.colId)
+      ).map(c => {
+        // day_pnl's base definition (pulseColumns.js:mkRightColDefs) is
+        // headered "Market P&L" for the Positions grid — holdings' own
+        // day_pnl is a genuinely different formula ((ltp − prev_close) ×
+        // held qty, not positions' realised+unrealised baseline-diff; see
+        // pulseUnified.js), so this grid alone gets its own cloned column
+        // with the original generic "Day P&L" header restored. Cloned, not
+        // mutated in place — positionsColDefs below shares the SAME
+        // `rightColDefs` object references, so mutating would relabel the
+        // Positions grid too.
+        // Tooltip restored BYTE-IDENTICAL to the pre-2026-12-rename string
+        // (headerName reverted above; this is the matching tooltip text —
+        // not new copy, so no new claim is made about holdings-specific
+        // snapshot-gap semantics beyond what already shipped).
+        if (c.field === 'day_pnl') return {
+          ...c, headerName: 'Day P&L',
+          headerTooltip: 'Day P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.',
+        };
+        return c;
+      });
       const lotsIdx   = cols.findIndex(c => c.colId === 'lots');
       const invValIdx = cols.findIndex(c => c.colId === 'inv_val');
       if (lotsIdx !== -1 && invValIdx !== -1 && lotsIdx !== invValIdx - 1) {

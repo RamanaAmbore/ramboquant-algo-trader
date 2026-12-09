@@ -17,17 +17,24 @@
  * trading terminology), and slot 1's label became "Day Market P&L" so the
  * two labels form an explicit, parallel pair. `.ps-theo` -> `.ps-model`.
  *
+ * Relabeled once more in 2026-12 (pure rename, dropping "Day"): "Day Market
+ * P&L" -> "Market P&L", "Day Model P&L" -> "Model P&L". Spec kept in place
+ * and updated, following the convention of the earlier renames in this
+ * file's own history (commits ffafe59e7, 39d381c51). Slot 1/2 now also
+ * expose a per-slot label popup (`data-testid` ps-p1/ps-p2-label-trigger);
+ * the cross-surface wording sync is pinned in navstrip_breakdown_label_sync.spec.js.
+ *
  * Day Model P&L (`portfolioAggregates.modelDayPnl`) is a
  * PORTFOLIO-WIDE scalar (`get_live_theoretical_daily_loss()`,
  * backend/api/algo/agent_engine.py) with no per-account breakdown, so it is
  * surfaced as a caption figure, not a 4th grid column.
  *
  * Verifies:
- *   1. The P pill's InfoHint popup text says "Day Model P&L", never
- *      "Adjusted Market Change".
- *   2. The P pill slot 2 value span's `title` attribute says the same.
+ *   1. The P pill's group InfoHint popup text says "Model P&L" and
+ *      "Market P&L", never "Day Model P&L" or "Adjusted Market Change".
+ *   2. The P pill slot 2 value span's `title` attribute says "Model P&L".
  *   3. Clicking a P pill value opens NavBreakdown, whose caption mentions
- *      "Day Model P&L" (reconciled below).
+ *      "Model P&L" (reconciled below).
  *
  * Run:
  *   cd frontend && npx playwright test navstrip_theoretical_daypnl_rename
@@ -66,8 +73,8 @@ async function requirePsStrip(page) {
   return strip;
 }
 
-test.describe('NavStrip P pill — Day Model P&L rename', () => {
-  test('InfoHint popup text says Day Model P&L, never Adjusted Market Change', async ({ page }) => {
+test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
+  test('group P InfoHint popup text says Model P&L, never Day Model P&L or Adjusted Market Change', async ({ page }) => {
     test.setTimeout(60000);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -82,13 +89,16 @@ test.describe('NavStrip P pill — Day Model P&L rename', () => {
     await expect(infoPopout).toBeVisible();
 
     const popoutText = await infoPopout.innerText();
-    expect(popoutText).toContain('Day Model P&L');
+    expect(popoutText).toContain('Model P&L:');
+    expect(popoutText).toContain('Market P&L:');
+    expect(popoutText).not.toContain('Day Model P&L');
+    expect(popoutText).not.toContain('Day Market P&L');
     expect(popoutText).not.toContain('Adjusted Market Change');
 
     await chip.click(); // close, so it doesn't bleed into the next test
   });
 
-  test('P pill slot 2 (.ps-model) title attribute says Day Model P&L', async ({ page }) => {
+  test('P pill slot 2 (.ps-model) title attribute says Model P&L', async ({ page }) => {
     test.setTimeout(60000);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -102,11 +112,12 @@ test.describe('NavStrip P pill — Day Model P&L rename', () => {
     const modelSlot = page.locator('.ps-strip .ps-agg').first().locator('.ps-model');
     await expect(modelSlot).toBeVisible({ timeout: 10000 });
 
-    await expect(modelSlot).toHaveAttribute('title', /Day Model P&L/);
+    await expect(modelSlot).toHaveAttribute('title', /^Model P&L/);
+    await expect(modelSlot).not.toHaveAttribute('title', /Day Model P&L/);
     await expect(modelSlot).not.toHaveAttribute('title', /Adjusted Market Change/);
   });
 
-  test('P pill breakdown popup caption references Day Model P&L', async ({ page }) => {
+  test('P pill breakdown popup caption references Model P&L', async ({ page }) => {
     test.setTimeout(60000);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -115,7 +126,7 @@ test.describe('NavStrip P pill — Day Model P&L rename', () => {
 
     // Any value span in the P pill opens the same shared breakdown popup
     // (all four slots call the identical _openBreakdown(e, 'P')) — use
-    // slot 1 (Day Market P&L, always real data, never a stub).
+    // slot 1 (Market P&L, always real data, never a stub).
     const pValue = page.locator('.ps-strip .ps-agg').first().locator('.ps-agg-v').first();
     await expect(pValue).toBeVisible({ timeout: 10000 });
 
@@ -126,10 +137,11 @@ test.describe('NavStrip P pill — Day Model P&L rename', () => {
     const caption = panel.locator('.nav-bd-caption');
     await expect(caption).toBeVisible();
     const captionText = await caption.innerText();
-    expect(captionText).toContain('Day Model P&L');
+    expect(captionText).toContain('Model P&L');
+    expect(captionText).not.toContain('Day Model P&L');
   });
 
-  test('no stray ">" character before the Day Model P&L slot, and no dashed underline', async ({ page }) => {
+  test('no stray ">" character before the Model P&L slot, and no dashed underline', async ({ page }) => {
     // Regression test for a whitespace-control artifact (2026-12-02):
     // a multi-line HTML comment inserted between two Svelte
     // dangling-bracket elements left an orphaned `>` that rendered as a

@@ -548,6 +548,19 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // own "never guess, take what agrees" spirit without the ambiguity
     // check (every leg of the same symbol+account prices identically).
     if (r.model_price != null) row.model_price = Number(r.model_price);
+    // model_day_pnl (2026-12) — raw per-leg model-derived Day P&L delta
+    // (`PositionRow.model_day_pnl`, backend/api/schemas.py). Amount-shaped
+    // (like day_pnl above), so it IS summed across a merged multi-product
+    // row, unlike model_price's "latest wins" just above. Stays undefined
+    // (never defaulted to 0) until at least one contributing leg resolves
+    // a real finite number — pulseColumns.js's Model P&L column reads this
+    // RAW summed value directly, never `modelDayPnlContribution()`'s
+    // F&O-scoped actual-P&L fallback (that fallback is for the NavStrip
+    // P:2 TOTAL aggregate only; applying it here, per leg, would misrepresent
+    // an unresolved leg's own actual Market P&L as a resolved Model P&L).
+    if (typeof r.model_day_pnl === 'number' && Number.isFinite(r.model_day_pnl)) {
+      row.model_day_pnl = (row.model_day_pnl ?? 0) + r.model_day_pnl;
+    }
     // A composite-keyed lot-split piece is always single-account by
     // construction (account is baked into lookupKey), so the fields above
     // always take the single-account branch for it — propagate the split

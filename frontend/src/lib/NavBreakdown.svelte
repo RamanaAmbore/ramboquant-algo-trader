@@ -5,11 +5,11 @@
   immediately shows the data that matches the NavStrip pill value the
   operator just clicked:
 
-    P — Day Market P&L (positionsDayPnlStore.total — matches NavStrip P:1) + Lifetime P&L (Σ pnl) + Expiry P&L (lognormal projection)
-        + Day Model P&L (PositionStrip's P pill slot 2, renamed 2026-12-02 from "Adjusted Market Change", then relabeled
-        2026-12-03 from "Theoretical Day P&L"; per-account breakdown added 2026-12-03 once the backend redesign made
-        `model_day_pnl` a real per-row field — see CLAUDE.md's "Theoretical Day P&L redesigned" entry — summed per
-        account, skipping unresolved rows, never zero-filled).
+    P — Market P&L (positionsDayPnlStore.total — matches NavStrip P:1) + Lifetime P&L (Σ pnl) + Expiry P&L (lognormal projection)
+        + Model P&L (PositionStrip's P pill slot 2, renamed 2026-12-02 from "Adjusted Market Change", then relabeled
+        2026-12-03 from "Theoretical Day P&L", then from "Day Model P&L" 2026-12; per-account breakdown added 2026-12-03
+        once the backend redesign made `model_day_pnl` a real per-row field — see CLAUDE.md's "Theoretical Day P&L
+        redesigned" entry — summed per account, skipping unresolved rows, never zero-filled).
     M — Available Margin + Total Margin (used + avail) + Available Cash (live_cash ?? cash —
         2026-12: folded into the M pill from the now-removed standalone NavStrip C pill, so
         this popup's M view shows the same "limits for buying options" figure)
@@ -439,15 +439,19 @@
   // Width-only — decoration (ag-col-acct stripe/tint) is unchanged.
   // Column order (2026-12-04, operator): "that columns should appear in
   // position slot order in navstrip" — matches PositionStrip's own P
-  // pill left-to-right order exactly: Day P&L -> Model -> P&L
-  // (lifetime) -> Expiry P&L.
+  // pill left-to-right order exactly: Market P&L -> Model P&L -> P&L
+  // (lifetime) -> Expiry P&L. Header wording unified with the caption and
+  // CSV export below (2026-12) — all three now read "Market P&L" /
+  // "Model P&L", matching the renamed NavStrip P:1/P:2 labels, closing a
+  // three-way label drift the 2026-12 audit found between this grid, its
+  // own caption, and its CSV export.
   const _pCols = [
     { field: 'account',  headerName: 'Account',   width: 90, minWidth: 70, maxWidth: 110,
       cellClass: 'ag-col-fill ag-col-acct', cellStyle: _acctCellStyle },
-    { field: 'day_pnl',  headerName: 'Day P&L',   minWidth: 64, flex: 1,
+    { field: 'day_pnl',  headerName: 'Market P&L',   minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
-    { field: 'model', headerName: 'Model', minWidth: 72, flex: 1,
+    { field: 'model', headerName: 'Model P&L', minWidth: 72, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
     { field: 'lifetime', headerName: 'P&L',         minWidth: 64, flex: 1,
@@ -589,17 +593,21 @@
   const _caption = $derived.by(() => {
     if (activeSlot === 'P') {
       // 2026-12-02 (operator): the popup opened by the P pill must also
-      // reference "Day Model P&L" (PositionStrip slot 2, renamed
+      // reference "Model P&L" (PositionStrip slot 2, renamed
       // from "Adjusted Market Change", then relabeled from "Theoretical
-      // Day P&L" 2026-12-03). Originally a portfolio-wide-only
-      // scalar with no per-account breakdown, surfaced only in this
-      // caption — superseded 2026-12-03 (operator: "the position group
-      // popup window does not show 2nd slot breakup in the grid") once
-      // the backend redesign made `model_day_pnl` a real per-row
-      // field: it is now its own grid column (`_pByAcct.modelDayPnl`)
-      // too, so the caption documents the formula rather than a figure
-      // the grid itself now shows.
-      return 'Day Market P&L | P&L (Σ pnl) | Expiry P&L (lognormal projection) | Day Model P&L (F&O, frozen-vol reprice since this morning\'s baseline)';
+      // Day P&L" 2026-12-03, then from "Day Model P&L" 2026-12). Originally
+      // a portfolio-wide-only scalar with no per-account breakdown,
+      // surfaced only in this caption — superseded 2026-12-03 (operator:
+      // "the position group popup window does not show 2nd slot breakup
+      // in the grid") once the backend redesign made `model_day_pnl` a
+      // real per-row field: it is now its own grid column
+      // (`_pByAcct.modelDayPnl`) too, so the caption documents the formula
+      // rather than a figure the grid itself now shows.
+      // Order unified with the grid (2026-12 audit) — Market P&L -> Model
+      // P&L -> P&L (lifetime) -> Expiry P&L, matching `_pCols`' own order
+      // above and NavStrip's own P:1->P:2->P:3->P:4 sequence; previously
+      // this caption listed Model P&L last, disagreeing with both.
+      return 'Market P&L | Model P&L (F&O, frozen-vol reprice since this morning\'s baseline) | P&L (Σ pnl) | Expiry P&L (lognormal projection)';
     }
     if (activeSlot === 'M') return 'Available = Total − used margin | Total = used + available | Cash = live deployable cash (buying power)';
     if (activeSlot === 'C') return 'Cash Avail (CA) = live deployable cash | Total = CA + long option premiums';
@@ -616,11 +624,13 @@
           expiryPnl: _pTotal.expiryPnl, modelDayPnl: _pTotal.modelDayPnl },
       ];
       // Column order matches PositionStrip's own P pill order (see the
-      // _pCols comment above): Day P&L -> Model -> P&L -> Expiry P&L.
+      // _pCols comment above): Market P&L -> Model P&L -> P&L -> Expiry P&L.
+      // Header text unified with the grid + caption (2026-12) — was
+      // "Day Market P&L" / "Day Model P&L", now "Market P&L" / "Model P&L".
       exportRowsToCsv(rows, [
         { header: 'Account',      key: 'account' },
-        { header: 'Day Market P&L', key: 'dayPnl',      format: (v) => v == null ? '' : String(v) },
-        { header: 'Day Model P&L', key: 'modelDayPnl', format: (v) => v == null ? '' : String(v) },
+        { header: 'Market P&L', key: 'dayPnl',      format: (v) => v == null ? '' : String(v) },
+        { header: 'Model P&L', key: 'modelDayPnl', format: (v) => v == null ? '' : String(v) },
         { header: 'P&L',          key: 'lifetimePnl', format: (v) => v == null ? '' : String(v) },
         { header: 'Expiry P&L',   key: 'expiryPnl',   format: (v) => v == null ? '' : String(v) },
       ], 'nav-p-breakdown.csv');

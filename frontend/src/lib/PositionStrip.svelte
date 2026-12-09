@@ -199,6 +199,38 @@
     _breakdown = { open: true, slot, left, top };
   }
 
+  // Per-slot label popups for P:1 (Market P&L) / P:2 (Model P&L) — added
+  // 2026-12 alongside the "Day Market/Model P&L" → "Market/Model P&L"
+  // rename, since P:1 had no exposed label text of its own anywhere (only
+  // the shared group "P" InfoHint and a generic breakdown-click tooltip on
+  // its value span). Same hideButton+anchor+bind:open InfoHint mechanism
+  // SymbolPanel.svelte's CHASE label tooltip already uses (~line 2564
+  // there) — a small separate trigger element next to the value, never the
+  // value span itself, so clicking it never fires `_openBreakdown` above.
+  //
+  // One-sentence constants, extracted (not duplicated) so the per-slot
+  // popups below and the shared group "P" InfoHint panel template read
+  // from the SAME copy — the exact three-way drift this 2026-12 rename
+  // exists to close (see NavBreakdown.svelte's own grid/caption/CSV sync
+  // for the other half of that fix).
+  const _P1_HINT_TEXT = '<b>Market P&L:</b> (realised + unrealised) − prior settlement snapshot, all accounts.';
+  const _P2_HINT_TEXT = '<b>Model P&L:</b> Model-derived (mark-to-model) F&O-only counterpart to Market P&L — frozen-vol (Black-Scholes/Black-76) reprice delta since this morning\'s baseline. Blind to equity P&L and to vega (volatility) moves, since the vol input is frozen at this morning\'s value.';
+  const _P3_HINT_TEXT = '<b>Lifetime P&L:</b> Cumulative since position opened. Includes realised + unrealised.';
+  const _P4_HINT_TEXT = '<b>Expiry P&L:</b> Projected F&O value at expiry — intrinsic value (option payoff at spot, or spot itself for futures) minus cost basis, plus any realised P&L on the position.';
+  const _P_GROUP_HINT_TEXT = `${_P1_HINT_TEXT}<br><br>${_P2_HINT_TEXT}<br><br>${_P3_HINT_TEXT}<br><br>${_P4_HINT_TEXT}`;
+  /** @type {HTMLElement | null} */
+  let _p1InfoAnchor = $state(null);
+  let _p1InfoOpen = $state(false);
+  function _p1InfoKeydown(/** @type {KeyboardEvent} */ e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _p1InfoOpen = !_p1InfoOpen; }
+  }
+  /** @type {HTMLElement | null} */
+  let _p2InfoAnchor = $state(null);
+  let _p2InfoOpen = $state(false);
+  function _p2InfoKeydown(/** @type {KeyboardEvent} */ e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _p2InfoOpen = !_p2InfoOpen; }
+  }
+
   // 2026-10-17 fix — found while verifying the close-button gap fix
   // below: the breakdown overlay's own `onkeydown={(e) => e.key ===
   // 'Escape' && ...}` (on `.ps-breakdown-overlay`, a plain non-focusable
@@ -507,12 +539,12 @@
   // Moved to portfolioAggregates (portfolioStore.svelte.js) — reads from SSOT.
   const _livePositionsPnl = $derived(portfolioAggregates.livePositionsPnl);
 
-  // P pill slot 2 — "Day Model P&L" (2026-12, operator request;
+  // P pill slot 2 — "Model P&L" (2026-12, operator request;
   // renamed from "Adjusted Market Change" on 2026-12-02, then relabeled
-  // from "Theoretical Day P&L" to "Day Model P&L" on 2026-12-03 — same
-  // metric, clearer label, forming an explicit pair with slot 1's "Day
-  // Market P&L").
-  // MODEL-DERIVED counterpart to slot 1's raw/actual Day Market P&L: the
+  // from "Theoretical Day P&L" to "Day Model P&L" on 2026-12-03, then to
+  // "Model P&L" later in 2026-12 (dropping "Day") — same metric, clearer
+  // label, forming an explicit pair with slot 1's "Market P&L").
+  // MODEL-DERIVED counterpart to slot 1's raw/actual Market P&L: the
   // frozen-vol Black-Scholes/Black-76 reprice delta since this morning's
   // baseline (backend: per-row `model_day_pnl` on each `PositionRow` — built
   // for the `loss-positions-total` guard redesign). Portfolio-wide (summed
@@ -833,7 +865,7 @@
   <span class="ps-agg">
     <span class="ps-agg-k ps-k-p"><InfoHint popup panel label="P" accentColor="#fbbf24"
       title="P — Positions P&L"
-      text="<b>Day Market P&L:</b> (realised + unrealised) − prior settlement snapshot, all accounts.<br><br><b>Day Model P&L:</b> Model-derived (mark-to-model) F&O-only counterpart to Day Market P&L — frozen-vol (Black-Scholes/Black-76) reprice delta since this morning's baseline. Blind to equity P&L and to vega (volatility) moves, since the vol input is frozen at this morning's value.<br><br><b>Lifetime P&L:</b> Cumulative since position opened. Includes realised + unrealised.<br><br><b>Expiry P&L:</b> Projected F&O value at expiry — intrinsic value (option payoff at spot, or spot itself for futures) minus cost basis, plus any realised P&L on the position." /></span>
+      text={_P_GROUP_HINT_TEXT} /></span>
     <span class={'ps-agg-v ' + (dispPositionsToday > 0 ? 'ps-pos' : dispPositionsToday < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('Pd')}
       style="cursor:pointer"
       role="button"
@@ -842,13 +874,24 @@
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
       >{fmtMoney(dispPositionsToday)}</span
-    ><span class="ps-agg-sep">|</span
-    ><!-- Day Model P&L — MODEL-DERIVED (frozen-vol reprice), distinct
-         from the raw/actual Day Market P&L to its left. .ps-model signals
+    ><span class="ps-label-trigger"
+      data-testid="ps-p1-label-trigger"
+      bind:this={_p1InfoAnchor}
+      role="button" tabindex="0"
+      aria-expanded={_p1InfoOpen}
+      title="Market P&L — click for details"
+      onclick={() => { _p1InfoOpen = !_p1InfoOpen; }}
+      onkeydown={_p1InfoKeydown}>i</span
+    ><InfoHint popup hideButton id="p1-info-hint" anchor={_p1InfoAnchor} bind:open={_p1InfoOpen}
+      panel title="Market P&L" accentColor="#fbbf24"
+      text={_P1_HINT_TEXT} /><span class="ps-agg-sep">|</span
+    ><!-- Model P&L — MODEL-DERIVED (frozen-vol reprice), distinct
+         from the raw/actual Market P&L to its left. .ps-model signals
          "model, not actual" without borrowing another pill's hue.
          Renamed from "Adjusted Market Change" 2026-12-02, then relabeled
-         from "Theoretical Day P&L" 2026-12-03 (clearer label, same metric).
-         Wired to `portfolioAggregates.modelDayPnl`
+         from "Theoretical Day P&L" 2026-12-03, then from "Day Model P&L"
+         later in 2026-12 (clearer label, same metric). Wired to
+         `portfolioAggregates.modelDayPnl`
          (portfolioStore.svelte.js) — a per-request, frontend-derived sum
          of each position row's own `model_day_pnl` field, no longer
          dependent on a backend live-tick cache or a process restart.
@@ -856,11 +899,21 @@
          landed this session, or a real poll landed and zero rows had a
          resolvable value (e.g. the book holds no F&O underlying). --><span class={'ps-agg-v ps-model ' + (_modelDayPnl > 0 ? 'ps-pos' : _modelDayPnl < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('Pt')}
       style="cursor:pointer" role="button" tabindex="0"
-      title="Day Model P&L — model-derived, F&O only"
+      title="Model P&L — model-derived, F&O only"
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
       >{fmtMoney(_modelDayPnl)}</span
-    ><span class="ps-agg-sep">|</span
+    ><span class="ps-label-trigger"
+      data-testid="ps-p2-label-trigger"
+      bind:this={_p2InfoAnchor}
+      role="button" tabindex="0"
+      aria-expanded={_p2InfoOpen}
+      title="Model P&L — click for details"
+      onclick={() => { _p2InfoOpen = !_p2InfoOpen; }}
+      onkeydown={_p2InfoKeydown}>i</span
+    ><InfoHint popup hideButton id="p2-info-hint" anchor={_p2InfoAnchor} bind:open={_p2InfoOpen}
+      panel title="Model P&L" accentColor="#fbbf24"
+      text={_P2_HINT_TEXT} /><span class="ps-agg-sep">|</span
     ><span class={'ps-agg-v ' + (_livePositionsPnl > 0 ? 'ps-pos' : _livePositionsPnl < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('P')}
       style="cursor:pointer" role="button" tabindex="0"
       onclick={(e) => _openBreakdown(e, 'P')}
@@ -1160,9 +1213,10 @@
   .ps-margin-dim { color: var(--algo-violet-text); }      /* slot 2: total capacity (pastel violet) */
   /* Expiry profit — amber action palette; signals a time-bound outcome. */
   .ps-exp  { color: var(--c-action); }
-  /* Day Model P&L (P pill slot 2, renamed from "Adjusted Market
-     Change" 2026-12-02; relabeled from "Theoretical Day P&L" 2026-12-03) —
-     MODEL-DERIVED, distinct from the raw/actual Day Market P&L beside it.
+  /* Model P&L (P pill slot 2, renamed from "Adjusted Market
+     Change" 2026-12-02; relabeled from "Theoretical Day P&L" 2026-12-03,
+     then from "Day Model P&L" later in 2026-12) —
+     MODEL-DERIVED, distinct from the raw/actual Market P&L beside it.
      Italic + a dashed underline signal "model estimate"
      without borrowing another pill's hue (amber/violet/sky/cyan are all
      already spoken for). Sign-aware color (ps-pos/ps-neg/ps-flat). */
@@ -1192,6 +1246,37 @@
     border-radius: 0;
     font-style: normal;
     line-height: inherit;
+  }
+
+  /* P:1 / P:2 per-slot label-popup trigger (2026-12) — a small, separate
+     "i" chip next to each value, distinct from the value span itself so
+     clicking it never fires `_openBreakdown`. Glyph stays visually small
+     (font-size) so it costs almost no extra width on the already-tight
+     mobile strip, but `padding` enlarges the real tap target without
+     growing the glyph — mobile fingers need a bigger hit area than a
+     mouse cursor does. `.ps-strip-scroll`'s horizontal scroll is the
+     fallback if it still doesn't fit. `.ps-agg` is `display:inline-flex`
+     (see above), so `vertical-align` has no effect on a flex child — the
+     "raise it like a superscript" look instead uses a relative `top`
+     offset. */
+  .ps-label-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 0.05rem;
+    padding: 0.3rem 0.2rem;
+    font-size: 0.55em;
+    font-style: italic;
+    font-weight: 700;
+    color: var(--algo-muted);
+    cursor: pointer;
+    line-height: 1;
+    position: relative;
+    top: -0.35em;
+  }
+  .ps-label-trigger:hover,
+  .ps-label-trigger[aria-expanded="true"] {
+    color: var(--c-action);
   }
   @media (max-width: 640px) {
     /* Pills flow left-to-right; .ps-strip-scroll scrolls horizontally

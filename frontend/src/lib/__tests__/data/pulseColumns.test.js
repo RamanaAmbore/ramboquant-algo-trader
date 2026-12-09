@@ -539,6 +539,267 @@ describe('mergePositionRows — model_price pass-through (2026-12-03)', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// day_pnl rename to "Market P&L" (2026-12) — the base `mkRightColDefs`
+// column is renamed. `mkPosSummaryCols` (positions-only summary grid)
+// follows the rename since it shares the same baseDayPnlForPosition metric.
+// `mkHoldSummaryCols` (holdings-only summary grid) is a genuinely DIFFERENT
+// metric ((ltp − prev_close) × qty) and keeps the generic "Day P&L" label.
+// These three day_pnl column definitions come from three separate object
+// literals in three separate functions in THIS file, so the reference
+// check below is a correctness sanity check on these three, not a proof
+// about the main Holdings grid — the main Holdings grid in
+// MarketPulse.svelte builds its own `day_pnl` column by CLONING
+// `mkRightColDefs`'s single shared object at runtime (not via a separate
+// literal like these three), so that specific independence risk is
+// covered on its own terms in the "MarketPulse.svelte holdingsColDefs
+// day_pnl clone" describe block further below.
+// ---------------------------------------------------------------------------
+
+describe('day_pnl → "Market P&L" rename (2026-12) — mkRightColDefs / mkPosSummaryCols / mkHoldSummaryCols', () => {
+  it('mkRightColDefs day_pnl column is renamed to "Market P&L"', () => {
+    const cols = mkRightColDefs(makeOpts());
+    const col = cols.find(c => c.field === 'day_pnl');
+    expect(col).toBeDefined();
+    expect(col.headerName).toBe('Market P&L');
+    expect(col.headerTooltip).toMatch(/^Market P&L shows/);
+  });
+
+  it('mkPosSummaryCols day_pnl column is also renamed to "Market P&L" (positions-only, same metric)', () => {
+    const cols = mkPosSummaryCols({
+      numericHdr: 'ag-right-aligned-header',
+      pnlCellClass: _makePnlCellClass(),
+      dirCellClass: (p) => `${_RA} ${dirCls(p.value)}`,
+      aggFmtGrid: () => '',
+      pctFmtGrid: () => '',
+    });
+    const col = cols.find(c => c.field === 'day_pnl');
+    expect(col).toBeDefined();
+    expect(col.headerName).toBe('Market P&L');
+  });
+
+  it('mkHoldSummaryCols day_pnl column is left UNRENAMED — still "Day P&L" (different metric)', () => {
+    const cols = mkHoldSummaryCols({
+      RA: _RA,
+      numericHdr: 'ag-right-aligned-header',
+      pnlCellClass: _makePnlCellClass(),
+      dirCellClass: (p) => `${_RA} ${dirCls(p.value)}`,
+      aggFmtGrid: () => '',
+      pctFmtGrid: () => '',
+    });
+    const col = cols.find(c => c.field === 'day_pnl');
+    expect(col).toBeDefined();
+    expect(col.headerName).toBe('Day P&L');
+  });
+
+  it('the three day_pnl column objects, each from its own separate literal (mkRightColDefs / mkPosSummaryCols / mkHoldSummaryCols), are genuinely independent object references', () => {
+    const rightCol = mkRightColDefs(makeOpts()).find(c => c.field === 'day_pnl');
+    const posCol = mkPosSummaryCols({
+      numericHdr: 'ag-right-aligned-header',
+      pnlCellClass: _makePnlCellClass(),
+      dirCellClass: (p) => `${_RA} ${dirCls(p.value)}`,
+      aggFmtGrid: () => '',
+      pctFmtGrid: () => '',
+    }).find(c => c.field === 'day_pnl');
+    const holdCol = mkHoldSummaryCols({
+      RA: _RA,
+      numericHdr: 'ag-right-aligned-header',
+      pnlCellClass: _makePnlCellClass(),
+      dirCellClass: (p) => `${_RA} ${dirCls(p.value)}`,
+      aggFmtGrid: () => '',
+      pctFmtGrid: () => '',
+    }).find(c => c.field === 'day_pnl');
+    expect(rightCol).not.toBe(posCol);
+    expect(rightCol).not.toBe(holdCol);
+    expect(posCol).not.toBe(holdCol);
+    // Mutating one object's headerName must never leak into the others —
+    // the strongest proof they don't share a reference (not just that
+    // Object.is differs, but that no shared nested object is involved).
+    const savedHoldHeader = holdCol.headerName;
+    rightCol.headerName = '__mutated__';
+    expect(holdCol.headerName).toBe(savedHoldHeader);
+    expect(posCol.headerName).not.toBe('__mutated__');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Model P&L column (2026-12) — new column inserted immediately after the
+// renamed Market P&L (day_pnl) column. Reads `PositionRow.model_day_pnl`
+// (backend/api/schemas.py), the frozen-vol Black-Scholes/Black-76 reprice
+// delta since this morning's baseline — never `modelDayPnlContribution()`'s
+// NavStrip-only F&O-actual-P&L fallback.
+// ---------------------------------------------------------------------------
+
+describe('mkRightColDefs — model_day_pnl column (2026-12)', () => {
+  it('model_day_pnl column appears immediately after the renamed day_pnl (Market P&L) column', () => {
+    const cols = mkRightColDefs(makeOpts());
+    const dayPnlIdx = cols.findIndex(c => c.field === 'day_pnl');
+    const modelDayPnlIdx = cols.findIndex(c => c.colId === 'model_day_pnl');
+    expect(dayPnlIdx, 'day_pnl column not found').not.toBe(-1);
+    expect(modelDayPnlIdx, 'model_day_pnl column not found').not.toBe(-1);
+    expect(modelDayPnlIdx).toBe(dayPnlIdx + 1);
+  });
+
+  it('headerName is "Model P&L" with a tooltip naming the reprice', () => {
+    const cols = mkRightColDefs(makeOpts());
+    const col = cols.find(c => c.colId === 'model_day_pnl');
+    expect(col.headerName).toBe('Model P&L');
+    expect(col.headerTooltip).toMatch(/Black-Scholes|Black-76/);
+  });
+
+  it('valueFormatter renders "—" for null/undefined value (never a fabricated 0)', () => {
+    const cols = mkRightColDefs(makeOpts());
+    const col = cols.find(c => c.colId === 'model_day_pnl');
+    expect(col.valueFormatter({ data: {}, value: null })).toBe('—');
+    expect(col.valueFormatter({ data: {}, value: undefined })).toBe('—');
+  });
+
+  it('valueFormatter renders blank on a TOTAL row regardless of the value (never a raw per-cell sum under the TOTAL label)', () => {
+    const cols = mkRightColDefs(makeOpts());
+    const col = cols.find(c => c.colId === 'model_day_pnl');
+    expect(col.valueFormatter({ data: { _isTotal: true }, value: 999 })).toBe('');
+    expect(col.valueFormatter({ data: { _isTotal: true }, value: null })).toBe('');
+  });
+
+  it('valueFormatter renders a real finite value via aggFmtGrid (money-aggregate formatter, not per-share numFmt)', () => {
+    // makeOpts()'s aggFmtGrid stub is `vi.fn(p => String(p.value))`.
+    const cols = mkRightColDefs(makeOpts());
+    const col = cols.find(c => c.colId === 'model_day_pnl');
+    expect(col.valueFormatter({ data: {}, value: -2345.6 })).toBe('-2345.6');
+  });
+
+  it('cellClass delegates to pnlCellClass with the \'model_day_pnl\' tick-flash key (not a different/wrong key)', () => {
+    const opts = makeOpts();
+    const cols = mkRightColDefs(opts);
+    const col = cols.find(c => c.colId === 'model_day_pnl');
+    const p = { value: 42 };
+    col.cellClass(p);
+    expect(opts.pnlCellClass).toHaveBeenCalledWith(p, 'model_day_pnl');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// mergePositionRows field pass-through — model_day_pnl is amount-shaped
+// (unlike model_price's pure-price "latest wins"), so it is SUMMED across a
+// merged same-symbol multi-product row. Stays undefined (never a fabricated
+// 0) until at least one contributing leg resolves a real finite number, and
+// a non-numeric/non-finite value on one leg must never poison the sum for
+// the others.
+// ---------------------------------------------------------------------------
+
+describe('mergePositionRows — model_day_pnl summation (2026-12)', () => {
+  function _ctx() {
+    return {
+      snapOf: () => null,
+      getInst: () => null,
+      baseDayPnlForPosition: () => 0,
+    };
+  }
+
+  it('carries a real model_day_pnl value from a single raw row onto the unified row', () => {
+    const byKey = {};
+    const raw = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 75, average_price: 100,
+      model_day_pnl: 456.78,
+    };
+    mergePositionRows(byKey, [raw], true, {}, _ctx());
+    const row = Object.values(byKey)[0];
+    expect(row, 'merged row not found').toBeTruthy();
+    expect(row.model_day_pnl).toBe(456.78);
+  });
+
+  it('sums model_day_pnl across two legs of a merged same-symbol multi-product row when both resolve a finite value', () => {
+    const byKey = {};
+    const ctx = _ctx();
+    // Same lookupKey (symbol::account) — two products of the same
+    // symbol/account merge into one row (see mergePositionRows's own
+    // lookupKey comment: `${sym}::${account}`, no product dimension).
+    const legA = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 25, average_price: 100,
+      product: 'NRML', model_day_pnl: 100,
+    };
+    const legB = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 50, average_price: 110,
+      product: 'MIS', model_day_pnl: 250,
+    };
+    mergePositionRows(byKey, [legA, legB], true, {}, ctx);
+    const row = Object.values(byKey)[0];
+    expect(row.model_day_pnl).toBe(350);
+  });
+
+  it('a leg with no model_day_pnl at all does not poison the sum — only the finite legs contribute', () => {
+    const byKey = {};
+    const ctx = _ctx();
+    const legA = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 25, average_price: 100,
+      product: 'NRML', model_day_pnl: 100,
+    };
+    const legB = {
+      // No model_day_pnl field at all on this leg (e.g. an equity-shaped
+      // row merged in by a same symbol::account coincidence, or a leg
+      // whose backend reprice simply hasn't resolved).
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 50, average_price: 110,
+      product: 'MIS',
+    };
+    mergePositionRows(byKey, [legA, legB], true, {}, ctx);
+    const row = Object.values(byKey)[0];
+    expect(row.model_day_pnl).toBe(100);
+  });
+
+  it('a non-finite model_day_pnl on one leg (NaN, Infinity, or a non-number type) is skipped and never poisons the other legs\' sum', () => {
+    const byKey = {};
+    const ctx = _ctx();
+    const legA = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 25, average_price: 100,
+      product: 'NRML', model_day_pnl: 100,
+    };
+    const legB = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 50, average_price: 110,
+      product: 'MIS', model_day_pnl: NaN,
+    };
+    const legC = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 10, average_price: 95,
+      product: 'CO', model_day_pnl: '200', // string, not a number — must be skipped, never string-coerced
+    };
+    const legD = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 5, average_price: 90,
+      product: 'BO', model_day_pnl: Infinity,
+    };
+    mergePositionRows(byKey, [legA, legB, legC, legD], true, {}, ctx);
+    const row = Object.values(byKey)[0];
+    // Only legA's finite 100 should have contributed — NaN, the string
+    // '200', and Infinity are each individually non-finite-number-typed
+    // and must be excluded from the running sum, not added or coerced.
+    expect(row.model_day_pnl).toBe(100);
+  });
+
+  it('stays undefined (never a fabricated 0) when no contributing leg resolves a finite model_day_pnl', () => {
+    const byKey = {};
+    const ctx = _ctx();
+    const legA = {
+      symbol: 'RELIANCE', tradingsymbol: 'RELIANCE',
+      exchange: 'NSE', account: 'ZG0790', quantity: 10, average_price: 2500,
+    };
+    const legB = {
+      symbol: 'RELIANCE', tradingsymbol: 'RELIANCE',
+      exchange: 'NSE', account: 'ZG0790', quantity: 10, average_price: 2500,
+      model_day_pnl: null,
+    };
+    mergePositionRows(byKey, [legA, legB], true, {}, ctx);
+    const row = Object.values(byKey)[0];
+    expect(row.model_day_pnl).toBeUndefined();
+  });
+});
+
 describe('dirCls helper', () => {
   it('returns cell-pos for positive values', () => {
     expect(dirCls(1)).toBe('cell-pos');
@@ -1489,36 +1750,42 @@ describe('mkCaptPctCol — lifetime P&L as a % of theoretical Exp P&L ("Capt %")
 });
 
 // ---------------------------------------------------------------------------
-// Holdings column exclusion — capt_pct and model_price are F&O-only
-// (2026-12-03 operator fix: both concepts — lifetime P&L vs. theoretical
-// Exp P&L, and the Black-Scholes/Black-76 model reprice — have no meaning
-// for an equity holding with no F&O leg, so MarketPulse.svelte's
+// Holdings column exclusion — capt_pct, model_price and model_day_pnl are
+// F&O-only (2026-12-03 operator fix, model_day_pnl added 2026-12: all three
+// concepts — lifetime P&L vs. theoretical Exp P&L, the Black-Scholes/
+// Black-76 model reprice, and that reprice's own Day P&L delta — have no
+// meaning for an equity holding with no F&O leg), so MarketPulse.svelte's
 // holdingsColDefs filter excludes them alongside pos_state/exp_pnl/extrinsic.
 // This mirrors the real filter at MarketPulse.svelte's holdingsColDefs IIFE
 // exactly (colId array literal copied verbatim) so a future edit to one
-// without the other fails this test.
+// without the other fails this test. A readFileSync source guard below
+// additionally pins the real array literal and the day_pnl clone snippet,
+// so drift between this mirror and the real file fails loudly rather than
+// silently guarding a stale list.
 // ---------------------------------------------------------------------------
 
-describe('holdingsColDefs filter — capt_pct and model_price excluded (F&O-only, 2026-12-03)', () => {
+describe('holdingsColDefs filter — capt_pct, model_price and model_day_pnl excluded (F&O-only, 2026-12-03 / 2026-12)', () => {
   function makeHoldingsColsWithFoCols() {
     const defs = mkRightColDefs({
       ...makeOpts(),
       getExpPnlForRow: () => ({ exp_pnl: null, extrinsic: null }),
     });
     return defs.filter(c =>
-      !['pos_state', 'exp_pnl', 'extrinsic', 'capt_pct', 'model_price'].includes(c.colId)
+      !['pos_state', 'exp_pnl', 'extrinsic', 'capt_pct', 'model_price', 'model_day_pnl'].includes(c.colId)
     );
   }
 
-  it('model_price is present in the Positions-equivalent column set (no getExpPnlForRow gating)', () => {
+  it('model_price and model_day_pnl are present in the Positions-equivalent column set (no getExpPnlForRow gating)', () => {
     const defs = mkRightColDefs(makeOpts());
     expect(defs.find((d) => d.colId === 'model_price')).not.toBeUndefined();
+    expect(defs.find((d) => d.colId === 'model_day_pnl')).not.toBeUndefined();
   });
 
-  it('capt_pct and model_price are both excluded from the holdings column set', () => {
+  it('capt_pct, model_price and model_day_pnl are all excluded from the holdings column set', () => {
     const cols = makeHoldingsColsWithFoCols();
     expect(cols.some((c) => c.colId === 'capt_pct')).toBe(false);
     expect(cols.some((c) => c.colId === 'model_price')).toBe(false);
+    expect(cols.some((c) => c.colId === 'model_day_pnl')).toBe(false);
   });
 
   it('pos_state, exp_pnl and extrinsic stay excluded (regression guard on the pre-existing filter)', () => {
@@ -1535,13 +1802,84 @@ describe('holdingsColDefs filter — capt_pct and model_price excluded (F&O-only
     expect(cols.some((c) => c.colId === 'avg_combined')).toBe(true);
   });
 
-  it('capt_pct and model_price ARE present in the full (Positions-equivalent) column set before filtering', () => {
+  it('capt_pct, model_price and model_day_pnl ARE present in the full (Positions-equivalent) column set before filtering', () => {
     const defs = mkRightColDefs({
       ...makeOpts(),
       getExpPnlForRow: () => ({ exp_pnl: null, extrinsic: null }),
     });
     expect(defs.some((d) => d.colId === 'capt_pct')).toBe(true);
     expect(defs.some((d) => d.colId === 'model_price')).toBe(true);
+    expect(defs.some((d) => d.colId === 'model_day_pnl')).toBe(true);
+  });
+
+  // Source guard — pins the REAL MarketPulse.svelte literal, not just this
+  // mirror, so an edit to one without the other is caught even when nobody
+  // remembers to update this test file by hand.
+  it('MarketPulse.svelte source literal includes model_day_pnl in the real exclusion array', () => {
+    const src = readFileSync(new URL('../../MarketPulse.svelte', import.meta.url), 'utf8');
+    expect(src).toMatch(
+      /!\['pos_state', 'exp_pnl', 'extrinsic', 'capt_pct', 'model_price', 'model_day_pnl'\]\.includes\(c\.colId\)/
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Holdings grid's own day_pnl clone — MarketPulse.svelte's holdingsColDefs
+// IIFE clones the shared day_pnl column (`...c, headerName: 'Day P&L', ...`)
+// rather than mutating `rightColDefs`'s own day_pnl object in place, because
+// `positionsColDefs` shares the SAME rightColDefs array/object references —
+// an in-place mutation there would relabel the Positions grid's "Market
+// P&L" column too. This block mirrors that exact clone logic (copied
+// verbatim from MarketPulse.svelte) against the real mkRightColDefs output,
+// and proves by direct reference check that the clone never touches the
+// original Positions-side object, plus a source guard pinning the real
+// clone snippet so this mirror can't silently drift from the file it
+// describes.
+// ---------------------------------------------------------------------------
+
+describe('MarketPulse.svelte holdingsColDefs day_pnl clone — independent from the Positions-side object (2026-12)', () => {
+  // Verbatim mirror of MarketPulse.svelte's holdingsColDefs day_pnl clone
+  // (the `.map()` callback's `if (c.field === 'day_pnl') return {...}` arm).
+  function cloneDayPnlForHoldings(rightColDefs) {
+    return rightColDefs.map(c => {
+      if (c.field === 'day_pnl') return {
+        ...c, headerName: 'Day P&L',
+        headerTooltip: 'Day P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.',
+      };
+      return c;
+    });
+  }
+
+  it('the cloned holdings day_pnl column reads "Day P&L", not the Positions-side "Market P&L"', () => {
+    const rightColDefs = mkRightColDefs(makeOpts());
+    const holdingsCols = cloneDayPnlForHoldings(rightColDefs);
+    const holdCol = holdingsCols.find(c => c.field === 'day_pnl');
+    expect(holdCol.headerName).toBe('Day P&L');
+    expect(holdCol.headerTooltip).toMatch(/^Day P&L shows/);
+  });
+
+  it('the original Positions-side day_pnl object is untouched — still "Market P&L" — after the holdings clone is built', () => {
+    const rightColDefs = mkRightColDefs(makeOpts());
+    const originalCol = rightColDefs.find(c => c.field === 'day_pnl');
+    cloneDayPnlForHoldings(rightColDefs); // build the clone, discard it
+    expect(originalCol.headerName).toBe('Market P&L');
+  });
+
+  it('the holdings clone is a genuinely different object reference from the Positions-side original', () => {
+    const rightColDefs = mkRightColDefs(makeOpts());
+    const originalCol = rightColDefs.find(c => c.field === 'day_pnl');
+    const holdingsCols = cloneDayPnlForHoldings(rightColDefs);
+    const holdCol = holdingsCols.find(c => c.field === 'day_pnl');
+    expect(holdCol).not.toBe(originalCol);
+    // Mutating the clone must never leak back into the original — the
+    // strongest proof there is no shared reference underneath the spread.
+    holdCol.headerName = '__mutated__';
+    expect(originalCol.headerName).toBe('Market P&L');
+  });
+
+  it('MarketPulse.svelte source contains the exact day_pnl clone snippet this mirror is based on', () => {
+    const src = readFileSync(new URL('../../MarketPulse.svelte', import.meta.url), 'utf8');
+    expect(src).toContain(`if (c.field === 'day_pnl') return {\n          ...c, headerName: 'Day P&L',`);
   });
 });
 

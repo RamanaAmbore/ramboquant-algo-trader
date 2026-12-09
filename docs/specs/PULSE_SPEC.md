@@ -810,7 +810,7 @@ with account-scoped filters and a pinned TOTAL row at bottom.
 - Live: broker + SSE delta during market hours; `daily_book` snapshot when closed
 - Account filter: MultiSelect on `positionsAccounts` (empty = all); persisted to sessionStorage
 - TOTAL row: pinned bottom, shows sum of filtered positions + live F&O-only expiry value
-- Columns: St · Symbol (account tint) · 5d · LTP · Chg % · Lots · Model · Qty · O/N Qty · Avg · Close · Day P&L · P&L · P&L % · Exp P&L · Extrinsic · Capt % · Open · Vol · OI · Account (exact order in §13)
+- Columns: St · Symbol (account tint) · 5d · LTP · Chg % · Lots · Model · Qty · O/N Qty · Avg · Close · Market P&L · Model P&L · P&L · P&L % · Exp P&L · Extrinsic · Capt % · Open · Vol · OI · Account (exact order in §13; 2026-12-08 rename + new column)
 
 **Holdings grid** (`gridHoldings`):
 - Rows: `_majorGroup === 'holdings'` + `_includesHoldAcct(account)` filter
@@ -838,7 +838,8 @@ Positions grid (`mkRightColDefs()` minus `pnl_per_share`, `inv_val`, `cur_val` �
 - O/N Qty (62px) — overnight qty carried from the prior session; positions only
 - Avg (68px) — weighted average entry (directional tint: long green, short red, flat gray)
 - Close (muted) — previous close
-- Day P&L (58px) — today's profit/loss; tick-flash on poll cycles (300ms); pinned TOTAL row reads from `positionsDayPnlStore.total` (commit 27a8e442), regular rows read from `positionsDerivedStore.byKey[sym].day_pnl` (5s cadence)
+- **Market P&L** (58px) — today's realised + unrealised move vs prior settlement. Renamed from "Day P&L" 2026-12-08 (the Holdings grid keeps its own generic "Day P&L" header, since its formula is different); tick-flash on poll cycles (300ms); pinned TOTAL row reads from `positionsDayPnlStore.total` (commit 27a8e442), regular rows read from `positionsDerivedStore.byKey[sym].day_pnl` (5s cadence)
+- **Model P&L** (68px, new 2026-12-08, immediately after Market P&L) — raw per-row `PositionRow.model_day_pnl`; null renders "—". Deliberately NOT the NavStrip P:2 F&O actual-P&L fallback (`modelDayPnlContribution()`), so a cell never shows a substituted number under the Model name. Options and futures only; excluded from the Holdings grid.
 - P&L (58px) — lifetime profit/loss; directional + tick-flash
 - P&L % (64px) — P&L as % of cost basis
 - **Exp P&L** (78px, F&O only, new) — expected P&L at expiry for open option legs; reads from `positionsDerivedStore.byKey[sym].exp_pnl` (5s cadence); blank for holdings/equity rows
