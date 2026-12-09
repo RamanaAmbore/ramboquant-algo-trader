@@ -10240,9 +10240,35 @@
     text-align: center;
     justify-self: center;
   }
+  /* `justify-self: end` REMOVED (2026-12-09 fix) — it shrink-wrapped
+     this header cell to its own content width and floated that
+     narrower box against the track's right edge, instead of
+     stretching to fill the track like every other grid item here
+     (`.cand-row > span` in CandidateLegRow.svelte sets no
+     `justify-self` at all, so it defaults to `stretch`). Both
+     approaches render the TEXT at the same spot — the box's right
+     edge was already pinned to the track's right edge either way,
+     confirmed empirically (header right edge === row right edge to
+     the pixel) — but the box's own LEFT edge (and therefore
+     `getBoundingClientRect().x`) differed by exactly
+     `track_width − content_width`, e.g. 13.73px on the Day P&L
+     column at desktop width. A Playwright assertion added alongside
+     the 2026-12-09 Day P&L/P&L reorder measures that left edge and
+     compares it against the leg row's own cell, so this was the first
+     test to actually catch it — every OTHER numeric header column
+     (Lots, LTP, Qty, Avg, P.Close, ...) had the identical latent
+     mismatch, just never asserted on. Dropping `justify-self` (keep
+     `text-align: right`) makes the header box stretch to the full
+     track — same as the row — with `text-align` doing the
+     right-alignment instead of `justify-self` shrink-wrap, so the
+     rendered text position is unchanged but the box itself now
+     aligns with its data column exactly. Side effect, intentional and
+     harmless: the sort click/hover target and the `:focus-visible`
+     outline now span the full column width instead of just the
+     label's own text width — matches the ag-Grid header convention
+     this app already follows elsewhere. */
   .cand-headrow > .num {
     text-align: right;
-    justify-self: end;
   }
   /* Column-sort headers (2026-11, column-sort plan) — every sortable
      header span gets a pointer cursor + hover tint so it reads as
