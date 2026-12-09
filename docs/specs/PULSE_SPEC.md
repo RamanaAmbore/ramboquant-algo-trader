@@ -733,12 +733,26 @@ Commits `9a983ca5` (Chg% denominator) and `8d6be90e` (anchor consolidation).
   day-change with no quantity weighting, live-quote-sourced by design (see §14 Column Definitions).
   The right-grid `day_pnl_pct` column is Day P&L ÷ prev market value and is the column this change
   affects. Operators comparing the two should expect them to differ.
+  As of 2026-12-08 the left-grid `change_pct` primary source is the symbolStore-derived
+  `day_change_pct` (`pulseUnified.js` lines 233 and 270); the batch quote `change_pct` is the fallback.
+  The "live-quote-sourced" wording above describes that fallback.
+- **Store-level arbitration (2026-12-08).** The `symbolStore` that feeds these rows enforces one value
+  per field, whichever publisher wrote last. `ltp`: a REST write may reclaim the field once the stored
+  WebSocket stamp is older than 75s (`STALE_THRESHOLD_MS`, `symbolStoreArbitration.js` line 168), so
+  a dead feed for one symbol no longer freezes `ltp`. A fresh WebSocket tick still wins. `close`: each
+  publisher tags its write (`position`/`holding` > `pulse`/`watch` > `mover`), and a lower-priority
+  write cannot replace a same-session higher-priority one (`shouldAcceptCloseWrite`, line 229).
+  `day_change`/`day_change_pct`: never accepted from a publisher. The store recomputes them from the
+  `ltp`/`close` pair it currently holds (`recomputeDayChange`, line 247). Full description and file
+  references: CLAUDE.md, "Single arbitrated value per field, enforced in `symbolStore`".
 - Movers keep their own backend poller and are not consolidated. Anchor rows (`_isUnderlyingAnchor`)
   suppress the `chg-up`/`chg-down` direction classes and show the `sym-anchor-bar` marker
   (`frontend/src/lib/data/pulseColumns.js`, lines 151-158 and 173-176).
 
 Tests: `frontend/src/lib/__tests__/data/pulseUnified.test.js` (accumulator and zero-denominator
-cases), `frontend/src/lib/__tests__/data/nav.test.js` (`dayChangePct`).
+cases), `frontend/src/lib/__tests__/data/nav.test.js` (`dayChangePct`),
+`frontend/src/lib/__tests__/data/symbolStoreArbitration.test.js` (store-level `ltp`/`close`/`day_change`
+arbitration), `frontend/e2e/payoff_chart_ltp_chg_consistency.spec.js`.
 
 ---
 

@@ -843,6 +843,51 @@ denominator. **Two columns are headed "Chg %"**: the left grid `change_pct` colu
 ([`pulseColumns.js:643`](frontend/src/lib/data/pulseColumns.js#L643)) is Day P&L ÷ prev market value,
 and it is the one this fix changes. Movers keep their own poller and are not consolidated. Spec:
 PULSE_SPEC §11.3.
+Cross-reference (2026-12-08): the store-level enforcement of this rule for `close`, `ltp` and
+`day_change`/`day_change_pct` is the next entry below. The write-arbitration underneath every publisher
+is now enforced in `symbolStore`, not only by the Pulse consumers. The left-grid `change_pct` now
+reads the store-derived `day_change_pct` first, with the batch quote as fallback
+([pulseUnified.js:233](frontend/src/lib/data/pulseUnified.js#L233), [:270](frontend/src/lib/data/pulseUnified.js#L270)),
+so "live-quote-sourced" above describes the fallback, not the primary source.
+
+**Single arbitrated value per field, enforced in `symbolStore` — `ltp` staleness ratchet closed, `close` priority-ordered, `day_change`/`day_change_pct` store-derived (2026-12-08)** —
+`symbolStore` exposes one value per field to every consumer, whichever publisher wrote last. Its write
+path is one pure function, `computeSymbolMerge()`, so the decision the tests exercise is the shipped one.
+- **Single decision point.** `computeSymbolMerge()` ([symbolStoreArbitration.js:269](frontend/src/lib/data/symbolStoreArbitration.js#L269))
+  is called from `_mergeSymbolWrite()` ([symbolStore.svelte.js:324](frontend/src/lib/data/symbolStore.svelte.js#L324), call at
+  [:332](frontend/src/lib/data/symbolStore.svelte.js#L332)). The store only applies the result (SvelteMap write, dirty-set,
+  tickBus, persist scheduling).
+- **`ltp` staleness ratchet closed.** The stored `ltp_ts` is gated through `effectiveStoredLtpTs()` ([symbolStoreArbitration.js:109](frontend/src/lib/data/symbolStoreArbitration.js#L109)).
+  A REST write (`ltp_ts: 0`) is rejected by the plain `incomingTs < storedTs` compare ([:300](frontend/src/lib/data/symbolStoreArbitration.js#L300)), except when
+  `isTimestampStale()` ([:182](frontend/src/lib/data/symbolStoreArbitration.js#L182)) says the stored WS stamp is older than `STALE_THRESHOLD_MS` (75s, [:168](frontend/src/lib/data/symbolStoreArbitration.js#L168),
+  [:305](frontend/src/lib/data/symbolStoreArbitration.js#L305)). A fresh WS tick still wins over a REST write. The 75s value matches `TICK_STALE_MS` in
+  [tickStaleness.svelte.js:52](frontend/src/lib/data/tickStaleness.svelte.js#L52); the two are pinned to the same literal by a test, not imported, because the tickStaleness module
+  is a `$state` module with DOM and toast dependencies. A reclaimed `ltp` keeps the old WS stamp, so later REST writes stay accepted until a WS tick re-stamps it.
+- **`close` is priority-ordered, not last-write-wins.** Each publisher tags its write with `closeSource`:
+  `position`/`holding` (3) > `pulse`/`watch` (2) > `mover` (1) ([CLOSE_SOURCE_PRIORITY](frontend/src/lib/data/symbolStoreArbitration.js#L199),
+  [closeSourcePriority](frontend/src/lib/data/symbolStoreArbitration.js#L211)). Tags are set at
+  [marketDataStores.svelte.js:145](frontend/src/lib/data/marketDataStores.svelte.js#L145) (position),
+  [:177](frontend/src/lib/data/marketDataStores.svelte.js#L177) (holding), [:224](frontend/src/lib/data/marketDataStores.svelte.js#L224) (watch),
+  [:285](frontend/src/lib/data/marketDataStores.svelte.js#L285) (pulse), [:306](frontend/src/lib/data/marketDataStores.svelte.js#L306) (mover).
+  `shouldAcceptCloseWrite()` ([symbolStoreArbitration.js:229](frontend/src/lib/data/symbolStoreArbitration.js#L229)) accepts a write only when its priority is `>=`
+  the stored one ([:308-310](frontend/src/lib/data/symbolStoreArbitration.js#L308)).
+  - **Session boundary, not a wall-clock window.** A stored `close` from before today's session boundary counts as unstamped, so the first write of the day always wins.
+    The plan proposed a 45-75s window; it was rejected because `close` is constant for the whole session and a short window would flip the value whenever a slower poller
+    missed its cadence (documented at [symbolStoreArbitration.js:49-57](frontend/src/lib/data/symbolStoreArbitration.js#L49)).
+  - **`skipCloseSymbols` is kept, not removed.** [publishPulseQuotes()](frontend/src/lib/data/marketDataStores.svelte.js#L255) still accepts it (opt-in, [:245-271](frontend/src/lib/data/marketDataStores.svelte.js#L245)).
+    The store-level rule now produces the same outcome on its own. Removing it is a consumer-facing change left for a later pass.
+- **`day_change`/`day_change_pct` are never accepted from a publisher.** Both are absent from `NUMERIC_FIELDS` ([symbolStoreArbitration.js:128](frontend/src/lib/data/symbolStoreArbitration.js#L128)),
+  so publisher values are dropped silently. `recomputeDayChange()` ([:247](frontend/src/lib/data/symbolStoreArbitration.js#L247)) is applied to the settled `ltp`/`close` pair
+  on every write ([:345-352](frontend/src/lib/data/symbolStoreArbitration.js#L345)) and on cold hydration ([symbolStore.svelte.js:210-220](frontend/src/lib/data/symbolStore.svelte.js#L210)).
+  Publishers still send these keys, which is harmless. The formula matches `underlyingQuoteUtils.js:buildUnderlyingQuoteUpdate`.
+- **Known gaps, open.** `price_source`/`is_animating` are still dropped by the field allowlist, so the `_propagateStaleAndSource` path in `pulseUnified.js` is inert
+  (rationale at [symbolStoreArbitration.js:137-154](frontend/src/lib/data/symbolStoreArbitration.js#L137)). `underlyingSpotStore.svelte.js` keeps its own `day_pct`/`prev_close` state
+  and does not route through `symbolStore`. `portfolioStore`'s `_liveHoldingsValue` still samples `getSnapshot().ltp` independently. These belong to the consumer-migration pass.
+- Invariant: a `symbolStore` consumer never reads a `day_change`/`day_change_pct` that was not derived from the `ltp`/`close` pair the store currently holds. A REST
+  `ltp` is never permanently locked out by a dead WS feed. A lower-priority `close` source never overwrites a fresher higher-priority one within the same session.
+- Tests: `frontend/src/lib/__tests__/data/symbolStoreArbitration.test.js` (interleaved property-style writes across all five publishers, the `ltp` staleness
+  reclaim, the `close` priority gate, publisher-supplied `day_change` having zero effect); `symbolStoreCloseSourceActivation.test.js`; `symbolStoreMergeWiring.test.js`
+  (the 75s literal pinned to `TICK_STALE_MS`); `frontend/e2e/payoff_chart_ltp_chg_consistency.spec.js` (Payoff LTP and Chg% never visibly disagree over a short window).
 
 **Market open/close determination — one call path for display routes; order paths prewarmed (2026-10-20)** —
 One helper, `_segment_is_open(seg_cfg, now)` ([date_time_utils.py:304](backend/shared/helpers/date_time_utils.py#L304))

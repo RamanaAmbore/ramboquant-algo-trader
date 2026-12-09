@@ -40,6 +40,24 @@
  * restored yesterday's timestamp can never permanently block today's
  * poll/tick writes. See symbolStoreArbitration.js for the full rationale.
  *
+ * Once a WS tick HAS stamped `ltp_ts` today, `isTimestampStale()` gives a
+ * REST poll a way to reclaim the field anyway once that stamp itself has
+ * gone quiet for `STALE_THRESHOLD_MS` (75s, matching
+ * tickStaleness.svelte.js) — closes the "frozen forever" one-way ratchet
+ * a permanently-dead WS feed used to create for one symbol.
+ *
+ * `close` is additionally priority-ordered (`shouldAcceptCloseWrite()`):
+ * a lower-priority source (`pulse`/`watch`/`mover`, Kite's documented-
+ * stale `ohlc.close`) can't clobber a fresher higher-priority one
+ * (`position`/`holding`, the `daily_book`-derived canonical prev_close)
+ * for the same symbol. `day_change`/`day_change_pct` are never accepted
+ * from a publisher payload — the exposed values are always recomputed
+ * (`recomputeDayChange()`) from whichever `ltp`/`close` pair the store
+ * currently holds. All three mechanisms, plus the full field-merge loop,
+ * live in `computeSymbolMerge()` (symbolStoreArbitration.js) — this file
+ * calls it and only performs the side effects (SvelteMap write, dirty-set
+ * tracking, tickBus emit, persist scheduling).
+ *
  * Persistence
  * ───────────
  * SvelteMap is in-memory. We mirror to localStorage as `{sym: snapshot}`
@@ -57,7 +75,7 @@ import { writable } from 'svelte/store';
 import { untrack } from 'svelte';
 import { cachedRead, cachedWrite, TTL } from './persistentCache.js';
 import { createTickBus } from './tickFlash.svelte.js';
-import { sessionBoundaryMs, effectiveStoredLtpTs } from './symbolStoreArbitration.js';
+import { sessionBoundaryMs, computeSymbolMerge, recomputeDayChange } from './symbolStoreArbitration.js';
 
 const _STORE_KEY = 'md.symbolStore';
 // 7 days so closing values for actively-traded symbols survive Friday
@@ -82,6 +100,8 @@ const _PRUNE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  * @property {number=}  bid
  * @property {number=}  ask
  * @property {string=}  exchange
+ * @property {string=}  close_source  // priority tag of whoever last won the `close` field (see symbolStoreArbitration.js CLOSE_SOURCE_PRIORITY)
+ * @property {number=}  close_ts      // epoch-ms of the last accepted `close` write (session-boundary gated, like ltp_ts)
  * @property {number}   ltp_ts        // epoch-ms of last LTP write
  * @property {number}   snapshot_ts   // epoch-ms of last snapshot-field write
  * @property {number}   touched_at    // max(ltp_ts, snapshot_ts) — prune key
@@ -181,6 +201,23 @@ export function getResetGen() {
       if (!snap || typeof snap !== 'object') continue;
       const touched = Number(/** @type {any} */ (snap).touched_at) || 0;
       if (touched && now - touched > _PRUNE_AGE_MS) continue;
+      // Defect 3 fix (point 3, PLAN.md): a cached entry may have been
+      // written by a pre-fix session and carry a publisher-supplied
+      // day_change/day_change_pct computed against a DIFFERENT ltp/close
+      // pair than the one it's cached alongside. Recompute from the
+      // cached pair itself so the invariant holds immediately on cold
+      // load, not only after the next live write.
+      const _derived = recomputeDayChange(
+        /** @type {any} */ (snap).ltp,
+        /** @type {any} */ (snap).close
+      );
+      if (_derived) {
+        /** @type {any} */ (snap).day_change = _derived.day_change;
+        /** @type {any} */ (snap).day_change_pct = _derived.day_change_pct;
+      } else {
+        delete (/** @type {any} */ (snap).day_change);
+        delete (/** @type {any} */ (snap).day_change_pct);
+      }
       symbolStore.set(String(sym).toUpperCase(), /** @type {any} */ (snap));
     }
   } catch { /* localStorage unavailable (SSR / private mode) */ }
@@ -253,30 +290,27 @@ function _schedulePersist() {
 }
 
 // ── Merge helpers ────────────────────────────────────────────────────────
-
-/**
- * Per-field shape: which fields are LTP-class (arbitrated by ltp_ts) vs
- * snapshot-class (arbitrated by snapshot_ts). Exchange is treated as
- * snapshot — it rarely changes but should follow the freshest poll.
- */
-const _LTP_FIELDS = new Set(['ltp']);
-
-/** Numeric fields we accept; everything else is silently dropped. */
-const _NUMERIC_FIELDS = new Set([
-  'ltp', 'close', 'open', 'high', 'low',
-  'day_change', 'day_change_pct',
-  'volume', 'oi', 'bid', 'ask',
-]);
+//
+// The full field-arbitration decision — LTP vs snapshot timestamp gating,
+// the Defect 1b staleness-ratchet fallback, the Defect 2 close-source
+// priority ordering, and the Defect 3 day_change/day_change_pct recompute
+// — lives in `computeSymbolMerge()` (symbolStoreArbitration.js), a pure
+// function the Vitest suite exercises directly. This file only applies
+// the result as a side effect.
 
 /**
  * Merge a single symbol update.
  *
  * @param {string} sym                            — tradingsymbol (case-insensitive)
  * @param {Partial<MarketSnapshot>} fields        — fields to merge; nulls/undef skipped
- * @param {{ ltp_ts?: number, snapshot_ts?: number }} [ts]
+ * @param {{ ltp_ts?: number, snapshot_ts?: number, closeSource?: string }} [ts]
  *   ltp_ts:      timestamp tied to the LTP value specifically (SSE: receive ts;
  *                poll: poll-completion ts). Defaults to Date.now().
  *   snapshot_ts: timestamp tied to non-LTP fields. Defaults to Date.now().
+ *   closeSource: optional priority tag for the `close` field — one of
+ *                'position'/'holding' (highest), 'pulse'/'watch', 'mover'
+ *                (lowest); omitted = lowest tier (see symbolStoreArbitration.js
+ *                CLOSE_SOURCE_PRIORITY). No current publisher passes this yet.
  *
  * @returns {boolean} true if any field was written; false if all were
  *                    stale-rejected by ts-arbitration or value-identical.
@@ -290,97 +324,16 @@ const _NUMERIC_FIELDS = new Set([
 function _mergeSymbolWrite(sym, fields, ts = {}) {
   if (!sym || !fields) return false;
   const key = String(sym).toUpperCase();
-  const ltp_ts      = Number(ts.ltp_ts      ?? Date.now());
-  const snapshot_ts = Number(ts.snapshot_ts ?? Date.now());
-  // Session-boundary gate (primary defect fix) — a stored ltp_ts from
-  // before today's session start is treated as 0 (unstamped) for both
-  // the staleness comparison AND the stamp-bump max below. Using it at
-  // only one of the two sites would let a gated-to-0 comparison get
-  // compared against its real pre-session value when computing the new
-  // max, re-introducing the bug (a restored yesterday's ltp_ts would
-  // "win" the max() and get written back as the new ltp_ts, re-arming
-  // the stale guard for the next write). snapshot_ts is untouched —
-  // polls always stamp it with a real Date.now(), so it's never
-  // affected by a stale hydrated value the way ltp_ts is.
-  const _boundaryMs = sessionBoundaryMs();
-
   const prev = symbolStore.get(key);
-  /** @type {MarketSnapshot} */
-  const next = prev
-    ? { ...prev }
-    : { ltp_ts: 0, snapshot_ts: 0, touched_at: 0 };
-
-  // Capture prev LTP before any writes so _emitTickBus can diff later.
+  // Capture prev LTP before any writes so the tickBus diff below can
+  // compare against it.
   const _prevLtp = prev?.ltp;
 
-  let changed = false;
-
-  for (const [k, raw] of Object.entries(fields)) {
-    if (raw == null) continue;
-
-    if (k === 'exchange') {
-      if (snapshot_ts >= next.snapshot_ts && raw !== next.exchange) {
-        next.exchange = String(raw);
-        changed = true;
-      }
-      continue;
-    }
-
-    if (!_NUMERIC_FIELDS.has(k)) continue;
-    const v = Number(raw);
-    if (!Number.isFinite(v)) continue;
-
-    const isLtp = _LTP_FIELDS.has(k);
-    const incomingTs = isLtp ? ltp_ts : snapshot_ts;
-    const storedTs   = isLtp ? effectiveStoredLtpTs(next.ltp_ts, _boundaryMs) : next.snapshot_ts;
-
-    if (incomingTs < storedTs) continue;  // stale write — reject
-    if (/** @type {any} */ (next)[k] === v) continue;  // no-op
-
-    // Price-zero guard (LTP flicker definitive fix Jun 2026):
-    //
-    // Never write a non-positive value to `ltp` or `close` — full stop.
-    // The earlier policy preserved zeros on cold start to let cells
-    // paint SOMETHING, but that turned into the operator's flicker
-    // root cause: a 0-stamped-fresh SSE snapshot would land first
-    // (cold-subscribed but not-yet-traded symbol), claim a fresh
-    // ltp_ts via the timestamp arbitration above, and then REJECT
-    // every subsequent positive poll (which arrives with ltp_ts=0).
-    // The cell would then stay at 0 until another live tick landed,
-    // which on an illiquid contract can be minutes.
-    //
-    // New policy: silently drop the write. The renderer interprets a
-    // missing field as "no quote yet" and paints "—" (a far better
-    // signal than a misleading 0). A subsequent positive value
-    // populates the field cleanly with no ts arbitration loss because
-    // there is no stored ts to compare against.
-    //
-    // Same guard applies to `close` — a zero prev-close corrupts the
-    // day_change = (ltp − close) × qty formula into portfolio-value
-    // territory (10× to 1000× too large).
-    //
-    // Belt + suspenders: backend `kite_ticker._on_ticks` and frontend
-    // `quoteStream.js` both filter `lp <= 0` before this layer.
-    if ((k === 'ltp' || k === 'close') && !(v > 0)) continue;
-
-    /** @type {any} */ (next)[k] = v;
-    changed = true;
-  }
-
+  const { next, changed } = /** @type {{ next: MarketSnapshot, changed: boolean }} */ (computeSymbolMerge(prev, fields, ts, {
+    now: Date.now(),
+    boundaryMs: sessionBoundaryMs(),
+  }));
   if (!changed) return false;
-
-  // Bump stamps to reflect what was written. Use max() so a partial
-  // update (e.g. SSE tick = ltp only) doesn't backslide the snapshot_ts.
-  if (fields.ltp != null && Number.isFinite(Number(fields.ltp))) {
-    next.ltp_ts = Math.max(effectiveStoredLtpTs(next.ltp_ts, _boundaryMs), ltp_ts);
-  }
-  const wroteAnySnapshot = Object.keys(fields).some(
-    k => (k === 'exchange' || (_NUMERIC_FIELDS.has(k) && !_LTP_FIELDS.has(k)))
-  );
-  if (wroteAnySnapshot) {
-    next.snapshot_ts = Math.max(next.snapshot_ts, snapshot_ts);
-  }
-  next.touched_at = Math.max(next.ltp_ts, next.snapshot_ts);
 
   symbolStore.set(key, next);
   _dirtySyms.add(key);

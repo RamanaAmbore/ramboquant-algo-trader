@@ -1,12 +1,18 @@
 /**
  * symbolStoreArbitration — pure, rune-free helpers for symbolStore's
- * staleness-comparison arbitration.
+ * per-field write arbitration (staleness comparisons, close-source
+ * priority ordering, and the day_change/day_change_pct recompute).
  *
  * Extracted from symbolStore.svelte.js so it can be unit-tested directly:
  * .svelte.js files can't be imported by the current Vitest config (Svelte 5
  * rune compilation), which is why symbolStore has never had a real unit test.
+ * `computeSymbolMerge()` below is the FULL per-symbol merge decision —
+ * symbolStore.svelte.js's `_mergeSymbolWrite` calls it directly and only
+ * does the side effects (SvelteMap write, dirty-set tracking, tickBus
+ * emit), so the Vitest property-style interleaving tests exercise the
+ * real shipped decision logic, never a hand-mirrored copy that can drift.
  *
- * Problem this solves (primary defect — see docs/specs, PLAN.md):
+ * Defect 1 — the `ltp` one-way ratchet (see docs/specs, PLAN.md):
  * symbolStore restores each symbol's last-tick timestamp (`ltp_ts`) from
  * localStorage on load. REST polls always write with `ltp_ts: 0`. The raw
  * staleness guard (`if (incomingTs < storedTs) continue`) means a restored
@@ -15,12 +21,53 @@
  * can beat it. A symbol that hasn't ticked yet today (pre-market, evening
  * MCX-only window, illiquid contract, failed subscribe) then shows
  * yesterday's last price indefinitely, with no recovery short of a reload.
+ * Fix (session-boundary gate): gate the comparison on the trading-session
+ * boundary (00:00 IST today), not raw timestamp ordering. A stored
+ * `ltp_ts` from *before* today's session start is treated as 0
+ * (unstamped) for comparison purposes only — the stored value itself is
+ * never mutated, so it remains valid for display/pruning until something
+ * newer arrives.
  *
- * Fix: gate the comparison on the trading-session boundary (00:00 IST
- * today), not raw timestamp ordering. A stored `ltp_ts` from *before*
- * today's session start is treated as 0 (unstamped) for comparison
- * purposes only — the stored value itself is never mutated, so it
- * remains valid for display/pruning until something newer arrives.
+ * Defect 1b — the SAME-DAY freeze: even within today's session, once a
+ * WebSocket tick has stamped `ltp_ts`, `ltp_ts: 0 < any real same-day
+ * timestamp` is always true, so a REST poll can never win again — even
+ * after the WS feed has gone permanently silent for that symbol (e.g. a
+ * pruned contract-rollover token alias in `kite_ticker.py`). Fix
+ * (`isTimestampStale` / `STALE_THRESHOLD_MS`): once the stored `ltp_ts`
+ * has itself gone quiet for longer than the threshold, a REST write is
+ * let through regardless of the raw `0 < storedTs` comparison. A WS tick
+ * arriving within the threshold still wins exactly as before — this is a
+ * fallback that only engages once the live channel has genuinely gone
+ * dark, not a weakening of the "WS always wins while fresh" rule.
+ *
+ * Defect 2 — `close` has no priority ordering between its five possible
+ * writers (`position`/`holding`-sourced `daily_book` prev_close vs.
+ * `pulse`/`watch`/`mover`-sourced Kite's documented-stale `ohlc.close`),
+ * only last-write-wins recency. Fix (`CLOSE_SOURCE_PRIORITY` /
+ * `shouldAcceptCloseWrite`): a lower-priority source may not overwrite a
+ * fresher higher-priority one for the same symbol. Unlike the `ltp`
+ * ratchet fix, this does NOT use a short wall-clock staleness window —
+ * `close` (prev_close) is constant for the whole trading session, so a
+ * 45-75s fallback would flip-flop the value every time a slower poller's
+ * cadence exceeded that window (or paused overnight / backgrounded tab).
+ * Instead the stored close's own timestamp is gated on the SAME
+ * session-boundary rule as `ltp_ts` (`effectiveStoredLtpTs`, which is
+ * generic despite its name — see its own docstring): a close carried over
+ * from a prior session is treated as unstamped, so any source (even the
+ * lowest priority) may set the session's first value.
+ *
+ * Defect 3 — `day_change`/`day_change_pct` were accepted as independent
+ * publisher-supplied values with their own (recency-only) arbitration,
+ * so a consumer could read an `ltp` from one write, a `close` from an
+ * earlier write, and a `day_change_pct` from a THIRD write that was
+ * computed against neither — three different cross-channel snapshots
+ * presented as "the same" symbol state. Fix (`recomputeDayChange`):
+ * these two fields are no longer accepted as input at all (removed from
+ * `NUMERIC_FIELDS`); the store recomputes them itself from whichever
+ * `ltp`/`close` pair it currently holds, every time either one changes.
+ * Mirrors `underlyingQuoteUtils.js:buildUnderlyingQuoteUpdate`'s existing
+ * recompute-on-write formula (`(ltp - close) / close * 100`) rather than
+ * inventing a new one.
  */
 
 import { startOfTodayIST } from '$lib/dateFormat.js';
@@ -63,4 +110,246 @@ export function effectiveStoredLtpTs(storedTs, boundaryMs) {
   const ts = Number(storedTs);
   if (!Number.isFinite(ts) || ts <= 0) return 0;
   return ts < boundaryMs ? 0 : ts;
+}
+
+// ── Field classification (shared by computeSymbolMerge) ────────────────────
+
+/** LTP-class fields — arbitrated by `ltp_ts`, with the same-day staleness
+ *  fallback (`isTimestampStale`). Everything else that's numeric is
+ *  snapshot-class (arbitrated by `snapshot_ts` only). */
+export const LTP_FIELDS = new Set(['ltp']);
+
+/**
+ * Numeric fields accepted from a publisher's `fields` payload. Deliberately
+ * EXCLUDES `day_change`/`day_change_pct` (Defect 3, see module docstring) —
+ * those two are never accepted as input; `computeSymbolMerge` recomputes
+ * them itself from whichever `ltp`/`close` pair it currently holds.
+ */
+export const NUMERIC_FIELDS = new Set([
+  'ltp', 'close', 'open', 'high', 'low',
+  'volume', 'oi', 'bid', 'ask',
+]);
+
+/**
+ * Non-numeric metadata fields — arbitrated the same way `exchange` always
+ * was (snapshot_ts-gated, direct value compare, no Number() coercion).
+ *
+ * Point 4 of the plan (`price_source`/`is_animating`) was investigated and
+ * NOT included here. First pass wrongly assumed this was dormant (a
+ * grep for the literal `.price_source`/`.is_animating` property access
+ * missed it) — `pulseUnified.js:mergeWatchlistRows` calls
+ * `_propagateStaleAndSource(row, snap)` where `snap = snapOf(sym)` IS the
+ * symbolStore snapshot (comment there: "Propagate is_animating/
+ * price_source from the symbolStore snapshot ... so watchlist rows don't
+ * default to animating during closed hours"). Today these two fields are
+ * silently dropped by the old `_NUMERIC_FIELDS` allowlist, so that
+ * propagation path is effectively dead — `snap.price_source`/
+ * `snap.is_animating` are always undefined. Adding them here would
+ * ACTIVATE that dead path, visibly changing watchlist rows' closed-hours
+ * flash suppression and price-source badge (pulseColumns.js:223/238) — a
+ * real consumer-visible behavior change this phase is explicitly scoped
+ * to avoid (this task touches only the store). Left as a follow-up for a
+ * dedicated design pass, per the plan's own fallback guidance ("if it
+ * needs its own design discussion, leave it").
+ */
+export const META_FIELDS = new Set(['exchange']);
+
+/**
+ * Threshold (ms) of WS-tick silence before a stored `ltp_ts` is considered
+ * stale enough that a REST poll should be allowed to reclaim the `ltp`
+ * field (Defect 1b above). Intentionally matches `tickStaleness.svelte.js`'s
+ * `TICK_STALE_MS` (75s) — same "the live feed has gone quiet" judgment call,
+ * reused rather than re-litigated. Kept as its own literal (not imported)
+ * because `tickStaleness.svelte.js` is a `$state`-using `.svelte.js` module
+ * with `window`/toast/market-hours dependencies that this pure,
+ * Vitest-importable file must not pull in — `symbolStoreMergeWiring.test.js`
+ * pins both literals to the same value so they can't silently drift apart.
+ */
+export const STALE_THRESHOLD_MS = 75_000;
+
+/**
+ * True when a stored timestamp is old enough (relative to `now`) that a
+ * lower-authority write should be allowed to reclaim the field it guards.
+ * A `storedTs` of 0/absent is "not stale" here — that case already lets
+ * any write through via the plain `incomingTs < storedTs` comparison, so
+ * this gate only matters for a REAL, aging timestamp.
+ *
+ * @param {number} storedTs
+ * @param {number} now
+ * @param {number} [staleMs]
+ * @returns {boolean}
+ */
+export function isTimestampStale(storedTs, now, staleMs = STALE_THRESHOLD_MS) {
+  const ts = Number(storedTs);
+  if (!Number.isFinite(ts) || ts <= 0) return false;
+  return (Number(now) - ts) > staleMs;
+}
+
+/**
+ * Priority tiers for `close` writes, highest wins. An unspecified source
+ * (no tag passed — true of every current real publisher call site; the
+ * five publishers in marketDataStores.svelte.js don't pass `closeSource`
+ * yet) resolves to the LOWEST tier, but since every one of today's real
+ * writers is equally untagged, they compare EQUAL to each other — so the
+ * pre-existing last-write-wins-by-recency behavior is preserved exactly
+ * until a future pass tags the real call sites. A tagged write (position/
+ * holding highest, pulse/watch middle, mover lowest-but-still-tagged)
+ * only changes behavior once something actually passes a tag.
+ */
+export const CLOSE_SOURCE_PRIORITY = Object.freeze({
+  position: 3,
+  holding: 3,
+  pulse: 2,
+  watch: 2,
+  mover: 1,
+});
+
+/**
+ * @param {string | undefined | null} source
+ * @returns {number}
+ */
+export function closeSourcePriority(source) {
+  return (source && CLOSE_SOURCE_PRIORITY[source]) || 0;
+}
+
+/**
+ * Priority gate for a `close` write (Defect 2, see module docstring).
+ * Accepted when the incoming source's priority is >= the currently-stored
+ * source's priority, OR the stored close has gone stale past the session
+ * boundary (a close carried over from a prior session is never allowed to
+ * permanently outrank every source in a NEW session — the very first
+ * write of the day always wins regardless of its tag).
+ *
+ * @param {string | undefined | null} incomingSource
+ * @param {string | undefined | null} storedSource
+ * @param {number} storedCloseTs - epoch-ms of the last accepted close write (0 if never written)
+ * @param {number} boundaryMs - session boundary from sessionBoundaryMs()
+ * @returns {boolean}
+ */
+export function shouldAcceptCloseWrite(incomingSource, storedSource, storedCloseTs, boundaryMs) {
+  const incomingPriority = closeSourcePriority(incomingSource);
+  const effectiveStoredCloseTs = effectiveStoredLtpTs(storedCloseTs, boundaryMs);
+  const storedPriority = effectiveStoredCloseTs > 0 ? closeSourcePriority(storedSource) : 0;
+  return incomingPriority >= storedPriority;
+}
+
+/**
+ * Recompute `day_change`/`day_change_pct` from a ltp/close pair (Defect 3).
+ * Mirrors `underlyingQuoteUtils.js:buildUnderlyingQuoteUpdate`'s existing
+ * `(ltp - close) / close * 100` formula. Returns `null` when either value
+ * is missing/non-positive — the caller should then DELETE both fields
+ * rather than leave a stale value from a previous ltp/close pair.
+ *
+ * @param {number | null | undefined} ltp
+ * @param {number | null | undefined} close
+ * @returns {{ day_change: number, day_change_pct: number } | null}
+ */
+export function recomputeDayChange(ltp, close) {
+  const l = Number(ltp);
+  const c = Number(close);
+  if (!(c > 0) || !(l > 0)) return null;
+  const day_change = l - c;
+  return { day_change, day_change_pct: (day_change / c) * 100 };
+}
+
+/**
+ * The full per-symbol merge decision — the pure core of what
+ * symbolStore.svelte.js's `_mergeSymbolWrite` applies as a side effect
+ * (SvelteMap write, dirty-set tracking, tickBus emit, localStorage
+ * persist scheduling all stay in that file; this function touches none
+ * of it). Exported so the Vitest property-style tests exercise this
+ * exact logic directly.
+ *
+ * @param {Record<string, any> | null | undefined} prev - current stored snapshot, or null/undefined for a brand-new symbol
+ * @param {Record<string, any> | null | undefined} fields - fields to merge; null/undefined values are skipped
+ * @param {{ ltp_ts?: number, snapshot_ts?: number, closeSource?: string } | null | undefined} ts
+ * @param {{ now: number, boundaryMs?: number }} ctx
+ * @returns {{ next: Record<string, any>, changed: boolean }}
+ */
+export function computeSymbolMerge(prev, fields, ts, ctx) {
+  const now = Number(ctx?.now ?? Date.now());
+  const boundaryMs = Number(ctx?.boundaryMs ?? 0);
+  const ltp_ts      = Number(ts?.ltp_ts      ?? now);
+  const snapshot_ts = Number(ts?.snapshot_ts ?? now);
+  const closeSource = ts?.closeSource;
+
+  /** @type {Record<string, any>} */
+  const next = prev ? { ...prev } : { ltp_ts: 0, snapshot_ts: 0, touched_at: 0 };
+  let changed = false;
+
+  for (const [k, raw] of Object.entries(fields || {})) {
+    if (raw == null) continue;
+
+    if (META_FIELDS.has(k)) {
+      if (snapshot_ts < next.snapshot_ts) continue; // stale write — reject
+      const coerced = String(raw); // only 'exchange' today — see META_FIELDS docstring
+      if (next[k] === coerced) continue; // no-op
+      next[k] = coerced;
+      changed = true;
+      continue;
+    }
+
+    if (!NUMERIC_FIELDS.has(k)) continue;
+    const v = Number(raw);
+    if (!Number.isFinite(v)) continue;
+
+    const isLtp = LTP_FIELDS.has(k);
+    const incomingTs = isLtp ? ltp_ts : snapshot_ts;
+    const storedTs   = isLtp ? effectiveStoredLtpTs(next.ltp_ts, boundaryMs) : next.snapshot_ts;
+
+    if (incomingTs < storedTs) {
+      // Defect 1b fix: once the stored (WS-sourced) ltp_ts has gone quiet
+      // for longer than the staleness threshold, let a REST write through
+      // even though 0 < storedTs — see module docstring. A fresh WS tick
+      // within the threshold still wins via the plain comparison above.
+      if (!(isLtp && isTimestampStale(storedTs, now))) continue; // stale write — reject
+    }
+
+    if (k === 'close' && !shouldAcceptCloseWrite(closeSource, next.close_source, next.close_ts || 0, boundaryMs)) {
+      continue; // Defect 2 fix: lower-priority source, stored close still fresh — reject
+    }
+
+    if (next[k] === v) continue;  // no-op
+
+    // Price-zero guard (unchanged from the pre-extraction implementation —
+    // see symbolStore.svelte.js's own historical comment on this rule).
+    if ((k === 'ltp' || k === 'close') && !(v > 0)) continue;
+
+    next[k] = v;
+    if (k === 'close') {
+      next.close_source = closeSource;
+      next.close_ts = snapshot_ts;
+    }
+    changed = true;
+  }
+
+  if (!changed) return { next, changed: false };
+
+  // Bump stamps to reflect what was written. Use max() so a partial
+  // update (e.g. SSE tick = ltp only) doesn't backslide the snapshot_ts.
+  if (fields?.ltp != null && Number.isFinite(Number(fields.ltp))) {
+    next.ltp_ts = Math.max(effectiveStoredLtpTs(next.ltp_ts, boundaryMs), ltp_ts);
+  }
+  const wroteAnySnapshot = Object.keys(fields || {}).some(
+    (k) => META_FIELDS.has(k) || (NUMERIC_FIELDS.has(k) && !LTP_FIELDS.has(k))
+  );
+  if (wroteAnySnapshot) {
+    next.snapshot_ts = Math.max(next.snapshot_ts, snapshot_ts);
+  }
+  next.touched_at = Math.max(next.ltp_ts, next.snapshot_ts);
+
+  // Defect 3 fix: the exposed day_change/day_change_pct are ALWAYS
+  // recomputed from whichever ltp/close pair this write just settled on —
+  // never a publisher-supplied value (those two keys aren't even in
+  // NUMERIC_FIELDS, so they were already silently dropped above).
+  const derived = recomputeDayChange(next.ltp, next.close);
+  if (derived) {
+    next.day_change = derived.day_change;
+    next.day_change_pct = derived.day_change_pct;
+  } else {
+    delete next.day_change;
+    delete next.day_change_pct;
+  }
+
+  return { next, changed: true };
 }

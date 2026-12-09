@@ -25,7 +25,16 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { sessionBoundaryMs, effectiveStoredLtpTs } from '$lib/data/symbolStoreArbitration.js';
+import {
+  sessionBoundaryMs,
+  effectiveStoredLtpTs,
+  isTimestampStale,
+  STALE_THRESHOLD_MS,
+  closeSourcePriority,
+  shouldAcceptCloseWrite,
+  recomputeDayChange,
+  computeSymbolMerge,
+} from '$lib/data/symbolStoreArbitration.js';
 
 // IST offset: UTC+05:30. 00:00 IST == 18:30 UTC the previous day.
 // "23:59 IST on day D" == "18:29 UTC on day D" (D's 00:00 IST boundary
@@ -173,5 +182,352 @@ describe('regression: the primary defect — a hydrated pre-session ltp_ts must 
     expect(0 < buggyMax).toBe(true);
     // Against the correct (gated) max, it is accepted.
     expect(0 < correctMax).toBe(false);
+  });
+});
+
+// ── isTimestampStale — Defect 1b (same-day ltp freeze) ──────────────────────
+
+describe('isTimestampStale — same-day staleness gate', () => {
+  it('a timestamp younger than the threshold is NOT stale', () => {
+    expect(isTimestampStale(1000, 1000 + STALE_THRESHOLD_MS - 1)).toBe(false);
+  });
+
+  it('a timestamp exactly at the threshold is NOT stale (strict >)', () => {
+    expect(isTimestampStale(1000, 1000 + STALE_THRESHOLD_MS)).toBe(false);
+  });
+
+  it('a timestamp 1ms past the threshold IS stale', () => {
+    expect(isTimestampStale(1000, 1000 + STALE_THRESHOLD_MS + 1)).toBe(true);
+  });
+
+  it('0/absent/negative/NaN storedTs is never "stale" (that case is handled by the plain 0 < storedTs rule, not this gate)', () => {
+    expect(isTimestampStale(0, 1_000_000)).toBe(false);
+    expect(isTimestampStale(undefined, 1_000_000)).toBe(false);
+    expect(isTimestampStale(null, 1_000_000)).toBe(false);
+    expect(isTimestampStale(-5, 1_000_000)).toBe(false);
+    expect(isTimestampStale(NaN, 1_000_000)).toBe(false);
+  });
+
+  it('a custom staleMs override is honored', () => {
+    expect(isTimestampStale(1000, 1500, 400)).toBe(true);
+    expect(isTimestampStale(1000, 1300, 400)).toBe(false);
+  });
+});
+
+// ── closeSourcePriority / shouldAcceptCloseWrite — Defect 2 (close priority) ─
+
+describe('closeSourcePriority', () => {
+  it('position/holding rank highest (3)', () => {
+    expect(closeSourcePriority('position')).toBe(3);
+    expect(closeSourcePriority('holding')).toBe(3);
+  });
+
+  it('pulse/watch rank middle (2)', () => {
+    expect(closeSourcePriority('pulse')).toBe(2);
+    expect(closeSourcePriority('watch')).toBe(2);
+  });
+
+  it('mover ranks lowest-tagged (1)', () => {
+    expect(closeSourcePriority('mover')).toBe(1);
+  });
+
+  it('an unrecognized/undefined/null source ranks 0 (lowest, untagged)', () => {
+    expect(closeSourcePriority(undefined)).toBe(0);
+    expect(closeSourcePriority(null)).toBe(0);
+    expect(closeSourcePriority('')).toBe(0);
+    expect(closeSourcePriority('made_up_source')).toBe(0);
+  });
+});
+
+describe('shouldAcceptCloseWrite', () => {
+  const boundaryMs = 1_000_000_000_000;
+  const freshStoredTs = boundaryMs + 1000; // in-session, not stale
+
+  it('a lower-priority source is rejected while a higher-priority stored close is fresh', () => {
+    expect(shouldAcceptCloseWrite('pulse', 'position', freshStoredTs, boundaryMs)).toBe(false);
+    expect(shouldAcceptCloseWrite('mover', 'pulse', freshStoredTs, boundaryMs)).toBe(false);
+    expect(shouldAcceptCloseWrite('mover', 'position', freshStoredTs, boundaryMs)).toBe(false);
+  });
+
+  it('a higher-or-equal-priority source is always accepted over a fresh lower/equal stored close', () => {
+    expect(shouldAcceptCloseWrite('position', 'pulse', freshStoredTs, boundaryMs)).toBe(true);
+    expect(shouldAcceptCloseWrite('position', 'position', freshStoredTs, boundaryMs)).toBe(true);
+    expect(shouldAcceptCloseWrite('pulse', 'watch', freshStoredTs, boundaryMs)).toBe(true); // pulse == watch tier
+  });
+
+  it('two untagged writers compare equal (0 vs 0) — always accepted, matching pre-fix recency-only behavior', () => {
+    expect(shouldAcceptCloseWrite(undefined, undefined, freshStoredTs, boundaryMs)).toBe(true);
+  });
+
+  it('a stale (prior-session) stored close can be reclaimed by ANY source, even the lowest tier', () => {
+    const staleStoredTs = boundaryMs - 1000; // before today's session boundary
+    expect(shouldAcceptCloseWrite('mover', 'position', staleStoredTs, boundaryMs)).toBe(true);
+  });
+
+  it('a never-written close (storedCloseTs=0) is always writable regardless of tag', () => {
+    expect(shouldAcceptCloseWrite('mover', undefined, 0, boundaryMs)).toBe(true);
+  });
+});
+
+// ── recomputeDayChange — Defect 3 (day_change/day_change_pct SSOT) ──────────
+
+describe('recomputeDayChange', () => {
+  it('computes (ltp - close) and (ltp - close) / close * 100, matching underlyingQuoteUtils.js:buildUnderlyingQuoteUpdate\'s formula', () => {
+    const r = recomputeDayChange(110, 100);
+    expect(r.day_change).toBeCloseTo(10, 9);
+    expect(r.day_change_pct).toBeCloseTo(10, 9);
+  });
+
+  it('handles a negative day change (ltp below close)', () => {
+    const r = recomputeDayChange(90, 100);
+    expect(r.day_change).toBeCloseTo(-10, 9);
+    expect(r.day_change_pct).toBeCloseTo(-10, 9);
+  });
+
+  it('returns null when close is missing/zero/negative', () => {
+    expect(recomputeDayChange(100, 0)).toBeNull();
+    expect(recomputeDayChange(100, -5)).toBeNull();
+    expect(recomputeDayChange(100, undefined)).toBeNull();
+    expect(recomputeDayChange(100, null)).toBeNull();
+  });
+
+  it('returns null when ltp is missing/zero/negative', () => {
+    expect(recomputeDayChange(0, 100)).toBeNull();
+    expect(recomputeDayChange(-5, 100)).toBeNull();
+    expect(recomputeDayChange(undefined, 100)).toBeNull();
+  });
+});
+
+// ── computeSymbolMerge — META_FIELDS (exchange only — see point 4 decision) ──
+//
+// price_source/is_animating were investigated for inclusion (plan point 4)
+// and deliberately NOT added — see the META_FIELDS docstring in
+// symbolStoreArbitration.js. `pulseUnified.js:mergeWatchlistRows` reads
+// `snap.price_source`/`snap.is_animating` (snap = the real symbolStore
+// snapshot) and feeds them into visible watchlist-row behavior (closed-
+// hours flash suppression, price-source badge) — adding them here would
+// activate that currently-dead propagation path, a consumer-visible
+// change out of scope for this store-only phase.
+
+describe('computeSymbolMerge — META_FIELDS (exchange only)', () => {
+  it('writes exchange exactly as before (snapshot_ts-gated, direct compare)', () => {
+    const r1 = computeSymbolMerge(null, { exchange: 'NSE' }, { snapshot_ts: 100 }, { now: 100, boundaryMs: 0 });
+    expect(r1.next.exchange).toBe('NSE');
+    const r2 = computeSymbolMerge(r1.next, { exchange: 'NSE' }, { snapshot_ts: 200 }, { now: 200, boundaryMs: 0 });
+    expect(r2.changed).toBe(false); // identical value — no-op
+  });
+
+  it('a stale (older snapshot_ts) exchange write is rejected like any other snapshot field', () => {
+    const r1 = computeSymbolMerge(null, { exchange: 'NSE' }, { snapshot_ts: 500 }, { now: 500, boundaryMs: 0 });
+    const r2 = computeSymbolMerge(r1.next, { exchange: 'BSE' }, { snapshot_ts: 100 }, { now: 100, boundaryMs: 0 });
+    expect(r2.changed).toBe(false);
+    expect(r2.next.exchange).toBe('NSE');
+  });
+
+  it('price_source/is_animating remain silently dropped (point 4 decision — NOT included this phase)', () => {
+    const r = computeSymbolMerge(null, { ltp: 100, price_source: 'snapshot_settled', is_animating: false }, { ltp_ts: 1 }, { now: 1, boundaryMs: 0 });
+    expect(r.changed).toBe(true); // ltp was written
+    expect(r.next.price_source).toBeUndefined();
+    expect(r.next.is_animating).toBeUndefined();
+  });
+});
+
+// ── computeSymbolMerge — the enforcement gate tests (PLAN.md "Tests" section) ─
+
+describe('computeSymbolMerge — publisher-supplied day_change/day_change_pct has zero effect (Defect 3)', () => {
+  it('a plausible-looking bogus publisher value never survives into the exposed next snapshot', () => {
+    const ctx = { now: 2_000_000_000_000, boundaryMs: 0 };
+    const r = computeSymbolMerge(
+      null,
+      { ltp: 100, close: 90, day_change: 5, day_change_pct: 5 },
+      { ltp_ts: 0, snapshot_ts: ctx.now },
+      ctx
+    );
+    expect(r.changed).toBe(true);
+    // Correct formula result: (100-90) = 10, 10/90*100 = 11.111...% — NOT the publisher's 5/5.
+    expect(r.next.day_change).toBeCloseTo(10, 9);
+    expect(r.next.day_change_pct).toBeCloseTo((10 / 90) * 100, 9);
+  });
+
+  it('a bare day_change/day_change_pct write with no ltp/close is a complete no-op', () => {
+    const ctx = { now: 2_100_000_000_000, boundaryMs: 0 };
+    const r = computeSymbolMerge(null, { day_change: 42, day_change_pct: 42 }, { snapshot_ts: ctx.now }, ctx);
+    expect(r.changed).toBe(false);
+  });
+
+  it('day_change/day_change_pct are deleted (not left stale) once ltp or close becomes unavailable again', () => {
+    const ctx1 = { now: 2_200_000_000_000, boundaryMs: 0 };
+    const r1 = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: ctx1.now }, ctx1);
+    // Only ltp known so far — no close yet, so no derived fields.
+    expect(r1.next.day_change).toBeUndefined();
+    expect(r1.next.day_change_pct).toBeUndefined();
+  });
+});
+
+describe('computeSymbolMerge — close priority ordering (Defect 2, PLAN.md test 3)', () => {
+  it('a pulse/watch write never overwrites a fresher position/holding-sourced close for the same symbol while it is still fresh', () => {
+    const boundaryMs = 0;
+    let now = 3_000_000_000_000;
+    const r1 = computeSymbolMerge(null, { close: 100 }, { snapshot_ts: now, closeSource: 'position' }, { now, boundaryMs });
+    expect(r1.changed).toBe(true);
+    expect(r1.next.close).toBe(100);
+
+    now += 60_000; // a later, "fresher by recency" pulse poll
+    const r2 = computeSymbolMerge(r1.next, { close: 200 }, { snapshot_ts: now, closeSource: 'pulse' }, { now, boundaryMs });
+    expect(r2.changed).toBe(false);
+    expect(r2.next.close).toBe(100); // position's close survives the later, lower-priority write
+  });
+
+  it('a mover write never overwrites a fresher pulse/watch-sourced close', () => {
+    const boundaryMs = 0;
+    let now = 3_100_000_000_000;
+    const r1 = computeSymbolMerge(null, { close: 50 }, { snapshot_ts: now, closeSource: 'watch' }, { now, boundaryMs });
+    now += 1000;
+    const r2 = computeSymbolMerge(r1.next, { close: 999 }, { snapshot_ts: now, closeSource: 'mover' }, { now, boundaryMs });
+    expect(r2.changed).toBe(false);
+    expect(r2.next.close).toBe(50);
+  });
+
+  it('a higher-priority source CAN overwrite a lower-priority one for the same symbol', () => {
+    const boundaryMs = 0;
+    let now = 3_200_000_000_000;
+    const r1 = computeSymbolMerge(null, { close: 50 }, { snapshot_ts: now, closeSource: 'mover' }, { now, boundaryMs });
+    now += 1000;
+    const r2 = computeSymbolMerge(r1.next, { close: 60 }, { snapshot_ts: now, closeSource: 'holding' }, { now, boundaryMs });
+    expect(r2.changed).toBe(true);
+    expect(r2.next.close).toBe(60);
+  });
+
+  it('two UNTAGGED writers (today\'s real-world shape) still follow plain last-write-wins recency — no regression', () => {
+    const boundaryMs = 0;
+    let now = 3_300_000_000_000;
+    const r1 = computeSymbolMerge(null, { close: 50 }, { snapshot_ts: now }, { now, boundaryMs });
+    now += 1000;
+    const r2 = computeSymbolMerge(r1.next, { close: 60 }, { snapshot_ts: now }, { now, boundaryMs });
+    expect(r2.changed).toBe(true);
+    expect(r2.next.close).toBe(60);
+  });
+
+  it('a stale (prior-session) close can be reclaimed by a lower-priority source once the new session boundary passes it', () => {
+    const storedNow = 3_400_000_000_000;
+    const r1 = computeSymbolMerge(null, { close: 999 }, { snapshot_ts: storedNow, closeSource: 'position' }, { now: storedNow, boundaryMs: 0 });
+    const newBoundary = storedNow + 1;
+    const newNow = storedNow + 2;
+    const r2 = computeSymbolMerge(r1.next, { close: 42 }, { snapshot_ts: newNow, closeSource: 'mover' }, { now: newNow, boundaryMs: newBoundary });
+    expect(r2.changed).toBe(true);
+    expect(r2.next.close).toBe(42);
+  });
+});
+
+describe('computeSymbolMerge — ltp staleness-ratchet fix (Defect 1b, PLAN.md test 4)', () => {
+  it('seeds a WS-sourced ltp_ts, a fresh REST write is rejected, then the SAME REST write is accepted once the WS stamp has gone stale', () => {
+    const boundaryMs = 0;
+    const wsNow = 6_000_000_000_000;
+    const r1 = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: wsNow }, { now: wsNow, boundaryMs });
+    expect(r1.next.ltp).toBe(100);
+
+    // Still fresh — rejected.
+    const soonNow = wsNow + 1000;
+    const r2 = computeSymbolMerge(r1.next, { ltp: 200 }, { ltp_ts: 0, snapshot_ts: soonNow }, { now: soonNow, boundaryMs });
+    expect(r2.changed).toBe(false);
+    expect(r2.next.ltp).toBe(100);
+
+    // Past the staleness threshold — accepted (closes the "frozen forever" bug).
+    const staleNow = wsNow + STALE_THRESHOLD_MS + 1;
+    const r3 = computeSymbolMerge(r1.next, { ltp: 200 }, { ltp_ts: 0, snapshot_ts: staleNow }, { now: staleNow, boundaryMs });
+    expect(r3.changed).toBe(true);
+    expect(r3.next.ltp).toBe(200);
+  });
+
+  it('a WS tick arriving WITHIN the threshold still wins over a REST write exactly as before', () => {
+    const boundaryMs = 0;
+    const wsNow = 7_000_000_000_000;
+    const r1 = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: wsNow }, { now: wsNow, boundaryMs });
+
+    const laterTickNow = wsNow + 2000;
+    const r2 = computeSymbolMerge(r1.next, { ltp: 150 }, { ltp_ts: laterTickNow }, { now: laterTickNow, boundaryMs });
+    expect(r2.changed).toBe(true);
+    expect(r2.next.ltp).toBe(150);
+  });
+
+  it('a REST reclaim does NOT bump ltp_ts to now — the next REST poll keeps winning instead of re-freezing (sawtooth regression guard)', () => {
+    const boundaryMs = 0;
+    const wsNow = 8_000_000_000_000;
+    const r1 = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: wsNow }, { now: wsNow, boundaryMs });
+
+    const staleNow = wsNow + STALE_THRESHOLD_MS + 1;
+    const r2 = computeSymbolMerge(r1.next, { ltp: 200 }, { ltp_ts: 0, snapshot_ts: staleNow }, { now: staleNow, boundaryMs });
+    expect(r2.next.ltp_ts).toBe(wsNow); // unchanged — old WS stamp preserved, not reset to "now"
+
+    const nextNow = staleNow + 1;
+    const r3 = computeSymbolMerge(r2.next, { ltp: 300 }, { ltp_ts: 0, snapshot_ts: nextNow }, { now: nextNow, boundaryMs });
+    expect(r3.changed).toBe(true);
+    expect(r3.next.ltp).toBe(300); // no re-freeze
+  });
+});
+
+// ── Property-style interleaving test (PLAN.md test 1 + 2) ───────────────────
+
+/** Deterministic PRNG (mulberry32) — reproducible failures across runs. */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('computeSymbolMerge — property-style interleaving (the main enforcement gate)', () => {
+  it('after EVERY accepted write, in any interleaving of WS ticks and publisher-style poll writes, the exposed day_change/day_change_pct is always exactly derived from whichever ltp/close pair is currently held — never a stale cross-channel pairing, never a publisher-supplied value', () => {
+    const rand = mulberry32(424242);
+    let model = null;
+    let now = 1_700_000_000_000;
+    const boundaryMs = 0; // isolate from the day-boundary gate, covered elsewhere
+    const closeSources = [undefined, 'position', 'holding', 'pulse', 'watch', 'mover'];
+    const BOGUS_DAY_CHANGE = 123456789; // publisher-supplied sentinel — must never survive
+
+    for (let i = 0; i < 3000; i++) {
+      now += 1 + Math.floor(rand() * 500);
+      const isWsTick = rand() < 0.3;
+
+      /** @type {any} */
+      let fields;
+      /** @type {any} */
+      let ts;
+      if (isWsTick) {
+        fields = { ltp: 100 + rand() * 900 };
+        ts = { ltp_ts: now };
+      } else {
+        fields = {
+          ltp: 100 + rand() * 900,
+          close: 100 + rand() * 900,
+          day_change: BOGUS_DAY_CHANGE,
+          day_change_pct: BOGUS_DAY_CHANGE,
+        };
+        ts = {
+          ltp_ts: 0,
+          snapshot_ts: now,
+          closeSource: closeSources[Math.floor(rand() * closeSources.length)],
+        };
+      }
+
+      const { next, changed } = computeSymbolMerge(model, fields, ts, { now, boundaryMs });
+      if (changed) model = next;
+
+      expect(model?.day_change).not.toBe(BOGUS_DAY_CHANGE);
+      expect(model?.day_change_pct).not.toBe(BOGUS_DAY_CHANGE);
+
+      if (model && model.ltp > 0 && model.close > 0) {
+        const expectedChange = model.ltp - model.close;
+        const expectedPct = (expectedChange / model.close) * 100;
+        expect(model.day_change).toBeCloseTo(expectedChange, 9);
+        expect(model.day_change_pct).toBeCloseTo(expectedPct, 9);
+      } else if (model) {
+        expect(model.day_change).toBeUndefined();
+        expect(model.day_change_pct).toBeUndefined();
+      }
+    }
   });
 });

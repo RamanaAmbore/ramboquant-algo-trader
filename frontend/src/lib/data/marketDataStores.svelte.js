@@ -118,7 +118,7 @@ export function shouldPublishPositionsRows(raw) {
 function _publishPositionsRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
   const batch = [];
   for (const r of rows) {
     const sym = String(r?.tradingsymbol || r?.symbol || '').toUpperCase();
@@ -142,7 +142,7 @@ function _publishPositionsRows(rows) {
         day_change: r.day_change,
         exchange:   r.exchange,
       },
-      ts: { ltp_ts: 0, snapshot_ts: ts },
+      ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'position' },
     });
   }
   mergeSymbolBatch(batch);
@@ -152,7 +152,7 @@ function _publishPositionsRows(rows) {
 function _publishHoldingsRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
   const batch = [];
   for (const r of rows) {
     const sym = String(r?.tradingsymbol || r?.symbol || '').toUpperCase();
@@ -174,7 +174,7 @@ function _publishHoldingsRows(rows) {
         day_change_pct: r.day_change_percentage,
         exchange:       r.exchange,
       },
-      ts: { ltp_ts: 0, snapshot_ts: ts },
+      ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'holding' },
     });
   }
   mergeSymbolBatch(batch);
@@ -197,7 +197,7 @@ export function publishWatchQuotes(byItemId) {
 function _publishWatchQuotes(byItemId) {
   if (!byItemId || typeof byItemId !== 'object') return;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
   const batch = [];
   for (const q of Object.values(byItemId)) {
     const sym = String(q?.quote_symbol || q?.tradingsymbol || '').toUpperCase();
@@ -221,7 +221,7 @@ function _publishWatchQuotes(byItemId) {
         is_animating:   q.is_animating,
         price_source:   q.price_source ?? q.ltp_source,
       },
-      ts: { ltp_ts: 0, snapshot_ts: ts },
+      ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'watch' },
     });
   }
   mergeSymbolBatch(batch);
@@ -256,7 +256,7 @@ export function publishPulseQuotes(items, opts) {
   if (!Array.isArray(items) || items.length === 0) return;
   const skipClose = opts?.skipCloseSymbols instanceof Set ? opts.skipCloseSymbols : null;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
   const batch = [];
   for (const q of items) {
     const sym = String(q?.tradingsymbol || '').toUpperCase();
@@ -282,7 +282,7 @@ export function publishPulseQuotes(items, opts) {
       },
       // BH1 audit-CRITICAL pattern: poll ltp_ts=0 so SSE always wins
       // for LTP; poll snapshot_ts=now wins for non-LTP fields.
-      ts: { ltp_ts: 0, snapshot_ts: ts },
+      ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'pulse' },
     });
   }
   mergeSymbolBatch(batch);
@@ -292,7 +292,7 @@ export function publishPulseQuotes(items, opts) {
 function _publishMoverRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
   const batch = [];
   for (const r of rows) {
     const sym = String(r?.tradingsymbol || '').toUpperCase();
@@ -303,7 +303,7 @@ function _publishMoverRows(rows) {
       day_change_pct: r.change_pct,
       exchange:       r.exchange,
     };
-    const tsObj = { ltp_ts: 0, snapshot_ts: ts };
+    const tsObj = { ltp_ts: 0, snapshot_ts: ts, closeSource: 'mover' };
     // MCX mover rows: tradingsymbol is the bare commodity root (CRUDEOIL)
     // but symbolStore + SSE ticks are keyed on the resolved front-month
     // contract (CRUDEOIL26JUNFUT). Write BOTH keys so consumers that read
