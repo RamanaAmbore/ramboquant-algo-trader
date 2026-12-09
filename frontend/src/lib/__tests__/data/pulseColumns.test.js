@@ -372,13 +372,17 @@ describe('mkRightColDefs — column order LTP→Chg%→Lots→Qty→Avg→P.Clos
     expect(ltpIdx).toBeLessThan(lotsIdx);
   });
 
-  it('prevCol appears BEFORE day_pnl', () => {
+  // 2026-12-09 (operator: "show day P&L and P&L after lots or quantity") —
+  // the Market P&L / Model P&L / P&L cluster moved to sit right after
+  // qty_net, ahead of overnight_qty/avg_combined/prevCol, reversing the
+  // prior prevCol-before-day_pnl order this test used to pin.
+  it('prevCol appears AFTER day_pnl (P&L cluster moved up, right after qty_net)', () => {
     const cols = getOrderedCols();
     const prevIdx   = cols.findIndex(c => c.field === 'prev');
     const dayPnlIdx = cols.findIndex(c => c.field === 'day_pnl');
     expect(prevIdx,   'prev column not found').not.toBe(-1);
     expect(dayPnlIdx, 'day_pnl column not found').not.toBe(-1);
-    expect(prevIdx).toBeLessThan(dayPnlIdx);
+    expect(dayPnlIdx).toBeLessThan(prevIdx);
   });
 
   // 2026-11 Day P&L audit — a daily_book snapshot-writer gap row
@@ -409,13 +413,22 @@ describe('mkRightColDefs — column order LTP→Chg%→Lots→Qty→Avg→P.Clos
     });
   });
 
-  it('overnight_qty (O/N Qty) column exists adjacent to qty_net', () => {
+  // 2026-12-09 — overnight_qty no longer sits immediately after qty_net:
+  // the Market P&L / Model P&L / P&L cluster is now sandwiched between
+  // them (right after qty_net, per the reorder above). This test now
+  // pins the real adjacency (the P&L cluster's own last column, 'pnl')
+  // and separately confirms overnight_qty still follows qty_net overall.
+  it('overnight_qty (O/N Qty) column follows qty_net, with the P&L cluster in between', () => {
     const cols = getOrderedCols();
     const qtyNetIdx = cols.findIndex(c => c.colId === 'qty_net');
     const oqIdx     = cols.findIndex(c => c.colId === 'overnight_qty');
+    const pnlIdx    = cols.findIndex(c => c.field === 'pnl');
     expect(qtyNetIdx, 'qty_net column not found').not.toBe(-1);
     expect(oqIdx,     'overnight_qty column not found').not.toBe(-1);
-    expect(oqIdx).toBe(qtyNetIdx + 1);
+    expect(pnlIdx,    'pnl column not found').not.toBe(-1);
+    expect(qtyNetIdx).toBeLessThan(pnlIdx);
+    expect(pnlIdx).toBeLessThan(oqIdx);
+    expect(oqIdx).toBe(pnlIdx + 1);
   });
 
   it('day_pnl_pct (Chg%) appears immediately after ltpCol', () => {

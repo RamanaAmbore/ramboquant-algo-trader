@@ -726,39 +726,17 @@ export function mkRightColDefs({
       cellClass: RA,
       valueGetter: _qtyNetValueGetter,
       valueFormatter: ({ value }) => value == null ? '' : qtyFmt(value) },
-    { field: 'overnight_qty', headerName: 'O/N Qty', colId: 'overnight_qty',
-      width: 62, minWidth: 56, maxWidth: 78,
-      type: 'numericColumn', headerClass: numericHdr,
-      cellClass: `${RA} cell-muted`,
-      valueGetter: _overnightQtyValueGetter,
-      valueFormatter: ({ value }) => value == null ? '' : qtyFmt(value),
-      headerTooltip: 'Quantity carried overnight from yesterday\'s session close (positions only).' },
-    { field: 'avg_combined', headerName: 'Avg', colId: 'avg_combined',
-      width: 68, minWidth: 60, maxWidth: 90,
-      type: 'numericColumn', headerClass: numericHdr,
-      // Directional tint mirrors LTP/P&L cells: long (net qty > 0) = green,
-      // short (net qty < 0) = red, flat/total = plain RA.
-      cellClass: (p) => {
-        if (!p.data || p.data._isTotal) return RA;
-        const qty = (Number(p.data.qty_pos) || 0) + (Number(p.data.qty_hold) || 0);
-        return `${RA} ${dirCls(qty)}`;
-      },
-      // Subtotal rows don't carry a combined avg_combined (summing averages
-      // across accounts isn't meaningful the way summing qty/day_pnl is) —
-      // blank it the same as TOTAL rather than showing an undefined-derived
-      // value.
-      valueFormatter: (p) => (p.data?._isTotal) ? '' : numFmt({ value: p.value }),
-      headerTooltip: 'Weighted average entry across positions + holdings.' },
-    prevCol,
-    // Renamed "Day P&L" → "Market P&L" (2026-12), alongside the NavStrip
-    // P:1 rename, to pair cleanly with the new "Model P&L" column right
-    // after it. This base definition is shared with the Holdings grid via
-    // `rightColDefs` in MarketPulse.svelte — holdings' own day_pnl is a
-    // genuinely different formula ((ltp − prev_close) × qty, not this
-    // realised+unrealised baseline-diff), so MarketPulse.svelte's
-    // `holdingsColDefs` builder clones this column back to the original
-    // "Day P&L" header for that grid specifically; only the Positions
-    // grid shows "Market P&L".
+    // Market P&L / Model P&L / P&L moved here (2026-12-09, operator: "show
+    // day P&L and P&L after lots or quantity") — immediately after Qty,
+    // ahead of O/N Qty/Avg/P.Close, instead of trailing them. Renamed
+    // "Day P&L" -> "Market P&L" (2026-12), paired with the "Model P&L"
+    // column right after it. This base definition is shared with the
+    // Holdings grid via `rightColDefs` in MarketPulse.svelte — holdings'
+    // own day_pnl is a genuinely different formula ((ltp − prev_close) ×
+    // qty, not this realised+unrealised baseline-diff), so
+    // MarketPulse.svelte's `holdingsColDefs` builder clones this column
+    // back to the original "Day P&L" header for that grid specifically;
+    // only the Positions grid shows "Market P&L".
     { field: 'day_pnl', headerName: 'Market P&L', width: 58, minWidth: 45, maxWidth: 72,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'day_pnl'),
@@ -800,6 +778,30 @@ export function mkRightColDefs({
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'pnl'),
       valueFormatter: aggFmtGrid },
+    { field: 'overnight_qty', headerName: 'O/N Qty', colId: 'overnight_qty',
+      width: 62, minWidth: 56, maxWidth: 78,
+      type: 'numericColumn', headerClass: numericHdr,
+      cellClass: `${RA} cell-muted`,
+      valueGetter: _overnightQtyValueGetter,
+      valueFormatter: ({ value }) => value == null ? '' : qtyFmt(value),
+      headerTooltip: 'Quantity carried overnight from yesterday\'s session close (positions only).' },
+    { field: 'avg_combined', headerName: 'Avg', colId: 'avg_combined',
+      width: 68, minWidth: 60, maxWidth: 90,
+      type: 'numericColumn', headerClass: numericHdr,
+      // Directional tint mirrors LTP/P&L cells: long (net qty > 0) = green,
+      // short (net qty < 0) = red, flat/total = plain RA.
+      cellClass: (p) => {
+        if (!p.data || p.data._isTotal) return RA;
+        const qty = (Number(p.data.qty_pos) || 0) + (Number(p.data.qty_hold) || 0);
+        return `${RA} ${dirCls(qty)}`;
+      },
+      // Subtotal rows don't carry a combined avg_combined (summing averages
+      // across accounts isn't meaningful the way summing qty/day_pnl is) —
+      // blank it the same as TOTAL rather than showing an undefined-derived
+      // value.
+      valueFormatter: (p) => (p.data?._isTotal) ? '' : numFmt({ value: p.value }),
+      headerTooltip: 'Weighted average entry across positions + holdings.' },
+    prevCol,
     { field: 'pnl_pct', headerName: 'P&L %', colId: 'pnl_pct',
       width: 64, type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => `${RA} ${dirCls(p.value)}`,

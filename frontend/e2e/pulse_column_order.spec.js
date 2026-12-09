@@ -271,9 +271,12 @@ test.describe('/pulse — column order: Chg % before Close', () => {
     }
   });
 
-  // ── 6. UX: Positions grid — "Model" header renders immediately after
-  //    "Lots" (2026-12-03 reorder, new Model Price column) ────────────────
-  test('6. UX: Positions grid header order has Model immediately after Lots', async ({ page }) => {
+  // ── 6. UX: Positions grid — "Market P&L" header renders immediately
+  //    after "Lots" (2026-12-09 reorder, operator: "Positions, I want to
+  //    see the columns after lots column" — supersedes the 2026-12-03
+  //    "Model immediately after Lots" placement; Model now follows the
+  //    P&L cluster instead) ────────────────────────────────────────────
+  test('6. UX: Positions grid header order has Market P&L immediately after Lots', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
     if (vp && vp.width < 1000) { test.skip(); return; }
@@ -289,7 +292,7 @@ test.describe('/pulse — column order: Chg % before Close', () => {
       const texts = Array.from(grid.querySelectorAll('.ag-header-cell'))
         .map(h => (h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim())
         .filter(Boolean);
-      return { texts, lotsIdx: texts.indexOf('Lots'), modelIdx: texts.indexOf('Model') };
+      return { texts, lotsIdx: texts.indexOf('Lots'), marketPnlIdx: texts.indexOf('Market P&L') };
     });
 
     if (!result) {
@@ -297,11 +300,11 @@ test.describe('/pulse — column order: Chg % before Close', () => {
       return;
     }
     console.log(`Positions grid headers: [${result.texts.join(', ')}]`);
-    if (result.lotsIdx === -1 || result.modelIdx === -1) {
-      console.warn('WARN: Lots or Model header missing — grid may be empty.');
+    if (result.lotsIdx === -1 || result.marketPnlIdx === -1) {
+      console.warn('WARN: Lots or Market P&L header missing — grid may be empty.');
       return;
     }
-    expect(result.modelIdx, 'Model header must immediately follow Lots').toBe(result.lotsIdx + 1);
+    expect(result.marketPnlIdx, 'Market P&L header must immediately follow Lots').toBe(result.lotsIdx + 1);
   });
 
   // ── 7. Metric rename isolation: Positions "Market P&L" + "Model P&L",

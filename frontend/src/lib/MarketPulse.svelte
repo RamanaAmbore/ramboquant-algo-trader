@@ -4067,9 +4067,35 @@
       }
       return cols;
     })();
-    const positionsColDefs = rightColDefs.filter(c =>
-      !['pnl_per_share', 'inv_val', 'cur_val'].includes(c.colId)
-    );
+    const positionsColDefs = (() => {
+      const cols = rightColDefs.filter(c =>
+        !['pnl_per_share', 'inv_val', 'cur_val'].includes(c.colId)
+      );
+      // Market P&L / Model P&L / P&L right after Lots on the Positions
+      // grid specifically (2026-12-09, operator: "Positions, I want to
+      // see the columns after lots column. for holdings after quantity
+      // column.") — mirrors the symmetric Lots-relocation reorder
+      // `holdingsColDefs` already does above (Qty stays the quantity
+      // column that precedes P&L there); this is the Positions-side half
+      // of the same operator request. `rightColDefs`'s own base order
+      // already puts the P&L cluster right after `qty_net` (shared with
+      // Holdings, see above) — Positions additionally moves it earlier,
+      // to right after `lots`, without disturbing Holdings' own order.
+      const lotsIdx = cols.findIndex(c => c.colId === 'lots');
+      const pnlColIds = ['day_pnl', 'model_day_pnl', 'pnl'];
+      if (lotsIdx !== -1) {
+        const moved = pnlColIds
+          .map((id) => cols.findIndex(c => c.colId === id || c.field === id))
+          .filter((idx) => idx !== -1)
+          .sort((a, b) => a - b)
+          .map((idx) => cols[idx]);
+        const remaining = cols.filter((c) => !moved.includes(c));
+        const newLotsIdx = remaining.findIndex(c => c.colId === 'lots');
+        remaining.splice(newLotsIdx + 1, 0, ...moved);
+        return remaining;
+      }
+      return cols;
+    })();
     if (gridPositionsEl) {
       gridPositions = makeBucketGrid(gridPositionsEl, positionsColDefs,
         'No positions in the active book.', [], {
