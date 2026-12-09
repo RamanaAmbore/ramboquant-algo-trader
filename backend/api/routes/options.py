@@ -31,12 +31,14 @@ from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 import msgspec
+import numpy as np
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
 
 from backend.api.algo.derivatives import (
     DEFAULT_IV,
     DEFAULT_RISK_FREE,
+    _accumulate_leg_slice,
     black_76,
     black_scholes,
     days_to_expiry,
@@ -238,6 +240,7 @@ def _strategy_cache_key(data: "StrategyRequest") -> str:
       - canonical sorted leg tuples (symbol, qty, avg_cost, ltp, iv, expiry)
       - spot override (None → broker resolves)
       - span_pct, span_sigmas, points, time_slices
+      - as_of_days (what-if DTE slider), only when non-null — see below
 
     Legs are sorted by (symbol, qty) so leg order doesn't create spurious
     cache misses for the same basket.
@@ -256,19 +259,31 @@ def _strategy_cache_key(data: "StrategyRequest") -> str:
         ],
         key=lambda t: (t[0], t[1]),
     )
-    payload = json.dumps(
-        {
-            "legs":        sorted_legs,
-            "spot":        round(float(data.spot), 6) if data.spot is not None else None,
-            "span_pct":    round(float(data.span_pct), 6) if data.span_pct is not None else None,
-            "span_sigmas": round(float(data.span_sigmas), 6),
-            "points":      int(data.points),
-            "time_slices": int(data.time_slices),
-        },
+    payload: dict = {
+        "legs":        sorted_legs,
+        "spot":        round(float(data.spot), 6) if data.spot is not None else None,
+        "span_pct":    round(float(data.span_pct), 6) if data.span_pct is not None else None,
+        "span_sigmas": round(float(data.span_sigmas), 6),
+        "points":      int(data.points),
+        "time_slices": int(data.time_slices),
+    }
+    # Omitted entirely (not even as a `None` key) when the caller didn't
+    # set it, so every existing default request hashes to the EXACT same
+    # key it did before this field existed — the no-op invariant must
+    # hold at the cache-key level too, not just in the returned value.
+    # Included whenever set, so a what-if slider drag (as_of_days=5) can
+    # never read back a sibling drag's (as_of_days=10) cached response
+    # within the 5s TTL — each distinct value gets its own cache entry,
+    # and a drag back to the default (as_of_days=None) always misses
+    # into the real default-shaped key, never a poisoned reprice.
+    if data.as_of_days is not None:
+        payload["as_of_days"] = round(float(data.as_of_days), 6)
+    encoded = json.dumps(
+        payload,
         separators=(",", ":"),
         sort_keys=True,
     ).encode()
-    return hashlib.blake2b(payload, digest_size=16).hexdigest()
+    return hashlib.blake2b(encoded, digest_size=16).hexdigest()
 
 
 def _strategy_cache_get(key: str) -> Any | None:
@@ -769,6 +784,16 @@ class StrategyRequest(msgspec.Struct):
     # the /admin/options page passes 2 for two-slice (T-33%, T-67%)
     # rendering. Capped at 5.
     time_slices: int   = 0
+    # What-if days-to-expiry reprice (Payoff-chart slider). None (the
+    # default — every other caller) is a complete no-op: `today_value`
+    # is computed exactly as before. A non-null value replaces
+    # `today_value` with a reprice as if only `as_of_days` days remain
+    # to the basket's own near-leg expiry — reusing the SAME
+    # `_accumulate_leg_slice()` elapsed-fraction machinery that already
+    # powers `intermediate_curves`. At `as_of_days=0` every leg collapses
+    # to intrinsic value, matching `expiry_value` exactly for a single-
+    # expiry basket. See `_strategy_resolve_as_of_elapsed()`.
+    as_of_days:  float | None = None
 
 
 class LegDetail(msgspec.Struct):
@@ -1995,6 +2020,68 @@ def _strategy_build_option_leg(
     return resolved, detail, sig
 
 
+def _strategy_resolve_as_of_elapsed(as_of_days: float, current_dte_days: float) -> float:
+    """Convert a caller-supplied "days remaining" what-if value into the
+    `elapsed` fraction `_accumulate_leg_slice()` expects (0 = today's
+    full time-to-expiry, 1 = expiry/intrinsic).
+
+    `current_dte_days <= 0` means the basket is already at or past its
+    own near-leg expiry — there is no "days remaining" left to fit a
+    reprice to, so `elapsed` is forced to 1 (intrinsic), matching the
+    `eval_T<=0` branch's own at/past-expiry convention.
+
+    `as_of_days` is clamped to `[0, current_dte_days]` so a caller can't
+    request a negative days-remaining or more than the position's own
+    real current DTE. A non-finite input (NaN/±inf — not reachable via a
+    real JSON request, but defended anyway) also resolves to 1.0 rather
+    than propagating NaN through the curve.
+    """
+    if current_dte_days <= 0 or not math.isfinite(as_of_days):
+        return 1.0
+    clamped_days = min(max(float(as_of_days), 0.0), float(current_dte_days))
+    return 1.0 - clamped_days / float(current_dte_days)
+
+
+def _strategy_apply_as_of_days_override(
+    curve: list[dict],
+    resolved_legs: list[dict],
+    S: float,
+    span_pct_resolved: float,
+    pts: int,
+    as_of_days: float,
+    current_dte_days: float,
+) -> None:
+    """Overwrite `curve[i]["today_value"]` IN PLACE with a what-if reprice
+    at `as_of_days` days remaining to the basket's own near-leg expiry.
+
+    Reuses `_accumulate_leg_slice()` — the SAME elapsed-fraction machinery
+    `multileg_intermediate_curves()` already uses for its fixed-count
+    T-33%/T-67% slices — rather than a second, independently-derived
+    reprice path. `expiry_value`/`spot` are left completely untouched;
+    only `today_value` is replaced.
+
+    `S_grid` is rebuilt with the EXACT same `np.linspace(...)` call
+    `multileg_payoff_curve()` uses (same `S`, `span_pct_resolved`, `pts`)
+    rather than reconstructed from `curve[i]["spot"]`, which is already
+    rounded to 4dp and would otherwise drift the reprice away from the
+    true grid.
+    """
+    elapsed = _strategy_resolve_as_of_elapsed(as_of_days, current_dte_days)
+    S_grid = np.linspace(
+        S * (1.0 - span_pct_resolved), S * (1.0 + span_pct_resolved), pts,
+    )
+    total_cost = sum(
+        float(l.get("entry_price") or 0) * int(l.get("qty") or 0)
+        for l in resolved_legs
+    )
+    slice_arr = _accumulate_leg_slice(
+        resolved_legs, S_grid, elapsed, DEFAULT_RISK_FREE,
+    ) - total_cost
+    for _i, _pt in enumerate(curve):
+        if _i < len(slice_arr):
+            _pt["today_value"] = round(float(slice_arr[_i]), 2)
+
+
 def _strategy_compute_curves(
     resolved_legs: list[dict],
     S: float,
@@ -2003,12 +2090,26 @@ def _strategy_compute_curves(
     n_slices: int,
     eval_T: float,
     data_span_sigmas: float,
+    as_of_days: Optional[float] = None,
+    current_dte_days: float = 0.0,
 ) -> tuple[list, list, float, float, Optional[float]]:
     """Compute payoff curve + slices + extremes + rr_ratio with cache short-circuit.
 
     Returns (curve, slices, max_profit, max_loss, rr_ratio). The `curve` is
     the fresh today_value curve; expiry_value is either freshly computed or
     rewritten from cache in place (see leg-curve-cache Phase-4 comment block).
+
+    `as_of_days` (what-if DTE slider): `None` — every caller before this
+    parameter existed, and every caller that doesn't pass it — is a
+    complete no-op; every line below behaves byte-identically. A non-null
+    value replaces `curve[i]["today_value"]` with a what-if reprice (see
+    `_strategy_apply_as_of_days_override()`) and ALWAYS bypasses the
+    leg-curve cache for this request (no get, no put) — mirroring the
+    `eval_T<=0` branch below. The cached quantities (`expiry_value`,
+    slices, extremes) don't depend on `today_value` or `as_of_days` at
+    all, so reading them would be harmless, but never writing under this
+    request's key keeps "a what-if drag never poisons the cache for the
+    default case" trivially true by construction rather than by argument.
     """
     curve = multileg_payoff_curve(
         resolved_legs, S=S,
@@ -2016,6 +2117,25 @@ def _strategy_compute_curves(
         points=pts,
         eval_T=eval_T,
     )
+
+    if as_of_days is not None:
+        _strategy_apply_as_of_days_override(
+            curve, resolved_legs, S, span_pct_resolved, pts,
+            as_of_days, current_dte_days,
+        )
+        slices = multileg_intermediate_curves(
+            resolved_legs, S=S,
+            span_pct=span_pct_resolved,
+            points=pts,
+            time_slices=n_slices,
+        )
+        max_p, max_l = multileg_extremes(curve)
+        agg_rr = risk_reward_ratio(max_p, max_l)
+        logger.debug(
+            "[leg-curve-cache] bypass (as_of_days=%.4f) legs=%d pts=%d",
+            as_of_days, len(resolved_legs), pts,
+        )
+        return curve, slices, max_p, max_l, agg_rr
 
     if eval_T <= 0:
         # At or past the nearest leg's own expiry, expiry_value collapses
@@ -2209,6 +2329,12 @@ def _strategy_aggregate(
     curve, slices, max_p, max_l, agg_rr = _strategy_compute_curves(
         resolved_legs, S, span_pct_resolved, pts, _n_slices,
         eval_T, float(data.span_sigmas),
+        as_of_days=data.as_of_days,
+        # eval_T is the near-leg expiry in years — the SAME anchor the
+        # response's own `days_to_expiry` field (and the frontend's `dte`
+        # prop / slider max) is built from below, so the slider's N=0
+        # position lines up with what the UI already shows as "today".
+        current_dte_days=eval_T * 365.0,
     )
     agg_greeks = multileg_greeks(resolved_legs, S=S)
     bes        = find_breakevens(curve)

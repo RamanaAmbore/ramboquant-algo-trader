@@ -28,9 +28,21 @@
  *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
  *   npx playwright test e2e/derivatives_payoff_legs_height.spec.js \
  *   --project=chromium-desktop --project=mobile-portrait --workers=1
+ *
+ * FIX (2026-12-09): authOnce() used to call `/api/auth/login` fresh from
+ * every worker, with no cross-worker cache. With fullyParallel + 3 viewport
+ * projects that's up to ~12 concurrent login POSTs — confirmed locally to
+ * 429 at just 6 concurrent requests. Two 429s in a row push the retry
+ * schedule's 65s sleep past this file's 60s test timeout, so the test never
+ * reaches page.goto() at all (blank about:blank screenshot, not a component
+ * bug). Fixed by reading the same `e2e/.auth/state.json` token globalSetup
+ * already caches (see global-setup.js / fixtures/auth.js:loginAsAdmin) —
+ * a sync file read, no network call, no rate-limit exposure — before ever
+ * falling back to the original retry-based network login.
  */
 
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'fs';
 
 const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 const DERIV_URL = `${BASE}/admin/derivatives`;
@@ -39,8 +51,26 @@ const _AUTH_USER = process.env.PLAYWRIGHT_USER  || 'rambo';
 const _AUTH_PASS = process.env.PLAYWRIGHT_PASS  || 'admin1234';
 let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
 
+function _readGlobalSetupToken() {
+  // Fast path: globalSetup (global-setup.js) already fetched and cached a
+  // token to e2e/.auth/state.json — same approach as fixtures/auth.js's
+  // loginAsAdmin(). A sync file read has zero network/rate-limit exposure,
+  // unlike this file's own retry-based login below.
+  try {
+    const saved = JSON.parse(readFileSync('e2e/.auth/state.json', 'utf-8'));
+    if (saved?.token && saved?.user === _AUTH_USER) return saved.token;
+  } catch (_) {
+    // No cached state, file unreadable, or user mismatch — fall through.
+  }
+  return null;
+}
+
 async function authOnce(page) {
   if (!_cachedToken) {
+    _cachedToken = _readGlobalSetupToken();
+  }
+  if (!_cachedToken) {
+    // Slow path (cache miss/stale) — original retry-based network login.
     let tok = null;
     for (const delay of [0, 20_000, 65_000]) {
       if (delay) await new Promise((r) => setTimeout(r, delay));

@@ -2088,7 +2088,14 @@
   // to the deriveds, not this trigger).
   $effect(() => {
     void selectedUnderlying;
-    untrack(() => { try { loadStrategy({ clear: true }); } catch (_) {} });
+    untrack(() => {
+      // A what-if DTE value belongs to the PREVIOUS strategy's own DTE
+      // range — reset so the new underlying's chart loads at its real
+      // current DTE, never a stale hypothetical carried over from the
+      // symbol just left.
+      _asOfDays = null;
+      try { loadStrategy({ clear: true }); } catch (_) {}
+    });
   });
 
   /** Distinct expiries (YYYY-MM-DD) the operator has positions /
@@ -4856,6 +4863,26 @@
   // elapsed since the last one, independent of legsKey.
   let _stratLastFetchAt = 0;
   const _STRAT_REFRESH_MS = 5000; // matches book-poll cadence
+
+  // What-if days-to-expiry slider (OptionsPayoff.svelte's
+  // `.payoff-dte-shell` control) — controlled-prop value this page
+  // owns. `null` (default) is a complete no-op: every `loadStrategy()`
+  // call below sends `as_of_days: null`, byte-identical to before this
+  // feature existed. Reset to `null` on a genuine underlying switch
+  // (the selectedUnderlying-change effect below) so a stale what-if
+  // value never silently carries over to a different strategy. Never
+  // persisted via `_saveCache()` — see that guard at its call site in
+  // loadStrategy() — so a reload always comes back showing the real
+  // current DTE, never a hypothetical one.
+  let _asOfDays = $state(/** @type {number|null} */ (null));
+  /** @param {number|null} days */
+  function _onPayoffAsOfDaysChange(days) {
+    _asOfDays = days;
+    // `force: true` bypasses the legsKey/_dueForRefresh memo (it has no
+    // knowledge of _asOfDays) so the what-if request fires immediately
+    // instead of waiting for the next due 5s tick.
+    try { loadStrategy({ force: true }); } catch (_) {}
+  }
   // synthCacheKey, synthEquityOnlyStrategy — imported from $lib/derivatives/pageLoad.js
   // synthCacheKey(underlying, eqs, targetSpot?, targetPrevClose?)
   // synthEquityOnlyStrategy(eqs, underlying, targetSpot?, targetPrevClose?)
@@ -5091,7 +5118,11 @@
       // argument." The Payoff overlay's spot marker is unaffected — it's
       // driven independently by `liveSpot` via props, not by this value.
       _strategyInFlight += 1;
-      const resp    = await fetchStrategyAnalytics(cleanLegs, {});
+      // `as_of_days` threads the what-if DTE slider's committed value
+      // (null on every ordinary call — see `_asOfDays`'s own doc above)
+      // into the SAME fetch every other caller already uses, rather
+      // than a second parallel fetch function.
+      const resp    = await fetchStrategyAnalytics(cleanLegs, { as_of_days: _asOfDays });
       if (_thisGen !== _stratGen) return;
       strategy      = resp;
       // A live response replaced whatever `_loadCache()` restored — the
@@ -5106,7 +5137,10 @@
       // by the _thisGen check) can't push the timestamp forward twice.
       strategyErr   = '';
       _stratFails   = 0;
-      _saveCache();
+      // Never cache a what-if response — a reload must always come
+      // back showing the real current DTE, never a hypothetical one
+      // the operator happened to leave the slider on.
+      if (_asOfDays == null) _saveCache();
       debugLog('payoff:strategy', 'loaded', {
         underlying: strategy?.underlying,
         anchor: strategy?.spot_anchor_contract,
@@ -5733,7 +5767,26 @@
     ivProxy:            strategy?.iv_proxy,
     legCount:           (strategy?.legs?.length ?? 0) + _equityLegs.length,
     multiExpiry:        strategy?.multi_expiry ?? false,
-    realizedPnl:        chartPnlOffset,
+    // Suspended while the what-if DTE slider is non-default. `chartPnlOffset`
+    // reconciles the chart's THEORETICAL today curve to the broker's REAL
+    // reported P&L at the real current spot/time — `chartTheoreticalAtSpot`
+    // (its own input) reads `_mergedPayoff`, which is sourced from
+    // `strategy.payoff` and therefore carries the WHAT-IF `today_value`
+    // curve whenever `_asOfDays != null`. Applying that offset unchanged
+    // would distort BOTH the drawn "today" curve/dart (via `adjustedPayoff`
+    // inside OptionsPayoff.svelte) and the "Model P&L" stat row by
+    // (candidatesActualPnl − the what-if curve's own value at the real
+    // poll spot) — a number with no meaning for a hypothetical future
+    // date, and one that would appear the instant the slider moves on
+    // any account with a closed leg or theoretical-vs-LTP drift (the
+    // exact, common case `realizedPnl != 0` already exists to cover).
+    // Zeroing it here leaves the what-if curve exactly as the backend
+    // returned it (confirmed mathematically offset-invariant for "Mark
+    // P&L" regardless of this value — see OptionsPayoff.svelte's own
+    // `(curveAtSpot.today_value - realizedPnl)` readout) and hides the
+    // "Model P&L" row (its `{#if realizedPnl !== 0}` guard) rather than
+    // showing a distorted reconciliation figure.
+    realizedPnl:        _asOfDays == null ? chartPnlOffset : 0,
     expiryPnlOffset:    _expiryPnlOffset,
     legSymbols:         (strategy?.legs ?? []).map(/** @param {{symbol:string}} l */ l => l.symbol),
     spotAnchor:         strategy?.spot_anchor_contract
@@ -5753,8 +5806,15 @@
     const snap = _payoffSnapshot;
     const root = selectedUnderlying;
     const isCurrent = !!strategy && !_strategyStale;
+    // A what-if (slider != default) curve must never become this root's
+    // "last-good" fallback — a later switch away and back would then
+    // render a stale hypothetical curve under a LIVE mode pill (the
+    // pill reads `_asOfDays`, which is reset to null on every
+    // underlying switch, so the two could silently disagree). Same
+    // reasoning as the `_asOfDays == null` guard on `_saveCache()`.
+    const asOfDaysAtCapture = _asOfDays;
     untrack(() => {
-      if (isCurrent && root) {
+      if (isCurrent && root && asOfDaysAtCapture == null) {
         _payoffSnapshotByRoot = { ..._payoffSnapshotByRoot, [root]: snap };
       }
     });
@@ -6202,6 +6262,8 @@
         netCost={payoffDisplay?.netCost}
         loading={!payoffDisplay && (loading || _strategyStale)}
         legSignature={_legSignature}
+        asOfDays={_asOfDays}
+        onAsOfDaysChange={_onPayoffAsOfDaysChange}
         height={320} />
     </div>
   </div>

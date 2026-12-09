@@ -44,6 +44,8 @@
    *   netCost?:     number|null,
    *   legSignature?: string,
    *   expPnlCostBasis?: number|null,
+   *   asOfDays?:    number|null,
+   *   onAsOfDaysChange?: ((days: number|null) => void) | null,
    * }} */
   let {
     payoff = [],
@@ -155,6 +157,19 @@
     // — falls back to the old array-identity pulse behaviour so existing
     // callers that don't wire this prop (SimulatorPanel) keep working.
     legSignature = '',
+    // What-if days-to-expiry slider (controlled-prop pair, same
+    // lift-state-up convention as includeHoldings/onToggleHoldings and
+    // includeDraft/onToggleDraft above, and as ReplayScrubber's own
+    // value/onChange pair). `asOfDays` is the CALLER's committed value
+    // (`null` = default/real DTE — the normal, unaffected case for
+    // every existing caller that doesn't wire this pair); the caller
+    // owns the actual `/strategy-analytics` re-fetch and feeds the
+    // resulting what-if curve back down through the existing `payoff`
+    // prop — this component only renders the slider and debounces the
+    // emitted value. Omit `onAsOfDaysChange` (default) to hide the
+    // slider entirely, same "omit to hide" convention as the toggles.
+    asOfDays = /** @type {number|null} */ (null),
+    onAsOfDaysChange = /** @type {((days: number|null) => void) | null} */ (null),
   } = $props();
 
   // Days until the anchor contract expires — used to decide whether
@@ -695,7 +710,7 @@
     });
   });
 
-  import { untrack } from 'svelte';
+  import { untrack, onDestroy } from 'svelte';
   import { priceFmt, aggFmt, aggCompact, ltpDayClass, fmtPctScaled } from '$lib/format';
   import { interpAt } from '$lib/data/derivativesMath.js';
   import { todayIST } from '$lib/dateFormat.js';
@@ -704,6 +719,78 @@
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
+  import {
+    defaultDteSliderValue, dteSliderMax, hasDteSliderRange,
+    resolveAsOfDaysForChange, resolveSliderDisplayValue,
+  } from '$lib/data/dteSlider.js';
+
+  // ── What-if days-to-expiry slider ──────────────────────────────────
+  // Renders below the chart, above the legend (`.payoff-dte-shell`).
+  // Controlled-prop pair: this component only owns the slider's own
+  // debounce/display mechanics; the caller owns the actual
+  // `/strategy-analytics` re-fetch and feeds the resulting what-if
+  // `today_value` curve back down through the existing `payoff` prop,
+  // so the SAME `pathToday`/`curveAtSpot`/dart rendering above is
+  // reused unchanged — no new curve-drawing code.
+  //
+  // Hidden entirely unless the caller wires `onAsOfDaysChange` AND the
+  // strategy has at least one whole day of real DTE left — otherwise
+  // the slider would offer a single, inert [0,0] position (an expiry-
+  // day-afternoon strategy, or no strategy loaded yet).
+  const _dteMax = $derived(dteSliderMax(dte));
+  const _showDteSlider = $derived(!!onAsOfDaysChange && hasDteSliderRange(dte));
+
+  /** @type {number} */
+  let _dteSliderValue = $state(0);
+  // Plain (non-reactive) flag — mutated synchronously by the input
+  // handler, read inside the resync effect's own untrack() block below.
+  // Same "plain closure var read via untrack" technique _pinnedX/
+  // _yHyst/_lastZoomSig already use elsewhere in this file: while the
+  // operator is mid-drag, a routine `dte` tick (periodic refetch) must
+  // not yank the slider back to the live default out from under their
+  // thumb.
+  let _dteDragging = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let _dteDebounceTimer = null;
+
+  // Resync the displayed value from the caller's committed `asOfDays`
+  // (controlled prop — `null` after a reset, or the caller's own
+  // periodic `dte` update while `asOfDays` stays null) whenever either
+  // changes. `untrack()` on the write side only — `asOfDays`/`dte` are
+  // read OUTSIDE untrack so this effect still reruns when either moves.
+  $effect(() => {
+    const extAsOfDays = asOfDays;
+    const d = dte;
+    untrack(() => {
+      if (_dteDragging) return;
+      _dteSliderValue = resolveSliderDisplayValue(extAsOfDays, d);
+    });
+  });
+
+  function _onDteSliderInput(/** @type {Event} */ e) {
+    const target = /** @type {HTMLInputElement} */ (e.currentTarget);
+    const val = Number(target.value);
+    if (!Number.isFinite(val)) return;
+    _dteSliderValue = val;
+    _dteDragging = true;
+    if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
+    _dteDebounceTimer = setTimeout(() => {
+      _dteDragging = false;
+      _dteDebounceTimer = null;
+      onAsOfDaysChange?.(resolveAsOfDaysForChange(val, dte));
+    }, 200);
+  }
+
+  onDestroy(() => {
+    if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
+  });
+
+  // True whenever the slider sits away from the real-DTE default —
+  // drives the WHAT-IF/LIVE mode pill, same visual role as
+  // ReplayScrubber's own LIVE/SCRUB pill. Updates immediately on input
+  // (before the debounced emit fires) so the operator gets instant
+  // visual feedback that they're viewing a hypothetical curve.
+  const _dteIsWhatIf = $derived(_dteSliderValue !== (defaultDteSliderValue(dte) ?? 0));
 
   const _pulse = createChartRefreshPulse();
   // B1 fix — fire the full-chart cyan pulse ONLY when the leg
@@ -2415,6 +2502,27 @@
       </div>
     {/if}
     </div>
+    <!-- What-if days-to-expiry slider — sits below the chart canvas,
+         above the legend row (operator-confirmed placement). Hidden
+         entirely unless the caller wires onAsOfDaysChange AND the
+         strategy has at least one whole day of real DTE left. -->
+    {#if _showDteSlider}
+      <div class="payoff-dte-shell">
+        <div class="payoff-dte-header">
+          <span class="payoff-dte-title">What-if DTE</span>
+          {#if _dteIsWhatIf}
+            <span class="payoff-dte-mode payoff-dte-mode-whatif">WHAT-IF · {_dteSliderValue} DTE</span>
+          {:else}
+            <span class="payoff-dte-mode payoff-dte-mode-live">LIVE · {_dteSliderValue} DTE</span>
+          {/if}
+        </div>
+        <input type="range" class="payoff-dte-slider"
+               min="0" max={_dteMax} step="1"
+               value={_dteSliderValue}
+               oninput={_onDteSliderInput}
+               aria-label="What-if days to expiry — simulate time decay" />
+      </div>
+    {/if}
     <div class="payoff-legend">
       <!-- Legend leg-label list retired per operator request — the
            per-leg breakdown is already in the Candidates panel below
@@ -2698,6 +2806,59 @@
     font-size: var(--fs-sm);
     font-family: monospace;
     animation: pulse-opacity 1.5s ease-in-out infinite;
+  }
+  /* What-if DTE slider — reuses ReplayScrubber.svelte's own `.rs-shell`
+     visual language (dark translucent shell, uppercase slate title,
+     amber accent-color on the range input, pill-shaped mode badge) so
+     the control reads as the same "scrub/what-if" family across the
+     app, rather than a one-off look. */
+  .payoff-dte-shell {
+    background: rgba(15, 25, 45, 0.55);
+    border: 1px solid rgba(126, 151, 184, 0.18);
+    border-radius: 4px;
+    padding: 0.4rem 0.6rem;
+    margin: 0.4rem 0 0.3rem;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .payoff-dte-header {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin-bottom: 0.3rem;
+    font-family: var(--font-numeric);
+    font-size: var(--fs-sm);
+  }
+  .payoff-dte-title {
+    color: var(--algo-slate);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+  }
+  .payoff-dte-mode {
+    margin-left: auto;
+    font-size: var(--fs-xs);
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    padding: 0.08rem 0.4rem;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+  }
+  .payoff-dte-mode-live {
+    background: rgba(74, 222, 128, 0.15);
+    border: 1px solid rgba(74, 222, 128, 0.45);
+    color: var(--c-long);
+  }
+  .payoff-dte-mode-whatif {
+    background: rgba(251, 191, 36, 0.15);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    color: var(--c-action);
+  }
+  .payoff-dte-slider {
+    width: 100%;
+    height: 1rem;
+    margin: 0;
+    accent-color: #fbbf24;
   }
   .payoff-legend {
     display: flex;

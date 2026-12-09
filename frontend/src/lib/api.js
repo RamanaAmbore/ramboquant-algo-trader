@@ -1264,6 +1264,15 @@ export async function fetchStrategyAnalytics(legs, opts = {}) {
       // helpers + IntermediateCurve schema stay in place; flip
       // this to 1-5 to re-enable the overlay.
       time_slices: opts.time_slices ?? 0,
+      // What-if DTE slider (OptionsPayoff.svelte's `.payoff-dte-shell`
+      // control, 2026-12) — when set, the backend reprices the returned
+      // `today_value` curve as if this many days remained to expiry
+      // instead of the real current DTE. `null` (default — every other
+      // caller) is a byte-identical no-op; the backend bypasses its own
+      // leg-curve cache whenever this is non-null so a what-if request
+      // never poisons the cached "today" curve for the next default
+      // request. See CLAUDE.md "Payoff chart what-if DTE slider".
+      as_of_days:  opts.as_of_days  ?? null,
     },
     { auth: true });
 }

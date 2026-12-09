@@ -1,61 +1,54 @@
-# Plan: NavStrip P:1/P:2 relabel, Positions-grid Model P&L column, label-popup + breakdown-popup sync
+# Plan: Days-to-expiry "what-if" slider below the Payoff chart
 
 ## Context
 
-Investigation found NavStrip's Positions "P" pill has real, pre-existing label inconsistency: P:1 ("Day Market P&L") has no user-visible label on its own element at all (only a generic "Click for account breakdown" tooltip); P:2 ("Day Model P&L") has a native hover-only `title=` tooltip but no click-to-pin popup. The shared group-level "P" InfoHint documents both in one panel. Separately, the value-breakdown popup (`NavBreakdown.svelte`) already has THREE different label registers for the same two metrics that disagree with each other: its own grid uses short names ("Day P&L"/"Model"), its caption uses full old names in one order (Day→P&L→Expiry→Model), and its CSV export uses the same full old names in a DIFFERENT order (Day→Model→P&L→Expiry) that happens to match the grid's order but not the caption's.
+Operator wants a slider below the Payoff chart, defaulting to the position's real current DTE, that lets an operator simulate "what would this payoff curve look like if N days had passed" — a what-if time-decay tool. Moving the slider recomputes the SAME "Today P&L" curve already rendered (not a new curve type), down to N=0 matching the existing expiry curve by construction. Styling must match the app's existing conventions.
 
-Operator's decisions, given directly:
-1. Rename P:2's label from "Day Model P&L" to "Model P&L"; rename P:1's from "Day Market P&L" to "Market P&L" (both drop "Day").
-2. In the MarketPulse Positions grid, rename the existing "Day P&L" column to "Market P&L", and add a genuinely NEW "Model P&L" column immediately after it (this metric isn't shown in that grid at all today).
-3. Add a per-slot label popup (click-to-pin, following the already-proven `InfoHint` `hideButton`+`anchor` pattern used elsewhere for Chase/Draft tooltips) for P:1 and P:2 specifically, since those are the two slots being actively renamed and are today's most asymmetric (P:1 has no exposed label at all).
-4. Fix the value-breakdown popup (`NavBreakdown.svelte`) so its grid headers, caption, and CSV export all use the SAME new short labels, in the SAME order as NavStrip's own pill sequence — closing the three-way drift found in the audit.
+Investigation confirmed the underlying math already generalizes cleanly: `backend/api/algo/derivatives.py`'s `_black_scholes_vec`/`_black_76_vec` take `T_years` as a plain argument, and `_accumulate_leg_slice(legs, S_grid, elapsed, r)` (line 1710) already reprices "as if `elapsed` fraction of time-to-expiry has passed" — this is the existing mechanism that already powers the app's current "intermediate DTE" curves (`multileg_intermediate_curves`, line 1739). At `elapsed=1` (T→0) it collapses to intrinsic value, which is exactly the existing expiry curve — so the slider's N=0 position matches the expiry curve with no special-casing needed.
 
-**Scope discipline applied:** per CLAUDE.md's explicit rule, this plan touches only the two named slots (P:1/P:2) and the one named grid (MarketPulse Positions). It does NOT add new per-slot label popups to P:3/P:4, M, or H (they keep their existing shared group-InfoHint, now just with corrected wording), and does NOT propagate the new Model P&L column to the derivatives Legs grid or PerformancePage — those would be natural follow-ups if wanted, not assumed here. The DTE-slider feature (also discussed this session) is a fully separate plan, not bundled into this one.
+What's NOT already there: the `/strategy-analytics` endpoint (`backend/api/routes/options.py`, `StrategyRequest` at line 755) has no field to request "reprice as if N days remain" for one arbitrary, continuous, caller-supplied value — only a fixed, pre-spaced `time_slices` count (capped at 5). This needs a small new backend parameter, not just a frontend change. The real current DTE already flows end-to-end today (`days_to_expiry()` → `StrategyResponse.days_to_expiry` → `payoffDisplay.dte` → `OptionsPayoff`'s existing `dte` prop, declared but not currently rendered as a control) — no new plumbing needed for the slider's default value.
+
+No dedicated Slider component exists in this codebase; the only `<input type="range">` precedent is `frontend/src/lib/ReplayScrubber.svelte` (amber `accent-color: #fbbf24`, dark translucent `.rs-shell` wrapper, uppercase slate title) — this is the styling template to match, not a new palette.
 
 ## Design
 
-**1. Label text renames** (`frontend/src/lib/PositionStrip.svelte`):
-- Group "P" InfoHint panel text (line 836): change `<b>Day Market P&L:</b>` → `<b>Market P&L:</b>` and `<b>Day Model P&L:</b>` → `<b>Model P&L:</b>`, keeping the rest of each explanation sentence as-is.
-- P:2's existing `title=` (line 859): `"Day Model P&L — model-derived, F&O only"` → `"Model P&L — model-derived, F&O only"`.
-- P:1 gets a NEW explicit label, not just the generic breakdown-click tooltip it has today.
+**1. Backend — new request parameter, reusing existing math.**
+- Add `as_of_days: float | None = None` to `StrategyRequest` (`backend/api/routes/options.py:755`).
+- In `_strategy_aggregate`/`_strategy_compute_curves` (`options.py:1998`): when `as_of_days` is supplied, compute `elapsed = 1 - clamp(as_of_days, 0, current_dte_days) / current_dte_days` (guard `current_dte_days <= 0` → `elapsed = 1`, i.e. already at/past expiry) and call `_accumulate_leg_slice(resolved_legs, S_grid, elapsed, r)` (`derivatives.py:1710`) to produce the curve that REPLACES the normal `today_value` output — everything else in the response (expiry curve, greeks, margins, etc.) is computed exactly as today, unaffected.
+- Cache safety: mirror the existing `eval_T<=0` cache-bypass pattern (`_strategy_compute_curves`, lines 2020-2046) — any non-null `as_of_days` request bypasses the leg-curve cache entirely (never poisons it for the default "today" case), same reasoning CLAUDE.md already documents for the real `eval_T<=0` case.
+- `as_of_days=None` (the default, no param sent) is a complete no-op — byte-identical existing behavior for every other caller of this endpoint.
 
-**2. New per-slot label popups for P:1 and P:2.** Follow the `InfoHint` `hideButton` + `anchor` + `bind:open` pattern already proven in `SymbolPanel.svelte` (Chase/Draft tooltips, ~line 2564) — a small, separate trigger element next to each value (not the value itself, so a label click never fires the existing `_openBreakdown` value-popup). Each shows a focused one-slot explanation (reuse the exact wording already in the group InfoHint's panel text for that slot, don't write new copy). The existing group-level "P" InfoHint stays as-is for the pill overall (covers P:3/P:4 too) — the new per-slot popups are additive, for P:1/P:2 specifically, not a replacement.
-
-**3. MarketPulse Positions grid** (`frontend/src/lib/data/pulseColumns.js`):
-- Rename the existing `day_pnl` column's `headerName` from `'Day P&L'` to `'Market P&L'` (same field, same data — pure rename, all three sites: positions grid ~line 753, `mkPosSummaryCols` ~line 841, `mkHoldSummaryCols` ~line 872 — confirm during implementation whether Holdings' own Day P&L should also rename, since "Market P&L" is specifically a Positions-side concept per CLAUDE.md's P:1 formula; if Holdings' column is a genuinely different metric, leave its header alone and only rename the Positions-side one).
-- Add a NEW column immediately after it: `headerName: 'Model P&L'`, `field: 'model_day_pnl'`. Render the RAW per-row `model_day_pnl` value (null → `'—'`, matching the existing null-guard convention already used for the `model_price` column in this same file) — deliberately NOT the aggregation-layer `modelDayPnlContribution()` F&O-fallback substitution, since that fallback exists specifically to keep the NavStrip P:2 *total* from silently excluding unresolved rows, and presenting a substituted (actually-Market-P&L) value in a cell labeled "Model P&L" would misrepresent what that specific leg's model actually says. State this null-vs-fallback distinction in a one-line code comment at the column definition so a future reader doesn't "fix" it into matching the aggregate by accident.
-
-**4. `NavBreakdown.svelte` — unify grid headers, caption, and CSV to one label set and one order.**
-- Grid `_pCols` headerNames (lines ~447, 450): `'Day P&L'` → `'Market P&L'`, `'Model'` → `'Model P&L'`. Order stays as today's already-correct `account → day_pnl → model → lifetime → expiry` (this already matches NavStrip's own P:1→P:2→P:3→P:4 sequence per the investigation — no reordering needed here, just relabeling).
-- Caption (`_caption`, line ~602): rewrite to the SAME order as the grid (`Market P&L | Model P&L | P&L (Σ pnl) | Expiry P&L (lognormal projection)`) instead of its current, different order (Day→P&L→Expiry→Model).
-- CSV export headers (`_downloadCsv`, lines ~620-626): change `'Day Market P&L'`/`'Day Model P&L'` → `'Market P&L'`/`'Model P&L'`; order already matches the grid (Day→Model→P&L→Expiry), keep that order, just update the two label strings.
-- Net effect: grid headers, caption, and CSV headers all read identically and in identical order — the "in sync" requirement, structurally enforced rather than hoped-for.
-
-**Existing e2e tests that pin the OLD strings and WILL need updating as part of this change** (found by the investigation, confirm no others exist via a fresh grep before considering this done): `frontend/e2e/navstrip_theoretical_daypnl_rename.spec.js` (lines ~85, 105, 129 — group InfoHint text, P:2 title, NavBreakdown caption), `frontend/e2e/navbreakdown_daypnl_ssot.spec.js` (lines ~238, 247, 310-312 — grid fieldOrder, CSV header array, CSV header literal). Update these to assert the NEW label strings or add a new dedicated spec if the old one's name no longer fits (e.g. if it's about the end of a rename-in-progress, consider whether to keep it as a regression pin or retire it per CLAUDE.md's established pattern for a completed rename).
+**2. Frontend — a new slider control inside `OptionsPayoff.svelte`, below the chart's SVG stack, above `.payoff-legend`.**
+- New `<input type="range">` row, placed as a new sibling block right after the chart's `</svg>` close (~line 2374) and before `.payoff-legend` (~line 2418) — the exact placement the operator confirmed.
+- Range: integer whole-day steps, `min=0`, `max=Math.ceil(dte)` (the `dte` prop already flowing in today), default value = `Math.round(dte)` on mount/strategy change. Rationale for integer steps over continuous: a trading "what if N days pass" mental model is naturally day-granular; the existing `dte` prop can be fractional (intraday), but the slider itself doesn't need sub-day precision to be useful — state this as the plan's chosen default, confirm no objection during review.
+- Styling: reuse `ReplayScrubber.svelte`'s `.rs-shell`/`.rs-slider` CSS pattern (amber `accent-color`, dark translucent shell, uppercase slate label) — do not invent new colors or a new shell look.
+- Behavior: moving the slider debounces (~200ms after the user stops dragging) a re-fetch of `/strategy-analytics` with `as_of_days` set to the slider's current value; the response's `today_value` curve replaces what `pathToday` already renders — no new curve-drawing code needed, the existing rendering path for "Today P&L" is reused as-is, just fed a different data source while the slider is non-default. At slider value 0, the returned curve matches the expiry curve by construction (confirmed via the backend's own `elapsed=1` collapse-to-intrinsic behavior) — add a lightweight assertion of this in the e2e test, not a special frontend code path.
+- Resetting: moving the slider back to its default (current real DTE) should request `as_of_days=None` again (or simply the current DTE, which is numerically equivalent) so the view returns to byte-identical normal behavior, not a separately-coded "reset" branch.
 
 ## Agents
 
-- **frontend**: Implement all four design points above. Files: `PositionStrip.svelte` (labels + new per-slot InfoHint popups for P:1/P:2 only), `pulseColumns.js` (Positions-grid rename + new Model P&L column), `NavBreakdown.svelte` (grid/caption/CSV label+order unification). Do not touch M/H pill rendering, the derivatives Legs grid, or PerformancePage. Run `cd frontend && npx svelte-check --output machine 2>&1` and confirm clean before reporting done.
-- **playwright**: Update the two named e2e spec files to the new label strings/structure; add or extend a spec confirming NavStrip's P:1/P:2 labels, their new label-popups' text, and NavBreakdown's grid/caption/CSV all agree on wording and order for the same live data — the direct "in sync" regression test the operator asked for.
-- **backend-test**: Not applicable — this is a frontend-only change (no backend field renamed, `model_day_pnl`/`day_pnl` field names are unchanged, only display labels and one new grid column reading an already-existing backend field).
-- **doc**: Update CLAUDE.md's "NavStrip Expiry P&L (PE) pill" / nearby NavStrip-labeling entries and `docs/specs/NAVSTRIP_SPEC.md` (and `docs/specs/PULSE_SPEC.md` if it documents the Positions grid's column set) to reflect the new "Market P&L"/"Model P&L" naming and the new grid column, so these don't go stale the way the pre-existing drift this plan fixes did.
+- **backend**: Implement the new `as_of_days` parameter end-to-end (request field, `_strategy_aggregate`/`_strategy_compute_curves` wiring, cache-bypass). Write pytest coverage: `as_of_days=None` is a no-op (byte-identical to today's response for a fixed fixture), a mid-range value produces a curve between today's and expiry's, `as_of_days=0` matches the expiry curve exactly for a fixture, and the cache is never poisoned by a non-null `as_of_days` request (a subsequent default request still gets the correctly-cached normal curve).
+- **frontend**: Implement the new slider control in `OptionsPayoff.svelte` per the design above — markup, styling (reusing `ReplayScrubber.svelte`'s CSS pattern), debounced re-fetch wiring, default/reset behavior. Write Vitest coverage for the debounce/default-value logic if it's isolable as a pure function; otherwise rely on the Playwright spec below for behavioral coverage.
+- **playwright**: New e2e spec confirming: the slider defaults to the strategy's real current DTE on load; dragging it to 0 produces a curve matching the existing expiry curve (compare the rendered "Today P&L" dart position/value against the existing "Exp P&L" dart); dragging to an intermediate value changes the curve away from both the default and the expiry position; resetting to the default DTE restores the original curve.
+- **doc**: Update CLAUDE.md (new dated entry near the existing Payoff-chart entries) and `docs/specs/PULSE_SPEC.md`/derivatives-relevant spec documenting the new `as_of_days` parameter and the slider control, once the above lands and real line numbers are available.
 
 ## Tests
 
+- pytest: yes
+- vitest: yes (if the debounce/default logic is isolable)
+- playwright: yes
 - svelte-check: yes
-- playwright: yes (the two updated specs + the new sync-regression spec)
-- vitest: no (no store/data-layer logic changes — pure label/column-definition changes)
 
 ## Commit message
 
 ```
-fix(navstrip): rename P:1/P:2 to Market P&L / Model P&L, add per-slot label popups, sync NavBreakdown grid/caption/CSV to one label set and order
-feat(pulse): add Model P&L column to Positions grid, immediately after the renamed Market P&L column
+feat(derivatives): add a what-if days-to-expiry slider below the Payoff chart, backed by a new as_of_days reprice parameter on /strategy-analytics
 ```
 
 ## Done when
 
-- NavStrip's P:1 and P:2 both expose their own label text via a click-to-pin popup (not just a value-click breakdown), reading "Market P&L" / "Model P&L".
-- MarketPulse Positions grid shows "Market P&L" (renamed) immediately followed by a new "Model P&L" column, the latter showing the raw per-row `model_day_pnl` (null-guarded, never the aggregate's F&O fallback value).
-- NavBreakdown's grid headers, caption, and CSV export headers are byte-identical in wording and order for the P-slot's four metrics.
-- Updated e2e specs green; svelte-check 0 errors.
+- The slider renders below the Payoff chart, above the legend row, styled consistently with `ReplayScrubber.svelte`'s existing conventions.
+- It defaults to the strategy's real current DTE on load.
+- Moving it to 0 reproduces the existing expiry curve exactly (same backend math path, confirmed by test).
+- `as_of_days=None`/default requests are provably unaffected (no regression to the existing curve for every other caller of `/strategy-analytics`).
+- pytest, vitest (where applicable), svelte-check, and the new Playwright spec all green.
