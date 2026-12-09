@@ -1260,11 +1260,17 @@
      "raise it like a superscript" look instead uses a relative `top`
      offset. */
   .ps-label-trigger {
+    /* Horizontal padding kept near-zero so this trigger sits flush
+       against its neighbours, matching .ps-agg-sep's own "zero
+       margin/gap, flush" intent (see that rule's comment above) — a
+       visible gap before the pipe here (vs. none before the P3|P4
+       pipe, which has no trigger) read as inconsistent spacing.
+       Vertical padding (tap-target height) is untouched. */
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    margin-left: 0.05rem;
-    padding: 0.3rem 0.2rem;
+    margin-left: 0;
+    padding: 0.3rem 0.02rem;
     font-size: 0.55em;
     font-style: italic;
     font-weight: 700;
