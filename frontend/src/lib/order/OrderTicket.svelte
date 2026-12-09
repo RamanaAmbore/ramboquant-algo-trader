@@ -369,6 +369,21 @@
   // `$derived.by` bodies are evaluated lazily, after the whole <script>
   // block has run, same as every other forward-reference in this file.
   const sideLabels = $derived.by(() => {
+    // Draft mode checked FIRST, before any _effCurrentQty branch — a
+    // draft leg is hypothetical (never a real open/close action against
+    // the real broker position), so ADD/CLOSE qualification is
+    // misleading while drafting regardless of what's actually held.
+    // Operator: "when you are placing draft order, you always show only
+    // buy or sell options." Note: the actually-rendered side toggle is
+    // SideToggle.svelte, which carries its own copy of this derivation
+    // keyed off the `currentQty` prop OrderTicket passes it — see the
+    // `<SideToggle currentQty={draftMode ? 0 : _effCurrentQty} ...>`
+    // call site below, which is the real fix for the visible buttons.
+    // This copy is kept in sync for consistency (it still feeds the
+    // internal `.ot-submit` footer's label at `action==='open'`).
+    if (draftMode) {
+      return { BUY: 'BUY', SELL: 'SELL' };
+    }
     if (!_effCurrentQty || _effCurrentQty === 0) {
       return { BUY: 'BUY', SELL: 'SELL' };
     }
@@ -2885,10 +2900,19 @@
            close or buy sell. use existing space for dropdown for this
            without taking more space." Sized to match the surrounding
            Selects (1.55 rem height, same knob flex slot) so the row
-           stays a single-pass horizontal sweep. -->
+           stays a single-pass horizontal sweep.
+           `currentQty` is forced to 0 while `draftMode` is on — a draft
+           leg is hypothetical, never a real open/close action against
+           the real held position, so SideToggle's own ADD/CLOSE
+           qualification must not apply (operator: "when you are placing
+           draft order, you always show only buy or sell options").
+           SideToggle.svelte derives its displayed labels purely from
+           this prop, so forcing it to 0 is the actual fix — not
+           OrderTicket's own `sideLabels` derived above, which no longer
+           drives this visible control. -->
       <SideToggle
         bind:side={_side}
-        currentQty={_effCurrentQty}
+        currentQty={draftMode ? 0 : _effCurrentQty}
         disabled={_noSymbol}
         locked={action === 'modify'}
         onChange={(s) => onSideChange?.(s)}
