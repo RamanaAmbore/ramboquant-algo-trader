@@ -654,11 +654,25 @@
   {:else}
     <span class="num">{fmtLots(legLotsValue(c, strategy))}</span>
   {/if}
+  <!-- Day P&L / P&L moved here (2026-12-09, operator: "show day P&L and
+       P&L after lots or quantity" -> "Positions, I want to see the
+       columns after lots column") — immediately after Lots, ahead of
+       Model Price/Qty/O-N Qty/Avg/P.Close, instead of trailing them.
+       Mirrors the identical reorder already shipped on MarketPulse's
+       Pulse Positions grid (pulseColumns.js/MarketPulse.svelte,
+       `positionsColDefs`'s Lots-relocation of the P&L cluster). -->
+  <span class="num tf-cell cand-pnl {_dayPnl == null ? 'cell-flat' : _dayPnl > 0 ? 'cell-pos' : _dayPnl < 0 ? 'cell-neg' : 'cell-flat'}"
+        title={_legExp ? 'Day P&L promoted to Exp P&L on expiry day — settlement realized today.' : "Day P&L = today's intraday move × qty"}>
+    {_dayPnl == null ? '—' : aggCompact(Number(_dayPnl))}
+  </span>
+  <span class="num tf-cell cand-pnl {pnl == null ? '' : pnl > 0 ? 'cell-pos' : pnl < 0 ? 'cell-neg' : 'cell-flat'}">
+    {pnl == null ? '—' : aggCompact(pnl)}
+  </span>
   <!-- Model Price (2026-12-03) — raw per-leg model-derived fair value
        (`c.model_price`, PositionRow.model_price, backend/api/schemas.py).
        Null for equity rows and whenever the backend's frozen-vol reprice
        couldn't resolve this cycle — same bare-field null-guard pattern as
-       `c.prev_close` two cells below. -->
+       `c.prev_close` four cells below. -->
   <span class="num cell-muted">{c.model_price != null ? priceFmt(Number(c.model_price)) : '—'}</span>
   <!-- Qty cell (2026-12-03 fix) — previously hardcoded a literal `0` for
        a closed leg regardless of `displayQty`'s own restored entry size,
@@ -689,13 +703,6 @@
   </span>
   <span class="num {displayQty > 0 ? 'cell-pos' : displayQty < 0 ? 'cell-neg' : 'cell-flat'}">{cost != null ? priceFmt(cost) : '—'}</span>
   <span class="num">{c.prev_close != null ? priceFmt(c.prev_close) : '—'}</span>
-  <span class="num tf-cell cand-pnl {_dayPnl == null ? 'cell-flat' : _dayPnl > 0 ? 'cell-pos' : _dayPnl < 0 ? 'cell-neg' : 'cell-flat'}"
-        title={_legExp ? 'Day P&L promoted to Exp P&L on expiry day — settlement realized today.' : "Day P&L = today's intraday move × qty"}>
-    {_dayPnl == null ? '—' : aggCompact(Number(_dayPnl))}
-  </span>
-  <span class="num tf-cell cand-pnl {pnl == null ? '' : pnl > 0 ? 'cell-pos' : pnl < 0 ? 'cell-neg' : 'cell-flat'}">
-    {pnl == null ? '—' : aggCompact(pnl)}
-  </span>
   <span class="num {pnlPct == null ? 'cell-flat' : pnlPct > 0 ? 'cell-pos' : pnlPct < 0 ? 'cell-neg' : 'cell-flat'}"
         title="P&L as % of cost basis (avg × qty).">
     {pnlPct == null ? '—' : pctFmt(pnlPct) + '%'}

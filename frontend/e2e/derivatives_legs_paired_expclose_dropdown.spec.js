@@ -334,4 +334,78 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
         "Exp Close row's St cell must render NO badge (2026-10-17 decision)").toHaveCount(0);
     }
   });
+
+  /**
+   * 2026-12-09 — operator: "show day P&L and P&L after lots or quantity"
+   * -> "Positions, I want to see the columns after lots column." The
+   * Legs grid is a POSITIONS-type view, so Day P&L/P&L now render
+   * immediately after Lots (and before Model/Qty/O-N Qty/Avg/P.Close),
+   * mirroring the identical Lots-relocation reorder already shipped on
+   * MarketPulse's Pulse Positions grid (pulseColumns.js/MarketPulse.svelte).
+   *
+   * Asserts BOTH the header row's DOM order (SSOT for the column grid
+   * itself) AND a real leg row's rendered cell x-position, so a header-
+   * only fix that left CandidateLegRow.svelte's own markup unmoved (which
+   * would silently misalign every column to its right) fails loudly.
+   */
+  test('Day P&L / P&L render immediately after Lots on the default Legs view', async ({ page }) => {
+    await loginAsAdmin(page);
+    const rows = [_ceRow(SYM_HIGH, 75, 24000), _ceRow(SYM_LOW, -75, 22000)];
+    await _mockCommonEndpoints(page, rows);
+
+    await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+
+    const trigger = page.locator('#opt-legs-view');
+    await expect(trigger).toBeVisible({ timeout: 20_000 });
+    await expect(trigger).toHaveText(/^Legs/);
+    await expect(page.locator('.cand-row:not(.cand-row-total)')).toHaveCount(2, { timeout: 20_000 });
+
+    // Header order — direct-child spans of `.cand-headrow` are exactly
+    // one per rendered column track (the sort-glyph span is nested
+    // INSIDE each header span, not a direct child, so this selector
+    // never double-counts). Strip the always-present (possibly hidden
+    // via visibility, but still present in textContent) sort glyph
+    // before comparing.
+    const headerTexts = (await page.locator('.cand-headrow > span').allTextContents())
+      .map((t) => t.replace(/[▲▼]+$/, '').replace(/\s+/g, ' ').trim());
+
+    const lotsIdx = headerTexts.indexOf('Lots');
+    const dayPnlIdx = headerTexts.indexOf('Day P&L');
+    const pnlIdx = headerTexts.indexOf('P&L');
+    const modelIdx = headerTexts.indexOf('Model');
+    expect(lotsIdx, `Lots header not found in: ${JSON.stringify(headerTexts)}`).toBeGreaterThanOrEqual(0);
+    expect(dayPnlIdx, `Day P&L header not found in: ${JSON.stringify(headerTexts)}`).toBeGreaterThanOrEqual(0);
+    expect(pnlIdx, `P&L header not found in: ${JSON.stringify(headerTexts)}`).toBeGreaterThanOrEqual(0);
+    expect(modelIdx, `Model header not found in: ${JSON.stringify(headerTexts)}`).toBeGreaterThanOrEqual(0);
+
+    expect(dayPnlIdx, 'Day P&L must sit immediately after Lots').toBe(lotsIdx + 1);
+    expect(pnlIdx, 'P&L must sit immediately after Day P&L').toBe(dayPnlIdx + 1);
+    expect(modelIdx, 'Model (price) must sit immediately after P&L').toBe(pnlIdx + 1);
+
+    // Real-row alignment — a leg row's own Day P&L/P&L cells (the two
+    // `.cand-pnl` cells closest to Lots) must sit at the SAME x-position
+    // as the corresponding header cells, proving CandidateLegRow.svelte's
+    // markup actually moved in lockstep with the header, not just the
+    // header's own text.
+    const firstRealRow = page.locator('.cand-row:not(.cand-row-total)').first();
+    const [lotsHdrBox, dayPnlHdrBox, pnlHdrBox, modelHdrBox] = await Promise.all([
+      page.locator('.cand-headrow > span', { hasText: /^Lots/ }).boundingBox(),
+      page.locator('.cand-headrow > span', { hasText: /^Day P&L/ }).boundingBox(),
+      page.locator('.cand-headrow > span', { hasText: /^P&L[▲▼]?$/ }).boundingBox(),
+      page.locator('.cand-headrow > span', { hasText: /^Model/ }).boundingBox(),
+    ]);
+    const pnlCells = firstRealRow.locator('.cand-pnl');
+    const rowDayPnlBox = await pnlCells.nth(0).boundingBox();
+    const rowPnlBox = await pnlCells.nth(1).boundingBox();
+    expect(rowDayPnlBox, 'leg row Day P&L cell box').not.toBeNull();
+    expect(rowPnlBox, 'leg row P&L cell box').not.toBeNull();
+
+    // Column order left-to-right: Lots < Day P&L < P&L < Model.
+    expect(lotsHdrBox.x).toBeLessThan(dayPnlHdrBox.x);
+    expect(dayPnlHdrBox.x).toBeLessThan(pnlHdrBox.x);
+    expect(pnlHdrBox.x).toBeLessThan(modelHdrBox.x);
+    // The leg row's own Day P&L/P&L cells land on the same x as the header.
+    expect(Math.abs(rowDayPnlBox.x - dayPnlHdrBox.x), `row.x=${rowDayPnlBox.x} header.x=${dayPnlHdrBox.x}`).toBeLessThan(1.5);
+    expect(Math.abs(rowPnlBox.x - pnlHdrBox.x), `row.x=${rowPnlBox.x} header.x=${pnlHdrBox.x}`).toBeLessThan(1.5);
+  });
 });

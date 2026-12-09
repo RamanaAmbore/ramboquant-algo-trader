@@ -6437,9 +6437,33 @@
                   onkeydown={(e) => _candSortKeydown(e, 'lots')}>
               Lots{@render _candSortGlyph('lots')}
             </span>
+            <!-- Day P&L / P&L moved here (2026-12-09, operator: "show day
+                 P&L and P&L after lots or quantity" -> "Positions, I want
+                 to see the columns after lots column") — immediately
+                 after Lots, ahead of Model Price/Qty/O-N Qty/Avg/P.Close,
+                 instead of trailing them. Mirrors the identical reorder
+                 already shipped on MarketPulse's Pulse Positions grid
+                 (pulseColumns.js/MarketPulse.svelte, `positionsColDefs`'s
+                 Lots-relocation of the P&L cluster). -->
+            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  title="Today's change in P&L (broker-agnostic split formula). Sum across all rows = strip's P∆ chip."
+                  aria-sort={candSort.ariaSort('dayPnl')}
+                  onclick={() => _toggleCandSort('dayPnl')}
+                  onkeydown={(e) => _candSortKeydown(e, 'dayPnl')}>
+              Day P&amp;L{@render _candSortGlyph('dayPnl')}
+            </span>
+            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  title="Cumulative P&L on the position (lifetime, broker-reported). Sum across all rows = strip's P chip."
+                  aria-sort={candSort.ariaSort('pnl')}
+                  onclick={() => _toggleCandSort('pnl')}
+                  onkeydown={(e) => _candSortKeydown(e, 'pnl')}>
+              P&amp;L{@render _candSortGlyph('pnl')}
+            </span>
             <!-- Model Price (2026-12-03) — raw per-leg model-derived fair
                  value (frozen-vol Black-Scholes/Black-76 reprice), inserted
-                 right after Lots per the operator-approved reorder. -->
+                 right after Lots per the operator-approved reorder
+                 (relocated again 2026-12-09 to make room for Day P&L/P&L
+                 right after Lots — see comment above). -->
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Model-derived fair value (frozen-vol Black-Scholes/Black-76 reprice) — options and futures only."
                   aria-sort={candSort.ariaSort('modelPrice')}
@@ -6471,20 +6495,6 @@
                   onclick={() => _toggleCandSort('pclose')}
                   onkeydown={(e) => _candSortKeydown(e, 'pclose')}>
               P.Close{@render _candSortGlyph('pclose')}
-            </span>
-            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  title="Today's change in P&L (broker-agnostic split formula). Sum across all rows = strip's P∆ chip."
-                  aria-sort={candSort.ariaSort('dayPnl')}
-                  onclick={() => _toggleCandSort('dayPnl')}
-                  onkeydown={(e) => _candSortKeydown(e, 'dayPnl')}>
-              Day P&amp;L{@render _candSortGlyph('dayPnl')}
-            </span>
-            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  title="Cumulative P&L on the position (lifetime, broker-reported). Sum across all rows = strip's P chip."
-                  aria-sort={candSort.ariaSort('pnl')}
-                  onclick={() => _toggleCandSort('pnl')}
-                  onkeydown={(e) => _candSortKeydown(e, 'pnl')}>
-              P&amp;L{@render _candSortGlyph('pnl')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="P&L as a % of cost basis (avg × qty)."
@@ -6640,13 +6650,16 @@
               <span class="num tf-cell {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.ltp != null ? priceFmt(legsUnderlyingAnchor.ltp) : '—'}</span>
               <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>
               <span class="num"></span><!-- lots -->
+              <!-- day pnl / pnl moved here 2026-12-09 — right after lots,
+                   matching the header's new order. Still not a tradable
+                   leg, so both stay blank. -->
+              <span class="num"></span><!-- day pnl -->
+              <span class="num"></span><!-- pnl -->
               <span class="num"></span><!-- model price (2026-12-03) — not a tradable leg -->
               <span class="num"></span><!-- qty -->
               <span class="num"></span><!-- O/N qty -->
               <span class="num"></span><!-- avg -->
               <span class="num">{legsUnderlyingAnchor.close != null ? priceFmt(legsUnderlyingAnchor.close) : '—'}</span>
-              <span class="num"></span><!-- day pnl -->
-              <span class="num"></span><!-- pnl -->
               <span class="num"></span><!-- P&L % — not a tradable leg -->
               <span class="num"></span><!-- exp pnl -->
               <!-- Extrinsic/Capt % swapped (2026-12-03) — matches the header's new order. -->
@@ -6824,12 +6837,9 @@
               <span class="num"></span>
               <span class="num"></span><!-- chg % -->
               <span class="num"></span><!-- lots -->
-              <!-- Model Price (2026-12-03) — not a meaningful sum across legs; blank, same as IV/Acct. -->
-              <span class="num"></span>
-              <span class="num"></span><!-- qty -->
-              <span class="num"></span><!-- O/N qty -->
-              <span class="num"></span>
-              <span class="num"></span><!-- P.Close — was missing, caused 1-column offset -->
+              <!-- Day P&L / P&L moved here (2026-12-09, operator: "show
+                   day P&L and P&L after lots or quantity") — right after
+                   Lots, matching the header's new order. -->
               <span class="num tf-cell cand-pnl {_legsDayPnlTotal > 0 ? 'cell-pos' : _legsDayPnlTotal < 0 ? 'cell-neg' : 'cell-flat'}"
                     title="Σ Day P&L across enabled F&O legs (excludes equity)">
                 {aggCompact(_legsDayPnlTotal)}
@@ -6838,6 +6848,12 @@
                     title="Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts">
                 {aggCompact(_totalPnl)}
               </span>
+              <!-- Model Price (2026-12-03) — not a meaningful sum across legs; blank, same as IV/Acct. -->
+              <span class="num"></span>
+              <span class="num"></span><!-- qty -->
+              <span class="num"></span><!-- O/N qty -->
+              <span class="num"></span>
+              <span class="num"></span><!-- P.Close — was missing, caused 1-column offset -->
               <!-- P&L % — not a meaningful sum across legs with different
                    cost bases; left blank, same as IV/Acct below. Scope
                    explicitly excludes TOTAL/summary rows (see Task 2 plan). -->
@@ -9549,6 +9565,16 @@
       minmax(max-content, 1fr)            /* ltp */
       minmax(max-content, 1fr)            /* chg % */
       minmax(max-content, 1fr)            /* lots */
+      minmax(max-content, 1fr)            /* day pnl - today — moved here
+                                              (2026-12-09, operator: "show
+                                              day P&L and P&L after lots or
+                                              quantity") right after lots,
+                                              ahead of model price/qty/O-N
+                                              qty/avg/prev close; mirrors the
+                                              identical Lots-relocation already
+                                              shipped on MarketPulse's Pulse
+                                              Positions grid */
+      minmax(max-content, 1fr)            /* pnl - cumulative — see day pnl above */
       minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol
                                               Black-Scholes/Black-76 reprice, raw
                                               per-leg fair value */
@@ -9556,8 +9582,6 @@
       minmax(max-content, 1fr)            /* O/N qty - overnight carry */
       minmax(max-content, 1fr)            /* avg (cost basis) */
       minmax(max-content, 1fr)            /* prev close */
-      minmax(max-content, 1fr)            /* day pnl - today */
-      minmax(max-content, 1fr)            /* pnl - cumulative */
       minmax(max-content, 1fr)            /* pnl % - lifetime P&L as % of cost basis */
       minmax(max-content, 1fr)            /* exp pnl @ current spot */
       minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) —
@@ -9593,13 +9617,15 @@
       minmax(max-content, 1fr)            /* ltp */
       minmax(max-content, 1fr)            /* chg % */
       minmax(max-content, 1fr)            /* lots */
+      minmax(max-content, 1fr)            /* day pnl - today — moved here
+                                              (2026-12-09), same move as
+                                              .cand-grid above */
+      minmax(max-content, 1fr)            /* pnl - cumulative — see day pnl above */
       minmax(max-content, 1fr)            /* model price (2026-12-03) — see .cand-grid above */
       minmax(max-content, 1fr)            /* qty */
       minmax(max-content, 1fr)            /* O/N qty - overnight carry */
       minmax(max-content, 1fr)            /* avg (cost basis) */
       minmax(max-content, 1fr)            /* prev close */
-      minmax(max-content, 1fr)            /* day pnl - today */
-      minmax(max-content, 1fr)            /* pnl - cumulative */
       minmax(max-content, 1fr)            /* pnl % - lifetime P&L as % of cost basis */
       minmax(max-content, 1fr)            /* exp pnl @ current spot */
       minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) —
