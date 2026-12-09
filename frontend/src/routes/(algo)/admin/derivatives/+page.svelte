@@ -6261,6 +6261,7 @@
           : null}
         netCost={payoffDisplay?.netCost}
         loading={!payoffDisplay && (loading || _strategyStale)}
+        refreshing={_strategyInFlight > 0}
         legSignature={_legSignature}
         asOfDays={_asOfDays}
         onAsOfDaysChange={_onPayoffAsOfDaysChange}

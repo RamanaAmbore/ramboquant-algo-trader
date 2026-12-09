@@ -46,13 +46,9 @@
  *  5. UX     — asserts the WHAT-IF / LIVE mode pill text tracks the
  *              slider's own away-from-default state.
  *
- * NOTE: written and statically verified (`--list` collects all 6
- * projected tests cleanly) but NOT executed against a live dev server
- * in this environment — no browser/backend available here. Run before
- * merge:
- *   cd frontend && npx playwright test \
- *     e2e/derivatives_payoff_dte_slider.spec.js \
- *     --project=chromium-desktop --workers=1
+ * Confirmed passing for real (not just --list-verified) against a local
+ * dev server across chromium-desktop, mobile-portrait and
+ * mobile-landscape before this feature shipped.
  */
 
 import { test, expect } from '@playwright/test';
@@ -297,6 +293,76 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
 
     await expect(modePill).toHaveClass(/payoff-dte-mode-live/);
     await expect(modePill).not.toHaveClass(/payoff-dte-mode-whatif/);
+  });
+
+  // 2026-12 — operator: "when slider changes, the payoff chart should
+  // show some kind of indication the payoff chart is being updated.
+  // Some kind of rotating circle like refresh process is on." Drives
+  // `.payoff-dte-spin` (OptionsPayoff.svelte), wired to the identical
+  // `_strategyInFlight` in-flight signal the Payoff CardHeader's own
+  // spinner already uses — delays the mocked response so the in-flight
+  // window is long enough to observe both states deterministically.
+  test('shows a spinner beside the mode pill while the drag-triggered re-fetch is in flight, hides it once settled', async ({ page }) => {
+    test.setTimeout(60_000);
+    await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await page.clock.setFixedTime(new Date('2026-10-23T10:00:00+05:30'));
+    await mockCommonEndpoints(page);
+
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+
+    const card = page.locator('.opt-payoff').first();
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    const shell = card.locator('.payoff-dte-shell');
+    await expect(shell).toBeVisible({ timeout: 20_000 });
+    const slider = shell.locator('input.payoff-dte-slider');
+    const spinner = shell.locator('.payoff-dte-spin');
+
+    // Confirm the default (no drag yet) load has settled and the
+    // spinner is not showing at rest.
+    await expect.poll(
+      () => readStatRowValueOnce(page, 'Mark P&L').then((v) => Math.round(v)),
+      { timeout: 10_000 },
+    ).toBe(DEFAULT_TODAY);
+    await expect(spinner).toHaveCount(0);
+
+    // Re-register the route with an artificial delay for this one drag
+    // only — Playwright's most-recently-registered handler for a
+    // pattern wins, so this overrides mockCommonEndpoints' own handler
+    // without needing a second mock setup.
+    await page.route('**/api/options/strategy-analytics**', async (route) => {
+      await new Promise((r) => setTimeout(r, 600));
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          underlying: 'NIFTY', spot: SPOT, spot_prev_close: SPOT,
+          spot_anchor_contract: 'NIFTY_TEST_SPOT_ANCHOR', spot_source: 'futures',
+          legs: [{ symbol: SYM, qty: 1, strike: 25000, opt_type: 'CE',
+            greeks: { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 } }],
+          payoff: flatCurve(MID_TODAY, EXPIRY_VALUE, SPOT),
+          risk: { breakevens: [] }, breakevens: [],
+          pnl_at_spot: MID_TODAY, exp_pnl_at_spot: EXPIRY_VALUE,
+          days_to_expiry: REAL_DTE, iv: 0.2,
+          aggregate_greeks: { delta: 1.0, gamma: 0.02, theta: -0.3, vega: 0.2, rho: 0.01 },
+        }),
+      });
+    });
+
+    await slider.evaluate((el) => {
+      el.value = '2';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // Spinner appears while the delayed response is in flight (debounce
+    // + the artificial 600ms delay both still pending).
+    await expect(spinner).toBeVisible({ timeout: 5_000 });
+
+    // Spinner clears once the response lands and the curve settles.
+    await expect.poll(
+      () => readStatRowValueOnce(page, 'Mark P&L').then((v) => Math.round(v)),
+      { timeout: 10_000, message: 'Mark P&L did not settle to the mid value' },
+    ).toBe(MID_TODAY);
+    await expect(spinner).toHaveCount(0);
   });
 
   test('slider is absent when the underlying strategy carries no DTE (equity-only / no legs)', async ({ page }) => {

@@ -32,6 +32,7 @@
    *   dayPnlPct?:   number|null,
    *   onRefresh?:   (() => void) | null,
    *   loading?:     boolean,
+   *   refreshing?:  boolean,
    *   prevClose?:   number|null,
    *   multiExpiry?: boolean,
    *   legSymbols?:  string[],
@@ -111,6 +112,17 @@
     expPnlCostBasis = /** @type {number|null} */ (null),
     onRefresh  = /** @type {(() => void) | null} */ (null),
     loading    = false,
+    // Distinct from `loading` above — that one is cold-start-only (false
+    // again once `payoffDisplay` has rendered once), so it never fires
+    // again for a routine re-fetch. `refreshing` covers every subsequent
+    // reload, including the what-if DTE slider's own debounced re-fetch
+    // (operator: "when slider changes, the payoff chart should show
+    // some kind of indication... rotating circle like refresh process
+    // is on") — the caller passes the same in-flight signal its own
+    // CardHeader spinner already uses (`_strategyInFlight > 0` in
+    // derivatives/+page.svelte), so this spinner and that one can never
+    // disagree about whether a fetch is running.
+    refreshing = false,
     prevClose  = /** @type {number|null|undefined} */ (null),
     multiExpiry = false,
     legSymbols = /** @type {string[]} */ ([]),
@@ -2515,6 +2527,29 @@
           {:else}
             <span class="payoff-dte-mode payoff-dte-mode-live">LIVE · {_dteSliderValue} DTE</span>
           {/if}
+          <!-- Refresh spinner (2026-12, operator: "when slider changes,
+               the payoff chart should show some kind of indication...
+               rotating circle like refresh process is on") — same SVG
+               + global `rbq-spin` keyframe CardHeader.svelte's own
+               spinner uses (app.css), so a drag's in-flight re-fetch
+               looks identical to every other loading indicator in the
+               app, not a one-off invention. Placed right after the mode
+               pill (which carries `margin-left:auto`, pushing both it
+               and this spinner to the row's far right) — the exact spot
+               the operator is looking at while dragging — rather than
+               relying on the much smaller, easy-to-miss CardHeader
+               spinner above the chart, which stays wired to the
+               identical `_strategyInFlight` signal. -->
+          {#if refreshing}
+            <span class="payoff-dte-spin" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="11" height="11">
+                <circle cx="8" cy="8" r="5.5"
+                  fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-dasharray="9 30" />
+              </svg>
+            </span>
+          {/if}
         </div>
         <input type="range" class="payoff-dte-slider"
                min="0" max={_dteMax} step="1"
@@ -2854,9 +2889,21 @@
     border: 1px solid rgba(251, 191, 36, 0.45);
     color: var(--c-action);
   }
+  /* Same spin animation CardHeader.svelte's own spinner uses — `rbq-spin`
+     is a global keyframe (app.css), shared rather than redefined, so
+     every loading indicator in the app rotates identically. */
+  .payoff-dte-spin {
+    display: inline-flex;
+    color: var(--algo-slate);
+    animation: rbq-spin 0.9s linear infinite;
+  }
   .payoff-dte-slider {
     width: 100%;
-    height: 1rem;
+    /* Shorter than ReplayScrubber's own 1rem (2026-12, operator: "the
+       slider color looks good. but too dominating") — same accent hue,
+       smaller track/thumb footprint so it reads as a secondary control
+       beneath the already-colourful chart rather than competing with it. */
+    height: 0.6rem;
     margin: 0;
     accent-color: #fbbf24;
   }
