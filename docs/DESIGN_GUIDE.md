@@ -4629,6 +4629,19 @@ has one arbitrated primary source. Secondary channels are fallback-only.
 - Movers keep their own poller. The consolidation does not cover them.
 - Spec: [PULSE_SPEC §11.3](docs/specs/PULSE_SPEC.md).
 
+**Amended 2026-12-08 — the arbitration moved into `symbolStore` itself.** `ltp` and `close` used to
+race across independently-timed writers with no cross-channel reconciliation (a dead WS feed could
+freeze `ltp` forever since REST writes are permanently stamped `ltp_ts: 0` and always lose to any
+real timestamp). `symbolStoreArbitration.js`'s `computeSymbolMerge()` is now the one decision point:
+`ltp` can be reclaimed by REST once the stored WS value exceeds a 75s staleness threshold; `close` is
+priority-ordered by writer (`position`/`holding` > `pulse`/`watch` > `mover`), not last-write-wins by
+recency; `day_change`/`day_change_pct` are always recomputed by the store from whichever `ltp`/`close`
+pair it currently holds — a publisher-supplied value for either is silently dropped. The left `change_pct`
+column above now reads the store-derived value first (publisher-supplied as fallback only), so a held
+symbol's raw Chg% consistently uses the `daily_book`-basis close instead of occasionally racing with a
+Kite-`ohlc.close`-basis poll. See CLAUDE.md's "Single arbitrated value per field, enforced in symbolStore"
+entry (2026-12-08) for the full mechanism.
+
 ---
 
 ## 22. Demo mode
