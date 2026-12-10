@@ -2486,6 +2486,79 @@ Invariant: a pre-load placeholder that renders through a visible money pill is `
 - Invariant: NavStrip, the NavBreakdown grid, caption and CSV, and the MarketPulse Positions header read the same short labels in the same order. The Positions Model P&L cell shows that row's own `model_day_pnl`, never the NavStrip aggregate fallback. The NavStrip P:2 TOTAL and the NavBreakdown per-account figures still use `modelDayPnlContribution()`.
   Tests: `frontend/src/lib/__tests__/data/pulseColumns.test.js` (`mkRightColDefs — model_day_pnl column`, `holdingsColDefs filter`, `mergePositionRows — model_day_pnl summation`), `frontend/e2e/navstrip_breakdown_label_sync.spec.js` (P1/P2 label popups and NavBreakdown agree in Market → Model order), `frontend/e2e/navstrip_theoretical_daypnl_rename.spec.js`, `frontend/e2e/navbreakdown_daypnl_ssot.spec.js`, `frontend/e2e/pulse_column_order.spec.js` (test 7: Positions Market/Model P&L, Holdings keeps Day P&L).
 
+**Navbar currency selector — INR default, USD switchable; scoped MVP (2026-12-09)** — A navbar
+dropdown in the `(algo)` route group converts money figures on the highest-visibility surfaces.
+It is display-only: no trading, sizing, alert or order path reads a converted value.
+- **Rate source.** `get_fx_rates()` ([fx_rates.py:273](backend/shared/helpers/fx_rates.py#L273))
+  fetches `https://api.exchangerate-api.com/v4/latest/INR`. The table is INR-based, so converting
+  FROM INR MULTIPLIES by the rate (`rates.USD = 0.0108` means 1 INR = 0.0108 USD).
+- **Cache, three steps.** (1) In-process, 24 h (`_TTL_FRESH`, [fx_rates.py:85](backend/shared/helpers/fx_rates.py#L85)).
+  (2) A DB row, settings key `fx_rates.cache` ([fx_rates.py:89](backend/shared/helpers/fx_rates.py#L89)),
+  written on each successful fetch and read when a cold fetch fails. (3) A cold or failed fetch falls
+  back to a cache younger than 7 days (`_TTL_STALE_MAX`, [fx_rates.py:86](backend/shared/helpers/fx_rates.py#L86)).
+  Older, or no cache at all: `rates: null`, `stale: true`. A rate is never fabricated.
+  An `asyncio.Lock` de-dupes concurrent cold fetches. A failed fetch opens a 10-minute retry-after
+  window (`_RETRY_AFTER_FAILURE`, [fx_rates.py:87](backend/shared/helpers/fx_rates.py#L87)), so an outage
+  does not make every call pay the full timeout.
+- **Settings-prefix fix.** `fx_rates.cache` is not a seeded operator setting. Without an exemption,
+  `_prune_retired_keys()` deletes it on every restart. It is listed in `_OWNED_OUTSIDE_SEEDS_PREFIXES`
+  ([settings.py:841](backend/shared/helpers/settings.py#L841), comment at [:858](backend/shared/helpers/settings.py#L858)).
+  Any non-seeded settings key that code writes must be added there too.
+- **Route.** `GET /api/meta/fx-rates` (`MetaController`, [meta.py:26](backend/api/routes/meta.py#L26))
+  returns `{base: "INR", rates, as_of, stale}`. It is public, with no auth; this app has no global
+  auth middleware, the same precedent as the public firm-NAV route. It always returns HTTP 200.
+  Unavailability is `rates: null, stale: true`, never a 500.
+- **Frontend store.** `currencyStore` ([currencyStore.svelte.js:157](frontend/src/lib/data/currencyStore.svelte.js#L157),
+  factory at [:66](frontend/src/lib/data/currencyStore.svelte.js#L66), `setCountry` at [:122](frontend/src/lib/data/currencyStore.svelte.js#L122))
+  is a Svelte 5 runes singleton shaped like `chartStore.svelte.js`. It persists `country` (default
+  `"IN"`), loads rates once via `currencyStore.init()` ([+layout.svelte:1136](<frontend/src/routes/(algo)/+layout.svelte#L1136>)),
+  and refreshes every 24 h through `visibleInterval` (pause-while-hidden, [:152](frontend/src/lib/data/currencyStore.svelte.js#L152)).
+  It exposes `version`, which bumps on a country switch.
+- **Pure logic split out of the store.** `COUNTRY_CURRENCY` ([currencyMath.js:35](frontend/src/lib/data/currencyMath.js#L35))
+  and `convertFromInrPure` ([:81](frontend/src/lib/data/currencyMath.js#L81)) live in `currencyMath.js`,
+  not the runes file. The Vitest config has no Svelte-runes compiler plugin, so a `.svelte.js` file
+  cannot be unit-tested directly. Future `.svelte.js` stores that need unit tests should follow this
+  split: pure logic in a plain `.js`, with a thin runes wrapper.
+- **Formatters, kept out of `format.js`.** `moneyFmt` ([moneyFmt.js:51](frontend/src/lib/data/moneyFmt.js#L51)),
+  `moneyCompact` ([:73](frontend/src/lib/data/moneyFmt.js#L73)) and `moneyFmtGrid` ([:99](frontend/src/lib/data/moneyFmt.js#L99))
+  wrap the existing `aggFmt`/`aggCompact` rules on the converted magnitude. They reuse those rules,
+  not reimplement them. `format.js` is untouched on purpose: its `aggCompact` and `pctFmt` also format
+  Volume, OI and percentages, which must never convert. A null or unresolvable rate renders the raw
+  ₹ value with a trailing `*` marker.
+- **Deliberate visible change: symbols always show.** Migrated money cells now show a currency symbol
+  even in the default INR state. Before this, they showed bare numbers. This is intentional, since a
+  selector is pointless if the unit is ambiguous, but every operator sees it on first load.
+- **ag-Grid refresh.** `valueFormatter` does not re-run when the store changes. Migrated grids refresh
+  through an `$effect` on `currencyStore.version` that calls `refreshCells({force: true})`
+  ([PerformancePage.svelte:242](frontend/src/lib/PerformancePage.svelte#L242), [:246](frontend/src/lib/PerformancePage.svelte#L246)).
+  `MarketPulse.svelte` aliases `moneyFmtGrid` as `aggFmtGrid` ([:99](frontend/src/lib/MarketPulse.svelte#L99)).
+- **MVP migration scope.** NavStrip P/M/H pills (`PositionStrip.svelte`, [:11](frontend/src/lib/PositionStrip.svelte#L11),
+  [:742-756](frontend/src/lib/PositionStrip.svelte#L742)). MarketPulse Positions and Holdings grid money
+  columns: `mkRightColDefs`, `mkPosSummaryCols`, `mkHoldSummaryCols`, `mkThetaCol` and the money
+  columns of `mkFundsCols`. PerformancePage money columns.
+  Deliberately NOT migrated, even in those files: `mkExpPnlCol`, `mkExtrinsicCol` and `mkCaptPctCol`
+  in `pulseColumns.js` (each hardcodes its own `aggCompact`), and every Volume/OI column. Percentage
+  columns are unchanged by design.
+- **Deferred, still ₹ regardless of the selector.** `OptionsPayoff.svelte` local `fmtMoney`/`fmtSpot`;
+  `NavBreakdown.svelte`; order-ticket surfaces; the six duplicate `_fmtInr` functions (`NavTab.svelte`,
+  both `strategies` route files, `admin/history`, investor portal); chart tooltips (`EquityCurve.svelte`,
+  `MultiPriceChart.svelte`); the inline `₹` literal in `LogPanel.svelte`; `derivativesMath.js` OTM-distance
+  strings; and the three `pulseColumns.js` columns above. This list is the backlog for the next round.
+- **Permanent limitation (operator-accepted).** Every backend-generated string (alerts, logs, activity
+  lines, AI commentary; about 422 occurrences) bakes in ₹ at generation time. No frontend toggle reaches
+  them. The public site and the investor portal have no shared layout with the `(algo)` navbar, so they
+  get neither the selector nor the conversion.
+  Pointers: desktop trigger [+layout.svelte:1522](<frontend/src/routes/(algo)/+layout.svelte#L1522>),
+  mobile trigger [:1677](<frontend/src/routes/(algo)/+layout.svelte#L1677>), selectable list driven by
+  `Object.keys(COUNTRY_CURRENCY)` at [:661](<frontend/src/routes/(algo)/+layout.svelte#L661>).
+  Tests: `backend/tests/test_fx_rates.py` (24), `frontend/src/lib/__tests__/data/currencyStore.test.js`
+  (24), `frontend/src/lib/__tests__/data/moneyFmt.test.js` (24), and
+  `frontend/e2e/navbar_currency_selector.spec.js` (12 cases × 3 viewports: Volume/OI guard, percentage
+  columns byte-identical across a switch, round-trip restores exact values).
+- Invariant: a currency switch never changes a non-money value (Volume, OI, percentage) or a
+  backend-generated string. A missing rate shows ₹ with a `*` marker, never a fabricated converted
+  number. A stale rate is served only within 7 days, and is always marked `stale`.
+
 **NavCard/PerformancePage accurate timestamp — stale intraday-equity deque fixed (2026-12-02)** — Operator: "I want the accurate timestamp when performance page and nav card timestamp when refresh."
 - **NavCard's `as_of`.** `_compute_firm_nav()` ([auth.py](backend/api/routes/auth.py)) trusted the module-level `_intraday_equity` deque ([background.py](backend/api/background.py)) as "fresh" whenever non-empty. The deque is only cleared LAZILY — on the next append after an IST calendar-date rollover (`_perf_append_intraday_equity`) — and no append happens at all while every segment stays closed. So after market close, and all weekend, it kept serving a PRIOR session's last tick (both P&L numbers and `as_of`) instead of falling through to `_auth_nav_closed_hours_fallback()`, whose `as_of` is the real, current `daily_book` snapshot capture time. Fix: also require `_intraday_equity_date` (the deque's own marker date) to equal `timestamp_indian().date()` before trusting it; otherwise treated exactly as if the deque were empty.
 - **PerformancePage's `.perf-ts-row`.** Always showed `refreshed_at` (live-fetch time, advances to "now" every poll regardless of whether the data is live or frozen). Now prefers the response's own `as_of` (`PositionsResponse`/`HoldingsResponse`, non-null only for an off-hours snapshot) when present, formatted via the same `formatDualTz()` NavCard's own "as of" line uses, labelled "As of" vs "Refreshed" so the row is never misread as a live clock during closed hours. Unaffected during market hours (`as_of` null, same `refreshed_at` value as before).
@@ -2762,6 +2835,9 @@ two had drifted from reality.
 | Ticket placement | `backend/api/routes/orders_place.py:ticket_order_handler` |
 | Basket order | `backend/api/routes/orders_basket.py` |
 | Percentage formatters | `frontend/src/lib/format.js` |
+| Change FX rate source, cache TTLs or stale-fallback window (navbar currency) | `backend/shared/helpers/fx_rates.py` (`get_fx_rates`, `_TTL_FRESH`, `_TTL_STALE_MAX`, `_RETRY_AFTER_FAILURE`, `_DB_CACHE_KEY`) + `backend/api/routes/meta.py` (`GET /api/meta/fx-rates`) |
+| Add a currency to the navbar currency selector | `frontend/src/lib/data/currencyMath.js` (`COUNTRY_CURRENCY`: ISO-2 key → `{code, symbol}`). The selector list is built from its keys. Confirm the code exists in the fetched rate table. No backend change needed |
+| Migrate another money surface to the converted formatters | `frontend/src/lib/data/moneyFmt.js` (`moneyFmt`, `moneyCompact`, `moneyFmtGrid`) + a `currencyStore.version` `$effect` calling `refreshCells({force: true})` (pattern at `PerformancePage.svelte:242`). Backlog: the "Deferred" list in the 2026-12-09 CLAUDE.md navbar currency entry. Never convert Volume/OI or percentage columns |
 | Chart self-heal threshold | `/admin/settings` |
 | Backfill admin endpoint | `POST /api/admin/persistence/backfill` |
 | Backfill CLI | `scripts/persistence_mode.py` + `scripts/backfill_ohlcv.py` |

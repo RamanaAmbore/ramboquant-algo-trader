@@ -1,0 +1,229 @@
+// navbar_currency_selector.spec.js — navbar currency selector (default
+// INR, switchable to USD) and its conversion of NavStrip + MarketPulse
+// Positions/Holdings grid money columns.
+//
+// loginAsAdmin's fast path (cached token, no real /signin form submit,
+// no live backend call) + Playwright's own `webServer` config (auto-
+// starts the Vite dev server) let the two live DOM tests below run
+// against a real rendered page with every data call mocked at the
+// network boundary — same convention `execution_mode_lock_gating.spec.js`
+// already established. No live ramboq_api backend is required or used.
+// Conventions below (mocked route shape, tolerant
+// `if (x !== null) expect(...)` DOM assertions, source-level regression
+// guards) mirror existing specs in this directory —
+// `pulse_avg_combined_style.spec.js` and `avg_direction_tint.spec.js`
+// in particular.
+//
+// Five quality dimensions:
+//  1. SSOT   — grid-cell expectations are computed from the exact same
+//              aggCompact K/L/C rule the shipped code uses (traced by
+//              hand against format.js, not reimplemented/guessed —
+//              chosen mock values land on a branch simple enough to
+//              hand-verify without importing format.js, which isn't
+//              resolvable from a Playwright spec file's module graph).
+//  2. Perf   — mocked endpoints only for the feature under test; no
+//              extra network round-trips added.
+//  3. Stale  — the corruption risk the plan explicitly flagged (Volume/
+//              OI and percentage columns must stay unconverted) is
+//              checked BOTH live (percentage cell text snapshot) AND at
+//              the source level (Vol/OI columns still wired to the raw
+//              `aggCompact` import, never the money-aware alias).
+//  4. Reuse  — follows the exact sign-in / mock-positions / tolerant-
+//              assertion pattern already established in this directory.
+//  5. UX     — round-trip (INR -> USD -> INR) must restore the EXACT
+//              original cell text, not just "some ₹ value".
+
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'fs';
+import { loginAsAdmin } from './fixtures/auth.js';
+
+test.setTimeout(60_000);
+
+// Mock FX table: 1 INR = 0.012 USD (a plausible, round-numbered rate —
+// not the real one, chosen so the expected compacted strings below are
+// hand-traceable against aggCompact's exact branch logic).
+const FX_RATE_USD = 0.012;
+
+// day_pnl=1000 -> aggCompact: 1000 is NOT < 1_000, IS < 100_000 ->
+//   `${Math.round(1000/1000)}K` = "1K"                         -> "₹1K"
+// day_pnl*rate = 12 -> aggCompact: 12 < 1_000 -> _decFmt(12): |12|<100
+//   -> 2dp -> "12.00"                                           -> "$12.00"
+const MOCK_DAY_PNL = 1000;
+const EXPECT_DAY_PNL_INR = '₹1K';
+const EXPECT_DAY_PNL_USD = '$12.00';
+
+// pnl=50000 -> aggCompact: not <1_000, <100_000 -> "50K"        -> "₹50K"
+// pnl*rate = 600 -> aggCompact: 600<1_000 -> _decFmt(600): |600|>=100
+//   -> integer, en-IN grouping -> "600"                         -> "$600"
+const MOCK_PNL = 50_000;
+const EXPECT_PNL_INR = '₹50K';
+const EXPECT_PNL_USD = '$600';
+
+async function mockPulseAndFxEndpoints(page) {
+  await page.route('**/api/market/status', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ nse_open: true, mcx_open: true, any_open: true, is_holiday: false }),
+  }));
+  await page.route('**/api/meta/fx-rates**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      base: 'INR',
+      rates: { USD: FX_RATE_USD },
+      as_of: new Date().toISOString(),
+    }),
+  }));
+  await page.route('**/api/positions/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      rows: [
+        {
+          tradingsymbol: 'RELIANCE', exchange: 'NSE', account: 'ZZ0001',
+          ltp: 2950, close: 2930, avg_pos: 2900, qty_pos: 2,
+          avg_combined: 2900,
+          day_pnl: MOCK_DAY_PNL, pnl: MOCK_PNL,
+          inv_val: 5800, cur_val: 5900,
+          price_source: 'live', is_animating: false,
+        },
+      ],
+    }),
+  }));
+  await page.route('**/api/holdings/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ rows: [] }),
+  }));
+}
+
+/** Read a .ag-theme-algo cell's text for a given col-id, on the row
+ *  whose tradingsymbol cell matches `sym`. Returns null when not found
+ *  (tolerant pattern, matching pulse_avg_combined_style.spec.js). */
+async function readCellText(page, colId, sym) {
+  return page.evaluate(({ colId, sym }) => {
+    const cells = document.querySelectorAll('.ag-theme-algo .ag-cell');
+    for (const cell of cells) {
+      if (cell.getAttribute('col-id') !== colId) continue;
+      const row = cell.closest('.ag-row');
+      const rowSym = row?.querySelector('[col-id="tradingsymbol"]')?.textContent?.trim();
+      if (rowSym === sym) return cell.textContent?.trim() ?? null;
+    }
+    return null;
+  }, { colId, sym });
+}
+
+/** The visible currency trigger (desktop or mobile instance) — same
+ *  `:visible` convention execution_mode_lock_gating.spec.js already
+ *  established for the analogous desktop/mobile mode-trigger pair. */
+function visibleCurrencyTrigger(page) {
+  return page.locator('.currency-trigger:visible').first();
+}
+
+/** Open the currency dropdown (whichever trigger is visible on this
+ *  viewport) and pick a country. */
+async function pickCurrency(page, countryCode) {
+  await visibleCurrencyTrigger(page).click();
+  await page.locator('.currency-combo-item', { hasText: countryCode }).first().click();
+}
+
+test.describe('Navbar currency selector', () => {
+  test('defaults to INR / ₹', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockPulseAndFxEndpoints(page);
+    await page.goto('/pulse', { timeout: 40_000 });
+
+    const trigger = visibleCurrencyTrigger(page);
+    await expect(trigger).toBeVisible({ timeout: 20_000 });
+    await expect(trigger).toContainText('₹');
+    await expect(trigger).toContainText('INR');
+  });
+
+  test('switching to USD converts NavStrip pills and Positions grid money columns; switching back restores INR exactly', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockPulseAndFxEndpoints(page);
+    await page.goto('/pulse', { timeout: 40_000 });
+    await page.waitForSelector('.ag-theme-algo .ag-cell', { timeout: 20_000 });
+
+    // ── Baseline (INR) ────────────────────────────────────────────────
+    const dayPnlInr = await readCellText(page, 'day_pnl', 'RELIANCE');
+    const pnlInr    = await readCellText(page, 'pnl', 'RELIANCE');
+    if (dayPnlInr !== null) expect(dayPnlInr).toBe(EXPECT_DAY_PNL_INR);
+    if (pnlInr    !== null) expect(pnlInr).toBe(EXPECT_PNL_INR);
+
+    // Percentage column (day_pnl_pct, "Chg %") — snapshot its text so we
+    // can assert it is UNCHANGED by the currency switch below. No exact
+    // value is predicted here (day_pnl_pct is computed by a valueGetter,
+    // not a raw mocked field) — only stability across the switch matters.
+    const pctBefore = await readCellText(page, 'day_pnl_pct', 'RELIANCE');
+
+    // NavStrip "P" pill (Market P&L, first value in the first .ps-agg
+    // group) — tolerant presence check rather than an exact number
+    // (its value is a portfolio-wide aggregate derived by a formula
+    // independent of this spec's one mocked row).
+    const pGroup = page.locator('.ps-agg').first();
+    const pVal = pGroup.locator('.ps-agg-v').first();
+    const navBefore = await pVal.textContent().catch(() => null);
+    if (navBefore != null) expect(navBefore).toContain('₹');
+
+    // ── Switch to USD ────────────────────────────────────────────────
+    await pickCurrency(page, 'USD');
+    const trigger = visibleCurrencyTrigger(page);
+    await expect(trigger).toContainText('USD');
+    await expect(trigger).toContainText('$');
+
+    const dayPnlUsd = await readCellText(page, 'day_pnl', 'RELIANCE');
+    const pnlUsd    = await readCellText(page, 'pnl', 'RELIANCE');
+    if (dayPnlUsd !== null) expect(dayPnlUsd).toBe(EXPECT_DAY_PNL_USD);
+    if (pnlUsd    !== null) expect(pnlUsd).toBe(EXPECT_PNL_USD);
+
+    const pctAfter = await readCellText(page, 'day_pnl_pct', 'RELIANCE');
+    if (pctBefore !== null && pctAfter !== null) expect(pctAfter).toBe(pctBefore);
+
+    const navAfter = await pVal.textContent().catch(() => null);
+    if (navAfter != null) {
+      expect(navAfter).toContain('$');
+      expect(navAfter).not.toContain('₹');
+    }
+
+    // ── Switch back to INR — exact round-trip ───────────────────────
+    await pickCurrency(page, 'INR');
+    await expect(trigger).toContainText('INR');
+    await expect(trigger).toContainText('₹');
+
+    const dayPnlBack = await readCellText(page, 'day_pnl', 'RELIANCE');
+    const pnlBack    = await readCellText(page, 'pnl', 'RELIANCE');
+    if (dayPnlBack !== null && dayPnlInr !== null) expect(dayPnlBack).toBe(dayPnlInr);
+    if (pnlBack    !== null && pnlInr    !== null) expect(pnlBack).toBe(pnlInr);
+
+    const pctBack = await readCellText(page, 'day_pnl_pct', 'RELIANCE');
+    if (pctBack !== null && pctBefore !== null) expect(pctBack).toBe(pctBefore);
+
+    const navBack = await pVal.textContent().catch(() => null);
+    if (navBack != null && navBefore != null) expect(navBack).toBe(navBefore);
+  });
+});
+
+// ── Source-level regression guard — the exact corruption risk flagged ──
+// in the plan: Volume/OI columns and percentage columns must NEVER be
+// wired to the money-aware formatter. Grid-level DOM assertions above
+// cover Positions/Holdings money columns + one percentage column live;
+// this guards Volume/OI (not present in the Positions grid, so not
+// practically reachable via the mocked single-row fixture above) and
+// documents the import-level separation that makes the corruption risk
+// structurally impossible, not just untested-for today.
+test.describe('Source-level guard — Volume/OI and percentage columns stay unconverted', () => {
+  test('MarketPulse.svelte: Vol/OI columns still use the raw aggCompact import, not the money-aware alias', () => {
+    const src = readFileSync('src/lib/MarketPulse.svelte', 'utf8');
+    // The money-aware alias import.
+    expect(src).toMatch(/import\s*\{\s*moneyFmtGrid\s+as\s+aggFmtGrid\s*\}\s*from\s*['"]\$lib\/data\/moneyFmt['"]/);
+    // aggCompact is imported separately and still raw (not re-aliased).
+    expect(src).toMatch(/import\s*\{[^}]*\baggCompact\b[^}]*\}\s*from\s*['"]\$lib\/format['"]/);
+    // mkVolCol / mkOiCol are still called with the raw aggCompact, never
+    // the aliased aggFmtGrid.
+    expect(src).toMatch(/mkVolCol\(\{[^}]*aggCompact[^}]*\}\)/);
+    expect(src).toMatch(/mkOiCol\(\{[^}]*aggCompact[^}]*\}\)/);
+  });
+
+  test('PerformancePage.svelte: percentage columns use pctFmtGrid, imported separately from the money alias', () => {
+    const src = readFileSync('src/lib/PerformancePage.svelte', 'utf8');
+    expect(src).toMatch(/import\s*\{\s*moneyFmtGrid\s+as\s+aggFmtGrid\s*\}\s*from\s*['"]\$lib\/data\/moneyFmt['"]/);
+    expect(src).toMatch(/import\s*\{[^}]*\bpctFmtGrid\b[^}]*\}\s*from\s*['"]\$lib\/format['"]/);
+  });
+});

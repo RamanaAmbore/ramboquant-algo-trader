@@ -1,173 +1,132 @@
-# Plan: Priority P&L sync fix + Country-code backlog Sprint 0/1
+# Plan: Navbar currency selector with exchange-rate conversion (scoped MVP)
 
 ## Context
 
-Two independent work items, sequenced priority-first per the operator's own framing.
+Operator wants a currency selector in the navbar, defaulting to Indian Rupee, letting the
+operator switch (e.g. to $) and have displayed monetary values convert using an exchange
+rate — explicitly framed as groundwork for the future ("this will help in future"), and
+the operator asked that this reuse/extend the country-code backlog work rather than build
+a disconnected system.
 
-**Priority item:** the operator flagged the daily 05:30 IST Kite Console Playwright
-screen-scraper (`scripts/kite_console_pnl_sync.py`) as broken for P&L/trades/ledger.
-Investigation confirmed it live on prod: the MTD marker
-(`task_markers.kite_console_pnl_sync_last_mtd_end_date`) has **never been written once**
-since the feature shipped on 2026-12-03 — every single daily run since has failed on at
-least one account/segment's tradebook scrape, so `ok_tradebook_ledger` has never been
-True for both accounts on the same day. Separately, the commodities `pnl` report type for
-both accounts is stuck 5-6 days behind (last `pull_range_end` 2026-12-03/04), because the
-2026-12-04 CSV-regeneration staggered-wait fix was deliberately scoped to
-"tradebook/ledger only" and never extended to `pnl`. Two confirmed, distinct root causes,
-both in the same file, neither a recurrence of an already-fixed incident. Dhan's sync is
-confirmed healthy (genuinely no new trades, not a defect) — out of scope.
+Investigation (read-only, this session) found the real scope is much larger than it looks,
+and operator decisions were made on both open questions before finalizing this plan:
 
-**Country-code backlog:** the operator asked to begin implementing
-`docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md` (a 10-sprint plan from a 2026-12-07 audit,
-scaffolding an ISO-2 country code at every exchange-selection point for a future
-multi-market extension). That document's own sequencing rule is explicit:
-"Immediately schedulable, zero dependencies: S0, S1, S8... After S1 is stable in prod for
-at least one full trading week: S2, then S3." S4/S5 are flagged HIGH risk (they touch the
-live market-hours gate) and must each be a separate, shadow-compared deploy outside market
-hours — they are explicitly not for this round. This plan therefore implements S0 (now
-resolved) and S1 (the canonical exchange registry) only, and defers S2-S9 to future,
-separately-scheduled rounds, exactly as the backlog document itself prescribes.
+- **₹ is scattered, not centralized.** `frontend/src/lib/format.js`'s shared formatters
+  (`priceFmt`, `aggFmt`/`pctFmt` — the same function object — `aggCompact`, `qtyFmt`) are
+  deliberately symbol-free AND unit-agnostic: `aggCompact` formats Volume/OI as well as
+  money, `pctFmt`/`aggFmt` are literally one function shared with every percentage display
+  in the app. **Converting currency cannot hook into these without corrupting non-money
+  displays.** Separately, ~55 frontend files hardcode a literal `₹` (inline template
+  concatenation, local wrapper functions, column header text), including six-plus
+  independently-written `_fmtInr`-style duplicate formatters (`NavTab.svelte`, two
+  `strategies` route files, `admin/history`, the investor portal) that each diverge in
+  formatting convention — not a single drop-in migration target.
+- **422 backend-generated strings bake in ₹ at generation time** — Telegram/ntfy/email
+  alerts, activity-log lines, AI market commentary. A frontend toggle structurally cannot
+  reach these. **Operator decision: accept as a known limitation** — these stay in ₹
+  regardless of the selected display currency, documented clearly, not fixed this round.
+- **No existing exchange-rate source.** The only live rate-shaped data in the app is a
+  tradable USDINR CDS futures tick (used for trading, never read as a conversion rate, and
+  covers only one pair). A new fetch+cache mechanism is needed.
+- **Operator decision: scoped MVP, not an app-wide pass.** Build the foundation (store,
+  rate fetch, money-specific formatters, navbar dropdown) and convert the highest-visibility
+  surfaces — NavStrip, MarketPulse Positions/Holdings grids, PerformancePage. The other ~50
+  files with hardcoded ₹ are explicit future-round work, not attempted now.
+- **Reuse/extend the country-code backlog, as the operator asked.** The currency selector
+  is keyed by the SAME ISO-2 country-code vocabulary the backlog plan already established
+  for `VisitorLog.country` and the future `BrokerAccount.country` (default `"IN"`) — a
+  small `COUNTRY_CURRENCY` map (`{"IN": {code:"INR", symbol:"₹"}, "US": {code:"USD",
+  symbol:"$"}}`) derives the currency from the selected country, rather than introducing a
+  separate, unrelated "currency" identity concept. This needs no hard dependency on the
+  backlog's own `backend/shared/exchanges.py` (not yet built — still pending `/impl` from
+  the previously-approved plan), but is written so that work can adopt/extend this same map
+  once Sprint 3 (country on the registry) lands, instead of the two staying disconnected.
 
-Three of S0/S1's open decisions were investigated fresh (read-only) this session, closing
-every blocker S1 needs:
-- **Spike 0.1 (OrderTicket Exchange Select):** confirmed DEAD. The actual Select was
-  deleted in commit `271713dde` ("remove exchange knob..."), but the `exchange`/
-  `exchangeOptions`/`onExchangeChange` props were left threaded into
-  `OrderKnobsRow.svelte` and several stale comments in `OrderTicket.svelte` still describe
-  a control that no longer exists. Exchange selection in practice now happens one level up,
-  through `SymbolPanel`'s own symbol search (`exchangeFilter`/`onPick`). Per the backlog's
-  own rule ("If dead: S9 becomes 'remove or wire'"), this plan removes the dead props/
-  callback and corrects the stale comments — a small, low-risk cleanup, not a new feature.
-  This is a Sprint 9 concern per the backlog's numbering, but it's small enough to fold into
-  this round as cleanup since the spike already fully resolved it.
-- **Decision #5 (`instruments.py`'s 5-exchange list):** confirmed STALE DRIFT, not an
-  intentional restriction (no comment/docstring/test anywhere marks it deliberate; the
-  function's own docstring says "across all relevant exchanges," language implying
-  comprehensiveness; the list was never touched when `BFO`/`NCO`/`BCD` were added elsewhere).
-  S1 widens it to the full registry.
-- **Decision #6 (`actions_preflight.py` omitting `BCD`):** confirmed STALE DRIFT — a real,
-  live safety gap. `_preflight_validate_lots()`'s own docstring says G1/G2 "applies
-  uniformly to every F&O exchange," but its local `_FO_EXCHANGES` tuple omits `BCD`, so a
-  BCD order currently skips the lot-multiple and fat-finger-cap safety checks every other
-  F&O exchange gets. S1 fixes this as part of the registry consolidation.
+## Design
 
-## Part 1 — Priority fix: Kite Console P&L sync reliability
+### Backend — rate fetch + cache
 
-**File:** `scripts/kite_console_pnl_sync.py`
+New module `backend/shared/helpers/fx_rates.py` (follows the existing
+`backend/shared/helpers/` convention): fetches a daily INR-based rate table from a free,
+no-API-key public FX endpoint, cached in-process with a 24h TTL plus a DB-backed fallback
+row (reuse the `settings` key-value table's existing convention — a single row keyed
+`fx_rates_cache`, storing the fetched table + timestamp as JSON — simpler than building a
+new table for display-only data). A cold/failed fetch falls back to the last cached value
+if younger than 7 days; beyond that, the endpoint returns `rate: null` and the frontend
+falls back to showing the raw INR value with a "rate unavailable" note rather than guessing.
+This is explicitly display-only, never a trading input — no safety-critical gating needed.
 
-1. **Root cause A — `navigate_to_reports()`'s retry/timeout mitigation is now
-   insufficient.** Its existing two-tier timeout (20s then 45s, 3 retries) was built for an
-   occasional expiry-day glitch; since the 2026-12-03 "daily MTD" change made tradebook
-   scraping run every weekday, the same long-lived browser page/context getting reused
-   across an account's whole run accumulates enough resource pressure that tradebook scrapes
-   now fail chronically (confirmed in prod logs on 7 of the last 7 days). Fix: give each
-   segment/report-type its own fresh page/context within an account's run, instead of
-   reusing one `page` object for the whole run. Add a telemetry log line distinguishing
-   "navigation timeout" from a genuine Kite-side `5xx` (confirmed one instance, ZJ ledger
-   2026-12-08, was a real upstream `503` — that case should fail fast and loud, not retry
-   into the same resource-pressure trap).
-2. **Root cause B — the `pnl` report type never got the 2026-12-04 staggered-wait fix.**
-   `KiteConsoleReportsPage.trigger_download()`'s `_CSV_EXPORT_STALENESS_WAIT_BASE_S`/`_CAP_S`
-   escalating wait (between confirmed-fresh render and the download click) was scoped to
-   "tradebook/ledger only" per that fix's own commit. Extend it to `pnl` too — same
-   mechanism, same constants, just widen the `report_type` check that gates it.
-3. Both fixes degrade one chunk only on failure (existing convention in this file — never
-   abort the rest of an account's run), per the file's own established invariants.
+New route: `GET /api/meta/fx-rates` → `{base: "INR", rates: {"USD": <rate>, ...}, as_of:
+<iso>}`. The fetched table naturally includes more than just USD (most free FX APIs return
+the full table) — store/expose all of it now, even though the frontend dropdown starts with
+only INR + USD selectable, so adding a third currency later is a frontend-only change.
 
-**Test requirement:** extend `backend/tests/test_kite_console_pnl_sync.py` — a test proving
-`trigger_download()`'s staggered wait now applies to `pnl` requests identically to
-tradebook/ledger, and a test for the fresh-page-per-segment behavior in
-`navigate_to_reports()` (mock the browser context, assert a new page/context is requested
-per segment rather than one reused object). Do not weaken the existing retry-count/backoff
-tests.
+### Frontend — currency store, money-specific formatters, navbar dropdown
 
-**Verification:** after merge, watch the next real 05:30 IST run — the marker should
-finally advance, and commodities-`pnl` staleness should start closing. This can't be
-fully proven in CI (it's a real Playwright-against-real-Kite-Console script, run standalone
-outside `ramboq_api`), so note this in the PR/commit as a "watch the next live run" item,
-matching how prior fixes to this same file were handled (see the 2026-12-04/2026-12-05
-CLAUDE.md entries for precedent).
+- **`frontend/src/lib/data/currencyStore.svelte.js`** (new) — reactive store, same
+  localStorage-persisted-writable pattern `includeHoldings`/`executionMode` already use in
+  `stores.js`. Holds `country` (ISO-2, default `"IN"`), derives `currency`/`symbol` from
+  the `COUNTRY_CURRENCY` map, and holds the fetched rate table (loaded once on app mount via
+  the new endpoint, refreshed every 24h).
+- **New money-specific formatters** (new file, e.g. `frontend/src/lib/data/moneyFmt.js` —
+  deliberately NOT added to `format.js`, since that module's existing exports are shared
+  with non-money contexts per the investigation finding): `moneyFmt(value)`/
+  `moneyCompact(value)` read the currency store reactively, convert via the cached rate, and
+  prepend the correct symbol — wrapping the SAME decimal-rule logic `aggFmt`/`aggCompact`
+  already encode (reuse, don't reimplement), just adding the conversion + symbol step on
+  top.
+- **Navbar dropdown** in `frontend/src/routes/(algo)/+layout.svelte` — mirrors the existing
+  execution-mode pill pattern exactly (trigger pill + caret, `use:portal`-ed listbox,
+  position from `getBoundingClientRect()`, Escape via the shared `layerStack.js`
+  `pushLayer`/`popLayer`, one consolidated render shared by the desktop/mobile trigger
+  elements — do not duplicate the portal, per that file's own documented historical bug).
+  Scope caveat, documented not fixed: this navbar lives only in the `(algo)` route group, so
+  `(public)` and the investor portal (`routes/investor/[token]/+page.svelte`, no shared
+  layout) won't get the selector or the conversion this round.
+- **ag-Grid gotcha, handled explicitly:** `valueFormatter` callbacks on money columns in
+  `pulseColumns.js`/`PerformancePage.svelte`'s grids don't re-run automatically when the
+  currency store changes (ag-Grid caches rendered cells outside Svelte's reactivity graph).
+  The currency-store's own change handler must call `gridApi.refreshCells({force: true})`
+  on every live grid instance when the selected currency changes.
 
-## Part 2 — Country-code backlog, Sprint 0 (closed) + Sprint 1
+### MVP migration scope (this round)
 
-**New module:** `backend/shared/exchanges.py` — canonical registry, one row per exchange
-(`NSE, BSE, NFO, CDS, MCX, BFO, NCO, BCD`), as a frozen dataclass `ExchangeSpec(code,
-segment, is_fo, is_commodity)` (no `country` field yet — that's Sprint 3, out of scope this
-round). Expose derived views:
-- `ALL_EXCHANGES` — replaces `orders_helpers.py:_EXCHANGES` and `instruments.py:_EXCHANGES`
-  (widened from 5 to 8 per the resolved drift finding above).
-- `FO_EXCHANGES` — replaces `orders_place.py:_FO_EXCHANGES` and
-  `actions_preflight.py:_FO_EXCHANGES` (the latter gains `BCD`, closing the safety gap).
-- `COMMODITY_EXCHANGES` — replaces `base.py:_MCX_EXCHANGES`.
+Convert the money-formatting call sites in: `PositionStrip.svelte`'s `fmtMoney` calls
+(NavStrip P/M/H pills), `pulseColumns.js`'s money columns (`day_pnl`, `model_day_pnl`,
+`pnl`, `inv_val`, `cur_val`, etc. — NOT `aggCompact`'s Volume/OI uses, which stay
+unconverted/unit-agnostic), and `PerformancePage.svelte`'s money columns.
 
-**Frontend/grammar copy mechanism:** generated artifact (the backlog doc's own
-recommendation, §4 Q7 — the command grammar in `agents.js` needs synchronous availability,
-ruling out a runtime fetch). A small backend script emits
-`frontend/src/lib/generated/exchanges.json` and the enum block in
-`backend/config/grammars/agent_grammar.yaml`. Wire a test that fails if either drifts from
-the registry (CI diff check, not a full pre-commit hook for this round — keep it simple).
+**Explicitly deferred to future rounds (documented in the plan, not silently dropped):**
+`OptionsPayoff.svelte`'s own local `fmtMoney`/`fmtSpot`, `NavBreakdown.svelte`, order-ticket
+surfaces, the six duplicate `_fmtInr` functions (`NavTab.svelte`, both `strategies` route
+files, `admin/history`, investor portal), chart tooltips (`EquityCurve.svelte`,
+`MultiPriceChart.svelte`), `LogPanel.svelte`'s raw inline `₹` literal, and
+`derivativesMath.js`'s OTM-distance strings. All continue showing ₹/INR regardless of the
+selected currency until a later round migrates them.
 
-**Consumers to switch:**
-- `backend/api/routes/orders_helpers.py:35`, `backend/api/routes/instruments.py:40`,
-  `backend/api/routes/orders_place.py:1104`, `backend/api/algo/actions_preflight.py:123`,
-  `backend/brokers/base.py:26` — replace each hardcoded tuple with a registry import.
-- `frontend/src/lib/command/grammars/agents.js:291`, `frontend/src/lib/SymbolPanel.svelte`
-  (exchange filter dropdown), `frontend/src/routes/(algo)/admin/settings/+page.svelte:309`
-  (`GATE_EXCHANGES`) — switch to the generated JSON.
-
-**Dead-plumbing cleanup (from the resolved Spike 0.1):**
-- `frontend/src/lib/order/OrderTicket.svelte` — remove the dead `exchange`/
-  `onExchangeChange`/`exchangeOptions`-as-props-to-OrderKnobsRow wiring at the
-  `<OrderKnobsRow>` call site (keep `_exchange`/`exchangeOptions`'s own derivation — that's
-  still live and load-bearing for submission payloads/market-hours checks, only the
-  dead-control plumbing goes). Correct the stale comments at `OrderKnobsRow.svelte:3,12-15`
-  and `OrderTicket.svelte:1015-1017`, `:2395-2403`, `:3874` that describe a Select which no
-  longer exists.
-- `frontend/src/lib/order/OrderKnobsRow.svelte` — remove the now-unused `exchange`/
-  `onExchangeChange`/`exchangeOptions` destructured props entirely (confirmed zero other
-  uses in the file via the spike's grep).
-
-**Acceptance criteria (per the backlog doc, adapted to this scope):**
-- Every hardcoded exchange tuple listed above is deleted and replaced by a registry import
-  or the generated artifact.
-- A unit test asserts the registry's `FO_EXCHANGES` equals the confirmed-correct 8-exchange
-  superset (documents the `BCD` fix).
-- A test asserts `ALL_EXCHANGES` is the 8-exchange superset (documents the `instruments.py`
-  widening).
-- With no `country` concept added yet, all existing order-placement, preflight, and
-  instrument-search tests pass unchanged except where the fix itself changes behavior
-  (the BCD preflight case) — that change gets its own explicit new test, not a silent
-  pass-through.
-- A generated-artifact drift test fails if `exchanges.json`/the grammar enum disagree with
-  the registry.
-
-**What this round explicitly does NOT do (deferred to future rounds, per the backlog
-document's own sequencing):** no `country` field anywhere (Sprint 3+), no segment-map
-consolidation (Sprint 2 — scheduled only after S1 has been stable in prod for a week, per
-the backlog's own rule), no `exchange_schedule`/`market_special_sessions` timezone columns
-(Sprint 4, HIGH risk, needs its own separate deploy), no `market_segments` namespacing
-(Sprint 5, HIGH risk), no holiday-cache country-keying (Sprint 6), no frontend
-timezone parameterization (Sprint 7), no broker-adapter country guard (Sprint 8 — could run
-parallel to S1 but is left for the next round to keep this one reviewable), no UI
-country-filtered exchange options (Sprint 9, beyond the dead-plumbing cleanup above).
+**Explicitly out of scope, permanently for now (operator-accepted limitation):** every
+backend-generated alert/log/AI-commentary string (422 occurrences) — these are rendered
+text generated server-side with ₹ baked in, and stay that way regardless of the frontend
+selector.
 
 ## Agents
 
-- **backend**: Priority fix (Part 1, both root causes in `kite_console_pnl_sync.py`) +
-  the `backend/shared/exchanges.py` registry and all backend consumer swaps (Part 2).
-- **frontend**: The generated-artifact consumer swaps (`agents.js`, `SymbolPanel.svelte`,
-  `admin/settings/+page.svelte`) + the dead-plumbing cleanup in `OrderTicket.svelte`/
-  `OrderKnobsRow.svelte`.
-- **backend-test**: Coverage for both parts per the "Test requirement"/"Acceptance
-  criteria" sections above.
-- **playwright**: A spec confirming the Exchange-filter dropdown in `SymbolPanel.svelte`
-  still shows its exact current option list after switching to the generated artifact (no
-  behavior change for a pure refactor), and confirming the `OrderTicket`/`OrderKnobsRow`
-  cleanup didn't remove anything a real user flow depends on.
-- **doc**: Update `docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md` to mark S0/S1 as
-  DONE (with the resolved decisions recorded), and add a dated CLAUDE.md entry for both the
-  P&L sync fix and the new exchange registry (following this file's own established
-  pattern for documenting a shared-SSOT consolidation).
+- **backend**: `backend/shared/helpers/fx_rates.py` (fetch + 2-tier cache) and the
+  `GET /api/meta/fx-rates` route.
+- **frontend**: `currencyStore.svelte.js`, the new money-specific formatter file, the
+  navbar dropdown in `(algo)/+layout.svelte`, and the MVP migration (`PositionStrip.svelte`,
+  `pulseColumns.js`'s money columns + the `refreshCells` wiring, `PerformancePage.svelte`'s
+  money columns).
+- **backend-test**: coverage for the fetch+cache (cold fetch, cached-hit, stale-fallback,
+  fetch-failure-with-no-cache) and the route.
+- **playwright**: a spec confirming (a) the navbar dropdown defaults to INR/₹, (b)
+  switching to USD converts the NavStrip pills and the Positions/Holdings grid money columns
+  using the mocked rate, (c) Volume/OI columns and percentage columns are UNCHANGED by the
+  switch (the exact corruption risk the investigation flagged), (d) switching back to INR
+  restores the original values exactly.
+- **doc**: a dated CLAUDE.md entry documenting the scoped MVP, the deferred-files list, and
+  the permanent backend-text limitation, so a future session doesn't assume "currency
+  conversion" already covers the whole app.
 
 ## Tests
 
@@ -178,18 +137,15 @@ country-filtered exchange options (Sprint 9, beyond the dead-plumbing cleanup ab
 ## Commit message
 
 ```
-fix(pnl-sync): resolve chronic MTD marker stall — resource-pressure tradebook timeout + missing pnl staggered-wait
-feat(exchanges): canonical exchange registry (Sprint 0+1 of the country-code backlog), fixes BCD preflight safety gap + instruments.py drift, removes dead OrderTicket exchange-select plumbing
+feat(currency): navbar currency selector (default INR) with exchange-rate conversion for NavStrip, Pulse Positions/Holdings, PerformancePage
 ```
 
 ## Done when
 
-- The next live 05:30 IST Kite Console sync run advances
-  `task_markers.kite_console_pnl_sync_last_mtd_end_date` for the first time since
-  2026-12-03 (verify via a direct prod DB check the morning after deploy).
-- Every hardcoded exchange-set/tuple in the files listed under Part 2 is gone, replaced by
-  the registry or generated artifact, with no behavior change for any existing test except
-  the two explicitly-intended fixes (BCD in preflight, widened `instruments.py`).
+- Navbar shows a currency dropdown defaulting to INR/₹, switchable to USD/$.
+- NavStrip, MarketPulse Positions/Holdings grid money columns, and PerformancePage's money
+  columns convert correctly and reversibly; Volume/OI/percentage columns are provably
+  unaffected.
+- The deferred-files list and the backend-text limitation are documented in CLAUDE.md, not
+  silently left unexplained.
 - pytest, svelte-check, and playwright all green.
-- `docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md` reflects S0/S1 as done, with S2-S9
-  explicitly still pending future, separately-scheduled rounds.

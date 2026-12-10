@@ -8,7 +8,7 @@
   import { onMount, onDestroy, untrack } from 'svelte';
   import { executionMode, marketOpenStore } from '$lib/stores';
   import { get } from 'svelte/store';
-  import { aggCompact } from '$lib/format';
+  import { moneyCompact } from '$lib/data/moneyFmt';
   import { getInstrument, loadInstruments, findNearestFuture } from '$lib/data/instruments';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { cachedDelete } from '$lib/data/persistentCache';
@@ -739,15 +739,21 @@
   const marginTotal = $derived(portfolioAggregates.marginTotal);
 
   function fmtMoney(/** @type {number|null} */ v) {
-    // Explicit null guard (real-money fix, 2026-09): aggCompact(null)
+    // Explicit null guard (real-money fix, 2026-09): moneyCompact(null)
     // already renders '—' — `isFinite(null)` is true (Number(null)===0)
     // so the old `!isFinite(v)` check silently skipped past null and
     // relied on that accidental fallthrough. Made explicit so genuinely-
     // unknown (no poll landed yet) never risks rendering '0' if either
     // helper's null handling ever changes independently.
+    //
+    // Currency selector (navbar) — moneyCompact wraps aggCompact's own
+    // magnitude/K-L-C rules with the selected display currency's
+    // conversion + symbol (₹ default, $ when switched). See
+    // $lib/data/moneyFmt.js's doc comment for the null-rate marker
+    // ('*') and sign-placement convention.
     if (v == null) return '—';
     if (!isFinite(v)) return '0';
-    return aggCompact(v);
+    return moneyCompact(v);
   }
 
   // Drive the flash helper off poll-cycle completions ONLY (the

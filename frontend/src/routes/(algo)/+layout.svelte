@@ -37,6 +37,7 @@
   import { pollOrderFillWatch } from '$lib/data/orderFillPoller.js';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
   import { brokerChipState } from '$lib/data/brokerHealthState.js';
+  import { currencyStore, COUNTRY_CURRENCY } from '$lib/data/currencyStore.svelte.js';
 
   const { children } = $props();
 
@@ -614,6 +615,58 @@
     modeOpen = true;
   }
 
+  // ── Currency selector combobox ───────────────────────────────────────
+  // Sibling control mirroring the execution-mode combobox above exactly
+  // (trigger pill + caret, use:portal-ed listbox, position from
+  // getBoundingClientRect(), Escape via the shared layerStack
+  // coordinator, one consolidated dropdown render shared by the
+  // desktop/mobile triggers) — see that block's own comments for the
+  // rationale (CLAUDE.md documents a historical duplicate-portal bug
+  // from rendering this kind of dropdown twice; don't reintroduce it).
+  /** @type {boolean} */
+  let currencyOpen        = $state(false);
+  /** @type {{ top: number, right: number } | null} */
+  let currencyDropdownPos = $state(null);
+  /** @type {HTMLButtonElement | null} */
+  let _currencyTriggerEl       = $state(null);
+  /** @type {HTMLButtonElement | null} */
+  let _currencyTriggerElMobile = $state(null);
+
+  /** @type {string | null} */
+  let _currencyLayerId = null;
+  $effect(() => {
+    if (currencyOpen) {
+      _currencyLayerId = pushLayer(() => { currencyOpen = false; });
+    } else if (_currencyLayerId) {
+      popLayer(_currencyLayerId);
+      _currencyLayerId = null;
+    }
+  });
+
+  /** Open the currency dropdown and compute its fixed position from the trigger rect. */
+  function openCurrencyDropdown(/** @type {HTMLButtonElement | null} */ triggerEl) {
+    if (currencyOpen) { currencyOpen = false; return; }
+    if (triggerEl) {
+      const r = triggerEl.getBoundingClientRect();
+      currencyDropdownPos = {
+        top: r.bottom + 4,
+        right: window.innerWidth - r.right,
+      };
+    }
+    currencyOpen = true;
+  }
+
+  /** The ISO-2 country codes offered in the dropdown, in display order. */
+  function _selectableCountries() {
+    return Object.keys(COUNTRY_CURRENCY);
+  }
+
+  /** Pick a country from the dropdown and close it. */
+  function pickCountry(/** @type {string} */ country) {
+    currencyStore.setCountry(country);
+    currencyOpen = false;
+  }
+
   // Mode colors — keep aligned with the .mode-pill-* CSS in
   // LogPanel.svelte and the .algo-mode-* badges below. SIM and REPLAY
   // both use green (#4ade80) — CLAUDE.md spec: "SIM/REPLAY green".
@@ -1076,6 +1129,11 @@
     // so the RefreshButton "market closed" popup fires correctly on
     // Indian-market holidays where weekday+time alone says "open".
     startMarketStatusPoller();
+    // Navbar currency selector (scoped MVP) — one-shot fetch of
+    // /api/meta/fx-rates + 24h visibility-aware refresh. No cap gate:
+    // available to anonymous/demo sessions too. Idempotent singleton,
+    // same convention as the pollers above.
+    currencyStore.init();
     // RBAC bootstrap — populates `userRole` + `userCaps` stores from
     // /api/auth/whoami. Idempotent across remounts (the bootstrap
     // function itself short-circuits on second call). Fires before
@@ -1450,6 +1508,33 @@
           </div>
         {/if}
 
+        <!-- ── Currency selector chip + dropdown ─────────────────────
+             Sibling control to the execution-mode combobox above,
+             using the identical mechanism (trigger pill + caret,
+             use:portal-ed listbox, position from
+             getBoundingClientRect(), Escape via layerStack). Default
+             shows ₹ INR; picking $ USD converts NavStrip + the
+             MarketPulse/PerformancePage money grid columns (see
+             moneyFmt.js / the aggFmtGrid-aliasing swap in those files).
+             No cap gate — available to every session, including
+             anonymous/demo. -->
+        <div class="currency-combo-wrap">
+          <button class="currency-trigger"
+                  bind:this={_currencyTriggerEl}
+                  onclick={() => openCurrencyDropdown(_currencyTriggerEl)}
+                  aria-haspopup="listbox"
+                  aria-expanded={currencyOpen}
+                  title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
+            {currencyStore.symbol} {currencyStore.currency}
+            <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+              <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                    stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <!-- Dropdown itself renders ONCE, consolidated below — same
+               rationale as the mode dropdown's own comment. -->
+        </div>
+
         <!-- ── Persistence refresh-cycle chip (slice AK) ─────────────
              Visible only when admin AND mode is non-default (soft/hard).
              Operator's reminder that they're skipping cache+DB — clicking
@@ -1586,6 +1671,24 @@
           </div>
         {/if}
 
+        <!-- Mobile currency chip — same chip-as-combobox pattern as desktop
+             (see the comment at the desktop render site above). -->
+        <div class="currency-combo-wrap">
+          <button class="currency-trigger"
+                  bind:this={_currencyTriggerElMobile}
+                  onclick={() => openCurrencyDropdown(_currencyTriggerElMobile)}
+                  aria-haspopup="listbox"
+                  aria-expanded={currencyOpen}
+                  title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
+            {currencyStore.symbol} {currencyStore.currency}
+            <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+              <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                    stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <!-- Dropdown itself renders ONCE, consolidated below. -->
+        </div>
+
         <!-- ── Mode dropdown — single consolidated render path ───────
              Both the desktop and mobile trigger buttons above call the
              SAME openModeDropdown(), writing the SAME modeOpen /
@@ -1632,6 +1735,29 @@
                         role="option" aria-selected={$executionMode === m}
                         onclick={() => pickMode(m)}>
                   {m.toUpperCase()}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+
+        <!-- ── Currency dropdown — single consolidated render path ───
+             Same rationale as the mode dropdown immediately above: both
+             the desktop and mobile trigger buttons call the SAME
+             openCurrencyDropdown(), writing the SAME currencyOpen /
+             currencyDropdownPos state, so it renders once here rather
+             than duplicated inside both responsive sections. -->
+        {#if currencyOpen && currencyDropdownPos}
+          <div class="currency-combo-overlay" use:portal role="presentation"
+               onclick={() => { currencyOpen = false; }}></div>
+          <ul class="currency-combo-dropdown" use:portal role="listbox"
+              style="top:{currencyDropdownPos.top}px; right:{currencyDropdownPos.right}px">
+            {#each _selectableCountries() as c}
+              <li>
+                <button class="currency-combo-item {currencyStore.country === c ? 'currency-combo-item-active' : ''}"
+                        role="option" aria-selected={currencyStore.country === c}
+                        onclick={() => pickCountry(c)}>
+                  {COUNTRY_CURRENCY[c].symbol} {COUNTRY_CURRENCY[c].code}
                 </button>
               </li>
             {/each}
@@ -3097,6 +3223,91 @@
     border-radius: 4px;
     white-space: nowrap;
     z-index: 61;
+  }
+
+  /* ── Currency selector combobox ───────────────────────────────────────
+     Sibling control to the execution-mode combobox above, same
+     structural shape (wrap / trigger / overlay / dropdown / item) but
+     deliberately its own class names + its own, simpler pill style —
+     no per-mode `data-mode` colour variants and no `.algo-mode-badge::
+     before` pulsing status dot (that dot signals live/paper/etc.
+     engine state; a currency pick has no comparable "status" to
+     pulse). Modelled on `.broker-chip`'s plain pill shape instead. */
+  .currency-combo-wrap {
+    position: relative;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-end;
+    margin-right: 0.3rem;
+    flex-shrink: 0;
+  }
+  .currency-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    height: 1.4rem;
+    padding: 0 0.55rem;
+    border-radius: 9999px;
+    font-family: var(--font-numeric);
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--c-info);
+    background: rgba(125, 211, 252, 0.10);
+    border: 1.5px solid var(--c-info);
+    cursor: pointer;
+    white-space: nowrap;
+    outline: none;
+    transition: filter 0.08s;
+  }
+  .currency-trigger:hover  { filter: brightness(1.2); }
+  .currency-trigger:active { filter: brightness(0.85); }
+  .currency-combo-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-command) + 100);
+  }
+  .currency-combo-dropdown {
+    position: fixed;
+    z-index: calc(var(--z-command) + 101);
+    background: var(--algo-bg-elev1);
+    border: 1px solid rgba(251, 191, 36, 0.25);
+    border-radius: 6px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+    list-style: none;
+    margin: 0;
+    padding: 0.2rem 0;
+    min-width: 6rem;
+  }
+  .currency-combo-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 0.28rem 0.65rem;
+    font-family: var(--font-numeric);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--c-info);
+    background: transparent;
+    border: none;
+    border-left: 2px solid transparent;
+    box-sizing: border-box;
+    cursor: pointer;
+    transition: background-color 0.06s, border-color 0.06s;
+    outline: none;
+  }
+  .currency-combo-item:hover {
+    background: rgba(251,191,36,0.15);
+    border-left-color: var(--c-action);
+  }
+  .currency-combo-item-active {
+    font-weight: 800;
+  }
+  .currency-combo-item-active::before {
+    content: '✓';
+    color: var(--c-long);
+    margin-right: 0.3rem;
   }
 
   /* ── Broker connectivity chip (slice AX) ─────────────────────────

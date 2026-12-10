@@ -43,6 +43,7 @@ from backend.api.routes.algo import algo_ws_handler
 from backend.api.routes.auth import AuthController
 from backend.api.routes.config import ConfigController
 from backend.api.routes.contact import ContactController
+from backend.api.routes.meta import MetaController
 from backend.api.routes.funds import FundsController
 from backend.api.routes.holdings import HoldingsController
 from backend.api.routes.market import MarketController
@@ -216,6 +217,7 @@ _route_handlers = [
     QuoteController,
     SparklineController,
     ContactController,
+    MetaController,
     ConfigController,
     SettingsController,
     AlertsController,

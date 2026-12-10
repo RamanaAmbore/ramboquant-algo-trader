@@ -313,6 +313,16 @@ export const fetchWhoami = () => _get('/auth/whoami', { auth: _hasToken() });
  *  the live firm NAV without signing in. Backend caches at 30 s. */
 export const fetchFirmNavPublic = () => _get('/auth/firm-nav', { auth: false });
 
+/** GET /api/meta/fx-rates — INR-based exchange rate table for the
+ *  navbar currency selector (`currencyStore.svelte.js`). Display-only,
+ *  never a trading input. No auth required — the selector itself has
+ *  no capability gate, so an anonymous/demo session can switch
+ *  currencies too. `{ base: "INR", rates: {"USD": <rate>, ...} | null,
+ *  as_of: <iso> | null }` — `rates: null` means a genuine fetch failure
+ *  with no fresh cache on the backend side; callers must handle that
+ *  gracefully (see currencyStore's own `convertFromInr`). */
+export const fetchFxRates = () => _get('/meta/fx-rates', { auth: false });
+
 /** POST /api/auth/impersonate/{username} — start a support session as
  *  the target user. Returns a LoginResponse-shaped object with a fresh
  *  30-min JWT carrying imp_by=actor. Caller should hand the response

@@ -855,6 +855,15 @@ _OWNED_OUTSIDE_SEEDS_PREFIXES = (
     # — pruning on every restart would defeat the entire point of a
     # restart-safety marker.
     "task_markers.",
+    # fx_rates.cache — the navbar-currency-selector DB-backed FX rate
+    # cache (2026-12, backend/shared/helpers/fx_rates.py). Not a seeded,
+    # operator-facing tunable; written directly by fx_rates.py whenever a
+    # live fetch succeeds. Must survive _prune_retired_keys for the same
+    # restart-safety reason as task_markers.* — this row's whole purpose
+    # is to let a freshly restarted process serve a recent rate table
+    # without a live fetch; pruning it on every restart would defeat
+    # that.
+    "fx_rates.",
 )
 
 

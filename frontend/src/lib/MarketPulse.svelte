@@ -84,7 +84,20 @@
   import CardHeader from '$lib/CardHeader.svelte';
   import { createPerformanceSocket } from '$lib/ws';
   import { lastRefreshAt, formatDualTz, logTimeIst } from '$lib/stores';
-  import { priceFmt, pctFmt, aggCompact, aggFmtGrid, pctFmtGrid, qtyFmt, directional, fmtPctScaled } from '$lib/format';
+  import { priceFmt, pctFmt, aggCompact, pctFmtGrid, qtyFmt, directional, fmtPctScaled } from '$lib/format';
+  // Currency selector (navbar) — every usage of `aggFmtGrid` in this file
+  // is on a genuinely money-valued column (day_pnl/pnl/model_day_pnl/
+  // inv_val/cur_val/cash/margin/etc., inc. the fields passed via
+  // mkRightColDefs/mkPosSummaryCols/mkHoldSummaryCols/mkThetaCol/
+  // mkFundsCols); Volume/OI columns use the separately-imported
+  // `aggCompact` (mkVolCol/mkOiCol) and percentage columns use
+  // `pctFmtGrid` — neither is touched. Aliasing the import, rather than
+  // renaming every call site, means pulseColumns.js's `{ ..., aggFmtGrid,
+  // ... }` shorthand-property forwarding into its mk*Cols factories
+  // (which destructure a parameter literally named `aggFmtGrid`) keeps
+  // working unchanged. See $lib/data/moneyFmt.js's doc comment.
+  import { moneyFmtGrid as aggFmtGrid } from '$lib/data/moneyFmt';
+  import { currencyStore } from '$lib/data/currencyStore.svelte.js';
   import { acctColor, leadAccount } from '$lib/account';
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import MultiSelect from '$lib/MultiSelect.svelte';
@@ -2413,6 +2426,25 @@
     if (gridHoldingsReady  && gridHoldings  && showHoldings)           gridHoldings.refreshCells({ columns: ['sparkline'], force: true });
     if (gridWinReady       && gridWin       && showWinners)            gridWin.refreshCells({ columns: ['sparkline'], force: true });
     if (gridLoseReady      && gridLose      && showLosers)             gridLose.refreshCells({ columns: ['sparkline'], force: true });
+  });
+
+  // Currency switch (navbar selector) — ag-Grid caches rendered cell
+  // output outside Svelte's reactivity graph, so a money column's
+  // valueFormatter (aliased to moneyFmtGrid above) never re-runs on its
+  // own when the operator switches currency. Mirrors the sparklines
+  // effect immediately above: read currencyStore.version to establish
+  // the dependency, then force every grid's cells to repaint. Full-grid
+  // (no `columns` filter) since money columns span many column ids
+  // across these 6 grids and a currency switch is a rare, deliberate
+  // action — not a per-tick hot path.
+  $effect(() => {
+    currencyStore.version;
+    if (gridPinnedReady    && gridPinned)    gridPinned.refreshCells({ force: true });
+    if (gridWatchReady     && gridWatch)     gridWatch.refreshCells({ force: true });
+    if (gridPositionsReady && gridPositions) gridPositions.refreshCells({ force: true });
+    if (gridHoldingsReady  && gridHoldings)  gridHoldings.refreshCells({ force: true });
+    if (gridWinReady       && gridWin)       gridWin.refreshCells({ force: true });
+    if (gridLoseReady      && gridLose)      gridLose.refreshCells({ force: true });
   });
 
   // Refresh both the LTP column and sparkline tail whenever the SSE

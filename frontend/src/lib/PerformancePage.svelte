@@ -74,7 +74,17 @@
   import { getInstrument, loadInstruments } from '$lib/data/instruments';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
   import { page } from '$app/state';
-  import { priceFmt, pctFmt, aggFmtGrid, pctFmtGrid } from '$lib/format';
+  import { priceFmt, pctFmt, pctFmtGrid } from '$lib/format';
+  // Currency selector (navbar) — every usage of `aggFmtGrid` in this
+  // file is on a genuinely money-valued column (Day P&L/P&L/Value/
+  // Invested/margins/cash/NAV breakdown/etc.); percentage columns use
+  // the separately-imported `pctFmtGrid`, untouched. Aliasing the
+  // import, rather than renaming every call site, keeps every inline
+  // `valueFormatter: aggFmtGrid` and every `{ ..., aggFmtGrid, ... }`
+  // shorthand forwarded into pulseColumns.js's mk*Cols factories working
+  // unchanged. See $lib/data/moneyFmt.js's doc comment.
+  import { moneyFmtGrid as aggFmtGrid } from '$lib/data/moneyFmt';
+  import { currencyStore } from '$lib/data/currencyStore.svelte.js';
   import NavCard from '$lib/NavCard.svelte';
   import AlgoTabs from '$lib/AlgoTabs.svelte';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
@@ -217,6 +227,23 @@
     for (const g of [holdingsAllGrid, positionsAllGrid,
                      holdingsSummaryGrid, positionsSummaryGrid]) {
       if (g) try { g.refreshCells({ columns: cols, force: true }); } catch (_) { /* grid not ready */ }
+    }
+  });
+
+  // Currency switch (navbar selector) — ag-Grid caches rendered cell
+  // output outside Svelte's reactivity graph, so a money column's
+  // valueFormatter (aliased to moneyFmtGrid above) needs the same
+  // explicit refreshCells pass as the symbol-format cache effect
+  // immediately above. No `columns` filter — money columns span many
+  // column ids across these grids and a currency switch is a rare,
+  // deliberate action, not a per-tick hot path.
+  $effect(() => {
+    /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
+    currencyStore.version;
+    for (const g of [holdingsAllGrid, positionsAllGrid,
+                     holdingsSummaryGrid, positionsSummaryGrid,
+                     fundsGrid, navGrid, histPnlGrid]) {
+      if (g) try { g.refreshCells({ force: true }); } catch (_) { /* grid not ready */ }
     }
   });
 

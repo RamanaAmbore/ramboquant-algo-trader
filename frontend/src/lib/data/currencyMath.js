@@ -1,0 +1,89 @@
+/**
+ * currencyMath.js — pure, rune-free currency conversion helpers shared by
+ * `currencyStore.svelte.js` (the reactive navbar currency-selector
+ * singleton) and this module's own direct Vitest coverage.
+ *
+ * Split out of currencyStore.svelte.js deliberately: that file has
+ * top-level `$state(...)` calls, so nothing can be imported from it
+ * directly in this project's Vitest harness — there is no Svelte
+ * compiler plugin wired into vitest.config.js (`environment: 'node'`,
+ * no `@sveltejs/vite-plugin-svelte`). This is a pre-existing, documented
+ * constraint (see marketDataStoresMeta.test.js / portfolioStore.test.js's
+ * own doc comments: ".svelte.js [...] cannot be imported directly into
+ * Vitest (no Svelte compiler)"). Keeping the pure math here, with zero
+ * rune usage, makes it directly unit-testable; currencyStore.svelte.js
+ * imports and wraps it, and re-exports `COUNTRY_CURRENCY` so a consumer
+ * importing from currencyStore.svelte.js (the documented public entry
+ * point) sees the exact same map.
+ *
+ * Reuses the country-code vocabulary already established for the
+ * country-code backlog plan (`VisitorLog.country` / future
+ * `BrokerAccount.country`, default "IN") rather than introducing a
+ * separate "currency" identity concept.
+ */
+
+/** Default / fallback ISO-2 country when none is persisted or the
+ *  persisted value is unrecognised. */
+export const DEFAULT_COUNTRY = 'IN';
+
+/**
+ * ISO-2 country -> displayed currency. Small on purpose — the navbar
+ * dropdown only offers these two this round; a third currency is a
+ * frontend-only addition (add a row here + a dropdown option in
+ * `(algo)/+layout.svelte`).
+ */
+export const COUNTRY_CURRENCY = {
+  IN: { code: 'INR', symbol: '₹' },
+  US: { code: 'USD', symbol: '$' },
+};
+
+/**
+ * @param {unknown} v
+ * @returns {boolean} true when `v` is a recognised ISO-2 key of COUNTRY_CURRENCY
+ */
+export function isValidCountry(v) {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(COUNTRY_CURRENCY, v);
+}
+
+/**
+ * @param {string} country
+ * @returns {{code: string, symbol: string}} the currency for `country`,
+ *   falling back to DEFAULT_COUNTRY's currency for an unrecognised code
+ */
+export function currencyForCountry(country) {
+  return COUNTRY_CURRENCY[country] ?? COUNTRY_CURRENCY[DEFAULT_COUNTRY];
+}
+
+/**
+ * Pure conversion core (no runes, no store reads) — the single place the
+ * INR -> selected-currency math lives.
+ *
+ * - Returns the SAME number unconverted when `country` is the default
+ *   ('IN') — INR values are never "converted" to themselves.
+ * - Returns `null` — never a silent INR fallback — when `country` is a
+ *   genuinely-switched, non-default currency with no resolvable rate in
+ *   `rates`. The caller (a formatter) decides how to render that: show
+ *   the raw INR value with an explicit "rate unavailable" marker, never
+ *   guess at a number.
+ * - Returns `null` for a null/undefined/non-finite `valueInInr` — there
+ *   is nothing to convert.
+ *
+ * Direction: `GET /api/meta/fx-rates` returns rates shaped as
+ * "1 INR = X <code>" (`{base: "INR", rates: {"USD": <rate>, ...}}`), so
+ * converting FROM INR TO the selected currency multiplies by the cached
+ * rate for that currency's code.
+ *
+ * @param {number|null|undefined} valueInInr
+ * @param {string} country - ISO-2 country code (selected display country)
+ * @param {Record<string, number>|null|undefined} rates - `{code: rate}` table from the fx-rates endpoint
+ * @returns {number|null}
+ */
+export function convertFromInrPure(valueInInr, country, rates) {
+  if (valueInInr == null || !Number.isFinite(Number(valueInInr))) return null;
+  const n = Number(valueInInr);
+  if (country === DEFAULT_COUNTRY) return n;
+  const code = currencyForCountry(country).code;
+  const rate = rates?.[code];
+  if (rate == null || !Number.isFinite(Number(rate))) return null;
+  return n * Number(rate);
+}
