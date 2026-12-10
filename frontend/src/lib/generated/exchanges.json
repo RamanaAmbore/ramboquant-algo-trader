@@ -1,0 +1,24 @@
+{
+  "all_exchanges": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD",
+    "MCX",
+    "NCO"
+  ],
+  "fo_exchanges": [
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD",
+    "MCX",
+    "NCO"
+  ],
+  "commodity_exchanges": [
+    "MCX",
+    "NCO"
+  ]
+}

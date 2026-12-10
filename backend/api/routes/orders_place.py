@@ -21,6 +21,7 @@ from litestar.exceptions import HTTPException
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
+from backend.shared.exchanges import FO_EXCHANGES
 
 logger = get_logger(__name__)
 
@@ -1101,7 +1102,10 @@ async def _opp_retry_halt_deferred_tp_arms_once() -> int:
 
 # ── Ticket order handler ──────────────────────────────────────────────────────
 
-_FO_EXCHANGES = ("NFO", "MCX", "CDS", "BFO", "BCD", "NCO")
+# 2026-12-09: sourced from the canonical registry (backend/shared/exchanges.py)
+# — unchanged in content (already included BCD, unlike actions_preflight.py's
+# own copy of this same tuple — see that module's own import for the fix).
+_FO_EXCHANGES = FO_EXCHANGES
 
 
 def _validate_ticket_mode(data, request) -> None:

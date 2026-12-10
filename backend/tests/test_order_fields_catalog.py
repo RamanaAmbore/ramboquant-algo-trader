@@ -176,6 +176,13 @@ class TestRefResolver:
 # this golden fixture, matching their removal from agent_grammar.yaml's
 # place_order params_schema — the template-attach pipeline they fed was
 # deleted in the prior sub-sprint (T3.1). Deliberate, not loosened.
+#
+# 2026-12-09 amendment (Sprint 0+1 of the country-code backlog, canonical
+# exchange registry `backend/shared/exchanges.py`): `exchange.enum` widened
+# from the stale 5-exchange literal to the full 8-exchange registry (adds
+# BFO/BCD/NCO) — confirmed STALE DRIFT, not an intentional restriction; see
+# `backend/shared/exchanges.py`'s own docstring and
+# `backend/tests/test_exchanges_registry.py`. Deliberate, not loosened.
 _PRE_PHASE2_PLACE_ORDER_PARAMS_SCHEMA = {
     "account": {
         "type": "string", "required": True, "token_ref_ok": True,
@@ -186,7 +193,8 @@ _PRE_PHASE2_PLACE_ORDER_PARAMS_SCHEMA = {
         "description": "Tradingsymbol, e.g. NIFTY26APR22500CE or RELIANCE.",
     },
     "exchange": {
-        "type": "enum", "enum": ["NSE", "BSE", "NFO", "CDS", "MCX"],
+        "type": "enum",
+        "enum": ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCO"],
         "required": False, "default": "NFO",
         "description": "Exchange segment to route the order to. Defaults to NFO (F&O); use MCX for commodities, CDS for currency derivatives.",
     },

@@ -18,12 +18,18 @@ from backend.brokers.capabilities import (
     BrokerCapabilities,
     capabilities_for_broker_id,
 )
+from backend.shared.exchanges import COMMODITY_EXCHANGES
 
 _logger = logging.getLogger(__name__)
 
 # MCX and NCO exchanges require quantity in LOTS on every broker that follows
 # the exchange convention. This is an exchange rule, not a broker rule.
-_MCX_EXCHANGES = frozenset({"MCX", "NCO"})
+# 2026-12-09: sourced from the canonical registry (backend/shared/exchanges.py)
+# instead of a locally hand-maintained literal — content unchanged
+# (`{"MCX", "NCO"}`); `backend/shared/exchanges.py` is a zero-import leaf
+# (same convention as `backend/shared/helpers/backoff.py`), so this import is
+# safe for both `ramboq_conn` and `ramboq_api`, which both load this module.
+_MCX_EXCHANGES = frozenset(COMMODITY_EXCHANGES)
 
 
 class InstrumentsCacheMissError(ValueError):

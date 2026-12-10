@@ -6,6 +6,7 @@ Extracted from actions.py — all `_preflight_*` helpers, `run_preflight`,
 """
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import FO_EXCHANGES
 
 logger = get_logger(__name__)
 
@@ -120,8 +121,13 @@ async def _preflight_validate_lots(
     also report QTY_FREEZE which must be surfaced alongside.
     """
     blockers: list[dict] = []
-    _FO_EXCHANGES = ("NFO", "MCX", "NCO", "CDS", "BFO")
-    if exchange not in _FO_EXCHANGES or qty <= 0 or not symbol:
+    # 2026-12-09 fix: sourced from the canonical registry
+    # (backend/shared/exchanges.py) instead of a locally hand-maintained
+    # literal — the local copy had drifted and OMITTED "BCD", so a BCD
+    # order skipped G1/G2 entirely despite this function's own docstring
+    # claiming G1 "applies uniformly to every F&O exchange." See that
+    # module's own docstring for the full drift history.
+    if exchange not in FO_EXCHANGES or qty <= 0 or not symbol:
         return blockers, False
 
     try:

@@ -289,6 +289,21 @@ total', 'TOTAL')` history bucket (leaf 2, written once per tick by
 `agent_engine._update_portfolio_theo_total_history`). See
 `backend/tests/test_loss_positions_total_theoretical_redesign.py`.
 
+Amendment (2026-12-09, Sprint 0+1 of the country-code backlog — canonical
+exchange registry, `backend/shared/exchanges.py`): the `exchange` enum
+inside `place_order`/`order`/`close_position`'s own `params_schema` was
+widened from the stale 5-exchange literal (`NSE, BSE, NFO, CDS, MCX`) to
+the full 8-exchange registry (adds `BFO, BCD, NCO`), mirrored here at the
+same three list positions (indices 122/123/129 at the time of this
+amendment). Regenerated mechanically via `scripts/generate_exchange_
+artifacts.py` (writes the YAML) plus a one-off script updating only these
+three `enum` arrays in this baseline file — never a full baseline
+regeneration from a live dump, per this file's own "never regenerated
+from the live module" design. `expiry_auto_close`'s own separate, narrower
+`[NFO, MCX]` enum (ExpiryEngine's two supported exchanges, a different
+concept) is deliberately untouched. See `backend/tests/test_exchange_
+artifacts_drift.py` and `backend/tests/test_exchanges_registry.py`.
+
 Perf: no DB / network calls, pure in-memory comparison.
 Reuse: shares the same SYSTEM_TOKENS / LOG_TAG_TOKENS module attributes
 every other grammar test and `seed_grammar_tokens()` read.

@@ -1,0 +1,277 @@
+"""
+Canonical exchange registry (`backend/shared/exchanges.py`) — Sprint 0+1 of
+`docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md`.
+
+Pins:
+  - `ALL_EXCHANGES` is the full 8-exchange superset (documents the
+    `instruments.py` widening from 5 to 8).
+  - `FO_EXCHANGES` is the confirmed 6-exchange UNION of the two pre-existing
+    `_FO_EXCHANGES` tuples (`orders_place.py` + `actions_preflight.py`),
+    INCLUDING "BCD" (documents the `actions_preflight.py` safety-gap fix) —
+    a STRICT SUBSET of `ALL_EXCHANGES`, not the full 8 (NSE/BSE are equity
+    cash, not F&O).
+  - `COMMODITY_EXCHANGES` matches the pre-existing `base.py:_MCX_EXCHANGES`.
+  - `segment`/`is_fo`/`is_commodity` agree with
+    `agent_engine.py:_EXCHANGE_TO_SEGMENT` for every code it maps, and with
+    the pre-existing consumer constants this registry replaces.
+  - Every consumer (`orders_helpers.py`, `instruments.py`, `orders_place.py`,
+    `actions_preflight.py`, `base.py`) is wired to the registry, not a
+    re-hardcoded literal.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from backend.shared.exchanges import (
+    ALL_EXCHANGES,
+    COMMODITY_EXCHANGES,
+    EXCHANGES,
+    ExchangeSpec,
+    FO_EXCHANGES,
+    segment_for_exchange,
+)
+
+# The confirmed-correct 8-exchange superset — hand-verified against the
+# pre-existing, already-correct `orders_helpers.py:_EXCHANGES` set.
+_EXPECTED_ALL = {"NSE", "BSE", "NFO", "CDS", "MCX", "BFO", "NCO", "BCD"}
+
+# The confirmed UNION of the two pre-existing `_FO_EXCHANGES` tuples:
+#   orders_place.py:      ("NFO", "MCX", "CDS", "BFO", "BCD", "NCO")
+#   actions_preflight.py: ("NFO", "MCX", "NCO", "CDS", "BFO")        <- missing BCD
+# Union == {"NFO", "MCX", "CDS", "BFO", "BCD", "NCO"} — six exchanges, a
+# STRICT SUBSET of _EXPECTED_ALL (excludes NSE, BSE).
+_EXPECTED_FO = {"NFO", "MCX", "CDS", "BFO", "BCD", "NCO"}
+
+_EXPECTED_COMMODITY = {"MCX", "NCO"}
+
+
+class TestAllExchanges:
+    def test_all_exchanges_is_the_8_exchange_superset(self):
+        """Documents the `instruments.py` widening from its old 5-exchange
+        literal (`NSE, NFO, BSE, MCX, CDS`) to the full registry."""
+        assert set(ALL_EXCHANGES) == _EXPECTED_ALL
+
+    def test_all_exchanges_has_no_duplicates(self):
+        assert len(ALL_EXCHANGES) == len(set(ALL_EXCHANGES))
+
+    def test_all_exchanges_is_a_tuple_not_a_set(self):
+        """Deterministic order for the generated JSON/grammar-YAML artifact
+        — a set's iteration order is hash-based and must never leak into a
+        reviewable generated file."""
+        assert isinstance(ALL_EXCHANGES, tuple)
+
+
+class TestFoExchanges:
+    def test_fo_exchanges_equals_the_confirmed_union_including_bcd(self):
+        """Pins the `actions_preflight.py` safety fix: BCD orders used to
+        skip G1 (LOT_MULTIPLE) and G2 (FAT_FINGER_5_LOT_CAP) entirely
+        because that module's own local `_FO_EXCHANGES` tuple omitted it."""
+        assert set(FO_EXCHANGES) == _EXPECTED_FO
+        assert "BCD" in FO_EXCHANGES
+
+    def test_fo_exchanges_is_a_strict_subset_of_all_exchanges(self):
+        """FO_EXCHANGES is NOT the 8-exchange superset — NSE/BSE are
+        equity cash, not F&O. A caller must never conflate the two views."""
+        assert set(FO_EXCHANGES) < set(ALL_EXCHANGES)
+        assert "NSE" not in FO_EXCHANGES
+        assert "BSE" not in FO_EXCHANGES
+
+    def test_fo_exchanges_has_no_duplicates(self):
+        assert len(FO_EXCHANGES) == len(set(FO_EXCHANGES))
+
+
+class TestCommodityExchanges:
+    def test_commodity_exchanges_matches_base_mcx_exchanges(self):
+        assert set(COMMODITY_EXCHANGES) == _EXPECTED_COMMODITY
+
+    def test_commodity_exchanges_is_a_subset_of_fo_exchanges(self):
+        """Every commodity (lot-denominated) exchange also trades F&O —
+        MCX/NCO are futures/options only, never cash."""
+        assert set(COMMODITY_EXCHANGES) <= set(FO_EXCHANGES)
+
+
+class TestSegmentAgreement:
+    """`segment` must agree with the pre-existing, already-correct
+    `agent_engine.py:_EXCHANGE_TO_SEGMENT` for every code it maps — this
+    registry must never introduce a second, independently-derived
+    disagreement about which exchange belongs to which market segment."""
+
+    def test_every_registry_segment_matches_exchange_to_segment(self):
+        from backend.api.algo.agent_engine import _EXCHANGE_TO_SEGMENT
+
+        assert set(_EXCHANGE_TO_SEGMENT) == set(EXCHANGES)
+        for code, segment in _EXCHANGE_TO_SEGMENT.items():
+            assert EXCHANGES[code].segment == segment, (
+                f"{code}: registry says {EXCHANGES[code].segment!r}, "
+                f"_EXCHANGE_TO_SEGMENT says {segment!r}"
+            )
+
+    @pytest.mark.parametrize("code,expected_segment", [
+        ("NSE", "equity"), ("BSE", "equity"), ("NFO", "equity"),
+        ("BFO", "equity"), ("CDS", "equity"), ("BCD", "equity"),
+        ("MCX", "commodity"), ("NCO", "commodity"),
+    ])
+    def test_segment_for_exchange(self, code, expected_segment):
+        assert segment_for_exchange(code) == expected_segment
+        assert segment_for_exchange(code.lower()) == expected_segment  # case-insensitive
+
+    def test_segment_for_exchange_unknown_code_returns_none(self):
+        assert segment_for_exchange("XYZ") is None
+
+    def test_segment_for_exchange_empty_or_none_returns_none(self):
+        assert segment_for_exchange("") is None
+        assert segment_for_exchange(None) is None
+
+
+class TestExchangeSpecRow:
+    def test_exchanges_dict_keyed_by_code(self):
+        assert set(EXCHANGES) == _EXPECTED_ALL
+        for code, spec in EXCHANGES.items():
+            assert isinstance(spec, ExchangeSpec)
+            assert spec.code == code
+
+    def test_spec_is_frozen(self):
+        spec = EXCHANGES["NSE"]
+        with pytest.raises(Exception):
+            spec.code = "XYZ"  # type: ignore[misc]
+
+    @pytest.mark.parametrize("code,is_fo,is_commodity", [
+        ("NSE", False, False), ("BSE", False, False),
+        ("NFO", True, False), ("BFO", True, False),
+        ("CDS", True, False), ("BCD", True, False),
+        ("MCX", True, True), ("NCO", True, True),
+    ])
+    def test_is_fo_and_is_commodity_per_exchange(self, code, is_fo, is_commodity):
+        spec = EXCHANGES[code]
+        assert spec.is_fo is is_fo
+        assert spec.is_commodity is is_commodity
+
+
+class TestNoCountryFieldYet:
+    """Sprint 3 of the backlog, explicitly out of scope for this round."""
+
+    def test_exchange_spec_has_no_country_field(self):
+        import dataclasses
+        field_names = {f.name for f in dataclasses.fields(ExchangeSpec)}
+        assert "country" not in field_names
+        assert field_names == {"code", "segment", "is_fo", "is_commodity"}
+
+
+class TestConsumerWiring:
+    """Every hardcoded exchange tuple/set this round covers must be gone,
+    replaced by a registry import — never a re-hardcoded literal that could
+    independently drift again."""
+
+    def test_orders_helpers_exchanges_sourced_from_registry(self):
+        from backend.api.routes.orders_helpers import _EXCHANGES
+        assert isinstance(_EXCHANGES, set)  # pinned by test_audit_fix_exchange_enum.py
+        assert _EXCHANGES == set(ALL_EXCHANGES)
+
+    def test_instruments_exchanges_sourced_from_registry_widened_to_8(self):
+        from backend.api.routes.instruments import _EXCHANGES
+        assert set(_EXCHANGES) == set(ALL_EXCHANGES)
+        assert len(_EXCHANGES) == 8
+
+    def test_orders_place_fo_exchanges_sourced_from_registry(self):
+        from backend.api.routes.orders_place import _FO_EXCHANGES
+        assert set(_FO_EXCHANGES) == _EXPECTED_FO
+
+    def test_actions_preflight_imports_fo_exchanges_from_registry(self):
+        import backend.api.algo.actions_preflight as apf
+        assert apf.FO_EXCHANGES is FO_EXCHANGES
+        assert "BCD" in apf.FO_EXCHANGES
+
+    def test_base_mcx_exchanges_sourced_from_registry(self):
+        from backend.brokers.base import _MCX_EXCHANGES
+        assert _MCX_EXCHANGES == frozenset(COMMODITY_EXCHANGES)
+
+
+class TestBcdPreflightSafetyGapClosed:
+    """The real, live behavior change this registry consolidation causes —
+    acceptance criteria from `.claude/PLAN.md`: "a claim gets its own
+    explicit new test, not a silent pass-through." Before this fix, a BCD
+    order reached `_preflight_validate_lots()` and hit its own early-return
+    (`exchange not in _FO_EXCHANGES`) before G1/G2 ever ran, because the
+    local tuple there omitted "BCD" — despite the function's own docstring
+    claiming G1 "applies uniformly to every F&O exchange." """
+
+    @pytest.mark.asyncio
+    async def test_bcd_non_lot_multiple_qty_is_now_blocked_by_g1(self, monkeypatch):
+        from backend.api.algo import actions_preflight as apf
+
+        async def _fake_get_lot_size(exchange, symbol):
+            return 100
+
+        monkeypatch.setattr(
+            "backend.brokers.adapters.kite.get_lot_size", _fake_get_lot_size,
+        )
+
+        blockers, hard_stop = await apf._preflight_validate_lots(
+            "BCD", "USDINR26DECFUT", 50, is_close=False,  # not a multiple of 100
+        )
+
+        codes = [b["code"] for b in blockers]
+        assert "LOT_MULTIPLE" in codes, (
+            f"G1 must fire for a BCD order with a non-multiple qty, got: {blockers}"
+        )
+        assert hard_stop is True
+
+    @pytest.mark.asyncio
+    async def test_bcd_clean_lot_multiple_qty_passes_g1(self, monkeypatch):
+        from backend.api.algo import actions_preflight as apf
+
+        async def _fake_get_lot_size(exchange, symbol):
+            return 100
+
+        monkeypatch.setattr(
+            "backend.brokers.adapters.kite.get_lot_size", _fake_get_lot_size,
+        )
+
+        blockers, hard_stop = await apf._preflight_validate_lots(
+            "BCD", "USDINR26DECFUT", 100, is_close=False,  # exactly 1 lot
+        )
+
+        codes = [b["code"] for b in blockers]
+        assert "LOT_MULTIPLE" not in codes
+        assert hard_stop is False
+
+    @pytest.mark.asyncio
+    async def test_bcd_over_fat_finger_cap_is_blocked_by_g2(self, monkeypatch):
+        """Unlike MCX/NCO, BCD is NOT exempted from the 5-lot fat-finger
+        cap — there is no route-level BCD size guard standing in for it."""
+        from backend.api.algo import actions_preflight as apf
+
+        async def _fake_get_lot_size(exchange, symbol):
+            return 100
+
+        monkeypatch.setattr(
+            "backend.brokers.adapters.kite.get_lot_size", _fake_get_lot_size,
+        )
+
+        blockers, _hard_stop = await apf._preflight_validate_lots(
+            "BCD", "USDINR26DECFUT", 600, is_close=False,  # 6 lots > 5-lot cap
+        )
+
+        codes = [b["code"] for b in blockers]
+        assert "FAT_FINGER_5_LOT_CAP" in codes
+
+    @pytest.mark.asyncio
+    async def test_bcd_close_intent_still_exempt_from_fat_finger_cap(self, monkeypatch):
+        """Mirrors every other F&O exchange's own close-intent exemption —
+        a close must never be blocked by the 5-lot open-order cap."""
+        from backend.api.algo import actions_preflight as apf
+
+        async def _fake_get_lot_size(exchange, symbol):
+            return 100
+
+        monkeypatch.setattr(
+            "backend.brokers.adapters.kite.get_lot_size", _fake_get_lot_size,
+        )
+
+        blockers, _hard_stop = await apf._preflight_validate_lots(
+            "BCD", "USDINR26DECFUT", 600, is_close=True,
+        )
+
+        codes = [b["code"] for b in blockers]
+        assert "FAT_FINGER_5_LOT_CAP" not in codes

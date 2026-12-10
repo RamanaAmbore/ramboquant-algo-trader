@@ -21,6 +21,7 @@ import msgspec
 from litestar.exceptions import HTTPException
 
 from backend.api.schemas import OrderRow, OrdersResponse
+from backend.shared.exchanges import ALL_EXCHANGES
 from backend.shared.helpers.date_time_utils import timestamp_display
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.recovery import dedup_log_error
@@ -32,7 +33,12 @@ _VARIETIES   = {"regular", "amo", "co"}
 _ORDER_TYPES = {"MARKET", "LIMIT", "SL", "SL-M"}
 _PRODUCTS    = {"CNC", "MIS", "NRML"}
 _TXN_TYPES   = {"BUY", "SELL"}
-_EXCHANGES   = {"NSE", "BSE", "NFO", "CDS", "MCX", "BFO", "NCO", "BCD"}
+# 2026-12-09: sourced from the canonical registry (backend/shared/exchanges.py)
+# instead of a hand-maintained literal — see that module's own docstring for
+# the drift this consolidation fixed. `set(...)` (not the registry's own
+# tuple) because `test_audit_fix_exchange_enum.py::test_exchanges_is_set`
+# pins this constant's own type, and several call sites use `sorted(_EXCHANGES)`.
+_EXCHANGES   = set(ALL_EXCHANGES)
 _VALIDITIES  = {"DAY", "IOC"}
 
 _ORDERS_TTL  = 15   # orders refresh faster — 15 s cache

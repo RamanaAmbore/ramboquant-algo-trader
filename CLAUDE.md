@@ -2590,6 +2590,111 @@ Full incident history: CLAUDE_HISTORY.md.
 
 ---
 
+**Kite Console MTD marker stalled since 2026-12-03 — fresh browser page per report group, and `pnl`
+gets the staggered CSV wait (2026-12-09; uncommitted on `workshop`)** — Two independent root causes,
+both seen in prod logs, each preventing `task_markers.kite_console_pnl_sync_last_mtd_end_date` from
+advancing.
+- **Root cause A — resource pressure from one long-lived page.** `navigate_to_reports()`
+  ([kite_console_pnl_sync.py:750](scripts/kite_console_pnl_sync.py#L750)) reused one page across an
+  account's whole run. Tradebook now scrapes every weekday, and the accumulated pressure made tradebook
+  scrapes fail chronically (7 of 7 days in prod logs). Fix: `KiteConsoleReportsPage.refresh_page(context)`
+  ([:480](scripts/kite_console_pnl_sync.py#L480)) closes the page and opens a new one via
+  `context.new_page()`, in the same context (same session, never a new context), then re-verifies login.
+  If re-auth fails it reverts to the old, proven-authenticated page rather than proceeding unverified.
+  It is wired once per `(segment, report_type)` group in `_scrape_segment_chunks()`
+  ([:2964](scripts/kite_console_pnl_sync.py#L2964), call at [:2986](scripts/kite_console_pnl_sync.py#L2986)),
+  and once before the ledger loop in `_scrape_ledger_chunks()`
+  ([:3032](scripts/kite_console_pnl_sync.py#L3032), call at [:3065](scripts/kite_console_pnl_sync.py#L3065)).
+  The context is threaded through `_console_login_and_scrape_sync()`
+  ([:2507](scripts/kite_console_pnl_sync.py#L2507)).
+- **Failure telemetry split.** `navigate_to_reports()` now classifies its failures. A plain navigation
+  timeout logs `kind=nav_timeout` at WARNING ([:815](scripts/kite_console_pnl_sync.py#L815)), the common
+  case. A genuine Kite-side 5xx logs `kind=upstream_5xx` at ERROR ([:794](scripts/kite_console_pnl_sync.py#L794))
+  and raises the new `ConsoleUpstreamError` ([:356](scripts/kite_console_pnl_sync.py#L356)), a subclass of
+  `ConsoleStructuralError` ([:346](scripts/kite_console_pnl_sync.py#L346)). A 5xx now fails fast on
+  attempt 1 rather than retrying into the same resource pressure.
+- **Honest scope of the 5xx telemetry.** No confirmed historical 503 exists. The ZJ ledger incident of
+  2026-12-08, first attributed to a 503, is a plain navigation timeout in the real logs. The
+  `upstream_5xx` line is forward-looking only and does not explain the 12-08 incident.
+- **Root cause B — the staggered CSV wait excluded `pnl`.** The 2026-12-04 staggered wait in
+  `trigger_download()` (`_CSV_EXPORT_STALENESS_WAIT_BASE_S` / `_CAP_S`, 5 s / 20 s,
+  [:2632-2633](scripts/kite_console_pnl_sync.py#L2632)) covered tradebook and ledger only. The same
+  stale-export race therefore recurred daily for commodities-pnl, confirmed 5-6 days behind for both live
+  accounts. Fix: the `applies_staggered_wait` gate ([:1133](scripts/kite_console_pnl_sync.py#L1133)) now
+  includes `pnl`. The separate `is_empty_checkable` gate is unchanged. `pnl` still has no
+  `#date_fetched_label` corroboration for its own confirmed-empty short-circuit.
+- Degradation is unchanged. A failure still degrades one chunk only and never aborts the account's run.
+- Invariant: one report group's resource pressure never blocks the MTD marker for the whole run. Each
+  group starts on a fresh page, and a genuine upstream failure is classified rather than retried into the
+  same trap.
+- Not provable in CI. This is real Playwright against the real Kite Console, run standalone. Watch the
+  next real 05:30 IST run. The MTD marker should advance (first time since 2026-12-03), commodities-pnl
+  staleness should close, and `kind=nav_timeout` lines should dominate with `upstream_5xx` near zero.
+- Tests: `backend/tests/test_kite_console_pnl_sync.py`. The staggered wait applies to `pnl` identically to
+  tradebook and ledger. `navigate_to_reports()` and `_console_login_and_scrape_sync()` request a genuinely
+  fresh page per group rather than reusing one object across the run.
+
+**Canonical exchange registry — one SSOT for all 8 exchanges, and a live BCD preflight safety gap closed
+(2026-12-09; Sprint 0+1 of [BACKLOG_COUNTRY_CODE_EXCHANGE.md](docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md);
+uncommitted on `workshop`)** — Before this, the same exchange facts were hand-copied across five sets, and
+two had drifted from reality.
+- **Registry.** [backend/shared/exchanges.py](backend/shared/exchanges.py): frozen
+  `ExchangeSpec(code, segment, is_fo, is_commodity)` ([:59](backend/shared/exchanges.py#L59)) and one
+  `_REGISTRY` row each for NSE, BSE, NFO, BFO, CDS, BCD, MCX and NCO ([:80-89](backend/shared/exchanges.py#L80)).
+  The module has zero backend-internal imports, because `base.py` loads inside `ramboq_conn` as well as
+  `ramboq_api`. It has no `country` field yet (Sprint 3).
+- **Derived views.** `ALL_EXCHANGES` ([:97](backend/shared/exchanges.py#L97)): all 8.
+  `FO_EXCHANGES` ([:103](backend/shared/exchanges.py#L103)): 6, `{NFO, BFO, CDS, BCD, MCX, NCO}`, a strict
+  subset of ALL because NSE and BSE are cash equity. `COMMODITY_EXCHANGES` ([:107](backend/shared/exchanges.py#L107)):
+  `{MCX, NCO}`. `segment_for_exchange()` ([:112](backend/shared/exchanges.py#L112)).
+- **Hardcoded sets replaced.**
+  - `orders_helpers.py` `_EXCHANGES` ([:41](backend/api/routes/orders_helpers.py#L41)): content unchanged.
+  - `instruments.py` `_EXCHANGES` ([:52](backend/api/routes/instruments.py#L52)): widened 5 to 8.
+  - `orders_place.py` `_FO_EXCHANGES` ([:1108](backend/api/routes/orders_place.py#L1108)): content unchanged.
+  - `actions_preflight.py` imports `FO_EXCHANGES` ([:9](backend/api/algo/actions_preflight.py#L9)).
+  - `base.py` `_MCX_EXCHANGES` ([:32](backend/brokers/base.py#L32)): content unchanged.
+- **Behaviour change 1 — BCD safety gap closed.** The local F&O tuple in `actions_preflight.py` omitted
+  `BCD`. `_preflight_validate_lots()`'s G1 lot-multiple and G2 fat-finger 5-lot checks, documented as
+  uniform across every F&O exchange, were silently skipped for BCD orders. They now apply. This is on the
+  live order path, so deploy smoke should place one BCD order and one normal F&O order.
+- **Behaviour change 2 — instruments cache widened.** `instruments.py` now fetches and serves BFO, BCD
+  and NCO alongside the original 5. That is roughly 45% more rows per daily fetch: about 41k extra on top
+  of about 91.6k, and NCO alone is about 29.8k, comparable to CDS. The frontend caches in IndexedDB, so
+  there is no localStorage quota risk, but the size increase is real.
+- **Behaviour change 3 — DSL authoring unlocked.** The `exchange` enum in
+  [agent_grammar.yaml](backend/config/grammars/agent_grammar.yaml) (`default: NFO` blocks at
+  [:1143](backend/config/grammars/agent_grammar.yaml#L1143), [:1279](backend/config/grammars/agent_grammar.yaml#L1279),
+  [:1549](backend/config/grammars/agent_grammar.yaml#L1549)) now lists all 8. The Console compiler in
+  `frontend/src/lib/command/grammars/agents.js` rejects values outside that enum, so BFO, BCD and NCO become
+  authorable for `place_order`, `order` and `close_position`. The runtime paths already handled them.
+  The narrower `expiry_auto_close` enum `[NFO, MCX]` is a separate block and is unchanged.
+- **Generated artifacts.** [scripts/generate_exchange_artifacts.py](scripts/generate_exchange_artifacts.py)
+  `main()` ([:159](scripts/generate_exchange_artifacts.py#L159)) writes
+  `frontend/src/lib/generated/exchanges.json` (paths at [:63-64](scripts/generate_exchange_artifacts.py#L63))
+  with keys `all_exchanges`, `fo_exchanges` and `commodity_exchanges`. It also rewrites the 3
+  byte-identical enum blocks in the grammar YAML, matched by `_EXCHANGE_ENUM_BLOCK_RE` ([:76](scripts/generate_exchange_artifacts.py#L76),
+  expected count [:88](scripts/generate_exchange_artifacts.py#L88)). The regex anchors on the `default: NFO`
+  tail, so the narrower expiry enum is excluded. The script is idempotent. A future 9th exchange needs a
+  registry row and a regeneration, with no code change.
+- **Drift gate.** `backend/tests/test_exchange_artifacts_drift.py` fails if either generated file disagrees
+  with the registry. It runs as a pytest test, not a separate CI or pre-commit hook.
+- **Dead plumbing removed.** The `OrderTicket.svelte` exchange `<Select>` was deleted in commit `271713dde`.
+  Its props threaded into `OrderKnobsRow.svelte` were dead code, and they and their stale comments are now
+  removed. Exchange choice goes through `SymbolPanel`'s symbol search. The consumer swaps in `agents.js`,
+  `SymbolPanel.svelte` and `admin/settings/+page.svelte` belong to a separate frontend change, not described here.
+- Invariant: one exchange set, one place to add an exchange. No order-path, instrument-search or grammar
+  set is hand-maintained. The F&O safety checks cover every F&O exchange in the registry, BCD included.
+  Generated artifacts cannot drift silently from the registry.
+- Deferred to backlog S2-S9. Still open: no `country` field, no segment-map consolidation (the
+  exchange-to-segment maps in `agent_engine.py`, `date_time_utils.py` and the frontend are still
+  hand-copied, per the backlog's audit, not re-verified here), no timezone columns, no namespaced
+  `market_segments`, no holiday country-keying, no frontend timezone parameterization.
+- Tests: `backend/tests/test_exchanges_registry.py` (registry shape, FO includes BCD, ALL is 8, and
+  `TestBcdPreflightSafetyGapClosed` at [:190](backend/tests/test_exchanges_registry.py#L190), with direct
+  `_preflight_validate_lots("BCD", ...)` cases) and `backend/tests/test_exchange_artifacts_drift.py`.
+
+---
+
 ## Common Tasks — Where to Make Changes
 
 | Task | Files |
@@ -2601,6 +2706,8 @@ Full incident history: CLAUDE_HISTORY.md.
 | Change log verbosity | `backend/config/backend_config.yaml` |
 | Add broker account | `backend/config/secrets.yaml` |
 | Change deploy routing | `webhook/dispatch.sh` |
+| Add an exchange, or change an exchange's segment / F&O / commodity classification | `backend/shared/exchanges.py` (`_REGISTRY` row), then `python scripts/generate_exchange_artifacts.py` (regenerates `frontend/src/lib/generated/exchanges.json` and the 3 exchange enums in `agent_grammar.yaml`); `backend/tests/test_exchange_artifacts_drift.py` and `test_exchanges_registry.py` must pass |
+| Change Kite Console sync timeouts, fresh-page-per-group, or the staggered CSV wait | `scripts/kite_console_pnl_sync.py`: `refresh_page()` (~L480), `navigate_to_reports()` nav-timeout vs 5xx classification (~L750), `_CSV_EXPORT_STALENESS_WAIT_BASE_S` / `_CAP_S` (~L2632), `applies_staggered_wait` gate in `trigger_download()` (~L1133) |
 | Change tab title / SEO | `frontend/src/app.html` + per-route `<svelte:head>` |
 | Change footer | `backend/config/frontend_config.yaml` |
 | Change loss threshold | `/agents` page → edit `loss-*` agent condition |

@@ -353,6 +353,23 @@ class ConsoleStructuralError(RuntimeError):
     nothing about whether this account's login is being rate-limited."""
 
 
+class ConsoleUpstreamError(ConsoleStructuralError):
+    """2026-12-09 fix (root cause A's twin finding) — `navigate_to_reports()`'s
+    own `page.goto()` got a genuine 5xx HTTP response from Kite's own
+    servers (confirmed one real instance: ZJ ledger, 2026-12-08, an actual
+    upstream `503`), not a slow/blank render caused by this script's own
+    long-lived browser session accumulating resource pressure (the OTHER,
+    much more common failure `navigate_to_reports()`'s two-tier timeout
+    already retries). Deliberately a `ConsoleStructuralError` SUBCLASS
+    (so any caller that only knows about the base type still catches it),
+    but `_scrape_one_chunk()` special-cases this exact type to fail fast
+    on the FIRST attempt instead of burning all `_CHUNK_SCRAPE_MAX_
+    ATTEMPTS` retries into the same upstream outage — a real 5xx will not
+    resolve itself by retrying into the same page/context within the next
+    few seconds, and three retries (each with its own render-wait
+    timeout) only delays the CRITICAL alert that should fire immediately."""
+
+
 class ReportValidationError(RuntimeError):
     """A downloaded report failed content validation — schema drift
     (missing/extra columns), empty when it shouldn't be, corrupt, or a
@@ -459,6 +476,96 @@ class KiteConsoleReportsPage:
 
     def __init__(self, page):
         self.page = page
+
+    def refresh_page(self, context) -> None:
+        """2026-12-09 fix (root cause A) -- swaps `self.page` for a BRAND
+        NEW page from the SAME browser `context` (never a new context --
+        cookies/session live at the context level, so a new context would
+        be logged out and need a full re-login, pulling in the cross-
+        process login lock and cooloff for no reason). Called once per
+        (segment, report_type) group by `_scrape_segment_chunks()` and
+        once before the ledger pull by `_scrape_ledger_chunks()` -- see
+        those functions' own docstrings for why that granularity, not
+        once per date-range chunk (which would multiply Playwright
+        page-creation overhead across a backfill's many calendar-month
+        chunks) and not inside `navigate_to_reports()` itself (which has
+        no reference to `context` and runs once per retry attempt, not
+        once per group).
+
+        Confirmed in prod logs on 7 of the last 7 days since the
+        2026-12-03 "daily MTD" change made tradebook scraping run every
+        weekday: the SAME long-lived `page` object, reused across an
+        account's ENTIRE run (every segment, every report type, every
+        chunk), accumulates enough resource pressure that tradebook
+        scrapes now fail chronically. A fresh page has no accumulated
+        pressure to begin with.
+
+        Best-effort and fail-open on every step -- a refresh problem must
+        degrade to "keep using the existing page", never abort the run:
+          - `context is None` (every existing caller/test that never
+            passes one) is a silent no-op, so this method changes nothing
+            for a caller that hasn't opted in.
+          - If `context.new_page()` itself fails, logs a WARNING and
+            keeps the current page.
+          - After swapping, `verify_logged_in()` (idempotent -- a cheap
+            no-op when already authenticated, confirmed by its own
+            docstring) is run as a sanity re-auth check: cookies carry
+            over at the context level, but if Console's own auth state
+            also depends on sessionStorage (UNVERIFIED from here -- no
+            live session was available while writing this), a brand new
+            page could in principle land logged out. On a re-auth
+            FAILURE, this method REVERTS to the OLD page (closing the
+            new one instead) rather than keeping the new, possibly-
+            unauthenticated one -- the old page was proven authenticated
+            moments ago, so reverting is strictly the safer of the two
+            unverified-sessionStorage outcomes: worst case, this group
+            runs with the same accumulated resource pressure root cause A
+            exists to relieve (no worse than before this fix), rather
+            than the new page failing to authenticate at all and this
+            group's every chunk failing outright. Logged loudly either
+            way. Flagged as a "watch the next live run" item, same as
+            every other unverified selector in this class.
+          - Closing whichever page is NOT kept (new on an auth failure,
+            old on success) is best-effort; a close failure is logged,
+            never raised -- `context.close()` (called once, at the very
+            end of the whole account run, by `shutdown_console_
+            browser()`) will close every page it ever opened regardless,
+            so a missed explicit close here is not a real resource leak."""
+        if context is None:
+            return
+        old_page = self.page
+        try:
+            new_page = context.new_page()
+        except Exception as e:
+            logger.warning(
+                "[KITE-CONSOLE-SYNC] could not open a fresh Console page "
+                "(%s) -- continuing with the existing page", e,
+            )
+            return
+        self.page = new_page
+        try:
+            self.verify_logged_in()
+        except Exception as e:
+            logger.warning(
+                "[KITE-CONSOLE-SYNC] re-auth check on the fresh Console page "
+                "failed: %s -- reverting to the previously-authenticated "
+                "page rather than keeping an unverified one", e,
+            )
+            self.page = old_page
+            try:
+                new_page.close()
+            except Exception as close_e:
+                logger.warning(
+                    "[KITE-CONSOLE-SYNC] closing the failed fresh Console "
+                    "page failed: %s", close_e,
+                )
+            return
+        try:
+            old_page.close()
+        except Exception as e:
+            logger.warning(
+                "[KITE-CONSOLE-SYNC] closing the previous Console page failed: %s", e,
+            )
 
     # --- login -----------------------------------------------------------
 
@@ -651,14 +758,48 @@ class KiteConsoleReportsPage:
         consistent with resource pressure building up in one long-lived
         browser instance, not a different page structure for those report
         types. Retried once (bounded) with a longer timeout before
-        raising, rather than failing on the first transient slow render."""
+        raising, rather than failing on the first transient slow render.
+
+        2026-12-09 fix (root cause A, confirmed in prod logs on 7 of the
+        last 7 days since the 2026-12-03 "daily MTD" change made tradebook
+        scraping run every weekday): the resource-pressure accumulation
+        this retry loop was built for is now chronic, not an occasional
+        expiry-day glitch -- see `_scrape_segment_chunks()`/`_scrape_
+        ledger_chunks()`'s own fresh-page-per-(segment, report_type) fix,
+        which is this method's real mitigation (a fresh `page` object has
+        no accumulated resource pressure to begin with). This method's
+        OWN change is narrower: a genuine upstream 5xx (confirmed one real
+        instance, ZJ ledger 2026-12-08, an actual `503`) is NOT a slow
+        render -- retrying into it twice here, then again up to
+        `_CHUNK_SCRAPE_MAX_ATTEMPTS` times at the chunk level, only delays
+        the CRITICAL alert that should fire immediately. `page.goto()`'s
+        own return value (a `Response | None` per Playwright's sync API)
+        is checked for a `>= 500` status and, when found, raised as a
+        distinct `ConsoleUpstreamError` with no further retry at either
+        level -- see that exception's own docstring. The `isinstance(...,
+        int)` guard is deliberate: a mocked `page.goto()` in this file's
+        own test suite returns a bare `MagicMock()`, whose `.status` is
+        itself a `MagicMock` -- comparing that to `500` would raise
+        `TypeError`, not skip the check."""
         url = self._REPORT_URL.get(report_type)
         if not url:
             raise ConsoleStructuralError(f"no known Console report URL for {report_type!r}")
         last_exc: Exception | None = None
         for attempt, timeout_ms in enumerate((20000, 45000)):
             try:
-                self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                response = self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                status = getattr(response, "status", None)
+                if isinstance(status, int) and status >= 500:
+                    logger.error(
+                        "[KITE-CONSOLE-SYNC] navigate_to_reports(%r) kind=upstream_5xx "
+                        "status=%d url=%s -- genuine upstream failure, not a slow "
+                        "render; failing fast, not retrying",
+                        report_type, status, url,
+                    )
+                    raise ConsoleUpstreamError(
+                        f"Kite Console returned HTTP {status} navigating to the "
+                        f"{report_type!r} report page ({url})"
+                    )
                 # The segment <select> (and, on /reports/pnl, the P&L-view
                 # <select> right next to it) is the one stable landmark that
                 # confirms the real report-builder form loaded, rather than
@@ -666,8 +807,16 @@ class KiteConsoleReportsPage:
                 self.page.locator("select").first.wait_for(timeout=timeout_ms)
                 last_exc = None
                 break
+            except ConsoleUpstreamError:
+                raise
             except Exception as e:
                 last_exc = e
+                logger.warning(
+                    "[KITE-CONSOLE-SYNC] navigate_to_reports(%r) kind=nav_timeout "
+                    "attempt=%d tier_ms=%d -- resource-pressure-shaped failure, "
+                    "not an upstream error: %s",
+                    report_type, attempt + 1, timeout_ms, e,
+                )
         if last_exc is not None:
             raise ConsoleStructuralError(
                 f"could not navigate to the {report_type!r} report page ({url}): {last_exc}"
@@ -932,11 +1081,33 @@ class KiteConsoleReportsPage:
         seconds`, 0-indexed, matching `_scrape_one_chunk()`'s own
         attempt-numbering convention) is inserted here, AFTER the render
         is confirmed fresh and BEFORE the download click, to give that
-        slower endpoint real wall-clock time to regenerate -- tradebook/
-        ledger only (the two report types `_verify_fetched_date_range()`
-        itself defends; pnl has no such label at all, and is already
-        defended by its own, unrelated stale-content dup-check layers --
-        see the module section above `_CHUNK_SCRAPE_MAX_ATTEMPTS`)."""
+        slower endpoint real wall-clock time to regenerate.
+
+        2026-12-04 ORIGINAL scoping (now widened, see the 2026-12-09 note
+        immediately below): this wait was tradebook/ledger only -- the two
+        report types `_verify_fetched_date_range()` itself defends; pnl
+        was deliberately left without it, reasoning it was "already
+        defended by its own, unrelated stale-content dup-check layers"
+        (the pnl content-signature dup checks above
+        `_CHUNK_SCRAPE_MAX_ATTEMPTS`).
+
+        2026-12-09 fix (root cause B) -- that reasoning doesn't hold up:
+        the dup-check layers catch a stale pnl export AFTER the fact (by
+        comparing content against an earlier chunk), they never PREVENT
+        one, so pnl kept hitting the exact same CSV/XLSX-regeneration
+        race tradebook/ledger were fixed for. Confirmed live: commodities-
+        pnl for both accounts was stuck 5-6 days behind
+        (`pull_range_end` stuck at 2026-12-03/04) while tradebook/ledger
+        for the same accounts stayed current. The staggered wait below
+        now applies to pnl identically to tradebook/ledger (same
+        constants, same escalation) whenever `start`/`end` are given --
+        the ONLY thing still scoped to tradebook/ledger exclusively is
+        the confirmed-empty short-circuit just above (pnl has no
+        `#date_fetched_label` to corroborate an empty render against, so
+        it is deliberately left on its existing click-through-and-let-
+        the-retry-loop-sort-it-out path -- see `trigger_download()`'s own
+        "Short-circuited here, tradebook/ledger ONLY" paragraph above,
+        which that fix left unchanged)."""
         from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
         self._submit_report_form(timeout_ms=timeout_ms)
@@ -944,13 +1115,26 @@ class KiteConsoleReportsPage:
         if start is not None and end is not None:
             self._verify_fetched_date_range(start, end, timeout_ms=timeout_ms)
 
-        is_dated_report = (
+        # Empty-result short-circuit: tradebook/ledger ONLY, unchanged by
+        # the 2026-12-09 fix -- pnl has no `#date_fetched_label`
+        # corroboration, so a "Report's empty" render there could, in
+        # principle, be a stale leftover the new query hasn't replaced
+        # yet (see this method's own docstring above).
+        is_empty_checkable = (
             report_type in ("tradebook", "ledger")
             and start is not None and end is not None
         )
-        if is_dated_report and self._results_are_empty():
+        if is_empty_checkable and self._results_are_empty():
             return None
-        if is_dated_report:
+
+        # CSV/XLSX-regeneration staggered wait: tradebook, ledger AND
+        # (2026-12-09) pnl -- see the docstring note above for why pnl
+        # was wrongly left out of the 2026-12-04 fix.
+        applies_staggered_wait = (
+            report_type in ("tradebook", "ledger", "pnl")
+            and start is not None and end is not None
+        )
+        if applies_staggered_wait:
             delay_s = exponential_backoff_seconds(
                 attempt,
                 base=_CSV_EXPORT_STALENESS_WAIT_BASE_S,
@@ -2368,6 +2552,15 @@ def _console_login_and_scrape_sync(
     called by `sync_account()` back on the main event loop after this
     returns.
 
+    2026-12-09 fix (root cause A): threads `conn._console_context` (the
+    SAME browser context the initial login page was opened in) into
+    `_scrape_segment_chunks()`/`_scrape_ledger_chunks()` as `context=`,
+    so each (segment, report_type) group -- and the ledger pull -- gets
+    its own fresh `page` instead of the one login page being reused
+    across the account's entire run. See `KiteConsoleReportsPage.
+    refresh_page()`'s own docstring for the full rationale and the
+    fail-open behaviour on a refresh failure.
+
     Returns:
         {"login_ok": bool, "login_failed": bool, "chunks": [...]}
 
@@ -2393,10 +2586,18 @@ def _console_login_and_scrape_sync(
             return {"login_ok": False, "login_failed": True, "chunks": []}
 
         page = conn._console_page
+        context = conn._console_context
         reports = KiteConsoleReportsPage(page)
         chunks: "list[dict]" = []
-        chunks.extend(_scrape_segment_chunks(reports, page, masked, plan))
-        chunks.extend(_scrape_ledger_chunks(reports, page, masked, plan, ledger_range))
+        chunks.extend(_scrape_segment_chunks(reports, page, masked, plan, context=context))
+        # Re-read `page` from `reports.page` -- `_scrape_segment_chunks()`
+        # may have refreshed it (closing the one passed in above) when
+        # `context` is not None; passing the stale, now-closed reference
+        # into the ledger scrape would break its own diagnostics capture.
+        page = reports.page
+        chunks.extend(
+            _scrape_ledger_chunks(reports, page, masked, plan, ledger_range, context=context)
+        )
         return {"login_ok": True, "login_failed": False, "chunks": chunks}
     finally:
         shutdown_console_browser(conn)
@@ -2698,7 +2899,15 @@ def _scrape_one_chunk(
     `_validate_raw_report()`, and may raise to reject an otherwise-valid-
     looking download as stale -- caught by the SAME except/retry below as
     any other scrape failure. `None` for every caller except the pnl
-    report-type loop in `_scrape_segment_chunks()`."""
+    report-type loop in `_scrape_segment_chunks()`.
+
+    2026-12-09 fix (root cause A's twin finding) -- a `ConsoleUpstreamError`
+    (a genuine Kite-side 5xx from `navigate_to_reports()`, see that
+    exception's own docstring) is deliberately NOT retried through the
+    normal attempt loop below: it fails loud on attempt 1, with
+    diagnostics captured immediately, since a real upstream outage will
+    not resolve by retrying into the same page/context a moment later.
+    Every other exception keeps the existing bounded-retry behaviour."""
     entry: dict = {
         "segment": segment, "report_type": report_type,
         "start": start, "end": end,
@@ -2727,6 +2936,17 @@ def _scrape_one_chunk(
                 dup_check(parsed_rows, start, end)
             entry["raw_bytes"] = raw_bytes
             return entry
+        except ConsoleUpstreamError as e:
+            # Fail fast and loud -- see this method's own 2026-12-09
+            # docstring addition above. No retry spent, diagnostics
+            # captured immediately (this IS the final attempt).
+            logger.error(
+                "[KITE-CONSOLE-SYNC] %s got a genuine upstream failure, not "
+                "retrying: %s", diag_label, e,
+            )
+            entry["scrape_error"] = f"upstream failure, not retried: {e}"
+            entry["diagnostics"] = capture_diagnostics(page, masked, diag_label)
+            return entry
         except Exception as e:
             last_exc = e
             if attempt < _CHUNK_SCRAPE_MAX_ATTEMPTS:
@@ -2741,7 +2961,17 @@ def _scrape_one_chunk(
     return entry
 
 
-def _scrape_segment_chunks(reports, page, masked: str, plan) -> "list[dict]":
+def _scrape_segment_chunks(reports, page, masked: str, plan, context=None) -> "list[dict]":
+    """`context` (2026-12-09 fix, root cause A -- see `KiteConsoleReportsPage.
+    refresh_page()`'s own docstring): optional, defaults to `None` so
+    every existing caller/test that doesn't pass one keeps today's exact
+    behaviour (one `page` object reused across the whole call). When
+    given, `reports.refresh_page(context)` is called once per (segment,
+    report_type) GROUP -- i.e. once per outer `report_type` loop
+    iteration below, before that group's own chunk loop -- not once per
+    date-range chunk. The caller's own `page` reference is re-read from
+    `reports.page` right after each refresh so later diagnostics capture
+    (on a genuine failure) never points at an already-closed page."""
     chunks: "list[dict]" = []
     for segment, (start, end) in plan.items():
         # Layer 1 of the stale-pnl-export fix (see the module section
@@ -2752,6 +2982,9 @@ def _scrape_segment_chunks(reports, page, masked: str, plan) -> "list[dict]":
         # tradebook — only ever read/written for report_type='pnl' below.
         pnl_signatures: "dict[frozenset, tuple[date, date]]" = {}
         for report_type in ("tradebook", "pnl"):
+            if context is not None:
+                reports.refresh_page(context)
+                page = reports.page
             for c_start, c_end in chunk_by_calendar_month(start, end):
                 # pnl ONLY: floor the request's own start to the 1st
                 # of c_start's month. Still <= ~1 month wide (c_end
@@ -2799,6 +3032,7 @@ def _scrape_segment_chunks(reports, page, masked: str, plan) -> "list[dict]":
 def _scrape_ledger_chunks(
     reports, page, masked: str, plan,
     ledger_range: "tuple[date, date] | None" = None,
+    context=None,
 ) -> "list[dict]":
     """Ledger (Funds Statement) — pulled ONCE per account, not once per
     segment: this report has no segment dimension at all (its own
@@ -2812,7 +3046,14 @@ def _scrape_ledger_chunks(
 
     `ledger_range`, when given, OVERRIDES the plan-derived union entirely
     — see `_console_login_and_scrape_sync()`'s own docstring for why
-    (`--ledger-only`'s dedicated, segment-free invocation)."""
+    (`--ledger-only`'s dedicated, segment-free invocation).
+
+    `context` (2026-12-09 fix, root cause A -- see `_scrape_segment_
+    chunks()`'s own docstring for the full rationale): optional, `None`
+    by default. Ledger is its own "report-type" with no segment loop of
+    its own, so the fresh page is requested exactly once, right before
+    the chunk loop below -- the ZJ ledger 2026-12-08 failure that this
+    whole root cause is named after was itself a ledger chunk."""
     if ledger_range is not None:
         ledger_start, ledger_end = ledger_range
     elif plan:
@@ -2820,6 +3061,9 @@ def _scrape_ledger_chunks(
         ledger_end = max(e for _s, e in plan.values())
     else:
         return []
+    if context is not None:
+        reports.refresh_page(context)
+        page = reports.page
     chunks: "list[dict]" = []
     for c_start, c_end in chunk_by_calendar_month(ledger_start, ledger_end):
         entry = _scrape_one_chunk(

@@ -21,6 +21,7 @@
   import Select   from '$lib/Select.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
+  import exchangeRegistry from '$lib/generated/exchanges.json';
 
   // Pinned-watchlist symbols feed the orders.default_symbol dropdown
   // (operator request: "When you update in settings it should show the
@@ -306,9 +307,45 @@
    *   editable: boolean, deletable: boolean
    * }} ScheduleRow */
 
+  // Sprint 1 of docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md (2026-12-09) —
+  // derived from the generated registry artifact instead of a hand-typed
+  // literal. This is NOT the same shape as `all_exchanges`/`fo_exchanges`
+  // (those are flat lists; this is a gate→exchanges GROUPING used only to
+  // populate this form's exchange-checkbox list once a gate is picked) —
+  // there is no "gate" concept in the generated artifact itself, so the
+  // grouping is rebuilt here from the equity/commodity segment split the
+  // registry does carry (`commodity_exchanges` vs everything else).
+  // NOTE — widening, not a pure refactor, CONFIRMED to disagree with the
+  // live seeded default rows: the prior literal above was itself stale
+  // drift (same class of bug the backend registry's own docstring
+  // documents) — it omitted BCD from the NSE-gate list and NCO from the
+  // MCX-gate list. This now includes both, so a newly-created schedule-
+  // override row defaults to checking the FULL exchange set per gate,
+  // whereas the real seeded `exchange_schedule` default rows (confirmed
+  // live on dev) are `MCX -> [MCX]` and `NON-MCX -> [NSE, BSE, NFO, BFO,
+  // CDS]` — narrower than this widened default on both sides (no NCO
+  // under MCX, no BCD under NON-MCX). A saved override that keeps every
+  // checkbox checked now gates NCO/BCD that the base schedule does not.
+  // Flagged for the coordinator, NOT resolved here (backend-owned,
+  // out of scope for this frontend-only change): pick one of (a) keep
+  // this wider default and accept the behaviour change for any NEW
+  // override row, or (b) narrow it to match the seeded rows exactly.
+  //
+  // SEPARATE, PRE-EXISTING BUG (not introduced or fixed by this change,
+  // confirmed via `backend/api/helpers/exchange_clock.py` — the gate
+  // column was renamed `NSE` -> `NON-MCX` there with no `NSE` alias left
+  // behind): this form's gate KEYS are still `NSE`/`MCX` (unchanged by
+  // this refactor — only the VALUES were touched), so `_effective_gate_
+  // rows("NON-MCX")` never reads a row saved with `gate: 'NSE'` from this
+  // form. A brand-new NSE-gate override saved via this UI today appears
+  // to save successfully but has no effect on market-hours logic at all.
+  // Flagged for the coordinator — needs its own fix in a backend-aware
+  // change, not folded into this exchange-list switch.
   const GATE_EXCHANGES = /** @type {Record<string,string[]>} */ ({
-    NSE: ['NSE', 'BSE', 'NFO', 'BFO', 'CDS'],
-    MCX: ['MCX'],
+    NSE: exchangeRegistry.all_exchanges.filter(
+      (ex) => !exchangeRegistry.commodity_exchanges.includes(ex)
+    ),
+    MCX: [...exchangeRegistry.commodity_exchanges],
   });
 
   /** @type {ScheduleRow[]} */

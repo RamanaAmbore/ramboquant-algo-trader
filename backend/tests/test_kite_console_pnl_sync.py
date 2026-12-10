@@ -2315,6 +2315,122 @@ class TestVerifyLoggedInErrAborted:
 
 
 # ===========================================================================
+# 5b2. KiteConsoleReportsPage.refresh_page — 2026-12-09 fix, root cause A
+# ===========================================================================
+
+class TestRefreshPage:
+    """A fresh `page` object per (segment, report_type) group has no
+    accumulated resource pressure to begin with -- the real mitigation
+    for root cause A (confirmed in prod logs on 7 of the last 7 days
+    since the 2026-12-03 "daily MTD" change). `refresh_page()` is the
+    primitive both `_scrape_segment_chunks()` and `_scrape_ledger_
+    chunks()` call once per group; those two are covered separately
+    below -- this class pins the primitive's own contract in isolation."""
+
+    def _console_with_authed_page(self, page):
+        button, reports_link = MagicMock(), MagicMock()
+        page.get_by_role.side_effect = _get_by_role_dispatcher(button, reports_link)
+        page.url = "https://console.zerodha.com/reports"
+        page.goto.return_value = None
+        button.wait_for.side_effect = _FakePlaywrightTimeoutError("no button")
+        return mod.KiteConsoleReportsPage(page)
+
+    def test_opens_a_new_page_from_the_same_context_not_a_new_context(self, monkeypatch):
+        """Must call `context.new_page()`, never `browser.new_context()` --
+        a new context would be logged out (cookies live at the context
+        level) and need a full re-login."""
+        _patch_playwright_errors(monkeypatch)
+        old_page = MagicMock()
+        console = self._console_with_authed_page(old_page)
+        context = MagicMock()
+        new_page = self._console_with_authed_page(MagicMock()).page
+        context.new_page.return_value = new_page
+
+        console.refresh_page(context)
+
+        context.new_page.assert_called_once()
+        assert console.page is new_page
+        assert console.page is not old_page
+
+    def test_closes_the_old_page_after_swapping(self, monkeypatch):
+        _patch_playwright_errors(monkeypatch)
+        old_page = MagicMock()
+        console = self._console_with_authed_page(old_page)
+        context = MagicMock()
+        context.new_page.return_value = self._console_with_authed_page(MagicMock()).page
+
+        console.refresh_page(context)
+
+        old_page.close.assert_called_once()
+
+    def test_runs_the_login_with_kite_reauth_check_on_the_fresh_page(self, monkeypatch):
+        """The fresh page gets the same `verify_logged_in()` bounce as a
+        brand-new login -- cookies carry over at the context level, but
+        if Console's own auth also depends on sessionStorage (unverified
+        from here), a fresh page could land logged out without this."""
+        _patch_playwright_errors(monkeypatch)
+        console = self._console_with_authed_page(MagicMock())
+        context = MagicMock()
+        new_page = MagicMock()
+        button, reports_link = MagicMock(), MagicMock()
+        new_page.get_by_role.side_effect = _get_by_role_dispatcher(button, reports_link)
+        new_page.url = "https://console.zerodha.com/reports"
+        new_page.goto.return_value = None
+        button.wait_for.side_effect = _FakePlaywrightTimeoutError("no button")
+        context.new_page.return_value = new_page
+
+        console.refresh_page(context)
+
+        reports_link.wait_for.assert_called_once()
+
+    def test_none_context_is_a_silent_no_op(self, monkeypatch):
+        """Every existing caller/test that never passes a context must
+        see zero behaviour change."""
+        old_page = MagicMock()
+        console = mod.KiteConsoleReportsPage(old_page)
+
+        console.refresh_page(None)
+
+        assert console.page is old_page
+        old_page.close.assert_not_called()
+
+    def test_new_page_creation_failure_falls_back_to_the_existing_page(self, monkeypatch):
+        """Fail-open, never raise -- a refresh problem degrades to
+        "keep using the existing page", it must never abort the run."""
+        old_page = MagicMock()
+        console = mod.KiteConsoleReportsPage(old_page)
+        context = MagicMock()
+        context.new_page.side_effect = RuntimeError("no more pages")
+
+        console.refresh_page(context)  # must not raise
+
+        assert console.page is old_page
+        old_page.close.assert_not_called()
+
+    def test_reauth_check_failure_reverts_to_the_old_page_and_closes_the_new_one(
+        self, monkeypatch,
+    ):
+        """A `verify_logged_in()` failure on the fresh page is logged and
+        swallowed, but this method must REVERT to the old (proven-
+        authenticated) page rather than keep an unverified new one — a
+        fresh page that can't prove it's authenticated is strictly worse
+        than the resource-pressure problem root cause A exists to fix."""
+        _patch_playwright_errors(monkeypatch)
+        old_page = MagicMock()
+        console = mod.KiteConsoleReportsPage(old_page)
+        context = MagicMock()
+        new_page = MagicMock()
+        new_page.goto.side_effect = _FakePlaywrightError("ERR_CONNECTION_REFUSED")
+        context.new_page.return_value = new_page
+
+        console.refresh_page(context)  # must not raise
+
+        assert console.page is old_page
+        new_page.close.assert_called_once()
+        old_page.close.assert_not_called()  # the kept page is never closed
+
+
+# ===========================================================================
 # 5c. navigate_to_reports — retry on a slow/blank render
 # ===========================================================================
 
@@ -2357,6 +2473,128 @@ class TestNavigateToReportsRetry:
             console.navigate_to_reports("pnl")
 
         assert select_locator.wait_for.call_count == 2
+
+
+class TestNavigateToReportsUpstream5xx:
+    """2026-12-09 fix (root cause A's twin finding) -- a genuine Kite-side
+    5xx (confirmed one real instance: ZJ ledger, 2026-12-08, an actual
+    `503`) must fail fast and loud on the FIRST attempt, never retried
+    into the same resource-pressure trap `TestNavigateToReportsRetry`
+    above exists to mitigate for a genuinely slow render."""
+
+    def test_5xx_response_raises_console_upstream_error_without_retry(self, monkeypatch):
+        _patch_playwright_errors(monkeypatch)
+        # `logger` is `get_logger(__name__)`, which sets `propagate = False`
+        # -- caplog's root-attached handler never sees it. Monkeypatch the
+        # module's own `logger` reference instead, same as any other
+        # direct-dependency-injection test in this file.
+        log_mock = MagicMock()
+        monkeypatch.setattr(mod, "logger", log_mock)
+        page = MagicMock()
+        page.goto.return_value = MagicMock(status=503)
+
+        console = mod.KiteConsoleReportsPage(page)
+        with pytest.raises(mod.ConsoleUpstreamError, match="HTTP 503"):
+            console.navigate_to_reports("ledger")
+
+        assert page.goto.call_count == 1  # no second attempt at the longer timeout
+        page.locator.return_value.first.wait_for.assert_not_called()
+        error_calls = [c for c in log_mock.error.call_args_list if "upstream_5xx" in c.args[0]]
+        assert error_calls, log_mock.error.call_args_list
+
+    def test_console_upstream_error_is_a_console_structural_error_subclass(self):
+        assert issubclass(mod.ConsoleUpstreamError, mod.ConsoleStructuralError)
+
+    def test_non_5xx_status_does_not_trigger_the_fast_fail(self, monkeypatch):
+        """A normal 200 (or any mocked status, since the real Playwright
+        `Response.status` is an int) must never be mistaken for an
+        upstream failure."""
+        _patch_playwright_errors(monkeypatch)
+        page = MagicMock()
+        page.goto.return_value = MagicMock(status=200)
+
+        console = mod.KiteConsoleReportsPage(page)
+        console.navigate_to_reports("tradebook")  # must not raise
+
+        assert page.goto.call_count == 1
+
+    def test_mocked_goto_with_no_real_status_never_raises_typeerror(self, monkeypatch):
+        """A bare, unconfigured `MagicMock()` response (what every OTHER
+        test in this file's `navigate_to_reports` suite relies on) has a
+        `.status` that is itself a MagicMock, not an int -- comparing it
+        to 500 directly would raise TypeError. The `isinstance(..., int)`
+        guard must skip the check instead."""
+        page = MagicMock()  # page.goto.return_value is a bare MagicMock
+        console = mod.KiteConsoleReportsPage(page)
+        console.navigate_to_reports("tradebook")  # must not raise TypeError
+
+    def test_telemetry_distinguishes_timeout_from_upstream_5xx(self, monkeypatch):
+        """A resource-pressure-shaped slow render logs `kind=nav_timeout`;
+        a genuine upstream failure logs `kind=upstream_5xx` -- the two
+        must be greppable as DISTINCT failure shapes, never conflated."""
+        _patch_playwright_errors(monkeypatch)
+        log_mock = MagicMock()
+        monkeypatch.setattr(mod, "logger", log_mock)
+        page = MagicMock()
+        select_locator = page.locator.return_value.first
+        select_locator.wait_for.side_effect = [
+            _FakePlaywrightTimeoutError("first attempt too slow"), None,
+        ]
+
+        console = mod.KiteConsoleReportsPage(page)
+        console.navigate_to_reports("tradebook")  # recovers, must not raise
+
+        warning_calls = [c.args[0] for c in log_mock.warning.call_args_list]
+        assert any("kind=nav_timeout" in msg for msg in warning_calls)
+        assert not any("kind=upstream_5xx" in msg for msg in warning_calls)
+        assert not log_mock.error.called
+
+
+class TestScrapeOneChunkUpstreamFastFail:
+    """`_scrape_one_chunk()`'s own handling of `ConsoleUpstreamError` --
+    must fail on the FIRST attempt, never burn all
+    `_CHUNK_SCRAPE_MAX_ATTEMPTS` retries into a confirmed real upstream
+    outage."""
+
+    def test_upstream_error_fails_on_first_attempt_no_retry(self, monkeypatch):
+        reports = MagicMock()
+        reports.navigate_to_reports = MagicMock(
+            side_effect=mod.ConsoleUpstreamError("Kite Console returned HTTP 503 ...")
+        )
+        diag_mock = MagicMock(return_value={"screenshot": "x"})
+        monkeypatch.setattr(mod, "capture_diagnostics", diag_mock)
+
+        entry = mod._scrape_one_chunk(
+            reports, MagicMock(), "ZUPSTREAM1",
+            segment="equity", report_type="ledger",
+            start=date(2026, 12, 1), end=date(2026, 12, 8),
+            setup_query=MagicMock(), diag_label="scrape_ledger",
+        )
+
+        assert reports.navigate_to_reports.call_count == 1  # no retry spent
+        assert entry["scrape_error"] is not None
+        assert "upstream failure" in entry["scrape_error"]
+        diag_mock.assert_called_once()  # diagnostics captured immediately
+
+    def test_non_upstream_errors_still_get_the_full_retry_budget(self, monkeypatch):
+        """Confirms the fast-fail branch is scoped to `ConsoleUpstreamError`
+        only -- every other exception keeps the existing bounded-retry
+        behaviour unchanged."""
+        reports = MagicMock()
+        reports.navigate_to_reports = MagicMock(side_effect=RuntimeError("transient blip"))
+        diag_mock = MagicMock(return_value={})
+        monkeypatch.setattr(mod, "capture_diagnostics", diag_mock)
+
+        entry = mod._scrape_one_chunk(
+            reports, MagicMock(), "ZUPSTREAM2",
+            segment="equity", report_type="ledger",
+            start=date(2026, 12, 1), end=date(2026, 12, 8),
+            setup_query=MagicMock(), diag_label="scrape_ledger",
+        )
+
+        assert reports.navigate_to_reports.call_count == mod._CHUNK_SCRAPE_MAX_ATTEMPTS
+        assert entry["scrape_error"] is not None
+        diag_mock.assert_called_once()
 
 
 # ===========================================================================
@@ -2655,11 +2893,19 @@ class TestTriggerDownloadStalenessWait:
         assert ms == int(expected * 1000)
         assert ms > int(mod._CSV_EXPORT_STALENESS_WAIT_BASE_S * 1000)
 
-    def test_pnl_report_type_never_waits(self, monkeypatch, tmp_path):
-        """pnl has no `#date_fetched_label` corroboration at all (see
-        `_verify_fetched_date_range()`'s own docstring) -- the wait this
-        fix adds is scoped to the two report types that label defends,
-        never pnl."""
+    def test_pnl_report_type_now_waits_identically_to_tradebook(self, monkeypatch, tmp_path):
+        """2026-12-09 fix (root cause B) -- SUPERSEDES the original
+        2026-12-04 scoping this test used to pin ("pnl never waits,
+        because its dup-check layers already defend it after the fact").
+        That reasoning didn't hold: the dup-check layers only catch a
+        stale pnl export AFTER ingestion, they never PREVENT the same
+        CSV/XLSX-regeneration race tradebook/ledger were fixed for --
+        confirmed live via commodities-pnl staying 5-6 days behind while
+        tradebook/ledger for the same accounts stayed current. pnl now
+        gets the identical escalating wait, same constants, same
+        attempt-indexed backoff -- only the empty-result short-circuit
+        (not exercised here; `#date_fetched_label` doesn't exist on the
+        pnl page) stays tradebook/ledger-only."""
         _patch_playwright_errors(monkeypatch)
         page = self._page_with_csv_download(filename="pnl-ZG0790.xlsx")
         label = page.locator.return_value
@@ -2668,10 +2914,46 @@ class TestTriggerDownloadStalenessWait:
 
         console = mod.KiteConsoleReportsPage(page)
         console.trigger_download(
-            report_type="pnl", start=date(2026, 11, 1), end=date(2026, 11, 30), attempt=1,
+            report_type="pnl", start=date(2026, 11, 1), end=date(2026, 11, 30), attempt=2,
         )
 
-        page.wait_for_timeout.assert_not_called()
+        page.wait_for_timeout.assert_called_once()
+        (ms,), _kwargs = page.wait_for_timeout.call_args
+        expected = mod.exponential_backoff_seconds(
+            2, base=mod._CSV_EXPORT_STALENESS_WAIT_BASE_S, cap=mod._CSV_EXPORT_STALENESS_WAIT_CAP_S,
+        )
+        assert ms == int(expected * 1000)
+
+    def test_pnl_report_type_wait_is_byte_identical_to_tradebook_for_same_attempt(
+        self, monkeypatch, tmp_path,
+    ):
+        """Pins "identical to tradebook/ledger" literally, not just
+        "some wait happens" -- same attempt number must produce the
+        same millisecond delay for both report types."""
+        _patch_playwright_errors(monkeypatch)
+
+        tradebook_page = self._page_with_csv_download()
+        tb_label = tradebook_page.locator.return_value
+        tb_label.count.return_value = 1
+        tb_label.inner_text.return_value = "2026-11-01 to 2026-11-30"
+        monkeypatch.setattr(mod, "_DOWNLOADS_DIR", tmp_path)
+        tradebook_console = mod.KiteConsoleReportsPage(tradebook_page)
+        tradebook_console.trigger_download(
+            report_type="tradebook", start=date(2026, 11, 1), end=date(2026, 11, 30),
+            attempt=1,
+        )
+        (tb_ms,), _ = tradebook_page.wait_for_timeout.call_args
+
+        pnl_page = self._page_with_csv_download(filename="pnl-ZG0790.xlsx")
+        pnl_label = pnl_page.locator.return_value
+        pnl_label.count.return_value = 0
+        pnl_console = mod.KiteConsoleReportsPage(pnl_page)
+        pnl_console.trigger_download(
+            report_type="pnl", start=date(2026, 11, 1), end=date(2026, 11, 30), attempt=1,
+        )
+        (pnl_ms,), _ = pnl_page.wait_for_timeout.call_args
+
+        assert pnl_ms == tb_ms
 
     def test_no_start_end_never_waits(self, monkeypatch, tmp_path):
         _patch_playwright_errors(monkeypatch)
@@ -4361,6 +4643,200 @@ class TestScrapeLedgerChunksRangeOverride:
         assert len(chunks) == 1
         assert chunks[0]["start"] == date(2026, 4, 1)
         assert chunks[0]["end"] == date(2026, 4, 30)
+
+
+class TestScrapeSegmentAndLedgerChunksFreshPagePerGroup:
+    """2026-12-09 fix (root cause A) -- `_scrape_segment_chunks()` and
+    `_scrape_ledger_chunks()` request a fresh page/context once per
+    (segment, report_type) GROUP, not once per date-range chunk and not
+    once for the whole call, when a `context` is given. `context=None`
+    (every pre-existing caller/test) must remain a complete no-op."""
+
+    def _fake_scrape_one_chunk(self, calls: list):
+        def _fake(reports, page, masked, *, segment, report_type, start, end,
+                  setup_query, diag_label, dup_check=None):
+            calls.append({"segment": segment, "report_type": report_type, "page": page})
+            return {
+                "segment": segment, "report_type": report_type,
+                "start": start, "end": end,
+                "raw_bytes": b"ok", "scrape_error": None, "diagnostics": None,
+                "confirmed_empty": False,
+            }
+        return _fake
+
+    def test_context_none_never_calls_refresh_page(self, monkeypatch):
+        """Backward-compat: every existing test that calls
+        `_scrape_segment_chunks`/`_scrape_ledger_chunks` without a
+        `context=` kwarg must see zero behaviour change."""
+        calls: list = []
+        monkeypatch.setattr(mod, "_scrape_one_chunk", self._fake_scrape_one_chunk(calls))
+        reports = MagicMock()
+        page = MagicMock()
+        plan = {"equity": (date(2026, 11, 1), date(2026, 11, 30))}
+
+        mod._scrape_segment_chunks(reports, page, "ZFRESH1", plan)
+        mod._scrape_ledger_chunks(reports, page, "ZFRESH1", plan)
+
+        reports.refresh_page.assert_not_called()
+
+    def test_segment_chunks_refreshes_once_per_segment_report_type_group(self, monkeypatch):
+        """One account, one segment, two report types (tradebook, pnl) --
+        `refresh_page` must be called exactly twice (once per group),
+        never once per date-range chunk and never zero times."""
+        calls: list = []
+        monkeypatch.setattr(mod, "_scrape_one_chunk", self._fake_scrape_one_chunk(calls))
+        reports = MagicMock()
+        # Three distinct page objects: the fixture's own `page`, and the
+        # two `reports.page` values refresh_page would produce -- using
+        # a side_effect list on `reports.refresh_page` to simulate the
+        # real page swap each call performs.
+        pages = [MagicMock(name="tradebook_page"), MagicMock(name="pnl_page")]
+
+        def _fake_refresh(context):
+            reports.page = pages[_fake_refresh.n]
+            _fake_refresh.n += 1
+        _fake_refresh.n = 0
+        reports.refresh_page = MagicMock(side_effect=_fake_refresh)
+        reports.page = MagicMock(name="initial_page")
+        context = MagicMock()
+        # A 3-month plan so each report type has multiple date chunks --
+        # proves refresh happens per GROUP, not per chunk.
+        plan = {"equity": (date(2026, 9, 1), date(2026, 11, 30))}
+
+        mod._scrape_segment_chunks(reports, reports.page, "ZFRESH2", plan, context=context)
+
+        assert reports.refresh_page.call_count == 2  # tradebook group, pnl group
+        reports.refresh_page.assert_called_with(context)
+        # Every chunk call within the tradebook group used the SAME
+        # refreshed page, and every chunk call within the pnl group used
+        # the SECOND refreshed page -- never the stale initial one.
+        tradebook_pages = {c["page"] for c in calls if c["report_type"] == "tradebook"}
+        pnl_pages = {c["page"] for c in calls if c["report_type"] == "pnl"}
+        assert tradebook_pages == {pages[0]}
+        assert pnl_pages == {pages[1]}
+
+    def test_ledger_chunks_refreshes_exactly_once_before_the_chunk_loop(self, monkeypatch):
+        calls: list = []
+        monkeypatch.setattr(mod, "_scrape_one_chunk", self._fake_scrape_one_chunk(calls))
+        reports = MagicMock()
+        new_page = MagicMock(name="ledger_page")
+
+        def _fake_refresh(context):
+            reports.page = new_page
+        reports.refresh_page = MagicMock(side_effect=_fake_refresh)
+        reports.page = MagicMock(name="initial_page")
+        context = MagicMock()
+        plan = {"equity": (date(2026, 9, 1), date(2026, 11, 30))}
+
+        mod._scrape_ledger_chunks(reports, reports.page, "ZFRESH3", plan, context=context)
+
+        reports.refresh_page.assert_called_once_with(context)
+        assert all(c["page"] is new_page for c in calls)
+
+    def test_ledger_chunks_with_empty_plan_and_no_range_never_refreshes(self, monkeypatch):
+        """Nothing to scrape -- no fresh page should be requested at all."""
+        reports = MagicMock()
+        context = MagicMock()
+
+        chunks = mod._scrape_ledger_chunks(reports, MagicMock(), "ZFRESH4", {}, context=context)
+
+        assert chunks == []
+        reports.refresh_page.assert_not_called()
+
+
+class TestConsoleLoginAndScrapeSyncWiresContextThrough:
+    """`_console_login_and_scrape_sync()` is the ONLY place that reads
+    `conn._console_context` and must pass it as `context=` into BOTH
+    `_scrape_segment_chunks()` and `_scrape_ledger_chunks()`. Every other
+    test in this file either monkeypatches `_console_login_and_scrape_
+    sync` itself (never exercising this wiring) or calls the two scrape
+    functions directly with an explicit `context=` kwarg -- neither would
+    catch a regression where this wiring is silently dropped (e.g.
+    `_scrape_segment_chunks(reports, page, masked, plan)` called with no
+    `context=` kwarg at all). This test drives the REAL function with a
+    mocked browser context/page factory, never mocking `refresh_page`
+    itself or the two scrape functions."""
+
+    def test_context_is_threaded_through_to_both_scrape_functions(self, monkeypatch):
+        import contextlib
+
+        conn = _console_conn_bare("ZFRESHWIRE1")
+        conn._attempt_login_with_cooloff = MagicMock()
+        conn._console_page = MagicMock(name="login_page")
+        context = MagicMock(name="context")
+        fresh_pages = [MagicMock(name=f"fresh_page_{i}") for i in range(5)]
+        context.new_page.side_effect = fresh_pages
+        conn._console_context = context
+
+        monkeypatch.setattr(mod.KiteConsoleReportsPage, "verify_logged_in", lambda self: None)
+        monkeypatch.setattr(
+            "backend.brokers.connections._cross_process_login_lock",
+            lambda account: contextlib.nullcontext(),
+        )
+
+        seen_pages: list = []
+
+        def _fake_scrape_one_chunk(reports, page, masked, *, segment, report_type,
+                                   start, end, setup_query, diag_label, dup_check=None):
+            seen_pages.append(page)
+            return {
+                "segment": segment, "report_type": report_type,
+                "start": start, "end": end,
+                "raw_bytes": b"ok", "scrape_error": None, "diagnostics": None,
+                "confirmed_empty": False,
+            }
+        monkeypatch.setattr(mod, "_scrape_one_chunk", _fake_scrape_one_chunk)
+
+        plan = {"equity": (date(2026, 11, 1), date(2026, 11, 10))}
+        result = mod._console_login_and_scrape_sync(conn, plan)
+
+        assert result["login_ok"] is True
+        # One segment × two report types (tradebook, pnl) = 2 group
+        # refreshes, plus exactly 1 for the ledger pull.
+        assert context.new_page.call_count == 2 * len(plan) + 1
+        # Every chunk scraped used one of the FRESHLY-created pages, never
+        # the stale original login page.
+        assert seen_pages, "no chunks were scraped at all — plan/date wiring broke"
+        assert all(p in fresh_pages for p in seen_pages)
+        assert conn._console_page not in seen_pages
+
+    def test_context_none_falls_back_to_the_single_login_page(self, monkeypatch):
+        """A bare conn with no `_console_context` set (the pre-fix shape,
+        and every account whose login never populated one) must keep
+        today's exact behaviour: every chunk uses the one login page,
+        `refresh_page`/`new_page` never called."""
+        import contextlib
+
+        conn = _console_conn_bare("ZFRESHWIRE2")
+        conn._attempt_login_with_cooloff = MagicMock()
+        login_page = MagicMock(name="login_page")
+        conn._console_page = login_page
+        conn._console_context = None  # explicit, matches the bare helper's default
+
+        monkeypatch.setattr(
+            "backend.brokers.connections._cross_process_login_lock",
+            lambda account: contextlib.nullcontext(),
+        )
+
+        seen_pages: list = []
+
+        def _fake_scrape_one_chunk(reports, page, masked, *, segment, report_type,
+                                   start, end, setup_query, diag_label, dup_check=None):
+            seen_pages.append(page)
+            return {
+                "segment": segment, "report_type": report_type,
+                "start": start, "end": end,
+                "raw_bytes": b"ok", "scrape_error": None, "diagnostics": None,
+                "confirmed_empty": False,
+            }
+        monkeypatch.setattr(mod, "_scrape_one_chunk", _fake_scrape_one_chunk)
+
+        plan = {"equity": (date(2026, 11, 1), date(2026, 11, 10))}
+        result = mod._console_login_and_scrape_sync(conn, plan)
+
+        assert result["login_ok"] is True
+        assert seen_pages, "no chunks were scraped at all — plan/date wiring broke"
+        assert all(p is login_page for p in seen_pages)
 
 
 # ===========================================================================

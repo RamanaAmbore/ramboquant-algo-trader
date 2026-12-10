@@ -984,7 +984,9 @@
   // a shim, so this removal is UI-surface-only.
 
   // Sprint C — broker capability matrix for the selected account.
-  // Drives OrderKnobsRow's product/exchange/variety restrictions.
+  // Drives OrderKnobsRow's product/variety restrictions (AMO hiding for
+  // Dhan/Groww); exchange restrictions are resolved independently via
+  // `exchangeOptions` below, not through `_brokerCaps`.
   // Fetched lazily on first account change, cached in-memory per
   // account so account-toggle is cheap.
   /** @type {Record<string, any>} */
@@ -1011,10 +1013,16 @@
   // intentional: seeds from productVal once; $effect below re-syncs on symbol kind change
   // svelte-ignore state_referenced_locally
   let _product = $state($state.snapshot(productVal));
-  // Local exchange state — seeded from the resolved exchange. Operator
-  // can override via the Exchange Select (essential for dual-listed
-  // equities like IFCI where the instruments cache only indexes one
-  // of NSE / BSE per symbol; Dhan rejects BSE+NRML for equity).
+  // Local exchange state — seeded from the resolved exchange. The
+  // in-ticket Exchange Select this comment used to describe was removed
+  // in commit `271713dde`; exchange selection now happens one level up,
+  // through SymbolPanel's own symbol search (`exchangeFilter`/`onPick`),
+  // which drives `exchange`/`_resolvedExchange` below. Kept here for
+  // dual-listed equities like IFCI where the instruments cache only
+  // indexes one of NSE / BSE per symbol (Dhan rejects BSE+NRML for
+  // equity) — `_exchangeTouched` below can no longer actually be set to
+  // true (its only setter was the now-removed Select's callback), so the
+  // auto-snap-to-first-option branch in the $effect below always wins.
   // intentional: seeds from resolved exchange at mount; $effect below re-syncs on symbol change
   // svelte-ignore state_referenced_locally
   let _exchange = $state($state.snapshot(_resolvedExchange) || $state.snapshot(exchange) || 'NSE');
@@ -1022,6 +1030,12 @@
   // symbol. Reset on symbol change so a stale BSE pick doesn't carry
   // over to a new RELIANCE → INFY swap. Without it the auto-snap to
   // `exchangeOptions[0]` would constantly fight the operator's choice.
+  // Its only setter was the in-ticket Exchange Select's own callback,
+  // removed along with that control (see `_exchange`'s comment above) —
+  // so this now always stays false and the auto-snap branch always runs.
+  // Kept as-is rather than deleted: still load-bearing documentation for
+  // the $effect below, and a future re-introduction of manual override
+  // (e.g. via SymbolPanel) would set it the same way.
   let _exchangeTouched = $state(false);
   // Re-sync the picker when the symbol changes (so the operator
   // doesn't carry NSE over to an MCX commodity by accident). Default
@@ -2395,12 +2409,14 @@
       // 2026-10-20 fix: was the bare `exchange` prop — every other
       // call site in this file (margin preview, preflight, basket
       // submission) resolves via `_exchange || _resolvedExchange ||
-      // exchange || 'NFO'` so an operator's manual Exchange Select
-      // override (see the IFCI dual-listed comment near _exchange's
-      // declaration) is honoured. This was the one real order-
-      // submission path still reading the stale prop, so a manual
-      // override showed correctly in the preview/preflight but could
-      // still place against the WRONG exchange.
+      // exchange || 'NFO'` (see the IFCI dual-listed comment near
+      // `_exchange`'s declaration — that comment also notes the
+      // in-ticket Exchange Select this resolution order used to honour
+      // was later removed; `_exchange` today reflects the auto-resolved
+      // exchange, not a manual pick made in this component). This was
+      // the one real order-submission path still reading the stale
+      // prop, so the resolved exchange shown in the preview/preflight
+      // could still disagree with where the order actually placed.
       exchange: _exchange || _resolvedExchange || exchange || 'NFO',
       side: _side,
       qty: _qty,
@@ -2921,11 +2937,8 @@
         bind:type={_type}
         bind:product={_product}
         bind:variety={_variety}
-        exchange={_exchange}
-        onExchangeChange={(v) => { _exchange = String(v); _exchangeTouched = true; }}
         disabled={_noSymbol}
         {productOptions}
-        {exchangeOptions}
         brokerCaps={_brokerCaps}
       />
       <!-- Strategy attribution (slice 7b). Optional in v1 — None /
@@ -3871,7 +3884,6 @@
     text-transform: none;
     user-select: none;
   }
-  /* .ot-exchange-locked moved to OrderKnobsRow.svelte — exclusive to that component */
   /* CE/PE picker's own local copy of .ot-side-toggle-compact — Svelte
      CSS is component-scoped, so this needs its own rule set distinct
      from SideToggle.svelte's copy (which drives BUY/SELL). Sized off

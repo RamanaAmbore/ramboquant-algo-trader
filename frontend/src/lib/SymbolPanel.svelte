@@ -46,6 +46,7 @@
   import SymbolSearchInput from '$lib/SymbolSearchInput.svelte';
   import LegLabel from '$lib/LegLabel.svelte';
   import Select            from '$lib/Select.svelte';
+  import exchangeRegistry  from '$lib/generated/exchanges.json';
   // resolveUnderlying / findNearestFuture / resolveAnchorToTradeable
   // dynamically imported inside effects only — no static imports needed.
   import { loadAccounts, getDefaultAccount, recentSymbolStore, setRecentSymbol, setRecentAccount } from '$lib/data/accounts';
@@ -2463,11 +2464,7 @@
           <Select
             options={[
               { value: 'ALL', label: 'All'  },
-              { value: 'NSE', label: 'NSE'  },
-              { value: 'BSE', label: 'BSE'  },
-              { value: 'NFO', label: 'NFO'  },
-              { value: 'MCX', label: 'MCX'  },
-              { value: 'NCO', label: 'NCO'  },
+              ...exchangeRegistry.all_exchanges.map((ex) => ({ value: ex, label: ex })),
             ]}
             value={_exchFilter}
             onValueChange={(v) => { _exchFilter = String(v); }}

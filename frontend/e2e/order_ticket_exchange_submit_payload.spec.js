@@ -64,18 +64,28 @@
  * NOT covered dynamically — the originally-envisioned "operator
  * manually overrides via the Exchange Select dropdown" scenario: the
  * dropdown itself was deliberately REMOVED on 2026-07-26 (commit
- * 271713dd, "remove exchange knob") — `OrderKnobsRow.svelte` still
- * accepts `exchange`/`onExchangeChange`/`exchangeOptions` props (dead
- * plumbing) but its markup renders only Type/Product/Variety, no
- * Exchange `<Select>`. There is currently no UI control that can set
- * `_exchangeTouched = true`. The URL-param scenario above exercises the
- * exact same code path (`_exchange` seeded from `_resolvedExchange`,
- * diverging from a stale non-empty `exchange` prop) and IS reachable
- * via the real, documented bookmarking feature, so it stands in for the
- * override case without needing to re-add removed UI. Flagged separately
- * for the operator: the dead Exchange-picker plumbing + its now-stale
- * explanatory comments are a distinct, pre-existing finding, not fixed
- * here (out of this item's scope).
+ * 271713dd, "remove exchange knob"). There is currently no UI control
+ * that can set `_exchangeTouched = true`. The URL-param scenario above
+ * exercises the exact same code path (`_exchange` seeded from
+ * `_resolvedExchange`, diverging from a stale non-empty `exchange`
+ * prop) and IS reachable via the real, documented bookmarking feature,
+ * so it stands in for the override case without needing to re-add
+ * removed UI.
+ *
+ * UPDATE (Sprint 1 of docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md,
+ * 2026-12-09) — the dead Exchange-picker plumbing flagged above (this
+ * comment used to say `OrderKnobsRow.svelte` "still accepts
+ * `exchange`/`onExchangeChange`/`exchangeOptions` props") has been
+ * removed: `OrderKnobsRow.svelte` no longer destructures those three
+ * props, and `OrderTicket.svelte`'s `<OrderKnobsRow>` call site no
+ * longer passes them. This was pure dead-code cleanup — OrderKnobsRow's
+ * markup never rendered an Exchange `<Select>` either before or after,
+ * so nothing could ever invoke `onExchangeChange` in either state, and
+ * `_exchangeTouched` could never become `true` either way. The
+ * every-test-above-still-passing assertion in this file (re-verified
+ * live, same contract symbols) is the proof that cleanup was behaviour-
+ * neutral. See `frontend/e2e/exchange_registry_frontend_switch.spec.js`
+ * for the dedicated coverage of that removal.
  */
 
 import { test, expect } from '@playwright/test';

@@ -1,6 +1,6 @@
 <script>
   // Selector knobs extracted from OrderTicket.svelte:
-  // Type · Product · Exchange · Variety
+  // Type · Product · Variety
   //
   // These live inside the parent's .ot-row-knobs flex container as
   // sibling knob slots — this component renders a transparent fragment
@@ -10,9 +10,13 @@
   // that file's own comment on `.ot-knob-validity` for why.
   //
   // Two-way bindings via $bindable(): type, product, variety.
-  // Exchange is unidirectional: read via `exchange` prop, write via
-  // `onExchangeChange` callback so the parent can also set
-  // _exchangeTouched alongside the value update.
+  // The Exchange knob that used to live here was removed in commit
+  // `271713dde` ("remove exchange knob..."); exchange selection now
+  // happens one level up, through SymbolPanel's own symbol search
+  // (`exchangeFilter`/`onPick`). The `exchange`/`onExchangeChange`/
+  // `exchangeOptions` props this component used to accept for that
+  // control were left-behind dead plumbing and are removed here too
+  // (Sprint 1 cleanup, 2026-12-09 — zero other usages confirmed via grep).
   //
   // brokerCaps: optional BrokerCapabilities dict from the parent. When
   // broker_id is 'dhan' or 'groww', AMO is hidden because those adapters
@@ -25,11 +29,8 @@
     type      = $bindable(),
     product   = $bindable(),
     variety   = $bindable(),
-    exchange,
-    onExchangeChange,    // (v: string) => void
     disabled      = false,
     productOptions = [],
-    exchangeOptions = [],
     /** @type {any} */
     brokerCaps    = null,
   } = $props();

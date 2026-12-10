@@ -1194,8 +1194,11 @@
             "NSE",
             "BSE",
             "NFO",
+            "BFO",
             "CDS",
-            "MCX"
+            "BCD",
+            "MCX",
+            "NCO"
           ],
           "required": false,
           "default": "NFO",
@@ -1325,8 +1328,11 @@
             "NSE",
             "BSE",
             "NFO",
+            "BFO",
             "CDS",
-            "MCX"
+            "BCD",
+            "MCX",
+            "NCO"
           ],
           "required": false,
           "default": "NFO",
@@ -1642,8 +1648,11 @@
             "NSE",
             "BSE",
             "NFO",
+            "BFO",
             "CDS",
-            "MCX"
+            "BCD",
+            "MCX",
+            "NCO"
           ],
           "required": false,
           "default": "NFO",

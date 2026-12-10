@@ -20,6 +20,7 @@
 import { fetchGrammarTokens } from '$lib/api';
 import { getInstrument, listExchangesForSymbol } from '$lib/data/instruments';
 import { tokenizeCallStyle, fuzzyFilter } from '$lib/command/engine.js';
+import exchangeRegistry from '$lib/generated/exchanges.json';
 
 // ── Depth/length guards — mirrors backend/api/algo/expr_eval.py's
 //    _MAX_EXPR_LEN / _MAX_DEPTH philosophy (cheap guards against a
@@ -288,7 +289,12 @@ function _defaultLotSizeOf(symbol) {
 // exchanges (NSE/BSE): quantity is raw shares.") — the SAME set drives
 // both item 2's exchange/product defaulting AND item 1's qty-as-contracts
 // conversion below, since both need the identical F&O/equity split.
-const _FO_EXCHANGES = new Set(['NFO', 'MCX', 'CDS', 'BFO', 'BCD', 'NCO']);
+// Sprint 1 of docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md (2026-12-09) —
+// sourced from the generated artifact (`backend/shared/exchanges.py` via
+// `scripts/generate_exchange_artifacts.py`) instead of a hand-duplicated
+// literal, so this set can never drift from the backend's own F&O list
+// again. Same 6 members as before: {NFO, BFO, CDS, BCD, MCX, NCO}.
+const _FO_EXCHANGES = new Set(exchangeRegistry.fo_exchanges);
 
 /** Default exchange resolver — mirrors `_defaultLotSizeOf`'s pattern,
  *  reusing the SAME instruments-cache index (`listExchangesForSymbol`,

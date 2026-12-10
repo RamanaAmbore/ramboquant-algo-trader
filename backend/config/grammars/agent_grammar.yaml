@@ -1134,8 +1134,11 @@ system_tokens:
       - NSE
       - BSE
       - NFO
+      - BFO
       - CDS
+      - BCD
       - MCX
+      - NCO
       required: false
       default: NFO
       description: Exchange segment to route the order to. Defaults to NFO (F&O); use MCX for commodities, CDS for currency derivatives.
@@ -1267,8 +1270,11 @@ system_tokens:
       - NSE
       - BSE
       - NFO
+      - BFO
       - CDS
+      - BCD
       - MCX
+      - NCO
       required: false
       default: NFO
       description: Exchange segment to route the order to. Defaults to NFO (F&O); use MCX for commodities, CDS for currency derivatives.
@@ -1534,8 +1540,11 @@ system_tokens:
       - NSE
       - BSE
       - NFO
+      - BFO
       - CDS
+      - BCD
       - MCX
+      - NCO
       required: false
       default: NFO
       description: Exchange segment the position is held on. Defaults to NFO (F&O).

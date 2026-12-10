@@ -32,12 +32,24 @@ from litestar.exceptions import HTTPException
 
 from backend.api.auth_guard import auth_or_demo_guard
 from backend.api.cache import get_or_fetch
+from backend.shared.exchanges import ALL_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
 _TTL_SECONDS = 86400  # 24 h — background task re-warms daily at 08:00 IST
-_EXCHANGES   = ("NSE", "NFO", "BSE", "MCX", "CDS")
+# 2026-12-09: widened from the old 5-exchange literal `("NSE", "NFO", "BSE",
+# "MCX", "CDS")` to the full canonical registry (adds BFO, NCO, BCD) —
+# confirmed STALE DRIFT, not an intentional restriction (see
+# `backend/shared/exchanges.py`'s own docstring). This drives one real
+# `broker.instruments(exch)` Kite API call per exchange in `_fetch_instruments()`
+# below, so widening adds 3 more such calls per daily cache-warm cycle
+# (TTL 86400s, pre-warmed at 08:00 IST by a background task per this
+# module's own docstring) — a bounded, once-a-day cost, not a live-request
+# hot path under normal operation; flagged here since a cold cache (TTL
+# expiry before the next warm) would pay this cost inline on the first
+# request instead.
+_EXCHANGES   = tuple(ALL_EXCHANGES)
 
 # MCX commodity lot-size overrides. Kite Connect's `kite.instruments("MCX")`
 # response returns `lot_size=1` for every commodity contract — the actual
