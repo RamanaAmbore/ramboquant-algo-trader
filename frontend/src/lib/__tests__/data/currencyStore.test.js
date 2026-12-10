@@ -52,6 +52,28 @@ describe('COUNTRY_CURRENCY', () => {
   it('offers US -> USD / $', () => {
     expect(COUNTRY_CURRENCY.US).toEqual({ code: 'USD', symbol: '$' });
   });
+
+  // 2026-12 — operator: "rupee, dollar, pounds, euro, uae dirham" (5
+  // currencies total). GB/EU/AE added alongside the pre-existing IN/US.
+  it('offers GB -> GBP / £', () => {
+    expect(COUNTRY_CURRENCY.GB).toEqual({ code: 'GBP', symbol: '£' });
+  });
+
+  it('offers EU -> EUR / € (pseudo-country-code, not a real ISO-3166 entry)', () => {
+    expect(COUNTRY_CURRENCY.EU).toEqual({ code: 'EUR', symbol: '€' });
+  });
+
+  // AED's `symbol` is a deliberate placeholder ("Ⓓ"), distinct from its
+  // `code` ("AED") — the real U+20C3 UAE DIRHAM SIGN (Unicode 18.0,
+  // Sept 2026) has no reliable cross-device font support yet. Pinned
+  // here so a future swap to U+20C3 is a conscious, visible diff.
+  it('offers AE -> AED / Ⓓ (placeholder symbol, not the unsupported real glyph)', () => {
+    expect(COUNTRY_CURRENCY.AE).toEqual({ code: 'AED', symbol: 'Ⓓ' });
+  });
+
+  it('has exactly 5 currencies — IN, US, GB, EU, AE', () => {
+    expect(Object.keys(COUNTRY_CURRENCY).sort()).toEqual(['AE', 'EU', 'GB', 'IN', 'US']);
+  });
 });
 
 describe('isValidCountry', () => {

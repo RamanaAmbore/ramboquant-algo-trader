@@ -43,6 +43,10 @@ test.setTimeout(60_000);
 // not the real one, chosen so the expected compacted strings below are
 // hand-traceable against aggCompact's exact branch logic).
 const FX_RATE_USD = 0.012;
+// AED rate for the dedicated 5-currency/placeholder-symbol test below —
+// no exact grid-conversion math is asserted for it, so the value only
+// needs to be a finite, resolvable rate.
+const FX_RATE_AED = 0.044;
 
 // day_pnl=1000 -> aggCompact: 1000 is NOT < 1_000, IS < 100_000 ->
 //   `${Math.round(1000/1000)}K` = "1K"                         -> "₹1K"
@@ -68,7 +72,7 @@ async function mockPulseAndFxEndpoints(page) {
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
       base: 'INR',
-      rates: { USD: FX_RATE_USD },
+      rates: { USD: FX_RATE_USD, AED: FX_RATE_AED },
       as_of: new Date().toISOString(),
     }),
   }));
@@ -124,7 +128,7 @@ async function pickCurrency(page, countryCode) {
 }
 
 test.describe('Navbar currency selector', () => {
-  test('defaults to INR / ₹', async ({ page }) => {
+  test('defaults to INR / ₹', async ({ page }, testInfo) => {
     await loginAsAdmin(page);
     await mockPulseAndFxEndpoints(page);
     await page.goto('/pulse', { timeout: 40_000 });
@@ -132,10 +136,19 @@ test.describe('Navbar currency selector', () => {
     const trigger = visibleCurrencyTrigger(page);
     await expect(trigger).toBeVisible({ timeout: 20_000 });
     await expect(trigger).toContainText('₹');
-    await expect(trigger).toContainText('INR');
+    // Desktop shows "symbol CODE" ("₹ INR") — enough menu-bar room.
+    // Mobile shows the bare symbol only (operator: "not enough space in
+    // menu bar to show three letter words for text... on mobile just
+    // show currency symbol") — the code text must be ABSENT, not just
+    // optional.
+    if (testInfo.project.name === 'chromium-desktop') {
+      await expect(trigger).toContainText('INR');
+    } else {
+      await expect(trigger).not.toContainText('INR');
+    }
   });
 
-  test('switching to USD converts NavStrip pills and Positions grid money columns; switching back restores INR exactly', async ({ page }) => {
+  test('switching to USD converts NavStrip pills and Positions grid money columns; switching back restores INR exactly', async ({ page }, testInfo) => {
     await loginAsAdmin(page);
     await mockPulseAndFxEndpoints(page);
     await page.goto('/pulse', { timeout: 40_000 });
@@ -165,8 +178,12 @@ test.describe('Navbar currency selector', () => {
     // ── Switch to USD ────────────────────────────────────────────────
     await pickCurrency(page, 'USD');
     const trigger = visibleCurrencyTrigger(page);
-    await expect(trigger).toContainText('USD');
     await expect(trigger).toContainText('$');
+    if (testInfo.project.name === 'chromium-desktop') {
+      await expect(trigger).toContainText('USD');
+    } else {
+      await expect(trigger).not.toContainText('USD');
+    }
 
     const dayPnlUsd = await readCellText(page, 'day_pnl', 'RELIANCE');
     const pnlUsd    = await readCellText(page, 'pnl', 'RELIANCE');
@@ -184,8 +201,12 @@ test.describe('Navbar currency selector', () => {
 
     // ── Switch back to INR — exact round-trip ───────────────────────
     await pickCurrency(page, 'INR');
-    await expect(trigger).toContainText('INR');
     await expect(trigger).toContainText('₹');
+    if (testInfo.project.name === 'chromium-desktop') {
+      await expect(trigger).toContainText('INR');
+    } else {
+      await expect(trigger).not.toContainText('INR');
+    }
 
     const dayPnlBack = await readCellText(page, 'day_pnl', 'RELIANCE');
     const pnlBack    = await readCellText(page, 'pnl', 'RELIANCE');
@@ -197,6 +218,44 @@ test.describe('Navbar currency selector', () => {
 
     const navBack = await pVal.textContent().catch(() => null);
     if (navBack != null && navBefore != null) expect(navBack).toBe(navBefore);
+  });
+
+  // 2026-12 — operator: "presently, let it have only [5] symbols. rupee,
+  // dollar, pounds, euro, uae dirham" + "not enough space in menu bar...
+  // on desktop symbol + 3-digit code, on mobile just symbol". Covers the
+  // 3 newly-added currencies and the AED placeholder-symbol ("Ⓓ", chosen
+  // because the real U+20C3 UAE DIRHAM SIGN has no reliable cross-device
+  // font support yet, standardized only in Unicode 18.0 / Sept 2026) —
+  // in particular, that it never renders as a duplicated "AED AED".
+  test('offers GBP/EUR/AED in the dropdown; AED shows its placeholder symbol without duplicating the code', async ({ page }, testInfo) => {
+    await loginAsAdmin(page);
+    await mockPulseAndFxEndpoints(page);
+    await page.goto('/pulse', { timeout: 40_000 });
+
+    const trigger = visibleCurrencyTrigger(page);
+    await expect(trigger).toBeVisible({ timeout: 20_000 });
+    await trigger.click();
+
+    const items = page.locator('.currency-combo-item');
+    await expect(items).toHaveCount(5);
+    for (const code of ['INR', 'USD', 'GBP', 'EUR', 'AED']) {
+      await expect(page.locator('.currency-combo-item', { hasText: code })).toBeVisible();
+    }
+    // The AED row's own text must be exactly "Ⓓ AED", never "Ⓓ AED AED"
+    // or "AED AED" — the placeholder symbol differs from GBP/EUR/USD's
+    // own distinct glyphs only in that it's a deliberately-chosen
+    // stand-in, not the dedup case this assertion is really guarding.
+    const aedItem = page.locator('.currency-combo-item', { hasText: 'AED' });
+    await expect(aedItem).toHaveText('Ⓓ AED');
+    await aedItem.click();
+
+    await expect(trigger).toContainText('Ⓓ');
+    if (testInfo.project.name === 'chromium-desktop') {
+      await expect(trigger).toContainText('AED');
+    } else {
+      // Mobile: bare symbol only — the code text must be absent.
+      await expect(trigger).not.toContainText('AED');
+    }
   });
 });
 

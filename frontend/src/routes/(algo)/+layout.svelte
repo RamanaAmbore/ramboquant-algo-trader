@@ -661,6 +661,21 @@
     return Object.keys(COUNTRY_CURRENCY);
   }
 
+  // Desktop trigger text — "symbol CODE" (e.g. "₹ INR", "$ USD", "Ⓓ AED").
+  // Defensively skips appending the code when it equals the symbol (no
+  // current entry hits this — every COUNTRY_CURRENCY row has a distinct
+  // symbol — but it's a one-line guard against a future currency added
+  // with no distinct glyph of its own, same shape AED briefly was
+  // before `Ⓓ` was picked as its placeholder symbol). Mobile shows the
+  // bare symbol only (menu-bar space; operator: "not enough space in
+  // menu bar to show three letter words for text... on mobile just
+  // show currency symbol").
+  const _currencyTriggerTextDesktop = $derived(
+    currencyStore.symbol === currencyStore.currency
+      ? currencyStore.symbol
+      : `${currencyStore.symbol} ${currencyStore.currency}`
+  );
+
   /** Pick a country from the dropdown and close it. */
   function pickCountry(/** @type {string} */ country) {
     currencyStore.setCountry(country);
@@ -1525,7 +1540,7 @@
                   aria-haspopup="listbox"
                   aria-expanded={currencyOpen}
                   title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
-            {currencyStore.symbol} {currencyStore.currency}
+            {_currencyTriggerTextDesktop}
             <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
               <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
                     stroke-linecap="round" stroke-linejoin="round"/>
@@ -1680,7 +1695,7 @@
                   aria-haspopup="listbox"
                   aria-expanded={currencyOpen}
                   title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
-            {currencyStore.symbol} {currencyStore.currency}
+            {currencyStore.symbol}
             <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
               <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
                     stroke-linecap="round" stroke-linejoin="round"/>
@@ -1757,7 +1772,7 @@
                 <button class="currency-combo-item {currencyStore.country === c ? 'currency-combo-item-active' : ''}"
                         role="option" aria-selected={currencyStore.country === c}
                         onclick={() => pickCountry(c)}>
-                  {COUNTRY_CURRENCY[c].symbol} {COUNTRY_CURRENCY[c].code}
+                  {COUNTRY_CURRENCY[c].symbol}{COUNTRY_CURRENCY[c].symbol === COUNTRY_CURRENCY[c].code ? '' : ` ${COUNTRY_CURRENCY[c].code}`}
                 </button>
               </li>
             {/each}

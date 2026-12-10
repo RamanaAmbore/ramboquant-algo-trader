@@ -27,14 +27,31 @@
 export const DEFAULT_COUNTRY = 'IN';
 
 /**
- * ISO-2 country -> displayed currency. Small on purpose — the navbar
- * dropdown only offers these two this round; a third currency is a
- * frontend-only addition (add a row here + a dropdown option in
- * `(algo)/+layout.svelte`).
+ * ISO-2 country -> displayed currency. `EU` is not a real ISO-3166
+ * country but is the established pseudo-code for "Euro" (same
+ * convention as the `.eu` TLD / EU VAT numbers) — this map keys by
+ * "which currency to show", not legal residency, so it's the right fit
+ * here. A further currency is a frontend-only addition (add a row here
+ * + the navbar dropdown picks it up automatically via
+ * `Object.keys(COUNTRY_CURRENCY)`).
+ *
+ * `AE` (UAE Dirham) — the REAL official glyph is U+20C3 "UAE DIRHAM
+ * SIGN", standardized in Unicode 18.0 (September 2026), but font/OS/
+ * keyboard support is still rolling out this soon after release; using
+ * it today risks a missing-glyph "tofu" box on a lot of real devices.
+ * `Ⓓ` (U+24B9, Circled Latin Capital D, Enclosed Alphanumerics block)
+ * is used instead as a deliberate placeholder: that block has had
+ * universal font support since the 1990s, is LTR (no bidi risk, unlike
+ * the Arabic "د"), and isn't already claimed by another currency or
+ * brand (unlike "Ð", informally associated with Dogecoin). Swap this
+ * for U+20C3 once mainstream device support matures.
  */
 export const COUNTRY_CURRENCY = {
   IN: { code: 'INR', symbol: '₹' },
   US: { code: 'USD', symbol: '$' },
+  GB: { code: 'GBP', symbol: '£' },
+  EU: { code: 'EUR', symbol: '€' },
+  AE: { code: 'AED', symbol: 'Ⓓ' },
 };
 
 /**
