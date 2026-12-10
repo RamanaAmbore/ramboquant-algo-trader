@@ -2521,7 +2521,7 @@
     {#if _showDteSlider}
       <div class="payoff-dte-shell">
         <div class="payoff-dte-header">
-          <span class="payoff-dte-title">What-if Days to Expiry (DTE)</span>
+          <span class="payoff-dte-title">Days to Expiry (DTE)</span>
           <!-- Refresh spinner (2026-12, operator: "when slider changes,
                the payoff chart should show some kind of indication...
                rotating circle like refresh process is on") — same SVG
