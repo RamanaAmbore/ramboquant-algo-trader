@@ -295,6 +295,65 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
     await expect(modePill).not.toHaveClass(/payoff-dte-mode-whatif/);
   });
 
+  // 2026-12 — operator: "for days to expiry slider you can add reset
+  // button before the pill after spinner to reset it to actual dte".
+  // Distinct from test (d) above, which resets by dragging the slider
+  // back to its own default position — this covers the dedicated button
+  // instead, which must be absent at the real/live DTE (nothing to reset)
+  // and must disappear again once clicked.
+  test('reset button is hidden at the real DTE, appears in what-if mode, and clicking it restores the live curve', async ({ page }) => {
+    test.setTimeout(60_000);
+    await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await page.clock.setFixedTime(new Date('2026-10-23T10:00:00+05:30'));
+    await mockCommonEndpoints(page);
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+
+    const card = page.locator('.opt-payoff').first();
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    const shell = card.locator('.payoff-dte-shell');
+    await expect(shell).toBeVisible({ timeout: 20_000 });
+    const slider = shell.locator('input.payoff-dte-slider');
+    const resetBtn = shell.locator('button.payoff-dte-reset');
+    const modePill = shell.locator('.payoff-dte-mode');
+
+    // Confirm the default curve loaded before asserting absence.
+    await readStatRow(page, 'Mark P&L');
+
+    // Absent at the real/live DTE — nothing to reset back to.
+    await expect(resetBtn).toBeHidden();
+
+    // Drag away from default -> button appears.
+    await dragDteSliderAndAwaitResponse(page, slider, 2, 2);
+    await expect.poll(
+      () => readStatRowValueOnce(page, 'Mark P&L').then((v) => Math.round(v)),
+      { timeout: 10_000 },
+    ).toBe(MID_TODAY);
+    await expect(resetBtn).toBeVisible();
+    await expect(modePill).toHaveClass(/payoff-dte-mode-whatif/);
+
+    // Click it — request must omit as_of_days (null), same shape the
+    // drag-to-default reset produces, slider snaps back to the real DTE,
+    // the curve settles to the default value, and the button itself
+    // disappears again now that the slider is back at live.
+    const respPromise = page.waitForResponse((res) => {
+      if (!res.url().includes('/api/options/strategy-analytics')) return false;
+      try { return (res.request().postDataJSON()?.as_of_days ?? null) == null; }
+      catch { return false; }
+    }, { timeout: 15_000 });
+    await resetBtn.click();
+    await respPromise;
+
+    await expect.poll(
+      () => readStatRowValueOnce(page, 'Mark P&L').then((v) => Math.round(v)),
+      { timeout: 10_000, message: 'Mark P&L did not settle back to the default value after clicking reset' },
+    ).toBe(DEFAULT_TODAY);
+    expect(Number(await slider.inputValue())).toBe(Math.round(REAL_DTE));
+    await expect(modePill).toHaveClass(/payoff-dte-mode-live/);
+    await expect(modePill).not.toHaveClass(/payoff-dte-mode-whatif/);
+    await expect(resetBtn).toBeHidden();
+  });
+
   // 2026-12 — operator: "when slider changes, the payoff chart should
   // show some kind of indication the payoff chart is being updated.
   // Some kind of rotating circle like refresh process is on." Drives

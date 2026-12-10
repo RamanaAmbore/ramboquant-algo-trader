@@ -793,6 +793,24 @@
     }, 200);
   }
 
+  // Reset the slider straight back to the real (live) DTE — same `null`
+  // "real DTE" convention resolveAsOfDaysForChange()'s own equality
+  // check produces when the slider is dragged back to its default
+  // position, just reached directly instead of via the track. Cancels
+  // any in-flight debounce so a pending drag-release commit can never
+  // overwrite this reset a moment later, and updates the displayed
+  // value immediately (same instant-feedback pattern the input handler
+  // above already uses) rather than waiting on the resync effect.
+  function _resetDte() {
+    if (_dteDebounceTimer) {
+      clearTimeout(_dteDebounceTimer);
+      _dteDebounceTimer = null;
+    }
+    _dteDragging = false;
+    _dteSliderValue = defaultDteSliderValue(dte) ?? 0;
+    onAsOfDaysChange?.(null);
+  }
+
   onDestroy(() => {
     if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
   });
@@ -2552,6 +2570,21 @@
               </svg>
             </span>
           {/if}
+          <!-- Reset-to-actual-DTE (2026-12, operator: "add reset button
+               before the pill after spinner to reset it to actual dte").
+               Only rendered while genuinely in what-if mode — there is
+               nothing to reset back to once the slider is already at the
+               real/live DTE. Sits between the spinner and the mode pill;
+               the pill's own `margin-left: auto` still pins it to the
+               row's far right regardless of whether this button is
+               present, so its conditional rendering can't shift the pill
+               (same reasoning already documented above for the spinner). -->
+          {#if _dteIsWhatIf}
+            <button type="button" class="payoff-dte-reset"
+                    aria-label="Reset to actual days to expiry"
+                    title="Reset to actual DTE"
+                    onclick={_resetDte}>reset</button>
+          {/if}
           {#if _dteIsWhatIf}
             <span class="payoff-dte-mode payoff-dte-mode-whatif">WHAT-IF · {_dteSliderValue} DTE</span>
           {:else}
@@ -2876,6 +2909,26 @@
     text-transform: uppercase;
     letter-spacing: 0.06em;
     font-weight: 700;
+  }
+  /* Inline reset-to-actual-DTE button — same monospace/uppercase/amber
+     "reset" language as `.payoff-reset` (the zoom-reset button above),
+     sized to sit inline in the header row rather than absolutely
+     positioned on the canvas. */
+  .payoff-dte-reset {
+    font-family: monospace;
+    font-size: var(--fs-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: 2px;
+    border: 1px solid rgba(251,191,36,0.45);
+    background: rgba(251,191,36,0.10);
+    color: var(--c-action);
+    cursor: pointer;
+  }
+  .payoff-dte-reset:hover {
+    background: rgba(251,191,36,0.20);
+    border-color: rgba(251,191,36,0.65);
   }
   .payoff-dte-mode {
     margin-left: auto;
