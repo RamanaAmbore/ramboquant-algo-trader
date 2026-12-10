@@ -1,7 +1,9 @@
 # Country-Code Scaffolding for Exchange Selection — Backlog Implementation Plan
 
-**Status:** S0 and S1 DONE (2026-12-09, implemented on `workshop`, not yet committed or deployed
-at time of writing). S2-S9 remain pending and are separately scheduled, not started.
+**Status:** S0 and S1 DONE and DEPLOYED to prod (2026-12-09, commit `88174f99e`). S2-S9 remain
+pending and are separately scheduled, not started. Three real findings surfaced by S1's own
+implementation are recorded below (Sprint 1 Outcome, Sprint 4, Sprint 9) — each deliberately left
+unfixed this round, flagged for a future sprint.
 **Scope:** Introduce an ISO-2 country code (default `"IN"`) at every point where the system selects, groups, validates, or schedules by exchange, so that a future US-market extension has a place to plug in. **Explicitly out of scope:** any actual US exchange, holiday calendar, market-hours data, or US broker adapter. Per CLAUDE.md ("Future multi-market extensibility", 2026-11-25), that remains a separate future decision.
 **Basis:** A read-only audit (2026-12-07) of every exchange-selection surface in the codebase. See `project_country_code_exchange_backlog.md` in this session's memory for the raw findings this plan derives from.
 
@@ -78,7 +80,7 @@ Before S5 can rename `"equity"` → `"IN.equity"`, every reader of `backend/conf
 
 ---
 
-### Sprint 1 — Canonical Exchange Registry (Tier A) — DONE 2026-12-09 (uncommitted on `workshop`)
+### Sprint 1 — Canonical Exchange Registry (Tier A) — DONE 2026-12-09 (committed `88174f99e`, deployed to prod)
 
 **Goal:** One backend-owned registry defines every exchange the platform knows, with its attributes; every existing hardcoded set becomes a derived view of it.
 
@@ -137,9 +139,42 @@ Consumers to switch to the generated artifact: `agents.js:291` `_FO_EXCHANGES`, 
   already handled them.
 - **Dead plumbing:** the S0 Spike 0.1 cleanup (`OrderTicket.svelte` / `OrderKnobsRow.svelte`) is
   done. Consumer swaps in `agents.js`, `SymbolPanel.svelte` and `admin/settings/+page.svelte` are
-  owned by a separate frontend change and are not verified here.
+  also done and verified (same commit).
 - **Tests:** `backend/tests/test_exchanges_registry.py` (registry shape, FO includes BCD,
-  `TestBcdPreflightSafetyGapClosed` at line 190), `backend/tests/test_exchange_artifacts_drift.py`.
+  `TestBcdPreflightSafetyGapClosed` at line 190), `backend/tests/test_exchange_artifacts_drift.py`,
+  `frontend/src/lib/__tests__/data/exchangeRegistry.test.js`,
+  `frontend/e2e/exchange_registry_frontend_switch.spec.js`.
+- **Findings surfaced by this sprint's own implementation, not fixed this round:**
+  1. **`GATE_EXCHANGES` widening disagrees with the live seeded `exchange_schedule` default rows.**
+     The dev `exchange_schedule` default rows are `MCX → [MCX]` and `NON-MCX → [NSE, BSE, NFO,
+     BFO, CDS]` (confirmed live) — narrower than the registry-derived widened form default on both
+     sides (no `NCO` under MCX, no `BCD` under NON-MCX, since the generated artifact has no
+     country/gate concept to split on). This doesn't touch any EXISTING row, only a NEW override an
+     operator saves through `admin/settings/+page.svelte` with every checkbox left checked. Needs a
+     decision: keep the registry-derived widening (current behavior) or narrow the UI default to
+     match the seeded rows exactly. Candidate home: Sprint 5 (namespaces `market_segments` by
+     country/segment, the same place `GATE_EXCHANGES` grouping is revisited) or a standalone fix.
+  2. **Separate, pre-existing bug — `admin/settings/+page.svelte`'s gate dropdown key `'NSE'` has
+     no effect.** `backend/api/helpers/exchange_clock.py` renamed the gate column `NSE → NON-MCX`
+     with no alias left behind (confirmed via grep: no code anywhere reads a gate row stored under
+     `'NSE'`). A brand-new override saved today under the `'NSE'` key appears to save successfully
+     but `_effective_gate_rows("NON-MCX")` never reads it — silently inert. Predates S1, unaffected
+     by the registry swap either way. Candidate home: Sprint 4 (calendar-gate tables) — the gate-key
+     rename should be threaded into the admin UI at the same time the `timezone`/`country` columns
+     are added there.
+  3. **Real-money-adjacent defect, predates S1 (commit `271713dde`), confirmed via code reading —
+     a dual-listed equity's BSE listing never survives into order submission.**
+     `OrderTicket.svelte`'s `exchangeOptions` derivation (~line 639) returns `['NSE','BSE']` for ANY
+     equity symbol regardless of actual cache data (an intentional equity carve-out), and
+     `_exchangeTouched` can never become `true` — its only possible setter was the Exchange `<Select>`
+     that `271713dde` removed from `OrderKnobsRow`'s rendered markup; the prop-threading that used to
+     set it was only just now cleaned up as dead code (S0 Spike 0.1 above), but removing dead code
+     didn't change this behavior — it was already unreachable before the cleanup too. The `$effect`
+     at ~line 1053 therefore always snaps `_exchange` to `exchangeOptions[0]` = `'NSE'`, so picking
+     the BSE listing of a dual-listed symbol (e.g. IFCI/RELIANCE) via `SymbolPanel`'s exchange filter
+     + search silently resolves to NSE at submission time. Candidate home: Sprint 9 (order-entry/UI
+     exchange selection) — needs either a new UI affordance for `_exchangeTouched` or a change to the
+     equity carve-out logic; out of scope for a country-code scaffolding sprint on its own.
 
 ---
 
@@ -189,6 +224,13 @@ Consumers to switch to the generated artifact: `agents.js:291` `_FO_EXCHANGES`, 
 ### Sprint 4 — Timezone/Country on the Calendar-Gate Tables (Tier B)
 
 **Goal:** Make `exchange_schedule` and `market_special_sessions` safe to hold non-IST rows, without changing how IST rows are read.
+
+**Carry-forward finding (from Sprint 1, 2026-12-09):** `admin/settings/+page.svelte`'s gate
+dropdown still keys an override by `'NSE'`, but the gate column itself was renamed `NSE → NON-MCX`
+in `backend/api/helpers/exchange_clock.py` with no alias — a new `'NSE'`-keyed override currently
+saves but has no effect. Fix the admin UI's key alongside this sprint's own `timezone`/`country`
+column additions, since both touch the same form. See Sprint 1's "Findings" item 2 for the full
+detail.
 
 **Problem restated:** Both tables store naive SQL `Time` columns that their own docstrings declare as IST (`models.py:2959-2982` `exchange_schedule`, PK `(gate, date, session_name)`; `models.py:2822-2844` `market_special_sessions`, PK `(exchange, date, start_time)`). A row for any other market would be silently read as IST.
 
@@ -309,6 +351,14 @@ market_segments:
 ### Sprint 9 — Order-Entry / UI Exchange Selection (Tier B)
 
 **Goal:** Wherever the UI lets a user choose an exchange, the option list is derived from `exchanges_for_country(account.country)`.
+
+**Carry-forward finding (from Sprint 1, 2026-12-09):** a dual-listed equity's BSE listing never
+survives into order submission — `OrderTicket.svelte`'s `exchangeOptions` always returns
+`['NSE','BSE']` for an equity symbol, and `_exchangeTouched` can never become `true` since its only
+setter (the Exchange `<Select>`) was removed in `271713dde`, so the ticket always snaps to NSE
+regardless of which listing was picked via `SymbolPanel`'s filter. This sprint's own UI-affordance
+work is the natural place to fix it (either restore a touched-state setter or change the equity
+carve-out). See Sprint 1's "Findings" item 3 for the full detail.
 
 **Files touched (shape depends on Spike 0.1):**
 - `frontend/src/lib/order/OrderTicket.svelte` / `OrderKnobsRow.svelte` — if the Select is live, `exchangeOptions` becomes `exchangesForCountry(selectedAccount.country)` from the generated JSON. If dead, remove the plumbing or wire it (operator decision).
