@@ -3312,7 +3312,8 @@
     transition: background-color 0.06s, border-color 0.06s;
     outline: none;
   }
-  .currency-combo-item:hover {
+  .currency-combo-item:hover,
+  .currency-combo-item:focus-visible {
     background: rgba(251,191,36,0.15);
     border-left-color: var(--c-action);
   }

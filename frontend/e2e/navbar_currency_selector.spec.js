@@ -285,4 +285,19 @@ test.describe('Source-level guard — Volume/OI and percentage columns stay unco
     expect(src).toMatch(/import\s*\{\s*moneyFmtGrid\s+as\s+aggFmtGrid\s*\}\s*from\s*['"]\$lib\/data\/moneyFmt['"]/);
     expect(src).toMatch(/import\s*\{[^}]*\bpctFmtGrid\b[^}]*\}\s*from\s*['"]\$lib\/format['"]/);
   });
+
+  // 2026-12 — operator: "the popup dropdown for currency should have
+  // similar color decoration like others with background selected
+  // focussed items". `.currency-combo-item` had `:hover` only; a
+  // keyboard-focused (Tab/arrow) row got no background at all, unlike
+  // Select.svelte's `.rbq-select-option-hl`/`:hover` pair, which this
+  // app's other dropdowns already follow. A real-browser `:focus-visible`
+  // check is skipped — Chromium's own keyboard-vs-mouse-focus heuristic
+  // varies by version/invocation method and isn't worth the flake risk
+  // for a one-line CSS addition; this source-level check is a direct,
+  // deterministic regression guard instead.
+  test('+layout.svelte: .currency-combo-item gets the same background on :focus-visible as on :hover', () => {
+    const src = readFileSync('src/routes/(algo)/+layout.svelte', 'utf8');
+    expect(src).toMatch(/\.currency-combo-item:hover,\s*\n\s*\.currency-combo-item:focus-visible\s*\{/);
+  });
 });
