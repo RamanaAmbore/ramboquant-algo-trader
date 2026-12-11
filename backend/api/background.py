@@ -1202,10 +1202,23 @@ _PNL_SYNC_STEP_TIMEOUT_S = 900
 # repeating cost.
 _PNL_SYNC_KITE_STEP_TIMEOUT_S = 2700
 
+# 2026-12-11 — bounded same-day retry for the Kite step only (operator:
+# "if it fails it should retry 5 times in 30 mins interval on the day"),
+# added after this week's live investigation found the chronic 00:01-
+# 00:40 UTC / 05:31-06:10 IST navigation-timeout pattern (see CLAUDE.md's
+# "Kite Console MTD marker stalled since 2026-12-03" entry) — a failure
+# today means waiting until tomorrow's 05:30 IST run, with no same-day
+# recovery. 5 TOTAL attempts (the first try + 4 retries), not 5 retries
+# on top of the first (operator confirmed this reading). Dhan's two
+# steps and `entry_baseline_reconcile` are NEVER retried or delayed by
+# this loop — see `_daily_pnl_sync_cycle()`'s own structure below for why.
+_PNL_SYNC_KITE_MAX_ATTEMPTS = 5
+_PNL_SYNC_KITE_RETRY_INTERVAL_S = 30 * 60
+
 
 async def _run_pnl_sync_step(
     label: str, argv: "list[str]", *, root, timeout_s: int = _PNL_SYNC_STEP_TIMEOUT_S,
-) -> None:
+) -> bool:
     """One subprocess step — launches `argv` (already including the
     venv python path), waits up to `timeout_s` (defaults to
     `_PNL_SYNC_STEP_TIMEOUT_S`), logs the outcome. Never raises — a
@@ -1214,7 +1227,14 @@ async def _run_pnl_sync_step(
     picks it up — see CLAUDE.md's alert-pipeline entries for why a bare
     `logger.critical` is the correct, minimal way to guarantee a failure
     here is never silent, with no account identity of its own to mask
-    at this level)."""
+    at this level).
+
+    Returns `True` on a clean exit (`returncode == 0`), `False` on a
+    timeout, a launch failure, or a non-zero exit — added 2026-12-11 so
+    `_daily_pnl_sync_cycle()`'s Kite-step retry loop can tell success
+    from failure without re-parsing logs. No other caller inspected the
+    previously-`None` return value (confirmed via grep), so this is a
+    non-breaking signature change."""
     logger.info("[PNL-SYNC] %s: %s", label, " ".join(argv))
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -1233,55 +1253,72 @@ async def _run_pnl_sync_step(
                 "[PNL-SYNC] %s timed out after %ds — killed",
                 label, timeout_s,
             )
-            return
+            return False
     except Exception as exc:
         logger.critical("[PNL-SYNC] %s failed to launch: %s", label, exc)
-        return
+        return False
 
     if proc.returncode != 0:
         logger.critical(
             "[PNL-SYNC] %s exited %d — stderr: %s",
             label, proc.returncode, (stderr or b"").decode("utf-8", "replace")[:500],
         )
-    else:
-        logger.info("[PNL-SYNC] %s completed ok", label)
+        return False
+
+    logger.info("[PNL-SYNC] %s completed ok", label)
+    return True
 
 
 async def _daily_pnl_sync_cycle() -> None:
     """The three incremental steps, in order, each independent — see the
     module comment above for why subprocess (never in-process import) and
-    why one step's failure never blocks the next."""
+    why one step's failure never blocks the next.
+
+    2026-12-11 — the Kite step (P&L + tradebook + ledger) gets a bounded
+    same-day retry on failure (see `_PNL_SYNC_KITE_MAX_ATTEMPTS`'s own
+    comment for why). The retry loop runs LAST, after `entry_baseline_
+    reconcile` and both Dhan steps, so a slow multi-hour Kite retry
+    sequence (worst case: 5 attempts × up to `_PNL_SYNC_KITE_STEP_
+    TIMEOUT_S` each, plus 4 × 30-min sleeps ⇒ several hours) never
+    delays Dhan's own reliable, fast sync behind it — preserving this
+    cycle's existing "one step's failure never blocks the next"
+    invariant. `entry_baseline_reconcile` is self-gated on the MTD
+    "synced through" marker, so calling it once before the retry loop
+    (when the Kite step may have just failed) safely no-ops, and calling
+    it again after a late retry succeeds correctly picks up what that
+    retry just unblocked."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent.parent
     venv_py = root / "venv" / "bin" / "python"
     python = str(venv_py) if venv_py.exists() else "python"
 
-    # Ordered list, not three hardcoded calls — adding a future Groww
+    cycle_start_date = timestamp_indian().date()
+    kite_label = "kite sync (P&L + tradebook + ledger)"
+    kite_argv = [python, "-m", "scripts.kite_console_pnl_sync", "--mode", "sync"]
+
+    kite_ok = await _run_pnl_sync_step(
+        kite_label, kite_argv, root=root, timeout_s=_PNL_SYNC_KITE_STEP_TIMEOUT_S,
+    )
+
+    async def _run_baseline_reconcile() -> None:
+        # entry_baseline_reconcile — runs IN-PROCESS (never a subprocess;
+        # see that module's own docstring for why). Independently
+        # wrapped — its own internal try/except never raises, this outer
+        # one is pure defense in depth, matching every other step in this
+        # cycle's "one step's failure never blocks the next" rule.
+        try:
+            from backend.api.algo.entry_baseline_reconcile import run_entry_baseline_reconciliation
+            await run_entry_baseline_reconciliation()
+        except Exception as exc:
+            logger.critical(f"[PNL-SYNC] entry-baseline reconciliation crashed: {exc}")
+
+    await _run_baseline_reconcile()
+
+    # Ordered list, not two hardcoded calls — adding a future Groww
     # sync script (operator: "in future for Groww too") is a one-line
-    # addition here once that script exists, not a redesign.
-    steps = [
-        ("kite sync (P&L + tradebook + ledger)",
-         [python, "-m", "scripts.kite_console_pnl_sync", "--mode", "sync"],
-         _PNL_SYNC_KITE_STEP_TIMEOUT_S),
-    ]
-    for label, argv, timeout_s in steps:
-        await _run_pnl_sync_step(label, argv, root=root, timeout_s=timeout_s)
-
-    # entry_baseline_reconcile — runs IN-PROCESS (never a subprocess; see
-    # that module's own docstring for why), AFTER the Kite tradebook sync
-    # step above so the `broker_pnl_history` rows it reads already exist,
-    # and BEFORE the Dhan steps below so a slow/failing reconciliation run
-    # never blocks Dhan's own sync. Independently wrapped — its own
-    # internal try/except never raises, this outer one is pure defense in
-    # depth, matching every other step in this cycle's "one step's
-    # failure never blocks the next" rule.
-    try:
-        from backend.api.algo.entry_baseline_reconcile import run_entry_baseline_reconciliation
-        await run_entry_baseline_reconciliation()
-    except Exception as exc:
-        logger.critical(f"[PNL-SYNC] entry-baseline reconciliation crashed: {exc}")
-
+    # addition here once that script exists, not a redesign. Dhan's own
+    # steps never wait on the Kite retry loop below.
     steps = [
         ("dhan sync (tradebook + ledger, incremental default)",
          [python, "-m", "scripts.dhan_pnl_sync"],
@@ -1292,6 +1329,42 @@ async def _daily_pnl_sync_cycle() -> None:
     ]
     for label, argv, timeout_s in steps:
         await _run_pnl_sync_step(label, argv, root=root, timeout_s=timeout_s)
+
+    if kite_ok:
+        return
+
+    # Kite-step retry loop — only reached when attempt 1 (above) failed.
+    for attempt in range(2, _PNL_SYNC_KITE_MAX_ATTEMPTS + 1):
+        if timestamp_indian().date() != cycle_start_date:
+            logger.warning(
+                "[PNL-SYNC] kite retry would cross into a new IST day — "
+                "giving up for today (%d/%d attempts used)",
+                attempt - 1, _PNL_SYNC_KITE_MAX_ATTEMPTS,
+            )
+            return
+        logger.warning(
+            "[PNL-SYNC] kite sync attempt %d/%d failed — retrying in %d min",
+            attempt - 1, _PNL_SYNC_KITE_MAX_ATTEMPTS, _PNL_SYNC_KITE_RETRY_INTERVAL_S // 60,
+        )
+        await asyncio.sleep(_PNL_SYNC_KITE_RETRY_INTERVAL_S)
+        kite_ok = await _run_pnl_sync_step(
+            kite_label, kite_argv, root=root, timeout_s=_PNL_SYNC_KITE_STEP_TIMEOUT_S,
+        )
+        if kite_ok:
+            break
+
+    if not kite_ok:
+        logger.critical(
+            "[PNL-SYNC] kite sync failed after %d attempts today — "
+            "giving up until tomorrow's 05:30 IST run", _PNL_SYNC_KITE_MAX_ATTEMPTS,
+        )
+        return
+
+    # Eventual retry success — re-run the baseline reconcile (idempotent,
+    # marker-gated) so it picks up what the retry just unblocked. Dhan's
+    # own steps are NOT re-run here; they already ran above and don't
+    # depend on the Kite step's own timing.
+    await _run_baseline_reconcile()
 
 
 def _spawn_daily_pnl_sync() -> None:

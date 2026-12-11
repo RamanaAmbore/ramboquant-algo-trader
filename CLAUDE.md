@@ -2707,6 +2707,53 @@ advancing.
   tradebook and ledger. `navigate_to_reports()` and `_console_login_and_scrape_sync()` request a genuinely
   fresh page per group rather than reusing one object across the run.
 
+**Kite Console sync gets a bounded same-day retry; a considered NAV re-trigger was dropped (2026-12-11)** —
+Before this, a failed daily Kite Console sync (the chronic 00:01-00:40 UTC / 05:31-06:10 IST navigation-
+timeout pattern documented above — strongly suspected Kite-side Console degradation during that narrow
+window, confirmed via a clean mid-day manual run and a 15-navigation stress test both succeeding instantly
+with server CPU idle ~90%+, though not yet proven since the deployed fix above hasn't been exercised by a
+real failing night yet) had no same-day recovery — a failure meant waiting until tomorrow's 05:30 IST run.
+- **Retry.** `_PNL_SYNC_KITE_MAX_ATTEMPTS = 5` (total attempts, including the first try — not 5 retries on
+  top of it) and `_PNL_SYNC_KITE_RETRY_INTERVAL_S = 30 * 60`
+  ([background.py:1204-1216](backend/api/background.py#L1204)). `_run_pnl_sync_step()` now returns `bool`
+  (`True`/`False` for success/failure) instead of `None` — no other caller inspected the prior return value.
+  `_daily_pnl_sync_cycle()` restructured: Kite attempt 1 → `entry_baseline_reconcile` → both Dhan steps →
+  (only if Kite attempt 1 failed) a retry loop, sleeping 30 min between attempts, up to 5 total, with a
+  same-IST-calendar-day cutoff (`timestamp_indian().date()` compared against the date captured at cycle
+  start — not a fixed hour, since this job's own window spans past UTC midnight). On eventual retry
+  success, `entry_baseline_reconcile` runs a SECOND time (idempotent, marker-gated) to pick up what the
+  retry just unblocked.
+- **Dhan is never delayed behind a Kite retry.** The retry loop runs LAST, after Dhan's two steps have
+  already completed — preserving this cycle's pre-existing "one step's failure never blocks the next"
+  invariant. A worst-case 5-attempt sequence (up to ~2.5h of sleeps plus up to 2700s × 5 of step timeouts)
+  finishes many hours before tomorrow's 05:30 IST spawn; `_spawn_daily_pnl_sync()`'s existing
+  `_PNL_SYNC_TASK.done()` double-spawn guard needed no change.
+- **A NAV re-trigger was proposed, investigated, and deliberately dropped.** The operator also asked that
+  "the performance historical P&L" be updated after a successful refresh. Investigation found: (1) the
+  PerformancePage "Historical Performance" grid (`fetchHistoryPnlByAccountMonth` →
+  `get_pnl_by_account_month()`, [history.py](backend/api/routes/history.py)) is a plain live DB query with
+  NO caching anywhere in the stack — already always fresh the instant `broker_pnl_history` rows land,
+  nothing to trigger; (2) `_task_nav_compute` (background.py:3492), the 16:00 IST NAV writer initially
+  assumed to need a nudge, is **dead code — never scheduled**; the real nightly NAV writer is
+  `_run_nav_compute_once` via `_task_post_market_cron`, firing at ~23:45 IST (MCX close + 15 min), hours
+  after even a worst-case 5-attempt Kite retry sequence finishes, and it already does its own idempotent
+  overwrite with real EOD data regardless of the morning's outcome; (3) calling `write_nav_snapshot()`
+  mid-morning after a retry succeeds would have a real edge-case regression risk — if that evening's own
+  snapshot comes back understated and a row already exists for `target` (our mid-morning write), the
+  forced-write guard ([nav.py](backend/api/algo/nav.py), "never regresses an already-good row") would skip
+  the evening write entirely, permanently leaving an unlabeled partial-day number as that day's final
+  record — worse than today, where a missing row at least falls through to a clearly `"UNDERSTATED"/
+  "FORCED"`-labeled fallback. Operator confirmed: drop it. No `write_nav_snapshot` call exists anywhere in
+  `_daily_pnl_sync_cycle()` — pinned by a source-level test so a future edit doesn't silently re-add this
+  risk.
+- Invariant: a Kite Console sync failure gets up to 5 same-day attempts, 30 minutes apart, never crossing
+  an IST calendar-day boundary. Dhan's sync and `entry_baseline_reconcile`'s first pass are never delayed
+  waiting on a Kite retry. A `nav_daily` row is never written by this cycle at all — that stays the
+  exclusive job of the regular ~23:45 IST compute.
+- Tests: `backend/tests/test_daily_pnl_sync.py` (16 tests — `TestRunPnlSyncStep`'s 5 extended for the new
+  bool return; `TestDailyPnlSyncCycle`'s success/retry-success/exhaustion/date-rollover cases;
+  `TestSourceWiring`'s ordered-Dhan-list and no-`write_nav_snapshot` pins).
+
 **Canonical exchange registry — one SSOT for all 8 exchanges, and a live BCD preflight safety gap closed
 (2026-12-09; Sprint 0+1 of [BACKLOG_COUNTRY_CODE_EXCHANGE.md](docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md);
 uncommitted on `workshop`)** — Before this, the same exchange facts were hand-copied across five sets, and
@@ -2781,6 +2828,7 @@ two had drifted from reality.
 | Change deploy routing | `webhook/dispatch.sh` |
 | Add an exchange, or change an exchange's segment / F&O / commodity classification | `backend/shared/exchanges.py` (`_REGISTRY` row), then `python scripts/generate_exchange_artifacts.py` (regenerates `frontend/src/lib/generated/exchanges.json` and the 3 exchange enums in `agent_grammar.yaml`); `backend/tests/test_exchange_artifacts_drift.py` and `test_exchanges_registry.py` must pass |
 | Change Kite Console sync timeouts, fresh-page-per-group, or the staggered CSV wait | `scripts/kite_console_pnl_sync.py`: `refresh_page()` (~L480), `navigate_to_reports()` nav-timeout vs 5xx classification (~L750), `_CSV_EXPORT_STALENESS_WAIT_BASE_S` / `_CAP_S` (~L2632), `applies_staggered_wait` gate in `trigger_download()` (~L1133) |
+| Change the Kite Console sync's same-day retry count/interval | `backend/api/background.py`: `_PNL_SYNC_KITE_MAX_ATTEMPTS` / `_PNL_SYNC_KITE_RETRY_INTERVAL_S` (~L1204-1216), retry loop in `_daily_pnl_sync_cycle()` |
 | Change tab title / SEO | `frontend/src/app.html` + per-route `<svelte:head>` |
 | Change footer | `backend/config/frontend_config.yaml` |
 | Change loss threshold | `/agents` page → edit `loss-*` agent condition |
