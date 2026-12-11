@@ -245,6 +245,46 @@ def _fetch_instruments() -> InstrumentsResponse:
         for inst in raw:
             items.append(_build_instrument_row(inst, exch, _mcx_diag_logged))
 
+    # 2026-12-11 fix: drop an NCO row whenever its tradingsymbol collides
+    # with an MCX row (real live incident, confirmed on prod). NCO was
+    # added to `_EXCHANGES` 2026-12-09 (see that commit's own note above)
+    # so NCO contracts become searchable, but a handful of GOLD-family
+    # names exist as TWO DIFFERENT REAL CONTRACTS that happen to share an
+    # identical tradingsymbol string across MCX and NCO (confirmed:
+    # GOLDM26DEC125000CE is MCX-expiry 2026-12-29 vs NCO-expiry
+    # 2026-12-17; GOLDM27JANFUT is MCX-expiry 2027-01-05 vs NCO-expiry
+    # 2027-01-27). Kite's raw NCO lot_size for these also comes back as 1
+    # — the MCX lot-size override table above is MCX-scoped only, so it
+    # never patches the NCO row either.
+    #
+    # Every symbol-keyed lookup over this SAME cache (keyed "instruments"
+    # via get_or_fetch below) is last-write-wins with no exchange
+    # disambiguation — frontend's `getInstrument()` AND backend's
+    # `_instrument_index()` (feeds `_real_expiry_date_for_symbol`, the
+    # expiry pre-close alert and `expiry-day-mcx-itm-auto-close`) alike.
+    # Before this fix, NCO's row silently won in both: the frontend served
+    # the wrong lot_size (producing drastically oversized live orders —
+    # confirmed: a rejected qty=10000 MARGIN_SHORTFALL order on a
+    # lot_size=100 symbol), and the backend resolved the wrong real expiry
+    # date for the SAME symbols, which would have staged (or missed) an
+    # expiry auto-close hold on the wrong calendar day.
+    #
+    # MCX is the primary, actively-traded venue for these names, so the
+    # colliding NCO row is dropped outright rather than letting array
+    # order decide the winner — explicit, not dependent on `_EXCHANGES`'
+    # iteration order (which the country-code backlog, S2-S9, may later
+    # edit). A non-colliding NCO symbol (no MCX row of the same name) is
+    # kept, unaffected.
+    _mcx_symbols = {it.s for it in items if it.e == "MCX"}
+    _nco_dropped = sum(1 for it in items if it.e == "NCO" and it.s in _mcx_symbols)
+    if _nco_dropped:
+        items = [it for it in items if not (it.e == "NCO" and it.s in _mcx_symbols)]
+        logger.warning(
+            f"[INSTRUMENTS-MCX-NCO-COLLISION] dropped {_nco_dropped} NCO row(s) "
+            f"whose tradingsymbol collided with a real MCX contract of the same "
+            f"name (confirmed real-money incident, 2026-12-11)"
+        )
+
     logger.info(f"Instruments: loaded {len(items)} rows across {len(_EXCHANGES)} exchanges")
     return InstrumentsResponse(
         cycle_date=date.today().isoformat(),

@@ -111,7 +111,12 @@ function _derivedUnderlying(it) {
   return m ? m[1] : it.s;
 }
 
-function _buildIndexes(items) {
+// Exported solely for direct Vitest coverage of the exchange-collision
+// dedup rule below (first-write-wins) — it mutates the same module-level
+// state `getInstrument()`/`loadInstruments()` use, so a test calling this
+// then reading `getInstrument()` exercises the real, shipped code path,
+// never a hand-copied mirror of it.
+export function _buildIndexes(items) {
   const byTradingsymbol  = new Map();
   const exchangesBySymbol = new Map();
   const underlyings      = new Set();
@@ -119,7 +124,31 @@ function _buildIndexes(items) {
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    byTradingsymbol.set(it.s, it);
+    // First-write-wins, NOT last-write-wins (2026-12-11 fix, real-money
+    // incident). `_EXCHANGES` in backend/api/routes/instruments.py was
+    // widened 2026-12-09 to include every registry exchange, which added
+    // NCO after MCX in iteration order (backend/shared/exchanges.py's
+    // `_REGISTRY` order). A handful of MCX commodity tradingsymbols
+    // (confirmed: GOLD/GOLDM-family) collide verbatim with a DIFFERENT
+    // real NCO contract of the same name but a different expiry — and
+    // NCO's lot_size comes back raw from Kite as 1 for these (the same
+    // defect `_mcx_lot_size()`'s override table exists to patch, but that
+    // override is MCX-scoped only, never applied to NCO). An unconditional
+    // `.set()` here let the later NCO row silently overwrite the correct
+    // MCX row for every shared-name symbol, so `getInstrument()` served
+    // `ls=1` instead of the real lot size (10/100) for ordinary MCX
+    // options. OrderTicket.svelte's `isFO = lotSize > 1` then read false,
+    // so the ticket silently fell back to raw-qty submission while still
+    // showing "Lots" mode (QtyInput's own gate is `lotSize > 0`) — the
+    // backend's OWN lot_size resolution is unaffected and correctly
+    // multiplies the (wrongly raw) submitted number by the real lot size,
+    // producing drastically oversized live orders (confirmed: a rejected
+    // qty=10000 MARGIN_SHORTFALL order for a symbol whose real lot_size is
+    // 100). MCX is listed before NCO in the registry, so keeping the FIRST
+    // entry per tradingsymbol restores MCX's priority — the one real,
+    // actively-traded venue for these names — without removing NCO's own,
+    // non-colliding contracts from the cache.
+    if (!byTradingsymbol.has(it.s)) byTradingsymbol.set(it.s, it);
     if (it.e) {
       const list = exchangesBySymbol.get(it.s);
       if (list) {
