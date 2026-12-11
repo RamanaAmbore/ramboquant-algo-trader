@@ -571,6 +571,29 @@
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
     const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
+    // 2026-12-11 fix (operator: "if an existing gold option there, if i
+    // want to close it, does it go to different exchange or same
+    // exchange" — a real, confirmed safety risk). A caller closing a REAL
+    // held position (e.g. derivatives/+page.svelte:closePosition(),
+    // MarketPulse.svelte:_openTicketFromRow) passes the position's own
+    // GROUND-TRUTH `exchange` straight from the broker. For a dated
+    // contract (digits present — already a specific option/future, never
+    // a bare commodity/currency root), that ground truth must win outright
+    // — the instruments-cache lookup below is a best-effort GUESS at which
+    // exchange a bare tradingsymbol STRING belongs to, and that guess can
+    // now be wrong: the 2026-12-11 MCX/NCO collision fix means the cache
+    // holds only ONE of two genuinely different real contracts sharing one
+    // tradingsymbol string (MCX wins). Blindly trusting `getInstrument(sym)`
+    // here let that cache guess silently override a correct, broker-sourced
+    // `exchange` prop, routing a close order to the wrong exchange — the
+    // real position stays open, untouched, while an unrelated order fires
+    // elsewhere. Scoped to a DATED contract only (`/\d/.test(sym)`) so every
+    // bare-virtual-root fix this function's own history already documents
+    // (the "Market closed" false-warning incidents below) is completely
+    // unaffected — those are exactly the case where the caller's exchange
+    // hint is a generic guess and the cache lookup is the more authoritative
+    // signal, which remains true here.
+    if (sym && /\d/.test(sym) && exchange) return String(exchange).toUpperCase();
     if (sym) {
       const inst = getInstrument(sym);
       if (inst?.e) return inst.e;
@@ -1063,12 +1086,33 @@
         _lastExchangeSym = sym;
         _exchangeTouched = false;
       }
-      const valid = exchangeOptions.includes(_exchange);
-      if (!_exchangeTouched && exchangeOptions.length > 0) {
-        const want = exchangeOptions[0];
-        if (_exchange !== want) _exchange = want;
-      } else if (!valid && _resolvedExchange) {
-        _exchange = _resolvedExchange;
+      // 2026-12-11 fix (operator: "if an existing gold option there, if i
+      // want to close it, does it go to different exchange or same
+      // exchange" — confirmed, not hypothetical: found MCX silently
+      // overriding a real NCO-held position's close). `exchangeOptions`
+      // snaps to its OWN first-listed value unconditionally (see this
+      // effect's own history above — `_exchangeTouched` can never become
+      // true since the manual Exchange Select it depended on was removed),
+      // and `exchangeOptions` itself is instruments-cache-derived — for a
+      // tradingsymbol string that collides across two real exchanges (the
+      // exact MCX/NCO GOLD-family shape), the cache now holds only the
+      // WINNING exchange's row, so `exchangeOptions` can't even SEE the
+      // caller's real exchange as a valid choice to defend against. For a
+      // DATED contract (digits present — a real, specific option/future,
+      // never a bare commodity/currency root) where the caller passed a
+      // real `exchange` prop, that ground truth bypasses the snap/options
+      // logic entirely — it is never a guess to be second-guessed.
+      if (sym && /\d/.test(sym) && exchange) {
+        const ground = String(exchange).toUpperCase();
+        if (_exchange !== ground) _exchange = ground;
+      } else {
+        const valid = exchangeOptions.includes(_exchange);
+        if (!_exchangeTouched && exchangeOptions.length > 0) {
+          const want = exchangeOptions[0];
+          if (_exchange !== want) _exchange = want;
+        } else if (!valid && _resolvedExchange) {
+          _exchange = _resolvedExchange;
+        }
       }
       if (!productOptions.includes(_product)) {
         _product = productVal;

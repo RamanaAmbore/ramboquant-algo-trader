@@ -120,3 +120,51 @@ def segment_for_exchange(code: str) -> "str | None":
         return None
     spec = EXCHANGES.get(str(code).upper().strip())
     return spec.segment if spec is not None else None
+
+
+#: Default-exchange priority when the SAME tradingsymbol is listed on more
+#: than one exchange and the caller did not explicitly choose one — e.g.
+#: picking a GOLD option by strike+expiry with no exchange specified, or a
+#: dual-listed equity like RELIANCE typed bare. Lower rank = wins.
+#:
+#: 2026-12-11 (operator: "if you don't pick up exchange for commodities,
+#: mcx should win... there should be priority if the same symbol is listed
+#: in multiple exchanges"). Confirmed real-money incident:
+#: `backend/api/routes/instruments.py`'s MCX-vs-NCO collision bug (same
+#: GOLD-family tradingsymbol exists as two different real contracts on MCX
+#: and NCO, NCO silently winning) caused the 2026-12-09 lot-sizing defect.
+#:
+#: This was ALREADY the de facto behaviour everywhere a resolver happened
+#: to use `_REGISTRY`'s own row order as an implicit priority (frontend
+#: `instruments.js:_buildIndexes()`'s first-write-wins dedup,
+#: `_fetch_instruments()`'s explicit MCX/NCO drop) — but it was never an
+#: EXPLICIT, documented contract, only an accidental byproduct of
+#: `_REGISTRY`'s ordering, which exists for an unrelated reason (determinism
+#: of a generated artifact — see that tuple's own comment). A future edit to
+#: `_REGISTRY` (the country-code backlog, S2-S9, is explicitly flagged to
+#: touch this file) could silently re-order the rows and flip which exchange
+#: wins a collision, with nothing to catch it. `EXCHANGE_PRIORITY` makes the
+#: contract a named, independently-documented, independently-testable thing
+#: — not an implementation detail of registry array position.
+#:
+#: Rank matches real liquidity dominance for every same-segment pair: NSE
+#: over BSE (cash equity — BSE's own equity volume is a small fraction of
+#: NSE's), NFO over BFO (NSE's index/stock options overwhelmingly dominate
+#: BSE's SENSEX/BANKEX options), CDS over BCD (NSE's currency-derivatives
+#: segment dominates BSE's), MCX over NCO (MCX holds roughly 95-99% of
+#: Indian commodity derivatives volume depending on the measure; NCO's share
+#: is well under 1% as of this writing). Today's registry order already
+#: happens to produce this ranking — this dict exists so that fact survives
+#: a future reorder, not because the two differ right now.
+EXCHANGE_PRIORITY: dict[str, int] = {code: i for i, code in enumerate(ALL_EXCHANGES)}
+
+
+def exchange_priority_rank(code: str) -> int:
+    """Return `code`'s default-exchange priority rank (lower wins), or a
+    rank after every known exchange for an unrecognised code — so an
+    unknown exchange never accidentally outranks a real one in a
+    first-write-wins resolution. Case-insensitive, matching every other
+    lookup in this module."""
+    if not code:
+        return len(EXCHANGE_PRIORITY)
+    return EXCHANGE_PRIORITY.get(str(code).upper().strip(), len(EXCHANGE_PRIORITY))

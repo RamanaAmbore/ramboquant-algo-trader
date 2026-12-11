@@ -26,9 +26,11 @@ import pytest
 from backend.shared.exchanges import (
     ALL_EXCHANGES,
     COMMODITY_EXCHANGES,
+    EXCHANGE_PRIORITY,
     EXCHANGES,
     ExchangeSpec,
     FO_EXCHANGES,
+    exchange_priority_rank,
     segment_for_exchange,
 )
 
@@ -275,3 +277,59 @@ class TestBcdPreflightSafetyGapClosed:
 
         codes = [b["code"] for b in blockers]
         assert "FAT_FINGER_5_LOT_CAP" not in codes
+
+
+class TestExchangePriority:
+    """2026-12-11 (operator: "if you don't pick up exchange for
+    commodities, mcx should win... there should be priority if the same
+    symbol is listed in multiple exchanges"). `EXCHANGE_PRIORITY` makes
+    the default-exchange-winner contract an explicit, documented, directly
+    testable thing — not an implicit byproduct of `_REGISTRY`'s own array
+    order, which exists for an unrelated reason (deterministic generated
+    artifacts) and which the country-code backlog (S2-S9) is already
+    flagged to edit."""
+
+    def test_every_registry_exchange_has_a_rank(self):
+        assert set(EXCHANGE_PRIORITY.keys()) == set(ALL_EXCHANGES)
+
+    def test_ranks_are_unique_and_contiguous_from_zero(self):
+        ranks = sorted(EXCHANGE_PRIORITY.values())
+        assert ranks == list(range(len(ALL_EXCHANGES)))
+
+    def test_mcx_outranks_nco_the_confirmed_real_collision_pair(self):
+        """The one pair with a confirmed live collision (GOLD-family
+        tradingsymbols existing as two different real contracts on MCX
+        and NCO) — MCX must win."""
+        assert exchange_priority_rank("MCX") < exchange_priority_rank("NCO")
+
+    def test_nse_outranks_bse_equity(self):
+        assert exchange_priority_rank("NSE") < exchange_priority_rank("BSE")
+
+    def test_nfo_outranks_bfo_equity_options(self):
+        assert exchange_priority_rank("NFO") < exchange_priority_rank("BFO")
+
+    def test_cds_outranks_bcd_currency_derivatives(self):
+        assert exchange_priority_rank("CDS") < exchange_priority_rank("BCD")
+
+    def test_case_insensitive_like_every_other_lookup_in_this_module(self):
+        assert exchange_priority_rank("mcx") == exchange_priority_rank("MCX")
+        assert exchange_priority_rank(" mcx ") == exchange_priority_rank("MCX")
+
+    def test_unknown_exchange_ranks_after_every_known_one(self):
+        """An unrecognised code must never accidentally outrank a real
+        exchange in a first-write-wins resolution."""
+        rank = exchange_priority_rank("ZZZ_NOT_REAL")
+        assert rank == len(EXCHANGE_PRIORITY)
+        assert all(rank > exchange_priority_rank(code) for code in ALL_EXCHANGES)
+
+    def test_empty_or_none_ranks_after_every_known_exchange(self):
+        assert exchange_priority_rank("") == len(EXCHANGE_PRIORITY)
+        assert exchange_priority_rank(None) == len(EXCHANGE_PRIORITY)
+
+    def test_priority_matches_registry_order_today_but_is_an_independent_named_contract(self):
+        """Today the ranking happens to equal `_REGISTRY`'s own array
+        position (documented, not coincidental — see `EXCHANGE_PRIORITY`'s
+        own module-level comment). Pinning this equality here means a
+        future registry reorder that silently changes it gets caught by
+        THIS test failing, not by a live collision incident."""
+        assert list(EXCHANGE_PRIORITY.keys()) == list(ALL_EXCHANGES)

@@ -27,6 +27,8 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+from backend.shared.exchanges import exchange_priority_rank
+
 # F&O contracts are Indian instruments — Kite expiry dates are calendar
 # days in IST. Computing DTE against the server's local clock (which is
 # UTC on most VPS hosts) drops a day across the IST→UTC offset and gives
@@ -657,7 +659,23 @@ _INSTRUMENT_INDEX_BY_ID: dict[int, tuple] = {}
 
 def _instrument_index(items) -> dict:
     """Lazy-build a `{symbol_upper → Instrument}` dict for the given
-    items list. Returns an empty dict when items is falsy."""
+    items list. Returns an empty dict when items is falsy.
+
+    2026-12-11 fix (operator: "if you don't pick up exchange for
+    commodities, mcx should win... there should be priority if the same
+    symbol is listed in multiple exchanges"). A bare `{s: inst for inst in
+    items}` dict comprehension is LAST-write-wins over `items`' own
+    iteration order — an implementation accident, not a deliberate
+    priority. It only ever "looked" correct for the one real collision this
+    codebase has hit (MCX vs NCO GOLD-family symbols) because
+    `instruments.py:_fetch_instruments()` already drops the colliding NCO
+    row before `items` ever reaches here — this function's own logic was
+    never actually fixed. Now explicit: for a symbol listed on more than one
+    exchange, the LOWER `exchange_priority_rank()` (higher real-world
+    liquidity, see that function's own doc) wins, independent of `items`'
+    iteration order — so a future NFO/BFO or CDS/BCD collision resolves
+    correctly too, not just the one pair that happened to get an upstream
+    drop."""
     if not items:
         return {}
     key = id(items)
@@ -668,7 +686,12 @@ def _instrument_index(items) -> dict:
     # ever-growing dicts. Two entries is enough — current + previous.
     if len(_INSTRUMENT_INDEX_BY_ID) >= 2:
         _INSTRUMENT_INDEX_BY_ID.clear()
-    index = {(inst.s or "").upper(): inst for inst in items}
+    index: dict = {}
+    for inst in items:
+        sym = (inst.s or "").upper()
+        existing = index.get(sym)
+        if existing is None or exchange_priority_rank(inst.e) < exchange_priority_rank(existing.e):
+            index[sym] = inst
     _INSTRUMENT_INDEX_BY_ID[key] = (items, index)
     return index
 

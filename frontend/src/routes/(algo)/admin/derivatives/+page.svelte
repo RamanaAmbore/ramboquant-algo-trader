@@ -4247,9 +4247,25 @@
     const resolvedSym = String(resolveVirtual(rawSym, rowExch) || '').toUpperCase() || rawSym;
     const inst = getInstrument(resolvedSym);
     const lot  = Number(inst?.ls) || 0;
+    // 2026-12-11 fix (operator: "if an existing gold option there, if i
+    // want to close it, does it go to different exchange or same
+    // exchange" — a real, confirmed risk, not hypothetical). `rowExch`
+    // (c.exchange) is GROUND TRUTH from the broker's own position data —
+    // it always wins. `inst?.e` is only a fallback for the rare case
+    // c.exchange is genuinely empty (e.g. a not-yet-fully-hydrated row).
+    // The OLD order (`inst?.e || rowExch`) was backwards and dangerous: for
+    // a symbol that collides across exchanges (the exact MCX/NCO GOLD-
+    // family case this session's other fix addresses), the instruments
+    // cache now holds only ONE of the two real contracts for that
+    // tradingsymbol string (MCX wins the collision) — so a position
+    // actually HELD on the dropped exchange would get its CLOSE order
+    // silently routed to the wrong one, never touching the real position.
+    // MarketPulse.svelte's own `_openTicketFromRow` already gets this
+    // right (`r.exchange || inst?.e || ...`); this brings closePosition()
+    // in line with that established, correct convention.
     openTicket({
       symbol:   resolvedSym,
-      exchange: inst?.e || rowExch || 'NFO',
+      exchange: rowExch || inst?.e || 'NFO',
       side:     effectiveSignedQty < 0 ? 'BUY' : 'SELL',   // opposite of held
       action:   'close',
       qty,
