@@ -56,7 +56,7 @@ import {
   listExchangesForSymbol,
 } from '$lib/data/instruments.js';
 
-/** @param {Partial<import('$lib/data/instruments.js').Instrument> & {s: string, e: string}} overrides */
+/** @param {{s: string, e: string, t?: string, ls?: number, ts?: number, u?: string, x?: string, k?: number}} overrides */
 function mkInst(overrides) {
   return {
     s: overrides.s,
