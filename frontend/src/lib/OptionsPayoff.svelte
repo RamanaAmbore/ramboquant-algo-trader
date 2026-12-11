@@ -2559,17 +2559,28 @@
                spinner BEFORE the pill instead, nothing ever follows
                the auto-margined pill, so it stays pinned to the exact
                same right-edge position regardless of whether the
-               spinner is showing. -->
-          {#if refreshing}
-            <span class="payoff-dte-spin" aria-hidden="true">
-              <svg viewBox="0 0 16 16" width="11" height="11">
-                <circle cx="8" cy="8" r="5.5"
-                  fill="none" stroke="currentColor" stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-dasharray="9 30" />
-              </svg>
-            </span>
-          {/if}
+               spinner is showing.
+
+               ALWAYS rendered now, never `{#if refreshing}` (2026-12
+               follow-up #2, operator: "I don't want reset to shift when
+               spinner shows. I want spinner to have reserved space and
+               then reset button.") — the reset button sits right after
+               this span, with no auto-margin of its own, so it has no
+               equivalent protection: a conditionally-rendered spinner
+               shifted the RESET button left/right exactly the way it
+               used to shift the pill. Reserving the spinner's layout
+               space at all times (`visibility: hidden` when idle,
+               never `display: none`/`{#if}`) fixes the reset button's
+               position the same way putting the spinner before the
+               pill fixed the pill's. -->
+          <span class="payoff-dte-spin" class:payoff-dte-spin-idle={!refreshing} aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="11" height="11">
+              <circle cx="8" cy="8" r="5.5"
+                fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round"
+                stroke-dasharray="9 30" />
+            </svg>
+          </span>
           <!-- Reset-to-actual-DTE (2026-12, operator: "add reset button
                before the pill after spinner to reset it to actual dte").
                Only rendered while genuinely in what-if mode — there is
@@ -2956,6 +2967,15 @@
     display: inline-flex;
     color: var(--algo-slate);
     animation: rbq-spin 0.9s linear infinite;
+  }
+  /* Idle state reserves the exact same layout box (`visibility: hidden`,
+     never `display: none`) so the reset button and mode pill after it
+     never shift when the spinner toggles on/off — see the render-site
+     comment above. Animation is paused too, not just hidden, so an idle
+     spinner costs nothing. */
+  .payoff-dte-spin-idle {
+    visibility: hidden;
+    animation-play-state: paused;
   }
   .payoff-dte-slider {
     width: 100%;

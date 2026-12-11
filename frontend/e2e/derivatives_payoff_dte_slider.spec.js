@@ -376,14 +376,20 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
     await expect(shell).toBeVisible({ timeout: 20_000 });
     const slider = shell.locator('input.payoff-dte-slider');
     const spinner = shell.locator('.payoff-dte-spin');
+    const resetBtn = shell.locator('button.payoff-dte-reset');
 
     // Confirm the default (no drag yet) load has settled and the
-    // spinner is not showing at rest.
+    // spinner is not showing at rest. The spinner element itself is now
+    // ALWAYS rendered (2026-12 follow-up: reserves its layout space via
+    // `visibility: hidden` so the reset button after it never shifts
+    // when the spinner toggles — see OptionsPayoff.svelte's own
+    // render-site comment) — `not.toBeVisible()`, not `toHaveCount(0)`,
+    // is the correct check now.
     await expect.poll(
       () => readStatRowValueOnce(page, 'Mark P&L').then((v) => Math.round(v)),
       { timeout: 10_000 },
     ).toBe(DEFAULT_TODAY);
-    await expect(spinner).toHaveCount(0);
+    await expect(spinner).not.toBeVisible();
 
     // Re-register the route with an artificial delay for this one drag
     // only — Playwright's most-recently-registered handler for a
@@ -412,16 +418,35 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
       el.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    // Spinner appears while the delayed response is in flight (debounce
-    // + the artificial 600ms delay both still pending).
-    await expect(spinner).toBeVisible({ timeout: 5_000 });
+    // Reset button appears immediately (the slider's displayed value
+    // flips away from default synchronously, on input — before the
+    // 200ms debounce or the 600ms artificial response delay), so it's
+    // already on-screen at its settled x-position before the spinner
+    // ever shows. 2026-12 operator: "I don't want reset to shift when
+    // spinner shows. I want spinner to have reserved space and then
+    // reset button." — captured here as the BEFORE position.
+    await expect(resetBtn).toBeVisible({ timeout: 2_000 });
+    const xBeforeSpinner = (await resetBtn.boundingBox())?.x;
 
-    // Spinner clears once the response lands and the curve settles.
+    // Spinner appears while the delayed response is in flight (debounce
+    // + the artificial 600ms delay both still pending). The reset
+    // button's x-position must be byte-identical to the BEFORE capture —
+    // the spinner's own reserved layout box (`visibility: hidden` at
+    // rest, never `{#if}`/`display: none`) means its appearing has
+    // nothing to push.
+    await expect(spinner).toBeVisible({ timeout: 5_000 });
+    const xDuringSpinner = (await resetBtn.boundingBox())?.x;
+    expect(xDuringSpinner).toBe(xBeforeSpinner);
+
+    // Spinner clears once the response lands and the curve settles —
+    // reset button's x-position is unaffected by that too.
     await expect.poll(
       () => readStatRowValueOnce(page, 'Mark P&L').then((v) => Math.round(v)),
       { timeout: 10_000, message: 'Mark P&L did not settle to the mid value' },
     ).toBe(MID_TODAY);
-    await expect(spinner).toHaveCount(0);
+    await expect(spinner).not.toBeVisible();
+    const xAfterSpinner = (await resetBtn.boundingBox())?.x;
+    expect(xAfterSpinner).toBe(xBeforeSpinner);
   });
 
   test('slider is absent when the underlying strategy carries no DTE (equity-only / no legs)', async ({ page }) => {
