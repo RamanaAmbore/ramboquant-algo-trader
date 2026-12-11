@@ -49,7 +49,7 @@
   import { expiryPnl, expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { decomposeSymbol, formatSymbol } from '$lib/data/decomposeSymbol';
-  import { rootOfLabel, formatPositionSymbol, isVirtualRootShape } from '$lib/data/rootOf.js';
+  import { rootOfLabel, formatPositionSymbol, isVirtualRootShape, resolveVirtual } from '$lib/data/rootOf.js';
   import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { priceFmt, pctFmt, aggCompact, fmtPctFraction, ltpDayClass } from '$lib/format';
@@ -4232,11 +4232,24 @@
     // falls back to a bogus 1, and OrderTicket sends the raw contract
     // count as if it were lots (a many-times oversize CLOSE order).
     await loadInstruments().catch(() => {});
-    const inst = getInstrument(String(c.symbol).toUpperCase());
+    // 2026-12-11 fix (operator: "clicking on virtual root in derivative
+    // page... should take me to orders by resolving into symbol like
+    // clicking on any other symbols"). A candidate row's own `symbol` can
+    // be a bare virtual root (e.g. "GOLD" standing in for whichever MCX
+    // contract is currently front-month) rather than a real tradingsymbol
+    // — Pulse's `_openTicketFromRow`/`_resolveRowTicketSymbol`
+    // (MarketPulse.svelte) already resolves this via `resolveVirtual()`
+    // before opening a ticket; this path never did, so a virtual-root row
+    // here opened with the unresolved root string, a hardcoded 'NFO'
+    // exchange fallback (wrong for MCX) and lot=0 (treated as equity).
+    const rawSym = String(c.symbol || '').toUpperCase();
+    const rowExch = String(c.exchange || '').toUpperCase();
+    const resolvedSym = String(resolveVirtual(rawSym, rowExch) || '').toUpperCase() || rawSym;
+    const inst = getInstrument(resolvedSym);
     const lot  = Number(inst?.ls) || 0;
     openTicket({
-      symbol:   c.symbol,
-      exchange: inst?.e || 'NFO',
+      symbol:   resolvedSym,
+      exchange: inst?.e || rowExch || 'NFO',
       side:     effectiveSignedQty < 0 ? 'BUY' : 'SELL',   // opposite of held
       action:   'close',
       qty,

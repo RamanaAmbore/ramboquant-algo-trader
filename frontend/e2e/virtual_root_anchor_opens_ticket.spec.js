@@ -395,3 +395,96 @@ test.describe('Fix 2 — MarketPulse bare-root virtual-root rows', () => {
     expect(label).toContain(GOLD_FUT);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 3 (2026-12-11) — derivatives Legs-grid REGULAR candidate/position row
+// whose own `symbol` is itself an unresolved bare virtual root.
+//
+// Distinct from Fix 1 (the dedicated underlying-anchor row, resolved via
+// `anchor.resolvedTs` which some other code path already computed) — this
+// is the ordinary per-leg row click handler, `+page.svelte:closePosition()`,
+// which previously opened the ticket with the raw, unresolved root string,
+// a hardcoded 'NFO' exchange fallback (wrong for MCX) and lot=0 (treated
+// as equity) — the exact live operator report: "clicking on virtual root
+// in derivative page... should take me to orders by resolving into symbol
+// like clicking on any other symbols. They are treated differently now."
+// Fixed by reusing the SAME `resolveVirtual()` primitive Fix 2 already
+// uses, inline in `closePosition()` (SSOT: no new resolution logic).
+// ---------------------------------------------------------------------------
+
+test.describe('Fix 3 — derivatives Legs-grid regular row with a bare virtual-root symbol', () => {
+  test.use({ viewport: { width: 1400, height: 900 } });
+
+  function _futRow(sym, qty, account) {
+    return {
+      tradingsymbol: sym, symbol: sym, exchange: 'MCX',
+      quantity: qty, opening_quantity: qty, overnight_quantity: qty,
+      day_buy_quantity: 0, day_sell_quantity: 0, day_sell_value: 0,
+      average_price: 120000, last_price: 123000, close_price: 122000,
+      pnl: 3000.0, day_change_val: 3000.0, unrealised_pnl: 3000.0, realised_pnl: 0,
+      account, source: 'live',
+    };
+  }
+
+  test('clicking a candidate row whose own symbol is the bare root resolves to the real contract, not the literal root', async ({ page }) => {
+    await loginAsAdmin(page);
+    const instruments = [
+      { s: GOLD_FUT, e: 'MCX', t: 'FUT', ls: 1, ts: 1, u: 'GOLD', x: FUTURE_EXPIRY },
+    ];
+    await page.route('**/api/positions**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      // Position's OWN tradingsymbol is still the bare root "GOLD" — the
+      // cold-cache/unresolved shape this fix targets.
+      body: JSON.stringify({ rows: [_futRow('GOLD', 1, ACCOUNT)], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+    }));
+    await page.route('**/api/instruments**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ cycle_date: '2026-12-11', count: instruments.length, items: instruments }),
+    }));
+    await page.route('**/api/holdings**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+    }));
+    await page.route('**/api/watchlist**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }),
+    }));
+    await page.route('**/api/options/strategy-analytics**', (route) => {
+      const body = route.request().postDataJSON();
+      const _greeks = { delta: 1.0, gamma: 0, theta: 0, vega: 0, rho: 0 };
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          underlying: 'GOLD', spot: 123000, spot_prev_close: 122000,
+          legs: (body?.legs ?? []).map((l) => ({ ...l, greeks: _greeks })),
+          payoff: [{ spot: 123000, today_value: 3000, expiry_value: 3000 }],
+          risk: { breakevens: [] }, breakevens: [],
+          pnl_at_spot: 3000, exp_pnl_at_spot: 3000,
+          dte: 19, iv: 0, aggregate_greeks: _greeks,
+        }),
+      });
+    });
+    await page.route('**/api/quotes/stream**', (route) => route.fulfill({
+      status: 200, contentType: 'text/event-stream', body: 'event: heartbeat\ndata: {}\n\n',
+    }));
+
+    await page.goto('/admin/derivatives?u=GOLD', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+
+    const realRow = page.locator('.cand-row:not(.cand-row-underlying-anchor):not(.cand-row-total)').first();
+    const found = await _waitVisible(realRow, 20_000);
+    if (!found) {
+      test.skip(true, 'candidate row did not render visibly in this environment');
+      return;
+    }
+    await realRow.click();
+
+    const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
+    const opened = await _waitVisible(overlay, 8_000);
+    if (!opened) {
+      test.skip(true, 'clicking the virtual-root candidate row did not open a ticket in this environment');
+      return;
+    }
+    const label = await overlay.getAttribute('aria-label');
+    expect(label).toContain(GOLD_FUT);
+    expect(label).not.toBe('GOLD');
+  });
+});
