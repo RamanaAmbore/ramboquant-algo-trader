@@ -247,7 +247,22 @@ export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, u
   const resolvedTs = decomposeSymbol
     ? resolveDisplayUnderlyingTs(underlying, [...(positions || []), ...(holdings || [])], decomposeSymbol, findNearestFuture)
     : (resolved?.tradingsymbol ?? resolveUnderlyingTradingsymbol(underlying, findNearestFuture));
-  const exchange = resolved?.exchange ?? '';
+  // 2026-12-11 fix: `exchange` must describe the SAME contract `resolvedTs`
+  // just resolved to — it was previously always taken from `resolved`, the
+  // independent naive front-month resolution, even when `resolvedTs` itself
+  // took the anchor-contract path a few lines above. The two could disagree
+  // (e.g. the naive resolver failing to find anything while a held row's
+  // real anchor still resolved fine), and derivatives/+page.svelte's
+  // `_anchorIsTradable()` gates its click-to-trade affordance on this exact
+  // `exchange` value — a wrong/empty exchange silently made a genuinely
+  // tradable anchor contract look non-tradable. `pickHeldAnchorContract()`
+  // only ever returns a non-null anchor for an MCX option row (see
+  // positions.py:_enrich_position_greeks — `underlying_anchor_contract` is
+  // MCX-option-only), so the anchor path is unconditionally MCX.
+  const heldAnchor = decomposeSymbol
+    ? pickHeldAnchorContract(underlying, [...(positions || []), ...(holdings || [])], decomposeSymbol)
+    : null;
+  const exchange = heldAnchor ? 'MCX' : (resolved?.exchange ?? '');
   const close = resolveUnderlyingPrevClose([...(positions || []), ...(holdings || [])], resolvedTs, kiteClose).value;
   const pct = (ltp != null && close != null && close > 0) ? ((ltp - close) / close) * 100 : null;
   return { ltp, close, pct, resolvedTs, exchange };

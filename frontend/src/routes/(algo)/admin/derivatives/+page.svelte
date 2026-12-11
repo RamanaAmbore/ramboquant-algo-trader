@@ -6721,7 +6721,16 @@
                   <span class="cand-state-badge-btn" data-pos-state={_anchorBadge.state} title={_anchorBadge.tooltip}>{_anchorBadge.glyph}</span>
                 </span>
               {/if}
-              <span class="cand-anchor-label grid-pin-sticky grid-pin-bg">{formatPositionSymbol(legsUnderlyingAnchor.resolvedTs || legsUnderlyingAnchor.underlying, legsUnderlyingAnchor.exchange)}</span>
+              <!-- 2026-12-11 fix (operator: "I want to see it as virtual
+                   like before... rows with actual future positions can
+                   show them resolved, that is not any issue") — this row
+                   IS the virtual-root underlying summary (a real future
+                   POSITION gets its own ordinary leg row below, which
+                   always shows resolved and is unaffected). The label
+                   always shows the bare root; `resolvedTs` is still used
+                   for click-to-trade (`openAnchorTicket`) and the hover
+                   title below, never for this text. -->
+              <span class="cand-anchor-label grid-pin-sticky grid-pin-bg">{formatPositionSymbol(legsUnderlyingAnchor.underlying, legsUnderlyingAnchor.exchange)}</span>
               <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider"></span><!-- account — not a held position, blank -->
               <span class="num tf-cell {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.ltp != null ? priceFmt(legsUnderlyingAnchor.ltp) : '—'}</span>
               <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>

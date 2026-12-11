@@ -657,6 +657,46 @@ describe('resolveUnderlyingSpotTriple — shared LTP/Chg%/P.Close derivation for
     });
     expect(r.resolvedTs).toBe('GOLD26DECFUT');
   });
+
+  // ── 2026-12-11 fix — `exchange` must describe the SAME contract
+  // `resolvedTs` resolved to, never an independently-derived naive
+  // front-month exchange (regression: derivatives/+page.svelte's
+  // `_anchorIsTradable()` gates click-to-trade on this exact field, so a
+  // disagreement silently made a genuinely tradable anchor contract look
+  // non-tradable — "pressing it does not open orders"). ─────────────────
+  it('exchange is MCX when the anchor-contract path resolved, even if the naive front-month resolver found nothing at all', () => {
+    const r = resolveUnderlyingSpotTriple('GOLD', {
+      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
+      holdings: [],
+      undLive: {},
+      underlyingQuotes: {},
+      // Naive resolver fails entirely (e.g. cold cache) — must NOT make
+      // `exchange` empty/wrong when the anchor path already succeeded.
+      findNearestFuture: () => null,
+      decomposeSymbol,
+    });
+    expect(r.resolvedTs).toBe('GOLD26FEBFUT');
+    expect(r.exchange).toBe('MCX');
+  });
+
+  it('exchange still falls back to the naive resolution when no held anchor exists (unheld/browsing-only underlying)', () => {
+    const r = resolveUnderlyingSpotTriple('CRUDEOIL', {
+      positions: [], holdings: [],
+      undLive: {}, underlyingQuotes: {},
+      findNearestFuture: () => ({ s: 'CRUDEOIL26JUNFUT', e: 'MCX', x: '2026-06-18' }),
+      decomposeSymbol,
+    });
+    expect(r.exchange).toBe('MCX');
+  });
+
+  it('exchange falls through to the naive resolver\'s own default (NSE) when there is no held anchor, unaffected by this fix', () => {
+    const r = resolveUnderlyingSpotTriple('UNKNOWNROOT', {
+      positions: [], holdings: [], undLive: {}, underlyingQuotes: {},
+      findNearestFuture: () => null,
+      decomposeSymbol,
+    });
+    expect(r.exchange).toBe('NSE');
+  });
 });
 
 // ============================================================================

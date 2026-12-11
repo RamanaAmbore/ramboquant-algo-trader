@@ -140,7 +140,14 @@ async function _mockDerivativesEndpoints(page, { withFuture }) {
 test.describe('Fix 1 — derivatives Legs-grid underlying-anchor row', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test('(a) clicking the anchor row opens the order panel with the RESOLVED real contract, not the bare root', async ({ page }) => {
+  test('(a) the anchor row DISPLAYS the bare virtual root, but clicking opens the order panel on the RESOLVED real contract', async ({ page }) => {
+    // 2026-12-11 fix (operator: "I want to see it as virtual like before
+    // ... pressing it does not open orders like other symbols"). The row's
+    // own label must stay the virtual root ("GOLD") — only the click-to-
+    // trade target resolves to the real dated contract. A sibling real
+    // future POSITION row is unaffected by this label change (it's a
+    // different row entirely, always rendered via CandidateLegRow with its
+    // own real symbol — see test (d) below for that regression guard).
     await loginAsAdmin(page);
     await _mockDerivativesEndpoints(page, { withFuture: true });
     await page.goto('/admin/derivatives?u=GOLD', { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -148,6 +155,10 @@ test.describe('Fix 1 — derivatives Legs-grid underlying-anchor row', () => {
     const anchor = page.locator('.cand-row-underlying-anchor').first();
     await expect(anchor).toBeVisible({ timeout: 20_000 });
     await expect(anchor).toHaveClass(/cand-anchor-clickable/, { timeout: 10_000 });
+
+    const label = anchor.locator('.cand-anchor-label');
+    await expect(label).toHaveText('GOLD');
+    await expect(label).not.toHaveText(GOLD_FUT);
 
     await anchor.click();
 
