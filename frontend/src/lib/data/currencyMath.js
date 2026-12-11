@@ -39,19 +39,25 @@ export const DEFAULT_COUNTRY = 'IN';
  * SIGN", standardized in Unicode 18.0 (September 2026), but font/OS/
  * keyboard support is still rolling out this soon after release; using
  * it today risks a missing-glyph "tofu" box on a lot of real devices.
- * `Ⓓ` (U+24B9, Circled Latin Capital D, Enclosed Alphanumerics block)
- * is used instead as a deliberate placeholder: that block has had
- * universal font support since the 1990s, is LTR (no bidi risk, unlike
- * the Arabic "د"), and isn't already claimed by another currency or
- * brand (unlike "Ð", informally associated with Dogecoin). Swap this
- * for U+20C3 once mainstream device support matures.
+ * `Ⓓ` (U+24B9, Circled Latin Capital D) was tried as a placeholder
+ * first, but was REVERTED (2026-12-11, operator: "on mobile the color
+ * coding for currency dropdown looks different from desktop") — a real
+ * mobile device substituted a different font for that Enclosed-
+ * Alphanumerics-block glyph than desktop did, and the substitute
+ * rendered in a fixed color that ignored the CSS `color` (the exact
+ * cross-platform risk this block's own history couldn't rule out in
+ * advance). Plain ASCII text `"AED"` has zero font-substitution risk on
+ * any device — `symbol === code` here, and every consumer (the navbar
+ * trigger, the dropdown list) already has a dedup guard for exactly
+ * this case so it renders once, never "AED AED". Swap for U+20C3 once
+ * mainstream device support matures and is confirmed font-consistent.
  */
 export const COUNTRY_CURRENCY = {
   IN: { code: 'INR', symbol: '₹' },
   US: { code: 'USD', symbol: '$' },
   GB: { code: 'GBP', symbol: '£' },
   EU: { code: 'EUR', symbol: '€' },
-  AE: { code: 'AED', symbol: 'Ⓓ' },
+  AE: { code: 'AED', symbol: 'AED' },
 };
 
 /**

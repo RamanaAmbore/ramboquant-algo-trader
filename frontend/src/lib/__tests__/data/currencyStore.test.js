@@ -63,12 +63,16 @@ describe('COUNTRY_CURRENCY', () => {
     expect(COUNTRY_CURRENCY.EU).toEqual({ code: 'EUR', symbol: '€' });
   });
 
-  // AED's `symbol` is a deliberate placeholder ("Ⓓ"), distinct from its
-  // `code` ("AED") — the real U+20C3 UAE DIRHAM SIGN (Unicode 18.0,
-  // Sept 2026) has no reliable cross-device font support yet. Pinned
-  // here so a future swap to U+20C3 is a conscious, visible diff.
-  it('offers AE -> AED / Ⓓ (placeholder symbol, not the unsupported real glyph)', () => {
-    expect(COUNTRY_CURRENCY.AE).toEqual({ code: 'AED', symbol: 'Ⓓ' });
+  // AED's `symbol` equals its `code` ("AED" plain text) — the real
+  // U+20C3 UAE DIRHAM SIGN (Unicode 18.0, Sept 2026) has no reliable
+  // cross-device font support yet. A circled-letter placeholder ("Ⓓ")
+  // was tried first and REVERTED (2026-12-11) after a real mobile
+  // device substituted a different, color-fixed font for that glyph —
+  // plain ASCII has zero font-substitution risk. Pinned here so a
+  // future swap to U+20C3 (once device support is confirmed consistent)
+  // is a conscious, visible diff.
+  it('offers AE -> AED / AED (symbol equals code — no placeholder glyph)', () => {
+    expect(COUNTRY_CURRENCY.AE).toEqual({ code: 'AED', symbol: 'AED' });
   });
 
   it('has exactly 5 currencies — IN, US, GB, EU, AE', () => {

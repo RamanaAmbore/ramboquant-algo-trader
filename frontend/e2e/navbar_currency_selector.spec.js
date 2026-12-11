@@ -223,11 +223,14 @@ test.describe('Navbar currency selector', () => {
   // 2026-12 — operator: "presently, let it have only [5] symbols. rupee,
   // dollar, pounds, euro, uae dirham" + "not enough space in menu bar...
   // on desktop symbol + 3-digit code, on mobile just symbol". Covers the
-  // 3 newly-added currencies and the AED placeholder-symbol ("Ⓓ", chosen
-  // because the real U+20C3 UAE DIRHAM SIGN has no reliable cross-device
-  // font support yet, standardized only in Unicode 18.0 / Sept 2026) —
-  // in particular, that it never renders as a duplicated "AED AED".
-  test('offers GBP/EUR/AED in the dropdown; AED shows its placeholder symbol without duplicating the code', async ({ page }, testInfo) => {
+  // 3 newly-added currencies. AED has no distinct symbol at all (plain
+  // "AED" text, symbol === code) — a circled-letter placeholder ("Ⓓ")
+  // was tried and REVERTED (2026-12-11) after a real mobile device
+  // substituted a different, color-fixed font for that Enclosed-
+  // Alphanumerics glyph than desktop did. The assertion that matters now
+  // is the dedup guard: AED must render as plain "AED" everywhere, never
+  // duplicated as "AED AED".
+  test('offers GBP/EUR/AED in the dropdown; AED never duplicates as "AED AED"', async ({ page }) => {
     await loginAsAdmin(page);
     await mockPulseAndFxEndpoints(page);
     await page.goto('/pulse', { timeout: 40_000 });
@@ -241,21 +244,18 @@ test.describe('Navbar currency selector', () => {
     for (const code of ['INR', 'USD', 'GBP', 'EUR', 'AED']) {
       await expect(page.locator('.currency-combo-item', { hasText: code })).toBeVisible();
     }
-    // The AED row's own text must be exactly "Ⓓ AED", never "Ⓓ AED AED"
-    // or "AED AED" — the placeholder symbol differs from GBP/EUR/USD's
-    // own distinct glyphs only in that it's a deliberately-chosen
-    // stand-in, not the dedup case this assertion is really guarding.
+    // The AED row's own text must be exactly "AED" — the dedup guard
+    // (symbol === code) must suppress the would-be-duplicated code.
     const aedItem = page.locator('.currency-combo-item', { hasText: 'AED' });
-    await expect(aedItem).toHaveText('Ⓓ AED');
+    await expect(aedItem).toHaveText('AED');
     await aedItem.click();
 
-    await expect(trigger).toContainText('Ⓓ');
-    if (testInfo.project.name === 'chromium-desktop') {
-      await expect(trigger).toContainText('AED');
-    } else {
-      // Mobile: bare symbol only — the code text must be absent.
-      await expect(trigger).not.toContainText('AED');
-    }
+    // Both desktop and mobile show plain "AED" — there is no shorter
+    // "symbol-only" form for this currency than the code itself, so the
+    // usual desktop-vs-mobile distinction collapses to the same text on
+    // both, by construction (not a gap in the mobile-symbol-only rule).
+    await expect(trigger).toContainText('AED');
+    await expect(trigger).not.toContainText('AED AED');
   });
 });
 

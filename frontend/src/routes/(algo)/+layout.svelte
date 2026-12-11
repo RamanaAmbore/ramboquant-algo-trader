@@ -661,15 +661,17 @@
     return Object.keys(COUNTRY_CURRENCY);
   }
 
-  // Desktop trigger text — "symbol CODE" (e.g. "₹ INR", "$ USD", "Ⓓ AED").
-  // Defensively skips appending the code when it equals the symbol (no
-  // current entry hits this — every COUNTRY_CURRENCY row has a distinct
-  // symbol — but it's a one-line guard against a future currency added
-  // with no distinct glyph of its own, same shape AED briefly was
-  // before `Ⓓ` was picked as its placeholder symbol). Mobile shows the
-  // bare symbol only (menu-bar space; operator: "not enough space in
-  // menu bar to show three letter words for text... on mobile just
-  // show currency symbol").
+  // Desktop trigger text — "symbol CODE" (e.g. "₹ INR", "$ USD"), except
+  // when the two are identical — AED has no distinct symbol of its own
+  // (plain "AED" text, after reverting a circled-letter placeholder that
+  // a real mobile device rendered in a font-substituted color — see
+  // currencyMath.js's own history on `COUNTRY_CURRENCY.AE`), so this
+  // guard skips appending the code again and AED shows once, not
+  // "AED AED". Mobile shows the bare symbol only (menu-bar space;
+  // operator: "not enough space in menu bar to show three letter words
+  // for text... on mobile just show currency symbol") — for AED
+  // specifically this collapses to the same "AED" text on both desktop
+  // and mobile, which is correct: there is no shorter form available.
   const _currencyTriggerTextDesktop = $derived(
     currencyStore.symbol === currencyStore.currency
       ? currencyStore.symbol
