@@ -210,4 +210,25 @@ describe('currencyStore.svelte.js — delegates to currencyMath.js (SSOT)', () =
     expect(storeSrc).toMatch(/visibleInterval\(/);
     expect(storeSrc).not.toMatch(/\bsetInterval\(/);
   });
+
+  // 2026-12-11 fix — init() guarded on `_pollTeardown` (set only AFTER
+  // the first `await _fetchRates()` resolves) let two concurrent init()
+  // calls both pass the guard and both set up their own `visibleInterval`,
+  // leaking one. The guard must be a flag set SYNCHRONOUSLY, before the
+  // first `await` inside init()'s own body, so a concurrent second call
+  // bails before its own fetch ever starts.
+  it("init() sets its reentrancy guard synchronously, before its own first await", () => {
+    const fn = storeSrc.match(/async init\(\)\s*\{[^}]*\}/s)?.[0] ?? '';
+    expect(fn).not.toBe('');
+    const guardIdx = fn.search(/_initStarted\s*=\s*true/);
+    const awaitIdx = fn.search(/await\s+_fetchRates/);
+    expect(guardIdx).toBeGreaterThan(-1);
+    expect(awaitIdx).toBeGreaterThan(-1);
+    expect(guardIdx).toBeLessThan(awaitIdx);
+  });
+
+  it('init() no longer guards on _pollTeardown alone (the race this fix closes)', () => {
+    const fn = storeSrc.match(/async init\(\)\s*\{[^}]*\}/s)?.[0] ?? '';
+    expect(fn).not.toMatch(/if\s*\(\s*_pollTeardown\s*\)\s*return/);
+  });
 });

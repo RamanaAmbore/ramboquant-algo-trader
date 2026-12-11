@@ -77,6 +77,17 @@ function createCurrencyStore() {
 
   /** @type {(() => void) | null} */
   let _pollTeardown = null;
+  // Set SYNCHRONOUSLY at the top of init(), before the first `await` —
+  // 2026-12-11 fix. The old guard (`if (_pollTeardown) return`) only
+  // protects AFTER `_fetchRates()` resolves, so two `init()` calls fired
+  // back-to-back (e.g. a remount racing the first call's in-flight fetch)
+  // both pass the guard, both await concurrently, and both then call
+  // `visibleInterval(...)` — the second assignment overwrites
+  // `_pollTeardown`, silently leaking the first interval with no way to
+  // ever tear it down. `_initStarted` closes that window: it's true the
+  // instant `init()` is entered, so a concurrent second call bails
+  // immediately, before its own `_fetchRates()` ever starts.
+  let _initStarted = false;
 
   const _currency = $derived(currencyForCountry(_country));
 
@@ -146,7 +157,8 @@ function createCurrencyStore() {
      * @returns {Promise<void>}
      */
     async init() {
-      if (_pollTeardown) return;
+      if (_initStarted) return;
+      _initStarted = true;
       await _fetchRates();
       _loaded = true;
       _pollTeardown = visibleInterval(() => { _fetchRates(); }, _RATE_REFRESH_MS);
