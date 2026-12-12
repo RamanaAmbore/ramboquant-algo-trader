@@ -2,6 +2,7 @@ import { writable } from 'svelte/store';
 import { _setExpiryLookup } from './decomposeSymbol.js';
 import { seedRootMapFromInstruments, getVirtualRoots } from './rootOf.js';
 import { isMcxFutureStillCurrent } from '../dateFormat.js';
+import exchangeRegistry from '$lib/generated/exchanges.json';
 
 /**
  * Reactive signal bumped once each time `_buildIndexes` finishes — i.e.
@@ -111,6 +112,50 @@ function _derivedUnderlying(it) {
   return m ? m[1] : it.s;
 }
 
+// Default-exchange priority, lower index wins: the backend registry order
+// (`backend/shared/exchanges.py` EXCHANGE_PRIORITY), generated into
+// exchanges.json. MCX before NCO, NFO before BFO, CDS before BCD.
+const _EXCHANGE_RANK = new Map(
+  (exchangeRegistry.all_exchanges || []).map((code, i) => [code, i]),
+);
+
+function _exchangeRank(code) {
+  const r = _EXCHANGE_RANK.get(String(code || '').toUpperCase());
+  return r === undefined ? _EXCHANGE_RANK.size : r;
+}
+
+/**
+ * Keep one exchange per underlying's option and future lists.
+ *
+ * MCX and NCO both list contracts under the same root names (GOLDM,
+ * SILVERM, COPPER, ...), on different expiry calendars and lot sizes.
+ * The tradingsymbol dedup above only removes rows whose full name
+ * collides; NCO contracts with their own names remained in
+ * `byUnderlyingType`, so the Chain tab's expiry list (`listExpiries`)
+ * showed NCO dates next to MCX ones and `findOption` / `findNearestFuture`
+ * could return an NCO contract for an MCX underlying. Mirrors
+ * `options_helpers.chain_primary_exchange` on the backend. A key listed
+ * on a single exchange (NCO-only roots included) is left unchanged.
+ * Mutates `byUnderlyingType` in place.
+ *
+ * @param {Map<string, any[]>} byUnderlyingType
+ */
+function _narrowDerivativeRowsToPrimaryExchange(byUnderlyingType) {
+  for (const [key, rows] of byUnderlyingType) {
+    const type = key.slice(key.lastIndexOf('|') + 1);
+    if (type !== 'CE' && type !== 'PE' && type !== 'FUT') continue;
+    let best = null;
+    let bestRank = Infinity;
+    let mixed = false;
+    for (const r of rows) {
+      const rank = _exchangeRank(r.e);
+      if (best !== null && r.e !== best) mixed = true;
+      if (rank < bestRank) { bestRank = rank; best = r.e; }
+    }
+    if (mixed) byUnderlyingType.set(key, rows.filter((r) => r.e === best));
+  }
+}
+
 // Exported solely for direct Vitest coverage of the exchange-collision
 // dedup rule below (first-write-wins) — it mutates the same module-level
 // state `getInstrument()`/`loadInstruments()` use, so a test calling this
@@ -165,6 +210,8 @@ export function _buildIndexes(items) {
       byUnderlyingType.get(key).push(it);
     }
   }
+
+  _narrowDerivativeRowsToPrimaryExchange(byUnderlyingType);
 
   // Publish atomically — all indexes ready before any consumer sees them.
   _items             = items;

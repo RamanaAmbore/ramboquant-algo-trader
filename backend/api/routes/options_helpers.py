@@ -51,6 +51,7 @@ from backend.api.algo.derivatives import (
     option_quote_key,
     underlying_ltp_key,
 )
+from backend.shared.exchanges import exchange_priority_rank
 from backend.shared.helpers.ramboq_logger import get_logger
 
 if TYPE_CHECKING:
@@ -800,6 +801,38 @@ async def _historical_broker_loop(
 
 
 # ---------------------------------------------------------------------------
+# Option-chain exchange selection
+# ---------------------------------------------------------------------------
+
+def _inst_exchange(inst) -> str:
+    """Upper-cased exchange code of an instruments-cache row, or '' when
+    the row has no string exchange (unset, or a test double)."""
+    e = getattr(inst, "e", "")
+    return e.upper() if isinstance(e, str) else ""
+
+
+def chain_primary_exchange(exchanges) -> "str | None":
+    """Pick the one exchange an option chain is built from.
+
+    An underlying root can list options on more than one exchange under
+    the same root name: MCX and NCO both list GOLDM, SILVERM, COPPER and
+    others, with different expiry calendars and lot sizes. A chain must
+    never mix them, because each strike cell becomes an order for that
+    exact contract. Uses the default-exchange priority from
+    `backend.shared.exchanges` (MCX before NCO, NFO before BFO, CDS
+    before BCD), so a root listed on only one exchange keeps working
+    unchanged, NCO-only roots included.
+
+    `exchanges` is any iterable of exchange codes (a dict's keys work).
+    Returns None when it is empty.
+    """
+    codes = list(exchanges)
+    if not codes:
+        return None
+    return min(codes, key=exchange_priority_rank)
+
+
+# ---------------------------------------------------------------------------
 # chain_snapshot sub-helpers
 # ---------------------------------------------------------------------------
 
@@ -827,7 +860,11 @@ async def _chain_snapshot_instruments(
             detail="instruments cache warming — retry in a few seconds",
         )
 
-    sym_by_strike: dict[float, dict[str, str]] = {}
+    # Group by exchange first, then keep only the underlying's primary
+    # exchange (see `chain_primary_exchange`). Without this, a commodity
+    # root listed on both MCX and NCO (GOLDM, SILVERM, ...) mixed NCO
+    # contracts into the MCX chain.
+    by_exchange: dict[str, dict[float, dict[str, str]]] = {}
     for inst in inst_resp.items:
         if (inst.u or "").upper() != und:
             continue
@@ -837,7 +874,12 @@ async def _chain_snapshot_instruments(
             continue
         if inst.k is None:
             continue
-        sym_by_strike.setdefault(float(inst.k), {"CE": "", "PE": ""})[inst.t] = inst.s
+        exch_map = by_exchange.setdefault(_inst_exchange(inst), {})
+        exch_map.setdefault(float(inst.k), {"CE": "", "PE": ""})[inst.t] = inst.s
+    primary = chain_primary_exchange(by_exchange)
+    sym_by_strike: dict[float, dict[str, str]] = (
+        by_exchange[primary] if primary is not None else {}
+    )
 
     if not sym_by_strike:
         return sym_by_strike, 0.0, []
