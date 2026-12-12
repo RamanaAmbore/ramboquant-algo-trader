@@ -2441,6 +2441,38 @@ def _build_display_order_map(rows: list) -> list[tuple[str, int]]:
     return order_map
 
 
+def _display_order_update_stmt(order_map: list[tuple[str, int]]):
+    """Build the one UPDATE that writes every account's display_order.
+
+    Returns ``(statement, params)``. The account list is an *expanding*
+    bind parameter: a plain ``IN :accounts`` with a tuple value is sent to
+    asyncpg as a single ``$n`` placeholder, which PostgreSQL rejects with
+    ``syntax error at or near "$3"``. That crashed API startup the first
+    time this migration ran against a non-empty table (a fresh database
+    seeded with a single account hits it on its second boot).
+
+    The CASE results are cast to INTEGER: asyncpg cannot infer a type for
+    an untyped placeholder inside CASE, so without the cast PostgreSQL
+    reports ``column "display_order" is of type integer but expression is
+    of type text``. That second error was hidden behind the first one.
+    """
+    from sqlalchemy import bindparam, text
+    cases = " ".join(
+        f"WHEN :a{i} THEN CAST(:o{i} AS INTEGER)" for i in range(len(order_map))
+    )
+    params: dict = {}
+    for i, (a, o) in enumerate(order_map):
+        params[f"a{i}"] = a
+        params[f"o{i}"] = o
+    params["accounts"] = [a for a, _ in order_map]
+    stmt = text(
+        f"UPDATE broker_accounts "
+        f"SET display_order = CASE account {cases} END "
+        f"WHERE account IN :accounts"
+    ).bindparams(bindparam("accounts", expanding=True))
+    return stmt, params
+
+
 async def _seed_display_order() -> None:
     """One-shot migration: assign canonical display_order to all broker accounts."""
     from sqlalchemy import text
@@ -2455,20 +2487,8 @@ async def _seed_display_order() -> None:
         )).fetchall()
         order_map = _build_display_order_map(rows)
         if order_map:
-            cases = " ".join(f"WHEN :a{i} THEN :o{i}" for i in range(len(order_map)))
-            params: dict = {}
-            for i, (a, o) in enumerate(order_map):
-                params[f"a{i}"] = a
-                params[f"o{i}"] = o
-            params["accounts"] = tuple(a for a, _ in order_map)
-            await conn.execute(
-                text(
-                    f"UPDATE broker_accounts "
-                    f"SET display_order = CASE account {cases} END "
-                    f"WHERE account IN :accounts"
-                ),
-                params,
-            )
+            stmt, params = _display_order_update_stmt(order_map)
+            await conn.execute(stmt, params)
         logger.info(
             "_ensure_shared_broker_schema: display_order seeded for %d accounts",
             len(rows),
