@@ -12,6 +12,7 @@
   import { fetchQuote } from '$lib/api';
   import { priceFmt, qtyFmt, aggCompact } from '$lib/format';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
+  import { liveSnap } from '$lib/data/symbolStore.svelte.js';
 
   /** @type {{
    *   symbol: string,
@@ -129,6 +130,25 @@
   const buyRows  = $derived(pad(q?.depth_buy));
   const sellRows = $derived(pad(q?.depth_sell));
 
+  // 2026-12-14 store-derivation audit fix — the "Prev" chip used to read
+  // `q.ohlc.close` directly off this component's own 2s REST quote poll.
+  // Kite's `ohlc.close` is BHAV-copy-sourced and documented stale
+  // overnight (CLAUDE.md "Kite close_price stale overnight" — never a
+  // day-P&L/prev-close reference). `symbolStore`'s own `close` field is
+  // the canonical, priority-arbitrated prev-close this app already shows
+  // everywhere else (CLAUDE.md "Single arbitrated value per field" /
+  // "close is priority-ordered"). Prefer it; fall back to this poll's own
+  // `ohlc.close` only when symbolStore has no entry yet for this exact
+  // symbol (a just-picked Chain strike with no position/watchlist/pulse
+  // row) — never going blank, matching this app's "never blank, fall
+  // back to a raw quote" convention elsewhere (e.g. buildUndLiveFallbackEntry).
+  const _prevClose = $derived.by(() => {
+    const store = symbol ? Number(liveSnap(symbol)?.close) : NaN;
+    if (Number.isFinite(store) && store > 0) return store;
+    const raw = Number(q?.ohlc?.close);
+    return (Number.isFinite(raw) && raw > 0) ? raw : null;
+  });
+
   // B4: bid-ask spread from top-of-book.
   const _spread = $derived.by(() => {
     const b = q?.depth_buy?.[0]?.price;
@@ -157,10 +177,10 @@
        in market depth". Dropped the prefix. Prev chip kept
        since it's useful market context above the bid/ask ladder.
        LTP chip removed — canonical LTP lives in the tab bar (oes-tab-ltp). -->
-  {#if (q && q.ltp && q.ohlc?.close && q.ohlc.close > 0) || err}
+  {#if (q && q.ltp && _prevClose != null) || err}
     <div class="ot-depth-h">
-      {#if q && q.ltp && q.ohlc?.close && q.ohlc.close > 0}
-        <span class="ot-depth-prev">Prev {priceFmt(q.ohlc.close)}</span>
+      {#if q && q.ltp && _prevClose != null}
+        <span class="ot-depth-prev">Prev {priceFmt(_prevClose)}</span>
       {:else if err}
         <span class="ot-depth-meta">{err}</span>
       {/if}

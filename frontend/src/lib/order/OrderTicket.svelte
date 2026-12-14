@@ -35,7 +35,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
-  import { formatSymbol } from '$lib/data/decomposeSymbol';
+  import { formatSymbol, decomposeSymbol } from '$lib/data/decomposeSymbol';
   import { placeTicketOrder, previewOrderMargin, fetchAccounts, modifyOrder, fetchStrategies, cancelOrder } from '$lib/api';
   import {
     buildModifyPayload,
@@ -61,6 +61,8 @@
   import { segmentOpenForExchange } from '$lib/marketHours';
   import { getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { rootOf } from '$lib/data/rootOf.js';
+  import { resolveChainHeaderChip, filterHeldRowsByContractMonth } from '$lib/data/resolveUnderlying.js';
+  import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
@@ -1326,10 +1328,49 @@
     // this preference order, LIMIT orders pre-filled at the
     // worst-marketable-side price even when LTP was a tighter
     // anchor, which forced the operator to retype every time.
+    //
+    // 2026-12-14 store-derivation audit fix — prefer the canonical,
+    // SSE-tick-driven `liveSnap(sym)?.ltp` (same read the draft-pricing
+    // path below already uses) over the 2s REST depth-poll's own `ltp`
+    // field — a live tick is lower-latency than the depth poll. BUT
+    // (caught in review) `symbolStore` cold-hydrates from localStorage,
+    // so a symbol no longer actively tracked (not held/watchlisted/
+    // pulsed) can carry an `ltp` from a stale prior session. Trust the
+    // store value only when it was genuinely WS-ticked recently.
+    //
+    // 2026-12-14 follow-up fix (pre-merge audit) — the first cut only
+    // checked `!isTimestampStale(snap.ltp_ts, Date.now())`, but
+    // `isTimestampStale` returns `false` ("not stale") whenever
+    // `storedTs <= 0`, BY DESIGN for its own caller (`computeSymbolMerge`'s
+    // write-arbitration gate, where `ltp_ts: 0` stored means "nothing
+    // authoritative yet, accept any write"). Reusing it here with no
+    // `ltp_ts > 0` guard answers a DIFFERENT question — "is this a recent
+    // live tick?" — wrong: EVERY REST publisher in this codebase
+    // (marketDataStores.svelte.js — positions/holdings/watchlist/pulse/
+    // movers) writes `ltp_ts: 0` on purpose, including the pre-open
+    // `ltp = prev_close` pin, so any such REST-origin value (or a
+    // never-ticked cold-hydrated entry) read as "fresh" and could
+    // silently override this ticket's own genuinely fresh depth-poll
+    // price. Verified exhaustively that `ltp_ts > 0` means "written by a
+    // real SSE tick at receive time" — quoteStream.js is the only caller
+    // that ever passes a positive `ltp_ts`, and `computeSymbolMerge` only
+    // bumps the stored `ltp_ts` when the write actually carries an `ltp`
+    // field, so a snapshot-only write can never backslide it to a false
+    // `Date.now()` default either. Requiring `snap.ltp_ts > 0` restores
+    // the pre-change behavior for every REST-origin/abandoned entry —
+    // `_lastQuote.ltp` (this ticket's OWN 2s poll) is the fallback either
+    // way — while still trusting a genuinely recent WS tick.
+    const storeLtp = untrack(() => {
+      const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
+      const snap = sym ? liveSnap(sym) : null;
+      return (snap?.ltp && snap.ltp_ts > 0 && !isTimestampStale(snap.ltp_ts, Date.now())) ? snap.ltp : null;
+    });
     const marketable = _side === 'BUY' ? _lastQuote.ask : _lastQuote.bid;
-    const pick = (_lastQuote.ltp && _lastQuote.ltp > 0)
-      ? _lastQuote.ltp
-      : ((marketable && marketable > 0) ? marketable : null);
+    const pick = (storeLtp && storeLtp > 0)
+      ? storeLtp
+      : (_lastQuote.ltp && _lastQuote.ltp > 0)
+        ? _lastQuote.ltp
+        : ((marketable && marketable > 0) ? marketable : null);
     if (pick && pick > 0) _price = String(_formatTick(_roundToTick(pick)));
   }
   function onDepthQuote(/** @type {any} */ q) {
@@ -1354,14 +1395,26 @@
   // rootOf; NSE/BSE options use the alpha prefix before the first digit.
   // Same pattern as SymbolPanel's _parseRoot — weekly option NIFTY2512522000CE
   // → "NIFTY"; monthly NIFTY26JAN22000CE → "NIFTY"; CRUDEOIL26JUNFUT → "CRUDEOIL".
+  //
+  // 2026-12-14 store-derivation audit fix — `rootOf()` only resolves a
+  // MCX/CDS FUTURES virtual root (it returns the contract UNCHANGED for
+  // an option, per its own "options / equities pass through" comment).
+  // So for an MCX/CDS OPTION (e.g. "GOLD26DEC125000CE") this used to
+  // return null outright — the underlying-spot header never rendered at
+  // all for any MCX/CDS option ticket, regardless of the anchor-contract
+  // fix below. Fall back to `decomposeSymbol()`'s option/future regex
+  // root extraction (the same parser OrderTicket already imports) when
+  // `rootOf` didn't resolve anything — this also fixes a far-month MCX
+  // future with no seeded virtual-root slot (previously null too).
   function _underlyingSymbol(/** @type {string} */ sym, /** @type {string} */ exch) {
     if (!sym) return null;
     const up = sym.toUpperCase();
     const ex = (exch || '').toUpperCase();
     if (ex === 'MCX' || ex === 'CDS') {
       const r = rootOf(up, ex);
-      // rootOf returns the contract unchanged if it's not a recognised futures root
-      return r !== up ? r : null;
+      if (r !== up) return r;
+      const d = decomposeSymbol(up);
+      return (d?.root && d.kind !== 'eq') ? d.root : null;
     }
     const m = up.match(/^([A-Z&]+)\d/);
     return m ? m[1] : null;
@@ -1373,10 +1426,52 @@
     return _underlyingSymbol(sym, exch) || null;
   });
 
-  // Lookup the underlying's snapshot from symbolStore (tick-reactive via liveSnap).
-  const _underlyingSnap  = $derived(_rootSym ? liveSnap(_rootSym) : null);
-  const _underlyingLtp   = $derived(_underlyingSnap?.ltp ?? null);
-  const _underlyingChange = $derived(_underlyingSnap?.day_change_pct ?? null);
+  // 2026-12-14 store-derivation audit fix (sibling of SymbolPanel's Chain
+  // header chip Fix A, same live incident class) — `liveSnap(_rootSym)`
+  // alone prices off the backend's front-month virtual-root alias
+  // (`_add_mcx_spot_anchors()`), which is the WRONG contract for a HELD
+  // GOLD/GOLDM/SILVER/SILVERM position (their real futures trade on a
+  // wider cycle than their options — see CLAUDE.md "Real-anchor-contract
+  // display consistency"). Reuse `resolveChainHeaderChip()` — the SAME
+  // shared resolver SymbolPanel's own Chain header chip calls — rather
+  // than re-deriving the "held anchor, else front-month, else bare root"
+  // tier chain a second time.
+  //
+  // UNLIKE SymbolPanel's Chain chip (which shows a whole root/expiry
+  // chain with no single contract in view, so `pickHeldAnchorContract`'s
+  // own documented "first non-null anchor wins, root-only" simplification
+  // is the right tradeoff there), a ticket IS open for one specific
+  // contract — it has the precision to do better. Rows are pre-filtered
+  // to the ticket's OWN contract month (`filterHeldRowsByContractMonth`)
+  // before being handed to the resolver: a held CRUDEOIL Jul position's
+  // anchor must never price a ticket for a CRUDEOIL Jun option/future
+  // (confirmed regression caught in review — two different real expiries
+  // of the same root can resolve to two genuinely different real
+  // anchors). Matching on nominal month is exact, not an approximation —
+  // the backend's anchor rule is a pure function of a contract's own real
+  // month, so two rows sharing the identical month always share the
+  // identical real anchor. An unheld/browsing-only ticket, or one with no
+  // same-month held row, keeps the exact prior front-month fallback, now
+  // via the resolved tradingsymbol first, then the bare root (matching
+  // `resolveChainHeaderChip`'s own fallback chain).
+  const _chainChip = $derived.by(() => {
+    // Cache-version dependency (D2-class fix, 2026-10, re-applied here
+    // 2026-12-14) — `resolveChainHeaderChip`'s unheld fallback calls
+    // `findNearestFuture`, which reads the module-level instruments
+    // index; without this read, a cold-cache resolution never re-fires
+    // once the cache warms moments later (see
+    // order_ticket_instrument_cache_version_deps.spec.js).
+    /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
+    $instrumentsCacheVersion;
+    if (!_rootSym) return { ltpSym: null, ltp: null };
+    const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
+    const ticketMonth = decomposeSymbol(sym)?.month ?? null;
+    const allRows = [...(portfolioStore.positions.rows || []), ...(portfolioStore.holdings.rows || [])];
+    const rows = filterHeldRowsByContractMonth(allRows, decomposeSymbol, ticketMonth);
+    return resolveChainHeaderChip(_rootSym, rows, decomposeSymbol, findNearestFuture, (s) => liveSnap(s)?.ltp);
+  });
+  const _underlyingLtp    = $derived(_chainChip.ltp);
+  const _underlyingChange = $derived(_chainChip.ltpSym ? (liveSnap(_chainChip.ltpSym)?.day_change_pct ?? null) : null);
 
   // ── B1: days to expiry ────────────────────────────────────────
   // Parse expiry date from the instrument cache. Falls back to null

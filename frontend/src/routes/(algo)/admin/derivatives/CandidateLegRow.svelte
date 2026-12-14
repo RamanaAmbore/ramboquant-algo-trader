@@ -35,7 +35,7 @@
   import { formatSymbol }           from '$lib/data/decomposeSymbol';
   import { getOptionUnderlyingLot } from '$lib/data/instruments';
   import { acctColor }              from '$lib/account';
-  import { fmtLots, legLotsValue } from '$lib/data/lotsForRow';
+  import { fmtLots, legLotsValue, proxyEffQty } from '$lib/data/lotsForRow';
   import { getProxyRow }            from '$lib/data/hedgeProxies';
   import { priceFmt, pctFmt, aggCompact, ltpDayClass, qtyFmt } from '$lib/format';
   import { longPress }              from '$lib/actions/longPress.js';
@@ -513,14 +513,23 @@
       {#if c.proxy_for}
         {@const _spotForChip    = Number(strategy?.spot) || 0}
         {@const _proxyLtpChip  = Number(c.ltp) || 0}
-        {@const _rawQtyChip    = Number(c.qty || 0) || Number(c.opening_qty || 0) || 0}
         {@const _rowChip       = getProxyRow(c.symbol, c.proxy_for)}
         {@const _betaChip      = _rowChip?.beta != null ? Number(_rowChip.beta) : 1.0}
         {@const _r2Chip        = _rowChip?.correlation != null ? Number(_rowChip.correlation) : 1.0}
-        {@const _marketValChip = _rawQtyChip * _proxyLtpChip}
-        {@const _effQtyChip    = _spotForChip > 0 ? (_betaChip * _marketValChip) / _spotForChip : 0}
+        <!-- effQty/targetLots: extracted (2026-12, audit fix) into the
+             shared `proxyEffQty()`/`legLotsValue()` pair (lotsForRow.js)
+             — the SAME functions the Lots cell below calls. This badge
+             previously recomputed the identical β-scaling formula with
+             its own `_rawQtyChip` sourced from raw `c.qty`/`c.opening_qty`
+             instead of `legDisplayQty(c)`, which could silently disagree
+             with the Lots column for a closed/partial leg. `_marketValChip`
+             (rawQty × proxyLtp) stays a trivial local product for the
+             tooltip's own "market value ₹Y" text — not a value any other
+             surface renders or depends on. -->
+        {@const _effQtyChip    = proxyEffQty(c, strategy, _rowChip)}
+        {@const _marketValChip = Math.abs(legDisplayQty(c)) * _proxyLtpChip}
         {@const _targetLot     = getOptionUnderlyingLot(c.proxy_for)}
-        {@const _targetLots    = _targetLot > 0 ? _effQtyChip / _targetLot : 0}
+        {@const _targetLots    = legLotsValue(c, strategy, _rowChip) ?? 0}
         {@const _hasBeta       = _rowChip?.beta != null}
         {@const _regAtChip     = _rowChip?.regression_at ? new Date(_rowChip.regression_at) : null}
         {@const _regAgeDays    = _regAtChip ? Math.floor((Date.now() - _regAtChip.getTime()) / 86400000) : null}
@@ -631,19 +640,16 @@
        shared lotsForRow helper (per-symbol inference: EQ
        → qHold, CE/PE/FUT → qPos). -->
   {#if c.proxy_for}
-    {@const _lotsTargetSpot = Number(strategy?.spot) || 0}
-    {@const _lotsProxyLtp   = Number(c.ltp) || 0}
     {@const _lotsRow        = getProxyRow(c.symbol, c.proxy_for)}
     {@const _lotsBeta       = _lotsRow?.beta != null ? Number(_lotsRow.beta) : 1.0}
     {@const _lotsTargetLot  = getOptionUnderlyingLot(c.proxy_for)}
-    {@const _lotsEffQty     = (_lotsTargetSpot > 0 && _lotsProxyLtp > 0)
-        ? (_lotsBeta * Math.abs(displayQty) * _lotsProxyLtp) / _lotsTargetSpot : 0}
-    <!-- Numeric value — extracted (2026-11) into lotsForRow.js:legLotsValue,
-         the shared SSOT a column-sort accessor also reads. The tooltip
-         text above still computes its own intermediate β/eff-qty locals
-         (presentational only); legLotsValue's internal formula is
-         verbatim-identical, so the rendered number can never disagree
-         with the sort order. -->
+    <!-- Numeric value AND its tooltip's intermediate eff-qty both read
+         `lotsForRow.js`'s shared `legLotsValue()`/`proxyEffQty()` pair
+         (2026-12, audit fix — this tooltip's own β/eff-qty locals used
+         to be a separate, byte-identical-by-hand-copy inline formula;
+         now there is exactly one implementation, so the two numbers
+         can never drift apart even if that formula ever changes). -->
+    {@const _lotsEffQty     = proxyEffQty(c, strategy, _lotsRow)}
     {@const _lotsTargetLots = legLotsValue(c, strategy, _lotsRow) ?? 0}
     <span class="num"
           title={_lotsTargetLots > 0

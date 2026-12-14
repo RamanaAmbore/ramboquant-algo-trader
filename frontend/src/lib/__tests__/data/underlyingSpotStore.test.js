@@ -37,7 +37,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { applyUnderlyingTickLtp, buildUnderlyingQuoteUpdate } from '$lib/data/underlyingQuoteUtils.js';
+import { applyUnderlyingTickLtp, buildUnderlyingQuoteUpdate, buildUnderlyingQuoteUpdateWithMeta } from '$lib/data/underlyingQuoteUtils.js';
 import { cachedRead, cachedWrite, cachedDelete, TTL } from '$lib/data/persistentCache.js';
 import src from '$lib/data/underlyingSpotStore.svelte.js?raw';
 
@@ -453,6 +453,104 @@ describe('buildUnderlyingQuoteUpdate — per-root ordering (race) guard', () => 
   });
 });
 
+// ── Test 9b: Fix A (2026-12-14 live incident) — buildUnderlyingQuoteUpdateWithMeta's
+// `refreshed` set must distinguish a GENUINE refresh from a carried-forward
+// value, so loadUnderlyingSpots never re-stamps a Tier-2 cache entry's
+// freshness timestamp on a cycle that didn't actually update it. ──────────
+
+describe('buildUnderlyingQuoteUpdateWithMeta — refreshed-root classification (Fix A)', () => {
+  it('a root entirely MISSING from the response is NOT refreshed — the confirmed bug trigger', () => {
+    const prevQuotes = { CRUDEOIL: { ltp: 5788, day_pct: 1.0, prev_close: 5700, ltp_at: 1_000 } };
+    const { quotes, refreshed } = buildUnderlyingQuoteUpdateWithMeta(
+      [{ root: 'CRUDEOIL', quoteKey: 'MCX:CRUDEOIL26SEPFUT' }],
+      [], // batchQuote returned nothing for this root this cycle
+      prevQuotes, {}, 0, 5_000,
+    );
+    expect(refreshed.has('CRUDEOIL')).toBe(false);
+    // The carried-forward entry's ltp_at must stay at its last GENUINE
+    // update time — never re-stamped to `now` (5000) just because this
+    // call ran.
+    expect(quotes.CRUDEOIL.ltp_at).toBe(1_000);
+    expect(quotes.CRUDEOIL.ltp).toBe(5788);
+  });
+
+  it('a root whose quote key IS present and usable this cycle IS refreshed — stamped with `now` (no regression to the normal case)', () => {
+    const { quotes, refreshed } = buildUnderlyingQuoteUpdateWithMeta(
+      [{ root: 'NIFTY', quoteKey: 'NSE:NIFTY 50' }],
+      [{ exchange: 'NSE', tradingsymbol: 'NIFTY 50', ltp: 24200, close: 24000 }],
+      {}, {}, 0, 9_000,
+    );
+    expect(refreshed.has('NIFTY')).toBe(true);
+    expect(quotes.NIFTY.ltp_at).toBe(9_000);
+    expect(quotes.NIFTY.ltp).toBe(24200);
+  });
+
+  it('a zero/unusable ltp that falls back to a KEPT prior value is NOT refreshed — preserves the kept value\'s own ltp_at', () => {
+    const prevQuotes = { CRUDEOIL: { ltp: 5788, day_pct: 1.0, prev_close: 5730, ltp_at: 2_000 } };
+    const { quotes, refreshed } = buildUnderlyingQuoteUpdateWithMeta(
+      [{ root: 'CRUDEOIL', quoteKey: 'MCX:CRUDEOIL26SEPFUT' }],
+      [{ exchange: 'MCX', tradingsymbol: 'CRUDEOIL26SEPFUT', ltp: 0, close: 5730 }],
+      prevQuotes, {}, 0, 9_999,
+    );
+    expect(refreshed.has('CRUDEOIL')).toBe(false);
+    expect(quotes.CRUDEOIL.ltp).toBe(5788); // kept, not clobbered (pre-existing Fix behaviour)
+    expect(quotes.CRUDEOIL.ltp_at).toBe(2_000); // never re-stamped as fresh
+  });
+
+  it('a zero ltp with NO prior value IS refreshed (cold-insert: this response is genuinely the entry\'s first real answer)', () => {
+    const { quotes, refreshed } = buildUnderlyingQuoteUpdateWithMeta(
+      [{ root: 'GOLDM', quoteKey: 'MCX:GOLDM26OCTFUT' }],
+      [{ exchange: 'MCX', tradingsymbol: 'GOLDM26OCTFUT', ltp: 0, close: 72000 }],
+      {}, {}, 0, 4_242,
+    );
+    expect(refreshed.has('GOLDM')).toBe(true);
+    expect(quotes.GOLDM.ltp_at).toBe(4_242);
+  });
+
+  it('a stale-tick-race kept ltp (nonzero broker price, just older than an applied tick) IS refreshed — the response genuinely updated close/day_pct', () => {
+    const reqStartedAt = 1_000;
+    const tickAppliedAt = 2_000;
+    const prevQuotes = { CRUDEOIL: { ltp: 5900, day_pct: 2.0, prev_close: 5700, ltp_at: 500 } };
+    const lastTickAt = { CRUDEOIL: tickAppliedAt };
+    const { quotes, refreshed } = buildUnderlyingQuoteUpdateWithMeta(
+      [{ root: 'CRUDEOIL', quoteKey: 'MCX:CRUDEOIL26SEPFUT' }],
+      [{ exchange: 'MCX', tradingsymbol: 'CRUDEOIL26SEPFUT', ltp: 5788, close: 5750 }],
+      prevQuotes, lastTickAt, reqStartedAt, 7_777,
+    );
+    expect(refreshed.has('CRUDEOIL')).toBe(true);
+    expect(quotes.CRUDEOIL.ltp).toBe(5900); // tick still wins the ltp value itself
+    expect(quotes.CRUDEOIL.ltp_at).toBe(7_777); // but this cycle still counts as a genuine refresh
+  });
+
+  it('buildUnderlyingQuoteUpdate (the thin wrapper) still returns the bare quotes map unchanged — no API break for existing callers', () => {
+    const quotes = buildUnderlyingQuoteUpdate(
+      [{ root: 'NIFTY', quoteKey: 'NSE:NIFTY 50' }],
+      [{ exchange: 'NSE', tradingsymbol: 'NIFTY 50', ltp: 24200, close: 24000 }],
+      {}, {}, 0,
+    );
+    expect(quotes).toEqual({ NIFTY: expect.objectContaining({ ltp: 24200, prev_close: 24000 }) });
+    // No `refreshed` key leaked onto the bare map.
+    expect(quotes.refreshed).toBeUndefined();
+  });
+});
+
+describe('underlyingSpotStore.svelte.js — Fix A wiring: cachedWrite gated on genuine refresh (source scan)', () => {
+  it('imports buildUnderlyingQuoteUpdateWithMeta, not the bare buildUnderlyingQuoteUpdate', () => {
+    const importLine = src.split('\n').find((l) => l.includes("from '$lib/data/underlyingQuoteUtils.js'"));
+    expect(importLine).toContain('buildUnderlyingQuoteUpdateWithMeta');
+  });
+
+  it('gates the Tier-2 cachedWrite loop on refreshed.has(p.root)', () => {
+    const start = src.indexOf('export async function loadUnderlyingSpots(');
+    const next  = src.indexOf('\nexport function pruneUnderlyingSpotRoots(', start);
+    const body  = src.slice(start, next);
+    const gate  = body.indexOf('if (!refreshed.has(p.root)) continue;');
+    const write = body.indexOf('cachedWrite(_uspotCacheKey(p.root), v, TTL.short)');
+    expect(gate).toBeGreaterThan(-1);
+    expect(write).toBeGreaterThan(gate);
+  });
+});
+
 // ── Test 10: Tier-2 persistence (PLAN.md Part B, item B3) ───────────────
 //
 // underlyingSpotStore.svelte.js previously had ZERO persistence — a
@@ -606,7 +704,8 @@ describe('underlyingSpotStore.svelte.js — Tier-2 wiring (source scan)', () => 
   });
 });
 
-// ── Stale-hydration indicator (2026-12 "UI goes blank on tab return" fix) ──
+// ── Stale-hydration indicator (2026-12 "UI goes blank on tab return" fix;
+// partial-clear corrected 2026-12-14, Fix A sibling) ─────────────────────
 //
 // `underlyingSpotStore.svelte.js` holds module-level `$state`, so (like the
 // Tier-2 wiring block above) these are source-scan assertions over the
@@ -615,6 +714,14 @@ describe('underlyingSpotStore.svelte.js — Tier-2 wiring (source scan)', () => 
 // end-to-end effect (NavStrip's `.ps-stale` tint while a stale spot is on
 // screen, clearing once batchQuote lands) in
 // e2e/swr_stale_cache_hydration_tab_return.spec.js.
+//
+// 2026-12-14 fix: `_hydratedStale` used to clear UNCONDITIONALLY the
+// instant ANY batchQuote response landed, even if that response only
+// refreshed SOME of the stale-hydrated roots (or NONE of them — e.g. every
+// stale root's quote key came back missing again, the exact bug Fix A
+// closes). `_staleHydratedRoots` (a plain, non-reactive Set) now tracks
+// which roots are still showing a stale-hydrated value; `_hydratedStale`
+// is recomputed from that set's size whenever it changes.
 describe('underlyingSpotStore.svelte.js — stale-hydration flag wiring (source scan)', () => {
   // `src` — the module source imported via `?raw` at the top of this file.
 
@@ -623,32 +730,44 @@ describe('underlyingSpotStore.svelte.js — stale-hydration flag wiring (source 
     expect(src).toMatch(/get hydratedStale\(\) \{ return _hydratedStale; \}/);
   });
 
-  it('raises the flag ONLY from a stale Tier-2 hit, inside the hydrate loop, BEFORE the network await', () => {
+  it('declares a plain (non-$state) Set tracking which roots are currently stale-hydrated', () => {
+    expect(src).toMatch(/let _staleHydratedRoots = new Set\(\);/);
+  });
+
+  it('adds a root to _staleHydratedRoots ONLY from a stale Tier-2 hit, inside the hydrate loop, BEFORE the network await', () => {
     const start = src.indexOf('export async function loadUnderlyingSpots(');
     const next  = src.indexOf('\nexport function pruneUnderlyingSpotRoots(', start);
     const body  = src.slice(start, next);
     const staleRead = body.indexOf("cachedRead(_uspotCacheKey(p.root), { allowStale: true })");
-    const markStale = body.indexOf('if (cached.stale) _anyStale = true;');
-    const raise     = body.indexOf('if (_anyStale && !_hydratedStale) _hydratedStale = true;');
+    const markStale = body.indexOf('_staleHydratedRoots.add(p.root);');
     const awaitIdx  = body.indexOf('await batchQuote(keys)');
     expect(staleRead).toBeGreaterThan(-1);
     expect(markStale).toBeGreaterThan(staleRead);
-    expect(raise).toBeGreaterThan(markStale);
-    expect(raise).toBeLessThan(awaitIdx);
+    expect(markStale).toBeLessThan(awaitIdx);
   });
 
-  it('clears the flag only AFTER a batchQuote response has been merged (a thrown fetch never reaches the clear)', () => {
+  it('clears a root from _staleHydratedRoots only when THAT root is in the response-level refreshed set — never an unconditional clear', () => {
     const start = src.indexOf('export async function loadUnderlyingSpots(');
     const next  = src.indexOf('\nexport function pruneUnderlyingSpotRoots(', start);
     const body  = src.slice(start, next);
     const awaitIdx = body.indexOf('await batchQuote(keys)');
-    const merge    = body.indexOf('_quotes = buildUnderlyingQuoteUpdate(');
-    const clear    = body.indexOf('if (_hydratedStale) _hydratedStale = false;');
+    const merge    = body.indexOf('buildUnderlyingQuoteUpdateWithMeta(');
+    const perRootClear = body.indexOf('if (refreshed.has(p.root)) _staleHydratedRoots.delete(p.root);');
+    const recompute     = body.indexOf('_hydratedStale = _staleHydratedRoots.size > 0;');
     expect(awaitIdx).toBeGreaterThan(-1);
     expect(merge).toBeGreaterThan(awaitIdx);
-    expect(clear).toBeGreaterThan(merge);
-    // Exactly one clear site, exactly one raise site — no other writer.
-    expect(src.match(/_hydratedStale = false/g)?.length).toBe(1);
-    expect(src.match(/_hydratedStale = true/g)?.length).toBe(1);
+    expect(perRootClear).toBeGreaterThan(merge);
+    expect(recompute).toBeGreaterThan(perRootClear);
+    // The old unconditional clear is gone — a fresh batchQuote response
+    // landing is no longer sufficient on its own to clear the flag.
+    expect(src).not.toMatch(/if \(_hydratedStale\) _hydratedStale = false;/);
+  });
+
+  it('pruneUnderlyingSpotRoots also drops a pruned root from the stale set and recomputes the flag', () => {
+    const start = src.indexOf('export function pruneUnderlyingSpotRoots(');
+    expect(start).toBeGreaterThan(-1);
+    const body = src.slice(start, start + 1200);
+    expect(body).toMatch(/_staleHydratedRoots\.delete\(r\)/);
+    expect(body).toMatch(/_hydratedStale = _staleHydratedRoots\.size > 0;/);
   });
 });

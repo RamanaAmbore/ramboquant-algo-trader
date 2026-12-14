@@ -30,6 +30,7 @@ import {
   effectiveStoredLtpTs,
   isTimestampStale,
   STALE_THRESHOLD_MS,
+  LTP_FIELD_STALE_MS,
   closeSourcePriority,
   shouldAcceptCloseWrite,
   recomputeDayChange,
@@ -529,5 +530,117 @@ describe('computeSymbolMerge — property-style interleaving (the main enforceme
         expect(model.day_change_pct).toBeUndefined();
       }
     }
+  });
+});
+
+// ── Defect 4 (Fix B, 2026-12-14 live incident) — a stale `ltp` must not
+// survive indefinitely riding on unrelated field churn ─────────────────
+
+describe('LTP_FIELD_STALE_MS', () => {
+  it('is 7 days, the same window as symbolStore.svelte.js\'s own _PRUNE_AGE_MS / persistentCache\'s STALE_READ_MAX_MS (consistency, not a shorter session-boundary window)', () => {
+    expect(LTP_FIELD_STALE_MS).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+});
+
+describe('computeSymbolMerge — ltp_written_at stamping (Defect 4)', () => {
+  it('stamps ltp_written_at on a genuine (value-changing) ltp write', () => {
+    const r = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: 1_000 }, { now: 1_000, boundaryMs: 0 });
+    expect(r.next.ltp_written_at).toBe(1_000);
+  });
+
+  it('re-stamps ltp_written_at on an IDENTICAL-value write once the existing stamp has gone stale past STALE_THRESHOLD_MS (illiquid-contract case — a repeated same-price observation must not look "unwritten")', () => {
+    const r1 = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: 1_000 }, { now: 1_000, boundaryMs: 0 });
+    expect(r1.changed).toBe(true);
+
+    // Same value, still within the stale-threshold window — a true no-op,
+    // same as the pre-fix behaviour (no SvelteMap write / persist churn).
+    const soonNow = 1_000 + STALE_THRESHOLD_MS - 1;
+    const r2 = computeSymbolMerge(r1.next, { ltp: 100 }, { ltp_ts: soonNow }, { now: soonNow, boundaryMs: 0 });
+    expect(r2.changed).toBe(false);
+    expect(r2.next.ltp_written_at).toBe(1_000); // unchanged
+
+    // Same value again, but the stamp has now gone stale — re-stamped,
+    // and this DOES count as a real write (closes the "survives
+    // indefinitely" bug without reintroducing a write on every poll).
+    const staleNow = 1_000 + STALE_THRESHOLD_MS + 1;
+    const r3 = computeSymbolMerge(r1.next, { ltp: 100 }, { ltp_ts: staleNow }, { now: staleNow, boundaryMs: 0 });
+    expect(r3.changed).toBe(true);
+    expect(r3.next.ltp_written_at).toBe(staleNow);
+    expect(r3.next.ltp).toBe(100);
+  });
+
+  it('does NOT stamp ltp_written_at on a rejected write (stale ts, not past the Defect-1b reclaim threshold)', () => {
+    const r1 = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: 5_000 }, { now: 5_000, boundaryMs: 0 });
+    const soonNow = 5_000 + 1_000; // still fresh — rejected
+    const r2 = computeSymbolMerge(r1.next, { ltp: 200 }, { ltp_ts: 0, snapshot_ts: soonNow }, { now: soonNow, boundaryMs: 0 });
+    expect(r2.changed).toBe(false);
+    expect(r2.next.ltp_written_at).toBe(5_000); // unchanged — the write never happened
+  });
+
+  it('does NOT stamp ltp_written_at when the price-zero guard rejects the value (ltp=0 never written through)', () => {
+    const r = computeSymbolMerge(null, { ltp: 0 }, { ltp_ts: 1_000 }, { now: 1_000, boundaryMs: 0 });
+    expect(r.changed).toBe(false);
+    expect(r.next.ltp_written_at).toBeUndefined();
+  });
+});
+
+describe('computeSymbolMerge — stale-ltp blank (Defect 4 — the core fix)', () => {
+  it('blanks a stored ltp once its OWN ltp_written_at has gone stale past LTP_FIELD_STALE_MS, even while OTHER fields on the same entry keep changing and keep touched_at advancing', () => {
+    // Seed a real ltp.
+    let model = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: 1_000 }, { now: 1_000, boundaryMs: 0 }).next;
+    expect(model.ltp).toBe(100);
+    const seededTouchedAt = model.touched_at;
+
+    // Simulate a publisher writing ONLY non-ltp fields (close/volume),
+    // never ltp — the exact reported scenario — repeatedly, well past
+    // the staleness window.
+    const now = 1_000 + LTP_FIELD_STALE_MS + 1;
+    const r = computeSymbolMerge(model, { close: 95, volume: 12345 }, { snapshot_ts: now }, { now, boundaryMs: 0 });
+
+    expect(r.changed).toBe(true); // the close/volume write itself is real
+    expect(r.next.touched_at).toBeGreaterThan(seededTouchedAt); // other fields DID keep it "fresh"
+    // ...yet the stale ltp is blanked, not silently carried forward.
+    expect(r.next.ltp).toBeUndefined();
+    expect(r.next.ltp_ts).toBe(0);
+    expect(r.next.ltp_written_at).toBeUndefined();
+    // day_change/day_change_pct must also be cleared — they're derived
+    // from the now-missing ltp.
+    expect(r.next.day_change).toBeUndefined();
+    expect(r.next.day_change_pct).toBeUndefined();
+  });
+
+  it('does NOT blank a stored ltp while its own ltp_written_at is still within LTP_FIELD_STALE_MS, even though other fields are the ones triggering this write (normal case — no regression)', () => {
+    let model = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: 1_000 }, { now: 1_000, boundaryMs: 0 }).next;
+    const now = 1_000 + LTP_FIELD_STALE_MS - 1; // just under the threshold
+    const r = computeSymbolMerge(model, { close: 95 }, { snapshot_ts: now }, { now, boundaryMs: 0 });
+    expect(r.next.ltp).toBe(100); // still trusted
+    expect(r.next.ltp_written_at).toBe(1_000); // unchanged — not re-stamped by a non-ltp write
+  });
+
+  it('never blanks an ltp with NO ltp_written_at at all (unknown age — e.g. a pre-Fix-B cached/legacy entry) regardless of how old touched_at is', () => {
+    // Simulate a legacy snapshot shape with no ltp_written_at field.
+    const legacy = { ltp: 24000, close: 23800, ltp_ts: 1, snapshot_ts: 1, touched_at: 1 };
+    const now = 1 + LTP_FIELD_STALE_MS * 10; // absurdly old by any measure
+    const r = computeSymbolMerge(legacy, { close: 23900 }, { snapshot_ts: now }, { now, boundaryMs: 0 });
+    expect(r.next.ltp).toBe(24000); // never blanked — unknown age is not stale
+  });
+
+  it('an entry that receives NO writes at all is never touched by this function — the ordinary overnight/weekend freeze is unaffected', () => {
+    // computeSymbolMerge is simply never CALLED for a symbol with no
+    // incoming fields at all; this test documents that guarantee by
+    // confirming a no-field call is a pure no-op that touches nothing.
+    const model = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: 1_000 }, { now: 1_000, boundaryMs: 0 }).next;
+    const now = 1_000 + LTP_FIELD_STALE_MS + 1;
+    const r = computeSymbolMerge(model, {}, { snapshot_ts: now }, { now, boundaryMs: 0 });
+    expect(r.changed).toBe(false);
+    expect(r.next.ltp).toBe(100); // untouched — this call never even entered the blank logic
+  });
+
+  it('a genuine ltp write in the SAME call as a stale-triggering age never blanks what it just wrote (the write itself refreshes the stamp first)', () => {
+    const model = computeSymbolMerge(null, { ltp: 100 }, { ltp_ts: 1_000 }, { now: 1_000, boundaryMs: 0 }).next;
+    const now = 1_000 + LTP_FIELD_STALE_MS + 1;
+    const r = computeSymbolMerge(model, { ltp: 200, close: 95 }, { ltp_ts: now, snapshot_ts: now }, { now, boundaryMs: 0 });
+    expect(r.next.ltp).toBe(200);
+    expect(r.next.ltp_written_at).toBe(now);
   });
 });

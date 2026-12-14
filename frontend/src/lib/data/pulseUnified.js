@@ -343,8 +343,21 @@ function _populateMoverRow(row, m, snap, liveLtp, liveChangePct, liveClose) {
   if (row.ltp        == null && liveLtp       != null) row.ltp        = liveLtp;
   if (row.change_pct == null && liveChangePct != null) row.change_pct = liveChangePct;
   if (row.close      == null && liveClose     != null) row.close      = liveClose;
-  if (liveClose != null && row.change == null && row.ltp != null)
-    row.change = row.ltp - liveClose;
+  // Prefer the store-derived day_change (the SAME symbolStore-recomputed
+  // value liveChangePct above is sourced from) over a local
+  // ltp-minus-close recompute. Mathematically identical when `snap` is
+  // present and carries both ltp/close, but reading the store's own
+  // value keeps this row in lockstep with the one recomputeDayChange()
+  // source of truth instead of a second, independent formula that could
+  // silently diverge if `liveClose` ever fell back to a different basis
+  // than `row.ltp` (e.g. `liveClose` falling back to m.previous_close
+  // while row.ltp came from the live snap). Falls back to the local
+  // recompute only when the store hasn't resolved day_change yet (e.g.
+  // close came from the raw m.previous_close fallback, not the snap).
+  if (row.change == null) {
+    if (snap?.day_change != null) row.change = snap.day_change;
+    else if (liveClose != null && row.ltp != null) row.change = row.ltp - liveClose;
+  }
   if (row.open   == null && snap?.open   != null) row.open   = snap.open;
   if (row.high   == null && snap?.high   != null) row.high   = snap.high;
   if (row.low    == null && snap?.low    != null) row.low    = snap.low;
@@ -958,11 +971,35 @@ export function mergeMoverRows(byKey, moverRows, includeMovers, includePos, incl
   for (const m of (moverRows || [])) {
     const sym = String(m.tradingsymbol || '').toUpperCase();
     if (!sym) continue;
-    const snap = snapOf(sym);
+    // MCX mover rows carry the bare commodity root as `tradingsymbol`
+    // (e.g. "CRUDEOIL") while SSE ticks + symbolStore are keyed on the
+    // resolved front-month contract, `m.quote_symbol` (e.g.
+    // "CRUDEOIL25AUGFUT") — the EXACT SAME key pulseColumns.js's
+    // `mkResolveCellLtp`/`_ltpCellClass` already prefer for the rendered
+    // LTP cell. Before this fix, `snap` here was resolved off the bare
+    // root ONLY, so a bare-root MCX mover's LTP cell showed a live
+    // sub-second price (via quote_symbol) while this row's own
+    // close/change_pct were derived from a snap entry that only the
+    // ~30s mover poll itself ever refreshes — a real value/label
+    // mismatch of the same class this audit targets. Resolve the SAME
+    // contract both the LTP cell and this row's own fields use.
+    const quoteSym = m.quote_symbol ? String(m.quote_symbol).toUpperCase() : null;
+    const snap = (quoteSym ? snapOf(quoteSym) : null) ?? snapOf(sym);
     const liveLtp = snap?.ltp ?? m.last_price ?? null;
-    // Prefer moversStore-owned change_pct over symbolStore during closed hours
-    // to avoid poll-to-poll oscillation from multiple publishers.
-    const liveChangePct = m.change_pct ?? snap?.day_change_pct ?? null;
+    // Store-derived day_change_pct is the single arbitrated source
+    // (symbolStore recomputes it from its OWN ltp/close pair on every
+    // write — see symbolStoreArbitration.js:recomputeDayChange / CLAUDE.md
+    // "Single arbitrated source per field... enforced in symbolStore",
+    // 2026-12-08). It can never disagree with the `liveLtp` this row just
+    // resolved above. The historical "prefer moversStore-owned change_pct
+    // to avoid poll-to-poll oscillation" rationale predates that redesign:
+    // `close` writes are now priority-gated (shouldAcceptCloseWrite) and
+    // day_change_pct is no longer accepted as raw publisher input at all,
+    // so the oscillation this used to guard against is structurally gone.
+    // The raw backend m.change_pct is now only a fallback for a symbol
+    // with no symbolStore entry yet (e.g. before the first
+    // batchQuote/mover poll has landed for it).
+    const liveChangePct = snap?.day_change_pct ?? m.change_pct ?? null;
     const liveClose     = snap?.close  ?? m.previous_close     ?? null;
     if (existingSymbols.has(sym)) {
       _badgeExistingRowsForMover(byKey, sym, m, liveChangePct);

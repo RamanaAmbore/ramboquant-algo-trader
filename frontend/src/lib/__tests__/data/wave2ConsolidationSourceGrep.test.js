@@ -190,4 +190,23 @@ describe('MarketPulse.svelte — Wave 2 Fix 3/4/6 shared-helper reads', () => {
     expect(block).toMatch(/portfolioAggregates\.livePositionsPnlByAccount\?\.\[acctKey\]/);
     expect(block).not.toMatch(/pnl:\s*Number\(r\.pnl\)\s*\|\|\s*0/);
   });
+
+  // 2026-12-14 fix (watchlist/movers SSOT sweep): sparkRenderer's live-tail
+  // override used to look up `_liveLtpSnap[sym]` with the row's bare
+  // `tradingsymbol` only. For an MCX mover row (bare commodity root, e.g.
+  // "CRUDEOIL") that silently never picked up a genuine live SSE tick —
+  // ticks land on the resolved front-month contract key (`quote_symbol`),
+  // the SAME key mkResolveCellLtp (pulseColumns.js) already prefers for
+  // that row's own LTP cell. Now resolved via the same quote_symbol-first
+  // lookup, so the sparkline tail and the LTP cell can no longer disagree
+  // for the same row.
+  it('sparkRenderer resolves the live-tail override via row.quote_symbol before the bare tradingsymbol', () => {
+    const start = marketPulseSrc.indexOf('function sparkRenderer(params) {');
+    expect(start, 'sparkRenderer not found').toBeGreaterThan(-1);
+    const end = marketPulseSrc.indexOf('\n  }', start);
+    const block = marketPulseSrc.slice(start, end);
+    expect(block).toMatch(/const quoteSym = row\.quote_symbol \? String\(row\.quote_symbol\)\.toUpperCase\(\) : null;/);
+    expect(block).toMatch(/const liveTail = \(quoteSym && _liveLtpSnap\[quoteSym\] > 0\) \? _liveLtpSnap\[quoteSym\] : _liveLtpSnap\[sym\];/);
+    expect(block).not.toMatch(/const liveTail = _liveLtpSnap\[sym\];/);
+  });
 });

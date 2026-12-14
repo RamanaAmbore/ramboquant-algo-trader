@@ -13,7 +13,12 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { parseChainQuoteRow } from '$lib/data/chainQuotes.js';
+import {
+  parseChainQuoteRow,
+  resolveChainQuotesPollMs,
+  CHAIN_QUOTES_POLL_MS_OPEN,
+  CHAIN_QUOTES_POLL_MS_CLOSED,
+} from '$lib/data/chainQuotes.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixture helpers
@@ -420,5 +425,55 @@ describe('_netAgainstBasket netting logic', () => {
     const basket = [{ sym: 'NIFTY25JAN23000CE', side: 'SELL', lots: 1 }];
     const { netted } = netAgainstBasket(basket, 'NIFTY25JAN24000CE', 'BUY');
     expect(netted).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// resolveChainQuotesPollMs (Fix B, 2026-12-14 live incident: "chain strike
+// prices flicker to a stale value for GOLD/GOLDM" — partly a 30s poll
+// cadence visibly "jumping" against a fast-moving book). SSOT: the real
+// exported function OptionChainTab.svelte calls via
+// `_startChainQuotesPoll()`, not a local replication.
+//
+// Five quality dimensions:
+//  1. SSOT   — imports the real exported function, the same one
+//              OptionChainTab.svelte's `_startChainQuotesPoll()` calls
+//  2. Perf   — pure/synchronous; asserts the OPEN cadence is materially
+//              faster (not just "different") than CLOSED, since the whole
+//              point of this fix is real headroom while the backend route
+//              responds in well under a second
+//  3. Stale  — both constants are distinct named exports so a future
+//              change to one can't silently also change the other
+//  4. Reuse  — one function, not a duplicated open/closed ternary at each
+//              call site
+//  5. UX     — the OPEN value matches the backend's own documented 5s
+//              assumption (backend/api/routes/options.py `/chain-quotes`
+//              comments), so the frontend and backend agree on cadence
+// ─────────────────────────────────────────────────────────────────────────────
+describe('resolveChainQuotesPollMs', () => {
+  it('returns the OPEN cadence (5s) when the market is open', () => {
+    expect(resolveChainQuotesPollMs(true)).toBe(CHAIN_QUOTES_POLL_MS_OPEN);
+    expect(resolveChainQuotesPollMs(true)).toBe(5000);
+  });
+
+  it('returns the CLOSED cadence (30s, unchanged) when the market is closed', () => {
+    expect(resolveChainQuotesPollMs(false)).toBe(CHAIN_QUOTES_POLL_MS_CLOSED);
+    expect(resolveChainQuotesPollMs(false)).toBe(30000);
+  });
+
+  it('OPEN cadence is materially faster than CLOSED — not a no-op fix', () => {
+    expect(resolveChainQuotesPollMs(true)).toBeLessThan(resolveChainQuotesPollMs(false));
+  });
+
+  it('matches the backend route\'s own documented 5s poll assumption', () => {
+    // backend/api/routes/options.py's /chain-quotes route comments say
+    // "the 5s frontend poll retries naturally" — the two sides must agree.
+    expect(CHAIN_QUOTES_POLL_MS_OPEN).toBe(5000);
+  });
+
+  it('does not hardcode a single interval regardless of market state', () => {
+    const open = resolveChainQuotesPollMs(true);
+    const closed = resolveChainQuotesPollMs(false);
+    expect(open).not.toBe(closed);
   });
 });

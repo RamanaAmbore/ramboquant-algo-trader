@@ -30,6 +30,8 @@ import {
   resolveAnchorContractSpot,
   pickHeldAnchorContract,
   resolveDisplayUnderlyingTs,
+  resolveChainHeaderChip,
+  filterHeldRowsByContractMonth,
   resolvePayoffSpotState,
 } from '$lib/data/resolveUnderlying.js';
 import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
@@ -481,6 +483,53 @@ describe('pickUnderlyingSpot', () => {
     const v = pickUnderlyingSpot('GOLD', () => 'GOLD26DECFUT', getSnap, quotes, null, 'GOLD26FEBFUT');
     expect(v).toBe(0);
   });
+
+  // ── 2026-12-14 Fix A sibling — tier-3 (quotes[root]) age gate ───────────
+  // `quotes` is underlyingSpotStore's own batchQuote cache, a separate map
+  // from the symbolStore snapshots tiers 1/2 read — it needs its own
+  // explicit staleness check here, since Fix A's write-side gate only
+  // stops a MISSING quote key from re-stamping `ltp_at`; a value that
+  // genuinely stopped refreshing still ages normally and must not be
+  // read back as current forever.
+
+  it('tier-3 entry with a FRESH ltp_at is trusted', () => {
+    const getSnap = () => undefined;
+    const quotes = { CRUDEOIL: { ltp: 5788, ltp_at: Date.now() - 1000 } };
+    const v = pickUnderlyingSpot('CRUDEOIL', () => 'CRUDEOIL26JUNFUT', getSnap, quotes, null);
+    expect(v).toBe(5788);
+  });
+
+  it('tier-3 entry whose ltp_at has aged past the 7-day STALE_READ_MAX_MS ceiling falls through to 0, not the stale value', () => {
+    const getSnap = () => undefined;
+    const EIGHT_DAYS_MS = 8 * 24 * 60 * 60 * 1000;
+    const quotes = { CRUDEOIL: { ltp: 5788, ltp_at: Date.now() - EIGHT_DAYS_MS } };
+    const v = pickUnderlyingSpot('CRUDEOIL', () => 'CRUDEOIL26JUNFUT', getSnap, quotes, null);
+    expect(v).toBe(0);
+  });
+
+  it('tier-3 entry with NO ltp_at at all (pre-fix cache contents, or a plain test fixture) is unknown age — trusted, never gated', () => {
+    const getSnap = () => undefined;
+    const quotes = { CRUDEOIL: { ltp: 5788 } }; // no ltp_at field
+    const v = pickUnderlyingSpot('CRUDEOIL', () => 'CRUDEOIL26JUNFUT', getSnap, quotes, null);
+    expect(v).toBe(5788);
+  });
+
+  it('tier-3 age gate never shortens the ceiling below the SAME 7-day window persistentCache\'s own STALE_READ_MAX_MS uses (no regression to the tab-return SWR fix)', () => {
+    const getSnap = () => undefined;
+    const SIX_DAYS_MS = 6 * 24 * 60 * 60 * 1000; // within the 7-day ceiling
+    const quotes = { CRUDEOIL: { ltp: 5788, ltp_at: Date.now() - SIX_DAYS_MS } };
+    const v = pickUnderlyingSpot('CRUDEOIL', () => 'CRUDEOIL26JUNFUT', getSnap, quotes, null);
+    expect(v).toBe(5788);
+  });
+
+  it('a stale tier-3 entry still falls through correctly even when tiers 1/2 also have nothing (end-to-end: returns 0, not NaN/undefined)', () => {
+    const getSnap = () => undefined;
+    const EIGHT_DAYS_MS = 8 * 24 * 60 * 60 * 1000;
+    const quotes = { GOLDM: { ltp: 150736, ltp_at: Date.now() - EIGHT_DAYS_MS } };
+    const v = pickUnderlyingSpot('GOLDM', () => 'GOLDM26JUNFUT', getSnap, quotes, null);
+    expect(v).toBe(0);
+    expect(Number.isNaN(v)).toBe(false);
+  });
 });
 
 // ============================================================================
@@ -845,6 +894,155 @@ describe('resolveAnchorContractSpot', () => {
   it('a zero/negative live tick is not usable — falls through to the fallback', () => {
     const v = resolveAnchorContractSpot('GOLD26FEBFUT', 149500, () => 0);
     expect(v).toBe(149500);
+  });
+});
+
+// ============================================================================
+// resolveChainHeaderChip (Fix A, 2026-12-14 live incident: "chain strike
+// prices flicker to a stale value for GOLD/GOLDM") — SymbolPanel's Chain-tab
+// header price chip. Mirrors resolveDisplayUnderlyingTs + the
+// resolveUnderlyingSpotTriple "never substitute a mismatched-contract
+// fallback" rule, so the chip's resolved price matches the shared anchor
+// resolver's output for a held GOLD/GOLDM position, and still falls back to
+// front-month for an unheld/browsing-only underlying.
+// ============================================================================
+
+describe('resolveChainHeaderChip', () => {
+  it('held GOLD position: resolves to the real anchor contract, not front-month', () => {
+    const rows = [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT' }];
+    const snaps = { GOLD26FEBFUT: { ltp: 149800 } };
+    const r = resolveChainHeaderChip(
+      'GOLD', rows, decomposeSymbol,
+      () => ({ s: 'GOLD26DECFUT', e: 'MCX' }),
+      (s) => snaps[s]?.ltp,
+    );
+    expect(r.ltpSym).toBe('GOLD26FEBFUT');
+    expect(r.ltp).toBe(149800);
+  });
+
+  it('held GOLDM position: resolves to its own anchor, never GOLD\'s (exact root match)', () => {
+    const rows = [{ tradingsymbol: 'GOLDM26DEC50000CE', underlying_anchor_contract: 'GOLDM26FEBFUT' }];
+    const snaps = { GOLDM26FEBFUT: { ltp: 49800 } };
+    const r = resolveChainHeaderChip(
+      'GOLDM', rows, decomposeSymbol,
+      () => ({ s: 'GOLDM26DECFUT', e: 'MCX' }),
+      (s) => snaps[s]?.ltp,
+    );
+    expect(r.ltpSym).toBe('GOLDM26FEBFUT');
+    expect(r.ltp).toBe(49800);
+  });
+
+  it('held anchor present but not ticking yet: ltp is null — never a front-month/root substitution under the anchor\'s label', () => {
+    const rows = [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT' }];
+    // Front-month DOES have a live tick, but it is a DIFFERENT contract
+    // from the real anchor — must not be shown under the anchor's label.
+    const snaps = { GOLD26DECFUT: { ltp: 151900 }, GOLD: { ltp: 151900 } };
+    const r = resolveChainHeaderChip(
+      'GOLD', rows, decomposeSymbol,
+      () => ({ s: 'GOLD26DECFUT', e: 'MCX' }),
+      (s) => snaps[s]?.ltp,
+    );
+    expect(r.ltpSym).toBe('GOLD26FEBFUT');
+    expect(r.ltp).toBeNull();
+  });
+
+  it('unheld/browsing-only underlying: falls back to front-month resolution exactly as before', () => {
+    const snaps = { GOLD26DECFUT: { ltp: 151900 } };
+    const r = resolveChainHeaderChip(
+      'GOLD', [], decomposeSymbol,
+      () => ({ s: 'GOLD26DECFUT', e: 'MCX' }),
+      (s) => snaps[s]?.ltp,
+    );
+    expect(r.ltpSym).toBe('GOLD26DECFUT');
+    expect(r.ltp).toBe(151900);
+  });
+
+  it('unheld underlying with no live tick on front-month yet: falls back to the bare root tick (e.g. virtual-root alias)', () => {
+    const snaps = { GOLD: { ltp: 151950 } };
+    const r = resolveChainHeaderChip(
+      'GOLD', [], decomposeSymbol,
+      () => ({ s: 'GOLD26DECFUT', e: 'MCX' }),
+      (s) => snaps[s]?.ltp,
+    );
+    expect(r.ltpSym).toBe('GOLD26DECFUT');
+    expect(r.ltp).toBe(151950);
+  });
+
+  it('a non-GOLD/GOLDM underlying with no held anchor behaves identically to resolveUnderlyingTradingsymbol', () => {
+    const r = resolveChainHeaderChip('CRUDEOIL', [], decomposeSymbol, () => ({ s: 'CRUDEOIL26DECFUT', e: 'MCX' }), () => undefined);
+    expect(r.ltpSym).toBe('CRUDEOIL26DECFUT');
+    expect(r.ltp).toBeNull();
+  });
+
+  it('empty root returns the root unchanged and a null ltp', () => {
+    expect(resolveChainHeaderChip('', [], decomposeSymbol, () => null, () => undefined)).toEqual({ ltpSym: '', ltp: null });
+  });
+});
+
+// ============================================================================
+// filterHeldRowsByContractMonth (2026-12-14, caught in review) — a
+// single-contract caller (order ticket) must not let `pickHeldAnchorContract`
+// borrow a DIFFERENT real expiry's anchor just because it shares the same
+// root — two different real expiries of the same root can resolve to two
+// genuinely different real anchor futures.
+// ============================================================================
+
+describe('filterHeldRowsByContractMonth', () => {
+  it('keeps only rows whose decomposed month matches the target month (CRUDEOIL Jun/Jul case)', () => {
+    const rows = [
+      { tradingsymbol: 'CRUDEOIL26JUL5500CE', underlying_anchor_contract: 'CRUDEOIL26JULFUT' },
+      { tradingsymbol: 'CRUDEOIL26JUN5400PE', underlying_anchor_contract: 'CRUDEOIL26JUNFUT' },
+    ];
+    const jun = filterHeldRowsByContractMonth(rows, decomposeSymbol, '26JUN');
+    expect(jun).toHaveLength(1);
+    expect(jun[0].tradingsymbol).toBe('CRUDEOIL26JUN5400PE');
+
+    const jul = filterHeldRowsByContractMonth(rows, decomposeSymbol, '26JUL');
+    expect(jul).toHaveLength(1);
+    expect(jul[0].tradingsymbol).toBe('CRUDEOIL26JUL5500CE');
+  });
+
+  it('GOLD Dec ticket does not borrow a held different-strike-but-same-month Dec row\'s anchor (same month IS a match)', () => {
+    const rows = [
+      { tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT' },
+    ];
+    const same = filterHeldRowsByContractMonth(rows, decomposeSymbol, '26DEC');
+    expect(same).toHaveLength(1);
+  });
+
+  it('GOLD Dec ticket must not borrow a held GOLD Oct position\'s anchor (different month)', () => {
+    const rows = [
+      { tradingsymbol: 'GOLD26OCT145000CE', underlying_anchor_contract: 'GOLD26DECFUT' },
+    ];
+    const r = filterHeldRowsByContractMonth(rows, decomposeSymbol, '26DEC');
+    expect(r).toHaveLength(0);
+  });
+
+  it('a null/empty target month returns an empty array — nothing to scope against', () => {
+    const rows = [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT' }];
+    expect(filterHeldRowsByContractMonth(rows, decomposeSymbol, null)).toEqual([]);
+    expect(filterHeldRowsByContractMonth(rows, decomposeSymbol, '')).toEqual([]);
+  });
+
+  it('a row with no tradingsymbol/symbol is skipped, never throws', () => {
+    const rows = [{ underlying_anchor_contract: 'GOLD26FEBFUT' }];
+    expect(filterHeldRowsByContractMonth(rows, decomposeSymbol, '26DEC')).toEqual([]);
+  });
+
+  it('end-to-end: feeding the filtered rows into resolveChainHeaderChip only picks the same-month anchor', () => {
+    const rows = [
+      { tradingsymbol: 'CRUDEOIL26JUL5500CE', underlying_anchor_contract: 'CRUDEOIL26JULFUT' },
+      { tradingsymbol: 'CRUDEOIL26JUN5400PE', underlying_anchor_contract: 'CRUDEOIL26JUNFUT' },
+    ];
+    const snaps = { CRUDEOIL26JUNFUT: { ltp: 5450 }, CRUDEOIL26JULFUT: { ltp: 5600 } };
+    const filtered = filterHeldRowsByContractMonth(rows, decomposeSymbol, '26JUN');
+    const r = resolveChainHeaderChip(
+      'CRUDEOIL', filtered, decomposeSymbol,
+      () => ({ s: 'CRUDEOIL26JUNFUT', e: 'MCX' }),
+      (s) => snaps[s]?.ltp,
+    );
+    expect(r.ltpSym).toBe('CRUDEOIL26JUNFUT');
+    expect(r.ltp).toBe(5450);
   });
 });
 

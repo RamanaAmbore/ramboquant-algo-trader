@@ -33,7 +33,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   mergePositionRows, mergeHoldingRows, makeRowFactory, mergeUnderlyingAnchors,
-  totalsRowFor, finalizeRows, mergeDraftRows, sortDraftsLast,
+  totalsRowFor, finalizeRows, mergeDraftRows, sortDraftsLast, mergeMoverRows,
 } from '../../data/pulseUnified.js';
 import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav.js';
 import { directional } from '$lib/format.js';
@@ -1409,5 +1409,127 @@ describe('sortDraftsLast', () => {
   it('handles an empty or null input without throwing', () => {
     expect(sortDraftsLast([])).toEqual([]);
     expect(sortDraftsLast(/** @type {any} */ (null))).toEqual([]);
+  });
+});
+
+// ============================================================================
+// mergeMoverRows — 2026-12-14 fix: a bare-root MCX mover row (tradingsymbol
+// = "CRUDEOIL") must resolve its display fields (ltp/change_pct/change)
+// against the SAME contract key (m.quote_symbol = "CRUDEOIL25AUGFUT") that
+// the LTP cell's own mkResolveCellLtp/_ltpCellClass (pulseColumns.js) and
+// the sparkline tail (MarketPulse.svelte:sparkRenderer) already prefer for
+// SSE live ticks. Before the fix, `snapOf` here was called with the bare
+// root only, so a live SSE tick landing on the contract key (via
+// quote_symbol) never reached this row's ltp/change_pct/change — those
+// stayed pinned to the ~30s raw mover-poll fields even while the LTP cell
+// itself (reading the live snap directly) showed a genuinely live price —
+// a visible value/label mismatch of the exact class this audit targets.
+//
+// Five quality dimensions:
+//  1. SSOT   — ltp/change_pct/change all resolve from the SAME snap entry
+//              (quote_symbol-keyed when present) the LTP cell itself reads;
+//              day_change_pct/change prefer the symbolStore-recomputed
+//              value over the raw backend field, matching the single
+//              arbitrated source invariant (symbolStoreArbitration.js).
+//  2. Perf   — pure unit test, no DOM / network.
+//  3. Stale  — pins the quote_symbol-first lookup so a future edit can't
+//              silently regress to the bare-root-only lookup.
+//  4. Reuse  — uses the exported mergeMoverRows directly, no copied logic.
+//  5. UX     — a mover row's LTP cell and its Chg%/sparkline tail can no
+//              longer visibly disagree for a bare-root MCX commodity.
+// ============================================================================
+
+describe('mergeMoverRows — MCX bare-root mover resolves via quote_symbol snap (2026-12-14 fix)', () => {
+  /** @param {Record<string, any>} snapMap */
+  function moverCtx(snapMap = {}) {
+    return { snapOf: (/** @type {string} */ sym) => snapMap[sym] ?? null };
+  }
+
+  it('prefers the quote_symbol-keyed snap (live contract) over the bare-root-keyed snap (stale poll) for ltp/close/change_pct', () => {
+    const byKey = {};
+    const mover = {
+      tradingsymbol: 'CRUDEOIL', exchange: 'MCX', quote_symbol: 'CRUDEOIL25AUGFUT',
+      last_price: 6000, previous_close: 5950, change_pct: 0.84, sticky: false,
+    };
+    // Bare-root snap: stale, only the mover poll itself ever refreshes it.
+    // quote_symbol snap: live, fed by a genuine SSE tick.
+    const snapMap = {
+      'CRUDEOIL':         { ltp: 6000, close: 5950, day_change: 50,  day_change_pct: 0.84 },
+      'CRUDEOIL25AUGFUT': { ltp: 6120, close: 5950, day_change: 170, day_change_pct: 2.86 },
+    };
+    mergeMoverRows(byKey, [mover], true, false, false, false, moverCtx(snapMap));
+    const row = byKey['CRUDEOIL__mov'];
+    expect(row).toBeDefined();
+    // Resolved against the LIVE quote_symbol snap, not the stale bare-root one.
+    expect(row.ltp).toBe(6120);
+    expect(row.change_pct).toBeCloseTo(2.86, 5);
+    expect(row.change).toBeCloseTo(170, 5);
+    expect(row.close).toBe(5950);
+  });
+
+  it('falls back to the bare-root snap when no quote_symbol is present (plain equity mover)', () => {
+    const byKey = {};
+    const mover = {
+      tradingsymbol: 'RELIANCE', exchange: 'NSE',
+      last_price: 2500, previous_close: 2480, change_pct: 0.5, sticky: false,
+    };
+    const snapMap = {
+      'RELIANCE': { ltp: 2505, close: 2480, day_change: 25, day_change_pct: 1.008 },
+    };
+    mergeMoverRows(byKey, [mover], true, false, false, false, moverCtx(snapMap));
+    const row = byKey['RELIANCE__mov'];
+    expect(row.ltp).toBe(2505);
+    expect(row.change_pct).toBeCloseTo(1.008, 5);
+    expect(row.change).toBeCloseTo(25, 5);
+  });
+
+  it('falls back to the raw backend fields when no symbolStore snap exists at all (cold start)', () => {
+    const byKey = {};
+    const mover = {
+      tradingsymbol: 'NIFTY BANK', exchange: 'NSE',
+      last_price: 51000, previous_close: 50800, change_pct: 0.39, sticky: false,
+    };
+    mergeMoverRows(byKey, [mover], true, false, false, false, moverCtx({}));
+    const row = byKey['NIFTY BANK__mov'];
+    expect(row.ltp).toBe(51000);
+    expect(row.change_pct).toBeCloseTo(0.39, 5);
+    // No snap.day_change available — falls back to the local ltp-minus-close
+    // recompute using the raw previous_close.
+    expect(row.change).toBeCloseTo(200, 5);
+  });
+
+  it('quote_symbol-keyed snap with no day_change falls back to the local recompute, not a crash', () => {
+    const byKey = {};
+    const mover = {
+      tradingsymbol: 'CRUDEOIL', exchange: 'MCX', quote_symbol: 'CRUDEOIL25AUGFUT',
+      last_price: 6000, previous_close: 5950, change_pct: 0.84, sticky: false,
+    };
+    // quote_symbol snap has ltp but no close/day_change (e.g. a live tick
+    // arrived before any close was ever established for this contract).
+    const snapMap = { 'CRUDEOIL25AUGFUT': { ltp: 6120 } };
+    mergeMoverRows(byKey, [mover], true, false, false, false, moverCtx(snapMap));
+    const row = byKey['CRUDEOIL__mov'];
+    expect(row.ltp).toBe(6120);
+    // No snap.day_change_pct/day_change — falls back to the raw backend
+    // change_pct and a local recompute off previous_close.
+    expect(row.change_pct).toBeCloseTo(0.84, 5);
+    expect(row.change).toBeCloseTo(6120 - 5950, 5);
+  });
+
+  it('badges an existing (e.g. watchlist) row for the same symbol with the SAME resolved change_pct the movers row itself gets', () => {
+    const byKey = {};
+    const get = makeRowFactory(byKey);
+    const existing = get('CRUDEOIL', 'watchlist');
+    existing.tradingsymbol = 'CRUDEOIL';
+    const mover = {
+      tradingsymbol: 'CRUDEOIL', exchange: 'MCX', quote_symbol: 'CRUDEOIL25AUGFUT',
+      last_price: 6000, previous_close: 5950, change_pct: 0.84, sticky: false,
+    };
+    const snapMap = {
+      'CRUDEOIL25AUGFUT': { ltp: 6120, close: 5950, day_change: 170, day_change_pct: 2.86 },
+    };
+    mergeMoverRows(byKey, [mover], true, false, false, true, moverCtx(snapMap));
+    expect(existing._mover_change_pct).toBeCloseTo(2.86, 5);
+    expect(byKey['CRUDEOIL__mov']._mover_change_pct).toBeCloseTo(2.86, 5);
   });
 });

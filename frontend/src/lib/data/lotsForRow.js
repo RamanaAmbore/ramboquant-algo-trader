@@ -180,18 +180,46 @@ export function lotsForRow(row) {
  * @returns {number | null}
  */
 export function legLotsValue(c, strategy, proxyRow) {
-  const displayQty = legDisplayQty(c);
   if (c.proxy_for) {
-    const targetSpot = Number(strategy?.spot) || 0;
-    const proxyLtp = Number(c.ltp) || 0;
-    const beta = proxyRow?.beta != null ? Number(proxyRow.beta) : 1.0;
+    const effQty = proxyEffQty(c, strategy, proxyRow);
     const targetLot = getOptionUnderlyingLot(c.proxy_for);
-    const effQty = (targetSpot > 0 && proxyLtp > 0)
-      ? (beta * Math.abs(displayQty) * proxyLtp) / targetSpot : 0;
     const targetLots = targetLot > 0 ? effQty / targetLot : 0;
     return targetLots > 0 ? targetLots : null;
   }
+  const displayQty = legDisplayQty(c);
   return lotsForRow({ tradingsymbol: c.symbol, quantity: displayQty, lots: c.lots ?? null });
+}
+
+/**
+ * Beta-scaled effective quantity (in TARGET-root units) for a proxy ETF
+ * leg — e.g. 1500 GOLDBEES β-scaled against GOLD's own spot/lot. This is
+ * the exact intermediate `legLotsValue()` divides by `targetLot` to get a
+ * displayed lot count; extracted (2026-12) so a presentational surface
+ * that wants to describe the SAME number in a tooltip (the Candidates
+ * grid's PROXY badge) calls this one pure function instead of
+ * re-deriving its own copy, which had silently drifted onto a different
+ * raw-qty source (`c.qty`/`c.opening_qty` instead of `legDisplayQty(c)`)
+ * and could disagree with the Lots column for a closed/partial leg.
+ *
+ * Deliberately distinct from `derivativesMath.js:equityLinearLeg()` —
+ * that function ALSO requires a finite `avg_cost` (it returns an
+ * effective {qty,cost} pair for payoff/Greeks pricing) and returns
+ * `null` without one. This helper has no cost dependency: it is a pure
+ * qty/price/beta ratio, used only for display (lot count, PROXY badge
+ * text), never for pricing.
+ *
+ * @param {any} c - candidate leg row (proxy ETF leg, `c.proxy_for` set)
+ * @param {any} strategy - current strategy object (for proxy spot math)
+ * @param {any} [proxyRow] - caller's `getProxyRow(c.symbol, c.proxy_for)`
+ * @returns {number} 0 when the proxy LTP or target spot isn't available yet
+ */
+export function proxyEffQty(c, strategy, proxyRow) {
+  const displayQty = legDisplayQty(c);
+  const targetSpot = Number(strategy?.spot) || 0;
+  const proxyLtp = Number(c.ltp) || 0;
+  const beta = proxyRow?.beta != null ? Number(proxyRow.beta) : 1.0;
+  return (targetSpot > 0 && proxyLtp > 0)
+    ? (beta * Math.abs(displayQty) * proxyLtp) / targetSpot : 0;
 }
 
 /**

@@ -19,7 +19,7 @@
   } from '$lib/api';
   import { createSpreadGate, buildSpreadGatePlan, isCloseIntentLeg, resolveHedgeStrike, resolveHedgeParentChange } from '$lib/data/spreadGate.js';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
-  import { executionMode } from '$lib/stores';
+  import { executionMode, marketOpenStore } from '$lib/stores';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import Select from '$lib/Select.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
@@ -31,7 +31,7 @@
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
-  import { parseChainQuoteRow } from '$lib/data/chainQuotes';
+  import { parseChainQuoteRow, resolveChainQuotesPollMs } from '$lib/data/chainQuotes';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
@@ -539,6 +539,11 @@
 
   let chainQuotesKey = '';
   let chainQuotesPoll = /** @type {any} */ (null);
+  // 2026-12-14 Fix B tracking var — the ms value the currently-running
+  // `chainQuotesPoll` was started with, so the marketOpenStore subscriber
+  // below only tears down + restarts the timer on a genuine cadence
+  // change (open→closed or closed→open), never on every unrelated tick.
+  let _chainQuotesPollMs = /** @type {number|null} */ (null);
   // Bid/ask flash parity with Pulse/Legs LTP (operator: "does it flash the
   // bid-ask prices while refreshing... even ltp which is a common element
   // flashes"). Driven from the poll's own success callback below, NOT a
@@ -574,6 +579,20 @@
       chainQuotesMap = map;
     }).catch(() => {}).finally(() => { clearTimeout(_tout); _pricesFetching = false; });
   }
+  // 2026-12-14 Fix B (live incident: "chain strike prices flicker to a
+  // stale value for GOLD/GOLDM") — poll the bid/ask overlay at the
+  // backend's own assumed 5s cadence (`resolveChainQuotesPollMs`,
+  // see its own docstring + `/chain-quotes`'s own comment in
+  // backend/api/routes/options.py) while the market is genuinely open,
+  // falling back to the original 30s cadence while closed — there's no
+  // reason to poll a closed market aggressively. `isMarketOpen()` is the
+  // same check `_refreshChainSpot` below already uses (any-segment-open,
+  // holiday-aware once the server poll has landed).
+  function _startChainQuotesPoll() {
+    if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; }
+    _chainQuotesPollMs = resolveChainQuotesPollMs(isMarketOpen());
+    chainQuotesPoll = visibleInterval(_refreshChainQuotes, _chainQuotesPollMs);
+  }
   $effect(() => {
     void chainUnderlying; void chainExpiry;
     untrack(() => {
@@ -583,10 +602,32 @@
       const key = `${chainUnderlying.toUpperCase()}|${chainExpiry}`;
       if (key !== chainQuotesKey) { chainQuotesMap = null; chainQuotesKey = key; }
       _refreshChainQuotes();
-      chainQuotesPoll = visibleInterval(_refreshChainQuotes, 30000);
+      _startChainQuotesPoll();
     });
   });
-  onDestroy(() => { if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; } _pricesAbort?.abort(); _pricesAbort = null; _bidAskFlash.dispose(); });
+  // Re-evaluate the poll cadence (not just `_refreshChainSpot`'s own
+  // open/closed gate) on every shared `marketOpenStore` tick, so the
+  // overlay speeds up to 5s the moment the market opens and slows back to
+  // 30s the moment it closes — without resetting chainQuotesMap/
+  // chainQuotesKey (only the timer itself is torn down and recreated;
+  // `_startChainQuotesPoll` leaves both untouched). A no-op whenever the
+  // cadence hasn't actually changed (e.g. the store's own routine 30s
+  // re-poll while the market-open state is unchanged), and whenever no
+  // poll is currently running (nothing staged yet, or torn down above).
+  let _chainQuotesMktTimer = /** @type {(() => void)|null} */ (null);
+  onMount(() => {
+    _chainQuotesMktTimer = marketOpenStore.subscribe(() => {
+      if (!chainQuotesPoll) return;
+      const ms = resolveChainQuotesPollMs(isMarketOpen());
+      if (ms === _chainQuotesPollMs) return;
+      _startChainQuotesPoll();
+    });
+  });
+  onDestroy(() => {
+    if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; }
+    _pricesAbort?.abort(); _pricesAbort = null; _bidAskFlash.dispose();
+    _chainQuotesMktTimer?.();
+  });
 
   // Periodic ATM spot refresh — re-fetch spot every 30s during market
   // hours so the ATM row marker tracks NIFTY/CRUDEOIL moves intraday.

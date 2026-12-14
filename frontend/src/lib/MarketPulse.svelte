@@ -3781,7 +3781,8 @@
    * The body renders regardless of whether SSE LTP is available.
    */
   function sparkRenderer(params) {
-    const sym    = String((params.data || {}).tradingsymbol || '').toUpperCase();
+    const row    = params.data || {};
+    const sym    = String(row.tradingsymbol || '').toUpperCase();
     let base     = sparklines[sym];
     if (!base || base.length === 0) {
       return '<span style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--c-muted);font-size: var(--fs-sm)">—</span>';
@@ -3803,7 +3804,19 @@
     // polling interval). _buildLtpSnap excludes non-positive values; the
     // `liveTail > 0` guard here is belt-and-suspenders against any transient
     // 0 collapsing the polyline to baseline.
-    const liveTail = _liveLtpSnap[sym];
+    //
+    // quote_symbol-first lookup (2026-12-14 fix, same class as
+    // mkResolveCellLtp/pulseUnified.js:mergeMoverRows): an MCX mover row's
+    // `tradingsymbol` is the bare commodity root ("CRUDEOIL") while SSE
+    // ticks land on the resolved front-month contract, `row.quote_symbol`
+    // ("CRUDEOIL25AUGFUT"). Before this fix, `_liveLtpSnap[sym]` read the
+    // bare-root key, which only the ~30s mover poll itself ever refreshes
+    // — the sparkline's own "sub-second vs polling interval" live-tail
+    // enhancement silently never fired for a bare-root MCX mover, even
+    // though the SAME row's LTP cell (mkResolveCellLtp) was already
+    // showing a genuinely live price via the quote_symbol key.
+    const quoteSym = row.quote_symbol ? String(row.quote_symbol).toUpperCase() : null;
+    const liveTail = (quoteSym && _liveLtpSnap[quoteSym] > 0) ? _liveLtpSnap[quoteSym] : _liveLtpSnap[sym];
     const closes = (typeof liveTail === 'number' && liveTail > 0)
       ? [...base.slice(0, -1), liveTail]
       : base;

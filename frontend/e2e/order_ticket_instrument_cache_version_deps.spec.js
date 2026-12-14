@@ -84,6 +84,11 @@ const BLOCKS_READING_INSTRUMENTS_CACHE = [
   '_dte',
   '_strike',
   '_optType',
+  // 2026-12-14 store-derivation audit fix — _chainChip reads
+  // resolveChainHeaderChip(), whose unheld fallback calls
+  // findNearestFuture() (instruments-cache read). Same D2-class
+  // requirement as every other block in this list.
+  '_chainChip',
 ];
 
 test.describe('OrderTicket.svelte — $derived blocks reading the instruments cache depend on $instrumentsCacheVersion', () => {
@@ -99,13 +104,18 @@ test.describe('OrderTicket.svelte — $derived blocks reading the instruments ca
     });
   }
 
-  test('sanity: _underlyingSnap (liveSnap-based, already correctly reactive) is untouched by this fix', () => {
-    // This block is deliberately NOT in the list above — liveSnap() is
+  test('sanity: _underlyingLtp/_underlyingChange (liveSnap-based, already correctly reactive) are untouched by this fix', () => {
+    // These blocks are deliberately NOT in the list above — they read
+    // `_chainChip.ltp`/`_chainChip.ltpSym` plus `liveSnap()`, both
     // tick-reactive via symbolStore.svelte.js's own mechanism, unrelated
-    // to the instruments-cache-version bug class. Confirms the fix was
-    // scoped correctly and didn't touch an unrelated, already-working block.
-    const re = /const _underlyingSnap\s*=\s*\$derived\(_rootSym \? liveSnap\(_rootSym\) : null\);/;
-    expect(re.test(SRC)).toBe(true);
+    // to the instruments-cache-version bug class (the underlying
+    // `_chainChip` block itself IS in the list, since it calls
+    // findNearestFuture() — see the 2026-12-14 store-derivation audit fix
+    // that replaced the old bare `_underlyingSnap = liveSnap(_rootSym)`
+    // shape this test used to pin). Confirms the fix was scoped correctly
+    // and didn't touch an unrelated, already-working read.
+    expect(/const _underlyingLtp\s+= \$derived\(_chainChip\.ltp\);/.test(SRC)).toBe(true);
+    expect(/const _underlyingChange = \$derived\(_chainChip\.ltpSym \?/.test(SRC)).toBe(true);
   });
 
   test('instrumentsCacheVersion is imported from $lib/data/instruments', () => {

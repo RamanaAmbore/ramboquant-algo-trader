@@ -35,7 +35,7 @@ import { getInstrument, getOptionUnderlyingLot } from '$lib/data/instruments';
 import {
   legIsClosed, legLiveLtp, legChgPct, legDisplayQty, legCost,
 } from '$lib/data/derivativesMath.js';
-import { legLotsValue, lotsForRow } from '$lib/data/lotsForRow.js';
+import { legLotsValue, lotsForRow, proxyEffQty } from '$lib/data/lotsForRow.js';
 
 const _getInstrument = vi.mocked(getInstrument);
 const _getOptionUnderlyingLot = vi.mocked(getOptionUnderlyingLot);
@@ -101,6 +101,18 @@ function refLotsValue(c, strategy, proxyRow) {
     return targetLots > 0 ? targetLots : null;
   }
   return lotsForRow({ tradingsymbol: c.symbol, quantity: displayQty, lots: c.lots ?? null });
+}
+
+// Independent oracle for `proxyEffQty` — built from `refDisplayQty` (the
+// SAME independently-mirrored formula the rest of this file already uses
+// as its displayQty oracle), not a copy-paste of the real function.
+function refProxyEffQty(c, strategy, proxyRow) {
+  const displayQty = refDisplayQty(c);
+  const targetSpot = Number(strategy?.spot) || 0;
+  const proxyLtp = Number(c.ltp) || 0;
+  const beta = proxyRow?.beta != null ? Number(proxyRow.beta) : 1.0;
+  return (targetSpot > 0 && proxyLtp > 0)
+    ? (beta * Math.abs(displayQty) * proxyLtp) / targetSpot : 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -255,5 +267,81 @@ describe('legLotsValue — matches pre-refactor inline formula (plain branch)', 
     _getInstrument.mockReturnValue({ t: 'CE', ls: 50 });
     const got = legLotsValue(FO_OPEN, undefined, undefined);
     expect(got).toBe(refLotsValue(FO_OPEN, undefined, undefined));
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// proxyEffQty — extracted (2026-12, audit fix) so CandidateLegRow.svelte's
+// PROXY badge tooltip and the Lots-cell tooltip both read the IDENTICAL
+// pure function `legLotsValue` itself uses internally, instead of each
+// re-deriving its own copy of the β-scaling formula. The PROXY badge's
+// pre-fix copy sourced its raw qty from `c.qty`/`c.opening_qty` directly
+// instead of `legDisplayQty(c)` — these two regression cases prove that
+// divergence is now closed (a closed/partial leg where they'd disagree).
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('proxyEffQty — matches the independent oracle and legLotsValue\'s own internal value', () => {
+  const PROXY_LEG = { symbol: 'GOLDBEES', account: 'ZG0790', kind: 'eq', qty: 1500, proxy_for: 'GOLD', ltp: 65, source: 'live' };
+  const STRATEGY = { spot: 95000 };
+  const PROXY_ROW = { beta: 1.02, correlation: 0.98 };
+
+  it('matches the independent oracle for an open proxy leg', () => {
+    const got = proxyEffQty(PROXY_LEG, STRATEGY, PROXY_ROW);
+    expect(got).toBe(refProxyEffQty(PROXY_LEG, STRATEGY, PROXY_ROW));
+    expect(got).toBeGreaterThan(0);
+  });
+
+  it('returns 0 (not a thrown error) when target spot is unavailable', () => {
+    const got = proxyEffQty(PROXY_LEG, { spot: 0 }, PROXY_ROW);
+    expect(got).toBe(refProxyEffQty(PROXY_LEG, { spot: 0 }, PROXY_ROW));
+    expect(got).toBe(0);
+  });
+
+  it('defaults beta to 1.0 when the proxy row has none', () => {
+    const got = proxyEffQty(PROXY_LEG, STRATEGY, null);
+    expect(got).toBe(refProxyEffQty(PROXY_LEG, STRATEGY, null));
+  });
+
+  it('is the exact effQty legLotsValue divides by targetLot internally — the two can never disagree', () => {
+    _getOptionUnderlyingLot.mockReturnValue(100);
+    const effQty = proxyEffQty(PROXY_LEG, STRATEGY, PROXY_ROW);
+    const targetLots = legLotsValue(PROXY_LEG, STRATEGY, PROXY_ROW);
+    expect(targetLots).toBe(effQty / 100);
+  });
+
+  it('REGRESSION (2026-12 audit fix): a closed eq proxy leg restored via opening_qty — ' +
+     'proxyEffQty must use legDisplayQty(c), not raw c.qty/c.opening_qty, so it never ' +
+     'disagrees with legLotsValue for the identical leg', () => {
+    // Closed eq leg: qty=0 but opening_qty=1500 survives for display
+    // (legDisplayQty's eq branch). The pre-fix CandidateLegRow badge
+    // computed its own rawQty as `Number(c.qty||0) || Number(c.opening_qty||0)`
+    // — which happens to equal 1500 too for THIS shape, so a second,
+    // more revealing case follows below with `_residualQty` set, where
+    // legDisplayQty's value and the raw qty/opening_qty fields genuinely
+    // differ.
+    const closedLeg = { ...PROXY_LEG, qty: 0, opening_qty: 1500 };
+    _getOptionUnderlyingLot.mockReturnValue(100);
+    const effQty = proxyEffQty(closedLeg, STRATEGY, PROXY_ROW);
+    const targetLots = legLotsValue(closedLeg, STRATEGY, PROXY_ROW);
+    expect(targetLots).toBe(effQty / 100);
+  });
+
+  it('REGRESSION: `_residualQty` leg — proxyEffQty and legLotsValue read the ' +
+     'SAME residual-overridden quantity, never the raw qty/opening_qty fields', () => {
+    // _residualQty overrides every other qty source in legDisplayQty — a
+    // raw-field-based rawQty (the pre-fix badge formula) would have used
+    // c.qty (1500) instead of the real residual (600), silently showing
+    // a PROXY lot count ~2.5x too large relative to the Lots column.
+    const residualLeg = { ...PROXY_LEG, qty: 1500, _residualQty: 600 };
+    _getOptionUnderlyingLot.mockReturnValue(100);
+    const effQty = proxyEffQty(residualLeg, STRATEGY, PROXY_ROW);
+    const targetLots = legLotsValue(residualLeg, STRATEGY, PROXY_ROW);
+    // Both now derive from the SAME legDisplayQty(residualLeg) === 600 —
+    // consistent with each other, and NOT what the old raw-qty formula
+    // (based on 1500) would have produced.
+    expect(targetLots).toBe(effQty / 100);
+    const oldBrokenRawQty = Number(residualLeg.qty || 0) || Number(/** @type {any} */ (residualLeg).opening_qty || 0) || 0;
+    expect(oldBrokenRawQty).not.toBe(600); // confirms the old source really did differ
+    expect(Math.abs(refDisplayQty(residualLeg))).toBe(600); // the correct source
   });
 });

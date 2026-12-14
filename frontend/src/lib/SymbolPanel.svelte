@@ -57,7 +57,8 @@
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
-  import { resolveUnderlying, resolveUnderlyingTradingsymbol } from '$lib/data/resolveUnderlying.js';
+  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveChainHeaderChip } from '$lib/data/resolveUnderlying.js';
+  import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
   import { findNearestFuture, instrumentsCacheVersion, getInstrument } from '$lib/data/instruments.js';
   import { rootOf } from '$lib/data/rootOf.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
@@ -510,19 +511,25 @@
   // `findNearestFuture` reads a non-reactive module-level cache, so
   // without it a cold-cache resolution (bare root, wrong) never
   // re-resolves once instruments finish loading.
-  const _ltpSym = $derived.by(() => {
+  // 2026-12-14 Fix A (live incident: "chain strike prices flicker to a
+  // stale value for GOLD/GOLDM") — resolve through the shared
+  // `resolveChainHeaderChip` so a HELD GOLD/GOLDM/SILVER/SILVERM
+  // position's real anchor/devolvement future (not plain front-month)
+  // prices this chip, matching the Payoff chart / Legs-grid underlying-
+  // anchor row / NavStrip / Pulse (see that function's own docstring and
+  // CLAUDE.md "Real-anchor-contract display consistency"). An unheld/
+  // browsing-only underlying keeps the exact prior front-month fallback.
+  const _chainChip = $derived.by(() => {
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
-    if (_activeTab !== 'chain') return _localSymbol;
+    if (_activeTab !== 'chain') return { ltpSym: _localSymbol, ltp: null };
     const root = _parseRoot(_localSymbol) || _localSymbol;
-    if (!root) return _localSymbol;
-    return resolveUnderlyingTradingsymbol(root, findNearestFuture) || root;
+    if (!root) return { ltpSym: _localSymbol, ltp: liveSnap(_localSymbol)?.ltp ?? null };
+    const rows = [...(portfolioStore.positions.rows || []), ...(portfolioStore.holdings.rows || [])];
+    return resolveChainHeaderChip(root, rows, decomposeSymbol, findNearestFuture, (s) => liveSnap(s)?.ltp);
   });
-  const _ltp = $derived(
-    liveSnap(_ltpSym)?.ltp
-    ?? (_activeTab === 'chain' ? liveSnap(_parseRoot(_localSymbol) || _localSymbol)?.ltp : null)
-    ?? null
-  );
+  const _ltpSym = $derived(_activeTab === 'chain' ? _chainChip.ltpSym : _localSymbol);
+  const _ltp = $derived(_activeTab === 'chain' ? _chainChip.ltp : (liveSnap(_ltpSym)?.ltp ?? null));
   // Flash parity with Pulse's LTP (operator: "even ltp which is a common
   // element flashes while refresh" — this header chip, shared by both the
   // Chain and Ticket tabs, had none). Standard `createTickFlash` usage

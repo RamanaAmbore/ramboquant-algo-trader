@@ -1,4 +1,5 @@
 import { resolveVirtual } from './rootOf.js';
+import { STALE_READ_MAX_MS } from './persistentCache.js';
 
 /**
  * Resolve an underlying name to a tradeable tradingsymbol + exchange.
@@ -379,6 +380,94 @@ export function resolveAnchorContractSpot(anchorContract, fallbackSpot, getLiveL
 }
 
 /**
+ * Resolve SymbolPanel's Chain-tab header price chip's `{ltpSym, ltp}` pair
+ * (Fix A, 2026-12-14 live incident: "chain strike prices flicker to a stale
+ * value for GOLD/GOLDM").
+ *
+ * The chip previously resolved its live price via
+ * `resolveUnderlyingTradingsymbol(root, findNearestFuture)` alone — a plain
+ * front-month lookup. For a MCX bimonthly-cycle commodity (GOLD/GOLDM/
+ * SILVER/SILVERM, whose real futures trade on a WIDER cycle than their
+ * options) that can resolve a DIFFERENT contract than the backend's own
+ * real anchor/devolvement future (e.g. front-month GOLD26DECFUT vs the real
+ * anchor GOLD26FEBFUT) — the chip then flips between two genuinely
+ * different real prices (~₹2,100 apart on GOLD), which looks exactly like
+ * "flickers to stale" even though each individual tick is correct at the
+ * moment it arrived.
+ *
+ * This resolves through the SAME shared anchor-resolution chain the Payoff
+ * chart / Legs-grid underlying-anchor row / NavStrip / Pulse already use
+ * (see CLAUDE.md "Real-anchor-contract display consistency", 2026-12-02): a
+ * HELD position/holding's own backend-resolved `underlying_anchor_contract`
+ * (`pickHeldAnchorContract`) overrides the naive front-month guess. An
+ * unheld/browsing-only underlying keeps the EXACT prior front-month
+ * fallback (`resolveUnderlyingTradingsymbol`).
+ *
+ * When a real held anchor IS resolved but has no live tick yet, `ltp` is
+ * `null` rather than falling back to a front-month/bare-root tick — the
+ * same "never substitute a mismatched-contract fallback" rule
+ * `resolveUnderlyingSpotTriple`'s own 2026-12-14 fix already applies
+ * (showing one contract's price under a different contract's label is a
+ * confirmed value/label mismatch, not an acceptable approximation).
+ *
+ * @param {string} root
+ * @param {any[]} rows - combined positions + holdings rows
+ * @param {(sym: string) => { root: string|null }} decomposeSym
+ * @param {((u:string) => any) | null | undefined} findNearestFut
+ * @param {(sym: string) => number|null|undefined} getLiveLtp
+ * @returns {{ ltpSym: string, ltp: number|null }}
+ */
+export function resolveChainHeaderChip(root, rows, decomposeSym, findNearestFut, getLiveLtp) {
+  const r = String(root || '').toUpperCase();
+  if (!r) return { ltpSym: r, ltp: null };
+  const heldAnchor = pickHeldAnchorContract(r, rows, decomposeSym);
+  const ltpSym = heldAnchor || resolveUnderlyingTradingsymbol(r, findNearestFut);
+  if (heldAnchor) {
+    return { ltpSym, ltp: resolveAnchorContractSpot(heldAnchor, null, getLiveLtp) };
+  }
+  const ltp = getLiveLtp?.(ltpSym) ?? getLiveLtp?.(r) ?? null;
+  return { ltpSym, ltp };
+}
+
+/**
+ * Filter held rows to ONLY those sharing the SAME real contract month as a
+ * specific target symbol, before handing the result to
+ * `pickHeldAnchorContract`/`resolveChainHeaderChip`.
+ *
+ * `pickHeldAnchorContract`'s own docstring accepts "first non-null anchor
+ * wins" (root-only matching, ignoring month) as a deliberate simplification
+ * for a ROOT-LEVEL caller (e.g. SymbolPanel's Chain-tab header chip, which
+ * has no single contract in view — it's browsing a whole root/expiry chain).
+ *
+ * A single-contract caller (e.g. an order ticket, open for ONE specific
+ * symbol) has more context than that and must use it: two different real
+ * expiries of the same root can resolve to two genuinely different real
+ * anchor futures (2026-12-14 live incident — a CRUDEOIL Jun ticket must
+ * never borrow a held CRUDEOIL Jul position's own anchor, and vice versa).
+ * Since the backend's anchor-resolution rule is a pure function of a
+ * contract's own real month, two rows sharing the identical nominal month
+ * always share the identical real anchor — matching on `month` alone (not
+ * the anchor itself, which an unheld/browsing symbol never has) is exact,
+ * not a further approximation.
+ *
+ * @param {any[]} rows - combined positions + holdings rows
+ * @param {(sym: string) => { month: string|null }} decomposeSym
+ * @param {string|null} targetMonth - `decomposeSym(targetSymbol).month`;
+ *   a null/empty value (equity, index, or an unparseable symbol) returns an
+ *   empty array — there's no contract month to scope against, so no held
+ *   row can safely be assumed to share one.
+ * @returns {any[]}
+ */
+export function filterHeldRowsByContractMonth(rows, decomposeSym, targetMonth) {
+  if (!targetMonth) return [];
+  return (rows || []).filter((row) => {
+    const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
+    if (!sym) return false;
+    return decomposeSym(sym)?.month === targetMonth;
+  });
+}
+
+/**
  * Pure tier-order spot-picker — the CLAUDE.md-documented SSOT fallback
  * chain for underlying spot resolution (resolved front-month tradingsymbol
  * tick → bare-root tick → batchQuote cache). Extracted (2026-09, Commit 4)
@@ -394,7 +483,7 @@ export function resolveAnchorContractSpot(anchorContract, fallbackSpot, getLiveL
  * @param {string} root - e.g. "CRUDEOIL", "NIFTY", "GOLD"
  * @param {(root: string, findNearestFut?: any) => string} resolveTs
  * @param {(sym: string) => { ltp?: number } | undefined | null} getSnap
- * @param {Record<string, { ltp?: number }>} quotes
+ * @param {Record<string, { ltp?: number, ltp_at?: number }>} quotes
  * @param {((u:string) => any) | null | undefined} [findNearestFut]
  * @param {string|null} [anchorTs] - 2026-12-01 anchor-consistency fix: when
  *   the caller has already resolved this root's REAL held anchor contract
@@ -412,7 +501,31 @@ export function pickUnderlyingSpot(root, resolveTs, getSnap, quotes, findNearest
     return getSnap(anchorTs)?.ltp || 0;
   }
   const ts = resolveTs(root, findNearestFut);
-  return getSnap(ts)?.ltp || getSnap(root)?.ltp || quotes?.[root]?.ltp || 0;
+  const tierTs = getSnap(ts)?.ltp;
+  if (tierTs) return tierTs;
+  const tierRoot = getSnap(root)?.ltp;
+  if (tierRoot) return tierRoot;
+  // Tier 3 age gate (2026-12-14, Fix A sibling): `quotes` is
+  // underlyingSpotStore's own batchQuote cache (`_quotes`), a SEPARATE
+  // map from the symbolStore snapshots tiers 1/2 just read above — it
+  // carries no staleness enforcement of its own at THIS read site. Fix A
+  // (underlyingQuoteUtils.js:buildUnderlyingQuoteUpdateWithMeta) stops a
+  // MISSING quote key from falsely re-stamping `ltp_at`, but a carried-
+  // forward value that somehow still reaches this tier must not be read
+  // back as current forever. Gated on the SAME 7-day ceiling
+  // persistentCache's own Tier-2 stale-while-revalidate path already
+  // uses (`STALE_READ_MAX_MS`) — never a shorter window, which would
+  // reintroduce the "NavStrip Exp P&L pill goes back to 0 after an
+  // overnight absence" regression that ceiling exists to prevent. An
+  // entry with no `ltp_at` at all (pre-fix cache contents, or a plain
+  // test fixture) is unknown age, not stale — never gated, for
+  // back-compat with every pre-existing caller of this function.
+  const q = quotes?.[root];
+  if (q?.ltp) {
+    const at = Number(q.ltp_at);
+    if (!(at > 0) || (Date.now() - at) <= STALE_READ_MAX_MS) return q.ltp;
+  }
+  return 0;
 }
 
 /**
