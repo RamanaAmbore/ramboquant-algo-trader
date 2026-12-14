@@ -2809,9 +2809,10 @@ two had drifted from reality.
   set is hand-maintained. The F&O safety checks cover every F&O exchange in the registry, BCD included.
   Generated artifacts cannot drift silently from the registry.
 - Deferred to backlog S2-S9. Still open: no `country` field, segment-map consolidation partly done (2026-12-14, `e6cc00a4b`, see the 2026-12-14 registry rollout
-  entry below). Two literal copies remain, located by grep and not confirmed against the commit's own
-  list: [daily_snapshot.py:130](backend/api/algo/daily_snapshot.py#L130) and
-  [actions_preflight.py:1181](backend/api/algo/actions_preflight.py#L1181), no timezone columns, no namespaced
+  entry below). One literal copy remains, located by grep and not confirmed against the commit's own
+  list: [daily_snapshot.py:130](backend/api/algo/daily_snapshot.py#L130) — `actions_preflight.py`'s own
+  copy (`_EXCHANGE_SEGMENT`) was replaced by `segment_for_exchange()` on 2026-12-14 (commit `cc39369d8`,
+  see the chain-quotes/CDS-BCD-margin-wallet entry below) — no timezone columns, no namespaced
   `market_segments`, no holiday country-keying, no frontend timezone parameterization.
 - Tests: `backend/tests/test_exchanges_registry.py` (registry shape, FO includes BCD, ALL is 8, and
   `TestBcdPreflightSafetyGapClosed` at [:190](backend/tests/test_exchanges_registry.py#L190), with direct
@@ -3000,6 +3001,93 @@ Confirmed divergences between formulas that claimed to agree. Each now reads one
   per-leaf latch clear is traceable from the logs.
 - Tests: `backend/tests/test_alert_utils.py` (`TestSendNtfyAlertUrgentRepeatCountSetting`),
   `backend/tests/test_ntfy_alert.py` (`TestNtfyUrgentRepeatCountParameter`), `backend/tests/test_agent_latch.py`.
+
+**Chain-quotes off-market gate scoped to the chain's own exchange; unmodelled-exchange fallback; probe date after 08:00 IST (2026-12-14; commit `cc39369d8`)** —
+An independent pre-merge audit found two defects in the same change, plus a CDS/BCD margin-wallet cleanup that has no behaviour effect.
+- **Chain-quotes gate was unscoped.** The off-market gate in `chain_quotes()` called `_any_segment_open()`
+  with no exchange filter, so MCX being open made every chain look open. An NFO/BFO/CDS chain went blank
+  (Buy/Sell disabled) on weekday evenings (~15:30-23:30 IST) and 09:00-09:15 IST: each strike's
+  `last_trade_time` failed the freshness check and resolved to `(None, None, False)`. The gate now uses
+  `_chain_exchanges = _chain_quotes_resolve_exchanges(sym_by_strike)` ([options.py:3364](backend/api/routes/options.py#L3364))
+  and `_any_segment_open(_chain_exchanges)` ([options.py:3373](backend/api/routes/options.py#L3373)).
+- **Helper and fallback.** `_chain_quotes_resolve_exchanges()` ([options.py:2678](backend/api/routes/options.py#L2678))
+  collects the distinct CE/PE `"e"` values. Any exchange with no `exchange_clock` gate row (BCD, NCO) is dropped
+  from the list, and the helper returns `None` (the prior unscoped check) when no resolved exchange is modelled.
+  Passing an unmodelled exchange through would make `is_any_segment_open()` see an empty intersection and report
+  "always closed", a new regression for exactly those exchanges.
+- **Probe date after 08:00 IST.** `_last_completed_trading_session_date()` resolves to TODAY's in-progress session
+  once the clock passes 08:00 IST on a trading day. The broker-health probe in
+  `entry_baseline_reconcile.py` then asked for today's not-yet-existing 30-minute bars and wrongly deferred every
+  option leg on that exchange. `_tr_resolve_probe_date()` ([entry_baseline_reconcile.py:376](backend/api/algo/entry_baseline_reconcile.py#L376))
+  steps back one more trading day only when the result equals today and the clock is at or past 08:00
+  (lines 407-415). Its call site is [:473](backend/api/algo/entry_baseline_reconcile.py#L473). The shared helper
+  is deliberately unchanged, because `_force_refresh_one_account_after_reenable()` relies on its before-08:00
+  behaviour.
+- **CDS/BCD margin wallet, correctness only.** `actions_preflight.py` no longer hand-maps CDS/BCD to a
+  non-existent "currency" wallet. It delegates to `segment_for_exchange()` ([actions_preflight.py:1188-1200](backend/api/algo/actions_preflight.py#L1188))
+  with an `"equity"` fallback. The old fallback already returned the equity wallet, so the margin gate's decision
+  is unchanged.
+- Invariant: a closed-hours chain gate asks about the chain's own exchange(s), never "any segment". An exchange the
+  schedule does not model falls back to the prior unscoped check, never to "always closed".
+- Tests: `backend/tests/test_chain_quotes.py` (`TestChainQuotesResolveExchanges`,
+  `TestChainQuotesPerExchangeGateMechanism`, `TestChainQuotesRouteTakesSnapshotWhenOwnExchangeClosed`);
+  `backend/tests/test_entry_baseline_reconcile.py` (`TestTrResolveProbeDatePostOpenRegression`).
+
+**Frontend showed months-old futures prices on a closed weekend; four-layer LTP staleness fix and store-derivation sweep (2026-12-14; commit `e0dc07d9c`)** —
+Confirmed live incident, with device screenshots. A browser showed `GOLD27FEBFUT` at ₹1,61,600 (GOLD's early-
+September price) and `GOLDM27JANFUT` at ₹1,44,499 (mid-November) on a closed weekend. The same symbol showed the
+wrong price at one moment and the correct one later, which rules out wrong-contract or cross-symbol mapping. The
+server tick buffer, virtual-root alias and LKG caches were independently verified clean, so the cause was in the
+browser store, in three layers plus one back-compat gap.
+- **Layer 1: refresh stamp only on a genuine refresh.** `buildUnderlyingQuoteUpdateWithMeta()`
+  ([underlyingQuoteUtils.js:107](frontend/src/lib/data/underlyingQuoteUtils.js#L107)) returns `{quotes, refreshed}`.
+  A root missing from the response is skipped (line 122). A zero-LTP carried-forward value keeps its prior
+  `ltp_at` (lines 162-165). `underlyingSpotStore.svelte.js` clears `_staleHydratedRoots` only for roots in that
+  `refreshed` set ([:202](frontend/src/lib/data/underlyingSpotStore.svelte.js#L202), [:210-212](frontend/src/lib/data/underlyingSpotStore.svelte.js#L210)).
+  Re-stamping a carried-forward value as current was the defect.
+- **Layer 2: per-field `ltp` staleness.** `touched_at` was advanced by unrelated fields (volume, OI, close), so a
+  stale `ltp` could ride on that churn indefinitely. `computeSymbolMerge()` now stamps `ltp_written_at` on every
+  accepted `ltp` observation, including an identical value once the stamp is older than `STALE_THRESHOLD_MS`
+  ([symbolStoreArbitration.js:349-372](frontend/src/lib/data/symbolStoreArbitration.js#L349)). A stored `ltp` whose
+  own `ltp_written_at` is older than `LTP_FIELD_STALE_MS` (7 days, [:205](frontend/src/lib/data/symbolStoreArbitration.js#L205))
+  is cleared on the next write ([:414-421](frontend/src/lib/data/symbolStoreArbitration.js#L414)). A symbol with no
+  writes at all never reaches this code, so the ordinary weekend freeze is untouched.
+- **Layer 3: prune.** `_hydrate()` in [symbolStore.svelte.js:200-209](frontend/src/lib/data/symbolStore.svelte.js#L200)
+  skips an entry whose `touched_at` is 0 or older than `_PRUNE_AGE_MS`. A 0 means no accepted write ever happened.
+  An earlier test had pinned the reverse.
+- **Layer 4: pre-fix cache back-compat.** Entries cached before layer 2 have no `ltp_written_at`, so layer 2 cannot
+  reach them. `_hydrate()` ([symbolStore.svelte.js:220-239](frontend/src/lib/data/symbolStore.svelte.js#L220))
+  blanks such an `ltp` only when its `ltp_ts` predates `sessionBoundaryMs()`. A value from today's session is kept.
+- **Store-derivation sweep, same commit.** Per the standing rule that such audits must be whole-tree, not sampled,
+  four surfaces that re-derived a price or anchor independently now read shared resolvers: the SymbolPanel Chain
+  header chip ([resolveUnderlying.js:420](frontend/src/lib/data/resolveUnderlying.js#L420) `resolveChainHeaderChip()`),
+  the OrderTicket underlying chip ([OrderTicket.svelte:1459-1471](frontend/src/lib/order/OrderTicket.svelte#L1459)),
+  the OrderDepth "Prev" chip, which now prefers `symbolStore`'s `close` over the 2s REST poll's own `ohlc.close`
+  (Kite's `ohlc.close` is BHAV-copy-sourced and stale overnight; [OrderDepth.svelte:145-150](frontend/src/lib/order/OrderDepth.svelte#L145)),
+  and the derivatives Legs PROXY badge ([lotsForRow.js:216](frontend/src/lib/data/lotsForRow.js#L216) `proxyEffQty()`,
+  used at [CandidateLegRow.svelte:652](<frontend/src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte#L652>)).
+  `filterHeldRowsByContractMonth()` ([resolveUnderlying.js:461](frontend/src/lib/data/resolveUnderlying.js#L461))
+  stops an unheld ticket borrowing another held month's anchor for the same root. The ticket pre-filters rows
+  before calling the resolver (OrderTicket.svelte:1470).
+- **LIMIT auto-fill trusts only a real tick (money-adjacent).** `isTimestampStale()` returns false for `ltp_ts <= 0`,
+  which is what every REST publisher writes. A REST-origin price could therefore override the ticket's own fresh
+  2s depth poll. The store value is now used only when `snap.ltp_ts > 0` and not stale
+  ([OrderTicket.svelte:1363-1367](frontend/src/lib/order/OrderTicket.svelte#L1363)).
+- **Underlying header for MCX/CDS option tickets.** `rootOf()` resolves only MCX/CDS futures roots and passes an
+  option symbol through unchanged, so the underlying-spot header never rendered for an MCX/CDS option ticket
+  (e.g. `GOLD26DEC125000CE`). `_underlyingSymbol()` ([OrderTicket.svelte:1409-1421](frontend/src/lib/order/OrderTicket.svelte#L1409))
+  now falls back to `decomposeSymbol()`'s root when `rootOf()` does not resolve. This also covers a far-month MCX
+  future with no seeded virtual-root slot. This was a pre-existing bug, separate from the anchor-contract fix.
+- Invariant: a stored price is blanked by its own write stamp, never by a sibling field's activity, and an
+  entry cached before the stamp existed is judged by its own `ltp_ts` against the session boundary. A REST-origin
+  `ltp` never overrides a live tick or a fresh depth poll.
+- Tests: `frontend/src/lib/__tests__/data/symbolStoreArbitration.test.js` (`LTP_FIELD_STALE_MS`;
+  `computeSymbolMerge — ltp_written_at stamping (Defect 4)`); `frontend/src/lib/__tests__/data/symbolStoreMergeWiring.test.js`
+  (drift guard; hydrate back-compat blank); `frontend/src/lib/__tests__/data/underlyingSpotStore.test.js`
+  (`buildUnderlyingQuoteUpdateWithMeta — refreshed-root classification (Fix A)`);
+  `frontend/src/lib/__tests__/data/resolveUnderlying.test.js` (`resolveChainHeaderChip`,
+  `filterHeldRowsByContractMonth`); `frontend/src/lib/__tests__/data/legDisplayAccessors.test.js` (`proxyEffQty`);
+  `frontend/e2e/order_ticket_underlying_anchor_resolver.spec.js`; `frontend/e2e/symbol_panel_chain_ltp_resolver.spec.js`.
 
 ---
 
