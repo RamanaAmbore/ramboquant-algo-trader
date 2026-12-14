@@ -12,6 +12,9 @@ import {
   positionsPnlFiltered,
   dayChangePct,
   combineFirmDayPnlLegs,
+  positionPrevMv,
+  holdingDayPnl,
+  holdingPrevMv,
 } from '$lib/data/nav.js';
 // navByAccount/navRowForAccount removed 2026-09 (NAV SSOT consolidation) —
 // the per-account NAV formula they duplicated now lives ONLY in
@@ -743,5 +746,115 @@ describe('combineFirmDayPnlLegs', () => {
   it('treats undefined the same as null for either leg', () => {
     expect(combineFirmDayPnlLegs(undefined, undefined)).toBeNull();
     expect(combineFirmDayPnlLegs(undefined, 100)).toBe(100);
+  });
+});
+
+// ── positionPrevMv — canonical Day % denominator (2026-12 Wave 2 Fix 6) ──────
+//
+// Extracted verbatim from portfolioStore.svelte.js's `_posTier2` so
+// PerformancePage's positions TOTAL row and MarketPulse's per-account
+// positions summary can share the EXACT same "yesterday's market value"
+// formula the store itself uses, instead of each computing a different
+// denominator (algebraic cur_val-minus-day_change, or a backend pass-
+// through) for conceptually the same percentage.
+describe('positionPrevMv', () => {
+  it('prev_close × |qty| when prev_close is a real positive value', () => {
+    expect(positionPrevMv({ prev_close: 100, quantity: -50 })).toBe(5000);
+  });
+
+  it('falls back to avg_cost × |qty| for a brand-new intraday position (overnight_quantity === 0)', () => {
+    expect(positionPrevMv({
+      prev_close: 0, average_price: 250, quantity: 10, overnight_quantity: 0,
+    })).toBe(2500);
+  });
+
+  it('returns null for an overnight-carried position with no usable prev_close (never silently uses avg_cost)', () => {
+    expect(positionPrevMv({
+      prev_close: 0, average_price: 250, quantity: 10, overnight_quantity: 10,
+    })).toBeNull();
+  });
+
+  it('returns null when every input is missing', () => {
+    expect(positionPrevMv({})).toBeNull();
+  });
+
+  it('a SIZE-changed position (partial close) is NOT the same as cur_val-minus-day_change — this is the real-world divergence case Fix 6 closes', () => {
+    // A position with a large intraday size reduction: cur_val (today's
+    // qty) and day_change (baseline-diff, which accounts for the size
+    // change) do NOT satisfy "cur_val - day_change = prev_val" the way
+    // a size-constant position would. positionPrevMv reads prev_close
+    // directly and is unaffected by any size change.
+    const row = { prev_close: 500, quantity: 20, overnight_quantity: 100 };
+    expect(positionPrevMv(row)).toBe(10000); // 500 × |20|, NOT derived from cur_val/day_change at all
+  });
+});
+
+// ── holdingPrevMv — the holdings-side sibling of positionPrevMv ─────────────
+describe('holdingPrevMv', () => {
+  it('prev_close × |quantity| when prev_close is positive', () => {
+    expect(holdingPrevMv({ prev_close: 2800, quantity: 10 })).toBe(28000);
+  });
+
+  it('returns null when prev_close is 0/unusable — no avg-cost fallback tier (unlike positionPrevMv)', () => {
+    expect(holdingPrevMv({ prev_close: 0, quantity: 10 })).toBeNull();
+  });
+
+  it('returns null when prev_close is missing entirely', () => {
+    expect(holdingPrevMv({ quantity: 10 })).toBeNull();
+  });
+});
+
+// ── holdingDayPnl — canonical per-holding Day P&L (2026-12 Wave 2 Fix 2) ────
+//
+// Extracted verbatim from portfolioStore.svelte.js's `_holdTier2` (the
+// NavStrip H:1 SSOT) so pulseUnified.js's own holdings merge calls the
+// IDENTICAL formula instead of a separately-maintained, already-diverged
+// copy (which had an extra batch-quote `liveQ.ltp` term and an extra
+// `holdClose === holdAvg` guard neither of which `_holdTier2` ever had).
+describe('holdingDayPnl', () => {
+  it('(last_price - prev_close) × qty when prev_close is usable and the gap exceeds the rounding epsilon', () => {
+    expect(holdingDayPnl({
+      last_price: 2900, prev_close: 2800, quantity: 10, day_change_val: 500,
+    })).toBe(1000);
+  });
+
+  it('falls back to day_change_val when prev_close is 0/unusable', () => {
+    expect(holdingDayPnl({
+      last_price: 2900, prev_close: 0, quantity: 10, day_change_val: 500,
+    })).toBe(500);
+  });
+
+  it('falls back to day_change_val when prev_close is negative', () => {
+    expect(holdingDayPnl({
+      last_price: 2900, prev_close: -5, quantity: 10, day_change_val: 500,
+    })).toBe(500);
+  });
+
+  it('falls back to day_change_val at/near settlement (|ltp - prev_close| <= 0.005)', () => {
+    expect(holdingDayPnl({
+      last_price: 2850.001, prev_close: 2850, quantity: 10, day_change_val: 350,
+    })).toBe(350);
+  });
+
+  it('a coincidental prev_close === average_price does NOT trigger any special-case fallback (the removed "Guard 2")', () => {
+    // This is the exact regression this consolidation closes: the old
+    // pulseUnified-only guard special-cased this condition and used
+    // day_change_val instead, diverging from _holdTier2 (NavStrip H:1),
+    // which never had this guard. average_price isn't even a parameter
+    // of this function — it deliberately plays no role.
+    expect(holdingDayPnl({
+      last_price: 2700, prev_close: 2500, quantity: 100, day_change_val: 450,
+    })).toBe(20000);
+  });
+
+  it('never reads a batch-quote/liveQ field (no such parameter exists) — only last_price drives the formula', () => {
+    const h = { last_price: 2850, prev_close: 2800, quantity: 100, day_change_val: 99999, liveQ: { ltp: 999999999 } };
+    expect(holdingDayPnl(h)).toBe(5000);
+  });
+
+  it('qty === 0 (fully closed holding) falls back to day_change_val — the formula\'s qty!==0 guard', () => {
+    expect(holdingDayPnl({
+      last_price: 2900, prev_close: 2800, quantity: 0, day_change_val: 777,
+    })).toBe(777);
   });
 });

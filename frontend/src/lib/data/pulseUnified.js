@@ -29,6 +29,14 @@
 // PerformancePage.svelte can reuse the exact same mapping — see
 // draftRowMerge.js's own docblock for the full rationale.
 import { draftEntryToPositionRow } from './draftRowMerge.js';
+// holdingDayPnl (2026-12 Wave 2 Fix 2) — a plain, Svelte-rune-free pure
+// function (nav.js carries no $state/$derived), safe to import directly
+// here unlike portfolioStore.svelte.js itself (which Vitest can't load —
+// see that file's own R4a source-grep-guard comment). Canonicalises this
+// file's own holdings Day P&L formula against the SAME one
+// portfolioStore.svelte.js's `_holdTier2` uses, so the two can never
+// diverge again — see that function's own doc for the prior divergence.
+import { holdingDayPnl } from './nav.js';
 
 // ── Shared constants ─────────────────────────────────────────────────────────
 
@@ -756,6 +764,13 @@ export function mergeHoldingRows(byKey, hold, includeHold, cq, ctx) {
     // D4/D5 fix (2026-10-20) — holdings-leg counterpart of the positions
     // accumulator above; see mergePositionRows' matching comment.
     row._prevCloseHoldSsot += (Number(r.prev_close) || 0) * Math.abs(heldQty);
+    // 2026-12 Wave 2 Fix 4 — broker-computed cur_val accumulator, summed
+    // across every leg merged into this row. The ONLY fallback tier
+    // `subtotals.hCurVal` (MarketPulse.svelte) has for a row whose live
+    // `row.ltp` isn't resolved yet; a merged pulse row carries no
+    // `cur_val`/`last_price` of its own to fall back through otherwise
+    // (unlike a raw per-account holding row, which does).
+    row._cur_val_fallback = (row._cur_val_fallback ?? 0) + (Number(r.cur_val) || 0);
     if (r.account) row.accounts.add(String(r.account));
     // Market fields — symbolStore first, then contracts quote bag fallback.
     const snap  = snapOf(sym);
@@ -798,28 +813,19 @@ export function mergeHoldingRows(byKey, hold, includeHold, cq, ctx) {
     // `holdingsDayPnlStore`'s setFromPulse overrides are confirmed no-op
     // dead code, so this is the only place Pulse's own holdings Day P&L is
     // computed; without this it could silently diverge from NavStrip H
-    // between polls on a live price tick. liveQ (batchQuote contracts bag)
-    // and r.last_price (broker poll) are both poll-sourced — only the SSE
-    // tick term is excluded.
-    const pollHold = (Number(liveQ?.ltp) > 0 ? Number(liveQ.ltp)
-                   : (Number(r.last_price) > 0 ? Number(r.last_price) : null));
-    const holdClose = Number(r.prev_close) || 0;
-    const holdAvg   = Number(r.average_price) || 0;
-    const holdDcv = Number(r.day_change_val) || 0;
-    // Guard 1: holdClose<=0 → (ltp-0)*qty = current value, not day P&L (also guards negative previous_close).
-    // Guard 2: holdClose===holdAvg → computes lifetime P&L instead of day P&L.
-    // Guard 3: |pollHold-holdClose|≤0.005 → post-settlement, ltp≈close → use dcv.
-    // Mirrors holdingsDayPnlStore._store formula exactly.
-    // NOTE: close_price is NOT used (removed from fallback chain per CLAUDE.md fix).
-    if (holdClose <= 0 || holdClose === holdAvg) {
-      row.day_pnl = (row.day_pnl ?? 0) + holdDcv;
-    } else if (pollHold != null && holdClose > 0 && heldQty !== 0
-               && Math.abs(pollHold - holdClose) > 0.005) {
-      row.day_pnl = (row.day_pnl ?? 0) + (pollHold - holdClose) * heldQty;
-    } else {
-      // Holdings: day_change_val is correct (no new-position overnight_qty=0 edge case — holdings don't have intraday P&L splits)
-      row.day_pnl = (row.day_pnl ?? 0) + holdDcv;
-    }
+    // between polls on a live price tick.
+    //
+    // 2026-12 Wave 2 Fix 2: delegates to the shared `holdingDayPnl` (nav.js)
+    // — the IDENTICAL formula portfolioStore.svelte.js's `_holdTier2` uses
+    // for the NavStrip H:1 pill. This file previously re-implemented a
+    // SEPARATE, already-diverged copy: it added a `liveQ.ltp` (batch-quote)
+    // term `_holdTier2` never had, and an extra `holdClose === holdAvg`
+    // guard `_holdTier2` also never had — despite a comment here once
+    // claiming exact parity. `holdingDayPnl` reads `r.last_price` only
+    // (poll-sourced, matching `_holdTier2`'s own `_ltp`), never
+    // `liveQ.ltp`.
+    const holdAvg = Number(r.average_price) || 0; // still needed below for row.pnl/pnl_per_share
+    row.day_pnl = (row.day_pnl ?? 0) + holdingDayPnl(r);
     if (liveHold != null && holdAvg > 0 && heldQty !== 0) {
       row.pnl = (row.pnl ?? 0) + (liveHold - holdAvg) * heldQty;
     } else {

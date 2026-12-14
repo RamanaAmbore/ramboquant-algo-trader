@@ -62,7 +62,7 @@
   import {
     loadHedgeProxies, proxiesForTarget, targetsForProxy, getProxyRow,
   } from '$lib/data/hedgeProxies';
-  import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
+  import { baseDayPnlForPosition, dayChangePct, modelDayPnlContribution } from '$lib/data/nav';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { RISK_FREE_R as _RISK_FREE_R, normCdf as _normCdf, probAbove as _probAbove, expectedValueOnCurve as _expectedValueOnCurve, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
@@ -2906,6 +2906,35 @@
       return pct;
     }
     return _lastCandidatesDayPnlPct;
+  });
+
+  // Portfolio-wide model Day P&L move (2026-12 Wave 2 Fix 10(a)) over the
+  // SAME enabled-leg basket `candidatesDayPnl` above uses — Σ
+  // `modelDayPnlContribution(c)` (nav.js), the IDENTICAL per-row value
+  // feeding NavStrip's "Model P&L" pill and the MarketPulse Positions
+  // grid's "Model P&L" column. Feeds OptionsPayoff's new "Day Model P&L"
+  // chip. Null (not 0) when no enabled leg makes a contribution (e.g. a
+  // pure-equity basket) — same missing-vs-zero convention
+  // `modelDayPnlContribution`/`sumModelDayPnl` already use — and the same
+  // sticky-last-value fallback as `candidatesDayPnl` for the brief
+  // window `candidatePositions` is empty during a 5s poll refresh.
+  let _lastCandidatesModelDayPnl = /** @type {number|null} */ (null);
+  const candidatesModelDayPnl = $derived.by(() => {
+    void _throttledTick;
+    let s = /** @type {number|null} */ (null);
+    let hasLegs = false;
+    for (const c of candidatePositions) {
+      if (!_isLegEnabled(c)) continue;
+      if (!_includeHoldings && c.kind === 'eq') continue;
+      hasLegs = true;
+      const v = modelDayPnlContribution(c);
+      if (typeof v === 'number' && Number.isFinite(v)) s = (s ?? 0) + v;
+    }
+    if (hasLegs) {
+      _lastCandidatesModelDayPnl = s;
+      return s;
+    }
+    return _lastCandidatesModelDayPnl;
   });
 
   // Cost-basis denominator for the Exp P&L pill's % companion
@@ -6276,6 +6305,7 @@
         expiryPnlOffset={payoffDisplay?.expiryPnlOffset ?? 0}
         dayPnl={candidatesDayPnl}
         dayPnlPct={candidatesDayPnlPct}
+        modelDayPnl={candidatesModelDayPnl}
         expPnlCostBasis={candidatesExpCostBasis}
         legSymbols={payoffDisplay?.legSymbols ?? []}
         spotAnchor={payoffDisplay?.spotAnchor ?? null}
@@ -6340,6 +6370,12 @@
           { header: 'Qty',       key: 'qty' },
           { header: 'Avg',       key: 'avg_cost',        format: (v) => v == null ? '' : String(v) },
           { header: 'LTP',       key: 'ltp',             format: (v) => v == null ? '' : String(v) },
+          // 2026-12 Wave 2 Fix 10(b) audit: investigated, left as "Day P&L"
+          // on purpose. `displayedCandidates` mixes F&O rows (baseline-diff
+          // via `_candDayPnl`/`baseDayPnlForPosition`) with equity/holdings
+          // rows (`_storeDayPnl`, a DIFFERENT formula) when `_includeHoldings`
+          // is on — same mixed-source reason MarketPulse's Holdings grid
+          // keeps its own "Day P&L" header rather than "Market P&L".
           { header: 'Day P&L',   key: 'day_change_val',  format: (v) => v == null ? '' : String(v) },
           { header: 'P&L',       key: 'pnl',             format: (v) => v == null ? '' : String(v) },
           // Source column (2026-10, leakage audit) — this export previously

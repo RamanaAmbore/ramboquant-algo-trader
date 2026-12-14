@@ -30,6 +30,7 @@
    *   expiryPnlOffset?: number,
    *   dayPnl?:      number|null,
    *   dayPnlPct?:   number|null,
+   *   modelDayPnl?: number|null,
    *   onRefresh?:   (() => void) | null,
    *   loading?:     boolean,
    *   refreshing?:  boolean,
@@ -97,6 +98,17 @@
     // `candidatesDayPnlPct`. null → the gold Day P&L decoration below
     // renders ₹ only, no fabricated 0%.
     dayPnlPct = /** @type {number|null} */ (null),
+    // Portfolio-wide model Day P&L move (frozen-vol Black-Scholes/
+    // Black-76 reprice since this morning's baseline) over the SAME
+    // enabled-leg basket `dayPnl` above uses — Σ `modelDayPnlContribution`
+    // (nav.js), the IDENTICAL per-row value NavStrip's "Model P&L" pill
+    // and the MarketPulse Positions grid's "Model P&L" column already
+    // read. 2026-12 Wave 2 Fix 10(a). Deliberately DISTINCT from the
+    // "Model P&L" stat row further down in this overlay (that one is
+    // this chart's own theoretical today-curve valuation at current
+    // spot — a different concept that happens to share the words
+    // "Model P&L"). null / 0 → the DAY MODEL row hides.
+    modelDayPnl = /** @type {number|null} */ (null),
     // Cost-basis denominator for the Exp P&L pill's % companion
     // (2026-11-28, operator: both bottom-of-spot-line pills must show
     // a percentage, not just the ₹ amount). Σ |avg_cost × qty| over the
@@ -446,7 +458,7 @@
   // Payoff-stats overlay tooltip triggers — field-as-trigger (the
   // overlay is too tight for a separate chip), hideButton + anchor +
   // bind:open, same mechanism as ChartWorkspace's Greeks strip.
-  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, pnl: false, adj: false, expPnl: false, dte: false, iv: false });
+  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, dayModelPnl: false, pnl: false, adj: false, expPnl: false, dte: false, iv: false });
   /** @type {Record<string, HTMLElement>} */
   let _psHintAnchor = $state({});
   function _psHintKeydown(/** @type {KeyboardEvent} */ e, /** @type {() => void} */ fn) {
@@ -1314,6 +1326,30 @@
           </span>
           <span class={'ps-v ' + (dayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
             {fmtMoney(dayPnl)}
+          </span>
+        </div>
+      {/if}
+      {#if modelDayPnl != null}
+        <!-- DAY MODEL P&L row (2026-12 Wave 2 Fix 10(a)) — portfolio-wide
+             frozen-vol Black-Scholes/Black-76 reprice since this
+             morning's baseline, over the SAME enabled-leg basket the
+             DAY P&L row above uses. Matches NavStrip's "Model P&L" pill
+             and the MarketPulse Positions grid's "Model P&L" column
+             exactly for the same legs. Deliberately a DIFFERENT concept
+             from the "Model P&L" stat row further down this overlay
+             (that one is this chart's own theoretical today-curve
+             valuation at current spot) — the "Day" prefix here is what
+             distinguishes the two; they are not interchangeable. -->
+        <div class="ps-row">
+          <span class="ps-k" bind:this={_psHintAnchor.dayModelPnl} role="button" tabindex="0"
+                aria-expanded={_psHintOpen.dayModelPnl}
+                onclick={() => { _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl; }}
+                onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl)}>Day Model P&amp;L
+            <InfoHint popup hideButton id="ps-hint-day-model-pnl" anchor={_psHintAnchor.dayModelPnl} bind:open={_psHintOpen.dayModelPnl}
+              panel title="Day Model P&amp;L" text="Portfolio-wide frozen-vol model Day P&amp;L move since this morning's baseline (matches NavStrip's Day Model P&amp;L pill) — distinct from the Model P&amp;L row further down, which is this chart's own theoretical valuation at the current spot." />
+          </span>
+          <span class={'ps-v ' + (modelDayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
+            {fmtMoney(modelDayPnl)}
           </span>
         </div>
       {/if}

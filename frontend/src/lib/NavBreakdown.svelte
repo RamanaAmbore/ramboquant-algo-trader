@@ -44,6 +44,9 @@
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { connStatus } from '$lib/stores';
   import { modelDayPnlContribution } from '$lib/data/nav.js';
+  import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
+  import { isOptionSymbol } from '$lib/data/derivativesMath.js';
+  import { liveCashOf, fundsRowUtilPct } from '$lib/data/fundsAggregate.js';
 
   /** @type {{
    *   accountFilter?: string[],
@@ -282,15 +285,23 @@
   //    NavStrip C pill — "limits for buying options"). `liveCash` here
   //    reuses the EXACT same live_cash-with-cash-fallback rule as the C
   //    slot's own `_cByAcct` below, so the two can never silently diverge. ──
+  //
+  // 2026-12 Wave 2 Fix 8/9: `liveCash` and `utilPct` now call the shared
+  // fundsAggregate.js helpers (`liveCashOf`/`fundsRowUtilPct`) instead of
+  // each hand-copying the formula locally. `utilPct` is now the ×100
+  // SCALE (was a 0-1 fraction) — see `fundsRowUtilPct`'s own doc for why
+  // this is also a real display-bug fix: the grid column below renders
+  // this value through `agPctFmt`, which does no internal ×100 scaling,
+  // so the old 0-1 fraction rendered as the literal text "0.42%" on
+  // screen for a genuine 42% utilisation.
   const _mByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const f = _funds.find(x => String(x.account) === acct);
       const availMargin = Number(f?.avail_margin ?? 0);
       const usedMargin  = Number(f?.used_margin  ?? 0);
       const totalMargin = availMargin + usedMargin;
-      const utilPct     = totalMargin > 0 ? usedMargin / totalMargin : 0;
-      const _lc = Number(f?.live_cash ?? 0);
-      const liveCash    = _lc !== 0 ? _lc : Number(f?.cash ?? 0);
+      const utilPct     = fundsRowUtilPct(f);
+      const liveCash    = liveCashOf(f);
       return { account: acct, availMargin, usedMargin, totalMargin, utilPct, liveCash };
     });
   });
@@ -299,29 +310,41 @@
     const availMargin = _mByAcct.reduce((s, r) => s + r.availMargin, 0);
     const usedMargin  = _mByAcct.reduce((s, r) => s + r.usedMargin, 0);
     const totalMargin = availMargin + usedMargin;
-    const utilPct     = totalMargin > 0 ? usedMargin / totalMargin : 0;
+    const utilPct     = fundsRowUtilPct({ avail_margin: availMargin, used_margin: usedMargin });
     const liveCash    = _mByAcct.reduce((s, r) => s + r.liveCash, 0);
     return { availMargin, usedMargin, totalMargin, utilPct, liveCash };
   });
 
   // ── C slot — per-account Live Cash + Collateral + Total Cash ─────────
   // Total Cash = live_cash + long-option premium paid
-  // Long-option premium = Σ avg_price × qty for CE/PE with qty > 0
   // Collateral = broker-reported pledged-stock collateral from funds row
+  //
+  // 2026-12 Wave 2 Fix 3/8: `liveCash` reads the shared `liveCashOf`
+  // (fundsAggregate.js) helper, same as the M slot above. `optPremium`
+  // reads `portfolioAggregates.longOptionsCashPaidByAccount`
+  // (portfolioStore.svelte.js) instead of a local filter/reduce — the
+  // local version used a bare `endsWith('CE')||endsWith('PE')` check
+  // with no digit anchor, so a plain equity ticker ending in those
+  // letters (confirmed real example: PRINCEPIPE) was miscounted as
+  // option premium. The store's version uses the shared, digit-anchored
+  // `isOptionSymbol` classifier (imported above, no longer used directly
+  // here — kept imported for the fallback branch below only).
   const _cByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const f = _funds.find(x => String(x.account) === acct);
-      const _lc = Number(f?.live_cash ?? 0);
-      const liveCash   = _lc !== 0 ? _lc : Number(f?.cash ?? 0);
+      const liveCash   = liveCashOf(f);
       const collateral = Number(f?.collateral ?? 0);
-      const optPremium = _positions
-        .filter(p =>
-          String(p.account) === acct &&
-          Number(p.quantity ?? 0) > 0 &&
-          (String(p.tradingsymbol ?? '').endsWith('CE') ||
-           String(p.tradingsymbol ?? '').endsWith('PE'))
-        )
-        .reduce((s, p) => s + Number(p.average_price ?? 0) * Number(p.quantity ?? 0), 0);
+      const optPremium = portfolioAggregates.longOptionsCashPaidByAccount?.[acct.toUpperCase()]
+        // Fallback for a pre-load/degraded window where the store map
+        // hasn't resolved yet — mirrors the store's own exact formula so
+        // the two never disagree once the map does land.
+        ?? _positions
+          .filter(p =>
+            String(p.account) === acct &&
+            Number(p.quantity ?? 0) > 0 &&
+            isOptionSymbol(p.tradingsymbol)
+          )
+          .reduce((s, p) => s + Number(p.average_price ?? 0) * Number(p.quantity ?? 0), 0);
       const totalCash = liveCash + optPremium;
       return { account: acct, liveCash, collateral, totalCash };
     });
@@ -336,22 +359,35 @@
   // ── H slot — per-account Today MTM + Value + Lifetime from holdings ──
   // todayMtm: holdingsDayPnlStore.byAccount — SSOT matching NavStrip H:1 (pulseHoldingsStore
   //   rows, live ltp×close formula, pulse-overridable by MarketPulse).
-  // value:    live ltp×qty from symbolStore snapshot (matching PositionStrip _liveHoldingsValue),
-  //   fallback to h.cur_val when ltp unavailable.
-  // lifetimePnl: Σ h.pnl from pulseHoldingsStore rows.
+  // value: portfolioAggregates.liveHoldingsValueByAccount (portfolioStore.svelte.js)
+  //   — the SAME three-tier fallback chain (ltp×qty -> last_price×qty ->
+  //   cur_val) PositionStrip's own `_liveHoldingsValue` uses.
+  // lifetimePnl: portfolioAggregates.liveHoldingsTotalByAccount — the SAME
+  //   live-tick (liveHold−avg)×qty figure feeding the NavStrip H pill
+  //   itself, not a raw re-sum of `h.pnl`.
+  //
+  // 2026-12 Wave 2 Fix 4/5: before this, `value` was a local two-tier
+  // chain (ltp×qty -> cur_val, SKIPPING the last_price middle tier —
+  // reopening the documented "cur_val=inv_val trap"), and `lifetimePnl`
+  // summed raw, un-ticked `h.pnl` — so this popup could show a DIFFERENT
+  // number than the NavStrip pill it exists to explain, between polls.
   const _hByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const key  = acct.toUpperCase();
       const rows = _pulseHoldings.filter(h => String(h.account) === acct);
       const todayMtm = holdingsDayPnlStore.byAccount[key] ?? 0;
-      let value = 0;
-      for (const h of rows) {
-        const sym = String(h?.tradingsymbol || '').toUpperCase();
-        const ltp = liveSnap(sym)?.ltp;
-        const qty = Number(h?.quantity || 0);
-        value += (ltp != null && ltp > 0 && qty !== 0) ? ltp * qty : Number(h?.cur_val || 0);
-      }
-      const lifetimePnl = rows.reduce((s, h) => s + Number(h.pnl ?? 0), 0);
+      const value = portfolioAggregates.liveHoldingsValueByAccount?.[key]
+        ?? rows.reduce((s, h) => {
+          const sym = String(h?.tradingsymbol || '').toUpperCase();
+          const ltp = liveSnap(sym)?.ltp;
+          const qty = Number(h?.quantity || 0);
+          const lastPx = Number(h?.last_price || 0);
+          if (ltp != null && ltp > 0 && qty !== 0) return s + ltp * qty;
+          if (lastPx > 0 && qty !== 0) return s + lastPx * qty;
+          return s + Number(h?.cur_val || 0);
+        }, 0);
+      const lifetimePnl = portfolioAggregates.liveHoldingsTotalByAccount?.[key]
+        ?? rows.reduce((s, h) => s + Number(h.pnl ?? 0), 0);
       return { account: acct, todayMtm, value, lifetimePnl };
     });
   });
@@ -648,7 +684,11 @@
         { header: 'Avail Margin', key: 'availMargin', format: (v) => v == null ? '' : String(v) },
         { header: 'Used Margin',  key: 'usedMargin',  format: (v) => v == null ? '' : String(v) },
         { header: 'Total Margin', key: 'totalMargin', format: (v) => v == null ? '' : String(v) },
-        { header: 'Util %',       key: 'utilPct',     format: (v) => v == null ? '' : `${Math.round(v * 100)}%` },
+        // 2026-12 Wave 2 Fix 9: `utilPct` is now ×100 already (fundsRowUtilPct),
+        // so this no longer multiplies by 100 a second time — the old
+        // `Math.round(v * 100)` would have rendered a genuine 42% row as
+        // "4200%" in the CSV once the grid-side scale was fixed.
+        { header: 'Util %',       key: 'utilPct',     format: (v) => v == null ? '' : `${Math.round(v)}%` },
         { header: 'Available Cash', key: 'liveCash',  format: (v) => v == null ? '' : String(v) },
       ], 'nav-m-breakdown.csv');
     } else if (activeSlot === 'C') {

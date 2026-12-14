@@ -313,6 +313,90 @@ export function positionsPnlFiltered(positions) {
 }
 
 /**
+ * Previous-session market value for a single position row — the
+ * canonical Day % denominator (`prev_close × |qty|`, or `avg_cost ×
+ * |qty|` as a fallback ONLY for a brand-new intraday position with no
+ * prior-session close — `overnight_quantity === 0`). Returns `null` when
+ * the row is overnight-carried (`overnight_quantity !== 0`) but has no
+ * usable `prev_close` — a genuinely missing baseline, never silently
+ * substituted with `avg_cost` (that fallback is reserved for the
+ * confirmed-brand-new-position case only).
+ *
+ * 2026-12 Wave 2 Fix 6 consolidation: extracted verbatim from
+ * `portfolioStore.svelte.js`'s `_posTier2` so PerformancePage's
+ * positions TOTAL row and MarketPulse's per-account positions summary
+ * can share the EXACT same "what was yesterday's market value" formula
+ * the store itself uses — before this, three surfaces computed three
+ * different denominators for conceptually the same Day % (see CLAUDE.md
+ * Wave 2 Fix 6 for the discrepancy).
+ *
+ * @param {{ prev_close?: number|null, quantity?: number|null, average_price?: number|null, overnight_quantity?: number|null }} p
+ * @returns {number|null}
+ */
+export function positionPrevMv(p) {
+  const prevClose = Number(p?.prev_close) || null;
+  const qty = Number(p?.quantity ?? 0);
+  const avg = Number(p?.average_price ?? 0);
+  const oq  = Number(p?.overnight_quantity ?? 0);
+  if (prevClose != null && prevClose > 0) return prevClose * Math.abs(qty);
+  if (oq === 0 && avg > 0) return avg * Math.abs(qty);
+  return null;
+}
+
+/**
+ * Canonical per-holding Day P&L formula — poll-only (no SSE-tick LTP
+ * term; `last_price` is the broker's own polled price). Falls back to
+ * the broker's own `day_change_val` when `prev_close` is unusable
+ * (`<= 0`/missing) or stale-by-rounding (`|ltp − prev_close| <= 0.005`).
+ *
+ * 2026-12 Wave 2 Fix 2 consolidation: extracted verbatim from
+ * `portfolioStore.svelte.js`'s `_holdTier2` (the NavStrip H:1 SSOT) so
+ * `pulseUnified.js`'s own holdings merge can call the IDENTICAL formula
+ * instead of a separately-maintained copy that had already diverged
+ * (it added a `liveQ.ltp`/batch-quote term `_holdTier2` doesn't have,
+ * plus an extra `holdClose === holdAvg` guard) despite a comment
+ * there claiming exact parity.
+ *
+ * @param {{ last_price?: number|null, prev_close?: number|null, quantity?: number|null, day_change_val?: number|null }} h
+ * @returns {number}
+ */
+export function holdingDayPnl(h) {
+  const ltp       = Number(h?.last_price ?? 0);
+  const prevClose = Number(h?.prev_close) || 0;
+  const qty       = Number(h?.quantity ?? 0);
+  const dcv       = Number(h?.day_change_val) || 0;
+  if (prevClose <= 0) return dcv;
+  if (ltp > 0 && qty !== 0 && Math.abs(ltp - prevClose) > 0.005) {
+    return (ltp - prevClose) * qty;
+  }
+  return dcv;
+}
+
+/**
+ * Previous-session market value for a single HOLDING row —
+ * `prev_close × |quantity|`, or `null` when `prev_close` is unusable
+ * (`<= 0`/missing). Unlike `positionPrevMv` above, there is no
+ * avg-cost fallback tier: a holding is never "brand new today" in the
+ * same sense a position can be (the broker's `inv_val` already covers
+ * that case for the one caller — dashboard's hero `%` — that needs a
+ * cost-basis fallback at all).
+ *
+ * 2026-12 Wave 2 Fix 7 consolidation: extracted verbatim from
+ * `portfolioStore.svelte.js`'s `_holdTier2` so a caller that needs this
+ * denominator OUTSIDE the store (dashboard's own `_eqAccounts`-filtered
+ * hero %) can read the IDENTICAL formula instead of re-deriving a cost-
+ * basis approximation.
+ *
+ * @param {{ prev_close?: number|null, quantity?: number|null }} h
+ * @returns {number|null}
+ */
+export function holdingPrevMv(h) {
+  const prevClose = Number(h?.prev_close) || 0;
+  const qty = Number(h?.quantity ?? 0);
+  return prevClose > 0 ? prevClose * Math.abs(qty) : null;
+}
+
+/**
  * Compute day-change percentage from day P&L and previous market value.
  * Returns null (not 0) when the denominator is non-positive or inputs are
  * non-finite — callers use `?? 0` when a numeric fallback is required.

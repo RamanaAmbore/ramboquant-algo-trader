@@ -1975,8 +1975,12 @@ describe('_portfolio collector — per-slice fresh = non-null AND non-degraded',
 // pattern.
 describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.js (real-money fix)', () => {
   it('imports sumMarginAvail / sumMarginTotal / sumLiveCashTotal from fundsAggregate.js', () => {
+    // 2026-12 Wave 2 Fix 8/9: the import also now carries `liveCashOf` and
+    // `fundsRowUtilPct` — the shared per-row helpers `_fundsAgg` delegates
+    // its live_cash/utilPct computation to, so NavBreakdown.svelte and
+    // this file can never diverge on either formula again.
     expect(portfolioStoreSrc).toMatch(
-      /import\s*\{\s*sumMarginAvail,\s*sumMarginTotal,\s*sumLiveCashTotal\s*\}\s*from\s*'\$lib\/data\/fundsAggregate\.js'/
+      /import\s*\{\s*sumMarginAvail,\s*sumMarginTotal,\s*sumLiveCashTotal,\s*liveCashOf,\s*fundsRowUtilPct\s*\}\s*from\s*'\$lib\/data\/fundsAggregate\.js'/
     );
   });
 
@@ -2018,5 +2022,75 @@ describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.
     const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
     const body = portfolioStoreSrc.slice(start, bodyEnd);
     expect(body).toMatch(/return sumMarginTotal\(fundRows\);/);
+  });
+});
+
+// ── 2026-12 Wave 2 consolidation — source-grep guards ────────────────────────
+//
+// Confirms the REAL shipped portfolioStore.svelte.js delegates every
+// consolidated formula to the ONE shared pure helper, instead of a
+// locally re-derived (and divergence-prone) copy — see fundsAggregate.js
+// / nav.js / derivativesMath.js's own test files for the pure-function
+// unit tests covering each helper's real logic directly.
+describe('portfolioStore.svelte.js — Wave 2 consolidation source-grep guards', () => {
+  it('_posTier2 delegates prev_mv to positionPrevMv(p), not a locally re-derived ternary', () => {
+    const start = portfolioStoreSrc.indexOf('const _posTier2 = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('const _posTier3', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const prev_mv = positionPrevMv\(p\);/);
+  });
+
+  it('_holdTier2 delegates day_pnl to holdingDayPnl(h) and prev_mv to holdingPrevMv(h)', () => {
+    const start = portfolioStoreSrc.indexOf('const _holdTier2 = $derived(');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('const _holdTier3', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const prev_mv = holdingPrevMv\(h\);/);
+    expect(body).toMatch(/const day_pnl = holdingDayPnl\(h\);/);
+  });
+
+  it('_fundsAgg delegates live_cash to liveCashOf(f) and utilPct to fundsRowUtilPct(f)', () => {
+    const start = portfolioStoreSrc.indexOf('const _fundsAgg = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const live_cash\s*=\s*liveCashOf\(f\);/);
+    expect(body).toMatch(/const utilPct\s*=\s*fundsRowUtilPct\(f\);/);
+  });
+
+  it('_longOptionsCashPaidByAccount classifies via isOptionSymbol(sym), never a bare endsWith', () => {
+    const start = portfolioStoreSrc.indexOf('const _longOptionsCashPaidByAccount = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/isOptionSymbol\(sym\)/);
+    expect(body).not.toMatch(/endsWith\('CE'\)/);
+  });
+
+  it('_liveHoldingsValue sums from _liveHoldingsValueByAccount (map-feeds-scalar)', () => {
+    const start = portfolioStoreSrc.indexOf('const _liveHoldingsValue = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const by = _liveHoldingsValueByAccount;/);
+  });
+
+  it('_prevMvByAccount exists and uses positionPrevMv(p)', () => {
+    const start = portfolioStoreSrc.indexOf('const _prevMvByAccount = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const pmv = positionPrevMv\(p\);/);
+  });
+
+  it('portfolioAggregates exposes liveHoldingsValueByAccount, longOptionsCashPaidByAccount, prevMvByAccount', () => {
+    const exportStart = portfolioStoreSrc.indexOf('export const portfolioAggregates = {');
+    expect(exportStart).toBeGreaterThan(0);
+    const exportEnd = portfolioStoreSrc.indexOf('\n};', exportStart);
+    const exportBody = portfolioStoreSrc.slice(exportStart, exportEnd);
+    expect(exportBody).toMatch(/get liveHoldingsValueByAccount\(\)\s*\{\s*return _liveHoldingsValueByAccount;\s*\}/);
+    expect(exportBody).toMatch(/get longOptionsCashPaidByAccount\(\)\s*\{\s*return _longOptionsCashPaidByAccount;\s*\}/);
+    expect(exportBody).toMatch(/get prevMvByAccount\(\)\s*\{\s*return _prevMvByAccount;\s*\}/);
   });
 });

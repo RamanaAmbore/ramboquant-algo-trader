@@ -49,7 +49,7 @@
   } from '$lib/data/indexConstituents';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
-  import { baseDayPnlForPosition } from '$lib/data/nav';
+  import { baseDayPnlForPosition, dayChangePct, positionPrevMv, holdingPrevMv } from '$lib/data/nav';
   import { NUMERIC_HDR, agNumFmt, agAggFmt, agPctFmt, agDirCell, mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
 
   // ag-Grid module registration — idempotent across re-mounts.
@@ -138,15 +138,26 @@
     }
     return any ? dayPnl : null;
   });
+  // 2026-12 Wave 2 Fix 7: Σ `positionPrevMv(p)`/`holdingPrevMv(h)` (nav.js)
+  // — the SAME prev-market-value formulas portfolioStore.svelte.js's own
+  // `_posTier2`/`_holdTier2` use — instead of `Σ|avg×qty| + Σinv_val`
+  // (a cost-basis denominator, not a prior-market-value one). Every
+  // other Day % in the app divides by prev market value via
+  // `dayChangePct()`; this hero stat was the one exception. Kept the
+  // variable name (`_startingNav`) to minimise diff — it is no longer
+  // "starting NAV"/cost-basis in meaning, it is prev market value.
   const _startingNav = $derived.by(() => {
-    let invVal = 0;
+    let prevMv = 0;
+    let any = false;
     for (const p of _accountFilter(_positions, _eqAccounts)) {
-      invVal += Math.abs(Number(p.average_price) * Number(p.quantity)) || 0;
+      const v = positionPrevMv(p);
+      if (v != null) { prevMv += v; any = true; }
     }
     for (const h of _accountFilter(_holdings, _eqAccounts)) {
-      invVal += Number(h.inv_val ?? 0);
+      const v = holdingPrevMv(h);
+      if (v != null) { prevMv += v; any = true; }
     }
-    return invVal > 0 ? invVal : null;
+    return any ? prevMv : null;
   });
   let _niftyDayPct  = $state(/** @type {number|null} */ (null));
   let _firesToday   = $state(0);
@@ -212,8 +223,7 @@
     _holdingsRaw.filter(r => _matchStrategySym(r?.tradingsymbol || r?.symbol))
   );
   // Full funds rows (for the Capital-card Funds table). Sourced from
-  // _fundsRaw (bridged via $effect above). Kept separate from _margins
-  // (gauge input) so the table can show cash + collateral + net etc.
+  // _fundsRaw (bridged via $effect above).
   const _funds = $derived(_fundsRaw);
 
   // Equity card stacks Positions Summary on top and Holdings
@@ -493,6 +503,29 @@
     }
     for (const row of Object.values(byAcct)) {
       row.day_pnl = holdingsDayPnlStore.byAccount[row.account] ?? 0;
+      // 2026-12 Wave 2 Fix 5: prefer the store's own live-tick lifetime
+      // P&L (portfolioAggregates.liveHoldingsTotalByAccount — the SAME
+      // (liveHold−avg)×qty figure feeding the NavStrip H pill) over the
+      // raw, un-ticked `Σ r.pnl` accumulated above — otherwise this
+      // summary table could show a different number than the pill
+      // between polls.
+      //
+      // Strategy-filter guard (advisor-caught): `liveHoldingsTotalByAccount`
+      // is a WHOLE-ACCOUNT map — it is never narrowed by `$selectedStrategyId`
+      // the way `_holdings` (and therefore this row's own `inv_val`/`cur_val`
+      // above) already is. Applying it while a strategy filter is active
+      // would silently swap in the account's FULL holdings P&L on a row
+      // whose other fields stay strategy-scoped — a real mismatch, not a
+      // cosmetic one (it would also distort pnl_percentage = pnl/inv_val).
+      // Only override in the identity case (no strategy filter narrowing
+      // the set), matching the day_pnl override's own documented identity
+      // precondition ("With `selectedStrategyId == null` the derivations
+      // below are identity"). The pre-existing `day_pnl` override one line
+      // above has this SAME unscoped gap — not fixed here (out of this
+      // fix's scope), flagged for a future pass.
+      if ($selectedStrategyId == null) {
+        row.pnl = portfolioAggregates.liveHoldingsTotalByAccount?.[String(row.account).toUpperCase()] ?? row.pnl;
+      }
     }
     const rows = Object.values(byAcct);
     return sortAccountsBy(rows.map(r => r.account), _orderMap)
@@ -601,30 +634,16 @@
     _liveTailPoint ? [..._equityPoints, _liveTailPoint] : _equityPoints
   );
 
-  // ── Row 1: Margin utilisation gauges ──────────────────────────────
-  // Derived from _funds (which itself derives from fundsStore) so the
-  // gauge rows always stay in sync with the Capital-card Funds table
-  // without an extra fetch.
-  /**
-   * @type {{ account: string, used: number, avail: number, util_pct: number }[]}
-   */
-  const _margins = $derived(_funds.map(r => {
-    const used  = Number(r.used_margin) || 0;
-    const avail = Number(r.avail_margin ?? r.available_margin) || 0;
-    const total = used + avail;
-    return {
-      account: String(r.account),
-      used,
-      avail,
-      util_pct: total > 0 ? used / total : 0,
-    };
-  }));
-
   // ── Derived hero values ────────────────────────────────────────────
+  // 2026-12 Wave 2 Fix 7: `dayChangePct()` — the one SSOT Day % helper
+  // every other Day % in the app already uses — against `_startingNav`'s
+  // now-prev-market-value meaning (see that derived's own comment).
+  // Explicit `_todayPnl != null` guard: `dayChangePct()` only guards its
+  // DENOMINATOR against a non-positive value, not a null numerator
+  // (`Number(null)` is `0`, a finite number) — without this guard a
+  // genuinely-unknown `_todayPnl` would render "0%" instead of "—".
   const _todayPct = $derived(
-    (_todayPnl != null && _startingNav != null && _startingNav !== 0)
-      ? (_todayPnl / _startingNav) * 100
-      : null
+    _todayPnl != null ? dayChangePct(_todayPnl, _startingNav) : null
   );
 
   const _vsNifty = $derived(
@@ -1272,7 +1291,7 @@
       // Positions + holdings are kept fresh by the book poller (5s cadence).
       // _positionsRaw / _holdingsRaw are $derived from positionsStore /
       // holdingsStore so they update reactively — no load() call needed here.
-      // funds also flows through fundsStore; _funds + _margins are $derived.
+      // funds also flows through fundsStore; _funds is $derived.
       const [events] = await Promise.all([
         fetchRecentAgentEvents(100).catch(() => []),
       ]);

@@ -110,6 +110,7 @@
   import InfoHint from '$lib/InfoHint.svelte';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
+  import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
   import {
@@ -2437,14 +2438,40 @@
   // (no `columns` filter) since money columns span many column ids
   // across these 6 grids and a currency switch is a rare, deliberate
   // action — not a per-tick hot path.
+  //
+  // 2026-12 Wave 2 Fix 1 (perf regression): a bare `refreshCells({force:
+  // true})` call invokes every visible cell's valueGetter/valueFormatter
+  // SYNCHRONOUSLY as part of this same call, and those formatters read
+  // several unrelated per-tick $state values (live LTP snapshot state,
+  // flash-class Sets, etc.). Without `untrack()`, Svelte registered those
+  // reads as dependencies of THIS effect too, so it re-fired on every
+  // live tick (several times a second) instead of only on a genuine
+  // currency switch — force-refreshing every column on every grid at
+  // tick cadence. Same `untrack()` pattern already used a few lines
+  // above (`untrack(() => gridLose.setGridOption(...))`).
+  //
+  // Visibility is read OUTSIDE untrack() so it stays a tracked dependency
+  // alongside currencyStore.version — a hidden grid is skipped (never
+  // force-refreshed while off-screen), but the effect also re-fires the
+  // instant a grid becomes visible again (tab switch), so a grid that
+  // was hidden during the currency switch still repaints with the
+  // correct currency once shown, rather than staying stale forever.
   $effect(() => {
     currencyStore.version;
-    if (gridPinnedReady    && gridPinned)    gridPinned.refreshCells({ force: true });
-    if (gridWatchReady     && gridWatch)     gridWatch.refreshCells({ force: true });
-    if (gridPositionsReady && gridPositions) gridPositions.refreshCells({ force: true });
-    if (gridHoldingsReady  && gridHoldings)  gridHoldings.refreshCells({ force: true });
-    if (gridWinReady       && gridWin)       gridWin.refreshCells({ force: true });
-    if (gridLoseReady      && gridLose)      gridLose.refreshCells({ force: true });
+    const _pinnedVisible = topTab === 'pinned';
+    const _watchVisible  = typeof topTab === 'number';
+    const _posVisible    = showPositions;
+    const _holdVisible   = showHoldings;
+    const _winVisible    = showWinners;
+    const _loseVisible   = showLosers;
+    untrack(() => {
+      if (gridPinnedReady    && gridPinned    && _pinnedVisible) gridPinned.refreshCells({ force: true });
+      if (gridWatchReady     && gridWatch     && _watchVisible)  gridWatch.refreshCells({ force: true });
+      if (gridPositionsReady && gridPositions && _posVisible)    gridPositions.refreshCells({ force: true });
+      if (gridHoldingsReady  && gridHoldings  && _holdVisible)   gridHoldings.refreshCells({ force: true });
+      if (gridWinReady       && gridWin       && _winVisible)    gridWin.refreshCells({ force: true });
+      if (gridLoseReady      && gridLose      && _loseVisible)   gridLose.refreshCells({ force: true });
+    });
   });
 
   // Refresh both the LTP column and sparkline tail whenever the SSE
@@ -2613,11 +2640,20 @@
         return _includesPosAcct(r.account);
       })
       .map(r => {
-        const day_pnl = positionsDayPnlStore.byAccount[String(r.account).toUpperCase()] ?? 0;
-        // Carry the per-account |close × qty| sum through so the
-        // filtered-subset synthesised TOTAL can derive a proper
-        // Day % (Σday_pnl / Σday_prev_val × 100).
-        const day_prev_val = Number(r.day_prev_val) || 0;
+        const acctKey = String(r.account).toUpperCase();
+        const day_pnl = positionsDayPnlStore.byAccount[acctKey] ?? 0;
+        // Carry the per-account prev_mv through so the filtered-subset
+        // synthesised TOTAL can derive a proper Day % (Σday_pnl /
+        // Σday_prev_val × 100).
+        //
+        // 2026-12 Wave 2 Fix 6: sourced from `portfolioAggregates.prevMvByAccount`
+        // (portfolioStore.svelte.js's own `positionPrevMv()` formula) instead
+        // of the backend's own `r.day_prev_val` — `day_pnl` above is ALREADY
+        // re-sourced from the store (positionsDayPnlStore), so dividing it by
+        // a DIFFERENT, backend-derived denominator risked a mismatch whenever
+        // the two conventions disagreed on an edge case (e.g. a brand-new
+        // intraday position with no prior-session close).
+        const day_prev_val = portfolioAggregates.prevMvByAccount?.[acctKey] ?? 0;
         return {
           account: r.account,
           day_pnl,
@@ -2740,37 +2776,20 @@
     holdingsSummaryGrid.setGridOption('pinnedBottomRowData', holdingsSummaryTotal);
   });
 
-  // Per-account cash debited on currently-held long options — same
-  // derivation the strip uses, but bucketed by account. For each long
-  // CE/PE position row:
-  //   num_lots = quantity / lot_size
-  //   cash    = average_price × lot_size × num_lots
-  // (mathematically equivalent to avg × qty, but explicit so the
-  // formula matches the operator's mental model and stays correct
-  // for any adapter that surfaces qty in lots).
-  const longOptCashByAccount = $derived.by(() => {
-    /** @type {Record<string, number>} */
-    const m = {};
-    let total = 0;
-    for (const p of positions) {
-      const sym = String(p?.tradingsymbol || '').toUpperCase();
-      if (!(sym.endsWith('CE') || sym.endsWith('PE'))) continue;
-      const rawQty = Number(p?.quantity) || 0;
-      if (rawQty <= 0) continue;
-      const qty = Math.abs(rawQty);
-      const avg = Number(p?.average_price) || 0;
-      const inst    = getInstrument?.(sym);
-      const lotSize = Number(inst?.ls) || 0;
-      const v = lotSize > 0
-        ? avg * lotSize * (qty / lotSize)
-        : avg * qty;  // fallback when instruments cache cold
-      const a = String(p?.account || '');
-      if (a) m[a] = (m[a] || 0) + v;
-      total += v;
-    }
-    m.TOTAL = total;
-    return m;
-  });
+  // Per-account cash debited on currently-held long options.
+  //
+  // 2026-12 Wave 2 Fix 3: reads `portfolioAggregates.longOptionsCashPaidByAccount`
+  // (portfolioStore.svelte.js) instead of re-deriving from `positions`
+  // locally — this file's own copy used a bare `endsWith('CE')||endsWith
+  // ('PE')` check with no digit anchor, so a plain equity ticker ending
+  // in those letters (confirmed real example: PRINCEPIPE) was
+  // misclassified as option premium. The store's version uses the
+  // shared, digit-anchored `isOptionSymbol` classifier. Keyed UPPERCASE
+  // (the store's convention) plus a `TOTAL` key, matching the shape this
+  // derived used to build locally.
+  const longOptCashByAccount = $derived.by(() => (
+    portfolioAggregates.longOptionsCashPaidByAccount ?? {}
+  ));
 
   const scopedFunds = $derived.by(() => {
     // Funds isn't owned by either Positions or Holdings — scope by
@@ -2781,7 +2800,7 @@
     // can pick it up without poking back into the positions array.
     return list.map(r => ({
       ...r,
-      _long_opt_cash: longOptCashByAccount[String(r.account || '')] || 0,
+      _long_opt_cash: longOptCashByAccount[String(r.account || '').toUpperCase()] || 0,
     }));
   });
 
@@ -4754,8 +4773,17 @@
       if (r.src?.h) {
         hDayPnl += Number(r.day_pnl) || 0;
         hPnl    += Number(r.pnl)     || 0;
-        // Cur Val: qty_hold × ltp
-        const cv = (Number(r.qty_hold) || 0) * (Number(r.ltp) || 0);
+        // Cur Val: qty_hold × ltp, falling back to the merged row's own
+        // broker cur_val accumulator (pulseUnified.js's `_cur_val_fallback`,
+        // Σ r.cur_val across every leg merged into this row) when `r.ltp`
+        // hasn't resolved yet. 2026-12 Wave 2 Fix 4: was a bare
+        // `qty_hold × (ltp || 0)` with no fallback at all, silently
+        // contributing 0 for a row with no live LTP yet.
+        const heldQty = Number(r.qty_hold) || 0;
+        const ltp     = Number(r.ltp) || 0;
+        const cv = (ltp > 0 && heldQty !== 0)
+          ? heldQty * ltp
+          : Number(r._cur_val_fallback || 0);
         hCurVal += cv;
         hCount++;
       }

@@ -970,7 +970,18 @@ test.describe('Payoff chart — Model P&L double-count regression (2026-12-04 fi
     const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: T, openPnl: P });
 
     const markText = await overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Mark P&L' }) }).locator('.ps-v').textContent();
-    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Model P&L' }) });
+    // Exclude the NEW "Day Model P&L" row — 2026-12 Wave 2 Fix 10(a) added
+    // it to this same overlay (a different concept — the portfolio-wide
+    // frozen-vol model Day P&L move, not this chart's own theoretical
+    // today-curve valuation). A bare `hasText: 'Model P&L'` substring
+    // match would ALSO match that new row's "Day Model P&L" text, since
+    // "Model P&L" is a contiguous substring of it; an exact `.ps-k` text
+    // anchor doesn't work either, since the element's real textContent
+    // carries extra trailing content from its nested InfoHint. Filtering
+    // out any row whose text also contains "Day Model P&L" is robust to
+    // both.
+    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Model P&L' }) })
+      .filter({ hasNotText: 'Day Model P&L' });
     await expect(modelRow).toBeVisible({ timeout: 10_000 });
     const modelText = await modelRow.locator('.ps-v').textContent();
 

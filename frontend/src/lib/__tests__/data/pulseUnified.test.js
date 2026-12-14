@@ -260,10 +260,14 @@ describe('mergeHoldingRows — holdClose guard', () => {
     expect(result.day_pnl).toBe(600);
   });
 
-  it('holdClose = holdAvg: uses dcv (Guard 2 — lifetime vs day P&L)', () => {
+  it('holdClose = holdAvg is NOT special-cased (2026-12 Wave 2 Fix 2) — uses the real (ltp-close)×qty formula', () => {
     const byKey = {};
-    // average_price: 2500, prev_close: 2500 (same)
-    // Guard 2 fires → uses dcv, not lifetime formula
+    // average_price: 2500, prev_close: 2500 (coincidental equality) —
+    // must NOT trigger a "this is lifetime P&L, fall back to dcv"
+    // special case. The former "Guard 2" is REMOVED: `holdingDayPnl()`
+    // (nav.js), the canonical formula shared with portfolioStore's
+    // `_holdTier2` (the real NavStrip H:1 SSOT), never had this guard —
+    // pulseUnified's own copy was the divergent one.
     const holdingRow = makeHoldingRow({
       average_price: 2500,
       prev_close: 2500,
@@ -277,8 +281,8 @@ describe('mergeHoldingRows — holdClose guard', () => {
 
     const result = byKey['TCS__hold'];
     expect(result).toBeDefined();
-    // holdClose = 2500 = holdAvg → Guard 2 fires → uses dcv = 450
-    expect(result.day_pnl).toBe(450);
+    // (2700 - 2500) * 100 = 20000 — the formula fires despite close===avg.
+    expect(result.day_pnl).toBe(20000);
   });
 
   it('quantity = 0 (closed holding): day_pnl still uses proper formula', () => {

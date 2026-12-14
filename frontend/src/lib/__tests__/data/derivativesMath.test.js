@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { annotateOptionCandidates, computeExpiryBands, rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
+import { annotateOptionCandidates, computeExpiryBands, rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
 import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -937,6 +937,50 @@ describe('isFOSymbol', () => {
   it('is case-insensitive', () => {
     expect(isFOSymbol('niftym24sepfut')).toBe(true);
     expect(isFOSymbol('nifty25sep24000ce')).toBe(true);
+  });
+});
+
+// ============================================================================
+// isOptionSymbol — options-only classifier, digit-anchored (2026-12 Wave 2
+// Fix 3). Unlike isFOSymbol, deliberately excludes the FUT branch — a
+// long-option-premium-paid computation must never count a held future's
+// own notional as option premium.
+// ============================================================================
+
+describe('isOptionSymbol', () => {
+  it('matches real option symbols (digit immediately before CE/PE)', () => {
+    expect(isOptionSymbol('NIFTY25SEP24000CE')).toBe(true);
+    expect(isOptionSymbol('NIFTY2592324000PE')).toBe(true);
+    expect(isOptionSymbol('SENSEX2591281000CE')).toBe(true);
+  });
+
+  it('rejects a future, unlike isFOSymbol — this is the whole point of the new classifier', () => {
+    expect(isOptionSymbol('GOLDM24SEPFUT')).toBe(false);
+    expect(isOptionSymbol('CRUDEOIL25OCTFUT')).toBe(false);
+    expect(isFOSymbol('GOLDM24SEPFUT')).toBe(true); // isFOSymbol still matches it
+  });
+
+  it('rejects "PRINCEPIPE" — a confirmed real equity ticker ending in the letters CE, with no digit anchor before it', () => {
+    expect(isOptionSymbol('PRINCEPIPE')).toBe(false);
+  });
+
+  it('rejects "ACE" — a real NSE equity ending in the letters CE', () => {
+    expect(isOptionSymbol('ACE')).toBe(false);
+  });
+
+  it('rejects other plain equity symbols', () => {
+    expect(isOptionSymbol('RELIANCE')).toBe(false);
+    expect(isOptionSymbol('TCS')).toBe(false);
+  });
+
+  it('rejects null/undefined/empty input', () => {
+    expect(isOptionSymbol(null)).toBe(false);
+    expect(isOptionSymbol(undefined)).toBe(false);
+    expect(isOptionSymbol('')).toBe(false);
+  });
+
+  it('is case-insensitive', () => {
+    expect(isOptionSymbol('nifty25sep24000ce')).toBe(true);
   });
 });
 

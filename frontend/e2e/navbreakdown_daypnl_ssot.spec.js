@@ -315,8 +315,15 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
   test('the stale "no per-account breakdown available" framing is gone from the P-slot caption', () => {
     const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
     expect(source).not.toMatch(/no per-account breakdown available/);
-    expect(source).not.toMatch(/portfolioAggregates\.modelDayPnl/);
-    // The now-unused import must be gone too (would otherwise be dead code).
-    expect(source).not.toMatch(/import\s*\{\s*portfolioAggregates\s*\}/);
+    // The P-slot caption must never read the FIRM-WIDE-only
+    // portfolioAggregates.modelDayPnl scalar directly — model_day_pnl is
+    // now a per-row field, summed via modelDayPnlContribution per the
+    // tests above. This stays true even though `portfolioAggregates`
+    // IS imported again as of 2026-12 Wave 2 Fix 4/5 (for the
+    // liveHoldingsValueByAccount / liveHoldingsTotalByAccount per-account
+    // maps, a genuinely different, legitimate use — see
+    // navstrip_breakdown_cross_surface_ssot.spec.js) — that reimport does
+    // not reopen THIS specific stale-caption regression.
+    expect(source).not.toMatch(/portfolioAggregates\.modelDayPnl\b/);
   });
 });

@@ -29,7 +29,7 @@
   import { formatSymbol, decomposeSymbol } from '$lib/data/decomposeSymbol';
   import { instrumentsCacheVersion } from '$lib/data/instruments';
   import { rootOfLabel } from '$lib/data/rootOf.js';
-  import { navTotalRow, aggregateDayPnlForPositions, baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
+  import { navTotalRow, aggregateDayPnlForPositions, baseDayPnlForPosition, dayChangePct, positionPrevMv } from '$lib/data/nav';
   import { applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { groupPropFor } from '$lib/data/pulseDetached.svelte.js';
   import { isSymbolInWatchlist } from '$lib/data/watchlistContextActions.js';
@@ -237,14 +237,28 @@
   // immediately above. No `columns` filter — money columns span many
   // column ids across these grids and a currency switch is a rare,
   // deliberate action, not a per-tick hot path.
+  // 2026-12 Wave 2 Fix 1 (perf regression): wrap the refreshCells calls in
+  // untrack() so currencyStore.version remains the ONLY tracked dependency
+  // of this effect. refreshCells({force:true}) synchronously invokes every
+  // visible cell's valueGetter/valueFormatter, several of which read
+  // unrelated per-tick $state (live LTP snapshot, flash-class Sets, etc.) —
+  // without untrack(), Svelte registered those reads as dependencies of
+  // THIS effect too, so it re-fired on every live tick instead of only on
+  // a genuine currency switch, force-refreshing every column on every grid
+  // at tick cadence. No visibility gate here (unlike MarketPulse.svelte's
+  // sibling fix): every grid on this page is "always in the DOM — no
+  // {#if}" (see the grid-teardown comment elsewhere in this file), so
+  // there is no hidden-tab case to skip.
   $effect(() => {
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     currencyStore.version;
-    for (const g of [holdingsAllGrid, positionsAllGrid,
-                     holdingsSummaryGrid, positionsSummaryGrid,
-                     fundsGrid, navGrid, histPnlGrid]) {
-      if (g) try { g.refreshCells({ force: true }); } catch (_) { /* grid not ready */ }
-    }
+    untrack(() => {
+      for (const g of [holdingsAllGrid, positionsAllGrid,
+                       holdingsSummaryGrid, positionsSummaryGrid,
+                       fundsGrid, navGrid, histPnlGrid]) {
+        if (g) try { g.refreshCells({ force: true }); } catch (_) { /* grid not ready */ }
+      }
+    });
   });
 
   async function openOrderTicket(row, source) {
@@ -831,11 +845,16 @@
   // Positions summary — Account leads (operator: "in summary keep the
   // account number as the first column").
   // Pinned via pinColumnsThrough() — see holdingsSummaryCols' own comment above for why.
+  // Header "Day P&L" -> "Market P&L" (2026-12 Wave 2 Fix 10(b)) — matches
+  // the already-renamed MarketPulse Positions-summary grid and NavStrip
+  // P:1 ("Market" -> "Model" P&L -> P&L -> Expiry P&L order). Holdings
+  // keeps "Day P&L" by design (its own different formula) — see
+  // CLAUDE.md's 2026-12-08 NavStrip relabel entry.
   const positionsSummaryCols = pinColumnsThrough([
     // Width 65/minWidth 56 (2026-11-29 cross-grid width-consistency fix) —
     // matches every other Account column on this page. Was 76.
     { field: 'account',               headerName: 'Account', width: 65,  minWidth: 56, cellClass: acctFill, headerClass: acctFill, cellRenderer: acctCellRenderer, cellStyle: acctCellStyle },
-    { field: 'day_change_val',        headerName: 'Day P&L', width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_val',        headerName: 'Market P&L', width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'day_change_percentage', headerName: 'Chg %',   width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl',                   headerName: 'P&L',     width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
   ], 'account');
@@ -956,7 +975,9 @@
     // individual rows sum to the pinned TOTAL directly above/below them.
     // The pinned TOTAL row already carries its own precomputed day_change_val
     // (sum of per-row baseline diffs, not a lone-row diff) — pass it through.
-    { colId: 'day_change_val',       headerName: 'Day P&L',   width: 88, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
+    // Header "Day P&L" -> "Market P&L" (2026-12 Wave 2 Fix 10(b)) — see
+    // positionsSummaryCols' matching comment above.
+    { colId: 'day_change_val',       headerName: 'Market P&L',   width: 88, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
       valueGetter: (p) => (p.data?._isTotal || p.data?.tradingsymbol === 'TOTAL')
         ? p.data.day_change_val
         : baseDayPnlForPosition(p.data) },
@@ -1259,11 +1280,20 @@
     const total_day_change = aggregateDayPnlForPositions(rows);
     const total_cost_basis = rows.reduce(
       (s, r) => s + Math.abs(Number(r.average_price) || 0) * Math.abs(Number(r.quantity) || 0), 0);
-    // Algebraically equivalent: prev_val = cur_val − day_pnl.
-    // Avoids stale BHAV-copy close_price (which lags until next-day 08:00 IST).
-    const total_cur_val    = rows.reduce(
-      (s, r) => s + Math.abs(Number(r.last_price) || 0) * Math.abs(Number(r.quantity) || 0), 0);
-    const total_prev_val   = total_cur_val - total_day_change;
+    // 2026-12 Wave 2 Fix 6: Σ `positionPrevMv(r)` (nav.js) — the SAME
+    // per-row prev_mv formula (`prev_close × |qty|`, falling back to
+    // `avg_cost × |qty|` for a brand-new intraday position)
+    // portfolioStore.svelte.js's own `_posTier2` uses. Replaces the prior
+    // algebraic `total_cur_val − total_day_change` ("prev_val = cur_val
+    // − day_pnl"), which only held when no position's SIZE changed
+    // intraday; for a partial close/add it gave a different (wrong)
+    // denominator than the store's own per-row formula, a real
+    // divergence risk since `total_day_change` already comes from the
+    // store-matching `aggregateDayPnlForPositions` above. `total_cur_val`
+    // itself is now unused by this function — removed rather than left
+    // as dead code; `makeHoldingsTotals` (above) has its own, still-live
+    // `total_cur_val` local, unaffected by this.
+    const total_prev_val = rows.reduce((s, r) => s + (positionPrevMv(r) ?? 0), 0);
     return {
       account: '',
       tradingsymbol: 'TOTAL',

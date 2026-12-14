@@ -813,6 +813,36 @@ export function isFOSymbol(sym) {
   return _FO_SYMBOL_RE.test(String(sym || ''));
 }
 
+// Options only — a digit must sit immediately before the CE/PE suffix,
+// same requirement as `_FO_SYMBOL_RE`'s option branch above (and
+// `lotPairSplit.js`'s `_optTypeFallback`), but WITHOUT the FUT branch.
+// `isFOSymbol` is the wrong gate for an "is this a long OPTION premium"
+// classification (2026-12 Wave 2 Fix 3): it also matches a futures
+// contract's `\d{2}[A-Z]{3}FUT$` tail, so gating a premium-paid sum on
+// `isFOSymbol` alone would start counting a long future's own notional
+// as option premium — a new bug, not a fix, for any account holding a
+// long future. `/\d(CE|PE)$/i` requires the digit directly before the
+// suffix so a plain equity ticker ending in the literal "CE"/"PE"
+// (confirmed real example: PRINCEPIPE) is never misclassified either.
+const _OPTION_SYMBOL_RE = /\d(?:CE|PE)$/i;
+
+/**
+ * True only for a real option contract (CE/PE, digit-anchored) — never a
+ * future, and never a plain equity ticker that happens to end in the
+ * letters "CE"/"PE". The shared classifier for every "long option
+ * premium paid" computation in the app (NavStrip M/C pills via
+ * `portfolioStore.svelte.js`'s `_longOptionsCashPaid`, MarketPulse's
+ * funds-grid cash column, NavBreakdown's C-slot Total Cash) — see
+ * CLAUDE.md's Wave 2 Fix 3 entry for the three sites this replaced a
+ * bare, non-digit-anchored `endsWith('CE')||endsWith('PE')` check at.
+ *
+ * @param {string|null|undefined} sym
+ * @returns {boolean}
+ */
+export function isOptionSymbol(sym) {
+  return _OPTION_SYMBOL_RE.test(String(sym || ''));
+}
+
 /**
  * Legs-grid per-row lifetime P&L cell (2026-09 fix, revised). Row-own
  * fields ONLY for the common (non-residual) case — NEVER
