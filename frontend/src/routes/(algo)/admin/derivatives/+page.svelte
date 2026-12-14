@@ -45,7 +45,8 @@
     findNearestFuture, hasFNO,
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
-  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract } from '$lib/data/resolveUnderlying';
+  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState } from '$lib/data/resolveUnderlying';
+  import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { expiryPnl, expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { decomposeSymbol, formatSymbol } from '$lib/data/decomposeSymbol';
@@ -5892,6 +5893,70 @@
     return _payoffSnapshotByRoot[selectedUnderlying] ?? null;
   });
 
+  // Fix 1 (2026-12-14) — the Payoff chart's three-state spot display.
+  // `payoffSpot` silently resolves to `undefined` whenever the strategy
+  // fetch for THIS underlying is stale/never-succeeded or has genuinely
+  // failed, and OptionsPayoff.svelte used to just hide the SPOT row with
+  // no indication of which of those it was. `resolvePayoffSpotState()`
+  // (resolveUnderlying.js) is the pure resolver; this page only supplies
+  // the signals it already tracks for `loadStrategy()`. See that
+  // function's own docstring for the error-outranks-loading precedence
+  // and why `_strategyInFlight` is deliberately NOT one of the inputs
+  // (it would flicker the state on every routine 5s refetch).
+  const _payoffSpotState = $derived(resolvePayoffSpotState({
+    spot: payoffSpot,
+    stratFails: _stratFails,
+    hasStrategy: !!strategy,
+    strategyStale: _strategyStale,
+  }));
+
+  // Fix 3 (2026-12-14) — the per-symbol live tick currently backing
+  // `payoffSpot`'s value, for the chart's own stale-tick indicator. Only
+  // the page knows which tier produced `payoffSpot` (the anchor contract,
+  // or the underlying's own resolved display symbol) — OptionsPayoff.svelte
+  // only renders the resulting boolean. Mirrors `payoffSpot`'s own
+  // anchor-first resolution order so the watched symbol always matches
+  // whichever tick the displayed value actually came from; it does NOT
+  // need to handle the `strategy.spot`-fallback case (a plain number with
+  // no tick behind it) specially — that symbol's own `ltp_ts` is simply
+  // whatever (possibly stale, possibly absent) tick last touched it, and
+  // `isTimestampStale()` below treats an absent/zero timestamp as "not
+  // stale" (nothing to judge), which is the correct "no claim to make"
+  // outcome for that case.
+  const _payoffSpotWatchSymbol = $derived.by(() => {
+    const stratUnd = String(strategy?.underlying || '').toUpperCase();
+    if (stratUnd && stratUnd === selectedUnderlying) {
+      const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
+      if (anchor) return anchor;
+    }
+    return resolveDisplayUnderlyingTs(selectedUnderlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture);
+  });
+
+  // 5s wall-clock poll (mirrors tickStaleness.svelte.js's own cadence) —
+  // `liveSnap()`'s reactive trigger (`snapTick`) only advances on a NEW
+  // tick, so a genuinely dead feed would otherwise freeze this derived's
+  // computed "age" at whatever it was when the last tick arrived instead
+  // of letting it keep growing. A plain wall-clock re-check is the only
+  // way to detect "nothing has arrived in a while."
+  let _staleCheckNow = $state(Date.now());
+  /** @type {(() => void) | null} */
+  let _staleCheckTeardown = null;
+  onMount(() => {
+    _staleCheckTeardown = visibleInterval(() => { _staleCheckNow = Date.now(); }, 5_000);
+  });
+  onDestroy(() => { _staleCheckTeardown?.(); });
+
+  const _payoffSpotStale = $derived.by(() => {
+    if (payoffSpot == null) return false; // Fix 1's states own this case
+    // Same "hide while closed" gate tickStaleness.svelte.js uses — a
+    // genuinely idle overnight/weekend feed is not a staleness DEFECT,
+    // and badging it as one every night would be a real UX regression.
+    if (!(isNseOpen() || isMcxOpen())) return false;
+    void _staleCheckNow; // tracked dependency — see the poll above
+    const ts = liveSnap(_payoffSpotWatchSymbol)?.ltp_ts;
+    return isTimestampStale(ts, _staleCheckNow);
+  });
+
   /** P2-A fix (2026-11-29 audit): a short, explicit marker whenever the
    *  Payoff chart's Mark/Exp P&L numbers are NOT priced off a fresh live
    *  fetch for the CURRENT root — mirrors this app's own "last-known-good
@@ -6289,6 +6354,16 @@
       separate, operator-visible marker for a degraded `spot_source`.
     -->
     <div class="card-body">
+      <!-- Fix 1 follow-up (2026-12-14), re: the `legCount` prop just
+           below: the cold-start fallback used to be `_equityLegs.length`
+           alone, dropping every F&O leg (`legs`) from the count. A root
+           with only F&O legs selected and no cached/current strategy
+           therefore read legCount===0 and hit the "Pick legs to see
+           payoff." empty-state — the wrong message when legs genuinely
+           ARE selected and it's only the SPOT that hasn't resolved yet
+           (see `spotState` below). Mirrors the shape `_payoffSnapshot.
+           legCount` already uses once payoffDisplay IS current:
+           `(strategy?.legs?.length ?? 0) + _equityLegs.length`. -->
       <OptionsPayoff
         payoff={payoffDisplay ? payoffDisplay.payoff : (_clientPayoffStub ?? [])}
         spot={payoffSpot}
@@ -6299,7 +6374,7 @@
         spanPct={payoffDisplay?.spanPct}
         dte={payoffDisplay?.dte}
         ivProxy={payoffDisplay?.ivProxy}
-        legCount={payoffDisplay ? payoffDisplay.legCount : _equityLegs.length}
+        legCount={payoffDisplay ? payoffDisplay.legCount : (legs.length + _equityLegs.length)}
         multiExpiry={payoffDisplay?.multiExpiry ?? false}
         realizedPnl={payoffDisplay?.realizedPnl ?? 0}
         expiryPnlOffset={payoffDisplay?.expiryPnlOffset ?? 0}
@@ -6324,6 +6399,8 @@
         legSignature={_legSignature}
         asOfDays={_asOfDays}
         onAsOfDaysChange={_onPayoffAsOfDaysChange}
+        spotState={_payoffSpotState}
+        spotStale={_payoffSpotStale}
         height={320} />
     </div>
   </div>

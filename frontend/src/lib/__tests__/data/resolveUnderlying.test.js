@@ -30,6 +30,7 @@ import {
   resolveAnchorContractSpot,
   pickHeldAnchorContract,
   resolveDisplayUnderlyingTs,
+  resolvePayoffSpotState,
 } from '$lib/data/resolveUnderlying.js';
 import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
 import { seedRootMap } from '$lib/data/rootOf.js';
@@ -697,6 +698,73 @@ describe('resolveUnderlyingSpotTriple — shared LTP/Chg%/P.Close derivation for
     });
     expect(r.exchange).toBe('NSE');
   });
+
+  // ── 2026-12-14 fix (Fix 2) — `ltp`/`close` must never fall back to the
+  // front-month batchQuote cache while `resolvedTs`/`exchange` already name
+  // a real, DIFFERENT anchor contract. Sibling of the 2026-12-11 `exchange`
+  // fix above — same bug class, one field over. ────────────────────────────
+  it('does not substitute the front-month batchQuote price when a held anchor exists but has no live tick yet (value/label mismatch)', () => {
+    const r = resolveUnderlyingSpotTriple('GOLD', {
+      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
+      holdings: [],
+      undLive: {}, // no live tick on the real anchor (GOLD26FEBFUT) yet
+      // Front-month batchQuote cache — a DIFFERENT contract's price. If
+      // this leaked through, the pill would show this number under the
+      // GOLD26FEBFUT label.
+      underlyingQuotes: { GOLD: { ltp: 999999, prev_close: 148000 } },
+      findNearestFuture: () => ({ s: 'GOLD26DECFUT', e: 'MCX', x: '2026-12-31' }),
+      decomposeSymbol,
+    });
+    expect(r.resolvedTs).toBe('GOLD26FEBFUT'); // label still names the real anchor
+    expect(r.ltp).toBeNull();                  // never the front-month's price
+    expect(r.close).toBeNull();
+    expect(r.pct).toBeNull();
+  });
+
+  it('once the anchor itself has a live tick (undLive keyed by root, anchor-aware), that value is used — no change in behaviour', () => {
+    const r = resolveUnderlyingSpotTriple('GOLD', {
+      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
+      holdings: [],
+      // The caller's own `undLive[root]` entry is ALREADY anchor-aware
+      // (derivatives/+page.svelte's `_undLive` resolves it via
+      // `resolveDisplayUnderlyingTs` before writing this map) — once
+      // present, it is trusted exactly as before this fix.
+      undLive: { GOLD: { ltp: 150100, close: 148200 } },
+      underlyingQuotes: { GOLD: { ltp: 999999, prev_close: 999999 } },
+      findNearestFuture: () => ({ s: 'GOLD26DECFUT', e: 'MCX', x: '2026-12-31' }),
+      decomposeSymbol,
+    });
+    expect(r.resolvedTs).toBe('GOLD26FEBFUT');
+    expect(r.ltp).toBe(150100);
+    expect(r.close).toBe(148200);
+  });
+
+  it('still uses the underlyingQuotes (front-month batch) fallback for an unheld/browsing underlying — no anchor to disagree with', () => {
+    const r = resolveUnderlyingSpotTriple('CRUDEOIL', {
+      positions: [], holdings: [],
+      undLive: {},
+      underlyingQuotes: { CRUDEOIL: { ltp: 6500, prev_close: 6400 } },
+      findNearestFuture: () => ({ s: 'CRUDEOIL26JUNFUT', e: 'MCX', x: '2026-06-18' }),
+      decomposeSymbol,
+    });
+    expect(r.ltp).toBe(6500);
+    expect(r.close).toBe(6400);
+  });
+
+  it('omitting decomposeSymbol keeps the exact prior underlyingQuotes-fallback behaviour (backward compat — no heldAnchor computed at all)', () => {
+    const r = resolveUnderlyingSpotTriple('GOLD', {
+      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
+      holdings: [],
+      undLive: {},
+      underlyingQuotes: { GOLD: { ltp: 149999, prev_close: 148000 } },
+      findNearestFuture: () => ({ s: 'GOLD26DECFUT', e: 'MCX', x: '2026-12-31' }),
+      // decomposeSymbol intentionally omitted — heldAnchor can never be
+      // computed, so the pre-fix fallback path is unaffected.
+    });
+    expect(r.resolvedTs).toBe('GOLD26DECFUT');
+    expect(r.ltp).toBe(149999);
+    expect(r.close).toBe(148000);
+  });
 });
 
 // ============================================================================
@@ -777,5 +845,57 @@ describe('resolveAnchorContractSpot', () => {
   it('a zero/negative live tick is not usable — falls through to the fallback', () => {
     const v = resolveAnchorContractSpot('GOLD26FEBFUT', 149500, () => 0);
     expect(v).toBe(149500);
+  });
+});
+
+// ============================================================================
+// resolvePayoffSpotState (Fix 1, 2026-12-14) — the three-state resolver for
+// the Payoff chart's spot pill: 'ready' | 'loading' | 'error' | 'unavailable'.
+// ============================================================================
+
+describe('resolvePayoffSpotState', () => {
+  it('ready whenever spot is a real value, regardless of every other signal', () => {
+    expect(resolvePayoffSpotState({
+      spot: 149800, stratFails: 5, hasStrategy: false, strategyStale: true,
+    })).toBe('ready');
+  });
+
+  it('ready for spot === 0 (a real, if degenerate, numeric value — not null/undefined)', () => {
+    expect(resolvePayoffSpotState({
+      spot: 0, stratFails: 0, hasStrategy: true, strategyStale: false,
+    })).toBe('ready');
+  });
+
+  it('error outranks loading — a confirmed failure shows even while strategyStale is still true', () => {
+    expect(resolvePayoffSpotState({
+      spot: undefined, stratFails: 1, hasStrategy: false, strategyStale: false,
+    })).toBe('error');
+    expect(resolvePayoffSpotState({
+      spot: undefined, stratFails: 3, hasStrategy: true, strategyStale: true,
+    })).toBe('error');
+  });
+
+  it('loading when no strategy has ever loaded for this underlying yet, and no failure recorded', () => {
+    expect(resolvePayoffSpotState({
+      spot: undefined, stratFails: 0, hasStrategy: false, strategyStale: false,
+    })).toBe('loading');
+  });
+
+  it('loading while the current strategy belongs to a different (stale) underlying', () => {
+    expect(resolvePayoffSpotState({
+      spot: null, stratFails: 0, hasStrategy: true, strategyStale: true,
+    })).toBe('loading');
+  });
+
+  it('unavailable: a current, successful fetch for THIS underlying with no recorded failure, yet still no spot', () => {
+    expect(resolvePayoffSpotState({
+      spot: null, stratFails: 0, hasStrategy: true, strategyStale: false,
+    })).toBe('unavailable');
+  });
+
+  it('a missing stratFails is treated as 0 (defensive default, never throws)', () => {
+    expect(resolvePayoffSpotState({
+      spot: undefined, hasStrategy: true, strategyStale: false,
+    })).toBe('unavailable');
   });
 });

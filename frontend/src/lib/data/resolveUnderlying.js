@@ -229,8 +229,6 @@ export function resolveUnderlyingPrevClose(rows, resolvedTs, kiteClose) {
 export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, undLive, underlyingQuotes, findNearestFuture, decomposeSymbol }) {
   const _q = underlyingQuotes?.[underlying];
   const _live = undLive?.[underlying];
-  const ltp = _live ? _live.ltp : (_q ? Number(_q.ltp) : null);
-  const kiteClose = _live ? _live.close : (_q ? Number(_q.prev_close) : null);
   const resolved = resolveUnderlying(underlying, findNearestFuture);
   // 2026-12-01 anchor-consistency fix (operator: "whatever you show in
   // payoff layover for underlying price, show it in position legs of
@@ -263,6 +261,23 @@ export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, u
     ? pickHeldAnchorContract(underlying, [...(positions || []), ...(holdings || [])], decomposeSymbol)
     : null;
   const exchange = heldAnchor ? 'MCX' : (resolved?.exchange ?? '');
+  // 2026-12-14 fix (sibling of the 2026-12-11 `exchange` fix above) —
+  // `underlyingQuotes[underlying]` (`_q`) is ALWAYS a front-month batch
+  // quote, keyed by the bare root. When `heldAnchor` names a real anchor
+  // that DIFFERS from front-month (e.g. GOLD's Feb future anchoring a Dec
+  // option), `_q` is a DIFFERENT CONTRACT's price — falling back to it here
+  // while `resolvedTs`/`exchange` already name the anchor would show one
+  // contract's price under another contract's label (confirmed value/label
+  // mismatch — see this function's own Vitest suite). Only fall back to the
+  // front-month batch quote when there is no anchor to disagree with (an
+  // unheld/browsing-only underlying, where `resolvedTs` IS the front-month
+  // symbol `_q` was quoted for). When `heldAnchor` is set and `_live` (the
+  // caller's own anchor-aware live-tick map, e.g. `_undLive` in
+  // derivatives/+page.svelte) has nothing yet, `ltp`/`kiteClose` stay null —
+  // a genuine "no tick on the real anchor yet" state (loading/unavailable
+  // for the caller to surface), never a silent substitution.
+  const ltp = _live ? _live.ltp : (!heldAnchor && _q ? Number(_q.ltp) : null);
+  const kiteClose = _live ? _live.close : (!heldAnchor && _q ? Number(_q.prev_close) : null);
   const close = resolveUnderlyingPrevClose([...(positions || []), ...(holdings || [])], resolvedTs, kiteClose).value;
   const pct = (ltp != null && close != null && close > 0) ? ((ltp - close) / close) * 100 : null;
   return { ltp, close, pct, resolvedTs, exchange };
@@ -430,6 +445,59 @@ export function pickUnderlyingSpot(root, resolveTs, getSnap, quotes, findNearest
 export function buildUndLiveFallbackEntry(cachedLtp, cachedClose) {
   const c = Number(cachedClose);
   return { ltp: cachedLtp, close: (c > 0) ? c : null };
+}
+
+/**
+ * Resolve the Payoff chart's three-state spot display (Fix 1, 2026-12-14).
+ *
+ * `payoffSpot` (derivatives/+page.svelte) silently resolves to `undefined`
+ * whenever the backend's strategy analytics fetch is stale (underlying
+ * switch in flight), has failed, or genuinely has no spot for this
+ * underlying — and `OptionsPayoff.svelte`'s own `{#if spot != null}` guard
+ * then just hides the SPOT row with zero visual indication of WHY, making
+ * "still loading" and "fetch failed" and "genuinely unavailable" all look
+ * identical (a blank pill). This pure function is the single source for
+ * telling those three apart, given only the signals the caller
+ * (derivatives/+page.svelte) already tracks for the strategy fetch.
+ *
+ * Precedence — error outranks loading:
+ *   `spot != null`                        → 'ready'    (nothing to show)
+ *   `stratFails > 0`                      → 'error'    (a real, confirmed
+ *                                             failure — shown even while a
+ *                                             background retry is in
+ *                                             flight; a failed fetch right
+ *                                             after an underlying switch
+ *                                             otherwise leaves `strategyStale`
+ *                                             true forever, which would
+ *                                             show "loading" indefinitely)
+ *   `!hasStrategy || strategyStale`       → 'loading'  (a fetch for THIS
+ *                                             underlying has never
+ *                                             succeeded, or the last
+ *                                             successful one belongs to a
+ *                                             different underlying)
+ *   otherwise                             → 'unavailable' (fetch succeeded,
+ *                                             current for this underlying,
+ *                                             no error recorded — the
+ *                                             backend genuinely has nothing)
+ *
+ * Deliberately NOT keyed off an in-flight counter (e.g.
+ * `_strategyInFlight`) — the routine 5s periodic refetch, or a mocked
+ * always-failing endpoint's own retry, would otherwise flicker the state
+ * between 'loading'/'unavailable' or 'loading'/'error' on every cycle.
+ *
+ * @param {{
+ *   spot: number|null|undefined,
+ *   stratFails?: number,
+ *   hasStrategy: boolean,
+ *   strategyStale: boolean,
+ * }} args
+ * @returns {'ready'|'loading'|'error'|'unavailable'}
+ */
+export function resolvePayoffSpotState({ spot, stratFails, hasStrategy, strategyStale }) {
+  if (spot != null) return 'ready';
+  if ((stratFails ?? 0) > 0) return 'error';
+  if (!hasStrategy || strategyStale) return 'loading';
+  return 'unavailable';
 }
 
 // Mirrors the backend `derivatives.underlying_ltp_key` index map.

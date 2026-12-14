@@ -48,6 +48,8 @@
    *   expPnlCostBasis?: number|null,
    *   asOfDays?:    number|null,
    *   onAsOfDaysChange?: ((days: number|null) => void) | null,
+   *   spotState?:   'ready'|'loading'|'error'|'unavailable',
+   *   spotStale?:   boolean,
    * }} */
   let {
     payoff = [],
@@ -194,6 +196,26 @@
     // slider entirely, same "omit to hide" convention as the toggles.
     asOfDays = /** @type {number|null} */ (null),
     onAsOfDaysChange = /** @type {((days: number|null) => void) | null} */ (null),
+    // Three-state spot display (Fix 1, 2026-12-14) — the caller
+    // (derivatives/+page.svelte) is the only one who knows WHY `spot` is
+    // null: a strategy fetch still in flight/stale, a confirmed failure,
+    // or a successful fetch that genuinely has nothing for this
+    // underlying. `resolvePayoffSpotState()` (resolveUnderlying.js) is the
+    // pure resolver; this component only renders the result. Default
+    // 'ready' means "no information" — every existing caller that doesn't
+    // wire this prop keeps the EXACT prior behaviour (a null spot renders
+    // nothing, the pre-fix blank-pill case, which is also this prop's own
+    // 'unavailable' meaning).
+    spotState = /** @type {'ready'|'loading'|'error'|'unavailable'} */ ('ready'),
+    // Per-symbol tick staleness (Fix 3, 2026-12-14) — true when the live
+    // tick backing `spot` hasn't updated in at least
+    // symbolStoreArbitration.js's STALE_THRESHOLD_MS (75s), while the
+    // underlying's own segment is open. Only meaningful when `spot != null`
+    // (a resolved value actually backed by a real tick); the caller never
+    // sets this while the segment is closed or the spot came from a
+    // tick-less fallback (e.g. `strategy.spot`) — see the page's own
+    // `_payoffSpotStale` derived for the exact gating.
+    spotStale = false,
   } = $props();
 
   // Days until the anchor contract expires — used to decide whether
@@ -1229,8 +1251,31 @@
          a real spot price with at least one leg in flight. Suppresses
          the brief "fallback strike" flash for MCX commodities when
          the instruments cache is cold and the spot resolver falls
-         back to the strike. -->
+         back to the strike. Unchanged by Fix 1 below — this branch is
+         keyed off the pre-existing `loading` prop only, which the
+         caller only ever sets true during the genuine first-load window
+         (never during a routine underlying switch once anything has
+         loaded this session — see `spotState` for that case). -->
     <div class="payoff-empty">
+      Resolving spot…
+    </div>
+  {:else if !payoff.length && spotState === 'error'}
+    <!-- Fix 1 (2026-12-14) — a cold-start underlying (no cached curve to
+         fall back to yet) whose strategy fetch has genuinely failed must
+         not keep saying "Resolving spot…" forever; the backend retries
+         on its own 5s cadence, this is just telling the operator why
+         nothing has rendered yet. -->
+    <div class="payoff-empty payoff-empty-error" data-testid="payoff-spot-state-error">
+      Spot price unavailable — retrying automatically.
+    </div>
+  {:else if !payoff.length && spotState === 'loading'}
+    <!-- Fix 1 (2026-12-14) — same cold-start window as the `loading`
+         branch above, but for the case where the page's own curve-level
+         `loading` flag has already gone false this session (a strategy
+         loaded for SOME underlying earlier) while THIS underlying's own
+         first fetch is still in flight/stale. Without this the operator
+         sees the generic, inaccurate "No payoff data." below. -->
+    <div class="payoff-empty" data-testid="payoff-spot-state-loading">
       Resolving spot…
     </div>
   {:else if !payoff.length}
@@ -1277,7 +1322,28 @@
               ? `Spot anchor: ${spotAnchor.contract} (the strategy's actual anchor contract — matches the expiry of its legs, not necessarily the front month). True MCX spot isn't published. Cost-of-carry may differ from a front-month proxy by ₹50-200.`
               : 'Current spot price for the underlying — anchor for every other stat in this overlay'} />
           </span>
-          <span class={'ps-v ' + ltpDayClass(spotPct) + ' ' + _spotFlash.classOf('spot')}>{fmtSpot(spot)}</span>
+          <!-- `.ps-row` is `display: contents`, so its children become
+               DIRECT items of the `.payoff-stats` 2-column grid — a bare
+               3rd child here would shift every LATER row's cells by one
+               column. The stale badge is kept inside a single wrapper
+               span (still exactly 2 grid items: the `ps-k` label, this
+               wrapper) rather than as a sibling of the value span. -->
+          <span class="ps-v-wrap">
+            <span class={'ps-v ' + ltpDayClass(spotPct) + ' ' + _spotFlash.classOf('spot')}>{fmtSpot(spot)}</span>
+            {#if spotStale}
+              <!-- Fix 3 (2026-12-14) — the live tick backing this spot
+                   hasn't updated in STALE_THRESHOLD_MS
+                   (symbolStoreArbitration.js, 75s) while the underlying's
+                   own segment is open. Exact visual convention as
+                   RefreshButton.svelte's `.rf-tick-stale-badge` (TICKS
+                   STALE) — copied, not reinvented, per the shared
+                   staleness pattern this app already has. -->
+              <span class="payoff-spot-stale-badge" data-testid="payoff-spot-stale-badge"
+                    title="Live tick on this contract hasn't updated in 75s+ — spot price may be frozen">
+                STALE
+              </span>
+            {/if}
+          </span>
         </div>
         {#if spotPct != null}
           <div class="ps-row">
@@ -1293,6 +1359,41 @@
             </span>
           </div>
         {/if}
+      {:else if spotState === 'loading'}
+        <!-- Fix 1 (2026-12-14) — the curve itself (`payoff`) is already
+             rendering (a cached last-good snapshot for this root, or a
+             what-if curve), but `spot` for THIS fetch cycle hasn't
+             resolved yet. Previously this just silently hid the SPOT
+             row — identical to the 'unavailable' case below, giving the
+             operator no way to tell "still loading" from "genuinely no
+             spot for this underlying." -->
+        <div class="ps-row">
+          <span class="ps-k">LTP</span>
+          <span class="ps-v ps-flat ps-spot-pending" data-testid="payoff-spot-row-loading">
+            <span class="payoff-dte-spin" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="11" height="11">
+                <circle cx="8" cy="8" r="5.5"
+                  fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-dasharray="9 30" />
+              </svg>
+            </span>
+            Resolving…
+          </span>
+        </div>
+      {:else if spotState === 'error'}
+        <!-- Fix 1 (2026-12-14) — the strategy fetch for this underlying
+             has a confirmed failure; a frozen "Resolving…" would be
+             actively misleading here (nothing is in flight that will
+             fix this on its own in the next instant — the backend's own
+             5s retry loop owns recovery). -->
+        <div class="ps-row">
+          <span class="ps-k">LTP</span>
+          <span class="ps-v ps-neg ps-spot-pending" data-testid="payoff-spot-row-error"
+                title="Spot price fetch failed — retrying automatically">
+            Unavailable
+          </span>
+        </div>
       {/if}
       {#if prevClose != null && Number.isFinite(prevClose) && prevClose > 0}
         <!-- Yesterday's close — anchors the SPOT colour direction and
@@ -2929,6 +3030,14 @@
     font-family: monospace;
     animation: pulse-opacity 1.5s ease-in-out infinite;
   }
+  /* Fix 1 (2026-12-14) — a confirmed fetch failure is a stable fact, not
+     an in-progress state; the pulsing opacity animation above reads as
+     "still loading" and is misleading here. Flat, dimly red-tinted text
+     instead, matching this file's own `--c-short` negative-value colour. */
+  .payoff-empty-error {
+    animation: none;
+    color: var(--c-short);
+  }
   /* What-if DTE slider — reuses ReplayScrubber.svelte's own `.rs-shell`
      visual language (dark translucent shell, uppercase slate title,
      amber accent-color on the range input, pill-shaped mode badge) so
@@ -3251,6 +3360,45 @@
     font-size: 10px;
     color: var(--algo-slate);
     font-variant-numeric: tabular-nums;
+  }
+  /* Grid-item wrapper for the SPOT row's value cell (Fix 3, 2026-12-14) —
+     `.ps-row` is `display: contents`, so adding a bare 2nd element next to
+     `.ps-v` (the stale badge) would become a 3rd direct grid item and shift
+     every later row's columns. Wrapping keeps exactly 2 grid items per row
+     while letting the value + badge sit side-by-side inside the 2nd cell. */
+  .ps-v-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.3rem;
+  }
+  /* Tick-staleness badge on the Payoff chart's own SPOT row (Fix 3,
+     2026-12-14) — identical declarations to RefreshButton.svelte's
+     `.rf-tick-stale-badge` (amber pill, same palette), reused rather than
+     reinvented, per this app's one staleness convention. */
+  .payoff-spot-stale-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.05rem 0.3rem;
+    border-radius: 9999px;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    font-family: var(--font-numeric);
+    white-space: nowrap;
+    color: var(--c-action);
+    background: rgba(251, 191, 36, 0.12);
+    border: 1px solid rgba(251, 191, 36, 0.4);
+    cursor: default;
+  }
+  /* Loading/error SPOT-row value cells (Fix 1, 2026-12-14) — inline-flex
+     so the small spinner svg (loading) sits beside the "Resolving…"/
+     "Unavailable" text without disturbing the 2-column grid cell. */
+  .ps-v.ps-spot-pending {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.25rem;
   }
   .ps-v.ps-spot { color: #7dd3fc; }
   /* Day-direction tint on the SPOT readout — green when above
