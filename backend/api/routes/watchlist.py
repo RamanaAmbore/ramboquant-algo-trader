@@ -1534,9 +1534,11 @@ async def _movers_fetch_quotes_cached(
     key_to_meta: dict[str, dict],
 ) -> dict:
     """One `broker.quote()` call over the merged universe, cached for
-    30 s. Cache key includes universe size so an NSE-only → NSE+MCX
-    transition doesn't reuse a stale batch."""
+    30 s. Cache key is derived from the actual symbol set (a hash of the
+    sorted keys), not merely its size — two universes of identical length
+    but different membership must never collide on the same cache entry."""
     import asyncio
+    import hashlib
     import time as _time
     from backend.api.cache import get_or_fetch as _gof
     from backend.brokers.registry import get_market_data_broker
@@ -1554,9 +1556,12 @@ async def _movers_fetch_quotes_cached(
             logger.warning(f"Movers unified quote fetch failed: {exc}")
             return {}
 
+    universe_digest = hashlib.sha1(
+        "|".join(sorted(key_to_meta.keys())).encode("utf-8")
+    ).hexdigest()[:16]
     cache_key = (
         f"movers_quotes_{int(_time.time() // _MOVERS_QUOTE_TTL)}"
-        f"_{len(key_to_meta)}"
+        f"_{universe_digest}"
     )
     return await _gof(
         cache_key, _fetch_unified_movers_quotes, ttl_seconds=_MOVERS_QUOTE_TTL,
