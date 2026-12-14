@@ -43,6 +43,58 @@
  * logic is unit-tested directly in `resolveUnderlying.test.js` — this spec
  * only guards that OrderTicket wires them in correctly.
  *
+ * 4. (Same-day follow-up audit) `_underlyingChange` read
+ *    `liveSnap(_chainChip.ltpSym)?.day_change_pct` — a DIFFERENT symbol key
+ *    than the one `_underlyingLtp` (`_chainChip.ltp`) actually resolved
+ *    from. The backend publishes ticks under BOTH the front-month
+ *    contract and the root alias; `close`/`day_change_pct` may be
+ *    populated only on the key the tick actually arrived under. Net
+ *    effect: an unheld MCX futures ticket whose LTP resolved via the
+ *    bare-root fallback could show Chg% "—" even though a real value
+ *    existed under that same root key. Fixed: `resolveChainHeaderChip()`
+ *    now also returns `resolvedSym` — the key `ltp` actually came from —
+ *    and `_underlyingChange` reads `day_change_pct` off THAT key, never
+ *    the merely-intended `ltpSym`. See `resolveUnderlying.js`'s own
+ *    docstring and `resolveUnderlying.test.js`'s "resolvedSym/ltp
+ *    consistency" suite for the pure-function regression coverage.
+ *
+ * 5. (Confirmed defect from the same audit) Fix #1 above made `_rootSym`
+ *    resolve a header for the FIRST time on any MCX/CDS option ticket —
+ *    including an UNHELD GOLD/GOLDM/SILVER/SILVERM option, the four MCX
+ *    roots whose real futures trade on a wider-than-monthly cycle than
+ *    their options. With no held position to anchor against
+ *    (`pickHeldAnchorContract` resolves nothing), the only fallback left
+ *    is the front-month future — CONFIRMED WRONG for these four roots
+ *    specifically (~₹2,100 off on GOLD). Before rendering nothing was
+ *    better than confidently rendering a wrong contract's price. Fixed:
+ *    `_chainChip` now suppresses the header entirely (returns
+ *    `{ ltpSym: null, ltp: null, resolvedSym: null }`) for exactly this
+ *    case — exchange MCX, root in `MCX_WIDE_CYCLE_ROOTS`, ticket symbol
+ *    is an option (`decomposeSymbol(sym)?.kind === 'opt'`), and
+ *    `pickHeldAnchorContract` resolves nothing — restoring the
+ *    PRE-Fix-#1 behaviour (no header) for that one case only. The gate
+ *    does NOT also check `exch === 'MCX'` — GOLD/GOLDM/SILVER/SILVERM
+ *    options exist ONLY on MCX, so root-in-set + option-kind already
+ *    implies MCX structurally; adding an `exch` check would only ever
+ *    introduce a false-negative window (`_exchange` defaults to 'NSE',
+ *    and `_resolvedExchange` can sit at that stale default for one
+ *    render during a cold instruments-cache mount) that lets the
+ *    confirmed-wrong price through anyway. An unheld
+ *    FUTURE ticket on these roots (already correct pre-fix, via the
+ *    seeded virtual-root slot), every other MCX/CDS commodity's
+ *    front-month fallback (genuinely same-month, correct), and a HELD
+ *    GOLD/GOLDM/SILVER/SILVERM position's real anchor (Fix #2/#3, still
+ *    resolved via `pickHeldAnchorContract` first) are all unaffected.
+ *    No exported constant for this exact 4-root set exists anywhere in
+ *    the codebase (confirmed by grep — the backend's old hardcoded
+ *    `_MCX_VERIFIED_MONTHLY_FUTURES` name-list was removed 2026-11-28,
+ *    and both the backend and `resolveUnderlying.js` now derive this
+ *    purely from live instrument data); `MCX_WIDE_CYCLE_ROOTS` mirrors
+ *    the set documented identically in `resolveUnderlying.js` (lines
+ *    ~389-390) and the backend's `resolve_mcx_option_underlying_future()`
+ *    docstring (derivatives.py) rather than reusing a constant that does
+ *    not exist.
+ *
  * Also guards the sibling `_autoFillFromQuote()` fix: the LIMIT-price
  * auto-fill now prefers the canonical, SSE-tick-driven `liveSnap(sym)?.ltp`
  * over the 2s REST depth-poll's own `ltp` field — BUT only when that store
@@ -103,7 +155,11 @@ function sliceDerivedBlock(/** @type {string} */ name) {
 
 test.describe('OrderTicket underlying-anchor resolver (2026-12-14 store-derivation audit fix)', () => {
   test('imports resolveChainHeaderChip + filterHeldRowsByContractMonth + decomposeSymbol + isTimestampStale', () => {
-    expect(SRC).toMatch(/import\s*\{\s*resolveChainHeaderChip,\s*filterHeldRowsByContractMonth\s*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
+    // Regex allows additional named imports from resolveUnderlying.js on
+    // the same line (e.g. `pickHeldAnchorContract`, added by a sibling
+    // GOLD/GOLDM wide-cycle fix) — this test only needs to confirm the
+    // two it names are present, not that the import line is byte-exact.
+    expect(SRC).toMatch(/import\s*\{\s*resolveChainHeaderChip,\s*filterHeldRowsByContractMonth[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
     expect(SRC).toMatch(/import\s*\{\s*formatSymbol,\s*decomposeSymbol\s*\}\s*from\s*['"]\$lib\/data\/decomposeSymbol['"]/);
     expect(SRC).toMatch(/import\s*\{\s*isTimestampStale\s*\}\s*from\s*['"]\$lib\/data\/symbolStoreArbitration\.js['"]/);
   });
@@ -141,9 +197,19 @@ test.describe('OrderTicket underlying-anchor resolver (2026-12-14 store-derivati
     expect(ltpBlock).toMatch(/_chainChip\.ltp/);
     expect(ltpBlock).not.toMatch(/liveSnap\(_rootSym\)/);
 
+    // 2026-12-14 follow-up fix — _underlyingChange must read day_change_pct
+    // off `_chainChip.resolvedSym` (the SAME key `_underlyingLtp` itself
+    // resolved from), never `_chainChip.ltpSym` (the resolver's merely-
+    // intended symbol, which can diverge from the key the live tick
+    // actually arrived under — see resolveUnderlying.js's own docstring
+    // and resolveUnderlying.test.js's "resolvedSym/ltp consistency"
+    // regression suite).
     const chgBlock = sliceDerivedBlock('_underlyingChange');
-    expect(chgBlock).toMatch(/_chainChip\.ltpSym/);
+    expect(chgBlock).toMatch(/_chainChip\.resolvedSym/);
     expect(chgBlock).toMatch(/day_change_pct/);
+    // Must NOT have reverted to reading day_change_pct off the plain
+    // ltpSym field.
+    expect(chgBlock).not.toMatch(/liveSnap\(_chainChip\.ltpSym\)/);
   });
 
   test('B6 moneyness still reads _underlyingLtp (unchanged downstream contract)', () => {
@@ -187,5 +253,77 @@ test.describe('OrderTicket underlying-anchor resolver (2026-12-14 store-derivati
     expect(untrackIdx).toBeGreaterThan(-1);
     expect(liveSnapIdx).toBeGreaterThan(untrackIdx);
     expect(liveSnapIdx).toBeLessThan(closeIdx);
+  });
+
+  // 5. (Same-day follow-up audit, confirmed defect) Fix #1 above made
+  // `_rootSym` resolve for the FIRST time on any MCX/CDS option ticket,
+  // including GOLD/GOLDM/SILVER/SILVERM — the four MCX roots whose real
+  // futures trade on a wider-than-monthly cycle than their options (see
+  // `resolveChainHeaderChip`/`pickHeldAnchorContract`'s own docstrings in
+  // resolveUnderlying.js and the backend's
+  // `resolve_mcx_option_underlying_future()` docstring, derivatives.py).
+  // An UNHELD ticket on one of these four roots has no held-position
+  // anchor to resolve against (`pickHeldAnchorContract` returns null), so
+  // the only fallback `resolveChainHeaderChip` has left is the front-month
+  // future — CONFIRMED WRONG for these four roots specifically (~₹2,100
+  // off on GOLD). `_chainChip` now suppresses the header entirely for
+  // exactly this case (unheld + MCX + option + root in the wide-cycle
+  // set), restoring the PRE-Fix-#1 behaviour (no header, not wrong data)
+  // for that one case only. No exported constant for this exact 4-root
+  // set exists anywhere in the codebase to reuse (confirmed by grep) —
+  // both the backend and `resolveUnderlying.js` deliberately derive it
+  // purely from live instrument data; `MCX_WIDE_CYCLE_ROOTS` mirrors the
+  // documented set rather than reusing a constant that does not exist.
+  //
+  // The real BEHAVIORAL coverage (unheld GOLD suppressed, unheld NFO/
+  // unheld CRUDEOIL controls still render, held GOLD still resolves its
+  // real anchor) lives in `orderTicketChainChipMcxWideCycleSuppression.
+  // test.js` (Vitest) — this file extracts and EXECUTES the real
+  // `_chainChip` block with the real `resolveUnderlying.js` imports,
+  // since Playwright here has no $lib alias resolution for a behavioral
+  // check (see this file's own header comment re `_autoFillFromQuote`).
+  // These are structural-only guards that the wiring exists and that the
+  // suppression branch runs BEFORE the unconditional `resolveChainHeaderChip`
+  // fallback call, not after.
+  test('_chainChip defines MCX_WIDE_CYCLE_ROOTS as exactly GOLD/GOLDM/SILVER/SILVERM', () => {
+    const idx = SRC.indexOf('const MCX_WIDE_CYCLE_ROOTS');
+    expect(idx, 'could not locate MCX_WIDE_CYCLE_ROOTS constant').toBeGreaterThan(-1);
+    const line = SRC.slice(idx, SRC.indexOf('\n', idx));
+    expect(line).toMatch(/new Set\(\['GOLD', 'GOLDM', 'SILVER', 'SILVERM'\]\)/);
+  });
+
+  test('_chainChip suppresses the header for an unheld option on a wide-cycle root, before the unconditional resolveChainHeaderChip fallback', () => {
+    const block = sliceDerivedBlock('_chainChip');
+    // Gate exists and checks: root in the wide-cycle set, option kind,
+    // and no held anchor resolved (pickHeldAnchorContract falsy).
+    // Deliberately NOT `exch === 'MCX'` too — GOLD/GOLDM/SILVER/SILVERM
+    // options exist only on MCX, so root+kind already implies MCX;
+    // adding an exch check would only open a false-negative window
+    // (`_exchange`/`_resolvedExchange` can sit at the stale 'NSE' default
+    // during a cold instruments-cache mount).
+    expect(block).toMatch(/MCX_WIDE_CYCLE_ROOTS\.has\(_rootSym\)/);
+    expect(block).not.toMatch(/exch === 'MCX'/);
+    expect(block).toMatch(/kind === 'opt'/);
+    expect(block).toMatch(/!pickHeldAnchorContract\(_rootSym, rows, decomposeSymbol\)/);
+    // The suppression branch returns BEFORE the unconditional
+    // resolveChainHeaderChip() call — never after it (which would mean
+    // the wrong-contract price was already computed/shown first).
+    const gateIdx = block.indexOf('MCX_WIDE_CYCLE_ROOTS.has(_rootSym)');
+    const fallbackIdx = block.indexOf('return resolveChainHeaderChip(');
+    expect(gateIdx).toBeGreaterThan(-1);
+    expect(fallbackIdx).toBeGreaterThan(-1);
+    expect(gateIdx).toBeLessThan(fallbackIdx);
+    // The suppressed return is the same shape as the pre-existing
+    // !_rootSym early return — ltp: null (and ltpSym: null), which the
+    // template's `{#if _rootSym && _underlyingLtp != null}` gate (A1
+    // header) and the B6 moneyness guard (`!_underlyingLtp`) both already
+    // treat as "nothing to show", not "header present but blank".
+    const suppressReturnIdx = block.indexOf('{ ltpSym: null, ltp: null', gateIdx);
+    expect(suppressReturnIdx).toBeGreaterThan(gateIdx);
+    expect(suppressReturnIdx).toBeLessThan(fallbackIdx);
+  });
+
+  test('A1 header template gate suppresses rendering entirely (not a blank/placeholder header) when _underlyingLtp is null', () => {
+    expect(SRC).toMatch(/\{#if _rootSym && _underlyingLtp != null\}/);
   });
 });

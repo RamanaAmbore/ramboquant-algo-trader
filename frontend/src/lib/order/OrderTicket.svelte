@@ -61,7 +61,7 @@
   import { segmentOpenForExchange } from '$lib/marketHours';
   import { getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { rootOf } from '$lib/data/rootOf.js';
-  import { resolveChainHeaderChip, filterHeldRowsByContractMonth } from '$lib/data/resolveUnderlying.js';
+  import { resolveChainHeaderChip, filterHeldRowsByContractMonth, pickHeldAnchorContract } from '$lib/data/resolveUnderlying.js';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
@@ -1420,6 +1420,13 @@
     return m ? m[1] : null;
   }
 
+  // 2026-12-14 — see `_chainChip`'s own comment below for the full
+  // rationale. No exported constant for this exact set exists anywhere
+  // in the codebase (confirmed by grep); this mirrors the set documented
+  // identically in `resolveUnderlying.js` and the backend's
+  // `resolve_mcx_option_underlying_future()` docstring.
+  const MCX_WIDE_CYCLE_ROOTS = new Set(['GOLD', 'GOLDM', 'SILVER', 'SILVERM']);
+
   const _rootSym = $derived.by(() => {
     const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
     const exch = String(_exchange || _resolvedExchange || exchange || '').toUpperCase();
@@ -1454,6 +1461,31 @@
   // same-month held row, keeps the exact prior front-month fallback, now
   // via the resolved tradingsymbol first, then the bare root (matching
   // `resolveChainHeaderChip`'s own fallback chain).
+  //
+  // 2026-12-14 follow-up fix — GOLD, GOLDM, SILVER and SILVERM are the
+  // four MCX roots whose real futures trade on a wider-than-monthly
+  // cycle than their options (see `resolveUnderlying.js`'s own
+  // `resolveChainHeaderChip`/`pickHeldAnchorContract` docstrings, lines
+  // ~389-390, and the backend's `resolve_mcx_option_underlying_future()`
+  // docstring, derivatives.py:751). There is NO exported constant for
+  // this exact set anywhere in the codebase to reuse — both the backend
+  // and `resolveUnderlying.js` deliberately derive it purely from live
+  // instrument data (the backend's old hardcoded name list,
+  // `_MCX_VERIFIED_MONTHLY_FUTURES`, was removed 2026-11-28), which an
+  // UNHELD ticket has no access to here. `MCX_WIDE_CYCLE_ROOTS` below
+  // mirrors that documented set rather than reusing a constant that does
+  // not exist. The anchor fix above made this root resolve a header for
+  // the FIRST time for an MCX option ticket — but with no held position
+  // to anchor against (`pickHeldAnchorContract` resolves nothing), the
+  // only fallback left is the front-month future, CONFIRMED WRONG for
+  // these four roots specifically (~₹2,100 off on GOLD). Suppress the
+  // header entirely for exactly this case — an unheld OPTION ticket on
+  // one of these four roots with no held-position anchor — restoring
+  // the PRE-this-fix behaviour (no header, not wrong data) for that one
+  // case only. An unheld FUTURE ticket on these roots (seeded virtual
+  // root, already correct pre-fix) and every other MCX/CDS commodity's
+  // front-month fallback (genuinely same-month, correct) both keep
+  // rendering exactly as today's earlier fix left them.
   const _chainChip = $derived.by(() => {
     // Cache-version dependency (D2-class fix, 2026-10, re-applied here
     // 2026-12-14) — `resolveChainHeaderChip`'s unheld fallback calls
@@ -1463,15 +1495,41 @@
     // order_ticket_instrument_cache_version_deps.spec.js).
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
-    if (!_rootSym) return { ltpSym: null, ltp: null };
+    if (!_rootSym) return { ltpSym: null, ltp: null, resolvedSym: null };
     const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
     const ticketMonth = decomposeSymbol(sym)?.month ?? null;
     const allRows = [...(portfolioStore.positions.rows || []), ...(portfolioStore.holdings.rows || [])];
     const rows = filterHeldRowsByContractMonth(allRows, decomposeSymbol, ticketMonth);
+    if (MCX_WIDE_CYCLE_ROOTS.has(_rootSym)) {
+      // No exchange check gating this on purpose — GOLD/GOLDM/SILVER/
+      // SILVERM options exist ONLY on MCX (MCX_COMMODITIES), so a root in
+      // this set combined with an option-kind ticket already implies MCX
+      // structurally. Gating on `exch` too would ADD a false-negative
+      // window with no corresponding safety benefit: `_exchange` defaults
+      // to 'NSE' ($state init, line ~1053) and `_resolvedExchange` can sit
+      // at that same stale default for one render during a cold
+      // instruments-cache mount (see `_resolvedExchange`'s own comment,
+      // ~line 570) — exactly the kind of staleness window that would let
+      // the confirmed-wrong front-month price render anyway.
+      const kind = decomposeSymbol(sym)?.kind;
+      if (kind === 'opt' && !pickHeldAnchorContract(_rootSym, rows, decomposeSymbol)) {
+        return { ltpSym: null, ltp: null, resolvedSym: null };
+      }
+    }
     return resolveChainHeaderChip(_rootSym, rows, decomposeSymbol, findNearestFuture, (s) => liveSnap(s)?.ltp);
   });
   const _underlyingLtp    = $derived(_chainChip.ltp);
-  const _underlyingChange = $derived(_chainChip.ltpSym ? (liveSnap(_chainChip.ltpSym)?.day_change_pct ?? null) : null);
+  // 2026-12-14 audit fix — read Chg% off `_chainChip.resolvedSym`, the
+  // SAME symbol key `_underlyingLtp` itself resolved from, not
+  // `_chainChip.ltpSym` (the resolver's merely-intended symbol). The
+  // backend publishes ticks under both the front-month contract and the
+  // root alias; `close`/`day_change_pct` can be populated only on the key
+  // the tick actually arrived under. Reading a different key for Chg%
+  // than the one LTP came from let the two silently disagree (LTP
+  // resolves via the bare-root fallback, Chg% reads the front-month key
+  // that never got a close — showing "—" even though a real value exists
+  // under the key LTP itself used).
+  const _underlyingChange = $derived(_chainChip.resolvedSym ? (liveSnap(_chainChip.resolvedSym)?.day_change_pct ?? null) : null);
 
   // ── B1: days to expiry ────────────────────────────────────────
   // Parse expiry date from the instrument cache. Falls back to null

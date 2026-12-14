@@ -13,6 +13,7 @@
   import { priceFmt, qtyFmt, aggCompact } from '$lib/format';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
+  import { sessionBoundaryMs } from '$lib/data/symbolStoreArbitration.js';
 
   /** @type {{
    *   symbol: string,
@@ -142,8 +143,24 @@
   // symbol (a just-picked Chain strike with no position/watchlist/pulse
   // row) — never going blank, matching this app's "never blank, fall
   // back to a raw quote" convention elsewhere (e.g. buildUndLiveFallbackEntry).
+  //
+  // 2026-12-14 follow-up (same audit pass) — the first cut above had no
+  // freshness check on the store's own `close`: a symbol an operator
+  // hasn't actively viewed in a while can carry a `close` restored from
+  // localStorage that is one or more full trading SESSIONS old, and that
+  // stale value would silently beat a genuinely fresh `ohlc.close` from
+  // the CURRENT session's live quote. Gate on `close_ts` (symbolStore's
+  // own per-field write timestamp, same session-boundary convention
+  // `symbolStoreArbitration.js` already uses for `close`'s own write
+  // arbitration) against `sessionBoundaryMs()` — only a `close` written
+  // THIS trading-day session is trusted; an older (or never-timestamped,
+  // e.g. a pre-this-field cached entry) one falls through to the raw
+  // `ohlc.close` exactly as before this follow-up.
   const _prevClose = $derived.by(() => {
-    const store = symbol ? Number(liveSnap(symbol)?.close) : NaN;
+    const snap = symbol ? liveSnap(symbol) : null;
+    const closeTs = Number(snap?.close_ts);
+    const storeIsCurrentSession = Number.isFinite(closeTs) && closeTs >= sessionBoundaryMs();
+    const store = storeIsCurrentSession ? Number(snap?.close) : NaN;
     if (Number.isFinite(store) && store > 0) return store;
     const raw = Number(q?.ohlc?.close);
     return (Number.isFinite(raw) && raw > 0) ? raw : null;

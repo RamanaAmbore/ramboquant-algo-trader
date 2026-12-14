@@ -40,6 +40,22 @@
  *   getter, reads $instrumentsCacheVersion for D2-class cache reactivity,
  *   and keeps the non-chain-tab branch unaffected).
  *
+ * - 2026-12-14 (audit follow-up to Fix A) — Fix A still picked the held
+ *   anchor by ROOT ONLY, never scoped to the Chain tab's own currently-
+ *   selected EXPIRY. A held CRUDEOIL Jul position's anchor then priced the
+ *   chip while the operator browsed the Chain tab's CRUDEOIL Jun expiry.
+ *   `OptionChainTab`'s own `chainUnderlying`/`chainExpiry` `$state` had no
+ *   outlet, so an additive `onExpiryChange` callback prop was added there
+ *   (reported on every change, optional, no behaviour change for an
+ *   unbound mount) and SymbolPanel now tracks the report in `_chainSel`,
+ *   resets it to empty whenever the Chain tab isn't active, and pre-filters
+ *   the held rows fed into `resolveChainHeaderChip()` to the SAME real ISO
+ *   expiry via `filterHeldRowsByExpiryIso()` — the ISO-date sibling of
+ *   OrderTicket's own `filterHeldRowsByContractMonth()` month-token
+ *   scoping (a whole-chain browse has no single contract symbol to
+ *   decompose a nominal month from, so the scope is expressed as a real
+ *   ISO expiry date instead).
+ *
  * Run:
  *   npx playwright test e2e/symbol_panel_chain_ltp_resolver.spec.js \
  *   --project=chromium-desktop
@@ -111,5 +127,36 @@ test.describe('SymbolPanel Chain-tab LTP resolution (2026-10-17 fix; re-based on
   test('bare-root fallback is preserved for the degenerate empty-root case (today\'s working MCX virtual-root-alias case must not regress)', () => {
     const block = sliceDerivedBlock('_chainChip');
     expect(block).toMatch(/if \(!root\) return \{ ltpSym: _localSymbol, ltp: liveSnap\(_localSymbol\)\?\.ltp \?\? null \};/);
+  });
+});
+
+test.describe('SymbolPanel Chain-tab header chip — expiry-month scoping (2026-12-14 audit follow-up to Fix A)', () => {
+  test('imports filterHeldRowsByExpiryIso alongside resolveChainHeaderChip', () => {
+    expect(SRC).toMatch(/import\s*\{[^}]*\bfilterHeldRowsByExpiryIso\b[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
+  });
+
+  test('_chainChip scopes held rows to the Chain tab\'s own reported expiry before calling resolveChainHeaderChip, mirroring OrderTicket\'s month-filter pattern', () => {
+    const block = sliceDerivedBlock('_chainChip');
+    // Root-matched guard — a stale/different-underlying selection must
+    // never be assumed to share this chip's scope.
+    expect(block).toMatch(/_chainSel\.root\s*&&\s*_chainSel\.root\.toUpperCase\(\)\s*===\s*root\.toUpperCase\(\)/);
+    expect(block).toMatch(/const rows = filterHeldRowsByExpiryIso\(allRows, getInstrument, chainTargetIso\);/);
+    expect(block).toMatch(/resolveChainHeaderChip\(\s*root,\s*rows,\s*decomposeSymbol,\s*findNearestFuture,/);
+  });
+
+  test('_chainSel state exists and is reset to empty whenever the Chain tab is not active', () => {
+    expect(SRC).toMatch(/let _chainSel = \$state/);
+    expect(SRC).toMatch(/if \(id !== 'chain'\) _chainSel = \{ root: '', expiry: '' \};/);
+  });
+
+  test('OptionChainTab mount wires onExpiryChange back into _chainSel', () => {
+    // Anchor on the real component mount (`bind:this={_chainTabRef}` is
+    // its first prop) rather than a bare `<OptionChainTab` text match —
+    // that substring also appears inside a nearby doc comment.
+    const idx = SRC.indexOf('<OptionChainTab\n          bind:this={_chainTabRef}');
+    expect(idx).toBeGreaterThan(-1);
+    const mountBlock = SRC.slice(idx, SRC.indexOf('/>', idx) + 2);
+    expect(mountBlock).toContain('onExpiryChange={');
+    expect(mountBlock).toMatch(/_chainSel\s*=\s*sel/);
   });
 });

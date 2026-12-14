@@ -31,7 +31,7 @@
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
-  import { parseChainQuoteRow, resolveChainQuotesPollMs } from '$lib/data/chainQuotes';
+  import { parseChainQuoteRow, resolveChainQuotesPollMs, isChainSpotRefreshResponseCurrent } from '$lib/data/chainQuotes';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
@@ -56,6 +56,7 @@
    *   onDraftToggleChange?: (checked: boolean) => void,
    *   chaseAgg?:            'low'|'med'|'high',
    *   onChaseAggChange?:    (v: 'low'|'med'|'high') => void,
+   *   onExpiryChange?:      (sel: {root: string, expiry: string}) => void,
    * }} */
   let {
     // Seed the underlying from a known symbol (e.g. NIFTY25APR22000CE → NIFTY).
@@ -113,6 +114,15 @@
     // selectors keep matching.
     chaseAgg         = /** @type {'low'|'med'|'high'} */ ('low'),
     onChaseAggChange = /** @type {((v:'low'|'med'|'high') => void)|undefined} */ (undefined),
+    // Reports the Chain tab's own currently-selected underlying + expiry
+    // up to the shell (2026-12-14, audit follow-up to Fix A) —
+    // `chainUnderlying`/`chainExpiry` below are private `$state` with no
+    // other outlet, and SymbolPanel's own Chain-tab header chip needs the
+    // live selection to scope a held anchor to the SAME expiry currently
+    // browsed (see resolveUnderlying.js's `filterHeldRowsByExpiryIso` and
+    // SymbolPanel.svelte's `_chainChip`). Additive and optional — an
+    // unbound mount (none exists today) behaves exactly as before.
+    onExpiryChange = /** @type {((sel: {root: string, expiry: string}) => void)|undefined} */ (undefined),
   } = $props();
 
   // "Place" mode toggle — default OFF (Basket mode). Off: +/− stage
@@ -277,6 +287,13 @@
     if (root && exp) {
       try { sessionStorage.setItem(_ssExpKey(root), exp); } catch { /* SSR / private mode */ }
     }
+  });
+
+  // Report the current root + expiry up to the shell on every change —
+  // the one outlet for this tab's own private selection state (see
+  // `onExpiryChange`'s own prop comment above).
+  $effect(() => {
+    onExpiryChange?.({ root: chainUnderlying, expiry: chainExpiry });
   });
 
   // Account for order routing — required for basket submit.
@@ -533,7 +550,8 @@
 
   // ── Chain quotes polling — bid/ask overlay ────────────────────────
   // Strike list comes from the local instruments cache (instant via
-  // listStrikes). This poll fetches bid/ask from the backend every 30 s
+  // listStrikes). This poll fetches bid/ask from the backend — cadence
+  // varies with market state, see resolveChainQuotesPollMs() below —
   // and overlays them onto the rendered grid. Grid shows immediately;
   // bid/ask cells show '—' until the first poll resolves.
 
@@ -580,14 +598,16 @@
     }).catch(() => {}).finally(() => { clearTimeout(_tout); _pricesFetching = false; });
   }
   // 2026-12-14 Fix B (live incident: "chain strike prices flicker to a
-  // stale value for GOLD/GOLDM") — poll the bid/ask overlay at the
-  // backend's own assumed 5s cadence (`resolveChainQuotesPollMs`,
-  // see its own docstring + `/chain-quotes`'s own comment in
-  // backend/api/routes/options.py) while the market is genuinely open,
-  // falling back to the original 30s cadence while closed — there's no
-  // reason to poll a closed market aggressively. `isMarketOpen()` is the
-  // same check `_refreshChainSpot` below already uses (any-segment-open,
-  // holiday-aware once the server poll has landed).
+  // stale value for GOLD/GOLDM") — poll the bid/ask overlay faster
+  // (`resolveChainQuotesPollMs`, see its own docstring in chainQuotes.js
+  // for the full reasoning, incl. a same-day audit correction to the
+  // backend-cadence claim this fix first shipped with) while the market
+  // is genuinely open, falling back to the original 30s cadence while
+  // closed — there's no reason to poll a closed market aggressively.
+  // `isMarketOpen()` is the same check `_refreshChainSpot` below already
+  // uses (any-segment-open — so this ALSO runs at the open cadence for
+  // the whole MCX evening session, not just NSE hours — holiday-aware
+  // once the server poll has landed).
   function _startChainQuotesPoll() {
     if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; }
     _chainQuotesPollMs = resolveChainQuotesPollMs(isMarketOpen());
@@ -607,8 +627,9 @@
   });
   // Re-evaluate the poll cadence (not just `_refreshChainSpot`'s own
   // open/closed gate) on every shared `marketOpenStore` tick, so the
-  // overlay speeds up to 5s the moment the market opens and slows back to
-  // 30s the moment it closes — without resetting chainQuotesMap/
+  // overlay speeds up (to CHAIN_QUOTES_POLL_MS_OPEN) the moment the
+  // market opens and slows back to 30s the moment it closes — without
+  // resetting chainQuotesMap/
   // chainQuotesKey (only the timer itself is torn down and recreated;
   // `_startChainQuotesPoll` leaves both untouched). A no-op whenever the
   // cadence hasn't actually changed (e.g. the store's own routine 30s
@@ -662,9 +683,18 @@
   // and re-fire the fetchers so a tab activation always lands on fresh
   // chain data (operator request: "when chain tab is pressed, the
   // chain details need to be refreshed").
-  // Race-condition guard: capture refreshKey in the reactive scope BEFORE
-  // entering untrack(), then check it in the .then() handler so a double-tap
-  // (two parallel spot fetches) only writes state for the last-issued request.
+  // Race-condition guard: capture refreshKey AND the underlying/expiry
+  // this fetch is FOR in the reactive scope BEFORE entering untrack(),
+  // then re-check both — via the shared isChainSpotRefreshResponseCurrent()
+  // predicate — in the .then()/.catch() handlers. refreshKey alone only
+  // caught a double-tap (two parallel spot fetches for the SAME
+  // underlying); it did NOT catch the operator switching underlying
+  // mid-flight (e.g. GOLD → SILVER while a GOLD fetch is still in
+  // flight), which could apply the late GOLD response under SILVER's
+  // context AND stamp chainSpotKey back to GOLD's key — discarding every
+  // subsequent correct SILVER refresh via the other spot-fetch guards
+  // above until the underlying changed again. Confirmed audit finding,
+  // 2026-12-14.
   $effect(() => {
     if (refreshKey <= 0) return;
     const capturedKey = refreshKey; // reactive read — establishes the guard value
@@ -676,14 +706,26 @@
       // price response to be discarded (the .then() guard checks key equality).
       if (chainUnderlying) {
         // Spot re-fetch — bypass the key-equality short-circuit.
-        const u = chainUnderlying; const e = chainExpiry || null;
-        fetchOptionsSpot(u, e).then((r) => {
-          if (refreshKey !== capturedKey) return; // stale — a newer refresh fired
+        const issuedUnderlying = chainUnderlying; const issuedExpiry = chainExpiry || null;
+        fetchOptionsSpot(issuedUnderlying, issuedExpiry).then((r) => {
+          if (!isChainSpotRefreshResponseCurrent(
+            { issuedRefreshKey: capturedKey, issuedUnderlying, issuedExpiry },
+            { currentRefreshKey: refreshKey, currentUnderlying: chainUnderlying, currentExpiry: chainExpiry || null },
+          )) return; // stale — a newer refresh fired, or underlying/expiry changed mid-flight
           chainSpotFetched = r ? { spot: Number(r.spot) || 0, source: String(r.spot_source || '') } : null;
-          chainSpotKey = `${u.toUpperCase()}|${e || ''}`;
+          chainSpotKey = `${issuedUnderlying.toUpperCase()}|${issuedExpiry || ''}`;
         }).catch(() => {
-          if (refreshKey !== capturedKey) return; // stale — discard error too
+          if (!isChainSpotRefreshResponseCurrent(
+            { issuedRefreshKey: capturedKey, issuedUnderlying, issuedExpiry },
+            { currentRefreshKey: refreshKey, currentUnderlying: chainUnderlying, currentExpiry: chainExpiry || null },
+          )) return; // stale — discard error too
           chainSpotFetched = null;
+          // Adjacent fix: still stamp chainSpotKey (to the CURRENT,
+          // still-valid pair) even on a failed-but-current refresh.
+          // Leaving it at '' forever would make _refreshChainSpot's own
+          // 30s poll bail on every subsequent tick (chainSpotKey !== key
+          // never recovers) — the same "stuck" symptom as the race above.
+          chainSpotKey = `${issuedUnderlying.toUpperCase()}|${issuedExpiry || ''}`;
         });
       }
       _refreshChainQuotes();

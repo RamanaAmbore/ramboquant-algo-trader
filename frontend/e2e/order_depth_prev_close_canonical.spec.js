@@ -23,6 +23,22 @@
  * row) — the same "never blank, fall back to a raw quote" convention the
  * rest of the app already applies (e.g. `buildUndLiveFallbackEntry`).
  *
+ * 2026-12-14 follow-up (same audit pass): the first cut above had no
+ * freshness check on the store's own `close` — a symbol an operator
+ * hasn't actively viewed in a while can carry a `close` restored from
+ * localStorage that is one or more full trading SESSIONS old, which
+ * would then silently beat a genuinely fresh `ohlc.close` from the
+ * CURRENT session's live quote. Fixed: gate the store's `close` on
+ * `close_ts >= sessionBoundaryMs()` (the same session-boundary
+ * convention `symbolStoreArbitration.js` already uses for `close`'s own
+ * write arbitration — see CLAUDE.md "Single arbitrated value per field").
+ * A stale or never-timestamped store `close` falls through to the raw
+ * `ohlc.close`, exactly as before this follow-up. The real behavioral
+ * freshness-gating logic (not just this structural wiring check) is
+ * covered in Vitest via a `new Function` extraction of the real
+ * `_prevClose` block — `orderDepthPrevCloseFreshness.test.js` (same
+ * pattern as `orderTicketAutoFillStaleness.test.js`).
+ *
  * Run:
  *   npx playwright test e2e/order_depth_prev_close_canonical.spec.js \
  *   --project=chromium-desktop
@@ -50,20 +66,36 @@ function sliceDerivedBlock(/** @type {string} */ name) {
 }
 
 test.describe('OrderDepth Prev-close canonical-store fix (2026-12-14)', () => {
-  test('imports liveSnap from symbolStore.svelte.js', () => {
+  test('imports liveSnap from symbolStore.svelte.js and sessionBoundaryMs from symbolStoreArbitration.js', () => {
     expect(SRC).toMatch(/import\s*\{\s*liveSnap\s*\}\s*from\s*['"]\$lib\/data\/symbolStore\.svelte\.js['"]/);
+    expect(SRC).toMatch(/import\s*\{\s*sessionBoundaryMs\s*\}\s*from\s*['"]\$lib\/data\/symbolStoreArbitration\.js['"]/);
   });
 
   test('_prevClose prefers the canonical liveSnap(symbol)?.close over the raw q.ohlc.close poll field', () => {
     const block = sliceDerivedBlock('_prevClose');
-    expect(block).toMatch(/liveSnap\(symbol\)\?\.close/);
+    expect(block).toMatch(/liveSnap\(symbol\)/);
     expect(block).toMatch(/q\?\.ohlc\?\.close/);
     // the store read must come first in source order (preferred branch).
-    const storeIdx = block.indexOf('liveSnap(symbol)?.close');
+    const storeIdx = block.indexOf('liveSnap(symbol)');
     const rawIdx = block.indexOf('q?.ohlc?.close');
     expect(storeIdx).toBeGreaterThan(-1);
     expect(rawIdx).toBeGreaterThan(-1);
     expect(storeIdx).toBeLessThan(rawIdx);
+  });
+
+  test('_prevClose gates the store close on close_ts >= sessionBoundaryMs() before trusting it', () => {
+    const block = sliceDerivedBlock('_prevClose');
+    expect(block).toMatch(/snap\?\.close_ts/);
+    expect(block).toMatch(/sessionBoundaryMs\(\)/);
+    // The session-freshness gate must guard the store read — the store
+    // value is only used when the gate passed.
+    const gateIdx = block.indexOf('sessionBoundaryMs()');
+    const storeUseIdx = block.indexOf('snap?.close)');
+    expect(gateIdx).toBeGreaterThan(-1);
+    expect(storeUseIdx).toBeGreaterThan(-1);
+    expect(gateIdx).toBeLessThan(storeUseIdx);
+    // Pre-follow-up unguarded shape (no close_ts check at all) must be gone.
+    expect(SRC).not.toMatch(/const store = symbol \? Number\(liveSnap\(symbol\)\?\.close\) : NaN;/);
   });
 
   test('the "Prev" chip template renders _prevClose, not a raw q.ohlc.close read', () => {

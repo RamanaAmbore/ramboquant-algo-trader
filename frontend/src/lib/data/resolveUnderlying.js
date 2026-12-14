@@ -410,23 +410,49 @@ export function resolveAnchorContractSpot(anchorContract, fallbackSpot, getLiveL
  * (showing one contract's price under a different contract's label is a
  * confirmed value/label mismatch, not an acceptable approximation).
  *
+ * `ltpSym` is the resolver's INTENDED symbol (the held anchor, or the
+ * front-month resolution) — kept for back-compat with existing callers
+ * (SymbolPanel's Chain-tab header chip) that only need "which contract are
+ * we naming". `resolvedSym` (added 2026-12-14, OrderTicket LTP/Chg% parity
+ * fix) is the symbol key `ltp` ACTUALLY RESOLVED FROM — in the unheld
+ * branch this can differ from `ltpSym` when the front-month key had no
+ * live tick yet and the bare-root key did (the backend publishes ticks
+ * under both the front-month contract and the root alias — see
+ * CLAUDE.md's dual-emission entries — but `close`/`day_change_pct` may be
+ * populated only on the key the tick actually arrived under). A caller
+ * that needs a SECOND field (e.g. Chg%) priced consistently with `ltp`
+ * must read it off `resolvedSym`, never `ltpSym` — those two fields must
+ * never be resolved from two independently-derived keys that can disagree.
+ *
  * @param {string} root
  * @param {any[]} rows - combined positions + holdings rows
  * @param {(sym: string) => { root: string|null }} decomposeSym
  * @param {((u:string) => any) | null | undefined} findNearestFut
  * @param {(sym: string) => number|null|undefined} getLiveLtp
- * @returns {{ ltpSym: string, ltp: number|null }}
+ * @returns {{ ltpSym: string, ltp: number|null, resolvedSym: string }}
  */
 export function resolveChainHeaderChip(root, rows, decomposeSym, findNearestFut, getLiveLtp) {
   const r = String(root || '').toUpperCase();
-  if (!r) return { ltpSym: r, ltp: null };
+  if (!r) return { ltpSym: r, ltp: null, resolvedSym: r };
   const heldAnchor = pickHeldAnchorContract(r, rows, decomposeSym);
   const ltpSym = heldAnchor || resolveUnderlyingTradingsymbol(r, findNearestFut);
   if (heldAnchor) {
-    return { ltpSym, ltp: resolveAnchorContractSpot(heldAnchor, null, getLiveLtp) };
+    // Single tier (the anchor contract itself) — resolvedSym always
+    // matches ltpSym here; there is no second key `ltp` could have come
+    // from. When the anchor hasn't ticked yet (`ltp` resolves null), the
+    // caller's own secondary-field lookup on `resolvedSym` will equally
+    // find nothing under that key — consistent "unavailable", never a
+    // mismatched substitution.
+    return { ltpSym, ltp: resolveAnchorContractSpot(heldAnchor, null, getLiveLtp), resolvedSym: ltpSym };
   }
-  const ltp = getLiveLtp?.(ltpSym) ?? getLiveLtp?.(r) ?? null;
-  return { ltpSym, ltp };
+  const viaLtpSym = getLiveLtp?.(ltpSym);
+  const ltp = viaLtpSym ?? getLiveLtp?.(r) ?? null;
+  // resolvedSym tracks whichever key `ltp` actually came from, so a
+  // caller's secondary-field lookup (e.g. day_change_pct) reads the SAME
+  // key — never the front-month key when the value itself came from the
+  // bare-root fallback, or vice versa.
+  const resolvedSym = (viaLtpSym != null) ? ltpSym : r;
+  return { ltpSym, ltp, resolvedSym };
 }
 
 /**
@@ -464,6 +490,40 @@ export function filterHeldRowsByContractMonth(rows, decomposeSym, targetMonth) {
     const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
     if (!sym) return false;
     return decomposeSym(sym)?.month === targetMonth;
+  });
+}
+
+/**
+ * Sibling of `filterHeldRowsByContractMonth()` for a caller that knows its
+ * target as a real ISO expiry date (`YYYY-MM-DD`) rather than a nominal
+ * month token decomposed from one specific contract symbol.
+ *
+ * SymbolPanel's Chain-tab header chip is exactly this caller (2026-12-14
+ * audit follow-up to Fix A): a whole-chain browse has no single contract
+ * symbol of its own to decompose a nominal month from, but
+ * `OptionChainTab`'s own `chainExpiry` `$state` IS a real ISO expiry date
+ * (the instruments cache's own `.x` field) — reported up to the shell via
+ * `onExpiryChange` since that state has no other outlet. ISO-date equality
+ * is exact (every real expiry date is unique), so this is not a further
+ * approximation on top of the month-token version — it's the same "scope
+ * to the SAME real contract month" rule, expressed against a different
+ * shape of target.
+ *
+ * @param {any[]} rows - combined positions + holdings rows
+ * @param {(sym: string) => { x?: string|null } | null | undefined} getInst
+ *   - e.g. `getInstrument` from `$lib/data/instruments.js`
+ * @param {string|null|undefined} targetExpiryIso - a falsy value (no known
+ *   selection yet, or a root mismatch) returns an empty array — same "no
+ *   held row can safely be assumed to share a scope we don't have" rule
+ *   `filterHeldRowsByContractMonth()` already applies.
+ * @returns {any[]}
+ */
+export function filterHeldRowsByExpiryIso(rows, getInst, targetExpiryIso) {
+  if (!targetExpiryIso) return [];
+  return (rows || []).filter((row) => {
+    const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
+    if (!sym) return false;
+    return getInst?.(sym)?.x === targetExpiryIso;
   });
 }
 

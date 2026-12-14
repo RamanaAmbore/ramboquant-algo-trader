@@ -106,7 +106,7 @@ test.describe('OrderTicket.svelte — $derived blocks reading the instruments ca
 
   test('sanity: _underlyingLtp/_underlyingChange (liveSnap-based, already correctly reactive) are untouched by this fix', () => {
     // These blocks are deliberately NOT in the list above — they read
-    // `_chainChip.ltp`/`_chainChip.ltpSym` plus `liveSnap()`, both
+    // `_chainChip.ltp`/`_chainChip.resolvedSym` plus `liveSnap()`, both
     // tick-reactive via symbolStore.svelte.js's own mechanism, unrelated
     // to the instruments-cache-version bug class (the underlying
     // `_chainChip` block itself IS in the list, since it calls
@@ -114,8 +114,17 @@ test.describe('OrderTicket.svelte — $derived blocks reading the instruments ca
     // that replaced the old bare `_underlyingSnap = liveSnap(_rootSym)`
     // shape this test used to pin). Confirms the fix was scoped correctly
     // and didn't touch an unrelated, already-working read.
+    //
+    // 2026-12-14 same-day follow-up: `_underlyingChange` now reads
+    // `_chainChip.resolvedSym` (the SAME key `_underlyingLtp` itself
+    // resolved from), not `_chainChip.ltpSym` (the resolver's
+    // merely-intended symbol, which can diverge from the key the live
+    // tick actually arrived under) — see
+    // order_ticket_underlying_anchor_resolver.spec.js for the full
+    // rationale and resolveUnderlying.test.js's "resolvedSym/ltp
+    // consistency" suite for the pure-function regression coverage.
     expect(/const _underlyingLtp\s+= \$derived\(_chainChip\.ltp\);/.test(SRC)).toBe(true);
-    expect(/const _underlyingChange = \$derived\(_chainChip\.ltpSym \?/.test(SRC)).toBe(true);
+    expect(/const _underlyingChange = \$derived\(_chainChip\.resolvedSym \?/.test(SRC)).toBe(true);
   });
 
   test('instrumentsCacheVersion is imported from $lib/data/instruments', () => {

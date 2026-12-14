@@ -1445,9 +1445,9 @@
           <span class="ps-k" bind:this={_psHintAnchor.dayModelPnl} role="button" tabindex="0"
                 aria-expanded={_psHintOpen.dayModelPnl}
                 onclick={() => { _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl; }}
-                onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl)}>Day Model P&amp;L
+                onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl)}>Day Mdl P&amp;L
             <InfoHint popup hideButton id="ps-hint-day-model-pnl" anchor={_psHintAnchor.dayModelPnl} bind:open={_psHintOpen.dayModelPnl}
-              panel title="Day Model P&amp;L" text="Portfolio-wide frozen-vol model Day P&amp;L move since this morning's baseline (matches NavStrip's Day Model P&amp;L pill) — distinct from the Model P&amp;L row further down, which is this chart's own theoretical valuation at the current spot." />
+              panel title="Day Mdl P&amp;L" text="Portfolio-wide frozen-vol model Day P&amp;L move since this morning's baseline (matches NavStrip's Day Model P&amp;L pill) — distinct from the Model P&amp;L row further down, which is this chart's own theoretical valuation at the current spot." />
           </span>
           <span class={'ps-v ' + (modelDayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
             {fmtMoney(modelDayPnl)}

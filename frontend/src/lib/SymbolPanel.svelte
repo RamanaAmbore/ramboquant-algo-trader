@@ -57,7 +57,7 @@
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
-  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveChainHeaderChip } from '$lib/data/resolveUnderlying.js';
+  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveChainHeaderChip, filterHeldRowsByExpiryIso } from '$lib/data/resolveUnderlying.js';
   import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
   import { findNearestFuture, instrumentsCacheVersion, getInstrument } from '$lib/data/instruments.js';
   import { rootOf } from '$lib/data/rootOf.js';
@@ -448,6 +448,16 @@
   // via parseRoot() so we never have to round-trip through the parent.
   // svelte-ignore state_referenced_locally
   let _contextSymbol = $state(String($state.snapshot(symbol) || '').toUpperCase());
+
+  // Chain tab's own currently-selected underlying + expiry, reported up
+  // via OptionChainTab's `onExpiryChange` callback (see the Chain-tab
+  // mount below and `_chainChip`'s own docstring) — `chainUnderlying`/
+  // `chainExpiry` are private `$state` inside OptionChainTab with no
+  // other outlet. Reset to empty whenever we're not on the Chain tab (see
+  // `_setActiveTab`) so a fresh Chain mount never reads a prior
+  // underlying/expiry's selection for even one tick.
+  let _chainSel = $state(/** @type {{root: string, expiry: string}} */ ({ root: '', expiry: '' }));
+
   function _parseRoot(/** @type {string} */ s) {
     if (!s) return '';
     const up = String(s).toUpperCase();
@@ -461,6 +471,11 @@
   function _setActiveTab(/** @type {'ticket'|'chain'|'chart'|'cli'} */ id) {
     _activeTabInternal = id;
     activeTab = id;
+    // Leaving Chain drops its reported selection immediately — see
+    // `_chainSel`'s own declaration comment. A later Chain remount's own
+    // `onExpiryChange` effect reports a fresh selection right away; this
+    // just guarantees nothing stale is read in between.
+    if (id !== 'chain') _chainSel = { root: '', expiry: '' };
     // Tab swap drives the picker's displayed value per the rule above.
     // We don't push this back to the host via onSymbolChange — it's a
     // pure within-modal display swap. The Chain tab's internal root +
@@ -519,13 +534,39 @@
   // anchor row / NavStrip / Pulse (see that function's own docstring and
   // CLAUDE.md "Real-anchor-contract display consistency"). An unheld/
   // browsing-only underlying keeps the exact prior front-month fallback.
+  //
+  // 2026-12-14 audit follow-up — Fix A above still picked the held anchor
+  // by ROOT ONLY (`pickHeldAnchorContract`'s own documented "first
+  // non-null anchor wins" simplification), never scoped to the Chain
+  // tab's own currently-selected EXPIRY. A held CRUDEOIL Jul position's
+  // anchor then priced the chip while the operator browsed the Chain
+  // tab's CRUDEOIL Jun expiry — wrong, the exact same "two different real
+  // contracts, one chip" bug class Fix A closed for front-month vs.
+  // anchor-month disagreement. Same fix shape as OrderTicket's own
+  // `filterHeldRowsByContractMonth()` scoping (see that component's
+  // `_chainChip`) — but a whole-chain browse has no single contract
+  // symbol to decompose a nominal month from, so the scope comes from
+  // `_chainSel` (OptionChainTab's own `chainUnderlying`/`chainExpiry`
+  // `$state`, which has no other outlet — reported up via the
+  // `onExpiryChange` callback) and the rows are filtered on real ISO
+  // expiry equality (`filterHeldRowsByExpiryIso`) rather than a nominal
+  // month token. The filter is applied only when `_chainSel` names the
+  // SAME root this chip is currently pricing — a stale selection left
+  // over from a different underlying (or no selection reported yet) must
+  // never be assumed to share a scope it doesn't have, so it degrades to
+  // the exact prior "no filter known yet" fallback (front-month, via
+  // `resolveChainHeaderChip`'s own unheld branch) rather than a guess.
   const _chainChip = $derived.by(() => {
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
     if (_activeTab !== 'chain') return { ltpSym: _localSymbol, ltp: null };
     const root = _parseRoot(_localSymbol) || _localSymbol;
     if (!root) return { ltpSym: _localSymbol, ltp: liveSnap(_localSymbol)?.ltp ?? null };
-    const rows = [...(portfolioStore.positions.rows || []), ...(portfolioStore.holdings.rows || [])];
+    const allRows = [...(portfolioStore.positions.rows || []), ...(portfolioStore.holdings.rows || [])];
+    const chainTargetIso = (_chainSel.root && _chainSel.root.toUpperCase() === root.toUpperCase())
+      ? _chainSel.expiry
+      : null;
+    const rows = filterHeldRowsByExpiryIso(allRows, getInstrument, chainTargetIso);
     return resolveChainHeaderChip(root, rows, decomposeSymbol, findNearestFuture, (s) => liveSnap(s)?.ltp);
   });
   const _ltpSym = $derived(_activeTab === 'chain' ? _chainChip.ltpSym : _localSymbol);
@@ -2733,6 +2774,7 @@
           onDraftToggleChange={_onSharedDraftToggleChange}
           chaseAgg={_sharedChaseAgg}
           onChaseAggChange={_setSharedChaseAgg}
+          onExpiryChange={(/** @type {{root: string, expiry: string}} */ sel) => { _chainSel = sel; }}
           {accounts}
           refreshKey={_chainBump}
           basketLegs={basketLegs}

@@ -142,7 +142,7 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     expect(markPnlIdx, 'pre-existing "Mark P&L" stat row not found after the new row').toBeGreaterThan(dayModelIdx);
 
     const block = src.slice(dayModelIdx, markPnlIdx);
-    expect(block, 'the new row must use the "Day Model P&L" label text').toContain('Day Model P&amp;L');
+    expect(block, 'the new row must use the "Day Mdl P&L" label text').toContain('Day Mdl P&amp;L');
     expect(block, 'must be fed by the modelDayPnl prop, never a fresh local re-derivation').toMatch(/\{fmtMoney\(modelDayPnl\)\}/);
 
     // Must not collide textually with the existing bottom legend chips
@@ -160,28 +160,28 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     expect(propBlock).toMatch(/Deliberately DISTINCT/);
   });
 
-  test('LIVE: the overlay shows both "Day P&L" and "Day Model P&L" rows, in that order, with a real money value', async ({ page }) => {
+  test('LIVE: the overlay shows both "Day P&L" and "Day Mdl P&L" rows, in that order, with a real money value', async ({ page }) => {
     test.setTimeout(60_000);
     const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 600, spot: 20000, openPnl: OPEN_PNL });
 
     // Plain substring match is safe here (unlike the "Model P&L" case
-    // elsewhere) — "Day Model P&L" does NOT contain "Day P&L" as a
-    // contiguous substring (the word "Model" breaks it up).
+    // elsewhere) — "Day Mdl P&L" does NOT contain "Day P&L" as a
+    // contiguous substring (the word "Mdl" breaks it up).
     const dayRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day P&L' }) });
-    const dayModelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day Model P&L' }) });
+    const dayModelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day Mdl P&L' }) });
     await expect(dayRow).toBeVisible({ timeout: 15_000 });
     await expect(dayModelRow).toBeVisible({ timeout: 15_000 });
 
-    // Order: Day Model P&L's .ps-k must appear in the DOM AFTER Day P&L's.
+    // Order: Day Mdl P&L's .ps-k must appear in the DOM AFTER Day P&L's.
     const rowKeys = await overlay.locator('.ps-row .ps-k').allTextContents();
     const dayIdx = rowKeys.findIndex((t) => /^Day P&L/.test(t.trim()));
-    const dayModelIdxDom = rowKeys.findIndex((t) => /^Day Model P&L/.test(t.trim()));
+    const dayModelIdxDom = rowKeys.findIndex((t) => /^Day Mdl P&L/.test(t.trim()));
     expect(dayIdx, '"Day P&L" row must be present').toBeGreaterThan(-1);
-    expect(dayModelIdxDom, '"Day Model P&L" row must be present').toBeGreaterThan(-1);
-    expect(dayModelIdxDom, 'Day Model P&L must render immediately after Day P&L').toBe(dayIdx + 1);
+    expect(dayModelIdxDom, '"Day Mdl P&L" row must be present').toBeGreaterThan(-1);
+    expect(dayModelIdxDom, 'Day Mdl P&L must render immediately after Day P&L').toBe(dayIdx + 1);
 
     const dayModelText = (await dayModelRow.locator('.ps-v').textContent() ?? '').trim();
-    expect(dayModelText, `Day Model P&L must show a real money value, got "${dayModelText}"`).toMatch(/[\d₹]/);
+    expect(dayModelText, `Day Mdl P&L must show a real money value, got "${dayModelText}"`).toMatch(/[\d₹]/);
     expect(dayModelText).not.toBe('—');
   });
 });
