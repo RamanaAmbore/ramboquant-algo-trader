@@ -58,10 +58,16 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from backend.shared.exchanges import ALL_EXCHANGES, COMMODITY_EXCHANGES, FO_EXCHANGES  # noqa: E402
+from backend.shared.exchanges import (  # noqa: E402
+    ALL_EXCHANGES,
+    COMMODITY_EXCHANGES,
+    FO_EXCHANGES,
+    exchanges_for_segment,
+)
 
 EXCHANGES_JSON_PATH = _REPO_ROOT / "frontend" / "src" / "lib" / "generated" / "exchanges.json"
 GRAMMAR_YAML_PATH = _REPO_ROOT / "backend" / "config" / "grammars" / "agent_grammar.yaml"
+BACKEND_CONFIG_YAML_PATH = _REPO_ROOT / "backend" / "config" / "backend_config.yaml"
 
 # Matches the `exchange` enum block inside `place_order`/`order`/
 # `close_position`'s own `params_schema` — confirmed via
@@ -86,6 +92,23 @@ _EXCHANGE_ENUM_BLOCK_RE = re.compile(
 # will touch the file — a safety rail against a silent no-op (0 found) or
 # an unintentionally broad replace (a drifted count).
 _EXPECTED_BLOCK_COUNT = 3
+
+# `backend_config.yaml`'s `market_segments.{equity,commodity}.exchanges`
+# inline flow-style lists — the SIXTH independent exchange set the
+# 2026-12-09 registry rollout found (confirmed STALE: equity was missing
+# BFO/BCD, commodity was missing NCO — a confirmed-live bug, since
+# `is_segment_pending_open()` silently never pins a BFO/BCD/NCO row's
+# pre-open LTP for an exchange absent from these lists). Anchored on the
+# preceding `holiday_exchange:` line (never a bare `exchanges:` line, of
+# which this file has exactly two, one per segment) so each pattern can
+# only ever match its own segment's own line — never the other one, and
+# never a block-list-style `- CODE` enum like the grammar YAML's own.
+_EQUITY_EXCHANGES_LINE_RE = re.compile(
+    r'(holiday_exchange: "NSE"\n    exchanges: )\[[^\]]*\]'
+)
+_COMMODITY_EXCHANGES_LINE_RE = re.compile(
+    r'(holiday_exchange: "MCX"\n    exchanges: )\[[^\]]*\]'
+)
 
 
 def render_exchanges_json() -> str:
@@ -145,6 +168,45 @@ def render_grammar_yaml(current_text: str) -> str:
     return _EXCHANGE_ENUM_BLOCK_RE.sub(lambda _m: new_block, current_text)
 
 
+def render_backend_config_yaml(current_text: str) -> str:
+    """Pure: applies the `market_segments.{equity,commodity}.exchanges`
+    inline-list replacement to `current_text`, returning the new full
+    file content. Same surgical-edit, never-full-parse-dump convention
+    as `render_grammar_yaml()` — a `yaml.safe_load()`/`yaml.dump()`
+    round-trip would reformat the comment-heavy `market_segments` block
+    this file carries. Naturally idempotent for the same reason: each
+    regex matches by STRUCTURE (the preceding `holiday_exchange:` line),
+    not a hardcoded code list, so a future registry change regenerates
+    cleanly with no edit here.
+
+    Raises `RuntimeError` when either anchor doesn't match exactly once
+    — never a silent no-op or an over-broad replace."""
+    equity_count = len(_EQUITY_EXCHANGES_LINE_RE.findall(current_text))
+    if equity_count != 1:
+        raise RuntimeError(
+            f"expected exactly 1 occurrence of the equity `exchanges:` line "
+            f"in backend_config.yaml, found {equity_count} -- the YAML's own "
+            "shape has drifted; inspect before regenerating, don't force it"
+        )
+    commodity_count = len(_COMMODITY_EXCHANGES_LINE_RE.findall(current_text))
+    if commodity_count != 1:
+        raise RuntimeError(
+            f"expected exactly 1 occurrence of the commodity `exchanges:` "
+            f"line in backend_config.yaml, found {commodity_count} -- the "
+            "YAML's own shape has drifted; inspect before regenerating, "
+            "don't force it"
+        )
+    equity_list = ", ".join(f'"{c}"' for c in exchanges_for_segment("equity"))
+    commodity_list = ", ".join(f'"{c}"' for c in exchanges_for_segment("commodity"))
+    text = _EQUITY_EXCHANGES_LINE_RE.sub(
+        lambda m: f"{m.group(1)}[{equity_list}]", current_text
+    )
+    text = _COMMODITY_EXCHANGES_LINE_RE.sub(
+        lambda m: f"{m.group(1)}[{commodity_list}]", text
+    )
+    return text
+
+
 def _diff_one(path: Path, expected: str, label: str) -> bool:
     """Returns True when `path`'s committed content already matches
     `expected`. Prints a one-line notice (not an exception) on drift —
@@ -167,17 +229,24 @@ def main(argv: "list[str] | None" = None) -> int:
 
     json_text = render_exchanges_json()
     yaml_text = render_grammar_yaml(GRAMMAR_YAML_PATH.read_text())
+    backend_config_text = render_backend_config_yaml(BACKEND_CONFIG_YAML_PATH.read_text())
 
     if args.check:
         json_ok = _diff_one(EXCHANGES_JSON_PATH, json_text, "exchanges.json")
         yaml_ok = _diff_one(GRAMMAR_YAML_PATH, yaml_text, "agent_grammar.yaml exchange enum")
-        return 0 if (json_ok and yaml_ok) else 1
+        backend_config_ok = _diff_one(
+            BACKEND_CONFIG_YAML_PATH, backend_config_text,
+            "backend_config.yaml market_segments exchanges",
+        )
+        return 0 if (json_ok and yaml_ok and backend_config_ok) else 1
 
     EXCHANGES_JSON_PATH.parent.mkdir(parents=True, exist_ok=True)
     EXCHANGES_JSON_PATH.write_text(json_text)
     GRAMMAR_YAML_PATH.write_text(yaml_text)
+    BACKEND_CONFIG_YAML_PATH.write_text(backend_config_text)
     print(f"wrote {EXCHANGES_JSON_PATH}")
     print(f"wrote {GRAMMAR_YAML_PATH}")
+    print(f"wrote {BACKEND_CONFIG_YAML_PATH}")
     return 0
 
 

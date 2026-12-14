@@ -333,3 +333,100 @@ class TestExchangePriority:
         future registry reorder that silently changes it gets caught by
         THIS test failing, not by a live collision incident."""
         assert list(EXCHANGE_PRIORITY.keys()) == list(ALL_EXCHANGES)
+
+
+class TestExchangesForSegment:
+    """`exchanges_for_segment()` — the source
+    `scripts/generate_exchange_artifacts.py` uses to regenerate
+    `backend_config.yaml`'s `market_segments.equity.exchanges` /
+    `market_segments.commodity.exchanges` lists (2026-12-14 fix: those
+    two lists were missing BFO/BCD from equity and NCO from commodity)."""
+
+    def test_equity_segment_is_the_six_equity_rows_in_registry_order(self):
+        from backend.shared.exchanges import exchanges_for_segment
+
+        assert exchanges_for_segment("equity") == (
+            "NSE", "BSE", "NFO", "BFO", "CDS", "BCD",
+        )
+
+    def test_commodity_segment_is_mcx_and_nco(self):
+        from backend.shared.exchanges import exchanges_for_segment
+
+        assert exchanges_for_segment("commodity") == ("MCX", "NCO")
+
+    def test_unknown_segment_is_empty(self):
+        from backend.shared.exchanges import exchanges_for_segment
+
+        assert exchanges_for_segment("not_a_real_segment") == ()
+
+    def test_every_code_is_classified_into_exactly_one_of_the_two_segments(self):
+        from backend.shared.exchanges import exchanges_for_segment
+
+        equity = set(exchanges_for_segment("equity"))
+        commodity = set(exchanges_for_segment("commodity"))
+        assert equity & commodity == set()
+        assert equity | commodity == set(ALL_EXCHANGES)
+
+
+class TestSegmentBucketForExchange:
+    """`pnl_history.segment_bucket_for_exchange()` — the registry-derived
+    replacement for the three independently hand-duplicated
+    equity/derivatives/commodities dicts (`pnl_history.py`'s own
+    now-removed `_DHAN_DERIVED_SEGMENT_FOR_EXCHANGE`,
+    `scripts/dhan_pnl_sync.py:_SEGMENT_FOR_DHAN_EXCHANGE`,
+    `scripts/kite_console_pnl_sync.py:_SEGMENT_FOR_EXCHANGE`). All three
+    omitted `NCO` and silently fell back to `"equity"` — confirmed live
+    bug, since NCO is a commodity exchange exactly like MCX."""
+
+    @pytest.mark.parametrize("code,expected", [
+        ("NSE", "equity"), ("BSE", "equity"),
+        ("NFO", "derivatives"), ("BFO", "derivatives"),
+        ("CDS", "derivatives"), ("BCD", "derivatives"),
+        ("MCX", "commodities"), ("NCO", "commodities"),
+    ])
+    def test_every_registered_exchange(self, code, expected):
+        from backend.api.algo.pnl_history import segment_bucket_for_exchange
+
+        assert segment_bucket_for_exchange(code) == expected
+        assert segment_bucket_for_exchange(code.lower()) == expected
+
+    def test_nco_was_the_confirmed_live_bug_now_fixed(self):
+        """Pins the exact regression this consolidation fixes: NCO used
+        to fall through every pre-existing dict's default to 'equity'
+        instead of 'commodities'."""
+        from backend.api.algo.pnl_history import segment_bucket_for_exchange
+
+        assert segment_bucket_for_exchange("NCO") == "commodities"
+        assert segment_bucket_for_exchange("NCO") != "equity"
+
+    def test_unknown_or_missing_falls_back_to_equity(self):
+        from backend.api.algo.pnl_history import segment_bucket_for_exchange
+
+        assert segment_bucket_for_exchange("WEIRD") == "equity"
+        assert segment_bucket_for_exchange(None) == "equity"
+        assert segment_bucket_for_exchange("") == "equity"
+
+    def test_dhan_script_delegates_to_the_shared_helper(self):
+        """`scripts/dhan_pnl_sync.py:_segment_for_exchange` must agree
+        with the shared helper for every registered exchange, including
+        NCO (its own dict never had an NCO entry before this fix)."""
+        from scripts.dhan_pnl_sync import _segment_for_exchange
+        from backend.api.algo.pnl_history import segment_bucket_for_exchange
+
+        for code in ALL_EXCHANGES:
+            assert _segment_for_exchange(code) == segment_bucket_for_exchange(code)
+
+    def test_kite_console_script_segment_dict_derives_from_the_shared_helper(self):
+        """`scripts/kite_console_pnl_sync.py:_SEGMENT_FOR_EXCHANGE` keeps
+        its own narrower keyset (the exact exchanges its expiry-triggered
+        sync covers — BCD/NCO deliberately excluded, see that module's
+        own comment), but its VALUES must agree with the shared helper."""
+        from scripts.kite_console_pnl_sync import (
+            _SEGMENT_FOR_EXCHANGE,
+            _EXPIRY_TRIGGER_EXCHANGES,
+        )
+        from backend.api.algo.pnl_history import segment_bucket_for_exchange
+
+        assert set(_SEGMENT_FOR_EXCHANGE) == set(_EXPIRY_TRIGGER_EXCHANGES)
+        for code, segment in _SEGMENT_FOR_EXCHANGE.items():
+            assert segment == segment_bucket_for_exchange(code)

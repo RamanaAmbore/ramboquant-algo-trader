@@ -58,7 +58,7 @@
     findOption, findNearestFuture, listFutures,
     listExchangesForSymbol, instrumentsCacheVersion,
   } from '$lib/data/instruments';
-  import { isNseOpen, isMcxOpen } from '$lib/marketHours';
+  import { segmentOpenForExchange } from '$lib/marketHours';
   import { getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { rootOf } from '$lib/data/rootOf.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
@@ -1441,27 +1441,23 @@
   // clock tick. isNseOpen / isMcxOpen are synchronous.
   //
   // Resolve open/closed for a given (already-uppercased) exchange code.
-  // Mapping mirrors the backend's _EXCHANGE_TO_SEGMENT table
-  // (agent_engine.py) EXACTLY — the point of this badge is matching
-  // that segment TABLE, not the live backend gate (_ae_segment_flags /
-  // _segment_is_open) itself. isNseOpen()/isMcxOpen() (marketHours.js)
-  // prefer the holiday-aware /api/market/status flags, polled every
-  // 5 min — so this usually agrees with the real gate but is a cached,
-  // up-to-~5-min-stale reading of it, not a live call to the same code
-  // path. Fixed 2026-10-20: CDS was wrongly routed through isMcxOpen()
-  // (NSE currency derivatives mirror the equity segment mapping, not
-  // MCX's), and NCO fell through to the generic isMarketOpen() instead
-  // of isMcxOpen() (NCO is commodity-segment, same as MCX, everywhere
-  // else in the app). Fixed 2026-10-20 (2nd pass): an unrecognized
-  // exchange code used to fall through to isMarketOpen() (any-segment-
-  // open — permissive). The backend's own _segment_for_exchange
-  // convention returns None for an unknown code and treats that as
-  // closed ("never wrongly allow") — mirror that here instead of being
-  // more permissive than the backend for a code the table doesn't know.
+  // 2026-12-14: delegates to marketHours.js's `segmentOpenForExchange()`,
+  // which itself reads the generated exchange registry
+  // (`$lib/generated/exchanges.json`, mirroring the backend's canonical
+  // `backend/shared/exchanges.py` / `_EXCHANGE_TO_SEGMENT` table) instead
+  // of this file hand-copying its own branch chain. The point of this
+  // badge is still matching that segment table, not the live backend
+  // gate (_ae_segment_flags / _segment_is_open) itself — isNseOpen()/
+  // isMcxOpen() (marketHours.js) prefer the holiday-aware
+  // /api/market/status flags, polled every 5 min — so this usually
+  // agrees with the real gate but is a cached, up-to-~5-min-stale
+  // reading of it, not a live call to the same code path. Fail-closed
+  // for an exchange code absent from the registry, matching the
+  // backend's own _segment_for_exchange → None → "never wrongly allow"
+  // convention (history: CDS/NCO/unknown-code fixes on 2026-10-20, now
+  // enforced once inside the shared helper rather than by hand here).
   function _mktOpenForExchange(/** @type {string} */ exch) {
-    if (exch === 'MCX' || exch === 'NCO') return isMcxOpen();
-    if (exch === 'NFO' || exch === 'NSE' || exch === 'BSE' || exch === 'BFO' || exch === 'CDS' || exch === 'BCD') return isNseOpen();
-    return false;
+    return segmentOpenForExchange(exch);
   }
   function _resolveMktExchange() {
     return String(_exchange || _resolvedExchange || exchange || '').toUpperCase();
@@ -1904,9 +1900,8 @@
   // 2026-10-21 shared-row re-wire — extended with mktOpen/mktExch
   // (mirrors the market badge so SymbolPanel can render it for the
   // Ticket tab without duplicating/relocating `_isOpen`/
-  // `_mktOpenForExchange` itself — those stay exactly where they are,
-  // unedited, since an existing spec asserts against their source
-  // text). Every field here is a pure local-state read (no write to
+  // `_mktOpenForExchange` itself — those stay exactly where they are).
+  // Every field here is a pure local-state read (no write to
   // shared/bound state), so this effect does NOT need a `suspended` gate.
   // 2026-11-01 — added `resolvedSymbol` so SymbolPanel's own
   // `_currentScope()`-adjacent resolution can see Ticket's own resolved
@@ -2715,7 +2710,9 @@
     // its own 30s visibleInterval timer — RefreshButton.svelte,
     // PositionStrip.svelte and SymbolPanel.svelte's Chain-tab resolution
     // all share this exact same one poll now. `_mktOpenForExchange`
-    // itself (the per-exchange mapping) is untouched.
+    // itself (the per-exchange mapping) is unaffected by this timer
+    // wiring — it now delegates to marketHours.js's
+    // `segmentOpenForExchange()` (2026-12-14 registry consolidation).
     _mktTimer = marketOpenStore.subscribe(() => _recomputeMktOpen());
 
     return () => _escCleanup?.();
@@ -2824,9 +2821,10 @@
            ambient information, not something specific to having an
            order ticket open). The underlying computation (`_isOpen`/
            `_mktOpenForExchange`/`_mktBadgeExch`/`_mktBadgeTitle` above)
-           is left exactly where it is, unedited — an existing spec
+           is left exactly where it is — an existing spec
            (order_ticket_market_badge_and_error_toast.spec.js) asserts
-           against that exact source text, since it still feeds
+           against its source (now a delegation to marketHours.js's
+           `segmentOpenForExchange()`, 2026-12-14), since it still feeds
            `_modalNotice`'s "market closed — order will queue" warning
            via the `onTicketStateChange` payload's `mktOpen`/`mktExch`
            fields. Its own 30s re-check timer was consolidated onto the

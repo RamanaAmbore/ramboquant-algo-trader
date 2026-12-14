@@ -108,7 +108,7 @@ deploy_branch: main
 market_segments:
   equity:
     holiday_exchange: "NSE"
-    exchanges: ["NSE", "BSE", "NFO", "CDS"]
+    exchanges: ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD"]
     sessions:
       - {start: "09:15", end: "15:30"}
     evening_open_on_holidays: false
@@ -117,7 +117,7 @@ market_segments:
     hours_end:   "15:30"
   commodity:
     holiday_exchange: "MCX"
-    exchanges: ["MCX"]
+    exchanges: ["MCX", "NCO"]
     sessions:
       - {start: "09:00", end: "23:30"}
     evening_open_on_holidays: true

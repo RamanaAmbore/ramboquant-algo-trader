@@ -28,6 +28,7 @@
 
 import { browser } from '$app/environment';
 import { mcxNonAgriCloseMinuteOfDay } from './data/mcxCloseTime.js';
+import { segmentForExchange } from './data/exchangeSegment.js';
 
 // Minute-of-day boundaries (IST).
 const NSE_OPEN_MIN  = 9 * 60 + 15;   // 09:15
@@ -246,28 +247,32 @@ export function isBookSnapshotGraceWindow(/** @type {Date} */ now = new Date()) 
 }
 
 /**
- * Per-exchange open/closed resolution — Chain-tab counterpart to
- * OrderTicket.svelte's own `_mktOpenForExchange()`. Deliberately a
- * SEPARATE, duplicated function rather than OrderTicket delegating to
- * this one (or vice versa): `e2e/order_ticket_market_badge_and_error_toast.spec.js`
- * asserts against the exact literal source text of OrderTicket's own
- * `_mktOpenForExchange` (its branches, its imports) — refactoring that
- * function to call out to this module would change the source text the
- * spec regex-matches against for no behavioural benefit. Keep the two
- * mapping tables in sync by hand if the backend's
- * `_EXCHANGE_TO_SEGMENT` table (agent_engine.py) ever changes.
+ * Per-exchange open/closed resolution — Chain-tab counterpart to, and
+ * (2026-12-14) the sole implementation behind, OrderTicket.svelte's own
+ * `_mktOpenForExchange()`, which now delegates here rather than carrying
+ * its own duplicate branch chain. Classification itself (which segment a
+ * code belongs to) is read from the generated exchange registry via
+ * `segmentForExchange()` (`./data/exchangeSegment.js`) — the single
+ * source of truth both this function and OrderTicket used to hand-copy
+ * independently. This function only owns the open/closed TRANSLATION
+ * (commodity segment → isMcxOpen(), equity segment → isNseOpen(),
+ * unknown → false), since that part is specific to "is this exchange's
+ * market open right now", not to exchange classification in general.
  *
- * Mapping: MCX/NCO → isMcxOpen() (commodity segment); NFO/NSE/BSE/BFO/
- * CDS/BCD → isNseOpen() (equity segment); any other/unrecognized
- * exchange code → false (fail-closed, matching the backend's
- * "unknown segment → never wrongly allow" convention).
+ * Mapping (via the registry): MCX/NCO → isMcxOpen() (commodity segment);
+ * NFO/NSE/BSE/BFO/CDS/BCD → isNseOpen() (equity segment); any other/
+ * unrecognized exchange code → false (fail-closed, matching the
+ * backend's "unknown segment → never wrongly allow" convention — a code
+ * absent from the registry resolves to `null` from `segmentForExchange()`
+ * and is never treated as equity by default).
  *
  * @param {string} exch — already-uppercased exchange code
  * @returns {boolean}
  */
 export function segmentOpenForExchange(exch) {
-  if (exch === 'MCX' || exch === 'NCO') return isMcxOpen();
-  if (exch === 'NFO' || exch === 'NSE' || exch === 'BSE' || exch === 'BFO' || exch === 'CDS' || exch === 'BCD') return isNseOpen();
+  const segment = segmentForExchange(exch);
+  if (segment === 'commodity') return isMcxOpen();
+  if (segment === 'equity') return isNseOpen();
   return false;
 }
 

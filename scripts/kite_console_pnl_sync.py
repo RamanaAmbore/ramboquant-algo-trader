@@ -243,6 +243,7 @@ from backend.api.algo.pnl_history import (  # noqa: E402
     get_accumulated_pnl,
     build_pnl_summary_sync_row,
     ingest_pnl_summary_row,
+    segment_bucket_for_exchange,
 )
 
 _DIAGNOSTICS_DIR = _REPO_ROOT / ".log" / "kite_console_diagnostics"
@@ -281,7 +282,29 @@ _SEGMENT_CONSOLE_VALUE = {
 # F&O exchange -> which holiday calendar governs its "next market open"
 # (mirrors the convention already used elsewhere in this codebase, e.g.
 # derivatives.py's own exchange->holiday_exchange mapping for NFO/BFO/CDS).
+#
+# Scoped to exactly `_EXPIRY_TRIGGER_EXCHANGES` today (every real caller
+# restricts `exchange` to that set before it ever reaches
+# `compute_trigger_map()`), but this is a plain public function with no
+# such restriction of its own — a future caller, or a test, could pass
+# something else. `_warn_once_unmapped_holiday_exchange()` logs a
+# deduped WARNING (never ERROR) on that fallback, since a wrong holiday
+# calendar here silently mis-dates this script's own sync trigger.
 _HOLIDAY_EXCHANGE = {"NFO": "NSE", "BFO": "NSE", "CDS": "NSE", "MCX": "MCX"}
+
+_UNMAPPED_HOLIDAY_EXCHANGES_WARNED: "set[str]" = set()
+
+
+def _warn_once_unmapped_holiday_exchange(exchange: str) -> None:
+    key = str(exchange or "").upper().strip()
+    if key in _UNMAPPED_HOLIDAY_EXCHANGES_WARNED:
+        return
+    _UNMAPPED_HOLIDAY_EXCHANGES_WARNED.add(key)
+    logger.warning(
+        f"compute_trigger_map: exchange={key!r} has no entry in "
+        "_HOLIDAY_EXCHANGE -- falling back to the NSE calendar, which may "
+        "be the wrong calendar for this exchange's real expiry trigger."
+    )
 
 # Confirmed live, 2026-11-26, against a real Tradebook CSV export (see
 # parse_tradebook_csv's own docstring for the full real header).
@@ -2054,6 +2077,18 @@ async def ingest_ledger_rows(session, masked_account: str, rows: "list[dict]", *
 # Trigger logic — "first market-open day on/after an MCX/NFO expiry"
 # ---------------------------------------------------------------------------
 
+# The exact exchange set this script's expiry-triggered Console sync
+# covers — deliberately NOT every F&O exchange the canonical registry
+# (`backend.shared.exchanges`) knows about. BCD and NCO are excluded on
+# purpose: neither has an expiry-triggered Console pull today (both
+# still get the always-on daily MTD plan below, which is NOT expiry-
+# gated). `collect_recent_fo_expiry_dates()`'s own `.in_(...)` clause
+# and `_SEGMENT_FOR_EXCHANGE` (defined further below) both read this
+# SAME tuple, so the two can never drift apart from each other — widen
+# this one tuple to widen both, never edit either site independently.
+_EXPIRY_TRIGGER_EXCHANGES: "tuple[str, ...]" = ("NFO", "BFO", "MCX", "CDS")
+
+
 async def collect_recent_fo_expiry_dates(session, *, lookback_days: int = _EXPIRY_LOOKBACK_DAYS,
                                           as_of: "date | None" = None) -> "set[tuple[str, date]]":
     """Returns {(exchange, expiry_date), ...} derived from recently held
@@ -2075,7 +2110,7 @@ async def collect_recent_fo_expiry_dates(session, *, lookback_days: int = _EXPIR
         select(DailyBook.exchange, DailyBook.symbol).where(
             DailyBook.kind == "positions",
             DailyBook.date >= cutoff,
-            DailyBook.exchange.in_(("NFO", "BFO", "MCX", "CDS")),
+            DailyBook.exchange.in_(_EXPIRY_TRIGGER_EXCHANGES),
         ).distinct()
     )).all()
     out: "set[tuple[str, date]]" = set()
@@ -2104,6 +2139,8 @@ async def compute_trigger_map(
 
     out: "dict[tuple[str, date], date]" = {}
     for exchange, expiry in expiry_pairs:
+        if exchange not in _HOLIDAY_EXCHANGE:
+            _warn_once_unmapped_holiday_exchange(exchange)
         holiday_exchange = _HOLIDAY_EXCHANGE.get(exchange, "NSE")
         dt = await next_market_open_ist(expiry, exchange=holiday_exchange)
         out[(exchange, expiry)] = dt.date()
@@ -2223,13 +2260,18 @@ def backfill_plan(today: date) -> "dict[str, tuple[date, date]]":
     }
 
 
-# Exchange -> this script's own Console segment bucket. BFO/CDS share
-# the 'derivatives' (equity F&O) segment with NFO for the purposes of
-# this script's Console pull — there is no dedicated currency-
-# derivatives segment modelled here.
+# Exchange -> this script's own Console segment bucket, for exactly
+# `_EXPIRY_TRIGGER_EXCHANGES` (defined above `collect_recent_fo_expiry_
+# dates()`, which queries the SAME tuple). BFO/CDS share the
+# 'derivatives' (equity F&O) segment with NFO for the purposes of this
+# script's Console pull — there is no dedicated currency-derivatives
+# segment modelled here. Values are derived from `pnl_history.segment_
+# bucket_for_exchange()` (the registry-backed shared implementation),
+# not a fourth hand-copied dict — see that function's own docstring for
+# the NCO-fallback bug this closes for the two OTHER copies of this map
+# (this dict's own keyset was already correct; it just never needs NCO).
 _SEGMENT_FOR_EXCHANGE: "dict[str, str]" = {
-    "NFO": "derivatives", "BFO": "derivatives", "CDS": "derivatives",
-    "MCX": "commodities",
+    exch: segment_bucket_for_exchange(exch) for exch in _EXPIRY_TRIGGER_EXCHANGES
 }
 
 

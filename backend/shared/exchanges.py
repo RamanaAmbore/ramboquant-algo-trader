@@ -109,6 +109,25 @@ COMMODITY_EXCHANGES: tuple[str, ...] = tuple(
 )
 
 
+def exchanges_for_segment(segment: str) -> tuple[str, ...]:
+    """Every exchange code registered under *segment* (`"equity"` /
+    `"commodity"`), in registry order. A pure membership filter on
+    `ExchangeSpec.segment` — deliberately NOT `is_fo`/`is_commodity`,
+    which are different concepts (derivatives-eligible, lot-denominated
+    wire quantity) that happen to coincide with segment membership for
+    every exchange registered today but are not guaranteed to stay
+    coincident forever.
+
+    This is the source `scripts/generate_exchange_artifacts.py` uses to
+    regenerate `backend_config.yaml`'s `market_segments.equity.exchanges`
+    / `market_segments.commodity.exchanges` lists — those two lists were
+    the SIXTH independent exchange set the 2026-12-09 registry rollout
+    found (missing BFO/BCD from equity, NCO from commodity), confirmed
+    live via `is_segment_pending_open()` silently never pinning a
+    BFO/BCD/NCO row's pre-open LTP."""
+    return tuple(spec.code for spec in _REGISTRY if spec.segment == segment)
+
+
 def segment_for_exchange(code: str) -> "str | None":
     """Return the market segment (`"equity"` / `"commodity"`) for an
     exchange code, or `None` for an unknown one. Pure convenience — mirrors

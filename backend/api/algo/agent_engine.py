@@ -27,6 +27,7 @@ from backend.api.database import async_session
 from backend.api.models import Agent
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config as app_config
+import backend.shared.exchanges as _shared_exchanges
 
 logger = get_logger(__name__)
 
@@ -1263,24 +1264,24 @@ def is_grammar_tree(cond) -> bool:
 # rejected as "market closed", regardless of actual time. Fixed by
 # adding the entry; this flips NCO from always-blocked to
 # correctly-gated, a real-money-path behaviour change.
-_EXCHANGE_TO_SEGMENT = {
-    "NSE":  "equity",
-    "BSE":  "equity",
-    "NFO":  "equity",
-    "BFO":  "equity",
-    "CDS":  "equity",
-    "BCD":  "equity",
-    "MCX":  "commodity",
-    "NCO":  "commodity",
-}
+#
+# 2026-12-14 — derived from `backend.shared.exchanges` (the canonical
+# registry this dict's own correctness was independently cross-checked
+# against by `test_exchanges_registry.py:TestSegmentAgreement`) rather
+# than a fifth hand-maintained copy. Kept as a plain module-level dict
+# (not a property/function call) so every existing caller that reads
+# `_EXCHANGE_TO_SEGMENT` directly — including that same test — needs no
+# change; the registry is now the one place a new exchange gets added.
+_EXCHANGE_TO_SEGMENT = {spec.code: spec.segment for spec in _shared_exchanges.EXCHANGES.values()}
 
 
 def _segment_for_exchange(exchange: str) -> str | None:
     """Return the market-segment name an exchange belongs to, or None
-    when the code is unknown / unset."""
-    if not exchange:
-        return None
-    return _EXCHANGE_TO_SEGMENT.get(str(exchange).upper().strip())
+    when the code is unknown / unset. Delegates to the canonical
+    registry's own `segment_for_exchange()` — kept as a thin wrapper
+    (not a bare re-export) so every existing caller of this exact name
+    is unaffected."""
+    return _shared_exchanges.segment_for_exchange(exchange)
 
 
 def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:

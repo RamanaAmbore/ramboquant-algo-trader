@@ -84,9 +84,19 @@ test("OrderTicket.svelte's market-open gate delegates to isMcxOpen()/isNseOpen()
   const src = readSrc('../src/lib/order/OrderTicket.svelte');
 
   expect(src).toContain('function _mktOpenForExchange(');
-  expect(src).toMatch(/_mktOpenForExchange[\s\S]{0,200}isMcxOpen\(\)/);
+  // 2026-12-14 registry consolidation: _mktOpenForExchange no longer
+  // calls isMcxOpen() directly — it delegates to marketHours.js's
+  // segmentOpenForExchange(), which is the one that calls isMcxOpen().
+  // Assert the delegation here, and assert transitively (below) that
+  // marketHours.js's own segmentOpenForExchange() still reaches
+  // isMcxOpen() — so OrderTicket still ultimately reaches the real,
+  // DST-aware close-time resolver with no independent literal of its own.
+  expect(src).toMatch(/_mktOpenForExchange[\s\S]{0,200}segmentOpenForExchange\(exch\)/);
   // No independent MCX close-time literal of its own — it must always
   // read through marketHours.js's isMcxOpen(), which this fix makes
   // DST-aware for every caller at once.
   expect(src).not.toMatch(/23\s*\*\s*60\s*\+\s*30/);
+
+  const marketHoursSrc = readSrc('../src/lib/marketHours.js');
+  expect(marketHoursSrc).toMatch(/segmentOpenForExchange[\s\S]{0,200}isMcxOpen\(\)/);
 });

@@ -174,6 +174,7 @@ from backend.api.algo.pnl_history import (  # noqa: E402
     build_sync_row,
     derive_dhan_realized_pnl_from_tradebook,
     ingest_rows,
+    segment_bucket_for_exchange,
     write_dhan_derived_pnl_rows,
 )
 from scripts.kite_console_pnl_sync import (  # noqa: E402
@@ -248,20 +249,17 @@ async def mark_dhan_synced_through(d: date) -> None:
 # vocabulary from this table's own ('equity' / 'derivatives' /
 # 'commodities', matching `broker_pnl_history.segment`'s existing
 # values and `scripts/kite_console_pnl_sync.py:_SEGMENT_FOR_EXCHANGE`).
-_SEGMENT_FOR_DHAN_EXCHANGE: dict[str, str] = {
-    "NSE": "equity", "BSE": "equity",
-    "NFO": "derivatives", "BFO": "derivatives",
-    "CDS": "derivatives", "BCD": "derivatives",
-    "MCX": "commodities",  # NOT "derivatives" — matches the Kite script's
-                            # own _SEGMENT_FOR_EXCHANGE["MCX"] == "commodities"
-}
-
-
+#
+# 2026-12-14 — this used to be its own hand-duplicated dict (missing
+# `NCO`, which silently fell back to `"equity"` — confirmed-live bug
+# shared by all 3 pre-existing copies of this map). Now delegates to
+# `pnl_history.segment_bucket_for_exchange()`, the registry-derived
+# shared implementation — see that function's own docstring.
 def _segment_for_exchange(exchange: "str | None") -> str:
     """Falls back to 'equity' for an unrecognised exchange string — the
     same conservative default `backend/brokers/adapters/dhan.py:
     _dhan_exchange_to_segment()` uses for its own (different) vocabulary."""
-    return _SEGMENT_FOR_DHAN_EXCHANGE.get((exchange or "").strip().upper(), "equity")
+    return segment_bucket_for_exchange(exchange)
 
 
 # Plausible spellings for the account-identifier field Dhan embeds inside

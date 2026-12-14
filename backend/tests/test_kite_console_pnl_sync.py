@@ -3468,6 +3468,41 @@ class TestComputeTriggerMap:
             date(2026, 10, 21), date(2026, 11, 21),
         }
 
+    @pytest.mark.asyncio
+    async def test_exchange_not_in_holiday_exchange_warns_once_never_error(self, monkeypatch):
+        """2026-12-14 fix: an exchange absent from `_HOLIDAY_EXCHANGE`
+        (e.g. BCD/NCO — never reached from either real caller today, but
+        this is a plain public function) silently fell back to the NSE
+        calendar with no signal. Must now log one WARNING (never ERROR),
+        deduped per exchange per process."""
+        monkeypatch.setattr(
+            "backend.api.algo.expiry_freeze.next_market_open_ist",
+            _fake_next_open_plus_one_day,
+        )
+        mod._UNMAPPED_HOLIDAY_EXCHANGES_WARNED.clear()
+        pairs = {("BCD", date(2026, 11, 20))}
+        with patch.object(mod, "logger") as mock_logger:
+            trigger_map = await mod.compute_trigger_map(pairs)
+            assert trigger_map == {("BCD", date(2026, 11, 20)): date(2026, 11, 21)}
+            assert mock_logger.warning.call_count == 1
+            assert mock_logger.error.call_count == 0
+            # A second pair for the SAME unmapped exchange must not log again.
+            await mod.compute_trigger_map({("BCD", date(2026, 12, 20))})
+            assert mock_logger.warning.call_count == 1
+        mod._UNMAPPED_HOLIDAY_EXCHANGES_WARNED.clear()
+
+    @pytest.mark.asyncio
+    async def test_mapped_exchange_never_warns(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.api.algo.expiry_freeze.next_market_open_ist",
+            _fake_next_open_plus_one_day,
+        )
+        mod._UNMAPPED_HOLIDAY_EXCHANGES_WARNED.clear()
+        pairs = {("MCX", date(2026, 10, 20)), ("NFO", date(2026, 11, 20))}
+        with patch.object(mod, "logger") as mock_logger:
+            await mod.compute_trigger_map(pairs)
+            assert mock_logger.warning.call_count == 0
+
 
 class TestResolveSyncPlan:
     """`resolve_sync_plan()` resolves each exchange's OWN due set via

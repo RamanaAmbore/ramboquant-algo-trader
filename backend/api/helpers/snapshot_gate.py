@@ -212,6 +212,40 @@ def _segment_today_open_time(seg_cfg: dict, now):
     return min(w[0] for w in windows) if windows else None
 
 
+# 2026-12-14 — module-level, process-lifetime dedup for the "exchange
+# matched no configured market_segments entry at all" WARNING below.
+# `is_segment_pending_open()` is called from the live positions/holdings
+# hot path (every poll, every row), so an un-deduped per-call log would
+# flood the log at the exact same rate the bug itself would recur —
+# never ERROR (that would reach the ERROR_AGENT catch-all and page the
+# operator for what is, structurally, a config-coverage gap, not an
+# outage), and never through a dispatch-tagged logger.
+_UNMATCHED_SEGMENT_EXCHANGES_WARNED: "set[str]" = set()
+
+
+def _clear_unmatched_segment_exchange_warnings() -> None:
+    """Test-only reset hook — mirrors this codebase's existing convention
+    for a process-global dedup set with no natural TTL (see `date_time_
+    utils.clear_close_time_cache()`), so one test asserting the warning
+    fires cannot be polluted by an earlier test's own call for the same
+    exchange code within the same test process."""
+    _UNMATCHED_SEGMENT_EXCHANGES_WARNED.clear()
+
+
+def _warn_once_no_segment_match(exch_upper: str) -> None:
+    if exch_upper in _UNMATCHED_SEGMENT_EXCHANGES_WARNED:
+        return
+    _UNMATCHED_SEGMENT_EXCHANGES_WARNED.add(exch_upper)
+    logger.warning(
+        f"is_segment_pending_open: exchange={exch_upper!r} matches no "
+        "configured market_segments entry (exchanges list / "
+        "holiday_exchange) — this row will never be pending-open pinned. "
+        "Add it to backend_config.yaml's market_segments.*.exchanges "
+        "(regenerate via `python -m scripts.generate_exchange_artifacts` "
+        "if it is a newly-registered exchange in backend/shared/exchanges.py)."
+    )
+
+
 def is_segment_pending_open(exchange: str, now=None) -> bool:
     """Return True when *exchange*'s configured `market_segments` session
     has not genuinely opened yet TODAY, even though the broader broker-
@@ -286,6 +320,7 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
                 if open_t is None:
                     return False
                 return now.time() < open_t
+        _warn_once_no_segment_match(exch_upper)
         return False
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"is_segment_pending_open({exchange!r}) failed: {exc}")
