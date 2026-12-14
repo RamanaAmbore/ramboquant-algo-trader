@@ -2058,7 +2058,7 @@ day_val floor (−₹100,000), drawdown-gated rate leaves and 45-min cooldown fr
   ([alert_utils.py:1891](backend/shared/helpers/alert_utils.py#L1891)) and `_email_alert_body` ([alert_utils.py:1982](backend/shared/helpers/alert_utils.py#L1982)).
   A merged value shows only when every member agrees; otherwise a bare `xN` count, with per-leaf values via
   `_tg_rule_line(show_own_pnl=...)` ([alert_utils.py:1823](backend/shared/helpers/alert_utils.py#L1823)). Single-leaf alerts render unchanged.
-  ntfy's 3× urgent repeat is untouched.
+  ntfy's repeat mechanism is untouched, but the count is no longer 3: it is `alerts.urgent_repeat_count` (default 1, [settings.py:100](backend/shared/helpers/settings.py#L100); 2026-12-14, see the ntfy entry below).
 - **Removed.** The guard-alert `extra` account masking in `_fire_guard_alert()` ([template_attach.py:257](backend/api/algo/template_attach.py#L257)) went with Bracket/Template/GTT (T3.1, 2026-11).
 - Tests: `backend/tests/test_loss_positions_total_drawdown_gate.py` (retired scenario classes; migration helper still valid), `backend/tests/test_alert_row_grouping.py`. No test file named `test_fire_guard_alert_extra_masking.py` exists.
 - Superseded-logic pointers, kept for reference: `_LOSS_AGENTS` `loss-positions-total` [agent_engine.py:2316](backend/api/algo/agent_engine.py#L2316); `day_pct` margin basis [grammar.py:696](backend/api/algo/grammar.py#L696); drawdown gate [agent_engine.py:2332-2341](backend/api/algo/agent_engine.py#L2332); `metric_max_drawdown_pnl.py` (grammar_tokens); migration [agent_engine.py:2980](backend/api/algo/agent_engine.py#L2980), [:2966](backend/api/algo/agent_engine.py#L2966), [:3045](backend/api/algo/agent_engine.py#L3045); `_fire_guard_alert()` masking at [template_attach.py:296](backend/api/algo/template_attach.py#L296) (removed).
@@ -2115,6 +2115,9 @@ comes from the frozen-vol Black-Scholes/Black-76 reprice, not spot-only intrinsi
   A composition guard clears it on any trade (`_portfolio_theo_total_composition()`) or any underlying availability flip (`grammar._portfolio_theoretical_contributing_underlyings()`).
 - **Known limits and open flags.**
   - Ships INACTIVE on prod and dev. The migration does not force-sync `status`.
+  - **2026-12-14 (operational, not a code change):** found ACTIVE on prod, contrary to the line above.
+    It fired 7 times on 2026-12-11 (21 ntfy pushes, the 3× repeat; see the 2026-12-14 ntfy entry
+    below) and was deactivated on 2026-12-14 by operator decision.
   - Leaf 1 RE-FIRES on the first tick of every new session while the book stays past −200000, because the latch is wiped at rollover. Within one session, a repeat fire after the 45-min cooldown needs the value to move a further |threshold| (200000) worse, i.e. about −400000 (`_v2_leaf_should_fire`, [agent_engine.py:181](backend/api/algo/agent_engine.py#L181)). Open: a separate backend fix to this escalation step was in flight and had not landed when this was written; re-check this sentence if it lands.
   - Leaf 1 starts each session near today's mark-to-market and diverges from market only as spot and time move with σ frozen.
   - Leaf 2 is blind for about 15 minutes after any trade (`windowed_rate()` needs ≥3 samples over ≥80% of the window).
@@ -2530,7 +2533,7 @@ It is display-only: no trading, sizing, alert or order path reads a converted va
   selector is pointless if the unit is ambiguous, but every operator sees it on first load.
 - **ag-Grid refresh.** `valueFormatter` does not re-run when the store changes. Migrated grids refresh
   through an `$effect` on `currencyStore.version` that calls `refreshCells({force: true})`
-  ([PerformancePage.svelte:242](frontend/src/lib/PerformancePage.svelte#L242), [:246](frontend/src/lib/PerformancePage.svelte#L246)).
+  ([PerformancePage.svelte:254](frontend/src/lib/PerformancePage.svelte#L254), [:259](frontend/src/lib/PerformancePage.svelte#L259) (the effect body is `untrack()`-wrapped since 2026-12-14, so `currencyStore.version` is its only tracked dependency; see the 2026-12-14 money-SSOT entry below)).
   `MarketPulse.svelte` aliases `moneyFmtGrid` as `aggFmtGrid` ([:99](frontend/src/lib/MarketPulse.svelte#L99)).
 - **MVP migration scope.** NavStrip P/M/H pills (`PositionStrip.svelte`, [:11](frontend/src/lib/PositionStrip.svelte#L11),
   [:742-756](frontend/src/lib/PositionStrip.svelte#L742)). MarketPulse Positions and Holdings grid money
@@ -2596,10 +2599,10 @@ Full incident history: CLAUDE_HISTORY.md.
   This check uses funds fields only, so same-day price moves and the closed-hours-snapshot data mix cannot contaminate it. Keep a SEPARATE sampling of `/api/auth/firm-nav` and raw margins at ~23:59, ~03:00, ~08:05 and ~09:05 IST to check for the unrelated SOD-rollover/positions-snapshot boundary risk flagged below — a step change with no real trade at any of those moments is that bug, not this one.
 - **Before/after, computed on the raw margins + positions rows captured by a live prod probe on 2026-12-03 — before this fix was written, and not yet independently re-observed post-deploy (the sandbox this fix was implemented in has no prod/DB access; these figures were recovered from the parent investigation session's transcript, not re-fetched):** ZG0790 ₹1,11,19,348.68 → ₹1,17,68,560.85; ZJ6294 ₹87,01,762.51 → ₹89,93,469.50 (unaffected by the 2026-12-04 futures refinement — see above).
 - **Consumer propagation confirmed (2026-12-04).** Every live NAV consumer reads `compute_firm_nav()["nav"]` directly, with no parallel re-derivation: `auth.py`'s `_compute_firm_nav()` (`firm_nav = float(snap.get("nav") or 0.0)`, feeds the public `/api/auth/firm-nav` route and NavCard); `investor.py`'s `_live_firm_nav_with_fallback()` (LP portal unit pricing); `background.py`'s `write_nav_snapshot()`/`_task_nav_compute` (the persisted `nav_daily` row). None of these re-derive NAV independently — the fix propagates to all three by construction.
-- **Closed-hours funds path investigated (2026-12-04).** `nav.py`'s `_fetch_funds_from_cache()` reads `_peek("funds")` — an in-process 30s-TTL cache of a fully-built live `FundsResponse` (same object the Funds route itself serves), NOT a `daily_book`-reconstructed value — so it is NOT subject to the `__seg__` segment-collapse issue the "Funds LKG preload" entry above describes (that issue is specific to `_preload_db_lkg_cache()`'s DB-row-based margins LKG, used only when an account is missing from BOTH live and cache attempts). If the cache has expired by the ~23:59 write, `_fetch_funds_phase()` falls through to a live broker call, same as when open. **Margins-segment question, downgraded (2026-12-04 second pass):** `_fetch_margins_local()` ([broker_apis.py](backend/brokers/broker_apis.py)) calls `broker.margins(segment="equity")` only — it never fetches `segment="commodity"`. The live probe data itself largely settles the concern this raised: ZG0790's `util option_premium` of −7,86,950 equals the SUM of rows 2+3's `sell_value` (4,04,850 + 3,82,100 = 7,86,950) EXACTLY, and both rows are MCX GOLD options — so the "equity" segment margins response already includes MCX premium for this account, and an untracked separate NFO position is ruled out as the explanation. Consistent with a unified funds view across segments; NOT independently confirmed against Zerodha's own API docs — flag for the broker-layer owner to confirm, not a blocking open question for this fix.
+- **Closed-hours funds path investigated (2026-12-04).** `nav.py`'s `_fetch_funds_from_cache()` reads `_peek("funds")` — an in-process 30s-TTL cache of a fully-built live `FundsResponse` (same object the Funds route itself serves), NOT a `daily_book`-reconstructed value — so it is NOT subject to the `__seg__` segment-collapse issue the "Funds LKG preload" entry above describes (that issue is specific to `_preload_db_lkg_cache()`'s DB-row-based margins LKG, used only when an account is missing from BOTH live and cache attempts). If the cache has expired by the ~23:59 write, `_fetch_funds_phase()` falls through to a live broker call only while the wall clock is still in the same trading session as the last snapshot. (2026-12-14: the weekend/holiday live call is now gated; see the 2026-12-14 NAV closed-hours entry below.) **Margins-segment question, downgraded (2026-12-04 second pass):** `_fetch_margins_local()` ([broker_apis.py](backend/brokers/broker_apis.py)) calls `broker.margins(segment="equity")` only — it never fetches `segment="commodity"`. The live probe data itself largely settles the concern this raised: ZG0790's `util option_premium` of −7,86,950 equals the SUM of rows 2+3's `sell_value` (4,04,850 + 3,82,100 = 7,86,950) EXACTLY, and both rows are MCX GOLD options — so the "equity" segment margins response already includes MCX premium for this account, and an untracked separate NFO position is ruled out as the explanation. Consistent with a unified funds view across segments; NOT independently confirmed against Zerodha's own API docs — flag for the broker-layer owner to confirm, not a blocking open question for this fix.
 - **Frontend consumers of the now-broken cash+positions+holdings breakdown, required follow-up (2026-12-04, read-only grep — NOT fixed, frontend is out of this agent's domain).** Two surfaces display Cash / Pos M2M / Holdings Value as a visual breakdown of `nav`, and for a Kite row that breakdown no longer sums (ZG0790 is off by ≈₹19.3L): `frontend/src/lib/PerformancePage.svelte`'s NAV grid (own in-file comment at line ~1019 already describes the STALE 2026-11-30 formula: `"v5": NAV = Pos M2M + Holdings Value + Realized P&L"` — now wrong, the real formula is `nav_cash + nav_positions + holdings_mtm`) and `frontend/src/lib/data/pulseColumns.js`'s `mkNavBreakdownCols()` (its only consumer is that same grid). Needs a frontend-agent follow-up: switch both to the new `nav_cash`/`nav_positions` fields (already exposed on `NavByAccountRow`, see above) and update both stale comments.
   - `write_nav_snapshot()` ([nav.py](backend/api/algo/nav.py)) has the identical problem in the PERSISTED `nav_daily` table: it writes `cash_total=snap["cash_total"]`/`positions_mtm=snap["positions_mtm"]` (the firm-wide informational aggregates) and logs `"cash ₹... + pos ₹... + hold ₹..."` — neither reconciles to `nav` for a Kite-heavy firm anymore. Changing the persisted columns needs a migration — explicitly an OPERATOR DECISION, not implemented here.
-- **Boundary risk: cash and positions are now coupled on timing, not independent informational legs (2026-12-04, flagged, not fixed).** If `opening_balance` rolls over before the closed-hours funds cache/positions snapshot pairing is consistent (e.g. Kite resets SOD before 09:00 while `_any_segment_open()`'s fail-closed branch pairs fresh `util`/`opening_balance` with a stale positions snapshot), the new formula can misprice by roughly one day's premium — a magnitude it could not reach before, since the old formula's cash and positions legs were independent informational aggregates. Suggested verification: sample `/api/auth/firm-nav` and raw margins at ~23:59, ~03:00, ~08:05 and ~09:05 IST; any step change with no real trade is this boundary bug.
+- **Boundary risk: cash and positions are now coupled on timing, not independent informational legs (2026-12-04, flagged, not fixed).** If `opening_balance` rolls over before the closed-hours funds cache/positions snapshot pairing is consistent (e.g. Kite resets SOD before 09:00 while `_any_segment_open()`'s fail-closed branch pairs fresh `util`/`opening_balance` with a stale positions snapshot), the new formula can misprice by roughly one day's premium — a magnitude it could not reach before, since the old formula's cash and positions legs were independent informational aggregates. Suggested verification: sample `/api/auth/firm-nav` and raw margins at ~23:59, ~03:00, ~08:05 and ~09:05 IST; any step change with no real trade is this boundary bug. **2026-12-14:** the weekend/holiday live-margins pairing, the most likely trigger for a step change on a closed day, is fixed (see the 2026-12-14 NAV closed-hours entry below). The pre-open residual of that fix is still open.
 - **`nav_daily` history, 2026-11-30 through this fix's deploy date, carries the understated value (2026-12-04, flagged, operator decision).** The deploy-day step (~+₹9-10L, ~4.5%) in `nav_daily` is this formula fix, not real performance. If any investor subscription/redemption (`investor_events`) was priced during that window, its units were mispriced off the understated NAV. Operator decision needed: annotate affected rows via `POST /api/nav/{date}/note`, or restate them.
 - **Stale operator memory file, flagged for the coordinator (2026-12-04).** The user's memory file `feedback_nav_option_premium_neutral.md` states the `+util_option_premium` cash design is "confirmed... not a gap" — true only for the Dhan/Groww v4 formula and the informational aggregate; a Kite account's own `nav` no longer uses that convention. A future session reading that memory file verbatim would be misled. Needs the coordinator/operator to update it, not something this agent can edit.
 - **Flagged, not blocking (2026-12-04).**
@@ -2805,13 +2808,198 @@ two had drifted from reality.
 - Invariant: one exchange set, one place to add an exchange. No order-path, instrument-search or grammar
   set is hand-maintained. The F&O safety checks cover every F&O exchange in the registry, BCD included.
   Generated artifacts cannot drift silently from the registry.
-- Deferred to backlog S2-S9. Still open: no `country` field, no segment-map consolidation (the
-  exchange-to-segment maps in `agent_engine.py`, `date_time_utils.py` and the frontend are still
-  hand-copied, per the backlog's audit, not re-verified here), no timezone columns, no namespaced
+- Deferred to backlog S2-S9. Still open: no `country` field, segment-map consolidation partly done (2026-12-14, `e6cc00a4b`, see the 2026-12-14 registry rollout
+  entry below). Two literal copies remain, located by grep and not confirmed against the commit's own
+  list: [daily_snapshot.py:130](backend/api/algo/daily_snapshot.py#L130) and
+  [actions_preflight.py:1181](backend/api/algo/actions_preflight.py#L1181), no timezone columns, no namespaced
   `market_segments`, no holiday country-keying, no frontend timezone parameterization.
 - Tests: `backend/tests/test_exchanges_registry.py` (registry shape, FO includes BCD, ALL is 8, and
   `TestBcdPreflightSafetyGapClosed` at [:190](backend/tests/test_exchanges_registry.py#L190), with direct
   `_preflight_validate_lots("BCD", ...)` cases) and `backend/tests/test_exchange_artifacts_drift.py`.
+
+**`entry_baseline_reconcile.py` budget starvation fixed with true round-robin; tradebook month-coverage gap check; Dhan empty-response diagnostics (2026-12-14; commit `ab1fdf47f`)** —
+A fixed-order per-root loop let one root's unmatchable backlog consume the whole per-run budget.
+- **Starvation, confirmed live.** `run_entry_baseline_reconciliation()` iterated roots in one sorted
+  order and gave the first root the entire run's budget. A root stuck on `skipped_no_trade` (a permanent
+  tradebook gap, not a transient failure) spent every run's budget, so every later-sorting root was
+  starved on every run. Live: `task_markers.entry_baseline_reconcile_cursor_CRUDEOIL` stuck for weeks
+  while 11 of the 14 F&O roots never got a cursor at all.
+- **Fix.** `_tr_run_root_one_pass()` ([entry_baseline_reconcile.py:876](backend/api/algo/entry_baseline_reconcile.py#L876))
+  runs one root for one pass on a LOCAL budget slice. `_tr_run_round_robin()`
+  ([:940](backend/api/algo/entry_baseline_reconcile.py#L940)) cycles the pending roots, each taking a floor
+  share of the REMAINING global budget (`max(1, budget // len(pending))`), recomputed every pass. A root
+  leaves rotation for the rest of the run when it is caught up through yesterday, or when its pass ended
+  for a non-budget reason (a hard window failure or an environmental defer), and it gets a fresh attempt
+  next run. Per-window and per-frame logic is unchanged. The entry point is at
+  [:1068-1074](backend/api/algo/entry_baseline_reconcile.py#L1068).
+- **Month-coverage gap check (new).** `_check_tradebook_month_coverage_gap()`
+  ([background.py:1466](backend/api/background.py#L1466)) compares, per active Kite account and F&O bucket
+  (NFO/BFO/CDS/BCD against MCX/NCO), the calendar months where `daily_book` shows a real F&O quantity
+  change with the months `broker_pnl_history` holds any tradebook row. It was added after a confirmed
+  silent three-month hole in Kite's commodities tradebook (Jun, Jul and Aug 2026, both live accounts)
+  that nothing in the pipeline detected; it was found only by a manual DB audit. The check alerts through
+  `_pnl_gap_emit_alerts()` and does NOT backfill. It re-fires daily until the operator runs
+  `scripts/kite_console_pnl_sync.py --mode backfill`. The upper bound comes from the MTD "synced through"
+  marker, read by direct settings SELECT; a missing marker skips the whole check.
+- **Dhan diagnostics (no behaviour change).** `scripts/dhan_pnl_sync.py` logs the raw
+  `trade_history()` shape for every chunk attempt, not only non-empty ones: `result_shape="empty"` at
+  INFO, `result_shape="raised"` at WARNING, plus `type(broker).__name__`
+  ([dhan_pnl_sync.py:518-531](scripts/dhan_pnl_sync.py#L518); code comments cite this as "Fix 5"). Before
+  this, Dhan's marker advanced daily for months while zero trade or ledger rows were ever ingested, and the
+  logs could not show whether the account was idle or the call was swallowed.
+- Invariant: one budget never lets one root's unmatchable backlog starve every other root across runs. A
+  root stuck on a permanent tradebook gap yields its turn on every pass. A missing-month hole in the Kite
+  tradebook is reported automatically, never silently. A Dhan empty result is distinguishable from a
+  swallowed one in the logs.
+- Tests: `backend/tests/test_entry_baseline_reconcile.py` (`TestRoundRobinStarvationFix`),
+  `backend/tests/test_daily_pnl_sync.py` (`TestCheckTradebookMonthCoverageGap`),
+  `backend/tests/test_dhan_pnl_sync.py` (`TestSyncAccountTrades`).
+
+**Kite Console `pnl` confirmed-empty marker collided on dedup key; equity overwrote derivatives (2026-12-14; commit `ab1fdf47f`)** —
+- **Confirmed live.** ZG0790 and ZJ6294 each had an equity and a derivatives confirmed-empty marker for
+  2026-12-01 to 2026-12-11. Both collapsed onto ONE `broker_pnl_history` row, and derivatives'
+  `/realize-pnl` coverage stuck at a stale date.
+- **Root cause.** The `pnl` branch of `build_dedup_key()` ([pnl_history.py:191-192](backend/api/algo/pnl_history.py#L191))
+  is `symbol:expiry:pull_start:pull_end`, with no segment. A real pnl row is safe, because its tradingsymbol
+  already differs by segment. The synthesized confirmed-empty row uses the fixed sentinel symbol
+  `__NO_ACTIVITY__` and carries no expiry, so both segments produced the identical key. `ingest_rows()`
+  upserts on `(account, report_type, dedup_key)`, so the second `ON CONFLICT DO UPDATE` overwrote the first.
+- **Fix, scoped to the synthesized row.** The segment is carried inside that row's own `expiry` field, the
+  only other input to the `pnl` branch
+  ([kite_console_pnl_sync.py:3469-3500](scripts/kite_console_pnl_sync.py#L3469)). The shared
+  `build_dedup_key()` is deliberately NOT changed: doing so would re-key every already-synced real pnl row on
+  its next re-sync and insert duplicates. The persisted `expiry` column is derived from `symbol`, so it is
+  unaffected.
+- Invariant: a synthesized confirmed-empty marker's dedup key includes its segment, so an equity and a
+  derivatives marker for the same account and range never share a row. The shared pnl dedup formula must
+  not change without a migration plan, because it re-keys every stored pnl row.
+- Tests: `backend/tests/test_kite_console_pnl_sync.py` (`TestConfirmedEmptyPnlDedupKeySegmentFix`).
+
+**NAV closed-hours funds read paired live margins with frozen positions on weekends (2026-12-14; commit `ab1fdf47f`; code comments cite this as "Fix 4")** —
+- **Confirmed live.** NAV moved −₹4.77L on a Sunday with a byte-identical book and zero trades.
+- **Root cause.** `_fetch_funds_phase()` ([nav.py:1477](backend/api/algo/nav.py#L1477)) fell through to an
+  unconditional live Kite margins call whenever the funds cache was cold. That cache has a 30s TTL, so it
+  goes cold within seconds of every market close, every night. A weekend or holiday call therefore paired a
+  fresh weekend-reset `opening_balance`/`option_premium` with Friday's frozen positions snapshot.
+- **Fix.** Once `_any_segment_open()` is False ([nav.py:1557](backend/api/algo/nav.py#L1557)), the phase tries
+  `peek("funds")`, then `peek_stale("funds")`. The live broker call runs only when
+  `_funds_same_trading_session_as_now()` is true, meaning the wall clock is still in the same trading
+  session as the last snapshot. A different closed session (weekend or holiday) skips the broker and marks
+  the leg understated (0.0), the same rule positions and holdings follow. `write_nav_snapshot()`'s
+  skip-unless-forced guard then protects the persisted row.
+- **Residual, open (per the code's own note at [nav.py:1526-1538](backend/api/algo/nav.py#L1526)).** The
+  pre-open window of a real trading day, roughly 08:00 IST until that segment opens, still resolves as the
+  same session. The live call can therefore fire there and pair fresh funds with the prior session's
+  positions snapshot. Closing it needs a check anchored to the positions snapshot's own resolved batch date,
+  not a calendar floor-walk.
+- Invariant: a closed-hours funds read never calls the live broker when that call would pair a new trading
+  session's margins with a previous session's frozen positions. An understated leg is marked as such and is
+  never presented as current.
+- Tests: `backend/tests/test_nav_degraded_fetch_freeze.py` (`TestFundsPhaseSessionAnchoredClosedHoursGate`,
+  `TestComputeFirmNavUnderstatedField`).
+
+**mmap tick reader emitted only the virtual-root alias, so real MCX contract symbols lost live ticks (2026-12-14; commit `7e8a52257`)** —
+- **Root cause.** Under `RAMBOQ_USE_CONN_SERVICE=1`, `MmapTickReader` ([mmap_ticker.py](backend/brokers/mmap_ticker.py))
+  overwrote a token's real symbol with its virtual-root alias (e.g. `CRUDEOIL`) when the alias was
+  registered. `_poll_loop` then emitted ONE payload, keyed by the root, and the real tradingsymbol
+  (e.g. `CRUDEOIL26DECFUT`) never ticked locally. Consumers keyed by the real symbol fell back to slow REST
+  polling. The commit identifies this as the confirmed root cause of "Payoff chart price sometimes stale".
+  The in-process `TickerManager` already dual-emitted, as its own comment at
+  [mmap_ticker.py:407-419](backend/brokers/mmap_ticker.py#L407) records.
+- **Fix.** The alias lives in its own dict, `_virtual_root_aliases` ([:85](backend/brokers/mmap_ticker.py#L85)).
+  `_poll_loop` emits BOTH the real symbol's tick and the alias tick for an aliased token
+  ([:438-484](backend/brokers/mmap_ticker.py#L438)). A token without an alias still emits one payload. The
+  SSE initial-snapshot path, `snapshot()` ([:232-258](backend/brokers/mmap_ticker.py#L232)), applies the same
+  rule: it keeps the real-symbol entry and adds a `vr_{token}` alias entry alongside it.
+- Invariant: under conn-service mode, a token with a virtual-root alias emits both its real tradingsymbol tick
+  and its alias tick, on both the poll loop and the SSE snapshot, matching `TickerManager`. An alias never
+  replaces the real symbol.
+- Tests: `backend/tests/broker/test_mmap_sym_registration.py` (`TestVirtualRootAliasDualEmission`).
+
+**Payoff chart spot — three-state loading/error/unavailable display, value/label mismatch fixed, staleness badge (2026-12-14; commit `068098f9f`)** —
+- **Before.** An unresolved spot rendered as a silent blank, indistinguishable from genuinely no data. The
+  chart could also show a front-month batch price under an anchor-contract's label, and had no staleness
+  indicator.
+- **Fix.** `OptionsPayoff.svelte` now shows three mutually exclusive states, each with its own marker:
+  `loading` (a fetch is in flight for the current underlying), `error` (the strategy fetch failed, `_stratFails > 0`),
+  and `unavailable` (a successful fetch returned no spot). The price shown is the one for the anchor contract
+  the label names. A staleness badge reuses the existing 75s `TICK_STALE_MS` convention
+  ([tickStaleness.svelte.js:52](frontend/src/lib/data/tickStaleness.svelte.js#L52)).
+- Invariant: the Payoff chart never shows a blank for an unresolved spot without saying whether it is loading,
+  in error, or unavailable. A price is never shown under a label that names a different contract.
+- Tests: `frontend/e2e/derivatives_payoff_spot_three_state.spec.js`,
+  `frontend/e2e/derivatives_payoff_spot_stale_tick.spec.js`.
+
+**Exchange registry rollout completed: `backend_config.yaml` drift, NCO bucketed as equity, five of seven segment maps consolidated (2026-12-14; commit `e6cc00a4b`)** —
+Completes the 2026-12-09 registry rollout above.
+- **Live bug, drift.** `backend_config.yaml`'s exchange lists were missing BFO, BCD and NCO. Pre-open LTP
+  pinning (see the 2026-10-22 entry) therefore never fired for those three exchanges, silently. The lists are
+  now generated from [exchanges.py](backend/shared/exchanges.py), and a drift gate fails the suite if they
+  disagree.
+- **Live bug, segment.** NCO was bucketed as "equity" in three P&L segment-bucketing dicts. All three now use
+  one shared helper, `segment_bucket_for_exchange()` ([pnl_history.py:1356](backend/api/algo/pnl_history.py#L1356)).
+- **Consolidation.** Five of the seven hand-duplicated exchange-to-segment maps now read
+  `segment_for_exchange()` ([exchanges.py:131](backend/shared/exchanges.py#L131)).
+  `_EXCHANGE_TO_SEGMENT` in [agent_engine.py:1301](backend/api/algo/agent_engine.py#L1301) derives from the
+  registry. The two literal copies that remain are the ones named in the Deferred bullet above.
+- Invariant: every exchange-to-segment and exchange-to-P&L-bucket classification reads the registry, or a
+  helper built on it. An exchange missing from a generated config list is a test failure, not a silent skip.
+- Tests: `backend/tests/test_exchanges_registry.py` (`TestSegmentBucketForExchange`),
+  `backend/tests/test_exchange_artifacts_drift.py` (`TestBackendConfigYamlExchangesNotStale`).
+
+**Frontend money-value SSOT consolidation; currency-switch refresh no longer runs on every live tick (2026-12-14; commit `8c6c75579`)** —
+Confirmed divergences between formulas that claimed to agree. Each now reads one shared store value:
+- holdings Day P&L; the option-premium classifier, which was not digit-anchored, so an equity ticker ending in
+  "PE" (PRINCEPIPE) was counted as option premium; holdings market value, which had three different fallback
+  chains; holdings lifetime P&L, split between live-tick and poll-raw values; positions TOTAL Day %, which used
+  three different denominators; the dashboard Day % denominator; three copies of the live-cash fallback rule;
+  and a `utilPct` display bug that rendered 42% as 0.42%.
+- **Currency-switch perf regression.** The `$effect` in [PerformancePage.svelte:240-259](frontend/src/lib/PerformancePage.svelte#L240)
+  force-refreshed every grid column on every live tick. The refresh calls are now `untrack()`-wrapped, so
+  `currencyStore.version` is the only tracked dependency and cells refresh only on a currency change.
+- **Payoff chart Day Model P&L chip.** Added to [OptionsPayoff.svelte](frontend/src/lib/OptionsPayoff.svelte)
+  (`dayModelPnl` hint, ~line 1445), matching NavStrip's Day Model P&L pill.
+- Invariant: every money figure reads one shared store value per concept. A currency switch refreshes grid
+  cells on the currency change only, never on a live tick.
+- Tests: `frontend/src/lib/__tests__/data/portfolioStore.test.js`,
+  `frontend/src/lib/__tests__/data/fundsAggregate.test.js`,
+  `frontend/src/lib/__tests__/data/derivativesMath.test.js`,
+  `frontend/src/lib/__tests__/data/wave2ConsolidationSourceGrep.test.js`,
+  `frontend/e2e/wave2_payoff_day_model_pnl_chip.spec.js`.
+
+**NavStrip Exp P&L silent-partial-sum flicker: freeze to the last complete total; anchor selection made order-independent (2026-12-14; commit `a676005bc`)** —
+- **Confirmed live.** The NavStrip Exp P&L pill (P:4) flickered between +₹14.68L (correct) and −₹1.12Cr
+  (wrong). One F&O leg's spot was transiently unavailable, so its `exp_pnl` resolved null. The total then
+  silently summed only the remaining legs, with no sign that it was partial.
+- **Freeze rule.** `resolveExpPnlTotal()` ([nav.js:343](frontend/src/lib/data/nav.js#L343)) freezes the total to
+  `lastCompleteTotal` on a gap and marks it stale. The pill carries `.ps-exp-stale` and a `STALE@` title. A
+  stale-to-fresh transition logs `exp_pnl_stale_transition` with before, after and delta
+  ([nav.js:349-361](frontend/src/lib/data/nav.js#L349)), so a recurrence can be diagnosed from the logs.
+- **Determinism.** `computeRootSpotCache()` in [portfolioStore.svelte.js:126](frontend/src/lib/data/portfolioStore.svelte.js#L126)
+  picked the anchor row per root in a single pass. When a root held both a future and an option, the result
+  depended on array order and could flip between the front-month tick and the real anchor. Pass one now picks
+  one anchor row per root regardless of order.
+- Invariant: a partial Expiry P&L sum is never shown as a whole-book total. On a gap, the last complete total is
+  frozen and marked stale. The anchor contract for a root never depends on row order.
+- Tests: `frontend/e2e/navstrip_exp_pnl_freeze_on_gap.spec.js`,
+  `frontend/src/lib/__tests__/data/portfolioStore.test.js` (the `computeRootSpotCache` "Fix 2" order-independence block).
+
+**ntfy urgent-repeat count made a live admin setting (default 1); latch-recovery clears now logged (2026-12-14; commit `2d802530e`)** —
+- **Before.** `send_ntfy_alert()` hardcoded `urgent_repeat_count=3`, so every urgent alert sent three back-to-back
+  ntfy pushes, compounding ntfy's own client-side repeat for urgent priority. Live effect: `loss-positions-total`
+  fired 7 times on 2026-12-11, producing 21 pushes (see the `loss-positions-total` entry).
+- **Fix.** `send_ntfy_alert()` ([alert_utils.py:1950-1954](backend/shared/helpers/alert_utils.py#L1950)) reads
+  `alerts.urgent_repeat_count` through `settings.get_int(..., 1)` on every call, so changes apply without a
+  deploy. The key is registered at [settings.py:100](backend/shared/helpers/settings.py#L100) with default 1. An
+  explicit `urgent_repeat_count=` kwarg still overrides it. The repeat applies only when `priority == "urgent"`.
+- **Latch diagnostics.** `_v2_apply_recovery()` ([agent_engine.py:228](backend/api/algo/agent_engine.py#L228)) logs one
+  INFO line each time a per-leaf latch is cleared by recovery, so a re-fire after recovery can be explained
+  after the fact. It is INFO rather than DEBUG, because the default levels would drop DEBUG. It uses
+  `logger`, not `_DISPATCH_LOGGER`, so it never becomes alert-shaped.
+- Invariant: the number of ntfy pushes per urgent alert is an operator setting, never a hardcoded constant. Every
+  per-leaf latch clear is traceable from the logs.
+- Tests: `backend/tests/test_alert_utils.py` (`TestSendNtfyAlertUrgentRepeatCountSetting`),
+  `backend/tests/test_ntfy_alert.py` (`TestNtfyUrgentRepeatCountParameter`), `backend/tests/test_agent_latch.py`.
 
 ---
 
