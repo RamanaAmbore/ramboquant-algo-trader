@@ -32,9 +32,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // file by Vitest) can safely reference it — see Vitest's own docs on
 // why a bare `const` declared after vi.mock cannot be read from inside
 // the mock factory.
+// `region` (renamed 2026-12-14, was `country` — see currencyMath.js's doc
+// comment). Not read by moneyFmt.js itself (only `.symbol`/
+// `.convertFromInr` are), but kept here for shape-fidelity with the real
+// currencyStore singleton's own public API.
 const { _mockCurrency } = vi.hoisted(() => ({
   _mockCurrency: {
-    country: 'IN',
+    region: 'IN',
     symbol: '₹',
     convertFromInr: (v) => v,
   },
@@ -48,7 +52,7 @@ import { moneyFmt, moneyCompact, moneyFmtGrid } from '$lib/data/moneyFmt.js';
 import { aggFmt, aggCompact } from '$lib/format.js';
 
 beforeEach(() => {
-  _mockCurrency.country = 'IN';
+  _mockCurrency.region = 'IN';
   _mockCurrency.symbol = '₹';
   _mockCurrency.convertFromInr = (v) => v;
 });
@@ -111,7 +115,7 @@ describe('moneyCompact — INR default (K/L/C rules reused from aggCompact)', ()
 
 describe('moneyFmt / moneyCompact — USD conversion', () => {
   beforeEach(() => {
-    _mockCurrency.country = 'US';
+    _mockCurrency.region = 'US';
     _mockCurrency.symbol = '$';
     _mockCurrency.convertFromInr = (v) => v * 0.012; // fake 1 INR = 0.012 USD
   });
@@ -129,10 +133,10 @@ describe('moneyFmt / moneyCompact — USD conversion', () => {
     expect(moneyFmt(-1000)).toBe(`-$${aggFmt(12)}`);
   });
 
-  it('switching back to INR (country IN, identity convertFromInr) restores the original ₹ output exactly', () => {
+  it('switching back to INR (region IN, identity convertFromInr) restores the original ₹ output exactly', () => {
     expect(moneyFmt(1000)).toBe(`$${aggFmt(12)}`);
     // Switch back
-    _mockCurrency.country = 'IN';
+    _mockCurrency.region = 'IN';
     _mockCurrency.symbol = '₹';
     _mockCurrency.convertFromInr = (v) => v;
     expect(moneyFmt(1000)).toBe(`₹${aggFmt(1000)}`);
@@ -143,7 +147,7 @@ describe('moneyFmt / moneyCompact — USD conversion', () => {
 
 describe('moneyFmt / moneyCompact — null-rate handling (never a silently-wrong number)', () => {
   beforeEach(() => {
-    _mockCurrency.country = 'US';
+    _mockCurrency.region = 'US';
     _mockCurrency.symbol = '$';
     _mockCurrency.convertFromInr = () => null; // rate unavailable
   });

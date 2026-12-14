@@ -242,7 +242,14 @@ describe('portfolioStore.svelte.js — cold-start defaults init day-delta fields
     expect(idx, '_EMPTY_POSITIONS not found').toBeGreaterThan(-1);
     const blockEnd = src.indexOf('\n};', idx);
     const block = src.slice(idx, blockEnd);
-    expect(block).toMatch(/total:\s*\{\s*day_pnl:\s*null,\s*exp_pnl:\s*null,\s*extrinsic:\s*0,\s*prev_mv:\s*0,\s*chg_pct:\s*null\s*\},/);
+    // 2026-12-14 (Fix 1): two more fields were appended after chg_pct —
+    // exp_pnl_stale/exp_pnl_stale_since (both default false/null here, a
+    // DIFFERENT "never loaded" concept from the per-cycle partial-sum
+    // staleness resolveExpPnlTotal computes — see nav.js's own doc). The
+    // regex no longer anchors on `}` immediately after chg_pct so it
+    // doesn't care how many additional fields follow, only that the first
+    // five are unchanged.
+    expect(block).toMatch(/total:\s*\{\s*day_pnl:\s*null,\s*exp_pnl:\s*null,\s*extrinsic:\s*0,\s*prev_mv:\s*0,\s*chg_pct:\s*null,/);
   });
 
   it('_EMPTY_HOLDINGS.total is null; its chg_pct/byKey/byAccount/rows/fresh fields are unchanged', () => {
@@ -256,7 +263,13 @@ describe('portfolioStore.svelte.js — cold-start defaults init day-delta fields
     // a real 0 starting point so `posTotal.day_pnl += p._day_pnl` sums
     // correctly — changing this one to null would break every live cycle,
     // not just the cold-start placeholder.
-    expect(src).toMatch(/const posTotal\s*=\s*\{ day_pnl: 0, exp_pnl: 0, extrinsic: 0, prev_mv: 0, chg_pct: null \};/);
+    // 2026-12-14 (Fix 1): two more fields were appended after chg_pct —
+    // exp_pnl_stale/exp_pnl_stale_since (both default false/null; always
+    // overwritten by the real resolveExpPnlTotal() result before this
+    // function returns — see nav.js's own doc). Relaxed to not anchor on
+    // `};` immediately after chg_pct, same reasoning as the _EMPTY_POSITIONS
+    // regex above.
+    expect(src).toMatch(/const posTotal\s*=\s*\{ day_pnl: 0, exp_pnl: 0, extrinsic: 0, prev_mv: 0, chg_pct: null,/);
   });
 });
 

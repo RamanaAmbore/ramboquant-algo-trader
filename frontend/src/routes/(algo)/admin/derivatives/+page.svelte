@@ -64,6 +64,13 @@
     loadHedgeProxies, proxiesForTarget, targetsForProxy, getProxyRow,
   } from '$lib/data/hedgeProxies';
   import { baseDayPnlForPosition, dayChangePct, modelDayPnlContribution } from '$lib/data/nav';
+  import {
+    summarizeEnabledCandidates,
+    sumEnabledDayPnl,
+    sumEnabledDayPnlPct,
+    sumEnabledModelDayPnl,
+    sumEnabledCostBasis,
+  } from '$lib/data/candidateMetricsSummary.js';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { RISK_FREE_R as _RISK_FREE_R, normCdf as _normCdf, probAbove as _probAbove, expectedValueOnCurve as _expectedValueOnCurve, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
@@ -2844,27 +2851,45 @@
   // overlay stayed pinned at the last poll's value while ticks were
   // flowing — operator: "I see P∆ constant while P is changing." Mirrors
   // the per-row delta pattern PositionStrip uses (BH2).
+  //
+  // 2026-12 perf consolidation: `candidatesDayPnl`, `candidatesDayPnlPct`,
+  // `candidatesModelDayPnl` and `candidatesExpCostBasis` (below) each
+  // independently walked `candidatePositions` with the IDENTICAL per-leg
+  // inclusion filter (`_isLegEnabled(c)` and the `_includeHoldings`/
+  // `kind==='eq'` gate) at the same 4Hz `_throttledTick` cadence —
+  // `candidatesDayPnl` and `candidatesDayPnlPct` additionally both called
+  // `_candDayPnl(c)` independently for the SAME leg. `summarizeEnabledCandidates()`
+  // (candidateMetricsSummary.js — a plain, testable module; see its header)
+  // computes every per-leg value ONCE per tick; the four `sumEnabled*`
+  // reducers below just aggregate over this single pre-filtered array
+  // instead of re-walking `candidatePositions` and re-deriving per-leg
+  // values.
+  //
+  // `_netStrategyCost` (further below) is NOT folded in here — it uses a
+  // genuinely different filter (`kind === 'opt'` only, no `_includeHoldings`
+  // gate) and has no `_throttledTick` dependency, so it stays its own
+  // derived. `_legsDayPnlTotal` (further below) reads `_legsTotalsBase`
+  // (the selected-underlying subset), a different source array entirely —
+  // also left as its own derived.
+  const _enabledCandidateMetrics = $derived.by(() => {
+    void _throttledTick;
+    // 2026-10 simplification (.claude/PLAN.md "Simplify draft positions to
+    // 'a real position, with 3 exceptions'") — the showDraftInPayoff gate
+    // (provisional/draft_store/draft source exclusion) is removed. The
+    // `_isLegEnabled` checkbox passed below is now the ONLY per-leg
+    // inclusion control, same for a draft as for a real leg.
+    return summarizeEnabledCandidates(candidatePositions, {
+      isLegEnabled: _isLegEnabled,
+      includeHoldings: _includeHoldings,
+      dayPnlFor: _candDayPnl,
+      modelDayPnlFor: modelDayPnlContribution,
+    });
+  });
+
   let _lastCandidatesDayPnl = /** @type {number|null} */ (null);
   const candidatesDayPnl = $derived.by(() => {
-    void _throttledTick;
-    let s = 0;
-    let hasLegs = false;
-    for (const c of candidatePositions) {
-      if (!_isLegEnabled(c)) continue;
-      if (!_includeHoldings && c.kind === 'eq') continue;
-      // 2026-10 simplification (.claude/PLAN.md "Simplify draft positions
-      // to 'a real position, with 3 exceptions'") — the showDraftInPayoff
-      // gate (provisional/draft_store/draft source exclusion) is removed.
-      // The existing per-row `_isLegEnabled` checkbox above is now the
-      // ONLY per-leg inclusion control, same for a draft as for a real leg.
-      hasLegs = true;
-      s += _candDayPnl(c);
-    }
-    if (hasLegs) {
-      _lastCandidatesDayPnl = s;
-      return s;
-    }
     // candidatePositions briefly empty during 5s poll refresh — return stale value
+    _lastCandidatesDayPnl = sumEnabledDayPnl(_enabledCandidateMetrics, _lastCandidatesDayPnl);
     return _lastCandidatesDayPnl;
   });
 
@@ -2889,23 +2914,7 @@
   // candidatePositions is briefly empty.
   let _lastCandidatesDayPnlPct = /** @type {number|null} */ (null);
   const candidatesDayPnlPct = $derived.by(() => {
-    void _throttledTick;
-    let daySum = 0, mvSum = 0;
-    let hasLegs = false;
-    for (const c of candidatePositions) {
-      if (!_isLegEnabled(c)) continue;
-      if (!_includeHoldings && c.kind === 'eq') continue;
-      hasLegs = true;
-      daySum += _candDayPnl(c);
-      const prevClose = Number(c?.prev_close) || 0;
-      const qty        = Number(c?.qty) || 0;
-      mvSum += Math.abs(prevClose * qty);
-    }
-    if (hasLegs) {
-      const pct = dayChangePct(daySum, mvSum);
-      _lastCandidatesDayPnlPct = pct;
-      return pct;
-    }
+    _lastCandidatesDayPnlPct = sumEnabledDayPnlPct(_enabledCandidateMetrics, dayChangePct, _lastCandidatesDayPnlPct);
     return _lastCandidatesDayPnlPct;
   });
 
@@ -2921,20 +2930,7 @@
   // window `candidatePositions` is empty during a 5s poll refresh.
   let _lastCandidatesModelDayPnl = /** @type {number|null} */ (null);
   const candidatesModelDayPnl = $derived.by(() => {
-    void _throttledTick;
-    let s = /** @type {number|null} */ (null);
-    let hasLegs = false;
-    for (const c of candidatePositions) {
-      if (!_isLegEnabled(c)) continue;
-      if (!_includeHoldings && c.kind === 'eq') continue;
-      hasLegs = true;
-      const v = modelDayPnlContribution(c);
-      if (typeof v === 'number' && Number.isFinite(v)) s = (s ?? 0) + v;
-    }
-    if (hasLegs) {
-      _lastCandidatesModelDayPnl = s;
-      return s;
-    }
+    _lastCandidatesModelDayPnl = sumEnabledModelDayPnl(_enabledCandidateMetrics, _lastCandidatesModelDayPnl);
     return _lastCandidatesModelDayPnl;
   });
 
@@ -2962,21 +2958,7 @@
   // fabricated 0 basis, which would read as a nonsensical ±∞ or 0%).
   let _lastCandidatesExpCostBasis = /** @type {number|null} */ (null);
   const candidatesExpCostBasis = $derived.by(() => {
-    void _throttledTick;
-    let basisSum = 0;
-    let hasLegs = false;
-    for (const c of candidatePositions) {
-      if (!_isLegEnabled(c)) continue;
-      if (!_includeHoldings && c.kind === 'eq') continue;
-      hasLegs = true;
-      const avgCost = Number(c?.avg_cost) || 0;
-      const qty     = Number(c?.qty) || 0;
-      basisSum += Math.abs(avgCost * qty);
-    }
-    if (hasLegs) {
-      _lastCandidatesExpCostBasis = basisSum;
-      return basisSum;
-    }
+    _lastCandidatesExpCostBasis = sumEnabledCostBasis(_enabledCandidateMetrics, _lastCandidatesExpCostBasis);
     return _lastCandidatesExpCostBasis;
   });
 

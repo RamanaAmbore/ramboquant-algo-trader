@@ -37,7 +37,7 @@
   import { pollOrderFillWatch } from '$lib/data/orderFillPoller.js';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
   import { brokerChipState } from '$lib/data/brokerHealthState.js';
-  import { currencyStore, COUNTRY_CURRENCY } from '$lib/data/currencyStore.svelte.js';
+  import { currencyStore, CURRENCY_REGIONS } from '$lib/data/currencyStore.svelte.js';
 
   const { children } = $props();
 
@@ -656,16 +656,18 @@
     currencyOpen = true;
   }
 
-  /** The ISO-2 country codes offered in the dropdown, in display order. */
-  function _selectableCountries() {
-    return Object.keys(COUNTRY_CURRENCY);
+  /** The ISO-2 currency-region codes offered in the dropdown, in display order.
+   *  Renamed 2026-12-14 (was `_selectableCountries`) — see
+   *  currencyMath.js's doc comment for why. */
+  function _selectableCurrencyRegions() {
+    return Object.keys(CURRENCY_REGIONS);
   }
 
   // Desktop trigger text — "symbol CODE" (e.g. "₹ INR", "$ USD"), except
   // when the two are identical — AED has no distinct symbol of its own
   // (plain "AED" text, after reverting a circled-letter placeholder that
   // a real mobile device rendered in a font-substituted color — see
-  // currencyMath.js's own history on `COUNTRY_CURRENCY.AE`), so this
+  // currencyMath.js's own history on `CURRENCY_REGIONS.AE`), so this
   // guard skips appending the code again and AED shows once, not
   // "AED AED". Mobile shows the bare symbol only (menu-bar space;
   // operator: "not enough space in menu bar to show three letter words
@@ -678,9 +680,10 @@
       : `${currencyStore.symbol} ${currencyStore.currency}`
   );
 
-  /** Pick a country from the dropdown and close it. */
-  function pickCountry(/** @type {string} */ country) {
-    currencyStore.setCountry(country);
+  /** Pick a currency-region from the dropdown and close it. Renamed
+   *  2026-12-14 (was `pickCountry`) — see currencyMath.js's doc comment. */
+  function pickCurrencyRegion(/** @type {string} */ region) {
+    currencyStore.setRegion(region);
     currencyOpen = false;
   }
 
@@ -1769,12 +1772,12 @@
                onclick={() => { currencyOpen = false; }}></div>
           <ul class="currency-combo-dropdown" use:portal role="listbox"
               style="top:{currencyDropdownPos.top}px; right:{currencyDropdownPos.right}px">
-            {#each _selectableCountries() as c}
+            {#each _selectableCurrencyRegions() as c}
               <li>
-                <button class="currency-combo-item {currencyStore.country === c ? 'currency-combo-item-active' : ''}"
-                        role="option" aria-selected={currencyStore.country === c}
-                        onclick={() => pickCountry(c)}>
-                  {COUNTRY_CURRENCY[c].symbol}{COUNTRY_CURRENCY[c].symbol === COUNTRY_CURRENCY[c].code ? '' : ` ${COUNTRY_CURRENCY[c].code}`}
+                <button class="currency-combo-item {currencyStore.region === c ? 'currency-combo-item-active' : ''}"
+                        role="option" aria-selected={currencyStore.region === c}
+                        onclick={() => pickCurrencyRegion(c)}>
+                  {CURRENCY_REGIONS[c].symbol}{CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}
                 </button>
               </li>
             {/each}

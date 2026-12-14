@@ -58,6 +58,20 @@ let _exchangesBySymbol = null; // Map<string, string[]> — multi-listing index 
 let _underlyings      = null;  // Set<string>
 let _underlyingsSorted = null; // sorted array for prefix scan
 let _tradingsymbolsSorted = null; // sorted array of all tradingsymbols for prefix scan
+// _tradingsymbolsByArrival[i] / _symOrder — 2026-12 perf fix (searchByPrefix):
+// _tradingsymbolsByArrival is `Array.from(byTradingsymbol.keys())` — one
+// entry per unique (first-write-wins deduped) tradingsymbol, in Map
+// INSERTION/ARRIVAL order (= original `items` array order). _symOrder is a
+// same-length Int32Array permutation of indices into that array, sorted so
+// `_tradingsymbolsByArrival[_symOrder[j]]` is alphabetically ascending —
+// i.e. `_tradingsymbolsSorted[j] === _tradingsymbolsByArrival[_symOrder[j]]`.
+// Lets `searchByPrefix` binary-search for the (small) set of symbols
+// matching a prefix, then reconstruct ORIGINAL arrival order for just that
+// subset — instead of linearly scanning the full ~133k+-row Map on every
+// keystroke while still returning the exact same subset in the exact same
+// order the old linear scan did.
+let _tradingsymbolsByArrival = null;
+let _symOrder = null;
 let _byUnderlyingType = null;  // Map<`${u}|${t}`, Instrument[]>
 let _loadPromise      = null;
 
@@ -173,7 +187,21 @@ export function _buildIndexes(items) {
   _underlyings       = underlyings;
   _byUnderlyingType  = byUnderlyingType;
   _underlyingsSorted = Array.from(underlyings).sort();
-  _tradingsymbolsSorted = Array.from(byTradingsymbol.keys()).sort();
+  const tsByArrival = Array.from(byTradingsymbol.keys());
+  const symOrder = new Int32Array(tsByArrival.length);
+  for (let i = 0; i < tsByArrival.length; i++) symOrder[i] = i;
+  // Plain `<`/`>` comparator — matches `_prefixMatch`'s own string compares
+  // and the default `Array.prototype.sort()` this line previously used
+  // (both are UTF-16 code-unit lexicographic order for ASCII tradingsymbol
+  // strings), so `_tradingsymbolsSorted` built from this permutation below
+  // is byte-identical to the old `Array.from(...).sort()` result.
+  symOrder.sort((a, b) => {
+    const ka = tsByArrival[a], kb = tsByArrival[b];
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+  _tradingsymbolsByArrival = tsByArrival;
+  _symOrder = symOrder;
+  _tradingsymbolsSorted = Array.from(symOrder, (idx) => tsByArrival[idx]);
   _setExpiryLookup((sym) => {
     const inst = _byTradingsymbol?.get(String(sym || '').toUpperCase());
     return inst?.x || null;
@@ -233,21 +261,54 @@ export async function loadInstruments({ forceRefresh = false } = {}) {
 // Search helpers
 // ---------------------------------------------------------------------------
 
+/** Binary search `sortedArr` for the index of its first element >= `needle`
+ *  (both already uppercase). Shared by `_prefixMatch` and
+ *  `_matchingArrivalIndices` so the two never drift on comparison rules. */
+function _lowerBound(sortedArr, needle) {
+  let lo = 0, hi = sortedArr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sortedArr[mid] < needle) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
 function _prefixMatch(sortedArr, prefix, limit = 20) {
   if (!prefix) return sortedArr.slice(0, limit);
   const p = prefix.toUpperCase();
   const out = [];
-  // Binary search for the first element ≥ prefix
-  let lo = 0, hi = sortedArr.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (sortedArr[mid] < p) lo = mid + 1; else hi = mid;
-  }
+  let lo = _lowerBound(sortedArr, p);
   while (lo < sortedArr.length && sortedArr[lo].startsWith(p) && out.length < limit) {
     out.push(sortedArr[lo]);
     lo++;
   }
   return out;
+}
+
+/**
+ * All ARRIVAL indices (into `_tradingsymbolsByArrival`) of tradingsymbols
+ * matching uppercase prefix `p`, restored to ORIGINAL Map insertion order —
+ * i.e. exactly the set+order a linear scan of `_byTradingsymbol` filtering
+ * on `sym.startsWith(p)` would visit, computed via a binary-search range
+ * over `_tradingsymbolsSorted`/`_symOrder` instead of a full ~133k+-row scan.
+ * No `limit` here — `searchByPrefix` applies its own `cap` while walking
+ * the result in arrival order, matching the old early-break semantics
+ * exactly (a `limit` applied HERE, pre-sort, would cap the alphabetically-
+ * first matches rather than the arrival-order-first ones).
+ *
+ * @param {string} p  already-uppercase prefix
+ * @returns {number[]}
+ */
+function _matchingArrivalIndices(p) {
+  if (!_tradingsymbolsSorted || !_symOrder) return [];
+  let lo = _lowerBound(_tradingsymbolsSorted, p);
+  const arrivalIdx = [];
+  while (lo < _tradingsymbolsSorted.length && _tradingsymbolsSorted[lo].startsWith(p)) {
+    arrivalIdx.push(_symOrder[lo]);
+    lo++;
+  }
+  arrivalIdx.sort((a, b) => a - b); // restore original Map/arrival order
+  return arrivalIdx;
 }
 
 /** Suggest underlying names matching the given prefix (case-insensitive). */
@@ -390,10 +451,22 @@ export async function searchByPrefix(prefix, limit = 12) {
 
   const buckets = { eq: [], fut: [], ct: [] };
   const cap = limit * 3;
-  for (const [sym, inst] of _byTradingsymbol) {
-    if (!sym.startsWith(p)) continue;
+  // 2026-12 perf fix: binary search `_tradingsymbolsSorted`/`_symOrder` for
+  // the (small) set of symbols matching the prefix — `_matchingArrivalIndices`
+  // — instead of a linear O(n) `.startsWith()` scan of the full instrument
+  // Map (~133k+ rows post the BFO/BCD/NCO exchange-registry widening) on
+  // every keystroke. The result is restored to original Map ARRIVAL order
+  // before bucketing, so the early-break below visits candidates in the
+  // EXACT SAME order the old linear scan did, producing the identical
+  // subset+order for every prefix, cap-overflow included.
+  const arrivalIdx = _matchingArrivalIndices(p);
+  let total = 0;
+  for (const idx of arrivalIdx) {
+    if (total >= cap) break;
+    const sym = _tradingsymbolsByArrival[idx];
+    const inst = _byTradingsymbol.get(sym);
     buckets[_searchBucket(inst)].push(inst);
-    if (buckets.eq.length + buckets.fut.length + buckets.ct.length >= cap) break;
+    total++;
   }
   // Sort real futures by expiry ascending (nearest-month first) so the
   // front-month contract appears at the top of each family group.

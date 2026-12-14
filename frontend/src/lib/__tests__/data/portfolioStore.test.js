@@ -205,6 +205,101 @@ describe('portfolioStore.svelte.js — _rootSpotCache wires to computeRootSpotCa
   });
 });
 
+// ── 2026-12-14 Fix 2 — computeRootSpotCache anchor selection is now
+// order-independent ──────────────────────────────────────────────────────
+//
+// Real-money fix: the pre-fix single-pass loop picked whichever row for a
+// root was encountered FIRST in `posRows`, regardless of whether it carried
+// a real `underlying_anchor_contract` (only option rows do; future rows
+// never do). If a future row for a root happened to land before an option
+// row for the SAME root, the cache resolved against the naive front-month
+// tick instead of the real settlement-cycle anchor — and could silently
+// flip between the two if row order ever changed between polls. The fix: a
+// two-pass build that always prefers ANY anchor-bearing row over a non-
+// anchor one, independent of array order.
+describe('computeRootSpotCache (mirror) — Fix 2: anchor selection is order-independent', () => {
+  const isFO = () => true;
+  const decompose = (sym) => ({ root: sym.slice(0, 4) });
+
+  /** Hand-mirror of the POST-fix two-pass computeRootSpotCache. */
+  function computeRootSpotCacheMirrorV2(posRows, isFOFn, decomposeFn, getSpot, prev) {
+    if (!posRows) return {};
+    const next = {};
+    const anchorRowByRoot = {};
+    for (const p of posRows) {
+      const sym = String(p?.tradingsymbol || p?.symbol || '').toUpperCase();
+      if (!isFOFn(sym) || !sym) continue;
+      const root = (decomposeFn(sym).root || sym).toUpperCase();
+      if (!root) continue;
+      const hasAnchor = p?.underlying_anchor_contract != null && p.underlying_anchor_contract !== '';
+      const existing = anchorRowByRoot[root];
+      if (!existing || (!existing.underlying_anchor_contract && hasAnchor)) {
+        anchorRowByRoot[root] = p;
+      }
+    }
+    for (const root of Object.keys(anchorRowByRoot)) {
+      const p = anchorRowByRoot[root];
+      const anchorTs = p?.underlying_anchor_contract ? String(p.underlying_anchor_contract).toUpperCase() : null;
+      const live = getSpot(root, anchorTs);
+      next[root] = live > 0 ? live : (Number(p?.underlying_ltp) || 0);
+    }
+    return next;
+  }
+
+  it('resolves the SAME anchor contract regardless of whether the future row or the option row comes first', () => {
+    const futureRow  = { tradingsymbol: 'GOLD26DECFUT', underlying_ltp: 78000, underlying_anchor_contract: null };
+    const optionRow  = { tradingsymbol: 'GOLD26DEC78000CE', underlying_ltp: 78000, underlying_anchor_contract: 'GOLD27FEBFUT' };
+    const getSpot = (root, anchorTs) => (anchorTs === 'GOLD27FEBFUT' ? 80500 : 78000);
+
+    const futureFirst = computeRootSpotCacheMirrorV2([futureRow, optionRow], isFO, decompose, getSpot, {});
+    const optionFirst = computeRootSpotCacheMirrorV2([optionRow, futureRow], isFO, decompose, getSpot, {});
+
+    expect(futureFirst).toEqual(optionFirst);
+    // Both orderings must resolve against the REAL settlement-cycle anchor
+    // (80500 via GOLD27FEBFUT), never the naive front-month tick (78000) —
+    // this is the actual bug: order determining WHICH price wins.
+    expect(futureFirst.GOLD).toBe(80500);
+    expect(optionFirst.GOLD).toBe(80500);
+  });
+
+  it('falls back to the first row seen when NO row for a root carries an anchor (unchanged pre-fix behaviour for that case)', () => {
+    const futureRow = { tradingsymbol: 'CRUD26JANFUT', underlying_ltp: 6500, underlying_anchor_contract: null };
+    const futureRow2 = { tradingsymbol: 'CRUD26JANFUT', underlying_ltp: 6500, underlying_anchor_contract: undefined };
+    const getSpot = () => 0; // forces the underlying_ltp fallback path
+    const result = computeRootSpotCacheMirrorV2([futureRow, futureRow2], isFO, decompose, getSpot, {});
+    expect(result.CRUD).toBe(6500);
+  });
+
+  it('an empty-string anchor is treated as no anchor (not a truthy anchor that wins)', () => {
+    const blankAnchorRow = { tradingsymbol: 'NIFTY26JAN24000CE', underlying_ltp: 24000, underlying_anchor_contract: '' };
+    const realAnchorRow  = { tradingsymbol: 'NIFTY26JAN24100PE', underlying_ltp: 24000, underlying_anchor_contract: 'NIFTY26JANFUT' };
+    const getSpot = (root, anchorTs) => (anchorTs === 'NIFTY26JANFUT' ? 24050 : 24000);
+    // Blank-anchor row first — must still be superseded by the real-anchor row.
+    const result = computeRootSpotCacheMirrorV2([blankAnchorRow, realAnchorRow], isFO, decompose, getSpot, {});
+    expect(result.NIFT).toBe(24050);
+  });
+});
+
+describe('portfolioStore.svelte.js — Fix 2 wiring (real file, not the mirror)', () => {
+  const src = portfolioStoreSrc;
+
+  it('computeRootSpotCache builds a deterministic per-root anchor-row pass BEFORE resolving any spot (two-pass, not the old single-pass)', () => {
+    const idx = src.indexOf('export function computeRootSpotCache(');
+    expect(idx, 'computeRootSpotCache not found').toBeGreaterThan(0);
+    const blockEnd = src.indexOf('\n}', idx);
+    const block = src.slice(idx, blockEnd);
+    expect(block, 'must build an anchorRowByRoot map').toContain('anchorRowByRoot');
+    // The anchor-preference rule itself: an existing row with NO anchor is
+    // superseded by one that DOES have an anchor — order-independent.
+    expect(block).toContain('!existing.underlying_anchor_contract && hasAnchor');
+    const anchorPassIdx = block.indexOf('anchorRowByRoot');
+    const getSpotIdx = block.indexOf('getSpot(root, anchorTs)');
+    expect(anchorPassIdx, 'anchor pass not found').toBeGreaterThan(-1);
+    expect(getSpotIdx, 'getSpot call not found').toBeGreaterThan(-1);
+    expect(anchorPassIdx < getSpotIdx, 'the anchor-row pass must complete before any getSpot() call').toBe(true);
+  });
+});
+
 // ── 2026-10 Defect 2 follow-up — warn-once gate on the prev_mv-null diagnostic
 describe('warnPrevMvNullOnce (mirror) — warns once per distinct (sym, prev_close, oq)', () => {
   function makeWarnOnce() {
@@ -305,6 +400,68 @@ describe('portfolioStore.svelte.js — 2026-09 expired-but-held valuation guard 
     const idx = src.indexOf('instrumentsCacheVersion.subscribe(');
     const block = src.slice(idx, idx + 200);
     expect(block).toContain('_tick++');
+  });
+});
+
+// ── 2026-12-14 Fix 1 + Fix 3 — _posAgg wires the freeze-on-gap guard and the
+// diagnostic log through the real, directly-importable resolveExpPnlTotal
+// (nav.js) — that function's own full behavioural coverage lives in
+// nav.test.js (it has no Svelte-rune dependency, so it's a real import
+// there, not a hand mirror). This block only source-greps that `_posAgg`
+// actually tracks the per-leg gap correctly and calls into that function —
+// i.e. that the real file's WIRING matches the behaviour nav.test.js proves.
+describe('portfolioStore.svelte.js — Fix 1/Fix 3 exp_pnl freeze-on-gap wiring (real file)', () => {
+  const src = portfolioStoreSrc;
+
+  it('imports resolveExpPnlTotal from the shared nav.js (not a local re-implementation)', () => {
+    expect(src).toContain('resolveExpPnlTotal');
+    expect(src).toMatch(/resolveExpPnlTotal[^]*from\s+['"]\$lib\/data\/nav\.js['"]/);
+  });
+
+  it('_posAgg flags hasExpPnlGap ONLY for a STILL-OPEN F&O leg (qty !== 0) whose exp_pnl is null — never a closed leg', () => {
+    const idx = src.indexOf('if (p._isFO && p._qty !== 0 && p._exp_pnl == null)');
+    expect(idx, 'the open-leg gap check must exist, gated on p._qty !== 0').toBeGreaterThan(-1);
+  });
+
+  it('_posAgg calls resolveExpPnlTotal with the raw (possibly partial) sum, the frozen last-good total, and the previous staleness flag', () => {
+    const idx = src.indexOf('const _resolved = resolveExpPnlTotal(');
+    expect(idx, 'resolveExpPnlTotal call not found').toBeGreaterThan(-1);
+    const block = src.slice(idx, src.indexOf(');', idx));
+    expect(block).toContain('hasExpPnlGap');
+    expect(block).toContain('posTotal.exp_pnl');
+    expect(block).toContain('_lastCompleteExpPnlTotal');
+    expect(block).toContain('_lastExpPnlWasStale');
+  });
+
+  it('a gap freezes posTotal.exp_pnl to _resolved.total and sets exp_pnl_stale — never leaves the dangerous partial sum in place', () => {
+    const idx = src.indexOf('posTotal.exp_pnl = _resolved.total;');
+    expect(idx, 'the freeze assignment must exist').toBeGreaterThan(-1);
+    const nearby = src.slice(idx, idx + 400);
+    expect(nearby).toContain('posTotal.exp_pnl_stale = _resolved.stale;');
+  });
+
+  it('the diagnostic debugLog call is wrapped in try/catch so a logging failure can never break the $derived.by', () => {
+    const idx = src.indexOf("debugLog('navstrip:expiry'");
+    expect(idx, 'debugLog call not found').toBeGreaterThan(-1);
+    // Walk backwards from the debugLog call to find the nearest preceding
+    // `try {` and confirm there's a `catch` after the call, both within a
+    // tight window (same statement block) — not just anywhere in the file.
+    const before = src.slice(Math.max(0, idx - 200), idx);
+    const after = src.slice(idx, idx + 300);
+    expect(before).toContain('try {');
+    expect(after).toContain('catch');
+  });
+
+  it('debugLog is only called when _resolved.logEvent is truthy (gated, not unconditional)', () => {
+    const idx = src.indexOf('if (_resolved.logEvent) {');
+    expect(idx, 'the logEvent gate must exist').toBeGreaterThan(-1);
+    const debugLogIdx = src.indexOf("debugLog('navstrip:expiry'", idx);
+    expect(debugLogIdx, 'debugLog must be called inside the logEvent gate').toBeGreaterThan(idx);
+    expect(debugLogIdx - idx).toBeLessThan(1000); // same small block, not a coincidental later match
+  });
+
+  it('imports debugLog from the shared debug/debugLog.js module (the established non-UI frontend diagnostic convention)', () => {
+    expect(src).toMatch(/import\s*\{\s*debugLog\s*\}\s*from\s*['"]\$lib\/debug\/debugLog\.js['"]/);
   });
 });
 

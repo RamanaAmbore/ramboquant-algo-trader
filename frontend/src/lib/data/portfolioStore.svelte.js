@@ -19,7 +19,8 @@ import { browser } from '$app/environment';
 import { untrack } from 'svelte';
 import { symbolTickCount, getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
 import { positionsStore, pulseHoldingsStore, fundsStore } from '$lib/data/marketDataStores.svelte.js';
-import { baseDayPnlForPosition, dayChangePct, positionUnrealizedOnly, sumModelDayPnl, positionPrevMv, holdingDayPnl, holdingPrevMv } from '$lib/data/nav.js';
+import { baseDayPnlForPosition, dayChangePct, positionUnrealizedOnly, sumModelDayPnl, positionPrevMv, holdingDayPnl, holdingPrevMv, positionsLifetimePnlByAccount, resolveExpPnlTotal } from '$lib/data/nav.js';
+import { debugLog } from '$lib/debug/debugLog.js';
 import { getUnderlyingSpot } from '$lib/data/underlyingSpotStore.svelte.js';
 import { resolveExpiryAnchor, legExtrinsicDisplay, positionExpPnl, positionExpPnlPieces, isExpiredHeldContract, expiredPositionExpPnl, expiredPositionExpPnlPieces } from '$lib/data/expiryPnl.js';
 import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
@@ -122,6 +123,21 @@ const _EMPTY_ROOT_SPOT_CACHE = /** @type {Record<string, number>} */ ({});
 export function computeRootSpotCache(posRows, isFO, decompose, getSpot, prev) {
   if (!posRows) return _EMPTY_ROOT_SPOT_CACHE;
   const next = /** @type {Record<string, number>} */ ({});
+  // 2026-12-14 determinism fix (Fix 2 of the Exp P&L flicker investigation):
+  // Pass 1 picks ONE anchor row per root, independent of `posRows`' own
+  // iteration order. The pre-fix single-pass loop used whatever row for a
+  // root happened to be encountered FIRST — if that row was a future
+  // (`underlying_anchor_contract` always null on a future row; only option
+  // rows carry a resolved anchor) while a LATER row for the SAME root was
+  // an option with a real anchor, the cache would resolve against the
+  // naive front-month tick instead of the real settlement-cycle contract,
+  // and could silently flip between the two if row order ever changed
+  // between polls (e.g. a fill reordering the broker's own array). This
+  // pass always prefers ANY row that carries a real anchor over one that
+  // doesn't, so the SAME anchor (or the SAME absence of one) is picked for
+  // a root regardless of where in `posRows` it appears.
+  /** @type {Record<string, any>} */
+  const anchorRowByRoot = {};
   for (const p of posRows) {
     const sym  = String(p?.tradingsymbol || p?.symbol || '').toUpperCase();
     // 2026-09 R4 post-ship audit fix: was `FO_EXCHS.has(exch)` (the old
@@ -134,31 +150,44 @@ export function computeRootSpotCache(posRows, isFO, decompose, getSpot, prev) {
     // completing what Commit 7 was meant to do everywhere in this file.
     if (!isFO(sym) || !sym) continue;
     const root = (decompose(sym).root || sym).toUpperCase();
-    if (root && !(root in next)) {
-      // 2026-12-01 anchor-consistency fix (operator: "whatever you show
-      // in payoff layover for underlying price, show it in position legs
-      // of derivatives too and snapshot and other places... consistent
-      // across") — `p` is the FIRST row seen for this root (same
-      // first-row-wins semantics this loop already had), so when it
-      // carries the backend's resolved `underlying_anchor_contract` (the
-      // real settlement-cycle future — wrong to assume front-month for
-      // GOLD/GOLDM/SILVER/SILVERM), price off THAT contract's own live
-      // tick instead of the naive front-month tick `getSpot(root)` used
-      // to resolve exclusively. SIMPLIFICATION, flagged: first-row-wins,
-      // not the backend's modal-expiry tie-break for the rare case of two
-      // different real expiries held on the same root at once — see
-      // resolveUnderlying.js:pickHeldAnchorContract's own docstring.
-      const anchorTs = p?.underlying_anchor_contract
-        ? String(p.underlying_anchor_contract).toUpperCase()
-        : null;
-      const live = getSpot(root, anchorTs);
-      // Fallback order when the anchor has no live tick yet: the row's
-      // own poll-frozen `underlying_ltp` (already anchor-priced by the
-      // backend when `anchorTs` is set) — NEVER the front-month
-      // batchQuote cache, which `getSpot` itself refuses to fall back to
-      // once an `anchorTs` is passed (see pickUnderlyingSpot's docstring).
-      next[root] = live > 0 ? live : (Number(p?.underlying_ltp) || 0);
+    if (!root) continue;
+    const hasAnchor = p?.underlying_anchor_contract != null && p.underlying_anchor_contract !== '';
+    const existing = anchorRowByRoot[root];
+    if (!existing || (!existing.underlying_anchor_contract && hasAnchor)) {
+      // No row seen yet for this root, OR the row held so far has no
+      // anchor and this one does — an anchor-bearing row ALWAYS supersedes
+      // a non-anchor one, regardless of arrival order. Among several
+      // anchor-bearing rows for the same root, first-one-wins (same
+      // simplification the pre-fix code already had — see the 2026-12-01
+      // comment below — just no longer order-dependent against a
+      // NON-anchor row too).
+      anchorRowByRoot[root] = p;
     }
+  }
+  for (const root of Object.keys(anchorRowByRoot)) {
+    const p = anchorRowByRoot[root];
+    // 2026-12-01 anchor-consistency fix (operator: "whatever you show
+    // in payoff layover for underlying price, show it in position legs
+    // of derivatives too and snapshot and other places... consistent
+    // across") — when the picked row carries the backend's resolved
+    // `underlying_anchor_contract` (the real settlement-cycle future —
+    // wrong to assume front-month for GOLD/GOLDM/SILVER/SILVERM), price
+    // off THAT contract's own live tick instead of the naive front-month
+    // tick `getSpot(root)` used to resolve exclusively. SIMPLIFICATION,
+    // flagged: first-anchor-row-wins, not the backend's modal-expiry
+    // tie-break for the rare case of two different real expiries held on
+    // the same root at once — see resolveUnderlying.js:
+    // pickHeldAnchorContract's own docstring.
+    const anchorTs = p?.underlying_anchor_contract
+      ? String(p.underlying_anchor_contract).toUpperCase()
+      : null;
+    const live = getSpot(root, anchorTs);
+    // Fallback order when the anchor has no live tick yet: the row's
+    // own poll-frozen `underlying_ltp` (already anchor-priced by the
+    // backend when `anchorTs` is set) — NEVER the front-month
+    // batchQuote cache, which `getSpot` itself refuses to fall back to
+    // once an `anchorTs` is passed (see pickUnderlyingSpot's docstring).
+    next[root] = live > 0 ? live : (Number(p?.underlying_ltp) || 0);
   }
   // Reference-stability check (Defect 2 fix): if `next` has exactly the
   // same keys and values as `prev`, discard `next` and return `prev` so
@@ -358,10 +387,37 @@ const _posTier3 = $derived(
   })) ?? null
 );
 
+// ── Exp P&L total — freeze-on-gap guard state (real-money fix, 2026-12-14) ──
+//
+// Confirmed live incident: NavStrip's P:4 (Exp P&L) pill flickered between a
+// correct whole-book total (+14.68L) and a wildly wrong one (−1.12Cr).
+// `_posAgg`'s loop accumulates `posTotal.exp_pnl` as a SILENT PARTIAL SUM —
+// `if (p._exp_pnl != null) posTotal.exp_pnl += p._exp_pnl;` skips any
+// OPEN F&O leg whose valuation anchor (the underlying spot, via
+// `_rootSpotCache`) hasn't resolved yet THIS cycle. One missing leg out of
+// many can swing the remaining partial sum by an enormous amount for
+// exactly one recompute, with nothing marking the shown figure incomplete.
+//
+// Fix: plain module-level `let`s (never `$state` — same convention as
+// `_lastLiveHoldingsTotal`/`_lastLiveHoldingsValue` above, mutated inside a
+// $derived.by and read back on the next recompute) hold the last COMPLETE
+// (gap-free) total and when it was computed. `resolveExpPnlTotal` (nav.js)
+// is the pure decision function consuming/updating this state via its
+// return value — see that function's own docstring for the full freeze and
+// diagnostic-log rules.
+let _lastCompleteExpPnlTotal = /** @type {number|null} */ (null);
+let _lastCompleteExpPnlAt    = /** @type {number|null} */ (null);
+let _lastExpPnlWasStale      = false;
+// Diagnostic jump threshold (Fix 3) — see resolveExpPnlTotal's own doc for
+// the ₹5,00,000 rationale. A plain module constant (not exported) since
+// nothing outside this file needs to override it; nav.js's own parameter
+// default exists purely so a test can pass a smaller value.
+const _EXP_PNL_JUMP_THRESHOLD = 500000;
+
 // ── Position aggregates ───────────────────────────────────────────────────────
 const _posAgg = $derived.by(() => {
   if (!_posTier3) return null;
-  const posTotal      = { day_pnl: 0, exp_pnl: 0, extrinsic: 0, prev_mv: 0, chg_pct: null };
+  const posTotal      = { day_pnl: 0, exp_pnl: 0, extrinsic: 0, prev_mv: 0, chg_pct: null, exp_pnl_stale: false, exp_pnl_stale_since: null };
   const posByKey      = {};
   const posByAccount  = {};
   const byRootPos     = {};
@@ -375,6 +431,16 @@ const _posAgg = $derived.by(() => {
   // same granularity `positions` (the derivatives page's own per-row array)
   // exposes to its own per-root reduction).
   const expPnlRows = [];
+  // Real-money fix (2026-12-14, Fix 1 — see resolveExpPnlTotal's own
+  // docstring in nav.js for the full incident writeup). `posTotal.exp_pnl`
+  // below is accumulated as a SILENT PARTIAL SUM — any open F&O leg whose
+  // `_exp_pnl` is null this cycle (valuation anchor not resolved yet) is
+  // skipped from the `+=` a few lines down, same as before this fix. What's
+  // NEW is this tracking: `hasExpPnlGap` flags that the sum just computed
+  // is dangerous (incomplete), and `expPnlGapSymbols` names which leg(s)
+  // caused it, for the diagnostic log below.
+  let hasExpPnlGap = false;
+  const expPnlGapSymbols = [];
 
   for (const p of _posTier3) {
     if (!posByKey[p._sym]) posByKey[p._sym] = { day_pnl: 0, exp_pnl: null, extrinsic: null, pnl: 0, prev_mv: 0, chg_pct: null };
@@ -392,6 +458,16 @@ const _posAgg = $derived.by(() => {
     if (_acct) posByAccount[_acct] = (posByAccount[_acct] ?? 0) + p._day_pnl;
     if (p._exp_pnl   != null) posTotal.exp_pnl   += p._exp_pnl;
     if (p._extrinsic != null) posTotal.extrinsic += p._extrinsic;
+    // Fix 1 (2026-12-14): a STILL-OPEN F&O leg whose exp_pnl resolved to
+    // null (vs. a closed leg, which always resolves — see
+    // positionExpPnlPieces' `needsAnchor` gate in expiryPnl.js) means this
+    // cycle's `posTotal.exp_pnl` above is a partial sum, not the real
+    // total — flag it so the finalization block below freezes instead of
+    // trusting it.
+    if (p._isFO && p._qty !== 0 && p._exp_pnl == null) {
+      hasExpPnlGap = true;
+      expPnlGapSymbols.push(p._sym);
+    }
 
     if (p._isFO) {
       const r = p._root;
@@ -442,6 +518,48 @@ const _posAgg = $derived.by(() => {
   for (const r of Object.values(byRootPos)) {
     r.chg_pct = r.prev_mv > 0 ? dayChangePct(r.day_pnl, r.prev_mv) : null;
   }
+
+  // Fix 1 + Fix 3 finalization (2026-12-14) — resolveExpPnlTotal (nav.js) is
+  // the pure decision function; see its own docstring for the full
+  // incident writeup and the freeze/log rules. `posTotal.exp_pnl` here is
+  // still the raw (possibly partial) sum accumulated by the loop above —
+  // `_resolved.total` below is what actually ships, which is
+  // byte-identical to the raw sum on a gap-free cycle (no behaviour change
+  // for the normal case) and the frozen last-good value on a gappy one.
+  const _resolved = resolveExpPnlTotal(
+    hasExpPnlGap,
+    posTotal.exp_pnl,
+    _lastCompleteExpPnlTotal,
+    _lastExpPnlWasStale,
+    _EXP_PNL_JUMP_THRESHOLD,
+  );
+  posTotal.exp_pnl = _resolved.total;
+  posTotal.exp_pnl_stale = _resolved.stale;
+  if (_resolved.stale) {
+    posTotal.exp_pnl_stale_since = _lastCompleteExpPnlAt;
+  } else {
+    _lastCompleteExpPnlTotal = _resolved.total;
+    _lastCompleteExpPnlAt = Date.now();
+    posTotal.exp_pnl_stale_since = null;
+  }
+  if (_resolved.logEvent) {
+    // Diagnostic-only (Fix 3) — must NEVER throw into this $derived.by;
+    // a thrown error here would break positions.total for every consumer
+    // (NavStrip, dashboard, ...), which is strictly worse than losing one
+    // diagnostic line. debugLog() itself is zero-overhead when
+    // window.__RAMBOQ_DEBUG is unset (checked first thing inside it), so
+    // the normal/non-stale/non-jump path pays no measurable cost either
+    // way — this whole block only ever runs when `_resolved.logEvent` is
+    // non-null, which is itself rare (a transition or an implausible jump).
+    try {
+      debugLog('navstrip:expiry', _resolved.logEvent.reason, {
+        ..._resolved.logEvent.detail,
+        gappyLegs: expPnlGapSymbols,
+        rootSpotCache: { ..._rootSpotCache },
+      });
+    } catch { /* diagnostic logging must never break rendering */ }
+  }
+  _lastExpPnlWasStale = _resolved.stale;
 
   posByAccount['TOTAL'] = posTotal.day_pnl;
   // `rows` (2026-09 Commit 2 completion): the raw, UNSPLIT per-position
@@ -594,7 +712,10 @@ const _EMPTY_POSITIONS = {
   // field read through a visible fmtMoney pill (NavStrip PE pill, via
   // PositionStrip.svelte). extrinsic/prev_mv are aux fields with no
   // visible money-pill consumer — out of scope for this fix, left at 0.
-  total:          { day_pnl: null, exp_pnl: null, extrinsic: 0, prev_mv: 0, chg_pct: null },
+  // exp_pnl_stale/exp_pnl_stale_since (2026-12-14, Fix 1): false/null here
+  // — "never loaded" is a different, pre-existing concept from "loaded but
+  // this cycle had a partial-sum gap" (see resolveExpPnlTotal in nav.js).
+  total:          { day_pnl: null, exp_pnl: null, extrinsic: 0, prev_mv: 0, chg_pct: null, exp_pnl_stale: false, exp_pnl_stale_since: null },
   byKey:          {},
   byAccount:      {},
   byRootPositions:{},
@@ -838,6 +959,25 @@ let _lastTodaysClosedRealized = /** @type {number|null} */ (null);
 // fundRows itself is null/empty (no successful poll has EVER landed).
 // See fundsAggregate.js's file header for the full incident writeup.
 
+// Per-account lifetime P&L map (2026-12-14 consolidation, "map feeds
+// scalar" — same shape as `_liveHoldingsTotalByAccount`/`_liveHoldingsTotal`
+// below). `_livePositionsPnl` (the scalar) now sums FROM this map instead
+// of re-looping `posRows` independently, so NavBreakdown's/MarketPulse's
+// per-account rows and this firm-wide P pill slot 2 total read the EXACT
+// SAME per-row computation and can never disagree. Pure per-row formula
+// lives in `positionsLifetimePnlByAccount` (nav.js) so it's Vitest-able —
+// this file has top-level $state and cannot be imported by the test
+// harness directly.
+let _lastLivePositionsPnlByAccount = /** @type {Record<string, number>|null} */ (null);
+const _livePositionsPnlByAccount = $derived.by(() => {
+  // Tracked read — see _livePositionsPnl's comment below.
+  const posRows = positionsStore.value;
+  if (!posRows || positionsStore.meta?.degraded) return _lastLivePositionsPnlByAccount;
+  const by = positionsLifetimePnlByAccount(posRows);
+  _lastLivePositionsPnlByAccount = by;
+  return by;
+});
+
 // Sum of lifetime pnl across all position rows (P pill slot 2 in NavStrip).
 // Reads raw broker pnl — no live-LTP delta — matching the MarketPulse TOTAL row
 // which uses _broker_pnl (= Σ r.pnl) without an SSE delta.
@@ -852,8 +992,9 @@ const _livePositionsPnl = $derived.by(() => {
   // populated (null, e.g. mid softInvalidate) — freeze at last-good
   // rather than showing 0.
   if (!posRows || positionsStore.meta?.degraded) return _lastLivePositionsPnl;
+  const by = _livePositionsPnlByAccount;
   let s = 0;
-  for (const p of posRows) s += Number(p?.pnl || 0);
+  for (const k of Object.keys(by)) s += by[k];
   _lastLivePositionsPnl = s;
   return s;
 });
@@ -1241,6 +1382,15 @@ export const portfolioAggregates = {
    *  render `—`, never `₹0`); a confirmed-flat (0 positions) read still freezes to a
    *  real `0` on its first live cycle, matching liveCashTotal's convention below. */
   get livePositionsPnl()   { return _livePositionsPnl;    },
+  /** Per-account mirror of `livePositionsPnl` — Σ raw broker `pnl` per
+   *  account (uppercase keys, no `'TOTAL'` key — sum the values for the
+   *  firm-wide figure, matching `livePositionsPnl` itself). null until
+   *  the first positions poll lands this session, same convention as
+   *  `livePositionsPnl`. 2026-12-14 consolidation — feeds the SSOT both
+   *  NavBreakdown's P-slot "P&L" column and MarketPulse's positions
+   *  summary `pnl` field now read, instead of each independently
+   *  re-deriving the same figure from a different source. */
+  get livePositionsPnlByAccount(){ return _livePositionsPnlByAccount; },
   /** Live holdings P&L: (ltp − avg) × qty per holding; falls back to broker h.pnl.
    *  null until the first holdings poll lands this session — see livePositionsPnl's doc. */
   get liveHoldingsTotal()  { return _liveHoldingsTotal;   },

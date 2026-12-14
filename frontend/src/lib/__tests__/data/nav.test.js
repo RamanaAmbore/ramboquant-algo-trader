@@ -15,6 +15,9 @@ import {
   positionPrevMv,
   holdingDayPnl,
   holdingPrevMv,
+  positionsLifetimePnlByAccount,
+  resolveExpiryPnlForAccount,
+  resolveExpPnlTotal,
 } from '$lib/data/nav.js';
 // navByAccount/navRowForAccount removed 2026-09 (NAV SSOT consolidation) —
 // the per-account NAV formula they duplicated now lives ONLY in
@@ -489,6 +492,106 @@ describe('sumModelDayPnl', () => {
   });
 });
 
+// ── resolveExpPnlTotal ───────────────────────────────────────────────────────
+//
+// Real-money fix (2026-12-14): NavStrip's P:4 (Exp P&L) pill was observed
+// flickering between a correct whole-book total and a wildly wrong one.
+// portfolioStore.svelte.js's `_posAgg` accumulates `posTotal.exp_pnl` as a
+// SILENT PARTIAL SUM — any open F&O leg whose own `exp_pnl` resolves to null
+// this cycle (valuation anchor not yet resolved) is skipped from the running
+// sum, with nothing marking the result as incomplete. `resolveExpPnlTotal` is
+// the pure decision function that freezes the total on a gap (Fix 1) and
+// decides when a diagnostic log should fire (Fix 3).
+describe('resolveExpPnlTotal', () => {
+  it('(Fix 1) freezes to the last complete total — NOT the dangerous partial sum — when a gap is reported', () => {
+    // Shape: 3 legs summed to +14.68L last cycle; this cycle one leg's
+    // anchor went missing and the remaining legs' partial sum happens to
+    // look like a wildly wrong -1.12Cr (the exact real-incident shape).
+    const lastGood = 1468000;
+    const dangerousPartialSum = -11200000;
+    const result = resolveExpPnlTotal(/* hasGap */ true, dangerousPartialSum, lastGood, /* wasStale */ false);
+    expect(result.total).toBe(lastGood); // frozen, never the partial sum
+    expect(result.total).not.toBe(dangerousPartialSum);
+    expect(result.stale).toBe(true);
+  });
+
+  it('(Fix 1 sibling) a gap-free cycle is COMPLETELY unaffected — total is exactly rawSum, stale is false, byte-identical to pre-fix behaviour', () => {
+    const result = resolveExpPnlTotal(/* hasGap */ false, 1468000, /* lastCompleteTotal */ 1400000, /* wasStale */ false);
+    expect(result.total).toBe(1468000);
+    expect(result.stale).toBe(false);
+  });
+
+  it('a gap-free cycle is unaffected even when there is no prior complete total at all (cold start)', () => {
+    const result = resolveExpPnlTotal(false, 50000, null, false);
+    expect(result.total).toBe(50000);
+    expect(result.stale).toBe(false);
+    expect(result.logEvent).toBeNull(); // no prior total to compare against — no jump can be detected
+  });
+
+  it('a gap on the very first cycle (no complete total has ever existed) freezes to null, not a fabricated 0', () => {
+    const result = resolveExpPnlTotal(true, -11200000, null, false);
+    expect(result.total).toBeNull();
+    expect(result.stale).toBe(true);
+  });
+
+  it('(Fix 3) fires a transition log exactly once — on the FIRST gappy cycle, not on every subsequent gappy cycle', () => {
+    // Cycle 1: gap appears, wasStale=false (previous cycle was clean) -> fires.
+    const r1 = resolveExpPnlTotal(true, -11200000, 1468000, false);
+    expect(r1.logEvent).not.toBeNull();
+    expect(r1.logEvent.reason).toBe('exp_pnl_stale_transition');
+    expect(r1.logEvent.detail).toEqual({ rawSumThisCycle: -11200000, frozenTotal: 1468000 });
+
+    // Cycle 2: STILL gappy, wasStale=true (cycle 1 was already stale) -> no re-fire.
+    const r2 = resolveExpPnlTotal(true, -9800000, 1468000, /* wasStale */ true);
+    expect(r2.logEvent).toBeNull();
+    expect(r2.stale).toBe(true); // still reported stale, just no NEW log line
+    expect(r2.total).toBe(1468000); // still frozen
+  });
+
+  it('(Fix 3) fires an implausible-jump log on a gap-free cycle whose total moved by more than the threshold', () => {
+    const result = resolveExpPnlTotal(false, 1468000, /* lastCompleteTotal */ -11200000, false, /* jumpThreshold */ 500000);
+    expect(result.stale).toBe(false); // not a gap — this total is trusted
+    expect(result.total).toBe(1468000); // the new, trusted total ships as-is
+    expect(result.logEvent).not.toBeNull();
+    expect(result.logEvent.reason).toBe('exp_pnl_implausible_jump');
+    expect(result.logEvent.detail.before).toBe(-11200000);
+    expect(result.logEvent.detail.after).toBe(1468000);
+    expect(result.logEvent.detail.delta).toBe(1468000 - -11200000);
+  });
+
+  it('(Fix 3) does NOT fire a jump log when the move stays within the threshold', () => {
+    const result = resolveExpPnlTotal(false, 1468000, 1400000, false, 500000);
+    expect(result.logEvent).toBeNull();
+  });
+
+  it('(Fix 3) does NOT fire a jump log when there is no prior complete total to compare against', () => {
+    const result = resolveExpPnlTotal(false, 50000000, null, false, 500000);
+    expect(result.logEvent).toBeNull();
+  });
+
+  it('a jump exactly AT the threshold does not fire (strict inequality)', () => {
+    const result = resolveExpPnlTotal(false, 1000000, 500000, false, 500000);
+    expect(result.logEvent).toBeNull();
+  });
+
+  it('a jump one rupee past the threshold fires', () => {
+    const result = resolveExpPnlTotal(false, 1000001, 500000, false, 500000);
+    expect(result.logEvent).not.toBeNull();
+  });
+
+  it('threshold defaults to ₹5,00,000 when not passed explicitly', () => {
+    const noOverride = resolveExpPnlTotal(false, 1600000, 1000000, false); // delta 600000 > default 500000
+    expect(noOverride.logEvent).not.toBeNull();
+    const withinDefault = resolveExpPnlTotal(false, 1400000, 1000000, false); // delta 400000 < default 500000
+    expect(withinDefault.logEvent).toBeNull();
+  });
+
+  it('gap and jump never both fire at once — a gappy cycle only ever reports the transition event', () => {
+    const result = resolveExpPnlTotal(true, -50000000, 1000000, false, 500000);
+    expect(result.logEvent.reason).toBe('exp_pnl_stale_transition');
+  });
+});
+
 // ── livePositionDayPnl removal regression guard ─────────────────────────────
 //
 // §1 (positions/holdings LTP-source redesign): the live-tick delta wrapper
@@ -856,5 +959,100 @@ describe('holdingDayPnl', () => {
     expect(holdingDayPnl({
       last_price: 2900, prev_close: 2800, quantity: 0, day_change_val: 777,
     })).toBe(777);
+  });
+});
+
+// ── positionsLifetimePnlByAccount — 2026-12-14 consolidation ────────────────
+//
+// Both portfolioStore.svelte.js's `_livePositionsPnl` scalar (NavStrip P
+// pill slot 2) and this map share this formula now, so a per-account
+// figure (NavBreakdown's P-slot "P&L" column, MarketPulse's positions
+// summary `pnl` field) can never drift from the firm-wide total that sums
+// its values.
+describe('positionsLifetimePnlByAccount', () => {
+  it('sums raw pnl per uppercased account across a multi-account fixture', () => {
+    const rows = [
+      { account: 'ZG0790', pnl: 1000 },
+      { account: 'zg0790', pnl: 500 }, // lowercase must fold into the same bucket
+      { account: 'ZJ6294', pnl: -200 },
+    ];
+    expect(positionsLifetimePnlByAccount(rows)).toEqual({
+      ZG0790: 1500,
+      ZJ6294: -200,
+    });
+  });
+
+  it('a row with no account buckets under the literal empty-string key, never dropped', () => {
+    const rows = [{ account: '', pnl: 300 }, { pnl: 200 }];
+    expect(positionsLifetimePnlByAccount(rows)).toEqual({ '': 500 });
+  });
+
+  it('a non-finite/NaN pnl contributes 0, never NaN-poisons the account total', () => {
+    const rows = [
+      { account: 'ZG0790', pnl: 1000 },
+      { account: 'ZG0790', pnl: NaN },
+      { account: 'ZG0790', pnl: undefined },
+      { account: 'ZG0790', pnl: null },
+    ];
+    expect(positionsLifetimePnlByAccount(rows)).toEqual({ ZG0790: 1000 });
+  });
+
+  it('returns {} for an empty/null/undefined rows array — never throws', () => {
+    expect(positionsLifetimePnlByAccount([])).toEqual({});
+    expect(positionsLifetimePnlByAccount(null)).toEqual({});
+    expect(positionsLifetimePnlByAccount(undefined)).toEqual({});
+  });
+
+  it('the sum of every value matches a manually-computed firm-wide total for a synthetic fixture', () => {
+    const rows = [
+      { account: 'ZG0790', pnl: 12345.67 },
+      { account: 'ZJ6294', pnl: -4321.5 },
+      { account: 'D1A001', pnl: 0 },
+    ];
+    const byAccount = positionsLifetimePnlByAccount(rows);
+    const total = Object.values(byAccount).reduce((s, v) => s + v, 0);
+    expect(total).toBeCloseTo(12345.67 - 4321.5 + 0, 10);
+  });
+});
+
+// ── resolveExpiryPnlForAccount — 2026-12-14 Expiry P&L staleness marker ─────
+describe('resolveExpiryPnlForAccount', () => {
+  it('prefers the authoritative expiryByAcct source when present, isFallback false', () => {
+    const expiryByAcct = new Map([['ZG0790', 5000]]);
+    const fallback = new Map([['ZG0790', 9999]]);
+    expect(resolveExpiryPnlForAccount('ZG0790', expiryByAcct, fallback))
+      .toEqual({ value: 5000, isFallback: false });
+  });
+
+  it('falls back to the raw-pnl source when the account is absent from the authoritative map, isFallback true', () => {
+    const expiryByAcct = new Map();
+    const fallback = new Map([['ZG0790', 1234]]);
+    expect(resolveExpiryPnlForAccount('ZG0790', expiryByAcct, fallback))
+      .toEqual({ value: 1234, isFallback: true });
+  });
+
+  it('a REAL value of 0 in the authoritative map is used as-is, never treated as absent', () => {
+    const expiryByAcct = new Map([['ZG0790', 0]]);
+    const fallback = new Map([['ZG0790', 9999]]);
+    expect(resolveExpiryPnlForAccount('ZG0790', expiryByAcct, fallback))
+      .toEqual({ value: 0, isFallback: false });
+  });
+
+  it('returns {value: null, isFallback: false} when the account is in neither map', () => {
+    expect(resolveExpiryPnlForAccount('ZG0790', new Map(), new Map()))
+      .toEqual({ value: null, isFallback: false });
+  });
+
+  it('handles a null/undefined expiryByAcct map by falling through to the fallback map', () => {
+    const fallback = new Map([['ZG0790', 42]]);
+    expect(resolveExpiryPnlForAccount('ZG0790', null, fallback))
+      .toEqual({ value: 42, isFallback: true });
+    expect(resolveExpiryPnlForAccount('ZG0790', undefined, fallback))
+      .toEqual({ value: 42, isFallback: true });
+  });
+
+  it('handles a null/undefined fallback map with no authoritative entry — value null, never throws', () => {
+    expect(resolveExpiryPnlForAccount('ZG0790', new Map(), null))
+      .toEqual({ value: null, isFallback: false });
   });
 });

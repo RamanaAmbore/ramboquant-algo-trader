@@ -109,30 +109,56 @@ test('SSOT: _lastCandidatesDayPnl stale-cache variable is present in derivatives
   ).toBe(false);
 });
 
-test('SSOT: candidatesDayPnl uses _candDayPnl for per-row computation (not store lookups)', () => {
+test('SSOT: candidatesDayPnl (via _enabledCandidateMetrics) uses _candDayPnl for per-row computation (not store lookups)', () => {
   const src = fs.readFileSync(DERIV_SRC, 'utf8');
 
-  const blockStart = src.indexOf('const candidatesDayPnl = $derived.by(');
-  expect(blockStart, 'candidatesDayPnl $derived.by block must exist').toBeGreaterThan(0);
-  const blockEnd = src.indexOf('\n  });', blockStart) + 6;
-  const blockBody = src.slice(blockStart, blockEnd);
+  // 2026-12 perf consolidation: candidatesDayPnl/candidatesDayPnlPct/
+  // candidatesModelDayPnl/candidatesExpCostBasis each independently walked
+  // candidatePositions calling _candDayPnl per row — up to 2 calls per leg
+  // per tick just between the first two. The per-row call now happens
+  // ONCE, inside the shared `_enabledCandidateMetrics` derived (passed as
+  // the `dayPnlFor` accessor into `summarizeEnabledCandidates()` —
+  // candidateMetricsSummary.js), and candidatesDayPnl itself reduces over
+  // the already-computed `dayPnl` field via `sumEnabledDayPnl()`. The SSOT
+  // guarantee this test protects (per-row _candDayPnl, never a store byKey
+  // lookup that can miss a filtered-out symbol) is unchanged — only WHERE
+  // _candDayPnl is called moved from 2+ sites to 1.
+  const metricsBlockStart = src.indexOf('const _enabledCandidateMetrics = $derived.by(');
+  expect(metricsBlockStart, '_enabledCandidateMetrics $derived.by block must exist').toBeGreaterThan(0);
+  const metricsBlockEnd = src.indexOf('\n  });', metricsBlockStart) + 6;
+  const metricsBlockBody = src.slice(metricsBlockStart, metricsBlockEnd);
 
-  // Must call _candDayPnl — the per-row SSOT that reads each candidate's own qty+LTP
-  // (renamed from _dayPnlForLeg in this refactor)
+  // Must pass _candDayPnl as the per-row accessor — the per-row SSOT that
+  // reads each candidate's own qty+LTP (renamed from _dayPnlForLeg in an
+  // earlier refactor).
   expect(
-    blockBody.includes('_candDayPnl('),
-    'candidatesDayPnl must use _candDayPnl per row — store lookups can return undefined for filtered symbols'
+    metricsBlockBody.includes('dayPnlFor: _candDayPnl'),
+    '_enabledCandidateMetrics must pass _candDayPnl as dayPnlFor — store lookups can return undefined for filtered symbols'
   ).toBe(true);
 
-  // Must NOT use store byKey lookups — these can miss symbols not present in _pulseByKey
+  // candidatesDayPnl itself must now aggregate via the shared reducer,
+  // reading the already-computed array, rather than re-deriving per-row.
+  const candBlockStart = src.indexOf('const candidatesDayPnl = $derived.by(');
+  expect(candBlockStart, 'candidatesDayPnl $derived.by block must exist').toBeGreaterThan(0);
+  const candBlockEnd = src.indexOf('\n  });', candBlockStart) + 6;
+  const candBlockBody = src.slice(candBlockStart, candBlockEnd);
   expect(
-    blockBody.includes('positionsDayPnlStore.byKey'),
-    'candidatesDayPnl must NOT use positionsDayPnlStore.byKey (regresses CRUDEOIL/GOLDM to ₹0 when store is filtered)'
-  ).toBe(false);
-  expect(
-    blockBody.includes('holdingsDayPnlStore.byKey'),
-    'candidatesDayPnl must NOT use holdingsDayPnlStore.byKey'
-  ).toBe(false);
+    candBlockBody.includes('sumEnabledDayPnl('),
+    'candidatesDayPnl must aggregate via sumEnabledDayPnl(_enabledCandidateMetrics, ...)'
+  ).toBe(true);
+
+  // Must NOT use store byKey lookups anywhere in either block — these can
+  // miss symbols not present in _pulseByKey.
+  for (const [label, block] of [['_enabledCandidateMetrics', metricsBlockBody], ['candidatesDayPnl', candBlockBody]]) {
+    expect(
+      block.includes('positionsDayPnlStore.byKey'),
+      `${label} must NOT use positionsDayPnlStore.byKey (regresses CRUDEOIL/GOLDM to ₹0 when store is filtered)`
+    ).toBe(false);
+    expect(
+      block.includes('holdingsDayPnlStore.byKey'),
+      `${label} must NOT use holdingsDayPnlStore.byKey`
+    ).toBe(false);
+  }
 });
 
 test('SSOT: candidatesDayPnl returns stale cache when candidatePositions is empty', () => {
@@ -213,20 +239,25 @@ test('Stale: no inline Day P&L formula computation left in consumers', () => {
 test('Stale: derivatives _candDayPnl delegates to baseDayPnlForPosition, no live-tick (untrack/getSnapshot) path', () => {
   const src = fs.readFileSync(DERIV_SRC, 'utf8');
 
-  // _candDayPnl is a one-line const arrow function delegating straight to
-  // baseDayPnlForPosition — §1 removed the live-tick rescue entirely, so
-  // there's no getSnapshot read left to throttle-guard with untrack().
+  // _candDayPnl is a short const arrow function delegating straight to
+  // baseDayPnlForPosition (its body spans the parenthesised expression
+  // over 2 lines — an eq-row `_storeDayPnl` ternary falling back to
+  // baseDayPnlForPosition(c) — not a single line) — §1 removed the
+  // live-tick rescue entirely, so there's no getSnapshot read left to
+  // throttle-guard with untrack(). Captures through the closing `);` of
+  // the arrow function body, not just its first line, so this test
+  // doesn't silently pass/fail based on incidental line-wrapping.
   const fnStart = src.indexOf('const _candDayPnl = (');
   expect(fnStart, '_candDayPnl const declaration must exist').toBeGreaterThan(-1);
 
-  const lineEnd = src.indexOf('\n', fnStart);
-  const fnLine = src.slice(fnStart, lineEnd);
+  const fnEnd = src.indexOf('\n  );', fnStart) + 5;
+  const fnBody = src.slice(fnStart, fnEnd);
   expect(
-    fnLine.includes('baseDayPnlForPosition('),
-    `_candDayPnl must delegate to baseDayPnlForPosition. Got: "${fnLine.trim()}"`
+    fnBody.includes('baseDayPnlForPosition('),
+    `_candDayPnl must delegate to baseDayPnlForPosition. Got: "${fnBody.trim()}"`
   ).toBe(true);
   expect(
-    fnLine.includes('untrack(') || fnLine.includes('getSnapshot('),
+    fnBody.includes('untrack(') || fnBody.includes('getSnapshot('),
     '_candDayPnl must NOT read a live symbol snapshot — it is poll-only per §1'
   ).toBe(false);
 });

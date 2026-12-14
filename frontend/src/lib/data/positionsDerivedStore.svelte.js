@@ -30,6 +30,16 @@ export const positionsDerivedStore = {
   get total()           { return portfolioStore.positions.total;              },
   /** Alias — same as total.exp_pnl, for consumers that used the old expiryTotal */
   get expiryTotal()     { return portfolioStore.positions.total.exp_pnl;      },
+  /** True when `expiryTotal` is FROZEN at the last complete (gap-free) book
+   *  total, because at least one still-open F&O leg's own `exp_pnl` could
+   *  not be resolved this cycle (real-money fix, 2026-12-14 — see
+   *  `resolveExpPnlTotal` in nav.js for the full incident). `false` means
+   *  the value just shown is this cycle's real, complete sum. */
+  get expiryTotalStale() { return Boolean(portfolioStore.positions.total.exp_pnl_stale); },
+  /** Epoch ms of the last complete (non-stale) `expiryTotal` computation —
+   *  `null` whenever `expiryTotalStale` is false, or the book has never
+   *  completed a gap-free cycle. */
+  get expiryTotalStaleSince() { return portfolioStore.positions.total.exp_pnl_stale_since ?? null; },
   /** { [sym]: { day_pnl, exp_pnl, extrinsic, pnl } } */
   get byKey()           { return portfolioStore.positions.byKey;              },
   /** Map<account, expiry P&L> — for NavBreakdown P slot */

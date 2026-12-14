@@ -12,28 +12,48 @@
  * own doc comments: ".svelte.js [...] cannot be imported directly into
  * Vitest (no Svelte compiler)"). Keeping the pure math here, with zero
  * rune usage, makes it directly unit-testable; currencyStore.svelte.js
- * imports and wraps it, and re-exports `COUNTRY_CURRENCY` so a consumer
+ * imports and wraps it, and re-exports `CURRENCY_REGIONS` so a consumer
  * importing from currencyStore.svelte.js (the documented public entry
  * point) sees the exact same map.
  *
- * Reuses the country-code vocabulary already established for the
- * country-code backlog plan (`VisitorLog.country` / future
- * `BrokerAccount.country`, default "IN") rather than introducing a
- * separate "currency" identity concept.
+ * 2026-12-14 rename (was `country`/`Country`/`COUNTRY_CURRENCY`/
+ * `DEFAULT_COUNTRY`): this module used to deliberately reuse the
+ * country-code vocabulary established for the country-code backlog plan
+ * (`VisitorLog.country` / a future `BrokerAccount.country`), on the
+ * reasoning that a display-currency selector and a jurisdiction field are
+ * close enough in shape to share one vocabulary. That plan is still just
+ * a backlog item (no model has a `country` field yet — see
+ * `project_country_code_exchange_backlog`), but once it lands, a real
+ * `BrokerAccount.country` would mean something genuinely different from
+ * this selector's "which currency symbol to show" — the account's own
+ * broker jurisdiction/exchange-country, never a display preference an
+ * operator can freely switch. Sharing the bare word "country" between
+ * those two unrelated concepts in the same codebase would be confusing
+ * the moment that field exists. Renamed ahead of that landing, while the
+ * surface touched is still small: `region`/`Region`/`CURRENCY_REGIONS`/
+ * `DEFAULT_CURRENCY_REGION` throughout this feature's own files and their
+ * direct consumers. The underlying ISO-2 values and the persisted
+ * localStorage key text are UNCHANGED (`'IN'`, `'rbq.cache.currency-
+ * country.v1'` — the key string is stored user data, not vocabulary;
+ * renaming it would silently reset every operator's saved preference to
+ * INR for no behavioural benefit). This is a naming-only change with no
+ * behavioural effect — see CLAUDE.md's "Navbar currency selector" entry
+ * for the feature's actual behaviour (which `COUNTRY_CURRENCY` is named
+ * there; unaffected by this rename since it's documentation, not code).
  */
 
-/** Default / fallback ISO-2 country when none is persisted or the
+/** Default / fallback ISO-2 currency-region when none is persisted or the
  *  persisted value is unrecognised. */
-export const DEFAULT_COUNTRY = 'IN';
+export const DEFAULT_CURRENCY_REGION = 'IN';
 
 /**
- * ISO-2 country -> displayed currency. `EU` is not a real ISO-3166
- * country but is the established pseudo-code for "Euro" (same
+ * ISO-2 currency-region -> displayed currency. `EU` is not a real
+ * ISO-3166 country but is the established pseudo-code for "Euro" (same
  * convention as the `.eu` TLD / EU VAT numbers) — this map keys by
- * "which currency to show", not legal residency, so it's the right fit
- * here. A further currency is a frontend-only addition (add a row here
- * + the navbar dropdown picks it up automatically via
- * `Object.keys(COUNTRY_CURRENCY)`).
+ * "which currency to show", never legal residency or a broker account's
+ * own jurisdiction, so it's the right fit here. A further currency is a
+ * frontend-only addition (add a row here + the navbar dropdown picks it
+ * up automatically via `Object.keys(CURRENCY_REGIONS)`).
  *
  * `AE` (UAE Dirham) — the REAL official glyph is U+20C3 "UAE DIRHAM
  * SIGN", standardized in Unicode 18.0 (September 2026), but font/OS/
@@ -52,7 +72,7 @@ export const DEFAULT_COUNTRY = 'IN';
  * this case so it renders once, never "AED AED". Swap for U+20C3 once
  * mainstream device support matures and is confirmed font-consistent.
  */
-export const COUNTRY_CURRENCY = {
+export const CURRENCY_REGIONS = {
   IN: { code: 'INR', symbol: '₹' },
   US: { code: 'USD', symbol: '$' },
   GB: { code: 'GBP', symbol: '£' },
@@ -62,32 +82,32 @@ export const COUNTRY_CURRENCY = {
 
 /**
  * @param {unknown} v
- * @returns {boolean} true when `v` is a recognised ISO-2 key of COUNTRY_CURRENCY
+ * @returns {boolean} true when `v` is a recognised ISO-2 key of CURRENCY_REGIONS
  */
-export function isValidCountry(v) {
-  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(COUNTRY_CURRENCY, v);
+export function isValidCurrencyRegion(v) {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(CURRENCY_REGIONS, v);
 }
 
 /**
- * @param {string} country
- * @returns {{code: string, symbol: string}} the currency for `country`,
- *   falling back to DEFAULT_COUNTRY's currency for an unrecognised code
+ * @param {string} region - ISO-2 currency-region code
+ * @returns {{code: string, symbol: string}} the currency for `region`,
+ *   falling back to DEFAULT_CURRENCY_REGION's currency for an unrecognised code
  */
-export function currencyForCountry(country) {
-  return COUNTRY_CURRENCY[country] ?? COUNTRY_CURRENCY[DEFAULT_COUNTRY];
+export function currencyForRegion(region) {
+  return CURRENCY_REGIONS[region] ?? CURRENCY_REGIONS[DEFAULT_CURRENCY_REGION];
 }
 
 /**
  * Pure conversion core (no runes, no store reads) — the single place the
  * INR -> selected-currency math lives.
  *
- * - Returns the SAME number unconverted when `country` is the default
+ * - Returns the SAME number unconverted when `region` is the default
  *   ('IN') — INR values are never "converted" to themselves.
- * - Returns `null` — never a silent INR fallback — when `country` is a
- *   genuinely-switched, non-default currency with no resolvable rate in
- *   `rates`. The caller (a formatter) decides how to render that: show
- *   the raw INR value with an explicit "rate unavailable" marker, never
- *   guess at a number.
+ * - Returns `null` — never a silent INR fallback — when `region` is a
+ *   genuinely-switched, non-default currency region with no resolvable
+ *   rate in `rates`. The caller (a formatter) decides how to render that:
+ *   show the raw INR value with an explicit "rate unavailable" marker,
+ *   never guess at a number.
  * - Returns `null` for a null/undefined/non-finite `valueInInr` — there
  *   is nothing to convert.
  *
@@ -97,15 +117,15 @@ export function currencyForCountry(country) {
  * rate for that currency's code.
  *
  * @param {number|null|undefined} valueInInr
- * @param {string} country - ISO-2 country code (selected display country)
+ * @param {string} region - ISO-2 currency-region code (selected display region)
  * @param {Record<string, number>|null|undefined} rates - `{code: rate}` table from the fx-rates endpoint
  * @returns {number|null}
  */
-export function convertFromInrPure(valueInInr, country, rates) {
+export function convertFromInrPure(valueInInr, region, rates) {
   if (valueInInr == null || !Number.isFinite(Number(valueInInr))) return null;
   const n = Number(valueInInr);
-  if (country === DEFAULT_COUNTRY) return n;
-  const code = currencyForCountry(country).code;
+  if (region === DEFAULT_CURRENCY_REGION) return n;
+  const code = currencyForRegion(region).code;
   const rate = rates?.[code];
   if (rate == null || !Number.isFinite(Number(rate))) return null;
   return n * Number(rate);

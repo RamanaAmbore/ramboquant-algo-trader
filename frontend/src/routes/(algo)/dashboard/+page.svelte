@@ -49,7 +49,15 @@
   } from '$lib/data/indexConstituents';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
-  import { baseDayPnlForPosition, dayChangePct, positionPrevMv, holdingPrevMv } from '$lib/data/nav';
+  import { dayChangePct, holdingPrevMv } from '$lib/data/nav';
+  import {
+    summarizePositionsForDashboard,
+    sumFilteredDayPnl,
+    sumFilteredPrevMv,
+    accumulateByAccount,
+    overrideLifetimePnlFromMap,
+    sumAllDayPnl,
+  } from '$lib/data/dashboardPositionsSummary.js';
   import { NUMERIC_HDR, agNumFmt, agAggFmt, agPctFmt, agDirCell, mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
 
   // ag-Grid module registration — idempotent across re-mounts.
@@ -113,24 +121,33 @@
   // holdings; the Equity tab uses `_accountFilter(... _eqAccounts)`
   // for its summaries, so picking an account filter desynced the
   // overlay from the TOTAL row. Reactive derivation closes the gap.
-  const _todayPnl = $derived.by(() => {
-    // Explicit tick dependency — _livePosDayPnl is now poll-only (§1: it
-    // just delegates to baseDayPnlForPosition, no live-tick getSnapshot read
-    // at all), so this block reruns whenever positionsDerivedStore.total
-    // changes (which delegates to portfolioStore's _posAgg — itself
-    // poll-driven per §1) rather than on every _positions poll write
-    // alone. Kept as an explicit dependency for the same reason
-    // portfolioStore.svelte.js's own aggregates declare it: this $derived
-    // reads portfolioStore-adjacent state inside a loop below, not via a
-    // single tracked top-level expression, so Svelte's dependency
-    // tracker needs the explicit nudge.
+  // 2026-12 perf consolidation: `_todayPnl`, `_startingNav`,
+  // `_positionsSummary` and `_livePDay` (below) each independently walked
+  // `_positions` calling `baseDayPnlForPosition`/`positionPrevMv` per row —
+  // the same per-row values recomputed up to 4× per tick. Computed ONCE
+  // here via the shared pure helper (dashboardPositionsSummary.js); the
+  // four consumers below filter/aggregate from this array instead of
+  // re-deriving. See that module's header for why this stays a LOCAL
+  // recompute-every-tick pass rather than a swap onto
+  // portfolioStore.svelte.js's aggregates (which freeze on a degraded
+  // fetch — a real behaviour change this consolidation must not introduce).
+  //
+  // Explicit tick dependency — _livePosDayPnl/baseDayPnlForPosition is
+  // poll-only (§1: no live-tick getSnapshot read at all), so this block
+  // reruns whenever positionsDerivedStore.total changes (which delegates
+  // to portfolioStore's _posAgg — itself poll-driven per §1) rather than
+  // on every _positions poll write alone. Kept as an explicit dependency
+  // for the same reason portfolioStore.svelte.js's own aggregates declare
+  // it. Centralising this one dependency here (instead of repeating it in
+  // each of the 4 consumer blocks, as before) is itself part of the
+  // consolidation — every consumer below inherits it transitively.
+  const _positionsSummarized = $derived.by(() => {
     void positionsDerivedStore.total;
-    let dayPnl = 0;
-    let any = false;
-    for (const p of _accountFilter(_positions, _eqAccounts)) {
-      const v = _livePosDayPnl(p);
-      if (Number.isFinite(v)) { dayPnl += v; any = true; }
-    }
+    return summarizePositionsForDashboard(_positions);
+  });
+
+  const _todayPnl = $derived.by(() => {
+    let { dayPnl, any } = sumFilteredDayPnl(_accountFilter(_positionsSummarized, _eqAccounts));
     for (const h of _accountFilter(_holdings, _eqAccounts)) {
       const sym = String(h.tradingsymbol || h.symbol || '').toUpperCase();
       const v = holdingsDayPnlStore.byKey[sym] ?? (Number(h.day_change_val) || 0);
@@ -147,12 +164,7 @@
   // variable name (`_startingNav`) to minimise diff — it is no longer
   // "starting NAV"/cost-basis in meaning, it is prev market value.
   const _startingNav = $derived.by(() => {
-    let prevMv = 0;
-    let any = false;
-    for (const p of _accountFilter(_positions, _eqAccounts)) {
-      const v = positionPrevMv(p);
-      if (v != null) { prevMv += v; any = true; }
-    }
+    let { prevMv, any } = sumFilteredPrevMv(_accountFilter(_positionsSummarized, _eqAccounts));
     for (const h of _accountFilter(_holdings, _eqAccounts)) {
       const v = holdingPrevMv(h);
       if (v != null) { prevMv += v; any = true; }
@@ -315,11 +327,11 @@
   // its rows are additionally scoped by the strategy filter
   // (_matchStrategySym) and per-card account filters (_eqAccounts) that
   // portfolioStore has no knowledge of — so baseDayPnlForPosition is applied
-  // locally instead, keeping this page's numbers in sync with the store's
-  // (both now read the same poll-only formula with no divergence risk).
-  function _livePosDayPnl(p) {
-    return baseDayPnlForPosition(p);
-  }
+  // locally instead (via _positionsSummarized above), keeping this page's
+  // numbers in sync with the store's (both now read the same poll-only
+  // formula with no divergence risk). Formerly a thin wrapper function
+  // (`_livePosDayPnl`) called from 3 separate loops — removed once every
+  // call site moved onto the single shared `_positionsSummarized` pass.
 
   // Winners / Losers cards each tab through the 5 buckets
   // (underlying / midcap / smallcap / holdings / positions) instead
@@ -471,20 +483,31 @@
   }
 
   const _positionsSummary = $derived.by(() => {
-    // Explicit tick dependency — see _todayPnl above for why this is
-    // required (positions-only loop has no other reactive tie to the
-    // live-tick cadence, unlike _todayPnl which incidentally rides along
-    // on the holdings loop's holdingsDayPnlStore.byKey read).
-    void positionsDerivedStore.total;
+    // Reads _positionsSummarized (above) instead of re-deriving day_pnl per
+    // row — see that block's own comment for the explicit tick dependency
+    // it carries (inherited here transitively).
     const byAcct = _seedSummaryByAcct(_eqAccounts);
     // Equity card uses its own _eqAccounts state — independent of
     // the W/L cards' filters.
-    for (const r of _accountFilter(_positions, _eqAccounts)) {
-      const a = String(r.account || '');
-      if (!a) continue;
-      if (!byAcct[a]) byAcct[a] = { account: a, day_pnl: 0, pnl: 0, inv_val: 0, cur_val: 0 };
-      byAcct[a].day_pnl += _livePosDayPnl(r);
-      byAcct[a].pnl     += Number(r.pnl) || 0;
+    accumulateByAccount(_accountFilter(_positionsSummarized, _eqAccounts), byAcct);
+    // 2026-12-14 consolidation: `pnl` (lifetime) is re-sourced from
+    // `portfolioAggregates.livePositionsPnlByAccount` — the SAME per-account
+    // map NavBreakdown's P-slot "P&L" column and MarketPulse's Positions
+    // Summary `pnl` already read — instead of the raw `Σ r.pnl` just
+    // accumulated above, so this card's figure can never silently drift
+    // from those other two surfaces for the same account. Delegates to the
+    // shared pure helper (dashboardPositionsSummary.js) rather than an
+    // inline loop, matching accumulateByAccount's own placement.
+    //
+    // Strategy-filter guard (same precondition as the holdings `pnl`
+    // override below): `livePositionsPnlByAccount` is a WHOLE-ACCOUNT map,
+    // never narrowed by `$selectedStrategyId` the way `_positionsSummarized`
+    // (and therefore the raw accumulation above) already is. Only override
+    // in the identity case so a strategy-filtered view keeps its own
+    // strategy-scoped figure instead of silently swapping in the account's
+    // full lifetime P&L.
+    if ($selectedStrategyId == null) {
+      overrideLifetimePnlFromMap(byAcct, portfolioAggregates.livePositionsPnlByAccount);
     }
     const rows = Object.values(byAcct);
     return sortAccountsBy(rows.map(r => r.account), _orderMap)
@@ -601,11 +624,7 @@
     }
     return s;
   });
-  const _livePDay = $derived.by(() => {
-    let s = 0;
-    for (const p of _positions) s += Number(_livePosDayPnl(p)) || 0;
-    return s;
-  });
+  const _livePDay = $derived.by(() => sumAllDayPnl(_positionsSummarized));
   const _liveTailPoint = $derived.by(() => {
     const hPnl = portfolioAggregates.liveHoldingsTotal;
     const pPnl = portfolioAggregates.livePositionsPnl;

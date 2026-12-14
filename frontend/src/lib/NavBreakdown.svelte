@@ -5,7 +5,11 @@
   immediately shows the data that matches the NavStrip pill value the
   operator just clicked:
 
-    P — Day Market P&L (positionsDayPnlStore.total — matches NavStrip P:1) + Lifetime P&L (Σ pnl) + Expiry P&L (lognormal projection)
+    P — Day Market P&L (positionsDayPnlStore.total — matches NavStrip P:1) + Lifetime P&L (Σ pnl,
+        2026-12-14: sourced from portfolioAggregates.livePositionsPnlByAccount, the SAME map the
+        firm-wide P pill slot 2 total sums — no longer a locally re-derived reduce()) + Expiry P&L
+        (lognormal projection; a trailing `*` on a row marks an account where this value is a raw-pnl
+        fallback, not the real projection — see resolveExpiryPnlForAccount in nav.js)
         + Day Model P&L (PositionStrip's P pill slot 2, renamed 2026-12-02 from "Adjusted Market Change", then relabeled
         2026-12-03 from "Theoretical Day P&L", then from "Day Model P&L" 2026-12; per-account breakdown added 2026-12-03
         once the backend redesign made `model_day_pnl` a real per-row field — see CLAUDE.md's "Theoretical Day P&L
@@ -43,7 +47,7 @@
   import { acctStyleVars } from '$lib/account';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { connStatus } from '$lib/stores';
-  import { modelDayPnlContribution } from '$lib/data/nav.js';
+  import { modelDayPnlContribution, resolveExpiryPnlForAccount } from '$lib/data/nav.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isOptionSymbol } from '$lib/data/derivativesMath.js';
   import { liveCashOf, fundsRowUtilPct } from '$lib/data/fundsAggregate.js';
@@ -241,10 +245,27 @@
 
   const _pByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
+      const acctKey     = acct.toUpperCase();
       const rows        = _positions.filter(p => String(p.account) === acct);
-      const dayPnl      = positionsDayPnlStore.byAccount[acct.toUpperCase()] ?? 0;
-      const lifetimePnl = rows.reduce((s, p) => s + Number(p.pnl ?? 0), 0);
-      const expiryPnl   = expiryByAcct.get(acct) ?? _expiryFallback.get(acct) ?? null;
+      const dayPnl      = positionsDayPnlStore.byAccount[acctKey] ?? 0;
+      // 2026-12-14 consolidation: was `rows.reduce((s, p) => s + Number(p.pnl
+      // ?? 0), 0)` — an independent re-derivation from this popup's own
+      // filtered row subset. Now reads `portfolioAggregates.
+      // livePositionsPnlByAccount` — the SAME map `dayPnl` above already
+      // reads a sibling of (`positionsDayPnlStore.byAccount`) — so this
+      // figure can never silently drift from the firm-wide P pill slot 2
+      // total (`portfolioAggregates.livePositionsPnl`), which sums from the
+      // identical map.
+      const lifetimePnl = portfolioAggregates.livePositionsPnlByAccount?.[acctKey] ?? 0;
+      // Expiry P&L — authoritative lognormal projection (`expiryByAcct`
+      // prop) with a raw-pnl fallback (`_expiryFallback`) for an account
+      // where the projection hasn't resolved yet. `isFallback` drives the
+      // trailing `*` marker in the grid below (2026-12-14 fix) — this
+      // value is the SAME real-money-substitution risk class already
+      // flagged for `baselineGapDayPnlSubstitute`, so a viewer must be
+      // able to tell it's an estimate, not the real projection.
+      const { value: expiryPnl, isFallback: expiryIsFallback } =
+        resolveExpiryPnlForAccount(acct, expiryByAcct, _expiryFallback);
       // Day Model P&L per account (2026-12-03, operator: "the
       // position group popup window does not show 2nd slot breakup in
       // the grid") — `model_day_pnl` is now a PER-ROW field
@@ -260,7 +281,7 @@
       // resolved model baseline yet. Reading that field directly here
       // would silently diverge the popup from the pill it's meant to explain.
       const modelDayPnl = _sumResolved(rows.map(p => modelDayPnlContribution(p)));
-      return { account: acct, dayPnl, lifetimePnl, expiryPnl, modelDayPnl };
+      return { account: acct, dayPnl, lifetimePnl, expiryPnl, expiryIsFallback, modelDayPnl };
     });
   });
 
@@ -277,6 +298,10 @@
     dayPnl:      positionsDayPnlStore.total,
     lifetimePnl: _pByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
     expiryPnl:   _pByAcct.reduce((s, r) => s + (r.expiryPnl ?? 0), 0),
+    // True when ANY contributing account's Expiry P&L used the raw-pnl
+    // fallback — the TOTAL figure is then partially an estimate, so the
+    // grid's trailing `*` marker applies to the TOTAL row too.
+    expiryIsFallback: _pByAcct.some(r => r.expiryIsFallback),
     modelDayPnl: _sumResolved(_pByAcct.map(r => r.modelDayPnl)),
   }));
 
@@ -494,9 +519,21 @@
     { field: 'lifetime', headerName: 'P&L',         minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
+    // 2026-12-14 fix: a trailing `*` (same substituted-value convention as
+    // moneyFmt.js's "rate unavailable" marker) is appended to the formatted
+    // text — never into `p.value` itself, so `agDirCellText`'s sign-based
+    // colouring (which reads `p.value`, not the formatted text) is
+    // unaffected — whenever this row's Expiry P&L is the raw-pnl fallback
+    // rather than the real lognormal projection (`expiryIsFallback`, set
+    // in `_pByAcct`/`_pTotal` via `resolveExpiryPnlForAccount`, nav.js).
     { field: 'expiry',   headerName: 'Expiry P&L', minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
-      cellClass: agDirCellText, valueFormatter: agAggFmt },
+      cellClass: agDirCellText,
+      valueFormatter: (p) => {
+        const txt = agAggFmt(p);
+        return (txt !== '—' && p.data?.expiryIsFallback) ? `${txt}*` : txt;
+      },
+      headerTooltip: 'Expiry P&L — lognormal projection. A trailing * marks an account where the projection hasn\'t resolved yet; the value shown is that account\'s raw lifetime P&L instead.' },
   ];
 
   const _mCols = [
@@ -586,12 +623,12 @@
     if (!_pGrid) return;
     _pGrid.setGridOption('rowData', _pByAcct.map(r => ({
       account: r.account, day_pnl: r.dayPnl, lifetime: r.lifetimePnl, expiry: r.expiryPnl,
-      model: r.modelDayPnl,
+      model: r.modelDayPnl, expiryIsFallback: r.expiryIsFallback,
     })));
     _pGrid.setGridOption('pinnedBottomRowData', [{
       account: 'TOTAL', day_pnl: _pTotal.dayPnl,
       lifetime: _pTotal.lifetimePnl, expiry: _pTotal.expiryPnl,
-      model: _pTotal.modelDayPnl,
+      model: _pTotal.modelDayPnl, expiryIsFallback: _pTotal.expiryIsFallback,
     }]);
   });
   $effect(() => {
@@ -646,7 +683,17 @@
       // previously this caption listed Model P&L last, disagreeing with
       // both. Operator decision (2026-12-08): the popup keeps the
       // explicit "Day" prefix the compact NavStrip pill dropped.
-      return 'Day Market P&L | Day Model P&L (F&O, frozen-vol reprice since this morning\'s baseline) | P&L (Σ pnl) | Expiry P&L (lognormal projection)';
+      // 2026-12-14 fix: on mobile, hover tooltips (the grid column's own
+      // headerTooltip) don't work on touch, so the `*` marker's meaning
+      // is also spelled out here — visible without hovering — but only
+      // when the marker is actually showing on-screen for THIS render
+      // (`_pTotal.expiryIsFallback`), so the caption doesn't reference a
+      // symbol that isn't present when every account's Expiry P&L is the
+      // real projection.
+      const base = 'Day Market P&L | Day Model P&L (F&O, frozen-vol reprice since this morning\'s baseline) | P&L (Σ pnl) | Expiry P&L (lognormal projection)';
+      return _pTotal.expiryIsFallback
+        ? `${base} — * = projection unresolved for that account; raw lifetime P&L shown instead`
+        : base;
     }
     if (activeSlot === 'M') return 'Available = Total − used margin | Total = used + available | Cash = live deployable cash (buying power)';
     if (activeSlot === 'C') return 'Cash Avail (CA) = live deployable cash | Total = CA + long option premiums';

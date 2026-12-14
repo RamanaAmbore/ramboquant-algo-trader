@@ -6,14 +6,20 @@
  *
  * Scoped MVP — see CLAUDE.md "Navbar currency selector with
  * exchange-rate conversion" for the full design + the deferred-files
- * list. Reuses the country-code vocabulary already established for the
- * country-code backlog plan (`VisitorLog.country` / future
- * `BrokerAccount.country`, default "IN") rather than introducing a
- * separate "currency" identity concept — `COUNTRY_CURRENCY` (re-exported
- * from currencyMath.js, see that module for why the pure math lives
- * there) derives the displayed currency from the selected country.
+ * list. `CURRENCY_REGIONS` (re-exported from currencyMath.js, see that
+ * module for why the pure math lives there) derives the displayed
+ * currency from the selected region.
  *
- * Persistence: `country` is persisted to localStorage via the SAME
+ * 2026-12-14 rename (was `country`/`Country`/`setCountry`): see
+ * currencyMath.js's own doc comment for the full rationale — this was a
+ * display-currency-only concept wearing the country-code backlog plan's
+ * vocabulary, renamed ahead of a future, genuinely different
+ * `BrokerAccount.country` field landing. Naming-only; `region`'s values
+ * are the identical ISO-2 codes `country` held. The persisted
+ * localStorage key text is UNCHANGED on purpose (stored user data, not
+ * vocabulary — see `_REGION_LS_KEY` below).
+ *
+ * Persistence: `region` is persisted to localStorage via the SAME
  * `readChartPref`/`writeChartPref` idiom `chartStore.svelte.js` already
  * uses for its own persisted fields. This is the `.svelte.js`
  * (runes-mode) sibling of `stores.js`'s `writable()` + `.subscribe()`
@@ -32,7 +38,7 @@
  * and simply leaves the previously-cached rate table (or `null`) in
  * place for `convertFromInr()` to keep using.
  *
- * `version` is a plain incrementing counter bumped on every country
+ * `version` is a plain incrementing counter bumped on every region
  * switch. ag-Grid caches rendered cell output outside Svelte's
  * reactivity graph, so a money column's `valueFormatter` never re-runs
  * on its own when the selected currency changes — grid-owning
@@ -51,20 +57,24 @@ import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
 import { visibleInterval } from '$lib/stores';
 import { fetchFxRates } from '$lib/api';
 import {
-  COUNTRY_CURRENCY,
-  DEFAULT_COUNTRY,
-  isValidCountry,
-  currencyForCountry,
+  CURRENCY_REGIONS,
+  DEFAULT_CURRENCY_REGION,
+  isValidCurrencyRegion,
+  currencyForRegion,
   convertFromInrPure,
 } from '$lib/data/currencyMath.js';
 
-export { COUNTRY_CURRENCY };
+export { CURRENCY_REGIONS };
 
-const _COUNTRY_LS_KEY = 'rbq.cache.currency-country.v1';
+// Key text UNCHANGED on purpose (2026-12-14 rename) — this is stored user
+// data (a persisted operator preference), not vocabulary. Renaming it
+// would silently reset every operator's saved currency choice to INR on
+// their next load, for zero behavioural benefit.
+const _REGION_LS_KEY = 'rbq.cache.currency-country.v1';
 const _RATE_REFRESH_MS = 24 * 60 * 60 * 1000; // 24h
 
 function createCurrencyStore() {
-  let _country = $state(readChartPref(_COUNTRY_LS_KEY, DEFAULT_COUNTRY, isValidCountry));
+  let _region = $state(readChartPref(_REGION_LS_KEY, DEFAULT_CURRENCY_REGION, isValidCurrencyRegion));
 
   /** @type {Record<string, number> | null} */
   let _rates   = $state(/** @type {Record<string, number> | null} */ (null));
@@ -72,7 +82,7 @@ function createCurrencyStore() {
   let _asOf    = $state(/** @type {string | null} */ (null));
   let _loaded  = $state(false);
   let _loading = $state(false);
-  // Bumped on every country switch — see module doc comment above.
+  // Bumped on every region switch — see module doc comment above.
   let _version = $state(0);
 
   /** @type {(() => void) | null} */
@@ -89,7 +99,7 @@ function createCurrencyStore() {
   // immediately, before its own `_fetchRates()` ever starts.
   let _initStarted = false;
 
-  const _currency = $derived(currencyForCountry(_country));
+  const _currency = $derived(currencyForRegion(_region));
 
   async function _fetchRates() {
     _loading = true;
@@ -113,7 +123,9 @@ function createCurrencyStore() {
 
   return {
     // ── Getters (reactive) ──────────────────────────────────────────
-    get country()  { return _country; },
+    // `region` (renamed 2026-12-14, was `country`) — see this module's
+    // own doc comment above for why.
+    get region()   { return _region; },
     get currency() { return _currency.code; },
     get symbol()   { return _currency.symbol; },
     get rates()    { return _rates; },
@@ -123,17 +135,18 @@ function createCurrencyStore() {
     get version()  { return _version; },
 
     /**
-     * Switch the active country (and its derived currency). Persists
-     * to localStorage and bumps `version` so grid-owning components can
-     * force an ag-Grid `refreshCells`. Ignores an unknown country code
-     * (defends against a corrupt localStorage value or a future-
-     * dropdown typo) and a no-op re-pick of the already-active country.
+     * Switch the active currency-region (and its derived currency).
+     * Persists to localStorage and bumps `version` so grid-owning
+     * components can force an ag-Grid `refreshCells`. Ignores an
+     * unknown region code (defends against a corrupt localStorage value
+     * or a future-dropdown typo) and a no-op re-pick of the already-
+     * active region. Renamed 2026-12-14, was `setCountry`.
      * @param {string} v
      */
-    setCountry(v) {
-      if (!isValidCountry(v) || v === _country) return;
-      _country = v;
-      writeChartPref(_COUNTRY_LS_KEY, _country);
+    setRegion(v) {
+      if (!isValidCurrencyRegion(v) || v === _region) return;
+      _region = v;
+      writeChartPref(_REGION_LS_KEY, _region);
       _version += 1;
     },
 
@@ -141,13 +154,13 @@ function createCurrencyStore() {
      * Convert a ₹ (INR) value to the operator's selected display
      * currency. See `convertFromInrPure`'s doc comment (currencyMath.js)
      * for the full contract — unconverted pass-through for the default
-     * country, `null` (never a silent INR fallback) when switched to a
-     * non-default currency with no resolvable rate.
+     * region, `null` (never a silent INR fallback) when switched to a
+     * non-default currency region with no resolvable rate.
      * @param {number|null|undefined} valueInInr
      * @returns {number|null}
      */
     convertFromInr(valueInInr) {
-      return convertFromInrPure(valueInInr, _country, _rates);
+      return convertFromInrPure(valueInInr, _region, _rates);
     },
 
     /**

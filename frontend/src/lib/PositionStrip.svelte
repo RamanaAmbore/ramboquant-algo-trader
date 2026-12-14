@@ -182,6 +182,26 @@
     });
   });
 
+  // Exp P&L (PE) pill — per-pill staleness (real-money fix, 2026-12-14).
+  // Distinct from `_isStale`/`_staleSinceStr` above (whole-strip, backend-
+  // tagged degraded/error/hydrated-stale): this flags the narrower case
+  // where `positionsDerivedStore.expiryTotal` itself is frozen at its last
+  // complete value because at least one still-open F&O leg's own exp_pnl
+  // couldn't be resolved THIS cycle (see portfolioStore.svelte.js's
+  // `resolveExpPnlTotal` wiring / nav.js's own docstring for the full
+  // incident). Reuses the EXACT same tooltip wording and HH:MM formatting
+  // `_staleSinceStr` already uses above, scoped to this one pill instead
+  // of the whole strip, since a gap in this total doesn't mean every other
+  // pill is also degraded.
+  const _expPnlStale = $derived(positionsDerivedStore.expiryTotalStale);
+  const _expPnlStaleSinceStr = $derived.by(() => {
+    const ts = positionsDerivedStore.expiryTotalStaleSince;
+    if (!ts) return '';
+    return new Date(ts).toLocaleTimeString('en-GB', {
+      hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata',
+    });
+  });
+
   // _load — fires the three-tier refresh via marketDataStores. All
   // caching (Tier 1 memory / Tier 2 localStorage / Tier 3 broker fetch)
   // is handled inside each store. Concurrent calls are deduped by the
@@ -895,8 +915,9 @@
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
       >{fmtMoney(_livePositionsPnl)}</span
     ><span class="ps-agg-sep">|</span
-    ><span class={'ps-agg-v ps-exp ' + flash.classOf('PE')}
+    ><span class={'ps-agg-v ps-exp ' + flash.classOf('PE') + (_expPnlStale ? ' ps-exp-stale' : '')}
       style="cursor:pointer" role="button" tabindex="0"
+      title={_expPnlStale ? `Showing last-known-good — STALE@${_expPnlStaleSinceStr}` : undefined}
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
       >{fmtMoney(positionsDerivedStore.expiryTotal)}</span
@@ -1189,6 +1210,17 @@
   .ps-margin-dim { color: var(--algo-violet-text); }      /* slot 2: total capacity (pastel violet) */
   /* Expiry profit — amber action palette; signals a time-bound outcome. */
   .ps-exp  { color: var(--c-action); }
+  /* Exp P&L per-pill staleness (real-money fix, 2026-12-14) — reuses the
+     IDENTICAL colour the whole-strip `.ps-stale` border already uses
+     (rgba(251, 146, 60, ...), see that rule's own comment above for why
+     this exact orange was picked over the amber heartbeat hue), applied
+     as a dashed underline scoped to just this one pill instead of a
+     strip-wide tint — a gap in THIS total doesn't mean every other pill
+     is also degraded, so the whole-strip treatment would overstate it. */
+  .ps-exp-stale {
+    border-bottom: 1px dashed rgba(251, 146, 60, 0.75);
+    padding-bottom: 1px;
+  }
   /* Model P&L (P pill slot 2, renamed from "Adjusted Market
      Change" 2026-12-02; relabeled from "Theoretical Day P&L" 2026-12-03,
      then from "Day Model P&L" later in 2026-12) —

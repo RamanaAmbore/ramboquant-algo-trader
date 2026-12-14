@@ -282,6 +282,88 @@ export function sumModelDayPnl(rows) {
 }
 
 /**
+ * Freeze-on-gap guard for the whole-book Exp P&L total (NavStrip P:4 pill).
+ *
+ * Confirmed live incident (2026-12-14): the pill was observed flickering
+ * between a correct whole-book total (+14.68L) and a wildly wrong one
+ * (−1.12Cr). Root cause — `portfolioStore.svelte.js`'s `_posAgg` per-cycle
+ * sum of each F&O leg's own `exp_pnl` silently SKIPPED any still-open leg
+ * whose `exp_pnl` resolved to `null` this cycle (always because its
+ * valuation anchor — the underlying spot — hadn't resolved yet; a
+ * transient root-spot-cache miss during a tick/poll race — see
+ * `computeRootSpotCache`'s own fallback chain). One missing leg out of many
+ * can swing the remaining partial sum by an enormous amount for exactly one
+ * recompute cycle, with nothing marking the shown figure as incomplete —
+ * the exact flicker shape reported live.
+ *
+ * This is a pure DECISION function, not the aggregator itself — the caller
+ * (`_posAgg`) still does the per-leg loop and passes in:
+ *   - `hasGap`              — true when ANY open F&O leg's `exp_pnl` was
+ *                              null THIS cycle.
+ *   - `rawSum`               — the (possibly partial) sum the caller just
+ *                              computed this cycle — dangerous when
+ *                              `hasGap` is true, correct when it isn't.
+ *   - `lastCompleteTotal`    — the last cycle's own COMPLETE (gap-free)
+ *                              total; `null` if the book has never had one.
+ *   - `wasStale`             — whether the PREVIOUS cycle was already
+ *                              stale — gates the diagnostic log to fire
+ *                              only on the TRANSITION into staleness, never
+ *                              on every cycle while a gap persists.
+ *
+ * Freeze rule: on a gap, `total` is the frozen `lastCompleteTotal` (which
+ * may itself be `null`, if the book has never completed a cycle) — never
+ * the dangerous partial `rawSum`. On a normal (gap-free) cycle, `total` is
+ * exactly `rawSum` — byte-identical to the pre-fix behaviour; this fix
+ * changes NOTHING about the normal case.
+ *
+ * Diagnostic `logEvent` (real-money audit fix, 2026-12-14) is decided here
+ * but EMITTED by the caller (this function has no side effects) in exactly
+ * two mutually-exclusive cases:
+ *   (a) the staleness TRANSITION (gap this cycle, no gap last cycle) —
+ *       carries the dangerous `rawSum` for forensic comparison against
+ *       whatever froze in its place;
+ *   (b) on a gap-free cycle, the total moved by more than `jumpThreshold`
+ *       since the last complete cycle. This total recomputes on every
+ *       positions poll/tick (sub-minute cadence), so a genuine market move
+ *       shifting a modest book's Exp P&L by this much within one such
+ *       cycle is implausible — more likely a computation artifact (e.g.
+ *       this exact defect, or a sibling one). `jumpThreshold`'s default
+ *       (₹5,00,000) is a diagnostic heuristic, not a precise bound —
+ *       callers may override it.
+ * The caller must wrap its own emission of `logEvent` so a logging failure
+ * can never propagate into the reactive graph.
+ *
+ * @param {boolean} hasGap
+ * @param {number} rawSum
+ * @param {number|null} lastCompleteTotal
+ * @param {boolean} wasStale
+ * @param {number} [jumpThreshold=500000]
+ * @returns {{ total: number|null, stale: boolean, logEvent: null|{reason: string, detail: Record<string, any>} }}
+ */
+export function resolveExpPnlTotal(hasGap, rawSum, lastCompleteTotal, wasStale, jumpThreshold = 500000) {
+  if (hasGap) {
+    return {
+      total: lastCompleteTotal,
+      stale: true,
+      logEvent: wasStale ? null : {
+        reason: 'exp_pnl_stale_transition',
+        detail: { rawSumThisCycle: rawSum, frozenTotal: lastCompleteTotal },
+      },
+    };
+  }
+  const delta = lastCompleteTotal != null ? rawSum - lastCompleteTotal : null;
+  const jumped = delta != null && Math.abs(delta) > jumpThreshold;
+  return {
+    total: rawSum,
+    stale: false,
+    logEvent: jumped ? {
+      reason: 'exp_pnl_implausible_jump',
+      detail: { before: lastCompleteTotal, after: rawSum, delta },
+    } : null,
+  };
+}
+
+/**
  * Compute today's day P&L and lifetime P&L for F&O/derivative positions only.
  * Excludes equity (NSE/BSE) positions to avoid double-counting with the H pill.
  *
@@ -341,6 +423,73 @@ export function positionPrevMv(p) {
   if (prevClose != null && prevClose > 0) return prevClose * Math.abs(qty);
   if (oq === 0 && avg > 0) return avg * Math.abs(qty);
   return null;
+}
+
+/**
+ * Lifetime P&L (Σ `pnl`) per account for a positions array — raw broker
+ * `pnl`, no live-LTP delta. This is the SAME formula
+ * `portfolioStore.svelte.js`'s `_livePositionsPnl` scalar (NavStrip P pill
+ * slot 2 / MarketPulse TOTAL row) already sums; that scalar now sums FROM
+ * this map's own values (2026-12-14 consolidation) so the firm-wide total
+ * and this per-account breakdown can never silently disagree.
+ *
+ * Before this consolidation, NavBreakdown.svelte and MarketPulse.svelte
+ * each independently re-derived this same figure — NavBreakdown via
+ * `rows.reduce((s, p) => s + Number(p.pnl ?? 0), 0)` on its own filtered
+ * row subset, MarketPulse via a pass-through of the backend's per-account
+ * `positionsSummary` row's own `pnl` field. Both are now expected to read
+ * this map (or the scalar it feeds) instead.
+ *
+ * Account keys are uppercased, matching every other by-account map in this
+ * codebase (`prevMvByAccount`, `liveHoldingsTotalByAccount`, etc.). A row
+ * with no `account` field buckets under the literal `''` key — callers
+ * decide how to treat/display that (same convention as
+ * `_positionsUnrealizedByAccount` in portfolioStore.svelte.js). There is
+ * no `'TOTAL'` key in the returned map; sum `Object.values(...)` for the
+ * firm-wide total.
+ *
+ * @param {Array<{account?: string|null, pnl?: number|null}>|null|undefined} rows
+ * @returns {Record<string, number>}
+ */
+export function positionsLifetimePnlByAccount(rows) {
+  /** @type {Record<string, number>} */
+  const by = {};
+  for (const p of (rows ?? [])) {
+    const acct = String(p?.account || '').toUpperCase();
+    by[acct] = (by[acct] ?? 0) + (Number(p?.pnl) || 0);
+  }
+  return by;
+}
+
+/**
+ * Resolves a single account's Expiry P&L value AND whether that value came
+ * from the authoritative lognormal-projection source (`expiryByAcct`,
+ * usually PositionStrip's own projection) or the raw-`pnl` fallback used
+ * when the projection hasn't resolved yet for that account (e.g. an open
+ * F&O position with no symbolStore snapshot at popup-open time).
+ *
+ * This is the SAME substitution-risk shape already flagged for
+ * `baselineGapDayPnlSubstitute` above — one P&L figure silently standing
+ * in for another. Unlike that case, the fallback value here is still
+ * genuinely useful to show (it's real money, just not yet lognormal-
+ * projected), so callers should render the VALUE, not hide it behind
+ * `—` — but must mark it visibly as an estimate (e.g. a trailing `*`,
+ * matching `moneyFmt.js`'s own convention for a figure that isn't
+ * authoritative) so a viewer can tell it's not the real projection.
+ *
+ * @param {string} acct - uppercased account key
+ * @param {Map<string, number>|null|undefined} expiryByAcct - authoritative lognormal-projection source
+ * @param {Map<string, number>|null|undefined} fallbackByAcct - raw-pnl fallback source
+ * @returns {{ value: number|null, isFallback: boolean }}
+ */
+export function resolveExpiryPnlForAccount(acct, expiryByAcct, fallbackByAcct) {
+  if (expiryByAcct?.has(acct)) {
+    return { value: expiryByAcct.get(acct), isFallback: false };
+  }
+  if (fallbackByAcct?.has(acct)) {
+    return { value: fallbackByAcct.get(acct), isFallback: true };
+  }
+  return { value: null, isFallback: false };
 }
 
 /**

@@ -2612,9 +2612,17 @@
 
   // Positions Summary — Day P&L + Day % + P&L per account.
   //
-  // P&L (`pnl`) passes through from backend `/api/positions`'s per-account +
-  // TOTAL summary rows unchanged. TOTAL is dropped when an account filter is
-  // active because it reflects every account, not the filtered subset.
+  // P&L (`pnl`, lifetime) is re-sourced from `portfolioAggregates.
+  // livePositionsPnl`/`livePositionsPnlByAccount` (2026-12-14 fix) instead
+  // of passing through backend `/api/positions`'s per-account + TOTAL
+  // summary rows' own `r.pnl` unchanged — the same per-account/TOTAL
+  // mismatch risk `day_pnl` below was already fixed for: the per-account
+  // rows used to read the backend's value while any OTHER consumer of
+  // this same figure (NavBreakdown's P-slot "P&L" column, the NavStrip P
+  // pill slot 2 total) read the store's own, independently-computed
+  // figure — two sources for one number. TOTAL is dropped when an account
+  // filter is active because it reflects every account, not the filtered
+  // subset.
   //
   // Day P&L is re-sourced from portfolioStore (via positionsDayPnlStore, the
   // shim that delegates to portfolioStore.positions.byAccount/.total) so the
@@ -2654,10 +2662,22 @@
         // the two conventions disagreed on an edge case (e.g. a brand-new
         // intraday position with no prior-session close).
         const day_prev_val = portfolioAggregates.prevMvByAccount?.[acctKey] ?? 0;
+        // 2026-12-14 fix: TOTAL reads the firm-wide scalar (always
+        // unfiltered, matching the backend TOTAL row this branch only
+        // ever renders when no filter is active — see the `!filterActive`
+        // guard above); every real account reads the by-account map. Both
+        // sides of this branch are now sourced from the SAME portfolioStore
+        // map/scalar pair `day_pnl` above already uses, so a per-account
+        // row and the pinned TOTAL row can never disagree, and this grid's
+        // `pnl` figure can never drift from NavBreakdown's P-slot "P&L"
+        // column for the same account.
+        const pnl = r.account === 'TOTAL'
+          ? (portfolioAggregates.livePositionsPnl ?? 0)
+          : (portfolioAggregates.livePositionsPnlByAccount?.[acctKey] ?? 0);
         return {
           account: r.account,
           day_pnl,
-          pnl: Number(r.pnl) || 0,
+          pnl,
           day_change_percentage: dayChangePct(day_pnl, day_prev_val),
           day_prev_val,
         };
