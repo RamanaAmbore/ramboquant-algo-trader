@@ -77,6 +77,13 @@ class MmapTickReader:
         self._token_to_sym: dict[int, str] = {}
         self._sym_to_token: dict[str, int] = {}
 
+        # Virtual-root aliases — token → root sym (e.g. 58312711 →
+        # "CRUDEOIL"), mirroring TickerManager._virtual_root_aliases
+        # (kite_ticker.py). Kept SEPARATE from _token_to_sym so a
+        # token's real tradingsymbol is never lost — see
+        # set_virtual_root_alias()'s docstring for the bug this fixes.
+        self._virtual_root_aliases: dict[int, str] = {}
+
         # Poller state — last seen version + last seen LTP per token
         # so we can diff and only emit changes.
         self._poll_task: Optional[asyncio.Task] = None
@@ -224,14 +231,31 @@ class MmapTickReader:
 
     def snapshot(self) -> dict[int, dict]:
         """Return {token: {ltp, sym}} for every slot that currently
-        carries a tick. Used by SSE initial-snapshot event."""
+        carries a tick, PLUS a "vr_{token}" entry for every token that
+        has a virtual-root alias registered (set_virtual_root_alias).
+        Used by SSE initial-snapshot event.
+
+        Mirrors TickerManager.snapshot()'s own vr_{tok} convention
+        (kite_ticker.py) so a freshly-connected SSE client is primed
+        with the alias (e.g. "CRUDEOIL") immediately, instead of
+        waiting for the next LTP change to flow through _poll_loop's
+        diff-and-publish — _poll_loop only re-emits on a changed LTP,
+        so a quiet/off-hours contract could otherwise leave a new
+        client's getSnapshot(root) empty indefinitely.
+        """
         r = self._open_reader()
         if r is None:
             return {}
-        return {
+        ltp_by_tok = {tok: lp for tok, lp, _pc, _av, _ts in r.iter_active()}
+        result: dict[int | str, dict] = {
             tok: {"ltp": lp, "sym": self._token_to_sym.get(tok, "")}
-            for tok, lp, _pc, _av, _ts in r.iter_active()
+            for tok, lp in ltp_by_tok.items()
         }
+        for tok, vr in self._virtual_root_aliases.items():
+            lp = ltp_by_tok.get(tok)
+            if isinstance(lp, (int, float)) and lp > 0:
+                result[f"vr_{tok}"] = {"ltp": lp, "sym": vr}
+        return result
 
     # ── subscribe (UDS forward) ────────────────────────────────────────
 
@@ -266,11 +290,31 @@ class MmapTickReader:
         return self._sym_to_token.get(str(sym or "").upper())
 
     def set_virtual_root_alias(self, tok: int, root: str) -> None:
-        """Override _token_to_sym so _poll_loop emits root sym (e.g. "CRUDEOIL")
-        instead of the actual futures sym. _sym_to_token retains the original
-        tradingsymbol→token mapping so has_sym() still works; root lookup also works."""
+        """Register a virtual-root alias: when `tok` ticks, _poll_loop
+        emits BOTH the real tradingsymbol's own tick AND the alias
+        (e.g. "CRUDEOIL") — mirroring TickerManager._on_ticks's
+        dual-emission exactly (kite_ticker.py:1360-1362).
+
+        CONFIRMED BUG, FIXED (2026-12): this used to OVERWRITE
+        `_token_to_sym[tok]` with the bare root, so the real contract
+        (e.g. "CRUDEOIL26DECFUT") never got its own live tick under
+        conn-service mode — only the alias did. Any consumer reading
+        the real contract symbol directly silently fell back to slow
+        REST polling. Fixed by keeping the alias in a SEPARATE dict,
+        `_virtual_root_aliases` (token → root sym), exactly like
+        TickerManager does — `_token_to_sym` now always keeps the real
+        tradingsymbol for `tok`.
+
+        `_sym_to_token` still also maps root.upper() → tok (unlike
+        TickerManager, which only ever exposes the alias via the
+        vr_{tok} snapshot() keys) so has_sym()/get_ltp_by_sym()/
+        get_token_for_sym() keep resolving the root symbol too — this
+        reader's own pre-existing, documented behavior, unchanged by
+        this fix.
+        """
         if root:
-            self._token_to_sym[tok] = root
+            tok = int(tok)
+            self._virtual_root_aliases[tok] = root
             self._sym_to_token[root.upper()] = tok
 
     # ── status / diagnostics (UDS forward) ─────────────────────────────
@@ -341,8 +385,9 @@ class MmapTickReader:
         Filter here (belt + suspenders with the ``kite_ticker._on_ticks``
         writer-side guard).
 
-        Empty-sym skip — when ``_token_to_sym`` has no entry for a token
-        (registration gap between ticker start and
+        Empty-sym skip — when neither ``_token_to_sym`` nor
+        ``_virtual_root_aliases`` has an entry for a token (registration
+        gap between ticker start and
         ``_task_sparkline_warm._register_universe_with_ticker`` landing),
         the previous code shipped ``sym: ""`` to the local BroadcastBus.
         ``quoteStream.js`` drops falsy-sym ticks anyway, so the cell fell
@@ -358,6 +403,20 @@ class MmapTickReader:
         the publish (otherwise the first tick after registration would
         be diffed against the value we would have suppressed, silently
         skipping it).
+
+        Virtual-root dual-emission (fixed 2026-12) — a token with a
+        virtual-root alias (``set_virtual_root_alias``) now emits TWO
+        payloads per changed tick: the real tradingsymbol's own tick
+        (from ``_token_to_sym``) AND the alias's tick (e.g.
+        "CRUDEOIL", from ``_virtual_root_aliases``), both carrying the
+        same tok/ltp/ts — mirroring ``TickerManager._on_ticks``'s
+        existing dual-emission exactly (kite_ticker.py:1360-1362).
+        Previously ``_token_to_sym[tok]`` was overwritten with the bare
+        root (see ``set_virtual_root_alias``'s old docstring), so only
+        ONE payload — keyed by the root — was ever emitted and the real
+        contract's own tradingsymbol never ticked locally under
+        conn-service mode. A token with no alias still emits exactly
+        one payload, unchanged.
         """
         while True:
             try:
@@ -387,7 +446,8 @@ class MmapTickReader:
                         if prev == lp:
                             continue
                         sym_str = self._token_to_sym.get(tok, "")
-                        if not sym_str:
+                        vr_str = self._virtual_root_aliases.get(tok, "")
+                        if not sym_str and not vr_str:
                             # Log exactly once per token per process lifetime
                             # to avoid the 100k+/week log spam from tokens
                             # that never get registered (e.g. prior-session
@@ -405,12 +465,30 @@ class MmapTickReader:
                             # fires as a fresh delta.
                             continue
                         self._last_ltp[tok] = lp
-                        batch.append({
-                            "tok": tok,
-                            "sym": sym_str,
-                            "ltp": lp,
-                            "ts":  ts,
-                        })
+                        # Real tradingsymbol's own payload — may be
+                        # legitimately absent (vr_str-only) if this
+                        # token was ever registered solely via the
+                        # symbol-less subscribe() path before an alias
+                        # was set; emitting the alias alone there
+                        # preserves the old (pre-fix) at-least-one-
+                        # payload behaviour for that edge case.
+                        if sym_str:
+                            batch.append({
+                                "tok": tok,
+                                "sym": sym_str,
+                                "ltp": lp,
+                                "ts":  ts,
+                            })
+                        # Virtual-root alias payload — dual-emission
+                        # fix, see _poll_loop's and
+                        # set_virtual_root_alias's docstrings.
+                        if vr_str:
+                            batch.append({
+                                "tok": tok,
+                                "sym": vr_str,
+                                "ltp": lp,
+                                "ts":  ts,
+                            })
                     if batch:
                         self._bus.publish_many(batch)
                 await asyncio.sleep(_POLL_INTERVAL_S)
