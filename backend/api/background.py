@@ -1269,6 +1269,258 @@ async def _run_pnl_sync_step(
     return True
 
 
+# Lookback window for the tradebook month-coverage gap check below.
+# Bounded for query cost (daily_book is kept forever per CLAUDE.md's
+# retention table) -- this is a FORWARD-LOOKING daily vigilance check,
+# not a re-detection of the already-confirmed Jun-Aug 2026 historical
+# gap (that one needs a manual operator backfill, out of scope for an
+# automated check -- see `scripts/kite_console_pnl_sync.py --mode
+# backfill`). ~8 months comfortably covers a missed cycle or two without
+# scanning the account's entire multi-year history every single day.
+_PNL_GAP_CHECK_LOOKBACK_DAYS = 240
+
+# daily_book's own segment bucket ("equity" / "commodity", via
+# `segment_for_exchange()`) -> the Kite Console sync script's own
+# segment vocabulary ("derivatives" / "commodities") for the SAME
+# F&O exchanges -- the two sides use genuinely different strings for
+# the same real-world grouping (`daily_book.segment` vs
+# `broker_pnl_history.segment`, a documented, deferred unification —
+# see CLAUDE.md's exchange/country-code backlog), so this check buckets
+# BOTH sides by EXCHANGE first and only maps to a label at the very end,
+# rather than ever comparing the two tables' own segment strings
+# directly.
+_PNL_GAP_SYNC_SEGMENT_FOR_BUCKET: "dict[str, str]" = {
+    "equity": "derivatives", "commodity": "commodities",
+}
+
+
+async def _pnl_gap_resolve_window(session) -> "tuple[date, date] | None":
+    """`(check_start, check_end)` for `_check_tradebook_month_coverage_
+    gap()`, or `None` when the check must be skipped entirely this run
+    (no "synced through" marker yet, or a degenerate range). Split out
+    of the main function purely to keep its own cyclomatic complexity
+    under this project's CC gate -- see that function's own docstring
+    for the full rationale behind every choice made here."""
+    from datetime import timedelta as _td
+    from backend.api.algo.entry_baseline_reconcile import (
+        _tr_read_mtd_synced_through as _read_mtd_synced_through,
+    )
+
+    synced_through = await _read_mtd_synced_through(session)
+    if synced_through is None:
+        logger.info(
+            "[PNL-GAP-CHECK] no kite_console_pnl_sync 'synced through' "
+            "marker yet -- skipping this run entirely rather than "
+            "trusting unsynced tradebook data"
+        )
+        return None
+
+    today = timestamp_indian().date()
+    check_end = min(today - _td(days=1), synced_through)
+    check_start = check_end - _td(days=_PNL_GAP_CHECK_LOOKBACK_DAYS)
+    if check_start > check_end:
+        return None
+    return check_start, check_end
+
+
+async def _pnl_gap_kite_accounts(session) -> "list[str]":
+    """Active Kite account codes (raw, unmasked) -- same `broker_id`
+    filter `entry_baseline_reconcile.py:_tr_kite_accounts()` already
+    uses, inlined here rather than imported since that function also
+    returns a non-Kite count this caller has no use for."""
+    from sqlalchemy import select as _select
+    from backend.api.models import BrokerAccount as _BrokerAccount
+
+    acct_rows = (await session.execute(
+        _select(_BrokerAccount).where(_BrokerAccount.is_active.is_(True))
+    )).scalars().all()
+    return sorted({
+        r.account for r in acct_rows if r.broker_id in ("zerodha_kite", "kite")
+    })
+
+
+async def _pnl_gap_active_months(
+    session, kite_accounts: "list[str]", check_start: date, check_end: date,
+) -> "dict[tuple[str, str], set[tuple[int, int]]]":
+    """`(raw_account, bucket)` -> `{(year, month), ...}` for every month
+    with a REAL day-over-day quantity change on an F&O `daily_book`
+    position -- never a bare nonzero quantity (a carried position is
+    nonzero on every day it is held, which would make every month it
+    spans look "active" even with zero real trades that month)."""
+    from sqlalchemy import select as _select
+    from backend.api.models import DailyBook as _DailyBook
+    from backend.shared.exchanges import FO_EXCHANGES as _FO_EXCHANGES
+    from backend.shared.exchanges import segment_for_exchange as _segment_for_exchange
+
+    db_rows = (await session.execute(
+        _select(
+            _DailyBook.account, _DailyBook.symbol, _DailyBook.exchange,
+            _DailyBook.date, _DailyBook.qty,
+        ).where(
+            _DailyBook.account.in_(kite_accounts),
+            _DailyBook.kind == "positions",
+            _DailyBook.exchange.in_(list(_FO_EXCHANGES)),
+            _DailyBook.date >= check_start,
+            _DailyBook.date <= check_end,
+        ).order_by(_DailyBook.account, _DailyBook.symbol, _DailyBook.date)
+    )).all()
+
+    active_months: "dict[tuple[str, str], set[tuple[int, int]]]" = {}
+    prev_qty: "dict[tuple[str, str], int]" = {}
+    for account, symbol, exchange, d, qty in db_rows:
+        bucket = _segment_for_exchange(exchange)
+        if bucket not in ("equity", "commodity"):
+            continue
+        key = (account, symbol)
+        qty_int = int(qty or 0)
+        if key in prev_qty and prev_qty[key] != qty_int:
+            active_months.setdefault((account, bucket), set()).add((d.year, d.month))
+        prev_qty[key] = qty_int
+    return active_months
+
+
+async def _pnl_gap_tradebook_months(
+    session, check_start: date, check_end: date,
+) -> "dict[tuple[str, str], set[tuple[int, int]]]":
+    """`(masked_account, sync_segment)` -> `{(year, month), ...}` for
+    every month with ANY real `report_type='tradebook'` row, Kite only."""
+    from sqlalchemy import select as _select
+    from backend.api.models import BrokerPnlHistory as _BrokerPnlHistory
+
+    tb_rows = (await session.execute(
+        _select(
+            _BrokerPnlHistory.account, _BrokerPnlHistory.segment,
+            _BrokerPnlHistory.trade_date,
+        ).where(
+            _BrokerPnlHistory.broker == "kite",
+            _BrokerPnlHistory.report_type == "tradebook",
+            _BrokerPnlHistory.trade_date >= check_start,
+            _BrokerPnlHistory.trade_date <= check_end,
+        )
+    )).all()
+    tb_months: "dict[tuple[str, str], set[tuple[int, int]]]" = {}
+    for masked_account, segment, trade_date in tb_rows:
+        if trade_date is None:
+            continue
+        tb_months.setdefault((masked_account, segment), set()).add(
+            (trade_date.year, trade_date.month)
+        )
+    return tb_months
+
+
+def _pnl_gap_alert_one(masked: str, sync_segment: str, missing: "list[tuple[int, int]]") -> None:
+    """Logs one CRITICAL for one (account, bucket) gap -- the SAME
+    tagged-`extra` convention this file's other alert-worthy producers
+    already use (see `_bg_watchdog_handle_no_failover`'s own
+    `[TICKER-DEGRADED]` call for the precedent this mirrors)."""
+    missing_labels = [f"{y:04d}-{m:02d}" for y, m in missing]
+    msg = (
+        f"{masked}/{sync_segment}: {len(missing_labels)} month(s) "
+        f"with real F&O activity but ZERO tradebook rows: "
+        f"{', '.join(missing_labels)} -- run a manual backfill "
+        f"(scripts/kite_console_pnl_sync.py --mode backfill "
+        f"--segment {sync_segment})"
+    )
+    logger.critical(
+        "[PNL-GAP-CHECK] %s", msg,
+        extra={
+            "tags": ["pnl", "alert"],
+            "alert_event": "pnl_tradebook_month_gap",
+            "title": "PnL tradebook month gap",
+            "body": msg,
+            "source_type": "process",
+            "source_name": "PnL tradebook gap check",
+        },
+    )
+
+
+def _pnl_gap_emit_alerts(
+    kite_accounts: "list[str]",
+    active_months: "dict[tuple[str, str], set[tuple[int, int]]]",
+    tb_months: "dict[tuple[str, str], set[tuple[int, int]]]",
+) -> None:
+    """One CRITICAL per (account, bucket) whose active months are not
+    fully covered by a real tradebook row. `daily_book.account` is raw;
+    `broker_pnl_history.account` is masked -- only a REGISTERED
+    account's mask is provably unique (`is_account_registered()`), so
+    an unregistered account is skipped rather than risking a cross-
+    account false match/miss."""
+    from backend.shared.helpers.utils import mask_account as _mask_account
+    from backend.shared.helpers.utils import is_account_registered as _is_account_registered
+
+    for account in kite_accounts:
+        if not _is_account_registered(account):
+            continue
+        masked = _mask_account(account)
+        for bucket in ("equity", "commodity"):
+            active = active_months.get((account, bucket))
+            if not active:
+                continue
+            sync_segment = _PNL_GAP_SYNC_SEGMENT_FOR_BUCKET[bucket]
+            covered = tb_months.get((masked, sync_segment), set())
+            missing = sorted(active - covered)
+            if missing:
+                _pnl_gap_alert_one(masked, sync_segment, missing)
+
+
+async def _check_tradebook_month_coverage_gap() -> None:
+    """Compares, per active Kite account and F&O bucket (the equity-
+    segment F&O exchanges NFO/BFO/CDS/BCD vs the commodity-segment
+    MCX/NCO), the set of calendar months where `daily_book` shows a
+    REAL day-over-day QUANTITY CHANGE for an F&O position against the
+    set of months `broker_pnl_history` has ANY real tradebook row for
+    that account+bucket. See `_pnl_gap_emit_alerts()` for the alert
+    itself.
+
+    Added 2026-12-13 after a CONFIRMED real incident: Kite's commodities
+    tradebook had a silent 3-month hole (Jun/Jul/Aug 2026, both live
+    accounts) that NOTHING in the automated pipeline detected — found
+    only via a manual live-DB audit. This check exists so a FUTURE
+    multi-month hole of this class is caught automatically going
+    forward; it does not re-detect or backfill the already-confirmed
+    historical gap (that needs a manual, operator-run
+    `scripts/kite_console_pnl_sync.py --mode backfill`).
+
+    Scoped to Kite only (same scope `entry_baseline_reconcile.py`
+    already uses — Dhan's `historical_data()` is unwired and Groww has
+    no tradebook rows). Only checks months fully covered by the Kite
+    Console sync's own "synced through" MTD marker, read via the SAME
+    direct settings-table SELECT `entry_baseline_reconcile.py` already
+    uses (never `settings.get_string()`'s in-process cache, which can
+    be stale relative to that script's own separate-OS-subprocess
+    writes) -- see `_pnl_gap_resolve_window()`. A missing marker skips
+    the WHOLE check, never a guessed upper bound.
+
+    Best-effort, never raises to its caller — this is a daily health
+    check, not a correctness gate for anything downstream. Will keep
+    re-firing once per day until the confirmed historical gap is
+    actually backfilled by the operator; that is intentional, not a
+    bug in this check."""
+    from backend.api.database import async_session as _async_session
+
+    try:
+        async with _async_session() as session:
+            window = await _pnl_gap_resolve_window(session)
+            if window is None:
+                return
+            check_start, check_end = window
+
+            kite_accounts = await _pnl_gap_kite_accounts(session)
+            if not kite_accounts:
+                return
+
+            active_months = await _pnl_gap_active_months(
+                session, kite_accounts, check_start, check_end,
+            )
+            if not active_months:
+                return
+
+            tb_months = await _pnl_gap_tradebook_months(session, check_start, check_end)
+            _pnl_gap_emit_alerts(kite_accounts, active_months, tb_months)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[PNL-GAP-CHECK] run failed: {exc}")
+
+
 async def _daily_pnl_sync_cycle() -> None:
     """The three incremental steps, in order, each independent — see the
     module comment above for why subprocess (never in-process import) and
@@ -1314,6 +1566,18 @@ async def _daily_pnl_sync_cycle() -> None:
             logger.critical(f"[PNL-SYNC] entry-baseline reconciliation crashed: {exc}")
 
     await _run_baseline_reconcile()
+
+    # 2026-12-13 — automated gap-check for a confirmed real incident
+    # (Kite commodities tradebook had a silent 3-month hole, Jun-Aug
+    # 2026, both live accounts — caught only by a manual live-DB audit).
+    # `_check_tradebook_month_coverage_gap()` has its own internal
+    # try/except (never raises); this outer one is pure defense in
+    # depth, matching `_run_baseline_reconcile()`'s own posture just
+    # above — a crash here must never block the Dhan steps that follow.
+    try:
+        await _check_tradebook_month_coverage_gap()
+    except Exception as exc:
+        logger.critical(f"[PNL-SYNC] tradebook month-coverage gap check crashed: {exc}")
 
     # Ordered list, not two hardcoded calls — adding a future Groww
     # sync script (operator: "in future for Groww too") is a one-line

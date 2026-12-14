@@ -3422,13 +3422,46 @@ async def _ingest_confirmed_empty_pnl_row(
     confirmed to never contribute to any real total
     (`get_accumulated_pnl()` sums `0.0`) and to be excluded outright by
     every duplicate detector's own all-zero-signature rule
-    (`_pnl_content_signature()`'s own docstring)."""
+    (`_pnl_content_signature()`'s own docstring).
+
+    `dedup_key` segment fix (2026-12-13, confirmed live): `build_dedup_key()`'s
+    "pnl" branch is `f"{symbol}:{expiry}:{pull_start}:{pull_end}"` — no
+    segment. For a REAL pnl row that's harmless (a real tradingsymbol
+    already differs across segments), but this synthesized row's
+    `symbol` is the FIXED sentinel `_CONFIRMED_EMPTY_PNL_SYMBOL` and it
+    never carries an `expiry`, so an equity and a derivatives
+    confirmed-empty marker for the SAME account/date-range collided on
+    the identical key (`__NO_ACTIVITY__:None:<start>:<end>`) and the
+    second segment's `ON CONFLICT (account, report_type, dedup_key) DO
+    UPDATE` (`ingest_rows()`) silently overwrote the first's row in
+    place — confirmed live: both ZG0790/ZJ6294's equity and derivatives
+    markers for 2026-12-01..2026-12-11 collapsed onto one row, and
+    derivatives' own `/realize-pnl` coverage stuck at a stale date.
+    Deliberately NOT fixed by changing `build_dedup_key()`'s shared
+    "pnl" formula itself — that would re-key EVERY already-synced REAL
+    pnl row's dedup_key on its next re-sync (no `row.get('segment')`
+    on a real row today, so adding it would still change the string for
+    every one of them), inserting a duplicate instead of updating in
+    place. Fixed here only, by stuffing `segment` into THIS row's own
+    `"expiry"` field — the ONLY other field `build_dedup_key()`'s "pnl"
+    branch reads, and the ONE place in the whole ingestion pipeline that
+    reads the RAW input row's own `"expiry"` key at all (the PERSISTED
+    `expiry` DB column is independently derived from `symbol` via
+    `_derive_expiry_from_symbol()` in `build_sync_row()`, never from
+    this key — so this has zero effect on the stored `expiry` column,
+    which stays `None` for this sentinel exactly as before). `"segment"`
+    is also stored for forensic clarity in `raw_row`, though it is not
+    itself read by the dedup-key formula."""
     from backend.api.database import async_session
 
     synthetic_row = {
         "symbol": _CONFIRMED_EMPTY_PNL_SYMBOL,
         "realized_pnl": 0.0,
         "synthesized": True,
+        "segment": segment,
+        # Functional, not just forensic -- see the dedup-key fix note
+        # above. Never a real date for this sentinel row.
+        "expiry": segment,
         "reason": (
             "pnl scrape exhausted retries (Kite Console repeatedly served "
             "a stale, non-matching month); tradebook for this exact "

@@ -818,11 +818,23 @@ async def _tr_process_window(
 async def _tr_process_root(
     session, kite_accounts: list[str], root: str, yesterday: date,
     budget: list[int], stats: dict, probe_cache: dict,
-) -> None:
+) -> Optional[date]:
+    """Processes as many windows for `root` as `budget` allows (see the
+    module docstring's "Pacing" section for the per-root resume cursor).
+
+    Returns the cursor's own value as of the END of this call -- the
+    SAME value a caller would get back from a fresh `_tr_read_cursor(
+    root)` immediately afterward, handed back directly so a round-robin
+    caller (`_tr_run_root_one_pass()` below) never needs its own extra
+    settings round-trip just to learn how far this call actually got.
+    `None` only when this call made NO progress at all AND there was no
+    prior cursor either (the very first call for a root that then
+    immediately hit a hard failure, or environmental defer, on its very
+    first frame)."""
     cursor = _tr_read_cursor(root)
     if cursor is not None and cursor >= yesterday:
         stats["roots_fully_caught_up"] += 1
-        return
+        return cursor
 
     if cursor is not None:
         window_start: Optional[date] = cursor + timedelta(days=1)
@@ -833,8 +845,9 @@ async def _tr_process_root(
             # caught-up-through-yesterday so future runs skip it quickly
             # instead of re-resolving "no history" every single day.
             await _tr_write_cursor(root, yesterday)
-            return
+            return yesterday
 
+    final_cursor: Optional[date] = cursor
     while budget[0] > 0 and window_start is not None and window_start <= yesterday:
         window_end = min(window_start + timedelta(days=_WINDOW_DAYS - 1), yesterday)
         ok, safe_through = await _tr_process_window(
@@ -849,13 +862,123 @@ async def _tr_process_root(
             # leave the cursor unmoved, retry the SAME window next run.
             break
         await _tr_write_cursor(root, safe_through)
+        final_cursor = safe_through
         if safe_through < window_end:
             # Made partial progress (budget ran out or a broker error hit
-            # mid-window) -- stop here for THIS root this run rather than
+            # mid-window) -- stop here for THIS root this call rather than
             # opening a second, later window while this one is still
             # incomplete.
             break
         window_start = window_end + timedelta(days=1)
+    return final_cursor
+
+
+async def _tr_run_root_one_pass(
+    session, kite_accounts: list[str], root: str, yesterday: date,
+    local_budget: list[int], stats: dict, probe_cache: dict,
+) -> bool:
+    """Round-robin unit of work -- runs `_tr_process_root()` for `root`
+    with a LOCAL, per-PASS budget slice, never the full remaining run
+    budget. This is the fix for the real starvation bug confirmed live
+    (`task_markers.entry_baseline_reconcile_cursor_CRUDEOIL` stuck for
+    weeks while 11 other roots never got a cursor at all): the OLD code
+    iterated `roots` in one fixed sorted order and gave the FIRST root
+    the ENTIRE run's budget across as many windows as it could open
+    before the next root even got a turn -- so a root stuck entirely on
+    `skipped_no_trade` (a confirmed, permanent tradebook gap -- see
+    `_tr_resolve_last_trade()`'s own docstring; this is NOT a transient
+    failure, it genuinely has no matching trade for any of its legs)
+    could consume 100% of every run's budget and starve every
+    later-sorting root, every single run, forever.
+
+    Returns True when `root` should be DROPPED from the round-robin
+    rotation for the REST OF THIS RUN:
+      - it is genuinely caught up through `yesterday` (the final cursor
+        `_tr_process_root()` itself returns is `>= yesterday` --
+        including the "no daily_book history at all" fast-forward
+        case), OR
+      - it did NOT fully consume its own local slice -- `_tr_process_
+        root()` exited for a reason OTHER than running out of ITS OWN
+        budget (a hard window failure/`FrameCapExceeded`, or a frame
+        hitting an environmental defer before completing -- see
+        `_tr_process_leg_transition()`'s own `had_broker_error` return).
+        Retrying it again THIS SAME run with another small slice would
+        most likely just repeat the identical failure and waste the
+        OTHER roots' turns -- it gets a full fresh attempt on a LATER
+        run instead.
+
+    Returns False when `root` fully consumed its local slice while
+    genuinely still making progress -- a `skipped_no_trade` leg still
+    counts as real progress (its frame completes normally, advancing
+    the cursor), so a permanently-stuck-on-no-trade root is NOT treated
+    as a failure here; it just never finishes within one pass's small
+    slice. It stays in rotation for the next pass with a fresh slice,
+    i.e. it keeps trying, just never monopolizing the budget.
+
+    Deliberately reads NO settings value a second time to decide this:
+    `_tr_process_root()`'s own return value is trusted directly, rather
+    than re-querying `_tr_read_cursor(root)` here, which would make this
+    decision depend on the in-process settings cache being
+    synchronously fresh immediately after `_tr_write_cursor()`'s own
+    commit -- true in production (`upsert_setting()` updates `_CACHE`
+    synchronously) but an avoidable extra dependency this function has
+    no real need to take on."""
+    consumed_before = local_budget[0]
+    final_cursor = await _tr_process_root(
+        session, kite_accounts, root, yesterday, local_budget, stats, probe_cache,
+    )
+    consumed = consumed_before - local_budget[0]
+
+    if final_cursor is not None and final_cursor >= yesterday:
+        return True
+    if consumed < consumed_before:
+        stats["roots_stuck_this_run"] += 1
+        return True
+    return False
+
+
+async def _tr_run_round_robin(
+    session, kite_accounts: list[str], roots: list[str], yesterday: date,
+    budget: list[int], stats: dict, probe_cache: dict,
+) -> None:
+    """Round-robins across `roots`, giving each still-pending root a
+    FLOOR share of the REMAINING global budget each pass -- recomputed
+    every pass so a root that drops out of rotation (caught up this
+    run, or stuck this run -- see `_tr_run_root_one_pass()`) frees up
+    its own share for whichever roots are still genuinely working.
+
+    This is the real fix for the starvation bug this review exists for
+    -- see `_tr_run_root_one_pass()`'s own docstring for the full
+    writeup. Each root's own per-window/per-frame processing
+    (`_tr_process_root()` / `_tr_process_window()` / `_tr_process_leg_
+    transition()`) is COMPLETELY UNCHANGED here -- only HOW MUCH budget
+    one root gets to spend before control returns to the next root in
+    this pass changes.
+
+    Terminates because every pass either shrinks `len(pending)` (a root
+    drops out) or shrinks `budget[0]` by a strictly positive amount for
+    at least the first root touched that pass (the outer `while` only
+    re-enters with `budget[0] > 0`, so `floor = max(1, budget[0] //
+    len(pending)) >= 1`, and that first root's own slice is `min(floor,
+    budget[0]) >= 1`) -- both are bounded below by zero/empty, so this
+    always reaches an empty `pending` or an exhausted `budget[0]`."""
+    pending = list(roots)
+    while pending and budget[0] > 0:
+        floor = max(1, budget[0] // len(pending))
+        still_pending: list[str] = []
+        for root in pending:
+            if budget[0] <= 0:
+                still_pending.append(root)
+                continue
+            slice_amount = min(floor, budget[0])
+            local_budget = [slice_amount]
+            done = await _tr_run_root_one_pass(
+                session, kite_accounts, root, yesterday, local_budget, stats, probe_cache,
+            )
+            budget[0] -= (slice_amount - local_budget[0])
+            if not done:
+                still_pending.append(root)
+        pending = still_pending
 
 
 async def run_entry_baseline_reconciliation(batch_size: int = DEFAULT_BATCH_SIZE) -> dict:
@@ -875,6 +998,14 @@ async def run_entry_baseline_reconciliation(batch_size: int = DEFAULT_BATCH_SIZE
         "deferred_broker_error": 0,
         "non_kite_accounts_skipped": 0,
         "roots_fully_caught_up": 0,
+        # 2026-12-13 round-robin starvation fix -- see
+        # `_tr_run_root_one_pass()`'s own docstring. Counts a root that
+        # exited a pass WITHOUT fully consuming its own slice, for a
+        # reason other than reaching `yesterday` (a hard window
+        # failure or an environmental defer) -- it is dropped from
+        # rotation for the rest of THIS run and gets a fresh attempt
+        # next run.
+        "roots_stuck_this_run": 0,
     }
     try:
         from backend.api.database import async_session
@@ -935,10 +1066,12 @@ async def run_entry_baseline_reconciliation(batch_size: int = DEFAULT_BATCH_SIZE
             # `_tr_probe_broker_health()`'s own docstring.
             probe_cache: dict = {}
             budget = [int(batch_size)]
-            for root in roots:
-                if budget[0] <= 0:
-                    break
-                await _tr_process_root(session, kite_accounts, root, yesterday, budget, stats, probe_cache)
+            # 2026-12-13 fix -- round-robins across `roots` instead of
+            # draining one root's entire backlog before the next root
+            # ever gets a turn. See `_tr_run_round_robin()`'s own
+            # docstring for the confirmed live starvation bug this
+            # closes.
+            await _tr_run_round_robin(session, kite_accounts, roots, yesterday, budget, stats, probe_cache)
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"[ENTRY-BASELINE-RECONCILE] run failed: {exc}")
 

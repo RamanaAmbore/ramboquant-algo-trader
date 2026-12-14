@@ -515,19 +515,47 @@ async def _sync_account_trades(
     and the loop continues with the next chunk (same "one bad chunk never
     aborts the whole account" posture as the Kite script's own
     `_scrape_segment_chunks`), rather than aborting the whole backfill on
-    one transient API hiccup."""
+    one transient API hiccup.
+
+    2026-12-13 diagnostic-only addition (no behaviour change): logs the
+    raw `broker.trade_history()` response shape for EVERY chunk attempt
+    — not just a non-empty result — so a genuinely empty API response
+    (logged at INFO, `result_shape="empty"`) is distinguishable, after
+    the fact, from a chunk that was never attempted at all (no log line)
+    or one whose call RAISED (logged at WARNING before being recorded in
+    `errors`, `result_shape="raised"`). Added after `scripts/dhan_pnl_sync.py`'s
+    own marker advanced daily for months while zero trade/ledger rows
+    were ever ingested, with no way to tell from the logs alone whether
+    the account was genuinely idle or the API call was silently
+    swallowed somewhere above this function — see CLAUDE.md's "Fix 5"
+    write-up for the full context. `type(broker).__name__` is logged too,
+    since a `RemoteBroker`/base-class no-op (the same bug CLASS as the
+    historical `translate_qty` incident) would show up there."""
     from backend.api.database import async_session
 
     total = 0
     errors: "list[str]" = []
+    broker_cls = type(broker).__name__
     for c_start, c_end in chunk_by_calendar_month(start, end):
         try:
             trades = await asyncio.to_thread(
                 broker.trade_history, c_start.isoformat(), c_end.isoformat(),
             )
         except Exception as e:
+            logger.warning(
+                "[DHAN-PNL-SYNC] %s: trade_history(%s, %s..%s) RAISED "
+                "(broker class=%s): %s",
+                masked_account, c_start, c_end, broker_cls, e,
+            )
             errors.append(f"tradebook {c_start}..{c_end}: {e}")
             continue
+        logger.info(
+            "[DHAN-PNL-SYNC] %s: trade_history(%s, %s..%s) broker class=%s "
+            "response type=%s result_shape=%s len=%s",
+            masked_account, c_start, c_end, broker_cls, type(trades).__name__,
+            "empty" if not trades else "non_empty",
+            len(trades) if trades is not None else "n/a",
+        )
         if not trades:
             continue
         by_segment: "dict[str, list[dict]]" = {}
@@ -557,20 +585,37 @@ async def _sync_account_ledger(
     there, which this function records as a chunk-scoped error rather than
     letting it reach `ingest_ledger_rows()`'s DELETE-then-insert (a
     mis-dated row landing outside the DELETE's own window would never be
-    cleaned up by a later re-pull, silently accumulating)."""
+    cleaned up by a later re-pull, silently accumulating).
+
+    2026-12-13 diagnostic-only addition (no behaviour change) — see
+    `_sync_account_trades()`'s own docstring for the full rationale;
+    this mirrors the identical shape for `ledger_entries_raw()`."""
     from backend.api.database import async_session
     from scripts.kite_console_pnl_sync import ReportValidationError
 
     total = 0
     errors: "list[str]" = []
+    broker_cls = type(broker).__name__
     for c_start, c_end in chunk_by_calendar_month(start, end):
         try:
             entries = await asyncio.to_thread(
                 broker.ledger_entries_raw, c_start.isoformat(), c_end.isoformat(),
             )
         except Exception as e:
+            logger.warning(
+                "[DHAN-PNL-SYNC] %s: ledger_entries_raw(%s, %s..%s) RAISED "
+                "(broker class=%s): %s",
+                masked_account, c_start, c_end, broker_cls, e,
+            )
             errors.append(f"ledger {c_start}..{c_end}: {e}")
             continue
+        logger.info(
+            "[DHAN-PNL-SYNC] %s: ledger_entries_raw(%s, %s..%s) broker "
+            "class=%s response type=%s result_shape=%s len=%s",
+            masked_account, c_start, c_end, broker_cls, type(entries).__name__,
+            "empty" if not entries else "non_empty",
+            len(entries) if entries is not None else "n/a",
+        )
         rows = [dhan_ledger_entry_to_kite_shape(e) for e in (entries or [])]
         try:
             validate_ledger_rows(rows, start=c_start, end=c_end, allow_empty=True)

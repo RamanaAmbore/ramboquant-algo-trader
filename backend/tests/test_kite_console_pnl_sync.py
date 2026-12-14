@@ -2013,6 +2013,90 @@ class TestSyncAccountTradebookDropOutOfRangeWiring:
         assert outcome.rows_ingested == 1
 
 
+class TestConfirmedEmptyPnlDedupKeySegmentFix:
+    """2026-12-13 fix: `_ingest_confirmed_empty_pnl_row()`'s synthesized
+    marker row now carries `segment` in its own `"expiry"` field (the
+    only other field `build_dedup_key()`'s "pnl" branch reads), so two
+    segments' own confirmed-empty markers for the SAME account/date
+    range no longer collide on the identical dedup_key. Uses
+    `recon_session_factory` (real `broker_pnl_history` table + its real
+    UNIQUE constraint on `(account, report_type, dedup_key)`), the same
+    fixture `TestConfirmedEmptyPnlFallback` above uses, so the
+    `ON CONFLICT (...) DO UPDATE` collision this fix closes is exercised
+    for real, not mocked away."""
+
+    @pytest.mark.asyncio
+    async def test_two_segments_same_account_and_range_both_persist(
+        self, recon_session_factory,
+    ):
+        start, end = date(2026, 12, 1), date(2026, 12, 11)
+        n1 = await mod._ingest_confirmed_empty_pnl_row("ZTESTACCT", "equity", start, end)
+        n2 = await mod._ingest_confirmed_empty_pnl_row("ZTESTACCT", "derivatives", start, end)
+        assert n1 == 1
+        assert n2 == 1
+
+        from sqlalchemy import select
+        from backend.api.models import BrokerPnlHistory as T
+        async with recon_session_factory() as session:
+            rows = (await session.execute(
+                select(T.segment, T.dedup_key).where(
+                    T.account == "ZTESTACCT", T.report_type == "pnl",
+                    T.symbol == mod._CONFIRMED_EMPTY_PNL_SYMBOL,
+                )
+            )).all()
+        segments = {r[0] for r in rows}
+        dedup_keys = {r[1] for r in rows}
+        # Both segments' own rows survived -- neither was silently
+        # discarded/overwritten by the other's upsert.
+        assert segments == {"equity", "derivatives"}
+        # And they are genuinely two DIFFERENT rows, not one row that
+        # happens to report two segment values.
+        assert len(rows) == 2
+        assert len(dedup_keys) == 2
+
+    @pytest.mark.asyncio
+    async def test_same_segment_duplicate_still_dedupes(self, recon_session_factory):
+        """The existing same-segment idempotency must be unchanged: a
+        genuine re-run for the IDENTICAL (account, segment, range) still
+        collapses to one row."""
+        start, end = date(2026, 12, 1), date(2026, 12, 11)
+        await mod._ingest_confirmed_empty_pnl_row("ZTESTACCT2", "commodities", start, end)
+        await mod._ingest_confirmed_empty_pnl_row("ZTESTACCT2", "commodities", start, end)
+
+        from sqlalchemy import select
+        from backend.api.models import BrokerPnlHistory as T
+        async with recon_session_factory() as session:
+            rows = (await session.execute(
+                select(T.id).where(
+                    T.account == "ZTESTACCT2", T.report_type == "pnl",
+                    T.symbol == mod._CONFIRMED_EMPTY_PNL_SYMBOL,
+                )
+            )).all()
+        assert len(rows) == 1
+
+    def test_real_pnl_row_dedup_key_is_byte_identical(self):
+        """Regression guard for the deliberately-NOT-changed general
+        "pnl" formula in `build_dedup_key()` — a real row's key (which
+        never carries a `"segment"` key in its own dict) must be exactly
+        what it was before this fix, so an already-synced real pnl row's
+        next re-sync still UPDATEs in place rather than duplicating."""
+        from backend.api.algo.pnl_history import build_dedup_key
+        row = {"symbol": "GOLDM26DECFUT", "expiry": date(2026, 12, 31)}
+        key = build_dedup_key(
+            "pnl", row=row,
+            pull_start=date(2026, 3, 1), pull_end=date(2026, 6, 1),
+        )
+        assert key == "GOLDM26DECFUT:2026-12-31:2026-03-01:2026-06-01"
+
+    def test_confirmed_empty_marker_symbol_unchanged(self):
+        """The sentinel's own `symbol` field is untouched by this fix —
+        still the bare constant, never segment-qualified — so every
+        existing "find a synthesized row via its exact symbol" grep/test
+        convention (see `_CONFIRMED_EMPTY_PNL_SYMBOL`'s own docstring)
+        keeps working unchanged."""
+        assert mod._CONFIRMED_EMPTY_PNL_SYMBOL == "__NO_ACTIVITY__"
+
+
 class TestConfirmedEmptyViaLandmarkWiring:
     """2026-12-04 fix: `trigger_download()` now short-circuits (returns
     `None`, never raises) when Kite Console's own render is the

@@ -938,6 +938,151 @@ class TestCursorAndPacing:
 
 
 # ---------------------------------------------------------------------------
+# Round-robin starvation fix (2026-12-13) -- confirmed live:
+# task_markers.entry_baseline_reconcile_cursor_CRUDEOIL stuck for weeks
+# while 11 other roots never got a cursor at all, because the OLD code
+# processed `roots` in a fixed sorted order and let the FIRST root (a
+# root permanently un-matchable due to a known tradebook gap) drain the
+# ENTIRE run's budget across as many windows as it could open before the
+# next root ever got a turn.
+# ---------------------------------------------------------------------------
+
+class TestRoundRobinStarvationFix:
+    async def test_permanently_stuck_root_does_not_starve_a_later_sorting_root(
+        self, rc_session_factory,
+    ):
+        """Reproduces the real incident: root "CRUDEOIL" (sorts BEFORE
+        "GOLD" alphabetically -- exactly like the real roster order)
+        has ten real daily_book transition days, none of which have a
+        matching tradebook trade on their own exact date (every leg
+        resolves to `skipped_no_trade` -- a confirmed, PERMANENT
+        tradebook gap, never a transient failure). Root "GOLD" has ONE
+        real transition WITH a matching trade. With a small batch_size,
+        the OLD code let CRUDEOIL consume the whole budget before GOLD
+        was ever attempted, so GOLD's own real transition was silently
+        starved every single run. The round-robin fix must let GOLD's
+        transition reconcile in the SAME run CRUDEOIL is also being
+        processed in, and CRUDEOIL's own cursor must advance (it keeps
+        trying) without completing its whole ten-day backlog in one run
+        (it never monopolizes the budget)."""
+        await _seed(rc_session_factory, [
+            _broker_account("ZG0790", "zerodha_kite"),
+        ])
+        # CRUDEOIL: 10 real transition days, Nov 1..10, qty strictly
+        # increasing by 50 each day -- every day is a genuine, non-zero
+        # delta, so every day produces a real transition frame.
+        crudeoil_rows = [
+            _dbook("ZG0790", date(2026, 11, d), "CRUDEOIL26DECFUT", 50 * d, exchange="MCX")
+            for d in range(1, 11)
+        ]
+        await _seed(rc_session_factory, crudeoil_rows)
+        # ONE tradebook row for CRUDEOIL, dated OUTSIDE the Nov 1..10
+        # window -- just enough for `_tr_candidate_roots()` to surface
+        # the root at all; it must never match any of the 10 real
+        # transition days above.
+        await _tradebook_row(
+            rc_session_factory, account_masked="Z1####", symbol="CRUDEOIL26DECFUT",
+            trade_date=date(2026, 10, 1), exec_time=datetime(2026, 10, 1, 9, 30),
+            price=5000.0, trade_id="T-CRUDE-UNRELATED", symbol_root="CRUDEOIL",
+            instrument_type="future",
+        )
+        # GOLD: one real transition, Nov 5, WITH a matching trade on the
+        # exact same date.
+        await _seed(rc_session_factory, [
+            _dbook("ZG0790", date(2026, 11, 5), "GOLD26DECFUT", 50, exchange="MCX"),
+        ])
+        await _tradebook_row(
+            rc_session_factory, account_masked="Z1####", symbol="GOLD26DECFUT",
+            trade_date=date(2026, 11, 5), exec_time=datetime(2026, 11, 5, 9, 30),
+            price=126000.0, trade_id="T-GOLD-1", symbol_root="GOLD",
+            instrument_type="future",
+        )
+        await _seed_mtd_marker(rc_session_factory, "2026-11-10")
+        cursor_store: dict = {}
+
+        async def fake_set_string(key, value, **kw):
+            cursor_store[key] = value
+
+        def fake_get_string(key, default=""):
+            return cursor_store.get(key, default)
+
+        with _patch_async_session(rc_session_factory), \
+             _registry_patch({"ZG0790": "Z1####"}), \
+             patch("backend.shared.helpers.date_time_utils.timestamp_indian",
+                   return_value=datetime(2026, 11, 11, 9, 0, tzinfo=timezone.utc)), \
+             patch("backend.shared.helpers.settings.get_string", side_effect=fake_get_string), \
+             patch("backend.shared.helpers.settings.set_string", side_effect=fake_set_string):
+            stats = await tr.run_entry_baseline_reconciliation(batch_size=6)
+
+        # GOLD's real transition was reconciled in this SAME run --
+        # never starved by CRUDEOIL sorting first.
+        assert stats["inserted"] == 1
+        rows = await _rows(rc_session_factory)
+        assert {(r.symbol, r.session_date) for r in rows} == {
+            ("GOLD26DECFUT", date(2026, 11, 5)),
+        }
+
+        # CRUDEOIL genuinely tried -- it made real progress (budget was
+        # spent on its skipped-no-trade legs, this run), confirming it
+        # was NOT simply skipped in favour of GOLD.
+        assert stats["skipped_no_trade"] > 0
+
+        # CRUDEOIL did NOT complete its whole 10-day backlog in this one
+        # run -- it never got to monopolize the shared budget. Its own
+        # cursor is somewhere short of yesterday (2026-11-10).
+        crudeoil_cursor = cursor_store.get(tr._tr_cursor_key("CRUDEOIL"))
+        assert crudeoil_cursor is not None
+        assert date.fromisoformat(crudeoil_cursor) < date(2026, 11, 10)
+
+        # The combined budget actually spent across both roots this run
+        # never exceeded the configured batch_size.
+        assert stats["transitions_considered"] <= 6
+
+    async def test_stuck_root_eventually_drains_its_backlog_over_several_runs(
+        self, rc_session_factory,
+    ):
+        """Companion to the test above: CRUDEOIL's own backlog is not
+        abandoned forever -- it keeps making bounded progress every run
+        until it is genuinely caught up through yesterday, even though
+        every single one of its legs resolves to `skipped_no_trade`."""
+        await _seed(rc_session_factory, [
+            _broker_account("ZG0790", "zerodha_kite"),
+        ])
+        crudeoil_rows = [
+            _dbook("ZG0790", date(2026, 11, d), "CRUDEOIL26DECFUT", 50 * d, exchange="MCX")
+            for d in range(1, 11)
+        ]
+        await _seed(rc_session_factory, crudeoil_rows)
+        await _tradebook_row(
+            rc_session_factory, account_masked="Z1####", symbol="CRUDEOIL26DECFUT",
+            trade_date=date(2026, 10, 1), exec_time=datetime(2026, 10, 1, 9, 30),
+            price=5000.0, trade_id="T-CRUDE-UNRELATED", symbol_root="CRUDEOIL",
+            instrument_type="future",
+        )
+        await _seed_mtd_marker(rc_session_factory, "2026-11-10")
+        cursor_store: dict = {}
+
+        async def fake_set_string(key, value, **kw):
+            cursor_store[key] = value
+
+        def fake_get_string(key, default=""):
+            return cursor_store.get(key, default)
+
+        with _patch_async_session(rc_session_factory), \
+             _registry_patch({"ZG0790": "Z1####"}), \
+             patch("backend.shared.helpers.date_time_utils.timestamp_indian",
+                   return_value=datetime(2026, 11, 11, 9, 0, tzinfo=timezone.utc)), \
+             patch("backend.shared.helpers.settings.get_string", side_effect=fake_get_string), \
+             patch("backend.shared.helpers.settings.set_string", side_effect=fake_set_string):
+            for _ in range(4):
+                await tr.run_entry_baseline_reconciliation(batch_size=3)
+
+        crudeoil_cursor = cursor_store.get(tr._tr_cursor_key("CRUDEOIL"))
+        assert crudeoil_cursor is not None
+        assert date.fromisoformat(crudeoil_cursor) >= date(2026, 11, 10)
+
+
+# ---------------------------------------------------------------------------
 # FrameCapExceeded handling (defensive -- window size should never trip it)
 # ---------------------------------------------------------------------------
 

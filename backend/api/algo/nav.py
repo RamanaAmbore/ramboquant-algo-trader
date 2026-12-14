@@ -1437,6 +1437,43 @@ async def _fetch_funds_from_broker(
         return 0.0
 
 
+async def _funds_same_trading_session_as_now() -> bool:
+    """True iff "now" is still inside the SAME real trading session whose
+    close (if any) just happened — i.e. `session_date_of(now)` (the pure
+    clock-based `[08:00 IST, next 08:00 IST)` boundary) equals the most
+    recent REAL trading day, `_last_completed_trading_session_date(now)`
+    (a calendar-aware floor-walk that skips weekends/holidays — see that
+    function's own docstring in `routes/brokers.py`).
+
+    This is the discriminator `_fetch_funds_phase()` uses to decide
+    whether a live broker call is safe while closed — see that
+    function's own docstring for the full incident writeup and for the
+    ONE documented residual gap this check does not close (the pre-open
+    window of a genuine trading day).
+
+    - Weekday evening, right after close (e.g. Friday 20:00 IST):
+      `session_date_of(now)` = Friday; the last completed session is
+      ALSO Friday (Friday genuinely was a trading day) → True. Matches
+      the existing, intended behaviour: today's own closing cash figure
+      is still safe to fetch live, paired with today's own (still
+      fresh, not yet frozen into a settlement snapshot) positions.
+    - Saturday/Sunday/a holiday: `session_date_of(now)` is THAT day, but
+      the last completed session floor-walks back to Friday (or
+      whichever real trading day precedes it) → mismatch → False. This
+      is the confirmed live incident this function exists to close: a
+      live call here would pair a freshly-reset opening_balance/
+      option_premium against the STILL-frozen prior-session positions
+      snapshot.
+    """
+    from backend.api.algo.expiry_freeze import session_date_of
+    from backend.api.routes.brokers import _last_completed_trading_session_date
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+
+    now = timestamp_indian()
+    last_session = await _last_completed_trading_session_date(now)
+    return session_date_of(now) == last_session
+
+
 async def _fetch_funds_phase(
     accounts_in: list[str], errors: list[str],
     by_account: Optional[dict[str, float]] = None,
@@ -1445,10 +1482,60 @@ async def _fetch_funds_phase(
 ) -> float:
     """Fetch margin data and return cash_total; mutates accounts_in and errors.
 
-    Market-hours gate: when both segments are closed and the funds route has a
-    cached FundsResponse, extract cash_total from that without calling the broker.
-    This keeps the NAV cash term consistent with what the funds route itself returns
-    and avoids stale pre-settlement broker responses during the W3/W4/W5 windows.
+    Market-hours gate (2026-12-13 fix — confirmed live incident, exact
+    numbers in CLAUDE.md's "Fix 4" / weekend-NAV-move writeup): a cold
+    `peek("funds")` alone used to fall straight through to a LIVE broker
+    call unconditionally whenever closed. That cache is NOT the weekend-
+    proof shield it looks like — it carries only a 30s TTL (`routes/
+    funds.py:_TTL`), so it naturally goes cold within seconds of market
+    close every single night regardless of whether anything ever calls
+    `invalidate("funds")` on top of that. The confirmed bug: a Saturday/
+    Sunday/holiday call here paired a FRESH (weekend-reset) opening_
+    balance/option_premium against the STILL-FROZEN prior-session
+    `daily_book` positions batch — moving `nav_daily` on a byte-identical
+    book with zero trades.
+
+    Fix, tried in order once `_any_segment_open()` is False:
+      1. `peek("funds")` — the normal warm 30s-TTL cache (unchanged).
+      2. `peek_stale("funds")` — the SAME key, ignoring its TTL (the
+         established "staleness freeze" convention — see `cache.py`'s
+         own `peek_stale()` docstring). Covers the common case: the
+         cache merely went cold from ordinary TTL expiry (or
+         `_task_closed_hours_refresh`'s 30-min `invalidate("funds")`)
+         within the SAME still-just-closed session, and there is a
+         recent real value to freeze to instead of re-fetching.
+      3. A live broker call — ONLY when `_funds_same_trading_session_
+         as_now()` is True (see that function's own docstring) — this
+         is what keeps the EXISTING, intended weeknight behaviour
+         unchanged: once market closes on a real trading day, the first
+         off-hours funds read still safely does ONE live fetch for
+         TODAY's own session, matching today's own (still fresh)
+         positions. Once the wall clock has moved into a DIFFERENT
+         closed session (the weekend/holiday case, OR a cold `_store`
+         after a process restart with no stale entry either — a
+         restart lands on step 3 exactly the same way a cold-cache
+         weeknight read always has, so this is covered too, not a
+         separate case) this is False, and the broker is never called.
+      4. Otherwise — no cache (warm or stale) and a cross-session closed
+         window: this leg is UNDERSTATED (0.0), the SAME "never call the
+         broker when closed" convention `_fetch_positions_phase()` /
+         `_fetch_holdings_phase()` already enforce unconditionally (see
+         their own docstrings) — `write_nav_snapshot()`'s existing
+         skip-unless-forced guard then protects the persisted row.
+
+    KNOWN RESIDUAL (flagged, not fixed by this change): the pre-open
+    window of a genuine trading day (roughly 08:00 IST until that
+    segment's own open, e.g. NSE 09:15/MCX 09:00) also resolves
+    `_funds_same_trading_session_as_now()` to True — that calendar day
+    IS a real trading day by the pure floor-walk, even though its own
+    EOD `daily_book` positions snapshot does not exist yet (the latest
+    real snapshot is still the PRIOR session's). So step 3 can still
+    fire in that narrow (~1 hour) pre-open window, reproducing a
+    SMALLER version of the same exposure. Closing this fully needs a
+    check anchored to the real positions-snapshot data itself (e.g. via
+    `_positions_snapshot()`'s own resolved batch date), not a pure
+    calendar floor-walk — left for a follow-up, flagged explicitly
+    rather than silently left undocumented.
 
     `by_account`, when passed, is mutated in place with each account's cash
     leg (cash + option_premium) — optional so existing callers/tests that
@@ -1465,11 +1552,13 @@ async def _fetch_funds_phase(
     regardless of which path served this cycle's data.
     """
     from backend.api.helpers.snapshot_gate import _any_segment_open
-    from backend.api.cache import peek as _peek
+    from backend.api.cache import peek as _peek, peek_stale as _peek_stale
 
     mkt_open: bool = await asyncio.to_thread(_any_segment_open)
     if not mkt_open:
         cached_funds = _peek("funds")
+        if cached_funds is None:
+            cached_funds = _peek_stale("funds")
         if cached_funds is not None:
             total = _fetch_funds_from_cache(
                 cached_funds, accounts_in, errors, by_account, expected_accounts,
@@ -1477,6 +1566,17 @@ async def _fetch_funds_phase(
             )
             if total is not None:
                 return total
+        if await _funds_same_trading_session_as_now():
+            return await _fetch_funds_from_broker(
+                accounts_in, errors, by_account, expected_accounts, kite_cash_by_account,
+            )
+        errors.append(
+            f"{_UNDERSTATED_TAG}funds: no cached snapshot available and the "
+            f"market is closed in a DIFFERENT trading session (weekend/"
+            f"holiday) — broker call skipped, matching the closed-hours "
+            f"positions/holdings convention"
+        )
+        return 0.0
 
     return await _fetch_funds_from_broker(
         accounts_in, errors, by_account, expected_accounts, kite_cash_by_account,
@@ -2763,9 +2863,28 @@ async def write_nav_snapshot(
         )
         await s.execute(stmt)
         await s.commit()
+    # 2026-12-13 fix — the log line's cash/pos terms are now the SAME
+    # `nav_cash`/`nav_positions` legs `nav` is actually built from per
+    # account (see `_nav_account_row()`'s own docstring), summed across
+    # `by_account`, so `cash + pos + hold` in this line always equals
+    # `nav` exactly — for EVERY account, Kite or not. Before this fix,
+    # the line used the firm-wide INFORMATIONAL aggregates
+    # (`snap["cash_total"]`/`snap["positions_mtm"]`), which no longer
+    # reconcile to `nav` for a Kite-formula account (confirmed gap
+    # ≈₹47.8L on a real `nav_daily` row — see CLAUDE.md's "Fix 4"
+    # write-up). The PERSISTED `cash_total`/`positions_mtm` columns
+    # above are intentionally UNCHANGED — adding real persisted
+    # `nav_cash`/`nav_positions` columns is a separate, bigger decision
+    # (a migration) left to the operator, not done here.
+    _log_cash_total = sum(
+        row.get("nav_cash", 0.0) for row in (snap.get("by_account") or {}).values()
+    )
+    _log_pos_total = sum(
+        row.get("nav_positions", 0.0) for row in (snap.get("by_account") or {}).values()
+    )
     logger.info(
         f"nav_daily: wrote NAV ₹{snap['nav']:,.0f} for {target.isoformat()} "
-        f"(cash ₹{snap['cash_total']:,.0f} + pos ₹{snap['positions_mtm']:,.0f} "
+        f"(cash ₹{_log_cash_total:,.0f} + pos ₹{_log_pos_total:,.0f} "
         f"+ hold ₹{snap['holdings_mtm']:,.0f}, accts={len(snap['accounts'])}, "
         f"errors={len(snap['errors'])})"
     )
