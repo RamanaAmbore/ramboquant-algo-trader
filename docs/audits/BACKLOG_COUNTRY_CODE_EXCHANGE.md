@@ -3,7 +3,10 @@
 **Status:** S0 and S1 DONE and DEPLOYED to prod (2026-12-09, commit `88174f99e`). S2-S9 remain
 pending and are separately scheduled, not started. Three real findings surfaced by S1's own
 implementation are recorded below (Sprint 1 Outcome, Sprint 4, Sprint 9) — each deliberately left
-unfixed this round, flagged for a future sprint.
+unfixed this round, flagged for a future sprint. **2026-12-15 addendum (below, after §4): operator
+confirmed a near-term US-market expansion plan, which resolves Open Design Question #1 and refines
+S9's UI design — still a FUTURE sprint, nothing implemented this round, per explicit operator
+instruction ("this is for future, before we implement").**
 **Scope:** Introduce an ISO-2 country code (default `"IN"`) at every point where the system selects, groups, validates, or schedules by exchange, so that a future US-market extension has a place to plug in. **Explicitly out of scope:** any actual US exchange, holiday calendar, market-hours data, or US broker adapter. Per CLAUDE.md ("Future multi-market extensibility", 2026-11-25), that remains a separate future decision.
 **Basis:** A read-only audit (2026-12-07) of every exchange-selection surface in the codebase. See `project_country_code_exchange_backlog.md` in this session's memory for the raw findings this plan derives from.
 
@@ -378,6 +381,10 @@ carve-out). See Sprint 1's "Findings" item 3 for the full detail.
 
 1. **Where does `country` live as the primary key: per-account, per-exchange, or per-segment?**
    This plan proposes all three with a strict ownership: *registry* (per-exchange, static) is authoritative for "which country is NSE in"; *`BrokerAccount.country`* (per-account) is authoritative for "which country can this credential trade"; *segment keys* (per-segment, config) carry the timezone. S9 enforces agreement at order time. Alternative: country only on the registry, derived everywhere else — simpler, but gives no place to express "this broker account is US-capable" when that day comes.
+   **Resolved 2026-12-15:** operator confirmed both per-exchange (registry) and per-account
+   (`BrokerAccount.country`) are wanted, matching this plan's original proposal exactly — not the
+   simpler alternative. See §4a for the refined UI design this unlocks and the sequencing decision
+   (ship both fields in the same sprint that onboards the first non-`IN` account, not ahead of it).
 
 2. **Namespaced segment keys (`IN.equity`) vs. a parallel `country` field on each segment?**
    Namespacing (S5) is collision-proof by construction and greppable. A parallel field keeps keys short but reintroduces the risk that two countries both define `"equity"` and a lookup silently picks one. Recommendation: namespace.
@@ -404,6 +411,83 @@ carve-out). See Sprint 1's "Findings" item 3 for the full detail.
 
 10. **S0 outcome for the OrderTicket Select** — remove dead plumbing, or wire it? Only decidable after the spike.
     **Resolved 2026-12-09:** dead, removed (see S0 outcome).
+
+---
+
+## 4a. 2026-12-15 Addendum — Operator-Confirmed US-Market Timeline; Refined Design for S9
+
+**Context.** During an unrelated bug-investigation session, the operator confirmed a near-term plan
+to add a US market ("we are going to adapt it for us market soon"), and asked for a full
+implementation plan for showing country/exchange identity across order entry, Positions, Holdings,
+and Pulse. A six-perspective planning council (architect, UX, risk, performance, devil's advocate,
+external research) was run against the literal ask — "a visible country badge on every symbol
+everywhere." The council returned 0 APPROVE / 4 CONCERN / 2 BLOCK against that literal design, for
+reasons that refine this backlog's existing S9 rather than replace it. This addendum records the
+refined design; **nothing in it has been implemented — it is scope and design guidance for S9 and S3
+when they are actually scheduled.**
+
+**What the council found, condensed:**
+- **No reference platform shows a persistent per-row country or exchange badge.** TradingView,
+  Bloomberg, Interactive Brokers, and Zerodha itself all surface exchange identity only at
+  *decision points* (symbol search/picker, order confirmation) — never painted into every grid row.
+  Zerodha's own support docs state a holding "is not mapped to a specific exchange," so even an
+  exchange-level badge on the Holdings grid would be semantically wrong; a country badge there would
+  be strictly worse. Full citations in the council transcript (session `exchange-symbol-nav-payoff-
+  audit`, 2026-12-14/15).
+- **Country is not always reliably derivable from exchange.** India's own GIFT City exchange (India
+  INX) is country `IN` but trades in USD on different hours than the rest of the domestic market —
+  a reminder that a future `country_for_exchange()` lookup must stay an explicit per-exchange
+  registry field (as S3 already proposes), never a pattern-matched guess (e.g. "any NSE-family code
+  is India"), the same principle this codebase already applies to not guessing exchange from a bare
+  symbol string (next bullet).
+- **A bare tradingsymbol string does NOT uniquely determine exchange today, and this has already
+  caused a real incident.** Confirmed 2026-12-11: a tradingsymbol can collide across MCX and NCO
+  (two different real contracts sharing one string), and dual-listed equities (RELIANCE, IFCI, etc.)
+  trade identically-named on both NSE and BSE. A "best-effort cache guess" at exchange from a bare
+  symbol silently outranked a position's own broker-confirmed exchange and nearly routed a close
+  order to the wrong exchange before the fix. This is the concrete, already-proven case for "every
+  symbol must be tied to exchange" — not a hypothetical future need. See
+  `OrderTicket.svelte:_resolvedExchange`'s 2026-12-11 fix comment for the full incident.
+- **The real, currently-live motivating use case for country is narrower than "show it everywhere":
+  it's a *filter*, not a *label*.** The operator's own stated need — SymbolPanel's
+  `.oes-exch-filter` dropdown (`frontend/src/lib/SymbolPanel.svelte:2511-2521`) already lists all 8
+  exchanges flat, and will grow past a dozen once US exchanges are added — is best served by a
+  country pre-filter that narrows the exchange list, and a parallel country *selector* on Positions/
+  Holdings/Pulse that narrows which accounts'/exchanges' rows are shown. Both are the same UI
+  pattern this app already ships successfully (the account selector; the 2026-12-09 currency
+  selector) — not a new display paradigm, and not a new per-row grid column.
+
+**Refined S9 design (supersedes S9's "Files touched" list above in shape, not in sprint number):**
+1. **No schema change needed on `PositionRow`/`HoldingRow`/Pulse row payloads.** Both already carry
+   `account` and `exchange`. Once S3 ships `country_for_exchange()` (registry) and
+   `BrokerAccount.country` (one column), the frontend can derive "this row's country" entirely
+   client-side from its own `account` + `exchange` fields against two small, already-cached lookups
+   — no new field needs to be injected into any API response. This avoids the architect's core
+   objection (country as a second, duplicated source of truth riding on every row).
+2. **Order entry:** the country selection narrows `.oes-exch-filter`'s option list via
+   `exchanges_for_country()` — exactly S9's existing acceptance criterion ("with a single IN
+   account, every dropdown shows exactly the options it shows today").
+3. **Positions/Holdings/Pulse:** a country selector (same component pattern as the account
+   selector), when more than one country's accounts exist, filters the grid to that country's rows.
+   With only `IN` accounts, the selector has one option and is effectively invisible/no-op — do not
+   build this specific control's UI until the first non-`IN` account is actually being onboarded,
+   per the sequencing note below.
+4. **No visible per-row country or exchange badge is added anywhere** (MarketPulse Positions/
+   Holdings grids, the derivatives Legs grid, NavStrip) — confirmed by both the council and external
+   research as the wrong pattern; these surfaces keep showing `row.exchange` only as an internal
+   field (already read today for the row-actions menu, per `MarketPulse.svelte:symRenderer`), not as
+   visible text.
+
+**Sequencing refinement (narrows, not changes, §5 below):** S3's two schema fields
+(`ExchangeSpec.country`, `BrokerAccount.country`) are cheap, additive, and *could* ship any time
+S1 is stable — but there is no reason to, since nothing reads them until S9. Recommend bundling S3's
+schema work into the SAME sprint that actually onboards the first non-`IN` broker account, rather
+than shipping inert columns years ahead of their first reader. S9's filter-selector UI work follows
+immediately after, in the same sprint.
+
+**Does not change:** Tier A's independent value (S2's segment-map consolidation remains worth doing
+regardless of multi-market timing); S4-S8's scope or sequencing; any acceptance criterion already
+written above.
 
 ---
 
