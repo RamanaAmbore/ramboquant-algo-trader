@@ -86,6 +86,23 @@ SEEDS: list[tuple] = [
     ("alerts", "alerts.fire_at_window_sec", "int", 360,
      "Time window in seconds for agent fire-at scheduling.",
      "s", {"min": 0, "max": 3600, "step": 30}),
+    # 2026-12 fix — a live incident showed a single genuine threshold
+    # breach on a `critical`-tier agent (ntfy priority "urgent") sending
+    # 3 back-to-back ntfy pushes, because `send_ntfy_alert()`'s resend
+    # loop hardcoded 3 repeats for "urgent" priority. ntfy's own client
+    # already re-alerts for urgent priority on its own, independently of
+    # how many times the server pushes it, so the felt "continuous
+    # alerting" was compounded by the server-side 3x resend on top of
+    # that client behavior. Default dropped to 1 (one push per real
+    # breach); raise it again only if a future incident shows ntfy
+    # delivery itself (not the client's own re-alerting) is unreliable
+    # enough to need redundant pushes.
+    ("alerts", "alerts.urgent_repeat_count", "int", 1,
+     "How many times an 'urgent' ntfy-priority alert (critical-tier "
+     "agents) is resent back-to-back. A non-urgent alert always sends "
+     "exactly once, unaffected by this setting. Read live on every "
+     "alert — no restart needed to change it.",
+     None, {"min": 1, "max": 5, "step": 1}),
 
     # ── Market calendar overrides ───────────────────────────────────────
     # Comma-separated YYYY-MM-DD dates the operator pre-populates for

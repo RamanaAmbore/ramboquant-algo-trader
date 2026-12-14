@@ -237,7 +237,28 @@ def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) 
     being non-empty (unlike `_v2_apply_escalation_gate` below).
 
     `store` defaults to the module-level `_V2_LATCH`; sim runs pass an
-    isolated per-run dict instead (see `_v2_apply_escalation_gate`)."""
+    isolated per-run dict instead (see `_v2_apply_escalation_gate`).
+
+    2026-12 diagnostic fix: logs an INFO line (never `_DISPATCH_LOGGER` —
+    this must never itself become alert-shaped, per this module's own
+    invariant that a delivery/state trace is never alert-shaped) every
+    time a latch is actually popped here, so a future re-fire on the
+    same key can be diagnosed after the fact as either a genuine
+    recover-then-re-breach or a latch bug, rather than being unprovable
+    either way. INFO, not DEBUG, because `logging.file_log_level` /
+    `logging.console_log_level` default to INFO and `log.db_min_level`
+    (log_store.py, feeds `log_events`) also defaults to INFO — a DEBUG
+    line here would be silently dropped by every handler on an
+    unmodified prod/dev config, defeating the whole point of this fix
+    (being able to diagnose a re-fire after the fact without first
+    having had to lower the log level before the incident happened).
+    This matches this module's own existing precedent for a routine,
+    non-alert-worthy per-process state change (e.g. the latch-hydration
+    line just above, `_v2_hydrate_latch`) — a latch recovery clearing is
+    comparatively rare (only once a breach has already fired and then
+    resolved), so this does not carry the per-tick volume concern a
+    truly high-frequency trace would. Pure logging addition — no change
+    to when or whether a latch actually clears."""
     if store is None:
         store = _V2_LATCH
     agent_slug = agent.slug
@@ -247,6 +268,11 @@ def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) 
         key = _latch_key(agent_slug, obs)
         if key in store and _v2_recovered_past_band(obs):
             store.pop(key, None)
+            logger.info(
+                "[ALERT-LATCH] recovery cleared: agent=%s metric=%s scope=%s "
+                "key=%s value=%s",
+                agent_slug, key[1], key[2], key[3], obs.get('value'),
+            )
 
 
 def _v2_apply_escalation_gate(agent, matches: list, now,

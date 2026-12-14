@@ -43,6 +43,7 @@ import requests
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import secrets, config, is_enabled, pytest_alert_transport_blocked
+from backend.shared.helpers import settings as _settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1879,8 +1880,11 @@ _TIER_TO_NTFY_PRIORITY = {
     # explicit mapping, priority resolution fell through to
     # send_ntfy_alert's own clock-based day/night default, which is
     # "urgent" for essentially the whole IST trading day (22:00-07:00 ET
-    # == daytime IST) — triggering urgent's 3x-repeat-send behavior for
-    # a routine "market opened" notification. "low" matches info's own
+    # == daytime IST) — triggering urgent's repeat-send behavior (3x at
+    # the time of this fix; now the operator-tunable
+    # `alerts.urgent_repeat_count` setting, default 1 — see
+    # send_ntfy_alert's own docstring) for a routine "market opened"
+    # notification. "low" matches info's own
     # "routine, no action needed" semantics and send_ntfy_alert's
     # single-send (non-urgent) path.
     "info":     "low",
@@ -1891,7 +1895,7 @@ def send_ntfy_alert(
     title: str,
     message: str,
     priority: str | None = None,
-    urgent_repeat_count: int = 3,
+    urgent_repeat_count: int | None = None,
 ) -> None:
     """Deliver via ntfy.sh (or self-hosted ntfy). Priority is ET clock-based:
       22:00–07:00 ET → urgent  (operator night / Indian market hours)
@@ -1901,8 +1905,23 @@ def send_ntfy_alert(
 
     `urgent_repeat_count` controls how many times an "urgent" priority alert is
     resent (a non-urgent priority always sends exactly once, unaffected by this
-    param). Defaults to 3 — the pre-existing, hardcoded behavior — so every
-    existing caller is unaffected unless it explicitly passes a different value.
+    param, regardless of its value). When the caller leaves it unset (`None`,
+    the default), it is resolved from the operator-tunable `alerts.
+    urgent_repeat_count` DB setting (read live via `settings.get_int` on every
+    call — never cached at import time, so a change on /admin/settings takes
+    effect on the very next alert with no restart/deploy needed), defaulting
+    to 1 if the setting has never been seeded.
+
+    2026-12 fix: a live incident showed a single genuine threshold breach on
+    a `critical`-tier agent (ntfy priority "urgent" via `_TIER_TO_NTFY_PRIORITY`)
+    producing 3 back-to-back ntfy pushes from the then-hardcoded
+    `urgent_repeat_count=3`, which felt like continuous alerting. ntfy's own
+    client already re-alerts for "urgent" priority independently of the
+    server resending it multiple times, so a single server-side push per
+    real breach is the correct default going forward — hence the new
+    default of 1, down from the old hardcoded 3. An explicit caller-supplied
+    value (if any future caller needs one) still always wins over the
+    setting.
     """
     import zoneinfo
     from datetime import datetime
@@ -1928,6 +1947,10 @@ def send_ntfy_alert(
     try:
         import urllib.request as _urlreq
         url = f"{base_url.rstrip('/')}/{topic}"
+        if urgent_repeat_count is None:
+            # Live read, never cached at import — an operator flip on
+            # /admin/settings must take effect on the very next alert.
+            urgent_repeat_count = _settings.get_int("alerts.urgent_repeat_count", 1)
         send_count = urgent_repeat_count if priority == "urgent" else 1
 
         # HTTP headers must be latin-1 safe; replace Unicode punctuation that

@@ -28,6 +28,25 @@ BASE_SECRETS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _isolate_urgent_repeat_count_setting():
+    """Same isolation as test_ntfy_alert.py — `alerts.urgent_repeat_count`
+    lives in a process-wide `settings._CACHE` dict. Defense in depth:
+    `test_ntfy_auth_header_with_multiple_sends` below passes an explicit
+    `urgent_repeat_count=3` (bypassing the setting entirely), but this
+    guarantees no other test in this file can be made order-dependent on
+    a value left behind elsewhere."""
+    from backend.shared.helpers import settings
+    key = "alerts.urgent_repeat_count"
+    had_key = key in settings._CACHE
+    prior = settings._CACHE.get(key)
+    settings._CACHE.pop(key, None)
+    yield
+    settings._CACHE.pop(key, None)
+    if had_key:
+        settings._CACHE[key] = prior
+
+
 class TestNtfyAuthHeader:
     """Authorization header with token."""
 
@@ -114,12 +133,18 @@ class TestNtfyAuthHeader:
             )
 
     def test_ntfy_auth_header_with_multiple_sends(self):
-        """Auth header sent on all retries (urgent priority = 3 sends)."""
+        """Auth header sent on all retries. 2026-12 fix: the urgent-priority
+        resend count now defaults to 1 (down from the old hardcoded 3,
+        resolved from the `alerts.urgent_repeat_count` setting — see
+        test_alert_utils.py::TestSendNtfyAlertUrgentRepeatCountSetting for
+        the setting-wiring tests themselves). This test explicitly passes
+        `urgent_repeat_count=3` so it keeps genuinely exercising "every
+        retry carries the auth header", regardless of the live default."""
         secrets_with_token = {
             **BASE_SECRETS,
             "ntfy_token": "my-token",
         }
-        # Late night (urgent priority) = 3 sends
+        # Late night (urgent priority)
         dt = datetime(2026, 7, 14, 23, 30, 0, tzinfo=ZoneInfo("America/New_York"))
 
         with patch("backend.shared.helpers.alert_utils.secrets", secrets_with_token), \
@@ -130,9 +155,9 @@ class TestNtfyAuthHeader:
             mock_urlopen.return_value.status = 200
 
             from backend.shared.helpers.alert_utils import send_ntfy_alert
-            send_ntfy_alert("Urgent Test", "Message")
+            send_ntfy_alert("Urgent Test", "Message", urgent_repeat_count=3)
 
-            # 3 sends for urgent priority
+            # 3 sends, explicitly requested above
             assert mock_urlopen.call_count == 3, f"Expected 3 sends, got {mock_urlopen.call_count}"
 
             # Verify each request had the auth header
