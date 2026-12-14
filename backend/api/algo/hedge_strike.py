@@ -104,12 +104,14 @@ def _hedge_price_for_side(side_quote: dict, hedge_side: str) -> "float | None":
 
     `depth_available` (absent → treated as True, so a hand-built dict
     in a test that omits it still works): `_chain_quotes_bid_ask_from_q`
-    (options.py) fills BOTH bid and ask from `last_price` whenever the
-    real depth array is empty — an illiquid strike that has simply
-    traded at some point in the past otherwise sails through the
+    (options.py) sets this False for ANY fallback or one-sided quote —
+    a genuinely empty depth book falling back to a FRESH `last_price`
+    for both sides, a one-sided depth gap left un-fabricated, or a
+    stale/no-quote `(None, None)`. An illiquid strike that has simply
+    traded at some point in the past would otherwise sail through the
     0/None rejection below with a stale, non-tradeable "quote". A
-    candidate with no real depth is rejected outright here, same as a
-    genuinely missing price.
+    candidate with no real two-sided depth is rejected outright here,
+    same as a genuinely missing price.
     """
     if side_quote.get("depth_available", True) is False:
         return None

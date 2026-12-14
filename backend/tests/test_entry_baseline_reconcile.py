@@ -700,6 +700,137 @@ class TestBrokerHealthProbe:
         assert healthy2 is True
         assert len(probe_calls) == 1  # memoized by exchange, not re-run for a second root
 
+    async def test_probe_date_is_a_real_trading_day_not_a_bare_calendar_yesterday(self):
+        """2026-12-14 is confirmed Monday (see git log dates in the real
+        incident investigation this review is based on) -- a bare
+        `timestamp_indian().date() - 1 day` would probe Sunday
+        2026-12-13, a day MCX never trades. The probe must instead use
+        `routes/brokers.py:_last_completed_trading_session_date()` (the
+        same NSE-calendar floor-walk `_force_refresh_one_account_after_
+        reenable()` already relies on) so a Monday/post-holiday run
+        probes the last REAL trading day, never a weekend/holiday that
+        would make a genuinely healthy broker look broken."""
+        monday_now = datetime(2026, 12, 14, 0, 0, 5, tzinfo=timezone.utc)  # 05:30 IST Monday
+        friday_trading_day = date(2026, 12, 11)  # the real last completed session before it
+
+        probe_dates_seen: list = []
+
+        async def fake_fetch(sym, exch, on_date, **kw):
+            probe_dates_seen.append(on_date)
+            return [{"bar_ts": "2026-12-11T09:30:00+00:00", "open": 1, "high": 1,
+                      "low": 1, "close": 8400.0, "volume": 1}]
+
+        with patch("backend.shared.helpers.date_time_utils.timestamp_indian",
+                   return_value=monday_now), \
+             patch("backend.api.routes.brokers._last_completed_trading_session_date",
+                   new=AsyncMock(return_value=friday_trading_day)) as mocked_floor_walk, \
+             patch("backend.api.algo.symbol_resolver.list_active_futures",
+                   new=AsyncMock(return_value=["CRUDEOIL26DECFUT"])), \
+             patch("backend.api.persistence.intraday_store.get_or_fetch_intraday",
+                   new=fake_fetch):
+            healthy = await tr._tr_probe_broker_health({}, "CRUDEOIL", "MCX")
+
+        assert healthy is True
+        mocked_floor_walk.assert_awaited_once_with(monday_now)
+        # The probe's real historical-data call used the resolved TRADING
+        # day, never the bare calendar yesterday (Sunday 2026-12-13).
+        assert probe_dates_seen == [friday_trading_day]
+        assert date(2026, 12, 13) not in probe_dates_seen
+
+    async def test_probe_date_naive_calendar_yesterday_would_have_been_a_weekend(self):
+        """Documents the exact bug this fix closes: without the
+        trading-day floor-walk, a Monday run's naive `yesterday` lands
+        on Sunday -- a day MCX never trades, so an empty-bars result
+        there proves nothing about broker health."""
+        monday_now = datetime(2026, 12, 14, 0, 0, 5, tzinfo=timezone.utc)
+        naive_yesterday = monday_now.date() - timedelta(days=1)
+        assert naive_yesterday == date(2026, 12, 13)
+        assert naive_yesterday.weekday() == 6  # Sunday -- MCX never trades
+
+
+class TestTrResolveProbeDatePostOpenRegression:
+    """Defect fix: `_tr_resolve_probe_date()` must never resolve to a
+    trading session still IN PROGRESS. Before this fix, a call made at or
+    after 08:00 IST on a real trading day asked `_last_completed_trading_
+    session_date()` for TODAY's own session -- which that helper returns
+    unmodified whenever today itself is a trading day, since its own
+    floor-walk only ever steps BACKWARD off an already-non-trading-day
+    start. The probe would then ask for today's own 30-minute bars before
+    they exist, reading as a broker outage and wrongly deferring every
+    option leg on that exchange for the rest of the run.
+
+    These tests call `_tr_resolve_probe_date()` directly and exercise the
+    REAL `_last_completed_trading_session_date()` floor-walk underneath it
+    (never mocked) -- only `fetch_holidays` is patched, to an empty set,
+    since that is the one piece of real I/O in the chain. 2026-12-14 is a
+    real, confirmed Monday; 2026-12-15 is the Tuesday immediately after
+    it; 2026-12-11 is the Friday immediately before the 12-13/12-14
+    Sat/Sun weekend -- the same calendar already used by the sibling test
+    class above."""
+
+    async def test_tuesday_0830_ist_resolves_to_monday_not_today(self):
+        """At 08:30 IST on a Tuesday that is itself a real trading day,
+        the UNFIXED helper would resolve to TODAY (Tuesday) -- the
+        session currently in progress. The fix steps back to Monday, the
+        last genuinely completed session."""
+        from zoneinfo import ZoneInfo
+        tuesday_0830 = datetime(2026, 12, 15, 8, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
+            result = await tr._tr_resolve_probe_date(tuesday_0830)
+        assert result == date(2026, 12, 14)  # Monday -- NOT Tuesday (today, in progress)
+
+    async def test_monday_0830_ist_resolves_to_friday_across_the_weekend(self):
+        """Monday 08:30 IST is itself a real trading day, so the unfixed
+        helper would resolve to TODAY (Monday) -- in progress. Stepping
+        back one calendar day lands on Sunday (not a trading day), and
+        the SAME holiday-aware floor-walk then correctly walks through
+        the weekend to Friday -- proving the fix reuses the real
+        floor-walk rather than a bare `timedelta(days=1)` that a holiday
+        or, here, a weekend would break."""
+        from zoneinfo import ZoneInfo
+        monday_0830 = datetime(2026, 12, 14, 8, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
+            result = await tr._tr_resolve_probe_date(monday_0830)
+        assert result == date(2026, 12, 11)  # Friday -- not Monday (today), not Sat/Sun
+
+    async def test_tuesday_0530_ist_before_open_is_unchanged(self):
+        """Pre-08:00 path must stay exactly as before this fix: before the
+        08:00 IST session boundary, `session_date_of()` already points at
+        Monday (yesterday), which is itself a real trading day, so no
+        extra step-back is needed or applied."""
+        from zoneinfo import ZoneInfo
+        tuesday_0530 = datetime(2026, 12, 15, 5, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
+            result = await tr._tr_resolve_probe_date(tuesday_0530)
+        assert result == date(2026, 12, 14)  # Monday -- same answer as the pre-fix helper
+
+    async def test_tr_probe_broker_health_uses_the_fixed_resolver(self):
+        """End-to-end wiring check: `_tr_probe_broker_health()` must call
+        `_tr_resolve_probe_date()` (the fixed resolver), not the raw
+        `_last_completed_trading_session_date()` directly -- regression
+        guard against a future edit silently reverting the call site."""
+        from zoneinfo import ZoneInfo
+        tuesday_0830 = datetime(2026, 12, 15, 8, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+        probe_dates_seen: list = []
+
+        async def fake_fetch(sym, exch, on_date, **kw):
+            probe_dates_seen.append(on_date)
+            return [{"bar_ts": "2026-12-14T09:30:00+00:00", "open": 1, "high": 1,
+                      "low": 1, "close": 100.0, "volume": 1}]
+
+        with patch("backend.shared.helpers.date_time_utils.timestamp_indian",
+                   return_value=tuesday_0830), \
+             patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
+             patch("backend.api.algo.symbol_resolver.list_active_futures",
+                   new=AsyncMock(return_value=["CRUDEOIL26DECFUT"])), \
+             patch("backend.api.persistence.intraday_store.get_or_fetch_intraday",
+                   new=fake_fetch):
+            healthy = await tr._tr_probe_broker_health({}, "CRUDEOIL", "MCX")
+
+        assert healthy is True
+        # Monday (the last completed session), never Tuesday (today, in progress).
+        assert probe_dates_seen == [date(2026, 12, 14)]
+
 
 # ---------------------------------------------------------------------------
 # Kite-only scope

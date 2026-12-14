@@ -144,7 +144,7 @@ public entry point here is best-effort and swallows its own failures.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Optional
 
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -373,6 +373,49 @@ async def _tr_fetch_symbol_trades(
     return out
 
 
+async def _tr_resolve_probe_date(now_ist: datetime) -> date:
+    """Resolve the real probe date for `_tr_probe_broker_health()` -- the
+    last GENUINELY COMPLETED trading session as of *now_ist*, never one
+    still in progress.
+
+    **Post-08:00 IST regression, fixed (2026-12-14).**
+    `_last_completed_trading_session_date()` (`routes/brokers.py`) floor-
+    walks starting from `session_date_of(now_ist)`, which flips to
+    TODAY's own calendar date once the clock reaches the 08:00 IST
+    session boundary (see `session_date_of()`'s own docstring -- the same
+    `[08:00 IST, next 08:00 IST)` window convention used throughout this
+    codebase). Before 08:00, that starting date is already YESTERDAY, so
+    the helper's existing before-08:00 behaviour is correct and left
+    untouched here. At or after 08:00 on a day that is itself a real
+    trading day, the helper returns TODAY on its very first check, with
+    no floor-walk at all -- the session CURRENTLY IN PROGRESS, not a
+    completed one. A caller re-invoked after 08:00 (this job's own Kite
+    retry loop in `background.py:_daily_pnl_sync_cycle()` can genuinely do
+    so) would then ask `get_or_fetch_intraday()` for TODAY's own
+    30-minute bars, which don't exist yet this early in the session --
+    indistinguishable from a real broker outage, wrongly deferring every
+    option leg on this exchange for the rest of the run.
+
+    Fix is local to this call site, NOT a change to
+    `_last_completed_trading_session_date()` itself -- other callers
+    (e.g. `_force_refresh_one_account_after_reenable()`) rely on its
+    current before-08:00 semantics and must not be affected.
+    """
+    from backend.api.routes.brokers import _last_completed_trading_session_date
+
+    probe_date = await _last_completed_trading_session_date(now_ist)
+    if now_ist.time() >= dtime(8, 0) and probe_date == now_ist.date():
+        # Resolved to TODAY's in-progress session -- step back one more
+        # real trading day, reusing the SAME holiday-aware floor-walk
+        # (never a bare `timedelta(days=1)` plus weekday arithmetic,
+        # which a holiday would silently break) anchored one calendar
+        # day earlier so its own floor-walk runs again from there.
+        probe_date = await _last_completed_trading_session_date(
+            now_ist - timedelta(days=1)
+        )
+    return probe_date
+
+
 async def _tr_probe_broker_health(probe_cache: dict, root: str, exchange: str) -> bool:
     """Lazily probes, ONCE PER EXCHANGE per run (memoized in
     `probe_cache`), whether the historical-data broker path is
@@ -396,7 +439,26 @@ async def _tr_probe_broker_health(probe_cache: dict, root: str, exchange: str) -
     cold for this root (`list_active_futures` returns `[]`) -- a
     SEPARATE, already-handled degrade (a definitive miss), never
     evidence of a broker outage, so this probe stays silent rather than
-    wrongly blaming the broker for it."""
+    wrongly blaming the broker for it.
+
+    **Probe date is a real recent TRADING day, never a bare calendar
+    "yesterday" (fixed 2026-12-14; latent defect found -- not the cause
+    of the real `CRUDEOIL` cursor incident this review investigated,
+    see the dedicated CLAUDE.md entry for that incident's real root
+    cause).** A Monday/post-holiday run's bare `yesterday` can land on a
+    weekend or holiday; MCX genuinely has no intraday bars on a day it
+    never traded, and that empty result would have been indistinguishable
+    from a real broker outage, wrongly flagging `healthy=False` for the
+    rest of the run and deferring every option leg on this exchange.
+    Reuses `routes/brokers.py:_last_completed_trading_session_date()` via
+    `_tr_resolve_probe_date()` -- the SAME NSE-calendar floor-walk
+    `_force_refresh_one_account_after_reenable()` already uses for the
+    identical "give me the last real trading day" need -- rather than a
+    second, independently-invented date calculation. `_tr_resolve_
+    probe_date()` additionally guards against resolving to a session
+    still IN PROGRESS when this probe runs at/after 08:00 IST (see its
+    own docstring). Neither helper ever triggers a live broker probe
+    itself (`is_trading_day()` is called with no `exchange=`/`now=`)."""
     if exchange in probe_cache:
         return probe_cache[exchange]
 
@@ -408,7 +470,7 @@ async def _tr_probe_broker_health(probe_cache: dict, root: str, exchange: str) -
         futs = await list_active_futures(root, exchange, limit=1)
         if futs:
             from backend.api.persistence.intraday_store import get_or_fetch_intraday
-            probe_date = timestamp_indian().date() - timedelta(days=1)
+            probe_date = await _tr_resolve_probe_date(timestamp_indian())
             bars = await get_or_fetch_intraday(
                 futs[0], exchange, probe_date, interval="30minute", bypass_cache=True,
             )

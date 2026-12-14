@@ -7,6 +7,7 @@ Extracted from actions.py — all `_preflight_*` helpers, `run_preflight`,
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.exchanges import FO_EXCHANGES
+from backend.shared.exchanges import segment_for_exchange as _segment_for_exchange_registry
 
 logger = get_logger(__name__)
 
@@ -1177,10 +1178,26 @@ async def _preflight_fetch_account_margins(broker, loop, segment: str) -> "tuple
         return None, str(e)
 
 
-_EXCHANGE_SEGMENT: dict[str, str] = {
-    "MCX": "commodity", "NCO": "commodity",
-    "CDS": "currency",  "BCD": "currency",
-}
+def _preflight_margin_segment(exchange: str) -> str:
+    """Kite's margins endpoint has exactly TWO wallets — `"equity"` and
+    `"commodity"` (confirmed by every other `broker.margins(segment=...)`
+    call site in this codebase: `daily_snapshot.py`'s `for seg_key in
+    ("equity", "commodity")`, `background.py`'s `("equity", "commodity")`
+    loop — there is no third "currency" wallet anywhere else this call is
+    made). 2026-12-14 consolidation: the OLD local `_EXCHANGE_SEGMENT`
+    dict below (removed) hand-mapped `CDS`/`BCD` to `"currency"`, a value
+    no OTHER site in this codebase ever passes to `broker.margins()` —
+    CDS/BCD currency-derivatives margin actually lives in Kite's EQUITY
+    wallet, matching `backend.shared.exchanges.segment_for_exchange()`'s
+    own `"equity"` classification for both. That dict call site's own
+    `.get(exchange, "equity")` default (for an exchange genuinely absent
+    from the map, e.g. `NSE`/`NFO`) already agreed with the registry too.
+    Delegates to the one registry (`segment_for_exchange()`), never a
+    second hand-maintained copy; falls back to `"equity"` only when the
+    registry itself doesn't recognise `exchange` (never happens for any
+    of the 8 currently-registered codes, kept purely as a fail-safe
+    matching the dict's own prior default)."""
+    return _segment_for_exchange_registry(exchange) or "equity"
 
 
 async def _preflight_fetch_profile(broker, loop, account: str):
@@ -1400,7 +1417,7 @@ async def run_preflight(
     # Now they're gathered; total time = max(individual call), typically
     # ~300ms. Operator's reported "order placement deteriorated" pain
     # tracks back to this section accumulating across recent slices.
-    segment = _EXCHANGE_SEGMENT.get(exchange, "equity")
+    segment = _preflight_margin_segment(exchange)
 
     profile_res, instruments_res, bm_res, margins_res = await asyncio.gather(
         _preflight_fetch_profile(broker, loop, account),
@@ -1538,7 +1555,7 @@ async def _dlf_resolve_available_margin(
     disabled segment, or an unparseable response — `_dlf_margin_verdict`
     treats None as "cannot confirm sufficiency", never as "sufficient".
     """
-    segment = _EXCHANGE_SEGMENT.get(exchange, "equity")
+    segment = _preflight_margin_segment(exchange)
     try:
         margins_res = await _preflight_fetch_account_margins(broker, loop, segment)
         m_enabled, available = _preflight_resolve_available_margin(

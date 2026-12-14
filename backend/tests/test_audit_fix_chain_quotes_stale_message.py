@@ -88,15 +88,36 @@ class TestChainQuotesCacheMissOffMarket:
         )
 
     def test_source_contains_stale_true_on_miss(self):
-        """Source inspection: off-market miss path in chain_quotes sets stale=True."""
+        """Source inspection: off-market miss path in chain_quotes sets stale=True.
+
+        Confirmed live bug fix (CLAUDE.md "Staleness indicator freeze rule"):
+        a cold closed-cache miss used to return a BLANKET empty `rows: []`
+        unconditionally. It now falls back to the frozen `daily_book`
+        snapshot (`_chain_quotes_snapshot_fallback`) for whatever strikes
+        some account has actually held, and picks between TWO messages at
+        runtime depending on whether anything actually resolved: "Market
+        closed — showing last known prices" when at least one leg did, or
+        the ORIGINAL "No chain data until next market open" when nothing
+        did (e.g. a chain nobody has ever held) — the original message must
+        never be dropped, since it is still the honest answer in that case.
+        `stale=True` is always set on this path regardless of which message.
+        """
         from pathlib import Path
         src = Path("backend/api/routes/options.py").read_text()
         # The cold-miss return must have stale=True and a message
         assert "stale=True" in src, (
             "options.py must return stale=True on off-market cache miss"
         )
+        assert "_chain_quotes_snapshot_fallback" in src, (
+            "options.py must fall back to the daily_book snapshot on a cold "
+            "closed-cache miss, instead of a blanket empty chain"
+        )
         assert "No chain data until next market open" in src, (
-            "options.py must include the cold-miss message string"
+            "options.py must keep the original message for the genuinely-empty case"
+        )
+        assert "Market closed" in src, (
+            "options.py must include a message explaining the frozen-snapshot state "
+            "for the case where at least one leg resolved"
         )
 
     def test_source_uses_structs_replace_on_cache_hit(self):

@@ -188,6 +188,22 @@ class TestConsumerWiring:
         from backend.brokers.base import _MCX_EXCHANGES
         assert _MCX_EXCHANGES == frozenset(COMMODITY_EXCHANGES)
 
+    def test_actions_preflight_margin_segment_sourced_from_registry(self):
+        """2026-12-14 — the OLD local `_EXCHANGE_SEGMENT` dict (which
+        mapped CDS/BCD to a bogus "currency" wallet Kite's margins API
+        does not have) is gone, replaced by `_preflight_margin_segment()`
+        delegating to `segment_for_exchange()`."""
+        import backend.api.algo.actions_preflight as apf
+        from backend.shared.exchanges import segment_for_exchange
+
+        assert not hasattr(apf, "_EXCHANGE_SEGMENT")
+        for code in ALL_EXCHANGES:
+            assert apf._preflight_margin_segment(code) == segment_for_exchange(code)
+        # The real fix: CDS/BCD now resolve to "equity", the only wallet
+        # Kite's margins API actually exposes for currency derivatives.
+        assert apf._preflight_margin_segment("CDS") == "equity"
+        assert apf._preflight_margin_segment("BCD") == "equity"
+
 
 class TestBcdPreflightSafetyGapClosed:
     """The real, live behavior change this registry consolidation causes —
