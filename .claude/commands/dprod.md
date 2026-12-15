@@ -70,12 +70,17 @@ cd /Users/ramanambore/projects/ramboq && \
   venv/bin/coverage report --include="backend/api/*" --fail-under=45
 ```
 
+**Playwright smoke subset** (hard gate; desktop + mobile-portrait, mocked, local vite server):
+```
+cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:smoke 2>&1
+```
+
 **Frontend Vite unit tests**:
 ```
 cd /Users/ramanambore/projects/ramboq/frontend && npx vitest run 2>&1
 ```
 
-Use Monitor to collect all four results.
+Use Monitor to collect all five results.
 - Any D/E/F CC grade → **block prod deploy**. Report hotspots and point the operator at
   `/refact` as the fix path (batch complexity-gate pass → re-run `/dprod`). Do NOT
   auto-invoke `/refact` from inside this pipeline — a mid-deploy refactor is a
@@ -85,6 +90,7 @@ Use Monitor to collect all four results.
 - API coverage < 45% → **block prod deploy**. Report coverage %. Point the operator at
   `/tprep`. Stop.
 - Any Vite test failure → **block prod deploy**. Stop.
+- Any Playwright smoke failure → **block prod deploy**. Fix the spec or the app (never skip), then re-run `/dprod`. Stop.
 - All green → proceed.
 
 Step 3 (PDF) can run in parallel with these gate checks.

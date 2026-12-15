@@ -11,7 +11,8 @@
     "test:e2e:ui": "playwright test --ui",
     "optimize:images": "../.icon-venv/bin/python ../scripts/optimize_images.py",
     "test:unit": "vitest run",
-    "test:unit:watch": "vitest"
+    "test:unit:watch": "vitest",
+    "test:e2e:smoke": "node e2e/run-smoke.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.59.1",

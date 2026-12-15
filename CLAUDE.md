@@ -93,6 +93,9 @@ Every code change must be paired with a test that covers the changed lines. This
 - `backend/brokers/` ≥ **80%** — blocks push/merge if below (connections.py + service/app.py need live conn service; structurally unreachable in CI)
 - `backend/api/` ≥ **45%** — blocks push/merge if below (auth.py/orders.py/ws.py structurally undertested; 47% actual baseline)
 - Vitest (`npx vitest run`) must pass with 0 failures
+- **Playwright smoke subset must pass** (`cd frontend && npm run test:e2e:smoke`, desktop + mobile-portrait; specs listed in `frontend/e2e/smoke.list.txt`; every API they assert on is mocked) — blocks `/ddev` and `/dprod`.
+
+**Browser tests (2026-12-15 rules):** every test must pass — fix the spec (stale after an intentional change) or the app (regression), never skip/xfail/delete. A changed `*.svelte`/`lib/**/*.js` file always triggers the Playwright specs that mention it (`grep -lF <basename> frontend/e2e/*.spec.js`) plus the smoke subset, in `/impl` and `/ddev`, whatever the plan's Tests flags say. New UI behaviour needs a spec that OPENS the page and asserts the rendered result with mocked APIs; a spec that only reads the `.svelte` source text is not browser coverage. Banned in new specs (ratchet-enforced by `frontend/src/lib/__tests__/e2eHygiene.test.js`, existing offenders allow-listed in `frontend/e2e/hygiene-allowlist.json`): `networkidle` waits (SSE/polling never idles — use `domcontentloaded` + an element wait), a hardcoded `baseURL: 'https://dev.ramboq.com'`, and silent `test.skip` on missing data. A full-suite sweep (`npx playwright test --project=chromium-desktop`) belongs in a nightly run, not the push gate.
 
 **Enforcement:** `/impl` self-audit (Step 4) diffs every changed source file and requires a corresponding test change. If missing, a test agent is dispatched before commit. `/ddev` runs `coverage report --fail-under` gates. Neither step can be skipped.
 

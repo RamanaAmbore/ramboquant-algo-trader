@@ -1,0 +1,21 @@
+# Playwright smoke subset — the hard gate in /ddev and /dprod (npm run test:e2e:smoke).
+# One spec path per line (relative to frontend/). Rules for entries: deterministic
+# (every API the spec asserts on is mocked), no networkidle, no hardcoded dev URL, passes
+# on chromium-desktop AND mobile-portrait, total runtime well under 5 minutes.
+# Add the spec for any new high-value UI behaviour here; never add a spec that needs live data.
+e2e/market_page_outlook_tab.spec.js
+e2e/navbar_currency_selector.spec.js
+e2e/mode_pill_color_consistency.spec.js
+e2e/stacking_defect_fixes.spec.js
+e2e/wave2_payoff_day_model_pnl_chip.spec.js
+e2e/derivatives_payoff_dte_slider.spec.js
+e2e/order_ticket_exchange_submit_payload.spec.js
+e2e/order_ticket_symbol_change_submits_new_symbol.spec.js
+e2e/order_ticket_underlying_anchor_resolver.spec.js
+e2e/symbol_panel_chain_ltp_resolver.spec.js
+e2e/performance_nav_funds_grid_columns.spec.js
+e2e/navstrip_exp_pnl_freeze_on_gap.spec.js
+e2e/chain_tab_api_driven.spec.js
+e2e/chain_symbol_expiry_merge.spec.js
+e2e/basket_pills.spec.js
+e2e/dashboard_nav_states.spec.js

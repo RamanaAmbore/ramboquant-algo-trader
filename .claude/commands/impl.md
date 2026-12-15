@@ -53,7 +53,7 @@ Stop.
 Read `.claude/PLAN.md` in full. Extract:
 - **Title** — from the `# Plan:` heading
 - **Agent tasks** — each non-"skip" line under `## Agents`
-- **Test strategy** — `pytest`, `svelte-check`, `playwright` flags under `## Tests`
+- **Test strategy** — `pytest`, `svelte-check`, `playwright` flags under `## Tests` (a missing/absent flag never disables a surface: frontend source changes always run Playwright, backend changes always run pytest)
 - **Commit message** — line under `## Commit message`
 - **Done criteria** — text under `## Done when`
 
@@ -81,7 +81,7 @@ Pass each agent its task text verbatim from PLAN.md, plus the project context it
 > - `backend/brokers/` change → add/update a pytest test in `backend/tests/broker/` covering the changed lines
 > - `backend/api/` change → add/update a pytest test in `backend/tests/` covering the changed lines
 > - `frontend/src/lib/data/` change → add/update a Vitest test in `frontend/src/lib/__tests__/` covering the changed logic
-> - `frontend/src/` UI change → add/update a Playwright spec in `frontend/tests/` covering the changed flow
+> - `frontend/src/` UI change → add/update a browser-driven Playwright spec in `frontend/e2e/*.spec.js` covering the changed flow (open the page, mock the APIs, assert the rendered result; no `networkidle`, no hardcoded dev URL/password)
 > No change ships without a corresponding test update. If you add a helper function, test it. If you fix a branch, test that branch. The test must exercise the exact lines you changed."
 
 Wait for all agents to complete before proceeding.
@@ -115,7 +115,11 @@ cd /Users/ramanambore/projects/ramboq/frontend && npx vitest run 2>&1
 ```
 Use Monitor to collect output when it completes. Capture: passed/failed counts.
 
-**Playwright** (`playwright: yes`): dispatch `playwright` subagent with the spec path(s) from the plan.
+**Playwright (browser) — ALWAYS when any `frontend/src/**/*.svelte` or `frontend/src/lib/**/*.js` changed, whatever the plan's `## Tests` flags say** (a plan that omits the Tests section does NOT waive this):
+1. Compute the affected specs: for each changed frontend source basename, `grep -lF <basename> frontend/e2e/*.spec.js`, plus every spec the plan names, plus `npm run test:e2e:smoke`.
+2. Run them with the local server (never `PLAYWRIGHT_SKIP_WEBSERVER`): `cd frontend && npx playwright test <specs> --project=chromium-desktop --project=mobile-portrait --workers=2 --reporter=list` (the local vite server proxies `/api` to dev).
+3. Every failure is fixed before the commit: stale spec → update to the new behaviour so it still guards something real; real defect → fix the code; live-data dependency → mock with `page.route`. Never skip, xfail or delete without an equivalent replacement. Dispatch the `playwright` (or `frontend`) subagent for fixes.
+4. New or changed UI behaviour needs a spec that OPENS the page and asserts the rendered result (mocked APIs, explicit element waits). A spec that only reads the `.svelte` source text does not count as browser coverage. Banned in new specs: `waitForLoadState('networkidle')` (SSE/polling never idles — use `domcontentloaded` + an element wait), hardcoded `https://dev.ramboq.com` baseURL or password literals (use the default config + cached-token `loginAsAdmin`), and silent `test.skip` on missing data.
 
 Launch all surfaces simultaneously (parallel Bash `run_in_background` calls + Agent dispatch in one message). Wait for all to complete via Monitor notifications before evaluating results.
 
