@@ -104,6 +104,13 @@ _MCX_LOT_OVERRIDES = {
     'MENTHA OIL': 360,     # space-variant alias
     'COTTON':     185,     # 185 bales (verify per contract)
     'CPO':        10,      # 10 mt
+    # Genuine lot-1 roots (Kite reports 1); listed so preflight's lot-1
+    # allowlist (derived from entries == 1) covers them.
+    'ALUMINI':    1,
+    'ZINCMINI':   1,
+    'GOLDTEN':    1,
+    'SILVER100':  1,
+    'MCXBULLDEX': 1,
 }
 
 

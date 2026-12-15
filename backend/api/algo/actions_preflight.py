@@ -99,12 +99,19 @@ async def _basket_margin_validate(broker, order: dict) -> tuple[bool, str]:
         return False, str(e)[:240]
 
 
-# Genuine lot-size-1 MCX products. MCX/NCO lot==1 is never a *confirmed*
-# value in the lot index (instruments.py `_MCX_LOT_OVERRIDES` is the source of
-# truth), so these are the only commodity roots whose unresolved (0) lot size
-# must not raise LOT_SIZE_UNKNOWN. Every other lot==1 handling is unchanged
-# (broker-level `_validate_exchange_qty_multiple` still governs MCX/NCO).
-_LOT1_COMMODITY_ROOTS = frozenset({"GOLDPETAL", "SILVERMIC"})
+# Genuine lot-size-1 MCX products, DERIVED from instruments.py
+# `_MCX_LOT_OVERRIDES` (the source of truth): every override entry == 1.
+# These are the only commodity roots whose unresolved (0) lot size must not
+# raise LOT_SIZE_UNKNOWN (lot==1 is never a *confirmed* value in the lot index).
+# Every other lot==1 handling is unchanged (broker-level
+# `_validate_exchange_qty_multiple` still governs MCX/NCO).
+def _derive_lot1_roots() -> frozenset:
+    from backend.api.routes.instruments import _MCX_LOT_OVERRIDES
+    return frozenset(k for k, v in _MCX_LOT_OVERRIDES.items()
+                     if v == 1 and " " not in k)
+
+
+_LOT1_COMMODITY_ROOTS = _derive_lot1_roots()
 
 
 def _lot_size_unknown_is_exempt(exchange: str, symbol: str) -> bool:
@@ -176,7 +183,13 @@ async def _preflight_validate_lots(
     # a 5-lot cap here would shadow it with a spurious preflight block.
     _is_mcx_exch = exchange in ("MCX", "NCO")
 
-    if _pf_lot <= 0 and not _lot_size_unknown_is_exempt(exchange, symbol):
+    if _pf_lot <= 0 and not _lot_size_unknown_is_exempt(exchange, symbol) and is_close:
+        # A close must never be hard-blocked by a cold/unlisted lot index:
+        # the position exists and flattening it reduces risk. Warning only.
+        logger.warning(
+            "[PREFLIGHT] LOT_SIZE_UNKNOWN for %s:%s qty=%s on a CLOSE — "
+            "warning only, not blocking", exchange, symbol, qty)
+    elif _pf_lot <= 0 and not _lot_size_unknown_is_exempt(exchange, symbol):
         blockers.append({
             "code": "LOT_SIZE_UNKNOWN",
             "reason": (
@@ -219,9 +232,9 @@ async def _preflight_validate_lots(
                              "lots": _pf_lots, "cap": FO_FAT_FINGER_LOT_CAP},
                 })
 
-    # MCX/NCO cold-cache: the route raises 503 before calling preflight,
-    # so LOT_SIZE_UNKNOWN should never fire here for live orders. It remains
-    # as a backstop for agent-driven calls that bypass the route-level guard.
+    # LOT_SIZE_UNKNOWN is a real hard stop for non-close F&O orders (the
+    # route's own 503 guard fires first for tickets; this also covers
+    # agent-driven calls). Closes only warn (see above).
     hard_codes = {"LOT_MULTIPLE", "LOT_SIZE_UNKNOWN"}
     hard_stop = any(b["code"] in hard_codes for b in blockers)
     return blockers, hard_stop

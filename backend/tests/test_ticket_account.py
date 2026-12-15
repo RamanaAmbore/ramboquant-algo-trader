@@ -82,7 +82,13 @@ async def test_ticket_missing_account(async_client, stub_connections):
         "lot_size_hint": 50,
     }
 
-    with _admin_auth_patches():
+    # lot_size_hint is ignored (2026-12-15); resolve the lot from the cache
+    # stub so account validation is reached.
+    from unittest.mock import AsyncMock, patch
+    with _admin_auth_patches(), \
+         patch("backend.brokers.adapters.kite.get_lot_size", AsyncMock(return_value=50)), \
+         patch("backend.brokers.adapters.kite.instrument_listing_status",
+               AsyncMock(return_value="unknown")):
         response = await async_client.post("/api/orders/ticket", json=payload)
 
     assert response.status_code == 400
@@ -111,7 +117,13 @@ async def test_ticket_unknown_account(async_client, stub_connections):
         "lot_size_hint": 50,
     }
 
-    with _admin_auth_patches():
+    # lot_size_hint is ignored (2026-12-15); resolve the lot from the cache
+    # stub so account validation is reached.
+    from unittest.mock import AsyncMock, patch
+    with _admin_auth_patches(), \
+         patch("backend.brokers.adapters.kite.get_lot_size", AsyncMock(return_value=50)), \
+         patch("backend.brokers.adapters.kite.instrument_listing_status",
+               AsyncMock(return_value="unknown")):
         response = await async_client.post("/api/orders/ticket", json=payload)
 
     assert response.status_code == 400

@@ -198,7 +198,7 @@ def apply_ltp_patch(raw: pd.DataFrame, policy: PolicyFn) -> Optional[PatchResult
     Always records every fresh tick to the LKG cache (keeps the
     cache warm regardless of policy outcome). When the policy
     declines a live patch but sets `consider_cache=True`, falls
-    back to `get_last_good_ltp(sym)` and writes that value with
+    back to `get_last_good_ltp(sym, exchange=...)` (LKG key is EXCH:SYM) and writes that value with
     `last_price_stale=True`.
     """
     if raw is None or raw.empty or 'tradingsymbol' not in raw.columns:

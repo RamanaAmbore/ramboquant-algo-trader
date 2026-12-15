@@ -107,9 +107,10 @@ def is_dead_quote(
     options routinely show volume 0 (and often one-sided depth), but they
     either have a bid/ask or an ltp that moved off close. Only the
     all-absent combination (the NCO shadow-contract shape: ltp==close,
-    volume 0, empty depth) is treated as dead. Callers apply it only on a
-    live path (segment open); a closed segment has no live evidence to
-    judge by and keeps today's behaviour.
+    volume 0, empty depth) is treated as dead. Callers: the live /api/quote
+    batch path applies it only while the segment is open (a closed segment
+    keeps today's behaviour), while quote.py's LKG warm path applies it
+    regardless of open state so a dead quote is never persisted as LKG.
     """
     try:
         l = float(ltp or 0)
@@ -3067,8 +3068,9 @@ def _bmd_extract_lookups(quote_resp: dict) -> tuple[dict[str, float], dict[str, 
             _f_ltp = 0.0
         if _f_ltp > 0:
             _ltp_lookup[_k] = _f_ltp
-            # Record for last-known-good cache; strip exchange prefix for
-            # the canonical symbol-only key used by get_last_good_ltp().
+            # Record for last-known-good cache. The key is EXCH:SYM
+            # (see _lkg_key); the exchange is split out of the quote key
+            # and passed explicitly so NCO and MCX never share an entry.
             _sym_only = _k.split(":", 1)[-1] if ":" in _k else _k
             _ex_only = _k.split(":", 1)[0] if ":" in _k else None
             if not _dead:

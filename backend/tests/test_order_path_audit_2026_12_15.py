@@ -41,10 +41,10 @@ async def test_unlisted_instrument_400_even_with_hint():
 
 
 @pytest.mark.asyncio
-async def test_hint_used_when_index_not_loaded(caplog):
-    with caplog.at_level(logging.WARNING):
-        contracts, lot = await _run(_data(lot_size_hint=75), "NFO", "NIFTY26DECFUT", 2, 0, "unknown")
-    assert (contracts, lot) == (150, 75)
+async def test_hint_ignored_when_index_not_loaded():
+    with pytest.raises(HTTPException) as ei:
+        await _run(_data(lot_size_hint=75), "NFO", "NIFTY26DECFUT", 2, 0, "unknown")
+    assert ei.value.status_code == 503
 
 
 @pytest.mark.asyncio

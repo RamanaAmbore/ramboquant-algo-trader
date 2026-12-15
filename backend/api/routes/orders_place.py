@@ -1190,10 +1190,9 @@ async def _resolve_fno_qty(data, exch: str, sym: str, input_qty: int) -> tuple[i
     For F&O the instrument is validated server-side: when the instruments
     index is loaded for that exchange and (exch, sym) is not listed, the
     order is refused (400 "unknown instrument") — the client hint is never
-    trusted to conjure an instrument. The client `lot_size_hint` is used
-    ONLY when the lot size cannot be resolved from the cache (index cold, or
-    a listed MCX/NCO row whose lot==1 is not a confirmed value), must be a
-    positive int, and is logged at WARNING. `expect_lot_size`, when sent,
+    trusted to conjure an instrument. The client `lot_size_hint` is IGNORED
+    (a client value must never size a real order; preflight would refuse an
+    unresolved lot anyway): an unresolved lot size is a 503. `expect_lot_size`, when sent,
     must equal the resolved lot size or the order is refused (400).
     """
     if exch not in _FO_EXCHANGES:
@@ -1215,20 +1214,10 @@ async def _resolve_fno_qty(data, exch: str, sym: str, input_qty: int) -> tuple[i
         raise HTTPException(status_code=400, detail=f"unknown instrument {exch}:{sym}")
     lot_size = _lot
     if lot_size <= 0:
-        try:
-            _hint = int(data.lot_size_hint or 0)
-        except (TypeError, ValueError):
-            _hint = 0
-        if _hint > 0:
-            lot_size = _hint
-            logger.warning(
-                "[FO-LOT-GUARD] %s:%s lot_size unresolved from cache (status=%s); "
-                "using client lot_size_hint=%s", exch, sym, _status, _hint)
-    if lot_size <= 0:
         side = (data.side or "").upper()
         logger.error(
             f"[FO-LOT-GUARD] lot_size unknown for {exch}/{sym} "
-            f"(cache returned {_lot}, no usable lot_size_hint in request). "
+            f"(cache returned {_lot}). "
             f"Refusing {side} lots={input_qty} to prevent oversize order."
         )
         raise HTTPException(
