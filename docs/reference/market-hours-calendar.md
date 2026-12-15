@@ -1,0 +1,188 @@
+# Market windows, holidays, MCX DST, pre-open pin
+
+Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
+
+**Holiday calendar** — four-tier read: in-process LRU → module-level TTL → PostgreSQL 
+`market_holidays` (daily 05:30 IST refresh, retry 30min until 08:00 IST) → NSE API (cold-boot). 
+Empty sets cached; buster = date rollover Tiers 1+2, UPSERT Tier 3.
+
+**Market segments** — blocks carry `sessions: list[{start, end}]` + `evening_open_on_holidays`. 
+`is_market_open()` signature unchanged; keyword-only overrides when passed. Open/closed checks go
+through `_segment_is_open()` (see the "Market open/close determination" entry under Market daily window).
+
+
+**Closed-hours route gate** — `closed_hours_or_broker()` in `snapshot_gate.py` CANONICAL gate. 
+Invariant: `broker_fn` NEVER called when closed. Returns source tags: `'live'` / `'snapshot'` / 
+`'snapshot-fallback'`. Every new data route MUST use. Tests patch `_any_segment_open()`.
+
+**Firm NAV (`/api/auth/firm-nav`, PUBLIC unauthenticated) has the closed-hours gate on every leg (2026-10-30)** —
+The public route was triggering a live broker round-trip about every 30s, around the clock, including closed weekends.
+- `_fetch_positions_phase` gates on `_any_segment_open()` and falls back to `_fetch_positions_from_snapshot()` (reuses `positions.py:_positions_snapshot()`). `_compute_firm_nav()`'s direct fetch runs only on the branch that consumes it; the closed-branch last-resort broker fallback is lazy (`_auth_nav_legacy_broker_fallback()`).
+- Positions use `_any_segment_open()` (NSE+MCX); holdings keep the NSE-only check (equity-only).
+- Invariant: no leg of the public firm-NAV call chain may call the live broker while every segment is closed and a real snapshot
+  exists; a broker call there is reached only as a genuine last resort, never as the default path.
+- Tests: `test_nav_degraded_fetch_freeze.py::TestPositionsPhaseMarketHoursGate`, `test_auth_nav_off_hours_baseline_diff.py`.
+  Full incident history: CLAUDE_HISTORY.md.
+
+
+**Snapshot freshness checker — `check_stale_snapshots.py` config and DSN (2026-10-24; commit `b753b0c8`)** —
+The [scripts/check_stale_snapshots.py](../../scripts/check_stale_snapshots.py) freshness check uses `yaml.safe_load()` and URL-quotes `user`/`password` in `_build_dsn()`; the `_SURFACES` nav query uses `NavDaily.as_of_date`.
+- Invariant: a freshness check must never classify a config-parse or DSN-construction defect as the
+  expected "DB unreachable" exit.
+  Tests: `backend/tests/test_check_stale_snapshots_yaml.py`. Full incident history: CLAUDE_HISTORY.md.
+
+
+**Market daily window** — 08:00–23:31 IST. Ticker stops at 23:31; closed window 23:31→08:00 IST —
+routes serve the `daily_book` snapshot only. Settlement snapshots (NON-MCX 15:45, MCX 23:45) write
+`ltp` and never touch `prev_close`. The 08:00 job `fix_daily_book_prev_close()`
+([`daily_snapshot.py:1166`](../../backend/api/algo/daily_snapshot.py#L1166), scheduled from
+`_ds_tick_prev_close_fix` at [`background.py:3463`](../../backend/api/background.py#L3463)) no longer sets
+`prev_close` in normal operation: its UPDATE ([`daily_snapshot.py:1239-1250`](../../backend/api/algo/daily_snapshot.py#L1239))
+matches zero rows, because snapshots written 00:00–07:59 belong to the prior session
+([`expiry_freeze.py:180`](../../backend/api/algo/expiry_freeze.py#L180)). Its live role is catch-up, gated by
+`_pcf_marker_date()` ([`background.py:3133`](../../backend/api/background.py#L3133)) and
+`_sg_recover_close_reset()` ([`background.py:3177`](../../backend/api/background.py#L3177)).
+Invariant: a late 08:00 catch-up must never overwrite that day's EOD `ltp`; `_pcf_eod_already_fired_today(today)` enforces this, with a DB-existence fallback on `kind IN ('holdings','positions')`.
+Full incident history: CLAUDE_HISTORY.md.
+
+**`close_settled` double-fire on midnight rollover (2026-10-20)** — A bare calendar-date rollover
+used to clear `_settled_fired`, re-firing settlement after midnight and writing a second row with a
+`prev_close` equal to `ltp`. The rollover reset is deleted; `_hydrate_from_audit()` restores state from
+`MarketLifecycleEvent` rows once per process. Pointers: [`market_lifecycle.py:158-173`](../../backend/api/algo/market_lifecycle.py#L158),
+[`:203`](../../backend/api/algo/market_lifecycle.py#L203), [`:229`](../../backend/api/algo/market_lifecycle.py#L229),
+[`:315`](../../backend/api/algo/market_lifecycle.py#L315), [`daily_snapshot.py:1403-1416`](../../backend/api/algo/daily_snapshot.py#L1403),
+[`background.py:3377-3378`](../../backend/api/background.py#L3377); test `test_no_dead_last_seen_date_field`.
+Invariant: settlement is re-armed only by the open and close transitions, never by a calendar-date rollover.
+Downstream: `positions.py:_positions_snapshot`'s closed-hours qty=0 keep-filter uses a floor-walked
+`db.date >= :today_ist` (never bare `now.date()`, never `=`), so flat positions stay visible overnight.
+Deploy coupling: ship `5295f432` with `a3a88aac` + `047aaf9e`, `4b2b4f17` with `2220074d`, `2a549a3d` with `8b4f516e`, `0b203d07` with `fdfa37a5`.
+Open: the 2026-09-07→09-18 `ltp`/`prev_close` disagreement cluster is not covered by this fix; monitor with the comparison in [`.claude/PLAN.done37.md`](../../.claude/PLAN.done37.md).
+Full incident history: CLAUDE_HISTORY.md.
+
+
+**Market open/close determination — one call path for display routes; order paths prewarmed (2026-10-20)** —
+One helper, `_segment_is_open(seg_cfg, now)` ([date_time_utils.py:304](../../backend/shared/helpers/date_time_utils.py#L304))
+over `is_market_open()` ([`:217`](../../backend/shared/helpers/date_time_utils.py#L217)), backs the display, status,
+quote and movers routes (`/market/status` [routes/market.py:177-178](../../backend/api/routes/market.py#L177),
+watchlist movers [routes/watchlist.py:1404-1405](../../backend/api/routes/watchlist.py#L1404)). Gate-shaped dicts keep
+their per-date hours in `background.py` (`_perf_probe_open_segments`, `_watchdog_check_market_open`) and
+`routes/simulator.py` (`_markets_currently_open`, `_market_hours_block_check`). The holiday evening-open rule
+requires `today.weekday() < 5` ([date_time_utils.py:291](../../backend/shared/helpers/date_time_utils.py#L291)).
+`_ae_segment_flags` (`agent_engine.py`) is the order-path gate; it threads `sessions=`,
+`evening_open_on_holidays=` and `special_sessions=` into `is_market_open()`. `_EXCHANGE_TO_SEGMENT` maps
+`NCO` to `"commodity"`, so NCO orders now gate on time.
+Invariant: every async caller awaits the special-sessions prewarm before the sync open check, and the caches key on `timestamp_indian()`, never `date.today()`.
+- **Order-path status (each line is its own status):** ticket (`_ticket_gate_market_hours_and_align_price()`,
+  `routes/orders_place.py`), basket (`routes/orders_basket.py`), chase (`_chase_order_impl()`, `algo/chase.py`)
+  and `market_lifecycle.py` `poll()` are **closed**. The lifecycle site awaits `fetch_special_sessions_async(segment["exchange"])`
+  directly, because the shared helper resolves through `holiday_exchange`. `run_cycle` and `actions.py`
+  `_exchange_gate_passes()` ([actions.py:135](../../backend/api/algo/actions.py#L135)) read the already-built context
+  and do not fetch. Template-attach gates went with the **REMOVED — Bracket/Template/GTT (T3.1–T3.4, 2026-11)**.
+- **Residual sweep, closed:** `_dry_run_context` (`routes/agents.py`), `_movers_prewarm_special_sessions()`
+  (`routes/watchlist.py`), `_qt_prewarm_special_sessions()` (`routes/quote.py`) and `_sim_prewarm_special_sessions()`
+  (`routes/simulator.py`) each await their own prewarm before a sync gate. The gates keep their sync signatures.
+  `warm_special_sessions_cache()` at startup and after each daily refresh is the backstop.
+- **Hardening:** `_fetch_mcx_evening_closed_dates()` (`broker_apis.py`) returns `None` on any failure and the
+  upsert runs only on a non-`None` result. `_upsert_mcx_evening_closed_sessions_coro()` skips its reconciliation
+  DELETE when the weekday-filtered set (`non_weekend`) is empty but auto-rows exist. Holiday caches key on
+  `timestamp_indian()`. Prewarm and cache failures log at WARNING and are never cached, so each poll retries.
+  `_ae_segment_flags()` honours special-session overrides (dormant: no live reader of those keys).
+  Both `fetch_special_sessions` caches store only successful queries, even an empty result.
+- **Known limitation:** same-day edits to `market_special_sessions` apply only after a restart or the 05:30 refresh.
+  `exchange_clock`'s DB-schedule open/closed signal (which drives EOD scheduling) is still unreconciled.
+- **Dry-run:** `any_market_open=bool(base.get("nse_open")) or bool(base.get("mcx_open"))` in `_dry_run_context()`
+  ([routes/agents.py](../../backend/api/routes/agents.py)). It previously read a `segments` key that `_build_context()` never emits.
+Full incident history: CLAUDE_HISTORY.md.
+
+
+**Probe cost — monitor after deploy.** Sites that previously omitted `exchange=` (the simulator
+guard and status, the ticker watchdog) can now trigger live Kite-quote probes. `is_trading_day()`
+probes only when the calendar says closed (weekend or holiday), the clock is inside 09:00–23:30, and
+an exchange is passed ([`date_time_utils.py:140-186`](../../backend/shared/helpers/date_time_utils.py#L140)).
+Roughly once a minute per exchange, cached. If this becomes measurable, add a `probe=False`
+passthrough to `_segment_is_open()`. **Not implemented.**
+
+**MCX evening-closed holidays (2026-10-20)** — The NSE holiday-master `COM` entries marked "Closed" for
+`evening_session` become zero-width `market_special_sessions` rows (`exchange='MCX'`, `source='nse_auto'`), read as
+closed all day. `_fetch_mcx_evening_closed_dates()` ([broker_apis.py:3558](../../backend/brokers/broker_apis.py#L3558))
+returns `None` on any fetch or parse failure, distinct from an empty result. `_upsert_mcx_evening_closed_sessions_coro()`
+([broker_apis.py:3633](../../backend/brokers/broker_apis.py#L3633)) reconciles auto-rows only; operator rows (`source` NULL or
+`"manual"`) are never touched. Called from `_task_holiday_refresh()` only on a non-`None` result. Migration
+`_migrate_market_special_sessions_source()` ([database.py:842](../../backend/api/database.py#L842)); model comment in `backend/api/models.py` (`MarketSpecialSession`, near L2406). `_fetch_nse_holiday_master_json()` ([broker_apis.py:3490](../../backend/brokers/broker_apis.py#L3490)) memoizes a successful response for 5s; failures are never memoized.
+Invariant: a failed or malformed NSE fetch never deletes existing closed-evening rows.
+Open: a COM-listed date is treated as a full MCX holiday, so a morning trade on such a date is closed too; unverified whether the feed ever lists a morning "Open" on such a date.
+Full incident history: CLAUDE_HISTORY.md.
+
+
+**Expiry-day position freeze — snapshots persist until next market open (2026-09)** — Once a F&O
+contract's own expiry passes, its final `daily_book` snapshot is served unchanged until 08:00 IST next
+trading day; `daily_book` is the only data in the closed window, so frozen rows are never deleted early.
+Classifier `expiry_status()` ([`backend/api/algo/expiry_freeze.py`](../../backend/api/algo/expiry_freeze.py)) returns
+`not_expiry` / `frozen` / `refresh_eligible`. Closed-early positions use the 7-day orphan sweep unchanged.
+Pipeline: the orphan sweep (`_delete_orphan_positions()`, `_delete_prior_orphan_positions()`) skips `frozen` rows;
+`kind='positions_empty'` is written only on broker-confirmed zero (`_write_confirmed_empty_marker()`);
+`_union_and_filter_expiry_frozen_rows()` stops a fresh batch masking frozen rows; `refresh_eligible` rows are excluded.
+Derivatives: `derivativesMath.js:annotateOptionCandidates()` falls back to `decomposeSymbol()` for purged contracts
+(sibling of `pageLoad.js:buildCandidatePositions()`). Live fetch: `is_live_row_past_freeze_window()`
+([expiry_freeze.py](../../backend/api/algo/expiry_freeze.py)) is applied by `_filter_expired_live_rows()` in
+`positions.py:_fetch()` before enrichment; `background.py:_preload_db_lkg_cache()` is hardened to match.
+Invariant: both DB-snapshot and live-fetch paths now check expiry status; no path can leak an expired contract with stale pricing into live account totals.
+Open: `expiry_if_closed_on_own_expiry_day()` still uses the last-Thursday MCX approximation; the live path reads the real expiry via `_mcx_future_real_expiry()`.
+Full incident history: CLAUDE_HISTORY.md.
+
+
+**MCX DST-aware non-agri close time — 23:30 while US DST is active, 23:55 in US winter; resolved, never hardcoded (2026-11-21; live on dev, prod pending)** — MCX non-agri commodity evening close (CRUDEOIL, NATURALGAS, GOLD, SILVER, COPPER, etc.) is 23:30 IST during US DST and 23:55 IST otherwise. `mcx_non_agri_close_time(date_)` ([derivatives.py](../../backend/api/algo/derivatives.py)) resolves it from the real US Eastern DST transition via `zoneinfo`; it replaces the old year-round flat `(23, 30)` hardcode.
+- **Call sites.** `options.py` (`/analytics`, `/strategy-analytics`, `/chain-snapshot`); `expiry.py` (`ExpiryEngine._compute_theta`, `_parse_segment_close_times` via `resolve_dst_aware_sessions`). Shared helper `close_time_for_exchange()` ([date_time_utils.py:265](../../backend/shared/helpers/date_time_utils.py#L265)) is used by [derivatives.py:1087](../../backend/api/algo/derivatives.py#L1087), [agent_engine.py:616](../../backend/api/algo/agent_engine.py#L616), [grammar.py:489](../../backend/api/algo/grammar.py#L489), [actions_paper.py:93](../../backend/api/algo/actions_paper.py#L93), [metric_days_until_expiry.py:18](../../backend/api/algo/grammar_tokens/metric_days_until_expiry.py#L18) and [scope_positions_expiring_today.py:36](../../backend/api/algo/grammar_tokens/scope_positions_expiring_today.py#L36). `order_hold_gate._CLOSE_HM` removed ([order_hold_gate.py:185](../../backend/api/algo/order_hold_gate.py#L185)).
+- **Order-placement gate.** `resolve_dst_aware_sessions(seg_cfg, today)` ([date_time_utils.py](../../backend/shared/helpers/date_time_utils.py)) swaps the commodity segment's evening-close entry for the resolved value and leaves other segments untouched. Used by `_segment_is_open()` and `_ae_segment_flags()` (`agent_engine.py`). Fails safe to the raw static list on resolver error. `closed_hours_or_broker()` needed no change; it reads the DB row through `exchange_clock.is_any_segment_open()`.
+- **DB calendar and ticker stop.** The `exchange_schedule` MCX row (`gate='MCX', date IS NULL, session_name='regular'`) is read by `resolve_mcx_gate_bounds()` ([calendar_gate.py](../../backend/brokers/service/calendar_gate.py)), `exchange_clock._effective_gate_rows("MCX")` ([exchange_clock.py](../../backend/api/helpers/exchange_clock.py)) and `_ds_tick_mcx_stop()` (`backend/api/background.py`). Self-maintaining daily sync `_sync_mcx_dst_close_time_coro()` ([broker_apis.py](../../backend/brokers/broker_apis.py)) UPDATEs only `source='system'` rows, wired into the `if exch == "MCX":` block of `_task_holiday_refresh()` (`backend/api/background.py`), inside its own try/except.
+- **Midnight-wrap fixes (`exchange_clock.py`).** The winter close-snapshot trigger (`close_time + 15 min`) wrapped to 00:10, and the weekday filter then checked the wrong session day. Fixed with additive primitives `_row_matches_date`, `_effective_gate_rows_for_date`, `_effective_snapshot_day_offset` and `_anchor_snapshot_datetime`; `sessions_with_snapshot_time_now()` and `is_market_active_for_prev_close()` check today's and yesterday's session. Also fixed: `_sg_recover_mcx_snapshot()` (takes full `now: datetime`, with an explicit upper bound `[anchor_dt, datetime.combine(today + 1 day, time(2,0)))`) and `_run_nav_compute_once()` (`target` clamped to `dtime(23, 59)` on a midnight-wrapping day). `_ds_tick_mcx_stop()` and `_sg_recover_mcx_close()` (close + 1 min) are unaffected.
+- **Ticker window.** `_ticker_window_end(today)` (`background.py`) prefers the DB close time, then `mcx_non_agri_close_time(today)`, then `dtime(23, 30)`. Used by `get_ticker_calendar_status()`, `_ds_tick_ticker_restart()`, `_sg_recover_ticker_connect()`, and the `_snapshot_stop_ticker()` reason text (display only).
+- **Other fixes.** `GET /api/options/chain-snapshot` never passed `close_time=` for MCX underlyings (wrong by 8+ h every day); now resolved. `expiry.py` `_compute_theta` and `_parse_segment_close_times()` (now routes through `resolve_dst_aware_sessions`, with a `today` param). `market_lifecycle.py:_enumerate_exchanges(today)` now routes through `resolve_dst_aware_sessions()` (amended 2026-11-26, commit `28034b4e`), after a winter night fired `mcx:close` 24 min early.
+- **Frontend.** `resolveExpiryCloseDateTime(expiryIso, isMcx)` ([mcxCloseTime.js:163](../../frontend/src/lib/data/mcxCloseTime.js#L163)), called from [OptionChainTab.svelte:328](../../frontend/src/lib/order/OptionChainTab.svelte#L328). The flat `MCX_CLOSE_MIN` constant is removed; [mcxCloseTime.test.js](../../frontend/src/lib/__tests__/data/mcxCloseTime.test.js) pins its absence.
+- **Open residuals.** (1) `calendar_gate.py` `_MCX_GATE_DEFAULT_CLOSE = time(23, 30)` is a flat fallback, used only when the `exchange_schedule` read fails. (2) `_session_guard()` resolves `mcx_rows` via the today-anchored `_effective_gate_rows("MCX")`, so a Saturday 00:15 restart recovering Friday's session gets empty `mcx_rows`. This is pre-existing and independent of DST.
+- **Deploy state.** The code and the `exchange_schedule` sync are confirmed live on dev (`close_time 23:55`). Prod is pending the operator's explicit "deploy". The Invariant below says "confirmed live on both dev and prod", which predates this prod-pending state. It is kept verbatim and flagged here.
+- Tests: `test_mcx_non_agri_close_time.py`, `test_options_mcx_dst_close_time_wiring.py`, `test_mcx_dst_close_time_sync.py`, `test_exchange_clock_mcx_winter_snapshot_gap.py`, `test_session_guard_mcx_winter_snapshot.py`, `test_nav_compute_trigger_time.py::TestWinterWrapBugConfirmedNotFixed`, `test_chain_snapshot_mcx_close_time.py`, `test_order_gate_mcx_dst_aware.py`, `test_expiry_mcx_dst_residual.py`, `test_ticker_window_mcx_dst_aware.py`, `test_market_lifecycle.py`, `test_market_cycle_tokens.py`. Pre-existing suites kept green: `test_exchange_clock.py`, `test_exchange_clock_market_day.py`, `test_exchange_schedule.py`, `test_holiday_snapshot_cutoff.py`, `test_session_guard.py`, `test_background_triggers.py`, `test_background_helpers.py`, `backend/tests/broker/test_prev_close_fix.py`.
+- Full incident history and per-fix detail: CLAUDE_HISTORY.md.
+- Invariant: within `options.py`'s `/analytics`, `/strategy-analytics` and `/chain-snapshot`, within
+  the `exchange_schedule` DB row (now self-maintaining and confirmed live on both dev and prod),
+  within the YAML-driven order-placement gate (`_segment_is_open()`/`_ae_segment_flags()`, via
+  `resolve_dst_aware_sessions()`), within `expiry.py`'s `_compute_theta()` and
+  `_parse_segment_close_times()`, and within `background.py`'s ticker connectivity window
+  (`_ticker_window_end()`, feeding `get_ticker_calendar_status()`, `_ds_tick_ticker_restart()` and
+  `_sg_recover_ticker_connect()`, plus the display-only `_snapshot_stop_ticker()` reason string),
+  MCX's non-agri close time is resolved from the real US DST calendar — never a flat hardcoded
+  value. A cross-midnight snapshot/settlement trigger inside `exchange_clock.py`,
+  `_sg_recover_mcx_snapshot`, and `_run_nav_compute_once` is always resolved against its OWN
+  trading session's calendar date (or same-day-clamped, for NAV), via an absolute datetime
+  comparison — never a bare time-of-day compared against "now"'s real-clock weekday. This
+  invariant does NOT yet hold codebase-wide outside those surfaces — see the residual bullets above
+  for every other site still on the old flat value.
+
+- **Amended 2026-11-26 — `market_lifecycle.py` read the raw YAML session list.** `market_lifecycle.py:_enumerate_exchanges(today=None)` now routes through `resolve_dst_aware_sessions()` (commit `28034b4e`); before, a winter-night `mcx:close` fired 24 min early and nulled the EOD batch. Tests: `test_enumerate_exchanges_mcx_close_is_dst_aware_winter`, `test_enumerate_exchanges_mcx_close_is_dst_aware_summer`, `test_enumerate_exchanges_defaults_today_to_now_ist`, `test_exchange_is_open_mcx_stays_open_past_old_static_close_in_winter`. Full history: CLAUDE_HISTORY.md.
+- Invariant: every reader of `market_segments` that decides MCX's close time — including a transition/event-dispatch module, not only a pure "is it open" gate — must resolve through `resolve_dst_aware_sessions()`. A module that re-derives its own copy of `hours_end` from the YAML segment dict, even once, can silently drift from the DST-resolved value the rest of the system now uses.
+
+
+**Pre-open LTP pinning — last_price = prev_close until each row's own segment opens (2026-10-22, commit `0538f0a7`).** Broker connectivity (08:00–23:31 IST) is wider than segment trading, so pre-open LTP could move a row before its local book opened. Real open times: NSE 09:15, MCX 09:00 ([backend_config.yaml](../../backend/config/backend_config.yaml); MCX/TRD/068/2026). The pin:
+- **Predicate and prewarm.** `is_segment_pending_open(exchange, now)` ([snapshot_gate.py](../../backend/api/helpers/snapshot_gate.py)) is fail-open. `prewarm_pending_open_segments()` awaits the special-sessions cache first.
+- **Pin.** Positions: `_resolve_pending_open_exchanges` and `_pin_pending_open_rows` ([positions.py](../../backend/api/routes/positions.py)), running after `apply_day_change_backstop`. Holdings: `_pin_pending_open_holdings` ([holdings.py](../../backend/api/routes/holdings.py)). Call sites: the perf poller in [background.py](../../backend/api/background.py) and the live-session NAV fallback in [auth.py](../../backend/api/routes/auth.py). Upstream prev_close comes from `daily_book.ltp` (`_override_stale_close_from_snapshot`, `_override_stale_close_for_holdings`).
+- **Pinned values.** `last_price = prev_close`; `unrealised = (prev_close − avg_price) × qty`; `pnl = realised + unrealised`; day change fields `= 0`; `price_source = 'pending_open'`. `nav.js:baseDayPnlForPosition` needs no change.
+- **Shared config.** `market_segments.commodity` open moved and was restored on 2026-10-22 (09:00 final). `_get_segments()` ([background.py](../../backend/api/background.py)) reads DB hours when the `exchange_clock` cache is warm. The frontend duplicate `MCX_OPEN_MIN` in [marketHours.js](../../frontend/src/lib/marketHours.js) must change in lockstep with the YAML.
+- **Invariant:** last_price never diverges from prev_close until the row's own exchange segment has genuinely opened. The 08:00 system window is NOT the trigger. Full history: CLAUDE_HISTORY.md.
+
+**Market-cycle event tokens — agents can trigger on a segment's open/close state (2026-10-22).** The per-segment flags reach grammar resolvers via `context["segment_flags"]` ([agent_engine.py](../../backend/api/algo/agent_engine.py#L3464)), `Context.segment_flags` ([agent_engine.py](../../backend/api/algo/agent_engine.py#L3002), [agent_evaluator.py](../../backend/api/algo/agent_evaluator.py#L248)) and the dry-run path ([routes/agents.py](../../backend/api/routes/agents.py#L537)). Tokens are defined in [agent_grammar.yaml](../../backend/config/grammars/agent_grammar.yaml#L369) and resolved in [grammar.py](../../backend/api/algo/grammar.py#L573).
+
+| Token | Value |
+|---|---|
+| `is_mcx_open`, `is_nse_open` | 1.0 while the segment's session is open, else 0.0 |
+| `minutes_since_{mcx,nse}_open` | Minutes since today's open; `None` while closed |
+| `minutes_until_{mcx,nse}_close` | Minutes to today's close; `None` while closed |
+| `minutes_until_{mcx,nse}_open` | `0` once open; `None` after today's close |
+| `is_past_holiday_refresh` | 1.0 after `holiday_refresh_time` (default 05:30 IST), else 0.0 |
+| `is_past_window_open` | 1.0 after today's 08:00 IST boundary, else 0.0 |
+
+- `is_past_window_open` uses `session_date_of(now) == now.date()` ([expiry_freeze.py](../../backend/api/algo/expiry_freeze.py)), so 00:00–07:59 counts as the prior session. Known mismatch: the YAML description says "0.0 during the closed overnight window", but 23:31–23:59 reads 1.0. The code is right; the description needs correcting.
+- `None`, never a coerced 0, when not applicable; the resolvers gate on the open flag. The 17:00 evening-holiday anchor ([agent_engine.py](../../backend/api/algo/agent_engine.py#L2464)) no longer requires `is_open`. `is_past_holiday_refresh` tests the clock only.
+- Existing agents: `market-preclose-mcx` was retired 2026-10-28, replaced by `market-preclose-mcx-v2` (`minutes_until_mcx_close <= 30`). Tests: [test_market_cycle_tokens.py](../../backend/tests/test_market_cycle_tokens.py), 32 tests. Full history: CLAUDE_HISTORY.md.
+- **Invariant:** a state-change trigger must treat a missing flag as unknown, never as closed or zero. An empty `segment_flags` (event-feed or hand-built `Context`) yields `None` for every token.
+
+

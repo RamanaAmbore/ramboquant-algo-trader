@@ -1,0 +1,428 @@
+# Frontend stores, Pulse, derivatives grids, payoff, currency
+
+Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
+
+**Cross-account aggregates must not freeze on single-account degradation (2026-09-29)** — Frontend totals use include-not-exclude aggregation: they sum every non-TOTAL row actually present, including stale accounts' substituted LKG values, and never freeze to a remembered scalar.
+- `fundsAggregate.js` (`sumMarginAvail`, `sumMarginTotal`, `sumLiveCashTotal`) returns `null` only when `fundRows` is null/empty; `PositionStrip.svelte` `fmtMoney()` renders `null → '—'`.
+- Invariant: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
+
+**Reactive safety (state_unsafe_mutation prevention)** — Never call `get(store)` directly inside `$derived(...)`. Always wrap in `untrack()` or use `safeRead(store)` from `frontend/src/lib/utils/safeRead.js`. For symbol data, use `liveSnap(sym)` from `symbolStore.svelte.js`. The `state_referenced_locally` compiler warning surfaces these at build time — do NOT suppress it globally; add per-line `svelte-ignore state_referenced_locally` with a one-line justification comment at each suppression site.
+
+**Module-level fetch caches must never cache a failure as a truthy empty result (2026-09-30, commit 85ca09f5)** — A "fetch once, cache forever" module variable must not memoize a failed fetch's `[]` as a valid answer.
+- Fix pattern: on a thrown exception leave the cache at `null` so the next caller retries; only a real response (including a genuinely empty one) is cached (`frontend/src/lib/data/templates.js:loadOrderTemplates()`).
+- Diagnosis hint: "works in fresh automated runs, fails in a persistent browser tab even after clearing cache" points at in-memory module state surviving soft navigation.
+- Invariant: a module-level "fetch once, cache forever" pattern must distinguish "fetch failed" from "fetch succeeded with nothing" — only the latter is a valid, cacheable answer.
+  Full incident history: CLAUDE_HISTORY.md.
+
+
+**Single arbitrated source per field (Pulse, 2026-10-20, commits `9a983ca5`, `8d6be90e`)** — When one
+row shows fields that must move together (`ltp`, `close`, `change_pct`, `day_pnl`), exactly one
+arbitrated primary source feeds each field. Any secondary channel (REST batch quote, raw broker OHLC,
+a bespoke copy of the apply logic) is fallback-only.
+
+| Field | Primary source | Fallback-only |
+|---|---|---|
+| Positions/Holdings `ltp` | SSE tick via `symbolStore` (`snap.ltp`) | REST batch quote (`liveQ.ltp`) |
+| Day P&L % denominator (`_prev_market_value`) | Backend `prev_close`, accumulated per leg in `_prevCloseSsot` / `_prevCloseHoldSsot` ([`pulseUnified.js:455`](../../frontend/src/lib/data/pulseUnified.js#L455), [`:567`](../../frontend/src/lib/data/pulseUnified.js#L567)) | `\|avg × qty\|` cost basis when no leg has a prior settlement ([`finalizeRows`, `pulseUnified.js:836-840`](../../frontend/src/lib/data/pulseUnified.js#L836)) |
+| Underlying-anchor row fields | `_applyQuoteFields(row, snap, q)` at [`pulseUnified.js:712`](../../frontend/src/lib/data/pulseUnified.js#L712) and [`:730`](../../frontend/src/lib/data/pulseUnified.js#L730), the same entry point real rows use | None. The bespoke `_applyUnderlyingQuoteFields` is deleted |
+
+`row.close` stays live-quote-sourced for bid/ask/depth display and is deliberately not the Day P&L %
+denominator. **Two columns are headed "Chg %"**: the left grid `change_pct` column
+([`pulseColumns.js:496`](../../frontend/src/lib/data/pulseColumns.js#L496)) is the raw symbol day-change
+(no qty, live-quote-sourced by design); the right-grid `day_pnl_pct` column
+([`pulseColumns.js:643`](../../frontend/src/lib/data/pulseColumns.js#L643)) is Day P&L ÷ prev market value,
+and it is the one this fix changes. Movers keep their own poller and are not consolidated. Spec:
+PULSE_SPEC §11.3.
+Cross-reference (2026-12-08): the store-level enforcement of this rule for `close`, `ltp` and
+`day_change`/`day_change_pct` is the next entry below. The write-arbitration underneath every publisher
+is now enforced in `symbolStore`, not only by the Pulse consumers. The left-grid `change_pct` now
+reads the store-derived `day_change_pct` first, with the batch quote as fallback
+([pulseUnified.js:233](../../frontend/src/lib/data/pulseUnified.js#L233), [:270](../../frontend/src/lib/data/pulseUnified.js#L270)),
+so "live-quote-sourced" above describes the fallback, not the primary source.
+
+**Single arbitrated value per field, enforced in `symbolStore` — `ltp` staleness ratchet closed, `close` priority-ordered, `day_change`/`day_change_pct` store-derived (2026-12-08)** —
+`symbolStore` exposes one value per field to every consumer, whichever publisher wrote last. Its write
+path is one pure function, `computeSymbolMerge()`, so the decision the tests exercise is the shipped one.
+- **Single decision point.** `computeSymbolMerge()` ([symbolStoreArbitration.js:269](../../frontend/src/lib/data/symbolStoreArbitration.js#L269))
+  is called from `_mergeSymbolWrite()` ([symbolStore.svelte.js:324](../../frontend/src/lib/data/symbolStore.svelte.js#L324), call at
+  [:332](../../frontend/src/lib/data/symbolStore.svelte.js#L332)). The store only applies the result (SvelteMap write, dirty-set,
+  tickBus, persist scheduling).
+- **`ltp` staleness ratchet closed.** The stored `ltp_ts` is gated through `effectiveStoredLtpTs()` ([symbolStoreArbitration.js:109](../../frontend/src/lib/data/symbolStoreArbitration.js#L109)).
+  A REST write (`ltp_ts: 0`) is rejected by the plain `incomingTs < storedTs` compare ([:300](../../frontend/src/lib/data/symbolStoreArbitration.js#L300)), except when
+  `isTimestampStale()` ([:182](../../frontend/src/lib/data/symbolStoreArbitration.js#L182)) says the stored WS stamp is older than `STALE_THRESHOLD_MS` (75s, [:168](../../frontend/src/lib/data/symbolStoreArbitration.js#L168),
+  [:305](../../frontend/src/lib/data/symbolStoreArbitration.js#L305)). A fresh WS tick still wins over a REST write. The 75s value matches `TICK_STALE_MS` in
+  [tickStaleness.svelte.js:52](../../frontend/src/lib/data/tickStaleness.svelte.js#L52); the two are pinned to the same literal by a test, not imported, because the tickStaleness module
+  is a `$state` module with DOM and toast dependencies. A reclaimed `ltp` keeps the old WS stamp, so later REST writes stay accepted until a WS tick re-stamps it.
+- **`close` is priority-ordered, not last-write-wins.** Each publisher tags its write with `closeSource`:
+  `position`/`holding` (3) > `pulse`/`watch` (2) > `mover` (1) ([CLOSE_SOURCE_PRIORITY](../../frontend/src/lib/data/symbolStoreArbitration.js#L199),
+  [closeSourcePriority](../../frontend/src/lib/data/symbolStoreArbitration.js#L211)). Tags are set at
+  [marketDataStores.svelte.js:145](../../frontend/src/lib/data/marketDataStores.svelte.js#L145) (position),
+  [:177](../../frontend/src/lib/data/marketDataStores.svelte.js#L177) (holding), [:224](../../frontend/src/lib/data/marketDataStores.svelte.js#L224) (watch),
+  [:285](../../frontend/src/lib/data/marketDataStores.svelte.js#L285) (pulse), [:306](../../frontend/src/lib/data/marketDataStores.svelte.js#L306) (mover).
+  `shouldAcceptCloseWrite()` ([symbolStoreArbitration.js:229](../../frontend/src/lib/data/symbolStoreArbitration.js#L229)) accepts a write only when its priority is `>=`
+  the stored one ([:308-310](../../frontend/src/lib/data/symbolStoreArbitration.js#L308)).
+  - **Session boundary, not a wall-clock window.** A stored `close` from before today's session boundary counts as unstamped, so the first write of the day always wins.
+    The plan proposed a 45-75s window; it was rejected because `close` is constant for the whole session and a short window would flip the value whenever a slower poller
+    missed its cadence (documented at [symbolStoreArbitration.js:49-57](../../frontend/src/lib/data/symbolStoreArbitration.js#L49)).
+  - **`skipCloseSymbols` is kept, not removed.** [publishPulseQuotes()](../../frontend/src/lib/data/marketDataStores.svelte.js#L255) still accepts it (opt-in, [:245-271](../../frontend/src/lib/data/marketDataStores.svelte.js#L245)).
+    The store-level rule now produces the same outcome on its own. Removing it is a consumer-facing change left for a later pass.
+- **`day_change`/`day_change_pct` are never accepted from a publisher.** Both are absent from `NUMERIC_FIELDS` ([symbolStoreArbitration.js:128](../../frontend/src/lib/data/symbolStoreArbitration.js#L128)),
+  so publisher values are dropped silently. `recomputeDayChange()` ([:247](../../frontend/src/lib/data/symbolStoreArbitration.js#L247)) is applied to the settled `ltp`/`close` pair
+  on every write ([:345-352](../../frontend/src/lib/data/symbolStoreArbitration.js#L345)) and on cold hydration ([symbolStore.svelte.js:210-220](../../frontend/src/lib/data/symbolStore.svelte.js#L210)).
+  Publishers still send these keys, which is harmless. The formula matches `underlyingQuoteUtils.js:buildUnderlyingQuoteUpdate`.
+- **Known gaps, open.** `price_source`/`is_animating` are still dropped by the field allowlist, so the `_propagateStaleAndSource` path in `pulseUnified.js` is inert
+  (rationale at [symbolStoreArbitration.js:137-154](../../frontend/src/lib/data/symbolStoreArbitration.js#L137)). `underlyingSpotStore.svelte.js` keeps its own `day_pct`/`prev_close` state
+  and does not route through `symbolStore`. `portfolioStore`'s `_liveHoldingsValue` still samples `getSnapshot().ltp` independently. These belong to the consumer-migration pass.
+- Invariant: a `symbolStore` consumer never reads a `day_change`/`day_change_pct` that was not derived from the `ltp`/`close` pair the store currently holds. A REST
+  `ltp` is never permanently locked out by a dead WS feed. A lower-priority `close` source never overwrites a fresher higher-priority one within the same session.
+- Tests: `frontend/src/lib/__tests__/data/symbolStoreArbitration.test.js` (interleaved property-style writes across all five publishers, the `ltp` staleness
+  reclaim, the `close` priority gate, publisher-supplied `day_change` having zero effect); `symbolStoreCloseSourceActivation.test.js`; `symbolStoreMergeWiring.test.js`
+  (the 75s literal pinned to `TICK_STALE_MS`); `frontend/e2e/payoff_chart_ltp_chg_consistency.spec.js` (Payoff LTP and Chg% never visibly disagree over a short window).
+
+
+**`marketOpenStore` — one shared market-open poll (2026-11)** —
+- `marketOpenStore` ([stores.js:1438-1444](../../frontend/src/lib/stores.js#L1438)) is one `readable` backed by
+  `createMarketOpenPoll()` ([marketHours.js:316](../../frontend/src/lib/marketHours.js#L316)). It replaces four independent
+  30s pollers, each calling `isNseOpen()`/`isMcxOpen()` and caching locally: `RefreshButton.svelte` ([:121](../../frontend/src/lib/RefreshButton.svelte#L121)),
+  `PositionStrip.svelte` ([:360](../../frontend/src/lib/PositionStrip.svelte#L360)), `OrderTicket.svelte` ([:2584](../../frontend/src/lib/order/OrderTicket.svelte#L2584))
+  and `SymbolPanel.svelte`'s Chain-tab resolution ([:2138](../../frontend/src/lib/SymbolPanel.svelte#L2138)).
+- It is wired through `visibleInterval` ([stores.js:1434-1436](../../frontend/src/lib/stores.js#L1434)), not a bare
+  `setInterval`. Per the `stores.js` comment, that keeps pause-while-hidden, immediate refire on return and the
+  hibernation subscriber. `visibleInterval` returns a teardown function, which `clearIntervalFn` invokes.
+- Consolidation test: `frontend/src/lib/__tests__/marketOpenStoreConsolidation.test.js`.
+
+**`baselineGapDayPnlSubstitute` — OPEN RISK, needs an operator decision (2026-11-28)** —
+- `baselineGapDayPnlSubstitute(p)` ([nav.js:119-121](../../frontend/src/lib/data/nav.js#L119)) returns the row's own
+  lifetime `pnl` for a `baseline_stale` row. `baseDayPnlForPosition` returns it ([:160](../../frontend/src/lib/data/nav.js#L160)),
+  so every aggregate built on it inherits the value. The backend mirror is `pnl_math.baseline_gap_day_pnl_substitute`.
+  A hard 0 was rejected earlier, because it hid a real loss from `loss-positions-total`.
+- **OPEN RISK — flagged, not approved.** The substitute shows a full LIFETIME P&L figure as Day P&L. It is only a fair
+  proxy for today's move when prior-day gains are small. Per the 2026-11-28 audit, most display surfaces (NavStrip,
+  derivatives Legs grid, PerformancePage, TOTAL rows) show this figure with no staleness marker. Only the MarketPulse
+  Day P&L column renders "—" for `baseline_stale` rows ([pulseColumns.js:718](../../frontend/src/lib/data/pulseColumns.js#L718)).
+- Needs an operator decision: keep lifetime P&L as the displayed Day P&L with a marker on every surface, render "—"
+  as MarketPulse does, or choose another tradeoff. Do not treat the current behaviour as settled.
+
+**CSS colour tokens — row stripe and amber alphas, consolidated (2026-11; commit `7e61fe64d`)** —
+- `--grid-row-alt-bg` ([app.css:647](../../frontend/src/app.css#L647)) is the single canonical row-stripe token.
+  `--row-tint-odd-bg` ([:656](../../frontend/src/app.css#L656)) and the ag-Grid `--ag-odd-row-background-color`
+  ([:1643](../../frontend/src/app.css#L1643)) alias it. `--grid-row-alt-bg-strong` ([:655](../../frontend/src/app.css#L655)) is a
+  deliberate α0.55 variant for pills, not drift.
+- `--algo-amber-18`, `-22` and `-55` ([app.css:88-90](../../frontend/src/app.css#L88)) are pure aliases of existing amber
+  tokens, so they resolve to the exact prior literal values. `--algo-amber-70`, `-85` and `-90` ([:91-93](../../frontend/src/app.css#L91))
+  are new names for alphas that previously had no token. The 2026-11-28 audit reports no visible colour change.
+- Use these tokens. Do not reintroduce the literal rgba values.
+
+**Chain ITM wash spans the strike column; basket-leg pill contrast (2026-10-23; commit `a0e2e3e0`)**
+— Cosmetic. The ITM call and put background wash stopped at the CE/PE cell boundary. It now extends
+into the shared strike column: ITM calls spread right toward centre, ITM puts spread left toward
+centre. The Chain-tab basket-leg pill in `SymbolPanel.svelte` moves from the faint rest-state alpha
+(-14) to the existing -22 emphasis tier. No new colour is introduced.
+
+**Chain ITM wash hue swapped — CE orange, PE green (2026-10-25, commit `14e64d68`)** — A deliberate operator reversal of the
+2026-09-30 header-aligned wash: ITM calls wash `--algo-orange`, ITM puts wash `--algo-green`
+(`.chain-row-itm-call .chain-td-ce`, `.chain-row-itm-put .chain-td-pe`, [OptionChainTab.svelte](../../frontend/src/lib/order/OptionChainTab.svelte)).
+The ATM row marker is an inset `box-shadow`, not a border, and `.chain-row-active.chain-row-atm` carries both edges.
+Do not revert the hue without a new explicit operator instruction.
+Full history: CLAUDE_HISTORY.md.
+
+**Mobile page header never wraps; footer top-aligns; status pills stay whole (2026-10-23)** — On the algo shell
+([`+layout.svelte`](<../../frontend/src/routes/(algo)/+layout.svelte>)), `.page-header` is `flex-wrap: nowrap` ([+layout.svelte:2315](<../../frontend/src/routes/(algo)/+layout.svelte#L2315>))
+so only `.ats-root` shrinks and scrolls; `.algo-footer` is `align-items: flex-start` at ≤640px ([+layout.svelte:2461](<../../frontend/src/routes/(algo)/+layout.svelte#L2461>));
+`OrderCard`'s `.algo-status-pill` is `flex-shrink-0` ([OrderCard.svelte:229](../../frontend/src/lib/order/OrderCard.svelte#L229));
+the status-chip row scrolls ([OrderBook.svelte:1104-1114](../../frontend/src/lib/OrderBook.svelte#L1104)).
+Invariant: header overflow is absorbed by a shrinking child (AlgoTimestamp's scroll), never by wrapping the row. Button groups are always pinned and visible.
+Full history: CLAUDE_HISTORY.md.
+
+
+**Frontend SWR extension — Orders grid, LogPanel tabs and Derivatives strategy/spot survive reload (2026-11-19)** — Stale-while-revalidate for surfaces that blanked on reload, chosen by fetch shape. `ordersStore` ([marketDataStores.svelte.js:639](../../frontend/src/lib/data/marketDataStores.svelte.js#L639)) is a `createDataStore` singleton whose fetcher throws on a broker-leg failure; its "no data yet" gate is `value == null && !error && !meta.fetchFailed` ([OrderBook.svelte:122](../../frontend/src/lib/OrderBook.svelte#L122)), not `loading`. LogPanel tabs use `cachedRead`/`cachedWrite` ([persistentCache.js](../../frontend/src/lib/data/persistentCache.js)) per mode or scope; the mode-switch wipe effect needed a `_hydratedForMode` one-shot guard ([LogPanel.svelte:394](../../frontend/src/lib/LogPanel.svelte#L394)) so the hydrated mode's first run skips only the stale-rows clear, not its routing branches. The derivatives strategy cache and `underlyingSpotStore` Tier-2 persist per root; hydration runs in `loadUnderlyingSpots()` ([underlyingSpotStore.svelte.js:108](../../frontend/src/lib/data/underlyingSpotStore.svelte.js#L108)).
+Invariant: a store read from inside a `$derived` stays a pure read. Tier-2 hydration, or any other `$state` write, belongs in the effect or onMount that calls it, never inside the read function.
+Full history: CLAUDE_HISTORY.md.
+
+**Frontend request-generation guard against out-of-order fetches (2026-09-28, commit aae9fd03)** — `createDataStore` in `frontend/src/lib/data/dataStore.svelte.js` now carries a generation/request-ID on every fetch and discards responses from older generations. A slower older fetch could previously clobber a faster newer one's result, leaving stale data displayed as current. Invariant: response consumer always rejects any payload with gen_id < current_gen_id before applying to store state.
+
+
+**Position state badge system (2026-10-16)** — `positionStateBadge(row)` ([positionStateBadge.js](../../frontend/src/lib/data/positionStateBadge.js)) is the St-column SSOT on MarketPulse Positions and the derivatives Legs grid; priority is auto-paired > orphan. The Legs data pipeline (`expiryPnl.js:buildPositionRowFromBroker()`) must pass `has_gtt`, `pair_group_key` and `is_orphan` through, since a field whitelist once blanked the glyph. `pairGroupSort.js` keys on `${account}|${pair_group_key}`. The two auto-pairing algorithms (`_auto_pair_positions` vs `_classify_mcx_group`) are separate decisions.
+Invariant, still in force for chase: it does not consult `pair_group_key` for any execution decision. `AlgoOrder.parent_order_id` remains the only order-level pairing signal execution paths read.
+Full history (includes the removed manual-pin feature): CLAUDE_HISTORY.md.
+
+**Draft positions — long-press selection, OrderBook/LogPanel relabel, per-underlying payoff toggle (2026-10-21)** — Draft
+rows behave as real positions except for margin, chase, and close (the "bracket" exclusion named in the original 2026-10-21 fix and in PULSE_SPEC.md §4.4.1 is stale — the Bracket feature no longer exists as of the T3.1 removal, flagged not fixed in the spec). Bulk clear is entered from a draft row's long-press or
+right-click gesture (`longPress.js`); drafts show a `DRAFT` pill in OrderBook and LogPanel
+(`isDraftOrderRow()`, [draftOrderRow.js](../../frontend/src/lib/data/draftOrderRow.js)). The per-underlying `DRAFT ON` / `DRAFT OFF` payoff toggle is gated in one
+place: `_isLegEnabled` calls `isDraftLegIncluded()` ([derivativesMath.js](../../frontend/src/lib/data/derivativesMath.js)). Spec: [PULSE_SPEC.md](../../docs/specs/PULSE_SPEC.md) §4.4.1.
+Invariant: a draft row is never counted in an order-status chip. The payoff toggle narrows only `source === 'draft'` legs, and only through `_isLegEnabled`. It never hides the Legs or Positions grid row, so Clear stays reachable regardless of toggle state.
+Full history: CLAUDE_HISTORY.md.
+
+**Draft sweep at market open, and the unified draft gesture (2026-10-22)** — `_sweep_stale_drafts()` ([background.py](../../backend/api/background.py)) auto-clears a draft that survives past the next trading-day 08:00 IST boundary, through the same guard the Clear button uses (`orders.py:_draft_delete_by_id`). Draft gestures open the unified [SymbolContextMenu.svelte](../../frontend/src/lib/SymbolContextMenu.svelte); "Select for clear" is the only path into selection mode.
+Invariant: a draft row's gesture opens the one unified menu, like every other row. Selection for clear is reached only through that menu's item, never through a bare gesture.
+Full history: CLAUDE_HISTORY.md.
+
+**Auto-pairing is CE/PE-aware, and the Positions grid is per-account (2026-10-17)** — The lot-waterfall key is
+`(account, root_symbol, option_type)` in `_auto_pair_positions()` ([positions.py](../../backend/api/routes/positions.py)) and
+`splitPairedLots()` ([lotPairSplit.js](../../frontend/src/lib/data/lotPairSplit.js)). `option_type` comes from a digit-anchored regex
+(`_option_type()` / `_optTypeFallback()`), so equity tickers ending in CE or PE are never read as options. MarketPulse keys rows by
+`(account, symbol)` via `mergePositionRows()` ([pulseUnified.js](../../frontend/src/lib/data/pulseUnified.js)). Spec: [PULSE_SPEC.md](../../docs/specs/PULSE_SPEC.md) §14.
+Full history: CLAUDE_HISTORY.md.
+
+**Underlying-block-order preservation in grid sort composition (2026-10-17)** — MarketPulse (`_pairGroupPostSort`) and
+PerformancePage ([perf/+page.svelte](../../frontend/src/routes/(algo)/admin/perf/+page.svelte)) compute underlying-block anchors first and apply the account/pair sort only within each block; `pairGroupSort.js` orphans are account-scoped.
+Invariant: never let an account/pair sort run before a block-anchor computation reads the result — composition order is critical to preserve cross-option grouping.
+Full history: CLAUDE_HISTORY.md.
+
+**Hand-rolled-grid column sort SSOT — `columnSort.js` / `columnSort.svelte.js` (2026-11)** — `cycleSortState` and
+`applyColumnSort` ([columnSort.js](../../frontend/src/lib/data/columnSort.js)) are the reusable sort SSOT for any hand-rolled grid, sharing ag-Grid's `SORT_CYCLE` (`algoGridUtils.js`). On the derivatives Legs grid the column sort replaces the pair-group call at the same structural point inside `composeDisplayedCandidates()` ([candidateRowComposition.js](../../frontend/src/lib/data/candidateRowComposition.js)), and the drafts-last reshuffle still runs after it. Leg accessors read the same pure helpers as the rendered cells (`derivativesMath.js` `legLiveLtp` / `legChgPct` / `legCost`; `lotsForRow.js` `legLotsValue`). Checkbox, St and EV columns are unsortable; Exp Close headers are inert.
+Invariant: an account/pair-group sort composition's "no explicit sort" path must stay byte-identical to its pre-column-sort behaviour; a new explicit sort mode only ever REPLACES the default clustering call at the same structural point, never wraps or reorders around it.
+Full history: CLAUDE_HISTORY.md.
+
+**Derivatives Legs view is a three-mode dropdown (2026-11-18, commit `efe3dd67`)** — Legs (the default: grouped by account, no CE/PE pairing), Paired (the old CE/PE auto-pairing) and Exp Close. Legs uses `sortRowsByAccountOnly()` ([pairGroupSort.js:199](../../frontend/src/lib/data/pairGroupSort.js#L199)), selected inside `composeDisplayedCandidates()` ([candidateRowComposition.js:49](../../frontend/src/lib/data/candidateRowComposition.js#L49)). The underlying-anchor row guard tests `legsTab === 'expiry'`.
+Invariant: each mode's no-explicit-sort path is a pure grouping choice. An active column sort still overrides it at the same structural point.
+Full history: CLAUDE_HISTORY.md.
+
+**Derivatives Legs grid — St column hidden on the unpaired Legs view; Greeks and Risk as CSS grids (2026-11-18)** — St
+(pairing state) is hidden on `legsTab === 'legs'`: each row type guards its St cell with `{#if legsTab !== 'legs'}`
+([`+page.svelte:5731`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5731>), [`:5924`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5924>),
+[`:6077`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L6077>), [`CandidateLegRow.svelte:378`](<../../frontend/src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte#L378>)).
+`class:cand-grid-no-state` ([`+page.svelte:5690`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5690>)) selects the track list
+`.cand-grid.cand-grid-no-state` ([`+page.svelte:7945`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7945>)), which drops the 28px St track.
+Greeks (`.opt-kv-greeks`, [`+page.svelte:7105`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7105>)) and Risk (`.opt-kv-risk`,
+[`+page.svelte:7170`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7170>), `.kv-pair` `display: contents` at [`:7199`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7199>)) are CSS grids. Test: `derivatives_legs_paired_expclose_dropdown.spec.js` (track count).
+Invariant: a `.cand-grid` row-type template must emit exactly one DOM child per grid track. Adding or
+removing a column, such as St, requires updating every row type's markup and its matching
+`grid-template-columns` block in lockstep. A guard added to one row type alone silently mis-aligns the
+grid.
+Full history: CLAUDE_HISTORY.md.
+
+**Derivatives Legs dropdown narrowed; Greeks header decoration; Risk & EV responsive (2026-11-19)** — `.cand-view-select`
+is narrower. Greeks headers take the `--grid-header-*` decoration, scoped to `.opt-kv-greeks`. Risk & EV is a 4-track grid
+below 1180px and a 6-track grid above it, with a six-cell header row; the `.kv-pair` markup is unchanged.
+Invariant: the Risk & EV header's visible cell count and the grid's actual track count are driven by the identical `@media (min-width: 1180px)` query, so they can never disagree.
+Tests: `frontend/e2e/derivatives_greeks_risk_restructure.spec.js`, `frontend/e2e/alignment_overflow_audit.spec.js`.
+Full history: CLAUDE_HISTORY.md.
+
+
+**6D-audit fix batch — payoff-clip, pnl-sync, auth-gating (2026-12-02)** — Five fixes shipped from a full-codebase `/6d-audit` pass, alongside the theoretical-Day-P&L redesign above.
+- **Payoff-clip spot anchor, tz-sort crash, account-scope leak** (`backend/api/algo/payoff_clip.py`, `routes/derivatives.py`). The multi-account payoff-clip video generator (`129591390`) had: (1) a last-write-wins spot anchor across accounts' FUT legs (now resolved via the shared `resolve_mcx_option_underlying_future`, with a deterministic front-month tie-break fallback); (2) a guaranteed `TypeError` sorting mixed tz-naive/tz-aware timestamps whenever both tradebook-event and AlgoOrder-fill data existed for the same day (now normalized via `_coerce_aware_ist()`, which interprets a naive datetime as IST wall-clock, never UTC); (3) an account-scope leak via masked-account collisions — `BrokerPnlHistory.account` filtering by a masked string is only safe for a REGISTERED account (`utils.is_account_registered()`, new), since an unregistered account's mask isn't provably unique. `_resolve_accounts_scope()`'s sibling bug (a masked-form collision resolving to "whichever roster entry iterates first") now fails the whole request closed (403) rather than guessing.
+- **PNL-sync incremental marker + Dhan off-by-one** (`scripts/dhan_pnl_sync.py`, `scripts/kite_console_pnl_sync.py`). Both scripts run as fresh subprocesses and never called `reload_cache()`, so a marker written by a previous day's run was invisible — Dhan re-pulled its entire history from 2026-04-01 every day, and Kite's real browser login ran daily instead of only after an expiry. Fixed: both call `reload_cache()` before reading the marker. Separately, Dhan marked "synced through today" before that day's trades happened, permanently skipping them — now marks through `end - 1 day`.
+- **Trader-scope leak of firm-wide theoretical P&L** (`backend/api/routes/positions_helpers.py:_apply_trader_scope`) — nulled out (the old firm-wide aggregate field is unscoped by nature; the NEW per-row field above needs no separate masking, since an out-of-scope account's rows are already filtered before this point).
+- **PageRecorder + Payoff download button — visible-but-disabled for unauthenticated, not hidden** (operator decision). `GridDownloadButton.svelte` gained an additive `disabled` prop; visibility is now `onClick != null || disabled`, so a logged-out/demo-mode visitor sees a greyed control with a "Sign in to ..." tooltip instead of nothing. Threaded through `CardControls`/`CardHeader` as `downloadDisabled`. `PageRecorder.svelte` gained its own `authStore` subscription (same pattern as `NavCard.svelte`'s `isLoggedIn`). On a desktop/laptop browser narrowed below 640px, the record button is icon-only (text labels hidden via CSS), never fully hidden. Safari/macOS: `pageRecorder.js:_displayErrorMessage()` gained a `NotFoundError` branch hinting at System Settings → Privacy & Security → Screen Recording (not Safari-specific — reacts to the real error shape).
+- **Correction (2026-12-03): the control IS fully hidden on real mobile phones, by design — the "never fully hidden" line above only holds for a narrowed desktop window.** `PageRecorder.svelte` wraps the whole control in `{#if browser && isRecordingSupported(navigator, window)}` with no `{:else}` (see the header comment there). `isRecordingSupported()` (`pageRecorder.js`) requires `navigator.mediaDevices.getDisplayMedia`, which iOS Safari and Android Chrome/WebView do not expose to web pages at all — confirmed a hard OS/browser platform limitation (same restriction Zoom's own web SDK hits; their mobile apps use iOS ReplayKit / Android MediaProjection, both native-app-only APIs unavailable to a website). No web-app code change can add real screen capture on a phone. Operator decision (2026-12-03): accept the limitation — mobile stays recording-unavailable, confirmed by `e2e/page_recorder_control.spec.js`'s existing "hidden entirely when getDisplayMedia is unsupported" assertion.
+- **NavCardBreakdown reopen-freeze + derivatives grid regressions.** `NavCardBreakdown.svelte`'s row-update `$effect` read `rows`/`total` only AFTER an early-return guard — any run where the guard tripped (every time the popup closes) left the effect with zero tracked dependencies, so it never ran again for the rest of the session; fixed by reading both values unconditionally before the guard. `.cand-grid`'s numeric columns (`12d059824`) now use `minmax(max-content, 1fr)` instead of a bare px floor, matching `.byund-grid`'s own convention. `CandidateLegRow.svelte`'s closed-row opacity (`27f88c31c`) no longer dims the sticky pinned cells, which reopened the 2026-11-28 pinned-column bleed-through fix.
+- Invariant (payoff-clip): a masked account string is only safe as a filter key when it is provably unique — i.e., the account is registered via `register_accounts()`. An unregistered account's mask must never be used to scope a query against another table.
+  Tests: `test_payoff_clip.py` (44→54), `test_dhan_pnl_sync.py`, `test_kite_console_pnl_sync.py`, `test_positions_helpers.py`, `page_recorder_payoff_auth_gating.spec.js`, `nav_card_breakdown_popup.spec.js`, `derivatives_legs_snapshot_scroll_width_consistency.spec.js`.
+
+**Payoff-clip chart parity with the live Payoff chart — legend, breakeven markers, single-transition-leg overlay, colour fix (2026-12-03)** — Six additive items bringing each rendered frame closer to `OptionsPayoff.svelte`, scoped by the operator to explicitly EXCLUDE any "today curve" / historical-implied-vol work (still a separate, deferred design decision — the module's own "No fabricated historical volatility" design principle is untouched).
+- **Legend.** `_build_frame_figure()` now draws a legend; the expiry curve carries `label="Exp P&L"` — the exact text the live chart's own legend uses for that curve. A "Breakeven"/"Spot" entry appears only when that marker is actually drawn for the frame (mirrors the live chart's own rule that the legend never advertises a marker it isn't showing).
+- **Breakeven markers.** `_compute_breakevens(curve)` ([payoff_clip.py](../../backend/api/algo/payoff_clip.py)) is a pure function mirroring `OptionsPayoff.svelte`'s `adjustedBreakevens` derivation exactly — linear interpolation between the two curve points bracketing a zero-crossing, never snapped to the nearest grid point, with exact-zero-grid-point duplicates deduped. Drawn amber (`#fbbf24`) dashed with a ₹-labelled price, same literal colours the live chart uses for its own breakeven vertical.
+- **Position overlay shows only the ONE leg that caused each frame — never the full held book.** Corrected mid-build from an initial "show every held leg" misreading: each transition frame exists because of one real trade/settlement/devolvement on one symbol, so the overlay must show just that leg. `TimelineFrame` gained `changed_legs: list[dict]` ([payoff_clip.py](../../backend/api/algo/payoff_clip.py)), populated by diffing consecutive snapshots via `_changed_leg_keys()` — the same per-key test `_legs_changed()` already used, now returning every changed key instead of collapsing to a bool. Computed at both `_build_history_frames()`'s per-day loop and `reconstruct_position_timeline()`'s "today" extension step. Always `[]` for the 'seed' frame (a starting snapshot, not a transition). `render_frame_curve(legs, changed_legs=...)` masks `changed_legs` via `_build_transition_rows()` (account masked via `mask_account()` before anything reaches `_build_frame_figure()`) into a `transition_legs` payload key, defensively capped at `MAX_TRANSITION_LEGS=4` with a "+N more" row for the rare multi-symbol-same-day case — the curve itself is UNAFFECTED, always built from the frame's full `legs` (the combined book), never narrowed to just what changed. Drawn as plain `fig.text()` lines in a fixed bottom band (`_OVERLAY_BAND`, sized for the worst case so the plot area never jitters frame-to-frame), not an `ax.table()`.
+- **Zero-P&L line** — re-verified, now the live chart's own literal `rgba(255,255,255,0.25)` solid (was an approximated grey dashed).
+- **Colour/style polish** — pulled from `OptionsPayoff.svelte`'s own literals, never guessed: expiry curve `#7dd3fc` dashed (was `#38bdf8` solid), muted axis labels `#7e97b8`.
+- **Spot marker — real fix, not just polish.** Changed from amber dotted to cyan `#22d3ee` solid, matching the live chart's own spot line exactly. The old amber/dotted spot marker was the SAME colour as the breakeven marker — the two were visually indistinguishable on a rendered frame.
+- Invariant: the payoff-clip's position overlay shows exactly the leg(s) that caused a given frame's transition, never the full currently-held book; the payoff curve itself always reflects the full combined book regardless. `changed_legs`/`transition_legs` masking follows the same `mask_account()`-before-render guarantee the rest of this module already gives every other account-bearing value.
+  Tests: `test_payoff_clip.py` (54→82): `TestChangedLegsTransitionDiff`, `TestComputeBreakevens`, `TestBuildTransitionRows`, `TestRenderFrameCurveTransitionWiring`, `TestFrameFigureLegendAndMarkers`, `TestTransitionOverlayRendering`.
+
+
+**Payoff chart Holdings and Draft toggles relocated to the canvas's top-right corner (2026-12-06; iteration 3)** —
+Holdings (`.legend-toggle`) moved out of the bottom `.payoff-legend` row. Draft (`.payoff-draft-toggle`) moved out of the derivatives CardHeader `right()` snippet. Both now render inside a `.payoff-toggle-stack` ([OptionsPayoff.svelte:1357](../../frontend/src/lib/OptionsPayoff.svelte#L1357), CSS at [:2753](../../frontend/src/lib/OptionsPayoff.svelte#L2753)). The stack is absolutely positioned `top: 0.5rem; right: 0.6rem` inside `.payoff-svg-stack`, mirroring the top-left `.payoff-stats` overlay. Holdings sits on row one and Draft on row two.
+- Gating, click handlers and `draftToggleTitle` are unchanged. Props still come from `+page.svelte` ([derivatives/+page.svelte:6195](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L6195>)).
+- The conditional `.payoff-reset` zoom pill moved from its old `right: 2.3rem` reservation to `top: 3.4rem; right: 0.6rem`, so it sits beneath the stack ([OptionsPayoff.svelte:2653](../../frontend/src/lib/OptionsPayoff.svelte#L2653)).
+- Invariant: the two toggles render only in the canvas corner. The bottom legend keeps its Today, Day, Exp P&L, Breakeven and Spot chips, and no toggle overlaps the zoom pill.
+- Tests: `frontend/e2e/derivatives_payoff_toggle_relocation.spec.js`.
+
+**Payoff chart Exp P&L basis (C1, 2026-09)** — The Exp P&L value shown on the Payoff chart next to the expiry marker is priced at `payoffSpot` (anchor-contract basis), not `liveSpot`, so the number and the marker agree. The Legs-grid TOTAL row keeps reading `liveSpot` (`_legsExpPnlTotal`) by design. NSE underlyings tick live via the Tier-1b fallback. **Future work MUST NOT revert this to liveSpot** — the visual disagreement between marker and number (if it were to happen) is a user-facing defect. Invariant: chart value = marker position visually, always. Full history: CLAUDE_HISTORY.md.
+
+**Dart-vs-number second computation, fixed (2026-10-23).** A local per-leg Exp P&L sum (`_chartExpPnlAtSpot`) diverged from the backend curve for multi-month MCX baskets, calendar spreads and futures legs, and is deleted. `OptionsPayoff.svelte` now renders `fmtMoney(curveAtSpot.expiry_value)`, the same value that draws the dart. Test: `frontend/e2e/derivatives_payoff_dart_number_parity.spec.js`. Chart value = marker position, always, now enforced structurally (one value, one reader). Full history: CLAUDE_HISTORY.md.
+
+**Exp P&L session-boundary fix (2026-09-27, commit 8b47be7b)** — `isExpiredHeldContract()` in [expiryPnl.js](../../frontend/src/lib/data/expiryPnl.js) compares a held F&O leg's expiry against `tradingSessionDateIST()` (08:00 IST boundary), not `todayIST()`, so every Exp P&L consumer stays theoretical mark-to-spot through the overnight window.
+Invariant: Exp P&L session boundary is always derived from the trading-session-date convention, matching `_SESSION_ANCHOR_CUTOFF_TS_SQL` and the Day P&L / nav rules elsewhere in CLAUDE.md. Full history: CLAUDE_HISTORY.md.
+
+**Derivatives frontend parity (2026-10-23; commits `79c0ca77`, `7111bbe1`, `33b66acf`).** Three views that disagreed with the backend rule were aligned: expired-leg checks in [pageLoad.js](../../frontend/src/lib/derivatives/pageLoad.js) use `tradingSessionDateIST()` (08:00 boundary); `rollupByUnderlying` and `perRootReduce` in [derivativesMath.js](../../frontend/src/lib/data/derivativesMath.js) use `isFOSymbol()`, so equity tickers ending in CE or PE are not read as options; and TDAY-at-spot anchors to the backend curve via `resolveAnchorPollSpot()` ([pageLoad.js:251](../../frontend/src/lib/derivatives/pageLoad.js#L251)), keyed on contract month. Full history: CLAUDE_HISTORY.md.
+- Invariant: the derivatives views agree on one session boundary, one F&O classifier, and one anchor contract.
+
+
+**Navbar currency selector — INR default, USD switchable; scoped MVP (2026-12-09)** — A navbar
+dropdown in the `(algo)` route group converts money figures on the highest-visibility surfaces.
+It is display-only: no trading, sizing, alert or order path reads a converted value.
+- **Rate source.** `get_fx_rates()` ([fx_rates.py:273](../../backend/shared/helpers/fx_rates.py#L273))
+  fetches `https://api.exchangerate-api.com/v4/latest/INR`. The table is INR-based, so converting
+  FROM INR MULTIPLIES by the rate (`rates.USD = 0.0108` means 1 INR = 0.0108 USD).
+- **Cache, three steps.** (1) In-process, 24 h (`_TTL_FRESH`, [fx_rates.py:85](../../backend/shared/helpers/fx_rates.py#L85)).
+  (2) A DB row, settings key `fx_rates.cache` ([fx_rates.py:89](../../backend/shared/helpers/fx_rates.py#L89)),
+  written on each successful fetch and read when a cold fetch fails. (3) A cold or failed fetch falls
+  back to a cache younger than 7 days (`_TTL_STALE_MAX`, [fx_rates.py:86](../../backend/shared/helpers/fx_rates.py#L86)).
+  Older, or no cache at all: `rates: null`, `stale: true`. A rate is never fabricated.
+  An `asyncio.Lock` de-dupes concurrent cold fetches. A failed fetch opens a 10-minute retry-after
+  window (`_RETRY_AFTER_FAILURE`, [fx_rates.py:87](../../backend/shared/helpers/fx_rates.py#L87)), so an outage
+  does not make every call pay the full timeout.
+- **Settings-prefix fix.** `fx_rates.cache` is not a seeded operator setting. Without an exemption,
+  `_prune_retired_keys()` deletes it on every restart. It is listed in `_OWNED_OUTSIDE_SEEDS_PREFIXES`
+  ([settings.py:841](../../backend/shared/helpers/settings.py#L841), comment at [:858](../../backend/shared/helpers/settings.py#L858)).
+  Any non-seeded settings key that code writes must be added there too.
+- **Route.** `GET /api/meta/fx-rates` (`MetaController`, [meta.py:26](../../backend/api/routes/meta.py#L26))
+  returns `{base: "INR", rates, as_of, stale}`. It is public, with no auth; this app has no global
+  auth middleware, the same precedent as the public firm-NAV route. It always returns HTTP 200.
+  Unavailability is `rates: null, stale: true`, never a 500.
+- **Frontend store.** `currencyStore` ([currencyStore.svelte.js:157](../../frontend/src/lib/data/currencyStore.svelte.js#L157),
+  factory at [:66](../../frontend/src/lib/data/currencyStore.svelte.js#L66), `setCountry` at [:122](../../frontend/src/lib/data/currencyStore.svelte.js#L122))
+  is a Svelte 5 runes singleton shaped like `chartStore.svelte.js`. It persists `country` (default
+  `"IN"`), loads rates once via `currencyStore.init()` ([+layout.svelte:1136](<../../frontend/src/routes/(algo)/+layout.svelte#L1136>)),
+  and refreshes every 24 h through `visibleInterval` (pause-while-hidden, [:152](../../frontend/src/lib/data/currencyStore.svelte.js#L152)).
+  It exposes `version`, which bumps on a country switch.
+- **Pure logic split out of the store.** `COUNTRY_CURRENCY` ([currencyMath.js:35](../../frontend/src/lib/data/currencyMath.js#L35))
+  and `convertFromInrPure` ([:81](../../frontend/src/lib/data/currencyMath.js#L81)) live in `currencyMath.js`,
+  not the runes file. The Vitest config has no Svelte-runes compiler plugin, so a `.svelte.js` file
+  cannot be unit-tested directly. Future `.svelte.js` stores that need unit tests should follow this
+  split: pure logic in a plain `.js`, with a thin runes wrapper.
+- **Formatters, kept out of `format.js`.** `moneyFmt` ([moneyFmt.js:51](../../frontend/src/lib/data/moneyFmt.js#L51)),
+  `moneyCompact` ([:73](../../frontend/src/lib/data/moneyFmt.js#L73)) and `moneyFmtGrid` ([:99](../../frontend/src/lib/data/moneyFmt.js#L99))
+  wrap the existing `aggFmt`/`aggCompact` rules on the converted magnitude. They reuse those rules,
+  not reimplement them. `format.js` is untouched on purpose: its `aggCompact` and `pctFmt` also format
+  Volume, OI and percentages, which must never convert. A null or unresolvable rate renders the raw
+  ₹ value with a trailing `*` marker.
+- **Deliberate visible change: symbols always show.** Migrated money cells now show a currency symbol
+  even in the default INR state. Before this, they showed bare numbers. This is intentional, since a
+  selector is pointless if the unit is ambiguous, but every operator sees it on first load.
+- **ag-Grid refresh.** `valueFormatter` does not re-run when the store changes. Migrated grids refresh
+  through an `$effect` on `currencyStore.version` that calls `refreshCells({force: true})`
+  ([PerformancePage.svelte:254](../../frontend/src/lib/PerformancePage.svelte#L254), [:259](../../frontend/src/lib/PerformancePage.svelte#L259) (the effect body is `untrack()`-wrapped since 2026-12-14, so `currencyStore.version` is its only tracked dependency; see the 2026-12-14 money-SSOT entry below)).
+  `MarketPulse.svelte` aliases `moneyFmtGrid` as `aggFmtGrid` ([:99](../../frontend/src/lib/MarketPulse.svelte#L99)).
+- **MVP migration scope.** NavStrip P/M/H pills (`PositionStrip.svelte`, [:11](../../frontend/src/lib/PositionStrip.svelte#L11),
+  [:742-756](../../frontend/src/lib/PositionStrip.svelte#L742)). MarketPulse Positions and Holdings grid money
+  columns: `mkRightColDefs`, `mkPosSummaryCols`, `mkHoldSummaryCols`, `mkThetaCol` and the money
+  columns of `mkFundsCols`. PerformancePage money columns.
+  Deliberately NOT migrated, even in those files: `mkExpPnlCol`, `mkExtrinsicCol` and `mkCaptPctCol`
+  in `pulseColumns.js` (each hardcodes its own `aggCompact`), and every Volume/OI column. Percentage
+  columns are unchanged by design.
+- **Deferred, still ₹ regardless of the selector.** `OptionsPayoff.svelte` local `fmtMoney`/`fmtSpot`;
+  `NavBreakdown.svelte`; order-ticket surfaces; the six duplicate `_fmtInr` functions (`NavTab.svelte`,
+  both `strategies` route files, `admin/history`, investor portal); chart tooltips (`EquityCurve.svelte`,
+  `MultiPriceChart.svelte`); the inline `₹` literal in `LogPanel.svelte`; `derivativesMath.js` OTM-distance
+  strings; and the three `pulseColumns.js` columns above. This list is the backlog for the next round.
+- **Permanent limitation (operator-accepted).** Every backend-generated string (alerts, logs, activity
+  lines, AI commentary; about 422 occurrences) bakes in ₹ at generation time. No frontend toggle reaches
+  them. The public site and the investor portal have no shared layout with the `(algo)` navbar, so they
+  get neither the selector nor the conversion.
+  Pointers: desktop trigger [+layout.svelte:1522](<../../frontend/src/routes/(algo)/+layout.svelte#L1522>),
+  mobile trigger [:1677](<../../frontend/src/routes/(algo)/+layout.svelte#L1677>), selectable list driven by
+  `Object.keys(COUNTRY_CURRENCY)` at [:661](<../../frontend/src/routes/(algo)/+layout.svelte#L661>).
+  Tests: `backend/tests/test_fx_rates.py` (24), `frontend/src/lib/__tests__/data/currencyStore.test.js`
+  (24), `frontend/src/lib/__tests__/data/moneyFmt.test.js` (24), and
+  `frontend/e2e/navbar_currency_selector.spec.js` (12 cases × 3 viewports: Volume/OI guard, percentage
+  columns byte-identical across a switch, round-trip restores exact values).
+- Invariant: a currency switch never changes a non-money value (Volume, OI, percentage) or a
+  backend-generated string. A missing rate shows ₹ with a `*` marker, never a fabricated converted
+  number. A stale rate is served only within 7 days, and is always marked `stale`.
+
+
+**Dismissible overlay layout and keyboard handling (2026-10-17, commits b1d5979d + 92d29cbe).** `PositionStrip.svelte`'s NavBreakdown popup keeps its header outside the scrolling body (`.ps-bd-body`) and registers Escape through the shared `layerStack.js` coordinator. Invariant: (a) any dismissible overlay must keep its header/close-button OUTSIDE any element with `overflow-y: auto` (scrollbar gutter shrinks shared flex siblings), and (b) any dismissible overlay must register Escape via the shared `layerStack.js` coordinator via `pushLayer()/popLayer()`, never a raw per-element `onkeydown` on a non-focusable element. Full history: CLAUDE_HISTORY.md.
+
+
+**Payoff chart spot — three-state loading/error/unavailable display, value/label mismatch fixed, staleness badge (2026-12-14; commit `068098f9f`)** —
+- **Before.** An unresolved spot rendered as a silent blank, indistinguishable from genuinely no data. The
+  chart could also show a front-month batch price under an anchor-contract's label, and had no staleness
+  indicator.
+- **Fix.** `OptionsPayoff.svelte` now shows three mutually exclusive states, each with its own marker:
+  `loading` (a fetch is in flight for the current underlying), `error` (the strategy fetch failed, `_stratFails > 0`),
+  and `unavailable` (a successful fetch returned no spot). The price shown is the one for the anchor contract
+  the label names. A staleness badge reuses the existing 75s `TICK_STALE_MS` convention
+  ([tickStaleness.svelte.js:52](../../frontend/src/lib/data/tickStaleness.svelte.js#L52)).
+- Invariant: the Payoff chart never shows a blank for an unresolved spot without saying whether it is loading,
+  in error, or unavailable. A price is never shown under a label that names a different contract.
+- Tests: `frontend/e2e/derivatives_payoff_spot_three_state.spec.js`,
+  `frontend/e2e/derivatives_payoff_spot_stale_tick.spec.js`.
+
+
+**Frontend money-value SSOT consolidation; currency-switch refresh no longer runs on every live tick (2026-12-14; commit `8c6c75579`)** —
+Confirmed divergences between formulas that claimed to agree. Each now reads one shared store value:
+- holdings Day P&L; the option-premium classifier, which was not digit-anchored, so an equity ticker ending in
+  "PE" (PRINCEPIPE) was counted as option premium; holdings market value, which had three different fallback
+  chains; holdings lifetime P&L, split between live-tick and poll-raw values; positions TOTAL Day %, which used
+  three different denominators; the dashboard Day % denominator; three copies of the live-cash fallback rule;
+  and a `utilPct` display bug that rendered 42% as 0.42%.
+- **Currency-switch perf regression.** The `$effect` in [PerformancePage.svelte:240-259](../../frontend/src/lib/PerformancePage.svelte#L240)
+  force-refreshed every grid column on every live tick. The refresh calls are now `untrack()`-wrapped, so
+  `currencyStore.version` is the only tracked dependency and cells refresh only on a currency change.
+- **Payoff chart Day Model P&L chip.** Added to [OptionsPayoff.svelte](../../frontend/src/lib/OptionsPayoff.svelte)
+  (`dayModelPnl` hint, ~line 1445), matching NavStrip's Day Model P&L pill.
+- Invariant: every money figure reads one shared store value per concept. A currency switch refreshes grid
+  cells on the currency change only, never on a live tick.
+- Tests: `frontend/src/lib/__tests__/data/portfolioStore.test.js`,
+  `frontend/src/lib/__tests__/data/fundsAggregate.test.js`,
+  `frontend/src/lib/__tests__/data/derivativesMath.test.js`,
+  `frontend/src/lib/__tests__/data/wave2ConsolidationSourceGrep.test.js`,
+  `frontend/e2e/wave2_payoff_day_model_pnl_chip.spec.js`.
+
+**NavStrip Exp P&L silent-partial-sum flicker: freeze to the last complete total; anchor selection made order-independent (2026-12-14; commit `a676005bc`)** —
+- **Confirmed live.** The NavStrip Exp P&L pill (P:4) flickered between +₹14.68L (correct) and −₹1.12Cr
+  (wrong). One F&O leg's spot was transiently unavailable, so its `exp_pnl` resolved null. The total then
+  silently summed only the remaining legs, with no sign that it was partial.
+- **Freeze rule.** `resolveExpPnlTotal()` ([nav.js:343](../../frontend/src/lib/data/nav.js#L343)) freezes the total to
+  `lastCompleteTotal` on a gap and marks it stale. The pill carries `.ps-exp-stale` and a `STALE@` title. A
+  stale-to-fresh transition logs `exp_pnl_stale_transition` with before, after and delta
+  ([nav.js:349-361](../../frontend/src/lib/data/nav.js#L349)), so a recurrence can be diagnosed from the logs.
+- **Determinism.** `computeRootSpotCache()` in [portfolioStore.svelte.js:126](../../frontend/src/lib/data/portfolioStore.svelte.js#L126)
+  picked the anchor row per root in a single pass. When a root held both a future and an option, the result
+  depended on array order and could flip between the front-month tick and the real anchor. Pass one now picks
+  one anchor row per root regardless of order.
+- Invariant: a partial Expiry P&L sum is never shown as a whole-book total. On a gap, the last complete total is
+  frozen and marked stale. The anchor contract for a root never depends on row order.
+- Tests: `frontend/e2e/navstrip_exp_pnl_freeze_on_gap.spec.js`,
+  `frontend/src/lib/__tests__/data/portfolioStore.test.js` (the `computeRootSpotCache` "Fix 2" order-independence block).
+
+
+**Frontend showed months-old futures prices on a closed weekend; four-layer LTP staleness fix and store-derivation sweep (2026-12-14; commit `e0dc07d9c`)** —
+Confirmed live incident, with device screenshots. A browser showed `GOLD27FEBFUT` at ₹1,61,600 (GOLD's early-
+September price) and `GOLDM27JANFUT` at ₹1,44,499 (mid-November) on a closed weekend. The same symbol showed the
+wrong price at one moment and the correct one later, which rules out wrong-contract or cross-symbol mapping. The
+server tick buffer, virtual-root alias and LKG caches were independently verified clean, so the cause was in the
+browser store, in three layers plus one back-compat gap.
+- **Layer 1: refresh stamp only on a genuine refresh.** `buildUnderlyingQuoteUpdateWithMeta()`
+  ([underlyingQuoteUtils.js:107](../../frontend/src/lib/data/underlyingQuoteUtils.js#L107)) returns `{quotes, refreshed}`.
+  A root missing from the response is skipped (line 122). A zero-LTP carried-forward value keeps its prior
+  `ltp_at` (lines 162-165). `underlyingSpotStore.svelte.js` clears `_staleHydratedRoots` only for roots in that
+  `refreshed` set ([:202](../../frontend/src/lib/data/underlyingSpotStore.svelte.js#L202), [:210-212](../../frontend/src/lib/data/underlyingSpotStore.svelte.js#L210)).
+  Re-stamping a carried-forward value as current was the defect.
+- **Layer 2: per-field `ltp` staleness.** `touched_at` was advanced by unrelated fields (volume, OI, close), so a
+  stale `ltp` could ride on that churn indefinitely. `computeSymbolMerge()` now stamps `ltp_written_at` on every
+  accepted `ltp` observation, including an identical value once the stamp is older than `STALE_THRESHOLD_MS`
+  ([symbolStoreArbitration.js:349-372](../../frontend/src/lib/data/symbolStoreArbitration.js#L349)). A stored `ltp` whose
+  own `ltp_written_at` is older than `LTP_FIELD_STALE_MS` (7 days, [:205](../../frontend/src/lib/data/symbolStoreArbitration.js#L205))
+  is cleared on the next write ([:414-421](../../frontend/src/lib/data/symbolStoreArbitration.js#L414)). A symbol with no
+  writes at all never reaches this code, so the ordinary weekend freeze is untouched.
+- **Layer 3: prune.** `_hydrate()` in [symbolStore.svelte.js:200-209](../../frontend/src/lib/data/symbolStore.svelte.js#L200)
+  skips an entry whose `touched_at` is 0 or older than `_PRUNE_AGE_MS`. A 0 means no accepted write ever happened.
+  An earlier test had pinned the reverse.
+- **Layer 4: pre-fix cache back-compat.** Entries cached before layer 2 have no `ltp_written_at`, so layer 2 cannot
+  reach them. `_hydrate()` ([symbolStore.svelte.js:220-239](../../frontend/src/lib/data/symbolStore.svelte.js#L220))
+  blanks such an `ltp` only when its `ltp_ts` predates `sessionBoundaryMs()`. A value from today's session is kept.
+- **Store-derivation sweep, same commit.** Per the standing rule that such audits must be whole-tree, not sampled,
+  four surfaces that re-derived a price or anchor independently now read shared resolvers: the SymbolPanel Chain
+  header chip ([resolveUnderlying.js:420](../../frontend/src/lib/data/resolveUnderlying.js#L420) `resolveChainHeaderChip()`),
+  the OrderTicket underlying chip ([OrderTicket.svelte:1459-1471](../../frontend/src/lib/order/OrderTicket.svelte#L1459)),
+  the OrderDepth "Prev" chip, which now prefers `symbolStore`'s `close` over the 2s REST poll's own `ohlc.close`
+  (Kite's `ohlc.close` is BHAV-copy-sourced and stale overnight; [OrderDepth.svelte:145-150](../../frontend/src/lib/order/OrderDepth.svelte#L145)),
+  and the derivatives Legs PROXY badge ([lotsForRow.js:216](../../frontend/src/lib/data/lotsForRow.js#L216) `proxyEffQty()`,
+  used at [CandidateLegRow.svelte:652](<../../frontend/src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte#L652>)).
+  `filterHeldRowsByContractMonth()` ([resolveUnderlying.js:461](../../frontend/src/lib/data/resolveUnderlying.js#L461))
+  stops an unheld ticket borrowing another held month's anchor for the same root. The ticket pre-filters rows
+  before calling the resolver (OrderTicket.svelte:1470).
+- **LIMIT auto-fill trusts only a real tick (money-adjacent).** `isTimestampStale()` returns false for `ltp_ts <= 0`,
+  which is what every REST publisher writes. A REST-origin price could therefore override the ticket's own fresh
+  2s depth poll. The store value is now used only when `snap.ltp_ts > 0` and not stale
+  ([OrderTicket.svelte:1363-1367](../../frontend/src/lib/order/OrderTicket.svelte#L1363)).
+- **Underlying header for MCX/CDS option tickets.** `rootOf()` resolves only MCX/CDS futures roots and passes an
+  option symbol through unchanged, so the underlying-spot header never rendered for an MCX/CDS option ticket
+  (e.g. `GOLD26DEC125000CE`). `_underlyingSymbol()` ([OrderTicket.svelte:1409-1421](../../frontend/src/lib/order/OrderTicket.svelte#L1409))
+  now falls back to `decomposeSymbol()`'s root when `rootOf()` does not resolve. This also covers a far-month MCX
+  future with no seeded virtual-root slot. This was a pre-existing bug, separate from the anchor-contract fix.
+- Invariant: a stored price is blanked by its own write stamp, never by a sibling field's activity, and an
+  entry cached before the stamp existed is judged by its own `ltp_ts` against the session boundary. A REST-origin
+  `ltp` never overrides a live tick or a fresh depth poll.
+- Tests: `frontend/src/lib/__tests__/data/symbolStoreArbitration.test.js` (`LTP_FIELD_STALE_MS`;
+  `computeSymbolMerge — ltp_written_at stamping (Defect 4)`); `frontend/src/lib/__tests__/data/symbolStoreMergeWiring.test.js`
+  (drift guard; hydrate back-compat blank); `frontend/src/lib/__tests__/data/underlyingSpotStore.test.js`
+  (`buildUnderlyingQuoteUpdateWithMeta — refreshed-root classification (Fix A)`);
+  `frontend/src/lib/__tests__/data/resolveUnderlying.test.js` (`resolveChainHeaderChip`,
+  `filterHeldRowsByContractMonth`); `frontend/src/lib/__tests__/data/legDisplayAccessors.test.js` (`proxyEffQty`);
+  `frontend/e2e/order_ticket_underlying_anchor_resolver.spec.js`; `frontend/e2e/symbol_panel_chain_ltp_resolver.spec.js`.
+

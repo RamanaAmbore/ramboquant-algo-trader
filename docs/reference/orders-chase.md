@@ -1,0 +1,255 @@
+# Order ticket, basket, chase, holds, lot/contract guards
+
+Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
+
+**Position-refresh immediacy (2026-09)** — Post-fill position polls (`_positions_refresh_after_fill`, `orders.py`) pass `force_refresh=True` on every attempt, since the 30s-TTL cache otherwise re-serves the stale read. The ticket-success path (`_opp_live_handle_success`, `orders_place.py`) also schedules that poll, scoped to Dhan and Groww via `_broker_id_for()`; Kite is excluded because its own postback already triggers it promptly.
+Full incident history: CLAUDE_HISTORY.md.
+
+**Account pre-selector freeze — reactive stale-read in order modal (2026-09-28, commit ed3938db)** — The order modal's account
+pre-selector (`PageHeaderActions.svelte:_effectiveAccount`) read `localStorage` through a non-reactive `resolveAccount()` ([frontend/src/lib/data/accounts.js](../../frontend/src/lib/data/accounts.js))
+inside `$derived`, so it froze at its first value. It now reads the reactive `recentAccountStore` / `defaultAccountStore`.
+Invariant: never call a function that reads `localStorage`/a non-store singleton from inside `$derived`/`$effect` — bridge through a real Svelte store (or `$state`) so the dependency is tracked.
+Full incident history: CLAUDE_HISTORY.md.
+
+**REMOVED — Order Ticket Bracket/template re-wire (2026-10-16)** — Ticket-tab template binding, removed with the Bracket/Template/GTT system. Generalizable: an effect inside a component kept mounted-but-hidden must gate on its visibility flag before it writes any shared or bound state. Full history: CLAUDE_HISTORY.md.
+
+**Basket leg tagged to a stale account after switching accounts mid-build (2026-11-18, commit `c5dac304`)** —
+A hidden `OrderTicket` kept a one-shot `_account` mirror, so new basket legs carried the pre-switch account. A
+continuous re-sync effect ([OrderTicket.svelte:1562-1566](../../frontend/src/lib/order/OrderTicket.svelte#L1562)) fixes it, and the account
+echo effect ([:1574](../../frontend/src/lib/order/OrderTicket.svelte#L1574)) returns early on `suspended`. `_mergeIntoBasket`
+([OptionChainTab.svelte:594](../../frontend/src/lib/order/OptionChainTab.svelte#L594)) and `_netAgainstBasket`
+([:618](../../frontend/src/lib/order/OptionChainTab.svelte#L618)) now match on `account` as well as `sym` + `side`.
+Invariant: an effect inside a mounted-but-hidden component never writes shared account state, and a basket leg is matched and tagged by the account it was staged under.
+Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Bracket default scope on the Ticket tab (2026-11-01)** — The Bracket default-scope resolution and side-flip clearing went with the Bracket/Template/GTT system. Generalizable: when several UI spots derive the same default, they must resolve one shared scope expression, not each their own. Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Ticket preview template-resolve degrade (2026-11-02)** — The retired Bracket preview's broad-except degrade
+(structured 200 instead of a raw 500). Generalizable: a read-only preview degrades rather than raw-500 on a transient resolver failure.
+Still live: `InstrumentsCacheMissError(ValueError)` ([base.py:29](../../backend/brokers/base.py#L29)) is raised only from the `lot_size<=1` branch of `_validate_exchange_qty_multiple` ([base.py:73](../../backend/brokers/base.py#L73)); sub-lot and non-multiple quantities must never be retried.
+Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — retry wrapper around the Ticket preview's template resolve (2026-11-02)** — Built, then removed when it was
+found unreachable (the preview short-circuits before any broker call). Generalizable: a retry or recovery mechanism must be verified reachable on the real failure path it claims to protect before it ships.
+Still live: `InstrumentsCacheMissError` typing ([base.py:29](../../backend/brokers/base.py#L29)).
+Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Chain live-wing confirmation badge (2026-11-02)** — A read-only badge on the Chain strike cell for a live Bracket wing.
+Generalizable: keep read-only confirmation state out of any pre-submit staging array, so a later Submit cannot re-place a live order.
+Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Chain Bracket scope carry-forward (2026-11-02)** — A Default re-bound and flashed on a Chain scope change, instead of clearing silently.
+Generalizable: a scope change must never silently drop an armed default, and a named user pick is never auto-changed.
+Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Bracket status pill on the order card (2026-11-02)** — The Pending / Tmpl Hold / Active pill and its one-click hold release.
+Generalizable: derive a status pill from the row's own fields, and let only a real held state trigger a release.
+Full history: CLAUDE_HISTORY.md.
+
+**Chase countdown column minimum-width guard on mobile (2026-10-16, commit de68fbda)** — The age/countdown column in `ChaseCard.svelte` had no minimum width (`minmax(0, 0.6fr)`), allowing it to shrink to unreadable slivers on narrow mobile viewports competing with 8+ other columns and a locked-minimum kill button. Fixed by setting `minmax(2.1rem, 0.6fr)` in both `.cc-row` and `.cc-compact .cc-row` grid templates.
+
+**ChaseCard header-drawer column floors on mobile (2026-10-23; commit `bcb9bad6`)** — Every non-compact `.cc-row`
+track in `ChaseCard.svelte` has a content-derived floor ([ChaseCard.svelte:729-744](../../frontend/src/lib/order/ChaseCard.svelte#L729));
+when the container is narrower than the floors, the `.cc-grid` scrolls. The compact override ([:754-760](../../frontend/src/lib/order/ChaseCard.svelte#L754))
+keeps its `minmax(0, …)` tracks.
+Invariant: a grid track may not squeeze its content past legibility. Overflow scrolls instead.
+Full history: CLAUDE_HISTORY.md.
+
+**Chase, Draft and Hedge are disabled, never hidden, while the other is on (2026-11-28)** — While Draft is on, Chase
+is greyed and inert, not unmounted, so the layout does not shift. Chain: the CHASE cluster takes `.oes-chase-protected`
+([OptionChainTab.svelte:2160](../../frontend/src/lib/order/OptionChainTab.svelte#L2160)); DRAFT is `disabled={hedgeOn}`
+([:1524-1530](../../frontend/src/lib/order/OptionChainTab.svelte#L1524)); HEDGE is `disabled={draftMode || _hedgeUnsupportedBfo}`
+([:1557-1563](../../frontend/src/lib/order/OptionChainTab.svelte#L1557)); turning Draft on clears `hedgeOn` ([:159-161](../../frontend/src/lib/order/OptionChainTab.svelte#L159)).
+Ticket: CHASE is gated on order type only (`_chaseEnabled`, [SymbolPanel.svelte:1390](../../frontend/src/lib/SymbolPanel.svelte#L1390));
+Draft ON adds `.oes-chase-protected` ([SymbolPanel.svelte:2522](../../frontend/src/lib/SymbolPanel.svelte#L2522), CSS [:4449](../../frontend/src/lib/SymbolPanel.svelte#L4449)).
+The CHASE cluster is always rendered ([OptionChainTab.svelte:1481](../../frontend/src/lib/order/OptionChainTab.svelte#L1481)); HEDGE also disables for SENSEX/BANKEX ([OptionChainTab.svelte:251](../../frontend/src/lib/order/OptionChainTab.svelte#L251)); the DRAFT toggle renders at [SymbolPanel.svelte:2578-2586](../../frontend/src/lib/SymbolPanel.svelte#L2578) and the shared submit tooltip at [SymbolPanel.svelte:3092](../../frontend/src/lib/SymbolPanel.svelte#L3092).
+Hedge is Chain-only.
+Invariant: while Draft is on, Chase is displayed inert and never unmounted. Draft and Hedge are never both on, and neither control is hidden by the other, only disabled.
+Full history: CLAUDE_HISTORY.md.
+
+**Order-ticket current quantity — `heldQtyFor` / `_effCurrentQty` (2026-11; commit `d2f3eb5e9`)** —
+- `heldQtyFor(sym, account, positionRows)` ([spreadGate.js:308](../../frontend/src/lib/data/spreadGate.js#L308))
+  returns the signed held quantity for one symbol and account, summed across product rows. It is the
+  same cross-product sum `isCloseIntentLeg` uses. It is correct for open/close classification, not for
+  execution-time product resolution.
+- `OrderTicket.svelte` derives `_liveHeldQty` from `portfolioStore.positions.rows` ([:1933-1938](../../frontend/src/lib/order/OrderTicket.svelte#L1933)).
+  `_effCurrentQty` ([:1952-1955](../../frontend/src/lib/order/OrderTicket.svelte#L1952)) is the single source every
+  open/close and margin-chip read in the file uses. It trusts the host's `currentQty` prop only when that is
+  non-zero and the ticket has not resolved to a different contract from the host's `symbol`. Otherwise it
+  uses the live lookup.
+- **Known gap, open.** `_liveHeldQty` returns 0 for equity ([:1934](../../frontend/src/lib/order/OrderTicket.svelte#L1934)),
+  because a same-day holdings sale appears as a negative CNC position row. So the equity `cash_released` branch
+  of `marginChipMode` ([orderTicketSubmit.js:89-101](../../frontend/src/lib/order/orderTicketSubmit.js#L89)) fires only
+  when the host passes `currentQty` explicitly. Per the 2026-11-28 audit, a ticket opened from the watchlist never
+  gets it for equity. Needs an operator decision on whether equity held quantity should also resolve from the
+  position row.
+
+**`resolveChipCashFlowKind` — the one margin-chip classifier (2026-11; commit `381b5dcf0`)** —
+`resolveChipCashFlowKind(meta, { currentQty, orderQty })` ([orderTicketSubmit.js:145-159](../../frontend/src/lib/order/orderTicketSubmit.js#L145))
+is the canonical resolver for the margin chip's `cashFlowKind`. It returns the meta's own value when set.
+Otherwise it delegates to `marginChipMode()` ([:152](../../frontend/src/lib/order/orderTicketSubmit.js#L152)), replacing an
+earlier duplicate classification that could diverge from it. `SymbolPanel.svelte` calls it at
+[:1188](../../frontend/src/lib/SymbolPanel.svelte#L1188) and [:1210](../../frontend/src/lib/SymbolPanel.svelte#L1210). Do not add a
+second classifier.
+
+**`resolveHedgeParentChange` — the hedge leg follows its parent's lots 1:1 (2026-11-28)** —
+`resolveHedgeParentChange(sig, parent)` ([spreadGate.js:263-282](../../frontend/src/lib/data/spreadGate.js#L263)) returns
+keep, resize or remove. A parent lots change returns `resize`, which sets the hedge's lots to the parent's new lots.
+A symbol, side or account change removes the hedge. `OptionChainTab` applies it in an effect
+([:977-1013](../../frontend/src/lib/order/OptionChainTab.svelte#L977), decision at [:985](../../frontend/src/lib/order/OptionChainTab.svelte#L985)).
+- **Known behaviour, flagged.** A manual stepper edit to the hedge leg's own lots is overwritten the next time the
+  parent's lots change. This is documented but not yet approved by the operator as the intended tradeoff.
+
+
+**Order Ticket Chase/Draft click-to-pin tooltips (2026-10-16, commit bd2f0946)** — "(i)" InfoHint chips beside the CHASE and DRAFT labels in `SymbolPanel.svelte` and `OrderTicket.svelte`, kept separate from their toggles so help clicks never flip order behaviour. The CHASE tooltip shows per-tier wait times from `backend/api/routes/orders_helpers.py:_live_chase_config`. Test: `frontend/e2e/order_ticket_chase_bracket_draft_tooltips.spec.js`.
+- The BRACKET tooltip went with the **REMOVED — Bracket/Template/GTT (T3.1–T3.4, 2026-11)**; history only.
+
+**Order pill never showed or updated its limit price (2026-11-18, commit `db3756af`)** — A resting order's `average_price: 0` read as a fill, so the pill showed "0.00" instead of the live limit. Only a value `> 0` counts as a fill in `OrderCard.svelte` `_filled` ([:123](../../frontend/src/lib/order/OrderCard.svelte#L123)) and `_slippage()` ([:139](../../frontend/src/lib/order/OrderCard.svelte#L139)).
+Invariant: a zero or missing average price is never a fill price. An OPEN order displays its live limit.
+Full history: CLAUDE_HISTORY.md.
+
+**Order price tick-rounding (2026-09-28, commit 4c61e47f)** — Tick-snapped prices carried IEEE 754 residue and Kite rejected them. `OrderTicket.svelte:_roundToTick` and `backend/api/routes/orders_helpers.py:_align_price_to_tick` now re-round the result to the tick's own precision: `Number(result.toFixed(decimalPlaces))`.
+Invariant: tick-snap results are always rounded to the tick's own precision before transmission to broker.
+Full history: CLAUDE_HISTORY.md.
+
+**Order-lifecycle races — final-status guards and locking (2026-09-28, commit 97ed1c8c)** — Status writers refuse to
+overwrite `ALGO_ORDER_FINAL_STATUSES` (`{FILLED, REJECTED}`, [backend/api/models.py](../../backend/api/models.py)); CANCELLED, CANCEL_FAILED and UNFILLED stay writable because a resting broker order may still fill. Mutation paths lock the row with `.with_for_update()` (`orders_postback.py:_pb_event_kite`, `orders_postback.py:_sync_algo_order_rows`, `chase.py:_chase_terminal_update_db`, `orders.py:list_active_chases`). Every path into FILLED calls `_pb_write_ledger_fills`. Take-profit arming checks for its child under the lock and threads `filled_qty` and `parent_product` explicitly; chase applies the Kite postback's offsetting-position guard.
+Invariant: admin reconcile (`orders.py:list_active_chases`) is exempt from the final-status guard, because it is the repair path that corrects stuck rows from broker truth.
+Full history: CLAUDE_HISTORY.md.
+
+**Cancel paths must call chase's `mark_killed()` (2026-10-15, commit ecc829c8)** — Chase re-places any order it does not see marked killed. Every operator cancel path (admin `cancel_order` route, agent `_action_live_cancel_order`, `_al_cancel_broker_orders`) calls `mark_killed(order_id)` BEFORE the broker cancel. The Kill route marks the algo-order id first, via `mark_order_killed()` ([chase.py:687](../../backend/api/algo/chase.py#L687)), so the marker survives a broker-id swap (`kill_chase`, [orders.py:1988](../../backend/api/routes/orders.py#L1988)). `POST /api/orders/cancel-all` reuses `cancel_all_orders_scoped()`.
+Invariant: any operator-initiated cancel — UI, agent DO-action, or CLI — must call `mark_killed()` so chase never re-places a genuinely cancelled order.
+Full history: CLAUDE_HISTORY.md.
+
+**Chase live attempts, broker cancel throttling, superseded-row dedup, header chase popup (2026-10-23)** — `AlgoOrder.attempts` is written on every cancel-and-replace sync ([chase.py:1137](../../backend/api/algo/chase.py#L1137), [:1166-1167](../../backend/api/algo/chase.py#L1166)). Kite and Groww `cancel_order` are rate-limited ([kite.py:504](../../backend/brokers/adapters/kite.py#L504), [groww.py:1411](../../backend/brokers/adapters/groww.py#L1411)). `OrderBook.svelte` suppresses a superseded broker id for 25 s ([OrderBook.svelte:92-104](../../frontend/src/lib/OrderBook.svelte#L92), [:255-267](../../frontend/src/lib/OrderBook.svelte#L255)). The header chase popup mounts a non-compact `<ChaseCard>` ([+layout.svelte:1611](<../../frontend/src/routes/(algo)/+layout.svelte#L1611>)).
+Invariant: a chase's `attempts` reflects the in-flight cancel-and-replace, and a superseded broker order must never render as an independent open order while its own cancel is pending. Any operator cancel path must also call `mark_killed()` (see the entry above).
+Full history: CLAUDE_HISTORY.md.
+
+**Chase robustness round 2 — fail-closed finalization, stuck/timeout detection, header drawer, ChaseCard remount-loop fix (2026-10-23)** —
+An unknown-fate abort writes `CANCEL_FAILED`, never `REJECTED` ([ALGO_ORDER_FINAL_STATUSES](../../backend/api/models.py), see Order-lifecycle races). `_run()` ([chase.py](../../backend/api/algo/chase.py)) caps each broker call at 30 s; a `_place_order` timeout takes a non-retrying ambiguous-abort path, and a wall-clock stuck detector aborts and alerts. `get_broker_order_truth()` / `apply_order_truth()` ([orders_helpers.py:730](../../backend/api/routes/orders_helpers.py#L730), [:762](../../backend/api/routes/orders_helpers.py#L762)) are the one broker-truth accessor. `superseded_broker_order_ids_json` is written before the replacement is placed ([chase.py:886](../../backend/api/algo/chase.py#L886)). The countdown gates on `OPEN` only. ntfy is a binary action-required gate decided at dispatch. The header chase drawer opens the non-compact ChaseCard, and `/orders` runs one always-mounted instance, with a `_loadedOnce` guard against the remount loop.
+Invariant: a chase never finalizes an order whose broker fate it cannot confirm. A bound value written by several component instances must be written only once its writer holds real data.
+Full history: CLAUDE_HISTORY.md.
+
+**Chase Kill lifecycle — algo-order-keyed kill, re-killable CANCEL_FAILED, truthful `ok` (2026-10-23)** — `kill_chase` ([orders.py:1988](../../backend/api/routes/orders.py#L1988)) marks the algo order first, retries a dispatch race via `_rco_kill_resolve_dispatch_race` ([orders.py:1577](../../backend/api/routes/orders.py#L1577)), and returns `pending: true` while still ambiguous. `ok` is the real outcome (`test_kill_chase_paper.py`). A `CANCEL_FAILED` row is re-killable after a broker-truth check. `ChaseCard.svelte` `_kill()` treats success as `!!r?.ok && !r?.err`.
+Invariant: a Kill response never reports success for an unconfirmed cancel. A Kill never writes a terminal status while a chase still owns the row.
+Deploy coupling: `fa70a893` requires `6ba6936e`; `d53ad4c9` pairs with `fa70a893`. Ship together.
+Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Retry-attach per-row lock across placement and persist (2026-11-01)** — The retry path's attach was a
+Bracket/Template/GTT operation, removed with that system. Generalizable: when two triggers can act on the same row, hold one lock across both the placement and the persist of the record that makes the action idempotent, so no concurrent trigger can act in between. Full history: CLAUDE_HISTORY.md.
+
+**Order reconcile consolidated onto one accessor; periodic order-poll sweep; postback follow-up (2026-10-23)** —
+`list_active_chases`, the admin reconcile routes (`backend/api/routes/orders.py`) and the open-order watchdog all use `get_broker_order_truth()` / `apply_order_truth()`. `reconcile_row_and_followup()` ([order_poll.py:66](../../backend/api/algo/order_poll.py#L66)) adds the side effects on a genuine FILLED correction (ws-resubscribe via `_subscribe_filled_pairs`, an urgent `order_correction` alert) — its own docstring still claims a "template attach" side effect too, but that call was removed with the Bracket/Template/GTT system (T3.1, 2026-11) and never replaced; the docstring is stale, the code is not. It is a no-op while `is_chase_active()` ([chase.py:722](../../backend/api/algo/chase.py#L722)); only chase's own check passes `owning_chase=True` ([`_ch_periodic_broker_truth_check`, chase.py:3046](../../backend/api/algo/chase.py#L3046)), and the backstop `_ch_backstop_reconcile_one` ([chase.py:824](../../backend/api/algo/chase.py#L824)) runs after the marker clears. `_task_order_poll()` ([order_poll.py:258](../../backend/api/algo/order_poll.py#L258)) sweeps every live OPEN / CANCEL_FAILED order every 5 min. `_pb_followup_verify` runs 5 s after each terminal postback ([orders_postback.py:940](../../backend/api/routes/orders_postback.py#L940)). Admin bulk `missing` now means "broker response unavailable", and per-card reconcile returns `truth.available=False` instead of HTTP 502. `recover_live_chases()` re-verifies each order with a targeted lookup before resuming it.
+Invariant: a reconcile never resolves an order to `UNFILLED` on a missing or empty broker response.
+Full history: CLAUDE_HISTORY.md.
+
+**Chase correctness — restart safety and circuit-breaker scope (2026-10-23)** — `_recover_query_and_cancel_resting` ([background.py:8012](../../backend/api/background.py#L8012)) refuses to restart a chase when its cancel cannot be confirmed gone, and `recover_live_chases()` ([background.py:8193](../../backend/api/background.py#L8193)) skips that restart. A `ChaseConfirmTimeout` ([orders_helpers.py:294](../../backend/api/routes/orders_helpers.py#L294)) is not a broker rejection and does not count toward the circuit breaker.
+Invariant: restart and abort paths never guess broker fate. The circuit breaker counts only real rejections.
+Full history: CLAUDE_HISTORY.md.
+
+**Live ticket placement fail-closed on AlgoOrder pre-persist (2026-09-28, commit 8fca413b)** — A failed pre-persist of the `AlgoOrder` row now refuses the order with HTTP 503 (`orders_place.py:ticket_order_handler`) instead of placing it untracked.
+Full history: CLAUDE_HISTORY.md.
+
+**OrderBook no longer flickers on transient broker-fetch failure (2026-09-28, commit 298cd38c)** — `OrderBook.svelte` freezes to last-known-good broker state on a failed fetch, never collapsing to stale algo-only rows.
+Full history: CLAUDE_HISTORY.md.
+
+**Multi-leg basket submit must not close the SymbolPanel modal mid-placement (2026-10-16)** — `SymbolPanel.svelte:submitBasket()` calls the host's `onSubmit` once per placed leg, so hosts must not close on the first call; `MarketPulse.svelte` shows a toast instead.
+Invariant: a `SymbolPanel` host's `onSubmit` must never assume "called once" — basket submits call it N times, and closing on the first call truncates the UI mid-placement even when every leg succeeds.
+Full history: CLAUDE_HISTORY.md.
+
+**Qty +/- stepper on a staged basket pill removes the leg at zero (2026-11-18, commit `46353a1d`)** — The generic pill
+stepper ([SymbolPanel.svelte:2644-2645](../../frontend/src/lib/SymbolPanel.svelte#L2644)) calls `removeBasketLeg(i)` ([:2708](../../frontend/src/lib/SymbolPanel.svelte#L2708)) at zero rather than clamping at 1.
+Invariant: a route that reduces a staged leg to zero removes it. No staged leg sits at qty 0 with its minus disabled.
+Full history: CLAUDE_HISTORY.md.
+
+**Order-ticket "Market closed" false warning on MCX CE/PE cache miss (2026-10-23, commit `20b3b71a`)** — The root-future rescue in `exchangeOptions` and `_resolvedExchange` ([OrderTicket.svelte](../../frontend/src/lib/order/OrderTicket.svelte)) now covers CE/PE as well as FUT, so a cache miss no longer resolves to a false "Market closed" warning. The backend segment gate was never affected.
+Full history: CLAUDE_HISTORY.md.
+
+**Order submission gated on market depth; chase classifies recoverable vs non-recoverable failures (2026-10)** — Submit stays
+disabled until the active strike's own depth has loaded: `OrderTicket.svelte` resets `_lastQuote` on each strike change and derives `_depthPending`, which SymbolPanel's shared Submit mirrors. In chase, `_ch_is_recoverable_error()` ([chase.py](../../backend/api/algo/chase.py)) aborts only on `BrokerInputError` / `BrokerCapabilityError` / `BrokerAuthError`; other failures retry (cap `_MAX_CHASE_ERRORS = 3`), and rate-limit errors back off `_CH_RATE_LIMIT_BACKOFF_SECONDS = 30`. A broker REJECTED poll is re-checked by `_ch_rejection_is_recoverable()`; a price-shaped reason returns `"rejected_continue"`, handled like `"cancelled_continue"`.
+Invariant: margin, RMS, risk and permission rejections are never recoverable, even when the message also mentions price; `_CH_NON_RECOVERABLE_REJECTION_HINTS` is checked first.
+Full history: CLAUDE_HISTORY.md.
+
+
+**Fan-out actions (`cancel_all_orders`, `chase_close_positions`) scope by role/user as well as account (2026-10-31)** —
+`scope` gained `role`/`user`, restricted to `role='trader'` (the only role with a per-user `assigned_accounts` list; `_FIRM_WIDE_ROLES` in `rbac.py`).
+A non-trader role or user raises `ValueError`. An empty resolution narrows to zero accounts (the trader fail-safe). Single-target actions are out of scope.
+- Resolvers `_al_resolve_scope_accounts()`, `_al_accounts_for_trader_role()`, `_al_accounts_for_trader_user()` ([actions_live.py](../../backend/api/algo/actions_live.py)).
+  `_al_positions_filter()` treats an explicit empty iterable as "no accounts", never "keep everything". Exposed on `POST /api/orders/cancel-all`.
+- **Open, deliberate:** not extended to the paper/sim mirrors `_live_positions_in_scope` / `_sim_positions_in_scope` (live-only).
+- Tests: `test_action_scope_role_user_2026_10_31.py`.
+- Invariant: omitting role/user entirely is a complete no-op — every already-saved agent using
+  `scope='total'`/`'account'` behaves identically to before this change.
+
+Full incident history: CLAUDE_HISTORY.md.
+
+
+**`diagnose_live_failure`'s margin re-check describes what it observed, never a root cause (2026-10-31)** — The post-failure
+`basket_order_margins` re-check runs after a race window, so it cannot tell a transient shortfall that has since recovered from a permission issue.
+The message states the observation and appends Kite's original `kite_error` text ([actions_preflight.py](../../backend/api/algo/actions_preflight.py) `diagnose_live_failure()`).
+Test: `test_diagnose_live_failure_message.py`. Invariant: a diagnostic that runs after a race-prone window
+must describe what it observed, never assert a specific root cause it cannot actually distinguish from
+the alternative.
+
+
+**F&O order qty convention** — API now accepts LOTS as input for instruments with 
+`lot_size > 1`. `backend/api/routes/orders_place.py:_ticket_validate_input` converts 
+lots → contracts (`contracts = lots × lot_size`) at the request boundary. G2 (5-lot cap, 
+MCX 20-lot cap) checks against lots directly. Frontend sends `_lots` for F&O; raw qty 
+for equity. Applies to `/api/orders/ticket`, `/api/orders/basket`, and preview routes.
+
+**Option qty vs lot_size** — Kite ships MCX intraday fields in lots, NSE in contracts. 
+Double-check every multiplication. Has caused multi-lakh P&L distortion + 20× over-orders.
+
+**REMOVED — GTT template-layer translate_qty (2026-07 → 2026-11).** The Bracket/Template/GTT attach path converted qty per leg before `place_gtt`. Generic lesson: a broker `place_*` call does not auto-translate contracts to lots, so every qty-bearing call must go through `broker.translate_qty` first — full history: CLAUDE_HISTORY.md.
+
+**G1 guards on close paths** — Ticket handler: G1 (LOT_MULTIPLE) removed from `_ticket_enforce_lot_and_fat_finger` after the lots-convention refactor, since `lots × lot_size` is a valid multiple by construction. Remaining G1 defense: the `_arm_take_profit` live path has an inline G1 guard before `broker.place_order` (no `run_preflight` — G2 skipped). G2 (FAT_FINGER_5_LOT_CAP) is bypassed via `intent="close"`. A blocked close writes a REJECTED AlgoOrder + alert; the chase loop uses `continue` so other positions proceed. The 50-lot adapter ceiling in `kite.py:place_order` is bypassed when `intent="close"`; it only guards new open orders. The GTT-layer G1 clause was removed with the Bracket/Template/GTT system — full history: CLAUDE_HISTORY.md.
+
+**REMOVED — G1 pre-check in the GTT template layer (2026-11).** Removed with the Bracket/Template/GTT system — full history: CLAUDE_HISTORY.md.
+
+**Verified-intent propagation — a claimed `intent="close"` is verified once and propagated (2026-09-27).** `_verify_close_intent` ([orders_place.py](../../backend/api/routes/orders_place.py)) checks sign and magnitude against the real broker position. Its result is written back to `data.intent` in `_ticket_enforce_lot_and_fat_finger`, so every downstream guard reads the verified value. `/basket` had the same bypass, fixed per F&O leg via `_leg_verified_intent` in [orders_basket.py](../../backend/api/routes/orders_basket.py). A cold-cache lot-size failure is now a per-leg `BasketLegResult(status="error")` rather than an aborted batch, and any non-ok preflight result rejects only its own leg. The lot-cap literals are single-sourced as `MCX_MAX_LOTS` / `FO_FAT_FINGER_LOT_CAP` in [actions_preflight.py](../../backend/api/algo/actions_preflight.py) (`_preflight_validate_lots`). Chain orders go through `/ticket` and are covered. Full history: CLAUDE_HISTORY.md.
+Invariant: a claimed `intent="close"` must be verified ONCE and propagated, never re-read raw downstream.
+
+**Cross-reference — margin-gate close exemption (2026-10-20):** `_preflight_emit_margin_blocker` ([actions_preflight.py:518](../../backend/api/algo/actions_preflight.py#L518)) re-runs `_verify_close_intent` inside the shared gate. Step 0 of `run_preflight` (the G2 bypass) still reads the raw `order["intent"]`, which is safe because live callers pass verified or position-derived values. See the Dhan/Groww entry below.
+
+**Dhan/Groww margin-shortfall gate was structurally inert; close exemption and log-only default (2026-10-20).** `_preflight_leg_required` ([actions_preflight.py:272](../../backend/api/algo/actions_preflight.py#L272)) read only Kite's nested shape, so Dhan/Groww's flat margin dict always gave `required=0` and the gate never fired. Fixed: a flat top-level `total` is parsed; a missing field is `None`, never `0.0` (`_dhan_num_or_none`, `_gf_or_none`); a basket with any `None` leg is `None` overall. Groww's SDK takes a batch signature `(segment, orders)`, so `basket_order_margins` ([groww.py:1131](../../backend/brokers/adapters/groww.py#L1131)) makes one call per order. Dhan's flat shape: [dhan.py:1297](../../backend/brokers/adapters/dhan.py#L1297).
+- **Close exemption.** `_preflight_emit_margin_blocker` ([actions_preflight.py:518](../../backend/api/algo/actions_preflight.py#L518)) is the only place a MARGIN_SHORTFALL or INSUFFICIENT_FUNDS blocker is appended. For Dhan/Groww only, it re-runs `_verify_close_intent` ([orders_place.py:484](../../backend/api/routes/orders_place.py#L484)); a verified close skips the block, and a verification error fails closed. Kite is excluded (`basket_order_margins` nets closes itself).
+- **Settings.** `_preflight_margin_policy` ([actions_preflight.py:476](../../backend/api/algo/actions_preflight.py#L476)) reads `preflight.enforce_margin_dhan` and `preflight.enforce_margin_groww` ([settings.py:696](../../backend/shared/helpers/settings.py#L696), [:703](../../backend/shared/helpers/settings.py#L703)). Both **default `False`** (log-only: `diag["margin_would_block"]` and a `[PREFLIGHT] margin gate LOG-ONLY` WARNING). Flip on `/admin/settings`, no deploy. Kite is always enforced.
+- **Close-path defaults.** `_parse_broker_call_fields` ([actions_preflight.py:999](../../backend/api/algo/actions_preflight.py#L999)) defaults a missing side to BUY and product to NRML. `_action_live_close_position` and `_chase_build_tasks` ([actions_live.py](../../backend/api/algo/actions_live.py)) now pass the real side and product (`_fetch_net_position_product`, [orders_place.py:434](../../backend/api/routes/orders_place.py#L434)); NaN products are guarded too.
+- **Naked margin preview matches enforcement (still live).** The ticket margin preview sends no `paired_legs`, matching submit-time enforcement exactly — see `OrderTicket.svelte:2008`, `:2099` and `SymbolPanel.svelte:1253`. `/preflight` still accepts `paired_legs` ([orders.py:1403-1408](../../backend/api/routes/orders.py#L1403)) for read-only API callers, but only as an informational netted verdict, never a placement gate.
+- **Generic lessons from removed Bracket/Template/GTT sub-bullets.** A `RemoteBroker` override that forwards to conn_service must not fail closed on a transport or whitelist failure while conn_service's upgrade is deploy-coupled to a later prod push; the safe default is the pre-existing no-op ([remote_broker.py:256](../../backend/brokers/client/remote_broker.py#L256)). A display must never disagree with enforcement, and enforcement is never loosened to match a display.
+- Test: `test_dhan_groww_margin_shape.py::test_basket_order_margins_calls_real_batch_signature` (uses `create_autospec(GrowwAPI)`, because a bare mock accepts any kwargs, which is how the signature bug went unnoticed).
+- Status: Dhan's parser fix is live-confirmed; Groww's margin numbers are not yet live-confirmed (they need a prod deploy for conn_service). Full history: CLAUDE_HISTORY.md.
+- Invariant: an absent margin field is `None`, never `0`. A margin gate that reads `0` for missing data is not a gate. Dhan/Groww stay log-only until the operator flips the setting after confirming real numbers via the `[MARGIN-RAW-DHAN]` / `[MARGIN-RAW-GROWW]` lines (see Things to Avoid for why those land late on dev).
+
+**Lot/contract oversize guards (2026-09-24, commit f5db7765)** — Seven lot-vs-contract normalization bugs (C1–C7) across chase, scale-out, stop ratchet and modify paths were fixed. Rules:
+- **Chase cumulative fills.** `chase_order()` keeps one `cumulative_filled` counter across cancel-and-replace attempts; `_ch_capture_late_fill()` folds any fill that raced the cancel before the replacement is sized.
+- **`_exchange_contracts_to_wire` raises** `ValueError` on sub-lot or non-multiple MCX/NCO qty rather than flooring. Callers must pass a clean lot multiple. The shared checks live in `_validate_exchange_qty_multiple` ([base.py](../../backend/brokers/base.py)); `GrowwBroker.translate_qty` ([groww.py](../../backend/brokers/adapters/groww.py)) calls it explicitly, because Groww sends contracts on the wire.
+- **G1 lot-multiple applies uniformly.** The MCX/NCO skip is gone from `actions_preflight.py`; positions are converted to contracts first (`broker_apis.py:_annotate_lot_size`).
+- **Restart recovery converts both sides.** `_recover_chase_already_filled()` reverse-translates `quantity` and `filled_quantity` via `_ch_reverse_translate_mcx_filled()` (gated by `_MCX_LOTS_CONVENTION_BROKERS`).
+- **Never replace an order without verifying the cancel.** `_ch_capture_late_fill` returns `cancel_confirmed` (fail-safe False). `_ch_cancel_and_capture` aborts the chase (CRITICAL + urgent ntfy) when `remaining_qty > 0` and the cancel is unconfirmed. `_ch_exhaust_max_attempts` ([chase.py:2265](../../backend/api/algo/chase.py#L2265)) and `_ch_abort_stuck` ([chase.py:3156](../../backend/api/algo/chase.py#L3156)) record FILLED when a final read shows `cumulative_filled == quantity`. The abort writes `CANCEL_FAILED`, never `REJECTED`.
+- **Admin modify-order uses the same conversion.** `OrdersController.modify_order` ([orders.py](../../backend/api/routes/orders.py)) resolves exchange and symbol from the AlgoOrder row (`actions_live.py:_al_modify_fetch_order_meta`), then runs the G1 check and `broker.translate_qty()` (`actions_live.py:_al_modify_resolve_qty`), failing closed (400) on resolution failure.
+- Invariant (derived from the entry's rules): a broker payload carries a clean lot multiple in the broker's wire unit, and any adapter that does not convert must still validate. Full history, including the removed `modify_gtt` ceiling: CLAUDE_HISTORY.md.
+
+**REMOVED — Template attach paper/sim mode gate (2026-09-30).** A templated fill in paper, sim or replay mode must never reach the broker-placing attach path. Generic lesson: a safety-critical `mode` kwarg stays required with no default, so a forgotten argument fails with TypeError rather than silently taking the live branch — full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Template and bracket attach hardening (2026-10-23).** Nine fixes to the attach path covered in-lock retry re-checks, persist-failure holds, scale-out OCO pairing, the override-only close gate, and validation. Generic lesson: a side effect that cannot be recorded after an external placement must hold and alert, never be silently retried into a duplicate — full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Template 5 TP order type (2026-11-02).** A template's exit order type was corrected in its mirrored table only after the live path proved to read the other copy. Generic lesson: when a config value is mirrored in two tables and the live path reads only one, an edit to the other copy silently has no effect, so check both — full history: CLAUDE_HISTORY.md.
+
+**Operator-facing hold text reads "Pending", across every hold category, not just the now-removed template-exit one (2026-11-02).** The "Held"→"Pending" rename (`order_hold_gate.py:151,161,170`, `OrderCard.svelte:214-221`, `HeldOrdersCard.svelte:76-87`, `OrderBook.svelte:535`) applies to EXPIRY_CLOSE and AGENT_CLOSE holds today; TEMPLATE_EXIT was the original trigger but is gone with Bracket/Template/GTT. Invariant: operator-facing hold text reads "Pending". The DB kind stays `held`. Known gap, not fixed: `HeldOrdersCard`'s own header and `aria-label` still say "Held orders". Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Template-exit hold toast (2026-11-02).** A held exit showed a "Pending" toast instead of a failed-attach toast. Generic lesson: a held-pending-release state must never be reported as a failed attempt — full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Basket per-order template-exit hold override (2026-11-02).** Basket legs carried a per-order hold value that the ticket route already threaded — full history: CLAUDE_HISTORY.md.
+
+**Held Orders card lists every hold category, not just template-exit (2026-11-02; test: `test_held_orders_template_exit_visibility.py`).** The list query — `or_(status=="HELD", hold_json.isnot(None))`, [`orders_held.py:21-23`](../../backend/api/routes/orders_held.py#L21) — already includes a hold whose parent stays FILLED (not only `status='HELD'`). Before investigating a "held order missing from the card" report, check this `or_` clause first; the template-exit trigger this was originally built for is gone, the query and its coverage of EXPIRY_CLOSE/AGENT_CLOSE holds is not. Full history: CLAUDE_HISTORY.md.
+
+**REMOVED — Chain template scope and remembered preference (2026-09-30).** Scope resolution on Chain moved to the focused leg, and an explicit in-session choice overrides a remembered UI preference. Generic lesson: a remembered preference must never override an explicit choice made in the current session — full history: CLAUDE_HISTORY.md.
+
+**Fill bookkeeping completeness — filled_quantity and the FILLED status vocabulary (2026-09-30, commit b8bd1b7b).** Postback and reconcile writers set `filled_quantity` on every transition to FILLED, copied from the row's own contracts `quantity` (never the broker's lot-denominated filled qty). Writers: `_rco_apply_fill_price` ([orders.py:198](../../backend/api/routes/orders.py#L198)), `_rco_stamp_fill_price` (orders.py:1124), `_rco_reconcile_apply_target` (orders.py:1251), `_pb_apply_status_to_row` ([orders_postback.py:475](../../backend/api/routes/orders_postback.py#L475)), `_sync_apply_row_status` (orders_postback.py:134), and chase.py's Dhan/Groww writer. OrderBook and LogPanel treat `COMPLETE` and `FILLED` as filled. Full history: CLAUDE_HISTORY.md.
+Invariant: filled_quantity must be written whenever a row transitions to FILLED, copied from the row's own contracts quantity, and status-display predicates must recognize both broker (COMPLETE) and algo (FILLED) vocabulary. (The original wing-order/`attached_gtts_json` clause of this invariant is moot — that column and the Retry-attach route it fed were removed with Bracket/Template/GTT, T3.1, 2026-11.)
+
+**Post-fill position freshness (2026-09-30, commit b8bd1b7b).** The post-fill refresh busts both the raw broker cache and the 30s route cache (`invalidate("positions")`, `invalidate("holdings")`, [orders.py:633-634](../../backend/api/routes/orders.py#L633)), and threads an explicit `force_refresh` through to conn_service's `/internal/positions?force=1`. A routine TTL-expiry auto-force must not also force the conn-service hop; only an explicit `force_refresh=True` does.
+Invariant: post-fill position refresh must invalidate both raw broker-cache and route-level cache, and must thread an explicit force-refresh flag through the conn-service to bust its own TTL; TTL-expiry auto-forces must not compound with conn-service forces.
+

@@ -1,151 +1,52 @@
-# Plan: Navbar currency selector with exchange-rate conversion (scoped MVP)
+# Plan: Restructure CLAUDE.md (486 KB → lean core + topic reference files)
 
 ## Context
+`CLAUDE.md` is 3,253 lines / 486 KB (~120k tokens) loaded into every session. ~95% is per-incident detail (dated entries, line-number pointers, test lists) that is only needed when touching that area. Goal: a core of ~250 lines that is always loaded, with detail moved **verbatim** into `docs/reference/<topic>.md`, read on demand. Memory (`MEMORY.md`) is NOT a destination for bulk: it is per-machine, outside git, and its index loads every session. Memory only gets a small pointer entry.
 
-Operator wants a currency selector in the navbar, defaulting to Indian Rupee, letting the
-operator switch (e.g. to $) and have displayed monetary values convert using an exchange
-rate — explicitly framed as groundwork for the future ("this will help in future"), and
-the operator asked that this reuse/extend the country-code backlog work rather than build
-a disconnected system.
+Chosen by operator: topic reference files; core keeps one-line invariants + pointer per topic.
 
-Investigation (read-only, this session) found the real scope is much larger than it looks,
-and operator decisions were made on both open questions before finalizing this plan:
+## Stays in core CLAUDE.md (slash commands and agents read these sections live)
+- Development Commands, Docs layout, Model Usage, Multi-agent table, Test Coverage Rules, Bug Fix Workflow, Default Workflow + branch strategy + PLAN.md format, Scope Discipline, Long-Running Agents, Project Overview, Deployment, UI Card Button Group, Things to Avoid, Future direction, Custom slash commands.
+- Trim duplicates of global `~/.claude/CLAUDE.md` (Model Usage, Scope Discipline, Long-Running Agents) to a one-line "see global".
+- Remove duplicated/truncated "F&O order qty convention" (appears twice; first is cut off mid-sentence), keep one.
+- New **Reference index** table: topic → file → "read when touching ...". Plus the one-line `Invariant:` of every moved entry, grouped by topic.
 
-- **₹ is scattered, not centralized.** `frontend/src/lib/format.js`'s shared formatters
-  (`priceFmt`, `aggFmt`/`pctFmt` — the same function object — `aggCompact`, `qtyFmt`) are
-  deliberately symbol-free AND unit-agnostic: `aggCompact` formats Volume/OI as well as
-  money, `pctFmt`/`aggFmt` are literally one function shared with every percentage display
-  in the app. **Converting currency cannot hook into these without corrupting non-money
-  displays.** Separately, ~55 frontend files hardcode a literal `₹` (inline template
-  concatenation, local wrapper functions, column header text), including six-plus
-  independently-written `_fmtInr`-style duplicate formatters (`NavTab.svelte`, two
-  `strategies` route files, `admin/history`, the investor portal) that each diverge in
-  formatting convention — not a single drop-in migration target.
-- **422 backend-generated strings bake in ₹ at generation time** — Telegram/ntfy/email
-  alerts, activity-log lines, AI market commentary. A frontend toggle structurally cannot
-  reach these. **Operator decision: accept as a known limitation** — these stay in ₹
-  regardless of the selected display currency, documented clearly, not fixed this round.
-- **No existing exchange-rate source.** The only live rate-shaped data in the app is a
-  tradable USDINR CDS futures tick (used for trading, never read as a conversion rate, and
-  covers only one pair). A new fetch+cache mechanism is needed.
-- **Operator decision: scoped MVP, not an app-wide pass.** Build the foundation (store,
-  rate fetch, money-specific formatters, navbar dropdown) and convert the highest-visibility
-  surfaces — NavStrip, MarketPulse Positions/Holdings grids, PerformancePage. The other ~50
-  files with hardcoded ₹ are explicit future-round work, not attempted now.
-- **Reuse/extend the country-code backlog, as the operator asked.** The currency selector
-  is keyed by the SAME ISO-2 country-code vocabulary the backlog plan already established
-  for `VisitorLog.country` and the future `BrokerAccount.country` (default `"IN"`) — a
-  small `COUNTRY_CURRENCY` map (`{"IN": {code:"INR", symbol:"₹"}, "US": {code:"USD",
-  symbol:"$"}}`) derives the currency from the selected country, rather than introducing a
-  separate, unrelated "currency" identity concept. This needs no hard dependency on the
-  backlog's own `backend/shared/exchanges.py` (not yet built — still pending `/impl` from
-  the previously-approved plan), but is written so that work can adopt/extend this same map
-  once Sprint 3 (country on the registry) lands, instead of the two staying disconnected.
+## Moves (new dir `docs/reference/`, line ranges of current CLAUDE.md)
+| File | Source ranges (approx.) | Content |
+|---|---|---|
+| `broker-conn.md` | 244-475 Key Patterns broker/login/cooloff/LKG/staleness, 960-1020 ticker/ws, 2761-2830 exchange registry | broker layer, conn-service, cooloff, per-account degrade, ticker, exchange registry |
+| `alerts.md` | 545-780 | routing tree, identity SSOT, formats, agent consolidation, ntfy |
+| `agents-dsl.md` | 495-545, 1596-1616 | DSL, preamble, `has_explicit_alert`, `hedge_pct` |
+| `market-hours-calendar.md` | 802-1010, 2214-2245, 2325-2360 | daily window, holidays, MCX DST, pre-open pin, market-cycle tokens |
+| `orders-chase.md` | 1020-1330, 2255-2310 | ticket, basket, chase, holds, lots/contracts guards, G1/preflight |
+| `frontend-ui.md` | 467-470, 829-893, 1129-1330, 2308-2325, 2493-2570, 2921-3110 | symbolStore arbitration, Pulse, derivatives grids, payoff, currency, SSOT sweeps |
+| `nav-pnl.md` | 2379-2620 | close_price invariant, Day P&L SSOT, NAV formula incl. Kite real-cash |
+| `mcx-expiry.md` | 1910-2210, 2349-2378 | expiry agents, auto-close, MCX option-future rule, loss guards |
+| `execution-modes.md` | 1676-1882 | HALT, owned sessions, audit-2, LOCK pill |
+| `pnl-sync-kite-dhan.md` | 1373-1595, 2623-2760, 2822-2880 | Kite Console / Dhan backfill, entry baselines, MTD, retry |
+| `news-outlook.md`, `symbol-integrity.md` | 1616-1675, 3093-3110 | news/outlook; 2026-12-15 symbol/exchange campaign |
+| `CLAUDE_HISTORY.md` (existing) | superseded/`REMOVED —` entries | append, do not duplicate |
 
-## Design
+Ranges are first-pass; the implementer re-derives them from headings (`grep -n '^\*\*'`) because entries interleave across sections. Where an entry spans topics, it goes to its dominant topic only.
 
-### Backend — rate fetch + cache
+## Method (lossless, scripted — never retype)
+1. Back up: `cp CLAUDE.md /tmp-scratchpad/CLAUDE.md.orig`.
+2. Python script in scratchpad: parse CLAUDE.md into top-level blocks (each `**Title**` entry / `##` section), classify by an explicit title→topic map, write blocks verbatim to topic files (header + "moved from CLAUDE.md 2026-12-15"), extract each block's `Invariant:` lines for the core index.
+3. Verify losslessness: concatenation of core + all topic files contains every original block (block-hash set equality; line count sums).
+4. Repoint relative links: `[x](backend/...)` links inside moved files stay valid if topic files use `../../` prefix — script rewrites; spot-check with a link checker.
+5. Update memory: add one pointer line in `MEMORY.md` to the reference index; fix stale memory refs that cite CLAUDE.md sections by name if any.
+6. Update `docs/` layout table and `~/.claude/agents/doc.md` line 12 description of CLAUDE.md.
+7. Commit to `workshop` (docs-only; `/push` rules apply, no test gates). No `/dprod`.
 
-New module `backend/shared/helpers/fx_rates.py` (follows the existing
-`backend/shared/helpers/` convention): fetches a daily INR-based rate table from a free,
-no-API-key public FX endpoint, cached in-process with a 24h TTL plus a DB-backed fallback
-row (reuse the `settings` key-value table's existing convention — a single row keyed
-`fx_rates_cache`, storing the fetched table + timestamp as JSON — simpler than building a
-new table for display-only data). A cold/failed fetch falls back to the last cached value
-if younger than 7 days; beyond that, the endpoint returns `rate: null` and the frontend
-falls back to showing the raw INR value with a "rate unavailable" note rather than guessing.
-This is explicitly display-only, never a trading input — no safety-critical gating needed.
+## Risks
+- Slash commands/agents (`/tprep`, `/refact`, `/impl`, `audit.md`, `council-risk.md`) read named core sections — those sections stay put. `council-risk` reads "critical math guards": core keeps the guard one-liners and points to `nav-pnl.md`/`mcx-expiry.md`/`orders-chase.md`.
+- DO-NOT-CHANGE rules (close_price/ltp, holdings P&L split) keep their full text in core (short) so they are always visible.
+- Code comments cite "CLAUDE.md's X entry" (e.g. `scripts/kite_console_pnl_sync.py`); acceptable drift, optionally fixed in a later pass.
 
-New route: `GET /api/meta/fx-rates` → `{base: "INR", rates: {"USD": <rate>, ...}, as_of:
-<iso>}`. The fetched table naturally includes more than just USD (most free FX APIs return
-the full table) — store/expose all of it now, even though the frontend dropdown starts with
-only INR + USD selectable, so adding a third currency later is a frontend-only change.
-
-### Frontend — currency store, money-specific formatters, navbar dropdown
-
-- **`frontend/src/lib/data/currencyStore.svelte.js`** (new) — reactive store, same
-  localStorage-persisted-writable pattern `includeHoldings`/`executionMode` already use in
-  `stores.js`. Holds `country` (ISO-2, default `"IN"`), derives `currency`/`symbol` from
-  the `COUNTRY_CURRENCY` map, and holds the fetched rate table (loaded once on app mount via
-  the new endpoint, refreshed every 24h).
-- **New money-specific formatters** (new file, e.g. `frontend/src/lib/data/moneyFmt.js` —
-  deliberately NOT added to `format.js`, since that module's existing exports are shared
-  with non-money contexts per the investigation finding): `moneyFmt(value)`/
-  `moneyCompact(value)` read the currency store reactively, convert via the cached rate, and
-  prepend the correct symbol — wrapping the SAME decimal-rule logic `aggFmt`/`aggCompact`
-  already encode (reuse, don't reimplement), just adding the conversion + symbol step on
-  top.
-- **Navbar dropdown** in `frontend/src/routes/(algo)/+layout.svelte` — mirrors the existing
-  execution-mode pill pattern exactly (trigger pill + caret, `use:portal`-ed listbox,
-  position from `getBoundingClientRect()`, Escape via the shared `layerStack.js`
-  `pushLayer`/`popLayer`, one consolidated render shared by the desktop/mobile trigger
-  elements — do not duplicate the portal, per that file's own documented historical bug).
-  Scope caveat, documented not fixed: this navbar lives only in the `(algo)` route group, so
-  `(public)` and the investor portal (`routes/investor/[token]/+page.svelte`, no shared
-  layout) won't get the selector or the conversion this round.
-- **ag-Grid gotcha, handled explicitly:** `valueFormatter` callbacks on money columns in
-  `pulseColumns.js`/`PerformancePage.svelte`'s grids don't re-run automatically when the
-  currency store changes (ag-Grid caches rendered cells outside Svelte's reactivity graph).
-  The currency-store's own change handler must call `gridApi.refreshCells({force: true})`
-  on every live grid instance when the selected currency changes.
-
-### MVP migration scope (this round)
-
-Convert the money-formatting call sites in: `PositionStrip.svelte`'s `fmtMoney` calls
-(NavStrip P/M/H pills), `pulseColumns.js`'s money columns (`day_pnl`, `model_day_pnl`,
-`pnl`, `inv_val`, `cur_val`, etc. — NOT `aggCompact`'s Volume/OI uses, which stay
-unconverted/unit-agnostic), and `PerformancePage.svelte`'s money columns.
-
-**Explicitly deferred to future rounds (documented in the plan, not silently dropped):**
-`OptionsPayoff.svelte`'s own local `fmtMoney`/`fmtSpot`, `NavBreakdown.svelte`, order-ticket
-surfaces, the six duplicate `_fmtInr` functions (`NavTab.svelte`, both `strategies` route
-files, `admin/history`, investor portal), chart tooltips (`EquityCurve.svelte`,
-`MultiPriceChart.svelte`), `LogPanel.svelte`'s raw inline `₹` literal, and
-`derivativesMath.js`'s OTM-distance strings. All continue showing ₹/INR regardless of the
-selected currency until a later round migrates them.
-
-**Explicitly out of scope, permanently for now (operator-accepted limitation):** every
-backend-generated alert/log/AI-commentary string (422 occurrences) — these are rendered
-text generated server-side with ₹ baked in, and stay that way regardless of the frontend
-selector.
-
-## Agents
-
-- **backend**: `backend/shared/helpers/fx_rates.py` (fetch + 2-tier cache) and the
-  `GET /api/meta/fx-rates` route.
-- **frontend**: `currencyStore.svelte.js`, the new money-specific formatter file, the
-  navbar dropdown in `(algo)/+layout.svelte`, and the MVP migration (`PositionStrip.svelte`,
-  `pulseColumns.js`'s money columns + the `refreshCells` wiring, `PerformancePage.svelte`'s
-  money columns).
-- **backend-test**: coverage for the fetch+cache (cold fetch, cached-hit, stale-fallback,
-  fetch-failure-with-no-cache) and the route.
-- **playwright**: a spec confirming (a) the navbar dropdown defaults to INR/₹, (b)
-  switching to USD converts the NavStrip pills and the Positions/Holdings grid money columns
-  using the mocked rate, (c) Volume/OI columns and percentage columns are UNCHANGED by the
-  switch (the exact corruption risk the investigation flagged), (d) switching back to INR
-  restores the original values exactly.
-- **doc**: a dated CLAUDE.md entry documenting the scoped MVP, the deferred-files list, and
-  the permanent backend-text limitation, so a future session doesn't assume "currency
-  conversion" already covers the whole app.
-
-## Tests
-
-- pytest: yes
-- svelte-check: yes
-- playwright: yes
+## Verification
+- `wc -c CLAUDE.md` ≤ ~40 KB; every original block present exactly once across core + `docs/reference/` + history (hash check script output).
+- Link check on all moved files; `git diff --stat` shows only docs.
+- Open a fresh session: confirm context drops and a spot question (e.g. "what is the ntfy repeat setting?") is answerable via the index → `alerts.md`.
 
 ## Commit message
-
-```
-feat(currency): navbar currency selector (default INR) with exchange-rate conversion for NavStrip, Pulse Positions/Holdings, PerformancePage
-```
-
-## Done when
-
-- Navbar shows a currency dropdown defaulting to INR/₹, switchable to USD/$.
-- NavStrip, MarketPulse Positions/Holdings grid money columns, and PerformancePage's money
-  columns convert correctly and reversibly; Volume/OI/percentage columns are provably
-  unaffected.
-- The deferred-files list and the backend-text limitation are documented in CLAUDE.md, not
-  silently left unexplained.
-- pytest, svelte-check, and playwright all green.
+docs: split CLAUDE.md into lean core + docs/reference topic files (lossless)
