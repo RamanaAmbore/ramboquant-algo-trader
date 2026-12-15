@@ -1367,15 +1367,37 @@ async def _pnl_gap_active_months(
 
     active_months: "dict[tuple[str, str], set[tuple[int, int]]]" = {}
     prev_qty: "dict[tuple[str, str], int]" = {}
+    last_seen: "dict[tuple[str, str], tuple[date, int, str]]" = {}
     for account, symbol, exchange, d, qty in db_rows:
         bucket = _segment_for_exchange(exchange)
         if bucket not in ("equity", "commodity"):
             continue
         key = (account, symbol)
         qty_int = int(qty or 0)
-        if key in prev_qty and prev_qty[key] != qty_int:
+        if key in prev_qty:
+            changed = prev_qty[key] != qty_int
+        else:
+            # First appearance after the window start: the position was
+            # opened that day (a monthly contract opened and run to expiry
+            # never shows a qty CHANGE, only an appearance + disappearance).
+            changed = qty_int != 0 and d > check_start
+        if changed:
             active_months.setdefault((account, bucket), set()).add((d.year, d.month))
         prev_qty[key] = qty_int
+        last_seen[key] = (d, qty_int, bucket)
+    # Expiry-disappearance: a symbol whose last row is still nonzero and
+    # whose own (parsed) expiry falls inside the window after that last row
+    # left the book at expiry -- activity in the expiry month. A symbol
+    # that merely stops appearing with no expiry in-window (sparse
+    # snapshots) is NOT counted.
+    from backend.api.algo.derivatives import parse_tradingsymbol as _parse
+    for (account, symbol), (d, qty_int, bucket) in last_seen.items():
+        if qty_int == 0:
+            continue
+        parsed = _parse(symbol)
+        exp = parsed.get("expiry") if parsed else None
+        if exp is not None and d <= exp <= check_end and exp >= check_start:
+            active_months.setdefault((account, bucket), set()).add((exp.year, exp.month))
     return active_months
 
 
@@ -1522,7 +1544,10 @@ async def _check_tradebook_month_coverage_gap() -> None:
 
 
 async def _daily_pnl_sync_cycle() -> None:
-    """The three incremental steps, in order, each independent — see the
+    """The steps, in order, each independent: Kite console sync (P&L +
+    tradebook + ledger), in-process entry-baseline reconcile, the tradebook
+    month-coverage gap check, Dhan sync + Dhan derive-pnl, then a bounded
+    Kite retry loop on failure. See the
     module comment above for why subprocess (never in-process import) and
     why one step's failure never blocks the next.
 

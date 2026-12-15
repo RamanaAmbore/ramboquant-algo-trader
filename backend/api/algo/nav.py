@@ -1437,41 +1437,9 @@ async def _fetch_funds_from_broker(
         return 0.0
 
 
-async def _funds_same_trading_session_as_now() -> bool:
-    """True iff "now" is still inside the SAME real trading session whose
-    close (if any) just happened — i.e. `session_date_of(now)` (the pure
-    clock-based `[08:00 IST, next 08:00 IST)` boundary) equals the most
-    recent REAL trading day, `_last_completed_trading_session_date(now)`
-    (a calendar-aware floor-walk that skips weekends/holidays — see that
-    function's own docstring in `routes/brokers.py`).
-
-    This is the discriminator `_fetch_funds_phase()` uses to decide
-    whether a live broker call is safe while closed — see that
-    function's own docstring for the full incident writeup and for the
-    ONE documented residual gap this check does not close (the pre-open
-    window of a genuine trading day).
-
-    - Weekday evening, right after close (e.g. Friday 20:00 IST):
-      `session_date_of(now)` = Friday; the last completed session is
-      ALSO Friday (Friday genuinely was a trading day) → True. Matches
-      the existing, intended behaviour: today's own closing cash figure
-      is still safe to fetch live, paired with today's own (still
-      fresh, not yet frozen into a settlement snapshot) positions.
-    - Saturday/Sunday/a holiday: `session_date_of(now)` is THAT day, but
-      the last completed session floor-walks back to Friday (or
-      whichever real trading day precedes it) → mismatch → False. This
-      is the confirmed live incident this function exists to close: a
-      live call here would pair a freshly-reset opening_balance/
-      option_premium against the STILL-frozen prior-session positions
-      snapshot.
-    """
-    from backend.api.algo.expiry_freeze import session_date_of
-    from backend.api.routes.brokers import _last_completed_trading_session_date
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-
-    now = timestamp_indian()
-    last_session = await _last_completed_trading_session_date(now)
-    return session_date_of(now) == last_session
+from backend.api.helpers.snapshot_gate import (  # noqa: E402  shared gate (SSOT)
+    funds_same_trading_session_as_now as _funds_same_trading_session_as_now,
+)
 
 
 async def _fetch_funds_phase(
@@ -1499,7 +1467,12 @@ async def _fetch_funds_phase(
       1. `peek("funds")` — the normal warm 30s-TTL cache (unchanged).
       2. `peek_stale("funds")` — the SAME key, ignoring its TTL (the
          established "staleness freeze" convention — see `cache.py`'s
-         own `peek_stale()` docstring). Covers the common case: the
+         own `peek_stale()` docstring). NOTE: `cache.invalidate()` DELETES
+         the entry, so after `invalidate("funds")` (e.g. the 30-min
+         `_task_closed_hours_refresh`) there is NO stale value left.
+         The funds route's closed-hours path never refills the key from
+         the broker across a session boundary (see `funds.py`), so a
+         weekend poll cannot seed this cache with weekend-reset margins. Covers the common case: the
          cache merely went cold from ordinary TTL expiry (or
          `_task_closed_hours_refresh`'s 30-min `invalidate("funds")`)
          within the SAME still-just-closed session, and there is a

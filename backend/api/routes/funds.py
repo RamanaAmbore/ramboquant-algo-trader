@@ -13,8 +13,10 @@ from backend.api.auth_guard import is_admin_request
 from backend.api.rbac import (
     cap_guard, resolve_role_from_connection, user_scope_for_connection, normalise_role,
 )
-from backend.api.cache import get_or_fetch, invalidate, peek
-from backend.api.helpers.snapshot_gate import closed_hours_or_broker
+from backend.api.cache import get_or_fetch, invalidate, peek, peek_stale
+from backend.api.helpers.snapshot_gate import (
+    closed_hours_or_broker, funds_same_trading_session_as_now,
+)
 from backend.api.routes.positions_helpers import _is_broker_outage
 from backend.api.schemas import FundsResponse, FundsRow
 from backend.brokers import broker_apis
@@ -214,6 +216,12 @@ def _fetch() -> FundsResponse:
         refreshed_at=timestamp_display(),
         stale_accounts=stale_accts,
     )
+
+
+def _empty_funds_response() -> FundsResponse:
+    """Closed-hours, cross-session, no cached value: serve nothing rather
+    than call the broker (see `_funds_snapshot_fn`)."""
+    return FundsResponse(rows=[], refreshed_at=timestamp_display(), stale_accounts=[])
 
 
 #: Raw broker-shaped fields summed into the TOTAL row — mirrors
@@ -426,8 +434,18 @@ class FundsController(Controller):
                     if cached is not None:
                         return cached
                     # Cache cold — funds has no DB snapshot source (unlike positions/holdings).
-                    # Call broker directly: it's the only data source available.
-                    return await get_or_fetch("funds", _fetch, ttl_seconds=_TTL)
+                    # Call the broker ONLY while still in the same trading
+                    # session as the last close. In a different closed
+                    # session (weekend/holiday) a live call returns
+                    # weekend-reset margins, and get_or_fetch would cache
+                    # them where NAV (`_fetch_funds_phase`) then pairs them
+                    # with the frozen prior-session positions snapshot.
+                    if await funds_same_trading_session_as_now():
+                        return await get_or_fetch("funds", _fetch, ttl_seconds=_TTL)
+                    stale = peek_stale("funds")
+                    if stale is not None:
+                        return stale
+                    return _empty_funds_response()
 
                 async def _funds_broker_fn() -> FundsResponse:
                     return await get_or_fetch("funds", _fetch, ttl_seconds=_TTL)

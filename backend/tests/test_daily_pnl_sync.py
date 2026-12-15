@@ -672,6 +672,9 @@ class TestCheckTradebookMonthCoverageGap:
         # Opened in May (real change, outside the lookback window so it's
         # not itself counted), then carried UNCHANGED at qty=50 every day
         # through June/July with zero tradebook rows for either month.
+        # Present from the very start of the lookback window (first row is
+        # not an "opened after check_start" appearance).
+        await _gap_seed_dbook(gap_session_factory, "ZG0790", _dt.date(2025, 12, 4), "CRUDEOIL26DECFUT", 50)
         await _gap_seed_dbook(gap_session_factory, "ZG0790", _dt.date(2026, 6, 1), "CRUDEOIL26DECFUT", 50)
         await _gap_seed_dbook(gap_session_factory, "ZG0790", _dt.date(2026, 6, 15), "CRUDEOIL26DECFUT", 50)
         await _gap_seed_dbook(gap_session_factory, "ZG0790", _dt.date(2026, 7, 1), "CRUDEOIL26DECFUT", 50)
