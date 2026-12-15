@@ -2005,7 +2005,7 @@ describe('mkNavBreakdownCols — reads nav_positions, not the stale pos_m2m fiel
 
   it('the "Positions" column field is nav_positions, not pos_m2m', () => {
     const cols = mkNavBreakdownCols(opts);
-    const positionsCol = cols.find(c => c.headerName === 'Positions');
+    const positionsCol = cols.find(c => c.headerName === 'Open options MV');
     expect(positionsCol).toBeDefined();
     expect(positionsCol.field).toBe('nav_positions');
     expect(cols.some(c => c.field === 'pos_m2m')).toBe(false);

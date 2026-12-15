@@ -8,6 +8,7 @@ import {
   aggregateDayPnlForPositions,
   sumModelDayPnl,
   modelDayPnlContribution,
+  modelDayPnlStrict,
   navTotalRow,
   positionsPnlFiltered,
   dayChangePct,
@@ -1054,5 +1055,17 @@ describe('resolveExpiryPnlForAccount', () => {
   it('handles a null/undefined fallback map with no authoritative entry — value null, never throws', () => {
     expect(resolveExpiryPnlForAccount('ZG0790', new Map(), null))
       .toEqual({ value: null, isFallback: false });
+  });
+});
+
+describe('modelDayPnlStrict', () => {
+  it('returns finite model_day_pnl, null otherwise, no fallback', () => {
+    expect(modelDayPnlStrict({ model_day_pnl: 12.5 })).toBe(12.5);
+    expect(modelDayPnlStrict({ model_day_pnl: 0 })).toBe(0);
+    const gapped = { tradingsymbol: 'NIFTY26DEC24000CE', model_day_pnl: null, pnl: 500, baseline_stale: true };
+    expect(modelDayPnlStrict(gapped)).toBeNull();
+    expect(modelDayPnlContribution(gapped)).not.toBeNull();
+    expect(modelDayPnlStrict({ model_day_pnl: NaN })).toBeNull();
+    expect(modelDayPnlStrict(undefined)).toBeNull();
   });
 });

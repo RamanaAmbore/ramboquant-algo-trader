@@ -281,7 +281,7 @@ test.describe('PerformancePage NAV grid — column correctness (2026-11-30 audit
     await navigateAndWaitForNavGrid(page);
     const grid = navGridContainer(page);
 
-    await expect(grid.getByRole('columnheader', { name: 'Positions' })).toBeVisible();
+    await expect(grid.getByRole('columnheader', { name: 'Open options MV' })).toBeVisible();
     await expect(grid.getByRole('columnheader', { name: 'Pos M2M' })).toHaveCount(0);
   });
 

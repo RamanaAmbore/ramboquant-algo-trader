@@ -74,6 +74,20 @@ export function filterAccountsByCountry(/** @type {string[]} */ codes, /** @type
   return codes.filter((c) => accountCountry(c, accountsList) === sel);
 }
 
+/** Is this account inside the selected country? 'ALL'/empty selects every account. */
+export function accountInCountry(/** @type {any} */ account, /** @type {string} */ selected, /** @type {any[]} */ accountsList) {
+  const sel = _up(selected);
+  if (!sel || sel === COUNTRY_ALL) return true;
+  return accountCountry(String(account ?? ''), accountsList) === sel;
+}
+
+/** True only when the selected country actually hides at least one of `accounts`. */
+export function isCountryNarrowed(/** @type {any[]} */ accounts, /** @type {string} */ selected, /** @type {any[]} */ accountsList) {
+  const sel = _up(selected);
+  if (!sel || sel === COUNTRY_ALL) return false;
+  return (accounts ?? []).some((a) => !accountInCountry(a, sel, accountsList));
+}
+
 /** Cash-market (non-F&O) exchange, from the registry. */
 export function isCashExchange(/** @type {string} */ code) {
   const c = _up(code);

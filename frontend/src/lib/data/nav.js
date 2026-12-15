@@ -251,6 +251,20 @@ export function modelDayPnlContribution(r) {
 }
 
 /**
+ * Strict per-row model Day P&L: the row's own finite `model_day_pnl`, else
+ * `null`. NO `baseDayPnlForPosition` fallback (unlike
+ * `modelDayPnlContribution`, which NavStrip P:2 keeps). Use where "model"
+ * must be genuinely distinct from the actual market Day P&L (payoff overlay).
+ *
+ * @param {{model_day_pnl?: number|null}|null|undefined} r
+ * @returns {number|null}
+ */
+export function modelDayPnlStrict(r) {
+  const v = r?.model_day_pnl;
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+/**
  * Portfolio-wide model Day P&L move — Σ `modelDayPnlContribution(row)`
  * across every row that makes a real contribution (see that function's own
  * doc for the F&O-scoped actual-P&L fallback, 2026-12-03).
@@ -577,16 +591,16 @@ export function dayChangePct(dayPnl, prevMv) {
  * NaN, and is never backfilled from `cash`/`pos_m2m` — a silent fallback
  * there would re-display the exact wrong-for-Kite decomposition this fix
  * exists to remove.
- * @param {Array<{account: string, cash: number, pos_m2m: number, holdings_mtm: number, nav: number, nav_cash?: number, nav_positions?: number}>} rows
+ * @param {Array<{account: string, cash?: number, pos_m2m?: number, holdings_mtm: number, nav: number, nav_cash?: number, nav_positions?: number}>} rows
  */
 export function navTotalRow(rows) {
   if (!rows || rows.length === 0) return null;
   return rows.reduce((acc, r) => ({
     account:       'TOTAL',
-    cash:          acc.cash          + r.cash,
-    pos_m2m:       acc.pos_m2m       + r.pos_m2m,
-    holdings_mtm:  acc.holdings_mtm  + r.holdings_mtm,
-    nav:           acc.nav           + r.nav,
+    cash:          acc.cash          + (Number(r.cash) || 0),
+    pos_m2m:       acc.pos_m2m       + (Number(r.pos_m2m) || 0),
+    holdings_mtm:  acc.holdings_mtm  + (Number(r.holdings_mtm) || 0),
+    nav:           acc.nav           + (Number(r.nav) || 0),
     nav_cash:      acc.nav_cash      + (Number(r.nav_cash) || 0),
     nav_positions: acc.nav_positions + (Number(r.nav_positions) || 0),
   }), { account: 'TOTAL', cash: 0, pos_m2m: 0, holdings_mtm: 0, nav: 0, nav_cash: 0, nav_positions: 0 });

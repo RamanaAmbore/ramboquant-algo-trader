@@ -1169,7 +1169,7 @@ export function mkThetaCol({ RA, numericHdr, aggFmtGrid }) {
  *
  * headerName/field fix (2026-12-04, Kite real-cash NAV fix follow-up):
  * the column that used to read `pos_m2m` ("Pos M2M") now reads
- * `nav_positions` and is labelled "Positions" — "M2M" implied a pure
+ * `nav_positions` (labelled "Positions", relabelled "Open options MV" 2026-12-15) — "M2M" implied a pure
  * mark-to-market P&L figure, which is no longer accurate (a Kite row's
  * `nav_positions` is option MARKET VALUE, qty × LTP, for option legs).
  *
@@ -1182,10 +1182,13 @@ export function mkThetaCol({ RA, numericHdr, aggFmtGrid }) {
  */
 export function mkNavBreakdownCols({ RA, numericHdr, aggFmtGrid }) {
   return [
-    { field: 'nav_positions', headerName: 'Positions',    flex: 1,
+    // Relabelled 2026-12-15 (PLAN 11g/13): "Positions" read like a P&L next
+    // to Pulse/NavStrip figures, but for a Kite row this is option MARKET
+    // VALUE (negative for short options). Field name unchanged.
+    { field: 'nav_positions', headerName: 'Open options MV', flex: 1,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: RA, valueFormatter: aggFmtGrid,
-      headerTooltip: 'This account\'s own NAV-driving positions term — always sums with NAV Cash + Holdings Value to NAV. For a Kite row: option legs contribute market value (qty × LTP), everything else contributes P&L. For a non-Kite row: unrealised (qty != 0) + realised, ungated.' },
+      headerTooltip: 'Open options market value (qty × LTP; negative for short options) — NOT a P&L. Pairs with "Cash (net of premium)": NAV = Cash + Open options MV + Holdings Value. For a Kite row non-option legs contribute P&L; for a non-Kite row this is unrealised (qty != 0) + realised.' },
     { field: 'holdings_mtm', headerName: 'Holdings Value', flex: 1,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: RA, valueFormatter: aggFmtGrid,

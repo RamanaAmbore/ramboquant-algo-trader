@@ -22,6 +22,8 @@ import navBreakdownSrc from '../../NavBreakdown.svelte?raw';
 import performancePageSrc from '../../PerformancePage.svelte?raw';
 // @ts-ignore
 import marketPulseSrc from '../../MarketPulse.svelte?raw';
+// @ts-ignore
+import positionsTotalsSrc from '../../data/positionsTotals.js?raw';
 
 describe('dashboard/+page.svelte — Wave 2 Fix 5 strategy-filter guard', () => {
   it('row.pnl override is gated on $selectedStrategyId == null (never applied under an active strategy filter)', () => {
@@ -139,13 +141,12 @@ describe('NavBreakdown.svelte — Wave 2 Fix 8/9 shared-helper reads', () => {
 });
 
 describe('PerformancePage.svelte — Wave 2 Fix 6 shared denominator', () => {
-  it('makePositionsTotals sums positionPrevMv(r), not the old cur_val-minus-day_change algebra', () => {
-    const start = performancePageSrc.indexOf('function makePositionsTotals(rows) {');
-    expect(start).toBeGreaterThan(-1);
-    const end = performancePageSrc.indexOf('\n  }', start);
-    const block = performancePageSrc.slice(start, end);
-    expect(block).toMatch(/const total_prev_val = rows\.reduce\(\(s, r\) => s \+ \(positionPrevMv\(r\) \?\? 0\), 0\);/);
-    expect(block).not.toMatch(/total_cur_val - total_day_change/);
+  it('positionsTotalsRow (positionsTotals.js) sums positionPrevMv(r), not the old cur_val-minus-day_change algebra', () => {
+    const src = positionsTotalsSrc;
+    expect(src).toMatch(/const prevVal = rows\.reduce\(\(s, r\) => s \+ \(positionPrevMv\(r\) \?\? 0\), 0\);/);
+    expect(src).not.toMatch(/total_cur_val - total_day_change/);
+    expect(performancePageSrc).toContain('positionsTotalsRow(');
+    expect(performancePageSrc).not.toContain('function makePositionsTotals');
   });
 });
 

@@ -104,7 +104,7 @@
   import AccountMultiSelect from '$lib/AccountMultiSelect.svelte';
   import CountrySelect from '$lib/CountrySelect.svelte';
   import { countryScope } from '$lib/data/countryScope.svelte.js';
-  import { accountCountry, filterAccountsByCountry, COUNTRY_ALL } from '$lib/data/countryMath.js';
+  import { filterAccountsByCountry, COUNTRY_ALL, accountInCountry, isCountryNarrowed } from '$lib/data/countryMath.js';
   import { accountsListStore } from '$lib/data/accounts.js';
   import Select      from '$lib/Select.svelte';
   import { openActivityModal } from '$lib/stores';
@@ -680,12 +680,12 @@
     const sel = countryScope.selected;
     const list = $accountsListStore;
     if (sel === COUNTRY_ALL) return (/** @type {any} */ _a) => true;
-    return (/** @type {any} */ acct) => accountCountry(String(acct || ''), list) === sel;
+    return (/** @type {any} */ acct) => accountInCountry(acct, sel, list);
   });
   // True when the country scope actually hides at least one known account
   // (drives TOTAL-row synthesis exactly like an account-picker selection).
   const _countryNarrowed = $derived(
-    countryScope.selected !== COUNTRY_ALL && availableAccounts.some((a) => !_inCountry(a)));
+    isCountryNarrowed(availableAccounts, countryScope.selected, $accountsListStore));
   const _pickerAccounts = $derived(
     filterAccountsByCountry(availableAccounts, countryScope.selected, $accountsListStore));
   // Effective account set (string key, primitive-stable so tick-time colDef
