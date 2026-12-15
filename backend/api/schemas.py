@@ -534,6 +534,13 @@ class MarketOutlookResponse(msgspec.Struct):
     refreshed_at: str
     stale: bool = False
     source: str = "live"
+    # Additive (2026-12-15), computed per request from cycle_date, never cached.
+    # status: "ok" (generated today) | "pending" (today's 05:30-08:00 IST window
+    # still open) | "unavailable" (today's cycle missed). unavailable_days =
+    # whole IST days missed; None unless status == "unavailable" and a prior
+    # generation exists.
+    status: str = "ok"
+    unavailable_days: "int | None" = None
 
 
 # ---------------------------------------------------------------------------

@@ -62,3 +62,29 @@ purged only by age.
   Tests: `backend/tests/test_news_daily_reset.py`, `backend/tests/test_market_news_shared_generation.py`,
   `backend/tests/test_market_outlook.py`.
 
+
+## 2026-12-15 — give-up alert, quota-aware retries, outlook status
+
+Confirmed on prod: from ~2026-12-03 Gemini returned `429 RESOURCE_EXHAUSTED` nightly, the cycle only logged a
+WARNING, and nobody was told for ~18 days.
+- **Classification.** `genai_api.classify_genai_error()` -> `quota_exhausted | server_overloaded | other`;
+  `last_genai_failure()` exposes the class of the latest failure. `get_market_update`/`get_market_outlook` keep
+  their `None`-on-failure contract.
+- **Quota stops retries.** After a failed attempt classified `quota_exhausted`, `_daily_content_note_quota_failure()`
+  writes `task_markers.daily_content_quota_block_date` (today, IST). The cycle then makes no further Gemini calls
+  that IST day, including after a restart or deploy, and gives up immediately. The next IST day tries again.
+  Call counts: quota failure = 1 Gemini call per IST day (was 6 per day, more with restarts). Non-quota failures
+  (empty response, timeout) are unchanged: retry every 30 min until 08:00 IST (up to 6 per day per component).
+  News (RSS, no Gemini) is unaffected. Outlook gating on market+news is unchanged.
+- **Alert.** On give-up (08:00 IST, or immediately on quota), `_daily_content_giveup_alert()` logs ONE CRITICAL via
+  the log-then-dispatch pipeline (`alert_event="daily_content_giveup"`, `source_type="process"`,
+  `source_name="Daily content refresh"`, `action_required=True`, extras `genai_error_class`, `failed_days`).
+  Dedupe marker `task_markers.daily_content_giveup_alert_date`. No dedicated agent: it falls through to
+  ERROR_AGENT, and `action_required` forces email (same precedent as `pnl_tradebook_month_gap`).
+- **Endpoint.** `GET /api/market/outlook` gains `status` (`ok|pending|unavailable`) and `unavailable_days`
+  (`int|null`), computed per request by `compute_outlook_status()` from `cycle_date` (never cached; the placeholder
+  text counts as never generated). `/api/market` is unchanged.
+- Invariant: a content-cycle give-up always produces exactly one actionable alert per IST day, a Gemini quota
+  failure never triggers more than one Gemini call per IST day, and the outlook endpoint reports staleness
+  instead of only placeholder text.
+  Tests: `backend/tests/test_daily_content_giveup_alert.py`.

@@ -147,6 +147,34 @@ _OUTLOOK_UNAVAILABLE = (
 )
 
 
+def compute_outlook_status(resp: MarketOutlookResponse, now=None) -> MarketOutlookResponse:
+    """Return `resp` with `status`/`unavailable_days` set from its
+    `cycle_date` vs today's IST date. Pure, never cached (the 24h response
+    cache would otherwise freeze the status). The not-yet-generated
+    placeholder counts as "never generated"."""
+    from datetime import date as _date
+
+    now = now or timestamp_indian()
+    today = now.date()
+    last = None
+    if resp.content != _OUTLOOK_UNAVAILABLE:
+        try:
+            last = _date.fromisoformat(resp.cycle_date)
+        except Exception:
+            last = None
+    window_open = now.hour < 8  # today's 05:30-08:00 IST cycle may still run
+    if last is None:
+        return msgspec.structs.replace(
+            resp, status="pending" if window_open else "unavailable", unavailable_days=None)
+    behind = (today - last).days
+    missed = behind - (1 if window_open else 0)
+    if behind <= 0:
+        return msgspec.structs.replace(resp, status="ok", unavailable_days=None)
+    if missed <= 0:
+        return msgspec.structs.replace(resp, status="pending", unavailable_days=None)
+    return msgspec.structs.replace(resp, status="unavailable", unavailable_days=missed)
+
+
 async def _db_only_outlook() -> MarketOutlookResponse:
     """DB-read-only — deliberately NO live-Gemini fallback branch (unlike
     `_db_or_gemini`). The outlook is generated ONLY from inside
@@ -318,11 +346,13 @@ class MarketController(Controller):
         `background._perform_outlook_refresh_once` (the sole generator)."""
         try:
             if is_prod_branch():
-                return await get_or_fetch("market_outlook", _db_only_outlook, ttl_seconds=_TTL)
-            from backend.api.helpers.dev_content_proxy import TTL_SECONDS as _DEV_TTL
-            return await get_or_fetch(
-                "market_outlook_dev_proxy", _dev_outlook_content, ttl_seconds=_DEV_TTL
-            )
+                resp = await get_or_fetch("market_outlook", _db_only_outlook, ttl_seconds=_TTL)
+            else:
+                from backend.api.helpers.dev_content_proxy import TTL_SECONDS as _DEV_TTL
+                resp = await get_or_fetch(
+                    "market_outlook_dev_proxy", _dev_outlook_content, ttl_seconds=_DEV_TTL
+                )
+            return compute_outlook_status(resp)
         except Exception as e:
             logger.error(f"Market outlook API error: {e}")
             raise HTTPException(status_code=500, detail=str(e))

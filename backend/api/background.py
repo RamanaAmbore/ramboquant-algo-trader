@@ -1902,6 +1902,144 @@ async def _attempt_outlook_refresh_if_ready(market_done: bool, news_done: bool) 
     return await _perform_outlook_refresh_once()
 
 
+_GIVEUP_MARKER_KEY = "task_markers.daily_content_giveup_alert_date"
+_QUOTA_BLOCK_MARKER_KEY = "task_markers.daily_content_quota_block_date"
+
+
+def _daily_content_quota_blocked_today() -> bool:
+    """True when a Gemini quota-exhausted (429) failure already ended
+    today's generation attempts. DB-backed marker so a restart/deploy never
+    re-fires the Gemini call the same IST day; next IST day tries again."""
+    from backend.shared.helpers.settings import get_string
+    return get_string(_QUOTA_BLOCK_MARKER_KEY, "") == timestamp_indian().date().isoformat()
+
+
+async def _daily_content_note_quota_failure() -> bool:
+    """After a failed Gemini attempt: if it was quota exhaustion, persist
+    today's block marker. Returns True when blocked."""
+    from backend.shared.helpers import genai_api
+    from backend.shared.helpers.settings import set_string
+    if genai_api.last_genai_failure() != "quota_exhausted":
+        return False
+    try:
+        await set_string(
+            _QUOTA_BLOCK_MARKER_KEY, timestamp_indian().date().isoformat(),
+            category="task_markers",
+            description=(
+                "IST date Gemini returned quota-exhausted (429) for the daily "
+                "content cycle. No further Gemini attempts that IST day."
+            ),
+        )
+    except Exception as e:
+        logger.error(f"[DAILY-CONTENT] quota-block marker write failed: {e}")
+    logger.warning("[DAILY-CONTENT] Gemini quota exhausted - no further attempts today")
+    return True
+
+_GENAI_CAUSE_TEXT = {
+    "quota_exhausted": (
+        "Gemini quota exhausted (429 RESOURCE_EXHAUSTED) - check the plan/billing "
+        "and rate limits at aistudio.google.com/rate-limit"
+    ),
+    "server_overloaded": "Gemini server overloaded/unavailable (5xx)",
+    "other": "Gemini call failed (see error log)",
+}
+
+
+async def _daily_content_last_success_dates() -> "tuple[date | None, date | None]":
+    """(market_report_date, market_outlook_date) - IST calendar date of the
+    last successful generation, None when never generated / on error."""
+    from backend.api.database import async_session
+    from backend.api.models import MarketOutlook, MarketReport
+    from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
+
+    out: "list[date | None]" = []
+    try:
+        async with async_session() as s:
+            for model in (MarketReport, MarketOutlook):
+                row = await s.get(model, 1)
+                out.append(
+                    row.generated_at.astimezone(INDIAN_TIMEZONE).date()
+                    if row and row.generated_at else None
+                )
+    except Exception as e:
+        logger.warning(f"[DAILY-CONTENT] last-success lookup failed: {e}")
+        return None, None
+    return out[0], out[1]
+
+
+def _build_daily_content_giveup_message(
+    market_done: bool, news_done: bool, outlook_done: bool, today: date,
+    market_last: "date | None", outlook_last: "date | None", cause: "str | None",
+) -> "tuple[str, int | None]":
+    """(message, consecutive_failed_days). Failed days = today minus the
+    oldest last-success date among the failed generated components
+    (None if one never succeeded)."""
+    failed = [n for n, ok in (("market", market_done), ("news", news_done),
+                              ("outlook", outlook_done)) if not ok]
+    lasts = []
+    if not market_done:
+        lasts.append(market_last)
+    if not outlook_done:
+        lasts.append(outlook_last)
+    days: "int | None" = None
+    if lasts and all(d is not None for d in lasts):
+        days = (today - min(lasts)).days
+    parts = [f"Daily content refresh gave up for today: {', '.join(failed)} not generated today."]
+    if days is not None:
+        parts.append(f"Consecutive failed days: {days}.")
+    elif lasts:
+        parts.append("A failed item has never been generated successfully.")
+    if cause:
+        parts.append(_GENAI_CAUSE_TEXT.get(cause, _GENAI_CAUSE_TEXT["other"]) + ".")
+    if not market_done and not outlook_done:
+        parts.append("Outlook waits for market and news, so it was not attempted.")
+    parts.append("The public Market and Outlook pages are serving stale or placeholder content.")
+    return " ".join(parts), days
+
+
+async def _daily_content_giveup_alert(
+    market_done: bool, news_done: bool, outlook_done: bool,
+) -> bool:
+    """Emit ONE actionable alert per IST day when the cycle gives up.
+    Log-then-dispatch (never a direct sender); deduped across restarts by a
+    DB task marker. Returns True when an alert was emitted."""
+    from backend.shared.helpers import genai_api
+    from backend.shared.helpers.settings import get_string, set_string
+
+    today = timestamp_indian().date()
+    if get_string(_GIVEUP_MARKER_KEY, "") == today.isoformat():
+        return False
+    market_last, outlook_last = await _daily_content_last_success_dates()
+    cause = genai_api.last_genai_failure()
+    msg, days = _build_daily_content_giveup_message(
+        market_done, news_done, outlook_done, today, market_last, outlook_last, cause)
+    try:
+        await set_string(
+            _GIVEUP_MARKER_KEY, today.isoformat(), category="task_markers",
+            description=(
+                "IST date the daily content-refresh give-up alert last fired. "
+                "Restart-safety marker: at most one alert per IST day."
+            ),
+        )
+    except Exception as e:
+        logger.error(f"[DAILY-CONTENT] give-up marker write failed (alerting anyway): {e}")
+    logger.critical(
+        "[DAILY-CONTENT] %s", msg,
+        extra={
+            "tags": ["content", "alert"],
+            "alert_event": "daily_content_giveup",
+            "title": "Daily content refresh failed",
+            "body": msg,
+            "source_type": "process",
+            "source_name": "Daily content refresh",
+            "action_required": True,
+            "genai_error_class": cause,
+            "failed_days": days,
+        },
+    )
+    return True
+
+
 async def _daily_content_refresh_cycle() -> None:
     """Retry-every-30-min loop, hard stop at 08:00 IST — attempts whatever
     (market / news / outlook) hasn't succeeded yet each pass. Runs every
@@ -1927,16 +2065,22 @@ async def _daily_content_refresh_cycle() -> None:
         return
 
     while True:
+        quota_blocked = _daily_content_quota_blocked_today()
         market_done = not await _market_needs_refresh_today()
-        if not market_done:
+        if not market_done and not quota_blocked:
             market_done = await _perform_market_refresh_once()
+            if not market_done:
+                quota_blocked = await _daily_content_note_quota_failure()
 
         from backend.api.routes.news import _news_needs_reset_today
         news_done = not await _news_needs_reset_today()
         if not news_done:
             news_done = await _perform_news_refresh_once()
 
-        outlook_done = await _attempt_outlook_refresh_if_ready(market_done, news_done)
+        outlook_done = await _attempt_outlook_refresh_if_ready(
+            market_done and not quota_blocked, news_done)
+        if not outlook_done and market_done and news_done and not quota_blocked:
+            quota_blocked = await _daily_content_note_quota_failure()
 
         try:
             from backend.api.routes.news import _perform_news_retention_purge_once
@@ -1949,12 +2093,16 @@ async def _daily_content_refresh_cycle() -> None:
             return
 
         now_ist = timestamp_indian()
-        if now_ist.hour >= 8:
+        if quota_blocked or now_ist.hour >= 8:
             logger.warning(
-                f"[DAILY-CONTENT] give-up after 08:00 IST — "
+                f"[DAILY-CONTENT] give-up ({'quota exhausted' if quota_blocked else 'after 08:00 IST'}) — "
                 f"market_done={market_done} news_done={news_done} "
                 f"outlook_done={outlook_done}"
             )
+            try:
+                await _daily_content_giveup_alert(market_done, news_done, outlook_done)
+            except Exception as e:
+                logger.error(f"[DAILY-CONTENT] give-up alert failed: {e}")
             return
         await asyncio.sleep(30 * 60)
 

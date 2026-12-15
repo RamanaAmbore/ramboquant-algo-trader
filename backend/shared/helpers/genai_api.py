@@ -150,6 +150,32 @@ def _generate_content(client, **kwargs):
     return call()
 
 
+# ── Failure classification (2026-12-15) ─────────────────────────────────
+# `get_market_update` / `get_market_outlook` keep their None-on-failure
+# contract; the CAUSE is recorded here so the daily content cycle can tell
+# an operator-actionable quota exhaustion (429 RESOURCE_EXHAUSTED) from a
+# transient failure when it gives up. Only the class is kept, never the raw
+# error text.
+_LAST_FAILURE: "dict[str, str | None]" = {"kind": None}
+
+
+def classify_genai_error(exc: BaseException) -> str:
+    """'quota_exhausted' | 'server_overloaded' | 'other'."""
+    code = getattr(exc, "code", None)
+    text = f"{type(exc).__name__} {exc}"
+    if code == 429 or "RESOURCE_EXHAUSTED" in text or "429" in text:
+        return "quota_exhausted"
+    if code in (500, 502, 503, 504) or "UNAVAILABLE" in text or "overloaded" in text.lower():
+        return "server_overloaded"
+    return "other"
+
+
+def last_genai_failure() -> "str | None":
+    """Class of the most recent Gemini failure, or None if the last call
+    succeeded (or none has failed since boot)."""
+    return _LAST_FAILURE["kind"]
+
+
 def _clean_genai_markdown(resp: str) -> str:
     """Strip markdown emphasis markers + normalize list bullets so raw
     Gemini output renders cleanly. Shared by `get_market_update` and
@@ -236,9 +262,11 @@ def get_market_update(strict: bool = False):
         resp = _clean_genai_markdown(resp)
 
         logger.info(resp)
+        _LAST_FAILURE["kind"] = None
         return resp
 
     except Exception as e:
+        _LAST_FAILURE["kind"] = classify_genai_error(e)
         from backend.shared.helpers.recovery import already_logged
         if not already_logged(e):
             logger.error(f"Gemini market update failed: {e}")
@@ -326,9 +354,11 @@ def get_market_outlook(market_content: "str | None", recent_headlines: "list[str
         resp = _clean_genai_markdown(resp)
 
         logger.info(resp)
+        _LAST_FAILURE["kind"] = None
         return resp
 
     except Exception as e:
+        _LAST_FAILURE["kind"] = classify_genai_error(e)
         from backend.shared.helpers.recovery import already_logged
         if not already_logged(e):
             logger.error(f"Gemini market outlook failed: {e}")
