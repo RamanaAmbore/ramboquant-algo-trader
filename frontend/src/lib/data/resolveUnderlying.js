@@ -528,6 +528,79 @@ export function filterHeldRowsByExpiryIso(rows, getInst, targetExpiryIso) {
 }
 
 /**
+ * The real underlying/devolvement future of an MCX option expiring on
+ * `expiryIso`: the EARLIEST listed future of `root` whose own expiry is on or
+ * after it (the backend's `resolve_mcx_option_underlying_future` rule,
+ * derived purely from listed instruments — no hardcoded commodity list).
+ * Returns null when it cannot be computed (cold cache, no future qualifies,
+ * or the root's futures are not MCX).
+ *
+ * @param {string} root
+ * @param {string|null|undefined} expiryIso
+ * @param {(u:string) => any[]} listFuts - e.g. `listFutures`
+ * @returns {string|null}
+ */
+export function mcxUnderlyingFutureForExpiry(root, expiryIso, listFuts) {
+  if (!root || !expiryIso) return null;
+  const futs = (listFuts?.(String(root).toUpperCase()) || [])
+    .filter((f) => f && f.x && String(f.e || '').toUpperCase() === 'MCX');
+  const hit = futs.find((f) => f.x >= expiryIso);
+  return hit ? String(hit.s || hit.sym || hit.tradingsymbol || '').toUpperCase() || null : null;
+}
+
+/**
+ * `resolveMcxOptionUnderlyingFuture(optSym)` — as above, for a specific
+ * option tradingsymbol (reads its root `u` and expiry `x` from instruments).
+ *
+ * @param {string} optSym
+ * @param {(s:string) => any} getInst - e.g. `getInstrument`
+ * @param {(u:string) => any[]} listFuts - e.g. `listFutures`
+ * @returns {string|null}
+ */
+export function resolveMcxOptionUnderlyingFuture(optSym, getInst, listFuts) {
+  const inst = getInst?.(String(optSym || '').toUpperCase());
+  if (!inst || !inst.x || !inst.u) return null;
+  const t = String(inst.t || '').toUpperCase();
+  if (t && t !== 'CE' && t !== 'PE') return null;
+  return mcxUnderlyingFutureForExpiry(inst.u, inst.x, listFuts);
+}
+
+/**
+ * THE header-chip resolver for both SymbolPanel's Chain chip and
+ * OrderTicket's underlying chip (previously two near-copies with different
+ * scoping and suppression). Scope is either `targetMonth` (a ticket's own
+ * contract month) or `targetExpiryIso` (a chain's real expiry); held rows
+ * are filtered to that scope, then `resolveChainHeaderChip` runs.
+ *
+ * Suppression (replaces the hardcoded GOLD/GOLDM/SILVER/SILVERM list): for an
+ * OPTION scope (`optionExpiryIso` set) on an MCX root, with no held anchor,
+ * the front-month fallback is shown only when it IS the option's real
+ * underlying future. Otherwise the chip is blank — never a wrong price.
+ *
+ * @param {{
+ *  root: string, rows: any[], decomposeSym: any, getInst: any,
+ *  findNearestFut: any, getLiveLtp: any, listFuts?: any,
+ *  targetMonth?: string|null, targetExpiryIso?: string|null,
+ *  optionExpiryIso?: string|null,
+ * }} a
+ * @returns {{ltpSym: string|null, ltp: number|null, resolvedSym: string|null}}
+ */
+export function resolveScopedHeaderChip(a) {
+  const root = String(a.root || '').toUpperCase();
+  if (!root) return { ltpSym: null, ltp: null, resolvedSym: null };
+  const rows = a.targetExpiryIso
+    ? filterHeldRowsByExpiryIso(a.rows, a.getInst, a.targetExpiryIso)
+    : filterHeldRowsByContractMonth(a.rows, a.decomposeSym, a.targetMonth ?? null);
+  if (a.optionExpiryIso && !pickHeldAnchorContract(root, rows, a.decomposeSym)) {
+    const need = mcxUnderlyingFutureForExpiry(root, a.optionExpiryIso, a.listFuts);
+    if (need && need !== resolveUnderlyingTradingsymbol(root, a.findNearestFut)) {
+      return { ltpSym: null, ltp: null, resolvedSym: null };
+    }
+  }
+  return resolveChainHeaderChip(root, rows, a.decomposeSym, a.findNearestFut, a.getLiveLtp);
+}
+
+/**
  * Pure tier-order spot-picker — the CLAUDE.md-documented SSOT fallback
  * chain for underlying spot resolution (resolved front-month tradingsymbol
  * tick → bare-root tick → batchQuote cache). Extracted (2026-09, Commit 4)

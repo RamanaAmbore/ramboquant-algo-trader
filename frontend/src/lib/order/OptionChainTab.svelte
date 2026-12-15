@@ -37,7 +37,7 @@
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
   import { priceFmt } from '$lib/format';
   import { fmtStrike } from '$lib/data/strikeFmt.js';
-  import { resolveRequestQty } from './lotQty.js';
+  import { resolveLegRequestQty } from './lotQty.js';
 
   /** @type {{
    *   symbol?:         string,
@@ -778,7 +778,9 @@
   /** @type {{sym:string}|null} */
   let activeOptionRow = $state(null);
 
-  function _quickKeyOpt(/** @type {number} */ strike, /** @type {string} */ optType) { return `o:${strike}:${optType}`; }
+  // Keyed by the contract's tradingsymbol (not strike+type), so two contracts
+  // sharing a strike label can never alias each other's toast/leg key.
+  function _quickKeyOpt(/** @type {string} */ sym) { return `o:${sym}`; }
   function _quickKeyFut(/** @type {string} */ sym) { return `f:${sym}`; }
 
   function _flashToast(/** @type {string} */ key, /** @type {string} */ msg) {
@@ -887,15 +889,15 @@
     }
     _markActive(String(inst.s));
     if (_netAgainstBasket(String(inst.s), sideTag, _account)) {
-      basketError = ''; _flashToast(_quickKeyOpt(strike, optType), 'netted'); return;
+      basketError = ''; _flashToast(_quickKeyOpt(String(inst.s)), 'netted'); return;
     }
     if (_mergeIntoBasket({ sym: String(inst.s), side: sideTag, lots: 1, account: _account })) {
-      basketError = ''; _flashToast(_quickKeyOpt(strike, optType), '+1 lot'); return;
+      basketError = ''; _flashToast(_quickKeyOpt(String(inst.s)), '+1 lot'); return;
     }
     const q = chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()];
     const limit = sideTag === 'BUY' ? (q?.ask ?? q?.bid ?? 0) : (q?.bid ?? q?.ask ?? 0);
     const newLeg = {
-      key:      `${sideTag}|${_quickKeyOpt(strike, optType)}|${Date.now()}`,
+      key:      `${sideTag}|${_quickKeyOpt(String(inst.s))}|${Date.now()}`,
       side:     sideTag, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  _account,
       lots: 1, lotSize: Number(inst.ls || 1), product: 'NRML',
@@ -925,7 +927,7 @@
       quoteArrived: !!(q && (q.bid != null || q.ask != null)),
     };
     _pushToBasket(newLeg);
-    basketError = ''; _flashToast(_quickKeyOpt(strike, optType), '✓ added');
+    basketError = ''; _flashToast(_quickKeyOpt(String(inst.s)), '✓ added');
     // Only on a genuinely fresh push — a +1-lot merge onto an existing
     // staged leg does not re-trigger hedge resolution (see
     // _maybeStageHedgeLeg's own header comment on why that's accepted,
@@ -985,7 +987,7 @@
     }
 
     _pushToBasket({
-      key:      `${hedgeSide}|${_quickKeyOpt(result.strike, optType)}|hedge|${Date.now()}`,
+      key:      `${hedgeSide}|${_quickKeyOpt(String(inst.s))}|hedge|${Date.now()}`,
       side:     hedgeSide, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  parentLeg.account,
       lots: parentLeg.lots, lotSize: Number(inst.ls || 1), product: parentLeg.product || 'NRML',
@@ -1159,12 +1161,7 @@
     // v2 API (2026-07-08): send LOTS for F&O (lotSize > 1),
     // raw shares for equity. Backend multiplies lots × lot_size
     // to get contracts internally.
-    const _rq = resolveRequestQty({
-      symbol: leg.sym, exchange: leg.exchange,
-      instrumentLs: Number(getInstrument(String(leg.sym || '').toUpperCase())?.ls) || 0,
-      instrumentType: getInstrument(String(leg.sym || '').toUpperCase())?.t,
-      lotSize: leg.lotSize, lots: leg.lots,
-    });
+    const _rq = resolveLegRequestQty(leg, getInstrument);
     if (!_rq.ok) return `${leg.side} ${leg.sym}: ${_rq.error}`;
     const _requestQty = _rq.quantity;
     try {
@@ -1730,10 +1727,10 @@
           {#each chainStrikes as k (k)}
             {@const isAtm = chainAtmStrike != null && k === chainAtmStrike}
             {@const dir   = chainSpot != null ? (k < chainSpot ? 'itm-call' : k > chainSpot ? 'itm-put' : 'atm') : ''}
-            {@const ceKey = _quickKeyOpt(k, 'CE')}
-            {@const peKey = _quickKeyOpt(k, 'PE')}
             {@const ceSym = _cellSym(k, 'CE', chainQuotesMap?.[String(k)]?.ce)}
             {@const peSym = _cellSym(k, 'PE', chainQuotesMap?.[String(k)]?.pe)}
+            {@const ceKey = _quickKeyOpt(ceSym)}
+            {@const peKey = _quickKeyOpt(peSym)}
             {@const ceFid = _flashId(k, 'CE', chainQuotesMap?.[String(k)]?.ce)}
             {@const peFid = _flashId(k, 'PE', chainQuotesMap?.[String(k)]?.pe)}
             {@const activeRow = !!activeOptionRow?.sym && (activeOptionRow.sym === ceSym || activeOptionRow.sym === peSym)}

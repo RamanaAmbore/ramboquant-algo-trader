@@ -88,15 +88,15 @@ function sliceDerivedBlock(/** @type {string} */ name) {
 }
 
 test.describe('SymbolPanel Chain-tab LTP resolution (2026-10-17 fix; re-based onto the shared anchor resolver 2026-12-14)', () => {
-  test('imports resolveChainHeaderChip + decomposeSymbol + findNearestFuture + instrumentsCacheVersion', () => {
-    expect(SRC).toMatch(/import\s*\{[^}]*\bresolveChainHeaderChip\b[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
+  test('imports resolveScopedHeaderChip + decomposeSymbol + findNearestFuture + instrumentsCacheVersion', () => {
+    expect(SRC).toMatch(/import\s*\{[^}]*\bresolveScopedHeaderChip\b[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
     expect(SRC).toMatch(/import\s*\{\s*decomposeSymbol\s*\}\s*from\s*['"]\$lib\/data\/decomposeSymbol\.js['"]/);
     expect(SRC).toMatch(/import\s*\{\s*findNearestFuture,\s*instrumentsCacheVersion,/);
   });
 
-  test('_chainChip resolves through resolveChainHeaderChip, fed combined positions+holdings rows and decomposeSymbol', () => {
+  test('_chainChip resolves through resolveScopedHeaderChip, fed combined positions+holdings rows and decomposeSymbol', () => {
     const block = sliceDerivedBlock('_chainChip');
-    expect(block).toMatch(/resolveChainHeaderChip\(\s*root,\s*rows,\s*decomposeSymbol,\s*findNearestFuture,/);
+    expect(block).toMatch(/resolveScopedHeaderChip\(\{/);
     expect(block).toMatch(/portfolioStore\.positions\.rows/);
     expect(block).toMatch(/portfolioStore\.holdings\.rows/);
   });
@@ -131,8 +131,8 @@ test.describe('SymbolPanel Chain-tab LTP resolution (2026-10-17 fix; re-based on
 });
 
 test.describe('SymbolPanel Chain-tab header chip — expiry-month scoping (2026-12-14 audit follow-up to Fix A)', () => {
-  test('imports filterHeldRowsByExpiryIso alongside resolveChainHeaderChip', () => {
-    expect(SRC).toMatch(/import\s*\{[^}]*\bfilterHeldRowsByExpiryIso\b[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
+  test('imports the shared resolveScopedHeaderChip (expiry-scoped)', () => {
+    expect(SRC).toMatch(/import\s*\{[^}]*\bresolveScopedHeaderChip\b[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
   });
 
   test('_chainChip scopes held rows to the Chain tab\'s own reported expiry before calling resolveChainHeaderChip, mirroring OrderTicket\'s month-filter pattern', () => {
@@ -140,8 +140,8 @@ test.describe('SymbolPanel Chain-tab header chip — expiry-month scoping (2026-
     // Root-matched guard — a stale/different-underlying selection must
     // never be assumed to share this chip's scope.
     expect(block).toMatch(/_chainSel\.root\s*&&\s*_chainSel\.root\.toUpperCase\(\)\s*===\s*root\.toUpperCase\(\)/);
-    expect(block).toMatch(/const rows = filterHeldRowsByExpiryIso\(allRows, getInstrument, chainTargetIso\);/);
-    expect(block).toMatch(/resolveChainHeaderChip\(\s*root,\s*rows,\s*decomposeSymbol,\s*findNearestFuture,/);
+    expect(block).toMatch(/targetExpiryIso: chainTargetIso/);
+    expect(block).toMatch(/resolveScopedHeaderChip\(\{/);
   });
 
   test('_chainSel state exists and is reset to empty whenever the Chain tab is not active', () => {

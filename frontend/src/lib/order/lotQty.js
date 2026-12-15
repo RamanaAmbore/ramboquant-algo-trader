@@ -9,6 +9,7 @@
 // size; an unresolved lot size BLOCKS the order. Contracts are never sent.
 
 import exchangeRegistry from '$lib/generated/exchanges.json';
+import { isFOSymbol } from '$lib/data/derivativesMath.js';
 
 const FO_SET = new Set(exchangeRegistry.fo_exchanges);
 export const LOT_UNRESOLVED_MSG = 'Lot size unresolved — wait a moment and retry';
@@ -24,7 +25,7 @@ export function isFoInstrument(a) {
   const s = up(a.symbol);
   const t = up(a.instrumentType);
   if (t === 'CE' || t === 'PE' || t === 'FUT') return true;
-  if (/\d(CE|PE)$/.test(s) || /\d{2}[A-Z]{3}FUT$/.test(s)) return true;
+  if (isFOSymbol(s)) return true;
   return FO_SET.has(up(a.exchange));
 }
 
@@ -52,4 +53,21 @@ export function resolveRequestQty(a) {
   const claimed = Number(a.lotSize) || 0;
   if (claimed !== rowLs) return { ok: false, quantity: 0, lotSize: 0, isFO, error: LOT_UNRESOLVED_MSG };
   return { ok: true, quantity: Math.max(1, Number(a.lots) || 1), lotSize: rowLs, isFO: true, error: '' };
+}
+
+/**
+ * Request qty for one staged basket/chain leg: the instrument row's own lot
+ * size is read here (never a leg/host claim) — the ONE place SymbolPanel and
+ * OptionChainTab both call.
+ * @param {{sym?: string, exchange?: string, lotSize?: number, lots?: number}} leg
+ * @param {(s: string) => any} getInstrument
+ */
+export function resolveLegRequestQty(leg, getInstrument) {
+  const row = getInstrument(String(leg.sym || '').toUpperCase());
+  return resolveRequestQty({
+    symbol: leg.sym, exchange: leg.exchange,
+    instrumentLs: Number(row?.ls) || 0,
+    instrumentType: row?.t,
+    lotSize: leg.lotSize, lots: leg.lots,
+  });
 }

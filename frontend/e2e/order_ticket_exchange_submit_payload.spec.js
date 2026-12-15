@@ -177,7 +177,7 @@ test.describe('Order Ticket — submit payload exchange field', () => {
     // Old buggy line (bare prop, no fallback) must be gone from this block.
     expect(block).not.toMatch(/\n\s*exchange,\s*\n/);
     // New line matches the established pattern used elsewhere in the file.
-    expect(block).toMatch(/exchange:\s*_exchange\s*\|\|\s*_resolvedExchange\s*\|\|\s*exchange\s*\|\|\s*'NFO'/);
+    expect(block).toMatch(/exchange:\s*_effExchange\b/);
   });
 
   test('live: default NFO future symbol (NIFTY) submits with exchange=NFO', async ({ page }) => {

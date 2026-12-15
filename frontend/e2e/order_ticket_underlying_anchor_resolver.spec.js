@@ -154,12 +154,12 @@ function sliceDerivedBlock(/** @type {string} */ name) {
 }
 
 test.describe('OrderTicket underlying-anchor resolver (2026-12-14 store-derivation audit fix)', () => {
-  test('imports resolveChainHeaderChip + filterHeldRowsByContractMonth + decomposeSymbol + isTimestampStale', () => {
+  test('imports resolveScopedHeaderChip + decomposeSymbol + isTimestampStale', () => {
     // Regex allows additional named imports from resolveUnderlying.js on
     // the same line (e.g. `pickHeldAnchorContract`, added by a sibling
     // GOLD/GOLDM wide-cycle fix) — this test only needs to confirm the
     // two it names are present, not that the import line is byte-exact.
-    expect(SRC).toMatch(/import\s*\{\s*resolveChainHeaderChip,\s*filterHeldRowsByContractMonth[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
+    expect(SRC).toMatch(/import\s*\{[^}]*\bresolveScopedHeaderChip\b[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
     expect(SRC).toMatch(/import\s*\{\s*formatSymbol,\s*decomposeSymbol\s*\}\s*from\s*['"]\$lib\/data\/decomposeSymbol['"]/);
     expect(SRC).toMatch(/import\s*\{\s*isTimestampStale\s*\}\s*from\s*['"]\$lib\/data\/symbolStoreArbitration\.js['"]/);
   });
@@ -180,16 +180,12 @@ test.describe('OrderTicket underlying-anchor resolver (2026-12-14 store-derivati
     expect(body).not.toMatch(/return r !== up \? r : null;/);
   });
 
-  test('_chainChip resolves through resolveChainHeaderChip, fed rows pre-filtered by filterHeldRowsByContractMonth', () => {
+  test('_chainChip resolves through the shared resolveScopedHeaderChip, month-scoped to the ticket contract', () => {
     const block = sliceDerivedBlock('_chainChip');
-    expect(block).toMatch(/resolveChainHeaderChip\(\s*_rootSym,\s*rows,\s*decomposeSymbol,\s*findNearestFuture,/);
+    expect(block).toMatch(/resolveScopedHeaderChip\(\{/);
     expect(block).toMatch(/portfolioStore\.positions\.rows/);
     expect(block).toMatch(/portfolioStore\.holdings\.rows/);
-    // Month-scoping fix — rows handed to the resolver are NOT the raw
-    // combined positions+holdings list; they're pre-filtered to the
-    // ticket's own contract month first.
-    expect(block).toMatch(/const ticketMonth = decomposeSymbol\(sym\)\?\.month \?\? null;/);
-    expect(block).toMatch(/const rows = filterHeldRowsByContractMonth\(allRows, decomposeSymbol, ticketMonth\);/);
+    expect(block).toMatch(/targetMonth: dec\?\.month \?\? null/);
   });
 
   test('_underlyingLtp/_underlyingChange derive from _chainChip, not a locally re-derived liveSnap(_rootSym)', () => {
@@ -285,42 +281,12 @@ test.describe('OrderTicket underlying-anchor resolver (2026-12-14 store-derivati
   // These are structural-only guards that the wiring exists and that the
   // suppression branch runs BEFORE the unconditional `resolveChainHeaderChip`
   // fallback call, not after.
-  test('_chainChip defines MCX_WIDE_CYCLE_ROOTS as exactly GOLD/GOLDM/SILVER/SILVERM', () => {
-    const idx = SRC.indexOf('const MCX_WIDE_CYCLE_ROOTS');
-    expect(idx, 'could not locate MCX_WIDE_CYCLE_ROOTS constant').toBeGreaterThan(-1);
-    const line = SRC.slice(idx, SRC.indexOf('\n', idx));
-    expect(line).toMatch(/new Set\(\['GOLD', 'GOLDM', 'SILVER', 'SILVERM'\]\)/);
-  });
-
-  test('_chainChip suppresses the header for an unheld option on a wide-cycle root, before the unconditional resolveChainHeaderChip fallback', () => {
+  test('no hardcoded wide-cycle root list; unheld-option suppression is data-driven via the shared resolver', () => {
+    expect(SRC).not.toMatch(/const MCX_WIDE_CYCLE_ROOTS/);
     const block = sliceDerivedBlock('_chainChip');
-    // Gate exists and checks: root in the wide-cycle set, option kind,
-    // and no held anchor resolved (pickHeldAnchorContract falsy).
-    // Deliberately NOT `exch === 'MCX'` too — GOLD/GOLDM/SILVER/SILVERM
-    // options exist only on MCX, so root+kind already implies MCX;
-    // adding an exch check would only open a false-negative window
-    // (`_exchange`/`_resolvedExchange` can sit at the stale 'NSE' default
-    // during a cold instruments-cache mount).
-    expect(block).toMatch(/MCX_WIDE_CYCLE_ROOTS\.has\(_rootSym\)/);
-    expect(block).not.toMatch(/exch === 'MCX'/);
-    expect(block).toMatch(/kind === 'opt'/);
-    expect(block).toMatch(/!pickHeldAnchorContract\(_rootSym, rows, decomposeSymbol\)/);
-    // The suppression branch returns BEFORE the unconditional
-    // resolveChainHeaderChip() call — never after it (which would mean
-    // the wrong-contract price was already computed/shown first).
-    const gateIdx = block.indexOf('MCX_WIDE_CYCLE_ROOTS.has(_rootSym)');
-    const fallbackIdx = block.indexOf('return resolveChainHeaderChip(');
-    expect(gateIdx).toBeGreaterThan(-1);
-    expect(fallbackIdx).toBeGreaterThan(-1);
-    expect(gateIdx).toBeLessThan(fallbackIdx);
-    // The suppressed return is the same shape as the pre-existing
-    // !_rootSym early return — ltp: null (and ltpSym: null), which the
-    // template's `{#if _rootSym && _underlyingLtp != null}` gate (A1
-    // header) and the B6 moneyness guard (`!_underlyingLtp`) both already
-    // treat as "nothing to show", not "header present but blank".
-    const suppressReturnIdx = block.indexOf('{ ltpSym: null, ltp: null', gateIdx);
-    expect(suppressReturnIdx).toBeGreaterThan(gateIdx);
-    expect(suppressReturnIdx).toBeLessThan(fallbackIdx);
+    expect(block).toMatch(/optionExpiryIso: dec\?\.kind === 'opt'/);
+    expect(block).toMatch(/listFuts: listFutures/);
+    // Behavioural coverage: orderTicketChainChipMcxWideCycleSuppression.test.js (Vitest).
   });
 
   test('A1 header template gate suppresses rendering entirely (not a blank/placeholder header) when _underlyingLtp is null', () => {

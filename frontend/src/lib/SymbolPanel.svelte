@@ -59,12 +59,12 @@
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
-  import { resolveRequestQty } from '$lib/order/lotQty.js';
+  import { resolveLegRequestQty } from '$lib/order/lotQty.js';
   import { resolveVirtual } from '$lib/data/rootOf.js';
   import { ticketHostContext, resolvePickedSymbol, resolveTicketScope, nextExplicitPick, applyContractPick, swapTab } from '$lib/order/ticketSymbolScope.js';
-  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveChainHeaderChip, filterHeldRowsByExpiryIso } from '$lib/data/resolveUnderlying.js';
+  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveScopedHeaderChip } from '$lib/data/resolveUnderlying.js';
   import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
-  import { findNearestFuture, instrumentsCacheVersion, getInstrument } from '$lib/data/instruments.js';
+  import { findNearestFuture, instrumentsCacheVersion, getInstrument, listFutures } from '$lib/data/instruments.js';
   import { rootOf } from '$lib/data/rootOf.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
 
@@ -303,11 +303,6 @@
     }
   });
 
-  // Symbol search dropdown state.
-  let _symbolQuery = $state('');
-  let _symbolSuggestions = $state(/** @type {any[]} */ ([]));
-  let _symbolOpen = $state(false);
-  let _symbolDebounce;
   // HIGH 3: track the exchange of the last symbol the operator picked
   // from the search dropdown. Used by _isEquityExch to gate the Chain
   // tab when the panel opens without an `instrument` or `exchange` prop
@@ -316,43 +311,6 @@
   // True when a picked MCX/CDS virtual root could not be resolved to a real
   // contract — the ticket blocks Submit instead of ordering an equity row.
   let _pickedVirtualUnresolved = $state(false);
-  function _onSymbolInput(/** @type {string} */ v) {
-    _symbolQuery = v;
-    _symbolOpen = true;
-    if (_symbolDebounce) clearTimeout(_symbolDebounce);
-    _symbolDebounce = setTimeout(async () => {
-      try {
-        const { searchByPrefix } = await import('$lib/data/instruments');
-        _symbolSuggestions = await searchByPrefix(v, 12);
-      } catch (_) { _symbolSuggestions = []; }
-    }, 150);
-  }
-  function _pickSymbol(/** @type {any} */ inst) {
-    const _rawPick = String(inst?.s ?? inst?.sym ?? inst?.tradingsymbol ?? _symbolQuery).toUpperCase();
-    const _vp = resolvePickedSymbol(_rawPick, { virtual: inst?.virtual, exchange: inst?.e || inst?.exchange }, resolveVirtual);
-    _pickedVirtualUnresolved = _vp.unresolved;
-    const picked = _vp.symbol;
-    // Operator: "chain always should show root". Picking a contract while
-    // the Chain tab is active stores the contract as the remembered
-    // context (so a later flip back to Ticket can restore it) but the
-    // picker itself displays the root. Picking on the Ticket tab keeps
-    // the full contract because Ticket is a place-the-order surface.
-    if (/\d/.test(picked)) _contextSymbol = picked;
-    _notePick(picked);
-    if (_activeTab === 'chain') {
-      _localSymbol = _parseRoot(picked);
-    } else {
-      _localSymbol = picked;
-    }
-    _pickedExchange = String(inst?.e || inst?.exchange || '').toUpperCase();
-    _pickedExchangeSym = picked;
-    if (_activeTab !== 'chain') _contextSymbol = picked;
-    _symbolQuery = '';
-    _symbolOpen = false;
-    _symbolSuggestions = [];
-    onSymbolChange?.(_localSymbol);
-  }
-
   // Determine whether Chain tab applies.
   // Equity = no FUT/CE/PE suffix AND (kind=equity OR exchange is cash-equity).
   const _sym = $derived(_localSymbol);
@@ -493,11 +451,6 @@
     return m ? m[1] : up;
   }
 
-  // A pick on any non-Chain tab becomes the ticket's context symbol; a Chain
-  // pick is a root, so it replaces the context only when the family changed.
-  function activeTabIsTicketLike() {
-    return _activeTab !== 'chain';
-  }
   function _setActiveTab(/** @type {'ticket'|'chain'|'chart'|'cli'} */ id) {
     _activeTabInternal = id;
     activeTab = id;
@@ -591,8 +544,14 @@
     const chainTargetIso = (_chainSel.root && _chainSel.root.toUpperCase() === root.toUpperCase())
       ? _chainSel.expiry
       : null;
-    const rows = filterHeldRowsByExpiryIso(allRows, getInstrument, chainTargetIso);
-    return resolveChainHeaderChip(root, rows, decomposeSymbol, findNearestFuture, (s) => liveSnap(s)?.ltp);
+    // Same resolver as OrderTicket's underlying chip. A chain always browses
+    // OPTIONS, so a known expiry also enables the "front-month is not this
+    // expiry's real underlying future" blank (no wrong price).
+    return resolveScopedHeaderChip({
+      root, rows: allRows, decomposeSym: decomposeSymbol, getInst: getInstrument,
+      findNearestFut: findNearestFuture, getLiveLtp: (s) => liveSnap(s)?.ltp,
+      listFuts: listFutures, targetExpiryIso: chainTargetIso, optionExpiryIso: chainTargetIso,
+    });
   });
   const _ltpSym = $derived(_activeTab === 'chain' ? _chainChip.ltpSym : _localSymbol);
   const _ltp = $derived(_activeTab === 'chain' ? _chainChip.ltp : (liveSnap(_ltpSym)?.ltp ?? null));
@@ -693,8 +652,6 @@
   // mount harness; no corresponding Vitest test file exists for this component.
   onDestroy(() => {
     _ltpFlash.dispose();
-    // Prevent dangling debounce from firing a symbol search after unmount.
-    if (_symbolDebounce) clearTimeout(_symbolDebounce);
     // Prevent sticky result clear-timer from accessing destroyed state.
     if (_stickyResultTimer) clearTimeout(_stickyResultTimer);
   });
@@ -1647,12 +1604,7 @@
 
   /** @param {any} leg */
   function _legRequestQty(leg) {
-    return resolveRequestQty({
-      symbol: leg.sym, exchange: leg.exchange,
-      instrumentLs: Number(getInstrument(String(leg.sym || '').toUpperCase())?.ls) || 0,
-      instrumentType: getInstrument(String(leg.sym || '').toUpperCase())?.t,
-      lotSize: leg.lotSize, lots: leg.lots,
-    });
+    return resolveLegRequestQty(leg, getInstrument);
   }
   async function submitBasket() {
     if (basketSubmitting || !basketLegs.length) return;
@@ -2137,7 +2089,6 @@
   });
 
   // Effective OrderTicket props — shell-level props forwarded to the ticket.
-  // When the picker row's quick-qty / quick-price fields have a value, they
   const _ticketProps = $derived({
     symbol, exchange, side, action, qty, product, orderType, variety,
     price, trigger, lotSize, accounts, account, orderId,
@@ -2159,9 +2110,7 @@
   // a close ticket (SELL) repointed at another symbol must not become a naked
   // SELL. Back to the neutral "no side picked" state; operator must choose.
   const _hostCtx = $derived(ticketHostContext(_tkScope.diverged, {
-    side: _ticketProps.side ?? side, qty: _ticketProps.qty ?? qty,
-    product: _ticketProps.product ?? product, price: _ticketProps.price ?? price,
-    trigger: _ticketProps.trigger ?? trigger,
+    side, qty, product, price, trigger,
   }));
   let _wasDiverged = false;
   $effect(() => {

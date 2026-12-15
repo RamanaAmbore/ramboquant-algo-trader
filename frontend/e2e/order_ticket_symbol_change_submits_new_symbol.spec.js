@@ -58,20 +58,18 @@ async function pickSymbol(page, query) {
   const input = page.locator('.oes-picker .ssi-input').first();
   await input.fill(query);
   const opt = page.locator('.oes-picker .ssi-row').filter({ hasText: query }).first();
-  await opt.waitFor({ state: 'visible', timeout: 25_000 }).catch(() => {});
-  if (await opt.count()) await opt.click(); else await page.keyboard.press('Enter');
+  // Hard failure (no Enter fallback): the instruments mock below guarantees the row.
+  await expect(opt, `search row for ${query}`).toBeVisible({ timeout: 25_000 });
+  await opt.click();
   await page.waitForTimeout(600);
 }
 
 async function openTicket(page, prefill) {
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-  const ok = await page.waitForFunction(
-    () => typeof window.__stores?.openOrderTicketModal === 'function', null, { timeout: 15_000 })
-    .then(() => true).catch(() => false);
-  if (!ok) { console.log('SKIP hooks'); test.skip(true, '__stores hooks absent in this build'); return false; }
+  await page.waitForFunction(
+    () => typeof window.__stores?.openOrderTicketModal === 'function', null, { timeout: 15_000 });
   await page.evaluate((p) => window.__stores.openOrderTicketModal(p), prefill);
   await expect(page.locator('.oes-modal').first()).toBeVisible({ timeout: 8_000 });
-  return true;
 }
 
 test.describe('ticket orders the CURRENTLY selected symbol, not the one it opened with', () => {
@@ -79,8 +77,9 @@ test.describe('ticket orders the CURRENTLY selected symbol, not the one it opene
 
   test('change symbol A -> B, set LIMIT price, then change again A -> B -> C', async ({ page }) => {
     const { placed, leaked, depthSyms } = guardOrders(page);
+    await mockInstrumentsAndChain(page);
     await loginAsAdmin(page);
-    if (!(await openTicket(page, { symbol: 'RELIANCE', exchange: 'NSE', side: 'BUY', qty: 1, product: 'CNC' }))) return;
+    await openTicket(page, { symbol: 'RELIANCE', exchange: 'NSE', side: 'BUY', qty: 1, product: 'CNC' });
 
     await pickSymbol(page, 'INFY');
     await pickSymbol(page, 'TCS');
@@ -92,7 +91,7 @@ test.describe('ticket orders the CURRENTLY selected symbol, not the one it opene
     if (await px.count()) { await px.fill('100.5').catch(() => {}); }
     const submit = page.locator('.oes-common-submit').first();
     await expect(submit).toBeVisible({ timeout: 5_000 });
-    if (!(await submit.isEnabled())) { console.log('SKIP submit disabled', await submit.innerText(), await submit.getAttribute('title'), await page.locator('.ot-err, .oes-modal-notice, .oes-margin-pill').allInnerTexts()); test.skip(true, 'submit not enabled in this environment'); return; }
+    await expect(submit, 'Submit must be enabled (accounts/instruments/preflight are mocked)').toBeEnabled({ timeout: 8_000 });
     await submit.click();
     await page.waitForTimeout(1_500);
 
@@ -125,6 +124,9 @@ const COAL_975 = 'COALINDIA26DEC33975CE';
 const COAL_340 = 'COALINDIA26DEC340CE';
 
 const ITEMS = [
+  { s: 'RELIANCE', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05 },
+  { s: 'INFY', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05 },
+  { s: 'TCS', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05 },
   { s: GOLDM_A, e: 'MCX', t: 'CE', ls: 10, ts: 0.5, u: 'GOLDM', x: X, k: 125000 },
   { s: GOLDM_B, e: 'MCX', t: 'CE', ls: 10, ts: 0.5, u: 'GOLDM', x: X, k: 126000 },
   { s: 'GOLDM26DEC125000PE', e: 'MCX', t: 'PE', ls: 10, ts: 0.5, u: 'GOLDM', x: X, k: 125000 },
@@ -136,6 +138,11 @@ const ITEMS = [
 ];
 
 async function mockInstrumentsAndChain(page) {
+  // Deterministic env: one routable account so Submit/basket are enabled.
+  await page.route('**/api/accounts**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ accounts: [{ account_id: 'MOCK01', display: 'MOCK01', country: 'IN' }],
+      default_account: 'MOCK01', default_symbol: 'RELIANCE' }) }));
   await page.route('**/api/instruments**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ cycle_date: today(), count: ITEMS.length, items: ITEMS }) }));
@@ -174,7 +181,7 @@ test.describe('Chain tab flows', () => {
     const { placed, leaked } = guardOrders(page);
     await mockInstrumentsAndChain(page);
     await loginAsAdmin(page);
-    if (!(await openTicket(page, { symbol: GOLDM_A, exchange: 'MCX', side: 'BUY', qty: 1, lots: 1, product: 'NRML' }))) return;
+    await openTicket(page, { symbol: GOLDM_A, exchange: 'MCX', side: 'BUY', qty: 1, lots: 1, product: 'NRML' });
 
     await clickTab(page, 'chain');
     await pickSymbol(page, GOLDM_B);          // same root (GOLDM), different strike
@@ -186,7 +193,7 @@ test.describe('Chain tab flows', () => {
     if (await px.count()) { await px.fill('100.5').catch(() => {}); }
     const submit = page.locator('.oes-common-submit').first();
     await expect(submit).toBeVisible({ timeout: 5_000 });
-    if (!(await submit.isEnabled())) { test.skip(true, 'submit not enabled in this environment'); return; }
+    await expect(submit, 'Submit must be enabled (accounts/instruments/preflight are mocked)').toBeEnabled({ timeout: 8_000 });
     await submit.click();
     await page.waitForTimeout(1_500);
 
@@ -210,13 +217,12 @@ test.describe('Chain tab flows', () => {
         { s: 'SILVER26DECFUT', e: 'MCX', t: 'FUT', ls: 30, ts: 1, u: 'SILVER', x: X },
       ] }) }));
     await loginAsAdmin(page);
-    if (!(await openTicket(page, { symbol: GOLDM_A, exchange: 'MCX', side: 'BUY', qty: 1, lots: 1, product: 'NRML' }))) return;
+    await openTicket(page, { symbol: GOLDM_A, exchange: 'MCX', side: 'BUY', qty: 1, lots: 1, product: 'NRML' });
 
     const input = page.locator('.oes-picker .ssi-input').first();
     await input.fill('SILVER');
     const virt = page.locator('.oes-picker .ssi-row').filter({ hasText: 'virtual' }).first();
-    await virt.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
-    if (!(await virt.count())) { test.skip(true, 'virtual root row not offered in this environment'); return; }
+    await expect(virt, 'virtual SILVER root row').toBeVisible({ timeout: 15_000 });
     await virt.click();
     await page.waitForTimeout(600);
 
@@ -228,7 +234,7 @@ test.describe('Chain tab flows', () => {
     const px = page.locator('#ot-price').first();
     if (await px.count()) { await px.fill('100.5').catch(() => {}); }
     const submit = page.locator('.oes-common-submit').first();
-    if (!(await submit.isEnabled())) { test.skip(true, 'submit not enabled in this environment'); return; }
+    await expect(submit, 'Submit must be enabled (accounts/instruments/preflight are mocked)').toBeEnabled({ timeout: 8_000 });
     await submit.click();
     await page.waitForTimeout(1_500);
     expect(leaked).toEqual([]);
@@ -241,7 +247,7 @@ test.describe('Chain tab flows', () => {
     const { placed, leaked } = guardOrders(page);
     await mockInstrumentsAndChain(page);
     await loginAsAdmin(page);
-    if (!(await openTicket(page, { symbol: COAL_340, exchange: 'NFO', side: 'BUY', qty: 1, lots: 1, product: 'NRML' }))) return;
+    await openTicket(page, { symbol: COAL_340, exchange: 'NFO', side: 'BUY', qty: 1, lots: 1, product: 'NRML' });
 
     await clickTab(page, 'chain');
     await page.locator('.chain-td-strike').first().waitFor({ state: 'visible', timeout: 15_000 });
@@ -255,7 +261,7 @@ test.describe('Chain tab flows', () => {
     await buy.click();
     await page.waitForTimeout(800);
     const err = await page.locator('.chain-basket-err').allInnerTexts().catch(() => []);
-    if (err.join(' ').match(/account/i)) { test.skip(true, 'no routable account in this environment'); return; }
+    expect(err.join(' '), 'accounts are mocked, so no account error').not.toMatch(/account/i);
     const staged = await page.locator('.oes-basket-pill').evaluateAll((els) => els.map((e) => e.getAttribute('data-sym')));
     expect(staged, 'staged leg must be the clicked cell contract').toEqual([COAL_975]);
     expect(placed, 'staging must not place an order').toEqual([]);

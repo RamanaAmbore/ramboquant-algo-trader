@@ -66,7 +66,7 @@
   import { segmentOpenForExchange } from '$lib/marketHours';
   import { getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { rootOf } from '$lib/data/rootOf.js';
-  import { resolveChainHeaderChip, filterHeldRowsByContractMonth, pickHeldAnchorContract } from '$lib/data/resolveUnderlying.js';
+  import { resolveScopedHeaderChip } from '$lib/data/resolveUnderlying.js';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
@@ -1066,23 +1066,15 @@
   // which drives `exchange`/`_resolvedExchange` below. Kept here for
   // dual-listed equities like IFCI where the instruments cache only
   // indexes one of NSE / BSE per symbol (Dhan rejects BSE+NRML for
-  // equity) — `_exchangeTouched` below can no longer actually be set to
-  // true (its only setter was the now-removed Select's callback), so the
-  // auto-snap-to-first-option branch in the $effect below always wins.
+  // equity) — the auto-snap-to-first-option branch in the $effect below
+  // always wins (the manual Select that could override it was removed).
   // intentional: seeds from resolved exchange at mount; $effect below re-syncs on symbol change
   // svelte-ignore state_referenced_locally
   let _exchange = $state($state.snapshot(_resolvedExchange) || $state.snapshot(exchange) || 'NSE');
-  // Tracks whether the operator picked the exchange manually for THIS
-  // symbol. Reset on symbol change so a stale BSE pick doesn't carry
-  // over to a new RELIANCE → INFY swap. Without it the auto-snap to
-  // `exchangeOptions[0]` would constantly fight the operator's choice.
-  // Its only setter was the in-ticket Exchange Select's own callback,
-  // removed along with that control (see `_exchange`'s comment above) —
-  // so this now always stays false and the auto-snap branch always runs.
-  // Kept as-is rather than deleted: still load-bearing documentation for
-  // the $effect below, and a future re-introduction of manual override
-  // (e.g. via SymbolPanel) would set it the same way.
-  let _exchangeTouched = $state(false);
+  // THE one exchange expression (was rebuilt at ~7 sites). '' when nothing
+  // resolved — order payload paths BLOCK on '' (see validationErr) rather
+  // than silently defaulting to NFO.
+  const _effExchange = $derived(String(_exchange || _resolvedExchange || exchange || '').toUpperCase());
   // Re-sync the picker when the symbol changes (so the operator
   // doesn't carry NSE over to an MCX commodity by accident). Default
   // policy: first listing in `exchangeOptions` (NSE before BSE / NFO
@@ -1102,20 +1094,16 @@
     void _resolvedExchange; void exchangeOptions; void productOptions;
     const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
     untrack(() => {
-      // Symbol changed → reset touched + auto-snap to the first
-      // available exchange so the operator never lands on a stale
-      // BSE pick after switching to a single-listed instrument.
-      if (sym !== _lastExchangeSym) {
-        _lastExchangeSym = sym;
-        _exchangeTouched = false;
-      }
+      // Symbol changed → auto-snap to the first available exchange so the
+      // operator never lands on a stale BSE pick after switching to a
+      // single-listed instrument.
+      if (sym !== _lastExchangeSym) _lastExchangeSym = sym;
       // 2026-12-11 fix (operator: "if an existing gold option there, if i
       // want to close it, does it go to different exchange or same
       // exchange" — confirmed, not hypothetical: found MCX silently
       // overriding a real NCO-held position's close). `exchangeOptions`
       // snaps to its OWN first-listed value unconditionally (see this
-      // effect's own history above — `_exchangeTouched` can never become
-      // true since the manual Exchange Select it depended on was removed),
+      // effect's own history above — the manual Exchange Select can never be used since the manual Exchange Select it depended on was removed),
       // and `exchangeOptions` itself is instruments-cache-derived — for a
       // tradingsymbol string that collides across two real exchanges (the
       // exact MCX/NCO GOLD-family shape), the cache now holds only the
@@ -1130,7 +1118,7 @@
         if (_exchange !== ground) _exchange = ground;
       } else {
         const valid = exchangeOptions.includes(_exchange);
-        if (!_exchangeTouched && exchangeOptions.length > 0) {
+        if (exchangeOptions.length > 0) {
           const want = exchangeOptions[0];
           if (_exchange !== want) _exchange = want;
         } else if (!valid && _resolvedExchange) {
@@ -1445,16 +1433,9 @@
     return m ? m[1] : null;
   }
 
-  // 2026-12-14 — see `_chainChip`'s own comment below for the full
-  // rationale. No exported constant for this exact set exists anywhere
-  // in the codebase (confirmed by grep); this mirrors the set documented
-  // identically in `resolveUnderlying.js` and the backend's
-  // `resolve_mcx_option_underlying_future()` docstring.
-  const MCX_WIDE_CYCLE_ROOTS = new Set(['GOLD', 'GOLDM', 'SILVER', 'SILVERM']);
-
   const _rootSym = $derived.by(() => {
     const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
-    const exch = String(_exchange || _resolvedExchange || exchange || '').toUpperCase();
+    const exch = _effExchange;
     return _underlyingSymbol(sym, exch) || null;
   });
 
@@ -1464,7 +1445,7 @@
   // (`_add_mcx_spot_anchors()`), which is the WRONG contract for a HELD
   // GOLD/GOLDM/SILVER/SILVERM position (their real futures trade on a
   // wider cycle than their options — see CLAUDE.md "Real-anchor-contract
-  // display consistency"). Reuse `resolveChainHeaderChip()` — the SAME
+  // display consistency"). Reuse `resolveScopedHeaderChip()` — the SAME
   // shared resolver SymbolPanel's own Chain header chip calls — rather
   // than re-deriving the "held anchor, else front-month, else bare root"
   // tier chain a second time.
@@ -1487,30 +1468,9 @@
   // via the resolved tradingsymbol first, then the bare root (matching
   // `resolveChainHeaderChip`'s own fallback chain).
   //
-  // 2026-12-14 follow-up fix — GOLD, GOLDM, SILVER and SILVERM are the
-  // four MCX roots whose real futures trade on a wider-than-monthly
-  // cycle than their options (see `resolveUnderlying.js`'s own
-  // `resolveChainHeaderChip`/`pickHeldAnchorContract` docstrings, lines
-  // ~389-390, and the backend's `resolve_mcx_option_underlying_future()`
-  // docstring, derivatives.py:751). There is NO exported constant for
-  // this exact set anywhere in the codebase to reuse — both the backend
-  // and `resolveUnderlying.js` deliberately derive it purely from live
-  // instrument data (the backend's old hardcoded name list,
-  // `_MCX_VERIFIED_MONTHLY_FUTURES`, was removed 2026-11-28), which an
-  // UNHELD ticket has no access to here. `MCX_WIDE_CYCLE_ROOTS` below
-  // mirrors that documented set rather than reusing a constant that does
-  // not exist. The anchor fix above made this root resolve a header for
-  // the FIRST time for an MCX option ticket — but with no held position
-  // to anchor against (`pickHeldAnchorContract` resolves nothing), the
-  // only fallback left is the front-month future, CONFIRMED WRONG for
-  // these four roots specifically (~₹2,100 off on GOLD). Suppress the
-  // header entirely for exactly this case — an unheld OPTION ticket on
-  // one of these four roots with no held-position anchor — restoring
-  // the PRE-this-fix behaviour (no header, not wrong data) for that one
-  // case only. An unheld FUTURE ticket on these roots (seeded virtual
-  // root, already correct pre-fix) and every other MCX/CDS commodity's
-  // front-month fallback (genuinely same-month, correct) both keep
-  // rendering exactly as today's earlier fix left them.
+  // 2026-12-15 — the hardcoded wide-cycle root list is gone: the
+  // unheld-option suppression is computed from listed instruments inside
+  // `resolveScopedHeaderChip` (earliest future with expiry >= the option's).
   const _chainChip = $derived.by(() => {
     // Cache-version dependency (D2-class fix, 2026-10, re-applied here
     // 2026-12-14) — `resolveChainHeaderChip`'s unheld fallback calls
@@ -1522,26 +1482,19 @@
     $instrumentsCacheVersion;
     if (!_rootSym) return { ltpSym: null, ltp: null, resolvedSym: null };
     const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
-    const ticketMonth = decomposeSymbol(sym)?.month ?? null;
+    const dec = decomposeSymbol(sym);
     const allRows = [...(portfolioStore.positions.rows || []), ...(portfolioStore.holdings.rows || [])];
-    const rows = filterHeldRowsByContractMonth(allRows, decomposeSymbol, ticketMonth);
-    if (MCX_WIDE_CYCLE_ROOTS.has(_rootSym)) {
-      // No exchange check gating this on purpose — GOLD/GOLDM/SILVER/
-      // SILVERM options exist ONLY on MCX (MCX_COMMODITIES), so a root in
-      // this set combined with an option-kind ticket already implies MCX
-      // structurally. Gating on `exch` too would ADD a false-negative
-      // window with no corresponding safety benefit: `_exchange` defaults
-      // to 'NSE' ($state init, line ~1053) and `_resolvedExchange` can sit
-      // at that same stale default for one render during a cold
-      // instruments-cache mount (see `_resolvedExchange`'s own comment,
-      // ~line 570) — exactly the kind of staleness window that would let
-      // the confirmed-wrong front-month price render anyway.
-      const kind = decomposeSymbol(sym)?.kind;
-      if (kind === 'opt' && !pickHeldAnchorContract(_rootSym, rows, decomposeSymbol)) {
-        return { ltpSym: null, ltp: null, resolvedSym: null };
-      }
-    }
-    return resolveChainHeaderChip(_rootSym, rows, decomposeSymbol, findNearestFuture, (s) => liveSnap(s)?.ltp);
+    // ONE resolver shared with SymbolPanel's Chain chip. For an option
+    // ticket with no held anchor it blanks the chip unless the front-month
+    // future IS the option's real underlying (earliest listed future with
+    // expiry >= the option's) — computed from instruments, no root list.
+    return resolveScopedHeaderChip({
+      root: _rootSym, rows: allRows, decomposeSym: decomposeSymbol, getInst: getInstrument,
+      findNearestFut: findNearestFuture, getLiveLtp: (s) => liveSnap(s)?.ltp,
+      listFuts: listFutures,
+      targetMonth: dec?.month ?? null,
+      optionExpiryIso: dec?.kind === 'opt' ? (getInstrument(sym)?.x ?? null) : null,
+    });
   });
   const _underlyingLtp    = $derived(_chainChip.ltp);
   // 2026-12-14 audit fix — read Chg% off `_chainChip.resolvedSym`, the
@@ -1638,7 +1591,7 @@
     return segmentOpenForExchange(exch);
   }
   function _resolveMktExchange() {
-    return String(_exchange || _resolvedExchange || exchange || '').toUpperCase();
+    return _effExchange;
   }
   // Fixed 2026-10-20 (2nd pass): was `$state(true)`, which could flash
   // "open" for one render before the first $effect run below ever
@@ -1667,7 +1620,7 @@
   // effect above, kept separate so the badge text always matches the
   // exchange _isOpen was actually evaluated against.
   const _mktBadgeExch = $derived(
-    String(_exchange || _resolvedExchange || exchange || '').toUpperCase() || 'Market'
+    _effExchange || 'Market'
   );
   const _mktBadgeTitle = $derived(
     _isOpen
@@ -1936,33 +1889,6 @@
     return null;
   }
 
-  /**
-   * D2 defense-in-depth (2026-09): block a CLOSE order whose lot size
-   * never resolved from the instruments cache — e.g. the cache load
-   * failed outright, or the operator submitted faster than the cache
-   * could warm even after the `_instrumentsReady` awaits added to the
-   * MarketPulse / admin-derivatives callers. Close orders skip the
-   * 5-lot / MCX-20-lot / 50-lot safety ceilings by design (an operator
-   * must be able to exit a position larger than those caps), so an
-   * unresolved lot size is the one class of unit mismatch none of the
-   * existing guards catch — `_qty` would go out as a raw contract count
-   * read by the backend as a LOT count, a many-times oversize order.
-   * Equities/cash legitimately resolve to lot size 0 and must not trip
-   * this — only fires when the cache DOES know a real (>1) lot size for
-   * the symbol but the ticket's own resolved `_lotSize` disagrees.
-   *
-   * Scoped to `action === 'close'` (the caller-supplied prop) rather
-   * than `classifyIntent(currentQty, _side)` — the `action==='modify'`
-   * path never reaches `buildPlacePayload`/`placeTicketOrder` at all
-   * (it uses `buildModifyPayload`/`modifyOrder` instead), so gating on
-   * a currentQty/side-derived classification risked spuriously blocking
-   * a modify submit whose qty/side combination happened to look like a
-   * close.
-   * @param {string} sym
-   * @param {number} resolvedLotSize
-   * @param {string} actionProp
-   * @returns {string | null}
-   */
   // Lot size from the instruments ROW of the symbol actually being ordered —
   // never from a host prop. Re-read when the cache (re)builds.
   const _rowInst = $derived.by(() => {
@@ -1981,18 +1907,6 @@
       instrumentLs: _rowLotSize, lotSize: _lotSize, lots: _lots, qty: _qty,
     });
     return r.ok ? null : r.error;
-  }
-
-  function _validateLotSizeResolved(sym, resolvedLotSize, actionProp) {
-    if (actionProp !== 'close') return null;
-    const up = String(sym || '').toUpperCase();
-    if (!up) return null;
-    const inst = getInstrument(up);
-    const realLotSize = Number(inst?.ls) || 0;
-    if (realLotSize > 1 && Number(resolvedLotSize) !== realLotSize) {
-      return 'Lot size unresolved — wait a moment and retry';
-    }
-    return null;
   }
 
   /**
@@ -2064,9 +1978,9 @@
 
   const validationErr = $derived.by(() =>
     _validateQtyLots(Number(_qty), Number(_lots), _lotSize, symbol) ??
-    _validateLotSizeResolved(_resolvedSymbol || symbol, _lotSize, action) ??
     (virtualRoot ? 'Contract not resolved — pick a future or option' : null) ??
     _validateFoLotResolved() ??
+    ((!(_resolvedSymbol || symbol) || _effExchange) ? null : 'Exchange not resolved — pick a symbol') ??
     // Skipped while Draft mode is on (operator: a draft order "does not
     // need market to be open ... it just needs to set entry price as
     // ltp") — a draft never places a broker order, so a limit/trigger
@@ -2145,7 +2059,7 @@
     return {
       side:       _side,
       sym:        _resolvedSymbol || symbol,
-      exchange:   _exchange || _resolvedExchange || exchange || 'NFO',
+      exchange:   _effExchange,
       account:    _account,
       lots:       Math.max(1, Number(_lots) || 1),
       lotSize:    Number(_lotSize) || 1,
@@ -2428,7 +2342,7 @@
     // chip will not be displayed in the beginning." Gate the preflight
     // on _side being non-null so the chip stays empty until the
     // operator clicks BUY or SELL.
-    if (_isDemo || !_account || !symbol || !_side || Number(_qty) <= 0 || _mode === 'draft' || draftMode) {
+    if (_isDemo || !_account || !symbol || !_effExchange || !_side || Number(_qty) <= 0 || _mode === 'draft' || draftMode) {
       _marginPreview = null;
       _marginLoading = false;
       // `_chipMeta` is read via untrack so it doesn't add itself to the
@@ -2457,7 +2371,7 @@
         const payload = {
           account: _account,
           tradingsymbol: _resolvedSymbol || symbol,
-          exchange: _exchange || _resolvedExchange || exchange || 'NFO',
+          exchange: _effExchange,
           quantity: Number(_qty),
           side: _side,
           order_type: _type,
@@ -2534,6 +2448,7 @@
     if (draftMode && !isEquity) {
       const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
       if (!sym) { submitErr = 'Symbol required'; return; }
+      if (!_effExchange) { submitErr = 'Exchange not resolved'; return; }
       const signedQty = _side === 'BUY'
         ? Math.abs(_qty || _lots * Math.max(_lotSize, 1))
         : -Math.abs(_qty || _lots * Math.max(_lotSize, 1));
@@ -2548,7 +2463,7 @@
         const _liveLtp = liveSnap(sym)?.ltp;
         const draftEntry = {
           symbol:     sym,
-          exchange:   _resolvedExchange || exchange || 'NFO',
+          exchange:   _effExchange,
           qty:        signedQty,
           avg_cost:   (_liveLtp != null && _liveLtp > 0)
                         ? Number(_liveLtp)
@@ -2559,7 +2474,7 @@
                         // is 0, not "unknown", which would silently record
                         // a ₹0 cost basis instead of a genuinely unresolved one.
                         : (_price !== '' && _price != null ? Number(_price) : null),
-          underlying: rootOf(sym, _resolvedExchange || exchange || 'NFO'),
+          underlying: rootOf(sym, _effExchange),
           account:    _account || null,
         };
         if (initialDraftId) {
@@ -2669,8 +2584,7 @@
       symbol,
       // 2026-10-20 fix: was the bare `exchange` prop — every other
       // call site in this file (margin preview, preflight, basket
-      // submission) resolves via `_exchange || _resolvedExchange ||
-      // exchange || 'NFO'` (see the IFCI dual-listed comment near
+      // submission) resolves via `_effExchange` (see the IFCI dual-listed comment near
       // `_exchange`'s declaration — that comment also notes the
       // in-ticket Exchange Select this resolution order used to honour
       // was later removed; `_exchange` today reflects the auto-resolved
@@ -2678,7 +2592,7 @@
       // the one real order-submission path still reading the stale
       // prop, so the resolved exchange shown in the preview/preflight
       // could still disagree with where the order actually placed.
-      exchange: _exchange || _resolvedExchange || exchange || 'NFO',
+      exchange: _effExchange,
       side: _side,
       qty: _qty,
       product: _product,
@@ -3365,9 +3279,9 @@
          NIFTY, etc.) since the raw root isn't a quotable contract. -->
     <OrderDepth
       symbol={_resolvedSymbol || symbol}
-      exchange={_exchange || _resolvedExchange || exchange || 'NFO'}
+      exchange={_effExchange}
       refreshKey={refreshKey + _internalRefreshKey}
-      paused={suspended}
+      paused={suspended || !_effExchange}
       onQuote={onDepthQuote} />
 
     <!-- Chase row — only relevant when *placing* a new order.
