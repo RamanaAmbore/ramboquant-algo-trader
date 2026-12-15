@@ -3128,7 +3128,16 @@
        beneath the already-colourful chart rather than competing with it. */
     height: 0.6rem;
     margin: 0;
-    accent-color: #fbbf24;
+    /* Same muted amber as the algo-page scrollbar thumb (operator,
+       2026-12-15: "slider color close to scroll color, similar but less
+       intense"); brightens to the scrollbar's hover tone while in use so
+       it stays discoverable. Tokens, not a literal, so it tracks the palette. */
+    accent-color: var(--algo-amber-border);
+  }
+  .payoff-dte-slider:hover,
+  .payoff-dte-slider:active,
+  .payoff-dte-slider:focus-visible {
+    accent-color: var(--algo-amber-85);
   }
   .payoff-legend {
     display: flex;
