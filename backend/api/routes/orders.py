@@ -531,7 +531,7 @@ def _mcx_postback_qty_to_contracts(exchange: str, symbol: str, qty, broker: str)
     used for the enriched positions DataFrame in
     `backend/brokers/broker_apis.py:_annotate_lot_size` — Kite/Dhan ship
     MCX order/postback quantity in lots, same as their intraday position
-    fields (CLAUDE.md "Option qty vs lot_size"); NFO/CDS/BFO/equity qty is
+    fields (docs/reference/orders-chase.md "Option qty vs lot_size"); NFO/CDS/BFO/equity qty is
     already in contracts and passes through unchanged.
 
     `broker` gates the conversion — INVERTED allow-list design (fixed

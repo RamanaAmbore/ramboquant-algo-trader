@@ -140,7 +140,7 @@
   // below). `_execModeForCompile()` wraps its `executionMode` read in
   // `safeRead()`/`untrack()` (correct for a one-off synchronous call
   // inside an event handler, e.g. `_recompileAgentCli`/submit — see
-  // CLAUDE.md "Reactive safety"), but a template PROP expression that
+  // docs/reference/frontend-ui.md "Reactive safety"), but a template PROP expression that
   // ONLY reads an untracked store has ZERO tracked dependencies, so
   // Svelte evaluates it once at mount and never again — confirmed live:
   // a plain pre-existing `order(...)` statement's "Place order" button

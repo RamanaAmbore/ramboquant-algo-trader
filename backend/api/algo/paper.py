@@ -1465,7 +1465,7 @@ async def run_prod_live_only_migration() -> dict:
          `execution.halt_live_trading=true` FIRST (closing that window
          before a single agent cycle can run) and logs CRITICAL, which
          reaches the operator via the existing ERROR_AGENT catch-all
-         (see CLAUDE.md "CRITICAL alerts match ERROR_AGENT") rather than
+         (see docs/reference/broker-conn.md "CRITICAL alerts match ERROR_AGENT") rather than
          silently inheriting a now-dead flag's old meaning. The operator
          clears HALT explicitly from the navbar once they've confirmed
          it's safe to go live.

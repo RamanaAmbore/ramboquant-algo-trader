@@ -8,7 +8,7 @@
  *
  * Bug: the "Prev" chip above the bid/ask depth ladder read
  * `q.ohlc.close` directly off this component's own 2s REST quote poll.
- * Per CLAUDE.md's "Kite close_price stale overnight" invariant, Kite's
+ * Per docs/reference/nav-pnl.md's "Kite close_price stale overnight" invariant, Kite's
  * `ohlc.close` is BHAV-copy-sourced and can lag the real prior-session
  * settlement by up to a full trading day — it must never be used as a
  * prev-close/day-change reference anywhere in this app. `symbolStore`'s

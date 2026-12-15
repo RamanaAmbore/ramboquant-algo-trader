@@ -1348,7 +1348,7 @@ const _prevMvByAccount = $derived.by(() => {
 // Freeze guard matches `_livePositionsPnl`: only the transient `posRows ===
 // null` window (mid softInvalidate, before the first poll lands this
 // session) freezes at the last computed value. Deliberately does NOT freeze
-// on `positionsStore.meta?.degraded` — per CLAUDE.md's "Cross-account
+// on `positionsStore.meta?.degraded` — per docs/reference/frontend-ui.md's "Cross-account
 // aggregates must not freeze on single-account degradation": the backend
 // already substitutes a stale account's own last-known-good row. A gapped
 // F&O leg (null `model_day_pnl`, e.g. opened or closed earlier today with

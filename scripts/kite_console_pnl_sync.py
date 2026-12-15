@@ -1393,7 +1393,7 @@ async def alert_critical(title: str, masked_account: str, *, detail: str = "",
                           source_name: str = "Kite Console P&L sync",
                           alert_event: str = "kite_console_sync_failed") -> None:
     """Logs one CRITICAL, tagged record (the SSOT alert-authoring
-    convention this codebase uses everywhere — see CLAUDE.md's "Alert
+    convention this codebase uses everywhere — see docs/reference/alerts.md's "Alert
     identity SSOT" / "Alert-agent audit" entries) and then runs the real
     flush+dispatch pipeline once so it's actually delivered before this
     script exits. No dedicated seeded agent is needed — a CRITICAL record
@@ -3984,7 +3984,7 @@ async def reconcile_against_daily_book(
 # Part 3 — surface a genuine reconciliation "disagree" finding through
 # the standard log-then-dispatch alert pipeline. Never a direct send —
 # see this module's own "Alert delivery" docstring section and
-# CLAUDE.md's "Alert identity SSOT"/"Alert-agent audit" entries. A
+# docs/reference/alerts.md's "Alert identity SSOT"/"Alert-agent audit" entries. A
 # "missing"/"match" group is never alert-worthy on its own; this fires
 # AT MOST once per reconciliation run (one summary record covering
 # every disagreeing group from that run, not one alert per group).

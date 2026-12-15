@@ -23,7 +23,7 @@
  *          say COMPLETE with zero backend state mutation.
  *       2. The 5-min `_task_open_order_watchdog` sweep (background.py) —
  *          the documented Dhan/Groww backstop when a webhook isn't
- *          configured/delivered (CLAUDE.md "Dhan/Groww order detection").
+ *          configured/delivered (docs/reference/broker-conn.md "Dhan/Groww order detection").
  *       3. The admin `/algo/reconcile` sweep and the per-card
  *          `/{id}/reconcile` button.
  *   None of the three invalidate positions/holdings caches or broadcast

@@ -109,7 +109,7 @@ def _positions_net_rows_from_dfs(dfs) -> list[dict]:
     against a RAW `broker.positions()` call, where Kite reports MCX
     quantity in LOTS. Routing through the same normalised fetch here puts
     both sides of `position_matches` in the SAME unit (contracts) — see
-    CLAUDE.md's "Option qty vs lot_size" guard.
+    docs/reference/orders-chase.md's "Option qty vs lot_size" guard.
     """
     rows: list[dict] = []
     for df in (dfs or []):

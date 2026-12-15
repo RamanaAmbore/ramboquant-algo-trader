@@ -449,7 +449,7 @@ def _fetch_margins_direct() -> pd.DataFrame:
     engine's own condition evaluation needs the real codes to match against
     per-account thresholds. "Masking is unnecessary because it only reaches
     the owner" is NOT the policy and was wrong: account codes are masked at
-    the render boundary regardless of audience (CLAUDE.md "Account masking"
+    the render boundary regardless of audience (docs/reference/broker-conn.md "Account masking"
     / "mask_account(s)... Used in all alerts + summaries"). The actual
     masking point for this frame's data is downstream, in the summary-table
     builders (`alert_utils._build_funds_rows` et al.) that format this
@@ -4472,7 +4472,7 @@ def _snapshot_restart_ticker() -> None:
     ``set_loop()`` call to wire ``BroadcastBus._loop``; without it,
     ``publish_many()`` silently drops every tick forever
     (``if not self._loop: return``) — the exact "LTP froze while Chg%
-    moved" bug class documented in CLAUDE.md's "Conn-service tick
+    moved" bug class documented in docs/reference/broker-conn.md's "Conn-service tick
     forwarder killed nightly" entry, reachable here via a NEW path.
     Idempotent on both ticker classes — safe to call every time.
     """
@@ -9088,7 +9088,7 @@ async def _task_funds_offhours() -> None:
     unaffected: it already serves the frozen `daily_book`/`nav_daily`
     snapshot during closed hours via `closed_hours_or_broker()`
     (`routes/funds.py`) — same "freeze to last-known-good" invariant as
-    every other closed-hours display route (see CLAUDE.md "Staleness
+    every other closed-hours display route (see docs/reference/broker-conn.md "Staleness
     indicator freeze rule" / "Market-close snapshot — frozen state
     visible until next market open"). The only behavior change is that
     an operator's off-hours money transfer will no longer be reflected

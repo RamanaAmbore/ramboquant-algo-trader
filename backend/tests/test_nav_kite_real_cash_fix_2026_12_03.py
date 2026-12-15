@@ -528,7 +528,7 @@ class TestDayBoundaryContinuity:
         )
 
     def test_old_cash_total_recorded_a_2x_premium_swing_on_2026_11_20_to_21(self):
-        # Real recorded nav_daily values (CLAUDE.md, "Day-boundary..."
+        # Real recorded nav_daily values (docs/reference/nav-pnl.md, "Day-boundary..."
         # entry): cash_total 10.40L -> 30.97L, holdings/positions_mtm
         # unchanged, nav jumped +20.6L — exactly 2x that day's ~10.3L
         # credit. Pinned here as a historical fact this redesign is

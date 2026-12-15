@@ -13,7 +13,7 @@
  * market-gated). `ticker_idle=true` means "the KiteTicker WebSocket was
  * never attempted today, by calendar design (market confirmed closed)" —
  * it is not a failure signal and must never be folded into `worstState`.
- * See CLAUDE.md's "Broker auth health badge" entry and the backend
+ * See docs/reference/broker-conn.md's "Broker auth health badge" entry and the backend
  * `get_ticker_calendar_status()` docstring (backend/api/background.py).
  */
 

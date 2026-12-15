@@ -2961,7 +2961,7 @@
   // divided into, or the resulting % would be inflated relative to
   // what it's actually measuring.
   // This is ONLY the denominator — never a second, independently-
-  // computed Exp P&L ₹ figure (the C1 invariant: see CLAUDE.md "Payoff
+  // computed Exp P&L ₹ figure (the C1 invariant: see docs/reference/frontend-ui.md "Payoff
   // chart Exp P&L basis" and the 2026-10-23 dart-vs-number fix). The
   // ratio itself (₹ ÷ this) is computed inside OptionsPayoff.svelte,
   // where the real `curveAtSpot.expiry_value` already lives — mirrors
@@ -3289,7 +3289,7 @@
    *  `scale_ratio`, a calendar/diagonal spread's far-leg Black-Scholes
    *  time value, and a futures leg's own live LTP vs. the backend's
    *  scaled-spot valuation — visibly breaking the "chart value = marker
-   *  position" invariant (CLAUDE.md "Payoff chart Exp P&L basis").
+   *  position" invariant (docs/reference/frontend-ui.md "Payoff chart Exp P&L basis").
    *  Fix: the chart now reads `curveAtSpot.expiry_value` directly inside
    *  OptionsPayoff.svelte (interpolated from the SAME backend curve +
    *  `expiryPnlOffset` the dart uses) instead of a locally-summed

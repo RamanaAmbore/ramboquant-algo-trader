@@ -181,7 +181,7 @@ test.describe('[STALE] source-scan — /admin/alerts route fully removed', () =>
     // shared $userCaps/$userRole stores through an intermediate
     // $state+$effect pair that started at the wrong initial value
     // ([] / 'partner') and only corrected one render tick later — the
-    // exact anti-pattern CLAUDE.md's "Reactive safety" section warns
+    // exact anti-pattern docs/reference/frontend-ui.md's "Reactive safety" section warns
     // against for any $derived touching a legacy store. This is a
     // source-level guard (not a DOM/behavioral one) because the one-tick
     // gap itself is not reliably observable via black-box Playwright once
@@ -381,7 +381,7 @@ test.describe('Contextual default-active tab — modal opened from different lau
 // `_canViewAlerts` (LogPanel.svelte) used to bridge the shared
 // $userCaps/$userRole stores through an intermediate $state+$effect pair
 // that started at the wrong initial value ([] / 'partner') and only
-// corrected one render tick later — the exact anti-pattern CLAUDE.md's
+// corrected one render tick later — the exact anti-pattern docs/reference/frontend-ui.md's
 // "Reactive safety" section warns against for any $derived touching a
 // legacy store. Fixed by reading $userCaps/$userRole directly inside the
 // $derived (no intermediate $state) — see LogPanel.svelte's own comment

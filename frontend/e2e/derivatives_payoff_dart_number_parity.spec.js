@@ -2,7 +2,7 @@
  * derivatives_payoff_dart_number_parity.spec.js
  *
  * Regression for the C1 invariant ("chart value = marker position,
- * always" — CLAUDE.md "Payoff chart Exp P&L basis"): the Payoff chart's
+ * always" — docs/reference/frontend-ui.md "Payoff chart Exp P&L basis"): the Payoff chart's
  * expiry dart (drawn from the backend-computed curve,
  * `yOf(curveAtSpot.expiry_value)` in OptionsPayoff.svelte) and its own
  * printed Exp P&L number next to it used to be computed by two
@@ -501,7 +501,7 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
         // omitted -> baseDayPnlForPosition's base term defaults to 0, so
         // candidatesDayPnl (dayPnl prop) resolves to exactly DAY_PNL - 0 =
         // DAY_PNL (nav.js SSOT formula — see "Frontend Day P&L SSOT" in
-        // CLAUDE.md).
+        // docs/reference/nav-pnl.md).
         { tradingsymbol: SYM, symbol: SYM, account: ACCOUNT_A,
           quantity: 1, average_price: 150, last_price: 170,
           pnl: 0, realised: 0, unrealised: DAY_PNL,

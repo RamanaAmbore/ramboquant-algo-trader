@@ -45,7 +45,7 @@ def test_find_net_qty_matches_symbol_and_exchange():
 # ExpiryEngine._fetch_option_positions -> broker_apis.fetch_positions(),
 # which normalises via _annotate_lot_size). Comparing a raw
 # `broker.positions()` call (lots) against `row.quantity` (contracts)
-# always refused a real, unchanged 1-lot MCX position. See CLAUDE.md's
+# always refused a real, unchanged 1-lot MCX position. See docs/reference/orders-chase.md's
 # "Option qty vs lot_size" guard.
 
 def _mcx_positions_frame(quantity_lots: int, multiplier: int = 100,

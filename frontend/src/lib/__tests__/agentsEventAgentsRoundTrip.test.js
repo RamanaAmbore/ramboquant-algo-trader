@@ -59,7 +59,7 @@ function compile(text, opts = {}) {
 
 describe('Wave 2 — byte-identical compile gate: all 14 real SEEDED_AGENTS shapes', () => {
   // 2026-10-25 alert-channel collapse (commit 7d2b51fc): 23 -> 10 seeded
-  // kind='event' agents. See CLAUDE.md's "Alert-channel collapse" entry.
+  // kind='event' agents. See docs/reference/alerts.md's "Alert-channel collapse" entry.
   // 2026-11-03: 10 -> 11 -> 12 -> 13 — the alert-agent audit's own
   // Waves 1/2/3 add `market-status-alert` / `action-notify-alert` /
   // `order-cancelled-alert`, all brand-new dedicated agents (unrelated

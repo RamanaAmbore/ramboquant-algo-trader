@@ -628,7 +628,7 @@ export function splitClosedReopened(p) {
     // round-trip sells into one weighted-average exit price, so multiplying
     // by closed_qty (correctly SIZED via min(oq,dsq), but priced against a
     // blended average) still produces a Day P&L that diverges from the
-    // canonical baseline-diff formula (CLAUDE.md "Frontend Day P&L SSOT").
+    // canonical baseline-diff formula (docs/reference/nav-pnl.md "Frontend Day P&L SSOT").
     // baseDayPnlForPosition(p) computed on the UNSPLIT row is authoritative
     // regardless of any blending, and sidesteps the `prev_close <= 0`
     // sentinel problem entirely since it doesn't reference `close` at all —

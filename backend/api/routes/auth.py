@@ -398,7 +398,7 @@ _NAV_TTL_SEC = 30.0
 # one-account-degraded case, which `algo.nav.compute_firm_nav()` itself
 # now freezes to LKG and surfaces via `errors`), this is the
 # "last-known-good" value served instead of resetting firm_nav to a bare
-# 0.0 — see CLAUDE.md "Staleness indicator freeze rule". Mirrors
+# 0.0 — see docs/reference/orders-chase.md "Staleness indicator freeze rule". Mirrors
 # positions.py/holdings.py's LKG-substitution pattern at the auth.py
 # layer, which has no broker-level per-account attrs to inspect (this
 # function aggregates ACROSS accounts into one scalar).

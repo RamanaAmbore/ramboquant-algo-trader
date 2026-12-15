@@ -432,7 +432,7 @@
   // bridged through an intermediate $state+$effect pair. That bridge
   // (removed 2026-10) started at an initial wrong value ([] / 'partner')
   // and only corrected one render tick later once the $effect fired —
-  // the exact anti-pattern CLAUDE.md's "Reactive safety" section warns
+  // the exact anti-pattern docs/reference/frontend-ui.md's "Reactive safety" section warns
   // against for any $derived that touches a legacy store. Measured
   // empirically: the one-tick gap is not independently observable via
   // black-box testing once $userCaps/$userRole have already resolved

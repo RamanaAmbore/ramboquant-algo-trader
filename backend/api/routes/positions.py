@@ -1564,7 +1564,7 @@ async def _patch_raw_positions(raw: "pd.DataFrame") -> "pd.DataFrame":
     sequence can be tested independently without running a full broker call.
     """
     # Override stale close_price with yesterday's daily_book snapshot.
-    # See CLAUDE.md §"Kite close_price stale overnight" and the
+    # See docs/reference/nav-pnl.md §"Kite close_price stale overnight" and the
     # 2026-06-19 +1.33L phantom gain incident.
     await _override_stale_close_from_snapshot(raw)
 

@@ -146,7 +146,7 @@
   // 2026-12-14 store-derivation audit fix — the "Prev" chip used to read
   // `q.ohlc.close` directly off this component's own 2s REST quote poll.
   // Kite's `ohlc.close` is BHAV-copy-sourced and documented stale
-  // overnight (CLAUDE.md "Kite close_price stale overnight" — never a
+  // overnight (docs/reference/nav-pnl.md "Kite close_price stale overnight" — never a
   // day-P&L/prev-close reference). `symbolStore`'s own `close` field is
   // the canonical, priority-arbitrated prev-close this app already shows
   // everywhere else (CLAUDE.md "Single arbitrated value per field" /

@@ -1017,7 +1017,7 @@ def _restart_ticker_for_new_day() -> None:
     `set_loop()` would have run yet — a bare `ticker.restart()` without
     this wiring would reconnect the WebSocket but silently write no mmap
     ticks and publish nothing to the SSE bus, the exact "LTP froze while
-    Chg% moved" incident class CLAUDE.md documents under "Conn-service
+    Chg% moved" incident class docs/reference/broker-conn.md documents under "Conn-service
     tick forwarder killed nightly, never revived".
 
     Skips entirely if the ticker is already started — e.g. `_ticker_watchdog`

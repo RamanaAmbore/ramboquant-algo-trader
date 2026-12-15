@@ -15,7 +15,7 @@
  * manual refresh — exactly the reported symptom.
  *
  * This is a BACKSTOP, not the primary fill-notification path. A genuine
- * broker postback (Kite, reliable per CLAUDE.md "Dhan/Groww order
+ * broker postback (Kite, reliable per docs/reference/broker-conn.md "Dhan/Groww order
  * detection") already reaches most pages directly via their own
  * `position_filled` / `order_update` WS handlers (e.g. the derivatives
  * page's own listener) the moment the postback fires — this poller only

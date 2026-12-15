@@ -1,7 +1,7 @@
 /**
  * payoff_chart_ltp_chg_consistency.spec.js
  *
- * Phase-1 symbolStore enforcement (see PLAN.md / CLAUDE.md "Single
+ * Phase-1 symbolStore enforcement (see PLAN.md / docs/reference/frontend-ui.md "Single
  * arbitrated source per field"): the store must never expose two
  * related fields (`ltp`, `day_change`/`day_change_pct`) that were
  * computed from different cross-channel pairings. The reported bug this

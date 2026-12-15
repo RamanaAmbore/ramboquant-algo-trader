@@ -165,7 +165,7 @@ export function resolveUnderlyingTradingsymbol(root, findNearestFut) {
  * needs to FIND the held row (if any) whose resolved tradingsymbol matches
  * the underlying's OWN front-month resolution, and prefer its already-
  * correct `prev_close` over Kite's `ohlc.close`/`quote.prev_close` (BHAV-
- * copy-sourced, documented stale overnight — see CLAUDE.md's "Kite
+ * copy-sourced, documented stale overnight — see docs/reference/nav-pnl.md's "Kite
  * close_price stale overnight").
  *
  * Scope (operator-confirmed): held-instruments-only. When the underlying

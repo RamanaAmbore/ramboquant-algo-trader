@@ -487,7 +487,7 @@ def _replay_candle_volume_for(symbol: str) -> float | None:
 
 
 # MCX/NCO scope exclusion for the volume check (see `_replay_volume_check`'s
-# docstring). CLAUDE.md's "F&O order qty convention" + "Option qty vs
+# docstring). docs/reference/orders-chase.md's "F&O order qty convention" + "Option qty vs
 # lot_size" entries document that Kite/Dhan ship several MCX-scoped fields
 # in LOTS rather than contracts, while this module's own internal `qty`
 # (unconverted — replay never calls `broker.translate_qty`, since it never

@@ -81,7 +81,7 @@ let _staleHydratedRoots = new Set();
 // DEPENDENCY TRACKING, it does NOT make a `$state` WRITE safe during a
 // derived's evaluation). Mutating `_quotes` there would throw Svelte 5's
 // `state_unsafe_mutation` the first time a reload hits a Tier-2 cache hit
-// — exactly the CLAUDE.md "Reactive safety" hazard class. Hydration
+// — exactly the docs/reference/frontend-ui.md "Reactive safety" hazard class. Hydration
 // instead happens inside `loadUnderlyingSpots()` itself, which is always
 // invoked from an `onMount`/`$effect` context (see PositionStrip.svelte,
 // the sole caller) — mutating reactive `$state` from an effect is the

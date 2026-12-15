@@ -112,7 +112,7 @@ class ActionDispatchDriftError(RuntimeError):
     `_NOOP_ACTION_HANDLERS`) disagree on which action tokens exist.
 
     This is the automated guard for the "7 dead grammar-resolver stub
-    functions" incident (see CLAUDE.md's "Agent action-dispatch SSOT"
+    functions" incident (see docs/reference/agents-dsl.md's "Agent action-dispatch SSOT"
     note): a YAML catalog entry with no real dispatch handler (declared
     but never invocable), or a dispatch handler with no catalog entry
     (invocable but never describable to the operator / Lab-chat

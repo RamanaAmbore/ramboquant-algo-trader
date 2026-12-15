@@ -4496,7 +4496,7 @@ BUILTIN_AGENTS.extend(_EXPIRY_DAY_AWARENESS_AGENTS)
 # (`_resolve_mode`'s mode resolution, consulted one level up by `_al_
 # dispatch_by_mode`); a paper-mode close never reaches it at all. Dev
 # (non-main branch) still forces paper regardless of this field — see
-# "Execution Modes" in CLAUDE.md's branch-gate note — so the hold path
+# "Execution Modes" in docs/reference/execution-modes.md's branch-gate note — so the hold path
 # only ever engages on a prod/main deploy.
 #
 # `require_release: True` + `release_timeout_minutes: 5` route every

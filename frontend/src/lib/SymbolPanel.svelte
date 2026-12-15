@@ -793,7 +793,7 @@
             ? Math.max(1, Number(leg.lots) || 1)
             : Math.max(1, (Number(leg.lots) || 1) * (Number(leg.lotSize) || 1));
           // 2026-11 real-money audit fix — preview must match
-          // enforcement (see CLAUDE.md's "Preview matches enforcement"
+          // enforcement (see docs/reference/orders-chase.md's "Preview matches enforcement"
           // invariant): resolve the same real held-position product
           // `submitBasket()` will actually send, so this margin preview
           // never shows a NRML-basis figure for a leg that will really

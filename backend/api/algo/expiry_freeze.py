@@ -10,7 +10,7 @@ IMPORTANT — this is NOT a new freeze/refresh mechanism
 --------------------------------------------------------
 Positions / holdings / NavStrip freezing at market close and refreshing at
 the next 08:00 IST open is ALREADY the existing, working, general design
-(CLAUDE.md: "Market daily window — 08:00–23:31 IST", the "Staleness
+(docs/reference/market-hours-calendar.md: "Market daily window — 08:00–23:31 IST", the "Staleness
 indicator freeze rule", `positions.py`'s `_SESSION_ANCHOR_CUTOFF_TS_SQL`).
 The mechanism that already does this for the SERVING side is
 `backend.api.helpers.snapshot_gate.closed_hours_or_broker()`:  it calls the

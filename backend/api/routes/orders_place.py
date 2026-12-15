@@ -1961,7 +1961,7 @@ async def _ticket_handle_live_place_error(
     # logger, failure alert, and breaker alert below — those already mask
     # downstream (central log filter / `order_failure_messages()`), and
     # re-masking an already-masked string there would be a no-op at best,
-    # per the "double-mask guard" in CLAUDE.md, so leaving them on the raw
+    # per the "double-mask guard" in docs/reference/broker-conn.md, so leaving them on the raw
     # value is the safer, consistent choice. The manual-event record
     # (`_opl_record_manual_failure`) is the one exception: it persists
     # `error=kite_msg` verbatim into `AgentEvent.detail`, served unmasked

@@ -1152,7 +1152,7 @@ describe("D4/D5 — tonight's two distinct backend data states both render non-b
 // ============================================================================
 // D4 (2026-10-20, operator-requested follow-up) — the literal real-world
 // shape from tonight's investigation: the SAME option symbol held in two
-// different accounts. Per CLAUDE.md's "Positions grid is per-account"
+// different accounts. Per docs/reference/frontend-ui.md's "Positions grid is per-account"
 // invariant (2026-10 Part A), this must produce two SEPARATE rows, each
 // independently accumulating its own prev_close/qty — never merged or
 // cross-contaminated.

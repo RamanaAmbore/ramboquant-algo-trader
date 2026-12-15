@@ -2081,7 +2081,7 @@ async def run_expiry_devolve_backfill(target_date: "date | None" = None) -> dict
         # ERROR level (not WARNING) so this reaches ERROR_AGENT's existing
         # catch-all (`tags_for()` tags every ERROR-level record "error",
         # matching `conditions: {"log": {"tag": "error", "min_level":
-        # "ERROR"}}` — see CLAUDE.md "Alert evaluation" / event_agents.py)
+        # "ERROR"}}` — see docs/reference/alerts.md "Alert evaluation" / event_agents.py)
         # with no new seeded agent or SEED_VERSION bump required. This is
         # action-required: the operator should verify the backfilled
         # Day P&L baseline for these symbols looks right.

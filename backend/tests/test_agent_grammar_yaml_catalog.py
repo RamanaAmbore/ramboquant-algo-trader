@@ -26,7 +26,7 @@ chase_close_positions/expiry_auto_close/close_position) were set to
 dotted-path by `seed_grammar_tokens()`'s upsert on an already-seeded DB,
 since it only overwrites a key the spec still carries) in both
 `agent_grammar.yaml` and this baseline fixture when those stub functions
-were deleted from `actions.py` — see CLAUDE.md's "Agent action-dispatch
+were deleted from `actions.py` — see docs/reference/agents-dsl.md's "Agent action-dispatch
 SSOT" note. The baseline is no longer byte-identical to the
 pre-YAML-externalization Python literal for those 7 entries; it now
 reflects the current, intentional post-dead-code-removal shape.
@@ -195,7 +195,7 @@ the `help` builtin), logged at DEBUG only. Both changes are mirrored in
 `agent_grammar_baseline.json` at the exact same list position so
 `test_system_tokens_byte_for_byte_equal_to_baseline` stays a real,
 order-sensitive equality check rather than silently degrading. See
-`backend/tests/test_help_lookup_action.py` and CLAUDE.md's "Agent
+`backend/tests/test_help_lookup_action.py` and docs/reference/agents-dsl.md's "Agent
 action-dispatch SSOT" note.
 
 Amendment (2026-10, alert-routing-tree plan): the `(action, action_type,
@@ -240,7 +240,7 @@ actions) — `place_order`/`order`/`modify_order`/`cancel_order`/
 `cancel_all_orders`/`chase_close_positions`/`close_position`/
 `expiry_auto_close` all carried `resolver: null` in `agent_grammar.yaml`
 since the "7 dead grammar-resolver stub functions" cleanup (see
-CLAUDE.md's "Agent action-dispatch SSOT" note) — that cleanup deleted
+docs/reference/agents-dsl.md's "Agent action-dispatch SSOT" note) — that cleanup deleted
 genuinely-dead stub functions these tokens used to point at, but never
 re-wired `resolver:` to the REAL functions that actually place/cancel/
 modify orders (`actions.py`'s `_LIVE_ACTION_HANDLERS` dispatch table,

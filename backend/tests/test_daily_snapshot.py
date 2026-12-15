@@ -1561,7 +1561,7 @@ class TestEodWriteSelfSufficientPrevClose:
         # Overnight/closed position: broker's own (not-yet-BHAV-refreshed)
         # close_price field IS the correct prior-session close at EOD-write
         # time (Kite only refreshes close_price from BHAV ~08:00 next day —
-        # see CLAUDE.md "Kite close_price stale overnight").
+        # see docs/reference/nav-pnl.md "Kite close_price stale overnight").
         r = {"close_price": 2450.0}
         result = _position_previous_close(
             oq_raw=5, avg_px=2400.0, qty_contracts=5, pos_close_ref=2450.0, r=r,

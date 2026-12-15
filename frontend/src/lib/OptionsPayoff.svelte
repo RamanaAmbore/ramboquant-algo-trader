@@ -1536,7 +1536,7 @@
              true backend valuation (MCX multi-month scale_ratio,
              calendar-spread time value, or a futures leg's own live LTP)
              differed from a simple per-leg intrinsic-at-spot sum. See
-             CLAUDE.md "Payoff chart Exp P&L basis" for the full history. -->
+             docs/reference/frontend-ui.md "Payoff chart Exp P&L basis" for the full history. -->
         <div class="ps-row">
           <span class="ps-k" bind:this={_psHintAnchor.expPnl} role="button" tabindex="0"
                 aria-expanded={_psHintOpen.expPnl}
@@ -2185,7 +2185,7 @@
            decoration for Exp P&L, at the bottom). Reads
            `curveAtSpot.expiry_value` directly — the identical value
            the Exp P&L stat row and the expiry dart's own y-position
-           already use (C1 invariant, see CLAUDE.md "Payoff chart Exp
+           already use (C1 invariant, see docs/reference/frontend-ui.md "Payoff chart Exp
            P&L basis") — no second, independently-computed figure.
            History (2026-11-26 through 2026-11-28, prior to this
            change): this pill cycled between the spot pill's solid
@@ -2354,7 +2354,7 @@
            (`candidatesDayPnl` in +page.svelte: Σ `baseDayPnlForPosition`
            over the enabled basket legs) the DAY P&L stat-overlay row
            above and the violet dart already read. No second,
-           independently-computed figure — CLAUDE.md "Frontend Day P&L
+           independently-computed figure — docs/reference/nav-pnl.md "Frontend Day P&L
            SSOT" / `baseDayPnlForPosition`.
            % value: `dayPnlPct` — Σ day P&L ÷ Σ |prev_close × qty| over
            that SAME enabled-leg set, computed by the caller via the

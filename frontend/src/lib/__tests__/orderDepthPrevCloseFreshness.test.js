@@ -5,7 +5,7 @@
  * `$derived.by` (the ticket's "Prev" chip above the bid/ask depth ladder)
  * prefers the canonical, priority-arbitrated `liveSnap(symbol)?.close`
  * over this component's own 2s REST quote poll `q.ohlc.close` (which is
- * BHAV-copy-sourced and documented stale overnight — CLAUDE.md "Kite
+ * BHAV-copy-sourced and documented stale overnight — docs/reference/nav-pnl.md "Kite
  * close_price stale overnight").
  *
  * Gap this closes: the first cut of that preference had NO freshness
