@@ -489,6 +489,10 @@ SEEDS: list[tuple] = [
      "Cap on Gemini's internal-thinking tokens so the visible response "
      "doesn't get truncated mid-sentence.", "tokens",
      {"min": 0, "max": 8192, "step": 64}),
+    ("genai",       "genai.fallback_model",         "string", "gemini-2.5-flash-lite",
+     "Backup Gemini model for the market update and outlook. Tried once when "
+     "the primary model (genai_model) is quota-exhausted or overloaded; "
+     "free-tier quotas are per model. Blank = no fallback.", None, None),
 
     # ── Auth ─────────────────────────────────────────────────────────────
     ("auth",        "auth.enforce_password_standard", "bool", False,

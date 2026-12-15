@@ -88,3 +88,14 @@ WARNING, and nobody was told for ~18 days.
   failure never triggers more than one Gemini call per IST day, and the outlook endpoint reports staleness
   instead of only placeholder text.
   Tests: `backend/tests/test_daily_content_giveup_alert.py`.
+
+## 2026-12-15 — backup model (gemini-2.5-flash-lite)
+
+Operator decision: use flash-lite as backup. Free-tier Gemini quotas are counted per model, so a lighter model can still serve while the primary is exhausted.
+- **Setting.** `genai.fallback_model` (string, default `gemini-2.5-flash-lite`, `/admin/settings` bucket genai; YAML default `genai_fallback_model`). Blank = disabled. Equal to the primary = disabled. No secrets or DB change needed on prod: the seed adds the default on boot.
+- **Mechanism.** `genai_api._generate_with_fallback()` is shared by `get_market_update` and `get_market_outlook`. Primary `genai_model` first; if the failure classifies `quota_exhausted` or `server_overloaded`, the SAME request is retried once on the fallback. Other errors (safety block, bad request) never fall back. Empty-response behaviour is unchanged.
+- **Request config.** The fallback call sends system instruction, google_search tool, temperature and max_output_tokens, but NO `thinking_config` (flash-lite does not think by default; avoids a parameter rejection on the recovery path).
+- **Logging.** WARNING `[GENAI] primary model <x> quota exhausted - falling back to <y>`; INFO `content produced by fallback model <y>`. No API or user-visible change. `agent_ai.py` and `genai_helpers.py` do not share this helper and are unchanged.
+- **Failure class.** The fallback's exception is the one recorded by `last_genai_failure()`. The daily-cycle quota block (`task_markers.daily_content_quota_block_date`) and give-up alert therefore fire only when the fallback also fails with quota (or none is configured); a successful fallback is the normal success path.
+- **Call counts.** At most 2 Gemini model attempts per cycle attempt (each keeps the existing 3-try server-error retry); a quota day is still 1 attempt per IST day.
+- Tests: `backend/tests/test_genai_fallback_model.py`.

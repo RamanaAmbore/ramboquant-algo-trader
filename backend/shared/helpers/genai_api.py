@@ -6,7 +6,7 @@ from google.genai import types
 
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_est
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.shared.helpers.settings import get_int
+from backend.shared.helpers.settings import get_int, get_string
 from backend.shared.helpers.utils import secrets, ramboq_config, is_enabled
 
 logger = get_logger(__name__)
@@ -176,6 +176,64 @@ def last_genai_failure() -> "str | None":
     return _LAST_FAILURE["kind"]
 
 
+_FALLBACK_ON = ("quota_exhausted", "server_overloaded")
+_DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash-lite"
+
+
+def _fallback_model(primary: str) -> str:
+    """Fallback model name ('' = disabled). DB setting `genai.fallback_model`
+    over YAML `genai_fallback_model` over the in-code default. Free-tier
+    quotas are per model, so a lighter model can still serve while the
+    primary is exhausted."""
+    name = (get_string(
+        "genai.fallback_model",
+        str(ramboq_config.get("genai_fallback_model", _DEFAULT_FALLBACK_MODEL)),
+    ) or "").strip()
+    return "" if name == primary else name
+
+
+def _generate_with_fallback(client, *, prompt, system_msg):
+    """Primary model first; on quota-exhausted / server-overloaded, retry the
+    SAME request once on the fallback model. Returns the response; raises the
+    last exception (the fallback's, when it was tried) so the caller's
+    classification reflects the final failure. At most 2 model attempts.
+
+    The fallback call omits `thinking_config`: flash-lite does not think by
+    default, and sending only what every model accepts avoids a parameter
+    rejection on the very path that exists to survive a failure."""
+    primary = ramboq_config.get('genai_model', 'gemini-2.5-flash')
+    common = dict(
+        system_instruction=system_msg,
+        tools=[types.Tool(google_search=types.GoogleSearch())],
+        temperature=float(ramboq_config['genai_temperature']),
+        max_output_tokens=int(ramboq_config['genai_max_tokens']),
+    )
+    try:
+        return _generate_content(
+            client, model=primary, contents=prompt,
+            config=types.GenerateContentConfig(
+                thinking_config=types.ThinkingConfig(
+                    thinking_budget=get_int(
+                        'genai.thinking_budget',
+                        int(ramboq_config.get('genai_thinking_budget', 512))),
+                ),
+                **common),
+        )
+    except Exception as e:
+        kind = classify_genai_error(e)
+        fb = _fallback_model(primary) if kind in _FALLBACK_ON else ""
+        if not fb:
+            raise
+        logger.warning(f"[GENAI] primary model {primary} {kind.replace('_', ' ')} "
+                       f"- falling back to {fb}")
+    resp = _generate_content(
+        client, model=fb, contents=prompt,
+        config=types.GenerateContentConfig(**common),
+    )
+    logger.info(f"[GENAI] content produced by fallback model {fb}")
+    return resp
+
+
 def _clean_genai_markdown(resp: str) -> str:
     """Strip markdown emphasis markers + normalize list bullets so raw
     Gemini output renders cleanly. Shared by `get_market_update` and
@@ -237,22 +295,8 @@ def get_market_update(strict: bool = False):
         # before emitting the answer. Cap thinking to a small budget so the full
         # response fits within max_output_tokens — otherwise the market report
         # gets truncated mid-sentence.
-        response = _generate_content(
-            client,
-            model=ramboq_config.get('genai_model', 'gemini-2.5-flash'),
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=ramboq_config['genai_system_msg'],
-                tools=[types.Tool(google_search=types.GoogleSearch())],
-                temperature=float(ramboq_config['genai_temperature']),
-                max_output_tokens=int(ramboq_config['genai_max_tokens']),
-                thinking_config=types.ThinkingConfig(
-                    thinking_budget=get_int(
-                        'genai.thinking_budget',
-                        int(ramboq_config.get('genai_thinking_budget', 512))),
-                ),
-            ),
-        )
+        response = _generate_with_fallback(
+            client, prompt=prompt, system_msg=ramboq_config['genai_system_msg'])
 
         resp = response.text
         if not resp:
@@ -329,22 +373,8 @@ def get_market_outlook(market_content: "str | None", recent_headlines: "list[str
             f"{user_msg}"
         )
 
-        response = _generate_content(
-            client,
-            model=ramboq_config.get('genai_model', 'gemini-2.5-flash'),
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=ramboq_config['genai_outlook_system_msg'],
-                tools=[types.Tool(google_search=types.GoogleSearch())],
-                temperature=float(ramboq_config['genai_temperature']),
-                max_output_tokens=int(ramboq_config['genai_max_tokens']),
-                thinking_config=types.ThinkingConfig(
-                    thinking_budget=get_int(
-                        'genai.thinking_budget',
-                        int(ramboq_config.get('genai_thinking_budget', 512))),
-                ),
-            ),
-        )
+        response = _generate_with_fallback(
+            client, prompt=prompt, system_msg=ramboq_config['genai_outlook_system_msg'])
 
         resp = response.text
         if not resp:
