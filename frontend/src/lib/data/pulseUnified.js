@@ -988,7 +988,7 @@ export function mergeMoverRows(byKey, moverRows, includeMovers, includePos, incl
     const liveLtp = snap?.ltp ?? m.last_price ?? null;
     // Store-derived day_change_pct is the single arbitrated source
     // (symbolStore recomputes it from its OWN ltp/close pair on every
-    // write — see symbolStoreArbitration.js:recomputeDayChange / CLAUDE.md
+    // write — see symbolStoreArbitration.js:recomputeDayChange / docs/reference/frontend-ui.md
     // "Single arbitrated source per field... enforced in symbolStore",
     // 2026-12-08). It can never disagree with the `liveLtp` this row just
     // resolved above. The historical "prefer moversStore-owned change_pct

@@ -19,7 +19,7 @@
  * per-field write timestamp) is from the CURRENT trading session —
  * `close_ts >= sessionBoundaryMs()`, the exact same session-boundary
  * convention `symbolStoreArbitration.js` already uses for `close`'s own
- * write arbitration (CLAUDE.md "Single arbitrated value per field — close
+ * write arbitration (docs/reference/frontend-ui.md "Single arbitrated value per field — close
  * is priority-ordered"). A stale or never-timestamped store `close` falls
  * through to the raw `ohlc.close`, exactly as the original fix intended.
  *

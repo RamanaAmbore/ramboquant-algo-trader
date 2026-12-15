@@ -468,7 +468,7 @@ class TestIsSegmentPendingOpenAfterClose:
     def test_mcx_not_pending_right_after_winter_close(self):
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         # Friday 2026-11-27, winter DST window — real MCX close is 23:55,
-        # not the summer-DST 23:30 (see CLAUDE.md "MCX DST-aware non-agri
+        # not the summer-DST 23:30 (see docs/reference/market-hours-calendar.md "MCX DST-aware non-agri
         # close time"). 23:56 is the operator's own reported screenshot
         # time, 1 minute after close.
         now = datetime(2026, 11, 27, 23, 56, tzinfo=IST)

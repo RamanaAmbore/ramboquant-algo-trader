@@ -1172,7 +1172,7 @@
        mktOpen: false, mktExch: '', showDraftToggle: false, resolvedSymbol: '', currentQty: null, summary: '' })
   );
   // Effective currentQty for the Ticket tab's OWN (non-leg) ADD/CLOSE
-  // labelling (2026-11 audit fix — see CLAUDE.md's "currentQty defaults
+  // labelling (2026-11 audit fix — see docs/reference/orders-chase.md's "currentQty defaults
   // to 0 on non-position-row ticket openers" entry). Prefers OrderTicket's
   // own resolved `_effCurrentQty`, mirrored up via `onTicketStateChange`
   // — this is the value that's correctly populated regardless of which

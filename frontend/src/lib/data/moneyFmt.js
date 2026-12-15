@@ -24,7 +24,7 @@
  * of the existing `STALE@HH:MM` badge convention: explicit, short,
  * consistent — not a literal match, since there's no timestamp here.)
  *
- * MVP migration scope only (see CLAUDE.md "Navbar currency selector
+ * MVP migration scope only (see docs/reference/frontend-ui.md "Navbar currency selector
  * with exchange-rate conversion"): `PositionStrip.svelte`'s `fmtMoney`,
  * `pulseColumns.js`'s money columns (via the `aggFmtGrid`-aliasing swap
  * in `MarketPulse.svelte`/`PerformancePage.svelte`), and

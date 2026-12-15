@@ -1238,7 +1238,7 @@ class KiteConsoleConnection:
             # console.zerodha.com is unreachable (confirmed via `curl -6`
             # timing out while `curl -4` succeeds — same class of egress
             # quirk already documented for httpx/urllib3 callers in
-            # CLAUDE.md's "Network egress quirks" entry, but Chromium's own
+            # docs/reference/pnl-sync-kite-dhan.md's "Network egress quirks" entry, but Chromium's own
             # network stack doesn't go through that Python-level IPv4-
             # forcing patch at all). Without this flag Chromium's own
             # happy-eyeballs resolution raced and lost, surfacing as a bare
@@ -1321,7 +1321,7 @@ def shutdown_console_browser(conn) -> None:
 async def load_active_kite_accounts(account_filter: "list[str] | None" = None) -> list:
     """Active Kite/zerodha_kite `BrokerAccount` rows from the shared DB —
     the authoritative source for an EXISTING account's credentials, per
-    this project's own ZJ6294-incident CLAUDE.md entry. `secrets.yaml` is
+    this project's own ZJ6294-incident docs/reference/pnl-sync-kite-dhan.md entry. `secrets.yaml` is
     deliberately NOT read here except for the two non-account config
     values (`kite_login_url`/`kite_twofa_url`) `build_console_secrets_blob`
     pulls, which are not broker credentials."""
@@ -2670,7 +2670,7 @@ _CHUNK_SCRAPE_MAX_ATTEMPTS = 3
 # reasoned, evidence-informed estimate, not independently confirmed
 # against Kite Console's own undocumented CSV-regeneration latency --
 # the next real 05:30 IST run is the actual confirmation (see this
-# change's own commit message / CLAUDE.md entry for what to watch).
+# change's own commit message / docs/reference/pnl-sync-kite-dhan.md entry for what to watch).
 _CSV_EXPORT_STALENESS_WAIT_BASE_S = 5.0
 _CSV_EXPORT_STALENESS_WAIT_CAP_S = 20.0
 

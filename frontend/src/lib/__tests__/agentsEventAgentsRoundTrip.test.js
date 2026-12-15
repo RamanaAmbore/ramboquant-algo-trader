@@ -71,7 +71,7 @@ describe('Wave 2 — byte-identical compile gate: all 14 real SEEDED_AGENTS shap
   // `draft-sweep-alert` (SEED_VERSION 9 -> 10), same shape again.
   // 2026-11-08 alert-agent audit fix round 2: 15 -> 16 — `action-notify-
   // alert` was itself retired (deactivated, never deleted — see
-  // CLAUDE.md's `_RETIRED_SLUGS` convention) when `notify=` was removed
+  // docs/reference/alerts.md's `_RETIRED_SLUGS` convention) when `notify=` was removed
   // from the DSL, and `app-message-alert` was added the same round to
   // fix a silent CRITICAL-drop bug (`APP_MESSAGE_AGENT`). Net +1.
   // 2026-11-19 alert-agent consolidation: 16 -> 14 — `gtt-orphan-

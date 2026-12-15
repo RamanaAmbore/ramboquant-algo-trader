@@ -155,7 +155,7 @@
     _grid.setGridOption('pinnedBottomRowData', t ? [t] : []);
   });
 
-  // Escape — shared layerStack coordinator (CLAUDE.md invariant: any
+  // Escape — shared layerStack coordinator (docs/reference/frontend-ui.md invariant: any
   // dismissible overlay registers via pushLayer/popLayer, never a raw
   // per-element/window keydown listener). Mirrors PositionStrip's own
   // NavBreakdown-popup Escape wiring verbatim.

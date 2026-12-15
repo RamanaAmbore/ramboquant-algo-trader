@@ -64,7 +64,7 @@ name UNVERIFIED against a live response, so several plausible spellings
 are stripped defensively; see `_dhan_scrub_client_id()`). That raw numeric
 id is never allowed into this table's `raw_row` JSONB column unmasked —
 same invariant as every other log/alert/storage surface in this codebase
-(see CLAUDE.md's account-masking campaign entry).
+(see docs/reference/broker-conn.md's account-masking campaign entry).
 
 REPORT TYPES — only `tradebook` and `ledger` are populated here. Dhan has
 no endpoint analogous to Kite Console's separate P&L-statement export
@@ -525,7 +525,7 @@ async def _sync_account_trades(
     own marker advanced daily for months while zero trade/ledger rows
     were ever ingested, with no way to tell from the logs alone whether
     the account was genuinely idle or the API call was silently
-    swallowed somewhere above this function — see CLAUDE.md's "Fix 5"
+    swallowed somewhere above this function — see docs/reference/pnl-sync-kite-dhan.md's "Fix 5"
     write-up for the full context. `type(broker).__name__` is logged too,
     since a `RemoteBroker`/base-class no-op (the same bug CLASS as the
     historical `translate_qty` incident) would show up there."""

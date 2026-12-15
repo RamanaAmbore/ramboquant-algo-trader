@@ -135,7 +135,7 @@ def _coerce_expiry_date(value) -> "date | None":
 # future's own expiry, 2026-12-04, is BEFORE the option's own expiry,
 # 2026-12-31), not the December future. The real rule — confirmed via a
 # live instruments-cache sweep and real put-call parity, see the
-# 2026-11-28 CLAUDE.md entry — is the EARLIEST listed future whose own
+# 2026-11-28 docs/reference/mcx-expiry.md entry — is the EARLIEST listed future whose own
 # expiry is on/after the option's own expiry. This now delegates to the
 # SAME shared `derivatives.resolve_mcx_option_underlying_future()` rule
 # every other option→future resolver in this codebase uses, rather than

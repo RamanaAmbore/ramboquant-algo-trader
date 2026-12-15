@@ -2717,7 +2717,7 @@
           // `buildPlacePayload`'s `intent: classifyIntent(ctx.currentQty,
           // ctx.side)`. The backend independently re-verifies a claimed
           // close via `_verify_close_intent` before it affects execution
-          // (see CLAUDE.md's "Verified-intent propagation" entry), so
+          // (see docs/reference/orders-chase.md's "Verified-intent propagation" entry), so
           // this is a correctness improvement for the submitted hint,
           // not a new real-money gate.
           currentQty: _effCurrentQty,

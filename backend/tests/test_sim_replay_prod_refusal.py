@@ -2,7 +2,7 @@
 Sprint 7 (D6) — sim and replay are refused on prod IN CODE, before the
 capability flag (`is_enabled("simulator"|"replay")`) is even consulted.
 
-Rationale (see CLAUDE.md / backend/api/algo/sim/driver.py:assert_enabled
+Rationale (see docs/reference/execution-modes.md / backend/api/algo/sim/driver.py:assert_enabled
 and backend/api/algo/replay/driver.py:ReplayDriver.start for the full
 story): a capability flag alone is not a trustworthy kill switch —
 `webhook/deploy.sh` merges the SERVER's existing `cap_in_dev`/`cap_in_prod`

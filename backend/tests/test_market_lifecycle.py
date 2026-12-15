@@ -1090,7 +1090,7 @@ async def test_funds_offhours_task_registered():
 # Live incident: this module's own close/close_settled detection read the
 # static YAML `hours_end` literal (23:30) directly, bypassing
 # `resolve_dst_aware_sessions()` — the one SSOT every other YAML-session
-# reader already routes through (see CLAUDE.md's "MCX DST-aware non-agri
+# reader already routes through (see docs/reference/market-hours-calendar.md's "MCX DST-aware non-agri
 # close time" entry). On the first winter night after the DST-close-time fix
 # shipped, this fired the mcx:close -> close_settled transition 24 minutes
 # before the real 23:55 IST close, while the market was still genuinely

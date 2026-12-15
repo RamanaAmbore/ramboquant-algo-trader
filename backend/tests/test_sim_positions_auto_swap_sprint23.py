@@ -406,7 +406,7 @@ async def test_resolve_auto_swap_mode_sim_session_on_dev():
 @pytest.mark.parametrize("active_mode", ["shadow", "replay", None])
 async def test_resolve_auto_swap_mode_shadow_replay_and_no_session_return_none(active_mode):
     """Shadow and replay deliberately get NO positions-data swap — see
-    CLAUDE.md's 'Critical scoping' narrowing for this sprint."""
+    docs/reference/execution-modes.md's 'Critical scoping' narrowing for this sprint."""
     from backend.api.routes.positions import _resolve_auto_swap_mode
     session_val = {"mode": active_mode} if active_mode is not None else None
     with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \

@@ -1,7 +1,7 @@
 """
 test_expiry_mcx_dst_residual.py — two residual MCX-DST-season hardcodes
 found inside `backend/api/algo/expiry.py` after the base
-`mcx_non_agri_close_time()` fix shipped (see CLAUDE.md "MCX DST-aware
+`mcx_non_agri_close_time()` fix shipped (see docs/reference/market-hours-calendar.md "MCX DST-aware
 non-agri close time"):
 
   1. `ExpiryEngine._compute_theta()` hardcoded `close_time = (23, 30)`

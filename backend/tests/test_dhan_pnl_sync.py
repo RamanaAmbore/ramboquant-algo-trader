@@ -383,7 +383,7 @@ class TestRegisterAllActiveDhanMasks:
     def test_real_registry_produces_ordinal_masks_for_colliding_prefix(self):
         """End-to-end against the REAL register_accounts()/mask_account()
         — confirms this script's registration call produces the same
-        D1####/D2#### shape documented in CLAUDE.md, not a mocked
+        D1####/D2#### shape documented in docs/reference/pnl-sync-kite-dhan.md, not a mocked
         assumption about it."""
         from backend.shared.helpers.utils import mask_account
         from scripts.dhan_pnl_sync import _register_all_active_dhan_masks

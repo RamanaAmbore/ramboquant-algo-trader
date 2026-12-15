@@ -551,7 +551,7 @@ async def _query_display_rows(s) -> tuple[list, bool]:
     the table predates the 2026-09 shared-generation migration and has no
     recent rows at all), fall back to the latest `_DISPLAY_FALLBACK_LIMIT`
     rows REGARDLESS of age rather than ever returning an empty list.
-    CLAUDE.md's staleness-freeze rule forbids silently collapsing a
+    docs/reference/broker-conn.md's staleness-freeze rule forbids silently collapsing a
     visitor-facing feed to blank data — the pre-2026-12 truncate design
     kept stale headlines visible indefinitely on a dead feed; this window
     design must preserve that same guarantee, not regress it.

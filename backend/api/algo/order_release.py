@@ -39,7 +39,7 @@ beyond) is a registration, not a change to the dispatcher in
   its hold — doing so creates a live-mode row, and releasing it later
   places a REAL broker order. The mode-gate invariant that guarded this
   (originally in `_fire_template_attach_on_fill`, now removed with the
-  Bracket/Template/GTT subsystem, 2026-11, see CLAUDE.md) still applies to
+  Bracket/Template/GTT subsystem, 2026-11, see docs/reference/orders-chase.md) still applies to
   any future live-placing hook. Such a category needs its
   own hold-recording path that threads the agent's real mode through.
 """

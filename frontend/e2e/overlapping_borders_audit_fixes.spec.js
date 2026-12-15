@@ -6,7 +6,7 @@
  *    `border-collapse: collapse`. A sticky `<th>` inside such a table can
  *    silently drop its own border on repaint in Chrome/WebKit — the same
  *    bug class OptionChainTab's ATM row marker already had to migrate
- *    away from (see CLAUDE.md). The admin/audit page pairs `.algo-table`
+ *    away from (see docs/reference/frontend-ui.md). The admin/audit page pairs `.algo-table`
  *    with a sticky header, inheriting that risk. Migrated both the shared
  *    rule and the audit page's own `.audit-table th` override to
  *    box-shadow, which isn't part of the table border model and can't be

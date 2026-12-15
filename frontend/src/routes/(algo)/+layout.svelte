@@ -621,7 +621,7 @@
   // getBoundingClientRect(), Escape via the shared layerStack
   // coordinator, one consolidated dropdown render shared by the
   // desktop/mobile triggers) — see that block's own comments for the
-  // rationale (CLAUDE.md documents a historical duplicate-portal bug
+  // rationale (docs/reference/frontend-ui.md documents a historical duplicate-portal bug
   // from rendering this kind of dropdown twice; don't reintroduce it).
   /** @type {boolean} */
   let currencyOpen        = $state(false);
@@ -1898,7 +1898,7 @@
          only, not on `$chaseDrawerOpen`) so its `activeCount`/`loadError`
          bindables stay live for the Order button's indicator dot even
          while the drawer is closed — same mounted-but-hidden convention
-         as OrderTicket's Chain-tab pairing (CLAUDE.md "Order Ticket /
+         as OrderTicket's Chain-tab pairing (docs/reference/orders-chase.md "Order Ticket /
          Bracket-template re-wire"). Visibility toggles via the
          `chd-drawer-open` CSS class (opacity/visibility/transform), never
          `{#if}` — so this ChaseCard instance never remounts/re-polls when

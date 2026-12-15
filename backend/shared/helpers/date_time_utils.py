@@ -519,7 +519,7 @@ def _segment_is_open(seg_cfg: dict, now) -> bool:
     raw from `seg_cfg`) so MCX's evening close reflects the real
     US-DST-tracking non-agri close time (23:30 in-DST, 23:55 winter)
     rather than the static YAML value — see that function's own
-    docstring and CLAUDE.md "MCX DST-aware non-agri close time".
+    docstring and docs/reference/market-hours-calendar.md "MCX DST-aware non-agri close time".
     """
     from backend.brokers.broker_apis import fetch_holidays
     sessions = resolve_dst_aware_sessions(seg_cfg, now.date())

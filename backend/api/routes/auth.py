@@ -644,7 +644,7 @@ async def _compute_firm_nav() -> tuple[float, float, float, str, bool]:
     `firm_nav`/`firm_day_pnl`/`firm_cum_pnl` are the LAST successfully
     computed values (`_NAV_LAST_GOOD`) rather than a fresh 0.0 — a hard
     failure must never present as "the firm genuinely has ₹0 NAV" with
-    no signal to distinguish the two (CLAUDE.md "Staleness indicator
+    no signal to distinguish the two (docs/reference/broker-conn.md "Staleness indicator
     freeze rule"). `_NAV_LAST_GOOD` has no expiry (unlike `_NAV_CACHE`'s
     30 s TTL) so a prolonged outage keeps serving the last good number,
     still marked stale, rather than eventually decaying to 0.0.

@@ -1253,7 +1253,7 @@ def _mcx_nearest_future_symbol(underlying: str, expiry: date,
     approximate expiry is 2026-12-25, but the real Dec future expires
     2026-12-18 — applying the rule to the approximation alone would
     wrongly roll CRUDEOIL to the January future). See the 2026-11-28
-    CLAUDE.md entry for the full writeup.
+    docs/reference/mcx-expiry.md entry for the full writeup.
 
     Sync peek of the already-warm instruments cache (no network call).
     Performance: `_instrument_index()` (exact-symbol lookup) and

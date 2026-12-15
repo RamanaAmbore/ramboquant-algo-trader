@@ -1380,7 +1380,7 @@ test.describe('PerformancePage — Holdings Breakdown height cap (static SSOT gu
 // wrapping is allowed) — so `.perf-ts` shrank and its own text wrapped
 // to fit, rather than either side refusing to shrink. This directly
 // violates the project's documented "Mobile page header never wraps"
-// invariant (CLAUDE.md): overflow must be absorbed by a shrinking child,
+// invariant (docs/reference/frontend-ui.md): overflow must be absorbed by a shrinking child,
 // never by wrapping a row.
 //
 // Fix: `.perf-ts` gets `white-space: nowrap` (what actually stops the

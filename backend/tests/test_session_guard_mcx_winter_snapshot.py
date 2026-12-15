@@ -3,7 +3,7 @@ test_session_guard_mcx_winter_snapshot.py — `_sg_recover_mcx_snapshot()`
 (SessionGuard's startup-recovery MCX EOD `daily_book` write) had the
 identical cross-midnight bare-time-comparison bug as the
 `exchange_clock.py` functions fixed alongside this one (see
-`test_exchange_clock_mcx_winter_snapshot_gap.py` and CLAUDE.md's
+`test_exchange_clock_mcx_winter_snapshot_gap.py` and docs/reference/market-hours-calendar.md's
 "MCX DST-aware non-agri close time").
 
 Confirmed empirically before this fix: with MCX's winter non-agri close

@@ -4,7 +4,7 @@
  * activityStore.svelte.js: a single module-level object with
  * `$state`-backed reactive getters, no class).
  *
- * Scoped MVP — see CLAUDE.md "Navbar currency selector with
+ * Scoped MVP — see docs/reference/frontend-ui.md "Navbar currency selector with
  * exchange-rate conversion" for the full design + the deferred-files
  * list. `CURRENCY_REGIONS` (re-exported from currencyMath.js, see that
  * module for why the pure math lives there) derives the displayed

@@ -31,7 +31,7 @@
  * CURRENT session's live quote. Fixed: gate the store's `close` on
  * `close_ts >= sessionBoundaryMs()` (the same session-boundary
  * convention `symbolStoreArbitration.js` already uses for `close`'s own
- * write arbitration — see CLAUDE.md "Single arbitrated value per field").
+ * write arbitration — see docs/reference/frontend-ui.md "Single arbitrated value per field").
  * A stale or never-timestamped store `close` falls through to the raw
  * `ohlc.close`, exactly as before this follow-up. The real behavioral
  * freshness-gating logic (not just this structural wiring check) is

@@ -74,7 +74,7 @@ const MARKET_OPEN = {
 
 // Two accounts: one "v5" (Kite — real ZG0790 figures from the 2026-12-03
 // live prod probe, see backend/tests/test_nav_kite_real_cash_fix_2026_12_03.py
-// and CLAUDE.md's "Kite real-cash NAV fix" entry), one "v4_fallback"
+// and docs/reference/nav-pnl.md's "Kite real-cash NAV fix" entry), one "v4_fallback"
 // (Dhan-shaped, with a non-zero same-day realised leg so nav_positions
 // != pos_m2m even for a non-Kite row — see nav.py's own docstring: "held
 // only approximately... with a partial exit this session"). Exercises

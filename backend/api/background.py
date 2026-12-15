@@ -1205,7 +1205,7 @@ _PNL_SYNC_KITE_STEP_TIMEOUT_S = 2700
 # 2026-12-11 — bounded same-day retry for the Kite step only (operator:
 # "if it fails it should retry 5 times in 30 mins interval on the day"),
 # added after this week's live investigation found the chronic 00:01-
-# 00:40 UTC / 05:31-06:10 IST navigation-timeout pattern (see CLAUDE.md's
+# 00:40 UTC / 05:31-06:10 IST navigation-timeout pattern (see docs/reference/pnl-sync-kite-dhan.md's
 # "Kite Console MTD marker stalled since 2026-12-03" entry) — a failure
 # today means waiting until tomorrow's 05:30 IST run, with no same-day
 # recovery. 5 TOTAL attempts (the first try + 4 retries), not 5 retries
@@ -6609,7 +6609,7 @@ async def _task_holiday_refresh() -> None:
             #      window collapses to near-zero on such a day — both
             #      accepted tradeoffs, documented in that function's own
             #      docstring.
-            # See CLAUDE.md "MCX DST-aware non-agri close time" for the
+            # See docs/reference/market-hours-calendar.md "MCX DST-aware non-agri close time" for the
             # full writeup and `test_exchange_clock_mcx_winter_snapshot_gap.py`
             # / `test_session_guard_mcx_winter_snapshot.py` /
             # `test_nav_compute_trigger_time.py::TestWinterWrapBugConfirmedNotFixed`

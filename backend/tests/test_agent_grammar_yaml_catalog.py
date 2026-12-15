@@ -281,7 +281,7 @@ were added to `agent_grammar.yaml` right after `underlying_loss_
 divergence_signed` (and mirrored here at the same position). Backs the
 redesigned `loss-positions-total` built-in agent (`agent_engine.py`),
 which now gates on pure F&O theoretical loss instead of market P&L — see
-CLAUDE.md's dated entry for the full rationale. Resolvers live in
+docs/reference/mcx-expiry.md's dated entry for the full rationale. Resolvers live in
 `grammar_tokens/`, reading `ctx.position_rows`/`ctx.spot_prices`/
 `ctx.alert_state['underlying_theo_baseline']` (leaf 1/leaf 3) and
 `ctx.rate_abs`/`ctx.rate_pct` against the new `('positions_theoretical_

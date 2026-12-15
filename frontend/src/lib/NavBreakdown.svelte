@@ -12,7 +12,7 @@
         fallback, not the real projection — see resolveExpiryPnlForAccount in nav.js)
         + Day Model P&L (PositionStrip's P pill slot 2, renamed 2026-12-02 from "Adjusted Market Change", then relabeled
         2026-12-03 from "Theoretical Day P&L", then from "Day Model P&L" 2026-12; per-account breakdown added 2026-12-03
-        once the backend redesign made `model_day_pnl` a real per-row field — see CLAUDE.md's "Theoretical Day P&L
+        once the backend redesign made `model_day_pnl` a real per-row field — see docs/reference/nav-pnl.md's "Theoretical Day P&L
         redesigned" entry — summed per account, skipping unresolved rows, never zero-filled). This popup keeps the
         "Day" prefix (2026-12-08 operator decision) even though the compact NavStrip pill text dropped it.
     M — Available Margin + Total Margin (used + avail) + Available Cash (live_cash ?? cash —
@@ -270,7 +270,7 @@
       // position group popup window does not show 2nd slot breakup in
       // the grid") — `model_day_pnl` is now a PER-ROW field
       // (backend/api/schemas.py:PositionRow, computed fresh per request
-      // from the durable daily_book baseline — see CLAUDE.md's
+      // from the durable daily_book baseline — see docs/reference/nav-pnl.md's
       // "Theoretical Day P&L redesigned" entry), so a real per-account
       // breakdown is now possible.
       //

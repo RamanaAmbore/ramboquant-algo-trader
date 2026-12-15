@@ -290,7 +290,7 @@ visual explanation of `nav` for a Kite row, and that no longer sums
 correctly post-2026-12-03 (the row's real breakdown is `nav_cash +
 nav_positions + holdings_mtm` — see `_nav_account_row()`'s own
 docstring). This was NOT fixed as part of the Kite real-cash NAV fix
-(frontend is out of that fix's domain) — see the dated CLAUDE.md entry
+(frontend is out of that fix's domain) — see the dated docs/reference/nav-pnl.md entry
 for the required frontend-agent follow-up.
 """
 
@@ -685,7 +685,7 @@ def _kite_nonoption_term(row: dict) -> float:
 
     WORKING ASSUMPTION (2026-12-03, flagged UNVERIFIED — see nav.py
     module docstring's "Kite real-cash NAV fix" section and the dated
-    CLAUDE.md entry for the diagnostic that settles it): NSE/MCX's
+    docs/reference/nav-pnl.md entry for the diagnostic that settles it): NSE/MCX's
     daily cash settlement of futures MTM DOES separately credit/debit
     `avail opening_balance` for a carried position's PRIOR-day move —
     i.e. only TODAY's move is still "unsettled" and safe to add on top
@@ -712,7 +712,7 @@ def _kite_nonoption_term(row: dict) -> float:
     `overnight_quantity == 0` (opened same session), where `pnl == m2m
     == day_change_val` exactly — so this fix's reported before/after is
     unaffected regardless of which branch fires. If the diagnostic
-    check in CLAUDE.md's dated entry shows `opening_balance` does NOT
+    check in docs/reference/nav-pnl.md's dated entry shows `opening_balance` does NOT
     actually absorb a carried future's prior-day move, REVERT this
     function to always use `pnl` (the pre-2026-12-04 shape), since in
     that world today-only M2M would instead UNDER-count an unsettled
@@ -994,7 +994,7 @@ def _substitute_degraded_frames(dfs: list, kind: str, errors: list[str]) -> list
     last-known-good frame in place of silently letting that account's NAV
     leg contribute a hard zero.
 
-    This closes the exact gap CLAUDE.md's "Staleness indicator freeze
+    This closes the exact gap docs/reference/broker-conn.md's "Staleness indicator freeze
     rule" documents for `positions.py`/`holdings.py`
     (`_is_positions_outage` / `_accounts_flagged_stale`): those routes
     detect the SAME `attrs['fetch_failed']` shape on the SAME per-account
@@ -2871,7 +2871,7 @@ async def write_nav_snapshot(
     # the line used the firm-wide INFORMATIONAL aggregates
     # (`snap["cash_total"]`/`snap["positions_mtm"]`), which no longer
     # reconcile to `nav` for a Kite-formula account (confirmed gap
-    # ≈₹47.8L on a real `nav_daily` row — see CLAUDE.md's "Fix 4"
+    # ≈₹47.8L on a real `nav_daily` row — see docs/reference/nav-pnl.md's "Fix 4"
     # write-up). The PERSISTED `cash_total`/`positions_mtm` columns
     # above are intentionally UNCHANGED — adding real persisted
     # `nav_cash`/`nav_positions` columns is a separate, bigger decision

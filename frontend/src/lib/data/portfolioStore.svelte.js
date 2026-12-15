@@ -918,7 +918,7 @@ export const portfolioStore = {
 // `_rootSpotCache` above (root/underlying spot, intentionally still
 // tick-driven per §1's carve-out) keeps its own `void _tick;`. Only
 // per-symbol getSnapshot()/liveSnap() reads (raw Map lookups, not $state
-// themselves) are wrapped in untrack(), per CLAUDE.md's reactive-safety
+// themselves) are wrapped in untrack(), per docs/reference/frontend-ui.md's reactive-safety
 // rule.
 
 // Real-money guard (2026-09) — last-good scalar snapshots for the

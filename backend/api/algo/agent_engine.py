@@ -3445,7 +3445,7 @@ _LOSS_AGENTS = [
     # to the new signed `underlying_loss_divergence_signed` (market minus
     # theoretical; negative = underperforming = adverse). Slug kept —
     # editing an existing builtin's spec in place preserves its alert
-    # history (CLAUDE.md precedent: prefer in-place edit over a fresh slug
+    # history (docs/reference/mcx-expiry.md precedent: prefer in-place edit over a fresh slug
     # whenever one row's history is worth keeping).
     #
     # Accepted tradeoff (confirmed with the architect reviewer): this
@@ -6041,7 +6041,7 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now) -> dict:
     # chase/template-attach order placement, per the "Order-path gate
     # status" note elsewhere in this file — agrees with the
     # exchange_schedule DB row every other reader already does. See
-    # CLAUDE.md "MCX DST-aware non-agri close time".
+    # docs/reference/market-hours-calendar.md "MCX DST-aware non-agri close time".
     sessions = resolve_dst_aware_sessions(seg_cfg, now.date())
     evening_open = bool(seg_cfg.get("evening_open_on_holidays", False))
 

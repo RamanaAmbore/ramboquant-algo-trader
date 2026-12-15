@@ -3,7 +3,7 @@
  *
  * 2026-11 — the derivatives Legs card's 2-option Legs/Exp-Close
  * `<AlgoTabs>` strip became a 3-option Legs/Paired/Exp Close
- * `<Select>` dropdown (see CLAUDE.md "Derivatives page: Legs/Paired/Exp
+ * `<Select>` dropdown (see docs/reference/frontend-ui.md "Derivatives page: Legs/Paired/Exp
  * Close as a dropdown, new unpaired default"):
  *
  *   - 'legs'   (new default) — unpaired, account-grouped

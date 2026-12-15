@@ -150,7 +150,7 @@ export function resolveChainQuotesPollMs(marketOpen) {
  * Extracted as a pure function (rather than inlined in the `.then()`/
  * `.catch()` callbacks) so the exact decision the component ships can be
  * unit-tested without mounting the `.svelte` file — Vitest has no
- * Svelte-runes compiler plugin configured (see CLAUDE.md's "Pure logic
+ * Svelte-runes compiler plugin configured (see docs/reference/frontend-ui.md's "Pure logic
  * split out of a runes file" convention).
  *
  * @param {{issuedRefreshKey: number, issuedUnderlying: string, issuedExpiry: string|null}} issued

@@ -34,7 +34,7 @@
  *              proven by setBookPollerLiveMs/setBookPollerClosedMs.
  *  5. UX     — the fill-watch poller is a pure backstop (position_filled
  *              WS + OrderBook/LogPanel's own polls are primary per
- *              CLAUDE.md); 60s cadence avoids 12x-wasted-request/min
+ *              docs/reference/frontend-ui.md); 60s cadence avoids 12x-wasted-request/min
  *              overhead the previous 5s default carried for a backstop.
  */
 

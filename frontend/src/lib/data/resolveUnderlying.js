@@ -397,7 +397,7 @@ export function resolveAnchorContractSpot(anchorContract, fallbackSpot, getLiveL
  *
  * This resolves through the SAME shared anchor-resolution chain the Payoff
  * chart / Legs-grid underlying-anchor row / NavStrip / Pulse already use
- * (see CLAUDE.md "Real-anchor-contract display consistency", 2026-12-02): a
+ * (see docs/reference/mcx-expiry.md "Real-anchor-contract display consistency", 2026-12-02): a
  * HELD position/holding's own backend-resolved `underlying_anchor_contract`
  * (`pickHeldAnchorContract`) overrides the naive front-month guess. An
  * unheld/browsing-only underlying keeps the EXACT prior front-month

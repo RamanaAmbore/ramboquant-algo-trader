@@ -1388,7 +1388,7 @@ def _movers_probe_market_state(ist_now) -> tuple[bool, bool]:
     and no `sessions=`/`evening_open_on_holidays=`, so an MCX evening
     session on an equity holiday always read closed (movers would
     silently fall back to the "both closed" NSE-snapshot branch per
-    CLAUDE.md's movers gate). Routed through `_segment_is_open()` (same
+    docs/reference/market-hours-calendar.md's movers gate). Routed through `_segment_is_open()` (same
     canonical helper `is_any_segment_open()` uses) against the real
     `market_segments.equity` / `.commodity` YAML blocks instead of
     hand-rolled windows — `_segment_is_open` does its own (separately

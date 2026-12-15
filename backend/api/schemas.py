@@ -456,7 +456,7 @@ class PositionsResponse(msgspec.Struct):
 class FundsRow(msgspec.Struct):
     # cash/avail_margin/used_margin/collateral/live_cash/option_premium
     # are `float | None` per the missing-vs-zero convention (see
-    # CLAUDE.md "Alert evaluation and latching" and
+    # docs/reference/alerts.md "Alert evaluation and latching" and
     # backend/tests/broker/test_funds_missing_vs_zero.py): a broker
     # adapter (Dhan/Groww) surfaces `None` — not a coerced 0.0 — when
     # the underlying field is genuinely absent/unmapped, so only a
