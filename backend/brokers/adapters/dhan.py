@@ -617,31 +617,21 @@ def _norm_expiry(expiry: Any) -> str:
 
 
 def _kite_expiry_for_symbol(exchange: str, tradingsymbol: str, warm: bool) -> str:
-    """Real expiry ("YYYY-MM-DD") of the Kite instrument `(exchange,
-    tradingsymbol)` from the shared instruments cache, or "" on any miss.
-    `warm=True` may fetch the cache on the main loop (bounded wait) when it
-    is cold in this process; `warm=False` is a pure peek. Never raises."""
+    """Real expiry ("YYYY-MM-DD") of the instrument `tradingsymbol`, read via
+    the shared API-side resolver (`grammar._real_expiry_date_for_symbol`, a
+    pure O(1) peek of the instruments cache). "" on any miss. Never raises.
+
+    A pure peek only: inside `ramboq_conn` the shared instruments cache is NOT
+    loaded, so this returns "" there — the API process (RemoteBroker) resolves
+    the real expiry where the cache is warm and passes `expiry=` over the
+    wire. `exchange`/`warm` are kept for call-site compatibility; nothing is
+    ever fetched here."""
+    del exchange, warm
     try:
-        from backend.api import cache as _cache
-        cached = _cache.peek_stale("instruments")
-        if cached is None and warm:
-            from backend.api.persistence.write_queue import run_on_main_loop
-            from backend.api.routes.instruments import _fetch_instruments, _TTL_SECONDS
-            cached = run_on_main_loop(
-                _cache.get_or_fetch("instruments", _fetch_instruments,
-                                    ttl_seconds=_TTL_SECONDS), None, timeout=20.0)
-        items = getattr(cached, "items", None) if cached is not None else None
-        if not items:
-            return ""
-        from backend.api.algo.derivatives import _instrument_index
-        inst = _instrument_index(items).get(tradingsymbol)
-        if inst is None or inst.e != exchange:
-            inst = next((i for i in items
-                         if i.s == tradingsymbol and i.e == exchange), None)
-        return _norm_expiry(getattr(inst, "x", "")) if inst is not None else ""
+        from backend.api.algo.grammar import _real_expiry_date_for_symbol
+        return _norm_expiry(_real_expiry_date_for_symbol(tradingsymbol))
     except Exception as e:
-        logger.warning(f"DhanBroker: Kite expiry lookup failed for "
-                       f"{exchange}:{tradingsymbol}: {e}")
+        logger.warning(f"DhanBroker: expiry lookup failed for {tradingsymbol}: {e}")
         return ""
 
 

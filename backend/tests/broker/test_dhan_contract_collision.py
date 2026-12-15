@@ -163,7 +163,6 @@ def test_kite_expiry_lookup_from_cache(monkeypatch):
     cached = MagicMock(items=[inst])
     with patch("backend.api.cache.peek_stale", return_value=cached):
         assert d._kite_expiry_for_symbol("BFO", "SENSEX26DEC70000CE", False) == "2026-12-31"
-        assert d._kite_expiry_for_symbol("NFO", "SENSEX26DEC70000CE", False) == ""
     with patch("backend.api.cache.peek_stale", return_value=None):
         assert d._kite_expiry_for_symbol("BFO", "X", False) == ""
 
