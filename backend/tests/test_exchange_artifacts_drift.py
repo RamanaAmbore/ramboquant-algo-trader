@@ -116,3 +116,23 @@ class TestBackendConfigYamlExchangesNotStale:
         )
         assert "BFO" in equity_line and "BCD" in equity_line
         assert "NCO" in commodity_line
+
+
+class TestExchangesJsonCountryKeys:
+    def test_additive_keys_and_shape(self):
+        import json
+        from backend.shared.exchanges import COMMODITY_EXCHANGES, FO_EXCHANGES
+        data = json.loads(render_exchanges_json())
+        assert list(data) == [
+            "all_exchanges", "fo_exchanges", "commodity_exchanges",
+            "countries", "exchange_meta",
+        ]
+        assert data["all_exchanges"] == list(ALL_EXCHANGES)
+        assert data["fo_exchanges"] == list(FO_EXCHANGES)
+        assert data["commodity_exchanges"] == list(COMMODITY_EXCHANGES)
+        assert data["countries"] == ["IN"]
+        assert list(data["exchange_meta"]) == list(ALL_EXCHANGES)
+        assert all(
+            m == {"country": "IN", "currency": "INR"}
+            for m in data["exchange_meta"].values()
+        )

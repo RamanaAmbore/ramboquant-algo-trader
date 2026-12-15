@@ -1113,16 +1113,39 @@ async def lookup_mcx_future_for_expiry(underlying: str,
     return candidates[-1].s
 
 
-def option_quote_key(symbol: str) -> str | None:
+def _listed_fo_exchange(symbol: str) -> str | None:
+    """Exchange an F&O contract is actually listed on, from the instruments
+    cache (non-blocking peek). Collisions resolve by EXCHANGE_PRIORITY via
+    `_instrument_index`. None on cold cache / unlisted / non-F&O exchange."""
+    try:
+        from backend.api import cache as _cache
+        from backend.shared.exchanges import FO_EXCHANGES
+        cached = _cache.peek_stale("instruments")
+        if cached is None:
+            return None
+        inst = _instrument_index(cached.items).get(symbol.upper())
+        if inst is not None and inst.e in FO_EXCHANGES:
+            return inst.e
+    except Exception:
+        return None
+    return None
+
+
+def option_quote_key(symbol: str, exchange: str | None = None) -> str | None:
     """Kite quote/ltp key for an F&O contract ITSELF (not its
-    underlying). Routes commodity contracts to MCX, everything else
-    to NFO. Returns None for unparseable input.
+    underlying). Returns None for unparseable input.
+
+    Exchange resolution order:
+      1. the caller-supplied `exchange` (e.g. the chain row's own `e`);
+      2. the instruments cache's listing for the symbol (BFO SENSEX,
+         CDS USDINR, MCXBULLDEX, NCO, ... resolved by EXCHANGE_PRIORITY);
+      3. legacy name heuristic — MCX for known commodity roots, else NFO
+         (cold-cache fallback; behaviour unchanged for NFO/MCX).
 
     Examples:
       NIFTY26APR22000CE   → NFO:NIFTY26APR22000CE
-      RELIANCE26APR2800CE → NFO:RELIANCE26APR2800CE
       CRUDEOIL26JUN9500CE → MCX:CRUDEOIL26JUN9500CE
-      CRUDEOIL26JUNFUT    → MCX:CRUDEOIL26JUNFUT
+      SENSEX26DEC85000CE  → BFO:SENSEX26DEC85000CE (when listed on BFO)
 
     Counterpart of `option_underlying_quote_key` — that one quotes
     the underlying SPOT for charting; this one quotes the OPTION
@@ -1130,9 +1153,15 @@ def option_quote_key(symbol: str) -> str | None:
     """
     if not symbol:
         return None
+    if exchange:
+        # The caller already knows the instrument's own exchange (chain row).
+        return f"{str(exchange).upper().strip()}:{symbol}"
     parsed = parse_tradingsymbol(symbol)
     if not parsed:
         return None
+    listed = _listed_fo_exchange(symbol)
+    if listed:
+        return f"{listed}:{symbol}"
     name = parsed.get("root") or ""
     if is_mcx_underlying(name):
         return f"MCX:{symbol}"

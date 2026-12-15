@@ -20,6 +20,7 @@ without re-leaking it.
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timezone
 from typing import Optional
 
@@ -84,6 +85,8 @@ class BrokerAccountInfo(msgspec.Struct):
     # health-badge chip popup, performance grids. Lower = shown earlier.
     # Default 500 (mid-tier) so new accounts land in the middle.
     display_order: int = 500
+    # ISO-2 country (country/currency backlog Sprint 3). "IN" default.
+    country: str = "IN"
 
 
 class BrokerAccountCreate(msgspec.Struct):
@@ -101,6 +104,7 @@ class BrokerAccountCreate(msgspec.Struct):
     priority:    int = 100
     extra_config: dict = msgspec.field(default_factory=dict)
     historical_data_enabled: bool = True
+    country: str = "IN"
 
 
 class BrokerAccountUpdate(msgspec.Struct):
@@ -127,6 +131,7 @@ class BrokerAccountUpdate(msgspec.Struct):
     circuit_breaker_enabled: Optional[bool] = None  # opt-in per-account breaker
     # Display ordering (Jul 2026) — canonical UI position across all surfaces.
     display_order:           Optional[int]  = None
+    country:                 Optional[str]  = None   # ISO-2, must be in registry COUNTRIES
 
 
 class TestResult(msgspec.Struct):
@@ -164,6 +169,7 @@ def _to_info(row: BrokerAccount, *, loaded: bool = False) -> BrokerAccountInfo:
         auto_downgrade_reason=getattr(row, "auto_downgrade_reason", None),
         circuit_breaker_enabled=bool(getattr(row, "circuit_breaker_enabled", False)),
         display_order=int(getattr(row, "display_order", 500) or 500),
+        country=str(getattr(row, "country", None) or "IN"),
     )
 
 
@@ -177,6 +183,21 @@ _VALID_POLL_PRIORITIES: frozenset[str] = frozenset({"hot", "warm", "cold"})
 _last_known_remote_accounts: set[str] = set()
 
 
+def validate_country(country: str) -> str:
+    """Normalise + validate an ISO-2 country against the exchange registry's
+    COUNTRIES (only "IN" today; adding a country to the registry opens it
+    up). Raises HTTPException(400). NOTE: no country-vs-exchange order-time
+    check yet — deferred until a non-IN account exists."""
+    from backend.shared.exchanges import COUNTRIES
+    cc = str(country or "").strip()
+    if not re.fullmatch(r"[A-Z]{2}", cc) or cc not in COUNTRIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"country must be one of: {list(COUNTRIES)}",
+        )
+    return cc
+
+
 def _apply_nonsecret_fields(row: BrokerAccount, data: "BrokerAccountUpdate") -> None:
     """Patch plain (non-encrypted) fields onto *row* in-place.
 
@@ -185,6 +206,7 @@ def _apply_nonsecret_fields(row: BrokerAccount, data: "BrokerAccountUpdate") -> 
     ``poll_priority`` raises HTTPException(400) on an unrecognised value and
     clears the auto-downgrade stamps when the operator explicitly changes it.
     """
+    if data.country is not None:    row.country = validate_country(data.country)
     if data.broker_id is not None:  row.broker_id = data.broker_id
     if data.api_key   is not None:  row.api_key   = data.api_key
     if data.client_id is not None:  row.client_id = data.client_id or None
@@ -663,6 +685,7 @@ class BrokersController(Controller):
     async def create_account(self, data: BrokerAccountCreate) -> BrokerAccountInfo:
         if not data.account:
             raise HTTPException(status_code=400, detail="account is required")
+        country = validate_country(data.country or "IN")
         async with shared_async_session() as s:
             existing = (await s.execute(
                 select(BrokerAccount).where(BrokerAccount.account == data.account)
@@ -686,6 +709,7 @@ class BrokersController(Controller):
                 priority=int(data.priority) if data.priority is not None else 100,
                 extra_config=dict(data.extra_config or {}),
                 historical_data_enabled=bool(data.historical_data_enabled),
+                country=country,
             )
             s.add(row)
             await s.commit()

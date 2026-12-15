@@ -152,10 +152,10 @@ test.describe('Stale-code: CE/PE column wash hue swap (2026-10-24, explicit oper
 });
 
 test.describe('Stale-code: per-strike lot-detail badge wiring', () => {
-  test('_basketLegByKey map is built from staged legs, keyed by strike:optType', () => {
+  test('_basketLegByKey map is built from staged legs, keyed by contract tradingsymbol', () => {
     const src = readFileSync(CHAIN_TAB_PATH, 'utf8');
     expect(src).toContain('_basketLegByKey');
-    expect(src).toMatch(/map\.set\(`\$\{b\.strike\}:\$\{b\.optType\}`, b\)/);
+    expect(src).toMatch(/map\.set\(String\(b\.sym\), b\)/);
   });
 
   test('addOptionToBasket stamps strike/optType onto new legs for badge lookup', () => {

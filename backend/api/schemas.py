@@ -682,6 +682,10 @@ class BasketLeg(msgspec.Struct):
     exchange: str
     transaction_type: str           # "BUY" | "SELL"
     quantity: int                   # LOTS for F&O; raw shares for equity
+    # Lot size the client believes applies; mismatch with the server-resolved
+    # value rejects this leg (per-leg error). Optional.
+    expect_lot_size: Optional[int] = None
+    display_symbol: Optional[str] = None   # logged only
     order_type: str = "LIMIT"
     product: str = "NRML"
     price: Optional[float] = None
@@ -862,6 +866,13 @@ class TicketOrderRequest(msgspec.Struct):
     # ignored (None / 0) for non-derivative symbols. Integer — same units
     # as instruments.lot_size (barrels for CRUDEOIL, grams for GOLD, etc.)
     lot_size_hint: Optional[int] = None
+    # Lot size the client believes applies (F&O). When present and the
+    # server-resolved lot size differs the order is rejected (400) — guards
+    # against a stale client instruments cache. Optional; absent = no check.
+    expect_lot_size: Optional[int] = None
+    # Client-side display symbol (e.g. virtual root "CRUDEOIL"); logged only,
+    # never used for routing.
+    display_symbol: Optional[str] = None
     # Intent hint — "open" (new position) vs "close" (reduce existing).
     # The 5-lot fat-finger cap (G2) is BYPASSED when intent == "close"
     # because closing an existing 20-lot position with a single 20-lot
@@ -1101,6 +1112,9 @@ class GttCancelResponse(msgspec.Struct):
 class AccountInfo(msgspec.Struct):
     account_id: str
     display: str
+    # ISO-2 country of the broker account (BrokerAccount.country); "IN" when
+    # unknown/unset so existing consumers see no change.
+    country: str = "IN"
 
 
 class AccountsResponse(msgspec.Struct):

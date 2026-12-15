@@ -491,6 +491,134 @@ written above.
 
 ---
 
+## 4b. 2026-12-15 Surface Inventory — Concrete Attachment Points for S9's Country Selector
+
+A whole-frontend audit (read-only, nothing implemented) located every existing account/exchange
+selector and every grid that would need country awareness, so S9 starts from a concrete list rather
+than a re-derivation. Paths are relative to `frontend/src/`.
+
+**Four findings that change S9's shape, not just its file list:**
+1. **The navbar currency control is NOT reusable as the country selector.** `currencyStore` was
+   already renamed from `country` to `region` internally (`lib/data/currencyStore.svelte.js:13-18`)
+   specifically to avoid colliding with the future `BrokerAccount.country` — confirming the two
+   features were already recognized as distinct. A country selector needs its own store; it must not
+   merge into this control's state. (Minor leftover, fix whenever this area is next touched: the
+   localStorage key is still named `rbq.cache.currency-country.v1`, `:73`.)
+2. **Account option lists come from three different places today** — `lib/data/accounts.js`
+   (`getAccountsSync`/`loadAccounts`), the `connStatus.accounts` store, and per-page `availableAccounts`
+   derived from each page's own rows. The cleanest single attachment point for a country pre-filter is
+   the first two, plus a client-side `BrokerAccount.country` lookup — not each page's derived list.
+2a. **Two hardcoded exchange lists already bypass the S1 registry** — `lib/order/OrderTicket.svelte:664-668`
+   (`_kindExchangeFallback`, already missing BCD/NCO) and `lib/SymbolPanel.svelte:355` (hardcoded
+   `['NSE','BSE']`). These are pre-existing SSOT drift, independent of country — worth fixing as part
+   of whichever sprint touches this area next, since a country-aware exchange list can't be built on
+   top of a list that's already wrong.
+3. **OrderTicket's own account picker is not what order entry actually shows** — OrderTicket is
+   mounted only by SymbolPanel with `accountHidden={true}` (`SymbolPanel.svelte:2717`); the real
+   picker is `SymbolPanel.svelte:2501`.
+
+**Account selectors found (10) — attach a country selector as a sibling control at each, narrowing
+that control's own option list:**
+- `SymbolPanel.svelte:2499-2510` (order-entry account picker) — **primary target**; also narrows the
+  exchange filter below via the same selection.
+- `SymbolPanel.svelte:2943-2957` (per-basket-leg account picker) — inherits the primary selector,
+  no control of its own needed.
+- `OrderTicket.svelte:2947-2960` — hidden today (`accountHidden`); not applicable unless OrderTicket
+  is ever mounted standalone.
+- `MarketPulse.svelte:5172-5179` (Positions card header) — gated by `accountPicker` (only true on
+  `routes/(algo)/pulse/+page.svelte`); add as a sibling in the same `.mp-head-acct` slot.
+- `MarketPulse.svelte:5219-5226` (Holdings card header) — same gate and slot as the Positions
+  header above; add the same sibling control.
+- `PerformancePage.svelte:2301-2315` — scopes Funds/NAV/Summaries/Detail grids; add as a sibling in
+  the same `.perf-ts-row`.
+- `routes/(algo)/admin/derivatives/+page.svelte:6033-6040` (`opt-acct`) — also narrows the
+  `opt-und` underlying picker at `:6044` (mixed NSE/MCX roots today).
+- `LogPanel.svelte:2163-2167` (`ActivityAccountSelect`) — low priority (log/order surfaces).
+- `routes/(algo)/admin/history/+page.svelte:859`/`:889` (Tradebook/Ledger) — add as siblings. The
+  free-text account inputs at `:587`/`:592` have no dropdown to attach to; leave as free text or
+  convert to a picker first.
+- `routes/(algo)/admin/brokers/+page.svelte:909-918` (connection-events filter) — optional, low value.
+
+**Exchange selectors/filters found (5):**
+- `SymbolPanel.svelte:2511-2521` (`.oes-exch-filter`) — **primary target**, already known. Options
+  are `'ALL'` + `exchangeRegistry.all_exchanges`; the country selection narrows this via
+  `exchanges_for_country()`.
+- `ChartWorkspace.svelte:1826-1849` — `SymbolSearchInput` with no `exchangeFilter` passed today; add
+  a country pre-filter once search can return mixed-country results.
+- `AddToPulseModal.svelte:310-325` — watchlists are not account-scoped, so this needs an
+  exchange-based (not account-based) country pre-filter.
+- `admin/settings/+page.svelte` `GATE_EXCHANGES` (`:344-348`, `:1001-1004`, `:1029`) — not a filter;
+  becomes namespaced by country under S5, handled there, not here.
+- `SymbolSearchInput.svelte:34`/`:123-128` — the shared `exchangeFilter` prop, currently a single
+  value or `'ALL'`. Every country filter above routes through here, so it will likely need to accept
+  a set of exchanges (one country's worth) instead of one value.
+
+**Grids (Positions/Holdings/Pulse/Legs/Performance):** all already covered by the account-selector
+attachment points above — a grid's row scope follows whichever account/country selector controls it,
+with no separate per-grid control needed. Two standalone gaps found: `dashboard/+page.svelte`'s
+`NavBreakdown accountFilter` state (`:252`, `:294`, `:1424`) has no picker UI at all today (the import
+is unused, the picker was previously removed) — would need a selector built from scratch, not a
+sibling addition. `orders/+page.svelte`'s `_actAccountFilter` is similarly wired with no picker.
+Both low priority.
+
+**Broker account administration — where `BrokerAccount.country` gets its form input:**
+`admin/brokers/+page.svelte:781-798` (Create/Edit form) — add Country as a sibling field next to the
+`bf-broker` `<Select>` (`:796`), with country chosen first so `BROKER_OPTIONS` (`:157-164`, currently
+all-Indian) can itself become country-scoped. The accounts list table (`:651-663`) is an admin table,
+not a trading grid the no-badge rule applies to, so a Country column there is a separate, defensible
+operator decision.
+
+**CLI/agent grammar:** no natural country token needed — `account=` already implies country once
+`BrokerAccount.country` exists, and `exchange=`/`listExchangesForSymbol` already resolve the rest.
+Excluded.
+
+**Explicitly excluded (cross-account aggregates with no single country, or no real control surface):**
+NavStrip / `PositionStrip.svelte` and its `NavBreakdown` popup, `NavCard.svelte`, the public
+performance page, the investor portal, Simulator/Replay panels (dev-only), `BrokerHealthBadge.svelte`
+(must always show every account), and forensic free-text admin inputs (MCP mint form, audit page).
+
+---
+
+## 4c. 2026-12-15 — Country-Currency Design (operator proposal, validated with one correction)
+
+**Operator's rule:** every country has an associated currency. A symbol's own values display in its
+symbol's native currency, derived from its country — no currency label needed on an individual row
+(mirrors the already-decided "no per-row country badge" rule in §4a). Wherever values are
+**aggregated** (summed across rows that may span more than one country/currency), the result must
+show which currency it's in.
+
+**Correction before this can be implemented: currency must be a field on the EXCHANGE registry, not
+derived from country.** Country→currency is not reliably 1:1 in this platform's own domain — India's
+GIFT City exchange (India INX) is country `IN` but trades in USD, not INR. The same principle §4a
+already established for country (never pattern-matched or assumed, always an explicit per-exchange
+registry field) applies identically to currency. Concretely: `ExchangeSpec` gains both `country: str`
+(S3, already planned) and `currency: str` (new, same sprint) — not `currency` computed from `country`.
+
+**How this reconciles with the existing 2026-12-09 currency selector, rather than conflicting with
+it:** that feature is today a blanket "convert every money value to the chosen display currency"
+toggle, applied uniformly regardless of what currency a position is actually denominated in. The
+operator's rule narrows its correct future scope:
+- **Individual rows** (a position, a holding, a single Pulse row): render in that row's OWN native
+  currency (from its exchange's `currency` field), never converted, never labeled — exactly like the
+  no-badge rule for country.
+  country "noise" for a single-currency book, now applies symmetrically to currency.
+- **Aggregates** (NavStrip pills, PerformancePage totals, any TOTAL row that could legitimately sum
+  legs across more than one currency once a second country's accounts exist): convert every leg to
+  one common display currency first — reusing the EXISTING 2026-12-09 FX-rate conversion machinery
+  verbatim, no new conversion logic needed — and then the rendered aggregate shows its own currency
+  code explicitly (e.g. an amount plus "USD"/"INR"), which the existing feature does not currently
+  enforce (it shows a symbol based on the global toggle, with no explicit code on the number itself).
+- **Today, with every exchange `IN`→`INR`, this is a complete no-op**: every row and every aggregate
+  already renders in INR, so no visible change happens until a non-INR exchange's positions exist.
+
+**Resolved 2026-12-15 (operator: "agree"):** `nav_cash`/`nav_positions`/`cash_total` and every other
+persisted NAV/P&L figure stay INR-denominated internally, exactly as today. Currency conversion
+(whichever display currency is chosen) applies only at render time, never to stored values or to the
+NAV math itself — the existing Kite real-cash NAV formula and its invariants (CLAUDE.md's "Kite
+real-cash NAV fix" entry) are untouched by this feature regardless of how many currencies exist later.
+
+---
+
 ## 5. Sequencing Recommendation
 
 - **Immediately schedulable, zero dependencies:** S0, S1, S8.

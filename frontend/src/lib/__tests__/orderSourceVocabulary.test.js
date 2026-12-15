@@ -56,7 +56,7 @@ describe('OptionChainTab.svelte — _placeOneLeg tags source="chain"', () => {
 
 describe('SymbolPanel.svelte — submitBasket tags each leg source="basket"', () => {
   const start = SYMBOL_PANEL_SRC.indexOf('async function submitBasket');
-  const end   = SYMBOL_PANEL_SRC.indexOf('function handleParsedOrder', start);
+  const end   = SYMBOL_PANEL_SRC.indexOf('// Focus-trap anchor', start);
   const block = SYMBOL_PANEL_SRC.slice(start, end);
 
   it('submitBasket exists and is non-empty (sanity check on the slice bounds)', () => {

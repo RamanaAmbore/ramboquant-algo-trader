@@ -32,7 +32,7 @@ from litestar.exceptions import HTTPException
 
 from backend.api.auth_guard import auth_or_demo_guard
 from backend.api.cache import get_or_fetch
-from backend.shared.exchanges import ALL_EXCHANGES
+from backend.shared.exchanges import ALL_EXCHANGES, FO_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -50,6 +50,15 @@ _TTL_SECONDS = 86400  # 24 h — background task re-warms daily at 08:00 IST
 # expiry before the next warm) would pay this cost inline on the first
 # request instead.
 _EXCHANGES   = tuple(ALL_EXCHANGES)
+
+# Option-chain subset ("instruments_chain" cache): NFO + MCX only, exactly as
+# before. Measured 2026-12-15: that is already 53,502 rows (prod log), over
+# the old ~50K budget. Adding BFO (SENSEX/BANKEX) and CDS (USDINR...) would
+# add roughly 20K more rows; deferred on purpose because of the OOM incident
+# note (instrument dumps are heavy) — SENSEX/BANKEX/USDINR chains stay blank
+# until that growth is measured on the server. NCO is excluded permanently
+# (dead contracts shadowed by MCX); BCD is expired/empty.
+CHAIN_EXCHANGES = ("NFO", "MCX")
 
 # MCX commodity lot-size overrides. Kite Connect's `kite.instruments("MCX")`
 # response returns `lot_size=1` for every commodity contract — the actual
@@ -311,7 +320,7 @@ def _fetch_chain_instruments() -> "InstrumentsResponse | None":
         logger.warning("Chain-instruments: no Kite account loaded — skipping")
         return None
 
-    _chain_exchanges = ("NFO", "MCX")
+    _chain_exchanges = CHAIN_EXCHANGES
     items: list[Instrument] = []
     for exch in _chain_exchanges:
         raw = _fetch_exchange_raw(exch, kite_accts)
@@ -323,7 +332,7 @@ def _fetch_chain_instruments() -> "InstrumentsResponse | None":
 
     logger.info(
         f"Chain-instruments: loaded {len(items)} rows "
-        f"across {len(_chain_exchanges)} exchanges (NFO+MCX)"
+        f"across {len(_chain_exchanges)} exchanges ({'+'.join(_chain_exchanges)})"
     )
     return InstrumentsResponse(
         cycle_date=date.today().isoformat(),

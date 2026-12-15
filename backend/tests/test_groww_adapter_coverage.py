@@ -972,7 +972,9 @@ class TestGrowwBrokerPlaceOrder:
                 tradingsymbol="RELIANCE",
                 exchange="NSE",
                 transaction_type="BUY",
-                quantity=1
+                quantity=1,
+                order_type="MARKET",
+                product="CNC",
             )
 
 

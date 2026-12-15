@@ -61,6 +61,8 @@ if str(_REPO_ROOT) not in sys.path:
 from backend.shared.exchanges import (  # noqa: E402
     ALL_EXCHANGES,
     COMMODITY_EXCHANGES,
+    COUNTRIES,
+    EXCHANGES,
     FO_EXCHANGES,
     exchanges_for_segment,
 )
@@ -113,7 +115,8 @@ _COMMODITY_EXCHANGES_LINE_RE = re.compile(
 
 def render_exchanges_json() -> str:
     """Pure: the exact JSON text for `exchanges.json`. Fixed key order
-    (`all_exchanges`, `fo_exchanges`, `commodity_exchanges`) and a trailing
+    (`all_exchanges`, `fo_exchanges`, `commodity_exchanges`, `countries`,
+    `exchange_meta`) and a trailing
     newline, so every regeneration from an unchanged registry produces a
     byte-identical file — required for the drift test below to be
     meaningful at all."""
@@ -121,6 +124,11 @@ def render_exchanges_json() -> str:
         "all_exchanges": list(ALL_EXCHANGES),
         "fo_exchanges": list(FO_EXCHANGES),
         "commodity_exchanges": list(COMMODITY_EXCHANGES),
+        "countries": list(COUNTRIES),
+        "exchange_meta": {
+            code: {"country": EXCHANGES[code].country, "currency": EXCHANGES[code].currency}
+            for code in ALL_EXCHANGES
+        },
     }
     return json.dumps(payload, indent=2) + "\n"
 

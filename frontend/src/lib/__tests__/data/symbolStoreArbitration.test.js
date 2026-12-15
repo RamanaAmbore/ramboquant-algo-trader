@@ -35,6 +35,7 @@ import {
   shouldAcceptCloseWrite,
   recomputeDayChange,
   computeSymbolMerge,
+  isDemotedExchangeWrite,
 } from '$lib/data/symbolStoreArbitration.js';
 
 // IST offset: UTC+05:30. 00:00 IST == 18:30 UTC the previous day.
@@ -642,5 +643,99 @@ describe('computeSymbolMerge — stale-ltp blank (Defect 4 — the core fix)', (
     const r = computeSymbolMerge(model, { ltp: 200, close: 95 }, { ltp_ts: now, snapshot_ts: now }, { now, boundaryMs: 0 });
     expect(r.next.ltp).toBe(200);
     expect(r.next.ltp_written_at).toBe(now);
+  });
+});
+
+describe('computeSymbolMerge — cross-exchange write guard (NCO vs MCX, 2026-12-15)', () => {
+  const T = Date.UTC(2026, 11, 15, 6, 0, 0);
+  const rest = (fields) => ({ fields, ts: { ltp_ts: 0, snapshot_ts: T } });
+  const write = (prev, fields, now) =>
+    computeSymbolMerge(prev, fields, { ltp_ts: 0, snapshot_ts: now }, { now, boundaryMs: 0 }).next;
+
+  it('isDemotedExchangeWrite: priority, unset, same, unknown', () => {
+    expect(isDemotedExchangeWrite('NCO', 'MCX')).toBe(true);
+    expect(isDemotedExchangeWrite('MCX', 'NCO')).toBe(false);
+    expect(isDemotedExchangeWrite('MCX', 'MCX')).toBe(false);
+    expect(isDemotedExchangeWrite('NCO', undefined)).toBe(false);
+    expect(isDemotedExchangeWrite(undefined, 'MCX')).toBe(false);
+    expect(isDemotedExchangeWrite('XXX', 'MCX')).toBe(false);
+  });
+
+  it('demoted NCO write after MCX changes nothing (deep-equal, incl. close/volume/oi/stamps)', () => {
+    let e = write(null, { ltp: 150000, close: 125647, volume: 10, oi: 5, exchange: 'MCX' }, T);
+    const before = JSON.parse(JSON.stringify(e));
+    const later = T + 10 * 60_000;
+    const r = computeSymbolMerge(e, { ltp: 161600, close: 161600, open: 1, high: 2, low: 3, volume: 0, oi: 0, exchange: 'NCO' },
+      { ltp_ts: 0, snapshot_ts: later }, { now: later, boundaryMs: 0 });
+    expect(r.changed).toBe(false);
+    expect(r.next).toEqual(before);
+  });
+
+  it('alternating NCO/MCX REST rounds past 75s never change any NCO-sourced field', () => {
+    let e = write(null, { ltp: 150000, close: 125647, exchange: 'MCX' }, T);
+    for (let i = 1; i <= 6; i++) {
+      const now = T + i * 120_000;
+      const snap = JSON.parse(JSON.stringify(e));
+      e = write(e, { ltp: 161600, close: 161600, volume: 0, oi: 0, exchange: 'NCO' }, now);
+      expect(e).toEqual(snap);
+      e = write(e, { ltp: 150000 + i * 10, exchange: 'MCX' }, now + 1000);
+      expect(e.ltp).toBe(150000 + i * 10);
+      expect(e.close).toBe(125647);
+      expect(e.exchange).toBe('MCX');
+    }
+  });
+
+  it('cross-class (NSE vs MCX on bare SILVER) behaves as before, both directions', () => {
+    let e = write(null, { ltp: 146.83, exchange: 'NSE' }, T);
+    e = write(e, { ltp: 150048, exchange: 'MCX' }, T + 200_000);
+    expect(e.ltp).toBe(150048);
+    expect(e.exchange).toBe('MCX');
+    e = write(e, { ltp: 146.9, exchange: 'NSE' }, T + 400_000);
+    expect(e.ltp).toBe(146.9);
+    expect(e.exchange).toBe('NSE');
+    e = write(e, { ltp: 150100, exchange: 'MCX' }, T + 600_000);
+    expect(e.ltp).toBe(150100);
+  });
+
+  it('isDemotedExchangeWrite: other same-class pairs; cross-class and NSE/BSE never', () => {
+    expect(isDemotedExchangeWrite('BFO', 'NFO')).toBe(true);
+    expect(isDemotedExchangeWrite('NFO', 'BFO')).toBe(false);
+    expect(isDemotedExchangeWrite('BCD', 'CDS')).toBe(true);
+    expect(isDemotedExchangeWrite('MCX', 'NSE')).toBe(false);
+    expect(isDemotedExchangeWrite('NSE', 'MCX')).toBe(false);
+    expect(isDemotedExchangeWrite('BSE', 'NSE')).toBe(false);
+    expect(isDemotedExchangeWrite('NCO', 'NFO')).toBe(false);
+  });
+
+  it('first write (stored exchange unset) and same-exchange writes behave as before', () => {
+    let e = write(null, { ltp: 100, exchange: 'NCO' }, T);
+    expect(e.ltp).toBe(100);
+    e = write(e, { ltp: 101, exchange: 'NCO' }, T + 1000);
+    expect(e.ltp).toBe(101);
+    const noEx = write(e, { ltp: 102 }, T + 2000);
+    expect(noEx.ltp).toBe(102);
+  });
+
+  it('higher-priority exchange overrides a lower-priority stored one', () => {
+    let e = write(null, { ltp: 161600, exchange: 'NCO' }, T);
+    e = write(e, { ltp: 150000, exchange: 'MCX' }, T + 1000);
+    expect(e.ltp).toBe(150000);
+    expect(e.exchange).toBe('MCX');
+  });
+
+  it('NSE/BSE unchanged: BSE after NSE is not demoted', () => {
+    let nse = write(null, { ltp: 1000, exchange: 'NSE' }, T);
+    nse = write(nse, { ltp: 1001, exchange: 'BSE', volume: 5 }, T + 200_000);
+    expect(nse.ltp).toBe(1001);
+    expect(nse.exchange).toBe('BSE');
+    expect(nse.volume).toBe(5);
+    const bse = write(null, { ltp: 50, exchange: 'BSE' }, T);
+    expect(write(bse, { ltp: 51, exchange: 'BSE' }, T + 1000).ltp).toBe(51);
+  });
+
+  it('SSE-style tick with no exchange field is never blocked', () => {
+    const e = write(null, { ltp: 1, exchange: 'MCX' }, T);
+    const n = computeSymbolMerge(e, { ltp: 2 }, { ltp_ts: T + 5, snapshot_ts: T + 5 }, { now: T + 5, boundaryMs: 0 }).next;
+    expect(n.ltp).toBe(2);
   });
 });

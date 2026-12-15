@@ -31,7 +31,7 @@
     pins       = /** @type {string[]} */ ([]),
     resolvePin = /** @type {((pin: string) => string | null) | null} */ (null),
     type       = /** @type {'ALL'|'EQ'|'FUT'|'OPT'} */ ('ALL'),
-    exchangeFilter = /** @type {string} */ ('ALL'),
+    exchangeFilter = /** @type {string | string[]} */ ('ALL'),
     placeholder = 'Type 3+ chars…',
     minChars   = 3,
     onPick     = /** @type {(sym: string, meta?: {pinLabel?: string, exchange?: string, type?: string}) => void} */ ((_sym, _meta) => {}),
@@ -123,9 +123,11 @@
   /** Filter a list of instrument rows by the active exchangeFilter prop. */
   function _filterByExchange(/** @type {any[]} */ rows) {
     if (!exchangeFilter || exchangeFilter === 'ALL') return rows;
+    const _set = Array.isArray(exchangeFilter) ? exchangeFilter : null;
+    if (_set && !_set.length) return rows;
     return rows.filter(r => {
       const e = String(r?.e || r?.exchange || '').toUpperCase();
-      return e === exchangeFilter;
+      return _set ? _set.includes(e) : e === exchangeFilter;
     });
   }
 

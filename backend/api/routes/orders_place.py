@@ -1187,25 +1187,48 @@ async def _resolve_fno_qty(data, exch: str, sym: str, input_qty: int) -> tuple[i
     """Resolve F&O lot_size and convert input lots to contracts.
 
     For equity (exch not in _FO_EXCHANGES) returns (input_qty, 1) unchanged.
-    For F&O: fetches lot_size from instruments cache, applies the frontend hint
-    as a cold-cache fallback, raises 503 if lot_size is still unresolvable, then
-    returns (contracts, lot_size) where contracts = input_qty × lot_size.
+    For F&O the instrument is validated server-side: when the instruments
+    index is loaded for that exchange and (exch, sym) is not listed, the
+    order is refused (400 "unknown instrument") — the client hint is never
+    trusted to conjure an instrument. The client `lot_size_hint` is used
+    ONLY when the lot size cannot be resolved from the cache (index cold, or
+    a listed MCX/NCO row whose lot==1 is not a confirmed value), must be a
+    positive int, and is logged at WARNING. `expect_lot_size`, when sent,
+    must equal the resolved lot size or the order is refused (400).
     """
     if exch not in _FO_EXCHANGES:
         return input_qty, 1
-    from backend.brokers.adapters.kite import get_lot_size as _get_lot_size
+    from backend.brokers.adapters.kite import (
+        get_lot_size as _get_lot_size,
+        instrument_listing_status as _listing_status,
+    )
     try:
         _lot = int(await _get_lot_size(exch, sym) or 0)
     except Exception:
         _lot = 0
-    # Fallback to the frontend-supplied hint when the backend cache is cold.
-    _hint = int(data.lot_size_hint or 0)
-    lot_size = _lot if _lot > 0 else _hint
+    try:
+        _status = await _listing_status(exch, sym)
+    except Exception:
+        _status = "unknown"
+    if _status == "unlisted":
+        logger.error("[FO-LOT-GUARD] unknown instrument %s:%s refused (index loaded)", exch, sym)
+        raise HTTPException(status_code=400, detail=f"unknown instrument {exch}:{sym}")
+    lot_size = _lot
+    if lot_size <= 0:
+        try:
+            _hint = int(data.lot_size_hint or 0)
+        except (TypeError, ValueError):
+            _hint = 0
+        if _hint > 0:
+            lot_size = _hint
+            logger.warning(
+                "[FO-LOT-GUARD] %s:%s lot_size unresolved from cache (status=%s); "
+                "using client lot_size_hint=%s", exch, sym, _status, _hint)
     if lot_size <= 0:
         side = (data.side or "").upper()
         logger.error(
             f"[FO-LOT-GUARD] lot_size unknown for {exch}/{sym} "
-            f"(cache returned {_lot}, no lot_size_hint in request). "
+            f"(cache returned {_lot}, no usable lot_size_hint in request). "
             f"Refusing {side} lots={input_qty} to prevent oversize order."
         )
         raise HTTPException(
@@ -1215,6 +1238,16 @@ async def _resolve_fno_qty(data, exch: str, sym: str, input_qty: int) -> tuple[i
                 f"(instruments cache cold). Retry in a moment — the cache "
                 f"warms automatically at startup and market open."
             ),
+        )
+    _expect = getattr(data, "expect_lot_size", None)
+    if _expect is not None and int(_expect) != lot_size:
+        logger.error(
+            "[FO-LOT-GUARD] expect_lot_size mismatch %s:%s client=%s server=%s — refused",
+            exch, sym, _expect, lot_size)
+        raise HTTPException(
+            status_code=400,
+            detail=(f"lot size mismatch for {exch}:{sym}: client expects "
+                    f"{_expect}, server resolved {lot_size}. Refresh instruments and retry."),
         )
     contracts = input_qty * lot_size
     return contracts, lot_size
@@ -2609,6 +2642,16 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     """
     from backend.shared.helpers.utils import config
     from backend.shared.helpers.settings import get_bool
+
+    from backend.api.routes.orders_helpers import log_order_request as _log_req
+    _log_req("ticket", request, account=data.account,
+             symbol=(data.tradingsymbol or "").upper().strip(),
+             exchange=data.exchange, side=(data.side or "").upper(),
+             qty=data.quantity, order_type=data.order_type,
+             product=data.product, price=data.price,
+             expect_lot_size=getattr(data, "expect_lot_size", None),
+             display_symbol=getattr(data, "display_symbol", None),
+             extra=f"mode={data.mode}")
 
     _ticket_reject_non_live_on_prod(data.mode)
 

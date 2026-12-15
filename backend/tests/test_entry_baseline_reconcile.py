@@ -93,6 +93,7 @@ def _build_broker_accounts_table(meta: MetaData) -> Table:
         Column("auto_downgrade_reason", Text),
         Column("circuit_breaker_enabled", Boolean, nullable=False, default=False),
         Column("display_order", Integer, nullable=False, default=500),
+        Column("country", String(2), nullable=False, default="IN"),
         Column("created_at", DateTime(timezone=True)),
         Column("updated_at", DateTime(timezone=True)),
     )

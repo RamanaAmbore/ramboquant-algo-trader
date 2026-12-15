@@ -106,6 +106,12 @@ def from_kite_qty(exchange: str, kite_qty: int, lot_size: int) -> int:
 # lookup. Same `_TICK_INDEX` pattern in routes/orders.py.
 _LOT_INDEX: dict[tuple[str, str], int] = {}
 _LOT_INDEX_STAMP: object | None = None
+# Every (exchange, tradingsymbol) F&O instrument ever seen in the instruments
+# cache (regardless of lot_size — MCX/NCO lot==1 rows are deliberately NOT in
+# _LOT_INDEX). Lets the order routes distinguish "unlisted instrument" from
+# "listed but lot unresolved". Only F&O exchanges are tracked (memory).
+_KNOWN_INSTRUMENTS: set[tuple[str, str]] = set()
+_KNOWN_EXCHANGES: set[str] = set()
 
 
 def _rebuild_lot_index(items) -> None:
@@ -132,7 +138,11 @@ def _rebuild_lot_index(items) -> None:
     that happens to report 1 for the same key.
 
     Called once per cache version-stamp flip in get_lot_size()."""
+    from backend.shared.exchanges import FO_EXCHANGES as _fo
     for inst in items:
+        if inst.e in _fo:
+            _KNOWN_INSTRUMENTS.add((inst.e, inst.s))
+            _KNOWN_EXCHANGES.add(inst.e)
         try:
             ls = int(inst.ls)
         except (TypeError, ValueError):
@@ -210,6 +220,24 @@ async def get_lot_size(exchange: str, tradingsymbol: str) -> int:
         return 0
     # Cache miss sentinel: 0 for every exchange (unknown → callers must refuse).
     return _LOT_INDEX.get((exchange, tradingsymbol), 0)
+
+
+async def instrument_listing_status(exchange: str, tradingsymbol: str) -> str:
+    """Classify (exchange, tradingsymbol) against the loaded instruments index.
+
+    Returns "listed", "unlisted" or "unknown". "unlisted" is returned ONLY
+    when the index is loaded AND already holds rows for that exchange but
+    not this symbol — a cold cache, or an exchange whose dump failed to
+    load, is "unknown" (callers fall back to their cold-cache path, never
+    reject a possibly-valid instrument on missing data).
+    """
+    ok = await ensure_lot_index()
+    key = (exchange, tradingsymbol)
+    if key in _KNOWN_INSTRUMENTS:
+        return "listed"
+    if ok and exchange in _KNOWN_EXCHANGES:
+        return "unlisted"
+    return "unknown"
 
 
 # Kite rejects orders with `tag` > 20 chars: "invalid tags - maximum

@@ -1260,14 +1260,25 @@ class GrowwBroker(Broker):
                 "market hours or route via the Kite-mirrored account."
             )
         ex, seg = _groww_exchange_and_segment(kwargs.get("exchange", ""))
+        # Fail closed (audit P0-3, 2026-12-15): a missing or unmapped
+        # order_type/product used to silently become MARKET / MIS — an
+        # unintended market order or intraday product on live money. Every
+        # in-repo caller passes both; refuse (non-retryable) otherwise.
+        _otype = _ORDER_TYPE_TO_GROWW.get(kwargs.get("order_type"))
+        _prod = _PRODUCT_TO_GROWW.get(kwargs.get("product"))
+        if _otype is None or _prod is None:
+            raise BrokerInputError(
+                f"Groww place_order: order_type={kwargs.get('order_type')!r} / "
+                f"product={kwargs.get('product')!r} missing or unsupported; "
+                f"refusing to default. No broker call made.",
+                broker="groww")
         _GROWW_RATE_LIMITER.throttle("orders")
         try:
             resp = self.groww.place_order(
                 validity=kwargs.get("validity", "DAY"),
                 exchange=ex,
-                order_type=_ORDER_TYPE_TO_GROWW.get(kwargs.get("order_type", "MARKET"),
-                                                    "MARKET"),
-                product=_PRODUCT_TO_GROWW.get(kwargs.get("product", "MIS"), "MIS"),
+                order_type=_otype,
+                product=_prod,
                 quantity=int(kwargs.get("quantity", 0)),
                 segment=seg,
                 trading_symbol=kwargs.get("tradingsymbol", ""),

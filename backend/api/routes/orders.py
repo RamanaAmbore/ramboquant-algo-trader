@@ -2321,6 +2321,13 @@ class OrdersController(Controller):
 
         _rco_validate_preflight_params(account, tradingsymbol, quantity, exchange, side)
 
+        from backend.api.routes.orders_helpers import log_order_request as _log_req
+        _log_req("preflight", request, account=account, symbol=tradingsymbol,
+                 exchange=exchange, side=side, qty=quantity,
+                 order_type=order_type, product=product, price=price,
+                 expect_lot_size=body.get("expect_lot_size"),
+                 display_symbol=body.get("display_symbol"))
+
         result = await run_preflight(account, {
             "exchange":         exchange,
             "tradingsymbol":    tradingsymbol,
@@ -2865,6 +2872,24 @@ class OrdersController(Controller):
             role=data.role, user=data.user,
         )
 
+async def _account_country_map() -> dict[str, str]:
+    """account code -> ISO-2 country from the shared broker_accounts table.
+    Best-effort: any failure returns {} so callers default every account to
+    "IN" (today's behaviour)."""
+    try:
+        from sqlalchemy import select
+        from backend.api.database import shared_async_session
+        from backend.api.models import BrokerAccount
+        async with shared_async_session() as s:
+            rows = (await s.execute(
+                select(BrokerAccount.account, BrokerAccount.country)
+            )).all()
+        return {a: (c or "IN") for a, c in rows}
+    except Exception as e:  # noqa: BLE001
+        logger.debug(f"accounts: country map unavailable ({e}); defaulting to IN")
+        return {}
+
+
 class AccountsController(Controller):
     path = "/api/accounts"
     guards = [auth_or_demo_guard]
@@ -2892,8 +2917,10 @@ class AccountsController(Controller):
                     r["account"] for r in list_remote_accounts() if r.get("account")
                 ]
         do_mask = not is_admin_request(request)
+        country_map = await _account_country_map()
         accounts = [
             AccountInfo(
+                country=country_map.get(account, "IN"),
                 # Non-admin (demo / partner) callers get masked codes in BOTH
                 # fields so the raw broker ID never surfaces in JS memory.
                 # account_id == display for masked callers; downstream order-

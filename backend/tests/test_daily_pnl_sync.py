@@ -508,6 +508,7 @@ def _gap_build_broker_accounts_table(meta):
         _Column("auto_downgrade_reason", _Text),
         _Column("circuit_breaker_enabled", _Boolean, nullable=False, default=False),
         _Column("display_order", _Integer, nullable=False, default=500),
+        _Column("country", _String(2), nullable=False, default="IN"),
         _Column("created_at", _DateTime(timezone=True)),
         _Column("updated_at", _DateTime(timezone=True)),
     )

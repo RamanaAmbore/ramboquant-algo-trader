@@ -41,6 +41,9 @@
   import Select from '$lib/Select.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import AccountMultiSelect from '$lib/AccountMultiSelect.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { filterAccountsByCountry } from '$lib/data/countryMath.js';
   import { loadAccounts, getAccountsSync } from '$lib/data/accounts.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import {
@@ -162,9 +165,13 @@
   // from the list). Populated once accounts load; re-derived whenever
   // the module-level cache resolves.
   let _accountsList = $state(/** @type {{account_id:string, display:string}[]} */ ([]));
-  const _accountOptions = $derived(
-    _accountsList.map((a) => ({ value: a.account_id, label: a.display || a.account_id }))
-  );
+  const _accountOptions = $derived.by(() => {
+    const keep = new Set(filterAccountsByCountry(
+      _accountsList.map((a) => a.account_id), countryScope.selected, _accountsList));
+    return _accountsList
+      .filter((a) => keep.has(a.account_id))
+      .map((a) => ({ value: a.account_id, label: a.display || a.account_id }));
+  });
 
   /** @type {OrderRow[]} */  let orderRows = $state([]);
   /** @type {TradeRow[]} */  let tradeRows = $state([]);
@@ -854,6 +861,8 @@
     hideFullscreen={true}>
     {#snippet middle()}
       <div class="hist-pickers">
+        <span class="hist-picker-lbl">Country</span>
+        <CountrySelect />
         <span class="hist-picker-lbl">Account</span>
         <div class="hist-picker-acct">
           <AccountMultiSelect bind:value={tbAccounts} options={_accountOptions}
@@ -884,6 +893,8 @@
     hideFullscreen={true}>
     {#snippet middle()}
       <div class="hist-pickers">
+        <span class="hist-picker-lbl">Country</span>
+        <CountrySelect />
         <span class="hist-picker-lbl">Account</span>
         <div class="hist-picker-acct">
           <AccountMultiSelect bind:value={lgAccounts} options={_accountOptions}

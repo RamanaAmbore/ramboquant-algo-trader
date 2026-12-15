@@ -2229,6 +2229,13 @@ class BrokerAccount(Base):
     display_order: Mapped[int] = mapped_column(
         Integer, nullable=False, default=500, server_default="500"
     )
+    # ISO-3166 alpha-2 country this account trades in (country/currency
+    # backlog Sprint 3). Existing rows read "IN" via the additive migration
+    # `_migrate_broker_accounts_country`. Validated against the exchange
+    # registry's COUNTRIES in routes/brokers.py.
+    country: Mapped[str] = mapped_column(
+        String(2), nullable=False, default="IN", server_default="IN"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False,
         default=lambda: datetime.now(timezone.utc),

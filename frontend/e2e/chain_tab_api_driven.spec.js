@@ -14,7 +14,7 @@
  *   - NO wait for loadInstruments() before expiry dropdown renders
  *   - fetchChainExpiries(underlying) is an internal API call, not instruments cache lookup
  *   - Strike rows render from chainQuotesMap once /api/options/chain-quotes returns at least one row
- *   - Clicking CE/PE Buy routes through onPlaceLeg callback with API-sourced symbols
+ *   - Clicking CE/PE Buy stages a basket leg with API-sourced symbols
  *
  * RUNNING TESTS:
  *   All tests:        cd frontend && npx playwright test e2e/chain_tab_api_driven.spec.js --reporter=line

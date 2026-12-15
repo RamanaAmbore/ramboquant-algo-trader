@@ -9,7 +9,8 @@
   import { executionMode, marketOpenStore } from '$lib/stores';
   import { get } from 'svelte/store';
   import { moneyCompact } from '$lib/data/moneyFmt';
-  import { getInstrument, loadInstruments, findNearestFuture } from '$lib/data/instruments';
+  import { getInstrument, loadInstruments, findNearestFuture, listExchangesForSymbol } from '$lib/data/instruments';
+  import { anchorQuoteKey } from '$lib/data/anchorQuoteKey.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { cachedDelete } from '$lib/data/persistentCache';
   import { isNseOpen, isMcxOpen } from '$lib/marketHours';
@@ -359,7 +360,7 @@
       // (avoids colliding with this root's own front-month quoteKey).
       const anchor = p?.underlying_anchor_contract ? String(p.underlying_anchor_contract).toUpperCase() : '';
       if (anchor) {
-        const anchorKey = `${resolved.exchange}:${anchor}`;
+        const anchorKey = anchorQuoteKey(anchor, listExchangesForSymbol(anchor), p?.exchange || 'MCX');
         if (!seen.has(anchorKey)) {
           seen.add(anchorKey);
           pairs.push({ root: `${anchor}__ANCHOR`, quoteKey: anchorKey });

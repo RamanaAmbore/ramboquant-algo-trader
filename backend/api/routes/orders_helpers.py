@@ -28,6 +28,38 @@ from backend.shared.helpers.recovery import dedup_log_error
 
 logger = get_logger(__name__)
 
+
+def _request_id_of(request) -> str:
+    """Best-effort request id (set by AuditMiddleware); '' when absent."""
+    try:
+        return str((request.scope.get("state") or {}).get("request_id") or "")
+    except Exception:
+        return ""
+
+
+def log_order_request(endpoint: str, request, *, account, symbol, exchange,
+                      side, qty, order_type=None, product=None, price=None,
+                      expect_lot_size=None, display_symbol=None,
+                      extra: str = "") -> None:
+    """One INFO line per order-path POST for incident reconstruction.
+
+    The account is masked here, once, via the central `mask_account` (the
+    log filter is a second net, never a reason to log a raw code). Never
+    raises and never logs tokens/secrets.
+    """
+    try:
+        from backend.shared.helpers.utils import mask_account
+        logger.info(
+            "[ORDER-REQ] %s req_id=%s acct=%s exch=%s sym=%s display=%s side=%s "
+            "qty=%s otype=%s product=%s price=%s expect_lot=%s%s",
+            endpoint, _request_id_of(request),
+            mask_account(str(account or "")), exchange, symbol,
+            display_symbol, side, qty, order_type, product, price,
+            expect_lot_size, (" " + extra) if extra else "",
+        )
+    except Exception:  # logging must never break an order path
+        pass
+
 # ── Validation constants ──────────────────────────────────────────────────────
 _VARIETIES   = {"regular", "amo", "co"}
 _ORDER_TYPES = {"MARKET", "LIMIT", "SL", "SL-M"}

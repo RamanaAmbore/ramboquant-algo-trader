@@ -2475,6 +2475,23 @@ async def _seed_display_order() -> None:
         )
 
 
+async def _migrate_broker_accounts_country(conn) -> None:
+    """Additive, idempotent migration — `broker_accounts.country`
+    (ISO-2, default 'IN'; country/currency backlog Sprint 3). Postgres
+    applies the DEFAULT to every pre-existing row at ADD COLUMN time, so
+    existing accounts read 'IN'; the UPDATE is belt-and-suspenders for a
+    column that somehow landed nullable."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE broker_accounts ADD COLUMN IF NOT EXISTS "
+        "country VARCHAR(2) NOT NULL DEFAULT 'IN'"
+    ))
+    await conn.execute(text(
+        "UPDATE broker_accounts SET country = 'IN' WHERE country IS NULL"
+    ))
+
+
 async def _ensure_shared_broker_schema() -> None:
     """Create + migrate broker_accounts on the shared engine (ramboq DB).
 
@@ -2519,6 +2536,7 @@ async def _ensure_shared_broker_schema() -> None:
             "display_order INTEGER NOT NULL DEFAULT 500",
         ):
             await conn.execute(text(stmt))
+        await _migrate_broker_accounts_country(conn)
 
     # broker_connection_events lives in the shared DB (ramboq) — same as broker_accounts
     try:

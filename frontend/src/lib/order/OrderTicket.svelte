@@ -29,6 +29,7 @@
   import OrderDepth from './OrderDepth.svelte';
   import ChaseAggPicker from './ChaseAggPicker.svelte';
   import QtyInput from './QtyInput.svelte';
+  import { kindExchangeFallback } from '$lib/data/countryMath.js';
   import Select from '$lib/Select.svelte';
   import OrderKnobsRow from '$lib/order/OrderKnobsRow.svelte';
   import SideToggle from '$lib/order/SideToggle.svelte';
@@ -45,7 +46,11 @@
     classifyIntent,
     marginChipMode,
     nextTriggerState,
+    formatSubmitSummary,
   } from './orderTicketSubmit.js';
+  import { checkIndependentSources } from './ticketSymbolScope.js';
+  import { fmtStrike } from '$lib/data/strikeFmt.js';
+  import { resolveRequestQty, isFoInstrument } from './lotQty.js';
   import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import ModalShell from '$lib/ModalShell.svelte';
@@ -94,6 +99,9 @@
    *   onSubmit:  (payload: any) => void | Promise<void>,
    *   onClose:   () => void,
    *   onAddToBasket?: ((payload: any) => void) | null,
+   *   expectSymbol?: string,
+   *   virtualRoot?: boolean,
+   *   pickerSymbol?: string,
    *   basketMode?: boolean,
    *   accountHidden?: boolean,
    *   actionsHidden?: boolean,
@@ -104,7 +112,7 @@
    *   hostManagesEsc?: boolean,
    *   onMarginUpdate?: ((preview:any, loading:boolean, meta?: {isCashMode:boolean, cash:number|null, availMargin:number|null, usedMargin:number|null, fundsAccount:string, kind:string, side:string}) => void) | null,
    *   onValidationChange?: ((err: string) => void) | null,
-   *   onTicketStateChange?: ((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, resolvedSymbol: string|null, currentQty: number}) => void) | null,
+   *   onTicketStateChange?: ((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, resolvedSymbol: string|null, currentQty: number, summary?: string}) => void) | null,
    *   fundsHidden?: boolean,
    *   symbolHidden?: boolean,
    *   symType?: 'ALL' | 'EQ' | 'FUT' | 'OPT',
@@ -181,6 +189,15 @@
     // caller pushes the leg into its own basket panel (same pill
     // shape as a quick-add). Set to null/undefined to hide.
     onAddToBasket = /** @type {((payload: any) => void) | null} */ (null),
+    // Host-displayed symbol (SymbolPanel's picker). Submit refuses if the
+    // symbol about to be sent disagrees with it (defence in depth against
+    // a host/ticket symbol divergence — 2026-12-15 incident).
+    expectSymbol = '',
+    // The host picker's displayed value (independent of `symbol`).
+    pickerSymbol = '',
+    // A picked MCX/CDS virtual root that could not be resolved to a real
+    // contract — Submit is blocked rather than ordering a same-named equity.
+    virtualRoot = false,
     // When true (shell's Chain tab is active), the primary Submit
     // button reads "Add to basket" and routes through onAddToBasket
     // instead of firing to the backend. The ticket stays open after
@@ -224,7 +241,7 @@
     // the operator's lot steppers / side flips — so its own common-
     // action Submit button label and disabled state would otherwise go
     // stale the moment the operator touches the ticket after opening it.
-    onTicketStateChange = /** @type {((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean}) => void) | null} */ (null),
+    onTicketStateChange = /** @type {((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, summary?: string}) => void) | null} */ (null),
     // When true, the in-ticket per-account funds line is suppressed.
     // The order modal sets this so the funds row only renders once in
     // the common action footer (visible on every tab).
@@ -662,10 +679,7 @@
   // on NFO; CRUDEOIL only on MCX) and dual-listed equities offer
   // both (RELIANCE / IFCI on NSE + BSE).
   const _kindExchangeFallback = $derived.by(() => {
-    if (isEquity) return ['NSE', 'BSE'];
-    if (kind === 'CE' || kind === 'PE') return ['NFO', 'BFO'];
-    if (kind === 'FUT') return ['NFO', 'BFO', 'MCX', 'CDS'];
-    return ['NSE', 'BSE', 'NFO', 'BFO', 'MCX', 'CDS'];
+    return kindExchangeFallback(isEquity, kind);
   });
   const exchangeOptions = $derived.by(() => {
     // Cache-version dependency (D2-class fix, 2026-10) — listExchangesForSymbol
@@ -915,7 +929,14 @@
     // 2026-10 "limit price required" incident: switching strikes left
     // `_lastQuote` holding the old strike's bid/ask, so submit fired
     // before the new strike's depth had actually arrived).
-    untrack(() => { _lastQuote = null; });
+    untrack(() => {
+      _lastQuote = null;
+      _depthPolledSym = '';
+      // P1-4: a limit/trigger typed or seeded for the PREVIOUS contract must
+      // never carry onto the new one; product re-defaults for the new kind.
+      _price = ''; _trigger = ''; _priceTouched = false;
+      _product = productVal;
+    });
     if (currentQty) return;
     untrack(() => { _lots = 1; _lotsTouched = false; });
   });
@@ -1373,7 +1394,11 @@
         : ((marketable && marketable > 0) ? marketable : null);
     if (pick && pick > 0) _price = String(_formatTick(_roundToTick(pick)));
   }
-  function onDepthQuote(/** @type {any} */ q) {
+  // Symbol OrderDepth last SUCCESSFULLY polled — an independent source for the
+  // submit guard (P1-5). Cleared on every resolved-symbol change.
+  let _depthPolledSym = '';
+  function onDepthQuote(/** @type {any} */ q, /** @type {string} */ polledSym = '') {
+    if (q && polledSym) _depthPolledSym = String(polledSym).toUpperCase();
     _lastQuote = q ? {
       bid: q.bid ?? null,
       ask: q.ask ?? null,
@@ -1938,6 +1963,26 @@
    * @param {string} actionProp
    * @returns {string | null}
    */
+  // Lot size from the instruments ROW of the symbol actually being ordered —
+  // never from a host prop. Re-read when the cache (re)builds.
+  const _rowInst = $derived.by(() => {
+    /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
+    $instrumentsCacheVersion;
+    const s = String(_resolvedSymbol || symbol || '').toUpperCase();
+    return s ? getInstrument(s) : null;
+  });
+  const _rowLotSize = $derived(Number(_rowInst?.ls) || 0);
+  const _rowInstType = $derived(String(_rowInst?.t || ''));
+  /** F&O/commodity orders send LOTS; block unless the lot size is resolved from the row. */
+  function _validateFoLotResolved() {
+    const r = resolveRequestQty({
+      symbol: String(_resolvedSymbol || symbol || ''),
+      exchange: _resolvedExchange || exchange, instrumentType: _rowInstType,
+      instrumentLs: _rowLotSize, lotSize: _lotSize, lots: _lots, qty: _qty,
+    });
+    return r.ok ? null : r.error;
+  }
+
   function _validateLotSizeResolved(sym, resolvedLotSize, actionProp) {
     if (actionProp !== 'close') return null;
     const up = String(sym || '').toUpperCase();
@@ -2020,6 +2065,8 @@
   const validationErr = $derived.by(() =>
     _validateQtyLots(Number(_qty), Number(_lots), _lotSize, symbol) ??
     _validateLotSizeResolved(_resolvedSymbol || symbol, _lotSize, action) ??
+    (virtualRoot ? 'Contract not resolved — pick a future or option' : null) ??
+    _validateFoLotResolved() ??
     // Skipped while Draft mode is on (operator: a draft order "does not
     // need market to be open ... it just needs to set entry price as
     // ltp") — a draft never places a broker order, so a limit/trigger
@@ -2078,6 +2125,10 @@
       // raw `currentQty` prop — that prop is the exact one this whole fix
       // exists to stop trusting blindly.
       currentQty: _effCurrentQty,
+      summary: formatSubmitSummary({
+        side: _side, symbol: _resolvedSymbol || symbol, lots: _lots, qty: Number(_qty) || 0,
+        isFO: isFoInstrument({ symbol: String(_resolvedSymbol || symbol || ''), exchange: _resolvedExchange || exchange, instrumentType: _rowInstType }),
+      }),
     });
   });
 
@@ -2093,7 +2144,7 @@
   function _basketPayload() {
     return {
       side:       _side,
-      sym:        symbol,
+      sym:        _resolvedSymbol || symbol,
       exchange:   _exchange || _resolvedExchange || exchange || 'NFO',
       account:    _account,
       lots:       Math.max(1, Number(_lots) || 1),
@@ -2136,10 +2187,27 @@
     _lastBasketTrigger = triggerBasket;
   });
 
+  // Defence in depth: the symbol that will be sent must equal what the host
+  // displays. Refuse loudly instead of ordering a different instrument.
+  function _symbolAgreesWithHost() {
+    const r = checkIndependentSources({
+      payloadSymbol: String(_resolvedSymbol || symbol || ''),
+      explicitPick: expectSymbol,
+      pickerSymbol,
+      depthSymbol: _depthPolledSym,
+      rootOf: (/** @type {string} */ s) => getInstrument(s)?.u,
+    });
+    if (r.ok) return true;
+    submitErr = 'Symbol changed — reselect and retry';
+    toast.error(r.reason || 'Symbol mismatch', { timeoutMs: 6000 });
+    return false;
+  }
+
   function addToBasket() {
     if (!onAddToBasket) return;
     _submitTried = true;
     if (validationErr) return;
+    if (!_symbolAgreesWithHost()) return;
     onAddToBasket(_basketPayload());
     // Operator: "when i press +basket in order ticket, the modal is
     // disappearing which is not correct. it should behave like
@@ -2542,6 +2610,7 @@
       return;
     }
     if (validationErr) return;
+    if (!_symbolAgreesWithHost()) return;
 
     // ── action='modify' branch ─────────────────────────────────
     // Modifying an existing working order — bypass the place/ticket
@@ -2642,6 +2711,8 @@
           resolvedExchange: _resolvedExchange || '',
           lots: _lots,
           lotSize: _lotSize,
+          instrumentLs: _rowLotSize,
+          instrumentType: _rowInstType,
           // `_effCurrentQty` (2026-11 audit fix) — feeds
           // `buildPlacePayload`'s `intent: classifyIntent(ctx.currentQty,
           // ctx.side)`. The backend independently re-verifies a claimed
@@ -3013,7 +3084,7 @@
                 value={String(_pickedStrike)}
                 onValueChange={(v) => { _pickedStrike = Number(v); }}
                 ariaLabel="Strike"
-                options={_strikeChoices.map(k => ({ value: String(k), label: String(k) }))} />
+                options={_strikeChoices.map(k => ({ value: String(k), label: fmtStrike(k) }))} />
             {:else}
               <span class="ot-sym-chip">—</span>
             {/if}

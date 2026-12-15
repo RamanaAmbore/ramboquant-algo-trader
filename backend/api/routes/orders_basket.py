@@ -413,6 +413,27 @@ def _bk_resolve_effective_mode(
     return resolved
 
 
+def _bk_log_request(data, request) -> None:
+    """ONE INFO line per POST /basket (masked accounts, compact legs)."""
+    try:
+        from backend.api.routes.orders_helpers import _request_id_of
+        from backend.shared.helpers.utils import mask_account
+        parts = []
+        for g in data.groups:
+            acct = mask_account(str(g.account or ""))
+            for lg in g.legs:
+                parts.append(
+                    f"{acct}:{lg.exchange}:{lg.tradingsymbol}:"
+                    f"{lg.transaction_type}:q={lg.quantity}:{lg.order_type}:"
+                    f"{lg.product}:p={lg.price}:exp_lot={lg.expect_lot_size}:"
+                    f"disp={lg.display_symbol}")
+        logger.info("[ORDER-REQ] basket req_id=%s mode=%s legs=%d [%s]",
+                    _request_id_of(request), data.mode, len(parts),
+                    " | ".join(parts))
+    except Exception:
+        pass
+
+
 async def basket_order_handler(
     data: BasketOrderRequest,
     request: Request,
@@ -455,6 +476,7 @@ async def basket_order_handler(
     if getattr(request.state, "is_demo", False):
         raise HTTPException(status_code=403,
             detail="Demo: basket orders require sign-in.")
+    _bk_log_request(data, request)
     await _bk_validate_strategy_scope(data, request)
     await _bk_validate_account_scope(data, request)
     # Role gating is now enforced at the route layer by
@@ -556,6 +578,32 @@ async def basket_order_handler(
                     _lot = int(await _ls_lookup(exch, sym) or 0)
                 except Exception:
                     _lot = 0
+                from backend.brokers.adapters.kite import instrument_listing_status as _bk_listing
+                try:
+                    _bk_status = await _bk_listing(exch, sym)
+                except Exception:
+                    _bk_status = "unknown"
+                if _bk_status == "unlisted":
+                    logger.error(
+                        "[FO-LOT-GUARD] basket leg rejected: unknown instrument "
+                        "%s:%s (index loaded)", exch, sym)
+                    leg_results.append(BasketLegResult(
+                        leg_index=i, order_id=None, status="error",
+                        error=f"unknown instrument {exch}:{sym}",
+                    ))
+                    continue
+                _bk_expect = getattr(leg, "expect_lot_size", None)
+                if _bk_expect is not None and _lot > 0 and int(_bk_expect) != _lot:
+                    logger.error(
+                        "[FO-LOT-GUARD] basket leg rejected: expect_lot_size "
+                        "mismatch %s:%s client=%s server=%s",
+                        exch, sym, _bk_expect, _lot)
+                    leg_results.append(BasketLegResult(
+                        leg_index=i, order_id=None, status="error",
+                        error=(f"lot size mismatch for {exch}:{sym}: client expects "
+                               f"{_bk_expect}, server resolved {_lot}"),
+                    ))
+                    continue
                 if _lot <= 0:
                     logger.error(
                         "[FO-LOT-GUARD] basket leg rejected: acct=%s sym=%s "

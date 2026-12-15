@@ -150,14 +150,40 @@ class TestExchangeSpecRow:
         assert spec.is_commodity is is_commodity
 
 
-class TestNoCountryFieldYet:
-    """Sprint 3 of the backlog, explicitly out of scope for this round."""
+class TestCountryCurrencyFields:
+    """Sprint 3: country + currency are independent per-exchange fields."""
 
-    def test_exchange_spec_has_no_country_field(self):
+    def test_spec_fields(self):
         import dataclasses
-        field_names = {f.name for f in dataclasses.fields(ExchangeSpec)}
-        assert "country" not in field_names
-        assert field_names == {"code", "segment", "is_fo", "is_commodity"}
+        names = {f.name for f in dataclasses.fields(ExchangeSpec)}
+        assert names == {"code", "segment", "is_fo", "is_commodity", "country", "currency"}
+
+    def test_every_exchange_is_in_inr_today(self):
+        from backend.shared.exchanges import country_for_exchange, currency_for_exchange
+        for code in _EXPECTED_ALL:
+            assert EXCHANGES[code].country == "IN"
+            assert EXCHANGES[code].currency == "INR"
+            assert country_for_exchange(code) == "IN"
+            assert currency_for_exchange(code) == "INR"
+
+    def test_countries_derived_deduped(self):
+        from backend.shared.exchanges import COUNTRIES
+        assert COUNTRIES == ("IN",)
+
+    def test_lookup_case_insensitive_and_unknown_none(self):
+        from backend.shared.exchanges import country_for_exchange, currency_for_exchange
+        assert country_for_exchange("mcx") == "IN"
+        assert currency_for_exchange(" nse ") == "INR"
+        for bad in ("XYZ", "", None):
+            assert country_for_exchange(bad) is None
+            assert currency_for_exchange(bad) is None
+
+    def test_exchanges_for_country(self):
+        from backend.shared.exchanges import ALL_EXCHANGES, exchanges_for_country
+        assert exchanges_for_country("IN") == ALL_EXCHANGES
+        assert exchanges_for_country("in") == ALL_EXCHANGES
+        assert exchanges_for_country("XX") == ()
+        assert exchanges_for_country("") == ()
 
 
 class TestConsumerWiring:

@@ -6153,7 +6153,7 @@ async def _task_daily_snapshot() -> None:
 
 async def _task_instruments() -> None:
     """Warm the Kite instrument cache once at startup and daily at 08:00 IST."""
-    from backend.api.routes.instruments import _fetch_instruments
+    from backend.api.routes.instruments import _fetch_instruments, CHAIN_EXCHANGES as _CHAIN_EXCH
     from backend.api.cache import _store
     import time as _time
 
@@ -6164,7 +6164,7 @@ async def _task_instruments() -> None:
             logger.info(f"Background: instruments cache warmed ({result.count} rows)")
             # Rebuild chain expiries index from the fresh dump (free filter — no broker call).
             from backend.api.routes.instruments import _build_expiries_index, InstrumentsResponse as _IR
-            _chain_items = [i for i in result.items if i.e in {"NFO", "MCX"}]
+            _chain_items = [i for i in result.items if i.e in _CHAIN_EXCH]
             if _chain_items:
                 _store["instruments_chain"] = (_time.monotonic() + 86400,
                     _IR(cycle_date=result.cycle_date, count=len(_chain_items), items=_chain_items))
@@ -6211,14 +6211,14 @@ async def _task_chain_instruments() -> None:
     tasks must park, not return (returning triggers _supervised tight loop).
     """
     from backend.api.cache import _store
-    from backend.api.routes.instruments import _fetch_chain_instruments
+    from backend.api.routes.instruments import _fetch_chain_instruments, CHAIN_EXCHANGES as _CHAIN_EXCH
 
     async def _warm():
         from backend.api.routes.instruments import _build_expiries_index, InstrumentsResponse as _IR
         # Fast path: build from existing full instruments cache — no broker call.
         _full = _cache_peek_chain("instruments")
         if _full is not None:
-            _chain_items = [i for i in _full.items if i.e in {"NFO", "MCX"}]
+            _chain_items = [i for i in _full.items if i.e in _CHAIN_EXCH]
             logger.info("[bg-chain-instruments] instruments cache has %d total rows, %d NFO+MCX", len(_full.items), len(_chain_items))
             if _chain_items:
                 _store["instruments_chain"] = (_time.monotonic() + 86400,

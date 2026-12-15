@@ -153,6 +153,17 @@ def _maybe_log_ltp_gap(raw: pd.DataFrame, idx, sym_s: str, current: float) -> No
         _log_ltp_gap_throttled(sym_s, "policy_no_ticker", _close_f)
 
 
+def _row_exchange(raw: pd.DataFrame, idx) -> Optional[str]:
+    """The row's own exchange (positions/holdings carry an `exchange`
+    column) or None; scopes the LKG cache so MCX and NCO listings of one
+    tradingsymbol never share an entry."""
+    if 'exchange' not in raw.columns:
+        return None
+    ex = raw.at[idx, 'exchange']
+    ex_s = str(ex).strip().upper() if ex is not None else ""
+    return ex_s if ex_s and ex_s not in ("NAN", "NONE") else None
+
+
 def _apply_row_decision(
     raw: pd.DataFrame, idx, sym_s: str, current: float, decision: Decision,
     result: PatchResult,
@@ -167,7 +178,7 @@ def _apply_row_decision(
     if not decision.consider_cache:
         return
 
-    cached = get_last_good_ltp(sym_s)
+    cached = get_last_good_ltp(sym_s, exchange=_row_exchange(raw, idx))
     if cached is not None and cached > 0:
         raw.at[idx, 'last_price'] = float(cached)
         result.patched_idx.append(idx)
@@ -215,7 +226,7 @@ def apply_ltp_patch(raw: pd.DataFrame, policy: PolicyFn) -> Optional[PatchResult
         tick_ltp = _ticker.get_ltp_by_sym(sym_s)
         # Keep LKG cache warm independent of policy outcome.
         if tick_ltp is not None and tick_ltp > 0:
-            record_good_ltp(sym_s, tick_ltp)
+            record_good_ltp(sym_s, tick_ltp, exchange=_row_exchange(raw, idx))
         else:
             _maybe_log_ltp_gap(raw, idx, sym_s, current)
 

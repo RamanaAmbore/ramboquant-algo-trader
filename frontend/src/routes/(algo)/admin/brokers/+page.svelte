@@ -33,13 +33,14 @@
   } from '$lib/api';
   import StaleBanner    from '$lib/StaleBanner.svelte';
   import Select         from '$lib/Select.svelte';
+  import CountrySelect  from '$lib/CountrySelect.svelte';
   import ConfirmModal   from '$lib/ConfirmModal.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import { onMount } from 'svelte';
 
-  /** @type {Array<{id:number,account:string,broker_id:string,api_key:string,
+  /** @type {Array<{id:number,account:string,broker_id:string,country?:string,api_key:string,
    *   source_ip:string|null,is_active:boolean,historical_data_enabled:boolean,
    *   notes:string|null,created_at:string,updated_at:string,loaded:boolean,
    *   poll_priority:string,auto_downgrade_enabled:boolean,
@@ -232,7 +233,7 @@
   // visually indistinguishable from an edit of the wrong row.
   const isEditing = $derived(editing !== '' && editing !== NEW_SENTINEL);
   let form    = $state({
-    account: '', broker_id: 'zerodha_kite',
+    account: '', broker_id: 'zerodha_kite', country: 'IN',
     // Plaintext fields (returned by the API in clear)
     api_key: '', client_id: '',
     // Secret fields — sent only when non-empty on Edit ("leave unchanged"
@@ -270,7 +271,7 @@
     // code; for Edit, callers pass the row's actual account code.
     const accountInput = (acct === NEW_SENTINEL) ? '' : acct;
     form = {
-      account: accountInput, broker_id: 'zerodha_kite',
+      account: accountInput, broker_id: 'zerodha_kite', country: 'IN',
       api_key: '', client_id: '',
       api_secret: '', password: '', totp_function: '', totp_token: '',
       access_token: '',
@@ -288,6 +289,7 @@
     form = {
       account:    row.account,
       broker_id:  normaliseBrokerId(row.broker_id),
+      country:    row.country || 'IN',
       api_key:    row.api_key || '',
       client_id:  row.client_id || '',
       // Secret fields stay blank — backend treats blank as
@@ -363,6 +365,7 @@
   function _buildEditPayload(parsedExtra, fields) {
     const payload = /** @type {Record<string,any>} */ ({
       broker_id: form.broker_id,
+      country: form.country || 'IN',
       api_key: form.api_key,
       client_id: form.client_id || '',
       source_ip: form.source_ip,
@@ -390,6 +393,7 @@
     return {
       account:     form.account,
       broker_id:   form.broker_id,
+      country:     form.country || 'IN',
       api_key:     form.api_key || '',
       api_secret:  form.api_secret || '',
       password:    form.password || '',
@@ -653,6 +657,7 @@
         <tr>
           <th>Account</th>
           <th>Broker</th>
+          <th>Country</th>
           <th>API key</th>
           <th>Source IP</th>
           <th>Status</th>
@@ -668,6 +673,7 @@
           <tr class:row-inactive={!row.is_active}>
             <td class="font-mono">{row.account}</td>
             <td>{BROKER_OPTIONS.find(o => o.value === normaliseBrokerId(row.broker_id))?.label ?? row.broker_id}</td>
+            <td class="font-mono" data-testid="broker-country-cell">{row.country || 'IN'}</td>
             <td class="font-mono mono-trunc" title={row.api_key}>{row.api_key || '—'}</td>
             <td class="font-mono mono-trunc" title={row.source_ip}>{row.source_ip || '—'}</td>
             <td>
@@ -796,6 +802,12 @@
         <Select id="bf-broker" ariaLabel="Broker"
                 bind:value={form.broker_id}
                 options={BROKER_OPTIONS} />
+      </div>
+      <div class="bf-field">
+        <span class="field-label">Country</span>
+        <CountrySelect value={form.country || 'IN'}
+                       onValueChange={(v) => (form.country = v)}
+                       ariaLabel="Broker account country" />
       </div>
       <!-- Credential fields — driven by CREDENTIAL_SCHEMA so each broker
            renders exactly the fields it needs. Kite gets 4 (api_key +

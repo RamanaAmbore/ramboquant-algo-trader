@@ -59,7 +59,9 @@ test.describe('SymbolPanel.svelte — exchange filter sourced from exchanges.jso
   test.beforeAll(() => { panelSrc = readFileSync(SYMBOL_PANEL_PATH, 'utf-8'); });
 
   test('imports the generated registry and no longer hardcodes the stale 5-exchange list', () => {
-    expect(panelSrc).toMatch(/import\s+exchangeRegistry\s+from\s+'\$lib\/generated\/exchanges\.json'/);
+    // Country-scope rework: the registry is read via countryMath.js
+    // (which imports exchanges.json), not imported in SymbolPanel directly.
+    expect(panelSrc).toMatch(/exchangesForCountry[\s\S]{0,80}\$lib\/data\/countryMath\.js/);
     // The old literal options block (All, NSE, BSE, NFO, MCX, NCO — no
     // BFO/CDS/BCD) must be gone.
     expect(panelSrc).not.toMatch(/\{\s*value:\s*'NSE',\s*label:\s*'NSE'\s*\}[\s\S]{0,40}\{\s*value:\s*'BSE'/);
@@ -70,7 +72,7 @@ test.describe('SymbolPanel.svelte — exchange filter sourced from exchanges.jso
     expect(idx, '.oes-exch-filter not found').toBeGreaterThan(-1);
     const block = panelSrc.slice(idx, idx + 600);
     expect(block).toMatch(/value:\s*'ALL'/);
-    expect(block).toMatch(/exchangeRegistry\.all_exchanges\.map/);
+    expect(block).toMatch(/_scopedExchanges\.map/);
   });
 
   test('live: exchange filter dropdown shows "All" plus all 8 registered exchanges', async ({ page }) => {

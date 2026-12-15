@@ -197,6 +197,22 @@ def _reset_quote_batch_cache():
 
 
 @pytest.fixture(autouse=True)
+def _reset_kite_known_instruments():
+    """`kite._KNOWN_INSTRUMENTS/_KNOWN_EXCHANGES` back the server-side
+    "unknown instrument" gate (2026-12-15). They are process-global and never
+    shrink in production, so tests that rebuild the lot index would otherwise
+    leak a "loaded" index into unrelated order-route tests that patch only
+    `get_lot_size` (which would then see an unlisted symbol -> 400)."""
+    try:
+        from backend.brokers.adapters import kite as _k
+        _k._KNOWN_INSTRUMENTS.clear()
+        _k._KNOWN_EXCHANGES.clear()
+    except Exception:
+        pass
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_mcx_instrument_indexes():
     """`derivatives._instrument_index()` / `_mcx_futures_by_root_index()`
     (2026-11-28, the MCX option→future resolver unification) cache by

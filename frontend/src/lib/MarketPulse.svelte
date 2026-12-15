@@ -102,6 +102,10 @@
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import MultiSelect from '$lib/MultiSelect.svelte';
   import AccountMultiSelect from '$lib/AccountMultiSelect.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { accountCountry, filterAccountsByCountry, COUNTRY_ALL } from '$lib/data/countryMath.js';
+  import { accountsListStore } from '$lib/data/accounts.js';
   import Select      from '$lib/Select.svelte';
   import { openActivityModal } from '$lib/stores';
   import ChartModal from '$lib/ChartModal.svelte';
@@ -668,19 +672,45 @@
   // that returned a fresh arrow without touching the state inside
   // the derivation body never re-derived (capture trap); the same
   // pattern below for both cards.
+  let availableAccounts = $state(/** @type {string[]} */ ([]));
+  // Country scope (display-level only; portfolioStore aggregates untouched).
+  // `_inCountry(acct)` is true for every account when the scope is ALL or
+  // every known account is in-scope (the default IN case => no-op).
+  const _inCountry = $derived.by(() => {
+    const sel = countryScope.selected;
+    const list = $accountsListStore;
+    if (sel === COUNTRY_ALL) return (/** @type {any} */ _a) => true;
+    return (/** @type {any} */ acct) => accountCountry(String(acct || ''), list) === sel;
+  });
+  // True when the country scope actually hides at least one known account
+  // (drives TOTAL-row synthesis exactly like an account-picker selection).
+  const _countryNarrowed = $derived(
+    countryScope.selected !== COUNTRY_ALL && availableAccounts.some((a) => !_inCountry(a)));
+  const _pickerAccounts = $derived(
+    filterAccountsByCountry(availableAccounts, countryScope.selected, $accountsListStore));
+  // Effective account set (string key, primitive-stable so tick-time colDef
+  // derivations don't rebuild when availableAccounts is re-assigned).
+  const _effPosKey = $derived.by(() => {
+    if (positionsAccounts.length === 0 && !_countryNarrowed) return '';
+    const base = positionsAccounts.length ? positionsAccounts : availableAccounts;
+    const eff = base.filter((a) => _inCountry(a)).map(String);
+    return eff.length ? eff.join('|') : '-';
+  });
   const _includesPosAcct = $derived.by(() => {
     const allow = positionsAccounts.length === 0
       ? null
       : new Set(positionsAccounts.map(String));
+    const inC = _inCountry;
     return (/** @type {any} */ acct) =>
-      allow === null || allow.has(String(acct || ''));
+      inC(acct) && (allow === null || allow.has(String(acct || '')));
   });
   const _includesHoldAcct = $derived.by(() => {
     const allow = holdingsAccounts.length === 0
       ? null
       : new Set(holdingsAccounts.map(String));
+    const inC = _inCountry;
     return (/** @type {any} */ acct) =>
-      allow === null || allow.has(String(acct || ''));
+      inC(acct) && (allow === null || allow.has(String(acct || '')));
   });
   // 2026-09-27 audit fix: Exp P&L / Extrinsic per symbol, summed ONLY
   // over the accounts currently in the positions filter (or every
@@ -769,7 +799,6 @@
     ]);
     return (/** @type {any} */ acct) => allow.has(String(acct || ''));
   });
-  let availableAccounts = $state(/** @type {string[]} */ ([]));
   // Canonical account display order — sorted union of broker accounts.
   let _mpOrderMap = $state(/** @type {Record<string,number>} */ ({}));
   const _unsubMpOrder = accountDisplayOrder.subscribe(m => { _mpOrderMap = m; });
@@ -2640,7 +2669,7 @@
   // now-superseded figure.
   const positionsSummaryData = $derived.by(() => {
     if (!showSummary || !selectedSources.includes('positions')) return [];
-    const filterActive = positionsAccounts && positionsAccounts.length > 0;
+    const filterActive = (positionsAccounts && positionsAccounts.length > 0) || _countryNarrowed;
     return positionsSummary
       .filter(r => {
         if (!r?.account) return false;
@@ -2700,7 +2729,7 @@
   // and arrives already correct; no backstop override is needed or applicable.
   const holdingsSummaryData = $derived.by(() => {
     if (!showSummary || !selectedSources.includes('holdings')) return [];
-    const filterActive = holdingsAccounts && holdingsAccounts.length > 0;
+    const filterActive = (holdingsAccounts && holdingsAccounts.length > 0) || _countryNarrowed;
     return holdingsSummary
       .filter(r => {
         if (!r?.account) return false;
@@ -2765,7 +2794,7 @@
     positionsSummaryData.filter(r => !isTotalRow(r) && _includesPosAcct(r.account))
   );
   const positionsSummaryTotal = $derived.by(() => {
-    const filterActive = positionsAccounts && positionsAccounts.length > 0;
+    const filterActive = (positionsAccounts && positionsAccounts.length > 0) || _countryNarrowed;
     // Backend TOTAL when no filter; synthesised TOTAL across the
     // filtered body when filter is active. Operator always sees a
     // TOTAL row pinned at the bottom.
@@ -2778,7 +2807,7 @@
     holdingsSummaryData.filter(r => !isTotalRow(r) && _includesHoldAcct(r.account))
   );
   const holdingsSummaryTotal = $derived.by(() => {
-    const filterActive = holdingsAccounts && holdingsAccounts.length > 0;
+    const filterActive = (holdingsAccounts && holdingsAccounts.length > 0) || _countryNarrowed;
     return filterActive
       ? [_synthesiseTotalRow(holdingsSummaryBody)]
       : holdingsSummaryData.filter(isTotalRow);
@@ -3161,7 +3190,7 @@
   // `positions_refreshed` fires (clearAllProvisional) or after 60 s
   // (per-symbol clearFill safety fallback).
   const scopedPositions = $derived.by(() => {
-    const real = (positionsAccounts.length === 0
+    const real = (positionsAccounts.length === 0 && !_countryNarrowed
       ? positions
       : positions.filter(r => _includesPosAcct(r.account))
     ).filter(r => _matchStrategySym(r.tradingsymbol || r.symbol || ''));
@@ -3177,7 +3206,7 @@
     return provRows.length === 0 ? real : [...real, ...provRows];
   });
   const scopedHoldings = $derived(
-    (holdingsAccounts.length === 0
+    (holdingsAccounts.length === 0 && !_countryNarrowed
       ? holdings
       : holdings.filter(r => _includesHoldAcct(r.account))
     ).filter(r => _matchStrategySym(r.tradingsymbol || r.symbol || ''))
@@ -3971,7 +4000,7 @@
           // (firm-wide) regardless of the operator's account filter —
           // disagreed with the account-filtered rows above it.
           if (p.node?.rowPinned && p.data?._majorGroup === 'positions')
-            return positionsDayPnlStore.filteredTotal(positionsAccounts) ?? p.data?.day_pnl;
+            return positionsDayPnlStore.filteredTotal(_effPosKey ? _effPosKey.split('|') : []) ?? p.data?.day_pnl;
           if (p.node?.rowPinned) return p.data?.day_pnl;
           // 2026-09-27 audit fix: this used to prefer
           // positionsDerivedStore.get(sym).day_pnl — a per-SYMBOL
@@ -5172,9 +5201,10 @@
               {#if accountPicker && availableAccounts.length > 0}
                 <span class="mp-head-sep" aria-hidden="true"></span>
                 <div class="mp-head-acct">
-                  <AccountMultiSelect bind:value={positionsAccounts}
-                    options={availableAccounts.map(a => ({ value: a, label: a }))}
-                    ariaLabel="Filter Positions by broker account" />
+                  <CountrySelect />
+                  <div class="mp-head-acct-ms"><AccountMultiSelect bind:value={positionsAccounts}
+                    options={_pickerAccounts.map(a => ({ value: a, label: a }))}
+                    ariaLabel="Filter Positions by broker account" /></div>
                 </div>
               {/if}
             {/snippet}
@@ -5219,9 +5249,10 @@
               {#if accountPicker && availableAccounts.length > 0}
                 <span class="mp-head-sep" aria-hidden="true"></span>
                 <div class="mp-head-acct">
-                  <AccountMultiSelect bind:value={holdingsAccounts}
-                    options={availableAccounts.map(a => ({ value: a, label: a }))}
-                    ariaLabel="Filter Holdings by broker account" />
+                  <CountrySelect />
+                  <div class="mp-head-acct-ms"><AccountMultiSelect bind:value={holdingsAccounts}
+                    options={_pickerAccounts.map(a => ({ value: a, label: a }))}
+                    ariaLabel="Filter Holdings by broker account" /></div>
                 </div>
               {/if}
             {/snippet}
@@ -6403,6 +6434,13 @@
     margin: var(--sep-margin);
   }
   .mp-head-acct {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .mp-head-acct-ms {
     flex: 0 0 auto;
     width: 7rem;
     min-width: 0;

@@ -2,6 +2,16 @@ import { writable } from 'svelte/store';
 import { _setExpiryLookup } from './decomposeSymbol.js';
 import { seedRootMapFromInstruments, getVirtualRoots } from './rootOf.js';
 import { isMcxFutureStillCurrent } from '../dateFormat.js';
+import exchangeRegistry from '$lib/generated/exchanges.json';
+
+// Default-exchange priority (lower wins) — mirrors backend EXCHANGE_PRIORITY,
+// which is the registry's own all_exchanges order. Unknown exchanges rank last.
+const _EXCH_RANK = new Map(exchangeRegistry.all_exchanges.map((c, i) => [c, i]));
+function _exchRank(e) {
+  const r = _EXCH_RANK.get(String(e || '').toUpperCase());
+  return r === undefined ? _EXCH_RANK.size : r;
+}
+const _DERIV_TYPES = new Set(['CE', 'PE', 'FUT']);
 
 /**
  * Reactive signal bumped once each time `_buildIndexes` finishes — i.e.
@@ -135,6 +145,7 @@ export function _buildIndexes(items) {
   const exchangesBySymbol = new Map();
   const underlyings      = new Set();
   const byUnderlyingType = new Map();
+  const famRank          = new Map(); // `${u}|${t}` -> best exchange rank
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -175,6 +186,20 @@ export function _buildIndexes(items) {
     if (underlying) {
       underlyings.add(underlying);
       const key = `${underlying}|${it.t}`;
+      if (_DERIV_TYPES.has(it.t) && it.e) {
+        // One exchange per underlying|type family (2026-12-15 fix): MCX and
+        // NCO share GOLD/GOLDM roots; mixing them surfaced NCO-only expiries
+        // and strikes (no chain data, raw lot size 1) to chain/order
+        // pickers. The best-priority exchange wins regardless of feed order.
+        const rank = _exchRank(it.e);
+        const cur = famRank.get(key);
+        if (cur === undefined || rank < cur) {
+          famRank.set(key, rank);
+          byUnderlyingType.set(key, [it]);
+          continue;
+        }
+        if (rank > cur) continue;
+      }
       if (!byUnderlyingType.has(key)) byUnderlyingType.set(key, []);
       byUnderlyingType.get(key).push(it);
     }

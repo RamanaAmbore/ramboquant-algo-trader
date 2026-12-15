@@ -14,6 +14,8 @@
 //   6. nextTriggerState    — D4: atomic counter-prop dispatch guard
 //   7. formatSubmitLabel   — R7: pre-submit button label (pending action)
 
+import { resolveRequestQty } from './lotQty.js';
+
 /**
  * Determine order intent ('close' | 'open') based on the operator's
  * existing position and the direction of the new order.
@@ -269,6 +271,8 @@ export function buildOnSubmitPayload(ctx) {
  *   qty:                        number|string,
  *   lots:                       number,
  *   lotSize:                    number,
+ *   instrumentLs?:              number|null,  // lot size from the instruments ROW
+ *   instrumentType?:            string,
  *   currentQty:                 number,
  *   product:                    string,
  *   type:                       string,
@@ -288,13 +292,18 @@ export function buildOnSubmitPayload(ctx) {
  * @returns {object}
  */
 export function buildPlacePayload(ctx) {
-  // F&O send LOTS; equity sends raw shares (Qty). lotSize > 1 marks
-  // an F&O contract with a real lot convention. lotSize == 1 (equity)
-  // and lotSize == 0 (cash equity) both fall through to raw qty.
-  const isFO = Number(ctx.lotSize) > 1;
-  const requestQty = isFO
-    ? Math.max(1, Number(ctx.lots) || 1)
-    : Number(ctx.qty);
+  // F&O send LOTS, and lots come ONLY from the resolved instrument row's
+  // lot size (lotQty.js) — an unresolved lot size THROWS rather than falling
+  // back to sending contracts in a field the server reads as lots.
+  const rq = resolveRequestQty({
+    symbol: ctx.resolvedSymbol || ctx.symbol,
+    exchange: ctx.exchange || ctx.resolvedExchange,
+    instrumentType: ctx.instrumentType,
+    instrumentLs: ctx.instrumentLs,
+    lotSize: ctx.lotSize, lots: ctx.lots, qty: ctx.qty,
+  });
+  if (!rq.ok) throw new Error(rq.error);
+  const requestQty = rq.quantity;
   return {
     mode:             ctx.mode,
     side:             ctx.side,
@@ -302,6 +311,9 @@ export function buildPlacePayload(ctx) {
     exchange:         ctx.exchange || ctx.resolvedExchange || 'NFO',
     quantity:         requestQty,
     lot_size_hint:    ctx.lotSize > 0 ? Number(ctx.lotSize) : null,
+    // The lot size this client used to derive `quantity` — lets the server
+    // refuse a lots/contracts disagreement. Extra field is harmless.
+    expect_lot_size:  rq.isFO ? rq.lotSize : null,
     intent:           classifyIntent(ctx.currentQty, ctx.side),
     // Sprint 2b (docs/proposals/SPRINT2_LAYER_INTEGRATION.md §3/§4.4) —
     // this is OrderTicket.svelte's one and only placement call site
@@ -431,4 +443,23 @@ export function formatSubmitLabel(ctx) {
   // should be add/sell, close . buy as close/buy... the space dot
   // space should be a slash."
   return `${verb}/${ctx.side}`;
+}
+
+/**
+ * One-line confirm summary shown beside Submit: "SELL 2 lots GOLDM26DEC126000CE"
+ * (F&O) / "BUY 10 INFY" (equity). Operator-visible last line of defence — the
+ * contract, side and size actually about to be sent. Empty when side or
+ * symbol is unknown.
+ * @param {{side: 'BUY'|'SELL'|null, symbol: string|null, lots: number,
+ *          qty?: number, isFO: boolean}} c
+ * @returns {string}
+ */
+export function formatSubmitSummary(c) {
+  const sym = String(c.symbol || '').toUpperCase();
+  if (!c.side || !sym) return '';
+  if (c.isFO) {
+    const n = Math.max(1, Number(c.lots) || 1);
+    return `${c.side} ${n} lot${n === 1 ? '' : 's'} ${sym}`;
+  }
+  return `${c.side} ${Number(c.qty) || 0} ${sym}`;
 }

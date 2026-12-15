@@ -71,6 +71,7 @@
  */
 
 import { startOfTodayIST } from '$lib/dateFormat.js';
+import exchangeRegistry from '$lib/generated/exchanges.json';
 
 /**
  * Day-memoized session boundary (epoch-ms of 00:00 IST "today"). Cheap to
@@ -152,6 +153,41 @@ export const NUMERIC_FIELDS = new Set([
  * dedicated design pass, per the plan's own fallback guidance ("if it
  * needs its own design discussion, leave it").
  */
+// ── Cross-exchange write guard (2026-12-15) ────────────────────────────────
+// NCO shares tradingsymbols with MCX (GOLD27FEBFUT) but its quotes are dead.
+// symbolStore is keyed by bare tradingsymbol, so an NCO REST write could
+// stale-reclaim an MCX tick and the two exchanges flipped the price back and
+// forth. Rule: an incoming write whose `exchange` is LOWER priority (registry
+// order) than the stored entry's exchange, WITHIN THE SAME SEGMENT CLASS, is
+// dropped ENTIRELY by computeSymbolMerge (no field, no stamp changes).
+// Segment classes (backend/shared/exchanges.py): commodity {MCX,NCO},
+// {NFO,BFO}, {CDS,BCD}. Writes across classes (e.g. NSE vs MCX, which collide
+// on virtual-root names like SILVER/GOLD) and NSE/BSE cash dual-listings are
+// never demoted — they behave exactly as before the guard existed.
+const _EXCH_RANK = new Map(exchangeRegistry.all_exchanges.map((c, i) => [c, i]));
+const _GUARD_CLASSES = [
+  new Set(exchangeRegistry.commodity_exchanges),
+  new Set(['NFO', 'BFO']),
+  new Set(['CDS', 'BCD']),
+];
+
+/**
+ * @param {string | null | undefined} incoming
+ * @param {string | null | undefined} stored
+ * @returns {boolean} true when `incoming` is a lower-priority different exchange of the same segment class as `stored`
+ */
+export function isDemotedExchangeWrite(incoming, stored) {
+  if (!incoming || !stored) return false;
+  const a = String(incoming).toUpperCase();
+  const b = String(stored).toUpperCase();
+  if (a === b) return false;
+  if (!_GUARD_CLASSES.some((c) => c.has(a) && c.has(b))) return false; // cross-class / NSE-BSE: never block
+  const ra = _EXCH_RANK.get(a);
+  const rb = _EXCH_RANK.get(b);
+  if (ra === undefined || rb === undefined) return false;
+  return ra > rb;
+}
+
 export const META_FIELDS = new Set(['exchange']);
 
 /**
@@ -313,6 +349,10 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
   /** @type {Record<string, any>} */
   const next = prev ? { ...prev } : { ltp_ts: 0, snapshot_ts: 0, touched_at: 0 };
   let changed = false;
+  // Cross-exchange guard: a demoted write is dropped whole — no field, no stamp.
+  if (prev && isDemotedExchangeWrite(fields?.exchange, prev.exchange)) {
+    return { next, changed: false };
+  }
 
   for (const [k, raw] of Object.entries(fields || {})) {
     if (raw == null) continue;

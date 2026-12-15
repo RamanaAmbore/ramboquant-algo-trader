@@ -72,6 +72,9 @@
   import Select from '$lib/Select.svelte';
   import MultiSelect from '$lib/MultiSelect.svelte';
   import SymbolSearchInput from '$lib/SymbolSearchInput.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { exchangesForCountry, COUNTRY_ALL } from '$lib/data/countryMath.js';
   import OhlcvTooltip from '$lib/chart/OhlcvTooltip.svelte';
   import TickTooltip from '$lib/chart/TickTooltip.svelte';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
@@ -104,6 +107,13 @@
   // ── Demo gate — skip status polling on anonymous prod sessions ────
   const _algoStatus = getContext('algoStatus');
   const _isDemo = $derived(_algoStatus?.isDemo ?? false);
+
+  // Country scope — symbol search limited to the selected country's exchanges.
+  // The picker bar (and so this selector) renders only when the header is
+  // shown, so the SymbolPanel-embedded chart (compact, showHeader=false)
+  // never duplicates the panel's own selector.
+  const _countryExchanges = $derived(
+    countryScope.selected === COUNTRY_ALL ? undefined : exchangesForCountry(countryScope.selected));
 
   // ── Type filter for SymbolSearchInput ────────────────────────────
   // EQ = equities + indices; FUT = futures; OPT = CE+PE; ALL = no filter.
@@ -1836,8 +1846,11 @@
            NIFTY26JUNFUT, CRUDEOIL → CRUDEOILM26JUNFUT). Picking a pin
            routes through _onPickPin so the exchange hint is captured;
            typing falls through to the regular search path. -->
+      <div class="cw-country-wrap"><CountrySelect /></div>
+
       <SymbolSearchInput
         bind:value={symbol}
+        exchangeFilter={_countryExchanges}
         pins={_PIN_OPTS.map(o => o.label)}
         resolvePin={(label) => label}
         type={_symType}
@@ -2632,6 +2645,7 @@
     flex-shrink: 0;
   }
 
+  .cw-country-wrap { flex: 0 0 auto; width: 3.6rem; }
   .cw-type-wrap {
     /* Fixed width — sized to fit the widest label ("EQ · FUT · OPT")
        so the trigger doesn't reflow when the operator picks a

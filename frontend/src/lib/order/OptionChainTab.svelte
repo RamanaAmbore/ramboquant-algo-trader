@@ -36,6 +36,8 @@
   import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
   import { priceFmt } from '$lib/format';
+  import { fmtStrike } from '$lib/data/strikeFmt.js';
+  import { resolveRequestQty } from './lotQty.js';
 
   /** @type {{
    *   symbol?:         string,
@@ -48,7 +50,6 @@
    *   onUpdateLeg?:    (key: string, updater: (leg: any) => any) => void,
    *   onSubmitBasket?: () => void,
    *   onClearBasket?:  () => void,
-   *   onPlaceLeg?:     (props: any) => void,
    *   onAccountChange?: (account: string) => void,
    *   refreshKey?:     number,
    *   spreadMaxPctOverride?:     number | '',
@@ -73,10 +74,6 @@
     onUpdateLeg   = /** @type {((key: string, updater: (leg: any) => any) => void)|undefined} */ (undefined),
     onSubmitBasket = /** @type {(() => void)|undefined} */ (undefined),
     onClearBasket  = /** @type {(() => void)|undefined} */ (undefined),
-    // When Place mode is enabled, +/− route through this instead of
-    // staging into the basket — the shell flips to the Ticket tab
-    // pre-filled with the leg.
-    onPlaceLeg     = /** @type {((p: any) => void)|undefined} */ (undefined),
     // Pushed back to OrderEntryShell when the operator changes the
     // routable account from this tab — shell syncs the other tabs
     // (command / ticket) to the same value.
@@ -124,11 +121,6 @@
     // unbound mount (none exists today) behaves exactly as before.
     onExpiryChange = /** @type {((sel: {root: string, expiry: string}) => void)|undefined} */ (undefined),
   } = $props();
-
-  // "Place" mode toggle — default OFF (Basket mode). Off: +/− stage
-  // legs into the shared basket. On: +/− open the Ticket tab pre-
-  // filled with that leg for direct submit, same as Command's flow.
-  let _placeMode = $state(false);
 
   // HEDGE — Part A (order-entry-time auto-hedge, not an agent and not
   // the deleted Bracket/Template-GTT wing system — see
@@ -574,6 +566,18 @@
   // `.then()` callback that fires once per successful poll — there is no
   // effect dependency cycle to create.
   const _bidAskFlash = createTickFlash({ durationMs: 350 });
+  /** Flash/identity key for one chain cell: the contract symbol from the
+   *  chain-quotes response, else strike+side scoped to the browsed chain. */
+  function _flashId(/** @type {any} */ k, /** @type {string} */ side, /** @type {any} */ cell) {
+    return cell?.sym ? String(cell.sym) : `${chainUnderlying}|${chainExpiry}|${k}:${side}`;
+  }
+  /** Contract tradingsymbol of a chain cell — the response's own sym first,
+   *  findOption only when the response lacks it. */
+  function _cellSym(/** @type {number} */ k, /** @type {'CE'|'PE'} */ side, /** @type {any} */ cell) {
+    if (cell?.sym) return String(cell.sym);
+    if (!chainUnderlying || !chainExpiry) return '';
+    return String(findOption(chainUnderlying.toUpperCase(), side, k, chainExpiry)?.s || '');
+  }
   function _refreshChainQuotes() {
     if (!chainUnderlying || !chainExpiry) return;
     if (_pricesFetching) return;
@@ -591,8 +595,10 @@
       for (const row of (r?.rows || [])) {
         const [k, q] = parseChainQuoteRow(row, r?.exchange);
         map[k] = q;
-        if (q?.ce) { _bidAskFlash.update(`${k}:CE:bid`, q.ce.bid); _bidAskFlash.update(`${k}:CE:ask`, q.ce.ask); }
-        if (q?.pe) { _bidAskFlash.update(`${k}:PE:bid`, q.pe.bid); _bidAskFlash.update(`${k}:PE:ask`, q.pe.ask); }
+        // Flash keys carry the contract tradingsymbol so a refetch for a
+        // different expiry/underlying never inherits another contract's pulse.
+        if (q?.ce) { const id = _flashId(k, 'CE', q.ce); _bidAskFlash.update(`${id}:bid`, q.ce.bid); _bidAskFlash.update(`${id}:ask`, q.ce.ask); }
+        if (q?.pe) { const id = _flashId(k, 'PE', q.pe); _bidAskFlash.update(`${id}:bid`, q.pe.bid); _bidAskFlash.update(`${id}:ask`, q.pe.ask); }
       }
       chainQuotesMap = map;
     }).catch(() => {}).finally(() => { clearTimeout(_tout); _pricesFetching = false; });
@@ -741,7 +747,8 @@
   let _localBasket   = $state([]);
   // Effective basket — shell's if lifted, otherwise local.
   const chainBasket  = $derived(_externalBasket ? (basketLegs ?? []) : _localBasket);
-  // (strike, optType) -> staged leg, for the per-row lot-detail badge.
+  // tradingsymbol -> staged leg (keyed by contract, NOT strike:optType, so a
+  // leg staged for another expiry/underlying never badges this chain's row), for the per-row lot-detail badge.
   // Keyed off the fields addOptionToBasket already stamps onto each new
   // leg (strike/optType) — avoids re-resolving/parsing the tradingsymbol
   // per row just to find out "is this strike's CE/PE already staged".
@@ -749,7 +756,7 @@
     /** @type {Map<string, any>} */
     const map = new Map();
     for (const b of chainBasket) {
-      if (b.strike != null && b.optType) map.set(`${b.strike}:${b.optType}`, b);
+      if (b.strike != null && b.optType && b.sym) map.set(String(b.sym), b);
     }
     return map;
   });
@@ -768,7 +775,7 @@
   // OrderTicket modal). Coexists with chain-row-atm coloring; the
   // active class adds an outline + background tint without
   // overriding the ATM cyan/orange direction stripe.
-  /** @type {{strike:number, optType:'CE'|'PE'}|null} */
+  /** @type {{sym:string}|null} */
   let activeOptionRow = $state(null);
 
   function _quickKeyOpt(/** @type {number} */ strike, /** @type {string} */ optType) { return `o:${strike}:${optType}`; }
@@ -779,8 +786,8 @@
     setTimeout(() => { if (quickToast?.key === key) quickToast = null; }, 900);
   }
 
-  function _markActive(/** @type {number} */ strike, /** @type {'CE'|'PE'} */ optType) {
-    activeOptionRow = { strike, optType };
+  function _markActive(/** @type {string} */ sym) {
+    activeOptionRow = { sym };
   }
 
   function _mergeIntoBasket(/** @type {{sym:string,side:'BUY'|'SELL',lots:number,account?:string}} */ incoming) {
@@ -863,7 +870,14 @@
   // `_legNeedsDepth`/`_basketDepthPending` in SymbolPanel.
   function addOptionToBasket(/** @type {number} */ strike, /** @type {'CE'|'PE'} */ optType, /** @type {'long'|'short'} */ side) {
     if (!chainUnderlying || !chainExpiry) return;
-    const inst = findOption(chainUnderlying.toUpperCase(), optType, strike, chainExpiry);
+    // The clicked cell's own contract (chain-quotes response) wins over a
+    // findOption() re-lookup, so the staged leg is exactly what the row shows.
+    const _cell = chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()];
+    const _cellS = _cell?.sym ? String(_cell.sym) : '';
+    const _row = _cellS ? getInstrument(_cellS.toUpperCase()) : null;
+    const inst = _cellS
+      ? { ...(_row || {}), s: _cellS, e: _row?.e || _cell.exchange || 'NFO', ls: _row?.ls ?? _cell.ls ?? 1 }
+      : findOption(chainUnderlying.toUpperCase(), optType, strike, chainExpiry);
     if (!inst) { basketError = 'Symbol not in instruments cache.'; return; }
     const sideTag = /** @type {'BUY'|'SELL'} */ (side === 'long' ? 'BUY' : 'SELL');
     if (!_account) {
@@ -871,20 +885,7 @@
       else if (_allAccounts.length === 0) { basketError = 'No broker accounts loaded — wait or sign in.'; return; }
       else { basketError = 'Pick a routable account before adding legs.'; return; }
     }
-    _markActive(strike, optType);
-    if (_placeMode && onPlaceLeg) {
-      const q = chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()];
-      const limit = sideTag === 'BUY' ? (q?.ask ?? q?.bid ?? 0) : (q?.bid ?? q?.ask ?? 0);
-      onPlaceLeg({
-        symbol: String(inst.s), exchange: inst.e || 'NFO', side: sideTag,
-        qty: Number(inst.ls || 1), lotSize: Number(inst.ls || 1),
-        price: Number(limit) || 0,
-        orderType: limit > 0 ? 'LIMIT' : 'MARKET',
-        product: 'NRML', variety: 'regular', account: _account,
-      });
-      _flashToast(_quickKeyOpt(strike, optType), '→ ticket');
-      return;
-    }
+    _markActive(String(inst.s));
     if (_netAgainstBasket(String(inst.s), sideTag, _account)) {
       basketError = ''; _flashToast(_quickKeyOpt(strike, optType), 'netted'); return;
     }
@@ -921,7 +922,7 @@
       // a quote arrived at least once" invariant as OrderTicket's
       // `_lastQuote` truthy check, applied per-leg. Read by SymbolPanel's
       // `_legNeedsDepth()` basket-submit gate.
-      quoteArrived: !!q,
+      quoteArrived: !!(q && (q.bid != null || q.ask != null)),
     };
     _pushToBasket(newLeg);
     basketError = ''; _flashToast(_quickKeyOpt(strike, optType), '✓ added');
@@ -955,7 +956,6 @@
    */
   function _maybeStageHedgeLeg(parentLeg, strike, optType) {
     if (!hedgeOn) return;
-    if (_placeMode) return; // ticket mode has no basket to stage into
     if (parentLeg.exchange !== 'NFO') return; // MCX/other — silent no-op, out of scope v1
 
     const positionRows = untrack(() => portfolioStore.positions.rows);
@@ -1024,8 +1024,15 @@
     const map = chainQuotesMap;
     const legs = chainBasket;
     if (!map) return;
-    const pending = legs.filter(l => !l.quoteArrived && l.strike != null && l.optType
-      && map[String(l.strike)]?.[String(l.optType).toLowerCase()]);
+    // Match by contract symbol: a leg staged for another expiry/underlying
+    // must never latch from THIS chain's quote at the same strike.
+    const bySym = new Set();
+    for (const row of Object.values(map)) {
+      const rr = /** @type {any} */ (row);
+      if (rr?.ce?.sym && (rr.ce.bid != null || rr.ce.ask != null)) bySym.add(String(rr.ce.sym));
+      if (rr?.pe?.sym && (rr.pe.bid != null || rr.pe.ask != null)) bySym.add(String(rr.pe.sym));
+    }
+    const pending = legs.filter(l => !l.quoteArrived && l.sym && bySym.has(String(l.sym)));
     if (!pending.length) return;
     untrack(() => {
       for (const leg of pending) {
@@ -1111,20 +1118,6 @@
       else if (_allAccounts.length === 0) { basketError = 'No broker accounts loaded — wait or sign in.'; return; }
       else { basketError = 'Pick a routable account before adding legs.'; return; }
     }
-    if (_placeMode && onPlaceLeg) {
-      // Hand-off to Ticket tab as LIMIT (default for the platform) —
-      // operator enters the limit price in Ticket and submits. The
-      // Ticket's _chase + _chaseAgg defaults are already on/low.
-      onPlaceLeg({
-        symbol: String(sym), exchange: inst?.e || 'NFO', side: sideTag,
-        qty: Number(lotSize || inst?.ls || 1),
-        lotSize: Number(lotSize || inst?.ls || 1),
-        price: 0, orderType: 'LIMIT',
-        product: 'NRML', variety: 'regular', account: _account,
-      });
-      _flashToast(_quickKeyFut(sym), '→ ticket');
-      return;
-    }
     if (_netAgainstBasket(String(sym), sideTag, _account)) {
       basketError = ''; _flashToast(_quickKeyFut(sym), 'netted'); return;
     }
@@ -1166,15 +1159,20 @@
     // v2 API (2026-07-08): send LOTS for F&O (lotSize > 1),
     // raw shares for equity. Backend multiplies lots × lot_size
     // to get contracts internally.
-    const _isFO = Number(leg.lotSize) > 1;
-    const _requestQty = _isFO
-      ? Math.max(1, Number(leg.lots) || 1)
-      : Math.max(1, (Number(leg.lots) || 1) * (Number(leg.lotSize) || 1));
+    const _rq = resolveRequestQty({
+      symbol: leg.sym, exchange: leg.exchange,
+      instrumentLs: Number(getInstrument(String(leg.sym || '').toUpperCase())?.ls) || 0,
+      instrumentType: getInstrument(String(leg.sym || '').toUpperCase())?.t,
+      lotSize: leg.lotSize, lots: leg.lots,
+    });
+    if (!_rq.ok) return `${leg.side} ${leg.sym}: ${_rq.error}`;
+    const _requestQty = _rq.quantity;
     try {
       await placeTicketOrder({
         mode, side: leg.side, tradingsymbol: leg.sym,
         quantity: _requestQty, exchange: leg.exchange,
         lot_size_hint: Number(leg.lotSize) > 0 ? Number(leg.lotSize) : null,
+        expect_lot_size: _rq.isFO ? _rq.lotSize : null,
         product: leg.product || 'NRML',
         order_type: 'LIMIT',
         price: Number(leg.limit),
@@ -1734,7 +1732,11 @@
             {@const dir   = chainSpot != null ? (k < chainSpot ? 'itm-call' : k > chainSpot ? 'itm-put' : 'atm') : ''}
             {@const ceKey = _quickKeyOpt(k, 'CE')}
             {@const peKey = _quickKeyOpt(k, 'PE')}
-            {@const activeRow = activeOptionRow?.strike === k}
+            {@const ceSym = _cellSym(k, 'CE', chainQuotesMap?.[String(k)]?.ce)}
+            {@const peSym = _cellSym(k, 'PE', chainQuotesMap?.[String(k)]?.pe)}
+            {@const ceFid = _flashId(k, 'CE', chainQuotesMap?.[String(k)]?.ce)}
+            {@const peFid = _flashId(k, 'PE', chainQuotesMap?.[String(k)]?.pe)}
+            {@const activeRow = !!activeOptionRow?.sym && (activeOptionRow.sym === ceSym || activeOptionRow.sym === peSym)}
             {@const ceQ = chainQuotesMap?.[String(k)]?.ce}
             {@const peQ = chainQuotesMap?.[String(k)]?.pe}
             <!-- Suppressed entirely in Draft mode (2026-11-26, operator:
@@ -1745,16 +1747,16 @@
                  below via these two shared consts. -->
             {@const ceSpreadWide = !draftMode && ceQ?.bid > 0 && ceQ?.ask > 0 && (ceQ.ask - ceQ.bid) / ((ceQ.ask + ceQ.bid) / 2) > 0.10}
             {@const peSpreadWide = !draftMode && peQ?.bid > 0 && peQ?.ask > 0 && (peQ.ask - peQ.bid) / ((peQ.ask + peQ.bid) / 2) > 0.10}
-            {@const ceLeg = _basketLegByKey.get(`${k}:CE`)}
-            {@const peLeg = _basketLegByKey.get(`${k}:PE`)}
+            {@const ceLeg = _basketLegByKey.get(ceSym)}
+            {@const peLeg = _basketLegByKey.get(peSym)}
             {#if isAtm}
               <tr class="chain-row chain-row-{dir} chain-row-atm" class:chain-row-active={activeRow} use:chainAtmRow>
                 <td class="chain-td-ce">
                   <span class="chain-cell-row chain-cell-row-ce">
                     <span class="chain-cell-quote">
-                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${k}:CE:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
+                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${ceFid}:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${k}:CE:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${ceFid}:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
                     </span>
                     <span class="chain-side-action">
                       <span class="chain-btn-pair">
@@ -1777,7 +1779,7 @@
                     </span>
                   </span>
                 </td>
-                <td class="chain-td-strike chain-td-strike-atm">{k.toFixed(0)}</td>
+                <td class="chain-td-strike chain-td-strike-atm">{fmtStrike(k)}</td>
                 <td class="chain-td-pe">
                   <span class="chain-cell-row chain-cell-row-pe">
                     <span class="chain-side-action">
@@ -1800,9 +1802,9 @@
                       {/if}
                     </span>
                     <span class="chain-cell-quote">
-                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${k}:PE:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
+                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${peFid}:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${k}:PE:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${peFid}:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
                     </span>
                   </span>
                 </td>
@@ -1812,9 +1814,9 @@
                 <td class="chain-td-ce">
                   <span class="chain-cell-row chain-cell-row-ce">
                     <span class="chain-cell-quote">
-                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${k}:CE:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
+                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${ceFid}:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${k}:CE:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${ceFid}:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
                     </span>
                     <span class="chain-side-action">
                       <span class="chain-btn-pair">
@@ -1837,7 +1839,7 @@
                     </span>
                   </span>
                 </td>
-                <td class="chain-td-strike">{k.toFixed(0)}</td>
+                <td class="chain-td-strike">{fmtStrike(k)}</td>
                 <td class="chain-td-pe">
                   <span class="chain-cell-row chain-cell-row-pe">
                     <span class="chain-side-action">
@@ -1860,9 +1862,9 @@
                       {/if}
                     </span>
                     <span class="chain-cell-quote">
-                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${k}:PE:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
+                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${peFid}:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${k}:PE:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${peFid}:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
                     </span>
                   </span>
                 </td>

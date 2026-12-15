@@ -46,10 +46,12 @@
   import SymbolSearchInput from '$lib/SymbolSearchInput.svelte';
   import LegLabel from '$lib/LegLabel.svelte';
   import Select            from '$lib/Select.svelte';
-  import exchangeRegistry  from '$lib/generated/exchanges.json';
+  import CountrySelect     from '$lib/CountrySelect.svelte';
+  import { countryScope }  from '$lib/data/countryScope.svelte.js';
+  import { exchangesForCountry, filterAccountsByCountry, isCashExchange, COUNTRY_ALL } from '$lib/data/countryMath.js';
   // resolveUnderlying / findNearestFuture / resolveAnchorToTradeable
   // dynamically imported inside effects only — no static imports needed.
-  import { loadAccounts, getDefaultAccount, recentSymbolStore, setRecentSymbol, setRecentAccount } from '$lib/data/accounts';
+  import { loadAccounts, getAccountsSync, getDefaultAccount, recentSymbolStore, setRecentSymbol, setRecentAccount } from '$lib/data/accounts';
   import { segmentOpenForExchange } from '$lib/marketHours';
   import AlgoTabs from '$lib/AlgoTabs.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -57,6 +59,9 @@
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
+  import { resolveRequestQty } from '$lib/order/lotQty.js';
+  import { resolveVirtual } from '$lib/data/rootOf.js';
+  import { ticketHostContext, resolvePickedSymbol, resolveTicketScope, nextExplicitPick, applyContractPick, swapTab } from '$lib/order/ticketSymbolScope.js';
   import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveChainHeaderChip, filterHeldRowsByExpiryIso } from '$lib/data/resolveUnderlying.js';
   import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
   import { findNearestFuture, instrumentsCacheVersion, getInstrument } from '$lib/data/instruments.js';
@@ -282,6 +287,9 @@
   $effect(() => {
     const next = String(symbol || '').toUpperCase();
     if (!next || next === untrack(() => _localSymbol)) return;
+    untrack(() => _notePick(next));
+    // New host symbol supersedes any earlier in-panel exchange pick.
+    untrack(() => { _pickedExchange = ''; _pickedExchangeSym = ''; _pickedVirtualUnresolved = false; });
     // Operator: "chain always should show root". When the parent pushes
     // a contract (row click, basket leg) and Chain is the active tab,
     // remember the contract as the context and display its root in the
@@ -305,6 +313,9 @@
   // tab when the panel opens without an `instrument` or `exchange` prop
   // (e.g. PageHeaderActions passes neither).
   let _pickedExchange = $state('');
+  // True when a picked MCX/CDS virtual root could not be resolved to a real
+  // contract — the ticket blocks Submit instead of ordering an equity row.
+  let _pickedVirtualUnresolved = $state(false);
   function _onSymbolInput(/** @type {string} */ v) {
     _symbolQuery = v;
     _symbolOpen = true;
@@ -317,19 +328,25 @@
     }, 150);
   }
   function _pickSymbol(/** @type {any} */ inst) {
-    const picked = String(inst?.s ?? inst?.sym ?? inst?.tradingsymbol ?? _symbolQuery).toUpperCase();
+    const _rawPick = String(inst?.s ?? inst?.sym ?? inst?.tradingsymbol ?? _symbolQuery).toUpperCase();
+    const _vp = resolvePickedSymbol(_rawPick, { virtual: inst?.virtual, exchange: inst?.e || inst?.exchange }, resolveVirtual);
+    _pickedVirtualUnresolved = _vp.unresolved;
+    const picked = _vp.symbol;
     // Operator: "chain always should show root". Picking a contract while
     // the Chain tab is active stores the contract as the remembered
     // context (so a later flip back to Ticket can restore it) but the
     // picker itself displays the root. Picking on the Ticket tab keeps
     // the full contract because Ticket is a place-the-order surface.
     if (/\d/.test(picked)) _contextSymbol = picked;
+    _notePick(picked);
     if (_activeTab === 'chain') {
       _localSymbol = _parseRoot(picked);
     } else {
       _localSymbol = picked;
     }
     _pickedExchange = String(inst?.e || inst?.exchange || '').toUpperCase();
+    _pickedExchangeSym = picked;
+    if (_activeTab !== 'chain') _contextSymbol = picked;
     _symbolQuery = '';
     _symbolOpen = false;
     _symbolSuggestions = [];
@@ -352,7 +369,7 @@
       // disabled when the operator picks a cash-equity (NSE/BSE) via
       // the header search input and no instrument/exchange prop is set
       // (the PageHeaderActions case).
-      (['NSE', 'BSE'].includes(
+      (isCashExchange(
         String(instrument?.exchange || exchange || _pickedExchange || '').toUpperCase()
       ) && !_isDerivative)
     )
@@ -448,6 +465,14 @@
   // via parseRoot() so we never have to round-trip through the parent.
   // svelte-ignore state_referenced_locally
   let _contextSymbol = $state(String($state.snapshot(symbol) || '').toUpperCase());
+  // INDEPENDENT submit-guard expectation: the operator's last EXPLICIT pick
+  // (search pick, host-pushed symbol). Never derived from _tkScope, so the
+  // ticket's submit guard compares two separate sources.
+  // svelte-ignore state_referenced_locally
+  let _lastExplicitPick = $state(String($state.snapshot(symbol) || '').toUpperCase());
+  function _notePick(/** @type {string} */ s) {
+    _lastExplicitPick = nextExplicitPick(_lastExplicitPick, s, _activeTab === 'chain', _parseRoot);
+  }
 
   // Chain tab's own currently-selected underlying + expiry, reported up
   // via OptionChainTab's `onExpiryChange` callback (see the Chain-tab
@@ -468,6 +493,11 @@
     return m ? m[1] : up;
   }
 
+  // A pick on any non-Chain tab becomes the ticket's context symbol; a Chain
+  // pick is a root, so it replaces the context only when the family changed.
+  function activeTabIsTicketLike() {
+    return _activeTab !== 'chain';
+  }
   function _setActiveTab(/** @type {'ticket'|'chain'|'chart'|'cli'} */ id) {
     _activeTabInternal = id;
     activeTab = id;
@@ -480,19 +510,11 @@
     // We don't push this back to the host via onSymbolChange — it's a
     // pure within-modal display swap. The Chain tab's internal root +
     // expiry state still derives from this _localSymbol.
-    if (id === 'chain') {
-      _localSymbol = _parseRoot(_contextSymbol || _localSymbol);
-    } else if (id === 'ticket') {
-      // Restore the context contract if we still have one; otherwise
-      // leave _localSymbol alone (operator may have picked a different
-      // contract via Chain → +CE).
-      if (_contextSymbol) _localSymbol = _contextSymbol;
-    } else if (id === 'chart') {
-      // Restore the context contract so chart shows the option/future
-      // the operator opened the panel with, not the root symbol that
-      // the Chain tab strips down to.
-      if (_contextSymbol) _localSymbol = _contextSymbol;
-    }
+    // Pure swap (ticketSymbolScope.swapTab): chain shows the ROOT, ticket and
+    // chart restore the context contract.
+    _localSymbol = swapTab(
+      { local: _localSymbol, context: _contextSymbol, explicit: _lastExplicitPick },
+      id, _parseRoot).local;
   }
   // Keep _contextSymbol in sync when the parent passes a new contract
   // (row click, chain pick, etc.). Only treat it as a "context" change
@@ -501,7 +523,10 @@
   // overwrite the previously-remembered contract.
   $effect(() => {
     const s = String(symbol || '').toUpperCase();
-    if (s && /\d/.test(s)) _contextSymbol = s;
+    if (s && /\d/.test(s)) {
+      _contextSymbol = s;
+      untrack(() => { _lastExplicitPick = s; });
+    }
   });
 
   // Live LTP for the current symbol — pulled from the shared symbolStore
@@ -882,9 +907,24 @@
       untrack(() => { _modalAccounts = accounts; });
     }
   });
+  // Country scope (shared store). Account + exchange pickers narrow to it.
+  let _acctObjs = $state(/** @type {any[]} */ ([]));
+  const _scopedAccounts = $derived(
+    filterAccountsByCountry(_modalAccounts, countryScope.selected, _acctObjs));
+  const _scopedExchanges = $derived(exchangesForCountry(countryScope.selected));
+  $effect(() => {
+    const list = _scopedExchanges;
+    untrack(() => { if (_exchFilter !== 'ALL' && !list.includes(_exchFilter)) _exchFilter = 'ALL'; });
+  });
+  // Search limit: a single picked exchange, else the country's exchange set
+  // ('ALL' stays 'ALL' only when the country scope itself is ALL).
+  const _searchExchangeFilter = $derived(
+    _exchFilter !== 'ALL' ? _exchFilter
+      : (countryScope.selected === COUNTRY_ALL ? 'ALL' : _scopedExchanges));
   onMount(async () => {
     try {
       const list = await loadAccounts();
+      _acctObjs = Array.isArray(list) ? list : getAccountsSync();
       if (!_modalAccounts.length) {
         _modalAccounts = (list || []).map(a => String(a?.account_id || a?.account || a || '')).filter(Boolean);
       }
@@ -914,6 +954,8 @@
         try { _recent = String(_storeGet(recentSymbolStore) || '').toUpperCase(); } catch { /* empty */ }
         if (_recent) {
           _localSymbol = _recent;
+          _contextSymbol = /\d/.test(_recent) ? _recent : _contextSymbol;
+          _lastExplicitPick = _recent;
           onSymbolChange?.(_localSymbol);
         }
       }
@@ -972,6 +1014,8 @@
   // the side IS deterministic and shouldn't require a manual pick first.
   $effect(() => {
     if (_modalSide !== null) return;
+    // Diverged from the host's symbol: its action/currentQty no longer apply.
+    if (_tkScope.diverged) return;
     const cq = Number($state.snapshot(currentQty)) || 0;
     if (action === 'close') {
       // Long → SELL closes; short → BUY closes.
@@ -1123,9 +1167,9 @@
   // showsWing/isUsingNone) this payload used to carry are gone —
   // T3.3, bracket-removal.
   let _ticketState = $state(
-    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, resolvedSymbol: string|null, currentQty: number|null}} */
+    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, resolvedSymbol: string|null, currentQty: number|null, summary?: string}} */
     ({ side: null, qty: 0, submitting: false, pending: false, depthPending: false,
-       mktOpen: false, mktExch: '', showDraftToggle: false, resolvedSymbol: '', currentQty: null })
+       mktOpen: false, mktExch: '', showDraftToggle: false, resolvedSymbol: '', currentQty: null, summary: '' })
   );
   // Effective currentQty for the Ticket tab's OWN (non-leg) ADD/CLOSE
   // labelling (2026-11 audit fix — see CLAUDE.md's "currentQty defaults
@@ -1601,6 +1645,15 @@
     return mode;
   }
 
+  /** @param {any} leg */
+  function _legRequestQty(leg) {
+    return resolveRequestQty({
+      symbol: leg.sym, exchange: leg.exchange,
+      instrumentLs: Number(getInstrument(String(leg.sym || '').toUpperCase())?.ls) || 0,
+      instrumentType: getInstrument(String(leg.sym || '').toUpperCase())?.t,
+      lotSize: leg.lotSize, lots: leg.lots,
+    });
+  }
   async function submitBasket() {
     if (basketSubmitting || !basketLegs.length) return;
     basketSubmitting = true; basketResultMsg = '';
@@ -1716,6 +1769,20 @@
       return;
     }
 
+    // P1-1 (2026-12-15): F&O lots come ONLY from the instruments row. A leg
+    // whose lot size is unresolved BLOCKS the whole basket — contracts are
+    // never sent in a field the server reads as lots.
+    for (const leg of basketLegs) {
+      const rq = _legRequestQty(leg);
+      if (!rq.ok) {
+        const msg = `${leg.side} ${leg.sym}: ${rq.error}`;
+        basketResultMsg = msg;
+        toast.error(msg.slice(0, 80), { timeoutMs: 6000 });
+        basketSubmitting = false;
+        return;
+      }
+    }
+
     // Build groups: one group per distinct account.
     /** @type {Map<string, {legIndex: number, leg: any}[]>} */
     const byAcct = new Map();
@@ -1751,9 +1818,9 @@
         // v2 API (2026-07-08): send LOTS for F&O (lotSize > 1),
         // raw shares for equity. Backend multiplies lots × lot_size
         // to derive contracts internally.
-        quantity:         Number(leg.lotSize || 1) > 1
-                            ? Math.max(1, Number(leg.lots) || 1)
-                            : Math.max(1, (Number(leg.lots) || 1) * (Number(leg.lotSize) || 1)),
+        quantity:         /** @type {any} */ (_legRequestQty(leg)).quantity,
+        expect_lot_size:  /** @type {any} */ (_legRequestQty(leg)).isFO
+                            ? /** @type {any} */ (_legRequestQty(leg)).lotSize : null,
         product:          _pi.product,
         intent:           _pi.intent,
         order_type:       'LIMIT',
@@ -1874,6 +1941,8 @@
       _basketMarginRows = [];
       // Reset the symbol picker so the next session starts clean.
       _localSymbol = '';
+      _contextSymbol = '';
+      _lastExplicitPick = '';
       _stickyResultMsg = msg;
       _stickyResultLevel = 'ok';
       if (_stickyResultTimer) clearTimeout(_stickyResultTimer);
@@ -1916,10 +1985,6 @@
       _stickyResultTimer = setTimeout(() => { _stickyResultMsg = ''; _stickyResultLevel = ''; }, 8000);
       toast.error(`Basket failed — ${fails[0]}`.slice(0, 80), { timeoutMs: 5000 });
     }
-  }
-
-  function handleParsedOrder(/** @type {any} */ _props) {
-    _setActiveTab('ticket');
   }
 
   // Focus-trap anchor — bound to .oes-modal so Tab cycles stay inside.
@@ -2077,6 +2142,32 @@
     symbol, exchange, side, action, qty, product, orderType, variety,
     price, trigger, lotSize, accounts, account, orderId,
     currentQty, avgCost, unrealizedPnl, onAddToBasket, initialDraftId,
+  });
+  // SSOT for the symbol/exchange the ticket shows AND orders (2026-12-15
+  // live incident: the host's original symbol used to win over the
+  // operator's in-panel pick). `diverged` => host position context is
+  // dropped so it can't be applied to a different instrument.
+  let _pickedExchangeSym = $state('');
+  const _tkScope = $derived(resolveTicketScope({
+    hostSymbol: symbol, hostExchange: exchange,
+    localSymbol: _localSymbol, contextSymbol: _contextSymbol,
+    activeTab: _activeTab, pickedExchange: _pickedExchange,
+    pickedSymbol: _pickedExchangeSym,
+  }));
+
+  // P1-4 (2026-12-15): leaving the host's symbol drops the host's SIDE too —
+  // a close ticket (SELL) repointed at another symbol must not become a naked
+  // SELL. Back to the neutral "no side picked" state; operator must choose.
+  const _hostCtx = $derived(ticketHostContext(_tkScope.diverged, {
+    side: _ticketProps.side ?? side, qty: _ticketProps.qty ?? qty,
+    product: _ticketProps.product ?? product, price: _ticketProps.price ?? price,
+    trigger: _ticketProps.trigger ?? trigger,
+  }));
+  let _wasDiverged = false;
+  $effect(() => {
+    const d = _tkScope.diverged;
+    if (d && !_wasDiverged) untrack(() => { _modalSide = null; });
+    _wasDiverged = d;
   });
 
   // ── Shared CHASE/DRAFT row (2026-10-21 consolidation; BRACKET
@@ -2496,11 +2587,12 @@
              always visible.
              Fall back to a static label when the prop carries an
              account but the list is still loading. -->
-        {#if _modalAccounts.length >= 1}
+        <div class="oes-country-pick"><CountrySelect /></div>
+        {#if _scopedAccounts.length >= 1}
           <div class="oes-account-pick">
             <Select
-              options={_modalAccounts.map(a => ({ value: a, label: a }))}
-              value={_sharedAccount || _modalAccounts[0] || ''}
+              options={_scopedAccounts.map(a => ({ value: a, label: a }))}
+              value={_scopedAccounts.includes(_sharedAccount) ? _sharedAccount : (_scopedAccounts[0] || '')}
               onValueChange={(v) => _onAccountChange(String(v))}
               placeholder="Account"
               ariaLabel="Trading account" />
@@ -2512,7 +2604,7 @@
           <Select
             options={[
               { value: 'ALL', label: 'All'  },
-              ...exchangeRegistry.all_exchanges.map((ex) => ({ value: ex, label: ex })),
+              ..._scopedExchanges.map((ex) => ({ value: ex, label: ex })),
             ]}
             value={_exchFilter}
             onValueChange={(v) => { _exchFilter = String(v); }}
@@ -2531,14 +2623,27 @@
           <SymbolSearchInput
             value={_localSymbol}
             type={_symType}
-            exchangeFilter={_exchFilter}
+            exchangeFilter={_searchExchangeFilter}
             placeholder="Symbol — pick or type 3+"
             onPick={(sym, meta) => {
               // No hardcoded pin list — every picked symbol is already
               // a real tradingsymbol (from watchlist auto-load or search).
-              _localSymbol = sym;
-              if (meta?.exchange) _pickedExchange = meta.exchange;
-              onSymbolChange?.(sym);
+              // Any contract pick becomes the ticket context unconditionally
+              // (a Chain→Ticket tab swap must restore THIS pick, never the old
+              // contract) and the independent submit-guard expectation.
+              // Virtual root (MCX/CDS SILVER/GOLD/...) -> its real front-month
+              // contract; never a same-named NSE equity/ETF row.
+              const _vp = resolvePickedSymbol(String(sym || ''), { virtual: meta?.virtual, exchange: meta?.exchange }, resolveVirtual);
+              _pickedVirtualUnresolved = _vp.unresolved;
+              const _r = applyContractPick(
+                { local: _localSymbol, context: _contextSymbol, explicit: _lastExplicitPick },
+                _vp.symbol, _activeTab, _parseRoot);
+              _localSymbol = _r.local;
+              _contextSymbol = _r.context;
+              _lastExplicitPick = _r.explicit;
+              _pickedExchange = _vp.exchange;
+              _pickedExchangeSym = _vp.symbol;
+              onSymbolChange?.(_vp.symbol);
             }}
             ariaLabel="Symbol — pinned or search" />
         </div>
@@ -2693,25 +2798,28 @@
            style:display={_activeTab === 'ticket' ? null : 'none'}>
           <OrderTicket
             suspended={_activeTab !== 'ticket'}
-            symbol={_ticketProps.symbol || _localSymbol}
-            exchange={_ticketProps.exchange ?? _pickedExchange ?? exchange}
-            side={showCommonActions ? _modalSide : (_ticketProps.side ?? side)}
-            action={_ticketProps.action ?? action}
-            qty={_ticketProps.qty ?? qty}
-            product={_ticketProps.product ?? product}
+            symbol={_tkScope.symbol}
+            expectSymbol={_lastExplicitPick}
+            pickerSymbol={_activeTab === 'ticket' ? _localSymbol : ''}
+            virtualRoot={_pickedVirtualUnresolved}
+            exchange={_tkScope.exchange}
+            side={showCommonActions ? _modalSide : _hostCtx.side}
+            action={_tkScope.diverged ? 'open' : (_ticketProps.action ?? action)}
+            qty={_hostCtx.qty}
+            product={_hostCtx.product}
             bind:orderType={_ticketOrderType}
             variety={_ticketProps.variety ?? variety}
-            price={_ticketProps.price ?? price}
-            trigger={_ticketProps.trigger ?? trigger}
-            lotSize={_ticketProps.lotSize ?? lotSize}
+            price={_hostCtx.price}
+            trigger={_hostCtx.trigger}
+            lotSize={_tkScope.diverged ? 0 : (_ticketProps.lotSize ?? lotSize)}
             accounts={_ticketProps.accounts ?? accounts}
             account={_sharedAccount || _ticketProps.account || account}
             onAccountChange={_onAccountChange}
             onSideChange={(s) => { _modalSide = s; }}
-            orderId={_ticketProps.orderId ?? orderId}
-            currentQty={_ticketProps.currentQty ?? currentQty}
-            avgCost={_ticketProps.avgCost ?? avgCost}
-            unrealizedPnl={_ticketProps.unrealizedPnl ?? unrealizedPnl}
+            orderId={_tkScope.diverged ? '' : (_ticketProps.orderId ?? orderId)}
+            currentQty={_tkScope.diverged ? 0 : (_ticketProps.currentQty ?? currentQty)}
+            avgCost={_tkScope.diverged ? null : (_ticketProps.avgCost ?? avgCost)}
+            unrealizedPnl={_tkScope.diverged ? null : (_ticketProps.unrealizedPnl ?? unrealizedPnl)}
             onAddToBasket={addToBasket}
             basketMode={basketMode}
             accountHidden={true}
@@ -2734,7 +2842,7 @@
             onMarginUpdate={showCommonActions ? _onMarginUpdate : null}
             onValidationChange={(err) => { _ticketValidationErr = err; }}
             onTicketStateChange={(s) => { _ticketState = s; }}
-            initialDraftId={_ticketProps.initialDraftId ?? null}
+            initialDraftId={_tkScope.diverged ? null : (_ticketProps.initialDraftId ?? null)}
             {onSubmit}
             {onClose} />
       </div>
@@ -2786,7 +2894,6 @@
           onUpdateLeg={updateLegByKey}
           onSubmitBasket={submitBasket}
           onClearBasket={clearBasket}
-          onPlaceLeg={handleParsedOrder}
           onBasketPlace={({ ok, fail }) => {
             if (ok > 0 && fail === 0) {
               // Notify the host (e.g. /admin/derivatives) about the
@@ -2865,7 +2972,7 @@
                  `_chainMktExch`'s per-leg market-open badge). Keyboard
                  handler is already attached; the listitem role is
                  intentional for AT. -->
-            <span class="oes-basket-pill oes-basket-pill-{leg.side === 'BUY' ? 'buy' : 'sell'} oes-basket-pill-type-{/CE$/.test(leg.sym) ? 'ce' : /PE$/.test(leg.sym) ? 'pe' : /FUT$/.test(leg.sym) ? 'fut' : 'eq'}"
+            <span data-sym={leg.sym} class="oes-basket-pill oes-basket-pill-{leg.side === 'BUY' ? 'buy' : 'sell'} oes-basket-pill-type-{/CE$/.test(leg.sym) ? 'ce' : /PE$/.test(leg.sym) ? 'pe' : /FUT$/.test(leg.sym) ? 'fut' : 'eq'}"
                   class:is-disabled={basketSubmitting}
                   class:is-focused={_isFocused}
                   role="listitem"
@@ -2940,7 +3047,7 @@
                    surfaces). Same updateLegByKey reassignment pattern
                    so the each-block iteration variable picks up the
                    new value through basketLegs replacement. -->
-              {#if _modalAccounts.length > 1}
+              {#if _scopedAccounts.length > 1}
                 <span class="oes-basket-pill-acct-wrap"
                       title="Route this leg through this broker account">
                   <Select
@@ -2949,7 +3056,7 @@
                       const _v = String(v || '');
                       updateLegByKey(leg.key, b => ({ ...b, account: _v }));
                     }}
-                    options={_modalAccounts.map(a => ({ value: a, label: a }))}
+                    options={_scopedAccounts.map(a => ({ value: a, label: a }))}
                     ariaLabel="Leg account" />
                 </span>
               {:else if _legAcct}
@@ -3159,6 +3266,10 @@
                rendered regardless of actionsHidden — see OrderTicket.svelte's
                ot-row-knobs); nothing functional was lost, only the
                redundant preview text. -->
+          {#if _activeTab === 'ticket' && basketLegs.length === 0 && _ticketState.summary}
+            <span class="oes-submit-summary" data-testid="submit-summary"
+                  title="Exactly what Submit will place">{_ticketState.summary}</span>
+          {/if}
           <button type="button" class="oes-common-submit"
             class:oes-common-submit-buy={_submitFlavor === 'buy'}
             class:oes-common-submit-sell={_submitFlavor === 'sell'}
@@ -3500,6 +3611,7 @@
   /* Account picker — narrower so the picker row fits Account +
      Symbol on a single line at common viewport widths. 10 chars of
      account code fit at 5.5rem in monospace. */
+  .oes-country-pick { flex-shrink: 0; width: 3.6rem; }
   .oes-account-pick {
     flex-shrink: 0;
     width: 5.5rem;
@@ -4770,6 +4882,12 @@
   }
   .oes-common-basket,
   .oes-common-side,
+  .oes-submit-summary {
+    font-size: 0.7rem; font-variant-numeric: tabular-nums;
+    color: var(--algo-muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: 100%; align-self: center;
+  }
   .oes-common-submit {
     /* Operator: "all buttons should be of same height." Submit + side
        single button + basket icon all pinned to the shared --ctl-h. */

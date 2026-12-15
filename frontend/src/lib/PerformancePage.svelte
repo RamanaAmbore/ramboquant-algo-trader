@@ -71,6 +71,10 @@
   }
   import { openActivityModal } from '$lib/stores';
   import AccountMultiSelect from '$lib/AccountMultiSelect.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { accountCountry, filterAccountsByCountry, COUNTRY_ALL } from '$lib/data/countryMath.js';
+  import { accountsListStore } from '$lib/data/accounts.js';
   import { getInstrument, loadInstruments } from '$lib/data/instruments';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
   import { page } from '$app/state';
@@ -1312,9 +1316,30 @@
 
   /** Predicate: row belongs to the current account selection (or all). */
   function _keepAcct(r) {
-    return selectedAccounts.length === 0
+    const base = selectedAccounts.length === 0
       ? true
       : selectedAccounts.includes(String(r.account || ''));
+    if (!base) return false;
+    if (!_countryNarrowed()) return true;
+    // Country scope hides at least one account: drop TOTAL rows (same rule
+    // as an explicit account pick) and out-of-country accounts.
+    return !_isTotalRow(r) && _acctInScope(r.account);
+  }
+
+  // Country scope — display-level only (NavCard / firm-nav stay unfiltered).
+  function _acctInScope(/** @type {any} */ a) {
+    const sel = countryScope.selected;
+    return sel === COUNTRY_ALL || accountCountry(String(a || ''), $accountsListStore) === sel;
+  }
+  /** True only when the scope actually hides a known account (default IN: false). */
+  function _countryNarrowed() {
+    return countryScope.selected !== COUNTRY_ALL
+      && untrack(() => accounts).some((a) => !_acctInScope(a));
+  }
+  /** Effective account filter for server-side param builders. */
+  function _effAccounts() {
+    const base = selectedAccounts.length ? selectedAccounts : (_countryNarrowed() ? untrack(() => accounts) : []);
+    return _countryNarrowed() ? base.filter(_acctInScope) : base;
   }
 
   /** Comparator: stable sort — zero-qty (closed) rows at the end. */
@@ -1416,7 +1441,7 @@
    */
   function _buildNavRows() {
     const navAcctSet = new Set(
-      accounts.filter(a => selectedAccounts.length === 0 || selectedAccounts.includes(a))
+      accounts.filter(a => (selectedAccounts.length === 0 || selectedAccounts.includes(a)) && _acctInScope(a))
     );
     const _navRaw = rawNavByAccount.filter(r => navAcctSet.has(r.account));
     const rows = _navRaw.map(r => ({
@@ -1554,7 +1579,7 @@
     // Track account + active tab. activeTab is in here so the filter
     // re-runs on tab switch (defensive — the grids already hold the
     // right rows since applyAccountFilter runs on every data refresh).
-    selectedAccounts; activeTab;
+    selectedAccounts; activeTab; countryScope.selected; $accountsListStore;
     applyAccountFilter();
   });
 
@@ -1990,7 +2015,7 @@
     const gen = ++_histReqGen;
     _histLoading = true;
     try {
-      const params = buildPnlByAccountMonthParams({ accounts: selectedAccounts });
+      const params = buildPnlByAccountMonthParams({ accounts: _effAccounts() });
       const resp = await fetchHistoryPnlByAccountMonth(params);
       if (gen !== _histReqGen) return; // superseded by a newer filter change
       _histResponse = resp;
@@ -2016,7 +2041,7 @@
   $effect(() => {
     if (!_canViewHistoricalPnl) return;
     // Referenced for its reactive dependency — re-run on any change.
-    selectedAccounts;
+    selectedAccounts; countryScope.selected; $accountsListStore;
     _loadHistoricalPnl();
   });
 
@@ -2300,11 +2325,12 @@
        as a page-level filter — scopes Funds, NAV, Positions
        Summary, Holdings Summary, and both Detail grids in one place. -->
   <div class="perf-ts-row flex items-center gap-3 mb-1.5 pb-1.5">
+    <div class="perf-country"><CountrySelect /></div>
     {#if accounts.length > 0}
       <div class="acct-multi">
         <AccountMultiSelect
           bind:value={selectedAccounts}
-          options={accounts.map(a => ({
+          options={filterAccountsByCountry(accounts, countryScope.selected, $accountsListStore).map(a => ({
             value: a,
             // Trust backend mask. Inline /\d/g lost the broker-ordinal
             // (D1####/D2####) for two-Dhan setups; backend ships the
@@ -2888,6 +2914,7 @@
      the picker shows a multi-account selection (operator: "reduce
      all accounts size slightly smaller so that timestamp row fits
      in the same row"). */
+  .perf-country { flex: 0 0 auto; }
   .acct-multi {
     width: 7rem;
     min-width: 0;

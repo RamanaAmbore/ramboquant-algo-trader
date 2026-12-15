@@ -668,7 +668,8 @@ async def test_preflight_account_unknown_early_return():
     conns = MagicMock()
     conns.conn = {}  # empty
 
-    with patch("backend.brokers.connections.Connections", return_value=conns):
+    with patch("backend.brokers.connections.Connections", return_value=conns), \
+         patch("backend.brokers.adapters.kite.get_lot_size", return_value=50):
         result = await run_preflight("ZG9999", {
             "exchange":      "NFO",
             "tradingsymbol": "NIFTY25APRFUT",

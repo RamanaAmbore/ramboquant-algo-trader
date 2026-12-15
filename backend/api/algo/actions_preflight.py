@@ -99,6 +99,23 @@ async def _basket_margin_validate(broker, order: dict) -> tuple[bool, str]:
         return False, str(e)[:240]
 
 
+# Genuine lot-size-1 MCX products. MCX/NCO lot==1 is never a *confirmed*
+# value in the lot index (instruments.py `_MCX_LOT_OVERRIDES` is the source of
+# truth), so these are the only commodity roots whose unresolved (0) lot size
+# must not raise LOT_SIZE_UNKNOWN. Every other lot==1 handling is unchanged
+# (broker-level `_validate_exchange_qty_multiple` still governs MCX/NCO).
+_LOT1_COMMODITY_ROOTS = frozenset({"GOLDPETAL", "SILVERMIC"})
+
+
+def _lot_size_unknown_is_exempt(exchange: str, symbol: str) -> bool:
+    """True when an unresolved lot size is expected (allowlisted lot-1 MCX/NCO root)."""
+    if exchange not in ("MCX", "NCO"):
+        return False
+    import re
+    m = re.match(r"[A-Z]+", (symbol or "").upper())
+    return bool(m and m.group(0) in _LOT1_COMMODITY_ROOTS)
+
+
 async def _preflight_validate_lots(
     exchange: str,
     symbol: str,
@@ -158,6 +175,18 @@ async def _preflight_validate_lots(
     # authoritative fat-finger check for that exchange, and re-applying
     # a 5-lot cap here would shadow it with a spurious preflight block.
     _is_mcx_exch = exchange in ("MCX", "NCO")
+
+    if _pf_lot <= 0 and not _lot_size_unknown_is_exempt(exchange, symbol):
+        blockers.append({
+            "code": "LOT_SIZE_UNKNOWN",
+            "reason": (
+                f"lot_size for {exchange}:{symbol} did not resolve from the "
+                f"instruments cache (unlisted instrument or cache cold) — "
+                f"qty={qty} cannot be validated"
+            ),
+            "fix": "retry after the instruments cache warms; verify the exchange/symbol",
+            "data": {"qty": qty, "exchange": exchange, "symbol": symbol},
+        })
 
     if _pf_lot > 1:
         if qty % _pf_lot != 0:

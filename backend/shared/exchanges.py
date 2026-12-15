@@ -40,9 +40,10 @@ extension, the `market_segments` equity/commodity exchange lists in
 `backend/config/backend_config.yaml`); `is_fo` matches the confirmed union
 above; `is_commodity` matches the pre-existing `base.py:_MCX_EXCHANGES`.
 
-NO `country` field yet — that is Sprint 3 of the backlog, explicitly out of
-scope for this round. Do not add one here without re-reading that document's
-own sequencing rule first.
+`country` (ISO-3166 alpha-2) and `currency` (ISO-4217) are two INDEPENDENT
+per-exchange fields (Sprint 3 of the backlog). Currency is deliberately NOT
+derived from country: GIFT City / India INX is country "IN" but trades in
+USD. Every exchange registered today is "IN"/"INR".
 
 Consumers (Sprint 1, this change): `orders_helpers.py`, `instruments.py`,
 `orders_place.py`, `actions_preflight.py`, `base.py` — see
@@ -69,6 +70,8 @@ class ExchangeSpec:
     segment: str
     is_fo: bool
     is_commodity: bool
+    country: str = "IN"
+    currency: str = "INR"
 
 
 # Canonical order: equity-segment exchanges first (cash, then each F&O
@@ -78,14 +81,14 @@ class ExchangeSpec:
 # generated artifact (JSON / grammar YAML enum) is deterministic and
 # reviewable in a diff, never re-ordered by hash on every regeneration.
 _REGISTRY: tuple[ExchangeSpec, ...] = (
-    ExchangeSpec(code="NSE", segment="equity", is_fo=False, is_commodity=False),
-    ExchangeSpec(code="BSE", segment="equity", is_fo=False, is_commodity=False),
-    ExchangeSpec(code="NFO", segment="equity", is_fo=True, is_commodity=False),
-    ExchangeSpec(code="BFO", segment="equity", is_fo=True, is_commodity=False),
-    ExchangeSpec(code="CDS", segment="equity", is_fo=True, is_commodity=False),
-    ExchangeSpec(code="BCD", segment="equity", is_fo=True, is_commodity=False),
-    ExchangeSpec(code="MCX", segment="commodity", is_fo=True, is_commodity=True),
-    ExchangeSpec(code="NCO", segment="commodity", is_fo=True, is_commodity=True),
+    ExchangeSpec(code="NSE", segment="equity", is_fo=False, is_commodity=False, country="IN", currency="INR"),
+    ExchangeSpec(code="BSE", segment="equity", is_fo=False, is_commodity=False, country="IN", currency="INR"),
+    ExchangeSpec(code="NFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR"),
+    ExchangeSpec(code="BFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR"),
+    ExchangeSpec(code="CDS", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR"),
+    ExchangeSpec(code="BCD", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR"),
+    ExchangeSpec(code="MCX", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR"),
+    ExchangeSpec(code="NCO", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR"),
 )
 
 # code -> ExchangeSpec, for a caller that needs the full row (segment/is_fo/
@@ -107,6 +110,35 @@ FO_EXCHANGES: tuple[str, ...] = tuple(spec.code for spec in _REGISTRY if spec.is
 COMMODITY_EXCHANGES: tuple[str, ...] = tuple(
     spec.code for spec in _REGISTRY if spec.is_commodity
 )
+
+
+#: Distinct ISO-2 countries across the registry, in registry order.
+COUNTRIES: tuple[str, ...] = tuple(dict.fromkeys(spec.country for spec in _REGISTRY))
+
+
+def country_for_exchange(code: str) -> "str | None":
+    """ISO-2 country for an exchange code, or `None` for an unknown one.
+    Case-insensitive, None-safe."""
+    if not code:
+        return None
+    spec = EXCHANGES.get(str(code).upper().strip())
+    return spec.country if spec is not None else None
+
+
+def currency_for_exchange(code: str) -> "str | None":
+    """ISO-4217 trading currency for an exchange code, or `None` for an
+    unknown one. Independent of country (see module docstring)."""
+    if not code:
+        return None
+    spec = EXCHANGES.get(str(code).upper().strip())
+    return spec.currency if spec is not None else None
+
+
+def exchanges_for_country(country: str) -> "tuple[str, ...]":
+    """Every exchange code registered under ISO-2 *country*, in registry
+    order. Empty tuple for an unknown country."""
+    cc = str(country or "").upper().strip()
+    return tuple(spec.code for spec in _REGISTRY if spec.country == cc)
 
 
 def exchanges_for_segment(segment: str) -> tuple[str, ...]:

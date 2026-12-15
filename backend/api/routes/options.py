@@ -2536,19 +2536,44 @@ def _chain_quotes_build_rows(book_by_strike: dict) -> list:
     ]
 
 
+# Kite rejects quote() calls above 500 instruments; stay safely under.
+_CHAIN_QUOTES_MAX_KEYS_PER_CALL: int = 450
+
+
+async def _chain_quotes_quote_chunk(
+    broker, chunk: list[str], idx: int, und: str, exp: str
+) -> dict:
+    """One bounded quote() call; a failure degrades only this chunk."""
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(broker.quote, chunk),
+            timeout=12.0,
+        ) or {}
+    except asyncio.TimeoutError:
+        logger.warning(
+            "[chain-quotes] broker.quote timed out after 12s for chunk %d (%d keys)",
+            idx, len(chunk),
+        )
+    except Exception as e:
+        logger.warning(
+            f"chain-quotes quote() failed for {und}/{exp} chunk {idx} ({len(chunk)} keys): {e}"
+        )
+    return {}
+
+
 async def _chain_quotes_batch_quote(
     sym_by_strike: dict[float, dict[str, dict]],
     und: str,
     exp: str,
 ) -> tuple[dict, dict[str, tuple[float, str]]]:
-    """Build quote keys, fire one broker.quote() call, return (quote_resp, key_meta)."""
+    """Build quote keys, fire broker.quote() in <=450-key chunks, return (quote_resp, key_meta)."""
     keys: list[str] = []
     key_meta: dict[str, tuple[float, str]] = {}
     for strike, sides in sym_by_strike.items():
         for side, meta in sides.items():
             if not meta.get("sym"):
                 continue
-            qk = option_quote_key(meta["sym"])
+            qk = option_quote_key(meta["sym"], meta.get("e"))
             if qk is None:
                 continue
             keys.append(qk)
@@ -2557,18 +2582,16 @@ async def _chain_quotes_batch_quote(
     from backend.brokers.registry import get_market_data_broker
     quote_resp: dict = {}
     if keys:
-        try:
-            quote_resp = await asyncio.wait_for(
-                asyncio.to_thread(get_market_data_broker().quote, keys),
-                timeout=12.0,
-            ) or {}
-        except asyncio.TimeoutError:
-            logger.warning(
-                "[chain-quotes] broker.quote timed out after 12s for %d keys", len(keys)
-            )
-            quote_resp = {}
-        except Exception as e:
-            logger.warning(f"chain-quotes quote() failed for {und}/{exp}: {e}")
+        broker = get_market_data_broker()
+        chunks = [
+            keys[i:i + _CHAIN_QUOTES_MAX_KEYS_PER_CALL]
+            for i in range(0, len(keys), _CHAIN_QUOTES_MAX_KEYS_PER_CALL)
+        ]
+        results = await asyncio.gather(
+            *(_chain_quotes_quote_chunk(broker, c, i, und, exp) for i, c in enumerate(chunks))
+        )
+        for part in results:
+            quote_resp.update(part)
     return quote_resp, key_meta
 
 

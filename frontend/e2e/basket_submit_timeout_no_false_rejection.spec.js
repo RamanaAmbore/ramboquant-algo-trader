@@ -34,7 +34,7 @@ const SYMBOL_PANEL_PATH = path.resolve(DIR, '../src/lib/SymbolPanel.svelte');
 
 function submitBasketBlock(src) {
   const start = src.indexOf('async function submitBasket');
-  const end = src.indexOf('function handleParsedOrder', start);
+  const end = src.indexOf('// Focus-trap anchor', start);
   return src.slice(start, end);
 }
 

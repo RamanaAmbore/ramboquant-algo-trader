@@ -1983,11 +1983,11 @@ class TestFetchChainInstruments:
             result = _fetch_chain_instruments()
 
         assert set(fetched_exchanges) == {"NFO", "MCX"}, (
-            f"Must fetch exactly NFO+MCX, got {fetched_exchanges}"
+            f"Must fetch exactly the CHAIN_EXCHANGES subset, got {fetched_exchanges}"
         )
+        assert "NCO" not in fetched_exchanges and "BCD" not in fetched_exchanges
         assert "NSE" not in fetched_exchanges, "NSE must not be fetched by chain instruments"
         assert "BSE" not in fetched_exchanges, "BSE must not be fetched by chain instruments"
-        assert "CDS" not in fetched_exchanges, "CDS must not be fetched by chain instruments"
 
     def test_fetch_chain_instruments_returns_instrument_response(self):
         """_fetch_chain_instruments returns InstrumentsResponse with correct shape."""
@@ -2200,7 +2200,7 @@ class TestChainQuotesNoneKeyGuard:
             }
         }
 
-        def _mock_oqk(sym: str) -> str | None:
+        def _mock_oqk(sym: str, *_a) -> str | None:
             if sym == "MALFORMED_SYM":
                 return None  # simulate bad symbol
             return real_oqk(sym)
@@ -2250,26 +2250,26 @@ class TestChainQuotesTimeout30s:
     """Fix 3: broker.quote timeout reduced from 30s to 12s."""
 
     def test_timeout_value_is_12s(self):
-        """The timeout constant in _chain_quotes_batch_quote must be 12.0 seconds
+        """The timeout constant in _chain_quotes_quote_chunk must be 12.0 seconds
         (reduced from 30.0 per Fix 3)."""
         import inspect
-        from backend.api.routes.options import _chain_quotes_batch_quote
+        from backend.api.routes.options import _chain_quotes_quote_chunk
 
-        src = inspect.getsource(_chain_quotes_batch_quote)
+        src = inspect.getsource(_chain_quotes_quote_chunk)
         assert "timeout=12.0" in src, (
-            "broker.quote timeout must be 12.0s in _chain_quotes_batch_quote "
+            "broker.quote timeout must be 12.0s in _chain_quotes_quote_chunk "
             "(reduced from 30.0 per Fix 3)"
         )
         assert "timeout=30.0" not in src, (
-            "Old 30s timeout must be removed from _chain_quotes_batch_quote"
+            "Old 30s timeout must be removed from _chain_quotes_quote_chunk"
         )
 
     def test_timeout_warning_message_says_12s(self):
         """Warning log message must say '12s' not '30s'."""
         import inspect
-        from backend.api.routes.options import _chain_quotes_batch_quote
+        from backend.api.routes.options import _chain_quotes_quote_chunk
 
-        src = inspect.getsource(_chain_quotes_batch_quote)
+        src = inspect.getsource(_chain_quotes_quote_chunk)
         assert "12s" in src, "Warning message must reference '12s'"
         assert "30s" not in src, "Old '30s' reference must be removed from warning"
 
@@ -3132,3 +3132,65 @@ class TestChainQuotesRouteTakesSnapshotWhenOwnExchangeClosed:
                 "MCX chain must still take the live broker path when MCX "
                 "is open — the per-exchange gate must not over-narrow"
             )
+
+
+# ---------------------------------------------------------------------------
+# Chunked quote() — Kite 500-instrument-per-call limit
+# ---------------------------------------------------------------------------
+
+def _mk_sym_by_strike(n_strikes: int) -> dict:
+    return {
+        float(1000 + i): {
+            "CE": {"sym": f"SILVER26DEC{1000 + i}CE", "ls": 30, "e": "MCX"},
+            "PE": {"sym": f"SILVER26DEC{1000 + i}PE", "ls": 30, "e": "MCX"},
+        }
+        for i in range(n_strikes)
+    }
+
+
+class _ChunkBroker:
+    def __init__(self, fail_call=None):
+        self.calls: list[list[str]] = []
+        self.fail_call = fail_call
+
+    def quote(self, keys):
+        self.calls.append(list(keys))
+        if self.fail_call is not None and len(self.calls) - 1 == self.fail_call:
+            raise RuntimeError("boom")
+        return {k: {"last_price": 1.0} for k in keys}
+
+
+@pytest.mark.asyncio
+async def test_chain_quotes_batch_quote_chunks_large_key_sets():
+    from unittest.mock import patch
+    from backend.api.routes.options import _chain_quotes_batch_quote
+    b = _ChunkBroker()
+    with patch("backend.brokers.registry.get_market_data_broker", return_value=b):
+        resp, meta = await _chain_quotes_batch_quote(_mk_sym_by_strike(500), "SILVER", "x")
+    assert len(meta) == 1000
+    assert len(b.calls) == 3
+    assert all(len(c) <= 450 for c in b.calls)
+    assert set(resp) == set(meta)
+
+
+@pytest.mark.asyncio
+async def test_chain_quotes_batch_quote_failed_chunk_degrades_only_itself():
+    from unittest.mock import patch
+    from backend.api.routes.options import _chain_quotes_batch_quote
+    b = _ChunkBroker(fail_call=1)
+    with patch("backend.brokers.registry.get_market_data_broker", return_value=b):
+        resp, meta = await _chain_quotes_batch_quote(_mk_sym_by_strike(500), "SILVER", "x")
+    assert len(b.calls) == 3
+    assert len(resp) == 1000 - len(b.calls[1])
+    assert not (set(resp) & set(b.calls[1]))
+
+
+@pytest.mark.asyncio
+async def test_chain_quotes_batch_quote_small_set_single_call():
+    from unittest.mock import patch
+    from backend.api.routes.options import _chain_quotes_batch_quote
+    b = _ChunkBroker()
+    with patch("backend.brokers.registry.get_market_data_broker", return_value=b):
+        resp, meta = await _chain_quotes_batch_quote(_mk_sym_by_strike(225), "GOLD", "x")
+    assert len(b.calls) == 1 and len(b.calls[0]) == 450
+    assert len(resp) == 450

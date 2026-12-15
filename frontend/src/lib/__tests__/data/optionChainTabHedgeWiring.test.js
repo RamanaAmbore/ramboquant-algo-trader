@@ -46,11 +46,11 @@ describe('OptionChainTab.svelte — hedge-leg wiring (Part A)', () => {
     expect(body).not.toMatch(/\baddOptionToBasket\(/);
   });
 
-  it('_maybeStageHedgeLeg no-ops on a non-NFO exchange, on Place mode, and when Hedge is off', () => {
+  it('_maybeStageHedgeLeg no-ops on a non-NFO exchange and when Hedge is off', () => {
     const fnMatch = src.match(/function _maybeStageHedgeLeg\([\s\S]*?\n  \}/);
     const body = fnMatch[0];
     expect(body).toMatch(/if \(!hedgeOn\) return;/);
-    expect(body).toMatch(/if \(_placeMode\) return;/);
+    expect(body).not.toMatch(/_placeMode/);
     expect(body).toMatch(/parentLeg\.exchange !== 'NFO'/);
   });
 

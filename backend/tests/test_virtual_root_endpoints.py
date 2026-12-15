@@ -388,7 +388,7 @@ async def test_batch_quote_closed_hours_resolves_for_lkg():
 
     def _mock_lkg(sym: str, max_age_s: float = 86400.0):
         lkg_calls.append(sym)
-        return (6100.0, 1_700_000_000.0) if sym == "CRUDEOILM26JULFUT" else None
+        return (6100.0, 1_700_000_000.0) if sym in ("CRUDEOILM26JULFUT", "MCX:CRUDEOILM26JULFUT") else None
 
     async def _mock_resolve(virtual: str, exchange: str) -> str:
         if virtual.upper() == "CRUDEOIL" and exchange == "MCX":
@@ -414,7 +414,7 @@ async def test_batch_quote_closed_hours_resolves_for_lkg():
     )
     assert row.stale is True  # closed-hours always stale
     # LKG was called with the resolved symbol
-    assert "CRUDEOILM26JULFUT" in lkg_calls, (
+    assert any(c.endswith("CRUDEOILM26JULFUT") for c in lkg_calls), (
         f"LKG lookup must use resolved symbol; calls were: {lkg_calls}"
     )
 

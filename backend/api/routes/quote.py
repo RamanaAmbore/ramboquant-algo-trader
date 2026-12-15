@@ -85,22 +85,22 @@ _closed_hours_warm_lock = threading.Lock()
 _CLOSED_HOURS_WARM_FAIL_COOLOFF_S: float = 60.0
 
 
-def _record_good_ltp_live(sym: str, ltp: float) -> None:
+def _record_good_ltp_live(sym: str, ltp: float, exchange: "Optional[str]" = None) -> None:
     """Thin wrapper so batch_quote's live path can persist LKG LTP without
     importing broker_apis at module top (circular-import risk)."""
     try:
         from backend.brokers.broker_apis import record_good_ltp
-        record_good_ltp(sym, ltp)
+        record_good_ltp(sym, ltp, exchange=exchange)
     except Exception:
         pass
 
 
-def _record_good_quote_live(sym: str, payload: dict) -> None:
+def _record_good_quote_live(sym: str, payload: dict, exchange: "Optional[str]" = None) -> None:
     """Thin wrapper so batch_quote's live path can persist LKG non-LTP fields
     without importing broker_apis at module top (circular-import risk)."""
     try:
         from backend.brokers.broker_apis import record_good_quote
-        record_good_quote(sym, payload)
+        record_good_quote(sym, payload, exchange=exchange)
     except Exception:
         pass
 
@@ -193,14 +193,17 @@ def _persist_one_closed_hours_quote(bkey: str, q: dict) -> bool:
         return False
     try:
         from backend.brokers.broker_apis import (
-            record_good_ltp, record_good_quote,
+            record_good_ltp, record_good_quote, is_dead_quote,
         )
-        _, sym_only = bkey.split(":", 1) if ":" in bkey else ("", bkey)
+        exch_only, sym_only = bkey.split(":", 1) if ":" in bkey else ("", bkey)
         payload = _build_lkg_payload_from_quote(q)
         _ltp = payload.pop("last_price")
+        if is_dead_quote(_ltp, payload.get("close"), payload.get("volume"),
+                         payload.get("bid"), payload.get("ask")):
+            return False  # never persist a dead (no-evidence) quote as LKG
         if _ltp > 0:
-            record_good_ltp(sym_only, _ltp)
-        record_good_quote(sym_only, payload)
+            record_good_ltp(sym_only, _ltp, exchange=exch_only or None)
+        record_good_quote(sym_only, payload, exchange=exch_only or None)
         return True
     except Exception:
         return False
@@ -602,7 +605,8 @@ def _normalize_batch_keys(raw_keys: list[str]) -> list[str]:
 
 
 def _qt_lkg_ltp_snap(
-    sym: str, resolved_sym: str, get_last_good_ltp_ts, get_last_good_quote_ts
+    sym: str, resolved_sym: str, get_last_good_ltp_ts, get_last_good_quote_ts,
+    exch: "Optional[str]" = None, resolved_exch: "Optional[str]" = None,
 ) -> "tuple[float, dict, Optional[float]]":
     """Fetch LKG ltp + snapshot dict + real capture timestamp for *sym*,
     trying *resolved_sym* first.
@@ -621,9 +625,15 @@ def _qt_lkg_ltp_snap(
     only when neither `sym` nor `resolved_sym` has ever been recorded in
     either cache (cold cache) — a timestamp is never fabricated.
     """
+    # LKG entries are keyed "EXCH:SYM" so an NCO shadow contract can never
+    # serve (or be served as) the MCX contract of the same tradingsymbol.
+    def _scoped(s_: str, e_: "Optional[str]") -> str:
+        return f"{e_.upper()}:{s_}" if e_ else s_
+
+    candidates = (_scoped(resolved_sym, resolved_exch or exch), _scoped(sym, exch))
     ltp = 0.0
     ltp_ts: Optional[float] = None
-    for candidate in (resolved_sym, sym):
+    for candidate in candidates:
         hit = get_last_good_ltp_ts(candidate, max_age_s=86400.0)
         if hit is not None:
             ltp, ltp_ts = hit
@@ -631,7 +641,7 @@ def _qt_lkg_ltp_snap(
 
     snap: dict = {}
     snap_ts: Optional[float] = None
-    for candidate in (resolved_sym, sym):
+    for candidate in candidates:
         hit = get_last_good_quote_ts(candidate, max_age_s=86400.0)
         if hit is not None:
             snap, snap_ts = hit
@@ -659,9 +669,10 @@ def _qt_build_lkg_row(
     except ValueError:
         return None
     broker_key = key_map.input_to_broker.get(k, k)
-    _, resolved_sym = broker_key.split(":", 1) if ":" in broker_key else ("", sym)
+    resolved_exch, resolved_sym = broker_key.split(":", 1) if ":" in broker_key else (exch, sym)
     ltp, snap, captured_at = _qt_lkg_ltp_snap(
-        sym, resolved_sym, get_last_good_ltp_ts, get_last_good_quote_ts
+        sym, resolved_sym, get_last_good_ltp_ts, get_last_good_quote_ts,
+        exch=exch, resolved_exch=resolved_exch,
     )
     row = BatchQuoteRow(
         exchange=exch, tradingsymbol=sym,
@@ -755,6 +766,25 @@ def _qt_live_change(ltp: float, close: "float | None") -> "tuple[float, float]":
     return change, chg_pct
 
 
+def _qt_is_dead_live_quote(ltp, close, vol, bid, ask) -> bool:
+    """Dead-quote rule for the LIVE batch path (only reached when at least
+    one requested segment is open; the all-closed case is served from LKG
+    before this runs, so pre-open / closed-segment rows keep today's
+    behaviour).
+
+    Dead = ltp == close AND volume == 0 AND no bid AND no ask. Deliberately
+    the full conjunction: illiquid-but-live options legitimately have volume
+    0 and one-sided (or no-trade-yet) depth, but they either show a bid/ask
+    or have an ltp that differs from close. Requiring ltp==close with empty
+    depth matches the NCO shadow-contract shape without blanking real
+    far-month options. Delegates to `broker_apis.is_dead_quote`."""
+    try:
+        from backend.brokers.broker_apis import is_dead_quote
+        return is_dead_quote(ltp, close, vol, bid, ask)
+    except Exception:
+        return False
+
+
 def _build_live_batch_row(k: str, quote_data: dict, key_map) -> "BatchQuoteRow":
     """Build one BatchQuoteRow from the broker.quote() response dict.
 
@@ -772,7 +802,7 @@ def _build_live_batch_row(k: str, quote_data: dict, key_map) -> "BatchQuoteRow":
         change=change, change_pct=chg_pct,
         volume=vol,
         oi=oi,
-        stale=(not q),
+        stale=(not q) or _qt_is_dead_live_quote(ltp, close, vol, bid, ask),
     )
 
 
@@ -790,11 +820,14 @@ def _record_live_batch_lkg(
     ask: "Optional[float]",
 ) -> None:
     """Persist LKG LTP + quote snapshot for the closed-hours fallback path."""
-    _, resolved_sym_only = (
+    resolved_exch, resolved_sym_only = (
         broker_key.split(":", 1) if ":" in broker_key else ("", sym)
     )
+    resolved_exch = resolved_exch or None
+    if _qt_is_dead_live_quote(ltp, close, vol, bid, ask):
+        return  # never persist a dead (no-evidence) quote as last-known-good
     if ltp and ltp > 0:
-        _record_good_ltp_live(resolved_sym_only, ltp)
+        _record_good_ltp_live(resolved_sym_only, ltp, resolved_exch)
     _record_good_quote_live(resolved_sym_only, {
         "open":       open_,
         "close":      close,
@@ -804,7 +837,7 @@ def _record_live_batch_lkg(
         "change_pct": chg_pct,
         "bid":        bid,
         "ask":        ask,
-    })
+    }, resolved_exch)
 
 
 async def _subscribe_batch_universe_to_ticker(seen_pairs: list[tuple[str, str]]) -> None:
@@ -1091,7 +1124,21 @@ def _exchange_walk_order(exch: str) -> list[str]:
     if exch in ("NSE", "BSE"):
         companion = "BSE" if exch == "NSE" else "NSE"
         return [exch, companion] + [e for e in ("MCX", "CDS", "NFO", "BFO") if e not in (exch, companion)]
-    return [exch] + [e for e in ("MCX", "CDS", "NFO", "BFO", "NSE", "BSE") if e != exch]
+    # A lower-priority commodity exchange (NCO) lists the SAME tradingsymbols
+    # as MCX with dead quotes. Walk the higher-priority listing first so the
+    # token registered via subscribe_with_sym(tok, sym) for a collided symbol
+    # is always the MCX one, never the NCO shadow contract.
+    from backend.shared.exchanges import COMMODITY_EXCHANGES, exchange_priority_rank
+    ahead: list[str] = []
+    if exch in COMMODITY_EXCHANGES:
+        ahead = sorted(
+            (e for e in COMMODITY_EXCHANGES
+             if e != exch and exchange_priority_rank(e) < exchange_priority_rank(exch)),
+            key=exchange_priority_rank,
+        )
+    return ahead + [exch] + [
+        e for e in ("MCX", "CDS", "NFO", "BFO", "NSE", "BSE") if e != exch and e not in ahead
+    ]
 
 
 def _parse_depth_levels(side: list | None) -> list["DepthLevel"]:
@@ -1660,7 +1707,7 @@ def _qt_apply_ltp_val(key: str, val, ltp_map: dict, record_ltp) -> None:
         lp_f = float(lp) if lp is not None else 0.0
         ltp_map[key] = lp_f
         if lp_f > 0:
-            record_ltp(key.split(":", 1)[-1], lp_f)
+            record_ltp(key, lp_f)  # scoped "EXCH:SYM" key
     except (TypeError, ValueError):
         pass
 
@@ -1725,7 +1772,7 @@ async def _resolve_spark_ltps(
             if ltp_val is not None:
                 ltp_map[qk] = ltp_val
                 ticker_hits.append(qk)
-                _record_ltp(qk.split(":", 1)[-1], ltp_val)
+                _record_ltp(qk, ltp_val)  # scoped "EXCH:SYM" key
             else:
                 miss_keys.append(qk)
         else:
@@ -1775,7 +1822,7 @@ def _qt_resolve_ltp_val(sym: str, ltp_key: str, ltp_map: dict, spark_market_clos
     """Return LTP for *sym*: ltp_map entry or LKG cache when closed and map is empty/zero."""
     ltp_val = ltp_map.get(ltp_key)
     if (ltp_val is None or ltp_val == 0) and spark_market_closed:
-        _cached_ltp = get_last_ltp(sym, max_age_s=86400.0)
+        _cached_ltp = get_last_ltp(ltp_key if ":" in ltp_key else sym, max_age_s=86400.0)
         if _cached_ltp and _cached_ltp > 0:
             return _cached_ltp
     return ltp_val

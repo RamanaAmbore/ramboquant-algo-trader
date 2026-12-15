@@ -15,6 +15,8 @@
 //   6. planAccountSeeding      — compute two-stage account seeding state (pure)
 
 import { resolveUnderlying, MCX_COMMODITIES } from './resolveUnderlying.js';
+import { anchorQuoteKey } from './anchorQuoteKey.js';
+import { listExchangesForSymbol } from './instruments.js';
 
 // ── 1. parseDerivSymbol ──────────────────────────────────────────────────────
 
@@ -178,7 +180,7 @@ export function collectUnderlyings({ pRows, hRows, activeLists, findNearestFut, 
       ? String(row.underlying_anchor_contract).toUpperCase()
       : '';
     if (info && realAnchor && realAnchor !== info.tradingsymbol) {
-      info = { ...info, tradingsymbol: realAnchor, quoteKey: `${info.exchange}:${realAnchor}` };
+      info = { ...info, tradingsymbol: realAnchor, quoteKey: anchorQuoteKey(realAnchor, listExchangesForSymbol(realAnchor), info.exchange) };
     }
     if (info && !underlyingInfos.has(info.underlying_group)) {
       underlyingInfos.set(info.underlying_group, { ...info, _major: triggerMajor });

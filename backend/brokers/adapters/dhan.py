@@ -222,6 +222,13 @@ _dhan_instruments_lock = threading.Lock()
 _DHAN_INSTRUMENTS_DATE: str = ""            # IST date string when cache was built
 _DHAN_BY_EXCHANGE: dict[str, list[dict]] = {}   # kite_exchange → [instrument rows]
 _DHAN_BY_SYMBOL: dict[tuple, str] = {}          # (kite_exchange, tradingsymbol) → security_id
+# P0-3 (2026-12-15): `_DHAN_BY_SYMBOL` is LAST-ROW-WINS and the Kite-form key
+# drops the expiry DAY, so a weekly and a monthly contract (and mid-month
+# CDS/BCD futures) share one key. `_DHAN_BY_CONTRACT` keeps EVERY contract per
+# key as [(security_id, "YYYY-MM-DD" real expiry from SEM_EXPIRY_DATE)] so the
+# order-affecting resolvers can pick by real expiry or refuse. Never place an
+# order off `_DHAN_BY_SYMBOL` alone.
+_DHAN_BY_CONTRACT: dict[tuple, list[tuple[str, str]]] = {}
 _DHAN_INSTRUMENTS_FAIL_UNTIL: float = 0.0       # epoch seconds; retry blocked until this time
 _DHAN_LOT_BY_SECURITY: dict[str, int] = {}  # securityId → lot_size for MCX/NCO instruments
 # Kite-form MCX root symbol (e.g. "CRUDEOIL", "GOLDM") → lot_size.
@@ -252,6 +259,7 @@ def _ist_today() -> str:
 
 
 import re as _re
+from datetime import date as _dhan_date
 
 # Dhan F&O tradingsymbol format:
 #
@@ -424,12 +432,25 @@ def _dhan_instrument_token(sid: str) -> int:
         return 0
 
 
+def _extract_dhan_expiry(parts: list[str], col: dict[str, int]) -> str:
+    """SEM_EXPIRY_DATE ("2026-12-31 14:30:00") → "2026-12-31"; "" when the
+    column is absent or not a real date (equities carry placeholders)."""
+    if "SEM_EXPIRY_DATE" not in col or len(parts) <= col["SEM_EXPIRY_DATE"]:
+        return ""
+    raw = parts[col["SEM_EXPIRY_DATE"]].strip()[:10]
+    try:
+        return _dhan_date.fromisoformat(raw).isoformat()
+    except ValueError:
+        return ""
+
+
 def _dhan_process_instrument_row(
     parts: list[str],
     col: dict[str, int],
     has_seg_col: bool,
     by_exchange: dict,
     by_symbol: dict,
+    by_contract: dict | None = None,
 ) -> None:
     """Parse one CSV row and add it to the exchange + symbol caches."""
     kite_exch, seg_raw = _resolve_dhan_kite_exchange(parts, col, has_seg_col)
@@ -451,6 +472,9 @@ def _dhan_process_instrument_row(
     }
     by_exchange.setdefault(kite_exch, []).append(row)
     by_symbol[(kite_exch, ts)] = sid
+    if by_contract is not None:
+        by_contract.setdefault((kite_exch, ts), []).append(
+            (sid, _extract_dhan_expiry(parts, col)))
 
 
 def _load_dhan_instruments_unlocked() -> dict | None:
@@ -478,6 +502,7 @@ def _load_dhan_instruments_unlocked() -> dict | None:
     """
     by_exchange: dict[str, list[dict]] = {}
     by_symbol: dict[tuple, str] = {}
+    by_contract: dict[tuple, list[tuple[str, str]]] = {}
     try:
         with urlopen(_DHAN_INSTRUMENTS_URL, timeout=15) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
@@ -497,12 +522,14 @@ def _load_dhan_instruments_unlocked() -> dict | None:
             parts = line.split(",")
             if len(parts) <= min_col:
                 continue
-            _dhan_process_instrument_row(parts, col, has_seg_col, by_exchange, by_symbol)
+            _dhan_process_instrument_row(parts, col, has_seg_col, by_exchange, by_symbol,
+                                         by_contract)
         total = sum(len(v) for v in by_exchange.values())
         logger.info(f"DhanBroker: instruments cache loaded — {total} rows "
                     f"across {len(by_exchange)} exchanges "
                     f"({'new' if has_seg_col else 'legacy'} schema)")
-        return {"by_exchange": by_exchange, "by_symbol": by_symbol, "date": _ist_today()}
+        return {"by_exchange": by_exchange, "by_symbol": by_symbol,
+                "by_contract": by_contract, "date": _ist_today()}
     except Exception as e:
         logger.warning(f"DhanBroker: instruments cache load failed: {e}; retry blocked for 5 min")
         return None
@@ -510,10 +537,11 @@ def _load_dhan_instruments_unlocked() -> dict | None:
 
 def _apply_dhan_instruments(data: dict) -> None:
     """Swap in freshly fetched instrument data under _dhan_instruments_lock."""
-    global _DHAN_BY_EXCHANGE, _DHAN_BY_SYMBOL, _DHAN_INSTRUMENTS_DATE
+    global _DHAN_BY_EXCHANGE, _DHAN_BY_SYMBOL, _DHAN_BY_CONTRACT, _DHAN_INSTRUMENTS_DATE
     with _dhan_instruments_lock:
         _DHAN_BY_EXCHANGE = data["by_exchange"]
         _DHAN_BY_SYMBOL = data["by_symbol"]
+        _DHAN_BY_CONTRACT = data.get("by_contract", {})
         _DHAN_INSTRUMENTS_DATE = data["date"]
         _DHAN_LOT_BY_SECURITY.clear()
         _DHAN_LOT_BY_MCX_ROOT.clear()
@@ -575,15 +603,87 @@ def _ensure_dhan_instruments() -> None:
     _apply_dhan_instruments(new_data)
 
 
-def _resolve_security_id(tradingsymbol: str, kite_exchange: str) -> str:
+def _norm_expiry(expiry: Any) -> str:
+    """date / datetime / ISO-ish string → "YYYY-MM-DD", "" when unusable."""
+    if not expiry:
+        return ""
+    if hasattr(expiry, "isoformat"):
+        return str(expiry.isoformat())[:10]
+    raw = str(expiry).strip()[:10]
+    try:
+        return _dhan_date.fromisoformat(raw).isoformat()
+    except ValueError:
+        return ""
+
+
+def _kite_expiry_for_symbol(exchange: str, tradingsymbol: str, warm: bool) -> str:
+    """Real expiry ("YYYY-MM-DD") of the Kite instrument `(exchange,
+    tradingsymbol)` from the shared instruments cache, or "" on any miss.
+    `warm=True` may fetch the cache on the main loop (bounded wait) when it
+    is cold in this process; `warm=False` is a pure peek. Never raises."""
+    try:
+        from backend.api import cache as _cache
+        cached = _cache.peek_stale("instruments")
+        if cached is None and warm:
+            from backend.api.persistence.write_queue import run_on_main_loop
+            from backend.api.routes.instruments import _fetch_instruments, _TTL_SECONDS
+            cached = run_on_main_loop(
+                _cache.get_or_fetch("instruments", _fetch_instruments,
+                                    ttl_seconds=_TTL_SECONDS), None, timeout=20.0)
+        items = getattr(cached, "items", None) if cached is not None else None
+        if not items:
+            return ""
+        from backend.api.algo.derivatives import _instrument_index
+        inst = _instrument_index(items).get(tradingsymbol)
+        if inst is None or inst.e != exchange:
+            inst = next((i for i in items
+                         if i.s == tradingsymbol and i.e == exchange), None)
+        return _norm_expiry(getattr(inst, "x", "")) if inst is not None else ""
+    except Exception as e:
+        logger.warning(f"DhanBroker: Kite expiry lookup failed for "
+                       f"{exchange}:{tradingsymbol}: {e}")
+        return ""
+
+
+def _resolve_security_id(tradingsymbol: str, kite_exchange: str,
+                         expiry: Any = None, *, strict: bool = True) -> str:
     """Return the Dhan security_id for a tradingsymbol + Kite exchange.
 
     Loads the instruments cache lazily (once per IST day). Returns an
     empty string when not found — callers should raise a meaningful
     error rather than passing an empty string to Dhan (which would
-    return an opaque 'Invalid security_id' rejection)."""
+    return an opaque 'Invalid security_id' rejection).
+
+    P0-3 (2026-12-15): the Kite-form symbol drops the expiry day, so weekly
+    and monthly Dhan contracts (and mid-month CDS/BCD futures) collide on one
+    key. A key with exactly one Dhan contract resolves as before. A key with
+    several resolves ONLY to the contract whose real expiry equals `expiry`
+    (explicit, else the Kite instrument's real expiry from the shared
+    instruments cache). Zero or multiple matches -> `BrokerInputError`
+    (non-retryable, no broker call) when `strict`; `""` when not strict
+    (read-only quote paths)."""
     _ensure_dhan_instruments()
-    return _DHAN_BY_SYMBOL.get((kite_exchange, tradingsymbol), "")
+    key = (kite_exchange, tradingsymbol)
+    cands = list(dict.fromkeys(_DHAN_BY_CONTRACT.get(key) or []))
+    if not cands:
+        return _DHAN_BY_SYMBOL.get(key, "")
+    if len(cands) == 1:
+        return cands[0][0]
+    want = _norm_expiry(expiry) or _kite_expiry_for_symbol(
+        kite_exchange, tradingsymbol, warm=strict)
+    matches = [sid for sid, exp in cands if want and exp == want]
+    if len(matches) == 1:
+        return matches[0]
+    if not strict:
+        return ""
+    raise BrokerInputError(
+        f"Dhan: ambiguous contract {tradingsymbol!r} on {kite_exchange!r} — "
+        f"{len(cands)} Dhan contracts share this symbol "
+        f"(expiries {sorted({e for _, e in cands})}); "
+        + (f"{len(matches)} match the requested expiry {want}."
+           if want else "the real expiry could not be determined.")
+        + " Refusing to place; no broker call made.",
+        broker="dhan", code="AMBIGUOUS_CONTRACT")
 
 
 # ── Auth-retry plumbing ──────────────────────────────────────────────
@@ -1417,7 +1517,8 @@ class DhanBroker(Broker):
         sid     = (str(o.get("security_id") or "")
                    or _resolve_security_id(
                        str(o.get("tradingsymbol", "")),
-                       str(o.get("exchange", ""))))
+                       str(o.get("exchange", "")),
+                       o.get("expiry")))
         resp = self._sdk.margin_calculator(
             security_id=sid,
             exchange_segment=ex_seg,
@@ -1493,7 +1594,8 @@ class DhanBroker(Broker):
 
         security_id = str(kwargs.get("security_id") or "")
         if not security_id:
-            security_id = _resolve_security_id(tradingsymbol, exchange)
+            security_id = _resolve_security_id(
+                tradingsymbol, exchange, kwargs.get("expiry"))
         if not security_id:
             raise RuntimeError(
                 f"Dhan: unknown tradingsymbol {tradingsymbol!r} on {exchange!r} — "
@@ -1751,7 +1853,7 @@ def _resolve_dhan_ltp_symbols(
         ex_kite, ts = str(key).split(":", 1)
         ts = ts.strip().upper()
         ex_kite = ex_kite.strip().upper()
-        sid = _resolve_security_id(ts, ex_kite)
+        sid = _resolve_security_id(ts, ex_kite, strict=False)
         if not sid:
             continue
         seg = _EXCHANGE_TO_DHAN.get(ex_kite)

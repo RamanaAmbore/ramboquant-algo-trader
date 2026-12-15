@@ -35,6 +35,12 @@
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import Select        from '$lib/Select.svelte';
   import MultiSelect   from '$lib/MultiSelect.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { accountsListStore } from '$lib/data/accounts.js';
+  import { countryForExchange, filterAccountsByCountry, COUNTRY_ALL, DEFAULT_COUNTRY } from '$lib/data/countryMath.js';
+  import { listFutures, listOptions, listExchangesForSymbol } from '$lib/data/instruments';
+  import { anchorQuoteKey } from '$lib/data/anchorQuoteKey.js';
   import InfoHint      from '$lib/InfoHint.svelte';
   import CardControls from '$lib/CardControls.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -1413,9 +1419,8 @@
     const _stratUnd = String(strategy?.underlying || '').toUpperCase();
     const _anchor    = String(strategy?.spot_anchor_contract || '').toUpperCase();
     if (_anchor && !out.some(p => p.quoteKey.endsWith(`:${_anchor}`))) {
-      const r = resolveUnderlying(_stratUnd || selectedUnderlying, findNearestFuture);
-      const exch = r?.exchange || 'MCX';
-      out.push({ root: `${_anchor}__ANCHOR`, quoteKey: `${exch}:${_anchor}` });
+      // Exchange comes from the anchor itself (MCX before NCO), never the front-month's.
+      out.push({ root: `${_anchor}__ANCHOR`, quoteKey: anchorQuoteKey(_anchor, listExchangesForSymbol(_anchor), 'MCX') });
     }
     // Held-position anchor subscription (2026-12-01 consistency fix): the
     // strategy-anchor entry above only covers the currently-SELECTED
@@ -1428,8 +1433,7 @@
     for (const g of _byUnderlyingTotals) {
       const anchor = pickHeldAnchorContract(g.underlying, [...positions, ...holdings], decomposeSymbol);
       if (!anchor || out.some(p => p.quoteKey.endsWith(`:${anchor}`))) continue;
-      const r = resolveUnderlying(g.underlying, findNearestFuture);
-      out.push({ root: `${anchor}__ANCHOR`, quoteKey: `${r?.exchange || 'MCX'}:${anchor}` });
+      out.push({ root: `${anchor}__ANCHOR`, quoteKey: anchorQuoteKey(anchor, listExchangesForSymbol(anchor), 'MCX') });
     }
     return out;
   });
@@ -1924,7 +1928,17 @@
         out.push({ value: pending, label: pending, hint: 'pending', qtySum: 0 });
       }
     }
-    return out;
+    // Country scope: keep only underlyings whose exchange belongs to the
+    // selected country (exchange read from the instruments cache; an
+    // unresolved root is treated as DEFAULT_COUNTRY, so IN is unchanged).
+    const _sel = countryScope.selected;
+    if (_sel === COUNTRY_ALL) return out;
+    // Track the instruments cache so the filter re-runs once it loads.
+    void $instrumentsCacheVersion;
+    return out.filter((o) => {
+      const it = listFutures(o.value)[0] ?? listOptions(o.value, 'CE')[0];
+      return (it?.e ? countryForExchange(it.e) : DEFAULT_COUNTRY) === _sel;
+    });
   });
 
   // Auto-select the best underlying when the page lands without a
@@ -6028,6 +6042,10 @@
      controls rather than as content inside a panel. Both Account
      and Expiry are filters on the Candidates panel; empty = all. -->
 <div class="opt-picker mb-3">
+  <div class="opt-field">
+    <span class="field-label">Country</span>
+    <CountrySelect />
+  </div>
   <div class="opt-field opt-field-grow">
     <label class="field-label" for="opt-acct" title="Filter the Candidates / Legs panel and the Snapshot rollup to positions held in these accounts. Empty = all accounts.">Account</label>
     <!-- Plain MultiSelect (not AccountMultiSelect, which forces
@@ -6035,7 +6053,7 @@
          multi account select like expiry." -->
     <MultiSelect id="opt-acct"
       bind:value={selectedAccounts}
-      options={accountChoices.map(a => ({ value: a, label: a }))}
+      options={filterAccountsByCountry(accountChoices, countryScope.selected, $accountsListStore).map(a => ({ value: a, label: a }))}
       placeholder={accountChoices.length ? 'All accounts' : 'No accounts loaded'} />
   </div>
   <div class="opt-field opt-field-grow">

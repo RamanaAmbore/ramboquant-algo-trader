@@ -8,7 +8,7 @@
   // back to em-dashes — the ticket still functions, the ladder
   // just shows "no depth".
 
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import { fetchQuote } from '$lib/api';
   import { priceFmt, qtyFmt, aggCompact } from '$lib/format';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
@@ -18,7 +18,7 @@
   /** @type {{
    *   symbol: string,
    *   exchange?: string,
-   *   onQuote?: (q: any) => void,
+   *   onQuote?: (q: any, polledSymbol?: string) => void,
    *   refreshKey?: number,
    *   paused?: boolean,
    * }} */
@@ -47,6 +47,7 @@
   async function poll() {
     if (!symbol) return;
     const gen = ++_pollGen;
+    const polledSym = symbol;
     try {
       const result = await fetchQuote(exchange || 'NFO', symbol);
       if (gen !== _pollGen) return;   // stale response — discard
@@ -63,7 +64,7 @@
           if (bp != null) _depthFlash.update(`${symbol}:bid:${i}`, bp);
           if (ap != null) _depthFlash.update(`${symbol}:ask:${i}`, ap);
         }
-        try { onQuote?.(q); } catch (_) { /* ignore */ }
+        try { onQuote?.(q, polledSym); } catch (_) { /* ignore */ }
       } else {
         // Falsy response: surface the error but preserve stale q.
         err = 'no quote';
@@ -105,6 +106,17 @@
   // the returned cleanup fn fires (clearInterval) BEFORE the next run,
   // so a symbol change immediately starts polling the new symbol
   // without having to wait for the old 2s interval to tick first.
+  // E: an old symbol's ladder must never be shown under the new symbol —
+  // clear it the moment `symbol` changes (before the new poll lands).
+  let _shownSym = untrack(() => symbol);
+  $effect(() => {
+    const s = symbol;
+    if (s === untrack(() => _shownSym)) return;
+    _shownSym = s;
+    _pollGen++;              // also invalidates any in-flight poll for the old symbol
+    q = null; err = '';
+  });
+
   $effect(() => {
     if (!symbol || paused || _hidden) return;
     poll();
