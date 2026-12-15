@@ -157,9 +157,14 @@ async function mockInstrumentsAndChain(page) {
   });
 }
 
+// The ticket modal renders its own role="tablist" (Ticket / Chain / Chart / CLI).
+// `.oes-tabs-inner` is only present in the non-external SymbolPanel variant,
+// so anchor on the semantic tab role inside the modal instead.
 async function clickTab(page, name) {
-  await page.locator('.oes-tabs-inner').getByText(new RegExp('^' + name + '$', 'i')).first().click();
-  await page.waitForTimeout(500);
+  const tab = page.locator('.oes-modal').getByRole('tab', { name: new RegExp('^' + name + '$', 'i') }).first();
+  await expect(tab).toBeEnabled({ timeout: 15_000 });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
 }
 
 test.describe('Chain tab flows', () => {
