@@ -96,7 +96,7 @@ describe('dashboard/+page.svelte — Wave 2 Fix 5 strategy-filter guard', () => 
   });
 
   it('overrideLifetimePnlFromMap is imported from the shared dashboardPositionsSummary.js module, not re-implemented inline', () => {
-    expect(dashboardSrc).toMatch(/overrideLifetimePnlFromMap,?\s*\n\s*sumAllDayPnl,?\s*\n?\s*\} from '\$lib\/data\/dashboardPositionsSummary\.js';/);
+    expect(dashboardSrc).toMatch(/overrideLifetimePnlFromMap,?\s*\n?\s*\} from '\$lib\/data\/dashboardPositionsSummary\.js';/);
     expect(dashboardPositionsSummarySrc).toMatch(/export function overrideLifetimePnlFromMap\(byAcct, map\) \{/);
   });
 });

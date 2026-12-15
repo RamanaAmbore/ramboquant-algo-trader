@@ -56,7 +56,6 @@
     sumFilteredPrevMv,
     accumulateByAccount,
     overrideLifetimePnlFromMap,
-    sumAllDayPnl,
   } from '$lib/data/dashboardPositionsSummary.js';
   import { NUMERIC_HDR, agNumFmt, agAggFmt, agPctFmt, agDirCell, mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
 
@@ -607,31 +606,29 @@
   //
   // Deliberately firm-wide (no _eqAccounts filtering), matching the
   // backend deque's own always-firm-wide scope exactly — same reason
-  // _liveHDay/_livePDay below don't take an account filter. The stat
+  // the h_day/p_day tail values take no an account filter. The stat
   // overlay's _eqAccounts-filtered figure can still disagree with this
   // tail when a per-account filter is active; that pre-existing
   // overlay-vs-curve scope split (see _todayPnl's own comment) is a
   // separate, already-documented limitation, not newly introduced here.
   //
-  // Reuses only EXISTING shared getters/helpers — no new P&L formula:
-  //   h_pnl/p_pnl (lifetime) ← portfolioAggregates (firm-wide SSOT)
-  //   h_day/p_day (today)    ← same per-row helpers _todayPnl uses
-  const _liveHDay = $derived.by(() => {
-    let s = 0;
-    for (const h of _holdings) {
-      const sym = String(h.tradingsymbol || h.symbol || '').toUpperCase();
-      s += Number(holdingsDayPnlStore.byKey[sym] ?? (Number(h.day_change_val) || 0)) || 0;
-    }
-    return s;
-  });
-  const _livePDay = $derived.by(() => sumAllDayPnl(_positionsSummarized));
+  // Reuses only EXISTING shared getters — no new P&L formula. EVERY field
+  // reads the firm-wide portfolioStore scope (2026-12-15: h_day/p_day used
+  // to sum the strategy-filtered `_holdings`/`_positions`, so with a
+  // strategy selected the tail mixed a firm-wide lifetime P&L with a
+  // strategy-scoped day P&L):
+  //   h_pnl/p_pnl (lifetime) ← portfolioAggregates
+  //   h_day (today)          ← holdingsDayPnlStore.total
+  //   p_day (today)          ← positionsDerivedStore.total.day_pnl
   const _liveTailPoint = $derived.by(() => {
     const hPnl = portfolioAggregates.liveHoldingsTotal;
     const pPnl = portfolioAggregates.livePositionsPnl;
+    const hDay = holdingsDayPnlStore.total;
+    const pDay = positionsDerivedStore.total.day_pnl;
     // Null means "no successful poll has ever landed" (SSOT convention
     // — see portfolioStore.svelte.js) — skip the tail rather than show
     // a fabricated 0 that would momentarily flatten the curve.
-    if (hPnl == null || pPnl == null) return null;
+    if (hPnl == null || pPnl == null || hDay == null || pDay == null) return null;
     const lastReal = _equityPoints.length ? _equityPoints[_equityPoints.length - 1] : null;
     const nowTs = Date.now();
     // Never append a tail point at or before the last real point's own
@@ -641,9 +638,9 @@
     return {
       ts: new Date(nowTs).toISOString(),
       h_pnl: hPnl, p_pnl: pPnl,
-      h_day: _liveHDay, p_day: _livePDay,
+      h_day: hDay, p_day: pDay,
       cum_pnl: hPnl + pPnl,
-      day_pnl: _liveHDay + _livePDay,
+      day_pnl: hDay + pDay,
     };
   });
   /** Points used for every RENDER-facing computation (domain, polylines,

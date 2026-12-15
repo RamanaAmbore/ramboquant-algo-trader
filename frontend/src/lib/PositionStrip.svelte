@@ -5,6 +5,7 @@
   // here also populates /dashboard / NavCard without extra network calls.
   // Whole strip is a single link to /dashboard.
 
+  import { P1_HINT_TEXT, P2_HINT_TEXT, P_GROUP_HINT_TEXT } from '$lib/data/pSlotLabels.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { executionMode, marketOpenStore } from '$lib/stores';
   import { get } from 'svelte/store';
@@ -220,26 +221,16 @@
     _breakdown = { open: true, slot, left, top };
   }
 
-  // Per-slot label popups for P:1 (Market P&L) / P:2 (Model P&L) — added
-  // 2026-12 alongside the "Day Market/Model P&L" → "Market/Model P&L"
-  // rename, since P:1 had no exposed label text of its own anywhere (only
-  // the shared group "P" InfoHint and a generic breakdown-click tooltip on
-  // its value span). Same hideButton+anchor+bind:open InfoHint mechanism
-  // SymbolPanel.svelte's CHASE label tooltip already uses (~line 2564
-  // there) — a small separate trigger element next to the value, never the
-  // value span itself, so clicking it never fires `_openBreakdown` above.
-  //
-  // One-sentence constants, extracted (not duplicated) so the shared group
-  // "P" InfoHint panel template and NavBreakdown.svelte's grid/caption/CSV
-  // read from the SAME copy — the exact three-way drift this 2026-12
-  // rename exists to close. P1/P2 use the "Day" prefix here (popup/label
-  // surfaces) even though the compact NavStrip pill text dropped it — the
-  // pill stays short for space, the popup stays explicit for clarity.
-  const _P1_HINT_TEXT = '<b>Day Market P&L:</b> (realised + unrealised) − prior settlement snapshot, all accounts.';
-  const _P2_HINT_TEXT = '<b>Day Model P&L:</b> Model-derived (mark-to-model) F&O-only counterpart to Day Market P&L — frozen-vol (Black-Scholes/Black-76) reprice delta since this morning\'s baseline. Blind to equity P&L and to vega (volatility) moves, since the vol input is frozen at this morning\'s value.';
-  const _P3_HINT_TEXT = '<b>Lifetime P&L:</b> Cumulative since position opened. Includes realised + unrealised.';
-  const _P4_HINT_TEXT = '<b>Expiry P&L:</b> Projected F&O value at expiry — intrinsic value (option payoff at spot, or spot itself for futures) minus cost basis, plus any realised P&L on the position.';
-  const _P_GROUP_HINT_TEXT = `${_P1_HINT_TEXT}<br><br>${_P2_HINT_TEXT}<br><br>${_P3_HINT_TEXT}<br><br>${_P4_HINT_TEXT}`;
+  // Per-slot label popups for P:1 (Market P&L) / P:2 (Model P&L). Each has
+  // a dedicated ⓘ trigger (`ps-label-trigger`) next to its value, using the
+  // same hideButton+anchor+bind:open InfoHint mechanism as SymbolPanel's
+  // CHASE tooltip; a separate element so a label click never fires
+  // `_openBreakdown`. The hint texts (and the group "P" panel) are imported
+  // from `$lib/data/pSlotLabels.js`, the SSOT shared with NavBreakdown, so
+  // NavStrip, the breakdown grid/caption/CSV cannot drift.
+  const _P1_HINT_TEXT = P1_HINT_TEXT;
+  const _P2_HINT_TEXT = P2_HINT_TEXT;
+  const _P_GROUP_HINT_TEXT = P_GROUP_HINT_TEXT;
 
   // 2026-10-17 fix — found while verifying the close-button gap fix
   // below: the breakdown overlay's own `onkeydown={(e) => e.key ===

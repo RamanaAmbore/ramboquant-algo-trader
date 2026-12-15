@@ -184,3 +184,44 @@ describe('consolidation parity — sumEnabled* reducers match the old 4 independ
     expect(sumEnabledModelDayPnl(rows, -1)).toBeNull();
   });
 });
+
+// ── Strict model Day P&L (2026-12-15, Payoff overlay "Day Mdl P&L") ─────
+import { modelDayPnlStrict, modelDayPnlContribution, baseDayPnlForPosition } from '$lib/data/nav.js';
+
+describe('overlay uses modelDayPnlStrict — never falls back to actual Day P&L', () => {
+  const fo = (sym, extra) => ({
+    tradingsymbol: sym, kind: 'opt', qty: 1, avg_cost: 100, prev_close: 100,
+    realised: 0, unrealised: 50, pnl: 50, prev_settlement_pnl: 0, ...extra,
+  });
+  const run = (cands, fn) => summarizeEnabledCandidates(cands, {
+    isLegEnabled: () => true, includeHoldings: true,
+    dayPnlFor: baseDayPnlForPosition, modelDayPnlFor: fn,
+  });
+
+  it('distinct Σ day vs Σ model when legs carry a real model value', () => {
+    const rows = run([fo('NIFTY26DEC25000CE', { model_day_pnl: 12 }), fo('NIFTY26DEC25100CE', { model_day_pnl: -4 })], modelDayPnlStrict);
+    expect(sumEnabledDayPnl(rows, null)).toBe(100);
+    expect(sumEnabledModelDayPnl(rows, null)).toBe(8);
+  });
+  it('a leg with no model value is excluded, not substituted', () => {
+    const rows = run([fo('NIFTY26DEC25000CE', { model_day_pnl: 12 }), fo('NIFTY26DEC25100CE', {})], modelDayPnlStrict);
+    expect(sumEnabledModelDayPnl(rows, null)).toBe(12);
+    // the NavStrip variant still substitutes actual Day P&L (50) for the gapped leg
+    const fb = run([fo('NIFTY26DEC25000CE', { model_day_pnl: 12 }), fo('NIFTY26DEC25100CE', {})], modelDayPnlContribution);
+    expect(sumEnabledModelDayPnl(fb, null)).toBe(62);
+  });
+  it('all legs null -> null (row hides), where the fallback variant would equal Day P&L', () => {
+    const cands = [fo('NIFTY26DEC25000CE', {}), fo('NIFTY26DEC25100CE', {})];
+    expect(sumEnabledModelDayPnl(run(cands, modelDayPnlStrict), null)).toBeNull();
+    const dayRows = run(cands, modelDayPnlContribution);
+    expect(sumEnabledModelDayPnl(dayRows, null)).toBe(sumEnabledDayPnl(dayRows, null));
+  });
+  it('equity-only basket -> null', () => {
+    const eq = { tradingsymbol: 'RELIANCE', kind: 'eq', qty: 10, avg_cost: 1, prev_close: 1, pnl: 5 };
+    expect(sumEnabledModelDayPnl(run([eq], modelDayPnlStrict), null)).toBeNull();
+  });
+  it('model_day_pnl of exactly 0 is a real value, not null', () => {
+    const rows = run([fo('NIFTY26DEC25000CE', { model_day_pnl: 0 })], modelDayPnlStrict);
+    expect(sumEnabledModelDayPnl(rows, null)).toBe(0);
+  });
+});

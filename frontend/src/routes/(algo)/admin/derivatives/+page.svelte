@@ -62,14 +62,14 @@
   import { priceFmt, pctFmt, aggCompact, fmtPctFraction, ltpDayClass } from '$lib/format';
   import { todayIST, isCurrentTradingSession } from '$lib/dateFormat.js';
   import { lotsForRow, fmtLots, legLotsValue } from '$lib/data/lotsForRow';
-  import { legIsClosed, legLiveLtp, legChgPct, legDisplayQty, legCost, legPnlDisplay, legPnlPct, legCaptPct } from '$lib/data/derivativesMath.js';
+  import { legLiveLtp, legChgPct, legDisplayQty, legCost, legPnlDisplay, legPnlPct, legCaptPct } from '$lib/data/derivativesMath.js';
   import { createColumnSort } from '$lib/data/columnSort.svelte.js';
   import { composeDisplayedCandidates } from '$lib/data/candidateRowComposition.js';
   import { mergedLegPieces } from '$lib/data/lotPairSplit.js';
   import {
     loadHedgeProxies, proxiesForTarget, targetsForProxy, getProxyRow,
   } from '$lib/data/hedgeProxies';
-  import { baseDayPnlForPosition, dayChangePct, modelDayPnlContribution } from '$lib/data/nav';
+  import { baseDayPnlForPosition, dayChangePct, modelDayPnlStrict } from '$lib/data/nav';
   import {
     summarizeEnabledCandidates,
     sumEnabledDayPnl,
@@ -2896,7 +2896,10 @@
       isLegEnabled: _isLegEnabled,
       includeHoldings: _includeHoldings,
       dayPnlFor: _candDayPnl,
-      modelDayPnlFor: modelDayPnlContribution,
+      // STRICT (2026-12-15): the overlay's "Day Mdl P&L" must never fall back
+      // to actual Day P&L (that made it equal to "Day P&L"). A leg with no
+      // backend model_day_pnl contributes null; all-null hides the row.
+      modelDayPnlFor: modelDayPnlStrict,
     });
   });
 
@@ -2934,9 +2937,9 @@
 
   // Portfolio-wide model Day P&L move (2026-12 Wave 2 Fix 10(a)) over the
   // SAME enabled-leg basket `candidatesDayPnl` above uses — Σ
-  // `modelDayPnlContribution(c)` (nav.js), the IDENTICAL per-row value
-  // feeding NavStrip's "Model P&L" pill and the MarketPulse Positions
-  // grid's "Model P&L" column. Feeds OptionsPayoff's new "Day Model P&L"
+  // `modelDayPnlStrict(c)` (nav.js) — the raw per-row `model_day_pnl` the
+  // MarketPulse Positions grid's "Model P&L" column shows. NavStrip's
+  // pill uses the F&O fallback variant; this overlay deliberately does not. Feeds OptionsPayoff's new "Day Model P&L"
   // chip. Null (not 0) when no enabled leg makes a contribution (e.g. a
   // pure-equity basket) — same missing-vs-zero convention
   // `modelDayPnlContribution`/`sumModelDayPnl` already use — and the same
@@ -3178,7 +3181,7 @@
       type: 'number',
       accessor: (c) => legLotsValue(c, strategy, c.proxy_for ? getProxyRow(c.symbol, c.proxy_for) : null),
     },
-    qty: { type: 'number', accessor: (c) => (legIsClosed(c) ? 0 : legDisplayQty(c)) },
+    qty: { type: 'number', accessor: (c) => legDisplayQty(c) },
     onQty: { type: 'number', accessor: (c) => (c.overnight_quantity || c.opening_qty || 0) || null },
     avg: { type: 'number', accessor: (c) => legCost(c, legAnalyticsBySymbol[c.symbol]) },
     pclose: { type: 'number', accessor: (c) => (c.prev_close != null ? Number(c.prev_close) : null) },
@@ -3193,7 +3196,7 @@
         const lg = legAnalyticsBySymbol[c.symbol];
         const ltp = _candSortLtp(c);
         const cost = legCost(c, lg);
-        const qty = legIsClosed(c) ? 0 : legDisplayQty(c);
+        const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
         return legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
       },
@@ -3208,7 +3211,7 @@
         const lg = legAnalyticsBySymbol[c.symbol];
         const ltp = _candSortLtp(c);
         const cost = legCost(c, lg);
-        const qty = legIsClosed(c) ? 0 : legDisplayQty(c);
+        const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
         const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
         return legPnlPct(pnl, cost, qty);
@@ -3221,7 +3224,7 @@
         const lg = legAnalyticsBySymbol[c.symbol];
         const ltp = _candSortLtp(c);
         const cost = legCost(c, lg);
-        const qty = legIsClosed(c) ? 0 : legDisplayQty(c);
+        const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
         const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
         return legCaptPct(pnl, _legExpPnlLive(c));
@@ -7210,8 +7213,8 @@
           <span class="num" title="Underlying day-change %, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">Chg %</span>
           <span class="num" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
           <span class="num" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
-          <span class="num" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 2 only when no account/strategy/search filter is active.">P&amp;L</span>
-          <span class="num" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 3 only when no account/strategy/search filter is active.">Exp P&amp;L</span>
+          <span class="num" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
+          <span class="num" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 4 (Expiry P&L) only when no account/strategy/search filter is active.">Exp P&amp;L</span>
           <span class="num" title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive when premium captured exceeds current mark-to-market.">Extrinsic</span>
           <span class="num">Legs</span>
           <span class="num" title="Sum of contract-qty across option + future legs.">F&amp;O qty</span>

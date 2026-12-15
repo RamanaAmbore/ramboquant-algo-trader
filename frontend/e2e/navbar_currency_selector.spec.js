@@ -296,8 +296,8 @@ test.describe('Source-level guard — Volume/OI and percentage columns stay unco
   // varies by version/invocation method and isn't worth the flake risk
   // for a one-line CSS addition; this source-level check is a direct,
   // deterministic regression guard instead.
-  test('+layout.svelte: .currency-combo-item gets the same background on :focus-visible as on :hover', () => {
-    const src = readFileSync('src/routes/(algo)/+layout.svelte', 'utf8');
-    expect(src).toMatch(/\.currency-combo-item:hover,\s*\n\s*\.currency-combo-item:focus-visible\s*\{/);
+  test('NavCombobox.svelte: .nav-combo-item (shared by the currency list) gets the same background on :focus-visible as on :hover', () => {
+    const src = readFileSync('src/lib/NavCombobox.svelte', 'utf8');
+    expect(src).toMatch(/\.nav-combo-item:hover,\s*\n\s*\.nav-combo-item:focus-visible\s*\{/);
   });
 });

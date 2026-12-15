@@ -47,6 +47,7 @@
   import { acctStyleVars } from '$lib/account';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { connStatus } from '$lib/stores';
+  import { POPUP_LABELS, P_CAPTION_BASE } from '$lib/data/pSlotLabels.js';
   import { modelDayPnlContribution, resolveExpiryPnlForAccount } from '$lib/data/nav.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isOptionSymbol } from '$lib/data/derivativesMath.js';
@@ -510,10 +511,10 @@
   const _pCols = [
     { field: 'account',  headerName: 'Account',   width: 90, minWidth: 70, maxWidth: 110,
       cellClass: 'ag-col-fill ag-col-acct', cellStyle: _acctCellStyle },
-    { field: 'day_pnl',  headerName: 'Day Market P&L',   minWidth: 64, flex: 1,
+    { field: 'day_pnl',  headerName: POPUP_LABELS.market,   minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
-    { field: 'model', headerName: 'Day Model P&L', minWidth: 72, flex: 1,
+    { field: 'model', headerName: POPUP_LABELS.model, minWidth: 72, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
     { field: 'lifetime', headerName: 'P&L',         minWidth: 64, flex: 1,
@@ -526,7 +527,7 @@
     // unaffected — whenever this row's Expiry P&L is the raw-pnl fallback
     // rather than the real lognormal projection (`expiryIsFallback`, set
     // in `_pByAcct`/`_pTotal` via `resolveExpiryPnlForAccount`, nav.js).
-    { field: 'expiry',   headerName: 'Expiry P&L', minWidth: 64, flex: 1,
+    { field: 'expiry',   headerName: POPUP_LABELS.expiry, minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: agDirCellText,
       valueFormatter: (p) => {
@@ -690,7 +691,7 @@
       // (`_pTotal.expiryIsFallback`), so the caption doesn't reference a
       // symbol that isn't present when every account's Expiry P&L is the
       // real projection.
-      const base = 'Day Market P&L | Day Model P&L (F&O, frozen-vol reprice since this morning\'s baseline) | P&L (Σ pnl) | Expiry P&L (lognormal projection)';
+      const base = P_CAPTION_BASE;
       return _pTotal.expiryIsFallback
         ? `${base} — * = projection unresolved for that account; raw lifetime P&L shown instead`
         : base;
@@ -716,10 +717,10 @@
       // compact NavStrip pill stays short, this popup stays explicit).
       exportRowsToCsv(rows, [
         { header: 'Account',      key: 'account' },
-        { header: 'Day Market P&L', key: 'dayPnl',      format: (v) => v == null ? '' : String(v) },
-        { header: 'Day Model P&L', key: 'modelDayPnl', format: (v) => v == null ? '' : String(v) },
+        { header: POPUP_LABELS.market, key: 'dayPnl',      format: (v) => v == null ? '' : String(v) },
+        { header: POPUP_LABELS.model, key: 'modelDayPnl', format: (v) => v == null ? '' : String(v) },
         { header: 'P&L',          key: 'lifetimePnl', format: (v) => v == null ? '' : String(v) },
-        { header: 'Expiry P&L',   key: 'expiryPnl',   format: (v) => v == null ? '' : String(v) },
+        { header: POPUP_LABELS.expiry, key: 'expiryPnl',   format: (v) => v == null ? '' : String(v) },
       ], 'nav-p-breakdown.csv');
     } else if (activeSlot === 'M') {
       const rows = [

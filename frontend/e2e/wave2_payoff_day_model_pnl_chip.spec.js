@@ -50,8 +50,9 @@ function positionsBody(rows) {
   return { rows, summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null };
 }
 
-function optionRow({ symbol, account, qty, avgCost, ltp, pnl = 0 }) {
+function optionRow({ symbol, account, qty, avgCost, ltp, pnl = 0, modelDayPnl }) {
   return {
+    ...(modelDayPnl !== undefined ? { model_day_pnl: modelDayPnl } : {}),
     tradingsymbol: symbol, symbol, account,
     quantity: qty, average_price: avgCost, last_price: ltp,
     pnl, realised: 0, unrealised: 0,
@@ -95,14 +96,14 @@ function flatCurve(expiryValue, todayValue, spotCenter) {
   return pts.map((spot) => ({ spot, today_value: todayValue, expiry_value: expiryValue }));
 }
 
-async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, openPnl = 0 }) {
+async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, openPnl = 0, modelDayPnl }) {
   await loginAsAdmin(page);
   await blockLiveTicks(page);
   await page.clock.setFixedTime(new Date('2026-11-26T10:00:00+05:30'));
 
   const SYM = 'NIFTY26NOV20000CE';
   await mockCommonEndpoints(page, {
-    positionsRows: [optionRow({ symbol: SYM, account: ACCOUNT_A, qty: 1, avgCost: 100, ltp: 110, pnl: openPnl })],
+    positionsRows: [optionRow({ symbol: SYM, account: ACCOUNT_A, qty: 1, avgCost: 100, ltp: 110, pnl: openPnl, modelDayPnl })],
     instrumentItems: [
       { s: SYM, e: 'NFO', t: 'CE', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-11-27', k: spot },
     ],
@@ -157,12 +158,13 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     const propIdx = src.indexOf('modelDayPnl = /** @type {number|null} */ (null)');
     expect(propIdx, 'modelDayPnl prop declaration not found').toBeGreaterThan(-1);
     const propBlock = src.slice(Math.max(0, propIdx - 900), propIdx);
-    expect(propBlock).toMatch(/Deliberately DISTINCT/);
+    expect(propBlock).toMatch(/Distinct from the "Adj P&L"/);
+    expect(propBlock).toMatch(/modelDayPnlStrict/);
   });
 
   test('LIVE: the overlay shows both "Day P&L" and "Day Mdl P&L" rows, in that order, with a real money value', async ({ page }) => {
     test.setTimeout(60_000);
-    const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 600, spot: 20000, openPnl: OPEN_PNL });
+    const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 600, spot: 20000, openPnl: OPEN_PNL, modelDayPnl: 77 });
 
     // Plain substring match is safe here (unlike the "Model P&L" case
     // elsewhere) — "Day Mdl P&L" does NOT contain "Day P&L" as a
@@ -183,6 +185,29 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     const dayModelText = (await dayModelRow.locator('.ps-v').textContent() ?? '').trim();
     expect(dayModelText, `Day Mdl P&L must show a real money value, got "${dayModelText}"`).toMatch(/[\d₹]/);
     expect(dayModelText).not.toBe('—');
+    // Distinct from Day P&L: the real model value (77), never a copy of the actual Day P&L.
+    const dayText = (await dayRow.locator('.ps-v').textContent() ?? '').trim();
+    expect(dayModelText).toMatch(/77/);
+    expect(dayModelText).not.toBe(dayText);
+  });
+
+  test('LIVE: a leg with no backend model_day_pnl hides "Day Mdl P&L" (no fallback to actual Day P&L)', async ({ page }) => {
+    test.setTimeout(60_000);
+    const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 600, spot: 20000, openPnl: OPEN_PNL });
+    await expect(overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day P&L' }) })).toBeVisible({ timeout: 15_000 });
+    await expect(overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day Mdl P&L' }) })).toHaveCount(0);
+  });
+
+  test('SOURCE: lifetime today-curve row is labelled "Adj P&L" (not "Model P&L") with matching tooltip; Day Mdl tooltip names the pill "Model P&L"', () => {
+    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    expect(src).toMatch(/_psHintOpen\.adj = !_psHintOpen\.adj\)\}>Adj P&amp;L/);
+    expect(src).toContain('panel title="Adj P&amp;L"');
+    expect(src).not.toMatch(/>Model P&amp;L\s*\n\s*<InfoHint/);
+    expect(src).toContain("NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L");
+    expect(src).not.toContain("NavStrip's Day Model P&amp;L pill");
+    // Mark P&L offset: shown pre-adjustment (today_value - realizedPnl); Adj row only when realizedPnl !== 0
+    expect(src).toMatch(/\(curveAtSpot\?\.today_value \?\? 0\) - realizedPnl/);
+    expect(src).toMatch(/\{#if realizedPnl !== 0\}/);
   });
 });
 

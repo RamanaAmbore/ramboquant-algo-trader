@@ -19,6 +19,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import ChaseCard from '$lib/order/ChaseCard.svelte';
   import { portal } from '$lib/portal';
+  import NavCombobox from '$lib/NavCombobox.svelte';
   import PositionStrip from '$lib/PositionStrip.svelte';
   import ImpersonationBanner from '$lib/ImpersonationBanner.svelte';
   import AgentToast from '$lib/AgentToast.svelte';
@@ -475,7 +476,7 @@
   let _navHeaderEl = $state(null);
   // Computed position for the mobile hamburger dropdown — recalculated
   // from the navbar's own getBoundingClientRect() each time it opens,
-  // same pattern as openModeDropdown() below. The dropdown is portalled
+  // same pattern as NavCombobox. The dropdown is portalled
   // to document.body (see .algo-mobile-dropdown CSS comment) so it can
   // no longer rely on `top: 100%` relative to its old position:absolute
   // ancestor — this supplies the equivalent fixed-position top offset.
@@ -553,7 +554,6 @@
   let brokerHealthOpen  = $state(false);
 
   // ── Execution-mode combobox ────────────────────────────────────────
-  let modeOpen          = $state(false);
   let modeError         = $state('');
   let allowedModes      = $state(/** @type {string[]} */ ([]));
   let modeBranch        = $state('');
@@ -574,87 +574,13 @@
   let canToggleLiveLock  = $state(false);
   /** @type {{ ask: (opts: any) => Promise<boolean> } | null} */
   let _liveConfirmRef   = $state(null);
-  // Computed position for the mode dropdown — recalculated from the
-  // trigger's getBoundingClientRect() each time the dropdown opens so
-  // the dropdown renders via position:fixed above any stacking context
-  // (including the order-modal overlay at z-index 10500).
-  /** @type {{ top: number, right: number } | null} */
-  let modeDropdownPos   = $state(null);
-  /** @type {HTMLButtonElement | null} */
-  let _modeTriggerEl    = $state(null);
-  /** @type {HTMLButtonElement | null} */
-  let _modeTriggerElMobile = $state(null);
+  // The mode + currency dropdowns (open state, position, Escape layer,
+  // portalled list) live in NavCombobox.svelte; each trigger below passes
+  // its own `toggle` through the `trigger` snippet.
 
-  // Escape-stack coordinator (layerStack.js) — the mode dropdown is its
-  // own dismissible layer. Previously had no Escape handling at all
-  // (only overlay-click closed it); now Escape closes it when it's the
-  // topmost registered layer, same as every other migrated overlay.
-  /** @type {string | null} */
-  let _modeLayerId = null;
-  $effect(() => {
-    if (modeOpen) {
-      _modeLayerId = pushLayer(() => { modeOpen = false; });
-    } else if (_modeLayerId) {
-      popLayer(_modeLayerId);
-      _modeLayerId = null;
-    }
-  });
-
-  /** Open the mode dropdown and compute its fixed position from the trigger rect. */
-  function openModeDropdown(/** @type {HTMLButtonElement | null} */ triggerEl) {
-    modeError = '';
-    if (modeOpen) { modeOpen = false; return; }
-    if (triggerEl) {
-      const r = triggerEl.getBoundingClientRect();
-      modeDropdownPos = {
-        top: r.bottom + 4,
-        // anchor right edge to trigger right edge (same as absolute right:0)
-        right: window.innerWidth - r.right,
-      };
-    }
-    modeOpen = true;
-  }
-
-  // ── Currency selector combobox ───────────────────────────────────────
-  // Sibling control mirroring the execution-mode combobox above exactly
-  // (trigger pill + caret, use:portal-ed listbox, position from
-  // getBoundingClientRect(), Escape via the shared layerStack
-  // coordinator, one consolidated dropdown render shared by the
-  // desktop/mobile triggers) — see that block's own comments for the
-  // rationale (docs/reference/frontend-ui.md documents a historical duplicate-portal bug
-  // from rendering this kind of dropdown twice; don't reintroduce it).
-  /** @type {boolean} */
-  let currencyOpen        = $state(false);
-  /** @type {{ top: number, right: number } | null} */
-  let currencyDropdownPos = $state(null);
-  /** @type {HTMLButtonElement | null} */
-  let _currencyTriggerEl       = $state(null);
-  /** @type {HTMLButtonElement | null} */
-  let _currencyTriggerElMobile = $state(null);
-
-  /** @type {string | null} */
-  let _currencyLayerId = null;
-  $effect(() => {
-    if (currencyOpen) {
-      _currencyLayerId = pushLayer(() => { currencyOpen = false; });
-    } else if (_currencyLayerId) {
-      popLayer(_currencyLayerId);
-      _currencyLayerId = null;
-    }
-  });
-
-  /** Open the currency dropdown and compute its fixed position from the trigger rect. */
-  function openCurrencyDropdown(/** @type {HTMLButtonElement | null} */ triggerEl) {
-    if (currencyOpen) { currencyOpen = false; return; }
-    if (triggerEl) {
-      const r = triggerEl.getBoundingClientRect();
-      currencyDropdownPos = {
-        top: r.bottom + 4,
-        right: window.innerWidth - r.right,
-      };
-    }
-    currencyOpen = true;
-  }
+  // ── Currency selector ──────────────────────────────────────────────
+  // Sibling of the execution-mode combobox; both render through
+  // NavCombobox.svelte (one shared trigger/listbox mechanism).
 
   /** The ISO-2 currency-region codes offered in the dropdown, in display order.
    *  Renamed 2026-12-14 (was `_selectableCountries`) — see
@@ -684,7 +610,6 @@
    *  2026-12-14 (was `pickCountry`) — see currencyMath.js's doc comment. */
   function pickCurrencyRegion(/** @type {string} */ region) {
     currencyStore.setRegion(region);
-    currencyOpen = false;
   }
 
   // Mode colors — keep aligned with the .mode-pill-* CSS in
@@ -795,13 +720,13 @@
   // old dropdown's 'live' entry each used on their own, now both
   // directions on one pill. Otherwise, falls back to the original
   // dropdown-open-or-no-op behaviour untouched.
-  function _onModeTriggerClick(/** @type {HTMLButtonElement | null} */ triggerEl) {
+  function _onModeTriggerClick(/** @type {() => void} */ toggle) {
     const m = get(executionMode);
     if (_isDirectLockToggle(m)) {
       pickMode(m === 'live' ? 'halt' : 'live');
       return;
     }
-    if (_selectableDropdownModes().length > 0) openModeDropdown(triggerEl);
+    if (_selectableDropdownModes().length > 0) toggle();
   }
   // Iteration 3 — mode-pill/connectivity visual link. The mode badge and
   // the broker connectivity chip are deliberately NOT merged (independent
@@ -904,7 +829,6 @@
   }
 
   async function pickMode(/** @type {string} */ mode) {
-    modeOpen  = false;
     modeError = '';
     // IDLE — dev-only kill-switch. Backend sets execution.dev_active=False
     // + stops the KiteTicker; the chip flips immediately so the operator
@@ -1501,26 +1425,32 @@
           {@const _selectable = _selectableDropdownModes()}
           {@const _directToggle = _isDirectLockToggle($executionMode)}
           <div class="mode-combo-wrap">
-            <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
-                    bind:this={_modeTriggerEl}
-                    data-mode={$executionMode ?? 'live'}
-                    data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
-                    onclick={() => _onModeTriggerClick(_modeTriggerEl)}
-                    aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
-                    aria-expanded={!_directToggle && _selectable.length > 0 ? modeOpen : undefined}
-                    title={_directToggle
-                      ? ($executionMode === 'halt'
-                          ? 'Live trading is locked — click to switch to LIVE.'
-                          : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
-                      : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
-              {displayModeLabel($executionMode ?? 'live')}
-              {#if !_directToggle && _selectable.length > 0}
-                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                        stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              {/if}
-            </button>
+            <NavCombobox prefix="mode" minWidth="7rem"
+                         items={_selectable.map(m => ({ value: m, label: m.toUpperCase(), color: MODE_COLOR[m] ?? '#94a3b8', active: $executionMode === m }))}
+                         onopen={() => { modeError = ''; }}
+                         onpick={pickMode}>
+              {#snippet trigger({ toggle, open })}
+                <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
+                        data-mode={$executionMode ?? 'live'}
+                        data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
+                        onclick={() => _onModeTriggerClick(toggle)}
+                        aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
+                        aria-expanded={!_directToggle && _selectable.length > 0 ? open : undefined}
+                        title={_directToggle
+                          ? ($executionMode === 'halt'
+                              ? 'Live trading is locked — click to switch to LIVE.'
+                              : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
+                          : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
+                  {displayModeLabel($executionMode ?? 'live')}
+                  {#if !_directToggle && _selectable.length > 0}
+                    <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                      <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                            stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  {/if}
+                </button>
+              {/snippet}
+            </NavCombobox>
             <!-- Dropdown itself renders ONCE, consolidated below (outside
                  the responsive lg:/mobile split) — see the comment at its
                  render site for why there used to be two copies. -->
@@ -1539,18 +1469,23 @@
              No cap gate — available to every session, including
              anonymous/demo. -->
         <div class="currency-combo-wrap">
-          <button class="currency-trigger"
-                  bind:this={_currencyTriggerEl}
-                  onclick={() => openCurrencyDropdown(_currencyTriggerEl)}
-                  aria-haspopup="listbox"
-                  aria-expanded={currencyOpen}
-                  title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
-            {_currencyTriggerTextDesktop}
-            <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-              <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                    stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
+          <NavCombobox prefix="currency" minWidth="6rem"
+                       items={_selectableCurrencyRegions().map(c => ({ value: c, label: `${CURRENCY_REGIONS[c].symbol}${CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}`, active: currencyStore.region === c }))}
+                       onpick={pickCurrencyRegion}>
+            {#snippet trigger({ toggle, open })}
+              <button class="currency-trigger"
+                      onclick={toggle}
+                      aria-haspopup="listbox"
+                      aria-expanded={open}
+                      title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
+                {_currencyTriggerTextDesktop}
+                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                        stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            {/snippet}
+          </NavCombobox>
           <!-- Dropdown itself renders ONCE, consolidated below — same
                rationale as the mode dropdown's own comment. -->
         </div>
@@ -1666,26 +1601,32 @@
           {@const _selectable = _selectableDropdownModes()}
           {@const _directToggle = _isDirectLockToggle($executionMode)}
           <div class="mode-combo-wrap">
-            <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
-                    bind:this={_modeTriggerElMobile}
-                    data-mode={$executionMode ?? 'live'}
-                    data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
-                    onclick={() => _onModeTriggerClick(_modeTriggerElMobile)}
-                    aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
-                    aria-expanded={!_directToggle && _selectable.length > 0 ? modeOpen : undefined}
-                    title={_directToggle
-                      ? ($executionMode === 'halt'
-                          ? 'Live trading is locked — click to switch to LIVE.'
-                          : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
-                      : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
-              {displayModeLabel($executionMode ?? 'live')}
-              {#if !_directToggle && _selectable.length > 0}
-                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                        stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              {/if}
-            </button>
+            <NavCombobox prefix="mode" minWidth="7rem"
+                         items={_selectable.map(m => ({ value: m, label: m.toUpperCase(), color: MODE_COLOR[m] ?? '#94a3b8', active: $executionMode === m }))}
+                         onopen={() => { modeError = ''; }}
+                         onpick={pickMode}>
+              {#snippet trigger({ toggle, open })}
+                <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
+                        data-mode={$executionMode ?? 'live'}
+                        data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
+                        onclick={() => _onModeTriggerClick(toggle)}
+                        aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
+                        aria-expanded={!_directToggle && _selectable.length > 0 ? open : undefined}
+                        title={_directToggle
+                          ? ($executionMode === 'halt'
+                              ? 'Live trading is locked — click to switch to LIVE.'
+                              : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
+                          : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
+                  {displayModeLabel($executionMode ?? 'live')}
+                  {#if !_directToggle && _selectable.length > 0}
+                    <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                      <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                            stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  {/if}
+                </button>
+              {/snippet}
+            </NavCombobox>
             <!-- Dropdown itself renders ONCE, consolidated below. -->
             {#if modeError}<span class="mode-combo-error">{modeError}</span>{/if}
           </div>
@@ -1694,95 +1635,25 @@
         <!-- Mobile currency chip — same chip-as-combobox pattern as desktop
              (see the comment at the desktop render site above). -->
         <div class="currency-combo-wrap">
-          <button class="currency-trigger"
-                  bind:this={_currencyTriggerElMobile}
-                  onclick={() => openCurrencyDropdown(_currencyTriggerElMobile)}
-                  aria-haspopup="listbox"
-                  aria-expanded={currencyOpen}
-                  title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
-            {currencyStore.symbol}
-            <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-              <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                    stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
+          <NavCombobox prefix="currency" minWidth="6rem"
+                       items={_selectableCurrencyRegions().map(c => ({ value: c, label: `${CURRENCY_REGIONS[c].symbol}${CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}`, active: currencyStore.region === c }))}
+                       onpick={pickCurrencyRegion}>
+            {#snippet trigger({ toggle, open })}
+              <button class="currency-trigger"
+                      onclick={toggle}
+                      aria-haspopup="listbox"
+                      aria-expanded={open}
+                      title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
+                {currencyStore.symbol}
+                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                        stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            {/snippet}
+          </NavCombobox>
           <!-- Dropdown itself renders ONCE, consolidated below. -->
         </div>
-
-        <!-- ── Mode dropdown — single consolidated render path ───────
-             Both the desktop and mobile trigger buttons above call the
-             SAME openModeDropdown(), writing the SAME modeOpen /
-             modeDropdownPos state — there is only ever one logical
-             picker. Previously this block was duplicated verbatim
-             inside BOTH the desktop and mobile responsive sections
-             (an artifact of an earlier responsive split that predated
-             the shared portal+position logic both triggers now use),
-             so opening the picker from either trigger mounted TWO
-             `.mode-combo-overlay` / `.mode-combo-dropdown` portals at
-             identical coordinates — confirmed live (2026-09-30
-             stacking-defect audit, Wave A). Rendering it once here
-             (its `use:portal` already re-parents it to document.body,
-             so its position in the template doesn't matter) fixes the
-             duplicate while keeping both triggers working identically.
-             Escape now closes it via the layerStack coordinator
-             (pushLayer/popLayer below) instead of not being handled at
-             all — previously only overlay-click closed the dropdown. -->
-        {#if modeOpen && modeDropdownPos}
-          <!-- Portalled to document.body so the dropdown escapes
-               EVERY ancestor stacking context — z-index alone was
-               insufficient (operator 2026-07-01: "mode dropdown is
-               not showing over modals. double check"). -->
-          <div class="mode-combo-overlay" use:portal role="presentation"
-               onclick={() => { modeOpen = false; }}></div>
-          <ul class="mode-combo-dropdown" use:portal role="listbox"
-              style="top:{modeDropdownPos.top}px; right:{modeDropdownPos.right}px">
-            <!-- 'halt' AND 'live' are both deliberately excluded here
-                 (pill-merge fix, 2026-12) — the merged `.mode-trigger`
-                 pill now owns both of them directly: a designated
-                 operator toggles LIVE<->HALT with one click on the
-                 badge itself (`_onModeTriggerClick()`), bypassing this
-                 dropdown entirely, and a non-designated prod viewer was
-                 never offered either as a dropdown entry. Dev's mode
-                 list never includes 'live'/'halt' as a selectable dev
-                 mode, so this filter is a no-op there.
-                 `_selectableDropdownModes()` is the SAME function the
-                 badge's own caret-visibility check above uses — one
-                 source of truth for "is there anything to pick". -->
-            {#each _selectableDropdownModes() as m}
-              <li>
-                <button class="mode-combo-item {$executionMode === m ? 'mode-combo-item-active' : ''}"
-                        style="--mc: {MODE_COLOR[m] ?? '#94a3b8'}"
-                        role="option" aria-selected={$executionMode === m}
-                        onclick={() => pickMode(m)}>
-                  {m.toUpperCase()}
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-
-        <!-- ── Currency dropdown — single consolidated render path ───
-             Same rationale as the mode dropdown immediately above: both
-             the desktop and mobile trigger buttons call the SAME
-             openCurrencyDropdown(), writing the SAME currencyOpen /
-             currencyDropdownPos state, so it renders once here rather
-             than duplicated inside both responsive sections. -->
-        {#if currencyOpen && currencyDropdownPos}
-          <div class="currency-combo-overlay" use:portal role="presentation"
-               onclick={() => { currencyOpen = false; }}></div>
-          <ul class="currency-combo-dropdown" use:portal role="listbox"
-              style="top:{currencyDropdownPos.top}px; right:{currencyDropdownPos.right}px">
-            {#each _selectableCurrencyRegions() as c}
-              <li>
-                <button class="currency-combo-item {currencyStore.region === c ? 'currency-combo-item-active' : ''}"
-                        role="option" aria-selected={currencyStore.region === c}
-                        onclick={() => pickCurrencyRegion(c)}>
-                  {CURRENCY_REGIONS[c].symbol}{CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
 
         <!-- Broker connectivity chip (mobile mirror of the desktop block above). -->
         {#if $authStore.user && $connStatus.total > 0}
@@ -3156,80 +3027,7 @@
      `.mode-trigger`/`.algo-mode-badge[data-mode='halt']` rules, so no
      replacement CSS is needed here. */
 
-  /* Full-viewport invisible overlay so clicking outside closes the dropdown.
-     Must sit just below the dropdown itself, but above the order modal
-     (var(--z-command)=10500) so clicks on the overlay close the dropdown without
-     accidentally hitting the modal underneath. */
-  .mode-combo-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: calc(var(--z-command) + 100);
-  }
-  /* Dropdown rendered via position:fixed so it escapes the navbar's own
-     stacking context (navbar is position:fixed; var(--z-nav)=50 — any child
-     positioned absolutely is trapped inside that context and can never
-     paint above the order-modal overlay at var(--z-command)=10500).
-     Coordinates (top / right) are injected as inline styles computed
-     from the trigger's getBoundingClientRect() when the dropdown opens. */
-  .mode-combo-dropdown {
-    position: fixed;
-    z-index: calc(var(--z-command) + 101);
-    background: var(--algo-bg-elev1);
-    border: 1px solid rgba(251, 191, 36, 0.25);
-    border-radius: 6px;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
-    list-style: none;
-    margin: 0;
-    padding: 0.2rem 0;
-    min-width: 7rem;
-  }
-  .mode-combo-item {
-    display: block;
-    width: 100%;
-    text-align: left;
-    padding: 0.28rem 0.65rem;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    letter-spacing: 0.07em;
-    color: var(--mc, #94a3b8);
-    background: transparent;
-    border: none;
-    /* Reserve the hover left-edge marker's width up front (transparent
-       at rest) — same convention as Select.svelte's
-       `.rbq-select-option`, so hover never shifts the row's content. */
-    border-left: 2px solid transparent;
-    box-sizing: border-box;
-    cursor: pointer;
-    transition: background-color 0.06s, border-color 0.06s;
-    outline: none;
-  }
-  /* Dropdown-consistency fix (2026-11-30) — same amber hover affordance
-     every other dropdown in the app uses (Select.svelte's
-     `.rbq-select-option:hover`: 0.15-alpha amber tint + amber
-     left-edge marker), replacing the plain white tint this picker used
-     before. Per-mode TEXT colour (`--mc`) is deliberately left alone —
-     LIVE's red / SIM's green / etc. is a safety signal (see the
-     `.algo-mode-badge[data-mode=...]` block above) and must never dim
-     to amber on hover. */
-  .mode-combo-item:hover {
-    background: rgba(251,191,36,0.15);
-    border-left-color: var(--c-action);
-  }
-  /* Selected-mode marker — same ✓ treatment as Select.svelte's
-     `.rbq-select-option-selected::before` (green check, prepended to
-     the label), replacing the old flat background tint. The per-mode
-     text colour + extra-bold weight already mark the active row; the
-     background is dropped entirely to match Select's own selected
-     state, which carries no background of its own either. */
-  .mode-combo-item-active {
-    font-weight: 800;
-  }
-  .mode-combo-item-active::before {
-    content: '✓';
-    color: var(--c-long);
-    margin-right: 0.3rem;
-  }
+  /* Dropdown overlay/list/item styles live in NavCombobox.svelte. */
   .mode-combo-error {
     position: absolute;
     top: calc(100% + 4px);
@@ -3273,7 +3071,7 @@
     font-weight: 700;
     letter-spacing: 0.04em;
     color: var(--c-info);
-    background: rgba(125, 211, 252, 0.10);
+    background: var(--btn-sky-bg);
     border: 1.5px solid var(--c-info);
     cursor: pointer;
     white-space: nowrap;
@@ -3282,54 +3080,6 @@
   }
   .currency-trigger:hover  { filter: brightness(1.2); }
   .currency-trigger:active { filter: brightness(0.85); }
-  .currency-combo-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: calc(var(--z-command) + 100);
-  }
-  .currency-combo-dropdown {
-    position: fixed;
-    z-index: calc(var(--z-command) + 101);
-    background: var(--algo-bg-elev1);
-    border: 1px solid rgba(251, 191, 36, 0.25);
-    border-radius: 6px;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
-    list-style: none;
-    margin: 0;
-    padding: 0.2rem 0;
-    min-width: 6rem;
-  }
-  .currency-combo-item {
-    display: block;
-    width: 100%;
-    text-align: left;
-    padding: 0.28rem 0.65rem;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--c-info);
-    background: transparent;
-    border: none;
-    border-left: 2px solid transparent;
-    box-sizing: border-box;
-    cursor: pointer;
-    transition: background-color 0.06s, border-color 0.06s;
-    outline: none;
-  }
-  .currency-combo-item:hover,
-  .currency-combo-item:focus-visible {
-    background: rgba(251,191,36,0.15);
-    border-left-color: var(--c-action);
-  }
-  .currency-combo-item-active {
-    font-weight: 800;
-  }
-  .currency-combo-item-active::before {
-    content: '✓';
-    color: var(--c-long);
-    margin-right: 0.3rem;
-  }
 
   /* ── Broker connectivity chip (slice AX) ─────────────────────────
      Ambient navbar chip showing N/M brokers loaded. Green = all

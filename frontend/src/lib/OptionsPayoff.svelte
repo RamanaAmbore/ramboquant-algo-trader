@@ -102,14 +102,11 @@
     dayPnlPct = /** @type {number|null} */ (null),
     // Portfolio-wide model Day P&L move (frozen-vol Black-Scholes/
     // Black-76 reprice since this morning's baseline) over the SAME
-    // enabled-leg basket `dayPnl` above uses — Σ `modelDayPnlContribution`
-    // (nav.js), the IDENTICAL per-row value NavStrip's "Model P&L" pill
-    // and the MarketPulse Positions grid's "Model P&L" column already
-    // read. 2026-12 Wave 2 Fix 10(a). Deliberately DISTINCT from the
-    // "Model P&L" stat row further down in this overlay (that one is
-    // this chart's own theoretical today-curve valuation at current
-    // spot — a different concept that happens to share the words
-    // "Model P&L"). null / 0 → the DAY MODEL row hides.
+    // enabled-leg basket `dayPnl` above uses — Σ `modelDayPnlStrict`
+    // (nav.js, no actual-Day-P&L fallback, so it can never equal the
+    // Day P&L row by construction; the Pulse "Model P&L" column reads the
+    // same raw field). Distinct from the "Adj P&L" stat row further down
+    // (this chart's own today-curve value). null → the DAY MDL row hides.
     modelDayPnl = /** @type {number|null} */ (null),
     // Cost-basis denominator for the Exp P&L pill's % companion
     // (2026-11-28, operator: both bottom-of-spot-line pills must show
@@ -1447,7 +1444,7 @@
                 onclick={() => { _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl; }}
                 onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl)}>Day Mdl P&amp;L
             <InfoHint popup hideButton id="ps-hint-day-model-pnl" anchor={_psHintAnchor.dayModelPnl} bind:open={_psHintOpen.dayModelPnl}
-              panel title="Day Mdl P&amp;L" text="Portfolio-wide frozen-vol model Day P&amp;L move since this morning's baseline (matches NavStrip's Day Model P&amp;L pill) — distinct from the Model P&amp;L row further down, which is this chart's own theoretical valuation at the current spot." />
+              panel title="Day Mdl P&amp;L" text="Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Pulse Positions &quot;Model P&amp;L&quot; column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this row never does). Hidden when no enabled leg has one. Distinct from the Adj P&amp;L row further down." />
           </span>
           <span class={'ps-v ' + (modelDayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
             {fmtMoney(modelDayPnl)}
@@ -1493,7 +1490,7 @@
                 onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.pnl = !_psHintOpen.pnl)}>Mark P&amp;L
             <InfoHint popup hideButton id="ps-hint-pnl" anchor={_psHintAnchor.pnl} bind:open={_psHintOpen.pnl}
               panel title="Mark P&amp;L" text={realizedPnl !== 0
-              ? `Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Model P&amp;L row below shows the adjusted figure that matches the dashboard exactly and the chart's own curve.`
+              ? `Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Adj P&amp;L row below shows the adjusted figure that matches the dashboard exactly and the chart's own curve.`
               : "Position lifetime P&amp;L at the current spot — Black-Scholes value of all open legs minus entry cost. NOT today's intraday move — use the Day P&amp;L row above for that."} />
           </span>
           <span class={'ps-v ' + (((curveAtSpot?.today_value ?? 0) - realizedPnl) >= 0 ? 'ps-pos' : 'ps-neg')}>
@@ -1501,7 +1498,8 @@
           </span>
         </div>
         {#if realizedPnl !== 0}
-          <!-- "Model P&L" — the chart's own already-adjusted TODAY-curve
+          <!-- "Adj P&L" (renamed from "Model P&L" 2026-12-15 — that label collided
+               with NavStrip/Pulse's day "Model P&L") — the chart's own already-adjusted TODAY-curve
                value, read directly, never recomputed. Matches the curve
                and dart by construction (same source), and equals
                Mark P&L + Mark Adj mathematically (Mark P&L above is
@@ -1516,9 +1514,9 @@
             <span class="ps-k" bind:this={_psHintAnchor.adj} role="button" tabindex="0"
                   aria-expanded={_psHintOpen.adj}
                   onclick={() => { _psHintOpen.adj = !_psHintOpen.adj; }}
-                  onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.adj = !_psHintOpen.adj)}>Model P&amp;L
+                  onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.adj = !_psHintOpen.adj)}>Adj P&amp;L
               <InfoHint popup hideButton id="ps-hint-adj" anchor={_psHintAnchor.adj} bind:open={_psHintOpen.adj}
-                panel title="Model P&amp;L" text="Mark P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot." />
+                panel title="Adj P&amp;L" text="Mark P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot." />
             </span>
             <span class={'ps-v ' + ((curveAtSpot?.today_value ?? 0) >= 0 ? 'ps-pos' : 'ps-neg')}>
               {fmtMoney(curveAtSpot?.today_value)}
