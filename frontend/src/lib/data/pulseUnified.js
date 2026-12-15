@@ -562,6 +562,13 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // MarketPulse's Lots/Qty columns (`lotsForRow`/`pulseDisplayQty`,
     // pulseColumns.js) showed 0/blank for the exact same position.
     if (r.lots != null) row.lots = (row.lots ?? 0) + Number(r.lots);
+    // Closed-quantity inputs (PLAN A3 item 14): lotsForRow/pulseDisplayQty
+    // derive the ACTUAL closed contracts of a flat F&O row from these
+    // (closedQty.js; overnight is row.overnight_qty above). Summed like
+    // overnight_qty across a multi-product merge; never defaulted when absent.
+    if (r.day_buy_quantity != null)  row.day_buy_quantity  = (row.day_buy_quantity  ?? 0) + (Number(r.day_buy_quantity)  || 0);
+    if (r.day_sell_quantity != null) row.day_sell_quantity = (row.day_sell_quantity ?? 0) + (Number(r.day_sell_quantity) || 0);
+    if (r.lot_size != null && Number(r.lot_size) > 0) row.lot_size = Number(r.lot_size);
     // model_price (2026-12-03) — raw per-leg model-derived fair value
     // (`PositionRow.model_price`, backend/api/schemas.py). A pure price
     // field (not amount-shaped), so it is never summed across a merged

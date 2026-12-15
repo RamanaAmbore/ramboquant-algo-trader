@@ -1,4 +1,5 @@
 import { decomposeSymbol, guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
+import { closedContractsFor } from './closedQty.js';
 import { baseDayPnlForPosition, currentTotalProfit } from './nav.js';
 import { getInstrument as _getInstrumentDefault, hasFNO as _hasFNODefault } from './instruments.js';
 import { tradingSessionDateIST, isPastExpiryFreezeWindow, lastWeekdayIsoBefore } from '../dateFormat.js';
@@ -267,6 +268,12 @@ export function buildPositionRowFromBroker(p, source) {
     // resolve this cycle — same missing-vs-zero convention as every other
     // field in this whitelist.
     model_price: p?.model_price != null ? Number(p.model_price) : null,
+    // model_day_pnl (2026-12-15) — per-row frozen-vol model Day P&L delta
+    // (`PositionRow.model_day_pnl`). Previously dropped by this whitelist,
+    // so every Legs row had no value and the Payoff overlay's "Day Mdl P&L"
+    // silently fell back to actual Day P&L. null (never fabricated) when
+    // the backend could not resolve it.
+    model_day_pnl: (typeof p?.model_day_pnl === 'number' && Number.isFinite(p.model_day_pnl)) ? p.model_day_pnl : null,
     // Poll-time underlying spot, stamped by the backend's option-Greeks
     // enrichment pass (_enrich_position_greeks, positions.py) on BOTH the
     // live-fetch and closed-hours-snapshot paths — 0.0 default when unset
@@ -570,6 +577,10 @@ export function splitClosedReopened(p) {
         unrealised: 0,
         day_change_val: wholeDayPnl,
         _splitTag: 'closed',
+        // Actual closed size (PLAN A3 item 14): whole-position matched volume.
+        // Omitted when unknown (Groww hidden-overnight, min(B,S)=0) so the
+        // display falls back to the backend lots.
+        ...(closedContractsFor(p) > 0 ? { _closedQty: closedContractsFor(p) } : {}),
       }, wholeDayPnl)];
     }
     const closedRow = {
@@ -590,6 +601,10 @@ export function splitClosedReopened(p) {
       prev_settlement_pnl: 0,
       day_change_val: closed_lifetime_pnl,
       _splitTag: 'closed',
+      // Same quantity this piece's P&L is sized on (min(dbq,dsq)); oq == 0
+      // so the closed piece carries no overnight quantity of its own.
+      _closedQty: closedQty,
+      overnight_quantity: 0,
     };
 
     const open_dcv_intraday = baseDayPnlForPosition(p) - closed_lifetime_pnl;
@@ -642,6 +657,7 @@ export function splitClosedReopened(p) {
       unrealised: 0,
       day_change_val: wholeDay,
       _splitTag: 'closed',
+      ...(closedContractsFor(p) > 0 ? { _closedQty: closedContractsFor(p) } : {}),
     }, wholeDay)];
   }
 
@@ -660,6 +676,12 @@ export function splitClosedReopened(p) {
     unrealised: 0,
     day_change_val: closed_day_pnl,
     _splitTag: 'closed',
+    // Same quantity the closed piece's P&L is sized on (overnight portion).
+    // The closed piece's own O/N qty is that closed overnight portion; the
+    // open sibling keeps the full oq because positionPrevMv / the baseline
+    // gap logic (nav.js) read it.
+    _closedQty: closed_qty,
+    overnight_quantity: oq > 0 ? closed_qty : -closed_qty,
   }, closed_day_pnl);
 
   const openRow = _forceBaseline({

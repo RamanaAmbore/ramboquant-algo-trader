@@ -79,7 +79,7 @@
   import { filterAccountsByCountry, COUNTRY_ALL, accountInCountry, isCountryNarrowed } from '$lib/data/countryMath.js';
   import { accountsListStore } from '$lib/data/accounts.js';
   import { getInstrument, loadInstruments } from '$lib/data/instruments';
-  import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
+  import { lotsForRow, fmtLots, positionDisplayQty } from '$lib/data/lotsForRow';
   import { page } from '$app/state';
   import { priceFmt, pctFmt, pctFmtGrid } from '$lib/format';
   // Currency selector (navbar) — every usage of `aggFmtGrid` in this
@@ -992,7 +992,11 @@
       valueGetter: (p) => lotsForRow(p.data),
       valueFormatter: ({ value }) => fmtLots(value),
       headerTooltip: 'Qty in F&O lot units. 0 for cash equity / non-derivative positions.' },
-    { field: 'quantity',             headerName: 'Qty',       width: 52, type: 'numericColumn', headerClass: numericHdr, cellClass: qtyCls },
+    // Qty for a CLOSED (flat) F&O row = the actual closed contracts, so it
+    // agrees with the Lots column (closed lots × lot size) instead of 0.
+    { field: 'quantity',             headerName: 'Qty',       width: 52, type: 'numericColumn', headerClass: numericHdr, cellClass: qtyCls,
+      valueGetter: (p) => (p.data ? positionDisplayQty(p.data) : p.data?.quantity),
+      headerTooltip: 'Net quantity in contracts. A closed F&O position shows the contracts that were closed (matches Lots).' },
     { field: 'average_price',        headerName: 'Avg', width: 68, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
     { field: 'close_price',          headerName: 'P.Close', width: 78, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr },
     // baseDayPnlForPosition (baseline-diff formula) — must match the TOTAL

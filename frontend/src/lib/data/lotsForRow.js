@@ -19,7 +19,10 @@
 // instantly.
 
 import { getInstrument, getOptionUnderlyingLot } from '$lib/data/instruments';
-import { legDisplayQty } from '$lib/data/derivativesMath.js';
+import { legDisplayQty, legIsClosed } from '$lib/data/derivativesMath.js';
+import { closedContractsFor, closedLotsFor, closedDisplayContracts } from '$lib/data/closedQty.js';
+
+export { closedContractsFor, closedLotsFor };
 
 /**
  * Normalize raw row quantities into {qPos, qHold} unsigned values.
@@ -74,6 +77,14 @@ function _normalizeQtys(row, itype) {
 function _computeLots(sym, itype, qPos, qHold, inst, row) {
   const isDerivative = itype === 'CE' || itype === 'PE' || itype === 'FUT';
   if (isDerivative) {
+    // Flat (closed) F&O row: show the ACTUAL closed lots (matched day /
+    // overnight volume ÷ lot size), not the whole-life entry lots the
+    // backend restores on `row.lots` (PLAN A3 item 14). Falls back to that
+    // backend value inside closedLotsFor when no closed volume is known.
+    if (qPos === 0) {
+      const cl = closedLotsFor(row, inst);
+      if (cl != null) return cl;
+    }
     // Fast path: backend-supplied lot count (available when API returns
     // the new `lots` field — avoids division and instruments-cache miss).
     if (row?.lots != null) return Number(row.lots) || 0;
@@ -123,9 +134,31 @@ function _computeLots(sym, itype, qPos, qHold, inst, row) {
  */
 export function pulseDisplayQty(row, inst) {
   const raw = (Number(row?.qty_pos) || 0) + (Number(row?.qty_hold) || 0);
-  if (raw !== 0 || row?.lots == null) return raw;
-  const lot = Number(inst?.ls) || 0;
+  if (raw !== 0) return raw;
+  // Flat row. Closed F&O leg: the ACTUAL closed contracts (PLAN A3 item 14),
+  // gated to F&O (instrument type, or the backend-restored `lots` marker) so
+  // a flat equity/CNC row is never given a closed-quantity.
+  const isFO = inst?.t === 'CE' || inst?.t === 'PE' || inst?.t === 'FUT' || row?.lots != null;
+  const closed = isFO ? closedDisplayContracts(row) : 0;
+  if (closed > 0) return closed;
+  if (row?.lots == null) return raw;
+  const lot = Number(row?.lot_size) || Number(inst?.ls) || 0;
   return lot > 0 ? Number(row.lots) * lot : raw;
+}
+
+/**
+ * Display quantity for a RAW API position row (PerformancePage's `quantity`
+ * column): the live quantity when open; for a flat F&O row, the closed
+ * contracts — so Qty and Lots agree (Lots = this ÷ lot size). See
+ * `pulseDisplayQty`.
+ * @param {any} row
+ * @returns {number}
+ */
+export function positionDisplayQty(row) {
+  const q = Number(row?.quantity) || 0;
+  if (q !== 0 || !row || row._isTotal) return q;
+  const sym = String(row.tradingsymbol || '').toUpperCase();
+  return pulseDisplayQty(row, sym ? getInstrument(sym) : null);
 }
 
 /**
@@ -185,6 +218,13 @@ export function legLotsValue(c, strategy, proxyRow) {
     const targetLot = getOptionUnderlyingLot(c.proxy_for);
     const targetLots = targetLot > 0 ? effQty / targetLot : 0;
     return targetLots > 0 ? targetLots : null;
+  }
+  // Closed F&O leg: the actual closed lots (PLAN A3 item 14). Same rounding
+  // as lotsForRow. Open legs and eq legs take the unchanged path below.
+  if (c.kind !== 'eq' && legIsClosed(c)) {
+    const sym = String(c.symbol || '').toUpperCase();
+    const cl = closedLotsFor(c, sym ? getInstrument(sym) : null);
+    if (cl != null) return Math.round(cl * 10) / 10;
   }
   const displayQty = legDisplayQty(c);
   return lotsForRow({ tradingsymbol: c.symbol, quantity: displayQty, lots: c.lots ?? null });

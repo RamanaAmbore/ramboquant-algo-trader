@@ -258,3 +258,106 @@ describe('pulseDisplayQty — closed F&O leg restoration (the actual fix)', () =
     expect(legRow.lots * 75).toBe(150);
   });
 });
+
+// ── Closed lots = ACTUAL closed contracts (PLAN A3 item 14, 2026-12-15) ───────
+import { closedContractsFor, closedLotsFor, positionDisplayQty, legLotsValue } from '$lib/data/lotsForRow.js';
+
+describe('closedContractsFor — min(max(oq,0)+dbq, max(-oq,0)+dsq)', () => {
+  it('long overnight, fully closed today', () => {
+    expect(closedContractsFor({ overnight_quantity: 150, day_buy_quantity: 0, day_sell_quantity: 150 })).toBe(150);
+  });
+  it('short overnight, fully closed today', () => {
+    expect(closedContractsFor({ overnight_quantity: -150, day_buy_quantity: 150, day_sell_quantity: 0 })).toBe(150);
+  });
+  it('intraday round trip (oq=0)', () => {
+    expect(closedContractsFor({ overnight_quantity: 0, day_buy_quantity: 75, day_sell_quantity: 75 })).toBe(75);
+  });
+  it('flip: long 150 overnight, sold 225 -> closed 150 (the rest is the new short)', () => {
+    expect(closedContractsFor({ overnight_quantity: 150, day_buy_quantity: 0, day_sell_quantity: 225 })).toBe(150);
+  });
+  it('partial close then add: oq 150, sold 75, bought 75 -> 75 closed', () => {
+    expect(closedContractsFor({ overnight_quantity: 150, day_buy_quantity: 75, day_sell_quantity: 75 })).toBe(75);
+  });
+  it('Groww oq=0 with only a sell -> 0 (unknown; callers fall back to backend lots)', () => {
+    expect(closedContractsFor({ overnight_quantity: 0, day_buy_quantity: 0, day_sell_quantity: 75 })).toBe(0);
+  });
+  it('reads the unified Pulse overnight_qty alias', () => {
+    expect(closedContractsFor({ overnight_qty: 75, day_sell_quantity: 75 })).toBe(75);
+  });
+});
+
+describe('closedLotsFor', () => {
+  it('NSE lot 75: 150 closed contracts = 2 lots', () => {
+    expect(closedLotsFor({ overnight_quantity: 150, day_sell_quantity: 150 }, { ls: 75 })).toBe(2);
+  });
+  it('MCX multiplier: 200 closed contracts / lot 100 = 2 lots (contracts = lots x multiplier)', () => {
+    expect(closedLotsFor({ _closedQty: 200 }, { ls: 100 })).toBe(2);
+  });
+  it('cold cache: row.lot_size is used (no silent lot=1)', () => {
+    expect(closedLotsFor({ _closedQty: 150, lot_size: 75 }, null)).toBe(2);
+  });
+  it('stamped _closedQty wins over the raw fields', () => {
+    expect(closedLotsFor({ _closedQty: 75, overnight_quantity: 150, day_sell_quantity: 150, lot_size: 75 }, null)).toBe(1);
+  });
+  it('Groww oq=0 undersized -> falls back to backend lots', () => {
+    expect(closedLotsFor({ overnight_quantity: 0, day_sell_quantity: 75, lots: 3, lot_size: 75 }, null)).toBe(3);
+  });
+  it('nothing known -> null', () => {
+    expect(closedLotsFor({}, null)).toBeNull();
+  });
+});
+
+describe('lotsForRow / pulseDisplayQty / positionDisplayQty — flat F&O row shows closed lots, Lots and Qty agree', () => {
+  it('flat raw API row: Lots = closed/lot (not whole-life backend lots), Qty = closed contracts', () => {
+    _getInstrument.mockReturnValue({ t: 'CE', ls: 75 });
+    const row = { tradingsymbol: 'NIFTY26DEC25000CE', quantity: 0, lots: 4,
+      overnight_quantity: 150, day_buy_quantity: 150, day_sell_quantity: 300 };
+    // matched = min(150+150, 300) = 300 -> 4 lots (whole round-trip volume)
+    expect(lotsForRow(row)).toBe(4);
+    expect(positionDisplayQty(row)).toBe(300);
+    expect(lotsForRow(row)).toBe(positionDisplayQty(row) / 75);
+  });
+  it('flat row whose entry lots (backend) exceed the closed lots shows the CLOSED lots', () => {
+    _getInstrument.mockReturnValue({ t: 'CE', ls: 75 });
+    const row = { tradingsymbol: 'NIFTY26DEC25000CE', quantity: 0, lots: 5,
+      overnight_quantity: 150, day_sell_quantity: 150 };
+    expect(lotsForRow(row)).toBe(2);
+    expect(positionDisplayQty(row)).toBe(150);
+  });
+  it('open row is untouched (quantity 150 -> 2 lots, Qty 150)', () => {
+    _getInstrument.mockReturnValue({ t: 'CE', ls: 75 });
+    const row = { tradingsymbol: 'NIFTY26DEC25000CE', quantity: 150, overnight_quantity: 150, day_sell_quantity: 75 };
+    expect(lotsForRow(row)).toBe(2);
+    expect(positionDisplayQty(row)).toBe(150);
+  });
+  it('TOTAL row Qty passes through', () => {
+    expect(positionDisplayQty({ _isTotal: true, quantity: 12 })).toBe(12);
+  });
+  it('flat equity row never gets a closed quantity', () => {
+    _getInstrument.mockReturnValue({ t: 'EQ', ls: 1 });
+    expect(positionDisplayQty({ tradingsymbol: 'RELIANCE', quantity: 0, day_buy_quantity: 10, day_sell_quantity: 10 })).toBe(0);
+  });
+  it('pulseDisplayQty on a flat Pulse row uses closed contracts without needing row.lots', () => {
+    const row = { qty_pos: 0, qty_hold: 0, overnight_qty: 150, day_sell_quantity: 150 };
+    expect(pulseDisplayQty(row, { t: 'FUT', ls: 75 })).toBe(150);
+    _getInstrument.mockReturnValue({ t: 'FUT', ls: 75 });
+    expect(lotsForRow({ ...row, tradingsymbol: 'NIFTY26DECFUT' })).toBe(2);
+  });
+  it('Groww oq=0 flat row falls back to backend lots (unchanged behaviour)', () => {
+    _getInstrument.mockReturnValue({ t: 'CE', ls: 75 });
+    const row = { tradingsymbol: 'NIFTY26DEC25000CE', quantity: 0, lots: 3, overnight_quantity: 0, day_sell_quantity: 225 };
+    expect(lotsForRow(row)).toBe(3);
+  });
+});
+
+describe('legLotsValue — closed leg uses the closed lots', () => {
+  it('reopened-closed piece: _closedQty 75 / lot_size 75 = 1 lot even though backend lots is null', () => {
+    _getInstrument.mockReturnValue({ t: 'CE', ls: 75 });
+    const c = { kind: 'opt', symbol: 'NIFTY26DEC25000CE', qty: 0, lots: null, _closedQty: 75, lot_size: 75 };
+    expect(legLotsValue(c, null)).toBe(1);
+  });
+  it('open leg unchanged', () => {
+    _getInstrument.mockReturnValue({ t: 'CE', ls: 75 });
+    expect(legLotsValue({ kind: 'opt', symbol: 'NIFTY26DEC25000CE', qty: 150 }, null)).toBe(2);
+  });
+});

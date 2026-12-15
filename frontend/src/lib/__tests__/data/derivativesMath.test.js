@@ -1275,6 +1275,17 @@ describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT
     expect(legDisplayQty({ kind: 'opt', qty: 75, lots: 999, symbol: 'NIFTY26DEC25000CE' })).toBe(75);
   });
 
+  it('closed F&O leg shows the ACTUAL closed contracts, not whole-life entry lots (PLAN A3 item 14)', () => {
+    const c = { kind: 'opt', qty: 0, lots: 5, lot_size: 75, symbol: 'NIFTY26DEC25000CE',
+      overnight_quantity: 150, day_sell_quantity: 150 };
+    expect(legDisplayQty(c)).toBe(150);
+  });
+
+  it('closed piece with a stamped _closedQty wins; row.lot_size beats the cold-cache `|| 1` on the lots fallback', () => {
+    expect(legDisplayQty({ kind: 'opt', qty: 0, lots: 2, lot_size: 75, symbol: 'NIFTY26DEC25000CE' })).toBe(150);
+    expect(legDisplayQty({ kind: 'opt', qty: 0, lots: null, _closedQty: 75, symbol: 'NIFTY26DEC25000CE' })).toBe(75);
+  });
+
   it('a closed equity leg (sold today) restores opening_qty, the equity-side sibling of the F&O lots restoration', () => {
     expect(legDisplayQty({ kind: 'eq', qty: 0, opening_qty: 100, symbol: 'RELIANCE' })).toBe(100);
   });

@@ -944,3 +944,13 @@ describe('splitClosedReopened — baseline_stale resolution (2026-11 6D follow-u
     expect(baseDayPnlForPosition(row)).toBeCloseTo(originalDayPnl, 6);
   });
 });
+
+describe('buildPositionRowFromBroker — model_day_pnl passthrough (2026-12-15)', () => {
+  it('copies a finite value (incl. 0) through; null for absent/non-finite', () => {
+    const base = { tradingsymbol: 'NIFTY26DEC25000CE', account: 'ZG0790' };
+    expect(buildPositionRowFromBroker({ ...base, model_day_pnl: 12.5 }, 'live').model_day_pnl).toBe(12.5);
+    expect(buildPositionRowFromBroker({ ...base, model_day_pnl: 0 }, 'live').model_day_pnl).toBe(0);
+    expect(buildPositionRowFromBroker(base, 'live').model_day_pnl).toBeNull();
+    expect(buildPositionRowFromBroker({ ...base, model_day_pnl: NaN }, 'live').model_day_pnl).toBeNull();
+  });
+});
