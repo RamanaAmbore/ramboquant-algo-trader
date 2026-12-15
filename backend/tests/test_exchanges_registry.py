@@ -156,7 +156,7 @@ class TestCountryCurrencyFields:
     def test_spec_fields(self):
         import dataclasses
         names = {f.name for f in dataclasses.fields(ExchangeSpec)}
-        assert names == {"code", "segment", "is_fo", "is_commodity", "country", "currency"}
+        assert names == {"code", "segment", "is_fo", "is_commodity", "country", "currency", "demotion_class"}
 
     def test_every_exchange_is_in_inr_today(self):
         from backend.shared.exchanges import country_for_exchange, currency_for_exchange

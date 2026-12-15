@@ -24,6 +24,20 @@
   "countries": [
     "IN"
   ],
+  "demotion_classes": [
+    [
+      "NFO",
+      "BFO"
+    ],
+    [
+      "CDS",
+      "BCD"
+    ],
+    [
+      "MCX",
+      "NCO"
+    ]
+  ],
   "exchange_meta": {
     "NSE": {
       "country": "IN",

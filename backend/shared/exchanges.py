@@ -72,6 +72,10 @@ class ExchangeSpec:
     is_commodity: bool
     country: str = "IN"
     currency: str = "INR"
+    #: Quote-demotion class: exchanges sharing a class share tradingsymbols and a
+    #: lower-priority (registry order) one must never overwrite a higher one in
+    #: the frontend symbolStore. "" = never demoted (e.g. NSE/BSE).
+    demotion_class: str = ""
 
 
 # Canonical order: equity-segment exchanges first (cash, then each F&O
@@ -83,12 +87,12 @@ class ExchangeSpec:
 _REGISTRY: tuple[ExchangeSpec, ...] = (
     ExchangeSpec(code="NSE", segment="equity", is_fo=False, is_commodity=False, country="IN", currency="INR"),
     ExchangeSpec(code="BSE", segment="equity", is_fo=False, is_commodity=False, country="IN", currency="INR"),
-    ExchangeSpec(code="NFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR"),
-    ExchangeSpec(code="BFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR"),
-    ExchangeSpec(code="CDS", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR"),
-    ExchangeSpec(code="BCD", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR"),
-    ExchangeSpec(code="MCX", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR"),
-    ExchangeSpec(code="NCO", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR"),
+    ExchangeSpec(code="NFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="nfo_bfo"),
+    ExchangeSpec(code="BFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="nfo_bfo"),
+    ExchangeSpec(code="CDS", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="cds_bcd"),
+    ExchangeSpec(code="BCD", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="cds_bcd"),
+    ExchangeSpec(code="MCX", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR", demotion_class="commodity"),
+    ExchangeSpec(code="NCO", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR", demotion_class="commodity"),
 )
 
 # code -> ExchangeSpec, for a caller that needs the full row (segment/is_fo/
@@ -109,6 +113,14 @@ FO_EXCHANGES: tuple[str, ...] = tuple(spec.code for spec in _REGISTRY if spec.is
 #: Replaces `base.py:_MCX_EXCHANGES`.
 COMMODITY_EXCHANGES: tuple[str, ...] = tuple(
     spec.code for spec in _REGISTRY if spec.is_commodity
+)
+
+
+#: Demotion classes in first-seen order, each a tuple of member codes in
+#: registry (priority) order. Generated into exchanges.json.
+DEMOTION_CLASSES: tuple[tuple[str, ...], ...] = tuple(
+    tuple(s.code for s in _REGISTRY if s.demotion_class == c)
+    for c in dict.fromkeys(s.demotion_class for s in _REGISTRY if s.demotion_class)
 )
 
 
@@ -162,11 +174,10 @@ def exchanges_for_segment(segment: str) -> tuple[str, ...]:
 
 def segment_for_exchange(code: str) -> "str | None":
     """Return the market segment (`"equity"` / `"commodity"`) for an
-    exchange code, or `None` for an unknown one. Pure convenience — mirrors
-    `agent_engine.py:_segment_for_exchange()`'s own case-insensitive,
-    None-safe behaviour, but this module must not import `agent_engine`
-    (that module is NOT a zero-import leaf), so the two stay independent,
-    deliberately duplicated implementations of the same tiny lookup."""
+    exchange code, or `None` for an unknown one. Pure convenience — case-insensitive
+    and None-safe. `agent_engine.py:_segment_for_exchange()` is a thin
+    wrapper that DELEGATES here (no duplicated copy); this module stays a
+    zero-import leaf and never imports `agent_engine`."""
     if not code:
         return None
     spec = EXCHANGES.get(str(code).upper().strip())

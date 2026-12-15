@@ -50,3 +50,24 @@ export function segmentForExchange(exch) {
   if (_ALL_SET.has(exch)) return 'equity';
   return null;
 }
+
+const _RANK = new Map(exchangeRegistry.all_exchanges.map((c, i) => [c, i]));
+
+/**
+ * Priority rank of an exchange (registry order; lower wins, MCX before NCO).
+ * The one SSOT used by anchorQuoteKey, instruments and symbolStoreArbitration.
+ * Case-insensitive and null-safe. An unknown / blank exchange ranks LAST
+ * (`all_exchanges.length`), never ahead of a registered one.
+ *
+ * @param {string | null | undefined} exch
+ * @returns {number}
+ */
+export function exchangeRank(exch) {
+  const r = _RANK.get(String(exch || '').toUpperCase());
+  return r === undefined ? _RANK.size : r;
+}
+
+/** True when `exch` is a registered exchange code. */
+export function isKnownExchange(exch) {
+  return _RANK.has(String(exch || '').toUpperCase());
+}

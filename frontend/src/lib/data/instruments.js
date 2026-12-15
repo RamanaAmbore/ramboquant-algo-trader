@@ -2,15 +2,10 @@ import { writable } from 'svelte/store';
 import { _setExpiryLookup } from './decomposeSymbol.js';
 import { seedRootMapFromInstruments, getVirtualRoots } from './rootOf.js';
 import { isMcxFutureStillCurrent } from '../dateFormat.js';
-import exchangeRegistry from '$lib/generated/exchanges.json';
 
 // Default-exchange priority (lower wins) — mirrors backend EXCHANGE_PRIORITY,
 // which is the registry's own all_exchanges order. Unknown exchanges rank last.
-const _EXCH_RANK = new Map(exchangeRegistry.all_exchanges.map((c, i) => [c, i]));
-function _exchRank(e) {
-  const r = _EXCH_RANK.get(String(e || '').toUpperCase());
-  return r === undefined ? _EXCH_RANK.size : r;
-}
+import { exchangeRank as _exchRank } from '$lib/data/exchangeSegment.js';
 const _DERIV_TYPES = new Set(['CE', 'PE', 'FUT']);
 
 /**
@@ -149,7 +144,7 @@ export function _buildIndexes(items) {
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    // First-write-wins, NOT last-write-wins (2026-12-11 fix, real-money
+    // Best-exchange-wins, NOT last-write-wins (2026-12-11 fix, originally first-write-wins; real-money
     // incident). `_EXCHANGES` in backend/api/routes/instruments.py was
     // widened 2026-12-09 to include every registry exchange, which added
     // NCO after MCX in iteration order (backend/shared/exchanges.py's
@@ -173,7 +168,10 @@ export function _buildIndexes(items) {
     // entry per tradingsymbol restores MCX's priority — the one real,
     // actively-traded venue for these names — without removing NCO's own,
     // non-colliding contracts from the cache.
-    if (!byTradingsymbol.has(it.s)) byTradingsymbol.set(it.s, it);
+    // Feed-order independent (2026-12-15): replace when the incoming row's
+    // exchange outranks the stored one, so NCO-before-MCX feeds still end on MCX.
+    const _cur = byTradingsymbol.get(it.s);
+    if (!_cur || _exchRank(it.e) < _exchRank(_cur.e)) byTradingsymbol.set(it.s, it);
     if (it.e) {
       const list = exchangesBySymbol.get(it.s);
       if (list) {

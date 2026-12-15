@@ -3,10 +3,7 @@
 // registry widening NCO shares tradingsymbols with MCX (GOLD27FEBFUT); the
 // NCO quote is dead, so a mis-keyed `NCO:GOLD27FEBFUT` request poisons
 // symbolStore. Pure so it is unit-testable.
-import exchangeRegistry from '$lib/generated/exchanges.json';
-
-const _RANK = new Map(exchangeRegistry.all_exchanges.map((c, i) => [c, i]));
-const _rank = (e) => (_RANK.has(e) ? _RANK.get(e) : _RANK.size);
+import { exchangeRank as _rank } from '$lib/data/exchangeSegment.js';
 
 /**
  * Best-priority exchange (registry order; MCX before NCO) among `exchanges`,

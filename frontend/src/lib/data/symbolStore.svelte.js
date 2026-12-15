@@ -351,7 +351,7 @@ function _schedulePersist() {
  *   closeSource: optional priority tag for the `close` field — one of
  *                'position'/'holding' (highest), 'pulse'/'watch', 'mover'
  *                (lowest); omitted = lowest tier (see symbolStoreArbitration.js
- *                CLOSE_SOURCE_PRIORITY). No current publisher passes this yet.
+ *                CLOSE_SOURCE_PRIORITY). All five publishers in marketDataStores.svelte.js pass it.
  *
  * @returns {boolean} true if any field was written; false if all were
  *                    stale-rejected by ts-arbitration or value-identical.

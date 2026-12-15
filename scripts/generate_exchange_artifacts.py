@@ -62,6 +62,7 @@ from backend.shared.exchanges import (  # noqa: E402
     ALL_EXCHANGES,
     COMMODITY_EXCHANGES,
     COUNTRIES,
+    DEMOTION_CLASSES,
     EXCHANGES,
     FO_EXCHANGES,
     exchanges_for_segment,
@@ -125,6 +126,7 @@ def render_exchanges_json() -> str:
         "fo_exchanges": list(FO_EXCHANGES),
         "commodity_exchanges": list(COMMODITY_EXCHANGES),
         "countries": list(COUNTRIES),
+        "demotion_classes": [list(c) for c in DEMOTION_CLASSES],
         "exchange_meta": {
             code: {"country": EXCHANGES[code].country, "currency": EXCHANGES[code].currency}
             for code in ALL_EXCHANGES

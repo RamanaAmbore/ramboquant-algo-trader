@@ -10,7 +10,7 @@
  * known snapshot is returned instead of computing with empty arrays.
  *
  * Exports:
- *   portfolioStore.positions  — { total, byKey, byRootPositions, byRootHoldings, byRoot, expiryByAcct, rows, fresh }
+ *   portfolioStore.positions  — { total, byKey, byRootHoldings, expiryByAcct, rows, fresh }
  *   portfolioStore.holdings   — { total, byKey, byAccount, rows, fresh }
  *   portfolioStore.funds      — { total, byAccount }
  */
@@ -23,6 +23,7 @@ import { baseDayPnlForPosition, dayChangePct, positionUnrealizedOnly, sumModelDa
 import { debugLog } from '$lib/debug/debugLog.js';
 import { getUnderlyingSpot } from '$lib/data/underlyingSpotStore.svelte.js';
 import { resolveExpiryAnchor, legExtrinsicDisplay, positionExpPnl, positionExpPnlPieces, isExpiredHeldContract, expiredPositionExpPnl, expiredPositionExpPnlPieces } from '$lib/data/expiryPnl.js';
+import { computeRootSpotCache, EMPTY_ROOT_SPOT_CACHE as _EMPTY_ROOT_SPOT_CACHE, resolveExpiryByAcct } from '$lib/data/rootSpotCache.js';
 import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
 import { targetsForProxy, getProxyRow } from '$lib/data/hedgeProxies.js';
 import { getInstrument, instrumentsCacheVersion } from '$lib/data/instruments';
@@ -89,120 +90,6 @@ export function warnPrevMvNullOnce(sym, prevClose, oq, warner = console.warn) {
 
 // ── Root spot cache ──────────────────────────────────────────────────────────
 
-/** Shared empty-cache constant — returned (not a fresh `{}`) when there are
- *  no position rows, so repeated no-position ticks also stay reference-stable. */
-const _EMPTY_ROOT_SPOT_CACHE = /** @type {Record<string, number>} */ ({});
-
-/**
- * Pure builder for the per-root underlying-spot cache. Extracted from the
- * `_rootSpotCache` $derived.by body so (a) the reference-stability logic
- * is unit-testable (portfolioStore.svelte.js has top-level $state/$derived
- * calls and can't be imported directly by this project's Vitest config —
- * see the R4a header note on the source-grep tests below; a hand-mirrored
- * copy of this function is what's actually exercised in
- * portfolioStore.test.js) and (b) it's reusable without duplicating the
- * isFOSymbol/decompose wiring.
- *
- * 2026-10 perf fix (Defect 2): `_tick` bumps at 4Hz on ANY symbol's SSE
- * tick, not just roots this cache cares about. Before this fix, every
- * bump rebuilt a BRAND-NEW `{}` object even when every resolved root's
- * spot value was unchanged — `_posTier2`/`_posAgg`/`_portfolio` all read
- * `_rootSpotCache` by reference (directly or transitively), so Svelte's
- * dependency tracking saw a "changed" value on every tick and recomputed
- * the whole positions chain at 4Hz regardless of relevance. Returning the
- * SAME `prev` reference when nothing actually changed lets Svelte's
- * equality check skip invalidating those downstream deriveds.
- *
- * @param {any[] | null | undefined} posRows
- * @param {(sym: string) => boolean} isFO
- * @param {(sym: string) => { root: string | null }} decompose
- * @param {(root: string, anchorTs?: string|null) => number} getSpot
- * @param {Record<string, number>} prev
- * @returns {Record<string, number>}
- */
-export function computeRootSpotCache(posRows, isFO, decompose, getSpot, prev) {
-  if (!posRows) return _EMPTY_ROOT_SPOT_CACHE;
-  const next = /** @type {Record<string, number>} */ ({});
-  // 2026-12-14 determinism fix (Fix 2 of the Exp P&L flicker investigation):
-  // Pass 1 picks ONE anchor row per root, independent of `posRows`' own
-  // iteration order. The pre-fix single-pass loop used whatever row for a
-  // root happened to be encountered FIRST — if that row was a future
-  // (`underlying_anchor_contract` always null on a future row; only option
-  // rows carry a resolved anchor) while a LATER row for the SAME root was
-  // an option with a real anchor, the cache would resolve against the
-  // naive front-month tick instead of the real settlement-cycle contract,
-  // and could silently flip between the two if row order ever changed
-  // between polls (e.g. a fill reordering the broker's own array). This
-  // pass always prefers ANY row that carries a real anchor over one that
-  // doesn't, so the SAME anchor (or the SAME absence of one) is picked for
-  // a root regardless of where in `posRows` it appears.
-  /** @type {Record<string, any>} */
-  const anchorRowByRoot = {};
-  for (const p of posRows) {
-    const sym  = String(p?.tradingsymbol || p?.symbol || '').toUpperCase();
-    // 2026-09 R4 post-ship audit fix: was `FO_EXCHS.has(exch)` (the old
-    // exchange-set gate Commit 7 replaced everywhere else with the shared
-    // `isFOSymbol` predicate) — a Groww-sourced F&O row whose adapter
-    // passes `exchange` through unchanged (e.g. reporting 'NSE' for an
-    // NFO contract) was excluded from this root-spot cache even though
-    // Commit 7 already fixed the SAME row's `_isFO` classification two
-    // tiers downstream (`_posTier2`) to use `isFOSymbol` instead —
-    // completing what Commit 7 was meant to do everywhere in this file.
-    if (!isFO(sym) || !sym) continue;
-    const root = (decompose(sym).root || sym).toUpperCase();
-    if (!root) continue;
-    const hasAnchor = p?.underlying_anchor_contract != null && p.underlying_anchor_contract !== '';
-    const existing = anchorRowByRoot[root];
-    if (!existing || (!existing.underlying_anchor_contract && hasAnchor)) {
-      // No row seen yet for this root, OR the row held so far has no
-      // anchor and this one does — an anchor-bearing row ALWAYS supersedes
-      // a non-anchor one, regardless of arrival order. Among several
-      // anchor-bearing rows for the same root, first-one-wins (same
-      // simplification the pre-fix code already had — see the 2026-12-01
-      // comment below — just no longer order-dependent against a
-      // NON-anchor row too).
-      anchorRowByRoot[root] = p;
-    }
-  }
-  for (const root of Object.keys(anchorRowByRoot)) {
-    const p = anchorRowByRoot[root];
-    // 2026-12-01 anchor-consistency fix (operator: "whatever you show
-    // in payoff layover for underlying price, show it in position legs
-    // of derivatives too and snapshot and other places... consistent
-    // across") — when the picked row carries the backend's resolved
-    // `underlying_anchor_contract` (the real settlement-cycle future —
-    // wrong to assume front-month for GOLD/GOLDM/SILVER/SILVERM), price
-    // off THAT contract's own live tick instead of the naive front-month
-    // tick `getSpot(root)` used to resolve exclusively. SIMPLIFICATION,
-    // flagged: first-anchor-row-wins, not the backend's modal-expiry
-    // tie-break for the rare case of two different real expiries held on
-    // the same root at once — see resolveUnderlying.js:
-    // pickHeldAnchorContract's own docstring.
-    const anchorTs = p?.underlying_anchor_contract
-      ? String(p.underlying_anchor_contract).toUpperCase()
-      : null;
-    const live = getSpot(root, anchorTs);
-    // Fallback order when the anchor has no live tick yet: the row's
-    // own poll-frozen `underlying_ltp` (already anchor-priced by the
-    // backend when `anchorTs` is set) — NEVER the front-month
-    // batchQuote cache, which `getSpot` itself refuses to fall back to
-    // once an `anchorTs` is passed (see pickUnderlyingSpot's docstring).
-    next[root] = live > 0 ? live : (Number(p?.underlying_ltp) || 0);
-  }
-  // Reference-stability check (Defect 2 fix): if `next` has exactly the
-  // same keys and values as `prev`, discard `next` and return `prev` so
-  // the caller's $derived.by sees an UNCHANGED reference.
-  const prevKeys = Object.keys(prev || {});
-  const nextKeys = Object.keys(next);
-  if (prevKeys.length === nextKeys.length) {
-    let identical = true;
-    for (const k of nextKeys) {
-      if (prev[k] !== next[k]) { identical = false; break; }
-    }
-    if (identical) return prev;
-  }
-  return next;
-}
 
 let _rootSpotCacheLast = /** @type {Record<string, number>} */ (_EMPTY_ROOT_SPOT_CACHE);
 const _rootSpotCache = $derived.by(() => {
@@ -408,6 +295,7 @@ const _posTier3 = $derived(
 let _lastCompleteExpPnlTotal = /** @type {number|null} */ (null);
 let _lastCompleteExpPnlAt    = /** @type {number|null} */ (null);
 let _lastExpPnlWasStale      = false;
+let _lastCompleteExpiryByAcct = /** @type {Map<string, number>|null} */ (null);
 // Diagnostic jump threshold (Fix 3) — see resolveExpPnlTotal's own doc for
 // the ₹5,00,000 rationale. A plain module constant (not exported) since
 // nothing outside this file needs to override it; nav.js's own parameter
@@ -420,8 +308,6 @@ const _posAgg = $derived.by(() => {
   const posTotal      = { day_pnl: 0, exp_pnl: 0, extrinsic: 0, prev_mv: 0, chg_pct: null, exp_pnl_stale: false, exp_pnl_stale_since: null };
   const posByKey      = {};
   const posByAccount  = {};
-  const byRootPos     = {};
-  const byRoot        = {};
   const expiryByAcct  = new Map();
   // Per-row F&O Exp P&L/Extrinsic entries — the SSOT the derivatives
   // Snapshot grid's account/strategy-filtered totals read from (2026-09 SSOT
@@ -472,20 +358,6 @@ const _posAgg = $derived.by(() => {
     if (p._isFO) {
       const r = p._root;
       if (r) {
-        if (!byRoot[r]) byRoot[r] = { spot: _rootSpotCache[r] || 0, legs: [], day_pnl: 0, exp_pnl: 0, extrinsic: 0, prev_mv: 0, chg_pct: null };
-        byRoot[r].legs.push(p._sym);
-        byRoot[r].day_pnl   += p._day_pnl;
-        if (p._exp_pnl   != null) byRoot[r].exp_pnl   += p._exp_pnl;
-        if (p._extrinsic != null) byRoot[r].extrinsic += p._extrinsic;
-        byRoot[r].prev_mv   += p._prev_mv ?? 0;
-
-        byRootPos[r] ??= { day_pnl: 0, exp_pnl: 0, extrinsic: 0, pnl: 0, prev_mv: 0, chg_pct: null };
-        byRootPos[r].day_pnl   += p._day_pnl;
-        byRootPos[r].pnl       += p._pnl;
-        byRootPos[r].exp_pnl   += p._exp_pnl ?? 0;
-        byRootPos[r].extrinsic += p._extrinsic ?? 0;
-        byRootPos[r].prev_mv   += p._prev_mv ?? 0;
-
         if (p._exp_pnl != null) {
           // 2026-09 Commit 9 fix: uppercase, matching `_acct` (used two
           // lines below for posByAccount/expPnlRows) and every other
@@ -512,12 +384,6 @@ const _posAgg = $derived.by(() => {
     bk.chg_pct = bk.prev_mv > 0 ? dayChangePct(bk.day_pnl, bk.prev_mv) : null;
   }
   posTotal.chg_pct = posTotal.prev_mv > 0 ? dayChangePct(posTotal.day_pnl, posTotal.prev_mv) : null;
-  for (const r of Object.values(byRoot)) {
-    r.chg_pct = r.prev_mv > 0 ? dayChangePct(r.day_pnl, r.prev_mv) : null;
-  }
-  for (const r of Object.values(byRootPos)) {
-    r.chg_pct = r.prev_mv > 0 ? dayChangePct(r.day_pnl, r.prev_mv) : null;
-  }
 
   // Fix 1 + Fix 3 finalization (2026-12-14) — resolveExpPnlTotal (nav.js) is
   // the pure decision function; see its own docstring for the full
@@ -560,6 +426,10 @@ const _posAgg = $derived.by(() => {
     } catch { /* diagnostic logging must never break rendering */ }
   }
   _lastExpPnlWasStale = _resolved.stale;
+  // A6 (2026-12-15): per-account map follows the same freeze as the total.
+  const _acctResolved = resolveExpiryByAcct(hasExpPnlGap, expiryByAcct, _lastCompleteExpiryByAcct);
+  _lastCompleteExpiryByAcct = _acctResolved.lastComplete;
+  const _expiryByAcctResolved = _acctResolved.map;
 
   posByAccount['TOTAL'] = posTotal.day_pnl;
   // `rows` (2026-09 Commit 2 completion): the raw, UNSPLIT per-position
@@ -569,7 +439,7 @@ const _posAgg = $derived.by(() => {
   // here). Exposed so +page.svelte's own `positions` array can be rebuilt
   // from this single source instead of independently re-deriving from
   // positionsStore.value — see buildPagePositionRows (pageLoad.js).
-  return { posTotal, posByKey, posByAccount, byRoot, byRootPos, expiryByAcct, expPnlRows, rows: _posTier3 };
+  return { posTotal, posByKey, posByAccount, expiryByAcct: _expiryByAcctResolved, expPnlRows, rows: _posTier3 };
 });
 
 // ── Holdings tiers ────────────────────────────────────────────────────────────
@@ -718,9 +588,7 @@ const _EMPTY_POSITIONS = {
   total:          { day_pnl: null, exp_pnl: null, extrinsic: 0, prev_mv: 0, chg_pct: null, exp_pnl_stale: false, exp_pnl_stale_since: null },
   byKey:          {},
   byAccount:      {},
-  byRootPositions:{},
   byRootHoldings: {},
-  byRoot:         {},
   expiryByAcct:   new Map(),
   expPnlRows:     [],
   rows:           [],
@@ -793,8 +661,6 @@ const _portfolio = $derived.by(() => {
         total:           _posAgg.posTotal,
         byKey:           _posAgg.posByKey,
         byAccount:       _posAgg.posByAccount,
-        byRoot:          _posAgg.byRoot,
-        byRootPositions: _posAgg.byRootPos,
         byRootHoldings:  _byRootHoldings,
         expiryByAcct:    _posAgg.expiryByAcct,
         expPnlRows:      _posAgg.expPnlRows,
@@ -834,7 +700,7 @@ const _portfolio = $derived.by(() => {
 export const portfolioStore = {
   // ── Positions ────────────────────────────────────────────────────────────
   /**
-   * { total: {day_pnl,exp_pnl,extrinsic,prev_mv,chg_pct}, byKey, byRootPositions, byRootHoldings, byRoot, expiryByAcct, expPnlRows, rows, fresh }
+   * { total: {day_pnl,exp_pnl,extrinsic,prev_mv,chg_pct}, byKey, byRootHoldings, expiryByAcct, expPnlRows, rows, fresh }
    *
    * `expPnlRows` (2026-09 SSOT fix): one entry per LIVE F&O position row —
    * { account, symbol, root, source:'live', exp_pnl, extrinsic } — each

@@ -125,8 +125,9 @@ class TestExchangesJsonCountryKeys:
         data = json.loads(render_exchanges_json())
         assert list(data) == [
             "all_exchanges", "fo_exchanges", "commodity_exchanges",
-            "countries", "exchange_meta",
+            "countries", "demotion_classes", "exchange_meta",
         ]
+        assert data["demotion_classes"] == [["NFO", "BFO"], ["CDS", "BCD"], ["MCX", "NCO"]]
         assert data["all_exchanges"] == list(ALL_EXCHANGES)
         assert data["fo_exchanges"] == list(FO_EXCHANGES)
         assert data["commodity_exchanges"] == list(COMMODITY_EXCHANGES)

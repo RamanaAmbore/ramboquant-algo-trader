@@ -31,6 +31,9 @@ import { isFOSymbol } from '$lib/data/derivativesMath.js';
 // marketDataStoresMeta.test.js).
 // @ts-ignore — Vite raw-import suffix has no TS module declaration here.
 import portfolioStoreSrc from '$lib/data/portfolioStore.svelte.js?raw';
+// @ts-ignore
+import rootSpotCacheSrc from '$lib/data/rootSpotCache.js?raw';
+import { computeRootSpotCache, EMPTY_ROOT_SPOT_CACHE, resolveExpiryByAcct } from '$lib/data/rootSpotCache.js';
 
 // ── R4a source-grep guard ─────────────────────────────────────────────────
 //
@@ -55,10 +58,11 @@ describe('portfolioStore.svelte.js — R4a source-grep guard (real file, not the
     // lives there, parameterised as `isFO` rather than calling
     // isFOSymbol directly by name, but it's still the SAME shared
     // predicate (passed in by _rootSpotCache as `isFOSymbol` itself).
-    const idx = src.indexOf('export function computeRootSpotCache(');
+    const rsrc = rootSpotCacheSrc;
+    const idx = rsrc.indexOf('export function computeRootSpotCache(');
     expect(idx, 'computeRootSpotCache must exist').toBeGreaterThan(0);
-    const blockEnd = src.indexOf('\n}', idx);
-    const block = src.slice(idx, blockEnd);
+    const blockEnd = rsrc.indexOf('\n}', idx);
+    const block = rsrc.slice(idx, blockEnd);
     expect(
       block.includes('if (!isFO(sym) || !sym) continue;'),
       'R4a: computeRootSpotCache must gate on isFO(sym), not an exchange-set check'
@@ -104,34 +108,10 @@ describe('portfolioStore.svelte.js — R4a source-grep guard (real file, not the
 // `computeRootSpotCache` function (not an inline rebuild that silently
 // drifts from this mirror).
 
-const _EMPTY_ROOT_SPOT_CACHE_MIRROR = {};
+const _EMPTY_ROOT_SPOT_CACHE_MIRROR = EMPTY_ROOT_SPOT_CACHE;
+const computeRootSpotCacheMirror = computeRootSpotCache; // REAL function, no mirror
 
-/** Hand-mirror of computeRootSpotCache — see portfolioStore.svelte.js. */
-function computeRootSpotCacheMirror(posRows, isFO, decompose, getSpot, prev) {
-  if (!posRows) return _EMPTY_ROOT_SPOT_CACHE_MIRROR;
-  const next = {};
-  for (const p of posRows) {
-    const sym = String(p?.tradingsymbol || p?.symbol || '').toUpperCase();
-    if (!isFO(sym) || !sym) continue;
-    const root = (decompose(sym).root || sym).toUpperCase();
-    if (root && !(root in next)) {
-      const live = getSpot(root);
-      next[root] = live > 0 ? live : (Number(p?.underlying_ltp) || 0);
-    }
-  }
-  const prevKeys = Object.keys(prev || {});
-  const nextKeys = Object.keys(next);
-  if (prevKeys.length === nextKeys.length) {
-    let identical = true;
-    for (const k of nextKeys) {
-      if (prev[k] !== next[k]) { identical = false; break; }
-    }
-    if (identical) return prev;
-  }
-  return next;
-}
-
-describe('computeRootSpotCache (mirror) — reference stability (Defect 2 fix)', () => {
+describe('computeRootSpotCache (real) — reference stability (Defect 2 fix)', () => {
   const isFO = () => true;
   const decompose = (sym) => ({ root: sym.slice(0, 5) });
 
@@ -188,10 +168,11 @@ describe('portfolioStore.svelte.js — _rootSpotCache wires to computeRootSpotCa
   const src = portfolioStoreSrc;
 
   it('exports computeRootSpotCache with the reference-stability check', () => {
-    expect(src).toMatch(/export function computeRootSpotCache\(/);
-    const idx = src.indexOf('export function computeRootSpotCache(');
-    const blockEnd = src.indexOf('\n}', idx);
-    const block = src.slice(idx, blockEnd);
+    const rsrc = rootSpotCacheSrc;
+    expect(rsrc).toMatch(/export function computeRootSpotCache\(/);
+    const idx = rsrc.indexOf('export function computeRootSpotCache(');
+    const blockEnd = rsrc.indexOf('\n}', idx);
+    const block = rsrc.slice(idx, blockEnd);
     expect(block, 'computeRootSpotCache must return prev on an identical rebuild').toContain('return prev;');
   });
 
@@ -217,34 +198,11 @@ describe('portfolioStore.svelte.js — _rootSpotCache wires to computeRootSpotCa
 // flip between the two if row order ever changed between polls. The fix: a
 // two-pass build that always prefers ANY anchor-bearing row over a non-
 // anchor one, independent of array order.
-describe('computeRootSpotCache (mirror) — Fix 2: anchor selection is order-independent', () => {
+describe('computeRootSpotCache (real) — Fix 2: anchor selection is order-independent', () => {
   const isFO = () => true;
   const decompose = (sym) => ({ root: sym.slice(0, 4) });
 
-  /** Hand-mirror of the POST-fix two-pass computeRootSpotCache. */
-  function computeRootSpotCacheMirrorV2(posRows, isFOFn, decomposeFn, getSpot, prev) {
-    if (!posRows) return {};
-    const next = {};
-    const anchorRowByRoot = {};
-    for (const p of posRows) {
-      const sym = String(p?.tradingsymbol || p?.symbol || '').toUpperCase();
-      if (!isFOFn(sym) || !sym) continue;
-      const root = (decomposeFn(sym).root || sym).toUpperCase();
-      if (!root) continue;
-      const hasAnchor = p?.underlying_anchor_contract != null && p.underlying_anchor_contract !== '';
-      const existing = anchorRowByRoot[root];
-      if (!existing || (!existing.underlying_anchor_contract && hasAnchor)) {
-        anchorRowByRoot[root] = p;
-      }
-    }
-    for (const root of Object.keys(anchorRowByRoot)) {
-      const p = anchorRowByRoot[root];
-      const anchorTs = p?.underlying_anchor_contract ? String(p.underlying_anchor_contract).toUpperCase() : null;
-      const live = getSpot(root, anchorTs);
-      next[root] = live > 0 ? live : (Number(p?.underlying_ltp) || 0);
-    }
-    return next;
-  }
+  const computeRootSpotCacheMirrorV2 = computeRootSpotCache;
 
   it('resolves the SAME anchor contract regardless of whether the future row or the option row comes first', () => {
     const futureRow  = { tradingsymbol: 'GOLD26DECFUT', underlying_ltp: 78000, underlying_anchor_contract: null };
@@ -284,10 +242,11 @@ describe('portfolioStore.svelte.js — Fix 2 wiring (real file, not the mirror)'
   const src = portfolioStoreSrc;
 
   it('computeRootSpotCache builds a deterministic per-root anchor-row pass BEFORE resolving any spot (two-pass, not the old single-pass)', () => {
-    const idx = src.indexOf('export function computeRootSpotCache(');
+    const rsrc = rootSpotCacheSrc;
+    const idx = rsrc.indexOf('export function computeRootSpotCache(');
     expect(idx, 'computeRootSpotCache not found').toBeGreaterThan(0);
-    const blockEnd = src.indexOf('\n}', idx);
-    const block = src.slice(idx, blockEnd);
+    const blockEnd = rsrc.indexOf('\n}', idx);
+    const block = rsrc.slice(idx, blockEnd);
     expect(block, 'must build an anchorRowByRoot map').toContain('anchorRowByRoot');
     // The anchor-preference rule itself: an existing row with NO anchor is
     // superseded by one that DOES have an anchor — order-independent.
@@ -2249,5 +2208,45 @@ describe('portfolioStore.svelte.js — Wave 2 consolidation source-grep guards',
     expect(exportBody).toMatch(/get liveHoldingsValueByAccount\(\)\s*\{\s*return _liveHoldingsValueByAccount;\s*\}/);
     expect(exportBody).toMatch(/get longOptionsCashPaidByAccount\(\)\s*\{\s*return _longOptionsCashPaidByAccount;\s*\}/);
     expect(exportBody).toMatch(/get prevMvByAccount\(\)\s*\{\s*return _prevMvByAccount;\s*\}/);
+  });
+});
+
+
+// ── A6 (2026-12-15) — per-account Exp P&L map freezes on a gap ──────────────
+describe('resolveExpiryByAcct — per-account freeze mirrors the total', () => {
+  it('complete cycle: returns current map and remembers a copy', () => {
+    const cur = new Map([['ZG0790', 100], ['ZJ6294', 50]]);
+    const r = resolveExpiryByAcct(false, cur, null);
+    expect(r.map).toBe(cur);
+    expect(r.lastComplete).toEqual(cur);
+    expect(r.lastComplete).not.toBe(cur);
+  });
+  it('gap cycle: returns the last complete map, not the partial one', () => {
+    const last = new Map([['ZG0790', 100], ['ZJ6294', 50]]);
+    const partial = new Map([['ZG0790', -9000]]);
+    const r = resolveExpiryByAcct(true, partial, last);
+    expect(r.map).toBe(last);
+    expect(r.lastComplete).toBe(last);
+  });
+  it('gap on first-ever cycle (nothing frozen yet): falls back to current, remembers nothing', () => {
+    const partial = new Map([['ZG0790', 5]]);
+    const r = resolveExpiryByAcct(true, partial, null);
+    expect(r.map).toBe(partial);
+    expect(r.lastComplete).toBeNull();
+  });
+  it('recovers: next complete cycle replaces the frozen map', () => {
+    const last = new Map([['A', 1]]);
+    const cur = new Map([['A', 2]]);
+    expect(resolveExpiryByAcct(false, cur, last).map).toBe(cur);
+  });
+});
+
+describe('portfolioStore.svelte.js — A6/B wiring (real file)', () => {
+  it('store routes expiryByAcct through resolveExpiryByAcct', () => {
+    expect(portfolioStoreSrc).toContain('resolveExpiryByAcct(hasExpPnlGap');
+  });
+  it('unused byRoot / byRootPos aggregates are gone from the store', () => {
+    expect(portfolioStoreSrc).not.toMatch(/\bbyRootPos\b/);
+    expect(portfolioStoreSrc).not.toMatch(/\bbyRoot\[/);
   });
 });

@@ -72,6 +72,7 @@
 
 import { startOfTodayIST } from '$lib/dateFormat.js';
 import exchangeRegistry from '$lib/generated/exchanges.json';
+import { exchangeRank } from '$lib/data/exchangeSegment.js';
 
 /**
  * Day-memoized session boundary (epoch-ms of 00:00 IST "today"). Cheap to
@@ -164,12 +165,9 @@ export const NUMERIC_FIELDS = new Set([
 // {NFO,BFO}, {CDS,BCD}. Writes across classes (e.g. NSE vs MCX, which collide
 // on virtual-root names like SILVER/GOLD) and NSE/BSE cash dual-listings are
 // never demoted — they behave exactly as before the guard existed.
-const _EXCH_RANK = new Map(exchangeRegistry.all_exchanges.map((c, i) => [c, i]));
-const _GUARD_CLASSES = [
-  new Set(exchangeRegistry.commodity_exchanges),
-  new Set(['NFO', 'BFO']),
-  new Set(['CDS', 'BCD']),
-];
+// Classes come from the generated registry (`demotion_classes`), never a
+// hand-kept list. Unknown exchanges are in no class, so they are never demoted.
+const _GUARD_CLASSES = exchangeRegistry.demotion_classes.map((c) => new Set(c));
 
 /**
  * @param {string | null | undefined} incoming
@@ -182,10 +180,7 @@ export function isDemotedExchangeWrite(incoming, stored) {
   const b = String(stored).toUpperCase();
   if (a === b) return false;
   if (!_GUARD_CLASSES.some((c) => c.has(a) && c.has(b))) return false; // cross-class / NSE-BSE: never block
-  const ra = _EXCH_RANK.get(a);
-  const rb = _EXCH_RANK.get(b);
-  if (ra === undefined || rb === undefined) return false;
-  return ra > rb;
+  return exchangeRank(a) > exchangeRank(b);
 }
 
 export const META_FIELDS = new Set(['exchange']);
@@ -260,14 +255,10 @@ export function isTimestampStale(storedTs, now, staleMs = STALE_THRESHOLD_MS) {
 
 /**
  * Priority tiers for `close` writes, highest wins. An unspecified source
- * (no tag passed — true of every current real publisher call site; the
- * five publishers in marketDataStores.svelte.js don't pass `closeSource`
- * yet) resolves to the LOWEST tier, but since every one of today's real
- * writers is equally untagged, they compare EQUAL to each other — so the
- * pre-existing last-write-wins-by-recency behavior is preserved exactly
- * until a future pass tags the real call sites. A tagged write (position/
- * holding highest, pulse/watch middle, mover lowest-but-still-tagged)
- * only changes behavior once something actually passes a tag.
+ * (no tag passed) resolves to the LOWEST tier. All five publishers in
+ * marketDataStores.svelte.js now pass `closeSource` (position/holding 3,
+ * pulse/watch 2, mover 1); an untagged write only arises from a caller
+ * outside those publishers and compares lowest.
  */
 export const CLOSE_SOURCE_PRIORITY = Object.freeze({
   position: 3,

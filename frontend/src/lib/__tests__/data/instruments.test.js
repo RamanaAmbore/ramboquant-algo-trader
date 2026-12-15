@@ -101,15 +101,15 @@ describe('_buildIndexes — exchange-collision dedup (first-write-wins)', () => 
     expect(inst.e).toBe('MCX');
   });
 
-  it('reversed array order (NCO before MCX): first item still wins — proves the rule is array-order-based, not exchange-name-based', () => {
+  it('reversed array order (NCO before MCX): MCX still wins — rule is exchange-rank-based, feed-order independent', () => {
     const items = [
       mkInst({ s: 'GOLDM26DEC125000CE', e: 'NCO', ls: 1, x: '2026-12-17' }),
       mkInst({ s: 'GOLDM26DEC125000CE', e: 'MCX', ls: 10, x: '2026-12-29' }),
     ];
     _buildIndexes(items);
     const inst = getInstrument('GOLDM26DEC125000CE');
-    expect(inst.ls).toBe(1);
-    expect(inst.e).toBe('NCO');
+    expect(inst.ls).toBe(10);
+    expect(inst.e).toBe('MCX');
   });
 
   it('a symbol that exists only on NCO (no MCX collision) is still indexed normally', () => {
