@@ -71,6 +71,20 @@ describe('fetchOutlook', () => {
     expect(result).toEqual(payload);
   });
 
+  it.each([
+    [{ status: 'ok', unavailable_days: null }],
+    [{ status: 'pending', unavailable_days: null }],
+    [{ status: 'unavailable', unavailable_days: 3 }],
+    [{ status: 'unavailable', unavailable_days: null }],
+  ])('passes status/unavailable_days through unchanged %j', async (extra) => {
+    const payload = { content: 'x', cycle_date: null, refreshed_at: '', stale: true, source: 'db', ...extra };
+    fetchSpy.mockResolvedValue(makeFetchResponse(payload));
+    const result = await fetchOutlook();
+    expect(result.status).toBe(extra.status);
+    expect(result.unavailable_days).toBe(extra.unavailable_days);
+    expect(result).toEqual(payload);
+  });
+
   it('passes no body on GET', async () => {
     fetchSpy.mockResolvedValue(makeFetchResponse({}));
     await fetchOutlook();

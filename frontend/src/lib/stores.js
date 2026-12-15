@@ -225,7 +225,7 @@ export const authStore = createAuthStore();
 
 export const dataCache = {
   market:        null,   // { content, cycle_date, refreshed_at }
-  marketOutlook: null,   // { content, cycle_date, refreshed_at, stale, source }
+  marketOutlook: null,   // { content, cycle_date, refreshed_at, stale, source, status, unavailable_days }
 };
 
 /**

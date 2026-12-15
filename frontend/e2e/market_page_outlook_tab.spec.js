@@ -127,3 +127,74 @@ test.describe('Public /market page — Market Outlook tab', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 });
+
+// ── Deterministic status states (route-mocked) ────────────────────────────
+const PLACEHOLDER = 'Market outlook has not been generated yet. Check back after 08:00 IST.';
+
+async function mockOutlook(page, body) {
+  await page.route('**/api/market/outlook', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }));
+}
+
+test.describe('Market Outlook tab — status states (mocked)', () => {
+  test('ok: markdown renders, no unavailable notice', async ({ page }) => {
+    await mockOutlook(page, { content: '## Thesis\n\nBody text.', cycle_date: '2026-12-15',
+      refreshed_at: '15 Dec 2026, 08:30 IST', stale: false, source: 'db', status: 'ok', unavailable_days: null });
+    const panel = await openOutlookTab(page);
+    await expect(panel.locator('.market-report')).toContainText('Body text.');
+    await expect(panel.getByTestId('outlook-unavailable')).toHaveCount(0);
+    await expect(panel.locator('.market-empty')).toHaveCount(0);
+  });
+
+  test('pending: friendly not-ready text', async ({ page }) => {
+    await mockOutlook(page, { content: PLACEHOLDER, cycle_date: null, refreshed_at: '',
+      stale: true, source: 'db', status: 'pending', unavailable_days: null });
+    const panel = await openOutlookTab(page);
+    await expect(panel.getByText(OUTLOOK_EMPTY_TITLE)).toBeVisible();
+    await expect(panel.getByTestId('outlook-unavailable')).toHaveCount(0);
+  });
+
+  test('unavailable (3 days): notice + days ago', async ({ page }) => {
+    await mockOutlook(page, { content: PLACEHOLDER, cycle_date: null, refreshed_at: '',
+      stale: true, source: 'db', status: 'unavailable', unavailable_days: 3 });
+    const panel = await openOutlookTab(page);
+    await expect(panel.getByText('Market outlook is temporarily unavailable')).toBeVisible();
+    await expect(panel.getByText('Last updated 3 days ago')).toBeVisible();
+    await expect(panel.getByText(OUTLOOK_EMPTY_TITLE)).toHaveCount(0);
+  });
+
+  test('unavailable (1 day): singular', async ({ page }) => {
+    await mockOutlook(page, { content: '', cycle_date: null, refreshed_at: '',
+      stale: true, source: 'db', status: 'unavailable', unavailable_days: 1 });
+    const panel = await openOutlookTab(page);
+    await expect(panel.getByText('Last updated 1 day ago')).toBeVisible();
+  });
+
+  test('unavailable (null): has not been generated yet', async ({ page }) => {
+    await mockOutlook(page, { content: '', cycle_date: null, refreshed_at: '',
+      stale: true, source: 'db', status: 'unavailable', unavailable_days: null });
+    const panel = await openOutlookTab(page);
+    await expect(panel.getByText('Market outlook is temporarily unavailable')).toBeVisible();
+    await expect(panel.getByText('Market outlook has not been generated yet.')).toBeVisible();
+  });
+
+  test('stale-but-present outlook renders content unchanged', async ({ page }) => {
+    await mockOutlook(page, { content: '## Old thesis\n\nStale body.', cycle_date: '2026-12-10',
+      refreshed_at: '10 Dec 2026', stale: true, source: 'db', status: 'ok', unavailable_days: null });
+    const panel = await openOutlookTab(page);
+    await expect(panel.locator('.market-report')).toContainText('Stale body.');
+  });
+
+  test('unavailable state has no horizontal overflow (mobile)', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile-portrait', 'mobile-portrait only');
+    await mockOutlook(page, { content: '', cycle_date: null, refreshed_at: '',
+      stale: true, source: 'db', status: 'unavailable', unavailable_days: 12 });
+    const panel = await openOutlookTab(page);
+    await expect(panel.getByTestId('outlook-unavailable')).toBeVisible();
+    const overflow = await page.evaluate(() => {
+      const el = document.scrollingElement || document.documentElement;
+      return el.scrollWidth - el.clientWidth;
+    });
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+});

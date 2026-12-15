@@ -1,6 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { fetchMarket, fetchNews, fetchOutlook } from '$lib/api';
+  import { resolveOutlookState } from '$lib/data/marketOutlookState';
   import { dataCache, visibleInterval } from '$lib/stores';
 
   let content     = $state('');
@@ -27,6 +28,9 @@
   let outlookRefresh     = $state('');
   let outlookLoading     = $state(false);
   let outlookError       = $state('');
+  // Full API payload (status/unavailable_days) → resolveOutlookState()
+  let outlookData        = $state(null);
+  const outlookState     = $derived(resolveOutlookState(outlookData));
   /** @type {(() => void) | undefined} */
   let outlookTimer;
 
@@ -116,6 +120,7 @@
       const data      = await fetchOutlook();
       outlookContent  = data?.content ?? '';
       outlookRefresh  = data?.refreshed_at ?? '';
+      outlookData     = data ?? null;
       if (data) dataCache.marketOutlook = data;
     } catch (e) {
       outlookError = e.message || 'Failed to load market outlook';
@@ -131,6 +136,7 @@
     if (dataCache.marketOutlook) {
       outlookContent = dataCache.marketOutlook.content ?? '';
       outlookRefresh = dataCache.marketOutlook.refreshed_at ?? '';
+      outlookData    = dataCache.marketOutlook;
     }
     await load();
     // Market summary refreshes every 30 min — content updates once daily.
@@ -310,6 +316,17 @@
       <div class="text-center text-muted text-sm animate-pulse py-8">
         Loading market outlook…
       </div>
+    {:else if outlookState.kind === 'unavailable'}
+      <div class="market-empty" data-testid="outlook-unavailable">
+        <div class="market-empty-icon">⚠</div>
+        <p class="market-empty-title">{outlookState.title}</p>
+        <p class="market-empty-sub">{outlookState.sub}</p>
+      </div>
+      {#if outlookState.hasContent}
+        <div class="market-report w-full">
+          {@html renderMarkdown(outlookContent)}
+        </div>
+      {/if}
     {:else if outlookContent && outlookContent.startsWith('Market outlook has not been generated yet')}
       <!-- API returned the DB-only "not yet generated" placeholder — the
            daily content-refresh cycle hasn't produced today's row yet
