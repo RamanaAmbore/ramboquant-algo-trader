@@ -160,8 +160,9 @@ test.describe('Stale-code: per-strike lot-detail badge wiring', () => {
 
   test('addOptionToBasket stamps strike/optType onto new legs for badge lookup', () => {
     const src = readFileSync(CHAIN_TAB_PATH, 'utf8');
-    const pushBlock = src.match(/_pushToBasket\(\{[\s\S]{0,700}?\}\);\s*\n\s*basketError = ''; _flashToast\(_quickKeyOpt/)?.[0] ?? '';
-    expect(pushBlock).toContain('strike, optType');
+    // Legs are built as `newLeg` then handed to _pushToBasket(newLeg).
+    const legBlock = src.match(/const newLeg = \{[\s\S]{0,2500}?\n    \};\s*\n\s*_pushToBasket\(newLeg\);/)?.[0] ?? '';
+    expect(legBlock).toContain('strike, optType');
   });
 
   test('CE badge renders in the CE cell (left), PE badge in the PE cell (right)', () => {
@@ -176,18 +177,18 @@ test.describe('Stale-code: per-strike lot-detail badge wiring', () => {
   });
 });
 
-test.describe('Stale-code: template-attachment indicator on the leg badge', () => {
-  test('OptionChainTab accepts templateName/templateIsNone and derives tmplAttached', () => {
+test.describe('Stale-code: Bracket/Template/GTT leg-badge wiring stays removed', () => {
+  test('OptionChainTab carries no template-attachment wiring', () => {
     const src = readFileSync(CHAIN_TAB_PATH, 'utf8');
-    expect(src).toContain('templateName');
-    expect(src).toContain('templateIsNone');
-    expect(src).toMatch(/tmplAttached\s*=\s*!templateIsNone\s*&&\s*!!templateName/);
-    expect(src).toContain('chain-leg-badge-tmpl');
+    expect(src).not.toContain('templateName');
+    expect(src).not.toContain('templateIsNone');
+    expect(src).not.toContain('tmplAttached');
+    expect(src).not.toContain('chain-leg-badge-tmpl');
   });
 
-  test('SymbolPanel passes its own resolved template (not a duplicate lookup) down to OptionChainTab', () => {
+  test('SymbolPanel no longer passes a template down to OptionChainTab', () => {
     const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
-    expect(src).toMatch(/templateName=\{_selectedTemplate\?\.name \|\| _selectedTemplate\?\.slug \|\| ''\}/);
-    expect(src).toMatch(/templateIsNone=\{_shellUsingNone\}/);
+    expect(src).not.toMatch(/templateName=\{/);
+    expect(src).not.toMatch(/templateIsNone=\{/);
   });
 });

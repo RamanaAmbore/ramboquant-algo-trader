@@ -113,7 +113,7 @@
    *   onAddToWatchlist?: ((sym: string, exch?: string) => void | Promise<void>) | null,
    *   inline?:         boolean,
    *   headerless?:     boolean,
-   *   onSymbolChange?: ((sym: string) => void) | null,
+   *   onSymbolChange?: ((sym: string, exchange?: string) => void) | null,
    *   tabsExternal?:   boolean,
    *   activeTab?:      'ticket' | 'chain' | 'chart' | 'cli',
    *   allowedTabs?:    Array<'ticket'|'chain'|'chart'|'cli'> | null,
@@ -183,7 +183,7 @@
     // tab-level picks). Hosts that pass `headerless` typically wire
     // this to their own state so a chain-tab pick still lands in the
     // header chip.
-    onSymbolChange = /** @type {((sym: string) => void) | null} */ (null),
+    onSymbolChange = /** @type {((sym: string, exchange?: string) => void) | null} */ (null),
     // When true the shell omits its own tab strip. The host page is
     // expected to render the strip itself (typically in a parent
     // bucket-card header) and two-way bind `activeTab` so picks land
@@ -2592,7 +2592,7 @@
               _lastExplicitPick = _r.explicit;
               _pickedExchange = _vp.exchange;
               _pickedExchangeSym = _vp.symbol;
-              onSymbolChange?.(_vp.symbol);
+              onSymbolChange?.(_vp.symbol, _vp.exchange);
             }}
             ariaLabel="Symbol — pinned or search" />
         </div>

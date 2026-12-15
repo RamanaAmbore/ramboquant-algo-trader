@@ -142,9 +142,9 @@ test.describe('Stale-code: vestigial chain-picker (Strategy mode) quick-add bloc
   // ── Positive guards — these MUST survive. A future sweep over-removing
   // any of these would silently break a live, wired-up feature. ──────────
 
-  test('chainUnderlying survives — onTicketSubmit\'s draft branch is a live consumer', () => {
-    expect(src).toMatch(/let chainUnderlying\s*=\s*\$state/);
-    expect(src).toMatch(/selectedUnderlying = chainUnderlying\.toUpperCase\(\)/);
+  test('chainUnderlying mirror stays removed — draft branch falls back to underlyingChoices[0]', () => {
+    expect(src).not.toMatch(/let chainUnderlying\s*=\s*\$state/);
+    expect(src).toMatch(/selectedUnderlying = underlyingChoices\[0\]\.toUpperCase\(\)/);
   });
 
   test('_mergeIntoBasket / _quickKeyOpt / _quickKeyFut / chainBasket survive — live via onAddToBasket', () => {
@@ -158,26 +158,23 @@ test.describe('Stale-code: vestigial chain-picker (Strategy mode) quick-add bloc
     expect(src).toContain('onAddToBasket={');
   });
 
-  test('placeBasket() and its three state vars survive — pinned by the money-safety guard spec', () => {
-    expect(src).toMatch(/async function placeBasket\(\)/);
-    expect(src).toMatch(/let basketPlacing\s*=\s*\$state/);
-    expect(src).toMatch(/let basketProgress\s*=\s*\$state/);
-    expect(src).toMatch(/let basketJustDone\s*=\s*\$state/);
+  test('placeBasket() and its three state vars stay removed (contracts-vs-lots money-safety bug)', () => {
+    expect(src).not.toMatch(/function placeBasket\(/);
+    expect(src).not.toMatch(/let basketPlacing\s*=\s*\$state/);
+    expect(src).not.toMatch(/let basketProgress\s*=\s*\$state/);
+    expect(src).not.toMatch(/let basketJustDone\s*=\s*\$state/);
   });
 
   test('the now-unused imports were dropped, not just the call sites', () => {
-    // findOption / listExpiries / listFutures from $lib/data/instruments —
-    // all three had zero readers left once the named-4 + fallout were gone.
+    // findOption / listExpiries from $lib/data/instruments —
+    // both had zero readers left (listFutures is live again, used by the
+    // underlying-picker resolver) once the named-4 + fallout were gone.
     expect(src).not.toMatch(/\bfindOption\b/);
     expect(src).not.toMatch(/\blistExpiries\b/);
-    expect(src).not.toMatch(/\blistFutures\b/);
-    // getInstrument / getOptionUnderlyingLot / findNearestFuture / hasFNO /
-    // instrumentsCacheVersion all have other live readers and must survive.
+    // The imports that remain have live readers and must survive.
     const instrumentsImport = src.match(/import\s*\{[^}]*\}\s*from\s*'\$lib\/data\/instruments'/)?.[0] ?? '';
-    expect(instrumentsImport).toContain('getInstrument');
-    expect(instrumentsImport).toContain('getOptionUnderlyingLot');
-    expect(instrumentsImport).toContain('findNearestFuture');
-    expect(instrumentsImport).toContain('hasFNO');
-    expect(instrumentsImport).toContain('instrumentsCacheVersion');
+    expect(instrumentsImport).toContain('listFutures');
+    expect(instrumentsImport).toContain('listOptions');
+    expect(instrumentsImport).toContain('listExchangesForSymbol');
   });
 });

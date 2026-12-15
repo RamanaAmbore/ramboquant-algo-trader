@@ -174,21 +174,30 @@ test.describe('Static source checks — OrderTicket demo-mode submit modal tier'
 // ─────────────────────────────────────────────────────────────────────────
 
 test.describe('Static source checks — mode-dropdown duplicate removed', () => {
+  // 2026-12-15: dropdown markup moved from +layout.svelte into the shared
+  // NavCombobox.svelte (one instance renders at most one list, only while
+  // its own `open` is true), so the single-markup-block guard reads that file.
+  const combo = readFile('src/lib/NavCombobox.svelte');
   const layout = readFile('src/routes/(algo)/+layout.svelte');
 
-  test('exactly one `.mode-combo-overlay` markup block exists in source', () => {
-    const matches = layout.match(/<div class="mode-combo-overlay"/g) || [];
-    expect(matches.length).toBe(1);
+  test('exactly one overlay markup block exists in NavCombobox (and none left in the layout)', () => {
+    expect((combo.match(/<div class="nav-combo-overlay /g) || []).length).toBe(1);
+    expect((layout.match(/<div class="mode-combo-overlay"/g) || []).length).toBe(0);
   });
 
-  test('exactly one `.mode-combo-dropdown` markup block exists in source', () => {
-    const matches = layout.match(/<ul class="mode-combo-dropdown"/g) || [];
-    expect(matches.length).toBe(1);
+  test('exactly one dropdown markup block exists in NavCombobox (and none left in the layout)', () => {
+    expect((combo.match(/<ul class="nav-combo-dropdown /g) || []).length).toBe(1);
+    expect((layout.match(/<ul class="mode-combo-dropdown"/g) || []).length).toBe(0);
   });
 
-  test('mode dropdown is wired through the layerStack coordinator', () => {
-    expect(layout).toMatch(/import \{ pushLayer, popLayer \} from '\$lib\/utils\/layerStack\.js';/);
-    expect(layout).toMatch(/_modeLayerId = pushLayer\(\(\) => \{ modeOpen = false; \}\);/);
+  test('combobox is wired through the layerStack coordinator', () => {
+    expect(combo).toMatch(/import \{ pushLayer, popLayer \} from '\$lib\/utils\/layerStack\.js';/);
+    expect(combo).toMatch(/_layerId = pushLayer\(\(\) => \{ open = false; \}\);/);
+  });
+
+  test('layout renders both mode and currency pickers through NavCombobox', () => {
+    expect(layout).toMatch(/<NavCombobox prefix="mode"/);
+    expect(layout).toMatch(/<NavCombobox prefix="currency"/);
   });
 });
 
@@ -261,7 +270,8 @@ test.describe('Static source checks — Select.svelte / SymbolSearchInput.svelte
   test('SymbolSearchInput.svelte dropdown pushes/pops its own layer', () => {
     const ssi = readFile('src/lib/SymbolSearchInput.svelte');
     expect(ssi).toMatch(/import \{ pushLayer, popLayer \} from '\$lib\/utils\/layerStack\.js';/);
-    expect(ssi).toMatch(/_layerId = pushLayer\(\(\) => \{ _symOpen = false; _symSuggestions = \[\]; \}\);/);
+    // Teardown form: effect pushes a layer and returns popLayer(id).
+    expect(ssi).toMatch(/const id = pushLayer\(\(\) => \{ _symOpen = false; _symSuggestions = \[\]; \}\);\s*return \(\) => popLayer\(id\);/);
   });
 });
 
@@ -439,7 +449,10 @@ test.describe('Functional — ShortcutCheatsheet Escape coordination', () => {
     const fsBtn = page.locator('button.fs-btn:visible').first();
     await expect(fsBtn, 'a fullscreen-card trigger must be present on /orders').toBeVisible({ timeout: 15_000 });
     await fsBtn.click();
-    const fsCard = page.locator('.fs-card-on');
+    // The Activity card's host <section> AND OrderBook's own `.ob-root` both
+    // carry `.fs-card-on` by design (see OrderBook.svelte), so target the
+    // one fullscreen mechanism instead of counting every `.fs-card-on`.
+    const fsCard = page.locator('.ob-root.fs-card-on');
     await expect(fsCard, 'card should promote to fullscreen').toHaveCount(1, { timeout: 5_000 });
 
     await page.keyboard.press('?');
@@ -565,12 +578,12 @@ test.describe('Functional — Wave B: full-screen card Escape double-close scena
   test('full-screen Chart card + order modal: Escape closes only the topmost, one press at a time', async ({ page }) => {
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    const fsBtn = page.locator('button[aria-label="Expand Order Entry to fullscreen"]');
-    await expect(fsBtn, 'Order Entry card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
+    const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();
+    await expect(fsBtn, 'Order Book (Activity) card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
     await fsBtn.click();
 
-    const fsCard = page.locator('.bucket-card-entry.fs-card-on');
-    await expect(fsCard, 'Order Entry card should be fullscreen').toBeVisible({ timeout: 5_000 });
+    const fsCard = page.locator('.ob-root.fs-card-on');
+    await expect(fsCard, 'Order Book (Activity) card should be fullscreen').toBeVisible({ timeout: 5_000 });
 
     // Open the order modal via the global 't' shortcut. `.pha-order`
     // itself is now also directly clickable over a fullscreen card
@@ -589,19 +602,19 @@ test.describe('Functional — Wave B: full-screen card Escape double-close scena
 
     // Second Escape: now closes the full-screen card.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.bucket-card-entry.fs-card-on'), 'full-screen card should close on the second Escape')
+    await expect(page.locator('.ob-root.fs-card-on'), 'full-screen card should close on the second Escape')
       .toHaveCount(0, { timeout: 5_000 });
   });
 
   test('full-screen Chart card + shortcut cheatsheet: Escape closes only the topmost, one press at a time', async ({ page }) => {
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    const fsBtn = page.locator('button[aria-label="Expand Order Entry to fullscreen"]');
-    await expect(fsBtn, 'Order Entry card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
+    const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();
+    await expect(fsBtn, 'Order Book (Activity) card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
     await fsBtn.click();
 
-    const fsCard = page.locator('.bucket-card-entry.fs-card-on');
-    await expect(fsCard, 'Order Entry card should be fullscreen').toBeVisible({ timeout: 5_000 });
+    const fsCard = page.locator('.ob-root.fs-card-on');
+    await expect(fsCard, 'Order Book (Activity) card should be fullscreen').toBeVisible({ timeout: 5_000 });
 
     await page.keyboard.press('?');
     const cheatsheet = page.locator('.sc-modal');
@@ -616,35 +629,41 @@ test.describe('Functional — Wave B: full-screen card Escape double-close scena
 
     // Second Escape: now closes the full-screen card.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.bucket-card-entry.fs-card-on'), 'full-screen card should close on the second Escape')
+    await expect(page.locator('.ob-root.fs-card-on'), 'full-screen card should close on the second Escape')
       .toHaveCount(0, { timeout: 5_000 });
   });
 
-  test('inline fullscreen Order Entry card + nested symbol-search dropdown: Escape closes only the dropdown', async ({ page }) => {
+  test('fullscreen Order Book card + nested navbar currency dropdown: Escape closes only the dropdown', async ({ page }) => {
+    // Order Entry lost its fullscreen trigger + header (2026-10), so the
+    // nested-layer scenario now uses the one remaining fullscreen card on
+    // /orders (Order Book) with the navbar currency NavCombobox (a
+    // layerStack-coordinated dropdown, reachable over the card) as the
+    // nested layer.
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    const fsBtn = page.locator('button[aria-label="Expand Order Entry to fullscreen"]');
-    await expect(fsBtn, 'Order Entry card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
+    const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();
+    await expect(fsBtn, 'Order Book (Activity) card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
     await fsBtn.click();
 
-    const fsCard = page.locator('.bucket-card-entry.fs-card-on');
-    await expect(fsCard, 'Order Entry card should be fullscreen').toBeVisible({ timeout: 5_000 });
+    const fsCard = page.locator('.ob-root.fs-card-on');
+    await expect(fsCard, 'Order Book (Activity) card should be fullscreen').toBeVisible({ timeout: 5_000 });
 
-    const symInput = fsCard.locator('.ssi-input').first();
-    await symInput.click();
-    const dropdown = page.locator('.ssi-drop').first();
-    await expect(dropdown, 'symbol search dropdown should open').toBeVisible({ timeout: 5_000 });
+    const trigger = page.locator('button.currency-trigger:visible').first();
+    await expect(trigger, 'currency trigger must be reachable over the fullscreen card').toBeVisible({ timeout: 10_000 });
+    await trigger.click();
+    const dropdown = page.locator('ul.currency-combo-dropdown').first();
+    await expect(dropdown, 'currency dropdown should open').toBeVisible({ timeout: 5_000 });
 
     // First Escape: closes ONLY the nested dropdown. Pre-fix, the
     // full-screen card's own unconditional Escape listener fired in
     // parallel and exited full-screen too.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.ssi-drop'), 'dropdown should close on the first Escape').toHaveCount(0, { timeout: 5_000 });
+    await expect(page.locator('ul.currency-combo-dropdown'), 'dropdown should close on the first Escape').toHaveCount(0, { timeout: 5_000 });
     await expect(fsCard, 'full-screen card must still be open after the dropdown closes').toBeVisible();
 
     // Second Escape: now exits full-screen.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.bucket-card-entry.fs-card-on'), 'full-screen card should close on the second Escape')
+    await expect(page.locator('.ob-root.fs-card-on'), 'full-screen card should close on the second Escape')
       .toHaveCount(0, { timeout: 5_000 });
   });
 
@@ -667,12 +686,12 @@ test.describe('Functional — Wave B: full-screen card Escape double-close scena
     // fully covers the behavior without depending on a live route change.
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    const fsBtn = page.locator('button[aria-label="Expand Order Entry to fullscreen"]');
-    await expect(fsBtn, 'Order Entry card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
+    const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();
+    await expect(fsBtn, 'Order Book (Activity) card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
     await fsBtn.click();
 
-    const fsCard = page.locator('.bucket-card-entry.fs-card-on');
-    await expect(fsCard, 'Order Entry card should be fullscreen').toBeVisible({ timeout: 5_000 });
+    const fsCard = page.locator('.ob-root.fs-card-on');
+    await expect(fsCard, 'Order Book (Activity) card should be fullscreen').toBeVisible({ timeout: 5_000 });
 
     const [navIndicatorZ, commandZ] = await page.evaluate(() => {
       const cs = getComputedStyle(document.documentElement);
@@ -922,11 +941,11 @@ test.describe('Functional — full-screen card backdrop no longer occludes the n
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-      const fsBtn = page.locator('button[aria-label="Expand Order Entry to fullscreen"]');
-      await expect(fsBtn, 'Order Entry card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
+      const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();
+      await expect(fsBtn, 'Order Book (Activity) card fullscreen button must be visible').toBeVisible({ timeout: 15_000 });
       await fsBtn.click();
-      const fsCard = page.locator('.bucket-card-entry.fs-card-on');
-      await expect(fsCard, 'Order Entry card should be fullscreen').toBeVisible({ timeout: 5_000 });
+      const fsCard = page.locator('.ob-root.fs-card-on');
+      await expect(fsCard, 'Order Book (Activity) card should be fullscreen').toBeVisible({ timeout: 5_000 });
 
       // Each control below only exists at some viewports (hamburger is
       // mobile-only; mode-trigger/broker-chip depend on live broker/mode
@@ -970,10 +989,10 @@ test.describe('Functional — full-screen card backdrop no longer occludes the n
     // well below the chrome strip and confirming the CARD owns it, not
     // the catcher.
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
-    const fsBtn = page.locator('button[aria-label="Expand Order Entry to fullscreen"]');
+    const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();
     await expect(fsBtn).toBeVisible({ timeout: 15_000 });
     await fsBtn.click();
-    const fsCard = page.locator('.bucket-card-entry.fs-card-on');
+    const fsCard = page.locator('.ob-root.fs-card-on');
     await expect(fsCard).toBeVisible({ timeout: 5_000 });
 
     // Point derived from the real viewport + catcher top (not a
@@ -1001,10 +1020,10 @@ test.describe('Functional — Escape priority inversions exposed by the backdrop
   test('broker-chip auth modal opened over a fullscreen card: one Escape closes only the modal', async ({ page }) => {
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    const fsBtn = page.locator('button[aria-label="Expand Order Entry to fullscreen"]');
+    const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();
     await expect(fsBtn).toBeVisible({ timeout: 15_000 });
     await fsBtn.click();
-    const fsCard = page.locator('.bucket-card-entry.fs-card-on');
+    const fsCard = page.locator('.ob-root.fs-card-on');
     await expect(fsCard).toBeVisible({ timeout: 5_000 });
 
     const brokerChip = page.locator('.broker-chip:visible').first();
@@ -1022,7 +1041,7 @@ test.describe('Functional — Escape priority inversions exposed by the backdrop
 
     // Second Escape: now closes the fullscreen card.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.bucket-card-entry.fs-card-on'), 'fullscreen card should close on the second Escape')
+    await expect(page.locator('.ob-root.fs-card-on'), 'fullscreen card should close on the second Escape')
       .toHaveCount(0, { timeout: 3_000 });
   });
 
@@ -1030,10 +1049,10 @@ test.describe('Functional — Escape priority inversions exposed by the backdrop
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    const fsBtn = page.locator('button[aria-label="Expand Order Entry to fullscreen"]');
+    const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();
     await expect(fsBtn).toBeVisible({ timeout: 15_000 });
     await fsBtn.click();
-    const fsCard = page.locator('.bucket-card-entry.fs-card-on');
+    const fsCard = page.locator('.ob-root.fs-card-on');
     await expect(fsCard).toBeVisible({ timeout: 5_000 });
 
     const hamburger = page.locator('.algo-hamburger').first();
@@ -1051,7 +1070,7 @@ test.describe('Functional — Escape priority inversions exposed by the backdrop
 
     // Second Escape: now closes the fullscreen card.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.bucket-card-entry.fs-card-on'), 'fullscreen card should close on the second Escape')
+    await expect(page.locator('.ob-root.fs-card-on'), 'fullscreen card should close on the second Escape')
       .toHaveCount(0, { timeout: 3_000 });
   });
 });

@@ -275,13 +275,15 @@ test.describe('HALT mode pill (Sprint 4, D1) — distinct from LIVE, never burie
     // Both the desktop and mobile instances render the merged pill.
     expect(layoutSrc.match(/class="algo-mode-badge mode-trigger/g)?.length ?? 0).toBe(2);
     expect(layoutSrc).toMatch(/data-pill-action=\{_directToggle \? 'toggle' : \(_selectable\.length > 0 \? 'menu' : 'none'\)\}/);
-    expect(layoutSrc).toMatch(/onclick=\{\(\) => _onModeTriggerClick\(_modeTriggerEl\)\}/);
+    expect(layoutSrc).toMatch(/onclick=\{\(\) => _onModeTriggerClick\(toggle\)\}/);
   });
 
   test('mode dropdown filter excludes halt and live (both owned by the merged pill on prod)', () => {
     // `_selectableDropdownModes()` — the dropdown's own {#each} source.
     expect(layoutSrc).toMatch(/return allowedModes\.filter\(\(x\) => x !== 'halt' && x !== 'live'\);/);
-    expect(layoutSrc).toMatch(/\{#each _selectableDropdownModes\(\) as m\}/);
+    // Markup moved into NavCombobox: the layout feeds it `items` built from this list.
+    expect(layoutSrc).toMatch(/\{@const _selectable = _selectableDropdownModes\(\)\}/);
+    expect(layoutSrc).toMatch(/items=\{_selectable\.map\(m => /);
   });
 
   test('direct-toggle gate: canToggleLiveLock + prod live/halt + the opposite mode allowed (_isDirectLockToggle)', () => {

@@ -131,6 +131,17 @@ async function placeViaSearch(page, { urlExchange = '', searchTerm }) {
     });
   });
   await mockPaperMode(page);
+  // Deterministic instrument master: the search/exchange resolution reads
+  // /api/instruments, which is empty/unavailable in a bare local run.
+  const _exp = new Date(Date.now() + 25 * 86_400_000).toISOString().slice(0, 10);
+  const _items = [
+    { s: 'NIFTY26OCTFUT', e: 'NFO', t: 'FUT', ls: 75, ts: 0.05, u: 'NIFTY', x: _exp, k: 0 },
+    { s: 'CRUDEOIL26NOVFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: _exp, k: 0 },
+  ];
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: new Date().toISOString().slice(0, 10), count: _items.length, items: _items }),
+  }));
   await loginAsAdmin(page);
 
   const url = urlExchange ? `${BASE}/orders?exchange=${urlExchange}` : `${BASE}/orders`;

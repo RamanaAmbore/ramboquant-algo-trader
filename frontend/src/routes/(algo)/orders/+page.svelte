@@ -383,7 +383,7 @@
       account={_entryAccount}
       accounts={_entryAccounts}
       action="open"
-      onSymbolChange={(sym) => { _entrySymbol = sym; }}
+      onSymbolChange={(sym, exch) => { _entrySymbol = sym; if (exch) _entryExchange = exch; }}
       onSubmit={(payload) => {
         if (payload?.mode === 'draft') return;
         loadOrders();
