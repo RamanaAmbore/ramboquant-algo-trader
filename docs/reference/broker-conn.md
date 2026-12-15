@@ -352,3 +352,6 @@ Completes the 2026-12-09 registry rollout above.
 - Tests: `backend/tests/test_exchanges_registry.py` (`TestSegmentBucketForExchange`),
   `backend/tests/test_exchange_artifacts_drift.py` (`TestBackendConfigYamlExchangesNotStale`).
 
+**Registry amendments from the 1-week audit (2026-12-15)** — The registry in [exchanges.py](../../backend/shared/exchanges.py) gained `is_commodity_exchange()` ([:119](../../backend/shared/exchanges.py#L119), the single MCX/NCO predicate), `demotion_class` on `ExchangeSpec` with `DEMOTION_CLASSES` generated into `exchanges.json`, and `country`/`currency` per exchange. `daily_snapshot.kite_seg_from_exchange()` now derives `daily_book.segment` from it (NCO becomes `commodity`, BCD `currency`; older rows keep `equity`), and a shared Kite-account filter lives in [kite_accounts.py](../../backend/api/helpers/kite_accounts.py). The `daily_snapshot.py` literal map named as remaining under the 2026-12-09 Deferred bullet was this one and is now registry-derived. Full detail, the Dhan expiry stamping by `RemoteBroker` and its `CONN_TOUCHED` deploy coupling: [symbol-integrity.md](symbol-integrity.md).
+- Invariant: `is_commodity_exchange()` is the only MCX/NCO test; no new `("MCX", "NCO")` literal.
+

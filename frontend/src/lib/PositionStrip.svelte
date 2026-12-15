@@ -221,13 +221,11 @@
     _breakdown = { open: true, slot, left, top };
   }
 
-  // Per-slot label popups for P:1 (Market P&L) / P:2 (Model P&L). Each has
-  // a dedicated ⓘ trigger (`ps-label-trigger`) next to its value, using the
-  // same hideButton+anchor+bind:open InfoHint mechanism as SymbolPanel's
-  // CHASE tooltip; a separate element so a label click never fires
-  // `_openBreakdown`. The hint texts (and the group "P" panel) are imported
-  // from `$lib/data/pSlotLabels.js`, the SSOT shared with NavBreakdown, so
-  // NavStrip, the breakdown grid/caption/CSV cannot drift.
+  // P-slot hint texts. The per-slot ⓘ label triggers (`ps-label-trigger`)
+  // were removed for visual parity with P:3/P:4; the hint texts now feed
+  // only the shared group "P" panel. They are imported from
+  // `$lib/data/pSlotLabels.js`, the SSOT shared with NavBreakdown, so
+  // NavStrip and the breakdown grid/caption/CSV cannot drift.
   const _P1_HINT_TEXT = P1_HINT_TEXT;
   const _P2_HINT_TEXT = P2_HINT_TEXT;
   const _P_GROUP_HINT_TEXT = P_GROUP_HINT_TEXT;

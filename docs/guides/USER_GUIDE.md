@@ -658,6 +658,19 @@ If the broker has no live last-trade for a contract (illiquid, off-hours, weeken
 
 You see this as a yellow `stale: <source>` chip on the pricing block, and a `·source` tag next to each price. Treat the absolute rupee numbers with care when the chip is yellow; the *shape* of the payoff is still right.
 
+### The Days to Expiry (DTE) slider — "what if time passes?"
+
+Below the payoff chart, the **Days to Expiry (DTE)** slider moves the "today" curve forward in time. Drag it toward 0 to see what your position would be worth if only that many days were left, at today's volatility. The label reads **LIVE · N DTE** at the real value and **WHAT-IF · N DTE** once you have moved it; the reset control puts it back. Two things to know. A what-if curve is never saved, so reloading the page, or switching to another underlying, always brings you back to the real DTE. And while you are in what-if mode, the "Adj P&L" row (which reconciles the chart to your broker's real P&L) is hidden, because that reconciliation has no meaning for a hypothetical date.
+
+### Closed positions show the lots you actually closed
+
+A position you have squared off shows the quantity that was actually closed, not the size you opened at. If you closed and then re-opened the same contract the same day, the closed piece and the open piece appear as two rows, each with its own lots, so the closed row no longer repeats the open row's numbers. If the lot size for a contract is not yet loaded (just after a restart), the lots shown for a closed row may fall back to the figure the server stored, and can read differently for a few minutes.
+
+### The currency and country selectors (top navbar)
+
+- **Currency** — a small dropdown showing the current symbol (₹ by default; $, £, € and AED are also offered). Switching it converts the money columns on the NavStrip pills, the Pulse positions and holdings grids and the Performance page at the day's exchange rate. It is a display choice only: orders, alerts and anything the server writes into a message stay in rupees, and volume, open interest and percentages never change. If the rate is unavailable, the rupee figure is shown with a `*`.
+- **Country** — the compact two-letter selector (default IN) on order entry, Pulse, Performance, Derivatives and other pages filters what you see to that country's accounts and exchanges. It is a view filter only: the NavStrip and NAV card totals still include every account.
+
 ---
 
 ## Mode switching — one navbar dropdown, no ticket overrides

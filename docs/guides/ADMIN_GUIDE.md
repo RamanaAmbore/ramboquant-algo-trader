@@ -981,6 +981,8 @@ Returns current mode + active timestamp. Resets to `off` on process restart.
 
 **Flip paper → live** → Navbar dropdown PAPER → watch `/admin/execution?mode=paper` → Navbar dropdown LIVE → next fire hits broker → inspect `/orders` for `mode='live'` row
 
+**Adding an exchange** → add one `ExchangeSpec(...)` row to `_REGISTRY` in `backend/shared/exchanges.py` (code, segment, `is_fo`, `is_commodity`, country, currency, and a `demotion_class` if it shares symbols with a higher-priority exchange; row order is the priority order) → run `python scripts/generate_exchange_artifacts.py` (writes `frontend/src/lib/generated/exchanges.json`, the 3 exchange enums in `backend/config/grammars/agent_grammar.yaml` and the `market_segments` exchange lists in `backend/config/backend_config.yaml`; `--check` is a dry run) → commit the regenerated files → run `backend/tests/test_exchange_artifacts_drift.py` and `backend/tests/test_exchanges_registry.py`; both must pass. No other file keeps an exchange list; if a new test or code path needs one, it should read the registry (see `is_commodity_exchange()`, `segment_for_exchange()`).
+
 ---
 
 ## Pre-activation checklist
@@ -1250,6 +1252,18 @@ Adapter coverage today:
 **Cache**: 60s per exchange in `_PROBE_CACHE`. Clear via `market_probe.invalidate_cache(exchange=None)` from a Python shell if you need an immediate re-evaluation.
 
 **Operator override**: bellwether symbols are configurable via the `market.bellwether_symbols` setting (CSV of `EXCHANGE:SYMBOL` entries). Only matters if the broker market-status path returns `None` for all loaded accounts.
+
+### Closed-hours funds gate (weekend / holiday)
+
+Funds are fetched live only when a segment is open, or when the market is closed but you are still in the same trading session as the last close (for example Friday 20:00 IST). On a weekend or holiday the funds route and the NAV computation do **not** call the broker for margins:
+
+| Situation | What you see |
+|---|---|
+| Weekend/holiday, cached funds present | Last cached funds (stale entry kept) |
+| Weekend/holiday, no cache | Funds route returns an empty response; NAV marks the funds leg understated (a `funds: ... DIFFERENT trading session` line in the NAV errors) and `write_nav_snapshot()` skips the persisted write unless forced |
+| `?fresh=1` on `/api/funds` on a weekend/holiday | Treated as a normal gated read; no live call, cache not invalidated |
+
+Why: a live weekend call returns weekend-reset margins, which NAV would pair with Friday's frozen positions snapshot and show a false move. Code: `funds_same_trading_session_as_now()` and `fresh_live_call_allowed()` in `backend/api/helpers/snapshot_gate.py`. Known gap: the pre-open hour of a real trading day (about 08:00 IST until the segment opens) counts as the same session, so a live call can still occur there. Test: `backend/tests/test_funds_weekend_session_gate_2026_12_15.py`.
 
 ### Order size limits + close-position intent
 

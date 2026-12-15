@@ -71,7 +71,17 @@ Moved verbatim from CLAUDE.md on 2026-12-15.
 | Basket order | `backend/api/routes/orders_basket.py` |
 | Percentage formatters | `frontend/src/lib/format.js` |
 | Change FX rate source, cache TTLs or stale-fallback window (navbar currency) | `backend/shared/helpers/fx_rates.py` (`get_fx_rates`, `_TTL_FRESH`, `_TTL_STALE_MAX`, `_RETRY_AFTER_FAILURE`, `_DB_CACHE_KEY`) + `backend/api/routes/meta.py` (`GET /api/meta/fx-rates`) |
-| Add a currency to the navbar currency selector | `frontend/src/lib/data/currencyMath.js` (`COUNTRY_CURRENCY`: ISO-2 key → `{code, symbol}`). The selector list is built from its keys. Confirm the code exists in the fetched rate table. No backend change needed |
+| Add a currency to the navbar currency selector | `frontend/src/lib/data/currencyMath.js` (`CURRENCY_REGIONS`: ISO-2 key → `{code, symbol}`; renamed from `COUNTRY_CURRENCY` 2026-12-14). The selector list is built from its keys via `_selectableCurrencyRegions()` in `(algo)/+layout.svelte`. Confirm the code exists in the fetched rate table. No backend change needed |
+| Payoff what-if DTE slider (`as_of_days`) | `frontend/src/routes/(algo)/admin/derivatives/+page.svelte` (`_asOfDays`, `_onPayoffAsOfDaysChange`, `_saveCache` guard) + `frontend/src/lib/api.js` (`fetchStrategyAnalytics`) + `backend/api/routes/options.py` (`StrategyRequest.as_of_days`, `_strategy_apply_as_of_days_override`); see frontend-ui.md |
+| Exchange precedence (MCX vs NCO etc.), cross-exchange tick demotion | `frontend/src/lib/data/exchangeSegment.js:exchangeRank` (the one rank) + `symbolStoreArbitration.js` (`_GUARD_CLASSES` from `exchanges.json` `demotion_classes`) + `instruments.js` (index) + `anchorQuoteKey.js` |
+| Chain / ticket underlying header chip | `frontend/src/lib/data/resolveUnderlying.js:resolveScopedHeaderChip` (+ `mcxUnderlyingFutureForExpiry`) |
+| Ticket exchange / symbol-picker handoff | `frontend/src/lib/order/OrderTicket.svelte` (`_effExchange`) + `frontend/src/lib/SymbolPanel.svelte` (`onSymbolChange(sym, exchange)`) |
+| Closed-position lots/qty display | `frontend/src/lib/data/closedQty.js` (`closedContractsFor`, `closedLotsFor`) + `expiryPnl.js:splitClosedReopened` (stamps `_closedQty`) + `lotsForRow.js` |
+| Performance page positions/summary TOTAL, row key, NAV grid empty rows | `frontend/src/lib/data/positionsTotals.js` (`positionsTotalsRow`, `summaryTotalFromBody`, `perfRowKey`, `navRowHasData`) + `PerformancePage.svelte` |
+| NavStrip / NavBreakdown P-slot labels | `frontend/src/lib/data/pSlotLabels.js` (`PILL_LABELS`, `POPUP_LABELS`) |
+| Country filter helpers (account/row in selected country) | `frontend/src/lib/data/countryMath.js` |
+| Closed-hours funds live-call gate | `backend/api/helpers/snapshot_gate.py` (`funds_same_trading_session_as_now`, `fresh_live_call_allowed`) + `backend/api/routes/funds.py` + `backend/api/algo/nav.py:_fetch_funds_phase` |
+| Commodity-exchange predicate, `daily_book` segment, shared Kite-account filter | `backend/shared/exchanges.py:is_commodity_exchange` + `backend/api/algo/daily_snapshot.py` + `backend/api/helpers/kite_accounts.py` |
 | Migrate another money surface to the converted formatters | `frontend/src/lib/data/moneyFmt.js` (`moneyFmt`, `moneyCompact`, `moneyFmtGrid`) + a `currencyStore.version` `$effect` calling `refreshCells({force: true})` (pattern at `PerformancePage.svelte:242`). Backlog: the "Deferred" list in the 2026-12-09 CLAUDE.md navbar currency entry. Never convert Volume/OI or percentage columns |
 | Chart self-heal threshold | `/admin/settings` |
 | Backfill admin endpoint | `POST /api/admin/persistence/backfill` |

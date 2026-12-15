@@ -1281,7 +1281,7 @@ export async function fetchStrategyAnalytics(legs, opts = {}) {
       // caller) is a byte-identical no-op; the backend bypasses its own
       // leg-curve cache whenever this is non-null so a what-if request
       // never poisons the cached "today" curve for the next default
-      // request. See CLAUDE.md "Payoff chart what-if DTE slider".
+      // request. See docs/reference/frontend-ui.md "Payoff chart what-if DTE slider".
       as_of_days:  opts.as_of_days  ?? null,
     },
     { auth: true });

@@ -5156,9 +5156,13 @@ Each helper handles its own exceptions so a single broker failure surfaces as a 
 
 **Dhan flat-dict margin fix** — `_fetch_account_margins` now detects when Dhan
 returns a flat margin dict (presence of 'net' or 'available' key) and returns
-it unchanged, bypassing Kite's nested segment-key lookup. The `_EXCHANGE_SEGMENT`
-dict routing (MCX/NCO→commodity, CDS/BCD→currency) applies only to the Kite
-nested-dict path.
+it unchanged, bypassing Kite's nested segment-key lookup. Wallet routing
+(MCX/NCO→commodity, everything else including CDS/BCD→equity) applies only to
+the Kite nested-dict path and is resolved by `_preflight_margin_segment()`,
+which delegates to the registry's `segment_for_exchange()`
+(`backend/shared/exchanges.py`). The former hand-kept `_EXCHANGE_SEGMENT` dict
+(which mapped CDS/BCD to a non-existent "currency" wallet) was removed
+2026-12-14.
 
 ### Fix 2 — tick-size index
 
