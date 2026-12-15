@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from litestar import Request
 from litestar.exceptions import HTTPException
 
+from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange
 from backend.api.schemas import (
     BasketGroup,
     BasketGroupResult,
@@ -90,7 +91,7 @@ async def basket_margin_handler(
             # contracts everywhere else). For NFO/CDS/BFO translate_qty
             # is a no-op, so contracts pass through as expected; for
             # MCX contracts → lots which is what Kite expects here.
-            _FO = ("NFO", "MCX", "CDS", "BFO", "BCD", "NCO")
+            _FO = FO_EXCHANGES
             orders_payload = []
             _bad_lot_legs: list[str] = []   # M20: collect unresolvable legs
             for leg in grp.legs:
@@ -563,7 +564,7 @@ async def basket_order_handler(
 
             # F&O: request qty is LOTS. Resolve lot_size + multiply to
             # contracts for internal use. Same convention as /ticket.
-            _FO = ("NFO", "MCX", "CDS", "BFO", "BCD", "NCO")
+            _FO = FO_EXCHANGES
             # Default: pass the leg's claimed intent through unchanged for
             # equity (no size-cap bypass is gated on intent for equity, so
             # there's nothing here to verify or protect). Overwritten below
@@ -634,7 +635,7 @@ async def basket_order_handler(
                 # G2 fat-finger cap — 5-lot cap for F&O (MCX exempt;
                 # its own 20-lot cap fires just below).
                 _lots = input_qty
-                _is_mcx = exch in ("MCX", "NCO")
+                _is_mcx = is_commodity_exchange(exch)
                 # 2026-09-27 audit fix: previously trusted the client's
                 # `leg.intent == "close"` claim directly for the 5-lot and
                 # MCX 20-lot cap bypasses below — the exact bypass already
@@ -732,7 +733,7 @@ async def basket_order_handler(
                 #    this LIVE branch. `qty` is contracts = input_qty × _lot.
                 #    Close legs bypass this cap (same exemption as the G2 guard
                 #    above and the adapter ceiling in kite.py).
-                if exch in ("MCX", "NCO") and not _leg_close:
+                if is_commodity_exchange(exch) and not _leg_close:
                     _bk_lots_for_cap = int(qty // _lot) if _lot > 0 else 0
                     if _bk_lots_for_cap > MCX_MAX_LOTS:
                         logger.error(
@@ -1088,7 +1089,7 @@ async def basket_order_handler(
             # v2 API: input is LOTS for F&O; multiply → contracts, then
             # translate_qty converts to Kite's basket_order_margins
             # convention (lots for MCX, contracts everywhere else).
-            _FO = ("NFO", "MCX", "CDS", "BFO", "BCD", "NCO")
+            _FO = FO_EXCHANGES
             _disp_payload = []
             for leg in grp.legs:
                 _d_exch = (leg.exchange or "NFO").upper()

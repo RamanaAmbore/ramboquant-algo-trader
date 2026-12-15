@@ -116,6 +116,15 @@ COMMODITY_EXCHANGES: tuple[str, ...] = tuple(
 )
 
 
+def is_commodity_exchange(code: "str | None") -> bool:
+    """True for a lot-denominated commodity exchange (MCX, NCO). Case-
+    insensitive and None-safe; the single replacement for hand-written
+    `("MCX", "NCO")` literals."""
+    if not code:
+        return False
+    return str(code).upper().strip() in COMMODITY_EXCHANGES
+
+
 #: Demotion classes in first-seen order, each a tuple of member codes in
 #: registry (priority) order. Generated into exchanges.json.
 DEMOTION_CLASSES: tuple[tuple[str, ...], ...] = tuple(

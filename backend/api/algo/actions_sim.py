@@ -4,6 +4,7 @@ Simulator (mode-1) and replay (mode-4) paper-trade writers for agent actions.
 Extracted from actions.py.
 """
 
+from backend.shared.exchanges import COMMODITY_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -498,7 +499,7 @@ def _replay_candle_volume_for(symbol: str) -> float | None:
 # confirm it). Rather than risk a silent `×lot_size` mis-scaled rejection on
 # every MCX replay order, the check is skipped (logged, never fabricated)
 # for these exchanges until an operator confirms the real unit.
-_REPLAY_VOLUME_CHECK_UNVERIFIED_UNITS_EXCHANGES = frozenset({"MCX", "NCO"})
+_REPLAY_VOLUME_CHECK_UNVERIFIED_UNITS_EXCHANGES = frozenset(COMMODITY_EXCHANGES)
 
 
 def _replay_volume_check(symbol: str, qty: int, exchange: str = "") -> tuple[bool, str]:

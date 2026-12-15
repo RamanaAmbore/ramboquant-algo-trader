@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.brokers.base import Broker, _exchange_contracts_to_wire
 from backend.brokers.connections import KiteConnection
 from backend.brokers.errors import (
@@ -94,7 +95,7 @@ def from_kite_qty(exchange: str, kite_qty: int, lot_size: int) -> int:
     Equity paths pass through unchanged (Kite already reports
     contracts on NSE/BSE/NFO).
     """
-    if exchange in ("MCX", "NCO") and lot_size > 0 and kite_qty > 0:
+    if is_commodity_exchange(exchange) and lot_size > 0 and kite_qty > 0:
         return kite_qty * lot_size
     return kite_qty
 
@@ -150,7 +151,7 @@ def _rebuild_lot_index(items) -> None:
         key = (inst.e, inst.s)
         if ls > 1:
             _LOT_INDEX[key] = ls
-        elif ls == 1 and str(inst.e).upper() not in ("MCX", "NCO"):
+        elif ls == 1 and not is_commodity_exchange(str(inst.e).upper()):
             existing = _LOT_INDEX.get(key)
             if existing is None or existing <= 1:
                 _LOT_INDEX[key] = ls
@@ -295,7 +296,7 @@ def _check_kite_qty_ceiling(
     Close orders (intent="close") bypass both ceilings so a full
     position unwind of any size can go through.
     """
-    if not is_close and exchange in ("MCX", "NCO") and qty > 50:
+    if not is_close and is_commodity_exchange(exchange) and qty > 50:
         logger.error(
             "[ADAPTER-QTY-CEILING] REFUSING %s %s: qty=%s (MCX/NCO lots) "
             "> 50-lot absurd-value ceiling.", exchange, symbol, qty,
@@ -313,7 +314,7 @@ def _check_kite_qty_ceiling(
             f"[ADAPTER-QTY-CEILING] {exchange} qty={qty} exceeds 50000-"
             f"contract absurd-value ceiling for {symbol}. Refusing at adapter layer."
         )
-    if is_close and qty > 50 and exchange in ("MCX", "NCO"):
+    if is_close and qty > 50 and is_commodity_exchange(exchange):
         logger.info(
             "[ADAPTER-QTY-CEILING] close-intent bypass: %s %s qty=%s lots "
             "(ceiling skipped for position unwind).", exchange, symbol, qty,

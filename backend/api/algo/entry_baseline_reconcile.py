@@ -262,18 +262,9 @@ async def _tr_write_cursor(root: str, d: date) -> None:
 
 async def _tr_kite_accounts(session) -> tuple[list[str], int]:
     """Returns `(sorted raw Kite account codes, count of non-Kite
-    accounts)`. Mirrors `scripts/kite_console_pnl_sync.py:
-    load_active_kite_accounts()`'s own `broker_id` filter without
-    importing that Playwright-adjacent module."""
-    from sqlalchemy import select
-    from backend.api.models import BrokerAccount
-
-    rows = (await session.execute(
-        select(BrokerAccount).where(BrokerAccount.is_active.is_(True))
-    )).scalars().all()
-    kite = sorted(r.account for r in rows if r.broker_id in ("zerodha_kite", "kite"))
-    non_kite = len(rows) - len(kite)
-    return kite, non_kite
+    accounts)` via the shared `helpers.kite_accounts` filter."""
+    from backend.api.helpers.kite_accounts import active_kite_accounts
+    return await active_kite_accounts(session)
 
 
 async def _tr_candidate_roots(session, kite_masked_accounts: set[str]) -> list[str]:

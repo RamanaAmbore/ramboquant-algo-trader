@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Callable, Optional
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.brokers import broker_apis
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_display
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -510,7 +511,7 @@ def _close_time_utc_for_exchange(exchange: str, equity_close_utc: datetime,
     """Module-level counterpart to `ExpiryEngine._close_time_utc_for_exchange`
     (R3 audit fix, 2026-11-29) — same two-bucket rule, usable by
     `order_release.py` without an engine instance."""
-    return mcx_close_utc if (exchange or "").upper() in ("MCX", "NCO") else equity_close_utc
+    return mcx_close_utc if is_commodity_exchange((exchange or "").upper()) else equity_close_utc
 
 
 def _resolve_exchange_close_utc(exchange: str, today: "date | None" = None) -> datetime:
@@ -1171,7 +1172,7 @@ class ExpiryEngine:
         instant for `exchange` — MCX/NCO use the commodity close,
         everything else (NFO/NSE/BFO) uses the equity close. Mirrors
         `_fetch_future_positions`'s own two-bucket exchange convention."""
-        return mcx_close_utc if (exchange or "").upper() in ("MCX", "NCO") else equity_close_utc
+        return mcx_close_utc if is_commodity_exchange((exchange or "").upper()) else equity_close_utc
 
     async def _flush_staged_hold_alerts(self, staged_holds: "list[dict]") -> None:
         """Send ONE batched action-required alert for every leg

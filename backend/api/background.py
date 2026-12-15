@@ -1324,19 +1324,9 @@ async def _pnl_gap_resolve_window(session) -> "tuple[date, date] | None":
 
 
 async def _pnl_gap_kite_accounts(session) -> "list[str]":
-    """Active Kite account codes (raw, unmasked) -- same `broker_id`
-    filter `entry_baseline_reconcile.py:_tr_kite_accounts()` already
-    uses, inlined here rather than imported since that function also
-    returns a non-Kite count this caller has no use for."""
-    from sqlalchemy import select as _select
-    from backend.api.models import BrokerAccount as _BrokerAccount
-
-    acct_rows = (await session.execute(
-        _select(_BrokerAccount).where(_BrokerAccount.is_active.is_(True))
-    )).scalars().all()
-    return sorted({
-        r.account for r in acct_rows if r.broker_id in ("zerodha_kite", "kite")
-    })
+    """Active Kite account codes (raw, unmasked), via the shared filter."""
+    from backend.api.helpers.kite_accounts import active_kite_accounts
+    return (await active_kite_accounts(session))[0]
 
 
 async def _pnl_gap_active_months(

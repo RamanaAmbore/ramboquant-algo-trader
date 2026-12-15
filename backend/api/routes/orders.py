@@ -28,6 +28,7 @@ from litestar.exceptions import HTTPException
 from litestar.params import Parameter
 from litestar.status_codes import HTTP_200_OK
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.api.auth_guard import jwt_guard, auth_or_demo_guard, admin_guard, is_admin_request
 from backend.api.rbac import cap_guard
 from backend.api.cache import get_or_fetch, invalidate
@@ -558,7 +559,7 @@ def _mcx_postback_qty_to_contracts(exchange: str, symbol: str, qty, broker: str)
         _qty_int = int(qty or 0)
     except (TypeError, ValueError):
         return 0
-    if exchange not in ("MCX", "NCO"):
+    if not is_commodity_exchange(exchange):
         return _qty_int
     if str(broker or "").lower() not in _MCX_LOTS_CONVENTION_BROKERS:
         return _qty_int

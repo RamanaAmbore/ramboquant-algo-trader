@@ -20,6 +20,7 @@ from typing import Optional
 import msgspec
 from litestar.exceptions import HTTPException
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.api.schemas import OrderRow, OrdersResponse
 from backend.shared.exchanges import ALL_EXCHANGES
 from backend.shared.helpers.date_time_utils import timestamp_display
@@ -565,7 +566,7 @@ def _mcx_row_qty_to_contracts(exchange: str, symbol: str, broker_id: str, qty) -
         _qty_int = int(qty or 0)
     except (TypeError, ValueError):
         return 0
-    if (exchange or "").upper() not in ("MCX", "NCO"):
+    if not is_commodity_exchange((exchange or "").upper()):
         return _qty_int
     if str(broker_id or "").lower() not in _MCX_LOTS_CONVENTION_BROKER_IDS:
         return _qty_int
@@ -590,7 +591,7 @@ def _mcx_qty_unverified(exchange: str, symbol: str, broker_id: str, qty) -> bool
             return False
     except (TypeError, ValueError):
         return False
-    if (exchange or "").upper() not in ("MCX", "NCO"):
+    if not is_commodity_exchange((exchange or "").upper()):
         return False
     if str(broker_id or "").lower() not in _MCX_LOTS_CONVENTION_BROKER_IDS:
         return False

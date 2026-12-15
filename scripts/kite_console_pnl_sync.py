@@ -1326,16 +1326,10 @@ async def load_active_kite_accounts(account_filter: "list[str] | None" = None) -
     values (`kite_login_url`/`kite_twofa_url`) `build_console_secrets_blob`
     pulls, which are not broker credentials."""
     from backend.api.database import shared_async_session
-    from backend.api.models import BrokerAccount
-    from sqlalchemy import select
+    from backend.api.helpers.kite_accounts import active_kite_select
 
     async with shared_async_session() as s:
-        rows = (await s.execute(
-            select(BrokerAccount).where(
-                BrokerAccount.is_active.is_(True),
-                BrokerAccount.broker_id.in_(("zerodha_kite", "kite")),
-            )
-        )).scalars().all()
+        rows = (await s.execute(active_kite_select())).scalars().all()
     if account_filter:
         wanted = set(account_filter)
         rows = [r for r in rows if r.account in wanted]

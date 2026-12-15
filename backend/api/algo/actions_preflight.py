@@ -5,6 +5,7 @@ Extracted from actions.py — all `_preflight_*` helpers, `run_preflight`,
 `diagnose_live_failure`, and the scope/margin helpers they depend on.
 """
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.exchanges import FO_EXCHANGES
 from backend.shared.exchanges import segment_for_exchange as _segment_for_exchange_registry
@@ -116,7 +117,7 @@ _LOT1_COMMODITY_ROOTS = _derive_lot1_roots()
 
 def _lot_size_unknown_is_exempt(exchange: str, symbol: str) -> bool:
     """True when an unresolved lot size is expected (allowlisted lot-1 MCX/NCO root)."""
-    if exchange not in ("MCX", "NCO"):
+    if not is_commodity_exchange(exchange):
         return False
     import re
     m = re.match(r"[A-Z]+", (symbol or "").upper())
@@ -181,7 +182,7 @@ async def _preflight_validate_lots(
     # above: the route-level MCX size guard (20-lot cap, 422) is the
     # authoritative fat-finger check for that exchange, and re-applying
     # a 5-lot cap here would shadow it with a spurious preflight block.
-    _is_mcx_exch = exchange in ("MCX", "NCO")
+    _is_mcx_exch = is_commodity_exchange(exchange)
 
     if _pf_lot <= 0 and not _lot_size_unknown_is_exempt(exchange, symbol) and is_close:
         # A close must never be hard-blocked by a cold/unlisted lot index:

@@ -291,6 +291,11 @@ def _fetch_instruments() -> InstrumentsResponse:
     # iteration order (which the country-code backlog, S2-S9, may later
     # edit). A non-colliding NCO symbol (no MCX row of the same name) is
     # kept, unaffected.
+    # 2026-12-15 audit: kept deliberately even though `derivatives._instrument_index`
+    # now ranks by `exchange_priority_rank()`. The drop still guards the symbol-keyed
+    # consumers that have no ranking (frontend `_byTradingsymbol` Map, other
+    # symbol-keyed lookups over this cache) and trims the cached payload; it cannot
+    # be shown redundant, so the priority rule is the second line of defence.
     _mcx_symbols = {it.s for it in items if it.e == "MCX"}
     _nco_dropped = sum(1 for it in items if it.e == "NCO" and it.s in _mcx_symbols)
     if _nco_dropped:

@@ -20,6 +20,7 @@ from typing import Callable
 
 from sqlalchemy import select as _sql_select
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.api.cache import _store as _cache_store
 from backend.api.database import async_session as _async_session
 from backend.api.models import AlgoOrder as _AlgoOrder
@@ -1037,7 +1038,7 @@ def _instrument_specs(exchange: str, symbol: str) -> tuple[int, float]:
         translation is applied in to_kite_qty for non-MCX symbols, so
         lot_size=1 is a safe no-op there.
     """
-    _mcx = exchange in ("MCX", "NCO")
+    _mcx = is_commodity_exchange(exchange)
     _miss = (0 if _mcx else 1, 0.05)
     try:
         entry = _cache_store.get("instruments")
@@ -1526,7 +1527,7 @@ def _ch_reverse_translate_mcx_filled(
     Non-MCX/NCO exchanges and non-lots-convention brokers pass through
     unchanged.
     """
-    if cfg.exchange not in ("MCX", "NCO") or raw_filled <= 0:
+    if not is_commodity_exchange(cfg.exchange) or raw_filled <= 0:
         return raw_filled
     if not _ch_mcx_lots_broker(account):
         return raw_filled

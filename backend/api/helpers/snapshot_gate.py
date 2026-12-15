@@ -622,3 +622,12 @@ async def funds_same_trading_session_as_now() -> bool:
     now = timestamp_indian()
     last_session = await _last_completed_trading_session_date(now)
     return session_date_of(now) == last_session
+
+
+async def fresh_live_call_allowed() -> bool:
+    """`?fresh=1` on the funds route may hit the broker when any segment is
+    open, or when closed but still in the same trading session as the last
+    close (see `funds_same_trading_session_as_now`)."""
+    if await asyncio.to_thread(_any_segment_open):
+        return True
+    return await funds_same_trading_session_as_now()

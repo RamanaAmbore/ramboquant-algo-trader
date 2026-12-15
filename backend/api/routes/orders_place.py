@@ -19,6 +19,7 @@ from typing import Optional
 
 from litestar.exceptions import HTTPException
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
 from backend.shared.exchanges import FO_EXCHANGES
@@ -1421,7 +1422,7 @@ async def _ticket_enforce_lot_and_fat_finger(
         return
     _lots = contracts // lot_size
     _claimed_close = (getattr(data, "intent", None) or "").lower() == "close"
-    _is_mcx = data.exchange in ("MCX", "NCO")
+    _is_mcx = is_commodity_exchange(data.exchange)
     _is_close = False
     if _claimed_close:
         side_upper = (getattr(data, "side", None) or "").upper()
@@ -1533,7 +1534,7 @@ async def _ticket_check_mcx_lot_cache(
         "expected _ticket_validate_input to have resolved lot_size. "
         f"exchange={data.exchange} sym={sym} side={side} lots={qty}."
     )
-    if (data.exchange or "NFO") not in ("MCX", "NCO"):
+    if not is_commodity_exchange((data.exchange or "NFO")):
         return 0
     if lot_size <= 0:
         # Should be unreachable — validate_input raises 503 first — but
@@ -1682,7 +1683,7 @@ def _ticket_check_mcx_size_cap(
     exempts MCX/NCO unconditionally), so trusting an unverified claim here
     would have been a complete bypass of this cap (2026-09-27 audit)."""
     _ticket_exch = (data.exchange or "NFO")
-    if _ticket_exch not in ("MCX", "NCO"):
+    if not is_commodity_exchange(_ticket_exch):
         return
     if (getattr(data, "intent", None) or "").lower() == "close":
         return

@@ -15,7 +15,7 @@ from backend.api.rbac import (
 )
 from backend.api.cache import get_or_fetch, invalidate, peek, peek_stale
 from backend.api.helpers.snapshot_gate import (
-    closed_hours_or_broker, funds_same_trading_session_as_now,
+    closed_hours_or_broker, funds_same_trading_session_as_now, fresh_live_call_allowed,
 )
 from backend.api.routes.positions_helpers import _is_broker_outage
 from backend.api.schemas import FundsResponse, FundsRow
@@ -395,6 +395,12 @@ class FundsController(Controller):
         try:
             # ?fresh=1 — operator-requested refresh bypasses all gates and
             # forces a live broker call regardless of market hours.
+            if fresh and not await fresh_live_call_allowed():
+                # Closed in a DIFFERENT session (weekend/holiday): a live call
+                # would cache weekend-reset margins that NAV pairs with the
+                # frozen prior-session positions. Serve the gated path instead
+                # (keeps the stale entry; `invalidate` is skipped).
+                fresh = False
             if fresh:
                 invalidate("funds")
                 # Also drop the raw-DataFrame cache so the refetch below
