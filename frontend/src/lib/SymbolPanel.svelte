@@ -3455,13 +3455,11 @@
     position: relative;
     display: inline-flex;
     align-items: center;
-    /* Takes remaining row space (largest slot) but capped — was
-       unbounded flex-grow, stretching across the full header width on
-       wide viewports (2026-09-30, operator: "don't expand the width of
-       the symbol to the full width. limit the max width"). */
-    flex: 1 1 0;
+    /* Largest slot; uncapped (2026-12-16 operator: the space freed by the
+       narrow country picker must be reused by the row's other controls,
+       no unused gap). Account / Exchange grow too, at a smaller ratio. */
+    flex: 3 1 0;
     min-width: 0;
-    max-width: 20rem;
   }
   .oes-sym-pick :global(.ssi-wrap) { width: 100%; }
   .oes-sym-pick :global(.ssi-input) { width: 100%; min-width: 0; }
@@ -3532,16 +3530,47 @@
      Symbol on a single line at common viewport widths. 10 chars of
      account code fit at 5.5rem in monospace. */
   .oes-country-pick { flex-shrink: 0; width: 3.6rem; }
+  /* One row height + vertical centre for Country / Account / Exchange /
+     Symbol: the Select triggers floor at --ctl-h, so the symbol input
+     (natural height from font-size + padding, ~0.2px off) gets the same
+     floor with border-box sizing. min-width keeps it from collapsing and
+     text-overflow clips a long contract instead of overflowing the row. */
+  .oes-picker :global(.rbq-select-trigger),
+  .oes-picker .oes-account-single {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--ctl-h, 1.7rem);
+  }
+  .oes-sym-pick :global(.ssi-input) {
+    box-sizing: border-box;
+    height: var(--ctl-h, 1.7rem);
+    min-height: var(--ctl-h, 1.7rem);
+    padding-top: 0;
+    padding-bottom: 0;
+    text-overflow: ellipsis;
+  }
+  .oes-sym-pick { min-width: 5rem; }
+  .oes-picker .oes-account-single { flex: 1 1 auto; }
+  @media (max-width: 480px) {
+    /* Phones: give the symbol the room — narrower account/exchange, tighter gap. */
+    .oes-picker { gap: 0.25rem; }
+    .oes-account-pick { flex-basis: 4.9rem; }
+    .oes-exch-filter { flex-basis: 4.2rem; }
+    .oes-sym-pick :global(.ssi-input) { font-size: var(--fs-md); letter-spacing: 0; }
+  }
   .oes-account-pick {
-    flex-shrink: 0;
-    width: 5.5rem;
+    /* Reuses the width freed by the narrow country picker: grows from its
+       5.5rem floor-ish basis instead of leaving a gap. */
+    flex: 1 1 5.5rem;
+    min-width: 4.4rem;
   }
   .oes-account-pick :global(.rbq-select-trigger) { width: 100%; }
   /* Exchange filter dropdown — sits before the symbol input, replaces
      the old static chip. Narrow (5rem) so it doesn't crowd the row. */
   .oes-exch-filter {
-    flex-shrink: 0;
-    width: 5rem;
+    flex: 1 1 5rem;
+    min-width: 3.9rem;
   }
   .oes-exch-filter :global(.rbq-select-trigger) { width: 100%; }
   .oes-account-single {

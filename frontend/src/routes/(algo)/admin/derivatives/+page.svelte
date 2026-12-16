@@ -78,6 +78,7 @@
     sumEnabledCostBasis,
   } from '$lib/data/candidateMetricsSummary.js';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
+  import { resolveCloseSeed } from '$lib/order/lotQty.js';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { RISK_FREE_R as _RISK_FREE_R, normCdf as _normCdf, probAbove as _probAbove, expectedValueOnCurve as _expectedValueOnCurve, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
   import ChartModal from '$lib/ChartModal.svelte';
@@ -4265,9 +4266,16 @@
     // Close tab's netting pass, `_residualQty` carries the un-netted
     // remainder — that's what actually needs closing, not the gross
     // position. Falls back to c.qty for ordinary Legs-tab rows.
+    // A plain Legs row may merge product legs of one account; seed the close
+    // from exactly one account+product leg of the live book, never the merged
+    // total. A Close-tab residual (`_residualQty`) is already the exact piece.
+    const _seed = c._residualQty == null && c.account
+      ? resolveCloseSeed({ symbol: String(c.symbol || ''), account: String(c.account), product: c.product,
+          signedQty: Number(c.qty || 0), positionRows: portfolioStore.positions.rows })
+      : null;
     const effectiveSignedQty = c._residualQty != null
       ? Number(c._residualQty)
-      : Number(c.qty || 0);
+      : (_seed && _seed.currentQty ? _seed.currentQty : Number(c.qty || 0));
     const qty = Math.abs(effectiveSignedQty);
     if (!qty) return;       // already closed (or fully netted)
     // D2 fix (2026-09): loadInstruments() is memoized (see
@@ -4327,7 +4335,7 @@
       // position is actually held in. `c.product` comes from
       // `buildPositionRowFromBroker`; `undefined` falls back to
       // OrderTicket's own default when genuinely unknown.
-      product:  c.product || undefined,
+      product:  c.product || _seed?.product || undefined,
     });
   }
 
@@ -7902,6 +7910,9 @@
   .opt-field-grow { flex: 0 0 auto; }
   @media (max-width: 899px) {
     .opt-field { flex: 1 1 0; }
+    /* Country is a fixed 3.6rem control: it must not claim an equal share of
+       the row, so Account / Underlying / Expiry reuse the space it frees. */
+    .opt-picker > .opt-field:first-child { flex: 0 0 auto; }
   }
   @media (min-width: 900px) {
     /* All fields content-sized so the row reads as one tight

@@ -11,7 +11,9 @@ import AddToPulse from '../AddToPulseModal.svelte?raw';
 
 describe('CountrySelect width SSOT', () => {
   it('is fixed at 3.6rem (flex-basis, width, min and max) so a stretching parent cannot widen it', () => {
-    expect(CS).toMatch(/\.country-select\s*\{[^}]*flex:\s*0 0 3\.6rem/);
+    expect(CS).toMatch(/\.country-select\s*\{[^}]*flex:\s*0 0 auto/);
+    // never a 3.6rem flex-basis: in a column-flex host it becomes the height
+    expect(CS).not.toMatch(/\.country-select\s*\{[^}]*flex:\s*0 0 3\.6rem/);
     expect(CS).toMatch(/\.country-select\s*\{[^}]*width:\s*3\.6rem/);
     expect(CS).toMatch(/\.country-select\s*\{[^}]*min-width:\s*3\.6rem/);
     expect(CS).toMatch(/\.country-select\s*\{[^}]*max-width:\s*3\.6rem/);

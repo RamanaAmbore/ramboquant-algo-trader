@@ -34,8 +34,10 @@
      than the order ticket's — "smaller, like in order, consistent across all
      pages"). The component owns it, so a host can no longer drift: it is a
      fixed 3.6rem (fits the 2-letter code + caret), not min-width, so a flex
-     parent that stretches its children (e.g. the Derivatives `.opt-field`)
-     cannot widen it. Host wrappers that also set a width must use this value. */
-  .country-select { flex: 0 0 3.6rem; width: 3.6rem; min-width: 3.6rem; max-width: 3.6rem; }
+     parent that stretches its children cannot widen it. flex-basis stays
+     `auto` (width governs): a `flex: 0 0 3.6rem` basis becomes the HEIGHT in a
+     column-flex host (Derivatives `.opt-field`), which pushed the trigger 33px
+     off the row's baseline. Host wrappers that also set a width must use this value. */
+  .country-select { flex: 0 0 auto; width: 3.6rem; min-width: 3.6rem; max-width: 3.6rem; }
   .country-select :global(.rbq-select-trigger) { width: 100%; }
 </style>

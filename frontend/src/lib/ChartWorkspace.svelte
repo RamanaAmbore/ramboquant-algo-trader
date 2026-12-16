@@ -2762,6 +2762,7 @@
      them visibly shorter than the 28 px range pills. Operator: "the
      button and dropdown sizes are inconsistent". */
   .cw-toolbar-select :global(.rbq-select-trigger),
+  .cw-country-wrap :global(.rbq-select-trigger),
   .cw-type-wrap :global(.rbq-select-trigger) {
     height: var(--chart-toolbar-h);
     min-height: var(--chart-toolbar-h);
