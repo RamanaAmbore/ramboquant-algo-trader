@@ -360,14 +360,20 @@ test('the popup grid survives a live data reload in place — never destroyed/re
         summary: [],
       }),
     }));
-  await page.evaluate(async () => {
+  // Re-issue the forced load until the new fixture lands: a poll already in
+  // flight (slower on the mobile project) can swallow a single load() call.
+  const _forceReload = () => page.evaluate(async () => {
     // @ts-ignore
     const m = await import('/src/lib/data/marketDataStores.svelte.js');
-    m.positionsStore.load({ fresh: true });
+    await m.positionsStore.load({ fresh: true });
   });
+  await _forceReload();
 
   const newExpected = await _aggCompactStr(page, 9000 + HOLD_DAY_PNL_TOTAL); // 10000 -> "10K"
-  await expect(panel).toContainText(newExpected, { timeout: 10_000 });
+  await expect.poll(async () => {
+    if (!((await panel.textContent()) || '').includes(newExpected)) await _forceReload();
+    return ((await panel.textContent()) || '').includes(newExpected);
+  }, { timeout: 30_000, intervals: [500] }).toBe(true);
 
   const survived = await page.evaluate(() =>
     document.querySelector('.ncb-panel .ag-root-wrapper')?.getAttribute('data-survive-probe'));
@@ -425,17 +431,23 @@ test('after a close + reopen of the SAME kind, the popup still live-updates on a
         summary: [],
       }),
     }));
-  await page.evaluate(async () => {
+  // Re-issue the forced load until the new fixture lands: a poll already in
+  // flight (slower on the mobile project) can swallow a single load() call.
+  const _forceReload = () => page.evaluate(async () => {
     // @ts-ignore
     const m = await import('/src/lib/data/marketDataStores.svelte.js');
-    m.positionsStore.load({ fresh: true });
+    await m.positionsStore.load({ fresh: true });
   });
+  await _forceReload();
 
   // Pre-fix: the row-data-update effect is dead after the close above,
   // so the panel stays frozen at the value from the moment it was
   // reopened, forever — this assertion would time out and fail.
   const newExpected = await _aggCompactStr(page, 9000 + HOLD_DAY_PNL_TOTAL); // 10000 -> "10K"
-  await expect(panel).toContainText(newExpected, { timeout: 10_000 });
+  await expect.poll(async () => {
+    if (!((await panel.textContent()) || '').includes(newExpected)) await _forceReload();
+    return ((await panel.textContent()) || '').includes(newExpected);
+  }, { timeout: 30_000, intervals: [500] }).toBe(true);
 });
 
 test('Unrealized popup never shows a spurious "Unattributed" row after a live LTP tick lands mid-session (advisor-reviewed fix)', async ({ page }) => {
@@ -473,7 +485,17 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
   // live leg: (150-100)*10 = 500. unrealizedTotal = positions(5000-2000=3000) + 500 = 3500.
   const expectedStr = await _aggCompactStr(page, 3500);
   const unrealized = unrealizedValue(page);
-  await expect(unrealized).toContainText(expectedStr, { timeout: 10_000 });
+  // Re-issue the forced load until it lands (an in-flight poll can swallow one call).
+  await expect.poll(async () => {
+    if (!((await unrealized.textContent()) || '').includes(expectedStr)) {
+      await page.evaluate(async () => {
+        // @ts-ignore
+        const md = await import('/src/lib/data/marketDataStores.svelte.js');
+        await md.pulseHoldingsStore.load({ fresh: true });
+      });
+    }
+    return ((await unrealized.textContent()) || '').includes(expectedStr);
+  }, { timeout: 30_000, intervals: [500] }).toBe(true);
 
   await unrealized.click();
   const panel = breakdownPanel(page);

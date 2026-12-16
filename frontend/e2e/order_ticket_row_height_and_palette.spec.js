@@ -768,6 +768,9 @@ test.describe('Fix D — alignment/overflow batch (2026-09-30, audit follow-up)'
 // tests in this file.
 test.describe('Bug fix — SymbolPanel tab strip matches Pulse tabs\' compact sizing', () => {
   test('SymbolPanel .algo-tab renders with the compact variant (same recipe as Pulse\'s mover tabs)', async ({ page }) => {
+    // Desktop-geometry assertion — pin the viewport so the mobile-portrait
+    // project (360px, touch-sized controls, wrapping rows) doesn't change what is measured.
+    await page.setViewportSize({ width: 1400, height: 900 });
     await loginAsAdmin(page);
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
@@ -851,6 +854,9 @@ test.describe('Fix E — .ot-price-reset no longer grows the Price label taller 
   });
 
   test('live: injecting a real .ot-price-reset button (same scoped-class hash as the component\'s own) does not grow .ot-price-cell\'s label past .ot-lots-cell\'s label, and keeps #ot-price top-aligned with .ot-lots-row', async ({ page }) => {
+    // Desktop-geometry assertion — pin the viewport so the mobile-portrait
+    // project (360px, touch-sized controls, wrapping rows) doesn't change what is measured.
+    await page.setViewportSize({ width: 1400, height: 900 });
     await loginAsAdmin(page);
     await _seedNiftyOnTicket(page);
 
@@ -885,6 +891,9 @@ test.describe('Fix E — .ot-price-reset no longer grows the Price label taller 
   });
 
   test('live: Validity / Lots / Price render on the same top edge at 1400px desktop (untouched state, sanity re-check)', async ({ page }) => {
+    // Desktop-geometry assertion — pin the viewport so the mobile-portrait
+    // project (360px, touch-sized controls, wrapping rows) doesn't change what is measured.
+    await page.setViewportSize({ width: 1400, height: 900 });
     await loginAsAdmin(page);
     await _seedNiftyOnTicket(page);
 

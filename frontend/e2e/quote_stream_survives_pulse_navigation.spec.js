@@ -76,8 +76,10 @@ const SSE_TICK_BODY = 'event: tick\ndata: {"sym":"NIFTY 50","ltp":100.25}\n\n';
 async function navigateClientSideToDashboard(page) {
   const hamburger = page.getByRole('button', { name: 'Toggle menu' });
   if (await hamburger.isVisible().catch(() => false)) {
-    await hamburger.click();
-    await page.locator('.algo-mobile-item', { hasText: 'Dashboard' }).first().click();
+    // force: the hamburger is perpetually "unstable" (ticking/pulsing header
+    // animation) so Playwright's stability wait never settles on mobile.
+    await hamburger.click({ force: true });
+    await page.locator('.algo-mobile-item', { hasText: 'Dashboard' }).first().click({ force: true });
   } else {
     await page.locator('.algo-nav-btn', { hasText: 'Dashboard' }).first().click();
   }
