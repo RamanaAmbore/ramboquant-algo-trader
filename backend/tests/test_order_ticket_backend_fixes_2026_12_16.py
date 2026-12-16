@@ -205,3 +205,15 @@ async def test_live_amo_ticket_outside_hours_returns_409():
 
 async def _noop():
     return None
+
+
+import pytest as _pytest_mb
+
+
+@_pytest_mb.fixture(autouse=True)
+def _margin_gate_enforced(monkeypatch):
+    """These tests assert the HARD margin gate; the default (2026-12-16) is advisory-only,
+    so opt in via preflight.margin_blocks_placement (default behaviour: test_preflight_margin_never_blocks_2026_12_16.py)."""
+    from backend.shared.helpers import settings as _s
+    _orig = _s.get_bool
+    monkeypatch.setattr(_s, "get_bool", lambda k, d=False: True if k == "preflight.margin_blocks_placement" else _orig(k, d))

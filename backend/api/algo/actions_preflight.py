@@ -683,10 +683,17 @@ async def _preflight_emit_margin_blocker(
                 f"[PREFLIGHT] close-intent verification failed for {account}: {e}"
             )
 
-    if margin_ctx.get("enforce", True):
+    # 2026-12-16 (operator): a margin estimate NEVER blocks placement — the
+    # broker's own place_order verdict is the only authority (a live GOLDM add
+    # was flagged "exceeds available" yet accepted). Default: record the would-be
+    # blocker as a non-blocking advisory. `preflight.margin_blocks_placement=true`
+    # restores the old hard gate (still honouring the Dhan/Groww log-only flags).
+    from backend.shared.helpers.settings import get_bool as _get_bool
+    if margin_ctx.get("enforce", True) and _get_bool("preflight.margin_blocks_placement", False):
         blockers.append(blocker)
         return
 
+    diag.setdefault("margin_advisory", str(blocker.get("reason") or blocker.get("code") or "margin estimate"))
     diag.setdefault("margin_would_block", []).append(blocker)
     logger.warning(
         f"[PREFLIGHT] margin gate LOG-ONLY (preflight.enforce_margin_"
