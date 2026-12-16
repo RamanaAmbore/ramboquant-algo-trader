@@ -38,24 +38,20 @@ const login = loginAsAdmin;
 
 test.describe('/activity + ActivityLogModal — scroll + navbar', () => {
 
-  test('navbar Build dropdown contains /activity entry', async ({ page }) => {
+  test('navbar has no duplicate /activity link; the header bell is the single entry point', async ({ page }) => {
     test.setTimeout(30_000);
     await login(page);
     await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
 
-    // The Build group is a desktop dropdown; the link should be in
-    // the rendered DOM either way (open or closed). Just assert the
-    // href is present in the layout.
-    const link = page.locator('a[href="/activity"]').first();
+    // 2026-10 nav restructure removed the Build group and its Activity link;
+    // the header bell (PageHeaderActions) opens the same surface as a modal.
     await expect(
-      link,
-      'navbar must include an <a href="/activity">: add to _algoLinksAll group=build.',
-    ).toHaveCount(1, { timeout: 10_000 });
-
-    // Click + confirm navigation.
-    await link.click({ force: true });
-    await page.waitForURL(/\/activity/, { timeout: 10_000 });
-    await expect(page.locator('.page-header')).toBeVisible();
+      page.locator('a[href="/activity"]'),
+      'navbar must not carry a duplicate /activity link (Build group removed 2026-10).',
+    ).toHaveCount(0);
+    await expect(
+      page.locator('button[title*="ctivity" i], button[aria-label*="ctivity" i]').first(),
+    ).toBeVisible({ timeout: 10_000 });
   });
 
   test('Activity-modal scroll stays inside the modal, not background page', async ({ page }) => {
@@ -76,6 +72,9 @@ test.describe('/activity + ActivityLogModal — scroll + navbar', () => {
       'button[title*="ctivity" i], button[aria-label*="ctivity" i]',
     ).first();
     await expect(bellBtn).toBeVisible({ timeout: 10_000 });
+    // Budget counts only the XHRs the modal open itself triggers; layout
+    // pollers that started with the dashboard are excluded.
+    apiCalls.length = 0;
     await bellBtn.click();
 
     const modal = page.locator('.canonical-modal-panel.alm-panel');
@@ -111,7 +110,7 @@ test.describe('/activity + ActivityLogModal — scroll + navbar', () => {
     const bodyScrollBefore = await page.evaluate(() => window.scrollY);
     await rowsContainer.hover();
     await page.mouse.wheel(0, 400);
-    await page.waitForTimeout(300);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const bodyScrollAfter = await page.evaluate(() => window.scrollY);
     expect(
       bodyScrollAfter,
@@ -131,12 +130,15 @@ test.describe('/activity + ActivityLogModal — scroll + navbar', () => {
     ).toBeVisible();
 
     // ── Dimension 5: UX color — title bell amber per palette ────────────
-    const bellTitle = page.locator('.canonical-modal-panel.alm-panel .alm-title');
-    const titleColor = await bellTitle.evaluate((el) => getComputedStyle(el).color);
+    // The Activity bell is the shared BellIcon, flat orange #fb923c by design
+    // (PageHeaderActions .pha-log). The modal title is the shared CardHeader
+    // title, so the bell trigger is the colour guard.
+    const bellGlyph = page.locator('button.pha-log[aria-label="Open Activity"]');
+    const bellColor = await bellGlyph.evaluate((el) => getComputedStyle(el).color);
     expect(
-      titleColor,
-      `Activity modal title must be amber-400 (#fbbf24 / rgb(251,191,36)), got ${titleColor}.`,
-    ).toBe('rgb(251, 191, 36)');
+      bellColor,
+      `Activity bell must be flat orange #fb923c (rgb(251,146,60)), got ${bellColor}.`,
+    ).toBe('rgb(251, 146, 60)');
   });
 
   test('SSOT — /activity page and modal expose the same tab ids', async ({ page }) => {
@@ -146,8 +148,8 @@ test.describe('/activity + ActivityLogModal — scroll + navbar', () => {
     // Visit /activity directly + collect the tab ids exposed via the
     // canonical AlgoTabs strip.
     await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('.log-tab-row .algo-tab').first()).toBeVisible({ timeout: 10_000 });
-    const pageTabs = (await page.locator('.log-tab-row .algo-tab').allTextContents())
+    await expect(page.locator('.algo-tabs-strip .algo-tab').first()).toBeVisible({ timeout: 10_000 });
+    const pageTabs = (await page.locator('.algo-tabs-strip .algo-tab').allTextContents())
       .map((t) => t.trim().toLowerCase()).sort();
     expect(pageTabs.length).toBeGreaterThan(0);
 
@@ -158,7 +160,7 @@ test.describe('/activity + ActivityLogModal — scroll + navbar', () => {
     ).first();
     await bellBtn.click();
     await expect(page.locator('.canonical-modal-panel.alm-panel')).toBeVisible({ timeout: 5_000 });
-    const modalTabs = (await page.locator('.canonical-modal-panel.alm-panel .log-tab-row .algo-tab').allTextContents())
+    const modalTabs = (await page.locator('.canonical-modal-panel.alm-panel .algo-tabs-strip .algo-tab').allTextContents())
       .map((t) => t.trim().toLowerCase()).sort();
 
     expect(
