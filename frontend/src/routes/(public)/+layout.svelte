@@ -1,4 +1,5 @@
 <script>
+  import { AUTHOR_NAME } from '$lib/data/authorProfile.js';
   import { onMount } from 'svelte';
   import { goto, onNavigate, afterNavigate, preloadCode } from '$app/navigation';
   import { page } from '$app/state';
@@ -229,12 +230,12 @@
         <span class="pub-sep">|</span>
         Disclaimer: Investment in markets is subject to risk. Past performance is not indicative of future results.
         <span class="pub-sep">|</span>
-        Built by <a class="pub-footer-link" href="https://ramanaambore.me" target="_blank" rel="noopener">Ramana R. Ambore, FRM</a> &amp; <span class="pub-footer-link">Gopi Podicheti</span>
+        Built by <a class="pub-footer-link" href="https://ramanaambore.me" target="_blank" rel="noopener">{AUTHOR_NAME}</a> &amp; <span class="pub-footer-link">Gopi Podicheti</span>
       </p>
       <p class="md:hidden text-center leading-none pub-footer-text">
         RamboQuant
         <span class="pub-sep">|</span>
-        Built by <a class="pub-footer-link" href="https://ramanaambore.me" target="_blank" rel="noopener">Ramana R. Ambore, FRM</a> &amp; <span class="pub-footer-link">Gopi Podicheti</span>
+        Built by <a class="pub-footer-link" href="https://ramanaambore.me" target="_blank" rel="noopener">{AUTHOR_NAME}</a> &amp; <span class="pub-footer-link">Gopi Podicheti</span>
       </p>
     </footer>
   </div>

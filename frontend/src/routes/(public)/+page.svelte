@@ -7,6 +7,8 @@
   // Prerendered (ssr=true, prerender=true via +page.js) so Googlebot
   // sees the full hero + partnership terms + Y-fork at first crawl.
   // The (public) layout's navbar + footer auto-wrap this markup.
+  import { stripChipsText } from '$lib/data/authorProfile.js';
+  const stripCreds = stripChipsText();
 </script>
 
 <svelte:head>
@@ -66,7 +68,7 @@
       </div>
       <div class="trust-sep"></div>
       <div class="trust-cell">
-        <div class="trust-creds">FRM · CFA L3 (cand.) · M.S. CS · XLRI PGCBM</div>
+        <div class="trust-creds">{stripCreds}</div>
         <div class="trust-lbl">Architect's credentials</div>
       </div>
     </div>

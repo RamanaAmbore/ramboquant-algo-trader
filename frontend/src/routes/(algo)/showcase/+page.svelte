@@ -5,6 +5,7 @@
   import RefreshButton from '$lib/RefreshButton.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import TourModal from '$lib/TourModal.svelte';
+  import { AUTHOR_NAME, AUTHOR_ROLES, credentialsFullText } from '$lib/data/authorProfile.js';
 
   // Tour open-state. Triggered by the "Take the tour" CTA in the hero right column.
   // TourModal handles its own teardown (escape, overlay click, finish).
@@ -29,6 +30,10 @@
   // first frame where decoration is guaranteed.
   let _mounted = $state(false);
   onMount(() => { _mounted = true; });
+
+  const _creds = credentialsFullText();
+  const { dayJob, platform } = AUTHOR_ROLES;
+  const _credsHead = _creds.split(' · ').slice(0, 3).join(' · ');
 
   // Contact channels.
   const CONTACT = {
@@ -250,8 +255,8 @@
 </script>
 
 <svelte:head>
-  <title>Ramana R. Ambore, FRM · RamboQuant | About</title>
-  <meta name="description" content="Ramana R. Ambore, FRM — Principal System Analyst at Fidelity Investments, Platform Architect & Quant Developer at RamboQuant. FRM · CFA Level 3 candidate · Claude Certified Architect Professional (CCAP)." />
+  <title>{AUTHOR_NAME} · RamboQuant | About</title>
+  <meta name="description" content="{AUTHOR_NAME} — {dayJob.title} at {dayJob.org}, {platform.title} at RamboQuant. {_credsHead}." />
 </svelte:head>
 
 <div class="show" class:show-ready={_mounted}>
@@ -279,13 +284,13 @@
 
         <!-- Attribution — visually muted "built by" block -->
         <div class="show-attribution">
-          <span class="show-attr-name">Ramana R. Ambore, FRM</span>
+          <span class="show-attr-name">{AUTHOR_NAME}</span>
           <span class="show-attr-sep">·</span>
-          <span class="show-attr-creds">FRM · CFA Level 3 candidate · Claude Certified Architect Professional (CCAP) · PGCBM (XLRI) · Master's CS · Six Sigma Green Belt · IBM Certified DB2 DBA · Sun Certified Java Programmer</span>
+          <span class="show-attr-creds">{_creds}</span>
           <div class="show-attr-roles">
-            <span>Principal System Analyst · Fidelity Investments (19 yrs)</span>
+            <span>{dayJob.title} · {dayJob.org} ({dayJob.years} yrs)</span>
             <span class="show-attr-sep">·</span>
-            <span>Platform Architect &amp; Quantitative Developer · RamboQuant LLP (the brain behind the site)</span>
+            <span>{platform.title} · {platform.org} (the brain behind the site)</span>
           </div>
 
           <!-- Contact buttons — compact, muted, icon+label -->

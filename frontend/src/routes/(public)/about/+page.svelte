@@ -1,3 +1,9 @@
+<script>
+  import { AUTHOR_NAME, AUTHOR_ROLES, credentialsJsonLd, credentialsProse, stripChipsText } from '$lib/data/authorProfile.js';
+  const { dayJob, platform } = AUTHOR_ROLES;
+  const stripCreds = stripChipsText();
+</script>
+
 <svelte:head>
   <title>About RamboQuant | RamboQuant Analytics</title>
   <meta name="description" content="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors." />
@@ -35,18 +41,9 @@
     },
     "employee": {
       "@type": "Person",
-      "name": "Ramana R. Ambore, FRM",
-      "jobTitle": "Platform Architect & Quantitative Developer",
-      "hasCredential": [
-        "FRM (GARP, 2022)",
-        "CFA Level 3 (candidate)",
-        "Claude Certified Architect Professional (CCAP)",
-        "PGCBM (XLRI)",
-        "M.S. Computer Science",
-        "Six Sigma Green Belt",
-        "IBM Certified DB2 DBA",
-        "Sun Certified Java Programmer"
-      ]
+      "name": AUTHOR_NAME,
+      "jobTitle": platform.title,
+      "hasCredential": credentialsJsonLd()
     },
     "foundingDate": "2024",
     "areaServed": "IN"
@@ -71,7 +68,7 @@
     </div>
     <div class="stat-divider"></div>
     <div class="stat-item">
-      <div class="stat-creds">FRM · CFA L3 (cand.) · M.S. CS · XLRI PGCBM</div>
+      <div class="stat-creds">{stripCreds}</div>
       <div class="stat-label">Architect's Credentials</div>
     </div>
   </div>
@@ -95,9 +92,9 @@
 
     <div class="prose-section-label" style="margin-top: 1.5rem;">Platform Architect &amp; Quantitative Developer</div>
 
-    <p><strong>Ramana R. Ambore, FRM</strong> is the technical architect and developer behind RamboQuant's platform — he designed, built, and operates the AI-augmented trading system (built with Claude Code) that runs the firm's strategy end-to-end. He brings 30+ years of financial-services engineering experience to that work, including 19 years as a Principal System Analyst at Fidelity Investments, his primary day-to-day role.</p>
+    <p><strong>{AUTHOR_NAME}</strong> is the technical architect and developer behind RamboQuant's platform — he designed, built, and operates the AI-augmented trading system (built with Claude Code) that runs the firm's strategy end-to-end. He brings 30+ years of financial-services engineering experience to that work, including {dayJob.years} years as a {dayJob.title} at {dayJob.org}, his primary day-to-day role.</p>
 
-    <p>His credentials — FRM (GARP, 2022), CFA Level 3 candidate, Claude Certified Architect Professional (CCAP), PGCBM from XLRI, a Master's in Computer Science, Six Sigma Green Belt, IBM Certified DB2 DBA, and Sun Certified Java Programmer — reflect three decades of hands-on systems engineering. He was recognized with the NTT Innovation Award as a top-40 global innovator. The same engineering discipline used on institutional trading floors runs this platform at one-operator scale, so what partners see in their statements is exactly what happened in the market.</p>
+    <p>His credentials — {credentialsProse()} — reflect three decades of hands-on systems engineering. He was recognized with the NTT Innovation Award as a top-40 global innovator. The same engineering discipline used on institutional trading floors runs this platform at one-operator scale, so what partners see in their statements is exactly what happened in the market.</p>
 
     <a
       href="https://github.com/RamanaAmbore"

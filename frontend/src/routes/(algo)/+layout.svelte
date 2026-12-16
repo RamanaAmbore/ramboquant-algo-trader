@@ -39,6 +39,7 @@
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
   import { brokerChipState } from '$lib/data/brokerHealthState.js';
   import { currencyStore, CURRENCY_REGIONS } from '$lib/data/currencyStore.svelte.js';
+  import { AUTHOR_NAME } from '$lib/data/authorProfile.js';
 
   const { children } = $props();
 
@@ -1875,7 +1876,7 @@
       <span class="algo-footer-text">
         Built by
         <a class="algo-footer-link"
-           href="https://ramanaambore.me" target="_blank" rel="noopener">Ramana R. Ambore, FRM</a>
+           href="https://ramanaambore.me" target="_blank" rel="noopener">{AUTHOR_NAME}</a>
         &amp; <span class="algo-footer-link">Gopi Podicheti</span>
       </span>
     </footer>

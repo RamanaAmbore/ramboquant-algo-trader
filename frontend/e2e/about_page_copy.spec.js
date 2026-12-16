@@ -33,6 +33,7 @@
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
+import { AUTHOR_NAME, CREDENTIALS, credentialsProse, stripChipsText } from '../src/lib/data/authorProfile.js';
 
 test.describe('about page copy — source-level guards', () => {
   const aboutSrc = () => readFileSync(
@@ -55,7 +56,7 @@ test.describe('about page copy — source-level guards', () => {
     expect(src, 'about page must use "Founder" for Haritha Chikile').toMatch(/"Founder"|Founder, RamboQuant|"founder"/i);
     // Ramana must never be described as "founder" — scan every sentence/JSON
     // value that mentions his name and confirm "founder" isn't in it.
-    const ramanaMentions = src.match(/[^.\n{]*Ramana[^.\n}]*/g) || [];
+    const ramanaMentions = src.match(/[^.\n{]*(Ramana|AUTHOR_NAME)[^.\n}]*/g) || [];
     for (const mention of ramanaMentions) {
       expect(mention, `"founder" must not appear near a Ramana mention: "${mention.trim()}"`)
         .not.toMatch(/founder/i);
@@ -90,25 +91,15 @@ test.describe('about page copy — source-level guards', () => {
       expect(src, 'must not say "CFA Level III" (was incorrect — candidate at Level 3, not a completed Level III)')
         .not.toMatch(/CFA Level III/);
       expect(src, 'must not say "CFA II" (was wrong level entirely)').not.toMatch(/CFA II\b/);
-      // XLRI/PGCBM (Post Graduate Certificate in Business Management) is a
-      // real, operator-confirmed credential — reinstated after an earlier
-      // pass removed it as "not on the canonical list" before the operator
-      // clarified it should be kept.
-      expect(src, 'must mention XLRI (operator-confirmed credential, restored)')
-        .toMatch(/XLRI/);
+      // The credential wording lives in the authorProfile SSOT module (pinned
+      // by authorProfile.test.js); the rendered-page test below asserts what
+      // visitors actually see, in order.
+      expect(src, 'credentials must come from the SSOT module').toContain('$lib/data/authorProfile.js');
     }
     const aboutOnly = aboutSrc();
-    // Canonical credentials that MUST appear (verbatim per the plan).
-    expect(aboutOnly).toMatch(/FRM \(GARP, 2022\)/);
-    expect(aboutOnly).toMatch(/CFA Level 3 candidate/);
-    expect(aboutOnly).toMatch(/PGCBM/);
-    expect(aboutOnly).toMatch(/Six Sigma Green Belt/);
-    expect(aboutOnly).toMatch(/IBM Certified DB2 DBA/);
-    expect(aboutOnly).toMatch(/Sun Certified Java Programmer/);
-    expect(aboutOnly).toMatch(/Claude Certified Architect Professional \(CCAP\)/);
     expect(aboutOnly).toMatch(/NTT Innovation Award/);
-    expect(aboutOnly).toMatch(/Principal System Analyst at Fidelity Investments/);
-    expect(aboutOnly).toMatch(/19 years/);
+    expect(aboutOnly).toMatch(/dayJob\.title/);
+    expect(aboutOnly).toMatch(/dayJob\.years/);
     expect(aboutOnly).toMatch(/30\+ years/);
   });
 
@@ -143,9 +134,9 @@ test.describe('about page copy — source-level guards', () => {
     // as founder/employee — machine metadata, not visual duplication).
     const body = src.slice(src.indexOf('</svelte:head>'));
     const haritaMentions = (body.match(/Haritha Chikile/g) || []).length;
-    const ramanaMentions = (body.match(/Ramana R. Ambore, FRM/g) || []).length;
+    const ramanaMentions = (body.match(/\{AUTHOR_NAME\}/g) || []).length;
     expect(haritaMentions, 'Haritha Chikile must appear exactly once (single section)').toBe(1);
-    expect(ramanaMentions, 'Ramana R. Ambore, FRM must appear exactly once (single section)').toBe(1);
+    expect(ramanaMentions, 'the architect name must be rendered exactly once (single section)').toBe(1);
 
     // GitHub chip now lives inside the Architect prose section, not a
     // separate top block.
@@ -168,6 +159,23 @@ test.describe('about page copy — rendered page', () => {
     await expect(page.getByText('Platform Architect & Quantitative Developer', { exact: false }).first()).toBeVisible();
     await expect(page.getByText('FRM (GARP, 2022)', { exact: false })).toBeVisible();
     await expect(page.getByText('NTT Innovation Award', { exact: false })).toBeVisible();
+
+    // Credentials render verbatim and in the SSOT order, with the 19-year
+    // Fidelity tenure and no stale CFA wording.
+    const prose = await page.locator('.about-prose').innerText();
+    expect(prose).toContain(credentialsProse());
+    expect(prose).toContain('Principal System Analyst at Fidelity Investments');
+    expect(prose).toContain('19 years');
+    expect(prose).toContain('30+ years');
+    expect(prose).not.toMatch(/CFA Level III|CFA II\b/);
+    const idx = CREDENTIALS.map((c) => prose.indexOf(c.detail || c.full));
+    expect(idx.every((i) => i >= 0)).toBe(true);
+    expect([...idx].sort((x, y) => x - y)).toEqual(idx);
+    // JSON-LD carries the same name.
+    const lds = (await page.locator('script[type="application/ld+json"]').allTextContents())
+      .map((t) => JSON.parse(t)).filter((o) => o.employee);
+    expect(lds).toHaveLength(1);
+    expect(lds[0].employee.name).toBe(AUTHOR_NAME);
 
     const contactCta = page.locator('a.cta-btn-primary[href="/contact"]');
     await expect(contactCta).toBeVisible();
@@ -208,5 +216,8 @@ test.describe('about page copy — rendered page', () => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.trust-lbl', { hasText: "Architect's credentials" })).toBeVisible();
     await expect(page.getByText('Founder credentials')).toHaveCount(0);
+    // CCAP sits third in the compact strip, straight from the SSOT module.
+    await expect(page.locator('.trust-creds')).toHaveText(stripChipsText());
+    expect((await page.locator('.trust-creds').innerText()).split(' · ')[2]).toBe('CCAP');
   });
 });
