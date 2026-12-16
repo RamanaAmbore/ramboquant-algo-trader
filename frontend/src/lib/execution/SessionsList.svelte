@@ -367,7 +367,7 @@
 <style>
   .sl-card {
     background: linear-gradient(180deg, rgba(20,30,55,0.55) 0%, rgba(12,18,38,0.55) 100%);
-    border: 1px solid rgba(180,200,230,0.12);
+    border: 1px solid color-mix(in srgb, var(--text-med) 12%, transparent);
     border-radius: 6px;
     padding: 0.7rem 0.85rem;
     margin: 0.7rem 0;
@@ -377,13 +377,13 @@
   }
   .sl-count {
     font-size: var(--fs-sm);
-    color: rgba(180,200,230,0.65);
+    color: color-mix(in srgb, var(--text-med) 65%, transparent);
     font-family: var(--font-numeric);
   }
   .sl-refresh {
     margin-left: auto;
     background: rgba(126,151,184,0.10);
-    border: 1px solid rgba(180,200,230,0.25);
+    border: 1px solid color-mix(in srgb, var(--text-med) 25%, transparent);
     color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
     border-radius: 4px;
     padding: 0.18rem 0.5rem;
@@ -427,18 +427,18 @@
     align-items: center;
     gap: 0.4rem;
     padding: 0.35rem 0.5rem;
-    border: 1px solid rgba(180,200,230,0.12);
+    border: 1px solid color-mix(in srgb, var(--text-med) 12%, transparent);
     border-radius: 4px;
     background: rgba(255,255,255,0.03);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
-    color: rgba(200,216,240,0.85);
+    color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
   }
   .sl-row-head {
     background: transparent;
     border: none;
     padding: 0 0.5rem;
-    color: rgba(180,200,230,0.55);
+    color: color-mix(in srgb, var(--text-med) 55%, transparent);
     font-size: var(--fs-xs);
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -490,8 +490,8 @@
     padding: 0.12rem 0.45rem;
     border-radius: 3px;
     background: rgba(126,151,184,0.08);
-    border: 1px dashed rgba(180,200,230,0.25);
-    color: rgba(180,200,230,0.45);
+    border: 1px dashed color-mix(in srgb, var(--text-med) 25%, transparent);
+    color: color-mix(in srgb, var(--text-med) 45%, transparent);
     cursor: not-allowed;
   }
   /* Sprint 22b — enabled state (a replayable row): solid border, brighter
@@ -499,7 +499,7 @@
      for a non-replayable row (paper/shadow, running, or no start_params). */
   .sl-replay-btn:not(:disabled) {
     background: rgba(126,151,184,0.14);
-    border: 1px solid rgba(180,200,230,0.35);
+    border: 1px solid color-mix(in srgb, var(--text-med) 35%, transparent);
     color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
     cursor: pointer;
   }
@@ -507,7 +507,7 @@
 
   .sl-reason {
     font-size: var(--fs-xs);
-    color: rgba(180,200,230,0.5);
+    color: color-mix(in srgb, var(--text-med) 50%, transparent);
     font-style: italic;
     padding: 0 0.6rem 0.2rem 0.6rem;
     margin-top: -0.15rem;
@@ -549,7 +549,7 @@
   .sl-expand-btn {
     background: transparent;
     border: none;
-    color: rgba(180,200,230,0.55);
+    color: color-mix(in srgb, var(--text-med) 55%, transparent);
     cursor: pointer;
     padding: 0.1rem 0.2rem;
     line-height: 1;
@@ -563,7 +563,7 @@
   /* No summary recorded — a muted, non-interactive placeholder, never a
      clickable control that would open onto a broken/empty chart. */
   .sl-expand-none {
-    color: rgba(180,200,230,0.25);
+    color: color-mix(in srgb, var(--text-med) 25%, transparent);
     cursor: default;
   }
 
@@ -578,7 +578,7 @@
     padding: 0.5rem 0.6rem 0.65rem 0.6rem;
     margin-top: -0.15rem;
     background: rgba(255,255,255,0.025);
-    border: 1px solid rgba(180,200,230,0.12);
+    border: 1px solid color-mix(in srgb, var(--text-med) 12%, transparent);
     border-top: none;
     border-radius: 0 0 4px 4px;
   }
@@ -594,7 +594,7 @@
   }
   .sl-stat-label {
     font-size: var(--fs-xs);
-    color: rgba(180,200,230,0.55);
+    color: color-mix(in srgb, var(--text-med) 55%, transparent);
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
@@ -602,7 +602,7 @@
     font-size: var(--fs-sm);
     font-family: var(--font-numeric);
     font-variant-numeric: tabular-nums;
-    color: rgba(200,216,240,0.9);
+    color: color-mix(in srgb, var(--algo-slate) 90%, transparent);
   }
   .sl-stat-up   { color: var(--c-long); }
   .sl-stat-down { color: var(--c-short); }

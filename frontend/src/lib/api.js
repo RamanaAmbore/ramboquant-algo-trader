@@ -354,12 +354,33 @@ function _bookQs(fresh, skipLtp) {
   if (skipLtp) q.push('skip_ltp=1');
   return q.length ? `?${q.join('&')}` : '';
 }
+// Concurrent identical book GETs (several stores mounting on one page each
+// call fetchPositions() within the same tick) share ONE network request.
+// Each caller gets its own structuredClone so a consumer mutating rows can
+// never leak into another store. Settled requests are dropped immediately,
+// so the next poll always hits the network; `fresh=1` is never shared.
+/** @type {Map<string, Promise<any>>} */
+const _bookInflight = new Map();
+/** @param {string} path @param {boolean} fresh */
+function _getBookShared(path, fresh) {
+  const opts = { auth: _hasToken() };
+  if (fresh) return _get(path, opts);
+  const key = `${path}|${opts.auth}`;
+  let p = _bookInflight.get(key);
+  if (!p) {
+    p = _get(path, opts);
+    _bookInflight.set(key, p);
+    const drop = () => { if (_bookInflight.get(key) === p) _bookInflight.delete(key); };
+    p.then(drop, drop);
+  }
+  return p.then((r) => (r && typeof r === 'object' && typeof structuredClone === 'function' ? structuredClone(r) : r));
+}
 export const fetchHoldings  = ({ fresh = false, skipLtp = false } = {}) =>
-  _get(`/holdings/${_bookQs(fresh, skipLtp)}`, { auth: _hasToken() });
+  _getBookShared(`/holdings/${_bookQs(fresh, skipLtp)}`, fresh);
 export const fetchPositions = ({ fresh = false, skipLtp = false } = {}) =>
-  _get(`/positions/${_bookQs(fresh, skipLtp)}`, { auth: _hasToken() });
+  _getBookShared(`/positions/${_bookQs(fresh, skipLtp)}`, fresh);
 export const fetchFunds     = ({ fresh = false, skipLtp = false } = {}) =>
-  _get(`/funds/${_bookQs(fresh, skipLtp)}`, { auth: _hasToken() });
+  _getBookShared(`/funds/${_bookQs(fresh, skipLtp)}`, fresh);
 
 // ── Protected endpoints (require JWT — order mutations) ───────────────────────
 export const fetchOrders    = () => _get('/orders/',    { auth: true });

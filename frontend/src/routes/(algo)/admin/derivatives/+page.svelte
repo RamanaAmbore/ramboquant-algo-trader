@@ -434,6 +434,17 @@
   let _seenAccts = new Set();
   /** @type {string} Underlying name (e.g. NIFTY); '' = pick required */
   let selectedUnderlying = $state('');
+  // Auto-select bookkeeping: every programmatic pick goes through _autoPick so
+  // a value that differs from the last auto pick is an operator pick (dropdown),
+  // which must disable the one-time promote below (else the next positions
+  // refresh bounces a manual pick of an inactive underlying back).
+  let _autoPicked = '';
+  let _manualPick = false;
+  function _autoPick(v) { _autoPicked = v; selectedUnderlying = v; }
+  $effect(() => {
+    const s = selectedUnderlying;
+    untrack(() => { if (s && s !== _autoPicked) { _manualPick = true; _autoSelectDone = true; } });
+  });
   /** @type {string[]} Expiry filter (YYYY-MM-DD[]); empty = all expiries.
    *  Multi-select — operator can view candidates from multiple expiries
    *  simultaneously. The strategy endpoint now accepts cross-expiry baskets. */
@@ -459,7 +470,8 @@
       const sp = new URLSearchParams(window.location.search);
       const u = (sp.get('u') || '').toUpperCase().trim();
       if (u) {
-        selectedUnderlying = u;
+        selectedUnderlying = u; _autoPicked = u;
+        _manualPick = true; // a ?u= bookmark is explicit — never promoted away
         // Same reasoning as the cache-restore branch below: a `?u=` seed
         // (bookmark, shared link, browser Back to a URL that still has the
         // query) is just as much an explicit pick as a dropdown click —
@@ -476,7 +488,7 @@
         // comment (near `_loadCache`) for the full root-cause writeup.
         const cached = _readCachedUnderlying();
         if (cached) {
-          selectedUnderlying = cached;
+          selectedUnderlying = cached; _autoPicked = cached;
           // Treat a restored pick the same as an explicit operator pick —
           // otherwise the auto-select effect's one-time promote (fires once
           // positions load, if this pick's qtySum is 0) could still bounce
@@ -1971,7 +1983,7 @@
     // Standard case: nothing selected yet — pick first active (skip popular if positions exist).
     if (!cur) {
       const first = (firstActive ?? opts[0])?.value;
-      if (first) untrack(() => { selectedUnderlying = first; });
+      if (first) untrack(() => { _autoPick(first); });
       return;
     }
 
@@ -1989,7 +2001,7 @@
     // derivatives-payoff-default.
     if (!curInOpts && opts[0]?.value && _positionsLoaded) {
       untrack(() => {
-        selectedUnderlying = opts[0].value;
+        _autoPick(opts[0].value);
         // The pick this flag was protecting just got discarded as stale —
         // clear it so a later genuine promote (branch below / a
         // subsequent late-arriving account's position) isn't blocked.
@@ -2003,8 +2015,10 @@
     const bestHasActiveQty = (firstActive?.qtySum || 0) > 0;
 
     // Promote: popular provisional → any position tier (existing logic, unchanged).
+    // A dropdown pick of a popular root is explicit, not provisional (_manualPick).
     if (curIsPopular && firstActive?.hint !== 'popular') {
-      untrack(() => { selectedUnderlying = firstActive.value; });
+      if (untrack(() => _manualPick)) return;
+      untrack(() => { _autoPick(firstActive.value); });
       return;
     }
 
@@ -2016,7 +2030,7 @@
     if (!untrack(() => _autoSelectDone) && _positionsLoaded && !curIsPopular && !curHasActiveQty && bestHasActiveQty) {
       untrack(() => {
         _autoSelectDone = true;
-        selectedUnderlying = firstActive.value;
+        _autoPick(firstActive.value);
       });
     }
   });
@@ -5417,7 +5431,7 @@
       // (see below) specifically to win the race against the auto-select
       // $effect (declared ~line 1525, which runs between onMount #1 and this
       // onMount #2). This assignment is kept as a harmless defensive fallback.
-      if (typeof d.selectedUnderlying === 'string' && !selectedUnderlying) selectedUnderlying = d.selectedUnderlying;
+      if (typeof d.selectedUnderlying === 'string' && !selectedUnderlying) { selectedUnderlying = d.selectedUnderlying; _autoPicked = d.selectedUnderlying; }
       if (Array.isArray(d.selectedExpiries))          selectedExpiries  = d.selectedExpiries;
       if (d.enabledSymbols && typeof d.enabledSymbols === 'object') {
         enabledSymbols = d.enabledSymbols;
@@ -5560,7 +5574,7 @@
     // correct fallback — same end-state, no flash.
     if (!selectedUnderlying && !(positionsStore.value?.length) && !(pulsePositionsStore.value?.length)
         && !_pinnedWatchlistRoots.length && !_regularWatchlistRoots.length) {
-      selectedUnderlying = POPULAR_UNDERLYINGS[0]; // 'NIFTY' provisional
+      _autoPick(POPULAR_UNDERLYINGS[0]); // 'NIFTY' provisional
     }
     // Load the instruments cache so the option-chain picker has data.
     // Already cached in IndexedDB after the first /console autocomplete
@@ -7650,7 +7664,7 @@
       }
       // Draft-only actions are intercepted here — they don't map to
       // the generic `_ctxAction` modal-open pattern below (2026-10-22
-      // unification; _ctxMenu.candidate carries the full row, needed
+      // unification; _ctxMenu?.candidate carries the full row, needed
       // for both).
       const candidate = _ctxMenu?.candidate;
       if (action === 'select-draft') {
@@ -10520,7 +10534,7 @@
   .cand-sort-glyph {
     display: inline-block;
     margin-left: 2px;
-    font-size: 9px;
+    font-size: var(--fs-xs);
     color: var(--text-muted);
     line-height: 1;
   }

@@ -2,10 +2,15 @@
   import { onMount, onDestroy } from 'svelte';
   import { fetchMarket, fetchNews, fetchOutlook } from '$lib/api';
   import { resolveOutlookState } from '$lib/data/marketOutlookState';
+  import { resolveMarketUpdateState } from '$lib/data/marketUpdateState';
   import { dataCache, visibleInterval } from '$lib/stores';
 
   let content     = $state('');
   let lastRefresh = $state('');
+  // Full API payload (status/age_days/generated_by) → resolveMarketUpdateState()
+  let marketData  = $state(null);
+  const updateState = $derived(resolveMarketUpdateState(marketData));
+  const asOfText    = $derived(marketData?.refreshed_at || marketData?.cycle_date || '');
   let loading     = $state(false);
   let error       = $state('');
   /** @type {(() => void) | undefined} */
@@ -108,6 +113,7 @@
       const data  = await fetchMarket();
       content     = data?.content ?? '';
       lastRefresh = data?.refreshed_at ?? '';
+      marketData  = data ?? null;
       if (data) dataCache.market = data;
     } catch (e) {
       error = e.message || 'Failed to load market update';
@@ -132,6 +138,7 @@
     if (dataCache.market) {
       content     = dataCache.market.content ?? '';
       lastRefresh = dataCache.market.refreshed_at ?? '';
+      marketData  = dataCache.market;
     }
     if (dataCache.marketOutlook) {
       outlookContent = dataCache.marketOutlook.content ?? '';
@@ -244,7 +251,9 @@
        consistent stamp shape across the whole public site. nowrap so
        the dual-timezone string stays on a single line; the page card
        has horizontal padding to absorb the overflow. -->
-  {#if tab === 'summary' && lastRefresh}
+  {#if tab === 'summary' && updateState.kind === 'stale' && asOfText}
+    <div class="text-[0.7rem] text-muted perf-ts market-refresh-line" data-testid="market-asof">As of {asOfText}</div>
+  {:else if tab === 'summary' && lastRefresh}
     <div class="text-[0.7rem] text-muted perf-ts market-refresh-line">Refreshed at {lastRefresh}</div>
   {:else if tab === 'news' && newsRefresh}
     <div class="text-[0.7rem] text-muted perf-ts market-refresh-line">Refreshed at {newsRefresh}</div>
@@ -256,6 +265,14 @@
     <div role="tabpanel" id="summary-panel" aria-labelledby="summary-tab">
     {#if error}
       <div class="pub-banner-error p-3 rounded text-sm mb-4" role="alert" aria-live="assertive">{error}</div>
+    {/if}
+    {#if updateState.banner && content}
+      <div class="market-notice" role="status" data-testid="market-stale-banner">
+        {updateState.banner.title}
+      </div>
+    {/if}
+    {#if updateState.badge && content}
+      <div class="market-badge" data-testid="market-digest-badge">{updateState.badge}</div>
     {/if}
     {#if !content && loading}
       <div class="text-center text-muted text-sm animate-pulse py-8">
@@ -492,6 +509,31 @@
   @media (max-width: 600px) {
     .news-row { grid-template-columns: max-content 1fr; }
     .news-src { display: none; }
+  }
+
+  /* Stale / digest notices — non-alarming, wrap on narrow viewports. */
+  .market-notice {
+    background: #fbf3dc;
+    border: 1px solid #ead7a6;
+    color: #6b4a06;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.35rem;
+    margin-bottom: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .market-badge {
+    display: inline-block;
+    max-width: 100%;
+    font-size: 0.7rem;
+    color: #4a5f7a;
+    background: #f4ead4;
+    border: 1px solid #ead7a6;
+    padding: 2px 8px;
+    border-radius: 2px;
+    margin-bottom: 0.75rem;
+    overflow-wrap: anywhere;
   }
 
   /* ── Empty / waiting state — shown when the API returns the standby

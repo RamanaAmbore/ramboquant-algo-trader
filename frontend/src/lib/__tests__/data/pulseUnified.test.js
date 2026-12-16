@@ -554,6 +554,26 @@ describe('mergePositionRows — ctx.nonLiveMode suppresses the live-tick overlay
     expect(result.pnl).toBe((999 - 120) * 50 + 0);
   });
 
+  it('live lifetime P&L keeps the broker-booked closed-lot P&L (Kite folds it into pnl, realised=0)', () => {
+    const byKey = {};
+    // Short 300 @ avg 4658.125, broker last_price 2590: open-lot model gives
+    // (2590-4658.125)*-300 = 620,437.5, but broker pnl is 819,700 (extra
+    // 199,262.5 booked from a same-day closed lot).
+    const row = makeOvernightPositionRow({ pnl: 819700, average_price: 4658.125, quantity: -300, last_price: 2590, realised: 0 });
+    const ctx = makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 2590 } }, null);
+
+    mergePositionRows(byKey, [row], true, {}, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    // live == last_price → exactly the broker pnl (matches the NavStrip P pill).
+    expect(result.pnl).toBeCloseTo(819700, 3);
+
+    const byKey2 = {};
+    mergePositionRows(byKey2, [row], true, {}, makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 2580 } }, null));
+    // live moved −10 on a short 300 → +3000 on top of the broker pnl.
+    expect(byKey2['NIFTY25AUG24000CE::__pos'].pnl).toBeCloseTo(822700, 3);
+  });
+
   it('no nonLiveMode key at all in ctx (defensive default) — behaves exactly like null', () => {
     const byKey = {};
     const row = makeOvernightPositionRow({ last_price: 130 });

@@ -144,10 +144,13 @@
   const _provisionalNoTickYet = $derived(
     !!c._provisional && !liveSnap(String(c.symbol || '').toUpperCase())
   );
+  // A provisional leg's own `pnl` field is only the seeded proxy 0 (see above) — legPnlDisplay's
+  // row-own-field-first rule would keep showing that 0 even AFTER the first real tick, so for a
+  // provisional leg value the P&L from the live price instead of the seed.
   const pnl = $derived(
     _provisionalNoTickYet
       ? null
-      : legPnlDisplay(c, ltp, cost, displayQty, _ltpFromFallback, c._residualQty != null)
+      : legPnlDisplay(c._provisional ? { ...c, pnl: null } : c, ltp, cost, displayQty, _ltpFromFallback, c._residualQty != null)
   );
 
   // pnlPct — P&L as a % of cost basis (avg × qty). Same ratio Pulse's

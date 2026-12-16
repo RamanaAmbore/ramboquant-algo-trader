@@ -377,12 +377,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('fe', card, 'loc')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'loc')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'loc')] ?? false}
                         onclick={() => { const k = _perfHintKey('fe', card, 'loc'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('fe', card, 'loc'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>LOC
                     <InfoHint content={METRIC_META.loc} popup={true} hideButton id={'perf-hint-' + _perfHintKey('fe', card, 'loc')}
                       anchor={_perfHintAnchor[_perfHintKey('fe', card, 'loc')]}
-                      bind:open={_perfHintOpen[_perfHintKey('fe', card, 'loc')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('fe', card, 'loc')] ?? false, (v) => { _perfHintOpen[_perfHintKey('fe', card, 'loc')] = v; }}
                       panel title="LOC" maxWidth="26rem" />
                   </span>
                 </span>
@@ -393,12 +393,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('fe', card, 'cc_max')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'cc_max')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'cc_max')] ?? false}
                         onclick={() => { const k = _perfHintKey('fe', card, 'cc_max'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('fe', card, 'cc_max'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>cc max
                     <InfoHint content={METRIC_META.cc_max} popup={true} hideButton id={'perf-hint-' + _perfHintKey('fe', card, 'cc_max')}
                       anchor={_perfHintAnchor[_perfHintKey('fe', card, 'cc_max')]}
-                      bind:open={_perfHintOpen[_perfHintKey('fe', card, 'cc_max')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('fe', card, 'cc_max')] ?? false, (v) => { _perfHintOpen[_perfHintKey('fe', card, 'cc_max')] = v; }}
                       panel title="cc max" maxWidth="26rem" />
                   </span>
                 </span>
@@ -409,12 +409,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('fe', card, 'cc_avg')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'cc_avg')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'cc_avg')] ?? false}
                         onclick={() => { const k = _perfHintKey('fe', card, 'cc_avg'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('fe', card, 'cc_avg'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>cc avg
                     <InfoHint content={METRIC_META.cc_avg} popup={true} hideButton id={'perf-hint-' + _perfHintKey('fe', card, 'cc_avg')}
                       anchor={_perfHintAnchor[_perfHintKey('fe', card, 'cc_avg')]}
-                      bind:open={_perfHintOpen[_perfHintKey('fe', card, 'cc_avg')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('fe', card, 'cc_avg')] ?? false, (v) => { _perfHintOpen[_perfHintKey('fe', card, 'cc_avg')] = v; }}
                       panel title="cc avg" maxWidth="26rem" />
                   </span>
                 </span>
@@ -426,12 +426,12 @@
                     <span class="metric-label" style="cursor:pointer"
                           bind:this={_perfHintAnchor[_perfHintKey('fe', card, 'lcp_ms')]}
                           role="button" tabindex="0"
-                          aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')]}
+                          aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')] ?? false}
                           onclick={() => { const k = _perfHintKey('fe', card, 'lcp_ms'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                           onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('fe', card, 'lcp_ms'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>LCP
                       <InfoHint content={METRIC_META.lcp_ms} popup={true} hideButton id={'perf-hint-' + _perfHintKey('fe', card, 'lcp_ms')}
                         anchor={_perfHintAnchor[_perfHintKey('fe', card, 'lcp_ms')]}
-                        bind:open={_perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')]}
+                        bind:open={() => _perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')] ?? false, (v) => { _perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')] = v; }}
                         panel title="LCP" maxWidth="26rem" />
                     </span>
                   </span>
@@ -529,12 +529,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('be', card, 'loc')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'loc')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'loc')] ?? false}
                         onclick={() => { const k = _perfHintKey('be', card, 'loc'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('be', card, 'loc'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>LOC
                     <InfoHint content={METRIC_META.loc} popup={true} hideButton id={'perf-hint-' + _perfHintKey('be', card, 'loc')}
                       anchor={_perfHintAnchor[_perfHintKey('be', card, 'loc')]}
-                      bind:open={_perfHintOpen[_perfHintKey('be', card, 'loc')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('be', card, 'loc')] ?? false, (v) => { _perfHintOpen[_perfHintKey('be', card, 'loc')] = v; }}
                       panel title="LOC" maxWidth="26rem" />
                   </span>
                 </span>
@@ -545,12 +545,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('be', card, 'cc_max')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'cc_max')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'cc_max')] ?? false}
                         onclick={() => { const k = _perfHintKey('be', card, 'cc_max'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('be', card, 'cc_max'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>cc max
                     <InfoHint content={METRIC_META.cc_max} popup={true} hideButton id={'perf-hint-' + _perfHintKey('be', card, 'cc_max')}
                       anchor={_perfHintAnchor[_perfHintKey('be', card, 'cc_max')]}
-                      bind:open={_perfHintOpen[_perfHintKey('be', card, 'cc_max')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('be', card, 'cc_max')] ?? false, (v) => { _perfHintOpen[_perfHintKey('be', card, 'cc_max')] = v; }}
                       panel title="cc max" maxWidth="26rem" />
                   </span>
                 </span>
@@ -561,12 +561,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('be', card, 'cc_avg')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'cc_avg')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'cc_avg')] ?? false}
                         onclick={() => { const k = _perfHintKey('be', card, 'cc_avg'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('be', card, 'cc_avg'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>cc avg
                     <InfoHint content={METRIC_META.cc_avg} popup={true} hideButton id={'perf-hint-' + _perfHintKey('be', card, 'cc_avg')}
                       anchor={_perfHintAnchor[_perfHintKey('be', card, 'cc_avg')]}
-                      bind:open={_perfHintOpen[_perfHintKey('be', card, 'cc_avg')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('be', card, 'cc_avg')] ?? false, (v) => { _perfHintOpen[_perfHintKey('be', card, 'cc_avg')] = v; }}
                       panel title="cc avg" maxWidth="26rem" />
                   </span>
                 </span>
@@ -578,12 +578,12 @@
                     <span class="metric-label" style="cursor:pointer"
                           bind:this={_perfHintAnchor[_perfHintKey('be', card, 'p95')]}
                           role="button" tabindex="0"
-                          aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'p95')]}
+                          aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'p95')] ?? false}
                           onclick={() => { const k = _perfHintKey('be', card, 'p95'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                           onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('be', card, 'p95'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>p95
                       <InfoHint content={METRIC_META.route_p95_ms} popup={true} hideButton id={'perf-hint-' + _perfHintKey('be', card, 'p95')}
                         anchor={_perfHintAnchor[_perfHintKey('be', card, 'p95')]}
-                        bind:open={_perfHintOpen[_perfHintKey('be', card, 'p95')]}
+                        bind:open={() => _perfHintOpen[_perfHintKey('be', card, 'p95')] ?? false, (v) => { _perfHintOpen[_perfHintKey('be', card, 'p95')] = v; }}
                         panel title="p95" maxWidth="26rem" />
                     </span>
                   </span>

@@ -105,6 +105,16 @@ describe('fetchMarket / fetchNews (sibling SSOT guard)', () => {
     expect(init.method).toBe('GET');
   });
 
+  it.each([
+    [{ status: 'stale', age_days: 4, generated_by: 'digest' }],
+    [{ status: 'ok', age_days: null, generated_by: null }],
+    [{ status: 'pending', age_days: null, generated_by: 'ai' }],
+  ])('fetchMarket passes status/age_days/generated_by through unchanged %j', async (extra) => {
+    const payload = { content: 'x', cycle_date: '2026-12-10', refreshed_at: '', stale: true, source: 'db', ...extra };
+    fetchSpy.mockResolvedValue(makeFetchResponse(payload));
+    expect(await fetchMarket()).toEqual(payload);
+  });
+
   it('fetchNews calls GET /api/news/', async () => {
     fetchSpy.mockResolvedValue(makeFetchResponse({ items: [] }));
     await fetchNews();

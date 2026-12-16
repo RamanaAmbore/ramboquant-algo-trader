@@ -10,6 +10,7 @@
 
   import { onMount, onDestroy, untrack } from 'svelte';
   import { fetchQuote } from '$lib/api';
+  import { quoteIsUsable, rejectedQuoteLabel, QUOTE_STALE_AFTER_MS } from './quoteGuard.js';
   import { priceFmt, qtyFmt, aggCompact } from '$lib/format';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
@@ -18,7 +19,7 @@
   /** @type {{
    *   symbol: string,
    *   exchange?: string,
-   *   onQuote?: (q: any, polledSymbol?: string) => void,
+   *   onQuote?: (q: any, polledSymbol?: string, polledExchange?: string) => void,
    *   refreshKey?: number,
    *   paused?: boolean,
    * }} */
@@ -28,6 +29,8 @@
   let q = $state(null);
   /** @type {string} */
   let err = $state('');
+  // Epoch ms of the last usable quote (0 = none) — drives the stale label.
+  let _lastGoodAt = 0;
   // In-flight race guard: each poll() call claims a generation id.
   // When the response arrives we only write `q` if the id still
   // matches — prevents a slow response from the OLD symbol overwriting
@@ -48,15 +51,17 @@
     if (!symbol) return;
     const gen = ++_pollGen;
     const polledSym = symbol;
+    const polledExch = exchange || 'NFO';
     try {
       const result = await fetchQuote(exchange || 'NFO', symbol);
       if (gen !== _pollGen) return;   // stale response — discard
-      if (result) {
+      if (quoteIsUsable(result)) {
         // Only update state when we got a valid response.
         // When the response is falsy (null / empty), keep the last
         // known depth visible and set an error indicator instead —
         // this prevents a momentary null from blanking the ladder.
         q = result;
+        _lastGoodAt = Date.now();
         err = '';
         for (let i = 0; i < 5; i++) {
           const bp = result.depth_buy?.[i]?.price;
@@ -64,14 +69,24 @@
           if (bp != null) _depthFlash.update(`${symbol}:bid:${i}`, bp);
           if (ap != null) _depthFlash.update(`${symbol}:ask:${i}`, ap);
         }
-        try { onQuote?.(q, polledSym); } catch (_) { /* ignore */ }
+        try { onQuote?.(q, polledSym, polledExch); } catch (_) { /* ignore */ }
       } else {
-        // Falsy response: surface the error but preserve stale q.
-        err = 'no quote';
+        // Falsy / error / stale / ltp<=0-with-no-depth response: KEEP the
+        // last good quote (never blank the ladder or push zeros to the
+        // ticket); mark it stale once it is older than ~10s.
+        err = rejectedQuoteLabel(result, _lastGoodAt);
+        // Nothing good yet and the backend sent a stale-but-priced snapshot:
+        // show it (display only — never forwarded to the ticket's auto-fill).
+        if (!q && result && !result.error && Number(result.ltp) > 0) {
+          q = result;
+          err = 'stale quote';
+        }
       }
     } catch (e) {
       if (gen !== _pollGen) return;
-      err = /** @type {any} */ (e)?.message || 'depth unavailable';
+      err = (_lastGoodAt > 0 && Date.now() - _lastGoodAt > QUOTE_STALE_AFTER_MS)
+        ? 'stale quote'
+        : (/** @type {any} */ (e)?.message || 'depth unavailable');
       // Keep stale q — do not null it. Operator sees last-known
       // depth with the error indicator until a good poll lands.
     }
@@ -108,13 +123,15 @@
   // without having to wait for the old 2s interval to tick first.
   // E: an old symbol's ladder must never be shown under the new symbol —
   // clear it the moment `symbol` changes (before the new poll lands).
-  let _shownSym = untrack(() => symbol);
+  // Keyed by exchange:symbol (audit 3C) — an exchange change alone (same
+  // tradingsymbol on MCX vs NCO) must also drop the old ladder.
+  let _shownSym = untrack(() => `${exchange || ''}:${symbol}`);
   $effect(() => {
-    const s = symbol;
+    const s = `${exchange || ''}:${symbol}`;
     if (s === untrack(() => _shownSym)) return;
     _shownSym = s;
     _pollGen++;              // also invalidates any in-flight poll for the old symbol
-    q = null; err = '';
+    q = null; err = ''; _lastGoodAt = 0;
   });
 
   $effect(() => {

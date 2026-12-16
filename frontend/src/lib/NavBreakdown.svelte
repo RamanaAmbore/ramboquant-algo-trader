@@ -486,6 +486,11 @@
   let _cEl = $state(null);
   /** @type {HTMLElement|null} */
   let _hEl = $state(null);
+  // Bumped after any lazy grid creation. The grid instances below are plain
+  // (non-reactive) lets, so without this the row-data effects would not re-run
+  // once a grid is created AFTER the data last changed (static data => the
+  // grid stayed on "No Rows To Show" until the next poll changed a value).
+  let _gridTick = $state(0);
   /** @type {import('ag-grid-community').GridApi|null} */
   let _pGrid = null;
   /** @type {import('ag-grid-community').GridApi|null} */
@@ -602,25 +607,30 @@
     if (activeSlot !== 'P' || !_pEl || _pGrid) return;
     _pGrid = createGrid(_pEl, { ...mkBaseGridOpts(), columnDefs: _pCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
     syncGridRowHeightVar(_pEl);
+    untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'M' || !_mEl || _mGrid) return;
     _mGrid = createGrid(_mEl, { ...mkBaseGridOpts(), columnDefs: _mCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
     syncGridRowHeightVar(_mEl);
+    untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'C' || !_cEl || _cGrid) return;
     _cGrid = createGrid(_cEl, { ...mkBaseGridOpts(), columnDefs: _cCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
     syncGridRowHeightVar(_cEl);
+    untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'H' || !_hEl || _hGrid) return;
     _hGrid = createGrid(_hEl, { ...mkBaseGridOpts(), columnDefs: _hCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
     syncGridRowHeightVar(_hEl);
+    untrack(() => { _gridTick++; });
   });
 
   // Row-data updates.
   $effect(() => {
+    void _gridTick;
     if (!_pGrid) return;
     _pGrid.setGridOption('rowData', _pByAcct.map(r => ({
       account: r.account, day_pnl: r.dayPnl, lifetime: r.lifetimePnl, expiry: r.expiryPnl,
@@ -633,6 +643,7 @@
     }]);
   });
   $effect(() => {
+    void _gridTick;
     if (!_mGrid) return;
     _mGrid.setGridOption('rowData', _mByAcct.map(r => ({
       account: r.account, usedMargin: r.usedMargin, availMargin: r.availMargin,
@@ -644,6 +655,7 @@
     }]);
   });
   $effect(() => {
+    void _gridTick;
     if (!_cGrid) return;
     _cGrid.setGridOption('rowData', _cByAcct.map(r => ({
       account: r.account, liveCash: r.liveCash, collateral: r.collateral, totalCash: r.totalCash,
@@ -654,6 +666,7 @@
     }]);
   });
   $effect(() => {
+    void _gridTick;
     if (!_hGrid) return;
     _hGrid.setGridOption('rowData', _hByAcct.map(r => ({
       account: r.account, todayMtm: r.todayMtm, value: r.value, lifetime: r.lifetimePnl,

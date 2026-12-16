@@ -462,7 +462,7 @@
     border-top: 2px solid;
   }
   .eq-swatch-strategy {
-    border-top-color: #fbbf24;
+    border-top-color: var(--c-action);
     border-top-style: solid;
   }
   .eq-swatch-benchmark {

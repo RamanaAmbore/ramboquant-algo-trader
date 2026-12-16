@@ -9,7 +9,7 @@ describe('OrderDepth clears the previous ladder on symbol change (E)', () => {
   it('has an effect that nulls q and invalidates in-flight polls when symbol changes', () => {
     expect(src).toMatch(/_pollGen\+\+;[\s\S]{0,80}q = null;/);
   });
-  it('reports the symbol each successful poll was for', () => {
-    expect(src).toMatch(/onQuote\?\.\(q, polledSym\)/);
+  it('reports the symbol (and exchange) each successful poll was for', () => {
+    expect(src).toMatch(/onQuote\?\.\(q, polledSym, polledExch\)/);
   });
 });

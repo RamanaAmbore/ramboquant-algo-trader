@@ -375,11 +375,20 @@
   // mean anything else.
   async function _autoCorrectCase() {
     const { suggestions, replaceRange } = suggestResult;
-    if (!replaceRange || suggestions.length !== 1) return;
+    if (!replaceRange || suggestions.length < 1) return;
     const [start, end] = replaceRange;
     if (end <= start || end > value.length) return;
     const typed = value.slice(start, end);
-    const canonical = suggestions[0];
+    // Unambiguous = the sole survivor, OR exactly one candidate equals the
+    // typed word case-insensitively AND is an upper-case reserved keyword
+    // (WHEN/DO): after a WHEN condition the fresh-name slot also carries the
+    // metric list, so a fuzzy co-match (e.g. "max_drawdown_pnl" for "do")
+    // is expected and can never be what a bare "do" means.
+    const exact = suggestions.filter((sg) => String(sg).toLowerCase() === typed.toLowerCase());
+    const canonical = suggestions.length === 1
+      ? suggestions[0]
+      : (exact.length === 1 && exact[0] === exact[0].toUpperCase() ? exact[0] : null);
+    if (!canonical) return;
     if (typed === canonical) return; // already correctly cased
     if (typed.toLowerCase() !== canonical.toLowerCase()) return; // not a full match yet
     value = value.slice(0, start) + canonical + value.slice(end);
@@ -502,9 +511,21 @@
   // way it was extended for `symbol=`'s ~90k-row list.
   const _LARGE_LIST_THRESHOLD = 10;
   const _MIN_CHARS_FOR_LARGE_LIST = 3;
+  // Bug fix (2026-12, WHEN/DO unification) — a fully-typed word that EXACTLY
+  // matches a suggestion (case-insensitively; e.g. "do"/"Do"/"DO" completing
+  // the clause-head keyword) is a finished token, not noise: the size gate
+  // must not hide it just because the same fresh-name slot also carries the
+  // ~90-entry metric list (post-condition position now shares one bucket).
+  const _hasExactMatch = $derived.by(() => {
+    if (_partialLen === 0) return false;
+    const start = suggestResult.replaceRange ? suggestResult.replaceRange[0] : cursorPos;
+    const typed = value.slice(start, start + _partialLen).toLowerCase();
+    return suggestResult.suggestions.some((sg) => String(sg).toLowerCase() === typed);
+  });
   const _gatedBySize = $derived.by(() =>
     suggestResult.kind !== 'param'
     && !(suggestResult.kind === 'token' && _partialLen === 0)
+    && !_hasExactMatch
     && suggestResult.suggestions.length > _LARGE_LIST_THRESHOLD && _partialLen < _MIN_CHARS_FOR_LARGE_LIST);
 
   // Escape dismissal is scoped to the EXACT (cursor, text) pair recorded

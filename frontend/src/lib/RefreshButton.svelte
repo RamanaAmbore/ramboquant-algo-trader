@@ -703,6 +703,17 @@
   .rf-btn.rf-poll-b {
     animation: rf-poll-pulse-b 1.5s ease-out;
   }
+  /* Both classes present (the normal case during market hours: the poll
+     class from the last book poll is still on the button when a tick lands).
+     The two single-class rules above have equal specificity, so the later
+     poll rule used to REPLACE the tick animation entirely and the fast
+     sky-blue pulse never showed. Compose them as an animation LIST instead
+     (poll first, tick last so the tick halo wins any shared box-shadow
+     frame). Names still differ per a/b state, so each toggle restarts. */
+  .rf-btn.rf-tick-a.rf-poll-a { animation: rf-poll-pulse-a 1.5s ease-out, rf-tick-pulse-a 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+  .rf-btn.rf-tick-a.rf-poll-b { animation: rf-poll-pulse-b 1.5s ease-out, rf-tick-pulse-a 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+  .rf-btn.rf-tick-b.rf-poll-a { animation: rf-poll-pulse-a 1.5s ease-out, rf-tick-pulse-b 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+  .rf-btn.rf-tick-b.rf-poll-b { animation: rf-poll-pulse-b 1.5s ease-out, rf-tick-pulse-b 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
   @keyframes rf-poll-pulse-a {
     0%   { box-shadow: 0 0 0 0 rgba(126, 151, 184, 0.50); }
     100% { box-shadow: 0 0 10px 3px rgba(126, 151, 184, 0); }
@@ -717,6 +728,8 @@
     .rf-btn.rf-spinning.rf-refiring svg { animation: none; }
     .rf-btn.rf-tick-a, .rf-btn.rf-tick-b { animation: none; }
     .rf-btn.rf-poll-a, .rf-btn.rf-poll-b { animation: none; }
+    .rf-btn.rf-tick-a.rf-poll-a, .rf-btn.rf-tick-a.rf-poll-b,
+    .rf-btn.rf-tick-b.rf-poll-a, .rf-btn.rf-tick-b.rf-poll-b { animation: none; }
   }
 
   /* ── Market-closed confirmation popup ────────────────────────────

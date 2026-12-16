@@ -1972,7 +1972,7 @@
     background: none;
     border: none;
     color: var(--c-muted);
-    font-size: 1.1rem;
+    font-size: var(--fs-xl);
     line-height: 1;
     cursor: pointer;
     padding: 0 0.2rem;

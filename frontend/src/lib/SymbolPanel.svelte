@@ -36,6 +36,7 @@
   import ChartModal from '$lib/ChartModal.svelte';
   import ChartWorkspace from '$lib/ChartWorkspace.svelte';
   import { executionMode, marketOpenStore } from '$lib/stores';
+  import { buildModalNotice, resolveCashAvailable } from '$lib/order/modalNotice.js';
   import { priceFmt, aggFmt as aggFmtMargin, qtyFmt } from '$lib/format';
   import OrderTicket      from '$lib/order/OrderTicket.svelte';
   import OptionChainTab   from '$lib/order/OptionChainTab.svelte';
@@ -1268,7 +1269,7 @@
     // the chip + colour bands work the same way.
     const isCashMode = cashFlowKind === 'cash_cost' || cashFlowKind === 'cash_released';
     const available = isCashMode
-      ? (typeof _chipMeta?.cash === 'number' ? _chipMeta.cash : null)
+      ? resolveCashAvailable(_chipMeta)
       : d.available_margin;
     // closeExemptionNote (2026-11 "show both" fix, operator-confirmed)
     // — Dhan/Groww price every order independently of the account's
@@ -1333,63 +1334,22 @@
   //   4. info notices       (info — reserved for future use)
   // Returns null when the row should fall through to cash / margin info.
   const _modalNotice = $derived.by(() => {
-    // Live market clock — re-derive every minute via _modalMarginLoading
-    // alongside the normal _modalMargin dependency so the chip
-    // refreshes naturally when other state changes. For a pure clock
-    // tick, the funds/margin re-poll inherits the same cadence.
+    // Re-derive on the margin-loading flip so the live clock state refreshes
+    // alongside the normal _modalMargin dependency.
     void _modalMarginLoading;
-    if (_modalMargin?.error) {
-      return { level: 'err',  text: '⚠ ' + String(_modalMargin.error).slice(0, 60), detail: '' };
-    }
-    if (Array.isArray(_modalMargin?.blocked) && _modalMargin.blocked.length > 0) {
-      const b = _modalMargin.blocked[0] ?? null;
-      return { level: 'err',  text: '⚠ ' + String(b?.reason || 'preview blocked').slice(0, 60), detail: String(b?.fix || '') };
-    }
-    // Market-hours check — operator: "when exchange is resolved
-    // showing the message is appropriate". So the warning only fires
-    // when we KNOW which segment the order is going to.
-    //
-    // Fixed 2026-10-22 (live incident: MCX order showed "Market closed
-    // — order will queue" while MCX was genuinely open) — this used to
-    // re-derive its OWN exchange resolution from `_pickedExchange ||
-    // exchange` (the raw, unresolved prop/picker hint) plus a narrow
-    // tradingsymbol-pattern regex as a fallback for bare MCX roots.
-    // Both are weaker than the resolution OrderTicket already does:
-    // PageHeaderActions (and several other callers) pass a generic
-    // 'NSE' exchange HINT for a blank/bare-underlying ticket — see
-    // OrderTicket.svelte's `_resolvedExchange` comment, which exists
-    // specifically to correct that wrong hint by looking the resolved
-    // symbol up in the instruments cache first. A bare commodity root
-    // ("GOLD", "CRUDEOIL" with no FUT/CE/PE suffix — the normal shape
-    // on the Chain tab, and for any ticket opened before the operator
-    // picks a specific contract) also never matched the old regex,
-    // which required a suffix tail. The badge above (`_mktBadgeOpen`/
-    // `_mktBadgeExchShell`) already resolves correctly for both tabs —
-    // Ticket mirrors OrderTicket's own `_resolvedExchange`-based belief,
-    // Chain resolves per-leg via the focused leg/instrument cache — so
-    // this now reads the SAME single source instead of guessing again
-    // with a weaker signal. `_mktBadgeExchShell` falls back to the
-    // literal 'Market' placeholder when nothing has resolved yet (no
-    // symbol at all); treat that placeholder as unresolved and suppress
-    // the notice, matching the old "don't guess" behavior.
-    // A draft never reaches the broker at all — it never "queues" and
-    // is never "deferred", so this notice (which only makes sense for a
-    // real order) would be actively misleading while Draft is on
-    // (operator: a draft order "does not need market to be open").
-    if (_sharedDraftMode) return null;
+    // A draft never reaches the broker (never "closed"), and the closed
+    // notice only fires for a KNOWN exchange (`_mktBadgeExchShell` is the
+    // single resolved source; '' / 'Market' = unresolved). Wording and
+    // blocker labelling live in order/modalNotice.js (unit-tested).
     try {
-      const exch = _mktBadgeExchShell;
-      if (!exch || exch === 'Market') return null;  // exchange not known — no warning
-      const isMcx = exch === 'MCX' || exch === 'NCO';
-      if (!_mktBadgeOpen) {
-        return {
-          level: 'warn',
-          text:  isMcx ? 'MCX closed — order will queue' : 'Market closed — order will queue',
-          detail: 'Outside live session hours; PAPER orders still execute. LIVE orders are deferred.',
-        };
-      }
-    } catch (_) { /* swallow */ }
-    return null;
+      return buildModalNotice({
+        margin: _modalMargin,
+        mktExch: _mktBadgeExchShell,
+        mktOpen: _mktBadgeOpen,
+        draft: !!_sharedDraftMode,
+        mode: String($executionMode || ''),
+      });
+    } catch (_) { return null; }
   });
 
   // Margin pill color flavor — single source for the .oes-margin-pill-*
@@ -2205,7 +2165,14 @@
   const _chainMktExch = $derived.by(() => {
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
-    if (_focusedLeg?.exchange) return String(_focusedLeg.exchange).toUpperCase();
+    // Scope to the root actually on screen (audit 2E): a leg staged earlier
+    // for ANOTHER root (an NFO leg while the chain now shows MCX GOLD) must
+    // not decide this chain's market-open notice.
+    const _curRoot = _parseRoot(_localSymbol) || _localSymbol;
+    const _legRoot = _focusedLeg?.sym ? (_parseRoot(_focusedLeg.sym) || '') : '';
+    if (_focusedLeg?.exchange && (!_curRoot || _legRoot === _curRoot)) {
+      return String(_focusedLeg.exchange).toUpperCase();
+    }
     const inst = getInstrument(_ltpSym);
     if (inst?.e) return String(inst.e).toUpperCase();
     // Bare-root rescue (2026-10-29 live incident: "MCX closed" shown
@@ -2237,9 +2204,13 @@
     // rather than inventing a false NFO/NSE answer.
     if (!root) return '';
     const resolved = resolveUnderlying(root, findNearestFuture);
-    return String(resolved?.exchange || 'NFO').toUpperCase();
+    // Unresolved stays '' (never guessed as NFO) — `_modalNotice` shows no
+    // closed warning for an unknown exchange.
+    return String(resolved?.exchange || '').toUpperCase();
   });
-  let _chainMktOpen = $state(false);
+  // Seeded from a synchronous compute so the first paint never flashes
+  // "closed" before the effect below runs.
+  let _chainMktOpen = $state(untrack(() => segmentOpenForExchange(_chainMktExch)));
   function _recomputeChainMktOpen() {
     _chainMktOpen = segmentOpenForExchange(_chainMktExch);
   }
@@ -4832,7 +4803,7 @@
   .oes-common-basket,
   .oes-common-side,
   .oes-submit-summary {
-    font-size: 0.7rem; font-variant-numeric: tabular-nums;
+    font-size: var(--fs-lg); font-variant-numeric: tabular-nums;
     color: var(--algo-muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     max-width: 100%; align-self: center;

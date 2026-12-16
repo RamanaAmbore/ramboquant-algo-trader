@@ -319,7 +319,7 @@
                 exchangeFilter={countryScope.selected === COUNTRY_ALL ? 'ALL' : exchangesForCountry(countryScope.selected)}
                 onPick={_handleSymbolPick} />
             </div>
-            <div class="w-14"><CountrySelect /></div>
+            <div class="w-[3.6rem]"><CountrySelect /></div>
             <div class="w-16">
               <Select ariaLabel="Type" bind:value={typeInput}
                 options={[

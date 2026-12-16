@@ -7,7 +7,41 @@
 // strike) inside the panel updated the picker/header but the order still
 // went out for the symbol the panel was opened with.
 
+import { exchangeRank } from '../data/exchangeSegment.js';
+
 const up = (/** @type {any} */ s) => String(s || '').toUpperCase();
+
+/**
+ * Exchange hint arbitration for a DATED contract (2026-12-16 audit 2B). The
+ * caller's `exchange` prop wins only when the instruments cache agrees (it
+ * lists that exchange for this exact tradingsymbol) or is cold/unknown for the
+ * symbol. When the cache lists the symbol but NOT on the hinted exchange, the
+ * hint is a wrong guess (MarketPulse/pulseUnified default a missing exchange
+ * to NSE; Groww F&O rows can report NSE) and the best-ranked listed exchange
+ * wins (MCX before NCO). A legit NCO-held contract still keeps NCO because
+ * `listed` holds every exchange the symbol trades on, not just the winner.
+ *
+ * @param {string[]} listed  every exchange the cache lists for the symbol
+ * @param {string} hint      caller's exchange prop (any case, may be '')
+ * @returns {{exchange: string, mismatch: boolean}}
+ */
+export function resolveExchangeHint(listed, hint) {
+  const h = up(hint);
+  const l = Array.isArray(listed) ? listed.map(up).filter(Boolean) : [];
+  if (!h) return { exchange: '', mismatch: false };
+  if (l.length === 0 || l.includes(h)) return { exchange: h, mismatch: false };
+  const best = [...l].sort((a, b) => exchangeRank(a) - exchangeRank(b))[0];
+  return { exchange: best, mismatch: true };
+}
+
+const _warnedMismatch = new Set();
+/** console.warn once per (symbol, hint, resolved) triple. */
+export function warnExchangeMismatch(sym, hint, resolved) {
+  const k = `${sym}|${hint}|${resolved}`;
+  if (_warnedMismatch.has(k)) return;
+  _warnedMismatch.add(k);
+  console.warn(`[TICKET-EXCH-MISMATCH] ${sym}: caller hint ${hint} not listed; using ${resolved}`);
+}
 
 /**
  * @param {{

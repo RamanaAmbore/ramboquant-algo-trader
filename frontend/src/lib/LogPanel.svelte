@@ -2877,7 +2877,7 @@
      since MODE_COLOR there is a page-local const, not an exported
      module; see the Alerts-tab mode-filter comment near
      `alertModeFilter` for the fuller note on why. */
-  .om-chip.om-on.om-chip-halt   { background: rgba(226,232,240,0.14); color: #e2e8f0; border-color: var(--c-short); }
+  .om-chip.om-on.om-chip-halt   { background: rgba(226,232,240,0.14); color: var(--algo-slate); border-color: var(--c-short); }
 
   /* Agents-tab Level/Kind filter bar CSS removed (2026-10, operator:
      "remove log info level buttons and the other buttons like bracket,

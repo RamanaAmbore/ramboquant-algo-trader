@@ -94,7 +94,7 @@
   import { currencyStore } from '$lib/data/currencyStore.svelte.js';
   import NavCard from '$lib/NavCard.svelte';
   import AlgoTabs from '$lib/AlgoTabs.svelte';
-  import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
+  import { accountDisplayOrder, sortAccountsBy, loadAccountOrder } from '$lib/data/accountSort.js';
   import { mkWeightPctCol, mkDeltaCol, mkThetaCol, mkNavBreakdownCols, _tcFlashClass, ltpHeatClasses, ltpHeatVs } from '$lib/data/pulseColumns.js';
   import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { postSortGroups2Level } from '$lib/data/pulseGridSetup.js';
@@ -409,6 +409,24 @@
   // Canonical account display order — used when building the account picker.
   let _perfOrderMap = $state(/** @type {Record<string,number>} */ ({}));
   const _unsubPerfOrder = accountDisplayOrder.subscribe(m => { _perfOrderMap = m; });
+  // The order map is otherwise loaded only by the (algo) layout, so a direct
+  // load of the public /performance route (privileged viewer) never had it and
+  // the picker/grids fell back to alphabetical (DH… before ZG…). Load it here
+  // for privileged roles (the endpoint is admin-gated), and re-sort the
+  // already-built `accounts` list when the map lands after the first data
+  // load. loadAccountOrder() dedupes in-flight requests.
+  $effect(() => {
+    const role = $authStore.user?.role;
+    if (role === 'admin' || role === 'designated') loadAccountOrder().catch(() => {});
+  });
+  $effect(() => {
+    const m = _perfOrderMap;
+    untrack(() => {
+      accounts = sortAccountsBy(accounts, m);
+      // Grids built before the map landed re-render in canonical order.
+      if (holdingsAllGrid && Object.keys(m).length) applyAccountFilter();
+    });
+  });
 
   // Total cur_val across the currently visible holdings — used by the
   // Weight % valueGetter. Updated whenever the filter applies. Plain
@@ -1477,6 +1495,17 @@
     return sum;
   }
 
+  /** Account-grouped summary/funds/NAV rows follow the canonical display order
+   *  (accountSort.js), never the server's alphabetical order. Stable: ties
+   *  keep input order. */
+  function _byAcctOrder(/** @type {any[]} */ rows) {
+    return rows.slice().sort((a, b) => {
+      const oa = _perfOrderMap[a?.account] ?? 999;
+      const ob = _perfOrderMap[b?.account] ?? 999;
+      return oa - ob;
+    });
+  }
+
   function applyAccountFilter() {
     if (!holdingsAllGrid) return;
     // ACCOUNT filter scopes every grid (detail + summary + funds). With a
@@ -1510,10 +1539,10 @@
     if (hSum.total.length === 0) hSum.total = summaryTotalFromBody('holdings', hSum.body);
     if (pSum.total.length === 0) pSum.total = summaryTotalFromBody('positions', pSum.body);
     const fSplit = _splitByTotal(rawFunds.filter(_keepAcct));
-    updateGrid(holdingsSummaryGrid, hSum.body);
+    updateGrid(holdingsSummaryGrid, _byAcctOrder(hSum.body));
     _lastHoldingsSummaryTotal = hSum.total;
     _applyPinnedTotal(holdingsSummaryGrid, _lastHoldingsSummaryTotal);
-    updateGrid(positionsSummaryGrid, pSum.body);
+    updateGrid(positionsSummaryGrid, _byAcctOrder(pSum.body));
     _lastPositionsSummaryTotal = pSum.total;
     _applyPinnedTotal(positionsSummaryGrid, _lastPositionsSummaryTotal);
     // Seed tick-flash baseline before pushing to detail grids. First call
@@ -1531,12 +1560,12 @@
     _lastPositionsTotal = pTotals ? [pTotals] : [];
     _applyPinnedTotal(positionsAllGrid, _lastPositionsTotal);
     _refreshFlashCells(positionsAllGrid);
-    updateGrid(fundsGrid, fSplit.body);
+    updateGrid(fundsGrid, _byAcctOrder(fSplit.body));
     fundsGrid.setGridOption('pinnedBottomRowData', fSplit.total);
     // NAV grid — per-account wealth aggregated from the same three raw arrays.
     const nav = _buildNavRows();
     if (navGrid) {
-      updateGrid(navGrid, nav.rows);
+      updateGrid(navGrid, _byAcctOrder(nav.rows));
       navGrid.setGridOption('pinnedBottomRowData', nav.total ? [nav.total] : []);
     }
     // Account column hides across every grid when exactly ONE account
@@ -2980,6 +3009,11 @@
   .acct-multi {
     width: 7rem;
     min-width: 0;
+    /* The picker's own trigger has a min-width floor; letting this wrapper
+       shrink below it (when the CountrySelect + timestamp compete for a
+       narrow row) made the trigger paint OVER the timestamp. The timestamp
+       (.perf-ts: nowrap + ellipsis, min-width 0) is the item that yields. */
+    flex-shrink: 0;
   }
 
   /* Mobile — the dropdown tightens further, tabs stay full size. */

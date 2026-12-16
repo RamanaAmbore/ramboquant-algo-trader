@@ -590,14 +590,14 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
   .cg-intro {
     font-size: var(--fs-md);
     line-height: 1.5;
-    color: #cbd5e1;
+    color: var(--text-med);
   }
 
   .cg-section {
     padding: 0.7rem 0.85rem;
   }
   .cg-section .section-heading {
-    font-size: 0.72rem;
+    font-size: var(--fs-lg);
     margin-bottom: 0.45rem;
   }
   .cg-section .section-heading code {
@@ -620,14 +620,14 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
 
   .cg-why {
     font-size: var(--fs-md);
-    color: #e2e8f0;
+    color: var(--algo-slate);
     font-style: italic;
     margin-bottom: 0.35rem;
   }
 
   .cg-code {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.68rem;
+    font-size: var(--fs-md);
     line-height: 1.5;
     background: #152033;
     border: 1px solid #334155;
@@ -662,7 +662,7 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
     background: rgba(255, 255, 255, 0.06);
     padding: 0.05rem 0.3rem;
     border-radius: 0.2rem;
-    font-size: 0.68rem;
+    font-size: var(--fs-md);
     color: #f1f5f9;
   }
 
@@ -686,7 +686,7 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
     white-space: nowrap;
   }
   .cg-ref-table code {
-    font-size: 0.68rem;
+    font-size: var(--fs-md);
     color: #c4d4ea;
   }
 
@@ -694,6 +694,6 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
      whole page to horizontal-scroll; wrap long lines instead. */
   @media (max-width: 600px) {
     .cg-wrap { padding: 0.5rem 0.5rem 1.5rem; }
-    .cg-code { font-size: 0.62rem; }
+    .cg-code { font-size: var(--fs-sm); }
   }
 </style>

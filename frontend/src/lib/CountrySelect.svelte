@@ -30,6 +30,12 @@
 </div>
 
 <style>
-  .country-select { flex: 0 0 auto; min-width: 3.4rem; }
+  /* ONE width everywhere (operator, 2026-12-16: the Derivatives picker was wider
+     than the order ticket's — "smaller, like in order, consistent across all
+     pages"). The component owns it, so a host can no longer drift: it is a
+     fixed 3.6rem (fits the 2-letter code + caret), not min-width, so a flex
+     parent that stretches its children (e.g. the Derivatives `.opt-field`)
+     cannot widen it. Host wrappers that also set a width must use this value. */
+  .country-select { flex: 0 0 3.6rem; width: 3.6rem; min-width: 3.6rem; max-width: 3.6rem; }
   .country-select :global(.rbq-select-trigger) { width: 100%; }
 </style>

@@ -499,7 +499,7 @@
     margin-left: 0.1rem;
     padding: 0.05rem 0.35rem;
     border-radius: 3px;
-    font-size: 0.6rem;
+    font-size: var(--fs-sm);
     font-weight: 700;
     letter-spacing: 0.05em;
     color: var(--c-action);

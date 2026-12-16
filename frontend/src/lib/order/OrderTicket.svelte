@@ -48,7 +48,8 @@
     nextTriggerState,
     formatSubmitSummary,
   } from './orderTicketSubmit.js';
-  import { checkIndependentSources } from './ticketSymbolScope.js';
+  import { createLatestGuard } from './latestGuard.js';
+  import { checkIndependentSources, resolveExchangeHint, warnExchangeMismatch } from './ticketSymbolScope.js';
   import { fmtStrike } from '$lib/data/strikeFmt.js';
   import { resolveRequestQty, isFoInstrument } from './lotQty.js';
   import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
@@ -612,7 +613,11 @@
     // unaffected — those are exactly the case where the caller's exchange
     // hint is a generic guess and the cache lookup is the more authoritative
     // signal, which remains true here.
-    if (sym && /\d/.test(sym) && exchange) return String(exchange).toUpperCase();
+    if (sym && /\d/.test(sym) && exchange) {
+      const r = resolveExchangeHint(listExchangesForSymbol(sym), exchange);
+      if (r.mismatch) warnExchangeMismatch(sym, String(exchange).toUpperCase(), r.exchange);
+      return r.exchange;
+    }
     if (sym) {
       const inst = getInstrument(sym);
       if (inst?.e) return inst.e;
@@ -917,6 +922,17 @@
   // symbol's stepper bump (the GOLDM 20-contracts-instead-of-10 incident,
   // 2026-06-18). Skipped when currentQty is set (close-position flow
   // wants the held qty seeded; that's a different prop path).
+  // Quote is keyed by exchange:symbol (audit 3C): clear it whenever EITHER
+  // changes — including the first '' / bare-root -> dated-contract transition,
+  // which the symbol-only effect below skips.
+  let _quoteKey = '';
+  $effect(() => {
+    const k = `${_effExchange}:${String(_resolvedSymbol || symbol || '').toUpperCase()}`;
+    untrack(() => {
+      if (_quoteKey && k !== _quoteKey) { _lastQuote = null; _depthPolledSym = ''; }
+      _quoteKey = k;
+    });
+  });
   let _prevResolvedSymbol = '';
   $effect(() => {
     const r = (_resolvedSymbol || '').toString().toUpperCase();
@@ -1068,9 +1084,13 @@
   // indexes one of NSE / BSE per symbol (Dhan rejects BSE+NRML for
   // equity) — the auto-snap-to-first-option branch in the $effect below
   // always wins (the manual Select that could override it was removed).
+  // A DATED contract with nothing resolved yet stays '' (the cache fills it in)
+  // rather than defaulting to 'NSE' (audit 2B: a wrong default drives the
+  // market clock, quote key and preflight segment).
   // intentional: seeds from resolved exchange at mount; $effect below re-syncs on symbol change
   // svelte-ignore state_referenced_locally
-  let _exchange = $state($state.snapshot(_resolvedExchange) || $state.snapshot(exchange) || 'NSE');
+  let _exchange = $state($state.snapshot(_resolvedExchange) || $state.snapshot(exchange)
+    || (/\d/.test(String(untrack(() => _resolvedSymbol) || untrack(() => symbol) || '')) ? '' : 'NSE'));
   // THE one exchange expression (was rebuilt at ~7 sites). '' when nothing
   // resolved — order payload paths BLOCK on '' (see validationErr) rather
   // than silently defaulting to NFO.
@@ -1114,7 +1134,7 @@
       // real `exchange` prop, that ground truth bypasses the snap/options
       // logic entirely — it is never a guess to be second-guessed.
       if (sym && /\d/.test(sym) && exchange) {
-        const ground = String(exchange).toUpperCase();
+        const ground = resolveExchangeHint(listExchangesForSymbol(sym), exchange).exchange;
         if (_exchange !== ground) _exchange = ground;
       } else {
         const valid = exchangeOptions.includes(_exchange);
@@ -1385,7 +1405,12 @@
   // Symbol OrderDepth last SUCCESSFULLY polled — an independent source for the
   // submit guard (P1-5). Cleared on every resolved-symbol change.
   let _depthPolledSym = '';
-  function onDepthQuote(/** @type {any} */ q, /** @type {string} */ polledSym = '') {
+  function onDepthQuote(/** @type {any} */ q, /** @type {string} */ polledSym = '', /** @type {string} */ polledExch = '') {
+    // A quote polled for a DIFFERENT exchange:symbol than the ticket now
+    // shows (in-flight poll straddling a contract/exchange change) is dropped.
+    const _curSym = String(_resolvedSymbol || symbol || '').toUpperCase();
+    if (q && polledSym && _curSym && String(polledSym).toUpperCase() !== _curSym) return;
+    if (q && polledExch && _effExchange && String(polledExch).toUpperCase() !== _effExchange) return;
     if (q && polledSym) _depthPolledSym = String(polledSym).toUpperCase();
     _lastQuote = q ? {
       bid: q.bid ?? null,
@@ -1686,18 +1711,19 @@
     // array here already means "no funds data at all" — the `!_funds.length`
     // guard above already returns null for that case; no additional
     // null-guard needed in this branch.
-    let cash = 0, am = 0, um = 0, col = 0;
+    let cash = 0, am = 0, um = 0, col = 0, lc = 0;
     let stale = false;
     for (const f of _funds) {
       cash += Number(f?.cash || 0);
       am   += Number(f?.avail_margin || 0);
       um   += Number(f?.used_margin  || 0);
       col  += Number(f?.collateral   || 0);
+      lc   += Number(/** @type {any} */ (f)?.live_cash || 0);
       if (f?.account_stale === true) stale = true;
     }
     return {
       account:      'TOTAL',
-      cash, avail_margin: am, used_margin: um, collateral: col,
+      cash, avail_margin: am, used_margin: um, collateral: col, live_cash: lc,
       account_stale: stale,
     };
   });
@@ -2167,6 +2193,10 @@
   let _marginLoading = $state(false);
   /** @type {ReturnType<typeof setTimeout> | null} */
   let _marginTimer = null;
+  // Generation guard — only the newest preview request may write its result
+  // or clear `_marginLoading` (audit 1B).
+  const _marginGuard = createLatestGuard();
+  let _marginKey = '';
 
   // ── currentQty real-held-position fallback (2026-11 audit fix) ─────
   // See CLAUDE.md's "currentQty defaults to 0 on non-position-row ticket
@@ -2274,6 +2304,10 @@
       cashFlowKind,
       estCredit,
       cash:         _accountFunds ? Number(_accountFunds.cash || 0)         : null,
+      // Live (premium-debited) cash — the figure a cash-mode order really
+      // spends against; `cash` above is the start-of-day opening balance.
+      liveCash:     _accountFunds && typeof (/** @type {any} */ (_accountFunds)).live_cash === 'number'
+        ? (/** @type {any} */ (_accountFunds)).live_cash : null,
       availMargin:  _accountFunds ? Number(_accountFunds.avail_margin || 0) : null,
       usedMargin:   _accountFunds ? Number(_accountFunds.used_margin || 0)  : null,
       fundsAccount: _accountFunds ? String(_accountFunds.account || '')     : '',
@@ -2336,13 +2370,22 @@
     // `draftMode` added alongside the pre-existing `_mode === 'draft'`
     // check — that one stays, it's a different, still-valid concept.
     if (suspended) {
+      _marginGuard.invalidate();
+      _marginPreview = null; _marginLoading = false; _marginKey = '';
       return;
+    }
+    // A different contract/exchange/account must never keep showing the
+    // previous one's margin figures while the new preview is in flight.
+    {
+      const k = `${_account}|${_resolvedSymbol || symbol}|${_effExchange}`;
+      if (k !== _marginKey) { _marginKey = k; _marginPreview = null; }
     }
     // Operator: "user needs to choose [a side]. because of that margin
     // chip will not be displayed in the beginning." Gate the preflight
     // on _side being non-null so the chip stays empty until the
     // operator clicks BUY or SELL.
     if (_isDemo || !_account || !symbol || !_effExchange || !_side || Number(_qty) <= 0 || _mode === 'draft' || draftMode) {
+      _marginGuard.invalidate();
       _marginPreview = null;
       _marginLoading = false;
       // `_chipMeta` is read via untrack so it doesn't add itself to the
@@ -2353,8 +2396,10 @@
       return;
     }
     _marginLoading = true;
-    onMarginUpdate?.(_marginPreview, true, untrack(() => _chipMeta));
+    const _gen = _marginGuard.begin();
+    onMarginUpdate?.(untrack(() => _marginPreview), true, untrack(() => _chipMeta));
     _marginTimer = setTimeout(async () => {
+      let _stale = false;
       try {
         // Deliberately NAKED — no `paired_legs`. The wing (if any) is
         // only ever placed on PARENT FILL via template attach, so at
@@ -2388,11 +2433,17 @@
           // not a real-money gap — still worth resolving correctly here
           // so the preview number itself isn't misleading.
           intent: classifyIntent(_effCurrentQty, _side),
+          // Server cross-checks the lot size the client believes (audit 1C).
+          ...(_rowLotSize > 1 && isFoInstrument({ symbol: _resolvedSymbol || symbol, exchange: _effExchange, instrumentType: _rowInstType })
+            ? { expect_lot_size: _rowLotSize } : {}),
         };
-        _marginPreview = await previewOrderMargin(payload);
+        const _res = await previewOrderMargin(payload);
+        if (_marginGuard.isLatest(_gen)) _marginPreview = _res; else _stale = true;
       } catch (e) {
-        _marginPreview = { error: (e?.message || 'preview failed').slice(0, 60) };
+        if (_marginGuard.isLatest(_gen)) _marginPreview = { error: (e?.message || 'preview failed').slice(0, 60) };
+        else _stale = true;
       } finally {
+        if (_stale) return;
         _marginLoading = false;
         // setTimeout callback runs outside the tracking frame so this
         // _chipMeta read doesn't track regardless — keeping it bare for

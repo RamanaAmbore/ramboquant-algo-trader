@@ -31,7 +31,7 @@
   import { startBookPollers, setBookPollerLiveMs, setBookPollerClosedMs, getFillWatchIntervalMs, setFillWatchIntervalMs, positionsStore } from '$lib/data/marketDataStores.svelte.js';
   import { loadAccountOrder } from '$lib/data/accountSort.js';
   import { startMarketGatedQuoteStream, stopMarketGatedQuoteStream, lastLiveTickAt, stopQuoteStream } from '$lib/data/quoteStream';
-  import { tickBus, mergeSymbolUpdate, getSnapshot } from '$lib/data/symbolStore.svelte.js';
+  import { tickBus, mergeSymbolUpdate, getSnapshot, symbolTickCount } from '$lib/data/symbolStore.svelte.js';
   import NavigationIndicator from '$lib/NavigationIndicator.svelte';
   import BrokerHealthBadge from '$lib/BrokerHealthBadge.svelte';
   import { pollOpenOrders } from '$lib/data/openOrdersStore.svelte.js';
@@ -1185,6 +1185,10 @@
       // just wrote via mergeSymbolUpdate, for deterministic percentage math
       // regardless of how many warm-up retries were needed.
       /** @type {any} */ (window).__stores.getSnapshot = getSnapshot;
+      // Also exposes `symbolTickCount` (2026-12) — the writable RefreshButton's
+      // tick-pulse subscribes to — so specs can drive that animation with a
+      // synthetic tick (tickBus alone does not move it).
+      /** @type {any} */ (window).__stores.symbolTickCount = symbolTickCount;
       // Also exposes `openOrderTicketModal` (2026-11 real-money audit fix
       // specs) so a Playwright spec can open the order ticket with an
       // EXACT prefill (symbol/side/currentQty/product/account) — the
@@ -3001,7 +3005,7 @@
      whenever `$executionMode === 'halt'` — the standalone toggle button
      that used to also read this rule was removed in the pill-merge fix
      (2026-12). */
-  .algo-mode-badge[data-mode='halt']   { color:#e2e8f0; background:#1e293b; border-color:var(--c-short); }
+  .algo-mode-badge[data-mode='halt']   { color:var(--algo-slate); background:#1e293b; border-color:var(--c-short); }
 
   /* Mode-pill/connectivity visual link (iteration 3) — the mode badge
      and the broker connectivity chip stay separate (independent failure

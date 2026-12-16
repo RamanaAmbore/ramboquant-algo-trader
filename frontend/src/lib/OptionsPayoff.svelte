@@ -653,11 +653,18 @@
   /** @type {ReturnType<typeof setTimeout> | null} */
   let _snapTimer = null;
   let _snapTransition = $state(false);
+  // `yDomain` is a $derived OBJECT: every routine poll that re-evaluates it
+  // hands the effect a brand-new object (identity changed) even when lo/hi are
+  // numerically identical, which re-armed the snap window on every 5s refetch
+  // and defeated the smooth transition. Compare the domain-shaping VALUES.
+  let _prevDomainSig = '';
   $effect(() => {
     // Read every domain-shaping value so the effect reruns exactly when
     // one of them changes — never on a routine curve/spot/dayPnl update.
-    void sMin; void sMax; void yDomain.lo; void yDomain.hi; void legSignature; void pan;
+    const sig = `${sMin}|${sMax}|${yDomain.lo}|${yDomain.hi}|${legSignature}|${pan ? JSON.stringify(pan) : ''}`;
     untrack(() => {
+      if (sig === _prevDomainSig) return;
+      _prevDomainSig = sig;
       _snapTransition = true;
       if (_snapTimer) clearTimeout(_snapTimer);
       _snapTimer = setTimeout(() => { _snapTransition = false; }, 350);
@@ -955,10 +962,16 @@
   // (never shown as a fabricated "—" or "0%") when the caller has no
   // usable previous-market-value basis for it — see `dayPnlPct`'s own
   // prop doc above.
-  function fmtDayPnlPillLabel(/** @type {number} */ v, /** @type {number|null|undefined} */ pct) {
-    const money = `${v >= 0 ? '+' : ''}${fmtMoney(v)}`;
-    if (pct == null || !isFinite(pct)) return money;
-    return `${money} (${fmtPctScaled(pct, 2, true)})`;
+  function fmtDayPnlPillLabel(/** @type {number} */ v, /** @type {number|null|undefined} */ modelV) {
+    const signed = (/** @type {number} */ n) => `${n >= 0 ? '+' : ''}${fmtMoney(n)}`;
+    const money = signed(v);
+    // Operator (2026-12-15): the % companion is replaced by the Day MODEL
+    // P&L, separated by a slash — "Market Day P&L / Day Model P&L". The
+    // model figure is the strict per-leg value (never the actual-Day-P&L
+    // fallback), so it is simply omitted — never a fabricated 0 or "—" —
+    // when no enabled leg has a real model value.
+    if (modelV == null || !isFinite(modelV)) return money;
+    return `${money} / ${signed(modelV)}`;
   }
 
   // Label for the Exp P&L pill (below) — "₹98,150 (+12.34%)". Mirrors
@@ -2272,7 +2285,7 @@
         {@const expChipH = 18}
         {@const expChipY = height - PAD_B - expChipH - 3}
         {@const expIsLoss = curveAtSpot.expiry_value < 0}
-        {@const expFillVar = expIsLoss ? 'var(--algo-amber-text, #fde68a)' : 'var(--c-long, #4ade80)'}
+        {@const expFillVar = expIsLoss ? 'var(--algo-amber-text, #fde68a)' : 'var(--c-long)'}
         <!-- Tone-down follow-up (2026-11-29, operator: "too
              overpowering" — the solid, fully-saturated fill + a
              full-strength matching ring + bold text, stacked with
@@ -2405,7 +2418,7 @@
            history. This pill's own colour is unaffected by, and does
            not need to match, the Exp pill's. -->
       {#if dayPnl != null && spot > sMin && spot < sMax}
-        {@const dayLabel = fmtDayPnlPillLabel(dayPnl, dayPnlPct)}
+        {@const dayLabel = fmtDayPnlPillLabel(dayPnl, modelDayPnl)}
         {@const dayChipW = dayLabel.length * 8 + 14}
         {@const dayChipH = 18}
         {@const dayChipY = (height - PAD_B - 18 - 3) - 27}
@@ -3128,16 +3141,17 @@
        beneath the already-colourful chart rather than competing with it. */
     height: 0.6rem;
     margin: 0;
-    /* Same muted amber as the algo-page scrollbar thumb (operator,
-       2026-12-15: "slider color close to scroll color, similar but less
-       intense"); brightens to the scrollbar's hover tone while in use so
-       it stays discoverable. Tokens, not a literal, so it tracks the palette. */
-    accent-color: var(--algo-amber-border);
+    /* Amber toned down from the original full-strength accent (operator,
+       2026-12-15: "close to scroll color, similar but less intense"; then
+       "too light, a little brighter"; then "a little brighter" again) —
+       rests at 85% (scrollbar thumb is 55%), full amber while in use so it
+       stays discoverable. Tokens, not a literal, so it tracks the palette. */
+    accent-color: var(--algo-amber-85);
   }
   .payoff-dte-slider:hover,
   .payoff-dte-slider:active,
   .payoff-dte-slider:focus-visible {
-    accent-color: var(--algo-amber-85);
+    accent-color: var(--algo-amber);
   }
   .payoff-legend {
     display: flex;
@@ -3292,7 +3306,7 @@
     opacity: 0.85;
     box-shadow: 0 0 0 1px #0c1830;
   }
-  .legend-dart-today  { color: #fbbf24; }
+  .legend-dart-today  { color: var(--c-action); }
   .legend-dart-expiry { color: #7dd3fc; }
   .legend-dart-actual { color: #c084fc; }
   /* Intermediate-DTE swatch — the stroke colour comes inline via

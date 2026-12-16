@@ -638,7 +638,18 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
                      : (Number(liveQ?.ltp) > 0 ? Number(liveQ.ltp) : null);
     // Total P&L live recompute.
     if (posLiveLtp != null && avg > 0 && q !== 0) {
-      row.pnl = (row.pnl ?? 0) + (posLiveLtp - avg) * q + (Number(r.realised) || 0);
+      // Kite reports `realised = 0` and folds a same-day partially-closed
+      // lot's booked P&L into `pnl`, while `average_price` describes only the
+      // remaining open lots. (ltp − avg) × q alone therefore drops that booked
+      // component, so the grid diverged from the NavStrip P pill (raw broker
+      // pnl) by exactly the closed-lot profit. Carry it over: the residual is
+      // broker pnl minus its own (last_price − avg) × q + realised model.
+      const _lastPx = Number(r.last_price);
+      const _hasPnl = r.pnl != null && Number.isFinite(Number(r.pnl));
+      const _bookedResidual = (_hasPnl && _lastPx > 0)
+        ? Number(r.pnl) - ((_lastPx - avg) * q + (Number(r.realised) || 0))
+        : 0;
+      row.pnl = (row.pnl ?? 0) + (posLiveLtp - avg) * q + (Number(r.realised) || 0) + _bookedResidual;
     } else {
       row.pnl = (row.pnl ?? 0) + (Number(r.pnl) || 0);
     }
