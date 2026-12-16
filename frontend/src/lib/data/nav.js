@@ -195,6 +195,24 @@ export function baseDayPnlForPosition(p) {
 }
 
 /**
+ * True for a position opened TODAY — no prior-session baseline (`prev_settlement_pnl`
+ * absent, not a snapshot-writer gap) and no overnight carry. Its Day P&L is by
+ * definition its lifetime P&L (`base_pnl = 0`), so every surface must show the
+ * SAME number in both columns, from the same poll-time `pnl` field. A live-LTP
+ * recompute of the lifetime figure (Pulse used to do this) would make the two
+ * diverge between polls.
+ *
+ * @param {{ prev_settlement_pnl?: number|null, baseline_stale?: boolean|null, overnight_quantity?: number|null }} p
+ * @returns {boolean}
+ */
+export function isOpenedToday(p) {
+  if (isBaselineGap(p)) return false;
+  const base = p?.prev_settlement_pnl;
+  if (base != null && isFinite(Number(base))) return false;
+  return !(Number(p?.overnight_quantity) || 0);
+}
+
+/**
  * Aggregate Day P&L for a positions array — sums `baseDayPnlForPosition(r)`
  * (the atomic baseline-diff formula) across every row. SSOT for all TOTAL
  * row day_pnl calculations.

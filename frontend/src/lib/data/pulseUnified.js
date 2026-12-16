@@ -28,6 +28,7 @@
 // Shared identity/qty/price shaping for a draft entry, extracted so
 // PerformancePage.svelte can reuse the exact same mapping — see
 // draftRowMerge.js's own docblock for the full rationale.
+import { closedEntryAvg } from '$lib/data/closedQty.js';
 import { draftEntryToPositionRow } from './draftRowMerge.js';
 // holdingDayPnl (2026-12 Wave 2 Fix 2) — a plain, Svelte-rune-free pure
 // function (nav.js carries no $state/$derived), safe to import directly
@@ -36,7 +37,7 @@ import { draftEntryToPositionRow } from './draftRowMerge.js';
 // file's own holdings Day P&L formula against the SAME one
 // portfolioStore.svelte.js's `_holdTier2` uses, so the two can never
 // diverge again — see that function's own doc for the prior divergence.
-import { holdingDayPnl, modelDayPnlIsGap } from './nav.js';
+import { holdingDayPnl, modelDayPnlIsGap, isOpenedToday } from './nav.js';
 
 // ── Shared constants ─────────────────────────────────────────────────────────
 
@@ -525,6 +526,21 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // of a single overwritten scalar. row.close itself stays live-quote
     // sourced for bid/ask/depth display — untouched by this fix.
     row._prevCloseSsot += (Number(r.prev_close) || 0) * Math.abs(q);
+    // A FLAT row (carried position closed today) has q == 0, so the line
+    // above contributes nothing and Chg % would blank. Yesterday's market
+    // value of what was carried is prev_close x |overnight qty|.
+    if (q === 0 && Number(r.overnight_quantity)) {
+      row._prevCloseSsot += (Number(r.prev_close) || 0) * Math.abs(Number(r.overnight_quantity));
+    }
+    // Closed-lot entry avg (closedQty.js:closedEntryAvg) — Kite zeroes
+    // average_price on a flat row; derive it so Avg / P&L % are not blank.
+    if (q === 0) {
+      const ce = closedEntryAvg(r);
+      if (ce && ce.qty > 0) {
+        row._closed_avg_num = (row._closed_avg_num ?? 0) + ce.avg * ce.qty;
+        row._closed_qty_sum = (row._closed_qty_sum ?? 0) + ce.qty;
+      }
+    }
     // Overnight qty summed across accounts for the unified row — "O/N Qty"
     // column. Multi-account rows show the combined overnight carry.
     row.overnight_qty = (row.overnight_qty ?? 0) + (Number(r.overnight_quantity) || 0);
@@ -644,7 +660,12 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     const posLiveLtp = (_snapLtp != null && Number(_snapLtp) > 0) ? Number(_snapLtp)
                      : (Number(liveQ?.ltp) > 0 ? Number(liveQ.ltp) : null);
     // Total P&L live recompute.
-    if (posLiveLtp != null && avg > 0 && q !== 0) {
+    // Opened TODAY (no baseline, no overnight carry): lifetime IS day P&L — keep
+    // them on the SAME poll-time figure so the two columns can never differ
+    // between polls (2026-12-16 operator follow-up).
+    if (isOpenedToday(r)) {
+      row.pnl = (row.pnl ?? 0) + (Number(r.pnl) || 0);
+    } else if (posLiveLtp != null && avg > 0 && q !== 0) {
       // Kite reports `realised = 0` and folds a same-day partially-closed
       // lot's booked P&L into `pnl`, while `average_price` describes only the
       // remaining open lots. (ltp − avg) × q alone therefore drops that booked
@@ -1107,6 +1128,13 @@ export function finalizeRows(byKey, ctx) {
       : null;
     delete row._avg_num;
     delete row._avg_hold_num;
+    // Flat position row: show the closed lots' entry avg and cost (closedEntryAvg).
+    if (denom === 0 && row._closed_qty_sum > 0) {
+      row.avg_combined = row._closed_avg_num / row._closed_qty_sum;
+      row._cost_basis  = row._closed_avg_num;
+    }
+    delete row._closed_avg_num;
+    delete row._closed_qty_sum;
     const netQty = (Number(row.qty_pos) || 0) + (Number(row.qty_hold) || 0);
     row.day_pct = directional(row.change_pct, netQty);
     // D4/D5 fix (2026-10-20): previous market value is derived EXCLUSIVELY
@@ -1321,7 +1349,7 @@ export function accumTotalsRow(acc, r, expPnlByKey) {
   if (r.cur_val != null) { acc.curSum += Number(r.cur_val) || 0; acc.anyCur = true; }
   acc.qty_pos  += Number(r.qty_pos)  || 0;
   acc.qty_hold += Number(r.qty_hold) || 0;
-  if (r.qty_pos) {
+  if (r.qty_pos || r.src?.p) {
     const sym = String(r.tradingsymbol || '').toUpperCase();
     if (!acc._countedExpSyms.has(sym)) {
       acc._countedExpSyms.add(sym);

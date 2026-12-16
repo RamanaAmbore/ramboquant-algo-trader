@@ -1,5 +1,5 @@
 import { decomposeSymbol, guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
-import { closedContractsFor } from './closedQty.js';
+import { closedContractsFor, closedEntryAvg } from './closedQty.js';
 import { baseDayPnlForPosition, currentTotalProfit } from './nav.js';
 import { getInstrument as _getInstrumentDefault, hasFNO as _hasFNODefault } from './instruments.js';
 import { tradingSessionDateIST, isPastExpiryFreezeWindow, lastWeekdayIsoBefore } from '../dateFormat.js';
@@ -544,6 +544,12 @@ export function splitClosedReopened(p) {
  * @returns {any[]}
  */
 function _stampModelOnPieces(p, pieces) {
+  if (pieces.length === 1 && pieces[0] !== p && pieces[0]._splitTag === 'closed') {
+    // Fully closed today: the single closed piece IS the realised day P&L.
+    pieces[0].model_day_pnl = baseDayPnlForPosition(pieces[0]);
+    pieces[0].model_day_pnl_basis = 'realised';
+    return pieces;
+  }
   if (pieces.length !== 2 || pieces[0] === p) return pieces;
   const rowModel = (typeof p?.model_day_pnl === 'number' && Number.isFinite(p.model_day_pnl))
     ? p.model_day_pnl : null;
@@ -555,6 +561,12 @@ function _stampModelOnPieces(p, pieces) {
   closedRow.model_day_pnl_basis = 'realised';
   openRow.model_day_pnl = rowModel != null ? rowModel - closedDay : null;
   return pieces;
+}
+
+/** Entry avg of a flat carried row's closed lots (closedQty.js), or null. */
+function _closedAvgOf(p) {
+  const ce = closedEntryAvg({ ...p, quantity: 0, average_price: p.avg_cost });
+  return ce && ce.avg > 0 ? ce.avg : null;
 }
 
 function _splitClosedReopenedRaw(p) {
@@ -692,6 +704,8 @@ function _splitClosedReopenedRaw(p) {
       day_change_val: wholeDay,
       _splitTag: 'closed',
       ...(closedContractsFor(p) > 0 ? { _closedQty: closedContractsFor(p) } : {}),
+      // Kite zeroes avg_cost on a flat row — show the closed lots' entry avg.
+      ...(!(Number(p.avg_cost) > 0) && _closedAvgOf(p) != null ? { avg_cost: _closedAvgOf(p) } : {}),
     }, wholeDay)];
   }
 
