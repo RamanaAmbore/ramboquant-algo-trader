@@ -75,8 +75,10 @@ async function getVisibilityState(page) {
     return {
       nowText:         nowSpan?.textContent?.trim()     ?? '',
       refreshText:     refreshSpan?.textContent?.trim() ?? '',
-      nowDisplayed:    nowStyle     ? nowStyle.display     !== 'none' : false,
-      refreshDisplayed:refreshStyle ? refreshStyle.display !== 'none' : false,
+      // Mobile hides a span with opacity:0 inside one grid cell (.ats-mobile-hide),
+      // so "displayed" means not display:none AND visibly opaque.
+      nowDisplayed:    nowStyle     ? nowStyle.display !== 'none' && parseFloat(nowStyle.opacity) > 0.5 : false,
+      refreshDisplayed:refreshStyle ? refreshStyle.display !== 'none' && parseFloat(refreshStyle.opacity) > 0.5 : false,
       refreshRendered: !!refreshSpan,   // {#if _refreshTs} block
       btnPointerEvents: getComputedStyle(btn).pointerEvents,
     };
@@ -84,33 +86,17 @@ async function getVisibilityState(page) {
 }
 
 // ── Helper: force a data refresh and wait for lastRefreshAt to be stamped ──
+// Clicks the page's RefreshButton, then waits for the observable result:
+// AlgoTimestamp renders .ats-refresh once lastRefreshAt is stamped. No
+// networkidle wait (SSE/polling pages never idle) and no fixed sleep.
 async function triggerRefreshAndWait(page) {
-  // Wait for RefreshButton to be attached (heavy pages take 3-5s to hydrate).
   const rfBtn = page.locator('button.rf-btn').first();
-  await rfBtn.waitFor({ state: 'attached', timeout: 12_000 }).catch(() => {});
-
-  if (await rfBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-    await rfBtn.click({ force: true });
-    // Wait for spinner to APPEAR (loading: true) — must happen before checking for !spin.
-    // Without this, waitForFunction(!spinning) resolves immediately (not-spinning is the default).
-    await page.waitForFunction(() => {
-      const btn = document.querySelector('button.rf-btn');
-      return btn?.classList.contains('rf-spinning');
-    }, { timeout: 5_000 }).catch(() => {
-      // Spinner may not appear if refresh is instant (cached data) — fall through.
-    });
-    // Then wait for spinner to CLEAR (loading: false stamps lastRefreshAt).
-    await page.waitForFunction(() => {
-      const btn = document.querySelector('button.rf-btn');
-      return btn && !btn.classList.contains('rf-spinning');
-    }, { timeout: 15_000 }).catch(() => {});
-    // Settle: let $effect propagate _lastRefresh into AlgoTimestamp.
-    await page.waitForTimeout(400);
-  } else {
-    // No RefreshButton — wait for auto-load via networkidle.
-    await page.waitForLoadState('networkidle', { timeout: 12_000 }).catch(() => {});
-    await page.waitForTimeout(500);
-  }
+  await expect(rfBtn, 'RefreshButton renders on the derivatives page').toBeVisible({ timeout: 12_000 });
+  await rfBtn.click({ force: true });
+  await expect(
+    page.locator('button.ats-group .ats-refresh'),
+    'AlgoTimestamp shows the refresh stamp after a refresh',
+  ).toHaveCount(1, { timeout: 15_000 });
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -195,7 +181,7 @@ test.describe('AlgoTimestamp — Desktop', () => {
     await triggerRefreshAndWait(page);
 
     const state = await getVisibilityState(page);
-    if (!state?.refreshRendered) { test.skip(); return; }
+    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Desktop: pointer-events:none; no toggle; both spans visible
     expect(state.nowDisplayed).toBe(true);
@@ -269,7 +255,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
     await triggerRefreshAndWait(page);
 
     const state0 = await getVisibilityState(page);
-    if (!state0?.refreshRendered) { test.skip(); return; }
+    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Record initial state: on mobile, default is showRefresh=false → now visible
     expect(state0.nowDisplayed).toBe(true);
@@ -277,12 +263,11 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
 
     // Single tap
     await btn.tap();
-    await page.waitForTimeout(150);
-
+    // After ONE tap the state must flip and STAY flipped; a double-fire would
+    // leave it at the initial state, which the poll would never reach.
+    await expect.poll(async () => (await getVisibilityState(page)).refreshDisplayed, { timeout: 3_000 }).toBe(true);
     const state1 = await getVisibilityState(page);
-    // After ONE tap, state must have flipped — NOT returned to initial (double-fire would)
     expect(state1.nowDisplayed).toBe(false);        // now hidden
-    expect(state1.refreshDisplayed).toBe(true);     // refresh visible
   });
 
   test('toggle cycles: tap → refresh visible, tap again → current time visible', async ({ page }, { project }) => {
@@ -294,18 +279,17 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
     await triggerRefreshAndWait(page);
 
     const state0 = await getVisibilityState(page);
-    if (!state0?.refreshRendered) { test.skip(); return; }
+    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Tap 1 → show refresh time
     await btn.tap();
-    await page.waitForTimeout(150);
+    await expect.poll(async () => (await getVisibilityState(page)).refreshDisplayed, { timeout: 3_000 }).toBe(true);
     const state1 = await getVisibilityState(page);
-    expect(state1.refreshDisplayed).toBe(true);
     expect(state1.nowDisplayed).toBe(false);
 
     // Tap 2 → back to current time
     await btn.tap();
-    await page.waitForTimeout(150);
+    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(true);
     const state2 = await getVisibilityState(page);
     expect(state2.nowDisplayed).toBe(true);
     expect(state2.refreshDisplayed).toBe(false);
@@ -320,7 +304,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
     await triggerRefreshAndWait(page);
 
     const state = await getVisibilityState(page);
-    if (!state?.refreshRendered) { test.skip(); return; }
+    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Tap to show refresh time
     await btn.tap();
@@ -342,7 +326,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
 
     await triggerRefreshAndWait(page);
     const state = await getVisibilityState(page);
-    if (!state?.refreshRendered) { test.skip(); return; }
+    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     const sep = btn.locator('.ats-sep');
     const sepCount = await sep.count();
@@ -448,7 +432,7 @@ test.describe('AlgoTimestamp — Rapid tap stress', () => {
 
     await triggerRefreshAndWait(page);
     const state0 = await getVisibilityState(page);
-    if (!state0?.refreshRendered) { test.skip(); return; }
+    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Record initial: now=visible, refresh=hidden
     const initNow     = state0.nowDisplayed;
@@ -457,13 +441,10 @@ test.describe('AlgoTimestamp — Rapid tap stress', () => {
     // 6 rapid taps with 80ms gap
     for (let i = 0; i < 6; i++) {
       await btn.tap();
-      await page.waitForTimeout(80);
     }
-    await page.waitForTimeout(200);
-
+    // 6 even taps → must settle back to the initial state (poll for the settled value)
+    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(initNow);
     const stateFinal = await getVisibilityState(page);
-    // 6 even taps → must be back to initial state
-    expect(stateFinal.nowDisplayed).toBe(initNow);
     expect(stateFinal.refreshDisplayed).toBe(initRefresh);
   });
 
@@ -476,17 +457,14 @@ test.describe('AlgoTimestamp — Rapid tap stress', () => {
 
     await triggerRefreshAndWait(page);
     const state0 = await getVisibilityState(page);
-    if (!state0?.refreshRendered) { test.skip(); return; }
+    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     for (let i = 0; i < 5; i++) {
       await btn.tap();
-      await page.waitForTimeout(80);
     }
-    await page.waitForTimeout(200);
-
+    // 5 odd taps → flipped from initial (poll for the settled value)
+    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(!state0.nowDisplayed);
     const stateFinal = await getVisibilityState(page);
-    // 5 odd taps → flipped from initial
-    expect(stateFinal.nowDisplayed).toBe(!state0.nowDisplayed);
     expect(stateFinal.refreshDisplayed).toBe(!state0.refreshDisplayed);
   });
 });
