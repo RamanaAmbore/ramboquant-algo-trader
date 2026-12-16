@@ -486,6 +486,14 @@ def _preflight_resolve_available_margin(
     return m_enabled, None
 
 
+def _preflight_wallet_mismatch(margins_res: tuple, segment: str) -> bool:
+    """True when the wallet the available figure came from differs from the
+    order's own segment wallet (e.g. commodity order read from equity)."""
+    m = (margins_res or (None, None))[0] or {}
+    wallet = m.get("_wallet")
+    return bool(wallet) and wallet != segment
+
+
 def _preflight_margin_shortfall_fix_qty(
     required: float,
     available: float | None,
@@ -807,6 +815,23 @@ async def _preflight_handle_positive_margin(
     diag["available_margin"]   = available
     diag["margin_wallet"]      = ((margins_res or (None, None))[0] or {}).get("_wallet", segment)
     diag["margin_shortfall"]   = None
+
+    # 2026-12-16: a commodity/other-segment order compared against a
+    # DIFFERENT wallet (the equity fallback when the segment's own wallet is
+    # disabled) is not the basis the broker uses at placement (live: GOLDM
+    # short add, required 262,856 vs equity net 141,002, yet the broker
+    # accepted the order). The comparison cannot be proven equal, so never
+    # claim "exceeds available": record an explicit non-blocking advisory
+    # and withhold the figure (None, never 0) so no shortfall chip fires.
+    if _preflight_wallet_mismatch(margins_res, segment) and available is not None \
+            and required > available:
+        diag["margin_advisory"] = (
+            f"Estimate: required \u20b9{required:,.0f} vs \u20b9{available:,.0f} in the "
+            f"{diag['margin_wallet']} wallet (not the {segment} wallet) — "
+            f"broker has the final say at placement"
+        )
+        diag["available_margin"] = None
+        return new_blockers, diag
 
     # Dhan/Groww close-exemption note — ALWAYS computed, not only when a
     # blocker would fire. See the helper's own docstring.

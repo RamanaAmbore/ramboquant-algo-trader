@@ -73,6 +73,13 @@ export function buildModalNotice(a) {
       detail: String(m.diagnostics.margin_check_inconclusive).slice(0, 200),
     };
   }
+  if (m?.diagnostics?.margin_advisory) {
+    return {
+      level: 'info',
+      text: 'margin estimate — broker has final say',
+      detail: String(m.diagnostics.margin_advisory).slice(0, 240),
+    };
+  }
   if (a.draft) return null;
   const exch = String(a.mktExch || '').toUpperCase();
   // Only a KNOWN exchange may produce a closed warning.

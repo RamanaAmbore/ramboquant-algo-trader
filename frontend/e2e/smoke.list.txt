@@ -20,3 +20,4 @@ e2e/chain_symbol_expiry_merge.spec.js
 e2e/basket_pills.spec.js
 e2e/dashboard_nav_states.spec.js
 e2e/order_ticket_exchange_and_market_notice.spec.js
+e2e/order_ticket_margin_advisory.spec.js
