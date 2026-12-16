@@ -55,8 +55,9 @@ Launch all checks simultaneously with `run_in_background: true` in a single mess
 
 4. **Playwright smoke subset (browser, mocked — a hard gate)** — launch in background:
    ```
-   cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:smoke 2>&1
+   cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:affected 2>&1
    ```
+   (`test:e2e:affected` = every spec mentioning a changed frontend file + the smoke subset, own vite port, records `.claude/last_e2e_run.json`; `tools/hooks/pre-push` blocks a frontend push without a green record.)
    Runs the specs listed in `frontend/e2e/smoke.list.txt` on `chromium-desktop` and
    `mobile-portrait` against the LOCAL vite server (it proxies `/api` to dev; the listed
    specs mock every API they assert on, so they are deterministic). Capture passed/failed

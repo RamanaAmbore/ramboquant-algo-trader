@@ -39,3 +39,4 @@ htmlcov/
 # Pandoc mermaid-filter error log (generated on every PDF build)
 mermaid-filter.err
 .mcp.json
+.claude/last_e2e_run.json
