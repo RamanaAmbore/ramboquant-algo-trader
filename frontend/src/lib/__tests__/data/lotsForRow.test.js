@@ -333,9 +333,12 @@ describe('lotsForRow / pulseDisplayQty / positionDisplayQty — flat F&O row sho
   it('TOTAL row Qty passes through', () => {
     expect(positionDisplayQty({ _isTotal: true, quantity: 12 })).toBe(12);
   });
-  it('flat equity row never gets a closed quantity', () => {
+  it('flat equity round trip shows its matched closed quantity; a one-sided flat row stays 0', () => {
     _getInstrument.mockReturnValue({ t: 'EQ', ls: 1 });
-    expect(positionDisplayQty({ tradingsymbol: 'RELIANCE', quantity: 0, day_buy_quantity: 10, day_sell_quantity: 10 })).toBe(0);
+    // 2026-12-16 closed-row audit: an MIS round trip (bought 10, sold 10) closed 10 shares.
+    expect(positionDisplayQty({ tradingsymbol: 'RELIANCE', quantity: 0, day_buy_quantity: 10, day_sell_quantity: 10 })).toBe(10);
+    // a CNC sell from holdings has no matched buy side: nothing to show
+    expect(positionDisplayQty({ tradingsymbol: 'RELIANCE', quantity: 0, day_sell_quantity: 10 })).toBe(0);
   });
   it('pulseDisplayQty on a flat Pulse row uses closed contracts without needing row.lots', () => {
     const row = { qty_pos: 0, qty_hold: 0, overnight_qty: 150, day_sell_quantity: 150 };

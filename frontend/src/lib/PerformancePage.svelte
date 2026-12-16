@@ -79,7 +79,7 @@
   import { filterAccountsByCountry, COUNTRY_ALL, accountInCountry, isCountryNarrowed } from '$lib/data/countryMath.js';
   import { accountsListStore } from '$lib/data/accounts.js';
   import { getInstrument, loadInstruments } from '$lib/data/instruments';
-  import { lotsForRow, fmtLots, positionDisplayQty } from '$lib/data/lotsForRow';
+  import { lotsForRow, fmtLots, positionDisplayQty, positionDisplayAvg } from '$lib/data/lotsForRow';
   import { page } from '$app/state';
   import { priceFmt, pctFmt, pctFmtGrid } from '$lib/format';
   // Currency selector (navbar) — every usage of `aggFmtGrid` in this
@@ -843,7 +843,7 @@
     { field: 'last_price',            headerName: 'LTP',      width: 68, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
     { field: 'day_change_percentage', headerName: 'Chg %',    width: 60, valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'quantity',              headerName: 'Qty',      width: 52, type: 'numericColumn', headerClass: numericHdr },
-    { field: 'average_price',         headerName: 'Avg', width: 68, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
+    { field: 'average_price',         headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
     { field: 'close_price',           headerName: 'P.Close', width: 78, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr },
     { field: 'day_change_val',        headerName: 'Day P&L',  width: 78, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl',                   headerName: 'P&L',      width: 78, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
@@ -1015,7 +1015,7 @@
     { field: 'quantity',             headerName: 'Qty',       width: 52, type: 'numericColumn', headerClass: numericHdr, cellClass: qtyCls,
       valueGetter: (p) => (p.data ? positionDisplayQty(p.data) : p.data?.quantity),
       headerTooltip: 'Net quantity in contracts. A closed F&O position shows the contracts that were closed (matches Lots).' },
-    { field: 'average_price',        headerName: 'Avg', width: 68, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
+    { field: 'average_price',        headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
     { field: 'close_price',          headerName: 'P.Close', width: 78, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr },
     // baseDayPnlForPosition (baseline-diff formula) — must match the TOTAL
     // row below (positionsTotalsRow → store-sourced day total) so

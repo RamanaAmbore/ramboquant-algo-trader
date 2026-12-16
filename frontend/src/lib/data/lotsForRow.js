@@ -20,7 +20,7 @@
 
 import { getInstrument, getOptionUnderlyingLot } from '$lib/data/instruments';
 import { legDisplayQty, legIsClosed } from '$lib/data/derivativesMath.js';
-import { closedContractsFor, closedLotsFor, closedDisplayContracts } from '$lib/data/closedQty.js';
+import { closedContractsFor, closedLotsFor, closedDisplayContracts, closedEntryAvg } from '$lib/data/closedQty.js';
 
 export { closedContractsFor, closedLotsFor };
 
@@ -75,7 +75,9 @@ function _normalizeQtys(row, itype) {
  * @returns {number}
  */
 function _computeLots(sym, itype, qPos, qHold, inst, row) {
-  const isDerivative = itype === 'CE' || itype === 'PE' || itype === 'FUT';
+  // `row.lots` is set by the backend ONLY for an F&O row, so it also marks a
+  // derivative when the instruments cache is cold (itype unresolved).
+  const isDerivative = itype === 'CE' || itype === 'PE' || itype === 'FUT' || row?.lots != null;
   if (isDerivative) {
     // Flat (closed) F&O row: show the ACTUAL closed lots (matched day /
     // overnight volume ÷ lot size), not the whole-life entry lots the
@@ -135,11 +137,11 @@ function _computeLots(sym, itype, qPos, qHold, inst, row) {
 export function pulseDisplayQty(row, inst) {
   const raw = (Number(row?.qty_pos) || 0) + (Number(row?.qty_hold) || 0);
   if (raw !== 0) return raw;
-  // Flat row. Closed F&O leg: the ACTUAL closed contracts (PLAN A3 item 14),
-  // gated to F&O (instrument type, or the backend-restored `lots` marker) so
-  // a flat equity/CNC row is never given a closed-quantity.
-  const isFO = inst?.t === 'CE' || inst?.t === 'PE' || inst?.t === 'FUT' || row?.lots != null;
-  const closed = isFO ? closedDisplayContracts(row) : 0;
+  // Flat row: the ACTUAL closed contracts (PLAN A3 item 14) — matched
+  // buy/sell volume, which is only > 0 when the row really traded both sides
+  // (an F&O leg, or an equity MIS round trip: 2026-12-16 closed-row audit —
+  // the equity row used to show a blank Qty while F&O showed its size).
+  const closed = closedDisplayContracts(row);
   if (closed > 0) return closed;
   if (row?.lots == null) return raw;
   const lot = Number(row?.lot_size) || Number(inst?.ls) || 0;
@@ -274,4 +276,19 @@ export function fmtLots(value) {
   if (value == null) return '';
   if (value === 0) return '0';
   return value % 1 === 0 ? String(value) : value.toFixed(1);
+}
+
+/**
+ * Display Avg for a RAW API position row: the broker avg when present, the
+ * derived closed-lot entry avg for a flat row Kite zeroed (closedEntryAvg),
+ * else null (blank, never a fabricated 0 on a flat row).
+ * @param {any} row
+ * @returns {number|null}
+ */
+export function positionDisplayAvg(row) {
+  const avg = Number(row?.average_price);
+  if (row?._isTotal) return row?.average_price ?? null;
+  if (Number(row?.quantity) !== 0) return row?.average_price ?? null;
+  if (avg > 0) return avg;
+  return closedEntryAvg(row)?.avg ?? null;
 }

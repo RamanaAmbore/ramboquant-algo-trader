@@ -991,7 +991,9 @@ export function mkExpPnlCol(getExpPnlForRow, { RA = /** @type {string} */ ('ag-r
       if (p.data?._isTotal) return p.data.exp_pnl ?? null;
       // Non-derivative rows (holdings, equity positions) have no expiry
       // exposure — hide rather than show "—".
-      if (!p.data?.qty_pos) return null;
+      // A CLOSED position row (qty 0, src.p) keeps its realised amount here —
+      // NavStrip / Legs already include it, so the grid and its TOTAL must too.
+      if (!p.data?.qty_pos && !p.data?.src?.p) return null;
       return getExpPnlForRow(p.data)?.exp_pnl ?? null;
     },
     cellClass: p => `${raStr} ${dirCls(p.value)} mp-pnl-cell`,
