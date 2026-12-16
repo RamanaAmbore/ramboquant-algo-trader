@@ -2248,28 +2248,9 @@ async def _daily_content_refresh_cycle() -> None:
 
     while True:
         quota_blocked = _daily_content_quota_blocked_today()
-        market_done = not await _market_needs_refresh_today()
-        if not market_done and not quota_blocked:
-            market_done = await _perform_market_refresh_once()
-            if not market_done:
-                quota_blocked = await _daily_content_note_quota_failure()
-
-        from backend.api.routes.news import _news_needs_reset_today
-        # Give-up point (quota-blocked, or past the 08:00 IST window): publish
-        # the deterministic digest so the page never silently serves an
-        # old report. NEVER earlier - a digest row makes today "done" and
-        # would end the AI retries of a transient failure.
-        give_up_now = quota_blocked or timestamp_indian().hour >= 8
-        if not market_done and give_up_now:
-            market_done = await _publish_market_digest()
-        digest_only = False
-        if market_done:
-            _, by = await _market_row_today_info()
-            digest_only = by == "digest"
-
-        news_done = not await _news_needs_reset_today()
-        if not news_done:
-            news_done = await _perform_news_refresh_once()
+        market_done, quota_blocked = await _dc_market_step(quota_blocked)
+        digest_only = await _dc_market_digest_only(market_done)
+        news_done = await _dc_news_step()
 
         # The outlook needs a real AI market report: a digest-only day must
         # not feed digest text into an "AI analysis". (Documented gate.)
@@ -2279,31 +2260,73 @@ async def _daily_content_refresh_cycle() -> None:
         if not outlook_done and ai_market_done and news_done and not quota_blocked:
             quota_blocked = await _daily_content_note_quota_failure()
 
-        try:
-            from backend.api.routes.news import _perform_news_retention_purge_once
-            await _perform_news_retention_purge_once()
-        except Exception as e:
-            logger.error(f"[DAILY-CONTENT] news retention purge step failed: {e}")
+        await _dc_retention_purge_step()
 
         if market_done and news_done and outlook_done:
             logger.info("[DAILY-CONTENT] cycle complete for today")
             return
 
-        now_ist = timestamp_indian()
-        if quota_blocked or now_ist.hour >= 8:
-            logger.warning(
-                f"[DAILY-CONTENT] give-up ({'quota exhausted' if quota_blocked else 'after 08:00 IST'}) — "
-                f"market_done={market_done} news_done={news_done} "
-                f"outlook_done={outlook_done} digest_only={digest_only}"
-            )
-            try:
-                await _daily_content_giveup_alert(
-                    market_done and not digest_only, news_done, outlook_done,
-                    **({"market_digest": True} if digest_only else {}))
-            except Exception as e:
-                logger.error(f"[DAILY-CONTENT] give-up alert failed: {e}")
+        if quota_blocked or timestamp_indian().hour >= 8:
+            await _dc_giveup(quota_blocked, market_done, news_done,
+                             outlook_done, digest_only)
             return
         await asyncio.sleep(30 * 60)
+
+
+async def _dc_market_step(quota_blocked: bool) -> tuple[bool, bool]:
+    """Market step of one cycle pass -> (market_done, quota_blocked)."""
+    market_done = not await _market_needs_refresh_today()
+    if not market_done and not quota_blocked:
+        market_done = await _perform_market_refresh_once()
+        if not market_done:
+            quota_blocked = await _daily_content_note_quota_failure()
+    # Give-up point (quota-blocked, or past the 08:00 IST window): publish
+    # the deterministic digest so the page never silently serves an
+    # old report. NEVER earlier - a digest row makes today "done" and
+    # would end the AI retries of a transient failure.
+    give_up_now = quota_blocked or timestamp_indian().hour >= 8
+    if not market_done and give_up_now:
+        market_done = await _publish_market_digest()
+    return market_done, quota_blocked
+
+
+async def _dc_market_digest_only(market_done: bool) -> bool:
+    """True when today's market row is the deterministic digest."""
+    if not market_done:
+        return False
+    _, by = await _market_row_today_info()
+    return by == "digest"
+
+
+async def _dc_news_step() -> bool:
+    from backend.api.routes.news import _news_needs_reset_today
+    news_done = not await _news_needs_reset_today()
+    if not news_done:
+        news_done = await _perform_news_refresh_once()
+    return news_done
+
+
+async def _dc_retention_purge_step() -> None:
+    try:
+        from backend.api.routes.news import _perform_news_retention_purge_once
+        await _perform_news_retention_purge_once()
+    except Exception as e:
+        logger.error(f"[DAILY-CONTENT] news retention purge step failed: {e}")
+
+
+async def _dc_giveup(quota_blocked: bool, market_done: bool, news_done: bool,
+                     outlook_done: bool, digest_only: bool) -> None:
+    logger.warning(
+        f"[DAILY-CONTENT] give-up ({'quota exhausted' if quota_blocked else 'after 08:00 IST'}) — "
+        f"market_done={market_done} news_done={news_done} "
+        f"outlook_done={outlook_done} digest_only={digest_only}"
+    )
+    try:
+        await _daily_content_giveup_alert(
+            market_done and not digest_only, news_done, outlook_done,
+            **({"market_digest": True} if digest_only else {}))
+    except Exception as e:
+        logger.error(f"[DAILY-CONTENT] give-up alert failed: {e}")
 
 
 async def _task_news_keepwarm() -> None:
