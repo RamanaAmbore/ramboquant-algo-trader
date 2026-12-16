@@ -62,8 +62,16 @@ test.describe('about page copy — source-level guards', () => {
     }
   });
 
-  test('landing page: no "founder" wording (unchanged — founder mention lives on /about only)', () => {
-    expect(landingSrc(), 'landing page must not use "founder" wording').not.toMatch(/founder/i);
+  test('landing page: Ramana is never called "founder" (Founder = Haritha Chikile; track record is the Founder\'s)', () => {
+    // The landing trust strip attributes the 22%+ XIRR / 25+ years track record
+    // to the Founder (commit 3d4928afd), so "Founder" wording is intentional on
+    // the landing page. The operator rule is narrower: no line that names
+    // Ramana / Ambore may call him a founder.
+    const lines = landingSrc().split('\n').filter((l) => /Ramana|Ambore/.test(l));
+    for (const line of lines) {
+      expect(line, `"founder" must not appear near a Ramana mention: "${line.trim()}"`)
+        .not.toMatch(/founder/i);
+    }
   });
 
   test('about + landing: no personal "active investing"/"hands-on trading" framing', () => {
@@ -154,7 +162,6 @@ test.describe('about page copy — rendered page', () => {
     page.on('pageerror', (err) => consoleErrors.push(`UNCAUGHT: ${err.message}`));
 
     await page.goto('/about', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
 
     await expect(page.getByText('algorithmically driven investment program', { exact: false })).toBeVisible();
     await expect(page.getByText('Platform Architect & Quantitative Developer', { exact: false }).first()).toBeVisible();
@@ -171,7 +178,7 @@ test.describe('about page copy — rendered page', () => {
 
   test('rendered page: Haritha Chikile (Founder) section is first, Ramana Ambore (Architect) section second, each appears once', async ({ page }) => {
     await page.goto('/about', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
+    await expect(page.locator('.prose-section-label', { hasText: 'Founder' })).toBeVisible();
 
     // No leftover standalone profile-block band.
     await expect(page.locator('.principal-block')).toHaveCount(0);
@@ -195,10 +202,9 @@ test.describe('about page copy — rendered page', () => {
     expect(chipBox.y, 'GitHub chip must render below the Architect section label').toBeGreaterThan(architectBox.y);
   });
 
-  test('landing page trust-strip no longer reads "Founder credentials"', async ({ page }) => {
+  test('landing page trust-strip labels the credentials cell "Architect\'s credentials", not "Founder credentials"', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
+    await expect(page.locator('.trust-lbl', { hasText: "Architect's credentials" })).toBeVisible();
     await expect(page.getByText('Founder credentials')).toHaveCount(0);
-    await expect(page.getByText('Principal credentials')).toBeVisible();
   });
 });
