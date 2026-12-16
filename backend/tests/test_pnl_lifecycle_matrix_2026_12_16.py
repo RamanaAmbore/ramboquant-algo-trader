@@ -63,6 +63,22 @@ class _Ledger:
     """Independent FIFO truth. `side` +1 long book / -1 short book (mirrors the
     fills); `oq` = signed overnight qty (0 for a new position)."""
 
+    @staticmethod
+    def _consume(lots, rem, px):
+        """Match one fill against opposite-side lots FIFO; return (realised_day, realised_life, leftover)."""
+        rd = rl = 0.0
+        while rem and lots and lots[0][0] * rem < 0:
+            lot = lots[0]
+            held = 1 if lot[0] > 0 else -1
+            n = min(abs(rem), abs(lot[0]))
+            rd += held * n * (px - lot[1])
+            rl += held * n * (px - lot[2])
+            lot[0] -= held * n
+            rem += held * n
+            if lot[0] == 0:
+                lots.pop(0)
+        return rd, rl, rem
+
     def __init__(self, oq, fills):
         self.oq, self.fills = oq, fills
         lots = []                                   # [signed_qty, day_ref, life_ref, origin]
@@ -70,17 +86,9 @@ class _Ledger:
             lots.append([oq, PC, A0, "c"])
         rd = rl = 0.0
         for sgn, q, px in fills:
-            rem = sgn * q
-            while rem and lots and lots[0][0] * rem < 0:
-                lot = lots[0]
-                held = 1 if lot[0] > 0 else -1
-                n = min(abs(rem), abs(lot[0]))
-                rd += held * n * (px - lot[1])
-                rl += held * n * (px - lot[2])
-                lot[0] -= held * n
-                rem += held * n
-                if lot[0] == 0:
-                    lots.pop(0)
+            d, l, rem = self._consume(lots, sgn * q, px)
+            rd += d
+            rl += l
             if rem:
                 lots.append([rem, px, px, "t"])
         self.lots = lots
@@ -91,6 +99,9 @@ class _Ledger:
         self.day = rd + self.unreal_day
         self.life = rl + self.unreal_life
         self.psp = oq * (PC - A0) if oq else None
+        self._totals(fills)
+
+    def _totals(self, fills):
         self.bq = sum(q for s, q, _ in fills if s > 0)
         self.sq = sum(q for s, q, _ in fills if s < 0)
         self.bv = sum(q * p for s, q, p in fills if s > 0)
