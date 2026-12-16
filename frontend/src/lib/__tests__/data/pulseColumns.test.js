@@ -743,7 +743,7 @@ describe('mergePositionRows — model_day_pnl summation (2026-12)', () => {
     expect(row.model_day_pnl).toBe(350);
   });
 
-  it('a leg with no model_day_pnl at all does not poison the sum — only the finite legs contribute', () => {
+  it('an OPEN F&O leg with no model_day_pnl leaves the merged row undefined (never a partial sum shown as the whole)', () => {
     const byKey = {};
     const ctx = _ctx();
     const legA = {
@@ -761,10 +761,10 @@ describe('mergePositionRows — model_day_pnl summation (2026-12)', () => {
     };
     mergePositionRows(byKey, [legA, legB], true, {}, ctx);
     const row = Object.values(byKey)[0];
-    expect(row.model_day_pnl).toBe(100);
+    expect(row.model_day_pnl).toBeUndefined();
   });
 
-  it('a non-finite model_day_pnl on one leg (NaN, Infinity, or a non-number type) is skipped and never poisons the other legs\' sum', () => {
+  it('a non-finite model_day_pnl on an open leg (NaN, Infinity, or a non-number type) makes the merged row undefined — never poisons the sum', () => {
     const byKey = {};
     const ctx = _ctx();
     const legA = {
@@ -792,7 +792,24 @@ describe('mergePositionRows — model_day_pnl summation (2026-12)', () => {
     // Only legA's finite 100 should have contributed — NaN, the string
     // '200', and Infinity are each individually non-finite-number-typed
     // and must be excluded from the running sum, not added or coerced.
-    expect(row.model_day_pnl).toBe(100);
+    expect(row.model_day_pnl).toBeUndefined();
+  });
+
+  it('a FLAT leg without a value does not block the open leg\'s model value (closed legs carry their own realised value)', () => {
+    const byKey = {};
+    const ctx = _ctx();
+    const open = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 25, average_price: 100,
+      product: 'NRML', model_day_pnl: 100, model_day_pnl_basis: 'model',
+    };
+    const closed = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 0, average_price: 0,
+      product: 'MIS', model_day_pnl: 40, model_day_pnl_basis: 'realised',
+    };
+    mergePositionRows(byKey, [open, closed], true, {}, ctx);
+    expect(Object.values(byKey)[0].model_day_pnl).toBe(140);
   });
 
   it('stays undefined (never a fabricated 0) when no contributing leg resolves a finite model_day_pnl', () => {

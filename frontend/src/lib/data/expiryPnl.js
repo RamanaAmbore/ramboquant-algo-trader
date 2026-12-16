@@ -274,6 +274,9 @@ export function buildPositionRowFromBroker(p, source) {
     // silently fell back to actual Day P&L. null (never fabricated) when
     // the backend could not resolve it.
     model_day_pnl: (typeof p?.model_day_pnl === 'number' && Number.isFinite(p.model_day_pnl)) ? p.model_day_pnl : null,
+    // model_day_pnl_basis (2026-12-16) — what that value is made of:
+    // "model" | "linear" | "realised" | "settled" (PositionRow docstring).
+    model_day_pnl_basis: p?.model_day_pnl_basis != null ? String(p.model_day_pnl_basis) : null,
     // Poll-time underlying spot, stamped by the backend's option-Greeks
     // enrichment pass (_enrich_position_greeks, positions.py) on BOTH the
     // live-fetch and closed-hours-snapshot paths — 0.0 default when unset
@@ -524,6 +527,37 @@ function _intradayEntryExit(dbq, dsq, dbv, dsv) {
 }
 
 export function splitClosedReopened(p) {
+  return _stampModelOnPieces(p, _splitClosedReopenedRaw(p));
+}
+
+/**
+ * Apportion the row's `model_day_pnl` across its split pieces (2026-12-16).
+ * `splitClosedReopened` spreads `...p` into BOTH pieces, so each used to
+ * carry the WHOLE row's model value — the Legs grid and the Payoff overlay's
+ * Day Mdl P&L then counted every partial-close row twice. Now the pieces sum
+ * to the row: the closed piece carries its own closed Day P&L (final, basis
+ * "realised"), the open piece carries the row's model value minus that
+ * (`null` when the row had no model value, never a guess).
+ *
+ * @param {any} p       the unsplit row
+ * @param {any[]} pieces `_splitClosedReopenedRaw` output
+ * @returns {any[]}
+ */
+function _stampModelOnPieces(p, pieces) {
+  if (pieces.length !== 2 || pieces[0] === p) return pieces;
+  const rowModel = (typeof p?.model_day_pnl === 'number' && Number.isFinite(p.model_day_pnl))
+    ? p.model_day_pnl : null;
+  const closedRow = pieces.find(x => x._splitTag === 'closed');
+  const openRow   = pieces.find(x => x._splitTag === 'open');
+  if (!closedRow || !openRow) return pieces;
+  const closedDay = baseDayPnlForPosition(closedRow);
+  closedRow.model_day_pnl = closedDay;
+  closedRow.model_day_pnl_basis = 'realised';
+  openRow.model_day_pnl = rowModel != null ? rowModel - closedDay : null;
+  return pieces;
+}
+
+function _splitClosedReopenedRaw(p) {
   const oq  = Number(p.overnight_quantity || 0);
   const dbq = Number(p.day_buy_quantity   || 0);
   const dsq = Number(p.day_sell_quantity  || 0);

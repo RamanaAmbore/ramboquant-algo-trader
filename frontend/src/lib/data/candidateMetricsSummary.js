@@ -25,7 +25,7 @@
  */
 
 /**
- * @typedef {{ dayPnl: number, prevMvAbs: number, costBasisAbs: number, model: number|null }} CandidateMetricsRow
+ * @typedef {{ dayPnl: number, prevMvAbs: number, costBasisAbs: number, model: number|null, openFno?: boolean }} CandidateMetricsRow
  */
 
 /**
@@ -53,6 +53,8 @@ export function summarizeEnabledCandidates(candidates, opts) {
       prevMvAbs:    Math.abs(prevClose * qty),
       costBasisAbs: Math.abs(avgCost * qty),
       model:        modelDayPnlFor(c),
+      // An OPEN F&O leg (opt/fut, qty != 0) — see sumEnabledModelDayPnl.
+      openFno:      (c?.kind === 'opt' || c?.kind === 'fut') && qty !== 0,
     });
   }
   return out;
@@ -102,6 +104,10 @@ export function sumEnabledModelDayPnl(rows, fallback) {
   for (const r of rows) {
     const v = r.model;
     if (typeof v === 'number' && Number.isFinite(v)) s = (s ?? 0) + v;
+    // 2026-12-16: an enabled OPEN F&O leg with no model value makes the
+    // total unknowable — hide it (null) rather than show a partial sum
+    // under the "Day Mdl P&L" label.
+    else if (r.openFno) return null;
   }
   return s;
 }

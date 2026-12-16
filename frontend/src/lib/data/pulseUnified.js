@@ -36,7 +36,7 @@ import { draftEntryToPositionRow } from './draftRowMerge.js';
 // file's own holdings Day P&L formula against the SAME one
 // portfolioStore.svelte.js's `_holdTier2` uses, so the two can never
 // diverge again — see that function's own doc for the prior divergence.
-import { holdingDayPnl } from './nav.js';
+import { holdingDayPnl, modelDayPnlIsGap } from './nav.js';
 
 // ── Shared constants ─────────────────────────────────────────────────────────
 
@@ -586,8 +586,15 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // F&O-scoped actual-P&L fallback (that fallback is for the NavStrip
     // P:2 TOTAL aggregate only; applying it here, per leg, would misrepresent
     // an unresolved leg's own actual Market P&L as a resolved Model P&L).
-    if (typeof r.model_day_pnl === 'number' && Number.isFinite(r.model_day_pnl)) {
+    // 2026-12-16: a merged multi-product row with an OPEN F&O leg that has no
+    // model value stays undefined (rendered "—") instead of showing the other
+    // leg's value as if it were the whole row's Model P&L.
+    if (modelDayPnlIsGap(r)) {
+      row._modelGap = true;
+      row.model_day_pnl = undefined;
+    } else if (!row._modelGap && typeof r.model_day_pnl === 'number' && Number.isFinite(r.model_day_pnl)) {
       row.model_day_pnl = (row.model_day_pnl ?? 0) + r.model_day_pnl;
+      if (r.model_day_pnl_basis != null) row.model_day_pnl_basis = r.model_day_pnl_basis;
     }
     // A composite-keyed lot-split piece is always single-account by
     // construction (account is baked into lookupKey), so the fields above

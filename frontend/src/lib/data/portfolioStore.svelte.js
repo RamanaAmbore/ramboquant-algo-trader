@@ -19,7 +19,7 @@ import { browser } from '$app/environment';
 import { untrack } from 'svelte';
 import { symbolTickCount, getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
 import { positionsStore, pulseHoldingsStore, fundsStore } from '$lib/data/marketDataStores.svelte.js';
-import { baseDayPnlForPosition, dayChangePct, positionUnrealizedOnly, sumModelDayPnl, positionPrevMv, holdingDayPnl, holdingPrevMv, positionsLifetimePnlByAccount, resolveExpPnlTotal } from '$lib/data/nav.js';
+import { baseDayPnlForPosition, dayChangePct, positionUnrealizedOnly, sumModelDayPnl, modelDayPnlHasGap, positionPrevMv, holdingDayPnl, holdingPrevMv, positionsLifetimePnlByAccount, resolveExpPnlTotal } from '$lib/data/nav.js';
 import { debugLog } from '$lib/debug/debugLog.js';
 import { getUnderlyingSpot } from '$lib/data/underlyingSpotStore.svelte.js';
 import { resolveExpiryAnchor, legExtrinsicDisplay, positionExpPnl, positionExpPnlPieces, isExpiredHeldContract, expiredPositionExpPnl, expiredPositionExpPnlPieces } from '$lib/data/expiryPnl.js';
@@ -1236,6 +1236,17 @@ const _modelDayPnl = $derived.by(() => {
   _lastModelDayPnl = result;
   return result;
 });
+// True when the Model P&L above contains an actual-Day-P&L stand-in for an
+// OPEN F&O leg the backend could not price (2026-12-16: marked, never
+// silent). Flat/closed legs are NOT a gap — they carry their own realised
+// value (`model_day_pnl_basis === 'realised'`).
+let _lastModelDayPnlGap = false;
+const _modelDayPnlGap = $derived.by(() => {
+  const posRows = positionsStore.value;
+  if (!posRows) return _lastModelDayPnlGap;
+  _lastModelDayPnlGap = modelDayPnlHasGap(posRows);
+  return _lastModelDayPnlGap;
+});
 
 /**
  * Pre-computed cross-page portfolio aggregates.
@@ -1332,4 +1343,6 @@ export const portfolioAggregates = {
    *  from "Adjusted Market Change" 2026-12-02; relabeled from
    *  "Theoretical Day P&L" 2026-12-03). */
   get modelDayPnl(){ return _modelDayPnl; },
+  /** true when `modelDayPnl` includes an open unresolved F&O leg's actual Day P&L (render a `*`). */
+  get modelDayPnlGap(){ return _modelDayPnlGap; },
 };

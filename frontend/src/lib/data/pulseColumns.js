@@ -55,6 +55,21 @@ function _flashTier(absPct) {
  * @param {number} absPct
  * @returns {string}
  */
+/**
+ * Cell tooltip for the Model P&L column (2026-12-16): what the value is made of.
+ * @param {string|null|undefined} basis `PositionRow.model_day_pnl_basis`
+ * @param {any} value the cell value
+ * @returns {string|undefined}
+ */
+export function modelBasisTooltip(basis, value) {
+  if (value == null) return 'No model value yet — shown as — (never substituted with the actual Day P&L).';
+  if (basis === 'realised') return 'Closed leg — realised Day P&L is final, not model-derived.';
+  if (basis === 'linear')   return 'Future — no volatility term, so model equals market.';
+  if (basis === 'settled')  return 'Expired contract — settled Day P&L is final.';
+  if (basis === 'model')    return 'Actual Day P&L plus the model-vs-market correction on the still-open quantity.';
+  return undefined;
+}
+
 export function _tcFlashClass(dir, absPct) {
   const t = _flashTier(absPct);
   return `ltp-tc-flash-${dir}${t ? '-' + t : ''}`;
@@ -773,6 +788,9 @@ export function mkRightColDefs({
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'model_day_pnl'),
       valueFormatter: (p) => (p.data?._isTotal) ? '' : (p.value == null ? '—' : aggFmtGrid(p)),
+      // 2026-12-16: say what the figure is made of, so a closed leg's realised
+      // amount or a future's linear value is never mistaken for a repriced one.
+      tooltipValueGetter: (p) => modelBasisTooltip(p.data?.model_day_pnl_basis, p.value),
       headerTooltip: 'Model-derived (mark-to-model) Day P&L — frozen-vol Black-Scholes/Black-76 reprice since this morning\'s baseline. Options and futures only.' },
     { field: 'pnl', headerName: 'P&L', width: 58, minWidth: 45, maxWidth: 72,
       type: 'numericColumn', headerClass: numericHdr,

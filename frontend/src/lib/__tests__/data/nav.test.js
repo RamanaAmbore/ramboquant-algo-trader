@@ -9,6 +9,8 @@ import {
   sumModelDayPnl,
   modelDayPnlContribution,
   modelDayPnlStrict,
+  modelDayPnlIsGap,
+  modelDayPnlHasGap,
   navTotalRow,
   positionsPnlFiltered,
   dayChangePct,
@@ -402,94 +404,89 @@ describe('sumModelDayPnl', () => {
     expect(sumModelDayPnl(rows)).toBe(250);
   });
 
-  // ── 2026-12-03 operator decision: F&O-scoped actual-Day-P&L fallback ──
+  // ── 2026-12-16 lifecycle audit: marked fallback for OPEN unresolved legs only ──
 
-  it('(a) an F&O row with null model_day_pnl falls back to its own actual Day P&L (baseDayPnlForPosition)', () => {
+  it('(a) an OPEN F&O row with null model_day_pnl stands in at its actual Day P&L AND is flagged as a gap', () => {
     const gappedLeg = {
-      tradingsymbol: 'NIFTY25DEC25000CE',
-      model_day_pnl: null,           // no model baseline yet (opened today)
-      realised: 0, unrealised: 1800, // baseDayPnlForPosition(gappedLeg) === 1800 (prev_settlement_pnl absent -> base 0)
+      tradingsymbol: 'NIFTY25DEC25000CE', quantity: -50,
+      model_day_pnl: null,           // backend could not price it (no spot / no baseline)
+      realised: 0, unrealised: 1800,
     };
     expect(modelDayPnlContribution(gappedLeg)).toBe(baseDayPnlForPosition(gappedLeg));
     expect(modelDayPnlContribution(gappedLeg)).toBe(1800);
     expect(sumModelDayPnl([gappedLeg])).toBe(1800);
+    expect(modelDayPnlIsGap(gappedLeg)).toBe(true);
+    expect(modelDayPnlHasGap([gappedLeg])).toBe(true);
   });
 
-  it('(a) the fallback value is the IDENTICAL baseDayPnlForPosition figure, including a non-zero base_pnl', () => {
+  it('(a) the stand-in is the IDENTICAL baseDayPnlForPosition figure, including a non-zero base_pnl', () => {
     const leg = {
-      tradingsymbol: 'BANKNIFTY25DEC50000PE',
+      tradingsymbol: 'BANKNIFTY25DEC50000PE', quantity: 25,
       model_day_pnl: undefined,       // field missing entirely (legacy cache)
       realised: 500, unrealised: -300,
       prev_settlement_pnl: 1000,
     };
-    // currentTotalProfit = 500 + -300 = 200; day P&L = 200 - 1000 = -800
     expect(baseDayPnlForPosition(leg)).toBe(-800);
     expect(modelDayPnlContribution(leg)).toBe(-800);
   });
 
-  it('(b) a non-F&O (equity) row with no model_day_pnl has no fallback — contributes nothing, excluded from the sum', () => {
-    // Equity has no model concept at all (this pill is F&O-only), so even
-    // though a real actual Day P&L IS resolvable for this row, it must NOT
-    // be pulled in — only an F&O row gets the fallback. Decided per the
-    // operator's framing ("SKIPS any F&O leg...") and the pill's own
-    // tooltip ("F&O-only ... Blind to equity P&L").
+  it('a FLAT (closed) F&O row never falls back to its actual Day P&L — its own backend value counts, or nothing', () => {
+    const closedNoValue = {
+      tradingsymbol: 'CRUDEOIL25DECFUT', quantity: 0, model_day_pnl: null,
+      realised: -400, unrealised: 0,
+    };
+    // 2026-12-16: this used to substitute -400 and made Model P&L == Market P&L.
+    expect(modelDayPnlContribution(closedNoValue)).toBeNull();
+    expect(modelDayPnlIsGap(closedNoValue)).toBe(false);
+    const closedWithRealised = { ...closedNoValue, model_day_pnl: -400, model_day_pnl_basis: 'realised' };
+    expect(modelDayPnlContribution(closedWithRealised)).toBe(-400);
+    expect(modelDayPnlHasGap([closedWithRealised])).toBe(false);
+  });
+
+  it('a baseline_stale open F&O leg is a gap and contributes nothing (its actual Day P&L is itself a substitute)', () => {
+    const stale = {
+      tradingsymbol: 'NIFTY25DEC25000CE', quantity: -50, model_day_pnl: null,
+      pnl: 9000, baseline_stale: true,
+    };
+    expect(modelDayPnlContribution(stale)).toBeNull();
+    expect(modelDayPnlIsGap(stale)).toBe(true);
+    expect(sumModelDayPnl([stale])).toBeNull();
+  });
+
+  it('(b) a non-F&O (equity) row with no model_day_pnl has no fallback and is not a gap', () => {
     const equityRow = {
-      tradingsymbol: 'RELIANCE', exchange: 'NSE',
+      tradingsymbol: 'RELIANCE', exchange: 'NSE', quantity: 10,
       model_day_pnl: null,
       realised: 0, unrealised: 5000, prev_settlement_pnl: 1000,
     };
     expect(modelDayPnlContribution(equityRow)).toBeNull();
     expect(sumModelDayPnl([equityRow])).toBeNull();
+    expect(modelDayPnlIsGap(equityRow)).toBe(false);
   });
 
-  it('(c) a row WITH a real model_day_pnl still uses that model value, unaffected by the fallback (regression guard)', () => {
+  it('(c) a row WITH a real model_day_pnl uses that model value, unaffected by any fallback (regression guard)', () => {
     const row = {
-      tradingsymbol: 'NIFTY25DEC25000CE',
+      tradingsymbol: 'NIFTY25DEC25000CE', quantity: -50,
       model_day_pnl: 777,
-      realised: 0, unrealised: 999999, // would give a wildly different actual day P&L if (wrongly) used
+      realised: 0, unrealised: 999999,
       prev_settlement_pnl: 0,
     };
     expect(modelDayPnlContribution(row)).toBe(777);
     expect(sumModelDayPnl([row])).toBe(777);
+    expect(modelDayPnlIsGap(row)).toBe(false);
   });
 
-  it('(d) a mixed-row fixture: the aggregate now sums closer to (and here exactly matches, since every F&O leg falls back) P:1\'s own per-row actual Day P&L total, while the equity leg stays excluded', () => {
-    // realised+unrealised chosen so this leg's own ACTUAL day P&L (500)
-    // happens to equal its model value — isolates the remaining P1/P2 gap
-    // to exactly the excluded equity leg's contribution (asserted below).
-    const resolvedFo = { tradingsymbol: 'NIFTY25DEC25000CE', model_day_pnl: 500, realised: 0, unrealised: 500 };
-    const gappedFoOpenedToday = {
-      tradingsymbol: 'BANKNIFTY25DEC50000PE', model_day_pnl: null,
-      realised: 0, unrealised: 1200, // actual day P&L = 1200
-    };
-    const gappedFoClosedToday = {
-      tradingsymbol: 'CRUDEOIL25DECFUT', model_day_pnl: null,
-      realised: -400, unrealised: 0, // actual day P&L = -400
-    };
-    const equityRow = {
-      tradingsymbol: 'TCS', exchange: 'NSE', model_day_pnl: null,
-      realised: 0, unrealised: 9000, // actual Day P&L exists but must NOT contribute to P:2
-    };
-    const rows = [resolvedFo, gappedFoOpenedToday, gappedFoClosedToday, equityRow];
-
-    // P:1 (slot 1, NavStrip "Day Market P&L") sums EVERY row's actual Day
-    // P&L, including equity — this is the exact per-row formula
-    // portfolioStore.svelte.js's `_posTier2` applies for P:1.
-    const p1Total = rows.reduce((s, r) => s + baseDayPnlForPosition(r), 0); // 500+1200-400+9000 = 10300
-
-    // P:2 (this aggregate) sums: model value where resolved, else the F&O
-    // fallback, excluding the equity row entirely.
-    const p2Total = sumModelDayPnl(rows); // 500 + 1200 - 400 = 1300
-
-    expect(p2Total).toBe(500 + 1200 - 400);
-    // P:2 is closer to P:1 than the OLD skip-only behaviour would have
-    // been (which would have summed only `resolvedFo` -> 500, a gap of
-    // 9800 against P:1's 10300) — the fallback narrows that gap down to
-    // just the excluded equity leg's own actual contribution (9000),
-    // which is the one gap this fix deliberately leaves in place.
-    const oldSkipOnlyP2 = 500; // pre-fix behaviour: only resolvedFo counted
-    expect(Math.abs(p2Total - p1Total)).toBeLessThan(Math.abs(oldSkipOnlyP2 - p1Total));
-    expect(p1Total - p2Total).toBe(equityRow.unrealised); // the only remaining gap is the excluded equity leg
+  it('(d) mixed lifecycle book: resolved option + open unresolved option + closed leg (realised) + equity', () => {
+    const resolvedFo = { tradingsymbol: 'NIFTY25DEC25000CE', quantity: -50, model_day_pnl: 480, realised: 0, unrealised: 500 };
+    const openUnresolved = { tradingsymbol: 'BANKNIFTY25DEC50000PE', quantity: -25, model_day_pnl: null, realised: 0, unrealised: 1200 };
+    const closedRealised = { tradingsymbol: 'CRUDEOIL25DECFUT', quantity: 0, model_day_pnl: -400, model_day_pnl_basis: 'realised', realised: -400, unrealised: 0 };
+    const equityRow = { tradingsymbol: 'TCS', exchange: 'NSE', quantity: 5, model_day_pnl: null, realised: 0, unrealised: 9000 };
+    const rows = [resolvedFo, openUnresolved, closedRealised, equityRow];
+    expect(sumModelDayPnl(rows)).toBe(480 + 1200 - 400);
+    expect(modelDayPnlHasGap(rows)).toBe(true);
+    // without the open unresolved leg the total is a pure model figure — no marker
+    expect(modelDayPnlHasGap([resolvedFo, closedRealised, equityRow])).toBe(false);
+    expect(sumModelDayPnl([resolvedFo, closedRealised, equityRow])).toBe(80);
   });
 });
 
@@ -1062,7 +1059,7 @@ describe('modelDayPnlStrict', () => {
   it('returns finite model_day_pnl, null otherwise, no fallback', () => {
     expect(modelDayPnlStrict({ model_day_pnl: 12.5 })).toBe(12.5);
     expect(modelDayPnlStrict({ model_day_pnl: 0 })).toBe(0);
-    const gapped = { tradingsymbol: 'NIFTY26DEC24000CE', model_day_pnl: null, pnl: 500, baseline_stale: true };
+    const gapped = { tradingsymbol: 'NIFTY26DEC24000CE', quantity: -50, model_day_pnl: null, pnl: 500 };
     expect(modelDayPnlStrict(gapped)).toBeNull();
     expect(modelDayPnlContribution(gapped)).not.toBeNull();
     expect(modelDayPnlStrict({ model_day_pnl: NaN })).toBeNull();

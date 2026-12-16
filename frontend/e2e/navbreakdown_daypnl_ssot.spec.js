@@ -265,7 +265,7 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
     // 2026-12-14 fix: this import line also gained `resolveExpiryPnlForAccount`
     // (the Expiry P&L fallback-marker helper) alongside modelDayPnlContribution —
     // match the combined import rather than the exact pre-2026-12-14 single-name form.
-    expect(source).toMatch(/import \{ modelDayPnlContribution, resolveExpiryPnlForAccount \} from '\$lib\/data\/nav\.js';/);
+    expect(source).toMatch(/import \{ modelDayPnlContribution, modelDayPnlHasGap, resolveExpiryPnlForAccount \} from '\$lib\/data\/nav\.js';/);
     const pByAcctStart = source.indexOf('const _pByAcct');
     const pByAcctEnd = source.indexOf('});', pByAcctStart);
     const pByAcctBlock = source.slice(pByAcctStart, pByAcctEnd);

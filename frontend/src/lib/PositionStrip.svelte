@@ -564,6 +564,9 @@
   // pure-equity book) — renders '—', never a fabricated 0 (same rule as
   // the other null-until-first-poll values on this strip).
   const _modelDayPnl = $derived(portfolioAggregates.modelDayPnl);
+  // 2026-12-16: an OPEN F&O leg with no model value is summed at its actual
+  // Day P&L — marked with a trailing `*`, never silent.
+  const _modelDayPnlGap = $derived(portfolioAggregates.modelDayPnlGap);
   // Holdings day P&L SSOT: holdingsDayPnlStore is the module-level singleton
   // that aggregates at 4 Hz via symbolTickCount throttle, mirroring the
   // positionsDayPnlStore pattern. Replaces the former inline _liveHoldingsToday
@@ -894,10 +897,13 @@
          landed this session, or a real poll landed and zero rows had a
          resolvable value (e.g. the book holds no F&O underlying). --><span class={'ps-agg-v ps-model ' + (_modelDayPnl > 0 ? 'ps-pos' : _modelDayPnl < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('Pt')}
       style="cursor:pointer" role="button" tabindex="0"
-      title="Model P&L — model-derived, F&O only"
+      title={_modelDayPnlGap
+        ? 'Model P&L — F&O only. * = at least one open leg has no model value yet; its actual Day P&L is included instead. Closed legs count at their realised P&L.'
+        : 'Model P&L — model-derived, F&O only. Closed legs count at their realised P&L.'}
+      data-model-gap={_modelDayPnlGap ? '1' : '0'}
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
-      >{fmtMoney(_modelDayPnl)}</span
+      >{fmtMoney(_modelDayPnl)}{_modelDayPnl != null && _modelDayPnlGap ? '*' : ''}</span
     ><span class="ps-agg-sep">|</span
     ><span class={'ps-agg-v ' + (_livePositionsPnl > 0 ? 'ps-pos' : _livePositionsPnl < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('P')}
       style="cursor:pointer" role="button" tabindex="0"

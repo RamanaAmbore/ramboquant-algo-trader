@@ -48,7 +48,7 @@
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { connStatus } from '$lib/stores';
   import { POPUP_LABELS, P_CAPTION_BASE } from '$lib/data/pSlotLabels.js';
-  import { modelDayPnlContribution, resolveExpiryPnlForAccount } from '$lib/data/nav.js';
+  import { modelDayPnlContribution, modelDayPnlHasGap, resolveExpiryPnlForAccount } from '$lib/data/nav.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isOptionSymbol } from '$lib/data/derivativesMath.js';
   import { liveCashOf, fundsRowUtilPct } from '$lib/data/fundsAggregate.js';
@@ -282,7 +282,8 @@
       // resolved model baseline yet. Reading that field directly here
       // would silently diverge the popup from the pill it's meant to explain.
       const modelDayPnl = _sumResolved(rows.map(p => modelDayPnlContribution(p)));
-      return { account: acct, dayPnl, lifetimePnl, expiryPnl, expiryIsFallback, modelDayPnl };
+      const modelDayPnlGap = modelDayPnlHasGap(rows);
+      return { account: acct, dayPnl, lifetimePnl, expiryPnl, expiryIsFallback, modelDayPnl, modelDayPnlGap };
     });
   });
 
@@ -304,6 +305,8 @@
     // grid's trailing `*` marker applies to the TOTAL row too.
     expiryIsFallback: _pByAcct.some(r => r.expiryIsFallback),
     modelDayPnl: _sumResolved(_pByAcct.map(r => r.modelDayPnl)),
+    // 2026-12-16: any open unresolved F&O leg stood in at its actual Day P&L.
+    modelDayPnlGap: _pByAcct.some(r => r.modelDayPnlGap),
   }));
 
   // ── M slot — per-account Avail Margin + Used Margin + Total Margin +
@@ -521,7 +524,12 @@
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
     { field: 'model', headerName: POPUP_LABELS.model, minWidth: 72, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
-      cellClass: _pnlLossRed, valueFormatter: agAggFmt },
+      cellClass: _pnlLossRed,
+      valueFormatter: (p) => {
+        const txt = agAggFmt(p);
+        return (txt !== '—' && p.data?.modelGap) ? `${txt}*` : txt;
+      },
+      headerTooltip: 'Model P&L — F&O only. Closed legs count at their realised P&L. A trailing * marks an account with an open leg that has no model value yet (its actual Day P&L is included instead).' },
     { field: 'lifetime', headerName: 'P&L',         minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
@@ -634,12 +642,12 @@
     if (!_pGrid) return;
     _pGrid.setGridOption('rowData', _pByAcct.map(r => ({
       account: r.account, day_pnl: r.dayPnl, lifetime: r.lifetimePnl, expiry: r.expiryPnl,
-      model: r.modelDayPnl, expiryIsFallback: r.expiryIsFallback,
+      model: r.modelDayPnl, modelGap: r.modelDayPnlGap, expiryIsFallback: r.expiryIsFallback,
     })));
     _pGrid.setGridOption('pinnedBottomRowData', [{
       account: 'TOTAL', day_pnl: _pTotal.dayPnl,
       lifetime: _pTotal.lifetimePnl, expiry: _pTotal.expiryPnl,
-      model: _pTotal.modelDayPnl, expiryIsFallback: _pTotal.expiryIsFallback,
+      model: _pTotal.modelDayPnl, modelGap: _pTotal.modelDayPnlGap, expiryIsFallback: _pTotal.expiryIsFallback,
     }]);
   });
   $effect(() => {
@@ -705,9 +713,10 @@
       // symbol that isn't present when every account's Expiry P&L is the
       // real projection.
       const base = P_CAPTION_BASE;
-      return _pTotal.expiryIsFallback
-        ? `${base} — * = projection unresolved for that account; raw lifetime P&L shown instead`
-        : base;
+      const notes = [];
+      if (_pTotal.expiryIsFallback) notes.push('* = projection unresolved for that account; raw lifetime P&L shown instead');
+      if (_pTotal.modelDayPnlGap) notes.push('Model P&L * = an open leg has no model value yet; its actual Day P&L is included');
+      return notes.length ? `${base} — ${notes.join('; ')}` : base;
     }
     if (activeSlot === 'M') return 'Available = Total − used margin | Total = used + available | Cash = live deployable cash (buying power)';
     if (activeSlot === 'C') return 'Cash Avail (CA) = live deployable cash | Total = CA + long option premiums';

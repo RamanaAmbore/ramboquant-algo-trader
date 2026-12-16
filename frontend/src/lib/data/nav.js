@@ -204,57 +204,17 @@ export function aggregateDayPnlForPositions(rows) {
 }
 
 /**
- * Per-row contribution to the portfolio-wide model Day P&L aggregate.
- *
- * Returns the row's own `model_day_pnl` (`PositionRow.model_day_pnl`,
- * backend/api/schemas.py) when the backend's frozen-vol reprice resolved a
- * real finite number for it this cycle.
- *
- * Operator decision (2026-12-03): a row missing `model_day_pnl` for a
- * resolvable-in-principle reason — e.g. an F&O leg opened earlier today or
- * closed earlier today, where no `prev_settlement_pnl`/baseline exists yet
- * — is no longer silently dropped from the aggregate. For an F&O leg only
- * (`isFOSymbol`), this falls back to that SAME leg's own ACTUAL market Day
- * P&L via `baseDayPnlForPosition(r)` — the IDENTICAL SSOT formula/value
- * NavStrip P:1 (`positionsDayPnlStore`/`portfolioStore.svelte.js`'s
- * `_posTier2`) already sums for this exact row, never a re-derivation that
- * could drift from it. This makes P:2 "roughly reconcile" with P:1 instead
- * of silently under-reporting with no on-screen indicator — not an exact
- * match, since a row WITH a resolved model value still uses the model
- * figure (which legitimately differs from the actual market move by theta/
- * vega bleed).
- *
- * A non-F&O (equity) row has no model concept at all — slot 2's own
- * tooltip says "F&O only ... Blind to equity P&L" — so it is deliberately
- * NOT given the actual-P&L fallback; it keeps contributing nothing,
- * preserving the existing "pure-equity book renders `—`" contract (see
- * `sumModelDayPnl`'s own doc below). Giving every row a fallback would
- * make slot 2 for an equity-only book equal slot 1 exactly, silently
- * contradicting that tooltip.
- *
- * Returns `null` when the row makes no contribution at all (non-F&O with
- * no resolved model value, or a field missing entirely on an older cache/
- * in-flight deploy).
- *
- * @param {{model_day_pnl?: number|null, tradingsymbol?: string|null, symbol?: string|null, realised?: number|null, unrealised?: number|null, pnl?: number|null, prev_settlement_pnl?: number|null, baseline_stale?: boolean|null}} r
- * @returns {number|null}
- */
-export function modelDayPnlContribution(r) {
-  const v = r?.model_day_pnl;
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  const sym = r?.tradingsymbol || r?.symbol;
-  if (!isFOSymbol(sym)) return null;
-  // baseDayPnlForPosition always returns a finite number (never null/NaN —
-  // every input is `Number(...) || 0`-guarded), so this branch never needs
-  // its own finiteness re-check.
-  return baseDayPnlForPosition(r);
-}
-
-/**
  * Strict per-row model Day P&L: the row's own finite `model_day_pnl`, else
- * `null`. NO `baseDayPnlForPosition` fallback (unlike
- * `modelDayPnlContribution`, which NavStrip P:2 keeps). Use where "model"
- * must be genuinely distinct from the actual market Day P&L (payoff overlay).
+ * `null`. NO fallback. Use where "model" must be genuinely distinct from
+ * the actual market Day P&L (payoff overlay, Pulse Model P&L column).
+ *
+ * What the backend value MEANS (`PositionRow.model_day_pnl_basis`):
+ *   "model"    option leg: ACTUAL Day P&L + (model - market) correction on
+ *              the still-open quantity, each lifecycle portion priced
+ *              against its own baseline (positions.py:_model_price_one_option_candidate)
+ *   "linear"   future: no vol term, model == actual
+ *   "realised" flat (closed) F&O leg: its realised day P&L, final
+ *   "settled"  expired option: settled actual
  *
  * @param {{model_day_pnl?: number|null}|null|undefined} r
  * @returns {number|null}
@@ -264,22 +224,79 @@ export function modelDayPnlStrict(r) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/** @param {any} r @returns {boolean} an OPEN (qty != 0) F&O row */
+function _isOpenFno(r) {
+  const sym = r?.tradingsymbol || r?.symbol;
+  if (!isFOSymbol(sym)) return false;
+  return (Number(r?.quantity ?? r?.qty) || 0) !== 0;
+}
+
 /**
- * Portfolio-wide model Day P&L move — Σ `modelDayPnlContribution(row)`
- * across every row that makes a real contribution (see that function's own
- * doc for the F&O-scoped actual-P&L fallback, 2026-12-03).
+ * True when an OPEN F&O leg has NO resolved model value — the one case where
+ * the portfolio Model P&L is not a pure model figure (see
+ * `modelDayPnlContribution`). A flat leg is never a gap: the backend stamps
+ * its realised day P&L (basis "realised"), which is final.
  *
- * A row missing the field entirely (older cache, in-flight deploy) is
- * treated the same as an explicit null by `modelDayPnlContribution`.
+ * @param {any} r
+ * @returns {boolean}
+ */
+export function modelDayPnlIsGap(r) {
+  return _isOpenFno(r) && modelDayPnlStrict(r) == null;
+}
+
+/**
+ * Per-row contribution to the portfolio-wide model Day P&L aggregate.
  *
+ * 2026-12-16 (amends the 2026-12-03 operator rule): the backend now stamps a
+ * real `model_day_pnl` on EVERY resolvable F&O row — open legs (actual + model
+ * correction), futures (linear), and flat/closed legs (their realised day
+ * P&L). So the old blanket "F&O row without a model value -> its actual Day
+ * P&L" fallback, which made Model P&L equal Market P&L for every closed or
+ * partly closed leg, is gone for flat rows (they carry their own value).
+ *
+ * What remains: an OPEN F&O leg the backend could not price (no underlying
+ * spot yet, no baseline/entry fill, calibration failure). Dropping it would
+ * silently under-report (the original 2026-12-03 concern); using its actual
+ * Day P&L keeps the total reconciled, but it is NEVER silent — callers
+ * surface it through `modelDayPnlHasGap()` (a `*` marker + tooltip). A
+ * `baseline_stale` row has no trustworthy actual Day P&L either, so it
+ * contributes nothing (still counted as a gap).
+ *
+ * Equity rows contribute nothing (this pill is F&O-only), preserving the
+ * "pure-equity book renders `—`" contract.
+ *
+ * @param {any} r
+ * @returns {number|null}
+ */
+export function modelDayPnlContribution(r) {
+  const v = modelDayPnlStrict(r);
+  if (v != null) return v;
+  if (!_isOpenFno(r)) return null;
+  if (isBaselineGap(r)) return null;
+  return baseDayPnlForPosition(r);
+}
+
+/**
+ * True when ANY row of *rows* is an unresolved open F&O leg
+ * (`modelDayPnlIsGap`) — the aggregate then contains an actual-Day-P&L
+ * stand-in (or omits a stale leg) and must be marked, never shown as a pure
+ * model figure.
+ *
+ * @param {Array<any>|null|undefined} rows
+ * @returns {boolean}
+ */
+export function modelDayPnlHasGap(rows) {
+  for (const r of (rows ?? [])) if (modelDayPnlIsGap(r)) return true;
+  return false;
+}
+
+/**
+ * Portfolio-wide model Day P&L move — Σ `modelDayPnlContribution(row)`.
  * Returns `null`, not `0`, when ZERO rows make a contribution — e.g. a
- * pure-equity book, or an empty positions array. That is a confirmed state
- * ("no F&O leg to report"), not a gap, and callers must render it as `—`,
- * never `₹0` (same convention as `sumMarginAvail`/`sumLiveCashTotal` in
- * fundsAggregate.js). Returns the real summed `0` only when at least one
- * row contributed and the contributing values happen to net to zero.
+ * pure-equity book or an empty array — rendered `—`, never `₹0`. Pair with
+ * `modelDayPnlHasGap(rows)` for the partial/estimate marker.
  *
- * @param {Array<{model_day_pnl?: number|null, tradingsymbol?: string|null, symbol?: string|null}>|null|undefined} rows
+ * @param {Array<any>|null|undefined} rows
  * @returns {number|null}
  */
 export function sumModelDayPnl(rows) {

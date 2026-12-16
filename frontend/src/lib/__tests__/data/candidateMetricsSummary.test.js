@@ -60,6 +60,8 @@ function oracleCandidatesModelDayPnl(candidates, includeHoldings, fallback) {
     hasLegs = true;
     const v = modelDayPnlFor(c);
     if (typeof v === 'number' && Number.isFinite(v)) s = (s ?? 0) + v;
+    // 2026-12-16: an open F&O leg with no model value hides the whole total.
+    else if ((c?.kind === 'opt' || c?.kind === 'fut') && (Number(c?.qty) || 0) !== 0) return null;
   }
   return hasLegs ? s : fallback;
 }
@@ -203,12 +205,15 @@ describe('overlay uses modelDayPnlStrict — never falls back to actual Day P&L'
     expect(sumEnabledDayPnl(rows, null)).toBe(100);
     expect(sumEnabledModelDayPnl(rows, null)).toBe(8);
   });
-  it('a leg with no model value is excluded, not substituted', () => {
+  it('an open leg with no model value hides the total (null) — never a partial sum under the Day Mdl label, never substituted', () => {
     const rows = run([fo('NIFTY26DEC25000CE', { model_day_pnl: 12 }), fo('NIFTY26DEC25100CE', {})], modelDayPnlStrict);
-    expect(sumEnabledModelDayPnl(rows, null)).toBe(12);
+    expect(sumEnabledModelDayPnl(rows, null)).toBeNull();
+    // a FLAT leg with no value does not hide it
+    const flat = { ...fo('NIFTY26DEC25200CE', {}), qty: 0 };
+    expect(sumEnabledModelDayPnl(run([fo('NIFTY26DEC25000CE', { model_day_pnl: 12 }), flat], modelDayPnlStrict), null)).toBe(12);
     // the NavStrip variant still substitutes actual Day P&L (50) for the gapped leg
     const fb = run([fo('NIFTY26DEC25000CE', { model_day_pnl: 12 }), fo('NIFTY26DEC25100CE', {})], modelDayPnlContribution);
-    expect(sumEnabledModelDayPnl(fb, null)).toBe(62);
+    expect(sumEnabledModelDayPnl(fb, null)).toBe(62);   // fallback variant (NavStrip-style) is complete
   });
   it('all legs null -> null (row hides), where the fallback variant would equal Day P&L', () => {
     const cands = [fo('NIFTY26DEC25000CE', {}), fo('NIFTY26DEC25100CE', {})];
