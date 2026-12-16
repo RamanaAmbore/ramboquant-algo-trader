@@ -95,6 +95,14 @@ def _row(**kw) -> PositionRow:
         prev_settlement_pnl=-50.0,
     )
     base.update(kw)
+    # 2026-12-16: the model Day P&L is now built on the row's ACTUAL Day P&L
+    # (`pnl - prev_settlement_pnl`). Give an unchanged-overnight fixture the
+    # pnl a real broker would report so it stays internally consistent:
+    # `pnl = prev_settlement_pnl + qty x (last_price - prev_close)`.
+    if ("pnl" not in kw and base["prev_settlement_pnl"] is not None
+            and base["quantity"] and base["last_price"] and base["prev_close"]):
+        base["pnl"] = base["prev_settlement_pnl"] + base["quantity"] * (
+            base["last_price"] - base["prev_close"])
     return PositionRow(**base)
 
 
@@ -185,28 +193,52 @@ class TestFuturesLeg:
         d_big = pos._model_price_futures_leg(r_big)
         assert d_big == pytest.approx(300 * d_small)
 
-    def test_none_when_prev_close_unresolved(self):
+    def test_equals_actual_day_pnl_regardless_of_prev_close(self):
+        """2026-12-16: a future's model Day P&L IS its actual Day P&L
+        (baseline-diff SSOT) — it no longer re-derives from the current
+        qty x (ltp - prev_close), so an unresolved prev_close/ltp does not
+        blank it (the actual figure is still real)."""
         r = _row(tradingsymbol="GOLD26DECFUT", exchange="MCX",
-                  quantity=10, last_price=65000.0, prev_close=0.0)
-        assert pos._model_price_futures_leg(r) is None
+                  quantity=10, last_price=65000.0, prev_close=0.0,
+                  pnl=1500.0, prev_settlement_pnl=1000.0)
+        assert pos._model_price_futures_leg(r) == pytest.approx(500.0)
 
-    def test_none_when_last_price_zero(self):
+    def test_partial_close_includes_realised_part(self):
+        """Overnight -200 -> today bought... partial close: the realised
+        part lives in `pnl`; the old qty x (ltp - pc) formula dropped it."""
         r = _row(tradingsymbol="GOLD26DECFUT", exchange="MCX",
-                  quantity=10, last_price=0.0, prev_close=64500.0)
-        assert pos._model_price_futures_leg(r) is None
+                  quantity=-100, overnight_quantity=-300, day_buy_quantity=200,
+                  last_price=65000.0, prev_close=64500.0,
+                  prev_settlement_pnl=1000.0, pnl=1000.0 - 300 * 500 + 200 * 700)
+        # actual day = -300*500 (carried loss) + 200*700 (cover gain)
+        assert pos._model_price_futures_leg(r) == pytest.approx(-150000.0 + 140000.0)
 
-    def test_none_when_position_opened_today_no_baseline(self):
+    def test_flip_sign_follows_actual_not_current_qty(self):
+        """Long 100 overnight sold 200 -> short 100. Actual day is a LOSS
+        here; the old formula priced -100 x (ltp - pc) = a GAIN."""
+        r = _row(tradingsymbol="GOLD26DECFUT", exchange="MCX",
+                  quantity=-100, overnight_quantity=100, day_sell_quantity=200,
+                  last_price=125.0, prev_close=127.0,
+                  prev_settlement_pnl=-300.0, pnl=-300.0 - 196.5)
+        assert pos._model_price_futures_leg(r) == pytest.approx(-196.5)
+        assert pos._model_price_futures_leg(r) < 0
+
+    def test_none_when_last_price_zero_is_not_blanked(self):
+        r = _row(tradingsymbol="GOLD26DECFUT", exchange="MCX",
+                  quantity=10, last_price=0.0, prev_close=64500.0, pnl=70.0,
+                  prev_settlement_pnl=20.0)
+        assert pos._model_price_futures_leg(r) == pytest.approx(50.0)
+
+    def test_position_opened_today_uses_its_own_pnl_not_stale_close(self):
         """A position opened THIS session has `prev_settlement_pnl is
-        None` (the EXISTING Day P&L's own "genuinely new position"
-        signal) even though `prev_close` can still carry a non-zero
-        (stale, broker-supplied) `close_price` left untouched by
-        `_override_stale_close_from_snapshot`. Must never be priced
-        against that stale close — the advisor-flagged bug this gate
-        fixes."""
+        None` (base 0) while `prev_close` can still carry a stale broker
+        close. Its model Day P&L is its own `pnl` (what it made since
+        entry) — never priced against that stale close (the original
+        advisor-flagged bug), and no longer blanked either."""
         r = _row(tradingsymbol="GOLD26DECFUT", exchange="MCX",
                   quantity=10, last_price=65000.0, prev_close=64500.0,
-                  prev_settlement_pnl=None)
-        assert pos._model_price_futures_leg(r) is None
+                  prev_settlement_pnl=None, pnl=1234.0)
+        assert pos._model_price_futures_leg(r) == pytest.approx(1234.0)
 
     def test_none_when_baseline_stale_flagged(self):
         """A snapshot-writer GAP (`baseline_stale=True`) is NOT a
@@ -1262,7 +1294,7 @@ class TestFuturesLegPriceNow:
         r = _row(tradingsymbol="GOLD26DECFUT", exchange="MCX",
                   quantity=10, last_price=65000.0, prev_close=64500.0,
                   prev_settlement_pnl=None)
-        assert pos._model_price_futures_leg(r) is None, "sanity: delta unavailable"
+        assert pos._model_price_futures_leg(r) == pytest.approx(0.0), "2026-12-16: opened today -> own pnl"
         assert pos._model_price_futures_leg_now(r) == pytest.approx(65000.0), (
             "model_price must still resolve — it needs no baseline at all"
         )
@@ -1290,7 +1322,8 @@ class TestOptionCandidatePriceNow:
         S_now = 5600.0
 
         r = _row(tradingsymbol="CRUDEOIL26DEC5500CE", exchange="MCX",
-                 quantity=3000, prev_close=ltp_base, underlying_ltp=S_now)
+                 quantity=3000, prev_close=ltp_base, last_price=ltp_base * 1.02,
+                 underlying_ltp=S_now)
         p = {"strike": K, "opt_type": "CE", "expiry": expiry, "kind": "opt", "root": "CRUDEOIL"}
 
         price_now, delta = pos._model_price_one_option_candidate(
@@ -1306,6 +1339,8 @@ class TestOptionCandidatePriceNow:
         # qty * (price_now - ltp_base), the identity `grammar.
         # _theo_reprice_opt_leg` enforces internally — proving the
         # extraction in grammar.py didn't desynchronize the two.
+        # unchanged-overnight row: actual day = qty x (ltp - pc), so
+        # delta = actual + qty x (model - ltp) = qty x (model - prev_close)
         assert delta == pytest.approx(r.quantity * (price_now - ltp_base))
 
     def test_both_none_together_when_no_resolved_baseline(self):
@@ -1429,7 +1464,10 @@ class TestEnrichEndToEndModelPrice:
             asyncio.run(pos._enrich_model_day_pnl(rows))
 
         assert rows[0].model_price == pytest.approx(65800.0)
-        assert rows[0].model_day_pnl is None
+        # 2026-12-16: opened today -> model_day_pnl is its own pnl (0 here),
+        # labelled linear, not None.
+        assert rows[0].model_day_pnl == pytest.approx(0.0)
+        assert rows[0].model_day_pnl_basis == "linear"
 
 
 class TestModelPriceWireRoundTrip:
@@ -1515,7 +1553,7 @@ class TestModelResolveLegBaselineInputs:
         r = _row(tradingsymbol="GOLD26DEC64500CE", quantity=10, prev_settlement_pnl=None)
         entry_map = {("TEST001", "GOLD26DEC64500CE", "BUY"):
                      {"underlying_price": 65000.0, "fill_price": 500.0, "filled_at": "x"}}
-        out = pos._model_resolve_leg_baseline_inputs(r, "MCX", "GOLD26DECFUT", {}, None, entry_map)
+        out = pos._model_resolve_leg_baseline_inputs(r, "MCX", "GOLD26DECFUT", {}, None, entry_map, "today")
         assert out == (65000.0, 500.0, "x")
 
     def test_short_position_matches_sell_side_entry(self):
@@ -1526,7 +1564,7 @@ class TestModelResolveLegBaselineInputs:
             ("TEST001", "GOLD26DEC64500CE", "BUY"):
                 {"underlying_price": 99999.0, "fill_price": 999.0, "filled_at": "y"},
         }
-        out = pos._model_resolve_leg_baseline_inputs(r, "MCX", "GOLD26DECFUT", {}, None, entry_map)
+        out = pos._model_resolve_leg_baseline_inputs(r, "MCX", "GOLD26DECFUT", {}, None, entry_map, "today")
         assert out == (65000.0, 500.0, "x")
 
     def test_no_resolved_baseline_and_no_entry_map_match_returns_none(self):

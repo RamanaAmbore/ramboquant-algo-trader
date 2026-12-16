@@ -348,6 +348,16 @@ class PositionRow(msgspec.Struct):
     # (quantity == 0) or non-F&O row, and for any leg this redesign's own
     # pricing helpers can't resolve — never a silently-fabricated 0.
     model_price: Optional[float] = None
+    # What `model_day_pnl` is made of (2026-12-16 Model P&L lifecycle audit):
+    #   "model"    — an option leg re-priced by the frozen-vol model
+    #                (actual Day P&L + a model-vs-market correction on the
+    #                still-open quantity)
+    #   "linear"   — a futures leg: no vol term, model == actual by formula
+    #   "realised" — a flat (closed) F&O leg: its realised day P&L, final
+    #   None       — `model_day_pnl` is None (unresolved), or equity.
+    # Lets every surface label a realised/linear amount as what it is
+    # instead of presenting it as model-derived.
+    model_day_pnl_basis: Optional[str] = None
 
 
 class PositionsSummaryRow(msgspec.Struct):
