@@ -116,6 +116,21 @@ test.describe('Derivatives — Payoff LTP and Chg% never desync (one frozen whil
 
     const state = { spot: 25100, calls: 0, tickLtp: null };
     await _armCommonRoutes(page, state);
+    // The underlying's REST spot would otherwise be the live dev quote and
+    // race the mocked SSE ticks; answer it from the same tick state.
+    // The underlying's REST quote (POST /api/quote/batch, the Legs-grid anchor
+    // and the Payoff spot) would otherwise be the live dev quote and race the
+    // mocked SSE ticks; answer it from the same tick state.
+    await page.route('**/api/quote/batch', async (route) => {
+      let keys = [];
+      try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+      const ltp = state.tickLtp ?? state.spot;
+      const items = keys.map((k) => {
+        const [exchange, tradingsymbol] = String(k).split(':');
+        return { exchange, tradingsymbol, ltp, close: PREV_CLOSE };
+      });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+    });
     await page.route('**/api/options/strategy-analytics**', async (route) => {
       state.calls++;
       const body = route.request().postDataJSON();
@@ -156,7 +171,6 @@ test.describe('Derivatives — Payoff LTP and Chg% never desync (one frozen whil
       const [ltpText, chgText] = await Promise.all([spotChip.textContent(), chgChip.textContent()]);
       samples.push({ ltp: ltpText, chg: chgText });
       prevLtpText = ltpText;
-      await page.waitForTimeout(150); // let the tick-flash settle before the next one
     }
 
     // The core invariant: a Chg% change is NEVER observed without an
