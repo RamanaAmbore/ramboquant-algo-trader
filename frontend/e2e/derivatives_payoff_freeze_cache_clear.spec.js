@@ -200,11 +200,14 @@ test.describe('Payoff chart — strategy-wipe-while-cached (P1, 2026-11-29)', ()
     // click lands refreshes the stamp, so a second click (what the next poll tick does
     // for a real open tab) performs the wipe. (Fake timers never tick on their own here.)
     const firstPositions = page.waitForResponse((r) => r.url().includes('/api/positions'), { timeout: 15_000 });
-    await refreshBtn.click();
+    // force: the Refresh button's poll-pulse animation is driven by the fake
+    // clock, so Playwright's "stable" actionability check can never settle
+    // under load. The click target is unchanged; only that wait is skipped.
+    await refreshBtn.click({ force: true });
     await firstPositions;
     // Let the (fake-timer-driven) refresh spinner/debounce settle so the button is clickable again.
     await page.clock.runFor(3_000);
-    await refreshBtn.click();
+    await refreshBtn.click({ force: true });
 
     // ── Step 3: the stale pre-freeze bundle must NOT reappear ───────────
     // Pre-fix, `payoffDisplay` would still return the cached snapshot
