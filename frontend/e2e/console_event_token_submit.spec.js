@@ -152,9 +152,12 @@ test.describe('console — event-agent and Token submission (Sprint 14 audit gap
     expect(created.slug).toContain('zzz-console-e2e-event');
   });
 
-  test('typing a token(kind=notify) statement shows "Create token" and submits a real Token row', async ({ page }) => {
+  test('typing a token(kind=condition) statement shows "Create token" and submits a real Token row', async ({ page }) => {
+    // kind=notify channel-list Tokens were removed 2026-11 (channel-naming
+    // removal); the only submittable Token kind is `condition`. A Token is
+    // stored as an Agent(kind='template') row with no events/actions.
     const uniqueName = `zzz-console-e2e-token-${Date.now()}`;
-    const statement = `token(kind=notify) telegram #name="${uniqueName}"`;
+    const statement = `token(kind=condition) pnl@positions.total <= -50000 #name="${uniqueName}"`;
 
     const cliTextarea = page.locator('.agent-cli-textarea');
     await expect(cliTextarea).toBeVisible({ timeout: 10000 });
@@ -163,21 +166,30 @@ test.describe('console — event-agent and Token submission (Sprint 14 audit gap
     const createTokenBtn = page.locator('.console-agent-cli-btn', { hasText: 'Create token' });
     await expect(createTokenBtn).toBeVisible({ timeout: 10000 });
 
-    await expect(page.locator('.agent-cli-preview-json')).toBeVisible();
-    await expect(page.locator('.agent-cli-preview-json')).toContainText('"kind": "notify"');
-
     await createTokenBtn.click();
     await expect(cliTextarea).toHaveValue('', { timeout: 10000 });
 
     // ── Verify a real row was created, via the unified agents list API
-    //    (Sprint D2 — a Token is now an Agent(kind='template') row, not
-    //    a separate agent_fragments row) ──
+    //    (Sprint D2 — a Token is an Agent(kind='template') row) ──
     const agentsResp = await page.request.get('/api/agents/');
     expect(agentsResp.ok()).toBe(true);
     const agents = await agentsResp.json();
     const created = agents.find((a) => a.slug === uniqueName);
     expect(created).toBeTruthy();
     expect(created.kind).toBe('template');
-    expect(created.events).toEqual([{ channel: 'telegram', enabled: true }]);
+    expect(created.events).toEqual([]);
+  });
+
+  test('a removed token(kind=notify) statement offers no "Create token" submit', async ({ page }) => {
+    const statement = 'token(kind=notify) telegram #name="zzz-console-e2e-notify-removed"';
+
+    const cliTextarea = page.locator('.agent-cli-textarea');
+    await expect(cliTextarea).toBeVisible({ timeout: 10000 });
+    await cliTextarea.fill(statement);
+
+    // The compiler rejects the removed kind; the editor surfaces that as an
+    // error block (waits out the 150ms compile debounce deterministically).
+    await expect(page.locator('.agent-cli-errors')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('.console-agent-cli-btn', { hasText: 'Create token' })).toHaveCount(0);
   });
 });
