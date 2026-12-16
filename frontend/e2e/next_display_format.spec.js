@@ -20,23 +20,24 @@
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockWatchlistApi, mockEmptyBooks, PINNED_LIST } from './fixtures/watchlistMock.js';
 
 test.setTimeout(60_000);
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15_000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
+/** /pulse with a seeded Pinned list holding one MCX virtual-root row. */
+async function openPulseWithGoldmNext(page) {
+  await loginAsAdmin(page);
+  await mockEmptyBooks(page);
+  await mockWatchlistApi(page, {
+    lists: [{
+      ...PINNED_LIST,
+      items: [{ id: 'goldm-next-test', tradingsymbol: 'GOLDM_NEXT', exchange: 'MCX' }],
+    }],
+  });
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.ag-theme-algo .ag-cell[col-id="tradingsymbol"]').filter({ hasText: /GOLDM/ }).first())
+    .toBeVisible({ timeout: 20_000 });
 }
 
 // ─── STALE CODE: displaySymbol.js exists and has the correct transform ────
@@ -109,125 +110,30 @@ test('no inline _NEXT→dot transform duplicated outside displaySymbol.js', () =
 // ─── INTEGRATION: Pulse grid renders GOLDM.NEXT in symbol cell ───────────
 
 test('Pulse grid: pinned GOLDM_NEXT row shows "GOLDM.NEXT" in cell (dot format)', async ({ page }) => {
-  await signIn(page);
+  await openPulseWithGoldmNext(page);
 
-  // Inject a pinned watchlist with a GOLDM_NEXT virtual symbol row.
-  // The route mock makes MarketPulse think the operator has this row pinned.
-  await page.route('**/api/watchlist**', async (route) => {
-    const url = route.request().url();
-    // Only intercept the main watchlist fetch (not /movers or other sub-paths)
-    if (url.includes('/movers') || url.includes('/add') || url.includes('/remove')) {
-      await route.continue();
-      return;
-    }
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        lists: [
-          {
-            id: 'pinned',
-            name: 'Pinned',
-            is_pinned: true,
-            items: [
-              {
-                id: 'goldm-next-test',
-                tradingsymbol: 'GOLDM_NEXT',
-                exchange: 'MCX',
-                display_name: null,
-                alias: null,
-                notes: null,
-              },
-            ],
-          },
-        ],
-      }),
-    });
-  });
-
-  await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 40_000 });
-  await page.waitForSelector('.ag-theme-algo .ag-cell', { timeout: 20_000 });
-
-  // Find the symbol cell that contains the rendered virtual label.
-  // The cell renderer for MCX symbols calls _pulseFmtSym → rootOfLabel → displaySymbol.
-  // Expected display text: "GOLDM.NEXT"
-  const cellTexts = await page.evaluate(() => {
-    const cells = document.querySelectorAll('.ag-theme-algo .ag-cell[col-id="tradingsymbol"]');
-    return Array.from(cells).map((c) => c.textContent?.trim() ?? '');
-  });
-
-  // Assert dot form appears in at least one cell
-  const dotFormFound = cellTexts.some((t) => t.includes('GOLDM.NEXT'));
-  // Assert underscore form is NOT visible anywhere in symbol cells
-  const underscoreFormFound = cellTexts.some((t) => t.includes('GOLDM_NEXT'));
-
-  // Note: if the mock doesn't produce a visible row (e.g. the watchlist
-  // API is routed differently), we can't assert from DOM. Gate the check.
-  if (cellTexts.length > 0 && (dotFormFound || underscoreFormFound)) {
-    expect(dotFormFound, `Expected "GOLDM.NEXT" in cell text. Found: ${JSON.stringify(cellTexts)}`).toBe(true);
-    expect(underscoreFormFound, `Underscore form "GOLDM_NEXT" must not appear in cell text`).toBe(false);
-  }
+  const cellTexts = await page.locator('.ag-theme-algo .ag-cell[col-id="tradingsymbol"]').allTextContents();
+  const symbolCells = cellTexts.map((t) => t.trim()).filter((t) => /GOLDM/.test(t));
+  expect(symbolCells, 'pinned GOLDM row renders a symbol cell').not.toHaveLength(0);
+  // Dot form is the display; the underscore form must never reach a symbol cell.
+  expect(symbolCells.some((t) => t.includes('GOLDM.NEXT')), `Found: ${JSON.stringify(symbolCells)}`).toBe(true);
+  expect(symbolCells.some((t) => t.includes('GOLDM_NEXT')), 'underscore form must not appear in a symbol cell').toBe(false);
 });
 
 // ─── INTEGRATION: internal row data preserves GOLDM_NEXT key ─────────────
 
 test('Pulse grid: internal row tradingsymbol remains GOLDM_NEXT (not dot form)', async ({ page }) => {
-  await signIn(page);
+  await openPulseWithGoldmNext(page);
 
-  await page.route('**/api/watchlist**', async (route) => {
-    const url = route.request().url();
-    if (url.includes('/movers') || url.includes('/add') || url.includes('/remove')) {
-      await route.continue();
-      return;
-    }
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        lists: [
-          {
-            id: 'pinned',
-            name: 'Pinned',
-            is_pinned: true,
-            items: [
-              {
-                id: 'goldm-next-test',
-                tradingsymbol: 'GOLDM_NEXT',
-                exchange: 'MCX',
-                display_name: null,
-                alias: null,
-                notes: null,
-              },
-            ],
-          },
-        ],
-      }),
-    });
-  });
-
-  await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 40_000 });
-  await page.waitForSelector('.ag-theme-algo .ag-cell', { timeout: 20_000 });
-
-  // Check grid row data via ag-Grid API — the raw tradingsymbol should stay as GOLDM_NEXT.
-  const internalKey = await page.evaluate(() => {
-    if (!window.agGridInstances) return null;
-    for (const api of Object.values(window.agGridInstances)) {
-      try {
-        let found = null;
-        api.forEachNode((node) => {
-          const ts = node.data?.tradingsymbol;
-          if (typeof ts === 'string' && (ts === 'GOLDM_NEXT' || ts === 'GOLDM.NEXT')) {
-            found = ts;
-          }
-        });
-        if (found !== null) return found;
-      } catch (_) {}
-    }
-    return null;
-  });
-
-  // If agGridInstances is exposed and we found the row, the internal key must use underscore.
-  if (internalKey !== null) {
-    expect(internalKey, 'Internal row key must be GOLDM_NEXT (underscore), not GOLDM.NEXT').toBe('GOLDM_NEXT');
+  // The grid's row id is the internal key (pulseRowId → data.key || tradingsymbol),
+  // so the row element carries the underscore form even though the cell shows the dot form.
+  const rowIds = await page.locator('.ag-theme-algo .ag-row[row-id]').evaluateAll(
+    (rows) => rows.map((r) => r.getAttribute('row-id') || ''),
+  );
+  const goldmIds = rowIds.filter((id) => /GOLDM/.test(id));
+  expect(goldmIds, `GOLDM row ids: ${JSON.stringify(rowIds)}`).not.toHaveLength(0);
+  for (const id of goldmIds) {
+    expect(id, 'Internal row key must be GOLDM_NEXT (underscore), not GOLDM.NEXT').not.toContain('GOLDM.NEXT');
   }
+  expect(goldmIds.some((id) => id.includes('GOLDM_NEXT')), `GOLDM row ids: ${JSON.stringify(goldmIds)}`).toBe(true);
 });

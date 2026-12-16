@@ -1,6 +1,5 @@
 {
   "networkidle": [
-    "addtopulse_symbol_search_input.spec.js",
     "admin_perf_dashboard.spec.js",
     "agent_cli_editor_sprint_h.spec.js",
     "agent_cli_editor_suggestion_hover_description.spec.js",

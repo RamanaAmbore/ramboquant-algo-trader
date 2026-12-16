@@ -58,6 +58,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChainEnv, openOrdersChain } from './fixtures/chainEnv.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const dir = path.resolve(import.meta.dirname ?? new URL('.', import.meta.url).pathname, '..');
@@ -79,18 +80,8 @@ const ORDER_DEPTH = readFileSync(path.join(dir, 'src/lib/order/OrderDepth.svelte
  * @param {import('@playwright/test').Page} page
  */
 async function _seedNiftyAndOpenChain(page) {
-  await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  const symInput = page.locator('.ssi-input').first();
-  await expect(symInput).toBeVisible({ timeout: 15_000 });
-  await symInput.fill('NIFTY');
-  const sugg = page.locator('.ssi-drop .ssi-row').first();
-  await expect(sugg).toBeVisible({ timeout: 10_000 });
-  await sugg.click({ force: true });
-  await page.waitForTimeout(500);
-
-  const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
-  await expect(chainTab).toBeEnabled({ timeout: 15_000 });
-  await chainTab.click();
+  await mockChainEnv(page);
+  await openOrdersChain(page);
 }
 
 /**
@@ -124,6 +115,7 @@ async function _seedNiftyAndOpenChainWithRows(page) {
  * @param {import('@playwright/test').Page} page
  */
 async function _openPopupChainOnDashboard(page) {
+  await mockChainEnv(page);
   await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const orderBtn = page.locator('button.pha-order').first();
   await expect(orderBtn).toBeVisible({ timeout: 15_000 });
@@ -965,7 +957,12 @@ test.describe('CE/PE quote/stepper overflow fix — min-width:0 shrink, not over
       // elementFromPoint at each stepper's own center must resolve to
       // that actual button — proves the steppers are truly reachable/
       // clickable, not just visually un-overlapped underneath something.
-      const buttons = await page.locator('.chain-row').first().locator('.chain-btn').all();
+      // Bring the row's own steppers into the grid's scrollport first — the
+      // first row can sit above the fold of the ATM-scrolled ladder, and an
+      // off-screen centre never hit-tests to anything.
+      const firstRow = page.locator('.chain-row').first();
+      await firstRow.scrollIntoViewIfNeeded();
+      const buttons = await firstRow.locator('.chain-btn').all();
       for (const btn of buttons) {
         const box = await btn.boundingBox();
         const cls = await btn.getAttribute('class');

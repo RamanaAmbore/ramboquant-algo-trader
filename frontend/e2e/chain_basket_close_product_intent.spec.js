@@ -72,6 +72,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChainEnv, openOrdersChain } from './fixtures/chainEnv.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
@@ -136,53 +137,6 @@ test.describe('Chain basket close-product/intent — source-scan', () => {
 // Live — real browser, drives the actual Chain tab + real submit path.
 // ──────────────────────────────────────────────────────────────────
 
-/**
- * Open /admin/derivatives, pick the first account, and open the Chain
- * tab via a genuine F&O candidate row — the same canonical path
- * basket_pills.spec.js already uses (do not reintroduce the removed
- * page-level "Toggle chain picker" button). This sidesteps the bare-
- * underlying filter on the recent-symbol store entirely (NIFTY/
- * BANKNIFTY/etc. are deliberately NOT persistable as a recent symbol —
- * see accounts.js's `_BARE_UNDERLYINGS` — so a `/orders?symbol=NIFTY`
- * seed would be silently stripped).
- */
-async function pickFirstAccount(page) {
-  const acctTrigger = page.locator('button#opt-acct').first();
-  await expect(acctTrigger).toBeVisible({ timeout: 15_000 });
-  await expect(acctTrigger).not.toContainText(/No accounts loaded/i, { timeout: 15_000 });
-  await acctTrigger.click();
-  const firstAcct = page.locator('.rbq-multi-panel .rbq-multi-option').first();
-  await expect(firstAcct).toBeVisible({ timeout: 5000 });
-  await firstAcct.click();
-  await acctTrigger.click({ position: { x: 8, y: 8 } });
-}
-
-async function openChainFromRow(page) {
-  const modal = page.locator('.oes-modal:visible').first();
-  const rows = page.locator('.cand-row:not(.cand-row-total):not(.cand-closed)');
-  await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-  const n = Math.min(await rows.count(), 10);
-  for (let i = 0; i < n; i++) {
-    await rows.nth(i).click();
-    await expect(modal).toBeVisible({ timeout: 10_000 });
-    const chainTab = modal.getByRole('tab', { name: 'Chain', exact: true });
-    if ((await chainTab.count()) && (await chainTab.isEnabled())) {
-      await chainTab.click();
-      return;
-    }
-    await page.keyboard.press('Escape');
-    await expect(modal).toBeHidden({ timeout: 5000 });
-  }
-  throw new Error('openChainFromRow: no candidate row exposes an enabled Chain tab');
-}
-
-async function goDerivativesChain(page) {
-  await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-  await pickFirstAccount(page);
-  await openChainFromRow(page);
-  await page.waitForTimeout(1500); // let chain quotes settle (basket_pills.spec.js's own margin)
-}
-
 /** Ensure the Chain tab's strike grid is rendered. */
 async function ensureChainGridVisible(page) {
   const chainGrid = page.locator('.chain-td-ce').first();
@@ -204,6 +158,18 @@ async function addAtmCeBuyLeg(page) {
   await expect(page.locator('.oes-basket-pill').first()).toBeVisible({ timeout: 5_000 });
 }
 
+/**
+ * Force a positions refetch through the store and wait for the mocked
+ * response to land, so the reactive chain (positionsStore -> portfolioStore)
+ * has the new book before the next leg is staged.
+ * @param {import('@playwright/test').Page} page
+ */
+async function reloadPositions(page) {
+  const landed = page.waitForResponse((r) => /\/api\/positions\//.test(r.url()));
+  await page.evaluate(() => (/** @type {any} */ (window).__stores.positionsStore.load({ force: true })));
+  await landed;
+}
+
 /** Click the common-footer Submit button that fires submitBasket(). */
 async function clickSubmit(page) {
   const submitBtn = page.locator('.oes-common-submit').first();
@@ -216,13 +182,8 @@ test.describe('Live — Chain basket close-product/intent', () => {
 
   test('a fresh (unmatched) leg submits with the old NRML/no-intent default; the SAME matched MIS position resolves product=MIS, intent=close', async ({ page }) => {
     await loginAsAdmin(page);
-
-    // The /admin/derivatives candidate list (the row openChainFromRow
-    // clicks) is itself built from the account's REAL positions — the
-    // positions mock below must NOT be installed until AFTER that row
-    // has been clicked and the Chain tab is open, or there is nothing
-    // to click at all.
-    await goDerivativesChain(page);
+    await mockChainEnv(page);
+    await openOrdersChain(page);
     await ensureChainGridVisible(page);
 
     // Widen the pre-submit spread gate's own threshold so a genuinely
@@ -238,10 +199,7 @@ test.describe('Live — Chain basket close-product/intent', () => {
     const hookReady = await page.evaluate(
       () => typeof (/** @type {any} */ (window).__stores?.positionsStore) === 'object',
     );
-    if (!hookReady) {
-      test.skip(true, 'window.__stores.positionsStore test hook not present in this build');
-      return;
-    }
+    expect(hookReady, 'window.__stores.positionsStore test hook present in this build').toBe(true);
 
     // Always zero positions until the test explicitly flips this —
     // guarantees the first submit below is a genuine "no held position"
@@ -277,12 +235,10 @@ test.describe('Live — Chain basket close-product/intent', () => {
       });
     });
 
-    // Force the mock (empty positions) into portfolioStore before
-    // staging the first leg — the real fetch that ran during
-    // goDerivativesChain() above may have already populated it with
-    // the account's genuine positions.
-    await page.evaluate(() => (/** @type {any} */ (window).__stores.positionsStore.load({ force: true })));
-    await page.waitForTimeout(500);
+    // Force the mock (empty positions) into portfolioStore before staging
+    // the first leg — the chain page's own positions fetch may already have
+    // run against the route, so re-pull it through the store.
+    await reloadPositions(page);
 
     // ── Pass 1: fresh leg, no held position anywhere ──────────────
     await addAtmCeBuyLeg(page);
@@ -319,9 +275,7 @@ test.describe('Live — Chain basket close-product/intent', () => {
       quantity: oppositeSign * 1_000_000,
       average_price: 100, pnl: 0, last_price: 100,
     }];
-    await page.evaluate(() => (/** @type {any} */ (window).__stores.positionsStore.load({ force: true })));
-    // Let the reactive chain (positionsStore -> portfolioStore) settle.
-    await page.waitForTimeout(500);
+    await reloadPositions(page);
 
     await addAtmCeBuyLeg(page);
     await clickSubmit(page);

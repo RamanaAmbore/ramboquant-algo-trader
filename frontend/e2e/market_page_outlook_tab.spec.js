@@ -39,7 +39,22 @@ async function openOutlookTab(page) {
   return panel;
 }
 
+// The outlook is generated once a day, so the live state (empty / content /
+// unavailable) depends on when the spec runs. Pin the pending state for the
+// structural tests below; the status-state describe further down covers every
+// other state against its own mock.
+const PENDING_OUTLOOK = {
+  content: 'Market outlook has not been generated yet. Check back after 08:00 IST.',
+  cycle_date: null, refreshed_at: '', stale: true, source: 'db', status: 'pending', unavailable_days: null,
+};
+
 test.describe('Public /market page — Market Outlook tab', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/market/outlook', (route) => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify(PENDING_OUTLOOK),
+    }));
+  });
+
   test('tab button switches to the outlook tabpanel and hides the others', async ({ page }) => {
     await page.goto('/market');
 
@@ -65,7 +80,7 @@ test.describe('Public /market page — Market Outlook tab', () => {
     await expect(page.locator('#news-panel')).toHaveCount(0);
   });
 
-  test('renders real content or the not-yet-generated empty state once loaded', async ({ page }) => {
+  test('pending outlook renders the not-yet-generated empty state once loaded', async ({ page }) => {
     const panel = await openOutlookTab(page);
 
     // Wait out the loading placeholder regardless of which state follows.
@@ -76,19 +91,12 @@ test.describe('Public /market page — Market Outlook tab', () => {
     const noneBlock = panel.getByText('No market outlook available.');
     const errorBlock = panel.locator('[role="alert"]');
 
-    // Four legitimate end states: empty placeholder, rendered markdown,
-    // "no outlook" fallback, or an error banner when the API call fails
-    // (e.g. the route is not yet deployed to the target environment).
-    await expect(
-      emptyBlock.or(contentBlock).or(noneBlock).or(errorBlock).first()
-    ).toBeVisible({ timeout: 15_000 });
-
-    if (await emptyBlock.count()) {
-      await expect(emptyBlock.getByText(OUTLOOK_EMPTY_TITLE)).toBeVisible();
-    } else if (await contentBlock.count()) {
-      await expect(contentBlock).toBeVisible();
-      await expect(contentBlock).not.toBeEmpty();
-    }
+    // The pinned pending response must land in the empty placeholder; a
+    // content, "no outlook" or error block here is a real regression.
+    await expect(emptyBlock.getByText(OUTLOOK_EMPTY_TITLE)).toBeVisible({ timeout: 15_000 });
+    await expect(contentBlock).toHaveCount(0);
+    await expect(noneBlock).toHaveCount(0);
+    await expect(errorBlock).toHaveCount(0);
   });
 
   test('outlook panel never shows a retry button, in either state', async ({ page }) => {

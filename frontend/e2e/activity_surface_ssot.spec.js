@@ -102,7 +102,9 @@ test.describe('ActivityLogSurface — browser mounts', () => {
    * @param {number} [timeoutMs]
    */
   async function waitForLogPanel(page, container, timeoutMs = 15_000) {
-    const panel = container.locator('.log-panel').first();
+    // `:visible` — the page can hold other, hidden `.log-panel` shells (e.g. the
+    // navbar Activity modal's mount); `.first()` alone may pick one of those.
+    const panel = container.locator('.log-panel:visible').first();
     await expect(panel, '.log-panel shell renders').toBeVisible({ timeout: timeoutMs });
     return panel;
   }
@@ -175,8 +177,11 @@ test.describe('ActivityLogSurface — browser mounts', () => {
     await loginAsAdmin(page);
     await page.goto(`${BASE}/admin/execution?tab=replay`, { waitUntil: 'domcontentloaded' });
 
-    const panel = await waitForLogPanel(page, page.locator('body'), 20_000);
-    await expect(panel, '.log-panel shell from ReplayPanel').toBeVisible();
+    // The ReplayPanel's own surface mounts once its dynamic import resolves;
+    // the log's "Orders" tab is the visible proof the shell rendered (the
+    // .log-panel wrapper itself can report a zero box mid-mount).
+    await expect(page.locator('.log-panel').first(), '.log-panel shell from ReplayPanel').toBeAttached({ timeout: 20_000 });
+    await expect(page.getByRole('tab', { name: 'Orders' }), 'log surface tabs in replay panel').toBeVisible({ timeout: 20_000 });
 
     // ReplayPanel passes defaultTab="order" and mode="replay".
     const tabs = page.locator('.algo-tab');

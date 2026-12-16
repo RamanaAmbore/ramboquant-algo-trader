@@ -669,51 +669,25 @@ test.describe('algo consistency — token definitions present', () => {
 // skipped rather than reporting N synthetic failures — the offline
 // SSOT + token-definition checks above already cover the migration
 // contract; the live-route checks are UX confidence.
-test.describe.serial('algo consistency — live routes render dark tokens', () => {
+test.describe('algo consistency — live routes render dark tokens', () => {
   test.setTimeout(90_000);
 
-  /** @type {import('@playwright/test').Page | null} */
-  let sharedPage = null;
-  /** @type {string} */
-  let authSkipReason = '';
-
-  test.beforeAll(async ({ browser }, testInfo) => {
-    // Login flow retries twice with 3s + 8s waits — the hook can run
-    // for up to ~40 s. Bump the default 30 s hook timeout.
-    testInfo.setTimeout(60_000);
-    const ctx = await browser.newContext();
-    const page = await ctx.newPage();
-    try {
-      await loginAsAdmin(page);
-      sharedPage = page;
-    } catch (e) {
-      authSkipReason = `login unavailable (${(/** @type {Error} */ (e)).message}). ` +
-        `Live-route consistency probes require auth; offline SSOT + token ` +
-        `checks above cover the migration contract.`;
-      await ctx.close().catch(() => {});
-    }
-  });
-
-  test.afterAll(async () => {
-    if (sharedPage) await sharedPage.context().close();
-  });
-
   for (const route of ALGO_ROUTES) {
-    test(`${route} — dark bg + primary text colour resolve through tokens`, async () => {
-      test.skip(!sharedPage, authSkipReason);
-      // sharedPage is non-null when the skip guard passes above.
-      const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
-      await p.goto(route, { waitUntil: 'domcontentloaded' });
-      await p.waitForTimeout(500);
+    test(`${route} — dark bg + primary text colour resolve through tokens`, async ({ page }) => {
+      // Each route gets its own page + auth (fast path: cached token), so the
+      // probe does not depend on a shared serial page or a prior route's state.
+      await loginAsAdmin(page);
+      await page.goto(route, { waitUntil: 'domcontentloaded' });
+      // The algo layout mounts `.algo-viewport` after auth bootstrap; wait for
+      // it instead of sampling immediately after domcontentloaded.
+      const viewport = page.locator('.algo-viewport').first();
+      await expect(viewport, `${route} renders .algo-viewport`).toBeVisible({ timeout: 30_000 });
 
       // The algo layout wraps every algo route in `.algo-viewport`. Its
       // computed bg must resolve to the algo dark-navy elevation stack
       // (not cream / public gray). --algo-bg-elev1 / --algo-bg-elev2
       // sit in the R,G,B < 50 range.
-      const bg = await p.evaluate(() => {
-        const el = document.querySelector('.algo-viewport');
-        return el ? getComputedStyle(el).backgroundColor : '';
-      });
+      const bg = await viewport.evaluate((el) => getComputedStyle(el).backgroundColor);
       expect(bg, `${route} viewport bg: ${bg}`).toMatch(/^rgba?\(\s*\d+,\s*\d+,\s*\d+/);
       // Parse the RGB triple and assert each channel < 60 (dark navy).
       const [r, g, b] = (bg.match(/\d+/g) || []).map(Number);

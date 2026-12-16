@@ -88,6 +88,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTicketEnv, pickSideAndQty, submitUntilSent } from './fixtures/ticketEnv.js';
 import { readFileSync } from 'fs';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
@@ -417,6 +418,9 @@ test.describe('OrderTicket submit-error toast truncation', () => {
     });
 
     await loginAsAdmin(page);
+    // Deterministic account + depth + preflight envelope (a routable default
+    // account, so the submit is not refused with "Pick an account").
+    await mockTicketEnv(page);
     await _mockInstruments(page);
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
@@ -425,28 +429,23 @@ test.describe('OrderTicket submit-error toast truncation', () => {
     const sugg = page.locator('.ssi-drop .ssi-row').first();
     await expect(sugg).toBeVisible({ timeout: 45_000 });
     await sugg.click({ force: true });
-    await page.waitForTimeout(500);
 
     // MARKET avoids the "limit price required" validation gate.
     const typeTrigger = page.locator('[aria-label="Order type"]').first();
     await typeTrigger.click();
     const marketOpt = page.locator('.rbq-select-option-label').filter({ hasText: /^MARKET$/ }).first();
     await marketOpt.click();
-    await page.waitForTimeout(300);
+    await expect(typeTrigger).toContainText('MARKET', { timeout: 5_000 });
 
-    const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-      await page.waitForTimeout(200);
-    }
-
+    // A real BUY with a real quantity; a disabled submit is a failure of the
+    // ticket under test, never a silent skip.
+    await pickSideAndQty(page, 'BUY');
     const submitBtn = page.locator('.oes-common-submit, .ot-submit').first();
     await expect(submitBtn).toBeVisible({ timeout: 8_000 });
-    if (!(await submitBtn.isEnabled())) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
-    await submitBtn.click();
+    await expect(submitBtn, 'submit enabled once the MARKET BUY ticket is complete').toBeEnabled({ timeout: 10_000 });
+    // Re-clicks while the cold lot-size guard resolves, and clicks through the
+    // LIVE-confirm overlay a closed exchange raises — both before the POST.
+    await submitUntilSent(page, submitBtn);
 
     const toastMsg = page.locator('.rbq-toast-msg').first();
     await expect(toastMsg).toBeVisible({ timeout: 5_000 });

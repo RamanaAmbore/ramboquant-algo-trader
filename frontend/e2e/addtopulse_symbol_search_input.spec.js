@@ -16,14 +16,14 @@
  *      quick-add, both of which are real downstream paths for a
  *      search pick — see MarketPulse.svelte's `pickFromTypeahead`).
  *
- * Runs against a scratch "+ New watchlist" created in-test and
- * deleted at the end, so it never pollutes the operator's real
- * Pinned/Default watchlists.
+ * Watchlist API and the positions/holdings books are mocked
+ * (fixtures/watchlistMock.js): the scratch list lives in memory, so a
+ * failed run can never leave an e2e-ssi-* list behind on the shared
+ * dev account, and a live holding cannot de-dupe the pick away.
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+import { mockWatchlistApi, mockEmptyBooks } from './fixtures/watchlistMock.js';
 
 /** The real, current add-popup trigger. Several older specs in this
  *  directory reference a stale `[title*="Manage watchlist"]` selector
@@ -33,30 +33,36 @@ function addButtonLocator(page) {
   return page.locator('button.mp-add-btn, [aria-label="Add to watchlist"]').first();
 }
 
+/**
+ * SymbolSearchInput searches the instrument master, which warms asynchronously
+ * after /pulse mounts — a keystroke typed before the cache is warm yields no
+ * dropdown. Re-type until the rows render instead of guessing a fixed delay.
+ */
+async function typeUntilRows(symInput, rows, text) {
+  await expect(async () => {
+    await symInput.fill('');
+    await symInput.pressSequentially(text, { delay: 40 });
+    await expect(rows.first()).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+}
+
 async function openModal(page) {
-  await addButtonLocator(page).click();
   const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
-  await expect(modal).toBeVisible({ timeout: 5000 });
+  await addButtonLocator(page).click();
+  await expect(modal).toBeVisible({ timeout: 10_000 });
   return modal;
 }
 
 test.describe('AddToPulseModal — SymbolSearchInput integration', () => {
+  /** @type {{ items: (id: number) => string[] }} */
+  let wl;
+
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    await expect(addButtonLocator(page)).toBeVisible({ timeout: 20000 });
-    // MarketPulse's own `document.addEventListener('keydown', ...)` for
-    // the `/` shortcut attaches only after onMount's full cold-mount
-    // fan-out resolves (accounts/lists/pulse/positions/holdings/
-    // sparklines/tick-setting — several sequential awaits against the
-    // real backend), well after the add button itself renders and is
-    // clickable. Empirically needs ~10s against a cold dev-server
-    // cache; `waitForLoadState('networkidle')` never resolves here
-    // (the page's own live-tick polling/WS keeps network activity
-    // going), so a fixed wait is used instead — matches the pattern
-    // other /pulse specs in this suite already use (longer, since
-    // those predate the extra positions/holdings await added since).
-    await page.waitForTimeout(10000);
+    await mockEmptyBooks(page);
+    wl = await mockWatchlistApi(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    await expect(addButtonLocator(page)).toBeVisible({ timeout: 20_000 });
   });
 
   test('opens via header "+" button', async ({ page }) => {
@@ -67,8 +73,8 @@ test.describe('AddToPulseModal — SymbolSearchInput integration', () => {
   test('opens via the "/" keyboard shortcut', async ({ page }) => {
     const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
     // The `/` listener attaches only after MarketPulse's cold-mount fan-out
-    // resolves, which takes longer on the mobile viewport than the fixed
-    // beforeEach wait covers — retry the keypress until the listener is live.
+    // resolves — retry the keypress until the listener is live instead of
+    // sleeping for a fixed interval.
     await expect(async () => {
       await page.keyboard.press('/');
       await expect(modal).toBeVisible({ timeout: 2000 });
@@ -86,9 +92,8 @@ test.describe('AddToPulseModal — SymbolSearchInput integration', () => {
     await expect(page.locator('.search-typeahead')).toHaveCount(0);
     await expect(page.locator('.search-typeahead-item')).toHaveCount(0);
 
-    await symInput.fill('RELIANCE');
     const rows = modal.locator('.ssi-drop .ssi-row');
-    await expect(rows.first()).toBeVisible({ timeout: 5000 });
+    await typeUntilRows(symInput, rows, 'RELIANCE');
     const firstRowText = (await rows.first().textContent()) || '';
     expect(firstRowText.toUpperCase()).toContain('RELIANCE');
   });
@@ -108,9 +113,13 @@ test.describe('AddToPulseModal — SymbolSearchInput integration', () => {
     // name edit does not reliably open SymbolSearchInput's dropdown.
     const symInput = modal.locator('input[placeholder*="Symbol"]').first();
     await symInput.click();
-    await symInput.pressSequentially('RELIANCE', { delay: 40 });
     const rows = modal.locator('.ssi-drop .ssi-row');
-    await expect(rows.first()).toBeVisible({ timeout: 10000 });
+    await typeUntilRows(symInput, rows, 'RELIANCE');
+
+    // Arm the response waits before the pick: creating the scratch list and
+    // adding the symbol both happen inside the pick's async chain.
+    const created = page.waitForResponse((r) =>
+      r.request().method() === 'POST' && /\/api\/watchlist\/?$/.test(new URL(r.url()).pathname));
     await rows.first().click();
 
     // Two real downstream outcomes exist for a search pick (see
@@ -124,15 +133,19 @@ test.describe('AddToPulseModal — SymbolSearchInput integration', () => {
       await expect(optionPicker).toBeHidden({ timeout: 5000 });
     }
 
-    // The scratch watchlist now exists and carries the pick — confirm
-    // via the Watchlist dropdown (created lazily on first add) and via
-    // the unified grid showing a RELIANCE row.
-    await openModal(page);
-    const modal2 = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
+    const createdList = await (await created).json();
+    expect(createdList.name).toBe(listName);
+    // The pick lands in the scratch list — the mocked store is the source of
+    // truth. The first ssi row is RELIANCE's nearest contract (future), so the
+    // stored symbol is RELIANCE-rooted rather than the bare equity name.
+    await expect.poll(() => wl.items(createdList.id).some((s) => s.startsWith('RELIANCE'))).toBe(true);
+
+    // The scratch watchlist now exists — confirm via the Watchlist dropdown
+    // and select it, then delete it (cleanup) — Delete appears once a
+    // non-global list is the active selection.
+    const modal2 = await openModal(page);
     await modal2.locator('[aria-label="Watchlist"]').click();
     await expect(page.getByRole('option', { name: listName })).toBeVisible({ timeout: 5000 });
-    // Select it, then delete it (cleanup) — Delete appears once a
-    // non-global list is the active selection.
     await page.getByRole('option', { name: listName }).click();
     const deleteBtn = modal2.locator('button:has-text("🗑 Delete")');
     await expect(deleteBtn).toBeVisible({ timeout: 5000 });

@@ -45,12 +45,47 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, defaultStrategy, optionRow } from './fixtures/derivMock.js';
+import { chainInstrumentItems, fixtureOption } from './fixtures/chainInstruments.js';
 
-const DERIV_URL = '/admin/derivatives';
+const DERIV_URL = '/admin/derivatives?u=NIFTY';
+
+/**
+ * Deterministic book for the payoff chart: one held NIFTY CE leg, so the
+ * stat overlay always renders (the live book may be empty on a given day).
+ * @param {import('@playwright/test').Page} page
+ */
+async function mockPayoffBook(page) {
+  const held = fixtureOption('NIFTY', 0, 24000, 'CE');
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, {
+    rows: [optionRow({ symbol: held.s, account: 'ZG0790', qty: 50, avgCost: 150, ltp: 170 })],
+    items: chainInstrumentItems(),
+    strategy: defaultStrategy(held.s, 24000),
+  });
+  await page.route('**/api/accounts**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ accounts: [{ account_id: 'ZG0790', broker_id: 'zerodha_kite', country: 'IN' }] }),
+  }));
+}
+
+/**
+ * Hover-preview is suppressed for 350ms after a click-dismiss. Re-fire the
+ * pointerenter until the suppression window has passed, instead of sleeping.
+ * @param {import('@playwright/test').Page} page
+ * @param {import('@playwright/test').Locator} label
+ */
+async function hoverPreviewUntilShown(page, label) {
+  await expect(async () => {
+    await label.dispatchEvent('pointerenter', { pointerType: 'mouse' });
+    await expect(page.locator('[role="tooltip"]')).toHaveCount(1, { timeout: 300 });
+  }).toPass({ timeout: 5_000 });
+}
 
 test.describe('OptionsPayoff stat overlay — InfoHint field-as-trigger (hideButton mode)', () => {
   test('LTP/CHG%/DAY P&L rows pin via CLICK on the label span (no separate chip); hover shows a preview only', async ({ page, viewport }) => {
     await loginAsAdmin(page);
+    await mockPayoffBook(page);
 
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(String(e)));
@@ -58,11 +93,7 @@ test.describe('OptionsPayoff stat overlay — InfoHint field-as-trigger (hideBut
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const payoffOverlay = page.locator('.payoff-stats');
-    const overlayVisible = await payoffOverlay.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!overlayVisible) {
-      test.skip(true, 'No open F&O position to render the payoff chart — nothing to check live');
-      return;
-    }
+    await expect(payoffOverlay, 'payoff stat overlay renders for the held leg').toBeVisible({ timeout: 15_000 });
 
     // Stale check: no `.ps-row` in the overlay carries a `title=`
     // attribute any more (the old tooltip mechanism) EXCEPT the LEGS
@@ -119,10 +150,9 @@ test.describe('OptionsPayoff stat overlay — InfoHint field-as-trigger (hideBut
     // HOVER shows a transient preview — wait out the 350ms post-dismiss
     // suppression window from the click-close above first. A real
     // `.hover()` proves the cursor actually landed on the label.
-    await page.waitForTimeout(400);
-    await ltpLabel.hover();
+    await hoverPreviewUntilShown(page, ltpLabel);
     await expect(page.locator('[role="tooltip"]')).toHaveCount(1);
-    await page.mouse.move(5, 5);
+    await ltpLabel.dispatchEvent('pointerleave', { pointerType: 'mouse' });
     await expect(page.locator('[role="tooltip"]')).toHaveCount(0);
 
     // Positive control: click still pins it.
@@ -152,8 +182,7 @@ test.describe('OptionsPayoff stat overlay — InfoHint field-as-trigger (hideBut
       // sits in the tightly-packed stat overlay where real cursor
       // travel between rows is unreliable; InfoHint's own pointerenter
       // handler is what's under test here, not cursor movement.
-      await page.waitForTimeout(400);
-      await dayPnlLabel.dispatchEvent('pointerenter', { pointerType: 'mouse' });
+      await hoverPreviewUntilShown(page, dayPnlLabel);
       await expect(page.locator('[role="tooltip"]')).toHaveCount(1);
       await dayPnlLabel.dispatchEvent('pointerleave', { pointerType: 'mouse' });
       await expect(page.locator('[role="tooltip"]')).toHaveCount(0);
@@ -179,14 +208,11 @@ test.describe('OptionsPayoff stat overlay — InfoHint field-as-trigger (hideBut
   // stats overlay — see the file's own comment near `.payoff-svg-fg`).
   test('LTP popout escapes .payoff-stats via portal: not a DOM descendant, paints above the chart curve, matches hover-preview position, and own-content clicks do not close it', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPayoffBook(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const payoffOverlay = page.locator('.payoff-stats');
-    const overlayVisible = await payoffOverlay.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!overlayVisible) {
-      test.skip(true, 'No open F&O position to render the payoff chart — nothing to check live');
-      return;
-    }
+    await expect(payoffOverlay, 'payoff stat overlay renders for the held leg').toBeVisible({ timeout: 15_000 });
 
     const ltpRow = payoffOverlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LTP' }) }).first();
     const ltpLabel = ltpRow.locator('.ps-k').first();
@@ -260,8 +286,7 @@ test.describe('OptionsPayoff stat overlay — InfoHint field-as-trigger (hideBut
     // over is not guaranteed to refire `pointerenter` (browsers only
     // fire enter events on a genuine state transition). Same rationale
     // and pattern already used for the DAY P&L row below.
-    await page.waitForTimeout(400); // clear the 350ms post-dismiss hover suppression
-    await ltpLabel.dispatchEvent('pointerenter', { pointerType: 'mouse' });
+    await hoverPreviewUntilShown(page, ltpLabel);
     const hoverPopover = page.locator('[role="tooltip"]').first();
     await expect(hoverPopover).toBeVisible({ timeout: 2000 });
     const hoverRect = await hoverPopover.evaluate((el) => {

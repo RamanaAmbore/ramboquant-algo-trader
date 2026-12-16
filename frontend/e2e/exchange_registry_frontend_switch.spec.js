@@ -36,7 +36,7 @@
 
 import { futSymbol } from './fixtures/draftsMock.js';
 import { mockChainInstruments } from './fixtures/chainInstruments.js';
-import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockTicketEnv, submitUntilSent } from './fixtures/ticketEnv.js';
 
 const NIFTY_SYM = futSymbol('NIFTY');
 import { test, expect } from '@playwright/test';
@@ -233,7 +233,6 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     const ticketTab = page.locator('[role="tab"]').filter({ hasText: /ticket/i }).first();
     await page.locator('.bucket-card-entry').first().waitFor({ state: 'visible', timeout: 45_000 });
     if (await ticketTab.isVisible({ timeout: 1_500 }).catch(() => false)) await ticketTab.click();
-    await page.waitForTimeout(800);
 
     // Proves OrderKnobsRow still renders and functions correctly with
     // the dead exchange props removed — this is the real consumer of
@@ -249,22 +248,22 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     await typeTrigger.click();
     const marketOpt = page.locator('.rbq-select-option-label').filter({ hasText: /^MARKET$/ }).first();
     await marketOpt.click();
-    await page.waitForTimeout(300);
+    await expect(typeTrigger).toContainText('MARKET', { timeout: 5_000 });
 
     const buyPill = page.locator('button.ot-side-buy').first();
     if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
       await buyPill.click();
-      await page.waitForTimeout(200);
     }
 
+    // The submit control must be live once the ticket is complete. A disabled
+    // submit is a real failure of the ticket under test, never a silent skip.
     const submitBtn = page.locator('.oes-common-submit, .ot-submit').first();
     await expect(submitBtn).toBeVisible({ timeout: 8_000 });
-    if (!(await submitBtn.isEnabled())) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
-    await submitBtn.click();
-    // The POST follows an async preflight; wait for it instead of a fixed sleep.
+    await expect(submitBtn, 'submit enabled once the MARKET NIFTY ticket is complete').toBeEnabled({ timeout: 10_000 });
+    // Submit runs an async preflight, may hit the cold lot-size guard, and may
+    // open the LIVE-confirm overlay (Exchange closed → paper) — submitUntilSent
+    // drives all three to the ticket POST.
+    await submitUntilSent(page, submitBtn);
     await expect.poll(() => capturedBody, { timeout: 15_000 }).not.toBeNull();
 
     expect(capturedBody, 'order POST was never intercepted — submit did not fire').not.toBeNull();

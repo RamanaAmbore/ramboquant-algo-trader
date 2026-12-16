@@ -72,6 +72,8 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
+import { mockTicketEnv, pickSideAndQty, submitUntilSent } from './fixtures/ticketEnv.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const dir = path.resolve(import.meta.dirname ?? new URL('.', import.meta.url).pathname, '..');
@@ -90,14 +92,17 @@ const ORDER_KNOBS_ROW = readFileSync(path.join(dir, 'src/lib/order/OrderKnobsRow
  * @param {import('@playwright/test').Page} page
  */
 async function _seedNiftyOnTicket(page) {
+  // Deterministic instrument master, account + depth envelope: the live master
+  // is cold on a shared dev box and the suggestion list depends on it.
+  await mockChainInstruments(page);
+  await mockTicketEnv(page);
   await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const symInput = page.locator('.ssi-input').first();
   await expect(symInput).toBeVisible({ timeout: 15_000 });
   await symInput.fill('NIFTY');
   const sugg = page.locator('.ssi-drop .ssi-row').first();
-  await expect(sugg).toBeVisible({ timeout: 60_000 });
+  await expect(sugg).toBeVisible({ timeout: 15_000 });
   await sugg.click({ force: true });
-  await page.waitForTimeout(500);
 }
 
 /**
@@ -466,37 +471,29 @@ test.describe('Fix A — order-placed confirmation chip mobile overflow backstop
 
     await page.setViewportSize({ width: 412, height: 919 });
     await loginAsAdmin(page);
+    await mockChainInstruments(page);
+    await mockTicketEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await page.waitForTimeout(1500); // let the mocked execution-mode poll land
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
     await symInput.fill('NIFTY');
     const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 60_000 });
+    await expect(sugg).toBeVisible({ timeout: 15_000 });
     await sugg.click({ force: true });
-    await page.waitForTimeout(800);
 
     // MARKET type avoids the "limit price required" validation gate.
     const typeTrigger = page.locator('[aria-label="Order type"]').first();
     await typeTrigger.click();
     const marketOpt = page.locator('.rbq-select-option-label').filter({ hasText: /^MARKET$/ }).first();
     await marketOpt.click();
-    await page.waitForTimeout(300);
+    await expect(typeTrigger).toContainText('MARKET', { timeout: 5_000 });
 
-    const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-      await page.waitForTimeout(200);
-    }
-
+    await pickSideAndQty(page, 'BUY');
     const submitBtn = page.locator('.oes-common-submit, .ot-submit').first();
     await expect(submitBtn).toBeVisible({ timeout: 8_000 });
-    if (!(await submitBtn.isEnabled())) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
-    await submitBtn.click();
-    await page.waitForTimeout(1500);
+    await expect(submitBtn, 'submit enabled once the MARKET BUY ticket is complete').toBeEnabled({ timeout: 10_000 });
+    // Re-clicks through the cold lot-size guard and any LIVE-confirm overlay.
+    await submitUntilSent(page, submitBtn);
     expect(ticketRouteHit, 'the mocked /api/orders/ticket route must have fired').toBe(true);
 
     const okChip = page.locator('.ot-ok').first();
