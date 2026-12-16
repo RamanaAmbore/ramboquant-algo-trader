@@ -839,7 +839,7 @@ Positions grid (`mkRightColDefs()` minus `pnl_per_share`, `inv_val`, `cur_val` �
 - Avg (68px) — weighted average entry (directional tint: long green, short red, flat gray)
 - Close (muted) — previous close
 - **Market P&L** (58px) — today's realised + unrealised move vs prior settlement. Renamed from "Day P&L" 2026-12-08 (the Holdings grid keeps its own generic "Day P&L" header, since its formula is different); tick-flash on poll cycles (300ms); pinned TOTAL row reads from `positionsDayPnlStore.total` (commit 27a8e442), regular rows read from `positionsDerivedStore.byKey[sym].day_pnl` (5s cadence)
-- **Model P&L** (68px, new 2026-12-08, immediately after Market P&L) — raw per-row `PositionRow.model_day_pnl`; null renders "—". Deliberately NOT the NavStrip P:2 F&O actual-P&L fallback (`modelDayPnlContribution()`), so a cell never shows a substituted number under the Model name. Options and futures only; excluded from the Holdings grid.
+- **Model P&L** (68px, new 2026-12-08, immediately after Market P&L) — raw per-row `PositionRow.model_day_pnl`; null renders "—". Deliberately NOT the NavStrip P:2 open-leg stand-in (`modelDayPnlContribution()`), so a cell never shows a substituted number under the Model name. 2026-12-16: a closed leg shows its realised day P&L, a future its actual, and the cell tooltip names the basis (`model_day_pnl_basis`); a merged multi-product row with an unresolved open leg shows `—`. Options and futures only; excluded from the Holdings grid.
 - P&L (58px) — lifetime profit/loss; directional + tick-flash
 - P&L % (64px) — P&L as % of cost basis
 - **Exp P&L** (78px, F&O only, new) — expected P&L at expiry for open option legs; reads from `positionsDerivedStore.byKey[sym].exp_pnl` (5s cadence); blank for holdings/equity rows
