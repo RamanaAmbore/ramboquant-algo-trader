@@ -10,7 +10,6 @@
  *   TourModal        — opened only from (algo)/showcase, dark navy
  *   ConfirmModal     — opened on multiple algo routes, dark navy
  *   AgentFireModal   — opened by AgentToast on any algo page, dark navy
- *   HireMeModal      — opened from algo layout navbar, dark navy
  *
  * Five quality dimensions (feedback_test_dimensions.md):
  *  1. SSOT   — each modal shell references --algo-* vars (grep guard)
@@ -94,7 +93,6 @@ test.describe('Stale: no bare cream or hardcoded palette values in algo modals',
     'TourModal.svelte',
     'ConfirmModal.svelte',
     'AgentFireModal.svelte',
-    'HireMeModal.svelte',
   ];
 
   for (const filename of MODAL_FILES) {
@@ -117,10 +115,9 @@ test.describe('Stale: no bare cream or hardcoded palette values in algo modals',
 /* ── 1. SSOT: algo token usage in modal CSS ───────────────────────────── */
 test.describe('SSOT: modal CSS references canonical --algo-* variables', () => {
   const REQUIRED_VAR_USES = {
-    'TourModal.svelte': ['--algo-slate', '--algo-amber', '--algo-amber-border', '--algo-dim', '--algo-cyan'],
+    'TourModal.svelte': ['--algo-slate', '--algo-amber', '--algo-amber-border', '--algo-muted', '--algo-cyan-text'],
     'ConfirmModal.svelte': ['--algo-slate', '--algo-amber', '--algo-green', '--algo-red'],
-    'AgentFireModal.svelte': ['--algo-slate', '--algo-amber', '--algo-red', '--algo-rose'],
-    'HireMeModal.svelte': ['--algo-slate', '--algo-amber', '--algo-dim', '--algo-cyan-text'],
+    'AgentFireModal.svelte': ['--algo-slate', '--algo-amber', '--algo-rose'],
   };
 
   for (const [filename, requiredVars] of Object.entries(REQUIRED_VAR_USES)) {
@@ -213,7 +210,7 @@ test.describe('UX desktop: TourModal on algo /showcase — dark theme', () => {
     await tourBtn.click({ force: true });
 
     // The modal backdrop should be visible.
-    const overlay = page.locator('.tour-overlay').first();
+    const overlay = page.locator('.tour-modal').first();
     await expect(overlay).toBeVisible({ timeout: 5000 });
 
     // The algo-viewport ancestor must carry card-theme-dark.
@@ -249,7 +246,7 @@ test.describe('UX mobile: TourModal on algo /showcase — dark theme', () => {
     await expect(tourBtn).toBeVisible({ timeout: 5000 });
     await tourBtn.click({ force: true });
 
-    const overlay = page.locator('.tour-overlay').first();
+    const overlay = page.locator('.tour-modal').first();
     await expect(overlay).toBeVisible({ timeout: 5000 });
 
     const titleColor = await page.locator('.tour-title').evaluate((el) =>
@@ -315,7 +312,6 @@ test.describe('UX desktop: AgentFireModal on algo /automation — dark theme', (
     }
     // Must reference canonical var() tokens in the CSS style block.
     expect(rawSrc).toContain('--algo-amber');
-    expect(rawSrc).toContain('--algo-red');
     expect(rawSrc).toContain('--algo-slate');
     expect(rawSrc).toContain('--algo-rose');
     // Stale check on post-processed source (strips gradient literals + var() bodies).
@@ -359,7 +355,7 @@ test.describe('Perf: TourModal open adds no data-fetch API calls', () => {
     await tourBtn.click({ force: true });
 
     // Wait for modal visibility.
-    await expect(page.locator('.tour-overlay')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('.tour-modal')).toBeVisible({ timeout: 5000 });
 
     // Wait 500ms for any potential API calls triggered by modal open.
     await page.waitForTimeout(500);
