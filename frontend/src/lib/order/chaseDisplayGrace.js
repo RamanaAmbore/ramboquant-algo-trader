@@ -141,6 +141,8 @@ export function buildGhosts(disappeared, algoRows, nowMs, durationMs = GHOST_DIS
       account: row.account,
       transaction_type: row.transaction_type,
       quantity: row.quantity,
+      filled_quantity: match.filled_quantity ?? row.filled_quantity ?? null,
+      status: match.status,
       symbol: row.symbol,
       label: info.label,
       cls: info.cls,

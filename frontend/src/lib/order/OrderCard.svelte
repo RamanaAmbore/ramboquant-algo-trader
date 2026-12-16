@@ -29,6 +29,8 @@
    */
 
   import { priceFmt, qtyFmt } from '$lib/format';
+  import { orderQtyView } from '$lib/order/orderQty.js';
+  import { getInstrument } from '$lib/data/instruments';
   import { isDraftOrderRow } from '$lib/data/draftOrderRow.js';
   import { parseHold } from '$lib/data/holdRecord.js';
   import { formatDualTz } from '$lib/stores';
@@ -127,7 +129,7 @@
   // zero/absent case, never a genuine fill.
   const _filled    = $derived((Number(order?.average_price) > 0) ? Number(order.average_price) : (Number(order?.fill_price) > 0) ? Number(order.fill_price) : null);
   const _ts        = $derived(order?.order_timestamp || order?.created_at || null);
-  const _qtyFilled = $derived(order?.filled_quantity ?? (order?.fill_price != null ? order?.quantity : 0));
+  const _qv = $derived(orderQtyView(order, { lotSize: getInstrument(String(order?.symbol || order?.tradingsymbol || '').toUpperCase())?.ls }));
 
   /** @param {any} o */
   function _slippage(o) {
@@ -270,9 +272,7 @@
          Terminal states + partial fills keep the filled/total form
          so the operator sees progress through partials clearly. -->
     <span class="log-chip">
-      <span class="log-chip-key">qty:</span>{_qtyFilled > 0 || ['COMPLETE','FILLED','REJECTED','CANCELLED','UNFILLED','CANCEL_FAILED'].includes((order.status || '').toUpperCase())
-        ? `${qtyFmt(_qtyFilled)}/${qtyFmt(order.quantity)}`
-        : qtyFmt(order.quantity)}
+      <span class="log-chip-key">qty:</span>{_qv.text}{#if _qv.lotsText}<span class="qty-lots" title="Contracts shown; lots = contracts / lot size"> ({_qv.lotsText})</span>{/if}
     </span>
     {#if order.qty_unverified}
       <span class="log-chip qty-unverified" title="Lot size not loaded: this quantity is shown unconverted">qty ?</span>
@@ -291,9 +291,9 @@
          Fires on CANCEL_FAILED rows where the broker partially filled before
          the kill: operator sees "partial: 30 of 50" as a distinct danger
          signal rather than having to decode the qty:X/Y chip. -->
-    {#if order.filled_quantity != null && order.filled_quantity > 0 && order.filled_quantity < order.quantity}
+    {#if _qv.partial}
       <span class="log-chip log-chip-partial-fill"
-            title="Order partially filled — {qtyFmt(order.filled_quantity)} of {qtyFmt(order.quantity)} contracts filled. Reconcile the remaining {qtyFmt(order.quantity - order.filled_quantity)} open with the broker.">
+            title="Order partially filled — {qtyFmt(order.filled_quantity)} of {qtyFmt(order.quantity)} contracts filled. Reconcile the remaining {qtyFmt(_qv.remaining)} open with the broker.">
         <span class="log-chip-key">partial:</span>{qtyFmt(order.filled_quantity)} of {qtyFmt(order.quantity)}
       </span>
     {/if}

@@ -9,6 +9,7 @@
   } from '$lib/api';
   import NewsList from '$lib/NewsList.svelte';
   import { priceFmt, aggCompact } from '$lib/format';
+  import { orderQtyShort, orderQtyView } from '$lib/order/orderQty.js';
   import { matchGtts } from '$lib/data/gttMatch.js';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
   import UnifiedLog from '$lib/UnifiedLog.svelte';
@@ -902,7 +903,7 @@
       const oid  = String(o.order_id || o.id || '');
       const sym  = o.tradingsymbol || o.symbol || '';
       const side = o.transaction_type || '';
-      const qty  = o.quantity ?? '';
+      const qty  = o.quantity == null ? '' : orderQtyView(o).total;
       const price = o.initial_price ?? o.price ?? null;
       const ts   = o.order_timestamp || o.created_at || '';
       const st   = (o.status || '').toUpperCase();
@@ -922,28 +923,28 @@
           id:      oid + '-fill',
           ts,
           kind:    'fill',
-          message: `${side} ${o.filled_quantity || qty} ${sym}${fp ? ' @ ₹' + fp : ''}`,
+          message: `${side} ${orderQtyView(o).filled || qty} ${sym}${fp ? ' @ ₹' + fp : ''}`,
         });
       } else if (st === 'CANCELLED') {
         events.push({
           id:      oid + '-cancel',
           ts,
           kind:    'cancel',
-          message: `${side} ${qty} ${sym} cancelled${o.status_message ? ' - ' + o.status_message : ''}`,
+          message: `${side} ${o.quantity == null ? '' : orderQtyShort(o)} ${sym} cancelled${o.status_message ? ' - ' + o.status_message : ''}`,
         });
       } else if (st === 'UNFILLED') {
         events.push({
           id:      oid + '-unfilled',
           ts,
           kind:    'unfilled',
-          message: `${side} ${qty} ${sym} unfilled${o.status_message ? ' - ' + o.status_message : ''}`,
+          message: `${side} ${o.quantity == null ? '' : orderQtyShort(o)} ${sym} unfilled${o.status_message ? ' - ' + o.status_message : ''}`,
         });
       } else if (st === 'CANCEL_FAILED') {
         events.push({
           id:      oid + '-cancel_failed',
           ts,
           kind:    'cancel_failed',
-          message: `${side} ${qty} ${sym} cancel failed${o.status_message ? ' - ' + o.status_message : ''}`,
+          message: `${side} ${o.quantity == null ? '' : orderQtyShort(o)} ${sym} cancel failed${o.status_message ? ' - ' + o.status_message : ''}`,
         });
       } else if (st === 'REJECTED') {
         events.push({

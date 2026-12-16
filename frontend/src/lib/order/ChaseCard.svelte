@@ -40,6 +40,8 @@
   import { onMount, onDestroy, untrack, getContext } from 'svelte';
   import { fetchActiveChases, fetchAlgoOrdersRecent, killChase, reconcileAlgoOrders } from '$lib/api';
   import { priceFmt } from '$lib/format';
+  import { orderQtyView } from './orderQty.js';
+  import { getInstrument } from '$lib/data/instruments';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -94,6 +96,12 @@
     headless  = false,
     loadError = $bindable(/** @type {string | null} */ (null)),
   } = $props();
+
+  /** Tooltip for a Qty cell: filled/total contracts, remaining, lots hint. @param {any} r */
+  function _qtyTitle(r) {
+    const v = orderQtyView(r, { lotSize: getInstrument(String(r?.symbol || r?.tradingsymbol || '').toUpperCase())?.ls });
+    return `${v.filled} of ${v.total} contracts filled` + (v.remaining ? `, ${v.remaining} remaining` : '') + (v.lotsText ? ` (${v.lotsText})` : '');
+  }
 
   let _chases  = $state(/** @type {any[]} */ ([]));
   // Guards the mirror effect below until this instance's own FIRST
@@ -572,7 +580,7 @@
         <span class="cc-col cc-col-side cc-side-{(row.transaction_type || '').toLowerCase()}">
           {row.transaction_type}
         </span>
-        <span class="cc-col cc-col-qty">{row.quantity}</span>
+        <span class="cc-col cc-col-qty" title={_qtyTitle(row)}>{orderQtyView(row).text}</span>
         <span class="cc-col cc-col-sym" title={row.symbol}>
           {#if row.status === 'OPEN'}
             <span class="cc-pulse cc-pulse-{(row.transaction_type || '').toLowerCase()}" aria-hidden="true"></span>
@@ -658,7 +666,7 @@
           <span class="cc-col cc-col-side cc-side-{(ghost.transaction_type || '').toLowerCase()}">
             {ghost.transaction_type || '—'}
           </span>
-          <span class="cc-col cc-col-qty">{ghost.quantity ?? '—'}</span>
+          <span class="cc-col cc-col-qty" title={_qtyTitle(ghost)}>{ghost.quantity == null ? '—' : orderQtyView(ghost).text}</span>
           <span class="cc-col cc-col-sym" title={ghost.symbol}>
             {formatSymbol(ghost.symbol || '')}
           </span>
@@ -707,7 +715,7 @@
           <span class="cc-col cc-col-side cc-side-{(o.transaction_type || '').toLowerCase()}">
             {o.transaction_type || '—'}
           </span>
-          <span class="cc-col cc-col-qty">{o.quantity ?? '—'}</span>
+          <span class="cc-col cc-col-qty" title={_qtyTitle(o)}>{o.quantity == null ? '—' : orderQtyView(o).text}</span>
           <span class="cc-col cc-col-sym" title={o.tradingsymbol || o.symbol}>
             {formatSymbol(o.tradingsymbol || o.symbol || '')}
           </span>
