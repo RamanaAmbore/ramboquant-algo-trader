@@ -89,7 +89,7 @@ async def test_positions_snapshot_closed_hours_enriches_greeks():
     # When _enrich_position_greeks calls _batch_fetch_spots for the MCX:CRUDEOIL
     # underlying, it should return the spot price.
     # Note: CRUDEOIL25OCT9400CE parses to expiry=2025-10-31, so the futures key is MCX:CRUDEOIL25OCTFUT
-    def mock_batch_fetch_spots(underlying_keys: set[str]) -> dict[str, float]:
+    def mock_batch_fetch_spots(underlying_keys: set[str], **_kw) -> dict[str, float]:
         """Simulate broker spot quote for CRUDEOIL underlying."""
         result = {}
         if "MCX:CRUDEOIL25OCTFUT" in underlying_keys:
@@ -258,7 +258,7 @@ async def test_positions_snapshot_enrichment_zero_spot_price_skip():
     )
 
     # Broker failure: return empty dict (no spot prices)
-    def mock_batch_fetch_spots_fail(underlying_keys: set[str]) -> dict[str, float]:
+    def mock_batch_fetch_spots_fail(underlying_keys: set[str], **_kw) -> dict[str, float]:
         return {}
 
     with patch(
@@ -332,7 +332,7 @@ async def test_enrich_position_greeks_direct_call():
     assert rows[0].underlying_ltp is None, "Pre-condition: underlying_ltp should be None"
 
     # Mock _batch_fetch_spots to return spot price
-    def mock_batch_fetch(underlying_keys: set[str]) -> dict[str, float]:
+    def mock_batch_fetch(underlying_keys: set[str], **_kw) -> dict[str, float]:
         if "MCX:CRUDEOIL25OCTFUT" in underlying_keys:
             return {"MCX:CRUDEOIL25OCTFUT": 5150.0}
         return {}
@@ -379,7 +379,7 @@ async def test_enrich_position_greeks_mcx_dispatches_black_76():
         ),
     ]
 
-    def mock_batch_fetch(underlying_keys: set[str]) -> dict[str, float]:
+    def mock_batch_fetch(underlying_keys: set[str], **_kw) -> dict[str, float]:
         return {k: 9400.0 for k in underlying_keys}
 
     with patch(
@@ -429,7 +429,7 @@ async def test_enrich_position_greeks_nse_stays_on_plain_bs():
         ),
     ]
 
-    def mock_batch_fetch(underlying_keys: set[str]) -> dict[str, float]:
+    def mock_batch_fetch(underlying_keys: set[str], **_kw) -> dict[str, float]:
         return {k: 2800.0 for k in underlying_keys}
 
     with patch(
@@ -622,7 +622,7 @@ async def test_enrich_position_greeks_gold_bimonthly_anchor_is_real_february_fut
         ),
     ]
 
-    def mock_batch_fetch(underlying_keys: set[str]) -> dict[str, float]:
+    def mock_batch_fetch(underlying_keys: set[str], **_kw) -> dict[str, float]:
         return {k: 68000.0 for k in underlying_keys if k == "MCX:GOLD27FEBFUT"}
 
     with patch(
@@ -667,7 +667,7 @@ async def test_enrich_position_greeks_crudeoil_monthly_anchor_matches_underlying
         ),
     ]
 
-    def mock_batch_fetch(underlying_keys: set[str]) -> dict[str, float]:
+    def mock_batch_fetch(underlying_keys: set[str], **_kw) -> dict[str, float]:
         if "MCX:CRUDEOIL25OCTFUT" in underlying_keys:
             return {"MCX:CRUDEOIL25OCTFUT": 5150.0}
         return {}
@@ -745,7 +745,7 @@ async def test_enrich_position_greeks_nse_option_never_gets_anchor_contract():
         ),
     ]
 
-    def mock_batch_fetch(underlying_keys: set[str]) -> dict[str, float]:
+    def mock_batch_fetch(underlying_keys: set[str], **_kw) -> dict[str, float]:
         return {k: 2800.0 for k in underlying_keys}
 
     with patch(

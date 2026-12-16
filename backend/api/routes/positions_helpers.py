@@ -593,6 +593,17 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
     _oq = _parse_overnight_qty(payload_json, effective_qty)
 
     computed_day_pnl = _compute_snapshot_day_pnl(actual_previous_close, _total, _avg, _oq, day_pnl)
+    # 2026-12-16 cross-session fix: the stored baseline (yesterday's total_pnl)
+    # includes yesterday's REALISED amount that Kite's next-day pnl no longer
+    # carries, so `total - base` is off by exactly that amount. The universal
+    # formula above is exact against the settlement price, so the baseline the
+    # baseline-diff SSOT subtracts is re-derived from it (carried rows only;
+    # holdings-pro-rated baselines and rows without a prior close untouched).
+    if (prev_pnl_val is not None and _parse_payload_num(payload_json, 'overnight_quantity') is not None
+            and _oq and actual_previous_close
+            and actual_previous_close > 0 and prev_settlement_kind != "holdings"
+            and computed_day_pnl is not None):
+        prev_pnl_val = _total - float(computed_day_pnl)
 
     return build_snapshot_position_row(
         account, symbol, exchange, effective_qty, avg_cost, ltp,

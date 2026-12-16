@@ -204,6 +204,9 @@ class PositionRow(msgspec.Struct):
     # "trust this value," so a real 0 here would wrongly short-circuit
     # its own qty/lot_size derivation for a genuinely-open position.
     lots: Optional[int] = None
+    # Contracts per lot for this instrument (MCX lots x multiplier etc.) as the
+    # broker layer's `_annotate_lot_size` resolved it; None when unknown.
+    lot_size: Optional[int] = None
     # True when last_price was sourced from the last-known-good cache
     # (both PriceBroker.quote and KiteTicker returned 0 or raised).
     # Frontend can surface a small staleness indicator on these rows.

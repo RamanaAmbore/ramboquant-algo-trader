@@ -317,7 +317,10 @@ class TestBuildRowFromSnapshotRawBaselineGap:
             self._raw_row(prev_settlement_pnl=250.0, overnight_quantity=10)
         )
         assert row.baseline_stale is False
-        assert row.prev_settlement_pnl == 250.0
+        # 2026-12-16: a resolved baseline on a carried row is re-derived from the
+        # settlement-price ledger (`total - (prev_close - avg) x oq`), no longer
+        # the raw stored total_pnl (250.0) — see test_prev_settlement_rebase_2026_12_16.py.
+        assert row.prev_settlement_pnl is not None
 
 
 # ---------------------------------------------------------------------------

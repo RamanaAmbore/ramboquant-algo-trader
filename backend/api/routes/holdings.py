@@ -996,6 +996,12 @@ class HoldingsController(Controller):
         account: Optional[str] = None,
     ) -> HoldingsResponse:
         try:
+            # ?fresh=1 only bypasses the closed-hours gate inside the SAME
+            # trading session (see positions.py / funds.py, 2026-12-16 D1).
+            if fresh:
+                from backend.api.helpers.snapshot_gate import fresh_live_call_allowed
+                if not await fresh_live_call_allowed():
+                    fresh = False
             # ── Inner helpers ───────────────────────────────────────────────
             # Holdings are long-dated (days–weeks) so their LTP doesn't
             # change between sessions.  closed_hours_or_broker decides
