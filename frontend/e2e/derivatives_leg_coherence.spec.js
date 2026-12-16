@@ -119,6 +119,12 @@ async function _mockCommonEndpoints(page, state) {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
 
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
+
   await page.route('**/api/options/strategy-analytics**', (route) => {
     const body = route.request().postDataJSON();
     const qty = Number(body?.legs?.[0]?.qty ?? 0);
@@ -165,6 +171,10 @@ async function _mockCommonEndpoints(page, state) {
 test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', () => {
   test('(a) a leg whose qty flips to 0 stops rendering a live-ticking price', async ({ page }) => {
     await loginAsAdmin(page);
+    // Pin the browser clock to a weekday inside NSE+MCX hours: the app's per-exchange gate
+    // (quoteStream's market watcher) closes the live SSE stream whenever BOTH markets are
+    // closed, so a tick-driven spec is only deterministic at a market-open instant.
+    await page.clock.setFixedTime(new Date('2026-12-16T11:00:00+05:30'));
 
     const state = { rows: [_realRow(50)], tickLtp: null };
     await _mockCommonEndpoints(page, state);
@@ -226,6 +236,13 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
 
   test('(b) a newly-added provisional leg shows pending P&L until its first tick, not 0', async ({ page }) => {
     await loginAsAdmin(page);
+    // Pin the browser clock to a weekday inside NSE+MCX hours: the app's per-exchange gate
+    // (quoteStream's market watcher) closes the live SSE stream whenever BOTH markets are
+    // closed, so a tick-driven spec is only deterministic at a market-open instant.
+    // Market-open instant with time FLOWING (install + resume), not frozen: the optimistic
+    // provisional row is reconciled against real wall time (a frozen clock never ages it).
+    await page.clock.install({ time: new Date('2026-12-16T11:00:00+05:30') });
+    await page.clock.resume();
 
     // No real row for the symbol at all — the fill arrives purely via WS.
     const state = { rows: [], tickLtp: null };
@@ -248,7 +265,8 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
 
     wsRoute.send(JSON.stringify({
       event: 'position_filled', account: ACCOUNT, exchange: 'NFO',
-      tradingsymbol: SYMBOL, qty: 50, fill_price: 210.0, ts: Date.now(), order_id: 'T3001',
+      // `ts` must be on the PAGE's (pinned) clock, or the handler treats the event as stale.
+      tradingsymbol: SYMBOL, qty: 50, fill_price: 210.0, ts: await page.evaluate(() => Date.now()), order_id: 'T3001',
     }));
 
     const row = page.locator('.cand-grid .cand-row:not(.cand-row-total)').first();
@@ -268,5 +286,7 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
     // Once the first tick lands, the row is still provisional (~) but no
     // longer pending — the PNL cell now shows a real computed value.
     await expect(pnlCell).not.toHaveText('—', { timeout: 10_000 });
+    // ...and it is the GENUINE value: (225 tick − 210 fill) × 50 = 750 — not the seeded proxy 0.
+    await expect(pnlCell).toHaveText(/^750(\.00)?$/);
   });
 });

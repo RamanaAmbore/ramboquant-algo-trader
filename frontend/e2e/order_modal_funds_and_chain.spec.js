@@ -16,28 +16,16 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
 
-let _cachedToken = null;
-
+// Cached-token auth (globalSetup state.json): the raw /api/auth/login path is rate-limited (5/min)
+// and failed outright whenever several suites ran against dev together.
 async function login(page) {
-  if (!_cachedToken && process.env.PLAYWRIGHT_TOKEN) _cachedToken = process.env.PLAYWRIGHT_TOKEN;
-  if (!_cachedToken) {
-    for (const u of ['rambo', 'ambore', 'admin']) {
-      const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+  await loginAsAdmin(page);
 }
 
 test.describe('Order modal funds line + chain grid stretch (4d0356a5)', () => {
@@ -152,8 +140,8 @@ test.describe('Order modal funds line + chain grid stretch (4d0356a5)', () => {
       // should be present with a `min-height` floor.
       expect(wrapCss).not.toMatch(/max-height:\s*14rem/);
       expect(wrapCss).toMatch(/flex:\s*1\s+1\s+0/);
-      expect(wrapCss).toMatch(/min-height:\s*9rem/);
-      log.timeline.push('✓ .chain-grid-wrap CSS rule: max-height clamp gone, flex:1 1 0 + min-height:9rem present');
+      expect(wrapCss).toMatch(/min-height:\s*(9rem|var\(--chain-depth-h,\s*[\d.]+rem\))/);
+      log.timeline.push('✓ .chain-grid-wrap CSS rule: max-height clamp gone, flex:1 1 0 + a rem floor (9rem, now var(--chain-depth-h, 22rem)) present');
 
       // Also probe the live box if the chain happened to render.
       const liveGrid = page.locator('.chain-grid-wrap').first();

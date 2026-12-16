@@ -21,8 +21,6 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-
 const DERIV_SRC = path.resolve(
   process.cwd(),
   'src/routes/(algo)/admin/derivatives/+page.svelte'
@@ -35,25 +33,39 @@ const DERIV_MATH_SRC = path.resolve(
 
 // ── Static source checks ──────────────────────────────────────────────────────
 
-test('SSOT: Derivatives candidatesDayPnl uses _candDayPnl (not bare baseDayPnlForPosition)', () => {
+test('SSOT: Derivatives candidatesDayPnl sums the per-leg _candDayPnl (not bare baseDayPnlForPosition / store lookups)', () => {
   const src = fs.readFileSync(DERIV_SRC, 'utf8');
 
+  // 2026-12 perf consolidation: the per-leg walk moved into ONE shared
+  // summarizeEnabledCandidates() pass (candidateMetricsSummary.js); the
+  // per-leg value is still _candDayPnl, handed over as `dayPnlFor`.
+  const metricsStart = src.indexOf('const _enabledCandidateMetrics = $derived.by(');
+  expect(metricsStart, '_enabledCandidateMetrics $derived.by block must exist').toBeGreaterThan(0);
+  const metricsBody = src.slice(metricsStart, src.indexOf('\n  });', metricsStart) + 6);
+  expect(
+    /dayPnlFor:\s*_candDayPnl\b/.test(metricsBody),
+    'the shared per-leg summary must take _candDayPnl as dayPnlFor'
+  ).toBe(true);
+  expect(
+    metricsBody.includes('positionsDayPnlStore.byKey'),
+    'per-leg summary must NOT use store lookups'
+  ).toBe(false);
+
+  // candidatesDayPnl itself just aggregates that single pass.
   const blockStart = src.indexOf('const candidatesDayPnl = $derived.by(');
   expect(blockStart, 'candidatesDayPnl $derived.by block must exist').toBeGreaterThan(0);
-
-  const blockEnd = src.indexOf('\n  });', blockStart) + 6;
-  const blockBody = src.slice(blockStart, blockEnd);
-
-  // Must call _candDayPnl per row
+  const blockBody = src.slice(blockStart, src.indexOf('\n  });', blockStart) + 6);
   expect(
-    blockBody.includes('_candDayPnl('),
-    'candidatesDayPnl must use _candDayPnl per row'
+    blockBody.includes('sumEnabledDayPnl(_enabledCandidateMetrics'),
+    'candidatesDayPnl must aggregate the shared per-leg summary'
   ).toBe(true);
-
-  // Must NOT use store lookups
   expect(
     blockBody.includes('positionsDayPnlStore.byKey'),
     'candidatesDayPnl must NOT use store lookups'
+  ).toBe(false);
+  expect(
+    /baseDayPnlForPosition\(/.test(blockBody),
+    'candidatesDayPnl must not call the bare baseDayPnlForPosition per row'
   ).toBe(false);
 });
 
@@ -61,7 +73,7 @@ test('SSOT: Derivatives O/N Qty column header and CSS grid track exist', () => {
   const src = fs.readFileSync(DERIV_SRC, 'utf8');
 
   // Header text: "O/N Qty"
-  const hasHeaderText = src.includes('>O/N Qty<') || src.includes('Overnight');
+  const hasHeaderText = /O\/N Qty\{@render/.test(src);
   expect(
     hasHeaderText,
     'Derivatives candidates grid must have "O/N Qty" header in HTML'
@@ -121,158 +133,91 @@ test('REUSE: derivativesMath.js exports the Exp P&L helpers', () => {
   ).toBe(true);
 });
 
-// ── Live UI checks ────────────────────────────────────────────────────────────
+// ── Live UI checks (deterministic: all endpoints mocked) ──────────────────────
 
-const VIEWPORTS = [
-  { name: 'desktop', width: 1440, height: 900 },
-];
+const ACCOUNT_A = 'ZG0790';
+const SYM = 'NIFTY26NOV20000CE';
+const NOW = () => new Date().toISOString();
 
-for (const vp of VIEWPORTS) {
-  test.describe(`/admin/derivatives — Structure and Exp P&L [${vp.name}]`, () => {
-    test.setTimeout(120_000);
+/** Held NIFTY CE: 50 carried overnight, Day P&L = (1234 + 0) - 1000 baseline = 234. */
+const HELD_ROW = {
+  tradingsymbol: SYM, symbol: SYM, account: ACCOUNT_A, exchange: 'NFO', product: 'NRML',
+  quantity: 50, average_price: 100, last_price: 110,
+  pnl: 1234, realised: 0, unrealised: 1234, prev_settlement_pnl: 1000,
+  overnight_quantity: 50, day_buy_quantity: 0, day_sell_quantity: 0, day_buy_value: 0, day_sell_value: 0,
+};
 
-    test(`Candidates grid O/N Qty column has header and data rows [${vp.name}]`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
-
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
-
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
-
-      await page.goto(`${BASE}/admin/derivatives`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      // Wait for the candidates grid to mount
-      await page.locator('.candidates-grid, .cand-grid, [class*="candidate"]').first().waitFor({ state: 'attached', timeout: 25_000 }).catch(() => {});
-
-      // Check for O/N Qty column header text
-      const onQtyHeaderPresent = await page.locator('text=O/N Qty, text=Overnight').first().isVisible().catch(() => false);
-
-      if (!onQtyHeaderPresent) {
-        // Column header not found — static checks still cover the presence
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Header exists — verify there are data rows
-      const gridRows = await page.locator('.cand-row, .candidate-row, [class*="row"]').count().catch(() => 0);
-
-      if (gridRows === 0) {
-        // No candidate rows loaded
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // At least one data row exists — verify grid structure
-      // Grid should have consistent column count per row
-      const gridStructure = await page.evaluate(() => {
-        const headerRow = document.querySelector('[class*="header"], thead, .grid-header');
-        const firstDataRow = document.querySelector('[class*="candidate-row"], [role="row"]');
-
-        if (!headerRow || !firstDataRow) return null;
-
-        const headerCells = headerRow.querySelectorAll('.num, [class*="cell"], span').length;
-        const dataCells = firstDataRow.querySelectorAll('.num, [class*="cell"], span').length;
-
-        return { headerCells, dataCells };
-      }).catch(() => null);
-
-      if (gridStructure) {
-        // Verify column alignment (header and data rows should have same column count, within ±1 for totals)
-        expect(
-          Math.abs(gridStructure.headerCells - gridStructure.dataCells),
-          `Grid header (${gridStructure.headerCells}) and data row (${gridStructure.dataCells}) columns should align`
-        ).toBeLessThanOrEqual(2);
-      }
-
-      // No JS errors
-      const realErrors = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors, 'No unexpected JS errors on /admin/derivatives').toHaveLength(0);
-    });
-
-    test(`Snapshot underlying rows display Day P&L (per-leg formula) [${vp.name}]`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
-
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
-
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
-
-      await page.goto(`${BASE}/admin/derivatives`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      // Wait for the Snapshot card to mount
-      await page.locator('.byund-card, .snapshot-card, [class*="snapshot"]').first().waitFor({ state: 'attached', timeout: 25_000 }).catch(() => {});
-
-      // Collect underlying rows from Snapshot
-      const snapshotRows = await page.evaluate(() => {
-        const rows = document.querySelectorAll('.byund-row:not(.byund-row-total)');
-        if (rows.length === 0) return null;
-
-        const out = [];
-        for (const row of rows) {
-          const undCell = row.querySelector('.byund-und');
-          if (!undCell) continue;
-          const und = (undCell.textContent || '').trim();
-          if (und) out.push({ und });
-        }
-        return out.length > 0 ? out : null;
-      }).catch(() => null);
-
-      if (!snapshotRows || snapshotRows.length === 0) {
-        // No snapshot rows — skip
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Snapshot rows loaded — verify no JS errors
-      const realErrors = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors, 'No unexpected JS errors on /admin/derivatives snapshot').toHaveLength(0);
-    });
-  });
+async function mockDerivativesEndpoints(page) {
+  const json = (body) => (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/api/quotes/stream', (route) => route.abort());
+  await page.routeWebSocket('**/ws/performance', (ws) => ws.close());
+  await page.routeWebSocket('**/ws/algo', (ws) => ws.close());
+  await page.route('**/api/positions**', json({ rows: [HELD_ROW], summary: [], refreshed_at: NOW(), source: 'snapshot', as_of: null }));
+  await page.route('**/api/holdings**', json({ rows: [], summary: [], refreshed_at: NOW(), source: 'snapshot', as_of: null }));
+  await page.route('**/api/instruments**', json({
+    cycle_date: '2026-11-26', count: 1,
+    items: [{ s: SYM, e: 'NFO', t: 'CE', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-11-27', k: 20000 }],
+  }));
+  await page.route('**/api/watchlist**', json({ watchlists: [], symbols: [] }));
+  const pts = [16000, 20000, 24000].map((spot) => ({ spot, today_value: 600, expiry_value: 500 }));
+  await page.route('**/api/options/strategy-analytics**', json({
+    underlying: 'NIFTY', spot: 20000, spot_prev_close: 20000,
+    spot_anchor_contract: 'NIFTY_TEST_SPOT_ANCHOR', spot_source: 'futures',
+    legs: [{ symbol: SYM, qty: 1, strike: 20000, opt_type: 'CE', greeks: { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 } }],
+    payoff: pts, risk: { breakevens: [20000] }, breakevens: [20000],
+    pnl_at_spot: 600, exp_pnl_at_spot: 500, dte: 1, iv: 0.3,
+    aggregate_greeks: { delta: 1.0, gamma: 0.02, theta: -0.6, vega: 0.4, rho: 0.02 },
+  }));
 }
+
+test.describe('/admin/derivatives — Structure and Day P&L [desktop]', () => {
+  test.setTimeout(60_000);
+
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAsAdmin(page);
+    await mockDerivativesEndpoints(page);
+    await page.clock.setFixedTime(new Date('2026-11-26T10:00:00+05:30'));
+  });
+
+  test('Candidates grid O/N Qty column has a header and the held leg carries its overnight quantity', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
+
+    const header = page.locator('[role="columnheader"]', { hasText: 'O/N Qty' }).first();
+    await expect(header).toBeVisible({ timeout: 20_000 });
+
+    // Every real leg row has exactly one DOM child per header track (the
+    // .cand-grid column contract), and the held leg shows its 50 overnight qty.
+    await expect(page.locator('.cand-grid .cand-row:not(.cand-row-total)').first()).toBeVisible({ timeout: 20_000 });
+    const align = await page.evaluate(() => {
+      const hdr = document.querySelector('.cand-headrow');
+      const legRows = [...document.querySelectorAll('.cand-grid .cand-row:not(.cand-row-total)')];
+      return hdr ? { header: hdr.children.length, rows: legRows.map(r => ({ n: r.children.length, txt: r.textContent || '' })) } : null;
+    });
+    expect(align, 'header row renders').not.toBeNull();
+    expect(align.rows.length).toBeGreaterThan(0);
+    for (const r of align.rows) expect(r.n, 'leg row tracks == header tracks').toBe(align.header);
+    expect(align.rows.some(r => /\b50\b/.test(r.txt)), 'held leg shows its 50 overnight qty').toBe(true);
+
+    const realErrors = pageErrors.filter(e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource'));
+    expect(realErrors, 'No unexpected JS errors on /admin/derivatives').toHaveLength(0);
+  });
+
+  test('Snapshot shows the NIFTY underlying row with the per-leg baseline-diff Day P&L', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
+
+    const row = page.locator('.byund-row:not(.byund-row-total)', { hasText: 'NIFTY' }).first();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    // (1234 + 0) - 1000 = 234 — never the raw lifetime pnl (1,234) or 0.
+    const txt = (await row.textContent()) || '';
+    expect(txt).toMatch(/234(?![\d,])/);
+
+    const realErrors = pageErrors.filter(e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource'));
+    expect(realErrors, 'No unexpected JS errors on /admin/derivatives snapshot').toHaveLength(0);
+  });
+});

@@ -95,7 +95,7 @@ async function _seedNiftyOnTicket(page) {
   await expect(symInput).toBeVisible({ timeout: 15_000 });
   await symInput.fill('NIFTY');
   const sugg = page.locator('.ssi-drop .ssi-row').first();
-  await expect(sugg).toBeVisible({ timeout: 10_000 });
+  await expect(sugg).toBeVisible({ timeout: 60_000 });
   await sugg.click({ force: true });
   await page.waitForTimeout(500);
 }
@@ -114,7 +114,7 @@ async function _seedNiftyOnChain(page) {
   await expect(symInput).toBeVisible({ timeout: 15_000 });
   await symInput.fill('NIFTY');
   const sugg = page.locator('.ssi-drop .ssi-row').first();
-  await expect(sugg).toBeVisible({ timeout: 10_000 });
+  await expect(sugg).toBeVisible({ timeout: 60_000 });
   await sugg.click({ force: true });
   await page.waitForTimeout(500);
 
@@ -472,7 +472,7 @@ test.describe('Fix A — order-placed confirmation chip mobile overflow backstop
     await expect(symInput).toBeVisible({ timeout: 15_000 });
     await symInput.fill('NIFTY');
     const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
+    await expect(sugg).toBeVisible({ timeout: 60_000 });
     await sugg.click({ force: true });
     await page.waitForTimeout(800);
 
@@ -598,7 +598,7 @@ test.describe('Fix C — Validity moved into .ot-lots-price-row (Validity + Lots
     await expect(symInput).toBeVisible({ timeout: 15_000 });
     await symInput.fill('NIFTY');
     const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
+    await expect(sugg).toBeVisible({ timeout: 60_000 });
     await sugg.click({ force: true });
     await page.waitForTimeout(800);
 

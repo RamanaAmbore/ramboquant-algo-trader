@@ -34,8 +34,12 @@ function ruleBody(css, selector) {
 test.describe('derivatives +page.svelte — anchor-row dividers match the 0.40 family, not 0.55', () => {
   const src = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
 
-  test('.cand-anchor-label box-shadow uses rgba(126,151,184,0.40)', () => {
-    const body = ruleBody(src, '.cand-anchor-label');
+  test('.cand-anchor-label box-shadow uses rgba(126,151,184,0.40) via the shared pinned-column rule', () => {
+    // 2026-11-28 pinned-column fix: the divider moved off a private
+    // `.cand-anchor-label` rule onto the shared Symbol-pin rule that also
+    // covers .cand-sym-acct and .cand-total-label.
+    const body = ruleBody(src, '.cand-row-underlying-anchor > .cand-anchor-label,\n  .cand-row-total > .cand-total-label')
+      ?? src.match(/\.cand-row-underlying-anchor > \.cand-anchor-label,[^{]*\{([^}]*)\}/)?.[1] ?? null;
     expect(body).not.toBeNull();
     expect(body).toMatch(/box-shadow:\s*inset -1px 0 0 0 rgba\(126,\s*151,\s*184,\s*0\.40\)/);
   });

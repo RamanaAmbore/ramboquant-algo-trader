@@ -316,7 +316,7 @@ test.describe('Static source checks — --modal-frame-ring token is the SSOT', (
 
   test('.algo-modal and .canonical-modal-panel both consume the token via outline', () => {
     const algoModalBlock = app_css.slice(app_css.indexOf('.algo-modal {'), app_css.indexOf('.algo-modal {') + 700);
-    const sheetBlock = app_css.slice(app_css.indexOf('.canonical-modal-panel {'), app_css.indexOf('.canonical-modal-panel {') + 1200);
+    const sheetBlock = app_css.slice(app_css.indexOf('.canonical-modal-panel {'), app_css.indexOf('.canonical-modal-panel {') + 2400);
     for (const block of [algoModalBlock, sheetBlock]) {
       expect(block).toMatch(/outline:\s*var\(--modal-frame-ring\);/);
       expect(block).toMatch(/outline-offset:\s*-2px;/);

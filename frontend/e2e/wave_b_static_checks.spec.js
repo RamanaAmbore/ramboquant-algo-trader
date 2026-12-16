@@ -15,27 +15,29 @@ const readFile = (relPath) => {
 };
 
 test.describe('Wave B static file checks', () => {
-  test('algo error banner palette - agents page uses new reduced-opacity red', () => {
-    const content = readFile('src/routes/(algo)/agents/+page.svelte');
-    expect(content).toContain('bg-red-500/15 text-red-300 text-xs border border-red-500/40');
-    expect(content).not.toContain('bg-red-50 text-red-700 border-red-200');
+  // The legacy /agents page was retired (content lives on /automation tabs);
+  // the banner palette guard now covers the automation page + Console tab.
+  test('algo error banner palette - automation surfaces never use the light-theme red', () => {
+    for (const f of ['src/routes/(algo)/automation/+page.svelte', 'src/lib/automation/ConsoleTab.svelte']) {
+      expect(readFile(f)).not.toContain('bg-red-50 text-red-700 border-red-200');
+    }
   });
 
   test('algo error banner palette - settings page uses new reduced-opacity red', () => {
     const content = readFile('src/routes/(algo)/admin/settings/+page.svelte');
-    expect(content).toContain('bg-red-500/15 text-red-300');
+    expect(content).toContain('bg-red-500/15 text-[var(--algo-red-text-bright)]');
     expect(content).not.toContain('bg-red-50 text-red-700 border-red-200');
   });
 
-  test('algo error banner palette - simulator page uses new reduced-opacity red', () => {
-    const content = readFile('src/routes/(algo)/admin/simulator/+page.svelte');
-    expect(content).toContain('bg-red-500/15');
+  // The simulator moved from a route page into lib/execution/SimulatorPanel.
+  test('simulator panel does not use the light-theme red banner', () => {
+    const content = readFile('src/lib/execution/SimulatorPanel.svelte');
     expect(content).not.toContain('bg-red-50 text-red-700 border-red-200');
   });
 
-  test('simulator page imports and uses branchLabel helper', () => {
-    const content = readFile('src/routes/(algo)/admin/simulator/+page.svelte');
-    expect(content).toContain("import { clientTimestamp, visibleInterval, branchLabel }");
+  test('simulator panel imports and uses branchLabel helper', () => {
+    const content = readFile('src/lib/execution/SimulatorPanel.svelte');
+    expect(content).toMatch(/import \{[^}]*branchLabel[^}]*\} from '\$lib\/stores'/);
     expect(content).toContain('branchLabel(');
   });
 
@@ -61,14 +63,10 @@ test.describe('Wave B static file checks', () => {
     expect(content).not.toContain("fetch('/api/agents/events/recent");
   });
 
-  test('agents page does NOT use raw fetch for /api/admin/logs', () => {
-    const content = readFile('src/routes/(algo)/agents/+page.svelte');
-    expect(content).not.toContain("fetch('/api/admin/logs");
-  });
-
-  test('simulator page does NOT use raw fetch for /api/admin/logs', () => {
-    const content = readFile('src/routes/(algo)/admin/simulator/+page.svelte');
-    expect(content).not.toContain("fetch('/api/admin/logs");
+  test('automation page and simulator panel do NOT use raw fetch for /api/admin/logs', () => {
+    for (const f of ['src/routes/(algo)/automation/+page.svelte', 'src/lib/execution/SimulatorPanel.svelte']) {
+      expect(readFile(f)).not.toContain("fetch('/api/admin/logs");
+    }
   });
 
   test('contact page does NOT use raw fetch for /api/contact/', () => {
@@ -76,19 +74,24 @@ test.describe('Wave B static file checks', () => {
     expect(content).not.toContain("fetch('/api/contact/");
   });
 
-  test('OptionsPayoff σ-axis uses amber for whole-sigma labels', () => {
+  // σ-axis redesign: milestone σ (1/2/2.5) get a colour-coded stacked label
+  // using the palette tokens; whole-σ non-milestone labels are white.
+  test('OptionsPayoff σ-axis colours milestone labels with palette tokens', () => {
     const content = readFile('src/lib/OptionsPayoff.svelte');
-    expect(content).toContain("fill={wholeSigma ? '#fbbf24' : '#c8d8f0'}");
+    expect(content).toContain("absSigma === 1   ? 'var(--c-long)'");
+    expect(content).toContain("absSigma === 2   ? 'var(--c-action)'");
+    expect(content).toContain("absSigma === 2.5 ? 'var(--c-short)'");
+    expect(content).toContain('fill={mColor}');
   });
 
   test('OptionsPayoff σ-axis uses correct font-size and font-weight', () => {
     const content = readFile('src/lib/OptionsPayoff.svelte');
-    expect(content).toContain("font-size={wholeSigma ? 11 : 10}");
-    expect(content).toContain("font-weight={wholeSigma ? 700 : 500}");
+    expect(content).toContain('font-size="10" font-weight="700"');
+    expect(content).toContain('font-size="11" font-weight="600"');
   });
 
-  test('agents page does NOT contain long "Run-in-Simulator failed:" string', () => {
-    const content = readFile('src/routes/(algo)/agents/+page.svelte');
+  test('automation page does NOT contain long "Run-in-Simulator failed:" string', () => {
+    const content = readFile('src/routes/(algo)/automation/+page.svelte');
     expect(content).not.toContain('Run-in-Simulator failed: ');
   });
 

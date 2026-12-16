@@ -45,6 +45,8 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow, defaultStrategy } from './fixtures/derivMock.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -55,36 +57,17 @@ const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
 
 async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post('/api/auth/login', {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) {
-        tok = (await resp.json()).access_token;
-        break;
-      }
-      if (resp.status() !== 429) {
-        throw new Error(`authOnce: /api/auth/login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) {
-      test.skip(true, 'rate-limited — run in isolation or pass PLAYWRIGHT_AUTH_TOKEN');
-      return;
-    }
-    _cachedToken = tok;
-  }
-
-  await page.goto('/');
-  await page.evaluate((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+  // Deterministic: cached auth token + mocked one-leg book/strategy (no live login, which
+  // rate-limits with 429, and no dependency on the live book / a sim run on the shared dev backend).
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  // The tests below pick CRUDEOIL by default, so the mocked book holds a CRUDEOIL MCX option.
+  const sym = 'CRUDEOIL26DEC5000CE';
+  await mockDerivativesApi(page, {
+    rows: [optionRow({ symbol: sym, qty: -2, avgCost: 200, ltp: 180, exchange: 'MCX' })],
+    items: [{ s: sym, e: 'MCX', t: 'CE', ls: 100, ts: 0.1, u: 'CRUDEOIL', x: '2026-12-18', k: 5000 }],
+    strategy: { ...defaultStrategy(sym, 5000), underlying: 'CRUDEOIL' },
+  });
 }
 
 // ── stale-code grep helpers ───────────────────────────────────────────────────

@@ -21,12 +21,17 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockDrafts } from './fixtures/draftsMock.js';
+import { mockDrafts, futSymbol, monthAbbr, yearSuffix } from './fixtures/draftsMock.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+
+const NIFTY_SYM = futSymbol('NIFTY');
+const NIFTY_LEG_TXT = `${monthAbbr()}${yearSuffix()}`; // display form e.g. JAN27
 import { skipUnlessRendered } from './fixtures/instrumentGate.js';
 
 const NIFTY_DRAFT_ID = 9001;
 const NIFTY_ROWS = [{
-  id: NIFTY_DRAFT_ID, symbol: 'NIFTY26OCTFUT', exchange: 'NFO', transaction_type: 'BUY',
+  id: NIFTY_DRAFT_ID, symbol: NIFTY_SYM, exchange: 'NFO', transaction_type: 'BUY',
   quantity: 75, initial_price: 25000, account: 'ZG0790',
 }];
 
@@ -66,12 +71,14 @@ test.describe('Draft close-action guard — clicking a draft opens promote, neve
   test('MarketPulse: draft row click submits as OPEN, same side as the draft', async ({ page }) => {
     test.setTimeout(260_000);
     await loginAsAdmin(page);
+    await mockChainInstruments(page);
+    await mockTicketEnv(page);
     await mockDrafts(page, NIFTY_ROWS);
     const bodies = await captureTickets(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const cell = page.locator(
-      `.ag-row[row-id^="NIFTY26OCTFUT::draft::${NIFTY_DRAFT_ID}"] .ag-cell[col-id="tradingsymbol"]`,
+      `.ag-row[row-id^="${NIFTY_SYM}::draft::${NIFTY_DRAFT_ID}"] .ag-cell[col-id="tradingsymbol"]`,
     ).first();
     await skipUnlessRendered(cell, 'draft symbol cell');
     await cell.click();
@@ -89,13 +96,15 @@ test.describe('Draft close-action guard — clicking a draft opens promote, neve
   test('Derivatives Legs: draft leg click submits as OPEN, same side as the draft', async ({ page }) => {
     test.setTimeout(260_000);
     await loginAsAdmin(page);
+    await mockChainInstruments(page);
+    await mockTicketEnv(page);
     await mockDrafts(page, NIFTY_ROWS);
     const bodies = await captureTickets(page);
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-    const leg = page.locator('.cand-row.cand-draft', { hasText: 'OCT26' }).first();
-    await skipUnlessRendered(leg, 'OCT26 draft leg');
-    await leg.getByText(/OCT26/).first().click();
+    const leg = page.locator('.cand-row.cand-draft', { hasText: NIFTY_LEG_TXT }).first();
+    await skipUnlessRendered(leg, `${NIFTY_LEG_TXT} draft leg`);
+    await leg.getByText(NIFTY_LEG_TXT).first().click();
 
     const modal = page.locator('.oes-modal').first();
     await expect(modal).toBeVisible({ timeout: 200_000 });

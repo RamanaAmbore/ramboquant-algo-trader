@@ -63,16 +63,24 @@ test.describe('Charts consolidation', () => {
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-navbar', { timeout: 15_000 });
 
-    // The navbar uses <button onclick={() => goto(link.href)}> elements,
-    // not <a> tags, for inline monitor-group items.
-    // Find the button with exact text "Charts".
-    const chartsBtn = page.locator('.algo-navbar button.algo-nav-btn', { hasText: /^Charts$/ });
-    await expect(chartsBtn).toBeVisible({ timeout: 10_000 });
-
-    // Verify ordering: Orders before Charts, Charts before Automation
-    // Collect all inline nav buttons in DOM order.
-    const navBtns = page.locator('.algo-navbar nav button.algo-nav-btn');
-    const labels = await navBtns.evaluateAll(els => els.map(e => e.textContent?.trim() || ''));
+    // Desktop: inline <button class="algo-nav-btn"> elements. Mobile (hamburger
+    // visible): the same links live in the portal'd .algo-mobile-dropdown drawer
+    // as .algo-mobile-item buttons, in the same order.
+    const hamburger = page.locator('.algo-hamburger');
+    let labels;
+    if (await hamburger.isVisible()) {
+      await hamburger.click();
+      const items = page.locator('.algo-mobile-dropdown .algo-mobile-item');
+      await expect(items.filter({ hasText: /^Charts$/ })).toBeVisible({ timeout: 10_000 });
+      labels = await items.evaluateAll(els => els.map(e => e.textContent?.trim() || ''));
+    } else {
+      // Find the button with exact text "Charts".
+      const chartsBtn = page.locator('.algo-navbar button.algo-nav-btn', { hasText: /^Charts$/ });
+      await expect(chartsBtn).toBeVisible({ timeout: 10_000 });
+      // Verify ordering: collect all inline nav buttons in DOM order.
+      const navBtns = page.locator('.algo-navbar nav button.algo-nav-btn');
+      labels = await navBtns.evaluateAll(els => els.map(e => e.textContent?.trim() || ''));
+    }
 
     const idxOrders = labels.indexOf('Orders');
     const idxCharts = labels.indexOf('Charts');
@@ -124,7 +132,7 @@ test.describe('Charts consolidation', () => {
   // picked — no modal involved for this entry point).
   test('/orders entry card Chart tab renders a chart once a symbol is picked', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'networkidle', timeout: 30_000 });
+    await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const chartTab = page.locator('.oes-tabs').getByText('Chart', { exact: true }).first();
     await expect(chartTab).toBeVisible({ timeout: 15_000 });

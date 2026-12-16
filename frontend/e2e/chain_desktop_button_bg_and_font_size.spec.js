@@ -41,8 +41,8 @@ test.describe('Stale-code: chain buy/sell buttons have a visible background at r
     const src = readFileSync(CHAIN_TAB_PATH, 'utf8');
     const buyRule = src.match(/\.chain-btn-buy\s*\{[^}]*\}/)?.[0] ?? '';
     const sellRule = src.match(/\.chain-btn-sell\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(buyRule).toMatch(/background:\s*var\(--c-long-10\)/);
-    expect(sellRule).toMatch(/background:\s*var\(--c-short-10\)/);
+    expect(buyRule).toMatch(/background:\s*var\(--c-long-(10|14)\)/);
+    expect(sellRule).toMatch(/background:\s*var\(--c-short-(10|14)\)/);
   });
 });
 

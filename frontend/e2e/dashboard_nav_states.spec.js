@@ -102,6 +102,14 @@ test.describe('NavBreakdown states', () => {
         sessionStorage.setItem('ramboq_token', t);
       }, token);
     }
+    // NavBreakdown lists a row for EVERY configured broker account (from the
+    // connStatus poll of /api/admin/brokers) even before any data loads, so
+    // with real dev accounts the grid always renders and the loading/empty/
+    // error/timeout states are unreachable. These state tests need a
+    // deterministic "no accounts known" book, so mock that poll empty.
+    await page.route('**/api/admin/brokers**', route =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+    );
   }
 
   test('empty state — all stores return [] — shows "No NAV data" after load', async ({ page }) => {
@@ -129,14 +137,14 @@ test.describe('NavBreakdown states', () => {
     }
 
     // Wait for the empty state — must NOT be the loading placeholder.
-    const emptyEl = page.locator('[data-testid="nav-bd-empty"]');
+    const emptyEl = page.locator('[data-testid="nav-bd-empty"]:visible').first();
     await expect(emptyEl).toBeVisible({ timeout: 15_000 });
     await expect(emptyEl).toContainText(/no nav data/i);
     // Must include actionable link to /admin/brokers.
-    await expect(page.locator('[data-testid="nav-bd-empty"] a[href="/admin/brokers"]')).toBeVisible();
+    await expect(page.locator('[data-testid="nav-bd-empty"]:visible a[href="/admin/brokers"]').first()).toBeVisible();
 
     // SSOT: the loading placeholder must not be visible at this point.
-    await expect(page.locator('[data-testid="nav-bd-loading"]')).not.toBeVisible();
+    await expect(page.locator('[data-testid="nav-bd-loading"]:visible').first()).not.toBeVisible();
   });
 
   test('error state — 500 from positions — shows "NAV data unavailable" + Retry', async ({ page }) => {
@@ -163,7 +171,7 @@ test.describe('NavBreakdown states', () => {
       await navTab.click();
     }
 
-    const errorEl = page.locator('[data-testid="nav-bd-error"]');
+    const errorEl = page.locator('[data-testid="nav-bd-error"]:visible').first();
     await expect(errorEl).toBeVisible({ timeout: 15_000 });
     await expect(errorEl).toContainText(/nav data unavailable/i);
     // Retry button must be present.
@@ -188,7 +196,7 @@ test.describe('NavBreakdown states', () => {
     const t0 = Date.now();
     await retryBtn.click();
     // After retry with all stores returning empty, should transition to empty state.
-    await expect(page.locator('[data-testid="nav-bd-empty"], [data-testid="nav-bd-loading"]'))
+    await expect(page.locator('[data-testid="nav-bd-empty"]:visible, [data-testid="nav-bd-loading"]:visible').first())
       .toBeVisible({ timeout: 8_000 });
     const transitionMs = Date.now() - t0;
     expect(transitionMs).toBeLessThan(8_000); // stays well within budget
@@ -222,7 +230,7 @@ test.describe('NavBreakdown states', () => {
     }
 
     // After 11 s the timeout state must be visible.
-    const timeoutEl = page.locator('[data-testid="nav-bd-timeout"]');
+    const timeoutEl = page.locator('[data-testid="nav-bd-timeout"]:visible').first();
     await expect(timeoutEl).toBeVisible({ timeout: 14_000 }); // 10 s + 4 s grace
     await expect(timeoutEl).toContainText(/fetch timed out/i);
     const retryBtn = timeoutEl.locator('button').filter({ hasText: /retry/i });

@@ -19,18 +19,18 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockDrafts } from './fixtures/draftsMock.js';
-import { skipUnlessRendered } from './fixtures/instrumentGate.js';
+import { mockDrafts, futSymbol, monthAbbr, yearSuffix, draftInstrumentItems } from './fixtures/draftsMock.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
 const DERIV = '/admin/derivatives?u=NIFTY';
 const NIFTY_ROWS = [
-  { id: 9001, symbol: 'NIFTY26OCTFUT', exchange: 'NFO', transaction_type: 'BUY',
+  { id: 9001, symbol: futSymbol('NIFTY', 1), exchange: 'NFO', transaction_type: 'BUY',
     quantity: 75, initial_price: 25000, account: 'ZG0790' },
-  { id: 9002, symbol: 'NIFTY26NOVFUT', exchange: 'NFO', transaction_type: 'SELL',
+  { id: 9002, symbol: futSymbol('NIFTY', 2), exchange: 'NFO', transaction_type: 'SELL',
     quantity: 75, initial_price: 25200, account: 'ZG0790' },
 ];
 const CRUDE_ONLY_ROWS = [
-  { id: 9002, symbol: 'CRUDEOIL26NOVFUT', exchange: 'MCX', transaction_type: 'SELL',
+  { id: 9002, symbol: futSymbol('CRUDEOIL', 2), exchange: 'MCX', transaction_type: 'SELL',
     quantity: 100, initial_price: 6500, account: 'ZG0790' },
 ];
 const LEG_WAIT = 200_000;
@@ -47,6 +47,8 @@ test.describe('Derivatives Payoff — per-underlying DRAFT toggle', () => {
   test('1: toggle absent when there is no draft at all', async ({ page }) => {
     test.setTimeout(120_000);
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems([]) });
     await mockDrafts(page, []);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await waitForShell(page);
@@ -56,6 +58,8 @@ test.describe('Derivatives Payoff — per-underlying DRAFT toggle', () => {
   test('2: toggle absent when the only draft belongs to a different underlying', async ({ page }) => {
     test.setTimeout(120_000);
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems(CRUDE_ONLY_ROWS) });
     await mockDrafts(page, CRUDE_ONLY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await waitForShell(page);
@@ -64,13 +68,15 @@ test.describe('Derivatives Payoff — per-underlying DRAFT toggle', () => {
   });
 
   test('3: appears for the viewed underlying, defaults ON, toggles OFF/ON, Legs row never hidden', async ({ page }) => {
-    test.setTimeout(260_000);
+    test.setTimeout(120_000);
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems(NIFTY_ROWS) });
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-    const leg = draftLeg(page, 'OCT26');
-    await skipUnlessRendered(leg, 'OCT26 draft leg');
+    const leg = draftLeg(page, monthAbbr(1) + yearSuffix(1));
+    await expect(leg).toBeVisible({ timeout: 30_000 });
 
     // Button appears once the NIFTY draft leg exists.
     await expect(toggle(page)).toBeVisible({ timeout: 15_000 });
@@ -86,7 +92,7 @@ test.describe('Derivatives Payoff — per-underlying DRAFT toggle', () => {
     await expect(toggle(page)).toHaveAttribute('title', /excluded from payoff\/Greeks\/Snapshot/);
     // ... but the draft row itself stays in the Legs grid (scope boundary).
     await expect(leg).toBeVisible();
-    await expect(draftLeg(page, 'NOV26')).toBeVisible();
+    await expect(draftLeg(page, monthAbbr(2) + yearSuffix(2))).toBeVisible();
 
     // Toggle back ON.
     await toggle(page).click();

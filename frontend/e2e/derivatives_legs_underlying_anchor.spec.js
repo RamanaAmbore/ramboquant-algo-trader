@@ -105,6 +105,12 @@ async function _mockEndpoints(page) {
   await page.route('**/api/watchlist**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
   await page.route('**/api/options/strategy-analytics**', (route) => {
     const body = route.request().postDataJSON();
     const _greeks = { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 };
@@ -168,11 +174,13 @@ test.describe('Derivatives Legs grid — underlying-anchor row (sync with Positi
 
     const totalRow = page.locator('.cand-row.cand-row-total');
     await expect(totalRow).toBeVisible({ timeout: 15_000 });
-    // P&L TOTAL cell is span index 13 on 'Paired' (shifted from 11 by the
-    // 2026-12-03 Model Price column insertion — one new blank track
-    // between Lots and Qty) — matches the existing TOTAL-row convention
-    // used by derivatives_total_expclose.spec.js, updated in lockstep.
-    const pnlCell = totalRow.locator('> span').nth(13);
+    // Resolve the P&L column by its HEADER (positional indices drift every
+    // time a column is added — Model Price, Day Model, etc.), then read the
+    // same track in the TOTAL row.
+    const headers = await page.locator('.cand-headrow > span').allInnerTexts();
+    const pnlIdx = headers.findIndex((h) => h.replace(/[▲▼↑↓\s]/g, '') === 'P&L');
+    expect(pnlIdx, `P&L header present among: ${headers.join('|')}`).toBeGreaterThan(-1);
+    const pnlCell = totalRow.locator('> span').nth(pnlIdx);
     await expect(pnlCell).toContainText('800');
   });
 

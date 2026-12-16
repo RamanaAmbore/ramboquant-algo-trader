@@ -178,24 +178,23 @@ test.describe('Sitewide tick-flash source invariants', () => {
     expect(css).toContain('prefers-reduced-motion');
   });
 
-  test('app.css alpha <= 0.15 on new tf-pnl keyframes', () => {
+  test('app.css tf-pnl keyframes use the strong-tint tokens (alpha <= 0.25, no raw rgba)', () => {
     const css = readSrc('src/app.css');
-    // Extract rgba values from tf-pnl-up / tf-pnl-down keyframes
-    const match = css.match(/tf-pnl[\s\S]{0,200}rgba\([^)]+\)/g) ?? [];
-    for (const m of match) {
-      const rgbaMatch = m.match(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/);
-      if (rgbaMatch) {
-        const alpha = parseFloat(rgbaMatch[4]);
-        expect(alpha).toBeLessThanOrEqual(0.15);
-      }
+    for (const [kf, tok] of [['tf-pnl-up', '--algo-green-bg-strong'], ['tf-pnl-down', '--algo-red-bg-strong']]) {
+      const m = css.match(new RegExp('@keyframes ' + kf + '\\s*\\{[\\s\\S]*?\\n\\}'));
+      expect(m, kf).not.toBeNull();
+      expect(m[0]).toContain('var(' + tok + ')');
+      expect(m[0]).not.toMatch(/rgba\(/);
+      const def = css.match(new RegExp(tok + ':\\s*rgba\\([^)]*,\\s*([\\d.]+)\\)'));
+      expect(def, tok).not.toBeNull();
+      expect(parseFloat(def[1])).toBeLessThanOrEqual(0.25);
     }
   });
 
-  test('MarketPulse TOTAL row check present in pnlCellClass', () => {
-    const src = readSrc('src/lib/MarketPulse.svelte');
-    expect(src).toContain('_isTotal');
-    // The pnlCellClass must check _isTotal to skip flash on TOTAL row
-    expect(src).toMatch(/pnlCellClass[\s\S]{0,200}_isTotal/);
+  test('MarketPulse TOTAL rows never flash: LTP cellClass bails on _isTotal', () => {
+    expect(readSrc('src/lib/MarketPulse.svelte')).toContain('_isTotal');
+    const cols = readSrc('src/lib/data/pulseColumns.js');
+    expect(cols).toMatch(/function _ltpCellClass[\s\S]{0,200}_isTotal/);
   });
 
   test('PerformancePage TOTAL row check present in pnlClsFlash', () => {
@@ -206,7 +205,7 @@ test.describe('Sitewide tick-flash source invariants', () => {
 
   test('dashboard TOTAL row check present in _dashDirCell', () => {
     const src = readSrc('src/routes/(algo)/dashboard/+page.svelte');
-    expect(src).toMatch(/_dashDirCell[\s\S]{0,300}account.*TOTAL/);
+    expect(src).toMatch(/_dashDirCell[\s\S]{0,900}account.*TOTAL/);
   });
 });
 
@@ -292,7 +291,7 @@ test.describe.serial('MarketPulse tick-flash runtime', () => {
     await interceptFixtures(page);
   });
 
-  test('day_pnl cell has mp-pnl-cell base class', async ({ page }) => {
+  test('day_pnl cell carries a directional cell class (cell-pos/neg/flat)', async ({ page }) => {
     test.setTimeout(90_000);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.bucket-grid .ag-row', { timeout: 60_000 });
@@ -302,7 +301,7 @@ test.describe.serial('MarketPulse tick-flash runtime', () => {
     const cnt  = await cell.count();
     if (cnt === 0) return; // No positions rows visible
     const cls  = await cell.getAttribute('class').catch(() => '');
-    expect(cls ?? '').toContain('mp-pnl-cell');
+    expect(cls ?? '').toMatch(/cell-(pos|neg|flat)/);
   });
 
   test('TOTAL row never gains tf-up or tf-down on MarketPulse', async ({ page }) => {
@@ -358,7 +357,7 @@ test.describe.serial('Dashboard tick-flash runtime', () => {
     if (cnt === 0) return;
     const cls  = await cell.getAttribute('class').catch(() => '');
     expect(cls ?? '').toContain('ag-right-aligned-cell');
-    expect(cls ?? '').toMatch(/pnl-(gain|loss|zero)/);
+    expect(cls ?? '').toMatch(/(pnl|dir)-(gain|loss|zero|flat)|cell-(pos|neg|flat)/);
   });
 
   test('TOTAL row in dashboard equity grid never flashes', async ({ page }) => {

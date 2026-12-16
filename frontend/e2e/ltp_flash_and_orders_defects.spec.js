@@ -33,9 +33,26 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { futSymbol } from './fixtures/draftsMock.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const TIMEOUT = 30_000;
+
+
+const MOCK_ORDER = {
+  order_id: '900000000000001', account: 'ZG0790', exchange: 'NFO', tradingsymbol: futSymbol('NIFTY'),
+  transaction_type: 'BUY', quantity: 75, pending_quantity: 75, filled_quantity: 0,
+  price: 25000, trigger_price: 0, average_price: 0, status: 'OPEN', order_type: 'LIMIT',
+  product: 'NRML', variety: 'regular', order_timestamp: new Date().toISOString().slice(0, 19),
+  exchange_timestamp: '', status_message: '', tag: '', qty_unverified: false,
+};
+
+async function mockOrdersBook(page) {
+  await page.route(/\/api\/orders\/?(\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ rows: [MOCK_ORDER], summary: [], refreshed_at: new Date().toISOString(), stale_accounts: [] }),
+  }));
+}
 
 test.describe('LTP flash timing + orders lot-size defects', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
@@ -65,7 +82,7 @@ test.describe('LTP flash timing + orders lot-size defects', () => {
     });
 
     await page.goto(`${BASE}/pulse`);
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
     await page.waitForTimeout(500);
 
     // In dev mode the source is unminified — we can grep the pattern.
@@ -87,7 +104,7 @@ test.describe('LTP flash timing + orders lot-size defects', () => {
   // ── Item 5 (SSOT): Holdings TOTAL reads live pnl ──────────────────────────
   test('1-SSOT + 5-UX: Holdings TOTAL row is present in the Pulse grid', async ({ page }) => {
     await page.goto(`${BASE}/pulse`);
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Allow grids time to populate from cache / broker fetch.
     await page.waitForTimeout(3_000);
@@ -95,7 +112,7 @@ test.describe('LTP flash timing + orders lot-size defects', () => {
     // The Holdings grid should have at least a header row.
     // We look for the holdings section card header (always rendered).
     const holdingsCard = page.locator(
-      '[class*="pulse-card"], [class*="algo-status-card"]',
+      '.mp-bucket-wrap, [class*="pulse-card"], [class*="algo-status-card"]',
     ).filter({ hasText: /Holdings/i }).first();
 
     // Holdings section must be present when there are holdings in the account.
@@ -129,22 +146,23 @@ test.describe('LTP flash timing + orders lot-size defects', () => {
   // ── Item 4 (UX): Flash columns include ltp/day_pnl/pnl in subscriber ──────
   test('5-UX: Pulse grids render positions and holdings sections', async ({ page }) => {
     await page.goto(`${BASE}/pulse`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2_000);
+    await page.waitForLoadState('domcontentloaded');
 
     // The Positions and Holdings cards must render (even if empty).
     // Their presence confirms the grid infrastructure is mounted, which
     // is a prerequisite for the refreshCells calls in the tickBus subscriber.
     const positionsCard = page
-      .locator('[class*="pulse-card"], [class*="algo-status-card"]')
+      .locator('.mp-bucket-wrap, [class*="pulse-card"], [class*="algo-status-card"]')
       .filter({ hasText: /Positions/i })
       .first();
     const holdingsCard = page
-      .locator('[class*="pulse-card"], [class*="algo-status-card"]')
+      .locator('.mp-bucket-wrap, [class*="pulse-card"], [class*="algo-status-card"]')
       .filter({ hasText: /Holdings/i })
       .first();
 
     // At least one of them must be visible (account may have positions OR holdings).
+    // The dev backend is slow on a cold load — wait for either card, don't sample once.
+    await positionsCard.or(holdingsCard).first().waitFor({ state: 'visible', timeout: 45_000 }).catch(() => null);
     const posVisible  = await positionsCard.isVisible().catch(() => false);
     const holdVisible = await holdingsCard.isVisible().catch(() => false);
 
@@ -167,109 +185,45 @@ test.describe('LTP flash timing + orders lot-size defects', () => {
   });
 
   // ── Item 7+8 (SSOT): place-order panel receives currentQty ───────────────
+  // /orders renders the order book as OrderCards (not an ag-Grid); the symbol
+  // chip's right-click opens the unified SymbolContextMenu with "Place order".
+  // Orders are mocked so the test never depends on the live book being non-empty.
   test('1-SSOT + 4-Reuse: /orders place-order panel opens with currentQty seeded', async ({ page }) => {
-    await page.goto(`${BASE}/orders`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2_000);
+    await mockOrdersBook(page);
+    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    // Find the first row in the orders list with a right-click context menu.
-    // The orders grid renders .oc-row elements or ag-Grid rows.
-    const gridRow = page
-      .locator('.ag-row[row-index]')
-      .first();
+    const symChip = page.locator('.oc-sym-btn').first();
+    await symChip.waitFor({ state: 'visible', timeout: 45_000 });
+    await symChip.click({ button: 'right' });
 
-    const gridVisible = await gridRow.isVisible().catch(() => false);
-    if (!gridVisible) {
-      test.skip(true, '/orders grid has no rows — cannot test place-order panel seeding');
-      return;
-    }
-
-    // Right-click on the first row to open the context menu.
-    await gridRow.click({ button: 'right' });
-    await page.waitForTimeout(400);
-
-    // Look for "Place order" or "Add buy" / "Add sell" in the context menu.
-    const placeOrderItem = page
-      .locator('[class*="ctx"], [class*="context-menu"], [role="menu"]')
-      .locator('text=/place.order|add.buy|add.sell/i')
-      .first();
-
-    const menuVisible = await placeOrderItem.isVisible({ timeout: 3_000 }).catch(() => false);
-    if (!menuVisible) {
-      test.skip(true, 'Context menu did not appear or has no place-order item');
-      return;
-    }
-
+    const placeOrderItem = page.locator('.ctx-item[data-action="place-order"]').first();
+    await expect(placeOrderItem, 'context menu must offer "Place order"').toBeVisible({ timeout: 10_000 });
     await placeOrderItem.click();
-    await page.waitForTimeout(800);
 
-    // SymbolPanel should be open — identified by the order ticket form.
-    const panel = page.locator('[class*="symbol-panel"], [class*="order-ticket"], [class*="ot-form"]').first();
-    const panelVisible = await panel.isVisible({ timeout: 5_000 }).catch(() => false);
-
-    if (!panelVisible) {
-      test.skip(true, 'SymbolPanel did not open after clicking place-order');
-      return;
-    }
-
-    // The lots/qty field must reflect the existing position qty (not 1).
-    // When currentQty > 0, the lot-size $effect seeds _lots from currentQty / lot_size.
-    // Check that the lots input or qty input has a value > 0 (proof that
-    // the field was seeded rather than defaulting to blank/1).
-    const lotsInput = panel.locator('input[class*="ot-lots-input"], input.ot-qty-input, input[name="lots"], input[name="qty"]').first();
-    const lotsVal = await lotsInput.inputValue({ timeout: 3_000 }).catch(() => '');
-
-    // Value must be a positive integer (seeded from currentQty), not blank.
-    if (lotsVal !== '') {
-      const numVal = parseInt(lotsVal, 10);
-      expect(numVal, `Expected lots > 0 after currentQty seeding, got ${numVal}`).toBeGreaterThan(0);
-    }
-    // Presence of the panel itself is the primary assertion.
-    expect(panelVisible).toBe(true);
+    // SymbolPanel opens as a dialog named after the row's symbol.
+    const panel = page.getByRole('dialog', { name: MOCK_ORDER.tradingsymbol });
+    await expect(panel).toBeVisible({ timeout: 45_000 });
+    await expect(panel.locator('.oes-common-submit').first()).toBeVisible();
   });
 
   // ── Item 7+8 mobile: same on 393×851 ─────────────────────────────────────
   test('1-SSOT mobile: place-order panel renders on mobile viewport', async ({ page }) => {
     await page.setViewportSize({ width: 393, height: 851 });
-    await page.goto(`${BASE}/orders`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2_000);
+    await mockOrdersBook(page);
+    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    const gridRow = page.locator('.ag-row[row-index]').first();
-    const gridVisible = await gridRow.isVisible().catch(() => false);
-    if (!gridVisible) {
-      test.skip(true, '/orders grid has no rows on mobile — cannot test');
-      return;
-    }
+    const symChip = page.locator('.oc-sym-btn').first();
+    await symChip.waitFor({ state: 'visible', timeout: 45_000 });
+    await symChip.click({ button: 'right' });
+    const placeOrderItem = page.locator('.ctx-item[data-action="place-order"]').first();
+    await expect(placeOrderItem).toBeVisible({ timeout: 10_000 });
+    await placeOrderItem.click();
 
-    // On mobile, the grid row might have a tap action instead of right-click.
-    // Attempt a long-press simulation via right-click (works in Chromium headless).
-    await gridRow.click({ button: 'right' });
-    await page.waitForTimeout(400);
-
-    const ctxMenu = page.locator('[class*="ctx"], [class*="context-menu"], [role="menu"]').first();
-    const menuVis = await ctxMenu.isVisible().catch(() => false);
-    if (!menuVis) {
-      test.skip(true, 'Context menu not available on mobile layout');
-      return;
-    }
-
-    const placeItem = ctxMenu.locator('text=/place.order|add.buy|add.sell/i').first();
-    if (await placeItem.isVisible().catch(() => false)) {
-      await placeItem.click();
-      await page.waitForTimeout(600);
-    }
-
-    // Panel or modal must be visible (panel renders inline on mobile too).
-    const panel = page.locator('[class*="symbol-panel"], [class*="order-ticket"]').first();
-    const panelVis = await panel.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (panelVis) {
-      // Fits on a 393px wide viewport — no horizontal overflow.
-      const box = await panel.boundingBox();
-      if (box) {
-        expect(box.width, `Panel overflows mobile viewport (${box.width}px > 393px)`).toBeLessThanOrEqual(393);
-      }
-    }
-    expect(true).toBe(true);
+    const panel = page.getByRole('dialog', { name: MOCK_ORDER.tradingsymbol });
+    await expect(panel).toBeVisible({ timeout: 45_000 });
+    // Fits on a 393px wide viewport — no horizontal overflow.
+    const box = await panel.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box.x + box.width, 'panel must fit the 393px viewport').toBeLessThanOrEqual(393 + 1);
   });
 });

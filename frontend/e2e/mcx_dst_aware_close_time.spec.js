@@ -76,8 +76,10 @@ test('mcxCloseTime.js resolves DST via the real America/New_York zone, never a h
   // Must never hand-roll a fixed year-specific transition date — the
   // DST verdict is derived from Intl.DateTimeFormat's own zone offset
   // for the target instant, not a literal calendar cutoff.
-  expect(src).not.toMatch(/getDate\(\)\s*[<>=]=?\s*\d{1,2}/);
-  expect(src).not.toMatch(/\b202\d-\d{2}-\d{2}\b/); // no hardcoded transition date
+  // Comments legitimately cite incident dates ("2026-11-26"), so only CODE is scanned.
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
+  expect(code).not.toMatch(/getDate\(\)\s*[<>=]=?\s*\d{1,2}/);
+  expect(code).not.toMatch(/\b202\d-\d{2}-\d{2}\b/); // no hardcoded transition date
 });
 
 test("OrderTicket.svelte's market-open gate delegates to isMcxOpen()/isNseOpen(), not its own close-time literal", () => {

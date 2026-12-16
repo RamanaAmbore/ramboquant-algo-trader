@@ -31,28 +31,25 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
 test.setTimeout(60000);
 
 const USER = process.env.PLAYWRIGHT_USER || 'rambo';
 const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 /**
  * Sign in via /signin form (fallback if auth fixture not available).
  * Fills username, password, and waits for redirect away from signin.
  */
 async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  // Deterministic: cached auth token + mocked one-leg book (a live form login
+  // rate-limits with 429, and the live book is often empty -> vacuous passes).
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
 }
 
 test.describe('derivatives page (TOTAL row + Exp Close tab)', () => {

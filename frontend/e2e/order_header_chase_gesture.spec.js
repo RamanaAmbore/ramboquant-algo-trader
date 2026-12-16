@@ -212,7 +212,8 @@ test.describe('Order button — chase drawer gesture, indicator, and click isola
       'utf-8',
     );
     expect(src).toContain("import ChaseCard from '$lib/order/ChaseCard.svelte'");
-    expect(src).toMatch(/<ChaseCard[^>]*bind:activeCount/);
+    // [^>] cannot span the arrow-function props (`() => ...`), so allow any prefix.
+    expect(src).toMatch(/<ChaseCard[\s\S]{0,400}?bind:activeCount/);
     expect(src).toContain('hideOrder={true}');
   });
 });

@@ -1,30 +1,17 @@
 /**
  * Verifies the MarketPulse /pulse page split layout after commit 53630ef0.
- * - Desktop (1440x900): .mp-grid-left and .mp-grid-right should be side-by-side
+ * - Desktop (1440x900): .mp-col-left and .mp-col-right should be side-by-side
  *   on the same row (top values within 10px), each ~50% wide.
  * - Mobile (800x900): grids should stack vertically (different top values).
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
-/** Inject a JWT directly rather than driving the /signin form (faster, no form timeout risk). */
 async function injectAuth(page) {
-  let tok = null;
-  for (const user of ['ambore', 'rambo']) {
-    const r = await page.request.post(`${BASE}/api/auth/login`, {
-      data: { username: user, password: PASS },
-    });
-    if (r.ok()) {
-      tok = (await r.json()).access_token;
-      break;
-    }
-  }
-  if (!tok) throw new Error(`login failed against ${BASE}`);
-  await page.context().addInitScript((t) => { sessionStorage.setItem('ramboq_token', t); }, tok);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
+  await loginAsAdmin(page);
 }
 
 test.describe('MarketPulse /pulse split layout', () => {
@@ -38,17 +25,16 @@ test.describe('MarketPulse /pulse split layout', () => {
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
 
     // Wait for both grid containers to appear in the DOM
-    await page.waitForSelector('.mp-grid-left', { state: 'visible', timeout: 30000 });
-    await page.waitForSelector('.mp-grid-right', { state: 'visible', timeout: 30000 });
+    await page.waitForSelector('.mp-col-left', { state: 'visible', timeout: 30000 });
+    await page.waitForSelector('.mp-col-right', { state: 'visible', timeout: 30000 });
 
     // Allow ag-Grid to finish rendering
-    await page.waitForLoadState('networkidle');
 
     // Collect layout metrics
     const m = await page.evaluate(() => {
-      const left  = document.querySelector('.mp-grid-left');
-      const right = document.querySelector('.mp-grid-right');
-      const wrap  = document.querySelector('.mp-grids');
+      const left  = document.querySelector('.mp-col-left');
+      const right = document.querySelector('.mp-col-right');
+      const wrap  = document.querySelector('.mp-layout');
 
       const lr = left?.getBoundingClientRect();
       const rr = right?.getBoundingClientRect();
@@ -75,9 +61,9 @@ test.describe('MarketPulse /pulse split layout', () => {
     console.log(`Viewport: ${m.viewport}px`);
     console.log(`Left  — top: ${m.leftTop?.toFixed(1)}, width: ${m.leftWidth?.toFixed(1)}, left: ${m.leftLeft?.toFixed(1)}`);
     console.log(`Right — top: ${m.rightTop?.toFixed(1)}, width: ${m.rightWidth?.toFixed(1)}, left: ${m.rightLeft?.toFixed(1)}`);
-    console.log(`.mp-grids  flex-direction:  "${m.flexDirection}"`);
-    console.log(`.mp-grid-right flex:        "${m.rightFlex}"`);
-    console.log(`.mp-grid-right width (CSS): "${m.rightWidthCSS}"`);
+    console.log(`.mp-layout  flex-direction:  "${m.flexDirection}"`);
+    console.log(`.mp-col-right flex:        "${m.rightFlex}"`);
+    console.log(`.mp-col-right width (CSS): "${m.rightWidthCSS}"`);
     console.log(`Top diff: ${topDiff.toFixed(1)}px — same row: ${topDiff <= 10}`);
 
     // Screenshot before assertions so we always get it
@@ -85,9 +71,9 @@ test.describe('MarketPulse /pulse split layout', () => {
     console.log('Screenshot saved: test-results/pulse_desktop_split_layout.png');
 
     // Assertions
-    expect(m.flexDirection, '.mp-grids flex-direction should be row at 1440px').toBe('row');
+    expect(m.flexDirection, '.mp-layout flex-direction should be row at 1440px').toBe('row');
     expect(topDiff, `grids should share the same row (top diff ${topDiff.toFixed(1)}px ≤ 10px)`).toBeLessThanOrEqual(10);
-    expect(m.leftWidth  ?? 0, 'left grid should be ≥ 400px wide').toBeGreaterThan(400);
+    expect(m.leftWidth  ?? 0, 'left column should be ≥ 400px wide').toBeGreaterThan(400);
     expect(m.rightWidth ?? 0, 'right grid should be ≥ 400px wide').toBeGreaterThan(400);
     // Right grid must start to the right of left grid
     expect(m.rightLeft ?? 0, 'right grid should start right of left grid').toBeGreaterThan((m.leftLeft ?? 0) + 200);
@@ -101,14 +87,13 @@ test.describe('MarketPulse /pulse split layout', () => {
 
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
 
-    await page.waitForSelector('.mp-grid-left',  { state: 'visible', timeout: 30000 });
-    await page.waitForSelector('.mp-grid-right', { state: 'visible', timeout: 30000 });
-    await page.waitForLoadState('networkidle');
+    await page.waitForSelector('.mp-col-left',  { state: 'visible', timeout: 30000 });
+    await page.waitForSelector('.mp-col-right', { state: 'visible', timeout: 30000 });
 
     const m = await page.evaluate(() => {
-      const left  = document.querySelector('.mp-grid-left');
-      const right = document.querySelector('.mp-grid-right');
-      const wrap  = document.querySelector('.mp-grids');
+      const left  = document.querySelector('.mp-col-left');
+      const right = document.querySelector('.mp-col-right');
+      const wrap  = document.querySelector('.mp-layout');
 
       const lr = left?.getBoundingClientRect();
       const rr = right?.getBoundingClientRect();
@@ -130,14 +115,14 @@ test.describe('MarketPulse /pulse split layout', () => {
     console.log(`Viewport: ${m.viewport}px`);
     console.log(`Left  — top: ${m.leftTop?.toFixed(1)}, width: ${m.leftWidth?.toFixed(1)}`);
     console.log(`Right — top: ${m.rightTop?.toFixed(1)}, width: ${m.rightWidth?.toFixed(1)}`);
-    console.log(`.mp-grids flex-direction: "${m.flexDirection}"`);
+    console.log(`.mp-layout flex-direction: "${m.flexDirection}"`);
     console.log(`Top diff: ${topDiff.toFixed(1)}px — stacked: ${topDiff > 10}`);
 
     await page.screenshot({ path: 'test-results/pulse_mobile_stacked_layout.png', fullPage: false });
     console.log('Screenshot saved: test-results/pulse_mobile_stacked_layout.png');
 
     // Below 1024px breakpoint flex-direction should be column
-    expect(m.flexDirection, '.mp-grids flex-direction should be column at 800px').toBe('column');
+    expect(m.flexDirection, '.mp-layout flex-direction should be column at 800px').toBe('column');
     expect(topDiff, `grids should be stacked (top diff ${topDiff.toFixed(1)}px > 10px)`).toBeGreaterThan(10);
   });
 });

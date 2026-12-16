@@ -228,7 +228,7 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
   function getPSlot1(page) {
     return page
       .locator('.ps-agg')
-      .filter({ has: page.locator('.ps-agg-k', { hasText: /^P$/ }) })
+      .filter({ has: page.locator('.ps-agg-k.ps-k-p') })
       .locator('.ps-agg-v')
       .first();
   }
@@ -246,17 +246,20 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
     await seedToken(page);
 
     // ── 1. Baseline on /pulse ──────────────────────────────────────
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
 
     const slot1 = getPSlot1(page);
     await expect(slot1).toBeVisible({ timeout: 15_000 });
 
-    // Let the strip hydrate at least one poll cycle.
+    // Let the strip hydrate: it renders '—' (null, "unknown") until the first
+    // positions poll lands, so wait for a real value rather than a fixed sleep.
+    await expect.poll(async () => ((await slot1.textContent())?.trim() ?? ''), { timeout: 30_000 })
+      .not.toMatch(/^(—|)$/);
     await page.waitForTimeout(500);
     const baselineText = (await slot1.textContent())?.trim() ?? '';
 
     // ── 2. Navigate to /admin/derivatives ─────────────────────────
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
     await expect(slot1).toBeVisible({ timeout: 5_000 });
 
     // Wait for the derivatives page's own positions load to settle (gates
@@ -284,7 +287,7 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
     await seedToken(page);
 
     // ── 1. Open derivatives and wait for positions to load ─────────
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
     await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
     // Extra tick to let the page's own reactive graph settle.
     await page.waitForTimeout(500);
@@ -355,11 +358,11 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
     // the (algo) layout level (never unmounted by this nav), so slot 1 keeps
     // reflecting portfolioStore's live total the whole time — no per-page
     // teardown/onDestroy to release a stale value.
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
     await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
     await page.waitForTimeout(300);
 
-    await page.goto(`${BASE}/orders`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
     const slot1 = getPSlot1(page);
     await expect(slot1).toBeVisible({ timeout: 5_000 });
 
@@ -385,10 +388,10 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
       obs.observe({ type: 'longtask', buffered: true });
     });
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle' });
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(500);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(300);
 
     const tasks = await page.evaluate(() => window.__longTasks ?? []);
@@ -417,7 +420,7 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
     await seedToken(page);
 
     // Navigate to derivatives and wait for positions to load
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle', timeout: 30000 });
+    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(500);
 
@@ -428,7 +431,7 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
     // Locate NavStrip P slot 1 (today Day P&L / Exp P&L)
     const pSlot = page
       .locator('.ps-agg')
-      .filter({ has: page.locator('.ps-agg-k', { hasText: /^P$/ }) })
+      .filter({ has: page.locator('.ps-agg-k.ps-k-p') })
       .locator('.ps-agg-v')
       .first();
 

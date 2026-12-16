@@ -102,7 +102,7 @@ async function installStalePositionsMocks(page) {
     })
   );
 
-  await page.route('**/api/positions*', (route) =>
+  await page.route('**/api/positions**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -123,7 +123,7 @@ async function installStalePositionsMocks(page) {
   );
 
   // Empty holdings + funds so we focus on positions.
-  await page.route('**/api/holdings*', (route) =>
+  await page.route('**/api/holdings**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -134,7 +134,7 @@ async function installStalePositionsMocks(page) {
     })
   );
 
-  await page.route('**/api/funds*', (route) =>
+  await page.route('**/api/funds**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -200,7 +200,7 @@ test.describe('Dhan stale-account persistence — desktop', () => {
         '.ag-center-cols-container .ag-row[row-id]'
       );
       for (const row of rows) {
-        const rowText = (row.textContent || '');
+        const rowText = (row.textContent || '') + ' ' + (row.getAttribute('row-id') || '');
         if (rowText.includes('DH6847') || rowText.includes('BANKNIFTY')) {
           return row.classList.contains('row-account-stale');
         }
@@ -220,8 +220,8 @@ test.describe('Dhan stale-account persistence — desktop', () => {
         '.ag-center-cols-container .ag-row[row-id]'
       );
       for (const row of rows) {
-        const rowText = (row.textContent || '');
-        if (rowText.includes('ZG0790') || rowText.includes('NIFTY26JUL22000CE')) {
+        const rowText = (row.textContent || '') + ' ' + (row.getAttribute('row-id') || '');
+        if ((rowText.includes('ZG0790') || rowText.includes('NIFTY26JUL22000CE')) && !rowText.includes('BANKNIFTY')) {
           return row.classList.contains('row-account-stale');
         }
       }
@@ -243,8 +243,8 @@ test.describe('Dhan stale-account persistence — desktop', () => {
           '.ag-center-cols-container .ag-row[row-id]'
         );
         for (const row of rows) {
-          if ((row.textContent || '').includes('DH6847') ||
-              (row.textContent || '').includes('BANKNIFTY26JUL48000PE')) {
+          const t = (row.textContent || '') + ' ' + (row.getAttribute('row-id') || '');
+          if (t.includes('DH6847') || t.includes('BANKNIFTY26JUL48000PE')) {
             return true;
           }
         }

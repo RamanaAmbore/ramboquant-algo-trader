@@ -110,36 +110,26 @@ test('SSOT: expiryCloseAnalysis reads spot via three-tier lookup, not strategy?.
     'Old direct strategy?.spot read should be removed from expiryCloseAnalysis'
   ).toBe(false);
 
-  // The new three-tier lookup must be present.
+  // 2026-09 Commit 4 (single spot resolver): the bespoke three-tier lookup
+  // was replaced by the shared per-underlying resolver, so a stale strategy
+  // can never leak across underlyings (and the key lookup NIFTY -> "NIFTY 50"
+  // is handled in one place).
   expect(
-    block.includes('spot_anchor_contract'),
-    'expiryCloseAnalysis spot should check spot_anchor_contract (tier 1 anchor)'
+    block.includes('getUnderlyingSpot('),
+    'expiryCloseAnalysis spot must come from the shared getUnderlyingSpot resolver'
   ).toBe(true);
-
   expect(
-    block.includes('getSnapshot(anchor)'),
-    'expiryCloseAnalysis spot should use getSnapshot for the anchor contract'
+    block.includes('untrack(() => getUnderlyingSpot(underlying))'),
+    'resolver must be wrapped in untrack so SSE ticks do not re-fire the derived'
   ).toBe(true);
-
-  // getSnapshot must be called for the selected underlying (selUnd) as
-  // the SSE-tick read for the current underlying — the PE bug fix renamed
-  // `und` to `selUnd` to reflect the validated-underlying variable.
   expect(
-    block.includes('getSnapshot(selUnd)'),
-    'expiryCloseAnalysis spot should use getSnapshot(selUnd) for the current underlying'
+    block.includes('annotateOptionCandidates({') && block.includes('spot: spotResolver'),
+    'annotateOptionCandidates must receive the per-underlying spotResolver'
   ).toBe(true);
-
   expect(
-    block.includes('_underlyingQuotes[selectedUnderlying]?.ltp'),
-    'expiryCloseAnalysis spot should fall back to _underlyingQuotes batchQuote'
-  ).toBe(true);
-
-  // strategy?.spot must still appear as the FINAL fallback inside the block,
-  // guarded by the underlying-match check.
-  expect(
-    block.includes("Number(strategy?.spot || 0)"),
-    'strategy?.spot must remain as the last-resort fallback inside the new lookup'
-  ).toBe(true);
+    block.includes('strategy?.spot'),
+    'expiryCloseAnalysis must not read strategy?.spot directly (cross-underlying leak)'
+  ).toBe(false);
 });
 
 test('SSOT: expiryCloseAnalysis guards against stale cross-underlying strategy read', () => {
@@ -151,28 +141,16 @@ test('SSOT: expiryCloseAnalysis guards against stale cross-underlying strategy r
   expect(blockEnd).toBeGreaterThan(blockStart);
   const block = src.slice(blockStart, blockEnd + 10);
 
-  // The guard: strategy.underlying must be compared against
-  // selectedUnderlying before using any strategy-derived keys.
-  // This prevents NIFTY's LTP being used as BHEL's spot when the
-  // operator switches underlying and strategy hasn't refreshed yet.
-  expect(
-    block.includes('stratUnd === selUnd'),
-    'expiryCloseAnalysis must validate strategy.underlying === selectedUnderlying before using strategy keys'
-  ).toBe(true);
+  // The BHEL-gets-NIFTY's-LTP bug class is now structurally impossible: spot is
+  // resolved per ROW underlying via the shared resolver, never from the
+  // currently-loaded `strategy` object (which may belong to another underlying).
+  expect(block.includes('strategy?.'), 'no strategy.* read may feed the spot').toBe(false);
+  expect(block.includes('spotResolver(underlying)') || block.includes('getUnderlyingSpot(underlying)'),
+    'spot must be resolved per row underlying').toBe(true);
 
-  // strategy.underlying must be extracted inside the untrack block.
-  expect(
-    block.includes("strategy?.underlying"),
-    'expiryCloseAnalysis must read strategy.underlying for the validation check'
-  ).toBe(true);
-
-  // When strategy mismatches, the block must fall to 0 (not strategy?.spot
-  // from the wrong underlying) so the !spot early-return prevents
-  // misclassification.
-  expect(
-    block.includes('return 0;'),
-    'expiryCloseAnalysis must return 0 when strategy underlying does not match selectedUnderlying'
-  ).toBe(true);
+  // And the pure math must refuse to classify without a real spot.
+  const mathSrc = fs.readFileSync(MATH_PATH, 'utf8');
+  expect(mathSrc.includes('const hasSpot = Number.isFinite(candSpot) && candSpot > 0;')).toBe(true);
 });
 
 test('SSOT: liveSpot and expiryCloseAnalysis share the same three-tier spot resolution structure', () => {
@@ -202,13 +180,13 @@ test('SSOT: isITM comparison uses instrument-parsed strike and opt_type, not reg
   // The ITM comparison should use inst.t (opt_type) and inst.k (strike)
   // sourced from getInstrument(), not an ad-hoc regex over the symbol string.
   expect(
-    mathSrc.includes("optType === 'CE' ? spot > strike : spot < strike"),
+    mathSrc.includes("optType === 'CE' ? candSpot > strike : candSpot < strike"),
     'ITM comparison must use canonical CE/PE vs spot/strike form (in derivativesMath.js)'
   ).toBe(true);
 
   // The strike must come from inst.k (instrument cache), not a regex parse.
   expect(
-    mathSrc.includes('Number(inst.k || 0)'),
+    mathSrc.includes('Number((inst ? inst.k : decomp?.strike) || 0)'),
     'strike must be sourced from inst.k (instrument cache field, in derivativesMath.js)'
   ).toBe(true);
 
@@ -280,18 +258,10 @@ test('SSOT: expiryCloseAnalysis spot block validates underlying before using str
   const blockEnd   = src.indexOf('\n  });\n', blockStart);
   const block      = src.slice(blockStart, blockEnd + 10);
 
-  // The guard variable names.
-  expect(block.includes('selUnd'),   'selUnd variable must be present in the spot block').toBe(true);
-  expect(block.includes('stratUnd'), 'stratUnd variable must be present in the spot block').toBe(true);
-
-  // The mismatch path must explicitly return 0 (not strategy?.spot).
-  // Count occurrences: the mismatch `return 0` is distinct from any
-  // other zero returns.
-  const zeroReturnCount = (block.match(/return 0;/g) || []).length;
-  expect(
-    zeroReturnCount,
-    'At least one `return 0` must appear in expiryCloseAnalysis for the underlying-mismatch path'
-  ).toBeGreaterThanOrEqual(1);
+  // Per-underlying resolver, no strategy coupling (see test above).
+  expect(block.includes('const spotResolver ='), 'spotResolver must be present').toBe(true);
+  expect(block.includes('stratUnd'), 'legacy stratUnd guard must be gone (resolver is per underlying)').toBe(false);
+  expect(block.includes('strategy?.'), 'no strategy read in the spot path').toBe(false);
 });
 
 // ── Live UI checks ────────────────────────────────────────────────────────────
@@ -510,7 +480,8 @@ for (const vp of VIEWPORTS) {
     // approach is maintained and the combined selectors are present.
 
     test(`SSOT: expiry band rows suppress double-side direction bars via scoped combined selectors [${vp.name}]`, () => {
-      const src = fs.readFileSync(SRC_PATH, 'utf8');
+      // Band CSS lives in CandidateLegRow.svelte since the row extraction.
+      const src = fs.readFileSync(path.resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte'), 'utf8');
 
       // 1. Combined selectors must be present (the defect B fix).
       expect(
@@ -525,7 +496,7 @@ for (const vp of VIEWPORTS) {
       // 2. The band CSS section must NOT use !important on background-color.
       //    Extract the band block (from the first band comment to the Legacy
       //    aliases section) and verify no !important lingers on bg declarations.
-      const bandBlockStart = src.indexOf('/* Expiry tab — three-band row tints.');
+      const bandBlockStart = src.indexOf('/* ── Expiry tab — three-band row tints');
       const bandBlockEnd   = src.indexOf('/* Band section header —', bandBlockStart);
       expect(bandBlockStart, 'band block must be present in source').toBeGreaterThan(0);
       expect(bandBlockEnd,   'band section header comment must follow band block').toBeGreaterThan(bandBlockStart);
@@ -541,47 +512,31 @@ for (const vp of VIEWPORTS) {
         '!important on background-color must be removed from expiry band block (use specificity instead)'
       ).toBe(0);
 
-      // 3. Standalone cand-row-long/short rules must still carry the
-      //    left+right inset bars for the LEGS tab (only expiry tab suppresses
-      //    them via combined selectors). Search for the standalone rule text
-      //    precisely — indexOf finds the first occurrence of exactly
-      //    '.cand-row-long {' (one class, no combinators).
-      const longStandaloneIdx  = src.indexOf('\n  .cand-row-long {');
-      const shortStandaloneIdx = src.indexOf('\n  .cand-row-short {');
-      expect(longStandaloneIdx,  'standalone .cand-row-long rule must be present').toBeGreaterThan(0);
-      expect(shortStandaloneIdx, 'standalone .cand-row-short rule must be present').toBeGreaterThan(0);
-
-      const longRuleSnip  = src.slice(longStandaloneIdx,  src.indexOf('}', longStandaloneIdx)  + 1);
-      const shortRuleSnip = src.slice(shortStandaloneIdx, src.indexOf('}', shortStandaloneIdx) + 1);
-
-      // Both must still include 'inset -' (the right-side bar) for non-expiry rows.
+      // 3. Direction is carried by the symbol cell's own ::after bar, so band
+      //    rows need no row-level double-side inset (that is why the combined
+      //    selectors above only keep the single left band bar).
       expect(
-        longRuleSnip.includes('inset -'),
-        '.cand-row-long must still have a right inset bar (for non-expiry Legs tab)'
+        /\.cand-row\.cand-row-long\s+\.cand-sym-acct::after/.test(src),
+        'long direction cue must live on .cand-sym-acct::after'
       ).toBe(true);
       expect(
-        shortRuleSnip.includes('inset -'),
-        '.cand-row-short must still have a right inset bar (for non-expiry Legs tab)'
+        /\.cand-row\.cand-row-short\s+\.cand-sym-acct::after/.test(src),
+        'short direction cue must live on .cand-sym-acct::after'
       ).toBe(true);
+      const closeComb = src.slice(src.indexOf('.cand-row.expiry-band-close.cand-row-long,'));
+      const closeRule = closeComb.slice(0, closeComb.indexOf('}') + 1);
+      expect(closeRule.includes('inset -'), 'combined close rule must not add a right inset bar').toBe(false);
 
-      // 4. Pair-tint alpha must be ≤ 0.07 (reduced from 0.10 for less clutter).
-      //    Check via the sky pair-tint rule — all five share the same alpha.
+      // 4. Pair tint is a single LEFT inset bar with NO background fill (the
+      //    odd-row stripe shows through), so there is no fill alpha to clutter.
       expect(
         bandBlock.includes('[data-pair-tint="0"]'),
         'pair-tint=0 rule must be in the band block'
       ).toBe(true);
-
-      // Extract the pair-tint=0 rule and check its alpha value.
       const pt0Start = bandBlock.indexOf('[data-pair-tint="0"]');
       const pt0Snip  = bandBlock.slice(pt0Start, bandBlock.indexOf('}', pt0Start) + 1);
-      const alphaMatch = pt0Snip.match(/rgba\([^)]+,\s*([\d.]+)\)/);
-      if (alphaMatch) {
-        const alpha = parseFloat(alphaMatch[1]);
-        expect(
-          alpha,
-          `pair-tint background alpha must be ≤ 0.07 (was 0.10 before clutter fix, found ${alpha})`
-        ).toBeLessThanOrEqual(0.07);
-      }
+      expect(pt0Snip.includes('background'), 'pair-tint rule must not fill the row background').toBe(false);
+      expect(pt0Snip.includes('inset 2px 0 0'), 'pair-tint rule is a left inset bar').toBe(true);
     });
   });
 }

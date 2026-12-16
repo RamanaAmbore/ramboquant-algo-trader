@@ -40,7 +40,7 @@ const SRC_PATH = path.resolve(
 test('CandidateLegRow: St-column badge content is gated on legsTab !== "expiry"', () => {
   const src = fs.readFileSync(SRC_PATH, 'utf8');
 
-  const cellStart = src.indexOf('<span class="cand-state-cell"');
+  const cellStart = src.indexOf('<span class="cand-state-cell');
   expect(cellStart, '.cand-state-cell markup must exist').toBeGreaterThan(0);
   const cellEnd = src.indexOf('</span>', cellStart);
   const cell = src.slice(cellStart, cellEnd + '</span>'.length);

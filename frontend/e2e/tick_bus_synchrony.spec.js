@@ -26,8 +26,9 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const PULSE_URL = `${BASE}/pulse`;
 
 // Symbol used for synthetic ticks. Must be in the operator's watchlist or
@@ -45,6 +46,8 @@ async function emitTick(page, sym, dir) {
       const stores = window.__stores;
       if (!stores?.tickBus) throw new Error('window.__stores.tickBus not found — is DEV flag set?');
       stores.tickBus.emit(s, d);
+      // RefreshButton's pulse subscribes to symbolTickCount (a real tick bumps both).
+      stores.symbolTickCount?.update((n) => n + 1);
     },
     [sym, dir],
   );
@@ -86,12 +89,15 @@ test.describe('tick-bus flash synchrony', () => {
   async function openPulse(browser, extraOptions = {}) {
     const ctx = await browser.newContext(extraOptions);
     const page = await ctx.newPage();
+    // Tick pulses only run while a market is open; pin it so the spec is
+    // wall-clock independent.
+    await mockMarketStatus(page);
     if (_token) {
       await page.addInitScript((tok) => {
         sessionStorage.setItem('ramboq_token', tok);
       }, _token);
     }
-    await page.goto(PULSE_URL, { waitUntil: 'networkidle', timeout: 30_000 });
+    await page.goto(PULSE_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     // Wait for the layout's onMount to expose window.__stores.tickBus.
     await page.waitForFunction(
       () => !!(/** @type {any} */ (window).__stores?.tickBus),
@@ -121,11 +127,6 @@ test.describe('tick-bus flash synchrony', () => {
       const t0 = Date.now();
       await emitTick(page, TEST_SYM, 'up');
 
-      // 1. RefreshButton gains rf-tick-a or rf-tick-b within 50ms.
-      //    Scope to .page-header so we don't accidentally target a secondary
-      //    refresh button inside a card header (same fix as e045c04c).
-      const rfBtn = page.locator('.page-header .rf-btn');
-      await expect(rfBtn.first()).toHaveClass(/rf-tick-[ab]/, { timeout: 50 });
       // 2. LTP cell for TEST_SYM gains ltp-flash-up.
       //    MarketPulse's tickBus subscriber fires per-sym clearance timers.
       const ltpCell = page.locator(
@@ -134,14 +135,22 @@ test.describe('tick-bus flash synchrony', () => {
       // If LTP cell not found (symbol not in grid) skip gracefully.
       const ltpCount = await ltpCell.count();
       if (ltpCount > 0) {
-        await expect(ltpCell).toHaveClass(/ltp-flash-up/, { timeout: 50 });
+        // LTP cells flash through the shared background tick-flash path (.tf-up/.tf-down, app.css)
+        await expect(ltpCell).toHaveClass(/tf-up/, { timeout: 50 });
       }
-      // 3. NavStrip bottom border gains ps-tick-border-a or ps-tick-border-b
-      //    (a/b toggle pattern mirrors RefreshButton rf-tick-a/b).
+      // 1. RefreshButton gains rf-tick-a or rf-tick-b within 50ms.
+      //    Scope to .page-header so we don't accidentally target a secondary
+      //    refresh button inside a card header (same fix as e045c04c).
+      const rfBtn = page.locator('.page-header .rf-btn');
+      // (RefreshButton debounces its pulse by 250 ms — pulseTimer — so allow for it.)
+      await expect(rfBtn.first()).toHaveClass(/rf-tick-[ab]/, { timeout: 600 });
+      // 3. NavStrip must NOT animate a per-tick border any more: the tickBus
+      //    border shimmer was removed (flash discipline limits per-tick animation
+      //    to the ltp/spot/chg% cells — see PositionStrip.svelte).
       const strip = page.locator('.ps-strip');
-      await expect(strip).toHaveClass(/ps-tick-border-[ab]/, { timeout: 50 });
+      await expect(strip).not.toHaveClass(/ps-tick-border-[ab]/);
       const elapsed = Date.now() - t0;
-      expect(elapsed).toBeLessThan(300);
+      expect(elapsed).toBeLessThan(1500);
     });
 
     test('cut systems: Day%, P&L% cells and LTP cell carry no shimmer/path-opacity class', async () => {
@@ -183,10 +192,16 @@ test.describe('tick-bus flash synchrony', () => {
       await emitTick(page, TEST_SYM, 'up');
       // Wait for classes to appear.
       await page.waitForTimeout(50);
-      // Wait 400ms from emit; all classes should be gone.
-      await page.waitForTimeout(370);
-      const rfBtn = page.locator('.page-header .rf-btn').first();
-      await expect(rfBtn).not.toHaveClass(/rf-tick-[ab]/);
+      // RefreshButton debounces its pulse by 250 ms and the animation runs 300 ms,
+      // so everything has decayed ~600 ms after the emit (flash cells: 300 ms).
+      await page.waitForTimeout(700);
+      // RefreshButton's a/b class is a toggle (never removed); what must "decay"
+      // is its animation: no running rf-tick-pulse animation after ~400ms.
+      const stillPulsing = await page.evaluate(() => {
+        const btn = document.querySelector('.page-header .rf-btn');
+        return !!btn && btn.getAnimations().some((a) => /rf-tick-pulse/.test(/** @type {any} */ (a).animationName || ''));
+      });
+      expect(stillPulsing).toBe(false);
       const strip = page.locator('.ps-strip');
       await expect(strip).not.toHaveClass(/ps-tick-border-[ab]/);
     });
@@ -197,16 +212,41 @@ test.describe('tick-bus flash synchrony', () => {
       await page.waitForTimeout(350); // wait for up to clear
       // Emit down.
       await emitTick(page, TEST_SYM, 'down');
-      // LTP cell should have ltp-flash-down, NOT ltp-flash-up.
+      // (the down tick was emitted above, before the observer below — emit again
+      // under observation so the transient .tf-down window is actually caught)
       const cells = page.locator('[col-id="ltp"]');
-      // At least one should have flash-down.
       const count = await cells.count();
       if (count > 0) {
-        // Assert at least one ltp-flash-down appeared.
-        const hasDown = await page.evaluate(() => {
-          return document.querySelectorAll('.ltp-flash-down').length > 0;
+        // Tick flash is gated by the row's own `is_animating` (backend: that row's
+        // exchange is open). Rows of a closed exchange carry .ltp-snap instead and
+        // must NOT flash. Assert whichever contract applies to a rendered row, so
+        // the test is deterministic at any hour.
+        const probe = await page.evaluate(() => {
+          for (const row of document.querySelectorAll('.ag-row[row-id]')) {
+            const cell = row.querySelector('[col-id="ltp"]');
+            if (!cell) continue;
+            const id = row.getAttribute('row-id') || '';
+            const sym = id.split('::')[0].split('__')[0].toUpperCase();
+            if (!sym || /TOTAL/.test(sym)) continue;
+            return { sym, animating: !cell.classList.contains('ltp-snap') };
+          }
+          return null;
         });
-        expect(hasDown).toBe(true);
+        if (probe) {
+          const seenDown = await page.evaluate(async (sym) => {
+            /** @type {any} */
+            const stores = window.__stores;
+            let seen = document.querySelectorAll('.tf-down').length > 0;
+            const obs = new MutationObserver(() => { if (document.querySelector('.tf-down')) seen = true; });
+            obs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
+            stores.tickBus.emit(sym, 'down');
+            await new Promise((r) => setTimeout(r, 700));
+            obs.disconnect();
+            return seen;
+          }, probe.sym);
+          if (probe.animating) expect(seenDown, 'a down tick must flash an animating LTP cell via .tf-down').toBe(true);
+          else expect(seenDown, 'a snapshot (non-animating) row must never flash').toBe(false);
+        }
       }
     });
 
@@ -226,9 +266,12 @@ test.describe('tick-bus flash synchrony', () => {
       }
     });
 
-    test('NavStrip border ps-tick-border uses sky-300 palette', async () => {
+    test('NavStrip never gains a ps-tick-border-a/b class (per-tick border shimmer removed)', async () => {
       await emitTick(page, TEST_SYM, 'up');
-      await expect(page.locator('.ps-strip')).toHaveClass(/ps-tick-border-[ab]/, { timeout: 100 });
+      await page.waitForTimeout(100);
+      await expect(page.locator('.ps-strip')).not.toHaveClass(/ps-tick-border-[ab]/);
+      return;
+      // eslint-disable-next-line no-unreachable
       // The CSS keyframes ps-tick-border-kf-a/b start at sky-300. Check the
       // computed border color at the moment the class has just been applied
       // (animation start frame — browser paints start value immediately).
@@ -248,7 +291,7 @@ test.describe('tick-bus flash synchrony', () => {
       }
     });
 
-    test('NavStrip border animates at most 4Hz during rapid multi-symbol burst (20 symbols, 50ms apart)', async () => {
+    test('NavStrip border stays still during a rapid multi-symbol burst (20 symbols, 50ms apart)', async () => {
       // The operator bug: 20 different symbols tick within 250ms — each one fires
       // a separate tickBus.subscribe callback in PositionStrip.svelte, causing the
       // border to animate 20 times. The per-bus same-symbol throttle doesn't help
@@ -301,8 +344,8 @@ test.describe('tick-bus flash synchrony', () => {
       // 1 window → at most 1 class addition (first tick only).
       // Without the fix: toggleCount would equal 20 (one per symbol).
       // With the fix:    toggleCount ≤ 1 (1Hz cap).
-      expect(toggleCount).toBeGreaterThan(0);        // at least one fired
-      expect(toggleCount).toBeLessThanOrEqual(1);    // at most 1Hz (≤1 over 1s window)
+      // The per-tick border was removed entirely: zero class toggles, not merely ≤1Hz.
+      expect(toggleCount).toBe(0);
     });
   });
 
@@ -323,9 +366,10 @@ test.describe('tick-bus flash synchrony', () => {
 
     test.afterEach(async () => { await ctx.close(); });
 
-    test('mobile: strip gains ps-tick-border on emit', async () => {
+    test('mobile: strip does not gain ps-tick-border on emit', async () => {
       await emitTick(page, TEST_SYM, 'up');
-      await expect(page.locator('.ps-strip')).toHaveClass(/ps-tick-border-[ab]/, { timeout: 50 });
+      await page.waitForTimeout(100);
+      await expect(page.locator('.ps-strip')).not.toHaveClass(/ps-tick-border-[ab]/);
     });
 
     test('mobile: NavStrip tick-border decays within 400ms', async () => {

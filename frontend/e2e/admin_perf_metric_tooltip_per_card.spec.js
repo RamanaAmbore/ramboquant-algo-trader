@@ -27,6 +27,20 @@ const PERF_URL = '/admin/metrics?tab=runtime';
 test.describe('Admin Perf page — per-card metric tooltip independence', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    // Deterministic perf snapshot rows: the live dev DB's perf_snapshots may be
+    // empty or lack hotspots, which would hide the very cards/table under test.
+    const hs = [{ fn_name: 'heavyFn', cc: 31, line: 120 }, { fn_name: 'otherFn', cc: 18, line: 400 }];
+    const mk = (side, name, loc) => ({
+      side, page_or_route: name, loc, cc_max: 30, cc_avg: 4.2, lcp_ms: side === 'FE' ? 900 : null,
+      route_p95_ms: side === 'BE' ? 120 : null, hotspots_json: hs, captured_at: '2026-12-15T00:00:00Z',
+    });
+    const rows = [
+      mk('FE', '/pulse', 9000), mk('FE', '/dashboard', 8000), mk('FE', '/orders', 7000),
+      mk('BE', '/api/positions', 3000), mk('BE', '/api/orders', 2500),
+    ];
+    await page.route('**/api/admin/perf/latest**', (r) => r.fulfill({ json: { rows } }));
+    await page.route('**/api/admin/perf/regressions**', (r) => r.fulfill({ json: { regressions: [] } }));
+    await page.route('**/api/admin/perf/history**', (r) => r.fulfill({ json: { rows: [] } }));
     await page.goto(PERF_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   });
 
@@ -61,43 +75,23 @@ test.describe('Admin Perf page — per-card metric tooltip independence', () => 
     const locHint = await popover.locator('.info-dt:has-text("WHAT")').count();
     expect(locHint).toBeGreaterThan(0);
 
-    // Get the popover's position to confirm it's anchored to card A, not card B
-    const popoverRect = await popover.evaluate((el) => {
-      const rect = el.getBoundingClientRect();
-      return {
-        left: rect.left,
-        top: rect.top,
-        centerX: rect.left + rect.width / 2,
-      };
+    // Anchoring + independence, layout-agnostic (desktop = side-by-side cards; mobile =
+    // stacked single column with a tall, viewport-clamped popover that can overlap
+    // neighbouring labels, so "closer to A than B" is not a valid geometric test):
+    //  - the popover must be adjacent to (within 40px of) the label that opened it;
+    //  - ONLY the opened label's per-card state flips (aria-expanded), never the other's.
+    const geom = async (loc) => loc.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
     });
-
-    // Verify the popover is near card A (not floated far away or near card B)
-    const firstCardRect = await firstCard.evaluate((el) => {
-      const rect = el.getBoundingClientRect();
-      return {
-        left: rect.left,
-        right: rect.right,
-        top: rect.top,
-        bottom: rect.bottom,
-      };
-    });
-
-    // Popover should be reasonably close to card A (within viewport)
-    // Allow for overflow positioning, so just check it didn't jump to card B
-    const secondCardRect = await secondCard.evaluate((el) => {
-      const rect = el.getBoundingClientRect();
-      return {
-        left: rect.left,
-        right: rect.right,
-        top: rect.top,
-        centerX: rect.left + rect.width / 2,
-      };
-    });
-
-    // The key check: popover's horizontal center is closer to card A than card B
-    const distToA = Math.abs(popoverRect.centerX - firstCardRect.left);
-    const distToB = Math.abs(popoverRect.centerX - secondCardRect.centerX);
-    expect(distToA).toBeLessThan(distToB);
+    const rectGap = (a, b) => {
+      const dx = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0);
+      const dy = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h), 0);
+      return Math.hypot(dx, dy);
+    };
+    expect(rectGap(await geom(firstLocLabel), await geom(popover))).toBeLessThan(40);
+    await expect(firstLocLabel).toHaveAttribute('aria-expanded', 'true');
+    await expect(secondLocLabel).toHaveAttribute('aria-expanded', 'false');
 
     // Close card A's tooltip
     await firstLocLabel.click();
@@ -108,20 +102,10 @@ test.describe('Admin Perf page — per-card metric tooltip independence', () => 
     popover = page.locator('[role="tooltip"]').first();
     await expect(popover).toBeVisible({ timeout: 2000 });
 
-    // Verify card B's popover position is different from card A's would have been
-    const popoverBRect = await popover.evaluate((el) => {
-      const rect = el.getBoundingClientRect();
-      return {
-        left: rect.left,
-        top: rect.top,
-        centerX: rect.left + rect.width / 2,
-      };
-    });
-
-    // Card B's popover should be closer to card B than card A
-    const distToBFromB = Math.abs(popoverBRect.centerX - secondCardRect.centerX);
-    const distToAFromB = Math.abs(popoverBRect.centerX - firstCardRect.left);
-    expect(distToBFromB).toBeLessThan(distToAFromB);
+    // Card B's popover is adjacent to B's label, and only B's per-card state is open.
+    expect(rectGap(await geom(secondLocLabel), await geom(popover))).toBeLessThan(40);
+    await expect(secondLocLabel).toHaveAttribute('aria-expanded', 'true');
+    await expect(firstLocLabel).toHaveAttribute('aria-expanded', 'false');
   });
 
   test('Different metrics on same card are independent (LOC ≠ cc max)', async ({ page }) => {
@@ -142,14 +126,14 @@ test.describe('Admin Perf page — per-card metric tooltip independence', () => 
     let popover = page.locator('[role="tooltip"]').first();
     await expect(popover).toBeVisible({ timeout: 2000 });
     let text = (await popover.textContent()) || '';
-    expect(text).toContain('LOC') || expect(text).toContain('lines');
+    expect(text).toMatch(/LOC|lines of code/i);
 
     // Open cc max — should close LOC
     await ccMaxLabel.click();
     const tooltips = page.locator('[role="tooltip"]');
     await expect(tooltips).toHaveCount(1);
     text = (await tooltips.first().textContent()) || '';
-    expect(text).toContain('cc') || expect(text).toContain('complexity');
+    expect(text).toMatch(/cc|complexity/i);
   });
 
   test('Per-card tooltips show a hover PREVIEW (not a pin) and pin only on click (per-card state isolated)', async ({ page }) => {
@@ -196,13 +180,11 @@ test.describe('Admin Perf page — per-card metric tooltip independence', () => 
   test('Hotspot cc table header tooltip is also independent (single site, not looped)', async ({ page }) => {
     // The hotspot table header "cc" label is a single fixed site (not inside
     // an {#each} loop). Verify it also uses the hideButton+anchor pattern and works.
+    // Rows are mocked with hotspots_json, so the section must render.
     const hotspotSection = page.locator('text=hotspot').first();
-    if (await hotspotSection.count() === 0) {
-      test.skip(true, 'Hotspot section not visible');
-      return;
-    }
+    await expect(hotspotSection).toBeVisible({ timeout: 15_000 });
 
-    const ccHeader = page.locator('.metrics-table th.algo-table-num', { hasText: 'cc' }).first();
+    const ccHeader = page.locator('.perf-hotspot-table th.algo-table-num', { hasText: 'cc' }).first();
     const ccLabel = ccHeader.locator('.metric-label').first();
 
     await expect(ccLabel).toBeVisible();

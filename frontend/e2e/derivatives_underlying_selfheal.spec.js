@@ -27,39 +27,18 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
-const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const DERIV_URL = `${BASE}/admin/derivatives`;
-const PULSE_URL = `${BASE}/pulse`;
+const DERIV_URL = '/admin/derivatives';
+const PULSE_URL = '/pulse';
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
+// Deterministic: cached auth token + mocked book/instruments/strategy instead of a
+// live login (429 rate-limits) against the operator's live book.
 async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-      // 429 = rate-limited, retry; 502 = transient gateway, retry
-      if (resp.status() !== 429 && resp.status() !== 502) {
-        throw new Error(`authOnce: login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) { test.skip(true, 'rate-limited'); return; }
-    _cachedToken = tok;
-  }
-  await page.context().addInitScript((token) => {
-    sessionStorage.setItem('ramboq_token', token);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page);
 }
 
 /** PLACEHOLDER text values the Select component shows when no value is set.
@@ -224,12 +203,15 @@ test.describe('Stale code audit (grep)', () => {
       'utf8',
     );
 
-    // Tier B: watchlist state should exist.
-    expect(src).toContain('_watchlistSyms');
+    // Tier B: pinned + regular watchlist roots (the single _watchlistSyms list was split).
+    expect(src).toContain('_pinnedWatchlistRoots');
+    expect(src).toContain('_regularWatchlistRoots');
+    expect(src).toContain("hint: 'watchlist'");
     // Tier C: POPULAR_UNDERLYINGS reference in the picker derivation.
     expect(src).toContain('POPULAR_UNDERLYINGS');
-    // Auto-select effect must guard with "if (selectedUnderlying) return".
-    expect(src).toContain('if (selectedUnderlying) return');
+    // Auto-select effect: an empty pick takes the first active option; an existing
+    // pick is only reset once positions have loaded (see derivatives_payoff_default).
+    expect(src).toContain('if (!cur) {');
     // New hint below picker.
     expect(src).toContain('opt-und-hint');
     // Empty state should use conditional instrumentsReady check.
@@ -270,7 +252,7 @@ test.describe('UX hint existence in markup', () => {
     );
     // The hint div and its condition.
     expect(src).toContain('class="opt-und-hint"');
-    expect(src).toContain('No F&O positions — showing watchlist + popular.');
+    expect(src).toContain('No F&O positions — showing popular.');
     // CSS for the hint exists.
     expect(src).toContain('.opt-und-hint {');
   });
@@ -284,7 +266,10 @@ test.describe('UX hint existence in markup', () => {
       ),
       'utf8',
     );
-    expect(src).toContain("data-hint='watchlist'");
+    // Tier colour rules live on the option label's data-hint (the watchlist tier
+    // shares the default colour, so it has no rule of its own).
+    expect(src).toContain("data-hint='options'");
+    expect(src).toContain("data-hint='holdings'");
     expect(src).toContain("data-hint='popular'");
   });
 });

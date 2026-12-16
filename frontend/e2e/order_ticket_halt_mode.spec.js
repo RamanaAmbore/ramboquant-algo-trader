@@ -45,114 +45,67 @@ function mockHaltMode(/** @type {import('@playwright/test').Page} */ page) {
   });
 }
 
-/** Open the common-actions order ticket via the dashboard's page-header
- *  Order entry point (same pattern used by the other order_ticket_*
- *  specs) and return the modal locator. */
-async function openTicketModal(page) {
+/** Mock the ticket quote poll so the depth-pending Submit gate resolves
+ *  (the shared footer stays disabled until the strike's own depth loads),
+ *  and capture any POST to the ticket endpoint. */
+async function setupHaltedTicket(page) {
+  const state = { posted: false };
+  await page.route('**/api/orders/ticket', async (route) => {
+    state.posted = true;
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ order_id: 'SHOULD-NOT-FIRE', mode: 'paper', status: 'OPEN' }),
+    });
+  });
+  await page.route('**/api/quote/?*', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      ltp: 100, bid: 99.9, ask: 100.1,
+      depth_buy: [{ price: 99.9, quantity: 10, orders: 1 }],
+      depth_sell: [{ price: 100.1, quantity: 10, orders: 1 }],
+      ohlc: { close: 99 },
+    }),
+  }));
+  await mockHaltMode(page);
+  await loginAsAdmin(page);
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1_500);
-  const orderBtn = page.locator('button.pha-order').first();
-  if (await orderBtn.count() === 0) return null;
-  await orderBtn.click({ force: true });
-  const modal = page.locator('.oes-modal').first();
-  await expect(modal).toBeVisible({ timeout: 8_000 });
-  return modal;
+  // Deterministic open with an exact prefill (the symbol typeahead depends on a
+  // cold ~8 MB instrument master): same openOrderTicketModal() every Order
+  // button calls.
+  await page.waitForFunction(() => !!window.__stores?.openOrderTicketModal, null, { timeout: 30_000 });
+  await page.evaluate(() => window.__stores.openOrderTicketModal({
+    symbol: 'RELIANCE', exchange: 'NSE', side: 'BUY', qty: 1,
+  }));
+  const footerSubmit = page.locator('.oes-common-submit').first();
+  await expect(footerSubmit).toBeVisible({ timeout: 15_000 });
+  // Depth landed -> the (unrelated) depth-pending gate is open, so HALT is the
+  // ACTIVE reason for any refusal below.
+  await expect(footerSubmit).toBeEnabled({ timeout: 15_000 });
+  return { state, footerSubmit };
 }
 
 test.describe('OrderTicket under HALT — never silently remapped to paper', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test('standalone Submit is disabled with "Live trading halted" tooltip and never POSTs', async ({ page }) => {
-    let posted = false;
-    await page.route('**/api/orders/ticket', async (route) => {
-      posted = true;
-      await route.fulfill({
-        status: 200, contentType: 'application/json',
-        body: JSON.stringify({ order_id: 'SHOULD-NOT-FIRE', mode: 'paper', status: 'OPEN' }),
-      });
-    });
-    await mockHaltMode(page);
+  test('the ticket has exactly one Submit (the shared footer) and it never POSTs while halted, even force-clicked', async ({ page }) => {
+    const { state, footerSubmit } = await setupHaltedTicket(page);
+    // The standalone in-ticket `button.ot-submit` is not rendered in the
+    // hosted (SymbolPanel) layout any more: the shared footer owns Submit.
+    await expect(page.locator('button.ot-submit')).toHaveCount(0);
 
-    await loginAsAdmin(page);
-    const modal = await openTicketModal(page);
-    if (!modal) { test.skip(true, 'no .pha-order entry point in this environment'); return; }
-
-    // Pick BUY so the ticket isn't blocked by "no side picked" before
-    // the halt check is even reached — we want to confirm halt is the
-    // ACTIVE reason Submit is disabled, not an unrelated empty-side state.
-    const symInput = page.locator('.ssi-input').first();
-    if (await symInput.count() === 0) { test.skip(true, 'no symbol input in this ticket layout'); return; }
-    await symInput.fill('RELIANCE');
-    const eqRow = page.locator('.ssi-row').filter({ has: page.locator('.ssi-row-sym', { hasText: /^RELIANCE$/ }) }).first();
-    if (await eqRow.waitFor({ state: 'visible', timeout: 6_000 }).then(() => true).catch(() => false)) {
-      await eqRow.click();
-    } else {
-      const anyRow = page.locator('.ssi-row').first();
-      if (await anyRow.count() > 0) await anyRow.click();
-    }
-    await page.waitForTimeout(600);
-    const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-    }
-    await page.waitForTimeout(300);
-
-    const submitBtn = page.locator('button.ot-submit').first();
-    await expect(submitBtn).toBeVisible({ timeout: 5_000 });
-    await expect(submitBtn).toBeDisabled({ timeout: 5_000 });
-    await expect(submitBtn).toHaveAttribute('title', 'Live trading halted');
-
-    // Force-click a disabled button is a no-op in a real browser, but
-    // confirm no POST sneaks through regardless (defense-in-depth —
-    // the `if (validationErr) return;` guard inside submit() itself).
-    await submitBtn.click({ force: true }).catch(() => {});
+    await footerSubmit.click({ force: true });
     await page.waitForTimeout(500);
-    expect(posted, 'no /api/orders/ticket POST must fire while halted').toBe(false);
+    expect(state.posted, 'no /api/orders/ticket POST must fire while halted').toBe(false);
   });
 
   test('shared common-action footer Submit surfaces "Live trading halted" as a toast and never POSTs', async ({ page }) => {
-    let posted = false;
-    await page.route('**/api/orders/ticket', async (route) => {
-      posted = true;
-      await route.fulfill({
-        status: 200, contentType: 'application/json',
-        body: JSON.stringify({ order_id: 'SHOULD-NOT-FIRE', mode: 'paper', status: 'OPEN' }),
-      });
-    });
-    await mockHaltMode(page);
-
-    await loginAsAdmin(page);
-    const modal = await openTicketModal(page);
-    if (!modal) { test.skip(true, 'no .pha-order entry point in this environment'); return; }
-
-    const symInput = page.locator('.ssi-input').first();
-    if (await symInput.count() === 0) { test.skip(true, 'no symbol input in this ticket layout'); return; }
-    await symInput.fill('RELIANCE');
-    const eqRow = page.locator('.ssi-row').filter({ has: page.locator('.ssi-row-sym', { hasText: /^RELIANCE$/ }) }).first();
-    if (await eqRow.waitFor({ state: 'visible', timeout: 6_000 }).then(() => true).catch(() => false)) {
-      await eqRow.click();
-    } else {
-      const anyRow = page.locator('.ssi-row').first();
-      if (await anyRow.count() > 0) await anyRow.click();
-    }
-    await page.waitForTimeout(600);
-    const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-    }
-    await page.waitForTimeout(300);
-
-    const footerSubmit = page.locator('.oes-common-submit').first();
-    if (await footerSubmit.count() === 0) {
-      test.skip(true, 'no shared common-action footer in this layout');
-      return;
-    }
-    await footerSubmit.click({ force: true }).catch(() => {});
+    const { state, footerSubmit } = await setupHaltedTicket(page);
+    await footerSubmit.click({ force: true });
 
     const toastMsg = page.locator('.rbq-toast-msg', { hasText: 'Live trading halted' }).first();
     await expect(toastMsg).toBeVisible({ timeout: 5_000 });
 
     await page.waitForTimeout(500);
-    expect(posted, 'no /api/orders/ticket POST must fire while halted').toBe(false);
+    expect(state.posted, 'no /api/orders/ticket POST must fire while halted').toBe(false);
   });
 });

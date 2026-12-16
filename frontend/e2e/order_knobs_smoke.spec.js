@@ -8,42 +8,43 @@
  * 1. Order ticket opens without JS errors
  * 2. Knobs row renders (all 5 selectors visible)
  * 3. Two-way binding works (click Type/Product selector → state updates)
- * 4. Exchange selector works (if multi-exchange available)
+ * 4. Exchange selector is gone (exchange comes from the resolved symbol)
  * 5. Form validates without errors (can reach submit button)
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedAuth = null;
-
+// Cached-token auth (globalSetup state.json) — the raw /api/auth/login path is rate-limited
+// (5/min) and stalls whenever several suites run against dev at once.
 async function authOnce(page) {
-  if (!_cachedAuth) {
-    const envToken = process.env.PLAYWRIGHT_AUTH_TOKEN;
-    let tok = envToken || null;
-    if (!tok) {
-      for (const delay of [0, 20000, 65000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: _AUTH_USER, password: _AUTH_PASS },
-        });
-        if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-        if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login ${resp.status()}`);
-      }
-    }
-    if (!tok) throw new Error('authOnce: login rate-limited');
-    _cachedAuth = { token: tok, user_id: _AUTH_USER };
-  }
-  const { token, user_id } = _cachedAuth;
-  await page.goto('/');
-  await page.evaluate(({ tok, usr }) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: usr, username: usr, role: 'admin', display_name: usr,
-    }));
-  }, { tok: token, usr: user_id });
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
+  await loginAsAdmin(page);
+  // Deterministic instrument universe: the real /api/instruments/ payload is ~100k rows, so the
+  // first picker use per fresh browser context took anywhere from 5 s to over a minute on dev.
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      cycle_date: '2026-12-15', count: 3,
+      items: [
+        { s: 'RELIANCE', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05 },
+        { s: 'INFY', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05 },
+        { s: 'TCS', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05 },
+      ],
+    }),
+  }));
+}
+
+// With no symbol picked the knobs row is deliberately disabled (`_noSymbol`), so any test that
+// drives a knob must seed a symbol through the ticket's own symbol picker first.
+async function seedSymbol(page) {
+  const symInput = page.locator('.ot-modal .ssi-input, .canonical-modal-panel .ssi-input, .ssi-input').first();
+  await expect(symInput).toBeVisible({ timeout: 10_000 });
+  await symInput.fill('RELIANCE');  // a plain NSE equity always resolves to one tradeable instrument
+  const sugg = page.locator('.ssi-drop .ssi-row').first();
+  // The full instruments list (~100k rows) is fetched on first picker use per fresh browser context.
+  await expect(sugg).toBeVisible({ timeout: 20_000 });
+  await sugg.click({ force: true });
+  await expect(page.locator('#ot-type-sel').first()).toBeEnabled({ timeout: 15_000 });
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -110,7 +111,7 @@ test.describe('OrderKnobsRow smoke test', () => {
     console.log('[order_knobs_smoke] order ticket opened successfully without critical errors');
   });
 
-  test('3: knobs row renders all 5 selectors', async ({ page }) => {
+  test('3: knobs row renders the 4 selectors (Type/Product/Variety/Validity), no Exchange', async ({ page }) => {
     await authOnce(page);
     await page.goto('/pulse');
     await page.waitForLoadState('domcontentloaded');
@@ -132,17 +133,18 @@ test.describe('OrderKnobsRow smoke test', () => {
     // Verify each knob is present (Type, Product, Exchange, Variety, Validity)
     const typeLabel = page.locator('label:has-text("Type")').first();
     const productLabel = page.locator('label:has-text("Product")').first();
-    const exchangeLabel = page.locator('label:has-text("Exchange")').first();
     const varietyLabel = page.locator('label:has-text("Variety")').first();
     const validityLabel = page.locator('label:has-text("Validity")').first();
 
     await expect(typeLabel).toBeVisible({ timeout: 5000 });
     await expect(productLabel).toBeVisible({ timeout: 5000 });
-    await expect(exchangeLabel).toBeVisible({ timeout: 5000 });
+    // The Exchange <Select> was removed from the ticket (271713dde): the exchange comes from the
+    // picked symbol's single resolved exchange, never a free selector — it must stay gone.
+    await expect(page.locator('.ot-row-knobs label:has-text("Exchange")')).toHaveCount(0);
     await expect(varietyLabel).toBeVisible({ timeout: 5000 });
     await expect(validityLabel).toBeVisible({ timeout: 5000 });
 
-    console.log('[order_knobs_smoke] all 5 knob labels visible');
+    console.log('[order_knobs_smoke] all 4 knob labels visible; Exchange select absent');
   });
 
   test('4: two-way binding on Type (MARKET → LIMIT)', async ({ page }) => {
@@ -160,12 +162,14 @@ test.describe('OrderKnobsRow smoke test', () => {
       return;
     }
 
+    await seedSymbol(page);
     // Find Type selector by the label
     const typeSelect = page.locator('#ot-type-sel').first();
     await expect(typeSelect).toBeVisible({ timeout: 5000 });
 
     // Get current value (should be MARKET by default)
-    const initialValue = await typeSelect.inputValue();
+    await expect(typeSelect.locator('.rbq-select-label')).toBeVisible({ timeout: 15_000 });
+    const initialValue = (await typeSelect.locator('.rbq-select-label').innerText({ timeout: 15_000 })).trim();
     console.log('[order_knobs_smoke] initial Type value:', initialValue);
 
     // Click to open the dropdown and select LIMIT
@@ -178,7 +182,7 @@ test.describe('OrderKnobsRow smoke test', () => {
       await page.waitForTimeout(200);
 
       // Verify the value changed
-      const newValue = await typeSelect.inputValue();
+      const newValue = (await typeSelect.locator('.rbq-select-label').innerText()).trim();
       console.log('[order_knobs_smoke] after LIMIT click, Type value:', newValue);
       expect(newValue).toBe('LIMIT');
       console.log('[order_knobs_smoke] Type binding works (MARKET → LIMIT)');
@@ -202,12 +206,14 @@ test.describe('OrderKnobsRow smoke test', () => {
       return;
     }
 
+    await seedSymbol(page);
     // Find Product selector
     const productSelect = page.locator('#ot-product-sel').first();
     await expect(productSelect).toBeVisible({ timeout: 5000 });
 
     // Get current value
-    const initialValue = await productSelect.inputValue();
+    await expect(productSelect.locator('.rbq-select-label')).toBeVisible({ timeout: 15_000 });
+    const initialValue = (await productSelect.locator('.rbq-select-label').innerText({ timeout: 15_000 })).trim();
     console.log('[order_knobs_smoke] initial Product value:', initialValue);
 
     // Try to click and switch product
@@ -223,7 +229,7 @@ test.describe('OrderKnobsRow smoke test', () => {
       await secondOption.click();
       await page.waitForTimeout(200);
 
-      const newValue = await productSelect.inputValue();
+      const newValue = (await productSelect.locator('.rbq-select-label').innerText()).trim();
       console.log('[order_knobs_smoke] after option click, Product value:', newValue);
       expect(newValue).not.toBe(initialValue);
       console.log('[order_knobs_smoke] Product binding works');
@@ -232,7 +238,7 @@ test.describe('OrderKnobsRow smoke test', () => {
     }
   });
 
-  test('6: exchange selector updates (if multi-exchange)', async ({ page }) => {
+  test('6: no Exchange selector on the ticket (exchange is the picked symbol\'s own)', async ({ page }) => {
     await authOnce(page);
     await page.goto('/pulse');
     await page.waitForLoadState('domcontentloaded');
@@ -247,40 +253,10 @@ test.describe('OrderKnobsRow smoke test', () => {
       return;
     }
 
-    // Find Exchange selector
-    const exchangeSelect = page.locator('#ot-exchange-sel').first();
-    if (await exchangeSelect.isVisible({ timeout: 2000 }).catch(() => false)) {
-      // This is a multi-exchange symbol
-      const initialValue = await exchangeSelect.inputValue();
-      console.log('[order_knobs_smoke] initial Exchange value:', initialValue);
-
-      await exchangeSelect.click();
-      await page.waitForTimeout(200);
-
-      const allOptions = page.locator('[role="option"]');
-      const optionsCount = await allOptions.count();
-      if (optionsCount > 1) {
-        const secondOption = allOptions.nth(1);
-        await secondOption.click();
-        await page.waitForTimeout(200);
-
-        const newValue = await exchangeSelect.inputValue();
-        console.log('[order_knobs_smoke] after option click, Exchange value:', newValue);
-        expect(newValue).not.toBe(initialValue);
-        console.log('[order_knobs_smoke] Exchange binding works');
-      }
-    } else {
-      // Single-exchange symbol — exchange is a read-only chip
-      const exchangeChip = page.locator('.ot-exchange-locked').first();
-      if (await exchangeChip.isVisible({ timeout: 2000 }).catch(() => false)) {
-        const chipText = await exchangeChip.textContent();
-        console.log('[order_knobs_smoke] exchange is read-only chip:', chipText);
-        // Verify it's not disabled (we can't click it anyway)
-        expect(chipText).toBeTruthy();
-        expect(chipText).not.toBe('—');
-        console.log('[order_knobs_smoke] Exchange chip renders correctly');
-      }
-    }
+    // The Exchange <Select> was removed from the ticket (271713dde, single resolved
+    // `_effExchange`): neither the selector nor its knob may come back.
+    await expect(page.locator('#ot-exchange-sel')).toHaveCount(0);
+    await expect(page.locator('.ot-row-knobs label:has-text("Exchange")')).toHaveCount(0);
   });
 
   test('7: form validates and submit button becomes enabled', async ({ page }) => {
@@ -298,6 +274,7 @@ test.describe('OrderKnobsRow smoke test', () => {
       return;
     }
 
+    await seedSymbol(page);
     // Fill in required fields for a MARKET order (qty is typically required)
     // Symbol and side should default; we just need qty
     const qtyInput = page.locator('input[id*="qty"], input[placeholder*="Qty"], input[placeholder*="qty"]').first();
@@ -338,6 +315,7 @@ test.describe('OrderKnobsRow smoke test', () => {
       return;
     }
 
+    await seedSymbol(page);
     // Open the variety dropdown
     const varietySelect = page.locator('#ot-variety-sel').first();
     if (!(await varietySelect.isVisible({ timeout: 3000 }).catch(() => false))) {

@@ -134,7 +134,7 @@ async function installDegradedPositionsMock(page, { degradeAfter }) {
 }
 
 test.describe('NavStrip — degraded positions fetch freezes at last-known-good', () => {
-  test.setTimeout(60_000);
+  test.setTimeout(150_000);
 
   test('P lifetime pill keeps its last non-zero value and .ps-stale appears when a poll comes back degraded', async ({ page }) => {
     await loginAsAdmin(page);
@@ -159,13 +159,17 @@ test.describe('NavStrip — degraded positions fetch freezes at last-known-good'
     // the placeholder zero-render "0.00" (_decFmt(0) via aggCompact's
     // <1000 branch), so this also guards against a false-pass on the
     // pre-poll placeholder text.
-    await expect(pLifetimeCell).toHaveText('13K', { timeout: TIMEOUT });
+    await expect(pLifetimeCell).toHaveText(/^₹?13K$/, { timeout: TIMEOUT });
     const healthyText = (await pLifetimeCell.innerText()).trim();
     console.log('[navstrip_degraded_fetch_freeze] healthy poll P lifetime value:', healthyText);
 
     // Wait long enough for the book poller's next cycle (5s foreground
     // cadence) to fire and land the degraded (empty + stale_accounts) response.
-    await page.waitForTimeout(7_000);
+    // The book poller's real cadence on the shared dev stack is 15-30 s
+    // (not the nominal 5 s), so wait on the staleness indicator itself
+    // — the first observable consequence of the degraded poll landing —
+    // instead of a fixed sleep.
+    await expect(strip).toHaveClass(/ps-stale/, { timeout: 90_000 });
 
     // THE FIX: the P lifetime pill must still show the SAME value — not 0,
     // not blank. Before the fix, positionsStore.value would have been
@@ -175,7 +179,7 @@ test.describe('NavStrip — degraded positions fetch freezes at last-known-good'
     // Staleness indicator: the strip now carries the existing `.ps-stale`
     // amber-tint convention, driven by positionsStore.meta.degraded — not
     // a newly-invented visual pattern (see PositionStrip.svelte's _anyDegraded).
-    await expect(strip).toHaveClass(/ps-stale/, { timeout: TIMEOUT });
+    await expect(strip).toHaveClass(/ps-stale/, { timeout: 90_000 });
 
     // REVERTED (2026-09-29): the A10 amber (--algo-amber color-mix) was
     // found to collide with @keyframes ps-heartbeat-pulse, which animates
@@ -187,6 +191,13 @@ test.describe('NavStrip — degraded positions fetch freezes at last-known-good'
     // in a later same-day commit (2ff726b7 — operator: "make navstrip
     // bottom border a little lighter"), same hue.
     const result = await strip.evaluate((el) => {
+      // Freeze any running heartbeat/poll-pulse animation or border transition so we
+      // read the resting .ps-stale border colour, not a mid-animation frame.
+      // .ps-poll-pulse (closed-hours, same specificity, later in the cascade) and
+      // .ps-heartbeat are independent 300 ms transients that would otherwise win.
+      el.classList.remove('ps-poll-pulse', 'ps-heartbeat');
+      el.style.animation = 'none';
+      el.style.transition = 'none';
       const cs = getComputedStyle(el);
       const scratch = document.createElement('span');
       scratch.style.color = 'rgba(251, 146, 60, 0.4)';

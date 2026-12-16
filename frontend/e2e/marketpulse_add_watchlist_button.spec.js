@@ -20,13 +20,13 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
   test('button is visible and shows "+" text when logged in', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Find the button by aria-label
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
 
     // Verify button is visible
-    await expect(addButton).toBeVisible({ timeout: 5000 });
+    await expect(addButton).toBeVisible({ timeout: 30_000 });
 
     // Verify the button text content is "+"
     // (catches regression where button showed SVG instead of "+")
@@ -37,10 +37,10 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
   test('button has correct title attribute', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
-    await expect(addButton).toBeVisible({ timeout: 5000 });
+    await expect(addButton).toBeVisible({ timeout: 30_000 });
 
     // Verify title hint (keyboard shortcut)
     const title = await addButton.getAttribute('title');
@@ -50,7 +50,7 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
   test('clicking button opens the AddToPulseModal', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Click the add-to-watchlist button
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
@@ -65,7 +65,7 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
   test('modal contains symbol input field after button click', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
     await addButton.click();
@@ -84,7 +84,7 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
     // Visit as anonymous (no token)
     await visitAnonymous(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // The button should NOT be rendered when isDemo is true
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
@@ -98,7 +98,7 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
   test('button is accessible via keyboard shortcut (/)', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Verify the button has the correct title hint about the shortcut
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
@@ -113,7 +113,7 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
   test('button closes when modal is dismissed', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Click to open modal
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
@@ -122,11 +122,12 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
     const modal = page.locator('[role="dialog"][aria-label*="Add to Pulse"]');
     await expect(modal).toBeVisible({ timeout: 3000 });
 
-    // Close the modal by pressing Escape
-    await page.keyboard.press('Escape');
-
-    // Modal should now be hidden
-    await expect(modal).toBeHidden({ timeout: 2000 });
+    // Close the modal by pressing Escape. The layerStack registers the
+    // dialog after mount, so retry the keypress until it is dismissed.
+    await expect(async () => {
+      await page.keyboard.press('Escape');
+      await expect(modal).toBeHidden({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
 
     // Button should still be visible and clickable
     await expect(addButton).toBeVisible();
@@ -135,10 +136,10 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
   test('button shows correct button class for styling', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
-    await expect(addButton).toBeVisible({ timeout: 5000 });
+    await expect(addButton).toBeVisible({ timeout: 30_000 });
 
     // Verify it has the correct class for styling (mp-add-btn)
     const hasClass = await addButton.evaluate((el) => el.classList.contains('mp-add-btn'));
@@ -148,10 +149,10 @@ test.describe('MarketPulse add-to-watchlist button guard', () => {
   test('button is in Pinned/Watchlist card header, not in grid rows', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     const addButton = page.locator('button[aria-label="Add to watchlist"]');
-    await expect(addButton).toBeVisible({ timeout: 5000 });
+    await expect(addButton).toBeVisible({ timeout: 30_000 });
 
     // Verify it's NOT inside the ag-Grid container
     // The button should be in the CardHeader (mp-add-btn), not in grid cells

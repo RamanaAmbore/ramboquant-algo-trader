@@ -84,7 +84,7 @@ test.describe('Source-level guards', () => {
 
   test('2: CardHeader spinner renders after .ch-title in source order, in a fixed-width slot', () => {
     const src = readFileSync(`${ROOT}/src/lib/CardHeader.svelte`, 'utf-8');
-    const titleIdx = src.indexOf('{#if title}<span class="ch-title">');
+    const titleIdx = src.indexOf('{#if title}<span class="ch-title algo-label-decor">');
     const spinIdx = src.indexOf('ch-spin-slot');
     const tsIdx = src.indexOf('{#if timestamp}<span class="ch-ts">');
     expect(titleIdx, 'ch-title markup must exist').toBeGreaterThan(-1);
@@ -111,8 +111,15 @@ test.describe('Source-level guards', () => {
   test('3: OptionsPayoff spinner removed entirely (2026-10) — no markup, no CSS, no refreshing prop; LTP label/value unaffected', () => {
     const src = readFileSync(`${ROOT}/src/lib/OptionsPayoff.svelte`, 'utf-8');
     expect(src, 'spinner markup/CSS must be gone entirely').not.toMatch(/payoff-loading-ring/);
-    expect(src, 'the now-unused refreshing prop must be gone').not.toMatch(/\brefreshing\b/);
-    const ltpLabelIdx = src.indexOf('<span class="ps-k">LTP</span>');
+    // 2026-12: `refreshing` is re-purposed for the what-if DTE slider's own
+    // reserved-space spinner (.payoff-dte-spin), never the LTP-row ring.
+    expect(src, 'refreshing may only drive the DTE-slider spinner').toMatch(/payoff-dte-spin-idle=\{!refreshing\}/);
+    // always-rendered (reserved space), never conditionally mounted: no live `{#if refreshing}` block
+    expect(src.replace(/<!--[\s\S]*?-->/g, '').match(/\{#if refreshing\}/g), 'DTE spinner must be always-rendered, not conditionally mounted').toBeNull();
+    // 2026-12-14: the LTP label of the loaded row is an InfoHint (title="LTP");
+    // the plain `<span class="ps-k">LTP</span>` labels now belong to the
+    // loading/error rows of the three-state spot display.
+    const ltpLabelIdx = src.indexOf('title="LTP"');
     const ltpValueIdx = src.indexOf(`{fmtSpot(spot)}`);
     expect(ltpLabelIdx, 'LTP label span must exist').toBeGreaterThan(-1);
     expect(ltpValueIdx, 'LTP value span must exist').toBeGreaterThan(-1);
@@ -166,7 +173,7 @@ test.describe('Source-level guards', () => {
     const src = readFileSync(`${ROOT}/src/lib/SymbolPanel.svelte`, 'utf-8');
     expect(src, 'old count-suffix tooltip string must be gone')
       .not.toMatch(/Submit all \$\{basketLegs\.length\} basket leg/);
-    expect(src).toMatch(/title=\{basketLegs\.length > 0\s*\n\s*\?\s*'Submit'/);
+    expect(src).toMatch(/title=\{basketLegs\.length > 0\s*\n\s*\?\s*\(_basketDepthPending \? '[^']*' : \(_sharedDraftMode \? '[^']*' : 'Submit'\)\)/);
   });
 });
 

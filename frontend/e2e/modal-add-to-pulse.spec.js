@@ -21,10 +21,12 @@ test.describe('AddToPulseModal — open/close/ESC/backdrop', () => {
     // Wait for MarketPulse layout — don't use networkidle (SSE pages)
     await expect(page.locator('.mp-layout, .mp-bucket-wrap').first()).toBeVisible({ timeout: 20000 });
     // The "Manage watchlists" button is the pencil icon on the left panel
-    const manageBtn = page.locator('button[aria-label="Manage watchlists"], button.mp-add-btn').first();
+    // (now a "+" button, aria-label "Add to watchlist")
+    const manageBtn = page.locator('button[aria-label="Add to watchlist"], button.mp-add-btn').first();
     await expect(manageBtn).toBeVisible({ timeout: 10000 });
     await manageBtn.click();
-    const modal = page.locator('[role="dialog"]').first();
+    // Other (closed) dialogs can precede this one in the DOM: scope to the Add-to-Pulse shell.
+    const modal = page.locator('[role="dialog"]').filter({ has: page.locator('.search-modal') }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
     return modal;
   }
@@ -38,12 +40,14 @@ test.describe('AddToPulseModal — open/close/ESC/backdrop', () => {
   test('AddToPulseModal closes on ESC key press', async ({ page }) => {
     const modal = await openModal(page);
     await page.keyboard.press('Escape');
+    // The auto-focused symbol input's suggestions dropdown (if open) takes the first Escape.
+    if (await modal.isVisible()) { await page.waitForTimeout(150); await page.keyboard.press('Escape'); }
     await expect(modal).not.toBeVisible({ timeout: 3000 });
   });
 
   test('AddToPulseModal closes on × close button click', async ({ page }) => {
     const modal = await openModal(page);
-    const closeBtn = page.locator('.search-close, button[aria-label="Close"], button:has-text("×")').first();
+    const closeBtn = modal.locator('.search-close');
     await expect(closeBtn).toBeVisible();
     await closeBtn.click();
     await expect(modal).not.toBeVisible({ timeout: 3000 });

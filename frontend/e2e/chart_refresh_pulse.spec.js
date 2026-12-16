@@ -87,8 +87,8 @@ test.describe('/charts — ChartWorkspace behavioral pulse', () => {
 
   test('data-path elements present in chart SVG after load', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(CHARTS_URL, { waitUntil: 'networkidle' });
-    await page.waitForSelector('.cw-svg', { timeout: 10_000 }).catch(() => {});
+    await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.cw-svg', { timeout: 20_000 }).catch(() => {});
     const count = await page.locator('.cw-svg path.data-path, .cw-svg polyline.data-path').count();
     // On an authenticated session with real data, ≥1 data-path exists.
     // We assert ≥0 only because demo sessions may have empty charts;
@@ -118,7 +118,8 @@ test.describe('/dashboard — NavTab behavioral pulse', () => {
 
   test('NAV curve path carries data-path class when chart renders', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(DASHBOARD_URL, { waitUntil: 'networkidle' });
+    await page.goto(DASHBOARD_URL, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.nav-svg', { timeout: 20_000 }).catch(() => {});
     const svgCount = await page.locator('.nav-svg').count();
     if (!svgCount) { test.skip(); return; }  // no NAV history → skip
     const dp = await page.locator('.nav-svg path.data-path').count();
@@ -170,7 +171,9 @@ test('primitive file exists — cp-pulse-kf-a keyframe present in global CSS', a
 test.describe('/admin/derivatives — OptionsPayoff pulse', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(DERIVATIVES_URL, { waitUntil: 'networkidle' });
+    await page.goto(DERIVATIVES_URL, { waitUntil: 'domcontentloaded' });
+    // SSE keeps the network busy (networkidle never fires) — wait for the element itself.
+    await page.waitForSelector('.payoff-svg-stack', { timeout: 20_000 }).catch(() => {});
   });
 
   test('payoff-svg-stack accepts cp-pulse class and animation fires', async ({ page }) => {
@@ -199,12 +202,13 @@ test.describe('/admin/derivatives — OptionsPayoff pulse', () => {
 test.describe('/dashboard — intraday equity pulse', () => {
   test('eq-chart-frame accepts cp-pulse class and animation fires', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(DASHBOARD_URL, { waitUntil: 'networkidle' });
+    await page.goto(DASHBOARD_URL, { waitUntil: 'domcontentloaded' });
     const intradayTab = page.locator('button:has-text("Intraday"), [data-tab="intraday"]').first();
     if (await intradayTab.count()) {
       await intradayTab.click();
       await page.waitForTimeout(500);
     }
+    await page.waitForSelector('.eq-chart-frame', { timeout: 20_000 }).catch(() => {});
     const frame = page.locator('.eq-chart-frame').first();
     if (!await frame.count()) { test.skip(); return; }
     const animDefined = await page.evaluate(() => {
@@ -222,7 +226,7 @@ test.describe('/dashboard — intraday equity pulse', () => {
 // ── Throttle: MutationObserver on range-chip click ─────────────────────────
 test('throttle: rapid range-chip clicks produce ≤2 pulse class changes', async ({ page }) => {
   await loginAsAdmin(page);
-  await page.goto(CHARTS_URL, { waitUntil: 'networkidle' });
+  await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('.cw-root', { timeout: 10_000 });
 
   // Count class attribute changes on .cw-root that carry cp-pulse-[ab]
@@ -251,7 +255,7 @@ test.describe('reduced-motion', () => {
     if (browserName !== 'chromium') { test.skip(); return; }
     await loginAsAdmin(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(CHARTS_URL, { waitUntil: 'networkidle' });
+    await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.cw-root', { timeout: 10_000 });
     const animDisabled = await page.evaluate(() => {
       const el = document.querySelector('.cw-root');
@@ -268,7 +272,7 @@ test.describe('reduced-motion', () => {
     if (browserName !== 'chromium') { test.skip(); return; }
     await loginAsAdmin(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(CHARTS_URL, { waitUntil: 'networkidle' });
+    await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.cw-root', { timeout: 10_000 });
     const flashDisabled = await page.evaluate(() => {
       const el = document.querySelector('.cw-root');
@@ -291,7 +295,7 @@ test.describe('reduced-motion', () => {
 // ── MarketPulse sparklines: verify NO double-animation ─────────────────────
 test('/pulse — sparklines use existing shimmer, not cp-pulse', async ({ page }) => {
   await loginAsAdmin(page);
-  await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(2000);
   const cpPulseOnSpark = await page.evaluate(() => {
     for (const c of document.querySelectorAll('.ag-cell')) {

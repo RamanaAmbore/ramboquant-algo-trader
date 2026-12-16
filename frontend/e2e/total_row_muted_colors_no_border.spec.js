@@ -45,16 +45,9 @@ const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
 async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  // Cached-token fast path (globalSetup) — the form-driven /signin flow
+  // is slow/rate-limited under load and is not what this spec guards.
+  await loginAsAdmin(page);
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────

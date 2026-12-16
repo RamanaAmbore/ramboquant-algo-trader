@@ -35,6 +35,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { openOrdersTicket, submitUntilSent, pickSideAndQty } from './fixtures/ticketEnv.js';
 
 test.setTimeout(90_000);
 
@@ -58,53 +59,18 @@ test.describe('D4 — double-click on Submit does not fire a duplicate order', (
   test.use({ viewport: { width: 1400, height: 900 } });
 
   test('rapid double-click while submit is in flight fires exactly one POST', async ({ page }) => {
-    const requests = mockSlowTicketPlacement(page, 2_500);
+    const requests = mockSlowTicketPlacement(page, 5_000);
 
     await loginAsAdmin(page);
-    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1_500);
-
-    const orderBtn = page.locator('button.pha-order').first();
-    if (await orderBtn.count() === 0) {
-      test.skip(true, 'no .pha-order entry point in this environment');
-      return;
-    }
-    await orderBtn.click({ force: true });
-
-    const modal = page.locator('.oes-modal').first();
-    await expect(modal).toBeVisible({ timeout: 8_000 });
-
-    // Fill a symbol so the ticket has something to submit.
-    const symInput = page.locator('.oes-sym-input').first();
-    if (await symInput.count() === 0) {
-      test.skip(true, 'no symbol input in this ticket layout');
-      return;
-    }
-    await symInput.fill('RELIANCE');
-    await page.waitForTimeout(800);
-    // Confirm/accept the first autocomplete suggestion if one renders.
-    await page.keyboard.press('Enter').catch(() => {});
-    await page.waitForTimeout(500);
-
-    // Pick a side via the ticket body's own SideToggle pill (the footer
-    // label is now a static preview, not clickable — does NOT submit).
-    const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-      await page.waitForTimeout(200);
-    }
-
-    const submitBtn = page.locator('.oes-common-submit').first();
-    await expect(submitBtn).toBeVisible({ timeout: 5_000 });
-    if (!(await submitBtn.isEnabled())) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
+    // Deterministic ticket (symbol from URL, mocked account/depth/preflight/mode).
+    const submitBtn = await openOrdersTicket(page);
+    await pickSideAndQty(page, 'BUY');
+    await expect(submitBtn).toBeEnabled({ timeout: 15_000 });
 
     // Rapid double-click — two dispatchEvent calls back-to-back so both
     // land before Playwright's own actionability re-checks could space
     // them out naturally.
-    await submitBtn.click();
+    await submitUntilSent(page, submitBtn);
     // The button should now be disabled (or show a busy label) for the
     // FULL duration of the in-flight submit — D4's second ask.
     await page.waitForTimeout(50);
@@ -113,7 +79,7 @@ test.describe('D4 — double-click on Submit does not fire a duplicate order', (
     await submitBtn.click({ force: true }).catch(() => {});
 
     // Wait past the mocked 2.5s delay so the in-flight request settles.
-    await page.waitForTimeout(3_500);
+    await page.waitForTimeout(6_000);
 
     console.log(`[order_ticket_double_click_no_duplicate] POSTs captured=${requests.length}, disabledDuringSubmit=${disabledDuringSubmit}`);
     expect(requests.length, 'exactly one order POST must fire from a double-click').toBe(1);

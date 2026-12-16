@@ -36,7 +36,7 @@ test.describe('OrderTicket — depth-pending submit gate', () => {
 
   test('_lastQuote resets to null on strike/symbol change', () => {
     expect(ticketSrc).toMatch(
-      /untrack\(\(\) => \{ _lastQuote = null; \}\);/
+      /untrack\(\(\) => \{\s*_lastQuote = null;\s*_depthPolledSym = '';/
     );
   });
 

@@ -19,14 +19,16 @@ const chainSrc = readFileSync(
 
 test.describe('OptionChainTab — per-leg quote-arrival tracking', () => {
   test('addOptionToBasket stamps quoteArrived from the current chain-quotes map', () => {
-    expect(chainSrc).toMatch(/quoteArrived: !!q,/);
+    expect(chainSrc).toMatch(/quoteArrived: !!\(q && \(q\.bid != null \|\| q\.ask != null\)\),/);
   });
 
   test('a sync effect latches quoteArrived true as the quotes poll resolves', () => {
     const idx = chainSrc.indexOf('Keep `quoteArrived` in sync');
     expect(idx).toBeGreaterThan(-1);
+    // Latch is keyed by the leg's own contract symbol (never strike alone,
+    // so a leg staged for another expiry cannot latch from this chain).
     expect(chainSrc).toMatch(
-      /const pending = legs\.filter\(l => !l\.quoteArrived && l\.strike != null && l\.optType\s*\n\s*&& map\[String\(l\.strike\)\]\?\.\[String\(l\.optType\)\.toLowerCase\(\)\]\);/
+      /const pending = legs\.filter\(l => !l\.quoteArrived && l\.sym && bySym\.has\(String\(l\.sym\)\)\);/
     );
     // One-way latch — never flips quoteArrived back to false.
     expect(chainSrc).toMatch(
@@ -46,14 +48,14 @@ test.describe('SymbolPanel — basket submit gate requires per-leg quote arrival
     const idx = panelSrc.indexOf('async function submitBasket()');
     expect(idx).toBeGreaterThan(-1);
     const guardIdx = panelSrc.indexOf('basketLegs.find(_legNeedsDepth)', idx);
-    const brokerCallIdx = panelSrc.indexOf('await placeBasket(groups)', idx);
+    const brokerCallIdx = panelSrc.indexOf('await placeBasket(groups, basketMode2)', idx);
     expect(guardIdx).toBeGreaterThan(idx);
     expect(guardIdx).toBeLessThan(brokerCallIdx);
   });
 
   test('_basketDepthPending derived covers any not-ready leg in the basket', () => {
     expect(panelSrc).toMatch(
-      /const _basketDepthPending = \$derived\.by\(\(\) =>\s*\n\s*basketLegs\.length > 0 && basketLegs\.some\(_legNeedsDepth\)\s*\n\s*\);/
+      /const _basketDepthPending = \$derived\.by\(\(\) =>\s*\n\s*!_sharedDraftMode && basketLegs\.length > 0 && basketLegs\.some\(_legNeedsDepth\)\s*\n\s*\);/
     );
   });
 

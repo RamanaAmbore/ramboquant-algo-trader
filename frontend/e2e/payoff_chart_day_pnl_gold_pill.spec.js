@@ -62,8 +62,9 @@ function positionsBody(rows) {
 /** A position row carrying enough real fields that `dayPnl`/`dayPnlPct`
  *  resolve to the EXPECTED_* constants above via the app's own
  *  baseDayPnlForPosition / dayChangePct formulas — not a placeholder. */
-function dayPnlOptionRow({ symbol, account, qty, avgCost, ltp }) {
+function dayPnlOptionRow({ symbol, account, qty, avgCost, ltp, modelDayPnl = undefined }) {
   return {
+    ...(modelDayPnl !== undefined ? { model_day_pnl: modelDayPnl } : {}),
     tradingsymbol: symbol, symbol, account,
     quantity: qty, average_price: avgCost, last_price: ltp,
     prev_close: PREV_CLOSE,
@@ -113,7 +114,7 @@ function flatCurve(expiryValue, todayValue, spotCenter) {
   return pts.map((spot) => ({ spot, today_value: todayValue, expiry_value: expiryValue }));
 }
 
-async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000 }) {
+async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, modelDayPnl = undefined }) {
   await loginAsAdmin(page);
   await blockLiveTicks(page);
   // Pin the browser clock to the day BEFORE the mocked expiry below
@@ -130,7 +131,7 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000 }) {
 
   const SYM = 'NIFTY26NOV20000CE';
   await mockCommonEndpoints(page, {
-    positionsRows: [dayPnlOptionRow({ symbol: SYM, account: ACCOUNT_A, qty: QTY, avgCost: AVG_COST, ltp: LTP })],
+    positionsRows: [dayPnlOptionRow({ symbol: SYM, account: ACCOUNT_A, qty: QTY, avgCost: AVG_COST, ltp: LTP, modelDayPnl })],
     instrumentItems: [
       { s: SYM, e: 'NFO', t: 'CE', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-11-27', k: spot },
     ],
@@ -161,18 +162,19 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000 }) {
 }
 
 test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (2026-11-28)', () => {
-  test('SOURCE: dayPnlPct prop exists (default null), and fmtDayPnlPillLabel signs the ₹ value and omits a fabricated % when pct is unavailable', () => {
+  test('SOURCE: fmtDayPnlPillLabel signs the market ₹ value and appends " / <signed Day Model P&L>" (no % companion); the model half is omitted when unavailable', () => {
     const src = readFileSync(PAYOFF_PATH, 'utf8');
-    expect(src).toMatch(/dayPnlPct = \/\*\* @type \{number\|null\} \*\/ \(null\)/);
-
     const fnIdx = src.indexOf('function fmtDayPnlPillLabel');
     expect(fnIdx, 'fmtDayPnlPillLabel helper not found').toBeGreaterThan(-1);
-    const fnBlock = src.slice(fnIdx, fnIdx + 400);
-    // Explicit "+" for non-negative ₹ (aggFmt already prefixes "-" for negatives).
-    expect(fnBlock).toMatch(/v >= 0 \? '\+' : ''/);
-    // pct omitted entirely (not "—", not "0%") when null/non-finite.
-    expect(fnBlock).toMatch(/pct == null \|\| !isFinite\(pct\)/);
+    const fnBlock = src.slice(fnIdx, fnIdx + 1200);
+    // Explicit "+" for non-negative ₹ on BOTH halves.
+    expect(fnBlock).toMatch(/n >= 0 \? '\+' : ''/);
+    // Model half omitted entirely (not "—", not 0) when null/non-finite.
+    expect(fnBlock).toMatch(/modelV == null \|\| !isFinite\(modelV\)/);
     expect(fnBlock).toMatch(/return money/);
+    // Slash-separated, never a bracketed % any more.
+    expect(fnBlock).toMatch(/`\$\{money\} \/ \$\{signed\(modelV\)\}`/);
+    expect(fnBlock).not.toMatch(/fmtPctScaled/);
   });
 
   test('SOURCE: the gold pill mirrors the spot pill\'s construction (solid opaque amber fill, separate ring, dark text) — not the Exp P&L pill\'s translucent wash', () => {
@@ -230,7 +232,7 @@ test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (202
     const block = src.slice(pillIdx, pillIdx + 4500);
 
     expect(block).toMatch(/\{#if dayPnl != null && spot > sMin && spot < sMax\}/);
-    expect(block).toMatch(/\{@const dayLabel = fmtDayPnlPillLabel\(dayPnl, dayPnlPct\)\}/);
+    expect(block).toMatch(/\{@const dayLabel = fmtDayPnlPillLabel\(dayPnl, modelDayPnl\)\}/);
     // Re-derives the Exp pill's own formula independently, offset further
     // up the chart (never below/overlapping it).
     expect(block).toMatch(/\{@const dayChipY = \(height - PAD_B - 18 - 3\) - 27\}/);
@@ -276,17 +278,28 @@ test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (202
     await expect(pillText).toBeVisible({ timeout: 15_000 });
     const pillRaw = (await pillText.textContent()) || '';
 
-    // ₹ parity: the pill's money component equals the stat row's text
-    // (modulo the pill's own explicit leading "+" sign and % suffix).
-    const cleanedPill = pillRaw.replace(/[₹,\s]/g, '').replace(/^\+/, '').split('(')[0];
+    // ₹ parity: the pill's market money component equals the stat row's text
+    // (modulo the pill's own explicit leading "+" sign). The fixture carries no
+    // model_day_pnl, so the pill must show the market value ONLY — no slash,
+    // no bracketed %, no fabricated model number.
+    const cleanedPill = pillRaw.replace(/[₹,\s]/g, '').replace(/^\+/, '');
     const cleanedStat = dayStatText.replace(/[₹,\s]/g, '').replace(/^\+/, '');
     expect(cleanedPill).toBe(cleanedStat);
+    expect(pillRaw).not.toContain('/');
+    expect(pillRaw).not.toContain('%');
+    expect(pillRaw).toContain('+'); // signed
+  });
 
-    // % independently computed from the SAME fixture inputs
-    // (dayChangePct = dayPnl / |prev_close × qty| × 100) and compared
-    // against the pill's rendered %, not assumed.
-    expect(pillRaw).toContain(`${EXPECTED_DAY_PNL_PCT.toFixed(2)}%`);
-    expect(pillRaw).toContain('+'); // signed, both halves
+  test('LIVE: with a real backend model_day_pnl the pill reads "+₹<market> / +₹<model>" (slash, not brackets, no %)', async ({ page }) => {
+    await gotoNiftyStrategy(page, { expPnl: 2000, todayPnl: 1500, modelDayPnl: 77 });
+    const pillText = page.locator('.payoff-day-pnl-pill-text').first();
+    await expect(pillText).toBeVisible({ timeout: 15_000 });
+    const raw = ((await pillText.textContent()) || '').trim();
+    const [market, model] = raw.split('/').map((s) => s.trim());
+    expect(market.replace(/[₹,\s]/g, '')).toBe(`+${EXPECTED_DAY_PNL}`);
+    expect(model.replace(/[₹,\s]/g, '')).toMatch(/^\+77(\.00)?$/);
+    expect(raw).not.toContain('(');
+    expect(raw).not.toContain('%');
   });
 
   test('LIVE: the gold pill\'s fill is solid/opaque with dark text (mirrors the spot pill, not the Exp P&L wash)', async ({ page }) => {

@@ -97,6 +97,12 @@ async function mockEndpoints(page) {
   await page.route('**/api/watchlist**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
   // `spot: 0` — the ONLY way the chart's spot can resolve to a real value
   // is a live tick on the named anchor contract. No numeric fallback
   // exists here on purpose, so this test can never pass "by accident" via

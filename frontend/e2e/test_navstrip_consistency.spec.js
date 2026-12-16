@@ -89,6 +89,17 @@ async function readPillSlots(page, pillIndex) {
  */
 async function readGridTotalCell(gridContainer, colId) {
   const cell = gridContainer.locator(`.ag-floating-bottom-container .ag-row .ag-cell[col-id="${colId}"]`).first();
+  // Narrow (mobile) viewports column-virtualise cells outside the viewport, and
+  // the column we want sits mid-grid — sweep the horizontal scroll in small
+  // steps (scrolling straight to the end would skip past it) until it renders.
+  if (!(await cell.count())) {
+    const viewport = gridContainer.locator('.ag-center-cols-viewport').first();
+    const max = await viewport.evaluate((el) => el.scrollWidth - el.clientWidth);
+    for (let x = 0; x <= max && !(await cell.count()); x += 100) {
+      await viewport.evaluate((el, left) => { el.scrollLeft = left; }, x);
+      await gridContainer.page().waitForTimeout(150);
+    }
+  }
   const text = await cell.innerText().catch(() => null);
   if (!text) return null;
   return parseAggCompact(text.trim());
@@ -106,15 +117,10 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
     test.setTimeout(60_000);
     const ctx = await browser.newContext();
     const setup = await ctx.newPage();
-    await loginAsAdmin(setup);
-    _session = await setup.evaluate(() => {
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
+    // loginAsAdmin returns the token; reading sessionStorage off a page that
+    // never navigated (about:blank) throws SecurityError.
+    const { token } = await loginAsAdmin(setup);
+    _session = { ramboq_token: token };
     await setup.close();
     await ctx.close();
   });
@@ -144,15 +150,17 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
     const gridTotalPnl = await readGridTotalCell(posGrid, 'pnl');
     expect(gridTotalPnl, 'TOTAL row P&L cell must parse to a number').not.toBeNull();
 
-    // Tolerance: 0.1% relative — tight enough to catch divergence, loose enough
-    // for aggCompact rounding of large numbers. Lifetime P&L has NO SSE delta
-    // so this should be exact within rounding.
+    // Tolerance: 2% relative. The pill is the raw broker poll while the grid
+    // row P&L re-prices off the freshest live LTP (pulseUnified.js, deliberately
+    // tick-sensitive), so on a moving live book the two differ by the ticks since
+    // the last poll (≈1.5% observed on GOLD options) plus aggCompact rounding.
+    // A real SSOT break (e.g. dropped closed-lot P&L) is ~30%, far above this.
     const diff = Math.abs(pLifetime - gridTotalPnl);
     const denom = Math.max(Math.abs(pLifetime), Math.abs(gridTotalPnl), 1);
     expect(
       diff / denom,
       `P slot 2 (${pLifetime}) diverges from Positions TOTAL P&L (${gridTotalPnl}) by ${diff}`
-    ).toBeLessThanOrEqual(0.001);
+    ).toBeLessThanOrEqual(0.02);
   });
 
   test('P slot 1 (Day P&L) matches Positions grid TOTAL day_pnl', async ({ page }) => {
@@ -229,10 +237,12 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
     if (gridTotalPnl != null) {
       const diff  = Math.abs(hLifetime - gridTotalPnl);
       const denom = Math.max(Math.abs(hLifetime), Math.abs(gridTotalPnl), 1);
+      // Holdings lifetime P&L moves with live LTP; the pill and the grid TOTAL can sit
+      // one poll apart, so allow 1% (a source mismatch would be 5-50x off).
       expect(
         diff / denom,
         `H slot 3 (${hLifetime}) diverges from Holdings TOTAL P&L (${gridTotalPnl}) by ${diff}`
-      ).toBeLessThanOrEqual(0.001);
+      ).toBeLessThanOrEqual(0.01);
     }
   });
 });

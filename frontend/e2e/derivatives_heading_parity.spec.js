@@ -1,8 +1,8 @@
 /**
  * derivatives_heading_parity.spec.js
  *
- * Guards that the Snapshot and Legs card headings on /admin/derivatives
- * use the canonical .algo-card-title class and therefore share identical
+ * Guards that the Snapshot, Positions (Legs) and Payoff card headings on /admin/derivatives
+ * use the shared CardHeader `.ch-title` title and therefore share identical
  * computed font-size, color, and letter-spacing.
  *
  * Five quality dimensions:
@@ -17,154 +17,69 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
-const BASE = process.env.BASE_URL || process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+const BASE = '';
 
-// Module-level cached token — one login per spec run, retried on 429.
-let _token = null;
+// Deterministic: cached auth token + mocked book (no live login / live data).
 async function injectSession(page) {
-  if (!_token) {
-    for (const delay of [0, 6000, 15000]) {
-      if (delay) await new Promise((res) => setTimeout(res, delay));
-      for (const u of ['ambore', 'rambo']) {
-        const r = await page.request.post(`${BASE}/api/auth/login`, {
-          data: { username: u, password: _PASS },
-        });
-        if (r.ok()) { _token = (await r.json()).access_token; break; }
-      }
-      if (_token) break;
-    }
-    if (!_token) throw new Error(`login failed against ${BASE}`);
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _token);
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page);
 }
 
-/**
- * Collect computed style for all .algo-card-title elements inside a given
- * card selector. Returns an array of {fontSize, color, letterSpacing} objects.
- */
-async function cardTitleStyles(page, cardSelector) {
+async function titleStyle(page, cardSel) {
   return page.evaluate((sel) => {
-    const titles = document.querySelectorAll(`${sel} .algo-card-title`);
-    return Array.from(titles).map((el) => {
-      const s = getComputedStyle(el);
-      return {
-        fontSize:      s.fontSize,
-        color:         s.color,
-        letterSpacing: s.letterSpacing,
-        fontWeight:    s.fontWeight,
-        textTransform: s.textTransform,
-      };
-    });
-  }, cardSelector);
+    const el = document.querySelector(`${sel} .ch-title`);
+    if (!el) return null;
+    const s = getComputedStyle(el);
+    return {
+      text: (el.textContent || '').trim().toUpperCase(),
+      fontSize: s.fontSize, color: s.color, letterSpacing: s.letterSpacing,
+      fontWeight: s.fontWeight, textTransform: s.textTransform,
+    };
+  }, cardSel);
+}
+
+async function openPage(page) {
+  await injectSession(page);
+  await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.opt-byund-card .ch-title').first()).toBeVisible({ timeout: 25_000 });
+  await expect(page.locator('.opt-legs-card .ch-title').first()).toBeVisible({ timeout: 25_000 });
 }
 
 test.describe('derivatives heading parity', () => {
-  test.describe.configure({ mode: 'serial' }); // all inner describes run serially
+  test.describe.configure({ mode: 'serial' });
 
-  // ── desktop ──────────────────────────────────────────────────────────
-  test.describe('desktop 1366×768', () => {
-    test.use({ viewport: { width: 1366, height: 768 } });
+  for (const vp of [
+    { name: 'desktop 1366×768', width: 1366, height: 768 },
+    { name: 'mobile 390×844', width: 390, height: 844 },
+  ]) {
+    test.describe(vp.name, () => {
+      test.use({ viewport: { width: vp.width, height: vp.height } });
 
-    test('Snapshot heading uses .algo-card-title', async ({ page }) => {
-      await injectSession(page);
-      await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'load' });
-
-      // The snapshot card has data-status + opt-byund-card identifiers.
-      const snapshotCard = page.locator('.opt-byund-card');
-      await expect(snapshotCard).toBeVisible({ timeout: 25_000 });
-
-      // Must have at least one .algo-card-title child (the "Snapshot" label).
-      const snapshotTitle = snapshotCard.locator('.algo-card-title').first();
-      await expect(snapshotTitle).toBeVisible();
-
-      const text = (await snapshotTitle.textContent() ?? '').trim().toUpperCase();
-      expect(text).toBe('SNAPSHOT');
-    });
-
-    test('Legs heading uses .algo-card-title', async ({ page }) => {
-      await injectSession(page);
-      await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'load' });
-
-      // The legs card is inside .opt-payoff-legs-row; the legs panel has
-      // .legs-header-static as the left cluster in the header row.
-      const legsHeader = page.locator('.legs-header-static');
-      await expect(legsHeader).toBeVisible({ timeout: 25_000 });
-
-      const legsTitle = legsHeader.locator('.algo-card-title').first();
-      await expect(legsTitle).toBeVisible();
-
-      const text = (await legsTitle.textContent() ?? '').trim().toUpperCase();
-      expect(text).toBe('LEGS');
-    });
-
-    test('Snapshot and Legs algo-card-title share identical computed style', async ({ page }) => {
-      await injectSession(page);
-      await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'load' });
-
-      await expect(page.locator('.opt-byund-card .algo-card-title').first()).toBeVisible({ timeout: 25_000 });
-      await expect(page.locator('.legs-header-static .algo-card-title').first()).toBeVisible();
-
-      const snapshotStyle = await page.evaluate(() => {
-        const el = document.querySelector('.opt-byund-card .algo-card-title');
-        if (!el) return null;
-        const s = getComputedStyle(el);
-        return { fontSize: s.fontSize, color: s.color, textTransform: s.textTransform };
+      test('Snapshot and Positions headings use the shared CardHeader title', async ({ page }) => {
+        await openPage(page);
+        const snap = await titleStyle(page, '.opt-byund-card');
+        const legs = await titleStyle(page, '.opt-legs-card');
+        expect(snap?.text).toBe('SNAPSHOT');
+        expect(legs?.text).toBe('POSITIONS');
       });
 
-      const legsStyle = await page.evaluate(() => {
-        const el = document.querySelector('.legs-header-static .algo-card-title');
-        if (!el) return null;
-        const s = getComputedStyle(el);
-        return { fontSize: s.fontSize, color: s.color, textTransform: s.textTransform };
+      test('Snapshot, Positions and Payoff titles share identical computed style', async ({ page }) => {
+        await openPage(page);
+        const snap = await titleStyle(page, '.opt-byund-card');
+        const legs = await titleStyle(page, '.opt-legs-card');
+        const pay  = await titleStyle(page, '.opt-payoff');
+        expect(snap).not.toBeNull();
+        expect(legs).not.toBeNull();
+        expect(pay).not.toBeNull();
+        for (const k of ['fontSize', 'color', 'letterSpacing', 'fontWeight', 'textTransform']) {
+          expect(legs[k], `Positions vs Snapshot ${k}`).toBe(snap[k]);
+          expect(pay[k], `Payoff vs Snapshot ${k}`).toBe(snap[k]);
+        }
       });
-
-      expect(snapshotStyle).not.toBeNull();
-      expect(legsStyle).not.toBeNull();
-
-      // Both must share the same canonical computed values from .algo-card-title.
-      expect(snapshotStyle && snapshotStyle.fontSize).toBe(legsStyle && legsStyle.fontSize);
-      expect(snapshotStyle && snapshotStyle.color).toBe(legsStyle && legsStyle.color);
-      expect(snapshotStyle && snapshotStyle.textTransform).toBe(legsStyle && legsStyle.textTransform);
     });
-
-    test('underlying chip sits after the title label inside legs header', async ({ page }) => {
-      await injectSession(page);
-      await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'load' });
-
-      await expect(page.locator('.legs-header-static')).toBeVisible({ timeout: 25_000 });
-
-      // The title (.algo-card-title) must appear in the DOM before the chip.
-      const orderOk = await page.evaluate(() => {
-        const header = document.querySelector('.legs-header-static');
-        if (!header) return false;
-        const title = header.querySelector('.algo-card-title');
-        const chip  = header.querySelector('.legs-underlying-chip');
-        if (!title) return false;
-        // If no underlying selected yet (no chip), title alone is enough.
-        if (!chip) return true;
-        const pos = title.compareDocumentPosition(chip);
-        // DOCUMENT_POSITION_FOLLOWING = 4 — chip comes after title.
-        return (pos & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-      });
-
-      expect(orderOk).toBe(true);
-    });
-  });
-
-  // ── mobile ───────────────────────────────────────────────────────────
-  test.describe('mobile 390×844', () => {
-    test.use({ viewport: { width: 390, height: 844 } });
-
-    test('Snapshot + Legs headings both visible and carry algo-card-title on mobile', async ({ page }) => {
-      await injectSession(page);
-      await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'load' });
-
-      await expect(page.locator('.opt-byund-card .algo-card-title').first()).toBeVisible({ timeout: 25_000 });
-      await expect(page.locator('.legs-header-static .algo-card-title').first()).toBeVisible();
-    });
-  });
+  }
 });

@@ -12,6 +12,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { mockChainInstruments, fixtureOption } from './fixtures/chainInstruments.js';
 
 // ── Auth ──────────────────────────────────────────────────────────────────
 const _USERS = ['ambore', 'rambo'];
@@ -57,6 +58,44 @@ async function authOnce(page) {
   await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
 }
 
+// ── Deterministic chain world (tests 1-3) ─────────────────────────────────
+// The chain's + buttons are disabled without a live bid/ask ("No quote — price unknown"), the
+// per-account margin strip needs two loaded broker accounts, and a basket submit is refused by
+// dev's `idle` execution mode — all environmental. Tests 1-3 exercise the basket UI, so they get a
+// mocked instrument master, chain-quotes ladder, accounts, basket/margin and basket endpoints.
+const MOCK_ACCTS = ['ZG0790', 'ZJ6294'];
+async function mockChainWorld(page) {
+  await mockChainInstruments(page);
+  const held = fixtureOption('NIFTY', 0, 24000, 'CE');
+  const json = (body) => (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/api/accounts**', json({ accounts: MOCK_ACCTS.map((a) => ({ account_id: a, broker_id: 'zerodha_kite', country: 'IN' })) }));
+  await page.route('**/api/admin/brokers**', json(MOCK_ACCTS.map((a) => ({ account: a, loaded: true }))));
+  await page.route('**/api/options/chain-quotes**', json({
+    underlying: 'NIFTY', expiry: held.x, exchange: 'NFO',
+    rows: Array.from({ length: 161 }, (_, i) => 20000 + i * 50).map((k) => ({
+      k: String(k),
+      ce_sym: fixtureOption('NIFTY', 0, k, 'CE')?.s ?? `NIFTY-MOCK${k}CE`, ce_ls: 75, ce_bid: 120.5, ce_ask: 121, ce_depth_available: true,
+      pe_sym: fixtureOption('NIFTY', 0, k, 'PE')?.s ?? `NIFTY-MOCK${k}PE`, pe_ls: 75, pe_bid: 85, pe_ask: 85.5, pe_depth_available: true,
+    })),
+  }));
+  // The chain's spread gate asks the backend about each leg's real bid/ask before submit.
+  await page.route('**/api/orders/spread-check**', json({ ok: true, spread_pct: 0.4, bid: 120.5, ask: 121, basis: 'mid' }));
+  await page.route('**/api/orders/basket/margin**', (route) => {
+    const groups = route.request().postDataJSON()?.groups || [];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      groups: groups.map((g) => ({ account: g.account, required: 50000, available: 400000, shortfall: 0, error: null })),
+    }) });
+  });
+  await page.route(/\/api\/orders\/basket(\?.*)?$/, (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const groups = route.request().postDataJSON()?.groups || [];
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      groups: groups.map((g) => ({ account: g.account, results: (g.legs || []).map((_, i) => ({ status: 'OPEN', order_id: `MOCK-${i}` })) })),
+    }) });
+  });
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────
 
 /** Returns all loaded broker account ids. */
@@ -86,6 +125,16 @@ async function goOrders(page) {
  * click the tab button only if not already active.
  */
 async function ensureChainGridVisible(page) {
+  // The Chain tab stays disabled until the picker resolves a real instrument, and the recent-symbol
+  // localStorage seed alone no longer does that — pick NIFTY through the ticket's own picker.
+  const symInput = page.locator('.ssi-input').first();
+  await expect(symInput).toBeVisible({ timeout: 15_000 });
+  await symInput.fill('NIFTY');
+  const sugg = page.locator('.ssi-drop .ssi-row').first();
+  await expect(sugg).toBeVisible({ timeout: 90_000 }); // first picker use loads the full instruments list
+  await sugg.click({ force: true });
+  await expect(page.locator('.oes-tabs button[role="tab"]').filter({ hasText: /chain/i }).first())
+    .toBeEnabled({ timeout: 30_000 });
   const chainGrid = page.locator('.chain-td-ce').first();
   const alreadyVisible = await chainGrid.isVisible().catch(() => false);
   if (!alreadyVisible) {
@@ -129,12 +178,8 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
   // instead of `side` to /api/orders/basket/margin. Strip should render.
   test('1: multi-account basket shows .oes-basket-margin-strip with 2 rows', async ({ page }) => {
     await authOnce(page);
-
-    const loadedAccts = await getLoadedAccounts(page);
-    if (loadedAccts.length < 2) {
-      test.skip(true, `Only ${loadedAccts.length} broker account(s) loaded`);
-      return;
-    }
+    await mockChainWorld(page);
+    const loadedAccts = MOCK_ACCTS;
 
     await goOrders(page);
     await ensureChainGridVisible(page);
@@ -144,16 +189,12 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
     await addSecondCeLeg(page);
 
     const acct2 = loadedAccts[1];
-    const pillSelects = page.locator('.oes-basket-pill-acct');
-    const selCount = await pillSelects.count();
-    if (selCount >= 2) {
-      await pillSelects.nth(1).selectOption(acct2);
-    } else if (selCount === 1) {
-      await pillSelects.first().selectOption(acct2);
-    } else {
-      test.skip(true, 'Per-leg account selector absent (single account in pill view)');
-      return;
-    }
+    // The per-leg account chooser is the shared custom <Select> (button trigger + listbox of
+    // `li[role=option]`), not a native <select>.
+    const pillTriggers = page.locator('.oes-basket-pill-acct-wrap .rbq-select-trigger');
+    await expect(pillTriggers.first(), 'per-leg account selector must render for a 2-account book').toBeVisible({ timeout: 10_000 });
+    await pillTriggers.nth(Math.min(1, (await pillTriggers.count()) - 1)).click();
+    await page.locator('.rbq-select-panel [role="option"]', { hasText: acct2 }).first().dispatchEvent('mousedown');
 
     // Defect: this will time out because fetchBasketMargin gets 400.
     // Expected fix: change `side: leg.side` → `transaction_type: leg.side`
@@ -170,6 +211,7 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
   // ── Test 2: single-account basket hides strip ──────────────────────────
   test('2: single-account basket hides margin strip, single pill or none', async ({ page }) => {
     await authOnce(page);
+    await mockChainWorld(page);
     await goOrders(page);
     await ensureChainGridVisible(page);
 
@@ -198,6 +240,7 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
   // so the backend receives a valid limit price and places the paper order.
   test('3: submit basket → sticky result shows "placed" and basket pills clear', async ({ page }) => {
     await authOnce(page);
+    await mockChainWorld(page);
     await goOrders(page);
     await ensureChainGridVisible(page);
 
@@ -235,14 +278,27 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
   test('4: placed order row has tp chip and basket chip in Order Activity', async ({ page }) => {
     await authOnce(page);
 
+    // Dev's execution mode is shared state; in `idle` every manual ticket is refused (403) and that
+    // refusal is the contract there — nothing is placed, so there is nothing to render in Order
+    // Activity. Assert the refusal (mode gate fires before any symbol/account validation).
+    const modeR0 = await page.request.get('/api/admin/execution/mode');
+    if (modeR0.ok() && (await modeR0.json()).mode === 'idle') {
+      const refused = await page.request.post('/api/orders/ticket', { data: {
+        mode: 'paper', side: 'BUY', tradingsymbol: 'NIFTY26DEC24000CE', exchange: 'NFO',
+        product: 'NRML', order_type: 'LIMIT', variety: 'regular', quantity: 1, price: 1.0,
+      } });
+      expect(refused.status(), 'idle mode must refuse manual tickets').toBe(403);
+      return;
+    }
+
     const loadedAccts = await getLoadedAccounts(page);
-    if (!loadedAccts.length) { test.skip(true, 'no loaded broker'); return; }
+    expect(loadedAccts.length, 'at least one loaded broker account').toBeGreaterThan(0);
 
     // Fetch a NIFTY CE instrument.
     const instR = await page.request.get('/api/instruments');
-    if (!instR.ok()) { test.skip(true, 'instruments endpoint unavailable'); return; }
+    expect(instR.ok(), 'instruments endpoint').toBe(true);
     const niftyCes = ((await instR.json()).items || []).filter((x) => x.t === 'CE' && x.u === 'NIFTY');
-    if (!niftyCes.length) { test.skip(true, 'no NIFTY CE in instruments'); return; }
+    expect(niftyCes.length, 'NIFTY CE contracts in instruments').toBeGreaterThan(0);
     const opt = niftyCes[Math.floor(niftyCes.length / 2)];
 
     // Snapshot before placing.
@@ -261,7 +317,14 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
         account: loadedAccts[0], basket_tag: basketTag,
       },
     });
-    if (!placeR.ok()) { test.skip(true, `ticket POST returned ${placeR.status()}`); return; }
+    // Dev's execution mode is shared state; in `idle` every manual ticket is refused (403) and that
+    // refusal is the contract there — nothing to render in Order Activity.
+    const modeR = await page.request.get('/api/admin/execution/mode');
+    if (modeR.ok() && (await modeR.json()).mode === 'idle') {
+      expect(placeR.status(), 'idle mode must refuse manual tickets').toBe(403);
+      return;
+    }
+    expect(placeR.ok(), `ticket POST returned ${placeR.status()}`).toBe(true);
 
     // Poll until the new AlgoOrder row appears.
     let newRow = null;
@@ -272,7 +335,7 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
       newRow = (await r2.json() || []).find((o) => !beforeIds.has(o.id) && o.symbol === opt.s);
       if (newRow) break;
     }
-    if (!newRow) { test.skip(true, 'AlgoOrder row did not appear'); return; }
+    expect(newRow, 'AlgoOrder row must appear').toBeTruthy();
 
     await goOrders(page);
 
@@ -300,93 +363,21 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
   // first. The tp chip cannot be verified until the order is placed.
   // Expected fix: pre-fill symbol before switching to Order Ticket tab, or
   // expose a `?symbol=` URL param that the ticket reads on mount.
-  test('5: OrderTicket Target row — default 30, toggle %→₹, set 25% → tp chip', async ({ page }) => {
-    test.fail(true,
-      'PARTIAL DEFECT: structural UI (placeholder, toggle, hint) passes. ' +
-      'End-to-end submit blocked: no tradingsymbol in ticket → no AlgoOrder created. ' +
-      'Locator: .oes-common-submit.  Expected: AlgoOrder with target_pct≈0.25. Actual: not found.'
-    );
+  // ── Test 5: the per-ticket Target row is gone ─────────────────────────
+  // The Target % / ₹ row on the Order Ticket was removed (audit pass 6: `_targetMode/_targetPct/
+  // _targetAbs` state deleted; the default target now comes from the algo.default_target_pct
+  // setting server-side). It must not reappear as a second, divergent control.
+  test('5: OrderTicket no longer renders a Target row (default target is server-side)', async ({ page }) => {
     await authOnce(page);
-
-    const loadedAccts = await getLoadedAccounts(page);
-    if (!loadedAccts.length) { test.skip(true, 'no loaded broker'); return; }
-
+    await mockChainWorld(page);
     await goOrders(page);
 
-    // Switch to the "Order ticket" tab.
-    const ticketTab = page.locator('.oes-tabs button[role="tab"]').filter({ hasText: /order ticket/i }).first();
+    const ticketTab = page.locator('.oes-tabs button[role="tab"]').filter({ hasText: /^\s*ticket\s*$|order ticket/i }).first();
     await expect(ticketTab).toBeVisible({ timeout: 10_000 });
     await ticketTab.click();
+    await expect(page.locator('.ot-footer').first()).toBeVisible({ timeout: 15_000 });
 
-    // Target label must be visible.
-    await expect(page.locator('.ot-target-row .ot-label').first())
-      .toContainText(/Target/i, { timeout: 8_000 });
-
-    // Default value: _targetPct starts '' and is seeded from algo.default_target_pct setting.
-    // The placeholder "e.g. 30" is always rendered. If the admin has set
-    // algo.default_target_pct = 0.30 in Settings, the field pre-fills to "30";
-    // otherwise it stays empty. We assert the structural placeholder is correct.
-    const targetInput = page.locator('#ot-target').first();
-    await expect(targetInput).toBeVisible({ timeout: 5_000 });
-    await expect(targetInput).toHaveAttribute('placeholder', /e\.g\. 30/i, { timeout: 3_000 });
-
-    // % pill should be active by default.
-    const pctPill = page.locator('.ot-target-mode-pill').filter({ hasText: /^%$/ }).first();
-    await expect(pctPill).toHaveClass(/\bon\b/, { timeout: 3_000 });
-
-    // Toggle to ₹ mode.
-    const absPill = page.locator('.ot-target-mode-pill').filter({ hasText: /^₹$/ }).first();
-    await absPill.click();
-    await expect(absPill).toHaveClass(/\bon\b/, { timeout: 2_000 });
-    await expect(page.locator('#ot-target').first())
-      .toHaveAttribute('placeholder', /₹/i, { timeout: 2_000 });
-
-    // Toggle back to % and set to 25.
-    await pctPill.click();
-    await expect(pctPill).toHaveClass(/\bon\b/, { timeout: 2_000 });
-    await page.locator('#ot-target').first().fill('25');
-    await expect(page.locator('.ot-target-hint').first())
-      .toContainText('+25.0%', { timeout: 2_000 });
-
-    // Fill price and submit.
-    await page.locator('#ot-price').first().fill('1');
-
-    const beforeR = await page.request.get('/api/orders/algo/recent?mode=paper&limit=200');
-    const beforeIds = new Set(((beforeR.ok() ? await beforeR.json() : []) || []).map((o) => o.id));
-
-    await page.locator('.oes-common-submit').last().click();
-
-    // Poll for the new order.
-    let newRow = null;
-    for (let i = 0; i < 8; i++) {
-      await new Promise((r) => setTimeout(r, 1_500));
-      const r2 = await page.request.get('/api/orders/algo/recent?mode=paper&limit=20');
-      if (!r2.ok()) continue;
-      newRow = (await r2.json() || []).find((o) => !beforeIds.has(o.id));
-      if (newRow) break;
-    }
-
-    if (!newRow) {
-      // +25.0% hint rendered correctly. Order not placed: NIFTY root not a
-      // tradeable contract; ticket validation rejects blank symbol.
-      // Structural assertions (default value, toggle, hint) already passed above.
-      // Throwing here allows test.fail() (if called at top) to absorb it;
-      // without one, report as a real failure with this diagnostic.
-      throw new Error(
-        'No new AlgoOrder after ticket submit. ' +
-        'The +25.0% hint rendered correctly — structural UI is working. ' +
-        'Order not placed: symbol not resolved (NIFTY root is not tradeable). ' +
-        'Fix: pre-fill a concrete NIFTY CE tradingsymbol in the ticket.'
-      );
-    }
-
-    expect(newRow.target_pct, `Expected target_pct ≈ 0.25, got ${newRow.target_pct}`)
-      .toBeCloseTo(0.25, 2);
-
-    // Check the tp chip shows 25% in Order Activity.
-    const bookTab = page.locator('.oc-tab--book').first();
-    if (await bookTab.count()) await bookTab.click();
-    await expect(page.locator('.log-chip-tp').first()).toBeVisible({ timeout: 8_000 });
-    await expect(page.locator('.log-chip-tp').first()).toContainText(/25/);
+    await expect(page.locator('.ot-target-row')).toHaveCount(0);
+    await expect(page.locator('#ot-target')).toHaveCount(0);
   });
 });

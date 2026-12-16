@@ -178,9 +178,18 @@ test.describe('Functional — AddToPulseModal Escape coordination (real browser,
     // Pre-fix, this Escape closed the fullscreen card underneath instead
     // (ModalShell's own listener never got a chance to coordinate with
     // the fullscreen card's own layer) and left AddToPulseModal open.
+    // (2026-10 SymbolSearchInput migration: if the auto-focused symbol
+    // input's own suggestions dropdown is open it sits ABOVE the modal on
+    // the layer stack and consumes the first Escape — see AddToPulseModal's
+    // layerStack comment. So allow exactly one extra Escape for the
+    // dropdown; the fullscreen card must survive either way.)
     await page.keyboard.press('Escape');
-    await expect(page.locator('.search-modal'), 'AddToPulseModal should close on the first Escape').toHaveCount(0, { timeout: 3_000 });
-    await expect(card, 'fullscreen card must still be open after the first Escape').toBeVisible();
+    if (await page.locator('.search-modal').count() > 0) {
+      await page.waitForTimeout(150);
+      await page.keyboard.press('Escape');
+    }
+    await expect(page.locator('.search-modal'), 'AddToPulseModal should close on its own Escape (never the card underneath)').toHaveCount(0, { timeout: 3_000 });
+    await expect(card, 'fullscreen card must still be open after the modal closed').toBeVisible();
 
     // Second Escape: now closes the fullscreen card.
     await page.keyboard.press('Escape');
@@ -215,6 +224,11 @@ test.describe('Functional — AddToPulseModal Escape coordination (real browser,
 
     // Second Escape: now closes AddToPulseModal.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.search-modal'), 'AddToPulseModal should close on the second Escape').toHaveCount(0, { timeout: 3_000 });
+    if (await page.locator('.search-modal').count() > 0) {
+      // suggestions dropdown of the symbol input consumed this one (layerStack order)
+      await page.waitForTimeout(150);
+      await page.keyboard.press('Escape');
+    }
+    await expect(page.locator('.search-modal'), 'AddToPulseModal should close on the next Escape').toHaveCount(0, { timeout: 3_000 });
   });
 });

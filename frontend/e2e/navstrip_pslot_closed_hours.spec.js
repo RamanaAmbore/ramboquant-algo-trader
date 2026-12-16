@@ -37,8 +37,8 @@ test.describe('NavStrip P-slot / HD∆ zero-flash guard', () => {
     // AND the store is not backend-tagged degraded (real-money guard,
     // 2026-09 — a degraded-but-empty-looking response must NOT force the
     // 0-flash this guard exists to prevent; see positionsStore.meta.degraded).
-    expect(source, 'freeze $effect must guard with positions.length === 0 && !degraded')
-      .toMatch(/else if \(positions\.length === 0 && !positionsStore\.meta\?\.degraded\)\s*\{\s*dispPositionsToday = 0;/);
+    expect(source, 'freeze $effect must guard with positions.length === 0 && !degraded && a poll having landed (value != null)')
+      .toMatch(/else if \(positions\.length === 0 && !positionsStore\.meta\?\.degraded && positionsStore\.value != null\)\s*\{[^}]*?dispPositionsToday = 0;/);
 
     // Must NOT have the old "length > 0 OR total !== 0" pattern that wrote 0 on tab return
     expect(source, 'old OR-guard pattern must be removed')
@@ -52,7 +52,7 @@ test.describe('NavStrip P-slot / HD∆ zero-flash guard', () => {
     const source = readFileSync(STRIP_PATH, 'utf-8');
 
     expect(source, 'freeze $effect must guard holdings with holdings.length === 0 && !degraded')
-      .toMatch(/else if \(holdings\.length === 0 && !pulseHoldingsStore\.meta\?\.degraded\)\s*\{\s*dispHoldingsToday = 0;/);
+      .toMatch(/else if \(holdings\.length === 0 && !pulseHoldingsStore\.meta\?\.degraded && pulseHoldingsStore\.value != null\)\s*\{\s*dispHoldingsToday = 0;/);
 
     expect(source, 'old OR-guard pattern for holdings must be removed')
       .not.toMatch(/holdings\.length > 0 \|\| holdingsDayPnlStore\.total !== 0/);
@@ -60,23 +60,17 @@ test.describe('NavStrip P-slot / HD∆ zero-flash guard', () => {
     console.log('[navstrip_pslot_closed_hours] holdings guard pattern verified');
   });
 
-  // ── Test 3: postHibernationRefiring imported and guards shimmer ───────────
-  test('3-Stale: postHibernationRefiring guards tickBus shimmer', () => {
+  // ── Test 3: tickBus shimmer was removed (flash is LTP/chg% only) ───────────
+  test('3-Stale: the tickBus border shimmer (and its postHibernationRefiring guard) is gone', () => {
     const source = readFileSync(STRIP_PATH, 'utf-8');
 
-    // Import must be present
-    expect(source, 'postHibernationRefiring must be imported from $lib/stores')
-      .toContain('postHibernationRefiring');
+    // Commit 4ab9ed2b4 removed the PositionStrip rainbow shimmer; with it went the
+    // postHibernationRefiring guard that only existed to suppress it.
+    expect(source, 'postHibernationRefiring guard must not linger').not.toContain('postHibernationRefiring');
+    expect(source, 'shimmer notify must not linger').not.toContain('_shimmer.notify');
+    expect(source, 'createFreshnessShimmer must not be re-imported').not.toMatch(/import[^\n]*createFreshnessShimmer/);
 
-    // get() from svelte/store must be imported to read store in callback
-    expect(source, 'get must be imported from svelte/store')
-      .toContain("from 'svelte/store'");
-
-    // Shimmer guard in tickBus callback
-    expect(source, 'tickBus subscribe must check postHibernationRefiring before shimmer')
-      .toMatch(/get\(postHibernationRefiring\).*_shimmer\.notify|_shimmer\.notify.*postHibernationRefiring/);
-
-    console.log('[navstrip_pslot_closed_hours] shimmer guard verified');
+    console.log('[navstrip_pslot_closed_hours] shimmer removal verified');
   });
 
   // ── Test 4: (algo) layout still mounts PositionStrip ──────────────────────

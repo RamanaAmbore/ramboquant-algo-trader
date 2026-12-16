@@ -86,3 +86,24 @@ export async function mockDrafts(page, initialRows = DRAFT_ROWS) {
   });
   return state;
 }
+
+
+/**
+ * Instrument-master rows for the draft futures in `rows` (and a NIFTY option so the page has an
+ * underlying), shaped like `/api/instruments` items. Specs pass this as `items` to
+ * mockDerivativesApi so a draft ALWAYS resolves — the previous gate waited minutes on the live
+ * 8.4MB instrument master and skipped when it was cold (and silently broke whenever a hardcoded
+ * contract month expired off the real master).
+ * @param {Array<{symbol:string, exchange?:string}>} rows
+ */
+export function draftInstrumentItems(rows) {
+  const items = [];
+  for (const r of rows) {
+    const m = String(r.symbol).match(/^([A-Z&-]+?)(\d{2})([A-Z]{3})FUT$/);
+    if (!m) continue;
+    const mon = MONTH_ABBR.indexOf(m[3]) + 1;
+    const x = `20${m[2]}-${String(mon).padStart(2, '0')}-28`;
+    items.push({ s: r.symbol, e: r.exchange || 'NFO', t: 'FUT', ls: r.exchange === 'MCX' ? 100 : 25, ts: 0.05, u: m[1], x, k: 0 });
+  }
+  return items;
+}

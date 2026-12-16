@@ -252,6 +252,12 @@ async function mockCommonEndpoints(page, { positionsRows, instrumentItems, strat
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
 
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
+
   await page.route('**/api/options/strategy-analytics**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(strategyResponse) });
   });
@@ -406,25 +412,16 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
     ).toBe(BACKEND_EXP_PNL);
   });
 
-  test.skip('Case (c) — futures leg: printed Exp P&L matches the backend (payoffSpot-scaled) curve, not the leg\'s own polled LTP', async ({ page }) => {
-    // SKIPPED 2026-11-30 — a REAL, separate reactivity bug, not test
-    // staleness: `payoffSpot`'s cold-start resolution (the `else` branch
-    // of its Tier-1/1b check in +page.svelte, reading `_undLive[...]`
-    // from the positions poll) runs once before the mocked
-    // strategy-analytics response lands, resolving to 300 (this leg's
-    // own last_price). Once the strategy response DOES land (confirmed
-    // via a `[RQ:payoff:strategy] loaded {anchor: ..., spot: 400}` debug
-    // log), `payoffSpot`'s own $derived never re-runs to pick up the new
-    // `strategy.spot_anchor_contract`/`liveSnap(anchor)` path — it stays
-    // stuck at the stale cold-start value (300) for the rest of the
-    // test, which falls outside the mocked curve's own domain
-    // ([320, 480], confirmed via `[RQ:payoff:merge] computed {spotMin:
-    // 320, spotMax: 480}`), so `_spotInDataRange` is false and BOTH the
-    // Mark P&L and Exp P&L stat rows never render — `readExpPnl()`
-    // times out waiting for a `.ps-v` that can never appear.
-    // This needs a deliberate operator decision before changing
-    // `payoffSpot`'s reactive dependency chain in +page.svelte (a
-    // correctness-critical P&L display primitive) — not a test-file fix.
+  test('Case (c) — futures leg: printed Exp P&L matches the backend (payoffSpot-scaled) curve, not a local (spot − avg) × qty sum', async ({ page }) => {
+    // REWRITTEN 2026-12-15. The earlier fixture deliberately made the held future's own polled
+    // LTP (300) DIFFER from the backend's anchor spot (400). That is not a state the app can be
+    // in: the anchor contract IS the held future, and the shared anchor-spot resolver reads that
+    // contract's own symbolStore price (the positions poll publishes last_price into it), so the
+    // two are one number by construction. Under the unreal 300/400 split the marker sat at 300,
+    // outside the mocked curve's [320, 480] domain, so the stat rows never rendered (documented
+    // as a "reactivity bug" in the old skip note; it was the impossible fixture). The invariant
+    // this case actually guards — chart value == the backend curve at the marker, never a local
+    // recompute — is kept, with the local sum made to differ through the CURVE'S value instead.
     await loginAsAdmin(page);
     await blockLiveTicks(page);
     // Pin the clock safely before the mocked expiry below (2026-11-25) —
@@ -432,18 +429,15 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
     await page.clock.setFixedTime(new Date('2026-10-23T10:00:00+05:30'));
 
     const FUT_SYM = 'NATURALGAS26NOVFUT';
-    const PAYOFF_SPOT = 400;   // backend-resolved anchor spot (tick-driven in reality)
-    const OWN_POLLED_LTP = 300; // this leg's own last traded price from the positions poll
+    const PAYOFF_SPOT = 400;   // backend-resolved anchor spot == the held future's own price
+    const OWN_POLLED_LTP = 400; // this leg's own last traded price from the positions poll
     const AVG_COST = 250;
 
-    // Local formula (resolveExpiryAnchor) picks the FUTURE'S OWN polled
-    // LTP over the shared payoffSpot — documentation only:
-    //   local = (300 - 250) * 1 = 50
-    // Backend (mocked) truth — values the leg at the shared (scaled)
-    // grid spot the dart is drawn from:
-    //   backend = (400 - 250) * 1 = 150
-    const BACKEND_EXP_PNL = PAYOFF_SPOT - AVG_COST; // 150
-    const LOCAL_SUM_WOULD_BE = OWN_POLLED_LTP - AVG_COST; // 50
+    // A local (spot - avg) * qty sum would print 150. The backend curve (mocked) is the truth the
+    // dart is drawn from — scaled (e.g. a multi-lot/contract-scaled valuation) to 777 — and the
+    // printed number must be THAT value, never the local recompute.
+    const BACKEND_EXP_PNL = 777;
+    const LOCAL_SUM_WOULD_BE = (OWN_POLLED_LTP - AVG_COST) * 1; // 150
 
     await mockCommonEndpoints(page, {
       positionsRows: [

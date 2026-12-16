@@ -75,27 +75,27 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
-const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-const DERIV_URL = `${BASE}/admin/derivatives`;
+const DERIV_URL = '/admin/derivatives';
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-let _token = null;
-
+// Deterministic: cached auth token + a mocked two-root book (NIFTY larger -> the
+// auto-select default; BANKNIFTY -> the operator's manual pick). The old version
+// logged in live (429 rate limits) and needed a second distinct root in the live book.
 async function loginAsAdmin(page) {
-  if (!_token) {
-    const r = await page.request.post(`${BASE}/api/auth/login`, {
-      data: { username: USER, password: PASS },
-      headers: { 'Content-Type': 'application/json' },
-    });
-    if (!r.ok()) throw new Error(`loginAsAdmin: login failed (${r.status()})`);
-    _token = (await r.json()).access_token;
-  }
-  await page.context().addInitScript((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-  }, _token);
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, {
+    rows: [
+      optionRow({ symbol: 'NIFTY26DEC25000CE', qty: -4, avgCost: 150, ltp: 120 }),
+      optionRow({ symbol: 'BANKNIFTY26DEC48000PE', qty: -1, avgCost: 200, ltp: 180 }),
+    ],
+    items: [
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+      { s: 'BANKNIFTY26DEC48000PE', e: 'NFO', t: 'PE', ls: 15, ts: 0.05, u: 'BANKNIFTY', x: '2026-12-31', k: 48000 },
+    ],
+  });
 }
 
 const PLACEHOLDER_TEXTS = new Set([
@@ -265,7 +265,7 @@ test.describe('Manual underlying pick survives the auto-select race', () => {
     // successful _saveCache() already persisted this pick".
     await page.context().addInitScript((pick) => {
       try {
-        sessionStorage.setItem('ramboq:options-state', JSON.stringify({
+        sessionStorage.setItem('rbq.cache.ramboq:options-state', JSON.stringify({
           ts: Date.now(),
           selectedUnderlying: pick,
           strategy: null, drafts: [],
@@ -315,7 +315,7 @@ test.describe('Manual underlying pick survives the auto-select race', () => {
     // loadStrategy/loadPositions cycles).
     await page.evaluate((pick) => {
       try {
-        sessionStorage.setItem('ramboq:options-state', JSON.stringify({
+        sessionStorage.setItem('rbq.cache.ramboq:options-state', JSON.stringify({
           ts: Date.now(),
           selectedUnderlying: pick,
           strategy: null, drafts: [],

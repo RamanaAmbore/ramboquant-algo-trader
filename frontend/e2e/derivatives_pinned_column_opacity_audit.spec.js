@@ -70,6 +70,12 @@ async function _mockCommonEndpoints(page, rows, instruments) {
   await page.route('**/api/watchlist**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
   await page.route('**/api/options/strategy-analytics**', (route) => {
     const body = route.request().postDataJSON();
     const _greeks = { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 };
@@ -333,6 +339,9 @@ test.describe('Fix 3 & 4 (P1/P2) — Snapshot grid genuinely shares the --row-bg
 
     const headerUnd = page.locator('.byund-headrow > .byund-und').first();
     await expect(headerUnd).toBeVisible({ timeout: 10_000 });
+    // elementFromPoint only resolves inside the viewport — on a phone the Snapshot
+    // grid sits below the fold, so bring the header into view first.
+    await headerUnd.scrollIntoViewIfNeeded();
     const d = await headerUnd.evaluate((el) => {
       const cs = getComputedStyle(el);
       const r = el.getBoundingClientRect();

@@ -17,23 +17,13 @@
 //                   no fallback to stale polled value.
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 test.setTimeout(60_000);
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
 async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15_000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  await loginAsAdmin(page);
 }
 
 // STALE CODE check — mkResolveCellLtp must probe quote_symbol.
@@ -113,58 +103,22 @@ test('MCX mover row: LTP uses quote_symbol slot from symbolStore', async ({ page
     });
   });
 
-  await page.goto('/pulse', { waitUntil: 'networkidle', timeout: 40_000 });
-  await page.waitForSelector('.ag-theme-algo .ag-cell', { timeout: 20_000 });
+  await mockMarketStatus(page);
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 40_000 });
+  await page.waitForFunction(() => !!window.__stores?.mergeSymbolUpdate, null, { timeout: 30_000 });
 
-  // Inject the live LTP directly into symbolStore via the resolved contract key.
-  // This simulates what SSE ticks write.
-  await page.evaluate(
-    ({ sym, ltp }) => {
-      try {
-        const stores = window.__svelte_dev_stores;
-        if (stores?.mergeSymbolUpdate) {
-          stores.mergeSymbolUpdate(sym, { ltp }, { ltp_ts: Date.now() });
-        }
-        // Alternative: write directly via the symbolStore module export.
-        const symbolStore = window._rbq_symbolStore;
-        if (symbolStore?.mergeSymbolUpdate) {
-          symbolStore.mergeSymbolUpdate(sym, { ltp }, { ltp_ts: Date.now() });
-        }
-      } catch (_) { /* silent — symbolStore not exposed; grid-level check still runs */ }
-    },
-    { sym: MOVER_QUOTE_SYM, ltp: LIVE_LTP },
-  );
+  // The mover row for the bare root must render (movers store row shape).
+  const moverRow = page.locator('.ag-row[row-id^="CRUDEOIL"]').filter({ has: page.locator('[col-id="ltp"]') }).first();
+  await expect(moverRow).toBeAttached({ timeout: 30_000 });
 
-  // Primary assertion: the mover row's tradingsymbol is the bare root,
-  // confirming the moversStore row shape is correct.
-  const rowSym = await page.evaluate((bare) => {
-    const cells = document.querySelectorAll('.ag-theme-algo .ag-cell[col-id="tradingsymbol"]');
-    for (const cell of cells) {
-      if (cell.textContent?.trim() === bare) return bare;
-    }
-    return null;
-  }, MOVER_BARE_SYM);
+  // Write the live LTP under the RESOLVED CONTRACT key — what SSE ticks do.
+  // The LTP cell must read it via quote_symbol, not the polled 7100 value.
+  await page.evaluate(({ sym, ltp }) => {
+    window.__stores.mergeSymbolUpdate(sym, { ltp }, { ltp_ts: Date.now() });
+  }, { sym: MOVER_QUOTE_SYM, ltp: LIVE_LTP });
 
-  // If the mover row is visible, confirm quote_symbol is set on the grid row data.
-  if (rowSym !== null) {
-    const quoteSymOnRow = await page.evaluate((bare) => {
-      if (!window.agGridInstances) return null;
-      for (const api of Object.values(window.agGridInstances)) {
-        try {
-          let found = null;
-          api.forEachNode((node) => {
-            if (node.data?.tradingsymbol === bare) found = node.data?.quote_symbol ?? null;
-          });
-          if (found !== null) return found;
-        } catch (_) {}
-      }
-      return '__not_found__';
-    }, MOVER_BARE_SYM);
-    // quote_symbol should be the resolved contract name or not yet accessible
-    // (if agGridInstances not exposed). Either way the STALE CODE checks above
-    // are the primary guard.
-    if (quoteSymOnRow !== '__not_found__' && quoteSymOnRow !== null) {
-      expect(quoteSymOnRow).toBe(MOVER_QUOTE_SYM);
-    }
-  }
+  await expect.poll(async () => {
+    const txt = await page.locator('.ag-row[row-id^="CRUDEOIL"] [col-id="ltp"]').first().textContent();
+    return (txt || '').replace(/[,\s₹]/g, '');
+  }, { timeout: 10_000, message: 'MCX mover LTP must come from the quote_symbol (contract) slot' }).toBe('7234.50');
 });

@@ -130,6 +130,12 @@ async function _mockCommonEndpoints(page, rows) {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
 
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
+
   await page.route('**/api/options/strategy-analytics**', (route) => {
     const body = route.request().postDataJSON();
     const _greeks = { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 };
@@ -224,6 +230,16 @@ test.describe('Derivatives Legs grid — closed-position checkbox is a real, tog
   test('regression pin — the underlying-anchor row checkbox stays disabled + checked', async ({ page }) => {
     await loginAsAdmin(page);
     await _mockCommonEndpoints(page, [_closedLegRow()]);
+    // A resolvable underlying spot is what makes the anchor row render; the fixture alone has none.
+    await page.route('**/api/quote/batch', async (route) => {
+      let keys = [];
+      try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+      const items = keys.map((k) => {
+        const [exchange, tradingsymbol] = String(k).split(':');
+        return { exchange, tradingsymbol, ltp: 25100, close: 24900 };
+      });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+    });
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
@@ -231,11 +247,7 @@ test.describe('Derivatives Legs grid — closed-position checkbox is a real, tog
     await expect(legsGrid).toBeVisible({ timeout: 15_000 });
 
     const anchorCheckbox = page.locator('.cand-row-underlying-anchor input[type="checkbox"]');
-    const count = await anchorCheckbox.count();
-    if (count === 0) {
-      test.skip(true, 'underlying-anchor row not rendered for this fixture (no resolvable spot) — nothing to regress');
-      return;
-    }
+    await expect(anchorCheckbox).toHaveCount(1, { timeout: 15_000 });
     await expect(anchorCheckbox).toBeDisabled();
     await expect(anchorCheckbox).toBeChecked();
   });

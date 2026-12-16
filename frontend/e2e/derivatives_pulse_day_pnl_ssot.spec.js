@@ -52,10 +52,47 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
+// Deterministic: cached auth token + a mocked two-root book (NIFTY, and CRUDEOIL on MCX with a
+// non-zero Day P&L baseline) + resolved quotes. The live-book version skipped whenever the
+// operator held no CRUDEOIL, and its login rate-limited (429).
+async function armBook(page) {
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  const rich = (o) => optionRow({ ...o, extra: { prev_settlement_pnl: 100, baseline_stale: false, ...(o.extra || {}) } });
+  await mockDerivativesApi(page, {
+    rows: [
+      rich({ symbol: 'NIFTY26DEC25000CE', qty: -2, avgCost: 150, ltp: 120 }),
+      rich({ symbol: 'CRUDEOIL26DEC5000CE', qty: -2, avgCost: 200, ltp: 180, exchange: 'MCX' }),
+    ],
+    items: [
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+      { s: 'CRUDEOIL26DEC5000CE', e: 'MCX', t: 'CE', ls: 100, ts: 0.1, u: 'CRUDEOIL', x: '2026-12-18', k: 5000 },
+    ],
+  });
+  // Pulse (unlike Derivatives) reads the watchlist LIST as a bare array and movers as an object;
+  // the shared derivMock answers with the Derivatives shape, so override both for this spec.
+  await page.route(/\/api\/watchlist\/?(\?.*)?$/, (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+  await page.route('**/api/watchlist/movers**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ gainers: [], losers: [], rows: [], items: [] }) });
+  });
+  await page.route('**/api/quote/batch', async (route) => {
+    let keys = [];
+    try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+    const items = keys.map((k) => {
+      const [exchange, tradingsymbol] = String(k).split(':');
+      return { exchange, tradingsymbol, ltp: /CRUDE/.test(k) ? 5100 : 25200, close: /CRUDE/.test(k) ? 5000 : 25000 };
+    });
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+  });
+}
+
 import * as fs from 'fs';
 import * as path from 'path';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = '';
 
 const DERIV_SRC = path.resolve(
   process.cwd(),
@@ -286,22 +323,7 @@ for (const vp of VIEWPORTS) {
       const pageErrors = [];
       page.on('pageerror', (err) => pageErrors.push(err.message));
 
-      // Auth
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static SSOT checks above cover the fix');
-        return;
-      }
+      await armBook(page);
 
       // ── Step 1: collect Pulse Positions grid Day P&L per symbol ─────────────
       const xhrPulse = [];
@@ -420,21 +442,7 @@ for (const vp of VIEWPORTS) {
       const pageErrors = [];
       page.on('pageerror', err => pageErrors.push(err.message));
 
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static SSOT checks cover the fix');
-        return;
-      }
+      await armBook(page);
 
       await page.goto(`${BASE}/admin/derivatives`, {
         waitUntil: 'domcontentloaded',
@@ -447,13 +455,7 @@ for (const vp of VIEWPORTS) {
       const crudeoilRow = page.locator('.byund-row:not(.byund-row-total)').filter({
         has: page.locator('.byund-und', { hasText: 'CRUDEOIL' }),
       });
-      const crudeoilCount = await crudeoilRow.count();
-
-      if (crudeoilCount === 0) {
-        // CRUDEOIL not in current book — mark as informational skip
-        test.skip(true, 'CRUDEOIL not in current position book — skipping CRUDEOIL-specific check');
-        return;
-      }
+      await expect(crudeoilRow.first()).toBeVisible({ timeout: 20_000 });
 
       // The Day P&L cell is the 4th .num inside the CRUDEOIL row
       const dayCell = crudeoilRow.first().locator('.num').nth(3);

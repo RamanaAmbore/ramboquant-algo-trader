@@ -62,6 +62,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
 const PAGE_PATH = resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte');
 
@@ -173,7 +174,11 @@ test.describe('Source audit — header-chip Greek InfoHint text + hideButton wir
 test.describe('/admin/derivatives — Greek header chips open via value click, no visible (i) chip', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    // Deterministic: mocked one-leg book + strategy so the header Greek chips and the
+    // Strategy Summary (Greeks / Risk) cards always render (no live-book dependency).
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page);
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
   });
 
   test('Reuse + Stale: 5 tag-greek chips exist, each with a value trigger, none with a visible .info-btn or bespoke title=', async ({ page }) => {
@@ -566,10 +571,7 @@ test.describe('/admin/derivatives — Greek header chips open via value click, n
     await expect(strategyCard).toBeVisible({ timeout: 20_000 });
 
     const deltaLabel = strategyCard.locator('.kv-k:has-text("Δ")').first();
-    if (await deltaLabel.count() === 0) {
-      test.skip(true, 'Strategy Summary section not rendered (no open strategy)');
-      return;
-    }
+    await expect(deltaLabel).toBeVisible({ timeout: 20_000 });
 
     // No visible info-btn (hideButton mode)
     await expect(deltaLabel.locator('button.info-btn')).toHaveCount(0);
@@ -624,13 +626,14 @@ test.describe('/admin/derivatives — Greek header chips open via value click, n
     const riskCard = page.locator('.opt-block').nth(1);
     await expect(greeksCard).toBeVisible({ timeout: 20_000 });
 
-    const greeksHeading = greeksCard.locator('.opt-block-h', { hasText: 'Greeks (position)' }).first();
-    if (await greeksHeading.count() === 0) {
-      test.skip(true, 'Strategy Summary section not rendered (no open strategy)');
-      return;
-    }
+    // The section headings are CardHeader titles (plain text) with a SEPARATE "(i)" InfoHint
+    // beside them (a plain-text label needs its own icon; an already-interactive label doesn't).
+    // The (i) button is therefore the hover/click target for #sum-hint-greeks-note.
+    await expect(greeksCard.locator('.ch-title', { hasText: 'Greeks (position)' }).first()).toBeVisible({ timeout: 20_000 });
+    const greeksHeading = greeksCard.locator('button.info-btn').first();
+    await expect(greeksHeading).toBeVisible();
 
-    // HOVER on the Greeks heading shows a preview, not a pin.
+    // HOVER on the Greeks (i) shows a preview, not a pin.
     await greeksHeading.hover();
     await expect(page.locator('#sum-hint-greeks-note')).toHaveCount(1);
     await page.mouse.move(5, 5);
@@ -660,7 +663,8 @@ test.describe('/admin/derivatives — Greek header chips open via value click, n
 
     // Risk & expected value heading — identical hover-preview/click-pin behavior.
     await page.waitForTimeout(400);
-    const riskHeading = riskCard.locator('.opt-block-h', { hasText: 'Risk & expected value' }).first();
+    await expect(riskCard.locator('.ch-title', { hasText: /Risk & expected value/i }).first()).toBeVisible();
+    const riskHeading = riskCard.locator('button.info-btn').first();
     await riskHeading.hover();
     await expect(page.locator('#sum-hint-risk-note')).toHaveCount(1);
     await page.mouse.move(5, 5);

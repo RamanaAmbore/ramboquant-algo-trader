@@ -30,7 +30,7 @@ test.describe('Orders page title + SymbolPanel modal label cleanup', () => {
     await expect(title).toHaveText('Orders');
   });
 
-  test('SymbolPanel order-ticket modal: "Orders" label has its icon and border-left decoration', async ({ page }) => {
+  test('SymbolPanel order-ticket modal: "Orders" label has its icon and no left bar', async ({ page }) => {
     // /orders hides the global Order trigger (PageHeaderActions
     // hideOrder={true} — the whole page is already an order-entry
     // surface via its own inline Order Entry card), so open the modal
@@ -55,14 +55,14 @@ test.describe('Orders page title + SymbolPanel modal label cleanup', () => {
     await expect(label.locator('svg.oes-modal-name-icon')).toHaveCount(1);
     await expect(modal.locator('.oes-modal-name-icon')).toHaveCount(1);
 
-    // Border-left decoration present, color unchanged (amber).
+    // 2026-11-03 (operator: "in orders modal, the left vertical bar to order label should not be
+    // present"): the modal label deliberately has NO border-left bar; the amber colour stays.
     const style = await label.evaluate((el) => {
       const cs = getComputedStyle(el);
       return { borderLeftWidth: cs.borderLeftWidth, borderLeftStyle: cs.borderLeftStyle, color: cs.color, borderLeftColor: cs.borderLeftColor };
     });
-    expect(parseFloat(style.borderLeftWidth)).toBeGreaterThan(0);
-    expect(style.borderLeftStyle).toBe('solid');
-    // currentColor means border-left-color resolves to the same value as color.
-    expect(style.borderLeftColor).toBe(style.color);
+    expect(parseFloat(style.borderLeftWidth)).toBe(0);
+    expect(style.borderLeftStyle).toBe('none');
+    expect(style.color).toMatch(/^rgb/);
   });
 });

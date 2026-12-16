@@ -32,23 +32,19 @@ async function openOrderModalFromPulse(page) {
   const row = page.locator('.ag-row').first();
   await row.waitFor({ state: 'visible', timeout: 20_000 });
 
-  // Open the context menu for the first symbol row.
-  const firstSymActions = page.locator('.sym-actions').first();
-  await firstSymActions.evaluate((el) =>
-    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))
-  );
-
-  // Click "Place order" in the context menu.
-  const placeBtn = page.locator('button.ctx-item:has-text("Place order"), button:has-text("Place order")').first();
-  await placeBtn.waitFor({ state: 'visible', timeout: 8_000 });
-  await placeBtn.click();
+  // Open the order ticket via the global `t` shortcut (same path the modal-canonicalization
+  // spec uses) — independent of any row's context menu, which varies with mode/data.
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('t');
 
   // Wait for the canonical modal overlay to appear.
   const overlay = page.locator('.canonical-modal-overlay').first();
   await overlay.waitFor({ state: 'visible', timeout: 8_000 });
 
-  // Wait for the order form inside the modal.
-  const form = overlay.locator('.ot-row-quick').first();
+  // Wait for the order form inside the modal. (`.ot-row-quick` can be an empty,
+  // zero-height strip when the account picker is suppressed, so wait on the
+  // always-populated modal panel instead.)
+  const form = overlay.locator('.canonical-modal-panel').first();
   await form.waitFor({ state: 'visible', timeout: 8_000 });
 
   return overlay;
@@ -56,7 +52,7 @@ async function openOrderModalFromPulse(page) {
 
 /** Click the first visible navbar mode chip and wait for the dropdown. */
 async function openModeDropdown(page) {
-  const trigger = page.locator('button.mode-trigger').first();
+  const trigger = page.locator('button.mode-trigger:visible').first();
   await trigger.waitFor({ state: 'visible', timeout: 8_000 });
   await trigger.click();
   const dropdown = page.locator('ul.mode-combo-dropdown').first();
@@ -75,7 +71,7 @@ test.describe('Mode dropdown renders above order modal', () => {
   // commit ba80dfac.  Assert it is absent on both /orders and /pulse.
   test('ot-mode-chip is absent — revert ba80dfac confirmed [/orders]', async ({ page }) => {
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
-    await page.locator('.ot-row-quick, .ot-panel').first().waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('.ot-footer, .oes-tabs').first().waitFor({ state: 'visible', timeout: 15_000 });
     await expect(page.locator('.ot-mode-chip')).toHaveCount(0);
   });
 

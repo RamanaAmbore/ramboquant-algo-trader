@@ -21,34 +21,16 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
 
-const BASE  = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const USER  = process.env.ADMIN_USER  || '';
-const PASS  = process.env.ADMIN_PASS  || '';
-const TOKEN = process.env.PLAYWRIGHT_ADMIN_TOKEN || '';
+const BASE = '';
 
+// Auth: the cached operator token (globalSetup) — injected into sessionStorage AND as the
+// request Authorization header, so `page.request.get('/api/instruments')` below is authenticated
+// without ADMIN_USER/ADMIN_PASS env vars (the old version skipped when they were unset). The
+// instruments payload stays REAL on purpose: this spec guards the backend's MCX lot overrides.
 async function login(page) {
-  if (TOKEN) {
-    await page.addInitScript((tok) => {
-      localStorage.setItem('rambo.auth', JSON.stringify({ token: tok, user: { role: 'admin' } }));
-    }, TOKEN);
-    return;
-  }
-  if (!USER || !PASS) {
-    test.skip(true, 'no auth — set ADMIN_USER+ADMIN_PASS or PLAYWRIGHT_ADMIN_TOKEN');
-    return;
-  }
-  const res = await page.request.post(`${BASE}/api/auth/login`, {
-    data: { username: USER, password: PASS },
-    headers: { 'Content-Type': 'application/json' },
-  });
-  expect(res.ok(), `login failed: ${res.status()}`).toBe(true);
-  const body  = await res.json();
-  const tok   = body.access_token || body.token;
-  expect(tok, 'no token in login response').toBeTruthy();
-  await page.addInitScript((t) => {
-    localStorage.setItem('rambo.auth', JSON.stringify({ token: t, user: { role: 'admin' } }));
-  }, tok);
+  await loginAsAdminFixture(page);
 }
 
 /**
@@ -100,7 +82,8 @@ test.describe('MCX lot-size correctness after IDB cache clear', () => {
 
     // Filter to MCX CRUDEOIL CE rows.
     const crudeOilCE = data.items.filter(
-      (it) => it.e === 'MCX' && it.t === 'CE' && it.s && it.s.startsWith('CRUDEOIL'),
+      // Exact underlying: `startsWith('CRUDEOIL')` also matched CRUDEOILM (the mini, correctly lot 10).
+      (it) => it.e === 'MCX' && it.t === 'CE' && it.u === 'CRUDEOIL',
     );
     expect(crudeOilCE.length, 'no MCX CRUDEOIL CE rows found — check backend _MCX_LOT_OVERRIDES or name field').toBeGreaterThan(0);
 
@@ -124,7 +107,8 @@ test.describe('MCX lot-size correctness after IDB cache clear', () => {
 
     const data = await resp.json();
     const crudeOilCE = data.items.filter(
-      (it) => it.e === 'MCX' && it.t === 'CE' && it.s && it.s.startsWith('CRUDEOIL'),
+      // Exact underlying: `startsWith('CRUDEOIL')` also matched CRUDEOILM (the mini, correctly lot 10).
+      (it) => it.e === 'MCX' && it.t === 'CE' && it.u === 'CRUDEOIL',
     );
     expect(crudeOilCE.length, 'no MCX CRUDEOIL CE rows on mobile').toBeGreaterThan(0);
     for (const row of crudeOilCE) {
@@ -140,7 +124,7 @@ test.describe('MCX lot-size correctness after IDB cache clear', () => {
 
     // Reload so the fresh IDB-empty state is active.
     await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Page must not show a generic crash banner.
     const errorBanner = page.locator('[class*="error-banner"], .api-error, [data-testid="error"]');
@@ -173,7 +157,7 @@ test.describe('MCX lot-size correctness after IDB cache clear', () => {
     });
 
     await page.goto(`${BASE}/admin/derivatives`);
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
     await page.waitForTimeout(500);
 
     if (schemaVersionsSeen.length > 0) {

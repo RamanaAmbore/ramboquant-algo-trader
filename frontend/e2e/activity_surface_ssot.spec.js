@@ -20,7 +20,7 @@
  *                (algo) route tree (grep asserted in the SSOT test).
  *
  *   Reusable   — four migrated routes (/automation, /console,
- *                /execution?mode=sim, /execution?mode=replay) each
+ *                /execution?mode=sim, /admin/execution?tab=replay) each
  *                render the canonical `.log-panel` shell that
  *                ActivityLogSurface → LogPanel produces.
  *
@@ -43,7 +43,7 @@ import { test, expect } from '@playwright/test';
 import { execSync }     from 'node:child_process';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE    = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE    = process.env.PLAYWRIGHT_BASE_URL || '';  // '' → config baseURL (local vite)
 const REPO    = process.env.PLAYWRIGHT_REPO_ROOT || '/Users/ramanambore/projects/ramboq';
 
 // ── SSOT stale-code grep (pure Node — no browser) ──────────────────────────
@@ -57,7 +57,8 @@ test.describe('SSOT — no direct LogPanel mount outside ActivityLogSurface', ()
       raw = execSync(
         `git -C "${REPO}" grep -n '<LogPanel' -- \
           'frontend/src/lib/**' \
-          'frontend/src/routes/(algo)/**'`,
+          'frontend/src/routes/(algo)/**' \
+          ':(exclude)frontend/src/lib/__tests__/**'`,
         { encoding: 'utf8' }
       );
     } catch (e) {
@@ -116,14 +117,14 @@ test.describe('ActivityLogSurface — browser mounts', () => {
     // at its root; wait for it.
     const panel = await waitForLogPanel(page, page.locator('body'));
 
-    // Tab strip — AlgoTabs renders .at-tab items.  Agents tab should be active.
-    const tabs = panel.locator('.at-tab');
+    // Tab strip — AlgoTabs renders .algo-tab items in the card header (a sibling of .log-panel, not a child).  Agents tab should be active.
+    const tabs = page.locator('.algo-tab');
     await expect(tabs.first(), 'tab strip has items').toBeVisible({ timeout: 10_000 });
 
     // At 1440px viewport width, automation passes multiColumn={true} — the
     // log-rows element should have column-count 2 on wide containers.
     // Switch to the Agents tab (defaultTab is already 'agent').
-    const agentTab = panel.locator('.at-tab').filter({ hasText: /agent/i }).first();
+    const agentTab = page.locator('.algo-tab').filter({ hasText: /agent/i }).first();
     await agentTab.click();
     // Wait for a poll cycle
     await page.waitForTimeout(500);
@@ -149,7 +150,7 @@ test.describe('ActivityLogSurface — browser mounts', () => {
     const panel = await waitForLogPanel(page, page.locator('body'));
 
     // Console uses defaultTab="terminal". The AlgoTabs strip should be visible.
-    const tabs = panel.locator('.at-tab');
+    const tabs = page.locator('.algo-tab');
     await expect(tabs.first(), 'tab strip visible on /console').toBeVisible({ timeout: 10_000 });
 
     // Inline account dropdown should be present (hideInlineAccountFilter=false)
@@ -158,32 +159,27 @@ test.describe('ActivityLogSurface — browser mounts', () => {
     await expect(panel, '.log-panel still visible after tab render').toBeVisible();
   });
 
-  // ── /execution?mode=sim — SimulatorPanel uses ActivityLogSurface ─────────
-  test('/execution sim mode — ActivityLogSurface renders inside SimulatorPanel', async ({ page }) => {
+  // ── /admin/execution?tab=sim — SimulatorPanel no longer embeds a LogPanel ─
+  // (its activity is reached via the navbar Activity modal, the same
+  // ActivityLogSurface the SSOT grep above polices). Guard that the panel
+  // still renders and does not grow a stray direct log panel.
+  test('/admin/execution sim tab — SimulatorPanel renders without its own LogPanel', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/execution?mode=sim`, { waitUntil: 'domcontentloaded' });
-
-    // SimulatorPanel renders its ActivityLogSurface at the bottom of the page.
-    // Wait for it to mount.
-    const panel = await waitForLogPanel(page, page.locator('body'), 20_000);
-    await expect(panel, '.log-panel shell from SimulatorPanel').toBeVisible();
-
-    // The simulator mount passes mode="sim" — LogPanel auto-flips to
-    // the simulator tab.  Check the tab strip has items.
-    const tabs = panel.locator('.at-tab');
-    await expect(tabs.first(), 'tab strip in sim panel').toBeVisible({ timeout: 10_000 });
+    await page.goto(`${BASE}/admin/execution?tab=sim`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.sim-stack').first(), 'SimulatorPanel mounted').toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.sim-stack .log-panel'), 'no direct LogPanel inside the sim stack').toHaveCount(0);
   });
 
-  // ── /execution?mode=replay — ReplayPanel uses ActivityLogSurface ─────────
-  test('/execution replay mode — ActivityLogSurface renders inside ReplayPanel', async ({ page }) => {
+  // ── /admin/execution?tab=replay — ReplayPanel uses ActivityLogSurface ─────────
+  test('/admin/execution replay tab — ActivityLogSurface renders inside ReplayPanel', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/execution?mode=replay`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${BASE}/admin/execution?tab=replay`, { waitUntil: 'domcontentloaded' });
 
     const panel = await waitForLogPanel(page, page.locator('body'), 20_000);
     await expect(panel, '.log-panel shell from ReplayPanel').toBeVisible();
 
     // ReplayPanel passes defaultTab="order" and mode="replay".
-    const tabs = panel.locator('.at-tab');
+    const tabs = page.locator('.algo-tab');
     await expect(tabs.first(), 'tab strip in replay panel').toBeVisible({ timeout: 10_000 });
   });
 
@@ -234,7 +230,7 @@ test.describe('ActivityLogSurface — browser mounts', () => {
     const panel = await waitForLogPanel(page, page.locator('body'));
 
     // Switch to Agents tab to get log rows populated.
-    const agentTab = panel.locator('.at-tab').filter({ hasText: /agent/i }).first();
+    const agentTab = page.locator('.algo-tab').filter({ hasText: /agent/i }).first();
     if (await agentTab.count() > 0) await agentTab.click();
     await page.waitForTimeout(800);
 

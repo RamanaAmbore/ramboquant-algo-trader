@@ -91,20 +91,44 @@ const WCAG_DOM_HELPERS = `
     // whatever solid color sits further up the tree. See the comment
     // above WCAG_DOM_HELPERS for the concrete BrokerHealthBadge incident
     // this fixed.
-    function effectiveBg(el) {
-      let node = el;
-      while (node && node !== document.body) {
-        const cs = getComputedStyle(node);
-        const img = cs.backgroundImage;
-        if (img && img !== 'none' && /gradient\\(/.test(img)) {
-          const stops = img.match(/rgba?\\([^)]+\\)/g);
-          if (stops && stops.length) return stops;
-        }
-        const bg = cs.backgroundColor;
-        if (alphaOf(bg) >= 0.15) return [bg];
-        node = node.parentElement;
+    // Translucent washes (e.g. the modal header's rgba(34,211,238,0.28) cyan
+    // tint) are composited over whatever sits beneath them instead of being
+    // treated as an opaque colour — comparing text against the wash's raw RGB
+    // (alpha dropped) reports a bogus ~1.25:1 for cyan-on-cyan-wash text that
+    // really sits on a dark popup.
+    function over(top, a, base) {
+      return [0,1,2].map((i) => Math.round(top[i]*a + base[i]*(1-a)));
+    }
+    // Candidate rgb arrays for what is actually painted behind the node's own
+    // content: each translucent layer (colour OR gradient stop) is composited
+    // over the backdrop of its parent, recursively, until an opaque paint.
+    function backdrop(node) {
+      if (!node || node === document.body) {
+        return [parseColor(getComputedStyle(document.body).backgroundColor || '') || [255,255,255]];
       }
-      return [getComputedStyle(document.body).backgroundColor || 'rgb(255,255,255)'];
+      const cs = getComputedStyle(node);
+      const img = cs.backgroundImage;
+      if (img && img !== 'none' && /gradient\\(/.test(img)) {
+        const stops = (img.match(/rgba?\\([^)]+\\)/g) || []);
+        if (stops.length) {
+          const out = [];
+          for (const st of stops) {
+            const rgb = parseColor(st), al = alphaOf(st);
+            if (!rgb) continue;
+            if (al >= 0.98) out.push(rgb);
+            else for (const b of backdrop(node.parentElement)) out.push(over(rgb, al, b));
+          }
+          if (out.length) return out;
+        }
+      }
+      const bg = cs.backgroundColor;
+      const al = alphaOf(bg);
+      if (al >= 0.98) return [parseColor(bg)];
+      if (al > 0.02) return backdrop(node.parentElement).map((b) => over(parseColor(bg), al, b));
+      return backdrop(node.parentElement);
+    }
+    function effectiveBg(el) {
+      return backdrop(el).map((c) => 'rgb(' + c.join(',') + ')');
     }
     function check(sel, threshold) {
       const el = document.querySelector(sel);

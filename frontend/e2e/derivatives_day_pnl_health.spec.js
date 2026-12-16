@@ -123,8 +123,8 @@ test('SSOT: rollupByUnderlying (derivativesMath.js) computes Day P&L via baseDay
   // function — no second, independently-maintained formula for the
   // Candidates/Legs panel.
   expect(
-    src.includes('const _candDayPnl = (c) => baseDayPnlForPosition(c);'),
-    '_candDayPnl must delegate to baseDayPnlForPosition (same SSOT as the rollup)'
+    /const _candDayPnl = \(c\) => \(\s*c\?\.kind === 'eq' && '_storeDayPnl' in c \? c\._storeDayPnl : baseDayPnlForPosition\(c\)\s*\)/.test(src),
+    '_candDayPnl must delegate to baseDayPnlForPosition for F&O legs (eq rows use the holdings store day P&L); same SSOT as the rollup'
   ).toBe(true);
 
   // The old inline override pattern must never reappear anywhere in the page

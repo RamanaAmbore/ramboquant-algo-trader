@@ -73,20 +73,17 @@ async function goConsole(page) {
   const textarea = page.locator('textarea.agent-cli-textarea');
   await textarea.waitFor({ timeout: 10_000 });
 
-  // CRITICAL: Wait for the catalog to be fetched. The compiled preview or
-  // error display will only appear once the catalog is loaded and suggestions
-  // can be generated. We wait for EITHER preview or an error message to appear,
-  // indicating the compile effect has run at least once with a real catalog.
-  const preview = page.locator('pre.agent-cli-preview-json');
-  const errors = page.locator('.agent-cli-errors');
-
-  // Wait up to 5 seconds for either preview or errors to appear (proof of catalog)
-  await Promise.race([
-    preview.waitFor({ timeout: 5_000 }).catch(() => {}),
-    errors.waitFor({ timeout: 5_000 }).catch(() => {}),
-    page.waitForTimeout(5_000), // Fallback: if neither appears after 5s, proceed anyway
-  ]);
-
+  // CRITICAL: Wait for the catalog to actually be loaded. A fixed sleep or a
+  // "preview/errors appeared" race is not deterministic (both are absent for an
+  // empty textarea), so probe it: "WHEN " must yield the metric dropdown, which
+  // only happens once the catalog prop has arrived. Then reset to empty.
+  await textarea.focus();
+  await expect(async () => {
+    await textarea.fill('WHEN ');
+    await textarea.press('End');
+    await expect(page.locator('[data-testid="agent-cli-dropdown-row"]').first()).toBeVisible({ timeout: 2500 });
+  }).toPass({ timeout: 30_000 });
+  await textarea.fill('');
   await textarea.focus();
 }
 
@@ -274,8 +271,9 @@ test.describe('Keyboard navigation — ArrowDown/Up/Enter move through suggestio
     await textarea.fill('');
     await textarea.focus();
 
-    // Type 'G' to narrow down to keywords starting with G (like GIVEN)
-    await textarea.type('G');
+    // Type 'WHE' to narrow down to the WHEN keyword (GIVEN was removed from the
+    // unified DSL on 2026-10-23; WHEN is the one conditional wrapper now).
+    await textarea.type('WHE');
 
     // Wait longer for dropdown to appear (catalog may be slow)
     await page.waitForTimeout(500);
@@ -306,7 +304,7 @@ test.describe('Keyboard navigation — ArrowDown/Up/Enter move through suggestio
         hasErrors: !!document.querySelector('.agent-cli-errors'),
       };
     });
-    console.log('DEBUG [Enter test, after G typed + 500ms wait]:', JSON.stringify(debugBefore, null, 2));
+    console.log('DEBUG [Enter test, after WHE typed + 500ms wait]:', JSON.stringify(debugBefore, null, 2));
 
     // Verify suggestions exist — try up to 5 times with waits
     let suggestions = null;
@@ -322,7 +320,7 @@ test.describe('Keyboard navigation — ArrowDown/Up/Enter move through suggestio
       return; // Skip the rest of this test
     }
 
-    // Move down to first suggestion (GIVEN should be the first match)
+    // Move down to first suggestion (WHEN should be the first match)
     await arrowDown(page);
 
     // Press Enter to select the highlighted suggestion
@@ -331,9 +329,9 @@ test.describe('Keyboard navigation — ArrowDown/Up/Enter move through suggestio
     // Give a moment for the insertion to complete
     await page.waitForTimeout(100);
 
-    // After Enter, GIVEN should be inserted
+    // After Enter, WHEN should be inserted
     const value = await getTextareaValue(page);
-    expect(value).toContain('GIVEN');
+    expect(value).toContain('WHEN');
   });
 });
 
@@ -517,14 +515,15 @@ test.describe('Auto-advance — selecting a param inserts `=`, selecting a value
 // ── End-to-end statement: dropdown-typed vs hand-typed comparison ──────────
 
 test.describe('SSOT: Dropdown-typed statement compiles identically to hand-typed', () => {
-  test('Simple ALERT statement: dropdown-typed vs hand-typed produce same compile result', async ({ page }) => {
+  test('Simple WHEN/DO statement: dropdown-typed vs hand-typed produce same compile result', async ({ page }) => {
     await loginAsAdmin(page);
     await goConsole(page);
 
-    // Statement: WHEN clause (references undefined p, but that's OK for this SSOT test)
-    // The test just verifies that selecting via dropdown vs typing by hand
-    // produces the same compiler output (whether that's valid JSON or predictable errors)
-    const statement = 'WHEN p <= -50000\nALERT msg = "Loss", telegram';
+    // Unified DSL (2026-10-23): `WHEN <cond> DO <calls>` — ALERT is no longer a
+    // clause keyword, it is an ordinary `alert(...)` call inside DO. The test
+    // verifies that picking WHEN/DO from the dropdown vs typing the whole
+    // statement by hand produces the same compiler output.
+    const statement = 'WHEN pnl@positions.total <= -50000 DO alert(telegram)';
 
     // ── PART 1: Type by hand and capture compile result ────────────────────────
     await setTextareaValue(page, statement);
@@ -550,8 +549,8 @@ test.describe('SSOT: Dropdown-typed statement compiles identically to hand-typed
     await textarea.focus();
     await page.waitForTimeout(100);
 
-    // Start with WHEN keyword via dropdown
-    await textarea.type('W');
+    // Start with the WHEN keyword via the dropdown
+    await textarea.type('WHE');
     await page.waitForTimeout(300);
 
     let whenClicked = false;
@@ -562,31 +561,28 @@ test.describe('SSOT: Dropdown-typed statement compiles identically to hand-typed
     }
 
     if (!whenClicked) {
-      // Use keyboard navigation
+      // Keyboard navigation fallback
       await arrowDown(page);
       await enterKey(page);
     }
 
-    // Type the rest (dropdown selected WHEN and auto-advanced, now complete the statement)
-    await textarea.type('p <= -50000\nA');
-    await page.waitForTimeout(200);
+    // Type the rest of the condition, then pick DO from the dropdown
+    await textarea.type(' pnl@positions.total <= -50000 ');
+    await page.waitForTimeout(300);
 
-    // Select ALERT via dropdown
-    let alertClicked = false;
+    let doClicked = false;
     try {
-      alertClicked = await clickSuggestion(page, 'ALERT');
+      doClicked = await clickSuggestion(page, 'DO');
     } catch (e) {
       // Ignore
     }
-
-    if (!alertClicked) {
-      // Keyboard fallback
+    if (!doClicked) {
       await arrowDown(page);
       await enterKey(page);
     }
 
-    // Complete the alert clause
-    await textarea.type('msg = "Loss", telegram');
+    // Complete the DO clause
+    await textarea.type(' alert(telegram)');
     await page.waitForTimeout(300);
 
     // Capture what the compiler produces
@@ -786,7 +782,7 @@ test.describe('Case-insensitive matching + auto-case-correction', () => {
     await goConsole(page);
 
     const textarea = page.locator('textarea.agent-cli-textarea');
-    const base = 'WHEN pnl@positions.total <= -5 ALERT telegram ';
+    const base = 'WHEN pnl@positions.total <= -5 ';
 
     for (const typed of ['Do', 'do', 'DO']) {
       await textarea.fill(base + typed);
@@ -809,11 +805,11 @@ test.describe('Case-insensitive matching + auto-case-correction', () => {
     await textarea.focus();
     // Real per-character typing (not `.fill()`) — the auto-correction
     // hooks the textarea's own `input` event, same as a real keystroke.
-    await textarea.pressSequentially('WHEN pnl@positions.total <= -5 ALERT telegram do', { delay: 15 });
+    await textarea.pressSequentially('WHEN pnl@positions.total <= -5 do', { delay: 15 });
     await page.waitForTimeout(300);
 
     const text = await textarea.inputValue();
-    expect(text).toBe('WHEN pnl@positions.total <= -5 ALERT telegram DO');
+    expect(text).toBe('WHEN pnl@positions.total <= -5 DO');
   });
 
   test('auto-case-correction does not fire on an ambiguous partial keyword', async ({ page }) => {
@@ -841,12 +837,15 @@ test.describe('Tab auto-select + default highlight + account dropdown + error su
 
     const textarea = page.locator('textarea.agent-cli-textarea');
     await textarea.focus();
-    await textarea.type('orde', { delay: 15 });
-    await page.waitForTimeout(300);
-
-    // Highlighted by default — no ArrowDown/ArrowUp pressed yet.
-    const activeRows = await page.locator('.agent-cli-dropdown-row.is-active').allTextContents();
-    expect(activeRows).toEqual(['order']);
+    // Retry until the catalog has landed (suggestions are empty before it).
+    await expect(async () => {
+      await textarea.fill('');
+      await textarea.type('orde', { delay: 15 });
+      await page.waitForTimeout(300);
+      // Highlighted by default — no ArrowDown/ArrowUp pressed yet.
+      const activeRows = await page.locator('.agent-cli-dropdown-row.is-active').allTextContents();
+      expect(activeRows).toEqual(['order']);
+    }).toPass({ timeout: 20_000 });
 
     await textarea.press('Tab');
     await page.waitForTimeout(300);
@@ -899,9 +898,15 @@ test.describe('Tab auto-select + default highlight + account dropdown + error su
 
     const textarea = page.locator('textarea.agent-cli-textarea');
     await textarea.focus();
-    await textarea.pressSequentially('order(account=', { delay: 15 });
-    await page.waitForTimeout(400);
-
+    // The account list (getAccountsSync) loads asynchronously and the
+    // suggestion engine only reads it on the next keystroke, so under load the
+    // first attempt can run before it landed — retype until it has.
+    await expect(async () => {
+      await textarea.fill('');
+      await textarea.pressSequentially('order(account=', { delay: 15 });
+      await page.waitForTimeout(300);
+      expect(await page.locator('.agent-cli-dropdown').count()).toBeGreaterThan(0);
+    }).toPass({ timeout: 20_000 });
     const ddCount = await page.locator('.agent-cli-dropdown').count();
     expect(ddCount).toBeGreaterThan(0);
     const rows = await page.locator('.agent-cli-dropdown-row').allTextContents();
@@ -924,9 +929,14 @@ test.describe('Tab auto-select + default highlight + account dropdown + error su
     await page.waitForTimeout(300);
     expect(await page.locator('.agent-cli-dropdown').count()).toBe(0);
 
-    await textarea.pressSequentially('F', { delay: 15 });
-    await page.waitForTimeout(400);
-    expect(await page.locator('.agent-cli-dropdown').count()).toBeGreaterThan(0);
+    // The ~90k-row instruments universe loads asynchronously; suggestions only
+    // see it on the next keystroke, so retype the 3rd char until it has landed.
+    await expect(async () => {
+      await textarea.pressSequentially('F', { delay: 15 });
+      await page.waitForTimeout(400);
+      if (!(await page.locator('.agent-cli-dropdown').count())) await textarea.press('Backspace');
+      expect(await page.locator('.agent-cli-dropdown').count()).toBeGreaterThan(0);
+    }).toPass({ timeout: 30_000 });
     const rows = await page.locator('.agent-cli-dropdown-row').allTextContents();
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect(r.toUpperCase().startsWith('NIF')).toBe(true);
@@ -978,23 +988,23 @@ test.describe('Tab auto-select + default highlight + account dropdown + error su
     await expect(page.locator('.agent-cli-errors')).toBeVisible({ timeout: 5000 });
   });
 
-  test('"GIVEN a = 1+1" alone shows no error while focused (more clauses likely coming), reappears on blur', async ({ page }) => {
+  test('"WHEN <cond>" alone shows no error while focused (the DO clause is likely coming), reappears on blur', async ({ page }) => {
     await loginAsAdmin(page);
     await goConsole(page);
 
     const textarea = page.locator('textarea.agent-cli-textarea');
     await textarea.focus();
-    await textarea.pressSequentially('GIVEN a = 1+1', { delay: 15 });
+    await textarea.pressSequentially('WHEN pnl@positions.total <= -5', { delay: 15 });
     await page.waitForTimeout(500);
-    // Mid-edit — "an agent must have at least one of ALERT or DO" would
-    // otherwise show here, same premature-error class as the unclosed-
-    // call case above.
+    // Mid-edit — "WHEN requires a DO clause" would otherwise show here, the
+    // same premature-error class as the unclosed-call case above. (GIVEN was
+    // removed from the unified DSL on 2026-10-23; WHEN/DO is the one pair.)
     await expect(page.locator('.agent-cli-errors')).toHaveCount(0);
 
     await page.locator('body').click({ position: { x: 5, y: 5 } });
     await page.waitForTimeout(400);
     const errors = page.locator('.agent-cli-errors');
     await expect(errors).toBeVisible({ timeout: 5000 });
-    await expect(errors).toContainText('at least one of ALERT or DO');
+    await expect(errors).toContainText('WHEN requires a DO clause');
   });
 });

@@ -71,53 +71,26 @@ test.describe('Fix 1: NavBreakdown header with close button', () => {
     await loginAsAdmin(page);
   });
 
-  test('1-SSOT: NavBreakdown.svelte has onClose prop and canonical header', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
-    let source = '';
-    try {
-      source = readFileSync(path, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read NavBreakdown.svelte: ${e.message}`);
-      return;
-    }
-
-    // Assert onClose prop is defined
-    expect(source).toContain('onClose');
-
-    // Assert canonical-modal-header class is used in the template
-    expect(source).toContain('canonical-modal-header');
-
-    // Assert close button element exists
-    expect(source).toContain('nav-bd-close');
-
-    // Assert title element exists
-    expect(source).toContain('nav-bd-title');
-
-    // Assert _slotTitle derived value exists
-    expect(source).toContain('_slotTitle');
-
-    console.log('[Fix 1] NavBreakdown.svelte SSOT verified');
+  test('1-SSOT: the NavBreakdown popup header (title + close button) is owned by PositionStrip, not NavBreakdown', () => {
+    // Moved out of NavBreakdown into the PositionStrip popup shell (the
+    // `.ps-bd-header canonical-modal-header` row, close via layerStack).
+    const strip = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte', 'utf-8');
+    expect(strip).toContain('ps-bd-header canonical-modal-header');
+    expect(strip).toContain('ps-bd-close');
+    expect(strip).toContain('ps-bd-title');
+    expect(strip).toMatch(/<NavBreakdown activeSlot=\{_breakdown\.slot\}/);
+    // NavBreakdown itself must NOT grow a second header/close of its own.
+    const source = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte', 'utf-8');
+    expect(source).not.toContain('nav-bd-close');
+    expect(source).not.toContain('canonical-modal-header');
   });
 
   test('2-Stale: No hardcoded box-shadow or inline styles defeat the fix', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
-    let source = '';
-    try {
-      source = readFileSync(path, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read NavBreakdown.svelte: ${e.message}`);
-      return;
-    }
-
-    // Assert that _slotTitle is properly used in the template for rendering
-    expect(source).toContain('_slotTitle');
-
-    // Assert no hardcoded "box-shadow: none" that would defeat the stripe
-    // (The stripe relies on CSS variable injection, not inline styles)
+    const source = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte', 'utf-8');
+    // Account stripe relies on CSS variable injection (cellStyle), never inline box-shadow
     const hasInlineBoxShadow = /style=\{[^}]*box-shadow/.test(source);
     expect(hasInlineBoxShadow).toBe(false);
-
-    console.log('[Fix 1] NavBreakdown no hardcoded inline styles verified');
+    expect(source).toContain('cellStyle: _acctCellStyle');
   });
 
   test('3-Perf: NavBreakdown _acctCellStyle is memoized (not recalculated per render)', () => {
@@ -168,7 +141,8 @@ test.describe('Fix 2: Account column stripe with --acct-color', () => {
     // onto $lib/account.js's single source of truth — NavBreakdown no
     // longer carries a local _ACCT_PALETTE, it imports the shared
     // `acctColor` helper instead.
-    expect(source).toContain("import { acctColor } from '$lib/account'");
+    // (now `acctStyleVars`, the same module's cellStyle helper)
+    expect(source).toContain("import { acctStyleVars } from '$lib/account'");
     expect(source).not.toContain('_ACCT_PALETTE');
 
     // Assert cellStyle is applied to account columns in grid definitions

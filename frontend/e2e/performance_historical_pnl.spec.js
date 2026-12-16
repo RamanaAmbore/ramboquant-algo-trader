@@ -1290,10 +1290,15 @@ test.describe('PerformancePage — Holdings Breakdown height cap', () => {
     const vpBox = await viewport.boundingBox();
     // Same pinned-left/center row-DOM-fragment split as the TOTAL row
     // above — `.first()` for the same reason.
-    const lastRow = grid.locator('[row-id="STOCK15|Z1####"]').first();
-    const lastRowBoxBefore = await lastRow.boundingBox();
-    expect(lastRowBoxBefore).not.toBeNull();
-    expect(lastRowBoxBefore.y).toBeGreaterThanOrEqual(vpBox.y + vpBox.height - 2);
+    const lastRow = grid.locator('[row-id^="Z1####|STOCK15"]').first();
+    // Virtualization may or may not have the last row attached yet: when it is
+    // NOT in the DOM it is by definition below the visible band (boundingBox()
+    // would wait forever on a detached node); when attached, check geometry.
+    if (await lastRow.count() > 0) {
+      const lastRowBoxBefore = await lastRow.boundingBox();
+      expect(lastRowBoxBefore).not.toBeNull();
+      expect(lastRowBoxBefore.y).toBeGreaterThanOrEqual(vpBox.y + vpBox.height - 2);
+    }
 
     await page.mouse.move(vpBox.x + vpBox.width / 2, vpBox.y + vpBox.height / 2);
     // Wheel repeatedly — one large delta can outrun ag-Grid's virtual

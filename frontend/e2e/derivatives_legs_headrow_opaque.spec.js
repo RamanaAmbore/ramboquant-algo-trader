@@ -32,8 +32,9 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+const BASE = '';
 const dir = path.resolve(import.meta.dirname ?? new URL('.', import.meta.url).pathname, '..');
 const DERIVATIVES_PAGE = readFileSync(
   path.join(dir, 'src/routes/(algo)/admin/derivatives/+page.svelte'),
@@ -75,15 +76,15 @@ test.describe('Legs grid header opacity (live)', () => {
     // note on this. Wait on the concrete grid instead of network state.
     test.setTimeout(60_000);
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    // Deterministic mocked book (the live-book version skipped whenever no F&O legs were held).
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
+    await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.locator('.cand-headrow, .oct-empty, .algo-status-card').first()
       .waitFor({ state: 'visible', timeout: 20_000 })
       .catch(() => {});
 
-    const legRowCount = await page.locator('.cand-row').count();
-    if (legRowCount === 0) {
-      test.skip(true, 'no open F&O legs in this environment — nothing to render in the Legs grid');
-    }
+    await expect(page.locator('.cand-row').first()).toBeVisible({ timeout: 20_000 });
 
     const headrow = page.locator('.cand-headrow').first();
     await expect(headrow).toBeVisible({ timeout: 15_000 });

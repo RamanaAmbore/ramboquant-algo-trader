@@ -165,13 +165,14 @@ test.describe('Freshness shimmer — Design B', () => {
       return result;
     });
 
-    // Wrapper: position:relative + overflow:hidden (prevents underline bleed).
+    // Wrapper: position:relative; overflow stays visible (the 1px rainbow underline
+    // is absolutely positioned at bottom:0 inside the cell, app.css .cell-freshness-pulse).
     expect(styles.wrapperPosition).toBe('relative');
-    expect(styles.wrapperOverflow).toBe('hidden');
+    expect(styles.wrapperOverflow).toBe('visible');
 
-    // Pseudo-element: animation name is cell-freshness (not 'none').
+    // Pseudo-element: animation is the rainbow-fade keyframe (not 'none').
     expect(styles.pseudoAnimName).not.toBe('none');
-    expect(styles.pseudoAnimName).toContain('cell-freshness');
+    expect(styles.pseudoAnimName).toContain('rainbow-fade');
 
     // Background: gradient contains cyan channel values (34, 211, 238).
     // getComputedStyle resolves the gradient; the rgb values should appear.
@@ -215,10 +216,10 @@ test.describe('Freshness shimmer — Design B', () => {
       return { durationMs, zIndex, ptEvts };
     });
 
-    // Duration must be 600-800ms.
+    // Duration must be 600-1000ms (rainbow-fade is 1.0s).
     expect(uxChecks.durationMs).not.toBeNull();
     expect(uxChecks.durationMs).toBeGreaterThanOrEqual(600);
-    expect(uxChecks.durationMs).toBeLessThanOrEqual(800);
+    expect(uxChecks.durationMs).toBeLessThanOrEqual(1000);
 
     // z-index: 'auto' means no stacking context battle with ltp-flash layers.
     expect(uxChecks.zIndex === 'auto' || uxChecks.zIndex === '').toBe(true);

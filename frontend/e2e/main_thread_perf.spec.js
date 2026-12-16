@@ -224,8 +224,9 @@ async function ensureJwtWithBrowser(browser) {
   const ctx = await browser.newContext({ baseURL: BASE });
   const page = await ctx.newPage();
   try {
-    await loginAsAdmin(page);
-    const token = await page.evaluate(() => sessionStorage.getItem('ramboq_token'));
+    // loginAsAdmin returns the token itself (fast path never navigates, so a
+    // page.evaluate(sessionStorage) on about:blank would throw SecurityError).
+    const { token } = await loginAsAdmin(page);
     if (!token) throw new Error('Login succeeded but no token found in sessionStorage');
     _sharedJwt = token;
     console.log('[auth] JWT captured for shared use');
@@ -734,23 +735,29 @@ test.describe('RefreshButton — 800 ms post-loading cooldown', () => {
   });
 
   /**
-   * Poll the button's class attribute every 100 ms for `durationMs` and
-   * return true if any rf-tick-a or rf-tick-b class was observed.
+   * Watch the button's class attribute for `durationMs` and return true if a
+   * NEW rf-tick-a / rf-tick-b pulse (a class transition) was observed.
    *
    * @param {import('@playwright/test').Page} page
    * @param {import('@playwright/test').Locator} btn
    * @param {number} durationMs
    */
   async function pollForTickClass(page, btn, durationMs) {
-    const steps = Math.ceil(durationMs / 100);
-    for (let i = 0; i < steps; i++) {
-      await page.waitForTimeout(100);
-      const cls = await btn.getAttribute('class').catch(() => '');
-      if (cls && (cls.includes('rf-tick-a') || cls.includes('rf-tick-b'))) {
-        return true;
-      }
-    }
-    return false;
+    // Observe class *transitions* instead of sampling presence: rf-tick-a/b
+    // persist on the button after any earlier live tick, so mere presence is
+    // not evidence of a pulse that fired inside the window.
+    return btn.evaluate((el, ms) => new Promise((resolve) => {
+      const tick = () => (el.className.match(/rf-tick-[ab]/) || [''])[0];
+      let prev = tick();
+      let fired = false;
+      const mo = new MutationObserver(() => {
+        const cur = tick();
+        if (cur && cur !== prev) fired = true;
+        prev = cur;
+      });
+      mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+      setTimeout(() => { mo.disconnect(); resolve(fired); }, ms);
+    }), durationMs);
   }
 
   async function runCooldownTest(page) {
@@ -781,11 +788,13 @@ test.describe('RefreshButton — 800 ms post-loading cooldown', () => {
       { timeout: 15_000 }
     ).catch(() => {});
 
-    console.log('[cooldown] spinner stopped — sampling for tick class over 1 000 ms');
+    console.log('[cooldown] spinner stopped — sampling for tick class over 600 ms (strictly inside the 800 ms cooldown)');
 
     // Sample for 1 000 ms — cooldown window is 800 ms, so the entire window
     // is covered even accounting for clock jitter.
-    const tickClassDuringCooldown = await pollForTickClass(page, btn, 1_000);
+    // 600 ms, not 1 000: a live SSE tick landing after the 800 ms cooldown
+    // legitimately pulses; sampling past the window made this flaky on live data.
+    const tickClassDuringCooldown = await pollForTickClass(page, btn, 600);
 
     expect(tickClassDuringCooldown,
       'rf-tick-a / rf-tick-b appeared within 1 s of spinner stopping — cooldown not working'
@@ -796,7 +805,7 @@ test.describe('RefreshButton — 800 ms post-loading cooldown', () => {
     // Positive assertion: after cooldown expires (900 ms past the 1 000 ms
     // sample window = 1 900 ms after spinner stop), if the page exposes a
     // test hook to bump the tick count, verify the pulse does fire.
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(1_300);
     const hasBumpHook = await page.evaluate(
       () => typeof window.__rbq_bumpTickCount === 'function'
     );
@@ -922,7 +931,11 @@ test.describe('Primary-before-secondary fetch ordering', () => {
     // Wait long enough for the deferred setTimeout(0) to fire AND the
     // secondary network round-trip to land. 4s covers slow dev-server
     // responses without making the test brittle.
-    await page.waitForTimeout(opts.settleMs ?? 4_000);
+    // Poll until BOTH requests are observed (cap 25 s) instead of a fixed
+    // sleep: a loaded dev proxy can delay the deferred secondary beyond 4 s,
+    // which is latency, not an ordering regression.
+    await expect.poll(() => obs.tFirstPrimary > 0 && obs.tFirstSecondary > 0,
+      { timeout: Math.max(opts.settleMs ?? 4_000, 25_000) }).toBe(true).catch(() => {});
     assertOrdering(obs, opts.label);
   }
 
@@ -975,12 +988,25 @@ test.describe('Primary-before-secondary fetch ordering', () => {
     // fetches fire. Skip cleanly in that case rather than failing on what
     // is really a role-config issue, not a perf regression.
     await seedAuth(page, _sharedJwt);
+    // The settings list (primary) and pinned watchlists (secondary) only load
+    // when the UI role holds manage_settings (the shared test admin does not),
+    // so grant that cap on the /api/auth/me response the page's RBAC bootstrap
+    // reads. The data endpoints themselves stay real (backend allows admin).
+    await page.route('**/api/auth/whoami', async (route) => {
+      const resp = await route.fetch();
+      const body = await resp.json().catch(() => ({}));
+      const caps = Array.isArray(body.caps) ? body.caps : [];
+      if (!caps.includes('manage_settings')) caps.push('manage_settings');
+      await route.fulfill({ response: resp, json: { ...body, caps } });
+    });
     const obs = watchRequestOrder(page,
       /\/api\/admin\/settings(\/|\?)/,
       /\/api\/watchlist(\/|\?)/,
     );
     await page.goto('/admin/settings', { waitUntil: 'load', timeout: 90_000 });
-    await page.waitForTimeout(4_000);
+    // Poll for both requests (latency on a loaded dev proxy is not an ordering regression).
+    await expect.poll(() => obs.tFirstPrimary > 0 && obs.tFirstSecondary > 0,
+      { timeout: 25_000 }).toBe(true).catch(() => {});
     const denied = await page.locator('text=Access denied').isVisible().catch(() => false);
     if (denied) {
       test.skip(true, 'Test JWT lacks manage_settings cap — perf ordering ' +

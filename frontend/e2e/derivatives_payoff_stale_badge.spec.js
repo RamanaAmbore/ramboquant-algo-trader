@@ -75,6 +75,12 @@ async function mockBaseEndpoints(page, { quantity = 1 } = {}) {
   await page.route('**/api/watchlist**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
 }
 
 test.describe('Payoff chart — degraded/frozen data marker (P2-A, 2026-11-29)', () => {

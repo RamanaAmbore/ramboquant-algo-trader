@@ -65,9 +65,14 @@ test.describe('AddToPulseModal — SymbolSearchInput integration', () => {
   });
 
   test('opens via the "/" keyboard shortcut', async ({ page }) => {
-    await page.keyboard.press('/');
     const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
-    await expect(modal).toBeVisible({ timeout: 5000 });
+    // The `/` listener attaches only after MarketPulse's cold-mount fan-out
+    // resolves, which takes longer on the mobile viewport than the fixed
+    // beforeEach wait covers — retry the keypress until the listener is live.
+    await expect(async () => {
+      await page.keyboard.press('/');
+      await expect(modal).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 40_000 });
   });
 
   test('symbol input auto-focuses, typing a partial symbol renders canonical SymbolSearchInput rows', async ({ page }) => {
@@ -98,10 +103,14 @@ test.describe('AddToPulseModal — SymbolSearchInput integration', () => {
     await page.getByRole('option', { name: '+ New watchlist' }).click();
     await modal.locator('input[placeholder="New watchlist name"]').fill(listName);
 
+    // The name input held focus a moment ago, so re-focus the symbol input and
+    // type key-by-key (like a user) — a bare fill() right after the new-list
+    // name edit does not reliably open SymbolSearchInput's dropdown.
     const symInput = modal.locator('input[placeholder*="Symbol"]').first();
-    await symInput.fill('RELIANCE');
+    await symInput.click();
+    await symInput.pressSequentially('RELIANCE', { delay: 40 });
     const rows = modal.locator('.ssi-drop .ssi-row');
-    await expect(rows.first()).toBeVisible({ timeout: 5000 });
+    await expect(rows.first()).toBeVisible({ timeout: 10000 });
     await rows.first().click();
 
     // Two real downstream outcomes exist for a search pick (see

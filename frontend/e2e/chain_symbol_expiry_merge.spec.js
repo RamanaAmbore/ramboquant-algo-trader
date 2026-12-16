@@ -60,6 +60,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
@@ -252,6 +253,8 @@ test.describe('Symbol+Expiry merge reverted — SymbolPanel.svelte wiring', () =
  *   options, so the Chain tab's own `chainDisabled` gate never fires).
  */
 async function _openNiftyChain(page, sym = 'NIFTY') {
+  // Deterministic instrument master (the real ~150k-row feed is slow/contended).
+  await mockChainInstruments(page);
   await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const symInput = page.locator('.ssi-input').first();
   await expect(symInput).toBeVisible({ timeout: 15_000 });
@@ -336,7 +339,12 @@ for (const [label, viewport] of [
 
       const symInput = page.locator('.oes-sym-pick .ssi-input').first();
       await expect(symInput).toBeVisible({ timeout: 10_000 });
-      await symInput.fill('BANKNIFTY');
+      // Real keystrokes (not .fill): the picker re-renders right after the
+      // expiry change above, and a single programmatic fill landing mid
+      // re-render could be dropped, leaving the suggestion list closed.
+      await symInput.click();
+      await symInput.press('ControlOrMeta+a');
+      await symInput.pressSequentially('BANKNIFTY', { delay: 25 });
       const sugg = page.locator('.oes-sym-pick .ssi-drop .ssi-row').first();
       await expect(sugg).toBeVisible({ timeout: 10_000 });
       await sugg.click({ force: true });

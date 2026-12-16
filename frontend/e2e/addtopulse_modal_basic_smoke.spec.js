@@ -11,22 +11,26 @@ import { loginAsAdmin } from './fixtures/auth.js';
  */
 
 test.describe('AddToPulseModal basic smoke', () => {
-  test.use({ baseURL: 'https://dev.ramboq.com' });
+  // Runs against the configured baseURL (local vite dev server) so it guards the working-tree code.
 
   test('pulse page loads and renders grid', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Verify ag-Grid is present
     const gridRoot = page.locator('.ag-root').first();
-    await expect(gridRoot).toBeVisible({ timeout: 5000 });
+    await expect(gridRoot).toBeVisible({ timeout: 10000 });
   });
 
   test('modal text is visible in the page (component renders)', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // The modal is conditionally rendered, so if we can trigger it,
     // we know the component was imported and instantiated.
@@ -46,7 +50,9 @@ test.describe('AddToPulseModal basic smoke', () => {
 
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
     await page.waitForTimeout(500);
 
     // Filter for actual AddToPulseModal errors
@@ -62,7 +68,9 @@ test.describe('AddToPulseModal basic smoke', () => {
   test('modal renders and can be toggled (if button exists)', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Try to find the "Add to watchlist" button or a "+" button in a watchlist header
     const buttons = page.locator('button');
@@ -77,7 +85,9 @@ test.describe('AddToPulseModal basic smoke', () => {
   test('watchlist section renders in pulse', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // The watchlist card should be visible on the page
     const watchlistText = page.locator('text=Watchlist').first();
@@ -97,7 +107,9 @@ test.describe('AddToPulseModal basic smoke', () => {
 
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
     await page.waitForTimeout(1000);
 
     const afterWait = errors.length;

@@ -61,8 +61,8 @@ test.describe('Stale code + SSOT guards', () => {
     // mobile media block — not added as a separate global rule.
     expect(mobileBlock).toContain('.mp-layout');
     expect(mobileBlock).toContain('.mp-col');
-    // The reduced gap value (0.3rem) must appear in the mobile block.
-    const gapOccurrences = (mobileBlock.match(/gap:\s*0\.3rem/g) || []).length;
+    // The reduced gap value (0.5rem, matches .opt-side on Legs/Derivatives since 2026-09) must appear in the mobile block.
+    const gapOccurrences = (mobileBlock.match(/gap:\s*0\.5rem/g) || []).length;
     expect(gapOccurrences).toBeGreaterThanOrEqual(2);
 
     // Desktop gap (0.6rem) must still exist at the outer (non-mobile) level.
@@ -109,6 +109,24 @@ async function measureFirstCardGap(page, containerSelector) {
   }, containerSelector);
 }
 
+/**
+ * measureFirstCardGap, polled: grids/cards paint progressively on a cold
+ * load (placeholder heights, late-mounting sections), so a single sample
+ * after a fixed 1s sleep intermittently catches a transient layout. Poll
+ * until the gap is settled at a plausible value (0..9px) or give up and
+ * return the last sample so the caller's assertion reports the real value.
+ */
+async function settledGap(page, containerSelector, timeoutMs = 10_000) {
+  let last = null;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    last = await measureFirstCardGap(page, containerSelector);
+    if (last !== null && last >= 0 && last <= 9) return last;
+    await page.waitForTimeout(250);
+  }
+  return last;
+}
+
 test.describe('Mobile gap consistency between /pulse and /dashboard', () => {
   // These tests must run at a mobile viewport width.
   test.use({ viewport: { width: 393, height: 851 } });
@@ -117,19 +135,19 @@ test.describe('Mobile gap consistency between /pulse and /dashboard', () => {
     await loginAsAdmin(page);
   });
 
-  test('mp-col gap on /pulse is <= 5px on mobile viewport', async ({ page }) => {
+  test('mp-col gap on /pulse is <= 9px on mobile viewport', async ({ page }) => {
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     // Wait for at least one mp-bucket-wrap to render.
     await page.waitForSelector('.mp-bucket-wrap', { timeout: 20_000 }).catch(() => null);
     await page.waitForTimeout(1000);
 
     // Measure gap between first two sections in the left column.
-    const gap = await measureFirstCardGap(page, '.mp-col-left');
+    const gap = await settledGap(page, '.mp-col-left');
     console.log(`[pulse_mobile_gap] mp-col-left gap: ${gap}px`);
 
     if (gap !== null) {
-      // 0.3rem at 16px = 4.8px → rounds to 5px. Allow ≤6px for subpixel.
-      expect(gap).toBeLessThanOrEqual(6);
+      // 0.5rem at 16px = 8px. Allow ≤9px for subpixel.
+      expect(gap).toBeLessThanOrEqual(9);
       expect(gap).toBeGreaterThanOrEqual(0);
     }
     // If null: container not found or only 1 child — skip (not a failure).
@@ -141,12 +159,12 @@ test.describe('Mobile gap consistency between /pulse and /dashboard', () => {
     await page.waitForTimeout(1000);
 
     // On mobile, mp-layout stacks mp-col-left and mp-col-right vertically.
-    const layoutGap = await measureFirstCardGap(page, '.mp-layout');
+    const layoutGap = await settledGap(page, '.mp-layout');
     console.log(`[pulse_mobile_gap] mp-layout gap (col-to-col): ${layoutGap}px`);
 
     if (layoutGap !== null) {
-      // Should be the same 0.3rem as the col gap.
-      expect(layoutGap).toBeLessThanOrEqual(6);
+      // Should be the same 0.5rem as the col gap.
+      expect(layoutGap).toBeLessThanOrEqual(9);
       expect(layoutGap).toBeGreaterThanOrEqual(0);
     }
   });
@@ -156,7 +174,7 @@ test.describe('Mobile gap consistency between /pulse and /dashboard', () => {
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.mp-col-left', { timeout: 20_000 }).catch(() => null);
     await page.waitForTimeout(1000);
-    const pulseGap = await measureFirstCardGap(page, '.mp-col-left');
+    const pulseGap = await settledGap(page, '.mp-col-left');
 
     // Measure /dashboard gap — dash-row1-split stacks two cards on mobile
     // with gap: 0.6rem (~10px). Pulse's reduced 0.3rem (~5px) must be
@@ -172,14 +190,14 @@ test.describe('Mobile gap consistency between /pulse and /dashboard', () => {
     );
 
     if (pulseGap !== null) {
-      // Pulse mobile col gap must be ≤ 6px (0.3rem at 16px base = ~5px).
-      expect(pulseGap).toBeLessThanOrEqual(6);
+      // Pulse mobile col gap must be ≤ 9px (0.5rem at 16px base = 8px).
+      expect(pulseGap).toBeLessThanOrEqual(9);
     }
 
     if (dashGap !== null) {
       // Dashboard gap is the baseline (typically ~10px with gap: 0.6rem).
       // Pulse must be ≤ dashboard gap — we reduced it, not increased it.
-      expect(pulseGap ?? 0).toBeLessThanOrEqual((dashGap ?? 6) + 2);
+      expect(pulseGap ?? 0).toBeLessThanOrEqual((dashGap ?? 8) + 2);
     }
   });
 });

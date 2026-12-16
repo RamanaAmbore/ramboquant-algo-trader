@@ -52,6 +52,41 @@ function makeDraft(id) {
   };
 }
 
+/** Deterministic depth: the Submit button stays disabled until the strike's
+ *  own bid/ask has loaded (depth gate), and the dev backend has no live
+ *  quote for this (expired) contract — so serve one. */
+async function mockQuoteAndPreflight(page) {
+  // One routable account so Submit is enabled ("Pick an account" otherwise).
+  await page.route('**/api/accounts**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ accounts: [{ account_id: 'ZG0790', display: 'ZG0790', country: 'IN' }],
+      default_account: 'ZG0790', default_symbol: 'NIFTY26OCTFUT' }),
+  }));
+  // The draft's contract is long expired, so the live instrument master has
+  // no row for it → lot size unresolved → Submit refuses ("Lot size
+  // unresolved"). Serve a deterministic universe carrying it.
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      cycle_date: '2026-12-15', count: 1,
+      items: [{ s: 'NIFTY26OCTFUT', e: 'NFO', t: 'FUT', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-10-27', k: 0 }],
+    }),
+  }));
+  await page.route(/\/api\/quote\/?\?/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      ltp: 24500, bid: 24499.5, ask: 24500.5, tick_size: 0.05,
+      depth_buy:  [{ price: 24499.5, quantity: 100, orders: 1 }],
+      depth_sell: [{ price: 24500.5, quantity: 100, orders: 1 }],
+      ohlc: { close: 24400 },
+    }),
+  }));
+  await page.route('**/api/orders/preflight*', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ ok: true, blockers: [], warnings: [] }),
+  }));
+}
+
 /** Registers mocked handlers for every /api/orders/drafts* request,
  *  backed by the given mutable array (so a test can inspect what was
  *  requested, and GET reflects whatever the array currently holds). */
@@ -169,7 +204,11 @@ test.describe('Payoff draft persistence (server-backed, 2026-10)', () => {
     await expect(ticket.locator('.ot-mode-row')).toHaveCount(0);
   });
 
-  test('checking DRAFT with CHASE forced on leaves CHASE on (allow both)', async ({ page }) => {
+  // 2026-11-28: while Draft is on, Chase is displayed inert (aria-disabled,
+  // .oes-chase-protected) but never unmounted; with Draft off, a LIMIT
+  // ticket has Chase forced on again. A draft never reaches the broker, so
+  // Draft and Hedge/Chase are never both live — Chase is protected, not hidden.
+  test('DRAFT on shows CHASE inert (never unmounted); DRAFT off re-arms it', async ({ page }) => {
     await mockDraftsApi(page, [makeDraft(9015)]);
     await loginAsAdmin(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
@@ -179,24 +218,34 @@ test.describe('Payoff draft persistence (server-backed, 2026-10)', () => {
     const ticket = page.getByRole('dialog', { name: 'NIFTY26OCTFUT' });
     const draftToggle = ticket.locator('.ot-draft-toggle').first();
     const draftBox = draftToggle.locator('input[type="checkbox"]');
-    // SymbolPanel's shell-level CHASE label (forced on for LIMIT).
     const chaseLabel = ticket.locator('.oes-common-chase-label');
     await expect(draftToggle).toBeVisible({ timeout: TIMEOUT });
-    await expect(chaseLabel).toHaveClass(/\bon\b/);
+    // An opened draft starts with Draft ON: Chase rendered but inert.
+    await expect(draftBox).toBeChecked();
+    await expect(chaseLabel).toBeVisible();
+    await expect(chaseLabel).toHaveAttribute('aria-disabled', 'true');
+    await expect(chaseLabel).not.toHaveClass(/\bon\b/);
 
-    // Uncheck then re-check DRAFT — the re-check is the case that used to
-    // force chase off via the mutual-exclusion handler.
+    // Draft off → Chase active again (forced on for LIMIT).
     await draftToggle.click();
     await expect(draftBox).not.toBeChecked();
+    await expect(chaseLabel).toHaveClass(/\bon\b/);
+    await expect(chaseLabel).not.toHaveAttribute('aria-disabled', 'true');
+
+    // Re-check Draft → inert again, still mounted.
     await draftToggle.click();
     await expect(draftBox).toBeChecked();
-    await expect(chaseLabel).toHaveClass(/\bon\b/);
+    await expect(chaseLabel).toBeVisible();
+    await expect(chaseLabel).toHaveAttribute('aria-disabled', 'true');
   });
 
   test('open an existing draft, submit for real (mocked reject) → draft NOT removed (Bug A)', async ({ page }) => {
     const drafts = [makeDraft(9020)];
     await mockDraftsApi(page, drafts);
+    await mockQuoteAndPreflight(page);
+    let ticketPosts = 0;
     await page.route('**/api/orders/ticket', async (route) => {
+      ticketPosts++;
       await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ detail: 'rejected' }) });
     });
     await loginAsAdmin(page);
@@ -205,8 +254,10 @@ test.describe('Payoff draft persistence (server-backed, 2026-10)', () => {
     await page.locator('.cc-row-draft').first().click();
     // Flip DRAFT off while initialDraftId stays set → submit goes to broker.
     await page.locator('.ot-draft-toggle').click();
-    await page.getByRole('dialog', { name: 'NIFTY26OCTFUT' }).locator('.oes-common-submit').first().click();
+    await page.getByRole('dialog', { name: 'NIFTY26OCTFUT' }).locator('.oes-common-submit:not([disabled])').first().click();
 
+    // The submit really reached the broker path (not a silent early return).
+    await expect.poll(() => ticketPosts).toBeGreaterThan(0);
     // Rejected placement must leave the draft row in place.
     await expect(page.locator('.cc-row-draft')).toHaveCount(1, { timeout: TIMEOUT });
   });
@@ -214,6 +265,7 @@ test.describe('Payoff draft persistence (server-backed, 2026-10)', () => {
   test('open an existing draft, submit for real (mocked success) → draft IS removed', async ({ page }) => {
     const drafts = [makeDraft(9030)];
     await mockDraftsApi(page, drafts);
+    await mockQuoteAndPreflight(page);
     // Mirror the server: DELETE drops the row from the mutable list so the
     // next GET reflects it.
     await page.route('**/api/orders/drafts/*', async (route) => {
@@ -234,8 +286,8 @@ test.describe('Payoff draft persistence (server-backed, 2026-10)', () => {
 
     await page.locator('.cc-row-draft').first().click();
     await page.locator('.ot-draft-toggle').click();
-    await page.getByRole('dialog', { name: 'NIFTY26OCTFUT' }).locator('.oes-common-submit').first().click();
+    await page.getByRole('dialog', { name: 'NIFTY26OCTFUT' }).locator('.oes-common-submit:not([disabled])').first().click();
 
-    await expect(page.locator('.cc-row-draft')).toHaveCount(0, { timeout: TIMEOUT });
+    await expect(page.locator('.cc-row-draft')).toHaveCount(0, { timeout: 60_000 });
   });
 });

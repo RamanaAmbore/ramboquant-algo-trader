@@ -2,11 +2,12 @@ import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
 test.describe('Derivatives Legs — LTP Flash', () => {
   test.setTimeout(60000);
 
-  test('stale-code guard: LTP and P&L cells have flash wiring in CandidateLegRow.svelte', async () => {
+  test('stale-code guard: only the LTP cells carry tick-flash wiring in CandidateLegRow.svelte', async () => {
     // SSOT: verify that both LTP and P&L cells in CandidateLegRow.svelte have
     // the flash class pattern wired for tick flash animations.
     // Test runs without server — pure source code inspection.
@@ -24,13 +25,14 @@ test.describe('Derivatives Legs — LTP Flash', () => {
       'LTP span must have flash.classOf(`${_legFlashKey}:ltp`) for tick flash'
     ).toBe(true);
 
-    // Regression guard: ensure P&L cells still have the flash wiring
-    // Patterns: flash.classOf on pnl, day, and exp P&L cells
+    // LTP-only flash (commit 7bcee6547): Day / P&L / Exp P&L cells were
+    // deliberately taken OFF the tick flash — they derive from several
+    // inputs and flashed on every unrelated recompute. Guard that they stay off.
     const pnlFlashPattern = /flash\.classOf\([`'"`].*\$\{_legFlashKey\}:(pnl|day|exp)[`'"`]\)/;
     expect(
       pnlFlashPattern.test(content),
-      'P&L cells (pnl, day, exp) must have flash.classOf wiring intact'
-    ).toBe(true);
+      'P&L cells (pnl, day, exp) must NOT carry per-tick flash wiring (LTP-only flash)'
+    ).toBe(false);
 
     // Verify the LTP span has both tf-cell class (for flash registration)
     // and the dynamic flash class
@@ -47,195 +49,59 @@ test.describe('Derivatives Legs — LTP Flash', () => {
     ).toBe(true);
   });
 
-  test.skip('live DOM: LTP cell has flash-ready classes when leg rows render', async ({ page }) => {
-    // Navigate to derivatives admin page and verify LTP cell has tf-cell class
-    // wired for flash capability. Gracefully skip if no positions exist or
-    // network is unavailable.
-    //
-    // NOTE: This test requires a running dev server with open positions. Skipped
-    // by default; enable via grep when manually testing against a live environment.
-    const baseUrl = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-
-    // Pre-authenticate
+  // The four DOM tests below were manual-only (`test.skip`, "needs a live dev
+  // server with open positions"). They are now deterministic: auth token +
+  // mocked book, so they run in every pass.
+  async function openMocked(page) {
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
+    const row = page.locator('.cand-row:not(.cand-row-total)').first();
+    await row.waitFor({ state: 'visible', timeout: 20_000 });
+    return row;
+  }
 
-    // Navigate to derivatives page
-    await page.goto(`${baseUrl}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-
-    // Wait for the page to stabilize
-    await page.waitForLoadState('networkidle').catch(() => {
-      // networkidle may not fire if streaming responses, continue anyway
-    });
-
-    // Check if leg rows exist. If no rows, skip gracefully.
-    const legRowCount = await page.locator('.cand-row').count();
-    if (legRowCount === 0) {
-      test.skip();
-    }
-
-    // Get the first leg row
-    const firstLegRow = page.locator('.cand-row').first();
-    await firstLegRow.waitFor({ state: 'visible', timeout: 5000 });
-
-    // The LTP cell is the span containing a number or '—', positioned after the
-    // Lots column. In the grid layout, numeric cells are: Qty, Lots, LTP, Prev Close, Cost, PnL...
-    // Count of num cells before LTP: Qty(0), Lots(1), LTP(2)
-    const ltpCell = firstLegRow.locator('span.num').nth(2); // Position: Lots(1), LTP(2)
-
-    // Verify the LTP cell exists and is visible
-    await ltpCell.waitFor({ state: 'visible', timeout: 5000 });
-    const ltpCellClasses = await ltpCell.getAttribute('class');
-
-    // Assert the LTP cell has the expected flash-ready structure.
-    // The LTP span should have `num` class at minimum.
-    expect(ltpCellClasses).toContain('num');
-
-    // When flash is wired, the LTP cell should have `tf-cell` class for flash registration.
-    // The presence of `tf-cell` class signals readiness for tf-up / tf-down
-    // classes on LTP changes during 30s polls. This only appears after the refactor.
-    if (ltpCellClasses.includes('tf-cell')) {
-      // Flash wiring confirmed — LTP cell is ready for tick flash
-      expect(ltpCellClasses).toContain('tf-cell');
-    }
+  test('live DOM: LTP cell has the flash-ready tf-cell class when leg rows render', async ({ page }) => {
+    const row = await openMocked(page);
+    const ltpCell = row.locator('span.leg-ltp').first();
+    await expect(ltpCell).toBeVisible();
+    const cls = (await ltpCell.getAttribute('class')) || '';
+    expect(cls).toContain('num');
+    expect(cls).toContain('tf-cell');
   });
 
-  test.skip('regression guard: P&L cells still have tf-cell + flash wiring after LTP change', async ({
-    page,
-  }) => {
-    // Verify that existing P&L cells (pnl, day, exp) still have tf-cell class
-    // and flash wiring after the LTP flash refactor.
-    //
-    // NOTE: This test requires a running dev server with open positions. Skipped
-    // by default; enable via grep when manually testing against a live environment.
-    const baseUrl = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-
-    // Pre-authenticate
-    await loginAsAdmin(page);
-
-    // Navigate to derivatives page
-    await page.goto(`${baseUrl}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-
-    await page.waitForLoadState('networkidle').catch(() => {
-      // networkidle may not fire if streaming responses, continue anyway
-    });
-
-    const legRowCount = await page.locator('.cand-row').count();
-    if (legRowCount === 0) {
-      test.skip();
-    }
-
-    // Get the first leg row
-    const firstLegRow = page.locator('.cand-row').first();
-    await firstLegRow.waitFor({ state: 'visible', timeout: 5000 });
-
-    // P&L cell (expiry P&L) should have tf-cell + flash class
-    // The P&L cells carry .cand-pnl class and should have .tf-cell
-    const pnlCell = firstLegRow.locator('span.cand-pnl').first();
-
-    // Wait for visibility
-    const pnlCellVisible = await pnlCell.count();
-    if (pnlCellVisible === 0) {
-      // If no P&L cells, skip (all positions closed or no data)
-      test.skip();
-    }
-
-    await pnlCell.waitFor({ state: 'visible', timeout: 5000 });
-    const pnlClasses = await pnlCell.getAttribute('class');
-
-    // Assert regression guard: P&L cells must still have tf-cell class
-    expect(pnlClasses).toContain('tf-cell');
-    expect(pnlClasses).toContain('cand-pnl');
-
-    // Verify the cell has flash-class assignment (the dynamic class from
-    // flash.classOf should be one of: tf-up, tf-down, or empty if no flash)
-    // We don't assert the presence of tf-up/tf-down here (they're dynamic),
-    // but we verify the structure is intact.
-    expect(pnlClasses).toBeTruthy();
+  test('regression guard: P&L cells keep tf-cell + cand-pnl structure (flash itself is LTP-only)', async ({ page }) => {
+    const row = await openMocked(page);
+    const pnlCell = row.locator('span.cand-pnl').first();
+    await expect(pnlCell).toBeVisible();
+    const cls = (await pnlCell.getAttribute('class')) || '';
+    expect(cls).toContain('tf-cell');
+    expect(cls).toContain('cand-pnl');
+    // LTP-only flash: no per-tick flash class is ever applied to a P&L cell.
+    expect(cls).not.toMatch(/\btf-(up|down)\b/);
   });
 
-  test.skip('desktop viewport: LTP + P&L cells render without horizontal scroll', async ({ page }) => {
-    // Verify that the derivatives grid renders cleanly on desktop (1400×900)
-    // without horizontal scroll, and all cells (LTP, P&L, etc.) are visible.
-    //
-    // NOTE: This test requires a running dev server with open positions. Skipped
-    // by default; enable via grep when manually testing against a live environment.
-    page.setViewportSize({ width: 1400, height: 900 });
-
-    const baseUrl = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-
-    await loginAsAdmin(page);
-    await page.goto(`${baseUrl}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-
-    await page.waitForLoadState('networkidle').catch(() => {
-      // networkidle may not fire if streaming responses, continue anyway
-    });
-
-    const legRowCount = await page.locator('.cand-row').count();
-    if (legRowCount === 0) {
-      test.skip();
-    }
-
-    // Get the candidates grid container
-    const gridContainer = page.locator('.cand-grid').first();
-    await gridContainer.waitFor({ state: 'visible', timeout: 5000 });
-
-    // Verify no horizontal scroll (grid width should fit within viewport)
-    const gridElement = await gridContainer.evaluate((el) => {
-      return {
-        scrollWidth: el.scrollWidth,
-        clientWidth: el.clientWidth,
-        hasHorizontalScroll: el.scrollWidth > el.clientWidth,
-      };
-    });
-
-    // Grid should not overflow horizontally
-    expect(gridElement.hasHorizontalScroll).toBe(false);
-
-    // Verify LTP cell is visible in the first row
-    const firstRow = page.locator('.cand-row').first();
-    const ltpCell = firstRow.locator('span.num').nth(2); // LTP position (Lots=1, LTP=2)
-    const ltpBoundingBox = await ltpCell.boundingBox();
-
-    // LTP cell should be visible within viewport
-    expect(ltpBoundingBox).toBeTruthy();
-    expect(ltpBoundingBox.x).toBeGreaterThanOrEqual(0);
-    expect(ltpBoundingBox.x + ltpBoundingBox.width).toBeLessThanOrEqual(1400);
+  test('desktop viewport: LTP + P&L cells render inside the viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const row = await openMocked(page);
+    const ltpCell = row.locator('span.leg-ltp').first();
+    const box = await ltpCell.boundingBox();
+    expect(box).toBeTruthy();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(1400);
+    // The grid scrolls horizontally inside its own scroller, never the page.
+    const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+    expect(pageOverflow).toBe(false);
   });
 
-  test.skip('UX: LTP cell content is formatted as price number', async ({ page }) => {
-    // Verify that the LTP cell displays properly formatted price data
-    // (not raw numbers, but formatted via priceFmt).
-    //
-    // NOTE: This test requires a running dev server with open positions. Skipped
-    // by default; enable via grep when manually testing against a live environment.
-    const baseUrl = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-
-    await loginAsAdmin(page);
-    await page.goto(`${baseUrl}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-
-    await page.waitForLoadState('networkidle').catch(() => {
-      // networkidle may not fire if streaming responses, continue anyway
-    });
-
-    const legRowCount = await page.locator('.cand-row').count();
-    if (legRowCount === 0) {
-      test.skip();
-    }
-
-    const firstRow = page.locator('.cand-row').first();
-    await firstRow.waitFor({ state: 'visible', timeout: 5000 });
-
-    const ltpCell = firstRow.locator('span.num').nth(2); // Lots(1), LTP(2)
-    const ltpText = await ltpCell.textContent();
-
-    // LTP should either be a formatted number or '—' (no data)
-    expect(/^[\d.,—]+$/.test(ltpText.trim())).toBe(true);
-
-    // If it's a number, verify it's not NaN or Infinity
-    if (ltpText.trim() !== '—') {
+  test('UX: LTP cell content is formatted as a price number', async ({ page }) => {
+    const row = await openMocked(page);
+    const ltpText = ((await row.locator('span.leg-ltp').first().textContent()) || '').trim();
+    expect(/^[\d.,—]+$/.test(ltpText), `LTP text "${ltpText}"`).toBe(true);
+    if (ltpText !== '—') {
       const parsed = parseFloat(ltpText.replace(/,/g, ''));
-      expect(isNaN(parsed)).toBe(false);
-      expect(isFinite(parsed)).toBe(true);
+      expect(Number.isFinite(parsed)).toBe(true);
       expect(parsed).toBeGreaterThan(0);
     }
   });

@@ -73,7 +73,7 @@ const MOCK_QUOTE_ROWS = [
  * @param {import('@playwright/test').Page} page
  */
 async function installClosedHoursMocks(page) {
-  await page.route('**/api/market/status', (route) =>
+  await page.route('**/api/market/status**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -86,7 +86,41 @@ async function installClosedHoursMocks(page) {
     })
   );
 
-  await page.route('**/api/quote/batch', (route) =>
+  // Deterministic left-grid rows: one pinned watchlist holding the three
+  // mocked symbols (the real dev account's lists may be empty, which
+  // left the grid with nothing to populate Open/Vol/OI on).
+  const _now = '2026-07-04T12:00:00+00:00';
+  const _items = MOCK_QUOTE_ROWS.map((r, i) => ({
+    id: i + 1, watchlist_id: 9001, tradingsymbol: r.tradingsymbol,
+    exchange: r.exchange, sort_order: i, added_at: _now, alias: null,
+  }));
+  await page.route('**/api/watchlist/9001/quotes**', (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ id: 9001, items: MOCK_QUOTE_ROWS, refreshed_at: _now, as_of: _now }),
+    })
+  );
+  await page.route('**/api/watchlist/9001', (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        id: 9001, name: 'Mock Pinned', sort_order: 0, is_default: true,
+        is_pinned: true, created_at: _now, updated_at: _now, items: _items, is_global: false,
+      }),
+    })
+  );
+  await page.route(/\/api\/watchlist\/?(\?.*)?$/, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([{
+        id: 9001, name: 'Mock Pinned', sort_order: 0, is_default: true,
+        is_pinned: true, item_count: _items.length, created_at: _now, updated_at: _now,
+        is_global: false,
+      }]),
+    })
+  );
+
+  await page.route('**/api/quote/batch**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',

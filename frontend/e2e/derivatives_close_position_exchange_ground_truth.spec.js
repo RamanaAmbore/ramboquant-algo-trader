@@ -70,13 +70,16 @@ function _ceRow(sym, qty, exchange) {
 }
 
 async function _mockEndpoints(page) {
-  // Reproduces the real post-collision-fix instrument cache shape: ONLY
-  // the MCX row survives for this tradingsymbol — the colliding NCO row
-  // was dropped at the source (backend/api/routes/instruments.py). If
-  // the close ticket's exchange were ever resolved via this cache
-  // instead of the position row's own `exchange`, it would get MCX.
+  // Instrument cache lists the colliding tradingsymbol on MCX and NCO. The
+  // index prefers MCX for lookups, so if the close ticket's exchange were
+  // resolved via the cache winner instead of the position row's own
+  // `exchange`, it would get MCX.
   const instruments = [
     { s: SYM, e: 'MCX', t: 'CE', ls: 100, ts: 0.5, u: 'GOLD', x: FUTURE_EXPIRY, k: 125000 },
+    // 2026-12-16: /api/instruments now lists BOTH exchanges for a colliding
+    // tradingsymbol (registry widening); the ticket's exchange arbitration
+    // (resolveExchangeHint) keeps the held row's NCO because the cache lists it.
+    { s: SYM, e: 'NCO', t: 'CE', ls: 100, ts: 0.5, u: 'GOLD', x: FUTURE_EXPIRY, k: 125000 },
   ];
   await page.route('**/api/positions**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
@@ -110,6 +113,12 @@ async function _mockEndpoints(page) {
         dte: 10, iv: 0.18, aggregate_greeks: _greeks,
       }),
     });
+  });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
   });
   await page.route('**/api/quotes/stream**', (route) => route.fulfill({
     status: 200, contentType: 'text/event-stream', body: 'event: heartbeat\ndata: {}\n\n',

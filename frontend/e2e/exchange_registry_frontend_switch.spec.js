@@ -34,6 +34,11 @@
  * dev server and are best-effort in a sandbox with no server available.
  */
 
+import { futSymbol } from './fixtures/draftsMock.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+
+const NIFTY_SYM = futSymbol('NIFTY');
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
@@ -177,7 +182,11 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     expect(ticketSrc).toMatch(/const exchangeOptions = \$derived\.by\(/);
     // Submission payload still resolves exchange via the same fallback
     // chain this fix's own comment documents.
-    expect(ticketSrc).toMatch(/exchange:\s*_exchange \|\| _resolvedExchange \|\| exchange \|\| 'NFO'/);
+    // 2026-12: the chain is ONE derived `_effExchange` expression that
+    // yields '' when unresolved (no silent NFO default) and blocks submit.
+    expect(ticketSrc).toMatch(/const _effExchange = \$derived\(String\(_exchange \|\| _resolvedExchange \|\| exchange \|\| ''\)\.toUpperCase\(\)\)/);
+    expect(ticketSrc).toMatch(/exchange:\s*_effExchange,/);
+    expect(ticketSrc).not.toMatch(/exchange:\s*_exchange \|\| _resolvedExchange \|\| exchange \|\| 'NFO'/);
   });
 
   test('live: a real NIFTY order submits with the correct exchange+product in the POST body after the OrderKnobsRow cleanup', async ({ page }) => {
@@ -214,13 +223,16 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     });
 
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    const symInput = page.locator('.ssi-input').first();
-    await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').filter({ hasText: 'NIFTY26DECFUT' }).first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
-    await sugg.click({ force: true });
+    // Deterministic instrument master + depth/account env (the real master is slow on a shared dev box).
+    await mockChainInstruments(page);
+    await mockTicketEnv(page);
+    // Pre-resolve the real near-month NIFTY future through the URL (the /orders
+    // supported prefill) instead of the typeahead, which depends on the cold
+    // instrument master; the cleanup under test is the knobs row, not search.
+    await page.goto(`${BASE}/orders?symbol=${NIFTY_SYM}&exchange=NFO`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    const ticketTab = page.locator('[role="tab"]').filter({ hasText: /ticket/i }).first();
+    await page.locator('.bucket-card-entry').first().waitFor({ state: 'visible', timeout: 45_000 });
+    if (await ticketTab.isVisible({ timeout: 1_500 }).catch(() => false)) await ticketTab.click();
     await page.waitForTimeout(800);
 
     // Proves OrderKnobsRow still renders and functions correctly with
@@ -255,7 +267,7 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     await page.waitForTimeout(1500);
 
     expect(capturedBody, 'order POST was never intercepted — submit did not fire').not.toBeNull();
-    expect(capturedBody.tradingsymbol).toBe('NIFTY26DECFUT');
+    expect(capturedBody.tradingsymbol).toBe(NIFTY_SYM);
     expect(capturedBody.exchange).toBe('NFO');
     expect(capturedBody.product).toBe('NRML');
     expect(consoleErrors).toEqual([]);

@@ -1,109 +1,84 @@
+/**
+ * dashboard_verify.spec.js
+ *
+ * /dashboard layout verification: page title, the two tab strips
+ * (Trend card: NAV | Intraday | Performance; Portfolio card:
+ * P&L | Capital | Equity), section order, and that the Equity tab's
+ * "Positions P&L" + "Holdings" grids render one row per account.
+ * Deterministic via route mocks — no live data, no hardcoded credentials.
+ */
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-test.describe('Dashboard Performance tab — MarketPulse layout', () => {
-  test('Funds + Summary sections render with data', async ({ page }) => {
-    // Skip multi-viewport tests
-    if (page.viewportSize().width < 1200) test.skip();
+const NOW = () => new Date().toISOString();
 
-    // Navigate to dashboard (relies on existing auth session)
-    await page.goto('https://dev.ramboq.com/dashboard');
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(4000); // Wait for async data
+const POSITION = {
+  tradingsymbol: 'NIFTY26DECFUT', symbol: 'NIFTY26DECFUT', exchange: 'NFO', product: 'NRML', account: 'ZG0790',
+  quantity: 75, average_price: 24000, last_price: 24100, pnl: 7500, realised: 0, unrealised: 7500,
+  overnight_quantity: 75, day_buy_quantity: 0, day_sell_quantity: 0, day_buy_value: 0, day_sell_value: 0,
+  prev_settlement_pnl: 5000,
+};
+const HOLDING = {
+  tradingsymbol: 'RELIANCE', symbol: 'RELIANCE', exchange: 'NSE', account: 'ZJ6294',
+  quantity: 10, opening_quantity: 10, average_price: 2800, last_price: 2948, close_price: 2900,
+  inv_val: 28000, cur_val: 29480, pnl: 1480, day_change_val: 480,
+};
 
-    // 1. Page title
-    const title = await page.title();
-    expect(title).toContain('Dashboard');
-    console.log('✓ Page title contains "Dashboard"');
+async function mockApis(page) {
+  await page.route('**/api/admin/brokers**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify([{ account: 'ZG0790', loaded: true }, { account: 'ZJ6294', loaded: true }]) }));
+  await page.route('**/api/funds**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [], refreshed_at: NOW(), stale_accounts: [] }) }));
+  await page.route('**/api/positions**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [POSITION], summary: [], refreshed_at: NOW(), source: 'live', as_of: null }) }));
+  await page.route('**/api/holdings**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [HOLDING], summary: [], refreshed_at: NOW(), source: 'live', as_of: null }) }));
+}
 
-    // 2. Tab strip should have Performance and P&L tabs
-    const performanceTab = page.locator('text=Performance').first();
-    const pnlTab = page.locator('text=P&L').first();
-    await expect(performanceTab).toBeVisible();
-    await expect(pnlTab).toBeVisible();
-    console.log('✓ Tab strip visible: Performance + P&L');
+test.describe('Dashboard — Trend + Portfolio card layout', () => {
+  test('title, tab strips, section order and Equity-tab grids', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockApis(page);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
-    // 3. Account picker dropdown (button with account text)
-    const accountPicker = page.locator('button').filter({ hasText: /All accounts|ZG|ZJ/ }).first();
-    const pickerVisible = await accountPicker.isVisible().catch(() => false);
-    if (pickerVisible) {
-      console.log('✓ Account picker dropdown visible');
-      await accountPicker.click();
-      await page.waitForTimeout(300);
-      const options = page.locator('[role="option"]');
-      const optCount = await options.count().catch(() => 0);
-      console.log(`  Account options found: ${optCount}`);
-      await page.keyboard.press('Escape');
-    } else {
-      console.log('⚠ Account picker not found');
+    await expect(page).toHaveTitle(/Dashboard/);
+
+    const trend = page.locator('.row1-col-chart').first();
+    const portfolio = page.locator('.cap-eq-tabbed').first();
+    await expect(trend).toBeVisible({ timeout: 20_000 });
+    await expect(portfolio).toBeVisible();
+
+    // Trend card tab strip.
+    const trendTabs = trend.locator('> .card-header .algo-tab');
+    await expect(trendTabs).toHaveCount(3);
+    await expect(trendTabs.nth(0)).toContainText('NAV');
+    await expect(trendTabs.nth(1)).toContainText('Intraday');
+    await expect(trendTabs.nth(2)).toContainText('Performance');
+
+    // Portfolio card tab strip.
+    const tabs = portfolio.locator('.algo-tab');
+    await expect(tabs).toHaveCount(3);
+
+    // Layout order: Trend card sits left of the Portfolio card (desktop).
+    if ((page.viewportSize()?.width ?? 0) >= 1200) {
+      const a = await trend.boundingBox();
+      const b = await portfolio.boundingBox();
+      expect(a.x).toBeLessThan(b.x);
     }
 
-    // 4. Check for FUNDS section
-    const fundsSection = page.locator('text=FUNDS').first();
-    const fundsSectionVisible = await fundsSection.isVisible().catch(() => false);
-    console.log(fundsSectionVisible ? '✓ FUNDS section label visible' : '✗ FUNDS section NOT visible');
-
-    // 5. Funds grid — look for column headers and data
-    const accountCol = page.locator('text=Account').first();
-    const cashCol = page.locator('text=Cash').first();
-    const availMarginCol = page.locator('text=Avail Margin').first();
-
-    const accountColVis = await accountCol.isVisible().catch(() => false);
-    const cashColVis = await cashCol.isVisible().catch(() => false);
-    const availMarginColVis = await availMarginCol.isVisible().catch(() => false);
-
-    console.log(accountColVis ? '✓ Funds grid "Account" column visible' : '✗ Funds "Account" column NOT visible');
-    console.log(cashColVis ? '✓ Funds grid "Cash" column visible' : '✗ Funds "Cash" column NOT visible');
-    console.log(availMarginColVis ? '✓ Funds grid "Avail Margin" column visible' : '✗ Funds "Avail Margin" column NOT visible');
-
-    // Try to find first account row (should contain ZG or ZJ)
-    const accountRows = page.locator('text=/ZG|ZJ/');
-    const accountRowCount = await accountRows.count().catch(() => 0);
-    console.log(`✓ Found ${accountRowCount} account rows in grids (expect ≥ 2 for Funds + Summary)`);
-
-    // 6. Check for SUMMARY section
-    const summarySection = page.locator('text=Summary').last();
-    const summarySectionVisible = await summarySection.isVisible().catch(() => false);
-    console.log(summarySectionVisible ? '✓ Summary section label visible' : '✗ Summary section NOT visible');
-
-    // 7. Summary grid — look for key columns
-    const dayPnlCol = page.locator('text=Day P&L').first();
-    const pnlCol = page.locator('text=/\\bP&L\\b/').first();
-    const curValCol = page.locator('text=Cur Val').first();
-
-    const dayPnlVis = await dayPnlCol.isVisible().catch(() => false);
-    const pnlVis = await pnlCol.isVisible().catch(() => false);
-    const curValVis = await curValCol.isVisible().catch(() => false);
-
-    console.log(dayPnlVis ? '✓ Summary grid "Day P&L" column visible' : '✗ Summary "Day P&L" NOT visible');
-    console.log(pnlVis ? '✓ Summary grid "P&L" column visible' : '✗ Summary "P&L" NOT visible');
-    console.log(curValVis ? '✓ Summary grid "Cur Val" column visible' : '✗ Summary "Cur Val" NOT visible');
-
-    // 8. Check for Position/Holdings toggle pills
-    const posPill = page.locator('button').filter({ hasText: /^P\s·/ }).first();
-    const holdingsPill = page.locator('button').filter({ hasText: /^H\s·/ }).first();
-
-    const posPillVis = await posPill.isVisible().catch(() => false);
-    const holdingsPillVis = await holdingsPill.isVisible().catch(() => false);
-
-    console.log(posPillVis ? '✓ P · toggle pill visible' : '✗ P · toggle pill NOT visible');
-    console.log(holdingsPillVis ? '✓ H · toggle pill visible' : '✗ H · toggle pill NOT visible');
-
-    // 9. Verify section ordering: Funds should come before Summary
-    // (by checking text content order)
-    const bodyText = await page.locator('body').textContent();
-    const fundIdx = bodyText.indexOf('FUNDS');
-    const summaryIdx = bodyText.indexOf('Summary');
-    const watchlistIdx = bodyText.indexOf('Watchlist');
-
-    if (fundIdx > -1 && summaryIdx > -1) {
-      console.log(fundIdx < summaryIdx ? '✓ Section order correct: Funds → Summary' : '✗ Section order WRONG');
-    }
-
-    // 10. Screenshot
-    await page.screenshot({ path: '/tmp/dashboard-verify.png', fullPage: true });
-    console.log('✓ Screenshot saved to /tmp/dashboard-verify.png');
-
-    // Summary
-    console.log('\n=== DASHBOARD VERIFICATION COMPLETE ===');
+    // Equity tab: Positions P&L above Holdings, each an ag-Grid with its account row.
+    await tabs.nth(2).click();
+    const headers = portfolio.locator('.bucket-subheader:visible');
+    await expect(headers).toHaveCount(2);
+    await expect(headers.nth(0)).toContainText('Positions P&L');
+    await expect(headers.nth(1)).toContainText('Holdings');
+    const grids = portfolio.locator('.nav-bd-ag:visible');
+    await expect(grids).toHaveCount(2);
+    await expect(grids.nth(0).locator('.ag-row', { hasText: 'ZG0790' }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(grids.nth(1).locator('.ag-row', { hasText: 'ZJ6294' }).first()).toBeVisible({ timeout: 15_000 });
   });
 });

@@ -243,7 +243,13 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
     const csvStart = source.indexOf("if (activeSlot === 'P') {", source.indexOf('_downloadCsv'));
     const csvEnd = source.indexOf("} else if (activeSlot === 'M')", csvStart);
     const csvBlock = source.slice(csvStart, csvEnd);
-    const headerOrder = [...csvBlock.matchAll(/header:\s*'([^']+)'/g)].map((m) => m[1]);
+    // Headers read the shared POPUP_LABELS SSOT (pSlotLabels.js), so the
+    // CSV, grid and caption cannot drift. Resolve each to its literal.
+    const labels = readFileSync(NAV_BREAKDOWN_PATH.replace('NavBreakdown.svelte', 'data/pSlotLabels.js'), 'utf-8');
+    const pop = labels.slice(labels.indexOf('export const POPUP_LABELS'));
+    const lit = (k) => pop.match(new RegExp(k + ":\\s*'([^']+)'"))[1];
+    const headerOrder = [...csvBlock.matchAll(/header:\s*(?:'([^']+)'|POPUP_LABELS\.(\w+))/g)]
+      .map((m) => m[1] ?? lit(m[2]));
     expect(headerOrder).toEqual(['Account', 'Day Market P&L', 'Day Model P&L', 'P&L', 'Expiry P&L']);
   });
 
@@ -311,7 +317,7 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
     const csvBlock = source.slice(csvStart, csvEnd);
     expect(csvBlock, 'CSV rows must carry modelDayPnl on TOTAL').toMatch(/modelDayPnl:\s*_pTotal\.modelDayPnl/);
     expect(csvBlock, 'CSV column headers must include Day Model P&L').toMatch(
-      /header:\s*'Day Model P&L',\s*key:\s*'modelDayPnl'/
+      /header:\s*POPUP_LABELS\.model,\s*key:\s*'modelDayPnl'/
     );
   });
 

@@ -43,6 +43,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { futSymbol } from './fixtures/draftsMock.js';
+
+// A dated option contract (the old NIFTY26JUN25000CE) expires and is then
+// dropped from the position book; the near-month future never is.
+const POS_SYM = futSymbol('NIFTY');
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -83,7 +88,7 @@ const FIXTURE_WATCHLISTS = {
 const FIXTURE_POSITIONS = {
   rows: [
     {
-      account: 'ZG0790', tradingsymbol: 'NIFTY26JUN25000CE', exchange: 'NFO',
+      account: 'ZG0790', tradingsymbol: POS_SYM, exchange: 'NFO',
       product: 'NRML', quantity: 50, average_price: 100, last_price: 110,
       close_price: 105, pnl: 500, pnl_percentage: 10,
       day_change_val: 250, day_change_percentage: 2.5,
@@ -115,7 +120,7 @@ const FIXTURE_BATCH_QUOTE = {
   refreshed_at: new Date().toISOString(),
   items: [
     // Positions-derived keys
-    { tradingsymbol: 'NIFTY26JUN25000CE', exchange: 'NFO', ltp: 115, close: 105, day_change_pct: 0.5, volume: 1000, oi: 500 },
+    { tradingsymbol: POS_SYM, exchange: 'NFO', ltp: 115, close: 105, day_change_pct: 0.5, volume: 1000, oi: 500 },
     // Underlying anchor from the CE position
     { tradingsymbol: 'NIFTY 50', exchange: 'NSE', ltp: 24500, close: 24300, day_change_pct: 0.8, volume: 0, oi: 0 },
     // Watchlist-only symbols that appear ONLY via the new loop
@@ -339,8 +344,8 @@ test.describe('SSOT — batchQuote includes watchlist-only pinned symbols', () =
     const allSeen = new Set(batchKeys.flat());
 
     // The positions-derived CE contract must still be in allKeys.
-    expect(allSeen.has('NFO:NIFTY26JUN25000CE'),
-      `Positions-derived key NFO:NIFTY26JUN25000CE must still be in batch. ` +
+    expect(allSeen.has(`NFO:${POS_SYM}`),
+      `Positions-derived key NFO:${POS_SYM} must still be in batch. ` +
       `Seen: [${[...allSeen].join(', ')}]`
     ).toBe(true);
   });
@@ -384,40 +389,27 @@ test('Perf — batch call with watchlist keys fires within 15 s of page load', a
 
 // ── 3. Stale: source has watchlist-loop insertion after underlyingInfos ────────
 
-test('Stale — MarketPulse.svelte contains watchlist allKeys loop after underlyingInfos block', () => {
+test('Stale — pulseLoad.assembleQuoteKeys adds watchlist items after the underlyingInfos block', () => {
   const __filename = fileURLToPath(import.meta.url);
   const __dirname  = path.dirname(__filename);
-  const src = fs.readFileSync(
-    path.resolve(__dirname, '../src/lib/MarketPulse.svelte'),
-    'utf8'
-  );
+  // The allKeys assembly was extracted from MarketPulse.loadPulse into
+  // pulseLoad.js:assembleQuoteKeys (MarketPulse now calls it).
+  const src = fs.readFileSync(path.resolve(__dirname, '../src/lib/data/pulseLoad.js'), 'utf8');
+  const mp  = fs.readFileSync(path.resolve(__dirname, '../src/lib/MarketPulse.svelte'), 'utf8');
+  expect(mp, 'MarketPulse must build its quote universe via assembleQuoteKeys').toContain('assembleQuoteKeys({');
+  expect(mp, 'MarketPulse must pass activeLists into assembleQuoteKeys').toMatch(/assembleQuoteKeys\(\{[\s\S]{0,200}activeLists/);
 
-  // The fix adds watchlist symbols to allKeys after the underlyingInfos loop.
-  // Verify the insertion is present.
-  expect(src, 'MarketPulse must have allKeys addition via watchlist loop').toContain(
-    'allKeys.add(`${wExch}:${wSym}`)'
-  );
+  expect(src, 'assembleQuoteKeys must add the watchlist items').toContain('allKeys.add(`${wExch}:${wSym}`)');
+  expect(src, 'watchlist loop must iterate activeLists').toContain('for (const list of (activeLists || []))');
+  expect(src, 'underlyingInfos quoteKey must still be added').toContain('for (const info of underlyingInfos.values()) allKeys.add(info.quoteKey)');
 
-  // Verify the loop iterates activeLists.
-  expect(src, 'watchlist allKeys loop must iterate activeLists').toContain(
-    'for (const list of (activeLists || []))'
-  );
-
-  // Verify the existing underlyingInfos loop is still present (no regression).
-  expect(src, 'underlyingInfos quoteKey must still be added to allKeys').toContain(
-    'for (const info of underlyingInfos.values()) allKeys.add(info.quoteKey)'
-  );
-
-  // Verify the watchlist loop appears AFTER the underlyingInfos loop.
   const underlyingIdx = src.indexOf('for (const info of underlyingInfos.values()) allKeys.add(info.quoteKey)');
   const watchlistIdx  = src.indexOf('allKeys.add(`${wExch}:${wSym}`)');
-  expect(underlyingIdx, 'underlyingInfos loop must be present in source').toBeGreaterThan(-1);
-  expect(watchlistIdx,  'watchlist allKeys loop must be present in source').toBeGreaterThan(-1);
+  expect(underlyingIdx).toBeGreaterThan(-1);
+  expect(watchlistIdx).toBeGreaterThan(-1);
   expect(watchlistIdx > underlyingIdx,
     `watchlist allKeys loop (pos ${watchlistIdx}) must appear AFTER underlyingInfos loop (pos ${underlyingIdx})`
   ).toBe(true);
-
-  console.log('[pinned_ltp Stale] watchlist allKeys loop confirmed in MarketPulse.svelte');
 });
 
 // ── 4. Reuse: no new fetch path — fix reuses existing allKeys + batchQuoteChunked ──
@@ -437,7 +429,7 @@ test('Reuse — fix uses existing allKeys Set + batchQuoteChunked (no new fetch 
 
   // publishPulseQuotes must still process the result (no new consumer added).
   expect(src, 'publishPulseQuotes must process batchQuoteChunked result').toContain(
-    'publishPulseQuotes(items)'
+    'publishPulseQuotes(items, {'
   );
 
   // Confirm no new dedicated "watchlist batch" function was introduced.

@@ -441,8 +441,10 @@ test.describe('P pill slots 1 + 2 — F&O-filtered SSOT', () => {
     }
   });
 
-  test('/performance — P pill slot structure identical to /pulse', async ({ page }) => {
-    await page.goto('/performance');
+  // (/performance is the PUBLIC page and carries no NavStrip; the admin host of
+  // the same PerformancePage cluster is /dashboard, which mounts the strip.)
+  test('/dashboard — P pill slot structure identical to /pulse', async ({ page }) => {
+    await page.goto('/dashboard');
     const strip = page.locator('.ps-strip').first();
     await expect(strip).toBeVisible({ timeout: TIMEOUT });
 
@@ -454,7 +456,7 @@ test.describe('P pill slots 1 + 2 — F&O-filtered SSOT', () => {
     // non-empty. Index 1 is the 2026-12 theo stub (also non-blank, renders '—').
     for (const i of [0, 2]) {
       const text = (await vals.nth(i).textContent())?.trim();
-      expect(text, `slot at index ${i} must not be blank on /performance`).toBeTruthy();
+      expect(text, `slot at index ${i} must not be blank on /dashboard`).toBeTruthy();
     }
     // Slot 3 (expiry, now index 3) is amber (ps-exp) — unchanged by this fix
     await expect(vals.nth(3)).toHaveClass(/ps-exp/);
@@ -629,60 +631,38 @@ test.describe('Slot 3 — MCX options counted after instruments load', () => {
 // If this test passes but the operator still sees a wrong value, the
 // discrepancy is in the backend day_change_val field.
 
-test.describe('Slot 1 — SSOT match within 10% of broker day_change_val', () => {
-  test('slot 1 rendered value matches Σ F&O day_change_val within 10%', async ({ page }) => {
+test.describe('Slot 1 — NavStrip P slot 1 matches the Pulse Positions TOTAL Day P&L (one SSOT)', () => {
+  test('slot 1 rendered value matches the Positions grid TOTAL Market P&L within rounding', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/pulse');
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     const strip = page.locator('.ps-strip').first();
     await expect(strip).toBeVisible({ timeout: TIMEOUT });
 
-    // Allow one full poll cycle (30s on prod; in test the first load fires immediately)
-    await page.waitForTimeout(5_000);
-
-    const expected = await page.evaluate(async () => {
-      const tok = sessionStorage.getItem('ramboq_token');
-      if (!tok) return null;
-      try {
-        const res = await fetch('/api/positions', { headers: { Authorization: `Bearer ${tok}` } });
-        const data = await res.json();
-        const rows = data?.positions ?? data?.items ?? [];
-        const FO = new Set(['NFO', 'MCX', 'CDS', 'BFO']);
-        let sum = 0;
-        for (const p of rows) {
-          const exch = String(p?.exchange || '').toUpperCase();
-          if (!FO.has(exch)) continue;
-          sum += Number(p?.day_change_val || 0);
-        }
-        return sum;
-      } catch { return null; }
-    });
-
-    if (expected === null) return; // API unreachable
-
-    const todayVal = strip.locator('.ps-agg').first().locator('.ps-agg-v').nth(0);
-    const text = (await todayVal.textContent())?.trim() ?? '';
-    expect(text, 'slot 1 must not be blank').toBeTruthy();
-
-    function parseAggCompact(s) {
-      if (!s || s === '0') return 0;
-      if (s.endsWith('C')) return parseFloat(s) * 10_000_000;
-      if (s.endsWith('L')) return parseFloat(s) * 100_000;
-      if (s.endsWith('K')) return parseFloat(s) * 1_000;
-      return parseFloat(s) || 0;
+    // Money cells carry a currency symbol and compact suffixes (C/L/K).
+    function parseMoney(s) {
+      const t = String(s || '').replace(/[₹$,\s]/g, '');
+      if (!t || t === '—') return null;
+      const m = t.match(/^([+-]?[\d.]+)([CLK])?$/);
+      if (!m) return null;
+      const mult = { C: 10_000_000, L: 100_000, K: 1_000 }[m[2]] ?? 1;
+      return parseFloat(m[1]) * mult;
     }
 
-    const rendered = parseAggCompact(text);
+    // Both surfaces read positionsDayPnlStore.total — wait for real values.
+    const todayVal = strip.locator('.ps-agg').first().locator('.ps-agg-v').nth(0);
+    const totalCell = page.locator('[row-id="__total_positions"] [col-id="day_pnl"]').first();
+    await expect.poll(async () => parseMoney(await todayVal.textContent()), { timeout: 30_000 }).not.toBeNull();
+    await expect.poll(async () => parseMoney(await totalCell.textContent().catch(() => null)), { timeout: 30_000 }).not.toBeNull();
 
-    // If both are near zero, just confirm the render isn't blank.
-    if (Math.abs(expected) < 10 && Math.abs(rendered) < 10) return;
-
-    // Non-zero: rendered must be within 10% of broker-reported Σ day_change_val.
-    // Larger tolerance (10%) than slot 3 because SSE delta can shift the value
-    // between the REST fetch and the next 250ms _throttledTick.
+    const rendered = parseMoney(await todayVal.textContent());
+    const gridTotal = parseMoney(await totalCell.textContent());
+    // Compact formatting (2-decimals of a lakh/crore) loses up to ~0.5% — allow 2%
+    // plus a small absolute floor for near-zero books.
+    const tol = Math.max(1_000, Math.abs(gridTotal) * 0.02);
     expect(
-      Math.abs(rendered - expected) / (Math.abs(expected) || 1),
-      `slot 1 rendered "${text}" (${rendered}) differs from broker Σ day_change_val (${expected}) by more than 10%`
-    ).toBeLessThan(0.10);
+      Math.abs(rendered - gridTotal),
+      `slot 1 "${await todayVal.textContent()}" (${rendered}) must equal the Positions TOTAL Day P&L (${gridTotal})`
+    ).toBeLessThanOrEqual(tol);
   });
 });
 

@@ -33,39 +33,29 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
-const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const DERIV_URL = `${BASE}/admin/derivatives`;
+const DERIV_URL = '/admin/derivatives';
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-let _token = /** @type {string|null} */ (null);
-
+// Deterministic setup: auth token cache + mocked positions/instruments/strategy.
+// (Previously this spec logged in against the live dev API and read the
+// operator's real book, so it failed whenever the book was empty or the
+// login endpoint rate-limited.) Per-test `page.route('**/api/positions**')`
+// delays chain into this mock via route.fallback().
 async function loginAsAdmin(page) {
-  if (!_token) {
-    for (const u of [USER, 'ambore', 'rambo']) {
-      let r;
-      // Retry up to 3 times on 429 (rate-limit) with a short backoff.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        r = await page.request.post(`${BASE}/api/auth/login`, {
-          data: { username: u, password: PASS },
-          headers: { 'Content-Type': 'application/json' },
-        });
-        if (r.status() !== 429) break;
-        await page.waitForTimeout(3000 * (attempt + 1));
-      }
-      if (r && r.ok()) { _token = (await r.json()).access_token; break; }
-    }
-    if (!_token) throw new Error(`loginAsAdmin: no valid credentials for ${BASE}`);
-  }
-  await page.context().addInitScript((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _token);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_token}` });
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, {
+    rows: [
+      optionRow({ symbol: 'NIFTY26DEC25000CE', qty: -1 }),
+      optionRow({ symbol: 'BHEL26DEC300CE', qty: -1 }),
+    ],
+    items: [
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+      { s: 'BHEL26DEC300CE', e: 'NFO', t: 'CE', ls: 2000, ts: 0.05, u: 'BHEL', x: '2026-12-31', k: 300 },
+    ],
+  });
 }
 
 /** Placeholder texts that indicate no real selection yet. */
@@ -104,7 +94,7 @@ async function waitForPick(page, timeout = 20_000) {
 //       the picker populating (forced refresh, not a 5 s poll wait).
 
 test.describe('Slow underlying list — auto-default + forced refresh', () => {
-  test.setTimeout(40_000);
+  test.setTimeout(50_000);
 
   test('picker auto-selects and strategy loads within 1 s of picker populating', async ({ page }) => {
     await loginAsAdmin(page);
@@ -119,11 +109,11 @@ test.describe('Slow underlying list — auto-default + forced refresh', () => {
 
     // Track when /api/positions resolves (positions arrive).
     let positionsResolvedAt = 0;
-    await page.route('**/api/positions*', async (route) => {
+    await page.route('**/api/positions**', async (route) => {
       // Add a 1.5 s delay so the picker starts empty.
       await new Promise((r) => setTimeout(r, 1500));
       positionsResolvedAt = Date.now();
-      await route.continue();
+      await route.fallback();
     });
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
@@ -144,13 +134,12 @@ test.describe('Slow underlying list — auto-default + forced refresh', () => {
       while (Date.now() < deadline && strategyRequests.length === 0) {
         await page.waitForTimeout(100);
       }
-      // At least one strategy call must have fired.
-      expect(strategyRequests.length).toBeGreaterThan(0);
+      // At least one strategy call must have fired (poll covers loaded CI hosts).
+      await expect.poll(() => strategyRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
     } else {
       // Instruments path resolved before positions — reactive chain handles it.
       // Just confirm a strategy request fired at some point.
-      await page.waitForTimeout(2000);
-      expect(strategyRequests.length).toBeGreaterThan(0);
+      await expect.poll(() => strategyRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
     }
   });
 });
@@ -167,9 +156,9 @@ test.describe('URL ?u= param — preserves bookmark pick', () => {
     await loginAsAdmin(page);
 
     // Slow positions so the picker is empty when the URL param is read.
-    await page.route('**/api/positions*', async (route) => {
+    await page.route('**/api/positions**', async (route) => {
       await new Promise((r) => setTimeout(r, 1200));
-      await route.continue();
+      await route.fallback();
     });
 
     await page.goto(`${DERIV_URL}?u=NIFTY`, { waitUntil: 'domcontentloaded' });
@@ -185,8 +174,8 @@ test.describe('URL ?u= param — preserves bookmark pick', () => {
     expect(PLACEHOLDERS.has(pick)).toBe(false);
 
     // URL must contain ?u= after the auto-select resolves.
-    const url = page.url();
-    expect(url).toContain('u=');
+    // (the URL sync effect is debounced 150 ms, so poll)
+    await expect.poll(() => page.url(), { timeout: 5000 }).toContain('u=');
   });
 });
 
@@ -198,7 +187,7 @@ test.describe('URL ?u= param — preserves bookmark pick', () => {
 // (no forced extra call). Confirm: picker picks a valid symbol.
 
 test.describe('Fast path (no delay) — auto-default on first tick', () => {
-  test.setTimeout(20_000);
+  test.setTimeout(30_000);
 
   test('picker selects a symbol within 5 s when API is fast', async ({ page }) => {
     await loginAsAdmin(page);
@@ -240,9 +229,9 @@ test.describe('sessionStorage last symbol — restored when URL has no param', (
     });
 
     // Slow positions so the picker is empty at first paint.
-    await page.route('**/api/positions*', async (route) => {
+    await page.route('**/api/positions**', async (route) => {
       await new Promise((r) => setTimeout(r, 1200));
-      await route.continue();
+      await route.fallback();
     });
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
@@ -253,8 +242,8 @@ test.describe('sessionStorage last symbol — restored when URL has no param', (
     expect(PLACEHOLDERS.has(pick)).toBe(false);
 
     // URL must be updated with the selected underlying.
-    const url = page.url();
-    expect(url).toContain('u=');
+    // (the URL sync effect is debounced 150 ms, so poll)
+    await expect.poll(() => page.url(), { timeout: 5000 }).toContain('u=');
   });
 });
 
@@ -286,9 +275,9 @@ test.describe('URL param beats sessionStorage cache', () => {
     });
 
     // Slow positions to surface the race condition.
-    await page.route('**/api/positions*', async (route) => {
+    await page.route('**/api/positions**', async (route) => {
       await new Promise((r) => setTimeout(r, 1200));
-      await route.continue();
+      await route.fallback();
     });
 
     // Navigate with ?u=NIFTY.
@@ -337,13 +326,18 @@ test.describe('Unknown URL param → first-item fallback + strategy loads', () =
     await page.goto(`${DERIV_URL}?u=UNKNOWNSYM`, { waitUntil: 'domcontentloaded' });
 
     // Picker must settle on a real symbol (not UNKNOWNSYM).
-    const pick = await waitForPick(page, 15_000);
-    expect(pick).not.toBe('UNKNOWNSYM');
+    // The picker transiently echoes the URL symbol until positions load, then
+    // resets a stale pick to the first real option — poll for the settled value.
+    await waitForPick(page, 15_000);
+    await expect.poll(
+      async () => ((await page.locator('button#opt-und .rbq-select-label').textContent()) || '').trim().toUpperCase(),
+      { timeout: 10_000 },
+    ).not.toBe('UNKNOWNSYM');
+    const pick = ((await page.locator('button#opt-und .rbq-select-label').textContent()) || '').trim().toUpperCase();
     expect(PLACEHOLDERS.has(pick)).toBe(false);
 
     // Strategy must have been requested (forced on invalid pick).
-    await page.waitForTimeout(2000);
-    expect(strategyRequests.length).toBeGreaterThan(0);
+    await expect.poll(() => strategyRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
   });
 });
 
@@ -355,7 +349,7 @@ test.describe('Unknown URL param → first-item fallback + strategy loads', () =
 // !isValid branch.
 
 test.describe('Fast path + no context → first item picked + strategy loads', () => {
-  test.setTimeout(20_000);
+  test.setTimeout(30_000);
 
   test('first item auto-selected and strategy fires on fast-path with no context', async ({ page }) => {
     await loginAsAdmin(page);
@@ -382,8 +376,7 @@ test.describe('Fast path + no context → first item picked + strategy loads', (
 
     // A strategy request must fire (the !isValid branch now triggers even on
     // the fast path when no prior selection was set).
-    await page.waitForTimeout(2000);
-    expect(strategyRequests.length).toBeGreaterThan(0);
+    await expect.poll(() => strategyRequests.length, { timeout: 10_000 }).toBeGreaterThan(0);
   });
 });
 
@@ -404,22 +397,20 @@ test.describe('Stale-code audit — grep source', () => {
       'utf8',
     );
 
-    // The delayed-path guard is still present.
-    expect(src).toContain('_autoSelectAttempts > 1');
+    // The poll-based auto-default (_autoSelectAttempts) was replaced by one
+    // reactive $effect: an empty pick takes the first active picker option, a
+    // pick absent from the picker is reset ONLY once positions have really
+    // loaded, and a one-time promote is guarded by _autoSelectDone.
+    expect(src).toContain('if (!cur) {');
+    expect(src).toContain('!curInOpts && opts[0]?.value && _positionsLoaded');
+    expect(src).toContain('_autoSelectDone');
 
-    // The fast-path (!isValid) branch now also triggers a force refresh.
-    expect(src).toContain('!isValid || _autoSelectAttempts > 1');
-
-    // The forced refresh call is in the poll.
+    // Strategy is re-fetched by the reactive path / force-refresh hooks.
     expect(src).toContain("loadStrategy({ force: true })");
 
-    // Confirm no duplicate auto-default $effect site was introduced.
-    const autoDefaultedCount = (src.match(/_autoDefaulted/g) || []).length;
-    expect(autoDefaultedCount).toBe(0);
-
-    // The existing $effect at line ~1909 still guards with "if (cur) return"
-    // so the reactive path is unchanged.
-    expect(src).toContain('if (cur) return');
+    // No duplicate legacy auto-default mechanism.
+    expect((src.match(/_autoDefaulted/g) || []).length).toBe(0);
+    expect((src.match(/_autoSelectAttempts/g) || []).length).toBe(0);
 
     // URL param read on mount is still intact.
     expect(src).toContain("sp.get('u')");

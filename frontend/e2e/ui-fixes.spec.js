@@ -329,6 +329,9 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     // Check for the folded-in cash column alongside the margin columns.
     // Same "no else" fix as test 4b: a falsy headerText now fails
     // instead of silently skipping the assertion.
+    // The popup first shows "Loading NAV breakdown…" while its rows
+    // fetch; wait for the real content before reading the text.
+    await expect(popup).not.toContainText('Loading NAV breakdown', { timeout: 30_000 });
     const headerText = await popup.textContent();
     expect(headerText, 'M slot popup must have rendered some content').toBeTruthy();
     expect(headerText).toMatch(/Margin/i, 'M slot popup should still show margin columns');

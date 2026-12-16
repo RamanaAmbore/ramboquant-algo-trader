@@ -36,54 +36,33 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow, defaultStrategy } from './fixtures/derivMock.js';
 
 test.setTimeout(60_000);
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const DERIV_URL = `${BASE}/admin/derivatives`;
+const DERIV_URL = '/admin/derivatives';
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-let _token = null;
+// Deterministic: cached auth token + a mocked one-position book whose root
+// (BHEL) is deliberately NOT in POPULAR_UNDERLYINGS, so the held-root cases
+// below exercise the real race instead of a whitelist shortcut. (Previously
+// this spec logged in against and read the operator's live book.)
+const HELD_ROOT = 'BHEL';
+const HELD_SYM  = 'BHEL26DEC300CE';
 
 async function loginAsAdmin(page) {
-  if (!_token) {
-    for (const u of [USER, 'ambore', 'rambo']) {
-      const r = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: u, password: PASS },
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (r.ok()) {
-        _token = (await r.json()).access_token;
-        break;
-      }
-    }
-    if (!_token) throw new Error(`loginAsAdmin: no valid credentials for ${BASE}`);
-  }
-  await page.context().addInitScript((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-  }, _token);
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, {
+    rows: [optionRow({ symbol: HELD_SYM, qty: -1, avgCost: 10, ltp: 8 })],
+    items: [{ s: HELD_SYM, e: 'NFO', t: 'CE', ls: 2000, ts: 0.05, u: HELD_ROOT, x: '2026-12-31', k: 300 }],
+    strategy: { ...defaultStrategy(HELD_SYM, 300), underlying: HELD_ROOT },
+  });
 }
 
-/**
- * Fetch the list of F&O roots currently available from /api/positions.
- * Returns an array of unique uppercase roots like ['BHEL', 'NIFTY'].
- */
-async function fetchAvailableRoots(request) {
-  const r = await request.get(`${BASE}/api/positions/`, {
-    headers: _token ? { Authorization: `Bearer ${_token}` } : {},
-  });
-  if (!r.ok()) return [];
-  const data = await r.json();
-  const roots = new Set();
-  for (const p of (data.rows || [])) {
-    const sym = String(p.tradingsymbol || p.symbol || '').toUpperCase();
-    if (!sym) continue;
-    const root = sym.replace(/\d.*$/, '');
-    if (root && root !== sym) roots.add(root); // only derivatives
-  }
-  return [...roots];
+/** F&O roots of the mocked book (was: a live /api/positions read). */
+async function fetchAvailableRoots(_request) {
+  return [HELD_ROOT];
 }
 
 /**
@@ -316,8 +295,9 @@ test.describe('Stale sessionStorage fallback behaviour', () => {
     // Fetch available roots first.
     const availableRoots = await fetchAvailableRoots(request);
 
-    // Find a root NOT in the available list (or use a fake one).
-    // We'll use COPPER which is MCX (may not always have positions).
+    // COPPER is a POPULAR (provisional) root the mocked book does not hold:
+    // it shows immediately, then the auto-select effect promotes it to the
+    // real held root (BHEL) once positions have loaded.
     const staleUnderlying = 'COPPER';
 
     // Inject stale sessionStorage BEFORE navigation. Key fixed (2026-11):
@@ -357,6 +337,9 @@ test.describe('Stale sessionStorage fallback behaviour', () => {
     // as the cache-key fix above: this test's own early-break masked that
     // later promotion from ever being observed.
     const label = trigger.locator('.rbq-select-label');
+    // The promote lands after positions + instruments settle; wait for it
+    // explicitly instead of trusting a fixed stability window.
+    await expect(label).not.toHaveText(/^COPPER/i, { timeout: 20_000 });
     let displayed = '';
     let stableCount = 0;
     const deadline = Date.now() + 20_000;
@@ -498,22 +481,8 @@ test.describe('Dimension 5b: UX — desktop viewport', () => {
 test.describe('Regression: delayed positions load never shows blank/placeholder', () => {
   test.setTimeout(35_000);
 
-  /** Same shape as fetchAvailableRoots() above — duplicated locally so
-   *  this describe block has no cross-test ordering dependency. */
   async function _fetchHeldRoots(request) {
-    const r = await request.get(`${BASE}/api/positions/`, {
-      headers: _token ? { Authorization: `Bearer ${_token}` } : {},
-    });
-    if (!r.ok()) return [];
-    const data = await r.json();
-    const roots = new Set();
-    for (const p of (data.rows || [])) {
-      const sym = String(p.tradingsymbol || p.symbol || '').toUpperCase();
-      if (!sym) continue;
-      const root = sym.replace(/\d.*$/, '');
-      if (root && root !== sym) roots.add(root);
-    }
-    return [...roots];
+    return fetchAvailableRoots(request);
   }
 
   /** Seed sessionStorage with a cached `selectedUnderlying`, delay
@@ -540,12 +509,16 @@ test.describe('Regression: delayed positions load never shows blank/placeholder'
       } catch (_) {}
     }, cachedUnderlying);
 
-    await page.route('**/api/positions*', async (route) => {
+    // Sampling is bounded by the moment the delayed positions response is actually
+    // RELEASED (not by wall-clock since navigation, which under load can run past it).
+    const gate = { released: false, firstRequestAt: 0 };
+    await page.route('**/api/positions**', async (route) => {
+      if (!gate.firstRequestAt) gate.firstRequestAt = Date.now();
       await new Promise((r) => setTimeout(r, delayMs));
-      await route.continue();
+      gate.released = true;
+      await route.fallback();
     });
 
-    const navStart = Date.now();
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
     const trigger = page.locator('#opt-und');
@@ -553,7 +526,9 @@ test.describe('Regression: delayed positions load never shows blank/placeholder'
     const label = trigger.locator('.rbq-select-label');
 
     const samples = new Set();
-    while (Date.now() - navStart < delayMs - 200) {
+    // Sample only while the positions request is genuinely still pending (100ms margin).
+    while (!gate.released || false) {
+      if (gate.firstRequestAt && Date.now() - gate.firstRequestAt > delayMs - 100) break;
       samples.add(((await label.textContent()) || '').trim().toUpperCase());
       await page.waitForTimeout(100);
     }

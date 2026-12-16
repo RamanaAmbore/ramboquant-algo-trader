@@ -93,11 +93,27 @@ import { readFileSync } from 'fs';
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const ROOT = '/Users/ramanambore/projects/ramboq/frontend/src/lib';
 
+// Deterministic instrument master: the contracts these tests used to type (NIFTY26OCTFUT,
+// CRUDEOIL26NOVFUT) expire, after which the picker has nothing to suggest.
+async function _mockInstruments(page) {
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      cycle_date: '2026-12-15', count: 2,
+      items: [
+        { s: 'NIFTY27JANFUT', e: 'NFO', t: 'FUT', ls: 75, ts: 0.05, u: 'NIFTY', x: '2027-01-26' },
+        { s: 'CRUDEOIL27JANFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: '2027-01-19' },
+      ],
+    }),
+  }));
+}
+
 async function _seedNiftyOnTicket(page) {
+  await _mockInstruments(page);
   await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const symInput = page.locator('.ssi-input').first();
   await expect(symInput).toBeVisible({ timeout: 15_000 });
-  await symInput.fill('NIFTY26OCTFUT');
+  await symInput.fill('NIFTY27JANFUT');
   const sugg = page.locator('.ssi-drop .ssi-row').first();
   await expect(sugg).toBeVisible({ timeout: 45_000 });
   await sugg.click({ force: true });
@@ -401,10 +417,11 @@ test.describe('OrderTicket submit-error toast truncation', () => {
     });
 
     await loginAsAdmin(page);
+    await _mockInstruments(page);
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('CRUDEOIL26NOVFUT');
+    await symInput.fill('CRUDEOIL27JANFUT');
     const sugg = page.locator('.ssi-drop .ssi-row').first();
     await expect(sugg).toBeVisible({ timeout: 45_000 });
     await sugg.click({ force: true });

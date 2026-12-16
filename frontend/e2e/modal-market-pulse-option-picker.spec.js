@@ -7,7 +7,7 @@
  *
  * Flow: /pulse → Manage watchlists → type NIFTY → click a SymbolSearchInput
  * result row (`.ssi-row`, 2026-10 canonical-component migration) → option
- * picker opens. Tests skip gracefully if the search returns no results.
+ * picker opens. The typeahead is awaited (cold instrument master) rather than skipped.
  *
  * Escape count (2026-10): AddToPulseModal auto-focuses its symbol input on
  * open, and SymbolSearchInput opens its own dropdown (showing a few pinned
@@ -27,7 +27,7 @@ async function openAddToPulseModal(page) {
   const manageBtn = page.locator('button[aria-label="Manage watchlists"], button.mp-add-btn').first();
   await expect(manageBtn).toBeVisible({ timeout: 10000 });
   await manageBtn.click();
-  const modal = page.locator('[role="dialog"]').first();
+  const modal = page.locator('[role="dialog"]:not([aria-hidden="true"])').first();
   await expect(modal).toBeVisible({ timeout: 5000 });
   return modal;
 }
@@ -57,29 +57,35 @@ test.describe('MarketPulse option picker modal — open/close/ESC', () => {
     await searchInput.fill('NIFTY');
     await page.waitForTimeout(1000);
 
+    // Never write to the shared dev watchlist: a non-F&O pick takes the
+    // direct-add path (POST /api/watchlist/<id>/items) — swallow and record it.
+    const adds = [];
+    await page.route(/\/api\/watchlist\/\d+\/items/, (route) => {
+      if (route.request().method() === 'POST') { adds.push(route.request().url()); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"id":1}' }); }
+      return route.continue();
+    });
+
     // Look for NIFTY in SymbolSearchInput's result rows (class="ssi-row")
     const result = page.locator('.ssi-row:has-text("NIFTY")').first();
-    if (!await result.isVisible({ timeout: 3000 }).catch(() => false)) {
-      test.skip(true, 'No NIFTY in typeahead — data unavailable or market closed');
-      return;
-    }
+    // The first search warms the instrument master (IndexedDB) — slow on a cold
+    // context; wait for it instead of skipping.
+    await expect(result).toBeVisible({ timeout: 60_000 });
     await result.click();
-    await page.waitForTimeout(500);
 
-    // If it's F&O, the option picker opens as another [role="dialog"]
-    // Either 1 (AddToPulse) or 2 (AddToPulse + option picker) dialogs present
-    const count = await page.locator('[role="dialog"]').count();
-    expect(count).toBeGreaterThanOrEqual(1);
+    // F&O underlying → the option picker opens as a dialog; anything else is
+    // added straight to the watchlist (the intercepted POST above). Either way
+    // the pick must have an observable outcome — never a silent no-op.
+    await expect.poll(async () => {
+      const dialogs = await page.locator('[role="dialog"]:not([aria-hidden="true"])').count();
+      return dialogs >= 1 || adds.length >= 1;
+    }, { timeout: 15_000 }).toBe(true);
   });
 
   test('Option picker ESC closes the top-most dialog', async ({ page }) => {
     await openAddToPulseModal(page);
 
     const searchInput = page.locator('input[placeholder*="Symbol"]').first();
-    if (!await searchInput.isVisible({ timeout: 3000 }).catch(() => false)) {
-      test.skip(true, 'Symbol input not found');
-      return;
-    }
+    await expect(searchInput).toBeVisible({ timeout: 10_000 });
     await searchInput.fill('NIFTY');
     await page.waitForTimeout(1000);
 
@@ -88,7 +94,7 @@ test.describe('MarketPulse option picker modal — open/close/ESC', () => {
     await page.waitForTimeout(300);
 
     // At most one dialog should remain after one ESC
-    const count = await page.locator('[role="dialog"]').count();
+    const count = await page.locator('[role="dialog"]:not([aria-hidden="true"])').count();
     expect(count).toBeLessThanOrEqual(1);
   });
 });

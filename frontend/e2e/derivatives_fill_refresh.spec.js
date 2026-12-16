@@ -159,6 +159,12 @@ async function _mockDerivativesEndpoints(page, state) {
     });
   });
 
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
+
   // Mutable — every POST is recorded with the qty it carried, and the
   // response echoes a breakevens value derived from qty so a UI assertion
   // could distinguish responses if needed (not relied on here; the

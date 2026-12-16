@@ -145,7 +145,7 @@ test('Pulse grid: pinned GOLDM_NEXT row shows "GOLDM.NEXT" in cell (dot format)'
     });
   });
 
-  await page.goto('/pulse', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   // Find the symbol cell that contains the rendered virtual label.
@@ -205,7 +205,7 @@ test('Pulse grid: internal row tradingsymbol remains GOLDM_NEXT (not dot form)',
     });
   });
 
-  await page.goto('/pulse', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   // Check grid row data via ag-Grid API — the raw tradingsymbol should stay as GOLDM_NEXT.

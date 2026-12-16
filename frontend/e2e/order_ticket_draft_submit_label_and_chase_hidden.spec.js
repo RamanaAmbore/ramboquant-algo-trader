@@ -63,7 +63,9 @@ const SYMBOL_PANEL_PATH = path.resolve(
 test.describe('CHASE cluster stays rendered (protected, not hidden) while Draft mode is on', () => {
   test('CHASE cluster render condition no longer excludes draft mode — only chain tab / chase-disabled', () => {
     const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
-    expect(src).toMatch(/\{#if _chaseEnabled && _activeTab !== 'chain'\}/);
+    // Chain exclusion lives on the outer `.oes-chase-row` gate (2026-11-25);
+    // the cluster itself renders on `_chaseEnabled` alone.
+    expect(src).toMatch(/\{#if _chaseEnabled\}\s*<span class="oes-chase-cluster"/);
     expect(src).not.toMatch(/\{#if _chaseEnabled && !_sharedDraftMode\}/);
   });
 
@@ -74,7 +76,7 @@ test.describe('CHASE cluster stays rendered (protected, not hidden) while Draft 
 
   test('CHASE label deselects (.on removed) and becomes non-interactive while draft is on', () => {
     const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
-    const clusterBlock = src.match(/\{#if _chaseEnabled && _activeTab !== 'chain'\}([\s\S]*?)\n        \{\/if\}/)?.[1] ?? '';
+    const clusterBlock = src.match(/\{#if _chaseEnabled\}\s*<span class="oes-chase-cluster"([\s\S]*?)\n        \{\/if\}/)?.[1] ?? '';
     expect(clusterBlock).toMatch(/class:on=\{!_sharedDraftMode\}/);
     expect(clusterBlock).toMatch(/tabindex=\{_sharedDraftMode \? -1 : 0\}/);
     expect(clusterBlock).toMatch(/aria-disabled=\{_sharedDraftMode\}/);

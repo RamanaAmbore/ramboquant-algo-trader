@@ -980,8 +980,9 @@ test.describe('Payoff chart — Model P&L double-count regression (2026-12-04 fi
     // carries extra trailing content from its nested InfoHint. Filtering
     // out any row whose text also contains "Day Model P&L" is robust to
     // both.
-    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Model P&L' }) })
-      .filter({ hasNotText: 'Day Model P&L' });
+    // Row renamed "Model P&L" -> "Adj P&L" (2026-12-15) to stop colliding
+    // with NavStrip/Pulse's day "Model P&L"; same value (today_value).
+    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Adj P&L' }) });
     await expect(modelRow).toBeVisible({ timeout: 10_000 });
     const modelText = await modelRow.locator('.ps-v').textContent();
 

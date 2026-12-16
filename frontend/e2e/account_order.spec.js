@@ -57,10 +57,12 @@ test.describe('Canonical account display order', () => {
 
   // 1. BrokerHealthBadge popup — DH6847 last
   test('BrokerHealthBadge popup: DH6847 is last', async ({ page }) => {
-    await page.goto('/dashboard', { waitUntil: 'networkidle' });
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     // Open the broker health badge popup (click the health indicator chip).
-    const badge = page.locator('.broker-health-badge, [data-testid="broker-health-badge"], .bh-chip').first();
+    const badge = page.locator('.broker-chip:visible').first();
+    // The chip only renders once the async $connStatus resolves.
+    await badge.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     const badgeVisible = await badge.isVisible().catch(() => false);
     if (!badgeVisible) {
       test.skip(true, 'BrokerHealthBadge not visible — broker not loaded');
@@ -77,26 +79,15 @@ test.describe('Canonical account display order', () => {
       return;
     }
 
-    // Collect account IDs from the popup rows.
+    // Collect account IDs from the popup's ag-Grid account column (DOM order of
+    // the rendered rows == display order; ag-Grid positions rows by row-index).
+    await page.locator('.bh-modal .ag-cell[col-id="account"]').first().waitFor({ state: 'attached', timeout: 8000 }).catch(() => {});
     const accountIds = await page.evaluate(() => {
-      // Popup rows carry the account id as text in .bh-account, .bh-row, or [data-account].
-      const selectors = [
-        '.bh-popup .bh-account',
-        '.bh-modal .bh-account',
-        '.bh-popup [data-account]',
-        '.bh-modal [data-account]',
-        '.bh-popup .bh-row',
-        '.bh-modal .bh-row',
-      ];
-      for (const sel of selectors) {
-        const els = document.querySelectorAll(sel);
-        if (els.length) {
-          return [...els].map(el => (el.getAttribute('data-account') || el.textContent || '').trim());
-        }
-      }
-      // Fallback: any element matching DH6847 / ZG0790 patterns.
-      const rows = document.querySelectorAll('.bh-popup > *, .bh-modal > *');
-      return [...rows].map(el => el.textContent?.trim() || '').filter(t => /\w{4,7}/.test(t));
+      const rows = [...document.querySelectorAll('.bh-modal .ag-row')]
+        .sort((a, b) => Number(a.getAttribute('row-index')) - Number(b.getAttribute('row-index')));
+      return rows
+        .map(r => (r.querySelector('.ag-cell[col-id="account"]')?.textContent || '').trim())
+        .filter(Boolean);
     });
 
     if (!accountIds.length) {
@@ -116,7 +107,7 @@ test.describe('Canonical account display order', () => {
 
   // 2. AccountMultiSelect dropdown: Kite first, DH6847 last
   test('AccountMultiSelect: Kite account first, DH6847 last', async ({ page }) => {
-    await page.goto('/performance', { waitUntil: 'networkidle' });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2000);
 
     // Trigger the multi-select dropdown to reveal the option list.
@@ -164,7 +155,7 @@ test.describe('Canonical account display order', () => {
 
   // 3. PerformancePage: first account row is a Kite account
   test('PerformancePage: first account row is a Kite account', async ({ page }) => {
-    await page.goto('/performance', { waitUntil: 'networkidle' });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
 
     // Account cells in the ag-Grid on /performance use .ag-col-acct.
@@ -239,45 +230,40 @@ test.describe('Canonical account display order', () => {
     }
 
     // Collect option texts in DOM order (must match canonical display order).
-    const optionTexts = await page.evaluate(() => {
+    // Polled: the dropdown re-derives when the order map lands / accounts
+    // arrive, which can trail the first paint under load.
+    const readOptions = async () => (await page.evaluate(() => {
       const items = document.querySelectorAll('.rbq-multi-option, .rbq-option, [data-option]');
       return [...items].map(el => el.textContent?.trim() || '');
-    });
+    })).filter(Boolean);
 
-    const nonEmpty = optionTexts.filter(Boolean);
+    let nonEmpty = await readOptions();
     if (nonEmpty.length < 2) {
       test.skip(true, 'Too few option items in derivatives dropdown to assert ordering');
       return;
     }
 
-    const first = nonEmpty[0];
-    const last  = nonEmpty.at(-1);
-
-    // Assert first entry is a Kite account (canonical order: Kite before Dhan).
-    expect(
-      isKiteAccount(first),
-      `Expected first derivatives account option to be a Kite account (Z…), got "${first}"`
-    ).toBe(true);
-
-    // DH6847 (display_order=999) must be last IF it appears in the dropdown.
+    // Assert first entry is a Kite account (canonical order: Kite before Dhan)
+    // and DH6847 (display_order=999) is last IF it appears in the dropdown.
     // When there are no Dhan positions and /api/accounts/ is 401 on dev,
-    // DH6847 won't appear — skip rather than hard-fail.
-    if (nonEmpty.includes('DH6847')) {
-      expect(
-        last,
-        `DH6847 is in the dropdown but is not last — got "${last}"`
-      ).toBe('DH6847');
-    } else {
-      // DH6847 not visible in this environment's book — verify account-order
-      // is still respected for the accounts that are present (first is Kite).
-      // This is valid: the sort is correct; DH6847 just has no data here.
-      test.info().annotations.push({ type: 'info', description: 'DH6847 not in dropdown (no Dhan positions + /accounts/ 401) — Kite-first assertion still validates sort order' });
-    }
+    // DH6847 won't appear — the Kite-first assertion still validates the sort.
+    await expect.poll(async () => {
+      nonEmpty = await readOptions();
+      const first = nonEmpty[0];
+      const last = nonEmpty.at(-1);
+      return {
+        kiteFirst: isKiteAccount(first),
+        dh6847Last: !nonEmpty.includes('DH6847') || last === 'DH6847',
+      };
+    }, {
+      timeout: 15_000,
+      message: () => `derivatives account options out of canonical order: ${JSON.stringify(nonEmpty)}`,
+    }).toEqual({ kiteFirst: true, dh6847Last: true });
   });
 
   // 4. After PATCH display_order for DH6847, the order map reflects the change
   test('PATCH display_order updates order map without reload', async ({ page }) => {
-    await page.goto('/dashboard', { waitUntil: 'networkidle' });
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     // Fetch the current order map — DH6847 should be at 999.
     const mapBefore = await fetchOrderMap(page);

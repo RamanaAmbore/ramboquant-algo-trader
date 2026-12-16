@@ -122,6 +122,12 @@ async function mockCommonEndpoints(page) {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
 
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
+
   // Dynamic strategy-analytics handler — reads the real request body's
   // `as_of_days` and returns a different flat curve per value, so a
   // passing test proves the real as_of_days value reached the backend
@@ -469,6 +475,12 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
     });
     await page.route('**/api/watchlist**', (route) => {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
+    });
+
+    // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+    // started on the shared dev backend flips it into SIM mode (mock book ignored).
+    await page.route('**/api/simulator/status**', (route) => {
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
     });
 
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30_000 });

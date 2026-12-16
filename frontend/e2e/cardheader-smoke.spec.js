@@ -194,26 +194,24 @@ test.describe('CardHeader — unified card header component', () => {
     }
   });
 
-  test('6. /automation/templates — Template header with filter chips', async ({ page }) => {
-    await page.goto('/automation/templates');
-
-    try {
-      await page.waitForSelector('.card-header', { timeout: 8000 });
-    } catch (e) {
-      test.skip();
-    }
+  // Test 6 used to cover /automation/templates, a route removed with the
+  // Bracket/Template/GTT system (2026-11). /automation (the agents list) is
+  // its replacement and carries the same filter-chip card header.
+  test('6. /automation — Agents header with filter chips', async ({ page }) => {
+    await page.goto('/automation');
+    await page.waitForSelector('.card-header', { timeout: 15000 });
 
     const headers = await page.locator('.card-header').all();
-    if (headers.length === 0) test.skip();
+    expect(headers.length).toBeGreaterThan(0);
 
-    // Verify CardHeader structure: left zone, middle zone, right zone
-    const chLeft = await page.locator('.ch-left').first();
-    const chRight = await page.locator('.ch-right').first();
+    // Verify CardHeader structure: left zone and right zone
+    const chLeft = page.locator('.ch-left').first();
+    const chRight = page.locator('.ch-right').first();
 
     await expect(chLeft).toBeVisible();
     await expect(chRight).toBeVisible();
 
-    console.log('[PASS] /automation/templates: header structure verified');
+    console.log('[PASS] /automation: header structure verified');
   });
 
   test('7. /automation/activity — Activity header with toggle', async ({ page }) => {
@@ -336,7 +334,9 @@ test.describe('CardHeader — unified card header component', () => {
     const chRight = firstHeader.locator('.ch-right');
 
     await expect(chLeft).toBeVisible();
-    await expect(chMiddle).toBeVisible();
+    // ch-middle is an empty flex spacer on headers with no middle content (0 width,
+    // so Playwright reports it hidden) — assert it is attached, not visible.
+    await expect(chMiddle).toBeAttached();
     await expect(chRight).toBeVisible();
 
     // Verify ch-middle has flex: 1 1 0 (spacer behavior)

@@ -82,11 +82,14 @@ test.describe('consoleDispatch.js — Console CLI basket submit threads the reso
 });
 
 test.describe('derivatives +page.svelte — standalone basket path reads the real navbar mode', () => {
-  test('placeBasket only attempts live when $executionMode itself says live', () => {
+  test('the dead local placeBasket() (which ignored the navbar mode) stays deleted; real submit threads the mode', () => {
     const src = readFileSync(DERIV_PAGE_PATH, 'utf8');
-    const fn = src.match(/async function placeBasket\(\) \{[\s\S]*?\n  \}\n/)?.[0] ?? '';
-    expect(fn).toContain('$executionMode');
-    expect(fn).toContain("navbarMode === 'live'");
+    // Removed 2026-11-27: a local placeBasket() with zero callers and a
+    // contracts-vs-lots bug. Real submission goes through SymbolPanel.
+    expect(src).not.toMatch(/async function placeBasket\(/);
+    const panel = readFileSync(
+      new URL('../src/lib/SymbolPanel.svelte', import.meta.url).pathname, 'utf8');
+    expect(panel).toMatch(/await placeBasket\(groups, basketMode2\)/);
   });
 
   test('executionMode store is imported', () => {

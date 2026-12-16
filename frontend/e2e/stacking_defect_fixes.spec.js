@@ -279,9 +279,29 @@ test.describe('Static source checks — Select.svelte / SymbolSearchInput.svelte
 // Functional — mode dropdown: single render + Escape coordinator in situ
 // ─────────────────────────────────────────────────────────────────────────
 
+/** Deterministic dev-branch mode payload. The mode chip only renders once
+ *  GET /execution/mode returns allowed_modes, and an unknown/prod branch
+ *  fails closed to NO selectable modes — with the live dev API proxied
+ *  under load that fetch can be slow/rate-limited, leaving the chip absent. */
+async function mockModeApi(page) {
+  await page.route('**/api/charts/paper-status', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ enabled: false, open_order_count: 0, branch: 'dev' }),
+  }));
+  await page.route('**/api/admin/execution/mode', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      mode: 'paper', branch: 'dev',
+      allowed_modes: ['paper', 'sim', 'shadow', 'replay'],
+      halt_live_trading: false, can_toggle_live_lock: false, session: null,
+    }),
+  }));
+}
+
 test.describe('Functional — mode dropdown duplicate + Escape (real browser)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockModeApi(page);
   });
 
   for (const vp of [
@@ -425,6 +445,7 @@ test.describe('Static source checks — AgentToast + AgentFireModal tier fix', (
 test.describe('Functional — ShortcutCheatsheet Escape coordination', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockModeApi(page);
   });
 
   test('`?` opens the cheatsheet; Escape still closes it (regression after layerStack migration)', async ({ page }) => {
@@ -573,6 +594,7 @@ test.describe('Static source checks — DefaultSizeButton migrated onto layerSta
 test.describe('Functional — Wave B: full-screen card Escape double-close scenarios', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockModeApi(page);
   });
 
   test('full-screen Chart card + order modal: Escape closes only the topmost, one press at a time', async ({ page }) => {
@@ -710,6 +732,7 @@ test.describe('Functional — Wave B: full-screen card Escape double-close scena
 test.describe('Functional — SymbolPanel scroll-lock restore + click-outside-to-close', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockModeApi(page);
   });
 
   test('closing the order modal restores a PRIOR body-overflow lock instead of wiping it', async ({ page }) => {
@@ -909,6 +932,7 @@ test.describe('Static source checks — BrokerHealthBadge + mobile drawer migrat
 test.describe('Functional — full-screen card backdrop no longer occludes the navbar/page-header (real browser)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockModeApi(page);
   });
 
   /**
@@ -1015,6 +1039,7 @@ test.describe('Functional — full-screen card backdrop no longer occludes the n
 test.describe('Functional — Escape priority inversions exposed by the backdrop fix (real browser)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockModeApi(page);
   });
 
   test('broker-chip auth modal opened over a fullscreen card: one Escape closes only the modal', async ({ page }) => {
@@ -1027,7 +1052,8 @@ test.describe('Functional — Escape priority inversions exposed by the backdrop
     await expect(fsCard).toBeVisible({ timeout: 5_000 });
 
     const brokerChip = page.locator('.broker-chip:visible').first();
-    await expect(brokerChip, 'broker chip must be visible and clickable over the fullscreen card').toBeVisible({ timeout: 10_000 });
+    // The chip renders only once /api/accounts + broker health have landed (slow on the shared dev stack).
+    await expect(brokerChip, 'broker chip must be visible and clickable over the fullscreen card').toBeVisible({ timeout: 60_000 });
     await brokerChip.click();
     const bhModal = page.locator('.bh-modal');
     await expect(bhModal, 'broker health modal should open').toBeVisible({ timeout: 5_000 });
@@ -1083,6 +1109,7 @@ test.describe('Functional — Escape priority inversions exposed by the backdrop
 test.describe('Functional — InfoHint popup z-index outranks NavBreakdown (real browser)', () => {
   test('open InfoHint popout computed z-index exceeds an open NavBreakdown panel', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockModeApi(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' }).catch(() => {});
     await page.waitForTimeout(1500);
 

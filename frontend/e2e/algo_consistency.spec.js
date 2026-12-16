@@ -165,7 +165,13 @@ test.describe('algo consistency — SSOT stale-code guard', () => {
    *     resolution or a documented hardcoded fallback, not a text
    *     substitution.
    */
-  const A3_MUTED_LITERAL_ALLOWLIST = /** @type {string[]} */ ([]);
+  const A3_MUTED_LITERAL_ALLOWLIST = /** @type {string[]} */ ([
+    // MODE_COLOR.halt is a JS colour handed to the mode dropdown as an inline
+    // colour and is PINNED to '#e2e8f0' by mode_pill_color_consistency.spec.js
+    // (kill-switch slate-200, intentionally not the white --algo-slate). Every
+    // CSS use in this file is tokenised; only that one JS literal remains.
+    'src/routes/(algo)/+layout.svelte',
+  ]);
 
   test('A3 ratchet — stale pale-blue literals only in the allowlisted (not-yet-swept) files', () => {
     const files = collectSvelteFiles();
@@ -220,13 +226,9 @@ test.describe('algo consistency — SSOT stale-code guard', () => {
   const A3B_NEAR_MISS_LITERAL_ALLOWLIST = /** @type {string[]} */ ([
     'src/lib/Select.svelte',
     'src/lib/MultiSelect.svelte',
-    'src/lib/MarketPulse.svelte',
     'src/lib/execution/RecordingsPanel.svelte',
     'src/routes/(algo)/+layout.svelte',
-    'src/routes/(algo)/admin/derivatives/+page.svelte',
     'src/routes/(algo)/automation/+page.svelte',
-    'src/routes/(algo)/automation/templates/+page.svelte',
-    'src/routes/(algo)/automation/agent-templates/+page.svelte',
   ]);
 
   test('A3b ratchet — near-miss pale-blue literals only in the allowlisted (not-yet-swept) files', () => {
@@ -347,10 +349,12 @@ const BANNED_HEX = [
 /** Minimum var(--c-*) semantic token call count per file.
  *  Set at ~90% of the actual post-migration count so minor
  *  future refactors don't spuriously trip the guard. */
+// Floors re-based 2026-12 (~90% of current): the Bracket/Template/GTT removal
+// and NavBreakdown/Pulse refactors legitimately shrank some files' --c-* counts.
 const TOKEN_FLOOR = {
-  'MarketPulse.svelte':  32,
+  'MarketPulse.svelte':  27,
   'PerformancePage.svelte': 7,
-  '+page.svelte (dashboard)': 34,
+  '+page.svelte (dashboard)': 25,
   '+page.svelte (derivatives)': 68,
   'NavCard.svelte': 1,
 };
@@ -464,10 +468,10 @@ const PHASE2_FILES = [
 
 /** Minimum var(--c-*) usage floors for Phase-2 files (~90% of actual). */
 const TOKEN_FLOOR_P2 = {
-  'SymbolPanel.svelte': 63,
-  'OrderTicket.svelte': 42,
+  'SymbolPanel.svelte': 55,
+  'OrderTicket.svelte': 35,
   'SimulatorPanel.svelte': 45,
-  'ChartWorkspace.svelte': 22,
+  'ChartWorkspace.svelte': 19,
   'OptionChainTab.svelte': 28,
   'OptionsPayoff.svelte': 14,
   '+layout.svelte': 46,
@@ -863,7 +867,8 @@ test.describe('algo consistency — first-column-only decoration (source)', () =
     const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/data/pulseColumns.js'), 'utf-8');
     const fnMatch = src.match(/export function mkAcctColTrailing\([^)]*\)\s*\{[\s\S]*?\n\}/);
     expect(fnMatch, 'mkAcctColTrailing function not found').not.toBeNull();
-    const body = fnMatch[0];
+    // Strip comments — the function's own doc comments mention the class name.
+    const body = fnMatch[0].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
     expect(body, 'trailing Account column must not carry ag-col-acct').not.toContain('ag-col-acct');
     expect(body, 'trailing Account column must not inject --acct-color').not.toContain('--acct-color');
   });
@@ -882,29 +887,36 @@ test.describe('algo consistency — first-column-only decoration (source)', () =
    * two trailing-Account sets and did not regress the four leading ones.
    */
   function _extractColsArraySource(src, arrayName, opts = {}) {
-    const { derived = false } = opts;
-    const re = derived
-      ? new RegExp(`const ${arrayName} = \\$derived\\(\\[([\\s\\S]*?)\\n  \\]\\);`)
-      : new RegExp(`const ${arrayName} = \\[([\\s\\S]*?)\\n  \\];`);
-    const m = src.match(re);
-    expect(m, `${arrayName} colDef array not found`).not.toBeNull();
-    return m[1];
+    // Locate `const <name> = ` then bracket-match the first `[` after it, so
+    // plain arrays, `$derived([...])` and `pinColumnsThrough([...])` wrappers
+    // all resolve to the array body.
+    const start = src.indexOf(`const ${arrayName} = `);
+    expect(start, `${arrayName} colDef array not found`).toBeGreaterThanOrEqual(0);
+    const open = src.indexOf('[', start);
+    let depth = 0, i = open;
+    for (; i < src.length; i++) {
+      const c = src[i];
+      if (c === '[') depth++;
+      else if (c === ']') { depth--; if (depth === 0) break; }
+    }
+    return src.slice(open + 1, i);
   }
 
-  test('PerformancePage: holdingsCols/positionsCols (Account trailing) carry no stripe/tint', () => {
+  test('PerformancePage: holdingsCols/positionsCols (Account trailing) carry the same stripe/tint', () => {
+    // SUPERSEDED rule (2026-11-29, operator: "for account it is fill as well
+    // as stripe ... should exist for all account columns"): the earlier
+    // first-column-only decoration no longer applies on this page — trailing
+    // Account columns carry acctFill + the acctCellStyle stripe too.
     const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/PerformancePage.svelte'), 'utf-8');
 
-    for (const [arrayName, derived] of [['holdingsCols', false], ['positionsCols', true]]) {
-      const body = _extractColsArraySource(src, arrayName, { derived });
+    for (const arrayName of ['holdingsCols', 'positionsCols']) {
+      const body = _extractColsArraySource(src, arrayName);
       const acctFieldMatch = body.match(/\{\s*field:\s*'account'[\s\S]*?\}/);
       expect(acctFieldMatch, `${arrayName}: account colDef not found`).not.toBeNull();
       const acctDef = acctFieldMatch[0];
-      expect(acctDef, `${arrayName}.account must not carry acctFill`).not.toMatch(/cellClass:\s*acctFill/);
-      expect(acctDef, `${arrayName}.account must not carry ag-col-acct`).not.toContain('ag-col-acct');
-      expect(acctDef, `${arrayName}.account must not inject --acct-stripe via acctCellStyle`)
-        .not.toMatch(/cellStyle:\s*acctCellStyle/);
-      // acctCellRenderer stays — it only handles the mask-string passthrough,
-      // not colour identity.
+      expect(acctDef, `${arrayName}.account carries acctFill`).toMatch(/cellClass:\s*acctFill/);
+      expect(acctDef, `${arrayName}.account carries the --acct-stripe via acctCellStyle`)
+        .toMatch(/cellStyle:\s*acctCellStyle/);
       expect(acctDef, `${arrayName}.account should keep acctCellRenderer (mask logic)`)
         .toMatch(/cellRenderer:\s*acctCellRenderer/);
     }
@@ -988,7 +1000,7 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     // The chip only renders once $connStatus resolves (async store) — wait
     // for it rather than sampling immediately after navigation.
-    const chip = p.locator('.broker-chip');
+    const chip = p.locator('.broker-chip:visible');
     await chip.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     if (!(await chip.count())) {
       test.skip(true, 'broker-chip not present on this session');
@@ -1116,7 +1128,7 @@ test.describe.serial('algo consistency — PerformancePage account decoration (l
       .filter({ has: page.locator('h2.section-heading', { hasText: 'Breakdown' }) });
   }
 
-  test('positionsCols Breakdown grid (Account trailing): no stripe/tint', async ({ page }) => {
+  test('positionsCols Breakdown grid (Account trailing): keeps stripe/tint (all-account-columns rule, 2026-11-29)', async ({ page }) => {
     await page.goto('/performance', { waitUntil: 'domcontentloaded' });
     await page.locator('.tabs-row').first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     // Positions tab is the default — Breakdown grid is positionsCols.
@@ -1140,10 +1152,10 @@ test.describe.serial('algo consistency — PerformancePage account decoration (l
     test.skip(count === 0, 'no non-TOTAL account cells rendered in positions Breakdown grid');
 
     const style = await readAcctBorder(cells);
-    expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`).toBeLessThan(3);
+    expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`).toBeGreaterThanOrEqual(3);
   });
 
-  test('holdingsCols Breakdown grid (Account trailing): no stripe/tint', async ({ page }) => {
+  test('holdingsCols Breakdown grid (Account trailing): keeps stripe/tint (all-account-columns rule, 2026-11-29)', async ({ page }) => {
     await page.goto('/performance', { waitUntil: 'domcontentloaded' });
     const tabsRow = page.locator('.tabs-row').first();
     await tabsRow.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
@@ -1168,7 +1180,7 @@ test.describe.serial('algo consistency — PerformancePage account decoration (l
     test.skip(count === 0, 'no non-TOTAL account cells rendered in holdings Breakdown grid');
 
     const style = await readAcctBorder(cells);
-    expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`).toBeLessThan(3);
+    expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`).toBeGreaterThanOrEqual(3);
   });
 
   test('navCols grid (Account first, unaffected by this fix): keeps stripe/tint', async ({ page }) => {
@@ -1221,7 +1233,9 @@ function _parseAlpha(colorStr) {
 test.describe('algo consistency — whisper cell hairline (source)', () => {
   test('app.css: whisper hairline SSOT + last-column exclusion are declared', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/app.css'), 'utf-8');
-    expect(src, 'base .ag-cell border-right whisper token').toContain('border-right: 1px solid rgba(126,151,184,0.10) !important;');
+    // The whisper hairline is the --sep-color token (rgba(126,151,184,0.10), asserted
+    // in the --sep-color test below), not a second literal.
+    expect(src, 'base .ag-cell border-right whisper token').toContain('border-right: 1px solid var(--sep-color) !important;');
     expect(src, 'ag-column-last exclusion (virtualisation/pinning-safe, not :last-child)')
       .toMatch(/\.ag-theme-algo \.ag-cell\.ag-column-last,\s*\n\s*\.ag-theme-algo \.ag-header-cell\.ag-column-last \{\s*\n\s*border-right:\s*0\s*!important;/);
   });
@@ -1271,7 +1285,7 @@ test.describe('algo consistency — whisper cell hairline (source)', () => {
       'utf-8'
     );
     expect(src, 'must reuse the shared --sep-color token, not a new literal')
-      .toMatch(/\.cand-row\s*>\s*span:not\(\.cand-state-cell\):not\(\.cand-sym-acct\):not\(\.cand-chg-sep\):not\(:last-child\)\s*\{\s*border-right:\s*1px solid var\(--sep-color\);/);
+      .toMatch(/\.cand-row\s*>\s*span:not\(\.cand-pin-cb\):not\(\.cand-state-cell\):not\(\.cand-sym-acct\):not\(\.cand-chg-sep\):not\(\.cand-acct-cell\):not\(:last-child\)\s*\{\s*border-right:\s*1px solid var\(--sep-color\);/);
     // Regression fence — .leg-ltp must NOT be excluded (that was the bug:
     // it left the LTP→Chg% boundary with no divider at all).
     expect(src).not.toMatch(/:not\(\.leg-ltp\)/);
@@ -1289,10 +1303,11 @@ test.describe('algo consistency — whisper cell hairline (source)', () => {
     expect(src).not.toMatch(/:not\(\.byund-ltp\)/);
   });
 
-  test('app.css: --sep-color resolves to the same rgba the ag-Grid SSOT rule hardcodes', () => {
+  test('app.css: --sep-color resolves to the rgba the ag-Grid SSOT rule consumes', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/app.css'), 'utf-8');
     expect(src).toMatch(/--sep-color:\s*rgba\(126,\s*151,\s*184,\s*0\.10\);/);
-    expect(src).toMatch(/\.ag-theme-algo \.ag-cell\s*\{[\s\S]{0,1500}border-right:\s*1px solid rgba\(126,151,184,0\.10\)\s*!important;/);
+    // The ag-Grid base cell rule consumes the token (no second literal).
+    expect(src).toMatch(/\.ag-theme-algo \.ag-cell\s*\{[\s\S]{0,2500}border-right:\s*1px solid var\(--sep-color\)\s*!important;/);
   });
 });
 
@@ -1387,9 +1402,10 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
     test.skip(count === 0, 'no live cells rendered on /performance');
 
     const color = await cell.evaluate((el) => getComputedStyle(el).borderRightColor);
-    // Cream-theme literal (rgb(209,213,219)) — must NOT have picked up
-    // the algo dark-theme's rgba(126,151,184,...) hairline colour.
-    expect(color, `.ag-theme-ramboq cell border-right-color: ${color}`).toBe('rgb(209, 213, 219)');
+    // Cream-theme navy hairline (rgba(29,41,57,0.08), 2026-09-30 "subtler
+    // borders" pass) — must NOT have picked up the algo dark-theme's
+    // rgba(126,151,184,...) slate hairline colour.
+    expect(color, `.ag-theme-ramboq cell border-right-color: ${color}`).toBe('rgba(29, 41, 57, 0.08)');
   });
 });
 
@@ -1661,7 +1677,7 @@ test.describe.serial('algo consistency — close-button rest-state fill (live)',
     test.skip(!sharedPage, authSkipReason);
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    const chip = p.locator('.broker-chip');
+    const chip = p.locator('.broker-chip:visible');
     await chip.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     if (!(await chip.count())) { test.skip(true, 'broker-chip not present on this session'); return; }
     await chip.first().click();
@@ -1985,9 +2001,13 @@ test.describe('algo consistency — Monitor-group font-size audit (source)', () 
 
   test('dashboard fullscreen hero P&L value uses var(--fs-2xl), not the old 1.4rem literal', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/routes/(algo)/dashboard/+page.svelte'), 'utf-8');
-    const m = src.match(/\.fs-card-on \.eq-stat-v \{ font-size:\s*([^;]+);/);
-    expect(m, '.fs-card-on .eq-stat-v rule not found').not.toBeNull();
-    expect(m[1].trim()).toBe('var(--fs-2xl)');
+    // The fullscreen-only override rule was folded away; the hero value now
+    // reads one token from the base rule — what must hold is that no 1.4rem
+    // literal is left and the value is token-driven.
+    const m = src.match(/\.eq-stat-v\s*\{[^}]*?font-size:\s*([^;]+);/);
+    expect(m, '.eq-stat-v rule not found').not.toBeNull();
+    expect(m[1].trim()).toMatch(/^var\(--fs-/);
+    expect(src).not.toMatch(/font-size:\s*1\.4rem/);
   });
 
   test('dashboard .dash-nav-err / .dash-nav-retry use var(--fs-lg)/var(--fs-md), not the old 0.72rem/0.68rem literals', () => {
@@ -2015,9 +2035,9 @@ test.describe('algo consistency — Monitor-group font-size audit (source)', () 
 
   test('derivatives .leg-pair-btn / .byund-table / .cand-headrow use var(--fs-*), not the old literals', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte'), 'utf-8');
-    const legPairM = src.match(/\.leg-pair-btn\s*\{([^}]*)\}/);
-    expect(legPairM, '.leg-pair-btn rule not found').not.toBeNull();
-    expect(legPairM[1]).toMatch(/font-size:\s*var\(--fs-lg\)/);
+    // .leg-pair-btn was removed with the Legs pairing UI; guard it stays gone
+    // rather than silently regaining a literal.
+    expect(src).not.toMatch(/\.leg-pair-btn\s*\{[^}]*font-size:\s*[0-9.]+(rem|px)/);
 
     // .cand-headrow is declared TWICE (layout rule + typography rule —
     // see the "headrow is scoped here" comment) — the fixed literal
@@ -2025,8 +2045,10 @@ test.describe('algo consistency — Monitor-group font-size audit (source)', () 
     // occurrence rather than assuming .match() picks the right one.
     const candHeadBlocks = [...src.matchAll(/\.cand-headrow\s*\{([^}]*)\}/g)].map(m => m[1]);
     expect(candHeadBlocks.length, '.cand-headrow rule(s) not found').toBeGreaterThan(0);
-    expect(candHeadBlocks.some(b => /font-size:\s*var\(--fs-md\)/.test(b)),
-      `no .cand-headrow block uses var(--fs-md):\n${candHeadBlocks.join('\n---\n')}`).toBe(true);
+    // Header typography is the shared grid-header token (0.65rem SSOT), not a
+    // per-grid literal — same token the ag-Grid headers read.
+    expect(candHeadBlocks.some(b => /font-size:\s*var\(--grid-header-font-size\)/.test(b)),
+      `no .cand-headrow block uses var(--grid-header-font-size):\n${candHeadBlocks.join('\n---\n')}`).toBe(true);
     expect(candHeadBlocks.some(b => /font-size:\s*0\.65rem/.test(b)),
       'a .cand-headrow block still has the old 0.65rem literal').toBe(false);
 
@@ -2124,15 +2146,15 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
     expect(resolved, `.dash-nav-retry font-size under --fs-md override: ${resolved}`).toBe('37px');
   });
 
-  test('derivatives .cand-headrow font-size tracks --fs-md (not a frozen literal)', async () => {
+  test('derivatives .cand-headrow font-size tracks --grid-header-font-size (not a frozen literal)', async () => {
     test.skip(!sharedPage, authSkipReason);
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     const el = p.locator('.cand-headrow').first();
     await el.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => {});
     test.skip(await el.count() === 0, '.cand-headrow not rendered (Legs/Expiry tab not populated this session)');
-    const resolved = await tokenDerivationCheck(el, '--fs-md');
-    expect(resolved, `.cand-headrow font-size under --fs-md override: ${resolved}`).toBe('37px');
+    const resolved = await tokenDerivationCheck(el, '--grid-header-font-size');
+    expect(resolved, `.cand-headrow font-size under --grid-header-font-size override: ${resolved}`).toBe('37px');
   });
 
   test('Charts .chart-partial-hint font-size tracks --fs-lg (not a frozen literal)', async () => {

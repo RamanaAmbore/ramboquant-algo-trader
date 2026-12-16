@@ -50,11 +50,12 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import path from 'path';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || process.env.BASE_URL || 'http://localhost:5174';
+const BASE = '';
 
 /**
  * Parse aggCompact()-formatted money text (see format.js) back to a plain
@@ -136,7 +137,7 @@ test.describe('§2/§5 static regression guards', () => {
     const fnIdx = content.indexOf('async function loadStrategy(');
     expect(fnIdx, 'loadStrategy function must exist').toBeGreaterThan(-1);
     const stampIdx  = content.indexOf('_stratLastFetchAt = Date.now();', fnIdx);
-    const awaitIdx  = content.indexOf('const resp    = await fetchStrategyAnalytics(cleanLegs, {});', fnIdx);
+    const awaitIdx  = content.indexOf('const resp    = await fetchStrategyAnalytics(cleanLegs, { as_of_days: _asOfDays });', fnIdx);
     expect(stampIdx, '_stratLastFetchAt stamp must exist inside loadStrategy').toBeGreaterThan(-1);
     expect(awaitIdx, 'fetchStrategyAnalytics await must exist inside loadStrategy').toBeGreaterThan(-1);
     // Old (buggy): stamped AFTER the await resolved — only
@@ -184,7 +185,10 @@ test.describe('§2/§5 static regression guards', () => {
     // The three totals must reference _legsTotalsBase, not the
     // search-filtered displayedCandidates.
     const legsDayIdx = content.indexOf('const _legsDayPnlTotal = $derived.by');
-    const legsExpIdx = content.indexOf('const _legsExpPnlTotal = $derived.by');
+    // The Exp total delegates to _sumEnabledLegsExpPnl (the one filter+sum
+    // helper), which itself reads _legsTotalsBase.
+    expect(content).toMatch(/const _legsExpPnlTotal = \$derived\.by\(\(\) => _sumEnabledLegsExpPnl\(_legExpPnlLive\)\)/);
+    const legsExpIdx = content.indexOf('function _sumEnabledLegsExpPnl(');
     const offsetIdx  = content.indexOf('const _expiryPnlOffset = $derived.by');
     for (const idx of [legsDayIdx, legsExpIdx, offsetIdx]) {
       expect(idx).toBeGreaterThan(-1);
@@ -197,7 +201,7 @@ test.describe('§2/§5 static regression guards', () => {
     const content = readFileSync(DERIV_FILE, 'utf8');
     const fnIdx = content.indexOf('function _rowEvFor(');
     expect(fnIdx, '_rowEvFor function must exist').toBeGreaterThan(-1);
-    const body = content.slice(fnIdx, fnIdx + 600);
+    const body = content.slice(fnIdx, fnIdx + 1600);
     // Old (buggy) pattern: no _strategyStale check — during the one-frame
     // window between selectedUnderlying changing and loadStrategy landing,
     // the PREVIOUS root's _mergedEv briefly displayed on the NEW root's row.
@@ -218,7 +222,7 @@ test.describe('§2/§5 static regression guards', () => {
       /\{@const _totalPnl = _selectedCands\.reduce\(\(s, c\) => s \+ Number\(c\.pnl \?\? 0\), 0\)\}/,
     );
     expect(content).toMatch(
-      /\{@const _totalPnl = _legsTotalsBase\.filter\(c => _isLegEnabled\(c\)\)\.reduce\(\(s, c\) => s \+ Number\(c\.pnl \?\? 0\), 0\)\}/,
+      /\{@const _totalPnl = legPnlTotal\(_legsTotalsBase\.filter\(c => _isLegEnabled\(c\)\)\)\}/,
     );
   });
 
@@ -230,7 +234,7 @@ test.describe('§2/§5 static regression guards', () => {
     // positionsDerivedStore.total.extrinsic anymore.
     const byundTotalIdx = content.indexOf("byund-row byund-row-total");
     expect(byundTotalIdx, 'Snapshot TOTAL row must exist').toBeGreaterThan(-1);
-    const totalRowBody = content.slice(byundTotalIdx, byundTotalIdx + 1200);
+    const totalRowBody = content.slice(byundTotalIdx, byundTotalIdx + 6000);
     expect(totalRowBody).not.toMatch(/positionsDerivedStore\.total\.extrinsic/);
     expect(totalRowBody).toMatch(/_snapshotTotalExtrinsic/);
   });
@@ -282,23 +286,35 @@ let _sharedJwt = null;
 test.describe('Zero-flash / account-filter consistency / legs-search decoupling (§2, item-4, item-7)', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test.beforeAll(async ({ browser }) => {
-    const page = await browser.newPage();
-    try {
-      const result = await loginAsAdmin(page);
-      _sharedJwt = result.token;
-    } catch (e) {
-      _sharedJwt = null;
-    } finally {
-      await page.close();
-    }
-  });
-
+  // Deterministic book: two accounts (so an account filter can really narrow), NIFTY with 2+ legs
+  // (so the Legs search can really narrow), and a non-zero Day P&L baseline (via
+  // prev_settlement_pnl) so the zero-flash test has a prior value to flash away from.
   async function seedToken(page) {
-    if (!_sharedJwt) return;
-    await page.context().addInitScript((t) => {
-      sessionStorage.setItem('ramboq_token', t);
-    }, _sharedJwt);
+    await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    const rich = (o) => optionRow({ ...o, extra: { prev_settlement_pnl: 100, baseline_stale: false, ...(o.extra || {}) } });
+    // Resolved NIFTY spot (25200): without it the Exp P&L cells settle late and a "before"
+    // read taken while the spot is still unresolved would differ from a later "after" read.
+    await page.route('**/api/quote/batch', async (route) => {
+      let keys = [];
+      try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+      const items = keys.map((k) => {
+        const [exchange, tradingsymbol] = String(k).split(':');
+        return { exchange, tradingsymbol, ltp: 25200, close: 25000 };
+      });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+    });
+    await mockDerivativesApi(page, {
+      rows: [
+        rich({ symbol: 'NIFTY26DEC25000CE', account: 'ZG0790', qty: -2, avgCost: 150, ltp: 120 }),
+        rich({ symbol: 'NIFTY26DEC24000PE', account: 'ZG0790', qty: -1, avgCost: 90, ltp: 60 }),
+        rich({ symbol: 'NIFTY26DEC25000CE', account: 'ZJ6294', qty: -1, avgCost: 150, ltp: 120 }),
+      ],
+      items: [
+        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+        { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 24000 },
+      ],
+    });
   }
 
   function getPSlot1(page) {
@@ -313,7 +329,6 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
   }
 
   test('1. Zero-flash: remounting PositionStrip (route leaving/re-entering the (algo) layout) does not flash P∆ to 0 when a prior value exists', async ({ page }) => {
-    test.skip(!_sharedJwt, 'Server unreachable — skipping browser test');
     await seedToken(page);
 
     // 'load' rather than 'networkidle' — /pulse holds an open SSE
@@ -339,7 +354,7 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
       if (before !== 0) break;
       await page.waitForTimeout(200);
     }
-    test.skip(before === 0, 'P∆ baseline is 0 for this account — no prior value to flash away from');
+    expect(before, 'mocked book must give a non-zero P∆ baseline').not.toBe(0);
 
     // Force a full navigation (not client-side routing) so PositionStrip
     // actually unmounts + remounts — this is the exact scenario the
@@ -361,7 +376,8 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
     const deadline = Date.now() + 2000;
     while (Date.now() < deadline) {
       const txt = (await slot1.textContent().catch(() => null))?.trim();
-      if (txt != null && parseAggMoney(txt) === 0) { sawZeroFlash = true; break; }
+      // A real numeric zero is the flash; a transient "—" (null, pre-hydration) is not.
+      if (txt != null && txt !== '—' && parseAggMoney(txt) === 0) { sawZeroFlash = true; break; }
       await page.waitForTimeout(50);
     }
     expect(sawZeroFlash).toBe(false);
@@ -372,11 +388,10 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
   });
 
   test('2. Snapshot filter consistency: TOTAL row equals the sum of VISIBLE (account-filtered) rows', async ({ page }) => {
-    test.skip(!_sharedJwt, 'Server unreachable — skipping browser test');
     await seedToken(page);
 
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
-    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
+    await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, { waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
     await page.waitForTimeout(500);
 
     // Reading TOTAL == sum(rows) with NO filter applied doesn't discriminate
@@ -392,21 +407,14 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
     await acctTrigger.click();
     const acctOptions = page.locator('.rbq-multi-panel .rbq-multi-option');
     const acctCount = await acctOptions.count();
-    if (acctCount < 2) {
-      // Can't meaningfully narrow with 0 or 1 account — close the panel
-      // and skip; the static guard test above still covers the source-level
-      // fix in this case.
-      await page.keyboard.press('Escape');
-      test.skip(true, `Only ${acctCount} account(s) available — cannot exercise a narrowing filter`);
-      return;
-    }
+    expect(acctCount, 'mocked book has two accounts — a narrowing filter is possible').toBeGreaterThanOrEqual(2);
     await acctOptions.first().click();
     await page.keyboard.press('Escape'); // close the dropdown panel
     await page.waitForTimeout(800); // let the filtered $derived chain settle
 
     const rows = page.locator('.byund-row:not(.byund-row-total)');
     const rowCount = await rows.count();
-    test.skip(rowCount === 0, 'No Snapshot rows for the filtered account — no open F&O positions to verify against');
+    expect(rowCount, 'the filtered account holds NIFTY options -> at least one Snapshot row').toBeGreaterThan(0);
 
     // .num span order: LTP(0), Chg%(1), P.Close(2), Day P&L(3), P&L(4),
     // Exp P&L(5), Extrinsic(6), Legs(7), F&O qty(8), EV(9).
@@ -428,11 +436,10 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
   });
 
   test('3. Legs search-box decoupling: typing in the Legs search box does NOT move Day/P&L/Exp TOTAL', async ({ page }) => {
-    test.skip(!_sharedJwt, 'Server unreachable — skipping browser test');
     await seedToken(page);
 
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
-    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
+    await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, { waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }).catch(() => {});
     await page.waitForTimeout(800);
 
     // Reading the TOTAL row with NO search term typed doesn't discriminate
@@ -444,7 +451,8 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
     // (unaffected by the search box), not the search-filtered
     // displayedCandidates — so narrowing the visible grid must NOT move
     // Day P&L / P&L / Exp P&L TOTAL.
-    const legRows = page.locator('.cand-row:not(.cand-row-total)');
+    // (exclude the underlying-anchor row — it is not an open leg and carries no symbol title)
+    const legRows = page.locator('.cand-row:not(.cand-row-total):not(.cand-row-underlying-anchor)');
 
     // The default-selected underlying may have zero open legs (a popular
     // placeholder root, not necessarily one the account holds). Actively
@@ -470,7 +478,7 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
       }
     }
     const legCount = await legRows.count();
-    test.skip(legCount < 2, 'No underlying in this account has >= 2 open F&O legs — search can\'t meaningfully narrow the grid');
+    expect(legCount, 'mocked NIFTY has 2+ legs — the search can meaningfully narrow the grid').toBeGreaterThanOrEqual(2);
 
     // Baseline TOTAL values (title-anchored so column-order changes don't
     // silently break the locator).
@@ -478,20 +486,25 @@ test.describe('Zero-flash / account-filter consistency / legs-search decoupling 
     const pnlTotalCell = page.locator('.cand-row-total .cand-pnl[title*="P&L across every enabled leg"]');
     const expTotalCell = page.locator('.cand-row-total .cand-pnl[title*="Exp P&L across every selected leg"]');
     for (const cell of [dayTotalCell, pnlTotalCell, expTotalCell]) {
-      test.skip(!(await cell.count()), 'A TOTAL cell is not present — likely no open F&O legs for the selected underlying');
+      await expect(cell).toHaveCount(1);
     }
+    // Wait for the TOTALs to settle (spot + store values land on different ticks).
+    await expect.poll(async () => {
+      const a = (await expTotalCell.textContent()) ?? '';
+      await page.waitForTimeout(700);
+      const b = (await expTotalCell.textContent()) ?? '';
+      return parseAggMoney(a) !== 0 && a === b;
+    }, { timeout: 15_000, message: 'Exp P&L TOTAL must settle to a stable non-zero value' }).toBe(true);
     const before = {
       day: parseAggMoney(await dayTotalCell.textContent()),
       pnl: parseAggMoney(await pnlTotalCell.textContent()),
       exp: parseAggMoney(await expTotalCell.textContent()),
     };
 
-    // Get the FIRST leg's exact tradingsymbol from its title attribute
-    // (the visible label may be a shortened root, e.g. "NIFTY 24000 CE" —
-    // the title carries the full raw symbol the _filterLegs substring
-    // match actually runs against).
-    const firstSymTitle = await legRows.first().locator('.cand-sym').first().getAttribute('title');
-    test.skip(!firstSymTitle, 'Could not read the first leg\'s symbol title attribute');
+    // The search matches against the RAW tradingsymbol (the visible label is a formatted
+    // "NIFTY-31DEC26-25000-CE" with no title attribute), so type a known raw symbol from the
+    // mocked book: the CE appears in 2 of the 3 legs, so the grid narrows.
+    const firstSymTitle = 'NIFTY26DEC25000CE';
 
     // Open the Legs search box and type the full first-leg symbol — a
     // substring match this specific, on a book with >= 2 distinct legs,

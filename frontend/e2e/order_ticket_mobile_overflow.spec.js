@@ -24,24 +24,15 @@
  */
 import { test, expect } from '@playwright/test';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-let _cachedToken = null;
+// Local vite server (proxies /api to dev) — same as every other spec. The
+// previous revision logged in with a raw POST per run against the hard-coded
+// dev host, which trips the 5/min login rate limit when specs run in parallel.
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+
 async function login(page) {
-  if (!_cachedToken) {
-    for (const u of ['rambo', 'ambore', 'admin']) {
-      const r = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+  await loginAsAdmin(page);
 }
 
 test('order ticket + chain: no horizontal overflow at 360px mobile viewport', async ({ page }) => {

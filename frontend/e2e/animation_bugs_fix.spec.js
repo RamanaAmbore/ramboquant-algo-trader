@@ -36,96 +36,61 @@ const TIMEOUT = 30_000;
 // ── 3-Stale: Source-level checks (no browser needed) ─────────────────────────
 
 test.describe('Animation bug fixes — source-level guards', () => {
-  // A3/A4 — app.css must define freshness-sweep keyframe and .cell-freshness-pulse
-  test('3-Stale A3/A4: freshness-sweep keyframe exists in app.css', () => {
+  // A3/A4 — the per-tick NavStrip shimmer was removed as dead code (flash
+  // discipline: only ltp/spot/chg% animate per tick). app.css keeps the
+  // .cell-freshness-pulse utility with its rainbow-fade keyframe + reduced-motion guard.
+  test('3-Stale A3/A4: freshness pulse utility + rainbow-fade keyframe exist in app.css', () => {
     const css = readFileSync(
       '/Users/ramanambore/projects/ramboq/frontend/src/app.css',
       'utf-8',
     );
-    expect(css, 'app.css must define @keyframes freshness-sweep').toContain(
-      '@keyframes freshness-sweep',
+    expect(css, 'app.css must define @keyframes rainbow-fade').toContain('@keyframes rainbow-fade');
+    expect(css, 'app.css must define .cell-freshness-pulse').toContain('.cell-freshness-pulse');
+    expect(css, '.cell-freshness-pulse::after must reference rainbow-fade').toContain(
+      'animation: rainbow-fade',
     );
-    expect(css, 'app.css must define .cell-freshness-pulse').toContain(
-      '.cell-freshness-pulse',
-    );
-    expect(css, '.cell-freshness-pulse::after must reference freshness-sweep').toContain(
-      'animation: freshness-sweep',
-    );
+    expect(css, 'the old freshness-sweep keyframe must stay gone').not.toContain('@keyframes freshness-sweep');
   });
 
-  // A3/A4 — PositionStrip must import createFreshnessShimmer and tickBus,
-  // instantiate _shimmer, and apply classOf('strip') to the ps-strip div
-  test('3-Stale A3/A4: PositionStrip wires createFreshnessShimmer + tickBus', () => {
+  // PositionStrip: the dead shimmer/tickBus scaffolding must stay removed
+  test('3-Stale A3/A4: PositionStrip has no dead shimmer / tickBus wiring', () => {
     const src = readFileSync(
       '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte',
       'utf-8',
     );
-    expect(src, 'PositionStrip must import createFreshnessShimmer').toContain(
-      'createFreshnessShimmer',
-    );
-    expect(src, 'PositionStrip must import tickBus').toContain('tickBus');
-    expect(src, 'PositionStrip must call _shimmer.notify').toContain('_shimmer.notify');
-    expect(src, 'PositionStrip must apply _shimmer.classOf("strip") to ps-strip').toContain(
-      "_shimmer.classOf('strip')",
-    );
-    // Cleanup — both shimmer.dispose and _tickBusUnsub must be called in onDestroy
-    expect(src, 'PositionStrip must dispose shimmer in onDestroy').toContain('_shimmer.dispose()');
-    expect(src, 'PositionStrip must unsubscribe tickBus in onDestroy').toContain('_tickBusUnsub?.()');
+    expect(src).not.toContain('_shimmer.notify');
+    expect(src).not.toContain("_shimmer.classOf('strip')");
+    expect(src).not.toContain('_tickBusUnsub');
   });
 
-  // A5 — pulseColumns.js must NOT have the old blanket _isTotal early-return;
-  // it must instead use 'TOTAL:<field>' key for _isTotal rows
-  test('3-Stale A5: pulseColumns no longer early-returns for _isTotal, uses TOTAL: key', () => {
+  // A5 — TOTAL rows no longer flash (commit 9f1d73576 removed TOTAL-row flash
+  // from all grids); pulseColumns must not read a TOTAL: flash key.
+  test('3-Stale A5: pulseColumns has no TOTAL: flash key (TOTAL rows do not flash)', () => {
     const src = readFileSync(
       '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/pulseColumns.js',
       'utf-8',
     );
-    // The old guard was a single `if (_isTotal) return base;` line that returned
-    // without any flash class. Verify it's gone — the new code enters the TOTAL
-    // branch and calls getMpFlash().classOf('TOTAL:<field>').
-    expect(src, 'pulseColumns must use TOTAL: prefix key for _isTotal rows').toContain(
-      "getMpFlash().classOf(`TOTAL:${field}`)",
-    );
-    // The old one-liner `if (p.data?._isTotal) return base;` must be absent (was
-    // the sole guard — now it's replaced by the TOTAL: branch).
-    expect(
-      src,
-      'pulseColumns must not have bare early-return for _isTotal (no flash)',
-    ).not.toMatch(/if\s*\(\s*p\.data\??\._isTotal\s*\)\s*return\s+base\s*;(?!\s*\/\/[^\n]*\n\s*if)/);
+    expect(src).not.toContain('classOf(`TOTAL:${field}`)');
+    expect(src).not.toContain("classOf('TOTAL:");
   });
 
-  // A5 — MarketPulse must call _mpFlash.update('TOTAL:day_pnl') and
-  // _mpFlash.update('TOTAL:pnl') for both positions and holdings total rows
-  test('3-Stale A5: MarketPulse calls _mpFlash.update for TOTAL rows', () => {
+  test('3-Stale A5: MarketPulse does not call _mpFlash.update for TOTAL rows', () => {
     const src = readFileSync(
       '/Users/ramanambore/projects/ramboq/frontend/src/lib/MarketPulse.svelte',
       'utf-8',
     );
-    const totalDayPnlCount = (src.match(/_mpFlash\.update\('TOTAL:day_pnl'/g) ?? []).length;
-    const totalPnlCount    = (src.match(/_mpFlash\.update\('TOTAL:pnl'/g) ?? []).length;
-    // Two calls each — one for positions total, one for holdings total
-    expect(totalDayPnlCount, 'MarketPulse must call _mpFlash.update TOTAL:day_pnl twice').toBeGreaterThanOrEqual(2);
-    expect(totalPnlCount,    'MarketPulse must call _mpFlash.update TOTAL:pnl twice').toBeGreaterThanOrEqual(2);
+    expect(src).not.toMatch(/_mpFlash\.update\('TOTAL:/);
+    // per-row flash for real symbols is still wired
+    expect(src).toMatch(/_mpFlash\.update\(`\$\{sym\}:day_pnl`/);
   });
 
-  // A6 — dashboard must call _dashFlash.update('TOTAL:...') and must NOT use
-  // the old bare TOTAL-account guard that blocked flash entirely
-  test('3-Stale A6: dashboard calls _dashFlash.update for TOTAL rows and allows flash', () => {
+  test('3-Stale A6: dashboard never feeds _dashFlash TOTAL keys (no TOTAL flash)', () => {
     const src = readFileSync(
       '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/dashboard/+page.svelte',
       'utf-8',
     );
-    // New update calls for TOTAL row
-    expect(src, 'dashboard must call _dashFlash.update TOTAL:day_pnl').toContain(
-      "_dashFlash.update('TOTAL:day_pnl'",
-    );
-    expect(src, 'dashboard must call _dashFlash.update TOTAL:pnl').toContain(
-      "_dashFlash.update('TOTAL:pnl'",
-    );
-    // The new _dashDirCell must use classOf('TOTAL:<field>') for TOTAL rows
-    expect(src, 'dashboard _dashDirCell must resolve TOTAL: flash key').toContain(
-      "_dashFlash.classOf(`TOTAL:${field}`)",
-    );
+    // anchored at line start so the explanatory comment mentioning it is ignored
+    expect(src).not.toMatch(/^\s*_dashFlash\.update\('TOTAL:/m);
   });
 });
 
@@ -163,8 +128,9 @@ test.describe('Animation bug fixes — browser checks', () => {
   // 5-UX A5/A6: dashboard TOTAL row is present in the positions/holdings summary grids
   test('5-UX A5/A6: dashboard equity grids render TOTAL pinned-bottom row', async ({ page }) => {
     await page.goto(`${BASE}/dashboard`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(3_000);
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root-wrapper').first().waitFor({ state: 'visible', timeout: 20_000 });
+    await page.waitForTimeout(1_000);
 
     // Find the equity tab — it may be labelled 'Equity', 'Summary', or similar
     // Try clicking the Equity tab if it's not already active
@@ -187,15 +153,17 @@ test.describe('Animation bug fixes — browser checks', () => {
       // Either a real number or empty (no positions in test account)
       expect(typeof pnlText === 'string').toBe(true);
     }
-    // Primary assertion: page loaded and grids are mounted
-    expect(await page.locator('.ag-root-wrapper').first().isVisible()).toBe(true);
+    // Primary assertion: page loaded and at least one grid is mounted and visible
+    // (the Equity/Summary tab click may swap which grid is first in DOM order).
+    await expect(page.locator('.ag-root-wrapper:visible').first()).toBeVisible({ timeout: 10_000 });
   });
 
   // 4-Reuse A5: Pulse page TOTAL rows are present (MarketPulse TOTAL pattern)
   test('4-Reuse A5: /pulse MarketPulse renders with pinned-bottom TOTAL rows', async ({ page }) => {
     await page.goto(`${BASE}/pulse`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(3_000);
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root-wrapper').first().waitFor({ state: 'visible', timeout: 20_000 });
+    await page.waitForTimeout(1_000);
 
     // MarketPulse TOTAL rows have tradingsymbol = 'TOTAL Positions' or 'TOTAL Holdings'
     const totalRow = page

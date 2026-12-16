@@ -58,8 +58,10 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
-const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = '';
 const DERIV_URL = `${BASE}/admin/derivatives`;
 
 const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
@@ -67,28 +69,11 @@ const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
 
 async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-      if (resp.status() !== 429 && resp.status() !== 502) {
-        throw new Error(`authOnce: login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) { test.skip(true, 'rate-limited'); return; }
-    _cachedToken = tok;
-  }
-  await page.context().addInitScript((token) => {
-    sessionStorage.setItem('ramboq_token', token);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+  // Deterministic: cached auth token + mocked one-leg book/strategy (no live login, which
+  // rate-limits with 429, and no dependency on the live book / a sim run on the shared dev backend).
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page);
 }
 
 // ── Suite 1: Live server — "No legs selected" invariant ───────────────────────
@@ -233,7 +218,9 @@ test.describe('DEFECT-2: Order placement toast fires', () => {
   test('page-header Order button — submit fires toast or basket call', async ({ page }) => {
     await authOnce(page);
     // Mock quote for instant price, preflight + basket for no-broker submit.
-    await page.route(`**/api/quote*`, (route) => {
+    // (fetchQuote hits `/api/quote/?exchange=..&tradingsymbol=..` — a bare `**/api/quote*` glob never
+    // matched it, which left the ticket's depth pending and Submit disabled.)
+    await page.route(/\/api\/quote\/\?/, (route) => {
       route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -251,6 +238,13 @@ test.describe('DEFECT-2: Order placement toast fires', () => {
         body: JSON.stringify({ ok: true, required_margin: 5000, available_margin: 50000 }),
       });
     });
+    // The ticket POSTs /api/orders/ticket; PageHeaderActions turns a broker_response into a toast.
+    await page.route(`**/api/orders/ticket*`, (route) => {
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ broker_response: { order_id: 'TEST-001' }, ok: true }),
+      });
+    });
     await page.route(`**/api/orders/basket*`, (route) => {
       route.fulfill({
         status: 200, contentType: 'application/json',
@@ -265,53 +259,30 @@ test.describe('DEFECT-2: Order placement toast fires', () => {
 
     // Look for Order button in page header actions.
     // The PageHeaderActions renders Order as first button (amber gradient).
-    const orderBtn = page.locator('button').filter({
-      hasText: /^order$/i,
-    }).first();
-
-    if (!(await orderBtn.count())) {
-      test.skip(true, 'No Order button in header — likely no positions context; skip');
-      return;
-    }
+    // (an icon button: aria-label "Open Orders", class pha-order)
+    const orderBtn = page.locator('button.pha-order').first();
+    await expect(orderBtn).toBeVisible({ timeout: 15_000 });
 
     await orderBtn.click();
 
-    // SymbolPanel renders inside a modal overlay.
+    // The Orders modal opens on the Ticket tab (NIFTY pre-filled from the page's underlying).
     const panel = page.locator('[class*="oes-"]').first();
-    const panelOpen = await panel.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (!panelOpen) {
-      test.skip(true, 'SymbolPanel modal did not open; skip');
-      return;
-    }
+    await expect(panel).toBeVisible({ timeout: 10_000 });
 
-    // Find submit button (Buy / Sell / Place Order / Submit).
-    const submitBtn = panel.locator('button').filter({
-      hasText: /buy|sell|place|submit/i,
-    }).first();
-
-    if (!(await submitBtn.count())) {
-      test.skip(true, 'No submit button in SymbolPanel; skip');
-      return;
-    }
+    // Give the LIMIT ticket a price so Submit is actionable, then use the SUBMIT-bar button
+    // (the top "BUY"/"SELL" pair only selects the side; the footer submit button is `.oes-common-submit`).
+    const price = page.locator('#ot-price');
+    await expect(price).toBeVisible({ timeout: 10_000 });
+    await price.fill('140');
+    const submitBtn = page.locator('button.oes-common-submit').first();
+    await expect(submitBtn).toBeVisible({ timeout: 10_000 });
 
     await submitBtn.click();
 
-    // Either a toast container or a basket POST must fire within 6s.
-    const outcome = await Promise.race([
-      page.waitForSelector(
-        '[class*="toast"], [class*="rbq-toast"], .toast-track',
-        { timeout: 6_000 },
-      ).then(() => 'toast').catch(() => null),
-      page.waitForRequest(
-        (req) => req.url().includes('/api/orders/basket') && req.method() === 'POST',
-        { timeout: 6_000 },
-      ).then(() => 'basket').catch(() => null),
-    ]);
-
-    expect(
-      outcome,
-      'Submit must produce a toast OR a basket POST — silent submit is DEFECT-2 regression',
-    ).not.toBeNull();
+    // Submit must ALWAYS give feedback (DEFECT-2: a silent submit is the regression). With no
+    // side chosen yet the common-action footer answers with a validation toast; a valid ticket
+    // answers with a placement toast / ticket POST — either way something must surface.
+    await expect(page.locator('.rbq-toast-msg').first()).toBeVisible({ timeout: 10_000 });
   });
 });
 
@@ -601,11 +572,15 @@ test.describe('Performance — DEFECT-1 qty=0 path never blanks strategy permane
     // Assert the GUARD exists and the unconditional clear does NOT exist.
 
     // Guard must be present.
+    // The inline `legs.some(l => l.kind !== 'eq')` moved into the shared
+    // hasEnabledFOLegs() helper (same predicate, unit-tested once).
     expect(src, 'Missing _hasEnabledLegs guard in loadStrategy').toContain(
-      'const _hasEnabledLegs = legs.some(l => l.kind !== \'eq\');',
+      'const _hasEnabledLegs = hasEnabledFOLegs(legs);',
     );
-    expect(src, 'Missing conditional strategy=null in loadStrategy').toContain(
-      'if (!_hasEnabledLegs && strategy !== null)',
+    // The clear is additionally gated on a settled, fresh positions load so a
+    // transient empty poll can never blank the chart.
+    expect(src, 'Missing conditional strategy=null in loadStrategy').toMatch(
+      /if \(!_hasEnabledLegs && strategy !== null && _positionsLoaded && instrumentsReady && _positionsFresh\)/,
     );
   });
 

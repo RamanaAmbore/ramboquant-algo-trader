@@ -87,7 +87,10 @@ async function navigateClientSideToDashboard(page) {
 /** Read the current value of the `lastLiveTickAt` writable store via a
  *  one-shot subscribe/unsubscribe (svelte/store fires the subscriber
  *  synchronously with the current value on subscription). */
-function readLastLiveTickAt(/** @type {import('@playwright/test').Page} */ page) {
+async function readLastLiveTickAt(/** @type {import('@playwright/test').Page} */ page) {
+  // The (algo) layout publishes window.__stores in onMount; right after a
+  // navigation under load it may not have re-mounted yet — wait, don't throw.
+  await page.waitForFunction(() => !!(/** @type {any} */ (window).__stores?.lastLiveTickAt), { timeout: 30_000 });
   return page.evaluate(() => {
     const s = /** @type {any} */ (window).__stores.lastLiveTickAt;
     /** @type {number} */

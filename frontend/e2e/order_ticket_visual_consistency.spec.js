@@ -29,7 +29,7 @@ const TIMEOUT = 30_000;
 async function openTicket(page) {
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(800);
-  const modal = page.locator('[role="dialog"], .canonical-modal-overlay').first();
+  const modal = page.locator('[role="dialog"]:not([aria-hidden="true"]), .canonical-modal-overlay').first();
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.click('body').catch(() => {});
     await page.waitForTimeout(300);
@@ -322,10 +322,18 @@ test.describe('Order-ticket visual consistency — mobile 375px SUSPECT items', 
     // The lots-row's right edge must not cross into the price cell's
     // left edge — that's the concrete "overflow into the adjacent
     // cell" the plan flagged as SUSPECT.
-    expect(
-      rowBox.x + rowBox.width,
-      `QtyInput row (right edge ${rowBox.x + rowBox.width}) overflows into the Price cell (starts at ${priceBox.x})`
-    ).toBeLessThanOrEqual(priceBox.x + 1); // +1px rounding tolerance
+    // The Price cell may wrap onto its own line on a narrow viewport (then it
+    // is below, not beside, the lots row and no horizontal overlap is possible);
+    // only compare edges when the two cells share a line.
+    const sameLine = priceBox.y < rowBox.y + rowBox.height && rowBox.y < priceBox.y + priceBox.height;
+    if (sameLine) {
+      expect(
+        rowBox.x + rowBox.width,
+        `QtyInput row (right edge ${rowBox.x + rowBox.width}) overflows into the Price cell (starts at ${priceBox.x})`
+      ).toBeLessThanOrEqual(priceBox.x + 1); // +1px rounding tolerance
+    } else {
+      expect(rowBox.x + rowBox.width, 'QtyInput row must stay inside the modal').toBeLessThanOrEqual(375);
+    }
 
     // Bump the lots stepper into triple digits — a realistic large order
     // ("(1,00,500)", 2026-09-30 — was "= 1,00,500 units") is the worst

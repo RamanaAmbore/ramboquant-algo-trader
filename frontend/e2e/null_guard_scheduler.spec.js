@@ -57,7 +57,10 @@ function attachErrorCollector(page) {
 async function assertPageResponsive(page) {
   // A page-header button (refresh, collapse, etc.) — present on every algo page.
   const candidates = [
-    '.page-header button',
+    // Real action buttons first; the timestamp group (.ats-group) lives inside a
+    // scroll container that overlays it, so it is not a reliable click target.
+    '.page-header .rf-btn, .page-header .pha-btn',
+    '.page-header button:not(.ats-group):not(.ats-rec-btn)',
     '.bucket-header button',
     '.card-header-row button',
     'button[aria-label*="Refresh"]',
@@ -69,13 +72,10 @@ async function assertPageResponsive(page) {
     const vis = await btn.isVisible({ timeout: 2_000 }).catch(() => false);
     if (!vis) continue;
 
-    // Record time before click — the response (any DOM mutation) must come within 1 s.
-    const responded = await Promise.race([
-      btn.click({ timeout: 3_000 }).then(() => true).catch(() => false),
-      page.waitForTimeout(1_000).then(() => false),
-    ]);
-    // We consider the page responsive if the click call returned (no infinite hang).
-    // A frozen reactive graph blocks microtasks indefinitely, so click() would time out.
+    // A frozen reactive graph blocks microtasks indefinitely, so click()
+    // would time out. A merely slow page (dev backend + 1400px grids) still
+    // completes the click, so allow a generous window instead of a 1 s race.
+    const responded = await btn.click({ timeout: 15_000 }).then(() => true).catch(() => false);
     return responded;
   }
   // No button found — skip assertion (page may not have a clickable button in this state).

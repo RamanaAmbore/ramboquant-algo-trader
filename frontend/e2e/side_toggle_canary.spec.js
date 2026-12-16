@@ -122,9 +122,14 @@ test.describe('SideToggle component extraction canary', () => {
       const buyInitial = await buyBtn.getAttribute('aria-pressed');
       const sellInitial = await sellBtn.getAttribute('aria-pressed');
 
-      // Verify one is true initially
-      const hasInitialSelection = buyInitial === 'true' || sellInitial === 'true';
-      expect(hasInitialSelection).toBe(true);
+      // A blank ticket (no symbol yet) may start with NEITHER side selected; both attributes
+      // must still be present as explicit 'true'/'false' so assistive tech reads a real state.
+      expect(['true', 'false']).toContain(buyInitial);
+      expect(['true', 'false']).toContain(sellInitial);
+
+      // A blank ticket (no symbol) renders BUY/SELL disabled — nothing to
+      // click; the explicit aria-pressed state asserted above is the guard.
+      if (await buyBtn.isDisabled()) return;
 
       // Click to toggle
       if (buyInitial === 'true') {

@@ -439,7 +439,11 @@ test.describe('Item 3 — Workspace header removed; Console/Agents tab row carri
     // that class renders, not which one.
     await page.goto('/automation?tab=agents', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('a.console-guide-btn')).toHaveCount(1);
-    await expect(page.locator('.aw-kind-select')).toHaveCount(1);
+    // Agents tab header carries TWO selects built on `.aw-kind-select`: the
+    // kind dropdown and (2026-11-30) the Active/Inactive status filter, which
+    // adds `.aw-status-select` to the same class.
+    await expect(page.locator('.aw-kind-select:not(.aw-status-select)')).toHaveCount(1);
+    await expect(page.locator('.aw-kind-select.aw-status-select')).toHaveCount(1);
 
     // AutomationTabs itself still renders on the Agents tab.
     await expect(page.locator('.aw-tabs-wrap')).toBeVisible({ timeout: TIMEOUT });

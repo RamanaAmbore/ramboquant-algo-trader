@@ -26,6 +26,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -33,7 +34,7 @@ const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
 // ── Static source-code checks (no browser needed) ──────────────────────────
 
-test('SSOT: legsExpPnlAtSpot prop wired from page to OptionsPayoff', () => {
+test('SSOT: Payoff Exp P&L number is the curve value at the dart (legsExpPnlAtSpot prop retired)', () => {
   const pageSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte'),
     'utf8'
@@ -42,24 +43,13 @@ test('SSOT: legsExpPnlAtSpot prop wired from page to OptionsPayoff', () => {
     path.resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte'),
     'utf8'
   );
-
-  // Page must pass legsExpPnlAtSpot={_legsExpPnlTotal} to OptionsPayoff
+  // 2026-10-23: the second computation (_chartExpPnlAtSpot / legsExpPnlAtSpot
+  // prop) was deleted; number and dart both read curveAtSpot.expiry_value.
+  expect(pageSrc.includes('legsExpPnlAtSpot='), 'page must not pass the retired legsExpPnlAtSpot prop').toBe(false);
+  expect(payoffSrc.includes('legsExpPnlAtSpot?:'), 'OptionsPayoff must not declare the retired prop').toBe(false);
   expect(
-    pageSrc.includes('legsExpPnlAtSpot={_legsExpPnlTotal}'),
-    'page must wire legsExpPnlAtSpot={_legsExpPnlTotal} to OptionsPayoff'
-  ).toBe(true);
-
-  // OptionsPayoff must declare legsExpPnlAtSpot in its JSDoc type
-  expect(
-    payoffSrc.includes('legsExpPnlAtSpot?:'),
-    'OptionsPayoff JSDoc @type must include legsExpPnlAtSpot?:'
-  ).toBe(true);
-
-  // OptionsPayoff stat panel must use _expDisplayVal derived from legsExpPnlAtSpot
-  expect(
-    payoffSrc.includes('legsExpPnlAtSpot != null') &&
-    payoffSrc.includes('_expDisplayVal'),
-    'OptionsPayoff stat panel must derive _expDisplayVal from legsExpPnlAtSpot'
+    payoffSrc.includes('curveAtSpot.expiry_value'),
+    'OptionsPayoff Exp P&L must derive from curveAtSpot.expiry_value'
   ).toBe(true);
 });
 
@@ -68,30 +58,14 @@ test('SSOT: no stale inline P&L formulas in template outside canonical helper', 
     path.resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte'),
     'utf8'
   );
-
-  // The canonical helper for expiry P&L per leg is _expiryPnl(c, spot).
-  // Strip out the _expiryPnl function body itself (where the formula is
-  // legitimately defined) and verify no OTHER locations inline it.
-  const fnStart = src.indexOf('function _expiryPnl(');
-  const fnEnd   = src.indexOf('\n  }', fnStart) + 4;
-  const withoutFn = fnStart >= 0 && fnEnd > fnStart
-    ? src.slice(0, fnStart) + src.slice(fnEnd)
-    : src;
-
-  // After removing the canonical function body, the raw
-  // "(intrinsic - cost) * qty" pattern must not appear anywhere else.
-  const inlinePnlPattern = /\(intrinsic\s*-\s*cost\)\s*\*\s*qty/g;
-  const inlineMatches = withoutFn.match(inlinePnlPattern) || [];
   expect(
-    inlineMatches.length,
-    'Raw (intrinsic - cost) * qty formula found outside _expiryPnl — should only exist in the canonical helper'
+    (src.match(/\(intrinsic\s*-\s*cost\)\s*\*\s*qty/g) || []).length,
+    'Raw (intrinsic - cost) * qty formula must not be inlined in the page'
   ).toBe(0);
-
-  // Also confirm _expiryPnl is actually called from the template
-  // (not bypassed by a direct copy of the formula).
+  // Legs-grid Exp P&L total flows through the one canonical sum helper.
   expect(
-    src.includes('_expiryPnl(c,'),
-    'Template must call _expiryPnl(c, ...) not inline the formula'
+    src.includes('_sumEnabledLegsExpPnl(') && src.includes('const _legsExpPnlTotal'),
+    'Legs Exp P&L TOTAL must come from _sumEnabledLegsExpPnl'
   ).toBe(true);
 });
 
@@ -131,7 +105,7 @@ test('SSOT: findNearestFuture uses strict r.x > today (expiry-day roll)', () => 
   ).toBe(true);
 });
 
-test('SSOT: liveSpot uses _underlyingQuotes as third fallback before strategy.spot', () => {
+test('SSOT: liveSpot reads the per-root _undLive map first (batch-quote fallback lives inside it)', () => {
   const src = fs.readFileSync(
     path.resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte'),
     'utf8'
@@ -143,8 +117,8 @@ test('SSOT: liveSpot uses _underlyingQuotes as third fallback before strategy.sp
   const spotBody = src.slice(spotIdx, spotEnd);
 
   expect(
-    spotBody.includes('_underlyingQuotes[selectedUnderlying]?.ltp'),
-    'liveSpot must fall back to _underlyingQuotes batchQuote value'
+    spotBody.includes('_undLive[selectedUnderlying]?.ltp'),
+    'liveSpot must read the per-root _undLive map (batchQuote fallback is inside it)'
   ).toBe(true);
 });
 
@@ -165,6 +139,8 @@ for (const vp of VIEWPORTS) {
       let skipReason = '';
       try {
         await loginAsAdmin(page);
+        await blockLiveTicks(page);
+        await mockDerivativesApi(page);
       } catch (e) {
         skipReason = String(e.message || e);
       }
@@ -176,11 +152,14 @@ for (const vp of VIEWPORTS) {
       const pageErrors = [];
       page.on('pageerror', (e) => pageErrors.push(e.message));
 
-      await page.goto('/admin/derivatives', { waitUntil: 'networkidle', timeout: 60000 });
+      await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 60000 });
 
       // Wait for the underlying dropdown trigger
       const trigger = page.locator('#opt-und').first();
       await trigger.waitFor({ state: 'visible', timeout: 20000 });
+
+      // Let the (mocked) positions land so the picker has its settled option set.
+      await page.locator('.cand-row').first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
 
       // Capture initial dropdown options by opening the panel
       await trigger.click();
@@ -224,6 +203,8 @@ for (const vp of VIEWPORTS) {
       let skipReason = '';
       try {
         await loginAsAdmin(page);
+        await blockLiveTicks(page);
+        await mockDerivativesApi(page);
       } catch (e) {
         skipReason = String(e.message || e);
       }
@@ -235,7 +216,7 @@ for (const vp of VIEWPORTS) {
       const pageErrors = [];
       page.on('pageerror', (e) => pageErrors.push(e.message));
 
-      await page.goto('/admin/derivatives', { waitUntil: 'networkidle', timeout: 60000 });
+      await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 60000 });
 
       // Exp P&L column header in legs grid
       await page.waitForSelector('.cand-headrow', { timeout: 20000 }).catch(() => {});
@@ -279,6 +260,8 @@ for (const vp of VIEWPORTS) {
       let skipReason = '';
       try {
         await loginAsAdmin(page);
+        await blockLiveTicks(page);
+        await mockDerivativesApi(page);
       } catch (e) {
         skipReason = String(e.message || e);
       }
@@ -290,7 +273,7 @@ for (const vp of VIEWPORTS) {
       const pageErrors = [];
       page.on('pageerror', (e) => pageErrors.push(e.message));
 
-      await page.goto('/admin/derivatives', { waitUntil: 'networkidle', timeout: 60000 });
+      await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 60000 });
 
       // Wait for the payoff stats overlay to appear
       const statsPanel = page.locator('.payoff-stats');
@@ -315,6 +298,8 @@ for (const vp of VIEWPORTS) {
       let skipReason = '';
       try {
         await loginAsAdmin(page);
+        await blockLiveTicks(page);
+        await mockDerivativesApi(page);
       } catch (e) {
         skipReason = String(e.message || e);
       }
@@ -334,7 +319,7 @@ for (const vp of VIEWPORTS) {
         }
       });
 
-      await page.goto('/admin/derivatives', { waitUntil: 'networkidle', timeout: 60000 });
+      await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 60000 });
       // Allow one polling cycle to settle
       await page.waitForTimeout(3000);
 

@@ -84,7 +84,10 @@ async function mockPositions(page, state = { dayPnl: ROW.day_pnl }) {
       body = { ...(await real.json()) };
     } catch (_) { /* backend unreachable — minimal envelope below */ }
     const dayPnl = Number(state.dayPnl);
-    body.rows = [{ ...ROW, day_pnl: dayPnl }];
+    // Day P&L is the baseline-diff of realised+unrealised (nav.js
+    // baseDayPnlForPosition), not the raw `day_pnl` field — drive all three so
+    // a simulated poll-cycle change really moves the displayed value.
+    body.rows = [{ ...ROW, day_pnl: dayPnl, pnl: dayPnl, unrealised: dayPnl }];
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
 }
@@ -236,9 +239,11 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
     const pnlCell    = row.locator('[col-id="pnl"]');
     const ltpFlashed = await writeUntilClassMatches(page, ltpCell, SYM, ROW.last_price, /tf-up/, 60_000);
     expect(ltpFlashed, 'MarketPulse tickBus subscription never came up — real backend round-trip too slow in this environment').toBe(true);
-    await expect(chgCell).not.toHaveClass(/tf-up|tf-down/);
-    await expect(dayPnlCell).not.toHaveClass(/tf-up|tf-down/);
-    await expect(pnlCell).not.toHaveClass(/tf-up|tf-down/);
+    // ag-Grid column-virtualises cells outside a narrow (mobile) viewport, so a
+    // poll-only column may not be in the DOM at all — nothing can flash then.
+    for (const cell of [chgCell, dayPnlCell, pnlCell]) {
+      if (await cell.count()) await expect(cell).not.toHaveClass(/tf-up|tf-down/);
+    }
     await expect(ltpCell).not.toHaveClass(/tf-up/, { timeout: 2_000 }); // let the LTP flash clear
 
     // Positive check: change the POLLED day_pnl (which day_pnl_pct is
@@ -247,7 +252,14 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
     // the same mechanism a real 5s poll cycle uses.
     state.dayPnl = ROW.day_pnl * 3; // 50 -> 150: a real, large value change
     await page.locator('.page-header .rf-btn').first().click();
-    await expect(chgCell).toHaveClass(/tf-up/, { timeout: 20_000 });
+    // The flash lasts ~300 ms, shorter than expect()'s own polling gaps
+    // (100/250/500 ms), so observe on animation frames inside the page.
+    await page.waitForFunction(
+      ([rid]) => [...document.querySelectorAll(`[row-id="${rid}"] [col-id="day_pnl_pct"]`)]
+        .some((c) => /\btf-up\b/.test(c.className)),
+      [`${SYM}::${ACCT}__pos`],
+      { timeout: 20_000, polling: 'raf' },
+    );
   });
 });
 

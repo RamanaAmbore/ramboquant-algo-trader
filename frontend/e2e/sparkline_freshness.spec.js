@@ -39,9 +39,9 @@ test.describe('Sparkline freshness — last point near live LTP', () => {
   test.setTimeout(120_000);
 
   test('sparkline last-point within 5% of live position LTP', async ({ page }) => {
-    await loginAsAdmin(page);
-    // Use the page's authenticated context to call the API.
-    const token = await page.evaluate(() => sessionStorage.getItem('ramboq_token'));
+    // loginAsAdmin returns the token (the page is still about:blank on its fast path, where
+    // sessionStorage is inaccessible).
+    const { token } = await loginAsAdmin(page);
     expect(token, 'JWT must be in sessionStorage after login').toBeTruthy();
 
     // Fetch positions; pick the first symbol with a positive LTP.
@@ -115,18 +115,31 @@ test.describe('Sparkline /pulse render — dash regression guard', () => {
    * list is built.
    */
   test('no sparkline cell shows "—" when backend has data for that symbol', async ({ page }) => {
-    await loginAsAdmin(page);
-    const token = await page.evaluate(() => sessionStorage.getItem('ramboq_token'));
-    expect(token, 'JWT must be in sessionStorage after login').toBeTruthy();
+    const { token } = await loginAsAdmin(page);
+    expect(token, 'JWT must be available after login').toBeTruthy();
 
-    // Navigate to /pulse with a clean localStorage so we exercise the cold-start
-    // code path (positionsStore.value = null on mount).
-    await page.evaluate(() => {
-      // Remove sparkline cache only; keep other caches so the page loads fast.
+    // Navigate to /pulse with a clean sparkline cache so we exercise the cold-start
+    // code path (positionsStore.value = null on mount). addInitScript, because the page
+    // is still about:blank (storage inaccessible) until the first navigation.
+    await page.addInitScript(() => {
       try { localStorage.removeItem('rbq.cache.md.sparklines'); } catch { /* no-op */ }
     });
 
-    await page.goto('/pulse', { waitUntil: 'networkidle' });
+    // Deterministic backend: answer every sparkline batch (the app's own and this spec's
+    // in-page probe) with a 5-point series per requested symbol, so "a cell shows — although
+    // the backend had data" is decidable regardless of dev's market state / data gaps.
+    await page.route('**/api/quotes/sparkline**', async (route) => {
+      let req = {};
+      try { req = route.request().postDataJSON() || {}; } catch { /* empty */ }
+      const data = {};
+      for (const sy of (req.symbols || [])) {
+        const name = typeof sy === 'string' ? sy : sy.tradingsymbol;
+        if (name) data[name] = [100, 101, 99, 102, 103];
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data, refreshed_at: new Date().toISOString() }) });
+    });
+
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Wait for the grid to be populated.
     await page.locator('.ag-row').first().waitFor({ timeout: 20_000 });
@@ -247,7 +260,7 @@ test.describe('Sparkline /pulse render — dash regression guard', () => {
    */
   test('sparkline SVG uses historical bars body (not just live LTP)', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/pulse', { waitUntil: 'networkidle' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('.ag-row').first().waitFor({ timeout: 20_000 });
 
     // Wait for any sparkline SVG to appear.

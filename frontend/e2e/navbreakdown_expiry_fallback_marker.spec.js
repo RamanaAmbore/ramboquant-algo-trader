@@ -122,7 +122,7 @@ test.describe('NavBreakdown Expiry P&L fallback marker (2026-12-14)', () => {
     // rule shared by every other numeric column in this export — no
     // '*' suffix logic was added to the CSV path.
     expect(csvBlock).toMatch(
-      /header:\s*'Expiry P&L',\s*key:\s*'expiryPnl',\s*format:\s*\(v\)\s*=>\s*v == null \? '' : String\(v\)/
+      /header:\s*(?:'Expiry P&L'|POPUP_LABELS\.expiry),\s*key:\s*'expiryPnl',\s*format:\s*\(v\)\s*=>\s*v == null \? '' : String\(v\)/
     );
     expect(csvBlock).not.toMatch(/\*/);
   });

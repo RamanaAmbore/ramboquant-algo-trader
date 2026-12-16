@@ -39,6 +39,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const DERIV_URL = '/admin/derivatives';
@@ -202,6 +203,11 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
 
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    // Deterministic book (positions/instruments/strategy/sim-status mocked) so the
+    // Snapshot always has a NIFTY row; /api/quote/batch stays REAL on purpose — the
+    // staleness regression is about the quote poll overriding a stale cached LTP.
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
   });
 
   // ── SPEC 1: Stale seed is overridden by live poll ────────────────────────
@@ -214,173 +220,60 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
      * symbol until a new SSE tick arrives — which may never happen for an
      * illiquid contract or pre-market view.
      *
-     * This spec:
-     *   1. Identify the currently-selected underlying on page load
-     *   2. Seed localStorage with stale LTP data (ltp_ts from yesterday)
-     *   3. Patch batch-quote endpoint to return live LTP data
-     *   4. Wait for poll cycle
-     *   5. Assert Snapshot LTP shows live value (NOT stale seed)
-     *   6. Assert patch was applied (mechanism exercised)
-     *
-     * On pre-fix code, snapLtp will be stuck at staleLtp.
-     * On post-fix code, snapLtp will show liveLtp.
-     * If patchCount=0, the route wasn't exercised — fail loudly.
+     * Fully deterministic: the quote batch endpoint is mocked (so the "live"
+     * poll value is a known sentinel), the book is mocked (a NIFTY row always
+     * exists) and the stale seed is written for the exact key the page polls.
      */
+    const state = { ltp: 25000, keys: /** @type {Set<string>} */ (new Set()) };
+    await page.route('**/api/quote/batch', async (route) => {
+      let keys = [];
+      try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+      const items = keys.map((k) => {
+        state.keys.add(String(k));
+        const [exchange, tradingsymbol] = String(k).split(':');
+        return { exchange, tradingsymbol, ltp: state.ltp, close: 25000 };
+      });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+    });
 
-    // Block SSE so we depend entirely on batch-quote REST poll.
-    await blockSse(page);
+    await page.goto(DERIV_URL + '?u=NIFTY', { waitUntil: 'domcontentloaded' });
 
-    // Load page and identify the FIRST underlying actually rendered in the
-    // Snapshot grid. IMPORTANT: this must be the same underlying the test
-    // later reads the LTP from — do NOT derive it from the separate
-    // `#opt-und` strategy-builder picker, which selects an underlying for
-    // constructing a NEW strategy and is independent of which underlyings
-    // the book-driven Snapshot grid (`_byUnderlyingTotals`) actually shows.
-    // Seeding/patching one underlying while reading another's row was the
-    // root cause of this spec always observing unrelated real market data
-    // regardless of the seed/patch.
-    await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-
-    // Wait for Snapshot card to render
     const snapshotCard = page.locator('.opt-byund-card');
     await expect(snapshotCard).toBeVisible({ timeout: 20000 });
-
-    // The card container renders before its row data does (a "Loading
-    // book…" placeholder occupies it until positions/holdings resolve) —
-    // wait for an actual row, not just the card, or this races ahead of
-    // real data and always falls through to the empty-book skip.
     const firstRow = page.locator('.byund-row:not(.byund-row-total)').first();
-    const hasRow = await firstRow.isVisible({ timeout: 15000 }).catch(() => false);
-    if (!hasRow) {
-      test.skip(true, 'No underlyings in the Snapshot grid; derivatives book is empty on this account');
-      return;
-    }
+    await expect(firstRow).toBeVisible({ timeout: 15000 });
 
-    const { selectedRoot, currentLtp } = await firstRow.evaluate((row) => {
-      const undCell = row.querySelector('.byund-und');
-      const ltpCell = row.querySelector('.num');
-      const root = undCell?.textContent?.trim().toUpperCase() || '';
-      const ltp = parseFloat((ltpCell?.textContent || '').replace(/[₹,\s]/g, ''));
-      return { selectedRoot: root, currentLtp: ltp };
-    });
-    if (!selectedRoot || !Number.isFinite(currentLtp) || currentLtp <= 0) {
-      test.skip(true, `First Snapshot row has no usable underlying/LTP (root="${selectedRoot}", ltp=${currentLtp})`);
-      return;
-    }
+    // The page polls the NIFTY index quote; learn the exact key it uses.
+    await expect.poll(() => Array.from(state.keys).some((k) => /NIFTY/.test(k) && !/BANK/.test(k)), { timeout: 15000 }).toBe(true);
+    const quoteRouteKey = Array.from(state.keys).find((k) => /NIFTY/.test(k) && !/BANK/.test(k));
+    const symbolStoreKey = String(quoteRouteKey.split(':')[1]).toUpperCase();
 
-    // Derive realistic stale/live sentinels from the underlying's OWN
-    // current live price (not a hardcoded per-symbol guess table) — this
-    // works for whatever underlying happens to be first in the book,
-    // and stays in the right order of magnitude so no downstream
-    // formatting/sanity logic behaves differently than it would for real
-    // data. A ~2% offset keeps both values clearly distinct from the
-    // current live price and from each other.
+    const currentLtp = state.ltp;
     const staleLtp = Math.round(currentLtp * 0.98);
     const liveLtp  = Math.round(currentLtp * 1.02);
 
-    // Sniff the EXACT quote key the app itself uses for this root by
-    // capturing a real (unpatched) batch-quote response and matching the
-    // item whose ltp is closest to what the Snapshot row just displayed.
-    // Do NOT reconstruct the key from the root name (e.g. "NSE:"+root) —
-    // that guess doesn't match the app's own resolution (front-month
-    // futures for MCX, exact index tradingsymbol for indices) and was
-    // the root cause of earlier attempts always observing unrelated real
-    // market data: the seed/patch targeted a key nothing ever read.
-    // Two DIFFERENT key formats matter here and must not be conflated:
-    //   - `symbolStoreKey` — the BARE tradingsymbol (e.g. "NIFTY 50",
-    //     "SILVER26DECFUT"), no exchange prefix. This is what
-    //     `getSnapshot()`/`liveSnap()` key on internally (confirmed:
-    //     `symbolStore.get(String(sym).toUpperCase())`), so it's what the
-    //     localStorage seed must use.
-    //   - `quoteRouteKey` — whatever key shape the `/api/quote/batch`
-    //     response items actually carry (`item.key`, possibly
-    //     "EXCHANGE:TRADINGSYMBOL"), which is what the route patch must
-    //     match against.
-    let symbolStoreKey = null;
-    let quoteRouteKey = null;
-    const sniffResponsePromise = page.waitForResponse(
-      (resp) => resp.url().includes('/api/quote/batch') && resp.status() === 200,
-      { timeout: 15000 },
-    ).catch(() => null);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    const sniffResponse = await sniffResponsePromise;
-    if (sniffResponse) {
-      const json = await sniffResponse.json().catch(() => null);
-      const items = json?.items ?? [];
-      let bestDelta = Infinity;
-      for (const it of items) {
-        const ltp = Number(it.ltp ?? it.last_price ?? NaN);
-        if (!Number.isFinite(ltp)) continue;
-        const delta = Math.abs(ltp - currentLtp);
-        if (delta < bestDelta && it.tradingsymbol) {
-          bestDelta = delta;
-          symbolStoreKey = String(it.tradingsymbol).toUpperCase();
-          quoteRouteKey = it.key || (it.exchange ? `${it.exchange}:${it.tradingsymbol}` : it.tradingsymbol);
-        }
-      }
-      // Only trust the match if it's genuinely close to the displayed LTP
-      // (guards against matching an unrelated symbol by coincidence).
-      if (bestDelta > Math.max(1, currentLtp * 0.005)) { symbolStoreKey = null; quoteRouteKey = null; }
-    }
-    if (!symbolStoreKey || !quoteRouteKey) {
-      test.skip(true, `Could not sniff the real quote key for "${selectedRoot}" (displayed LTP ${currentLtp}) from a live batch-quote response`);
-      return;
-    }
-
-    // Seed localStorage with stale data, keyed with the EXACT symbolStore key.
+    // Stale seed from "yesterday", keyed with the EXACT symbolStore key; the poll now returns liveLtp.
     await seedSymbolStoreWithStaleLtp(page, symbolStoreKey, staleLtp);
+    state.ltp = liveLtp;
+    const patchedBefore = state.keys.size;
 
-    // Patch batch-quote to inject the live sentinel for the exact route key.
-    const patcher = await patchBatchQuoteForKey(page, quoteRouteKey, liveLtp);
-
-    // Reload again to hydrate the now-seeded stale cache on mount, with
-    // the patch active this time.
-    await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-
-    // Wait for Snapshot to render again
+    await page.goto(DERIV_URL + '?u=NIFTY', { waitUntil: 'domcontentloaded' });
     await expect(snapshotCard).toBeVisible({ timeout: 20000 });
+    expect(patchedBefore).toBeGreaterThan(0);
 
-    // Wait for the first poll cycle to complete (loadUnderlyingQuotes runs every 5s)
-    await page.waitForTimeout(POLL_INTERVAL_MS + POLL_BUFFER_MS);
-
-    // Read Snapshot LTP in one evaluation
-    const snapLtp = await page.evaluate(() => {
+    const readSnapLtp = () => page.evaluate(() => {
       const snapRow = document.querySelector('.byund-row:not(.byund-row-total)');
       const snapLtpCell = snapRow?.querySelector('.num');
-      const snapLtpText = snapLtpCell?.textContent?.trim() || '';
-      return parseFloat(snapLtpText.replace(/[₹,\s]/g, ''));
+      return parseFloat((snapLtpCell?.textContent?.trim() || '').replace(/[₹,\s]/g, ''));
     });
 
-    // ── Verify patch was applied (mechanism exercised) ──────────────────
-    const patchCount = patcher.count();
-    const seenKeys = Array.from(patcher.keys);
-
-    expect(
-      patchCount,
-      `batch-quote should have been patched at least once (got ${patchCount} patches) for ${selectedRoot}. ` +
-      `Keys seen: ${seenKeys.join(', ') || '(none)'}`,
-    ).toBeGreaterThan(0);
-
-    // ── Core discriminating assertion ──────────────────────────────────
-    // This MUST fail on pre-fix code (snapLtp stuck at staleLtp).
-    // This MUST pass on post-fix code (snapLtp reflects live value).
-    //
-    // Note: due to potential display rounding or cached data, allow a small
-    // tolerance. The key assertion is that snapLtp is NOT stuck at staleLtp.
-    const tolerance = 50;  // Allow ±50 for rounding, caching, or small real ticks
-
-    expect(
-      snapLtp,
-      `Snapshot LTP should show live poll result (around ${liveLtp}), not stale seed (${staleLtp}). ` +
-      `Got ${snapLtp}. On pre-fix code, this would be stuck at ${staleLtp}.`,
-    ).not.toBe(staleLtp);
-
-    expect(
-      Math.abs(snapLtp - liveLtp),
-      `Snapshot LTP should be close to live sentinel (${liveLtp}±${tolerance}), got ${snapLtp}`,
-    ).toBeLessThanOrEqual(tolerance);
-
-    await patcher.release();
+    // Core discriminating assertion: MUST fail on pre-fix code (LTP stuck at the stale
+    // seed), MUST pass once the REST poll is allowed to override a stale cached ltp_ts.
+    await expect.poll(readSnapLtp, {
+      timeout: POLL_INTERVAL_MS * 3 + POLL_BUFFER_MS,
+      message: `Snapshot LTP should reflect the live poll (${liveLtp}), not the stale seed (${staleLtp})`,
+    }).toBe(liveLtp);
+    expect(await readSnapLtp()).not.toBe(staleLtp);
   });
 
   // ── SPEC 2: Root-switch consistency ─────────────────────────────────────
@@ -391,7 +284,7 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
     // live LTP for the new underlying within one poll cycle, confirming
     // they use the same data source.
 
-    await page.goto(DERIV_URL, { waitUntil: 'networkidle', timeout: 30000 });
+    await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
     const undPicker = page.locator('#opt-und');
     await expect(undPicker).toBeVisible({ timeout: 15000 });
@@ -488,37 +381,68 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
     }
   });
 
-  // ── Manual account test (not automated, for operator verification) ──────
+  // ── Formerly "manual verification" cases — now deterministic ─────────────
+
+  /** Mock quote batch: NIFTY 25200, GOLDM 150000, anything else 5100. */
+  async function mockQuotes(page) {
+    await page.route('**/api/quote/batch', async (route) => {
+      let keys = [];
+      try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+      const items = keys.map((k) => {
+        const [exchange, tradingsymbol] = String(k).split(':');
+        const ltp = /GOLDM/.test(k) ? 150000 : /NIFTY/.test(k) ? 25200 : 5100;
+        return { exchange, tradingsymbol, ltp, close: ltp * 0.99 };
+      });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+    });
+  }
 
   test('pre-market: cold cache shows live price on first poll', async ({ page }) => {
-    // This test is marked for manual verification by the operator during
-    // pre-market hours. It seeds yesterday's data into the cache and verifies
-    // that a live price appears promptly on the first poll, without requiring
-    // an SSE tick or page reload.
-    //
-    // Cannot be automated because:
-    // - Requires pre-market trading hours (08:00 IST deadline)
-    // - Requires operator to physically verify the displayed price is reasonable
-    // - Response mocking is unreliable for the full flow
-    //
-    // Run manually:
-    //   npx playwright test --project=chromium-desktop -g "pre-market" --headed
-
-    test.skip();  // Requires manual verification — not in CI
+    // Cold cache = nothing seeded in symbolStore/localStorage. With the live SSE stream blocked,
+    // the FIRST REST poll alone must paint the live price (no tick, no reload needed).
+    await mockQuotes(page);
+    await page.goto(DERIV_URL + '?u=NIFTY', { waitUntil: 'domcontentloaded' });
+    const row = page.locator('.byund-row:not(.byund-row-total)').first();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    const ltp = row.locator('.num').first();
+    await expect.poll(async () => parseFloat(((await ltp.textContent()) || '').replace(/[₹,\s]/g, '')), {
+      timeout: POLL_INTERVAL_MS + POLL_BUFFER_MS + 5_000,
+      message: 'first poll must paint the live price on a cold cache',
+    }).toBe(25200);
   });
 
   test('MCX evening boundary: NSE underlyings freeze, MCX roots update', async ({ page }) => {
-    // Manual verification test: at 15:45 IST (NSE close), NSE underlyings
-    // should show snapshot LTP, MCX roots should continue updating.
-    // Cannot be fully automated without reliable time-travel mocking.
-
-    test.skip();  // Requires manual verification during market hours
+    // 17:00 IST on a weekday: NSE is closed (15:30) while MCX is open (until 23:30/23:55). The
+    // shared market-hours gate must say exactly that — it is what stops NSE ticks/polls and keeps
+    // the MCX stream alive in the evening window.
+    await page.clock.setFixedTime(new Date('2026-12-16T17:00:00+05:30'));
+    await mockQuotes(page);
+    await page.goto(DERIV_URL + '?u=NIFTY', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.opt-byund-card')).toBeAttached({ timeout: 20_000 });
+    const gate = await page.evaluate(async () => {
+      const m = await import('/src/lib/marketHours.js');
+      return { nse: m.isNseOpen(new Date()), mcx: m.isMcxOpen(new Date()) };
+    });
+    expect(gate.nse, 'NSE must be closed at 17:00 IST').toBe(false);
+    expect(gate.mcx, 'MCX must be open at 17:00 IST').toBe(true);
   });
 
   test('cold-start positionless root (e.g. GOLDM): populates correctly', async ({ page }) => {
-    // Manual verification: when a positionless but selected root receives
-    // its first tick/poll, confirm Snapshot row appears (not blank).
-
-    test.skip();  // Requires account with specific holdings; manual verification
+    // GOLDM is selected but not held: its first REST poll must still populate the Payoff overlay
+    // spot (non-zero, in GOLDM's own price space) — never a blank/"—".
+    await mockQuotes(page);
+    // Listed (but unheld) GOLDM future so the root is a valid picker choice; the mocked book holds only NIFTY.
+    await mockDerivativesApi(page, { items: [
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+      { s: 'GOLDM27JANFUT', e: 'MCX', t: 'FUT', ls: 10, ts: 1, u: 'GOLDM', x: '2027-01-05' },
+    ] });
+    await page.goto(DERIV_URL + '?u=GOLDM', { waitUntil: 'domcontentloaded' });
+    const ltpValue = page.locator('.payoff-stats .ps-row', { has: page.locator('.ps-k', { hasText: 'LTP' }) })
+      .first().locator('.ps-v').first();
+    await expect(ltpValue).toBeVisible({ timeout: 20_000 });
+    await expect.poll(async () => parseFloat(((await ltpValue.textContent()) || '').replace(/[₹,\s]/g, '')), {
+      timeout: POLL_INTERVAL_MS + POLL_BUFFER_MS + 5_000,
+      message: 'a positionless selected root must populate its spot from the first poll',
+    }).toBe(150000);
   });
 });

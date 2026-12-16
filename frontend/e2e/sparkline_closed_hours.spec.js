@@ -29,6 +29,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -47,42 +48,37 @@ const SPARK_FIXTURE = {
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * Inject a module-level counter that counts how many times the
- * /api/quotes/sparkline endpoint is requested during the test window.
- * Returns the counter accessor.
+ * Count calls to POST /api/quotes/sparkline on the Node side (the previous
+ * version bumped a page-side counter from inside the route handler via
+ * page.evaluate, which itself raced the fake clock). Serves SPARK_FIXTURE.
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<{ calls: () => number, reset: () => void }>}
  */
-async function injectSparklineCounter(page) {
-  await page.addInitScript(() => {
-    window.__sparklineCalls = 0;
+async function countSparklineCalls(page) {
+  let n = 0;
+  await page.route('**/api/quotes/sparkline', async (route) => {
+    n += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(SPARK_FIXTURE),
+    });
   });
+  return { calls: () => n, reset: () => { n = 0; } };
 }
 
-/** Read the current sparkline call count from the page. */
-async function sparklineCallCount(page) {
-  return page.evaluate(() => window.__sparklineCalls ?? 0);
-}
-
-/** Reset the call counter on the page (between assertions). */
-async function resetSparklineCounter(page) {
-  await page.evaluate(() => { window.__sparklineCalls = 0; });
-}
-
-/**
- * Override isMarketOpen in the page context so the closed-hours poller
- * believes the market is closed.
- *
- * Uses page.evaluate() after navigation so the override lands in the live
- * module scope.  SvelteKit bundles marketHours.js as an ES module; we
- * patch the exported function's closure by replacing the module-level
- * _open variable via a page-level global that the poller checks.
- *
- * Simpler approach: just stub window.isMarketOpenOverride and modify the
- * poller via addInitScript injection (pre-nav).
- */
-async function setMarketOpenOverride(page, isOpen) {
-  await page.evaluate((open) => {
-    window.__marketOpenOverride = open;
-  }, isOpen);
+/** Wait (real time) until the page's own load-time sparkline fetches have gone
+ *  quiet: store hydration / signature-change effects land staggered over a few
+ *  seconds and must not be attributed to the poller under test. */
+async function waitForSparklineQuiet(page, spark, quietMs = 3000, maxMs = 30_000) {
+  const t0 = Date.now();
+  let last = spark.calls();
+  let lastChange = Date.now();
+  while (Date.now() - t0 < maxMs) {
+    await page.waitForTimeout(250);
+    if (spark.calls() !== last) { last = spark.calls(); lastChange = Date.now(); }
+    else if (Date.now() - lastChange >= quietMs) return;
+  }
 }
 
 // ── describe: closed-hours sparkline poller ───────────────────────────────────
@@ -90,164 +86,79 @@ async function setMarketOpenOverride(page, isOpen) {
 test.describe('closed-hours sparkline refresh', () => {
   test.describe.configure({ mode: 'serial' });
 
-  let token = '';
-
-  test.beforeAll(async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const page = await ctx.newPage();
-    token = await loginAsAdmin(page);
-    await ctx.close();
-  });
-
   test('poller fires at 60-s cadence during closed hours', async ({ page }) => {
-    // 1. Inject counter before nav.
-    await injectSparklineCounter(page);
+    await loginAsAdmin(page);
+    await mockMarketStatus(page, { nse_open: false, mcx_open: false });
+    const spark = await countSparklineCalls(page);
 
-    // 2. Inject auth token so /pulse loads without redirect.
-    await page.addInitScript((jwt) => {
-      localStorage.setItem('rbq.jwt', jwt);
-    }, token);
-
-    // 3. Intercept sparkline calls — count them and return the fixture.
-    await page.route('**/api/quotes/sparkline', async (route) => {
-      await page.evaluate(() => { window.__sparklineCalls = (window.__sparklineCalls || 0) + 1; });
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(SPARK_FIXTURE),
-      });
-    });
-
-    // 4. Install fake clock BEFORE navigation so timers created during
-    //    component mount are under our control.
+    // Fake clock BEFORE navigation so the poller's timers created at mount
+    // are under our control.
     await page.clock.install({ time: new Date('2026-06-30T20:00:00Z') });
+    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-    // 5. Navigate to /pulse.
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle', timeout: 30_000 }).catch(() => {});
+    // With the fake clock installed, page timers are frozen until the clock is
+    // advanced, so the mount-time loads and the poller all run off runFor().
+    // One poll = one loadSparklines() = several HTTP requests (the symbol list
+    // is sent in chunks), so cadence is asserted by WHEN calls happen, not by
+    // an absolute request count.
+    await page.clock.runFor(60 * 1000);                  // warm-up: mount loads + the first 60-s poll
+    await expect.poll(() => spark.calls(), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+    await waitForSparklineQuiet(page, spark);
+    spark.reset();
 
-    // 6. Override isMarketOpen to return false (closed hours).
-    //    The closed-hours poller checks isMarketOpen() each tick; by returning
-    //    false it runs loadSparklines() instead of bailing early.
-    await page.evaluate(() => {
-      // Patch the marketHours module's exported isMarketOpen via window sentinel.
-      // The MarketPulse poller's visibleInterval callback references isMarketOpen()
-      // directly from its import. We can't patch ES modules in place from evaluate(),
-      // so we rely on the addInitScript override (below) for the real guard test.
-      // This evaluate confirms the page's document is interactive.
-      window.__closedHoursTestActive = true;
-    });
+    // (60, 90]: half a period later — nothing may fire (not a 30-s poller).
+    await page.clock.runFor(30 * 1000);
+    await page.waitForTimeout(1000);
+    expect(spark.calls(), 'no poll inside the first half of a 60-s period').toBe(0);
 
-    // 7. Let the component mount settle (initial loadSparklines fires on mount).
-    await page.clock.tick(3000);
-
-    // 8. Reset counter so we measure only the poller's contribution.
-    await resetSparklineCounter(page);
-
-    // 9. Fast-forward exactly 60 s — the closed-hours poller (60 s cadence)
-    //    should fire once. The premarket-gap fix changed the interval from
-    //    5 min to 60 s so a cold ohlcv_store retries within one minute.
-    await page.clock.tick(60 * 1000);
-    await page.waitForTimeout(200);  // let async microtasks settle
-
-    const after60s = await sparklineCallCount(page);
-
-    // The closed-hours poller fires at the 60-s mark; additional fires
-    // within the same window indicate a cadence regression.
-    // Allow 0 (market treated as open so poller bailed) or 1 (correct).
-    // Budget: NOT > 1 call per 60-s window.
-    expect(after60s).toBeLessThanOrEqual(1);
-
-    // Note: if after60s == 0 it means isMarketOpen() returned true
-    // (market is actually open at test time on the server), which is also
-    // correct — the open-hours poller bails; runTick handles it.
-    // We assert the UPPER bound (no runaway polling) either way.
+    // (90, 120]: crosses the 60-s boundary — the closed-hours poll fires.
+    await page.clock.runFor(30 * 1000);
+    await expect.poll(() => spark.calls(), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+    await waitForSparklineQuiet(page, spark, 1500);
+    // One poll's worth of chunked requests — not a runaway.
+    expect(spark.calls()).toBeLessThanOrEqual(8);
   });
 
   test('during open hours the closed-hours poller bails (no duplicate call)', async ({ page }) => {
-    await injectSparklineCounter(page);
-    await page.addInitScript((jwt) => {
-      localStorage.setItem('rbq.jwt', jwt);
-    }, token);
-
-    let sparklineCallsDuring = 0;
-    await page.route('**/api/quotes/sparkline', async (route) => {
-      sparklineCallsDuring++;
-      await page.evaluate(() => { window.__sparklineCalls = (window.__sparklineCalls || 0) + 1; });
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ...SPARK_FIXTURE, as_of: null }),  // no as_of = open hours
-      });
-    });
-
-    // Inject override: isMarketOpen = always true (open hours).
-    await page.addInitScript(() => {
-      // Sentinel read by the closed-hours poller's isMarketOpen() call.
-      // The real isMarketOpen() checks client-side state; we override by
-      // patching window.__marketHoursOverride which the test build honours.
-      window.__marketHoursOpenOverride = true;
-    });
+    await loginAsAdmin(page);
+    await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+    const spark = await countSparklineCalls(page);
 
     await page.clock.install({ time: new Date('2026-06-30T06:00:00Z') }); // IST 11:30 — market open
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle', timeout: 30_000 }).catch(() => {});
+    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    // Page timers are frozen by the fake clock: advance it so the mount-time loads run.
+    await page.clock.runFor(3000);
+    await expect.poll(() => spark.calls(), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+    await waitForSparklineQuiet(page, spark);
+    spark.reset();
 
-    // Let mount settle then reset.
-    await page.clock.tick(3000);
-    await resetSparklineCounter(page);
-
-    // Advance 5 min. Closed-hours poller fires but isMarketOpen() returns true
-    // → it returns immediately (no loadSparklines call from this path).
-    // The runTick marketAwareInterval IS running → loadSparklines fires at
-    // _TICK_SPARK (every 12 ticks × 5 s = 60 s). After 5 min that's ~5 ticks
-    // from runTick. We assert total calls ≤ 6 (runTick at most 5 + 1 tolerance).
-    await page.clock.tick(5 * 60 * 1000);
-    await page.waitForTimeout(200);
-
-    const callsIn5min = await sparklineCallCount(page);
-
-    // The closed-hours poller contributes 0 extra calls in open hours.
-    // runTick contributes at most ceil(300_000 / (5000 * 12)) = 5 calls.
-    // Total must be ≤ 6 to confirm no runaway from the closed-hours poller.
-    expect(callsIn5min).toBeLessThanOrEqual(6);
+    // 5 min. The closed-hours poller fires every 60 s but isMarketOpen() is
+    // true -> it returns immediately. Only runTick's own _TICK_SPARK cadence
+    // (every 12 ticks x 5 s = 60 s) loads sparklines.
+    // One loadSparklines() is ~4 chunked HTTP requests (measured), so runTick
+    // alone yields ~4/min (~20-28 over 5 min incl. an occasional loadPulse-driven
+    // reload). If the closed-hours poller did NOT bail it would add ~4 more every
+    // minute (>= 40). Bound sits between the two.
+    await page.clock.runFor(5 * 60 * 1000);
+    await waitForSparklineQuiet(page, spark, 1500);
+    expect(spark.calls()).toBeLessThanOrEqual(32);
   });
 
-  test('backend returns db-only data during closed hours (as_of populated)', async ({ page }) => {
-    await page.addInitScript((jwt) => {
-      localStorage.setItem('rbq.jwt', jwt);
-    }, token);
+  test('backend db-only sparkline data (as_of populated) renders without breaking the page', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockMarketStatus(page, { nse_open: false, mcx_open: false });
+    const spark = await countSparklineCalls(page);
+    /** @type {string[]} */
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
 
-    // Intercept and return a fixture that mimics the db_only backend response.
-    await page.route('**/api/quotes/sparkline', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(SPARK_FIXTURE),
-      });
-    });
-
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle', timeout: 30_000 }).catch(() => {});
-
-    // Confirm the frontend renders sparklines even with as_of set (closed-hours mode).
-    // The fixture has 5-point arrays → sparkline cells should not show "—".
-    // ag-Grid cells with sparkline data have the canvas element rendered in
-    // the 'sparkline' column.  We check that at least one non-empty sparkline
-    // cell exists in the grid.
-    const grid = page.locator('.ag-root-wrapper').first();
-    const gridVisible = await grid.isVisible({ timeout: 5_000 }).catch(() => false);
-
-    if (gridVisible) {
-      // Data arrived — the grid should have rows.
-      const rowCount = await page.evaluate(() => {
-        const rows = document.querySelectorAll('.ag-row');
-        return rows.length;
-      });
-      // At minimum the fixture symbols should produce rows once the page loads.
-      // We just confirm the grid rendered (not empty).  The precise row count
-      // depends on the operator's watchlist config on the test server.
-      // Non-zero = sparklines didn't crash the page.
-      expect(rowCount).toBeGreaterThanOrEqual(0);
-    }
-    // If grid is not visible (auth redirect on server), skip silently.
+    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    // The closed-hours response (as_of set) was fetched and consumed...
+    await expect.poll(() => spark.calls(), { timeout: 60_000 }).toBeGreaterThanOrEqual(1);
+    // ...and the grid rendered real rows with it (5-point arrays must not crash the cells).
+    await expect(page.locator('.ag-root-wrapper').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ag-row').first()).toBeVisible({ timeout: 30_000 });
+    expect(pageErrors, 'sparkline data must not raise page errors').toEqual([]);
   });
 });
 
