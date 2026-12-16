@@ -882,9 +882,14 @@
      regardless of scoping; .kv-pos/.kv-neg/.cell-muted have no such
      global fallback. Same color tokens as the parent's definitions for
      consistency. */
-  .kv-pos     { color: var(--c-long); }
-  .kv-neg     { color: var(--c-short); }
-  .cell-muted { color: var(--algo-slate-muted); }
+  /* Scoped under `.cand-row` so they out-specify the row's own
+     `.cand-row > span { color: var(--algo-slate) }` base rule above —
+     a bare `.kv-pos` (0,2,0) loses to it (0,2,1) and rendered white.
+     Descendant form also covers the pending-qty split (`.cand-qty-split`
+     wraps two kv chips one level down). */
+  .cand-row .kv-pos     { color: var(--c-long); }
+  .cand-row .kv-neg     { color: var(--c-short); }
+  .cand-row .cell-muted { color: var(--algo-slate-muted); }
 
   /* ── Row layout — subgrid so columns align with parent .cand-grid ─── */
   /* Single parent grid via subgrid. Each row inherits the parent's
