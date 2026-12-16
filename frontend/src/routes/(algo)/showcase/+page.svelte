@@ -36,6 +36,7 @@
     { label: 'CFA-L3 (cand.)', color: 'sky'    },
     { label: 'M.Sc. CS',     color: 'purple' },
     { label: 'Six Sigma GB', color: 'green'  },
+    { label: 'Claude Certified Architect – Pro', color: 'amber' },
   ];
 
   // Contact channels.

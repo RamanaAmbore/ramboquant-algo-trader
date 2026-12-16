@@ -105,6 +105,7 @@ test.describe('about page copy — source-level guards', () => {
     expect(aboutOnly).toMatch(/Six Sigma Green Belt/);
     expect(aboutOnly).toMatch(/IBM Certified DB2 DBA/);
     expect(aboutOnly).toMatch(/Sun Certified Java Programmer/);
+    expect(aboutOnly).toMatch(/Claude Certified Architect – Professional/);
     expect(aboutOnly).toMatch(/NTT Innovation Award/);
     expect(aboutOnly).toMatch(/Principal System Analyst at Fidelity Investments/);
     expect(aboutOnly).toMatch(/19 years/);

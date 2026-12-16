@@ -44,7 +44,8 @@
         "M.S. Computer Science",
         "Six Sigma Green Belt",
         "IBM Certified DB2 DBA",
-        "Sun Certified Java Programmer"
+        "Sun Certified Java Programmer",
+        "Claude Certified Architect – Professional (Anthropic)"
       ]
     },
     "foundingDate": "2024",
@@ -96,7 +97,7 @@
 
     <p><strong>Ramana R. Ambore, FRM</strong> is the technical architect and developer behind RamboQuant's platform — he designed, built, and operates the AI-augmented trading system (built with Claude Code) that runs the firm's strategy end-to-end. He brings 30+ years of financial-services engineering experience to that work, including 19 years as a Principal System Analyst at Fidelity Investments, his primary day-to-day role.</p>
 
-    <p>His credentials — FRM (GARP, 2022), CFA Level 3 candidate, PGCBM from XLRI, a Master's in Computer Science, Six Sigma Green Belt, IBM Certified DB2 DBA, and Sun Certified Java Programmer — reflect three decades of hands-on systems engineering. He was recognized with the NTT Innovation Award as a top-40 global innovator. The same engineering discipline used on institutional trading floors runs this platform at one-operator scale, so what partners see in their statements is exactly what happened in the market.</p>
+    <p>His credentials — FRM (GARP, 2022), CFA Level 3 candidate, PGCBM from XLRI, a Master's in Computer Science, Six Sigma Green Belt, IBM Certified DB2 DBA, Sun Certified Java Programmer, and Claude Certified Architect – Professional (Anthropic) — reflect three decades of hands-on systems engineering. He was recognized with the NTT Innovation Award as a top-40 global innovator. The same engineering discipline used on institutional trading floors runs this platform at one-operator scale, so what partners see in their statements is exactly what happened in the market.</p>
 
     <a
       href="https://github.com/RamanaAmbore"
