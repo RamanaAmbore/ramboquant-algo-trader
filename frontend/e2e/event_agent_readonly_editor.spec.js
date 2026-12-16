@@ -1,73 +1,95 @@
-// Automation page: event agents (seeded by the alert pipeline) are field-level
-// editable in the inline editor — renderer / condition / slug stay fixed,
-// but channels (incl. per-channel priority + capability gate) are editable.
-// Source-level guard: reads the real page source.
-//
-// Superseded design (kept here for history): an earlier revision disabled the
-// ENTIRE form via one <fieldset disabled={agent.kind === 'event'}> wrapper.
-// That blanket disable was relaxed to field-level per the automation-agents
-// plan — event agents now branch into their own eventEditorBody snippet
-// instead of sharing the threshold form at all, so there is no shared
-// fieldset to disable in the first place.
+/**
+ * event_agent_readonly_editor.spec.js — /automation, event-kind (Alerts) rows.
+ *
+ * Current contract (Sprint C, 2026-10 "Automation redesign"): the old in-row
+ * Structured-JSON editor (eventEditorBody / EVENT_CHANNELS / saveEventEdit)
+ * is retired. An event agent's renderer is fixed at creation and is shown as
+ * a read-only badge on the expanded row. Edit decompiles the live JSON into
+ * the Console tab's CLI text, and Save routes through the real UPDATE path.
+ *
+ * Covers, in the real browser with /api/agents/ and /api/agents/renderers
+ * mocked (deterministic, no dev-DB dependency):
+ *   1. Expanded Alerts row shows the renderer as a fixed, non-editable badge
+ *      (label resolved from the renderer catalog, tooltip explains it is fixed).
+ *   2. The renderer badge is not an input control — no form field inside the
+ *      row's expanded body carries the renderer value.
+ *   3. Edit on the event row opens the Console tab with its CLI text (the
+ *      fields the operator may change — condition/channels — live there).
+ */
 
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'fs';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
 
-const src = readFileSync(
-  new URL('../src/routes/(algo)/automation/+page.svelte', import.meta.url).pathname, 'utf8'
-);
+test.use({ projects: ['chromium-desktop'] });
 
-test.describe('automation editor — event agents are field-level editable', () => {
-  test('existing event agents branch into a dedicated editor body', () => {
-    // The per-agent editor dispatches on kind instead of sharing one
-    // fieldset-disabled form with threshold agents.
-    // Read-side note: _agent_to_info() always returns the DB's real
-    // vocabulary ('cycle' or 'event') — 'threshold' is a write-side-only
-    // synonym normalised away before persistence — so the read-side
-    // check is a direct equality against 'event', not an OR-fallback.
-    expect(src).toMatch(/\{#if agent\.kind === 'event'\}\s*\n\s*\{@render eventEditorBody\(agent\)\}/);
-    expect(src).toMatch(/\{@render thresholdEditorBody\(agent\)\}/);
+const TIMEOUT = 20_000;
+
+const EVENT_ROW = {
+  id: 402, slug: 'readonly-editor-alert-e2e', name: 'Readonly Editor Alert E2E', long_name: null,
+  description: 'Surfaces any ERROR log line',
+  conditions: { log: { tag: 'error', min_level: 'ERROR' } },
+  events: [{ channel: 'telegram', enabled: true }],
+  actions: [{ type: 'render', render: 'error' }], scope: 'total', schedule: 'market_hours',
+  cooldown_minutes: 30, fire_at_time: null, status: 'active', last_triggered_at: null,
+  trigger_count: 0, last_error: null, is_system: false, lifespan_type: 'persistent',
+  lifespan_max_fires: null, lifespan_expires_at: null, debounce_minutes: 0, tags: [],
+  blackout_windows: [], trade_mode: 'paper', kind: 'event', tier: 'medium', topic: 'general',
+  group: null, cli_source: null,
+};
+
+const RENDERERS = [
+  { key: 'error', label: 'Error log line', description: 'Renders an ERROR log record.' },
+];
+
+async function openEventRow(/** @type {import('@playwright/test').Page} */ page) {
+  await page.route('**/api/agents/', async (route) => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([EVENT_ROW]) });
+  });
+  await page.route('**/api/agents/renderers', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RENDERERS) }));
+
+  // domcontentloaded, not networkidle — the page's WS reconnect loop keeps the
+  // network non-idle indefinitely.
+  await page.goto('/automation', { waitUntil: 'domcontentloaded' });
+  await expect(agentKindTrigger(page)).toBeVisible({ timeout: TIMEOUT });
+  await pickAgentKind(page, 'alerts');
+  const row = page.locator('[role="listitem"]').filter({ hasText: 'Readonly Editor Alert E2E' });
+  await expect(row).toBeVisible({ timeout: TIMEOUT });
+  await row.locator('[role="button"]').first().click();
+  await expect(row.getByText('Last fire:')).toBeVisible({ timeout: TIMEOUT });
+  return row;
+}
+
+test.beforeEach(async ({ page }) => {
+  await loginAsAdmin(page);
+});
+
+test.describe('automation — event agents: renderer is a fixed, read-only badge', () => {
+  test('expanded event row shows the renderer label as a fixed badge', async ({ page }) => {
+    const row = await openEventRow(page);
+
+    const badge = row.locator('.topic-badge[title="Fixed render template, set at creation."]');
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveText('renderer: Error log line');
   });
 
-  test('a notice explains renderer/condition/slug are fixed, not the whole form', () => {
-    expect(src).toMatch(/\{#snippet eventEditorBody\(/);
-    expect(src).toMatch(/renderer, condition, and slug are fixed at creation/);
-    expect(src).toMatch(/Channels, priority, and the capability gate stay editable below/);
+  test('renderer is not an editable control inside the event row', async ({ page }) => {
+    const row = await openEventRow(page);
+    await expect(row.locator('.topic-badge', { hasText: 'renderer:' })).toBeVisible();
+
+    // No input/select/textarea in the expanded body carries the renderer key.
+    const editable = row.locator('input, select, textarea');
+    await expect(editable).toHaveCount(0);
   });
 
-  test('slug and renderer render as disabled inputs; condition renders read-only', () => {
-    expect(src).toMatch(/Slug <span class="opacity-50">\(fixed\)<\/span>/);
-    expect(src).toMatch(/value=\{agent\.slug\} disabled/);
-    expect(src).toMatch(/Renderer <span class="opacity-50">\(fixed\)<\/span>/);
-    expect(src).toMatch(/\{@render renderCondNode\(agent\.conditions\)\}/);
-  });
+  test('Edit on the event row opens the Console tab with its CLI text', async ({ page }) => {
+    const row = await openEventRow(page);
+    await row.getByRole('button', { name: 'Edit', exact: true }).first().click();
 
-  test('channel checkboxes, priority, and gate stay editable (no disabled attr)', () => {
-    // Inside eventEditorBody, the channel checkbox binds to the generic
-    // toggleChannel() helper — the same one threshold agents use — with
-    // no `disabled` guard (unlike the slug/renderer fields just above it,
-    // which ARE intentionally disabled).
-    const bodyStart = src.indexOf("{#snippet eventEditorBody(");
-    const bodyEnd = src.indexOf('{/snippet}', bodyStart);
-    const body = src.slice(bodyStart, bodyEnd);
-    const channelGridStart = body.indexOf('Alert channels');
-    const channelGrid = body.slice(channelGridStart);
-    expect(channelGrid).toMatch(/onchange=\{\(e\) => toggleChannel\(ch\.id,/);
-    expect(channelGrid).not.toMatch(/\bdisabled\b/);
-    expect(channelGrid).toMatch(/setChannelPriority\(ch\.id,/);
-    expect(channelGrid).toMatch(/setChannelGate\(ch\.id,/);
-  });
-
-  test('EVENT_CHANNELS is a distinct set from ALERT_CHANNELS', () => {
-    expect(src).toMatch(/const EVENT_CHANNELS = \[/);
-    expect(src).toMatch(/\{ id: 'ntfy',/);
-    expect(src).toMatch(/\{ id: 'telegram_info',/);
-    // Deliberate scoping comment explaining the two sets must not merge.
-    expect(src).toMatch(/Deliberately separate from ALERT_CHANNELS/);
-  });
-
-  test('Save for an existing event agent uses the minimal events-only payload', () => {
-    expect(src).toMatch(/async function saveEventEdit\(/);
-    expect(src).toMatch(/await updateAgent\(editing, \{ events \}\);/);
+    await expect(page.locator('.console-edit-banner')).toContainText('Readonly Editor Alert E2E', { timeout: TIMEOUT });
+    const cli = page.locator('.agent-cli-textarea');
+    await expect(cli).toHaveValue(/^WHEN log\(tag=error, min_level=ERROR\)/, { timeout: TIMEOUT });
   });
 });
