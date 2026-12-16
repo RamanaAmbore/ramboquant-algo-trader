@@ -1,48 +1,42 @@
-// Sprint 4 — agent editor: log tags, channel tag filters, and the log-match builder.
+// Agent editor — log tags. Updated 2026-12-16 after the automation Agents tab
+// was rebuilt (commit 36552b2bd) and the in-row Structured-JSON editor, which
+// held the Sprint 4 channel-tag chips and log-match builder, was deleted.
+// Log matching now lives in the CLI grammar: `log(tag=..., min_level=..., where=...)`
+// is a condition leaf written in AgentCliEditor's statement text.
 //
-// Source-level guard, no server or auth needed. Reads the real page source.
+// Source-level guard, no server or auth needed. Reads the real source files.
 //
 // Five quality dimensions:
-//   1. SSOT    — tags come from the grammar registry (fetchGrammarTokens 'log'), not a hard-coded list.
+//   1. SSOT    — the log(...) condition is parsed by the one CLI grammar in agents.js.
 //   2. Perf    — pure fs read, no browser.
-//   3. Stale   — guards the Sprint 4 wiring against silent removal.
-//   4. Reuse   — mirrors acu5195_removed.spec.js.
-//   5. UX      — the log channel stays (option 1), and chips appear only on enabled channels.
+//   3. Stale   — guards that the retired in-row editor does not silently return.
+//   4. Reuse   — the automation page drives the shared AgentCliEditor component.
+//   5. UX      — the Edit path decompiles a row into editable CLI text.
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
-const src = readFileSync(
+const page$ = readFileSync(
   new URL('../src/routes/(algo)/automation/+page.svelte', import.meta.url).pathname, 'utf8'
 );
+const grammar = readFileSync(
+  new URL('../src/lib/command/grammars/agents.js', import.meta.url).pathname, 'utf8'
+);
 
-test.describe('agent editor — log tags (Sprint 4)', () => {
-  test('tags are loaded from the grammar registry, not hard-coded', () => {
-    expect(src).toMatch(/fetchGrammarTokens\('log'\)/);
-    expect(src).toMatch(/r\.token_kind === 'tag'/);
+test.describe('agent editor — log tags (CLI grammar)', () => {
+  test('log(...) condition keeps its tag, min_level and where keys in the CLI grammar', () => {
+    expect(grammar).toMatch(/log\(\.\.\.\)/);
+    expect(grammar).toMatch(/\['tag', 'min_level', 'where'\]/);
   });
 
-  test('channel rows keep the log channel and gain a tag filter', () => {
-    expect(src).toMatch(/\{ id: 'log',\s+label: 'Log'/);
-    expect(src).toMatch(/channel-tags/);
-    expect(src).toMatch(/toggleChannelTag\(ch\.id, t\)/);
+  test('the retired in-row log-tag chips and log-match builder do not return to the automation page', () => {
+    expect(page$).not.toMatch(/toggleChannelTag/);
+    expect(page$).not.toMatch(/addLogMatch/);
+    expect(page$).not.toMatch(/log-match-add/);
   });
 
-  test('tag chips appear only for enabled channels', () => {
-    expect(src).toMatch(/\{#if isChannelEnabled\(ch\.id\) && logTags\.length\}/);
-  });
-
-  test('tags are written to the channel row as a tags array', () => {
-    expect(src).toMatch(/const row = \{ \.\.\.list\[idx\], tags: next \};/);
-  });
-
-  test('log-match builder wraps the existing condition with AND', () => {
-    expect(src).toMatch(/function addLogMatch\(\)/);
-    expect(src).toMatch(/const leaf = \{ log: \{ tag: logTagPick, min_level: logMinLevel \} \};/);
-    expect(src).toMatch(/\{ all: \[cond, leaf\] \}/);
-  });
-
-  test('the log-match button is disabled until a tag is picked', () => {
-    expect(src).toMatch(/disabled=\{!logTagPick\}/);
+  test('the automation page drives the shared AgentCliEditor for create and edit', () => {
+    expect(page$).toMatch(/AgentCliEditor/);
+    expect(page$).toMatch(/decompileAgent/);
   });
 });
