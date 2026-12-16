@@ -423,3 +423,48 @@ A fixed-order per-root loop let one root's unmatchable backlog consume the whole
   not change without a migration plan, because it re-keys every stored pnl row.
 - Tests: `backend/tests/test_kite_console_pnl_sync.py` (`TestConfirmedEmptyPnlDedupKeySegmentFix`).
 
+
+**Incremental refresh audit (2026-12-16) — P&L / tradebook / ledger, Kite Console and Dhan** —
+Audited against prod (`ssh ramboq`, SELECT only, masked accounts): markers, `.log` files,
+`broker_pnl_history`, `daily_book`. Evidence: the Kite MTD marker advanced daily after 2026-12-11
+(2026-12-15 on the morning of 12-16); tradebook/ledger refresh daily for both Kite accounts; dedup holds
+(zero duplicate `(account, report_type, dedup_key)` and zero duplicate Kite `trade_id`); Dhan runs clean
+daily but ingests 0 rows because both Dhan accounts have had no trades or positions since 2026-06-26
+(`daily_book`), so "0 rows" is a genuinely idle account, not a swallowed call. Open data holes, operator
+action required: ZG tradebook commodities Jun/Jul/Aug, ZG derivatives Jun/Jul, ZJ commodities Jun/Jul/Aug
+(the daily `[PNL-GAP-CHECK]` CRITICAL names them). Also unchanged: equity/derivatives `pnl` scrapes fail
+("download never fired") every day on both accounts and are masked by the confirmed-empty fallback,
+costing about 12 minutes per run; not changed because the empty-state selector is unverified.
+- **MTD month-boundary hole (latent, fixed).** `build_mtd_plan()` always started at `end`'s month
+  start. A marker left in an earlier month (every attempt failed across a month turn, e.g. marker Nov 27,
+  `end` Dec 1) pulled only Dec 1 and the success then certified Nov 28-30 as synced; equity has no expiry
+  plan to backstop it, and `entry_baseline_reconcile` would mark those days `skipped_no_trade`
+  permanently. It now re-anchors to the marker's month, clipped to `_SYNC_RANGE_LOOKBACK_DAYS` with a
+  WARNING.
+- **Narrowed runs advanced the global markers (fixed).** `--account`/`--segment`/`--ledger-only` (and the
+  new `--since`) on the Kite script, and `--account` or a gap-leaving `--start` on the Dhan script, advanced
+  the markers and reconciliation as if the whole run had completed. `_run_is_partial()` (Kite) and
+  `_dhan_marker_may_advance()` (Dhan, also never regresses) gate this.
+- **`--since YYYY-MM-DD` (backfill only).** Heals a known hole without re-pulling from 2026-04-01. The
+  gap-check alert now prints the exact command. After healing, delete the matching
+  `task_markers.entry_baseline_reconcile_cursor_<ROOT>` rows (or set them to the hole start): the cursor
+  has already passed the hole months and their transitions were counted `skipped_no_trade` permanently.
+- **Empty ledger pull deleted stored rows (fixed).** `ingest_ledger_rows()` is delete-then-insert per
+  month; a zero-row parse (a blank render, or a swallowed-empty Dhan response) wiped the month. It now
+  keeps existing rows and warns. A real flat Kite month still carries the Opening/Closing sentinel rows,
+  so the replace contract is unchanged.
+- **Concurrent runs (fixed).** The Console scraper takes a non-blocking `flock`
+  (`/tmp/ramboq_kite_console_sync.lock`); a second instance exits 75 so the cycle's retry loop treats it
+  as a failure. The step-timeout kill now also reaps the child.
+- **Restart mid-retry (fixed).** The same-day retry lives in one in-memory task; a deploy while it
+  slept lost every remaining attempt (the 05:30 marker was already done). The cycle now writes
+  `task_markers.pnl_sync_cycle_done_date` on every normal exit (never on cancel); a boot that finds the
+  05:30 wake-up done but this marker behind re-spawns the cycle (`_pnl_sync_needs_resume`). An absent
+  marker never resumes.
+- **No alert on a multi-day stall (fixed).** The 2026-12-03 to 12-11 marker stall produced only per-run
+  CRITICALs. `_check_pnl_sync_staleness()` runs at the end of every cycle and raises one
+  `pnl_sync_stale` CRITICAL when the MTD marker trails the last completed session by 3+ weekdays.
+- Invariant: a narrowed or gap-leaving run never advances a "synced through" marker; an empty pull never
+  deletes stored ledger rows; the MTD range always covers the marker's own month tail; a cycle interrupted
+  by a restart is resumed, and a multi-day stall always raises its own alert.
+- Tests: `backend/tests/test_pnl_sync_incremental_audit_2026_12_16.py`.

@@ -1099,6 +1099,23 @@ def _dhan_full_run_succeeded(args, exit_code: int) -> bool:
     return exit_code == 0 and not args.ledger_only and not args.trades_only
 
 
+def _dhan_marker_may_advance(
+    args, exit_code: int, start: date, last_synced: "date | None",
+) -> bool:
+    """Gate for `mark_dhan_synced_through()` (2026-12-16 audit fix). On top
+    of `_dhan_full_run_succeeded()`: a run narrowed with `--account` did not
+    cover every account, and a run whose `start` leaves a gap after the
+    stored marker (an explicit later `--start`) must not certify the days it
+    skipped. Either would let the next unfiltered incremental run start past
+    data that was never pulled."""
+    if not _dhan_full_run_succeeded(args, exit_code):
+        return False
+    if getattr(args, "account", None):
+        return False
+    floor = (last_synced + timedelta(days=1)) if last_synced is not None else _DEFAULT_BACKFILL_START
+    return start <= floor
+
+
 async def main(argv: "list[str] | None" = None) -> int:
     import json
     from backend.brokers.connections import Connections
@@ -1223,8 +1240,11 @@ async def main(argv: "list[str] | None" = None) -> int:
     # count. This applies uniformly to both 'sync' and 'backfill' mode,
     # and to an explicit `--end` in the past (which simply gets marked
     # one day short of itself — safe for the same reason).
-    if _dhan_full_run_succeeded(args, exit_code):
-        await mark_dhan_synced_through(end - timedelta(days=1))
+    if _dhan_marker_may_advance(args, exit_code, start, last_synced):
+        new_marker = end - timedelta(days=1)
+        # never regress an existing marker (explicit --end in the past)
+        if last_synced is None or new_marker > last_synced:
+            await mark_dhan_synced_through(new_marker)
 
     # Best-effort reconciliation summary — mirrors
     # scripts.kite_console_pnl_sync.main()'s own post-backfill gate

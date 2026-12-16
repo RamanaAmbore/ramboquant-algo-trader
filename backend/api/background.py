@@ -1417,6 +1417,10 @@ async def _run_pnl_sync_step(
             )
         except asyncio.TimeoutError:
             proc.kill()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=10)  # reap, no zombie
+            except Exception:
+                pass
             logger.critical(
                 "[PNL-SYNC] %s timed out after %ds — killed",
                 label, timeout_s,
@@ -1599,7 +1603,7 @@ def _pnl_gap_alert_one(masked: str, sync_segment: str, missing: "list[tuple[int,
         f"with real F&O activity but ZERO tradebook rows: "
         f"{', '.join(missing_labels)} -- run a manual backfill "
         f"(scripts/kite_console_pnl_sync.py --mode backfill "
-        f"--segment {sync_segment})"
+        f"--segment {sync_segment} --since {missing_labels[0]}-01)"
     )
     logger.critical(
         "[PNL-GAP-CHECK] %s", msg,
@@ -1701,6 +1705,120 @@ async def _check_tradebook_month_coverage_gap() -> None:
         logger.warning(f"[PNL-GAP-CHECK] run failed: {exc}")
 
 
+# 2026-12-16 audit -- restart-resume marker + staleness watchdog.
+# The same-day Kite retry loop lives in one in-memory asyncio task: a
+# `ramboq_api` restart (deploy) while it sleeps loses every remaining
+# attempt, and the holiday-refresh marker is already "done" so nothing
+# re-spawns it until tomorrow. The cycle now stamps its own marker when it
+# FINISHES (success, retries exhausted, or day-rollover give-up); a boot
+# that finds the 05:30 wake-up done but this marker behind re-spawns it.
+_PNL_SYNC_CYCLE_MARKER_KEY = "task_markers.pnl_sync_cycle_done_date"
+
+# The MTD "synced through" marker trails the last completed trading
+# session by this many WEEKDAYS or more -> CRITICAL. 1-2 is a normal
+# missed morning or two; 3+ means sessions were never confirmed. (The
+# 2026-12-03 -> 12-11 stall ran six weekdays with only per-run failure
+# lines.) Weekdays, not calendar days, so a Friday marker checked on a
+# Monday is lag 1, not 3. Exchange holidays are not subtracted (a rare
+# over-count, never an under-count).
+_PNL_SYNC_STALE_DAYS = 3
+
+
+def _weekdays_after(a: date, b: date) -> int:
+    """Count of Mon-Fri days in the half-open span (a, b]."""
+    n, d = 0, a
+    while d < b:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            n += 1
+    return n
+
+
+def _pnl_sync_needs_resume(
+    now_ist: datetime, hr_marker: "date | None", cycle_marker: "date | None",
+    target_time: dtime,
+) -> bool:
+    """Pure startup predicate: today's 05:30 wake-up already ran (so the
+    sync was spawned) but the cycle never recorded finishing -> this boot
+    interrupted it. An absent cycle marker (first boot after this change)
+    never resumes -- there is no evidence of an interrupted run."""
+    today = now_ist.date()
+    return (
+        cycle_marker is not None and cycle_marker != today
+        and hr_marker == today and now_ist.time() >= target_time
+    )
+
+
+async def _check_pnl_sync_staleness() -> None:
+    """CRITICAL when the Kite MTD marker trails the last completed trading
+    session by `_PNL_SYNC_STALE_DAYS`+ days. Never raises."""
+    try:
+        from backend.api.database import async_session as _async_session
+        from backend.api.algo.entry_baseline_reconcile import _tr_read_mtd_synced_through
+        from backend.api.routes.brokers import _last_completed_trading_session_date
+        async with _async_session() as session:
+            synced = await _tr_read_mtd_synced_through(session)
+        if synced is None:
+            return
+        expected = await _last_completed_trading_session_date(timestamp_indian())
+        lag = _weekdays_after(synced, expected)
+        if lag < _PNL_SYNC_STALE_DAYS:
+            return
+        msg = (
+            f"Kite Console sync marker is at {synced} but the last completed "
+            f"trading session is {expected} ({lag} trading days behind) -- P&L, "
+            f"tradebook and ledger are not refreshing; check the "
+            f"[PNL-SYNC]/[KITE-CONSOLE-SYNC] log lines"
+        )
+        logger.critical(
+            "[PNL-SYNC] %s", msg,
+            extra={
+                "tags": ["pnl", "alert"], "alert_event": "pnl_sync_stale",
+                "title": "PnL sync stale", "body": msg,
+                "source_type": "process", "source_name": "PnL sync freshness",
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[PNL-SYNC] staleness check failed: {exc}")
+
+
+async def _pnl_sync_finish(cycle_date: date) -> None:
+    """Cycle epilogue (every normal exit): staleness watchdog, then the
+    done-marker. Not in a `finally` -- a CancelledError on shutdown must
+    leave the marker unwritten so the next boot resumes."""
+    await _check_pnl_sync_staleness()
+    try:
+        from backend.shared.helpers.settings import set_string
+        await set_string(
+            _PNL_SYNC_CYCLE_MARKER_KEY, cycle_date.isoformat(),
+            category="task_markers",
+            description="Last IST date the daily Kite/Dhan pnl-sync cycle finished "
+                        "(restart-resume marker).",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[PNL-SYNC] could not write cycle marker: {exc}")
+
+
+async def _pnl_sync_resume_after_restart(
+    now_ist: datetime, hr_marker: "date | None", target_time: dtime,
+) -> bool:
+    """Startup hook: re-spawn an interrupted cycle. Returns True if spawned."""
+    from backend.shared.helpers.settings import get_string
+    raw = get_string(_PNL_SYNC_CYCLE_MARKER_KEY, "")
+    try:
+        cycle_marker = date.fromisoformat(raw) if raw else None
+    except ValueError:
+        cycle_marker = None
+    if not _pnl_sync_needs_resume(now_ist, hr_marker, cycle_marker, target_time):
+        return False
+    logger.warning(
+        "[PNL-SYNC] previous cycle never finished today (last finished %s) -- "
+        "resuming after restart", cycle_marker,
+    )
+    _spawn_daily_pnl_sync()
+    return True
+
+
 async def _daily_pnl_sync_cycle() -> None:
     """The steps, in order, each independent: Kite console sync (P&L +
     tradebook + ledger), in-process entry-baseline reconcile, the tradebook
@@ -1778,6 +1896,7 @@ async def _daily_pnl_sync_cycle() -> None:
         await _run_pnl_sync_step(label, argv, root=root, timeout_s=timeout_s)
 
     if kite_ok:
+        await _pnl_sync_finish(cycle_start_date)
         return
 
     # Kite-step retry loop — only reached when attempt 1 (above) failed.
@@ -1788,6 +1907,7 @@ async def _daily_pnl_sync_cycle() -> None:
                 "giving up for today (%d/%d attempts used)",
                 attempt - 1, _PNL_SYNC_KITE_MAX_ATTEMPTS,
             )
+            await _pnl_sync_finish(cycle_start_date)
             return
         logger.warning(
             "[PNL-SYNC] kite sync attempt %d/%d failed — retrying in %d min",
@@ -1805,6 +1925,7 @@ async def _daily_pnl_sync_cycle() -> None:
             "[PNL-SYNC] kite sync failed after %d attempts today — "
             "giving up until tomorrow's 05:30 IST run", _PNL_SYNC_KITE_MAX_ATTEMPTS,
         )
+        await _pnl_sync_finish(cycle_start_date)
         return
 
     # Eventual retry success — re-run the baseline reconcile (idempotent,
@@ -1812,6 +1933,7 @@ async def _daily_pnl_sync_cycle() -> None:
     # own steps are NOT re-run here; they already ran above and don't
     # depend on the Kite step's own timing.
     await _run_baseline_reconcile()
+    await _pnl_sync_finish(cycle_start_date)
 
 
 def _spawn_daily_pnl_sync() -> None:
@@ -7151,6 +7273,13 @@ async def _task_holiday_refresh() -> None:
             "immediately (today's scheduled run hasn't happened yet)"
         )
         await _hr_run_once(_now0)
+    else:
+        try:
+            await _pnl_sync_resume_after_restart(
+                _now0, await _hr_marker_date(), dtime(_hh0, _mm0),
+            )
+        except Exception as _e:
+            logger.warning(f"[PNL-SYNC] resume-after-restart check failed: {_e}")
 
     while True:
         now = timestamp_indian()

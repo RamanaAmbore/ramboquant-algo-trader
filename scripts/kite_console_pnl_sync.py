@@ -2042,7 +2042,33 @@ async def ingest_ledger_rows(session, masked_account: str, rows: "list[dict]", *
     silently dropped by `build_ledger_sync_row()` returning `None` for
     them; they were never meant to become rows in this table."""
     from sqlalchemy import delete as sa_delete
+    from sqlalchemy import func as sa_func
+    from sqlalchemy import select as sa_select
     from backend.api.models import BrokerPnlHistory
+
+    if not rows:
+        # 2026-12-16 audit fix -- a pull with ZERO parsed rows (not even
+        # the Opening/Closing Balance sentinels every real Console ledger
+        # export carries, and never a swallowed-empty Dhan response) is a
+        # blank/failed render far more often than a real empty month.
+        # Delete-then-insert would wipe the month's stored rows with
+        # nothing; refuse to delete real data on an empty pull.
+        existing = (await session.execute(
+            sa_select(sa_func.count()).select_from(BrokerPnlHistory).where(
+                BrokerPnlHistory.account == masked_account,
+                BrokerPnlHistory.broker == broker,
+                BrokerPnlHistory.report_type == "ledger",
+                BrokerPnlHistory.trade_date >= pull_start,
+                BrokerPnlHistory.trade_date <= pull_end,
+            )
+        )).scalar() or 0
+        if existing:
+            logger.warning(
+                "[KITE-CONSOLE-SYNC] %s ledger %s..%s: empty pull but %d stored "
+                "row(s) exist -- keeping them (never delete on an empty pull)",
+                masked_account, pull_start, pull_end, existing,
+            )
+            return 0
 
     await session.execute(sa_delete(BrokerPnlHistory).where(
         BrokerPnlHistory.account == masked_account,
@@ -2420,6 +2446,28 @@ def build_mtd_plan(end: date, last_mtd_synced: "date | None") -> "dict[str, tupl
     if last_mtd_synced is not None and end <= last_mtd_synced:
         return {}
     start = end.replace(day=1)
+    # 2026-12-16 audit fix -- month-boundary catch-up. When the previous
+    # successful run's marker sits in an EARLIER calendar month than
+    # `end` (every attempt failed across a month turn), `end`'s own month
+    # start would skip the marker's tail (e.g. marker Nov 27, end Dec 1
+    # pulled Dec 1..Dec 1 only, so Nov 28-30 were never fetched, and the
+    # success then certified them as synced). Re-anchor to the marker's
+    # month so the tail is re-pulled; `chunk_by_calendar_month()` splits
+    # the multi-month range. Bounded by `_SYNC_RANGE_LOOKBACK_DAYS` so a
+    # very stale marker never turns the daily run into a full backfill.
+    if last_mtd_synced is not None:
+        resume_day = last_mtd_synced + timedelta(days=1)
+        if resume_day < start:
+            anchored = resume_day.replace(day=1)
+            floor = (end - timedelta(days=_SYNC_RANGE_LOOKBACK_DAYS)).replace(day=1)
+            if anchored < floor:
+                logger.warning(
+                    "[KITE-CONSOLE-SYNC] MTD marker %s is more than %d days behind %s; "
+                    "catch-up clipped to %s -- run --mode backfill --since for the rest",
+                    last_mtd_synced, _SYNC_RANGE_LOOKBACK_DAYS, end, floor,
+                )
+                anchored = floor
+            start = anchored
     return {segment: (start, end) for segment in _MTD_SEGMENTS}
 
 
@@ -4188,11 +4236,72 @@ def _build_arg_parser() -> argparse.ArgumentParser:
              " the ledger its own dedicated, lighter invocation instead.",
     )
     p.add_argument(
+        "--since", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+        help="backfill mode only: clamp every segment's start to this date "
+             "(never earlier than the global backfill start). Heals a known "
+             "month-level hole without re-pulling the whole history. A run "
+             "with --since never advances the sync markers.",
+    )
+    p.add_argument(
         "--dry-run", action="store_true",
         help="Resolve accounts/segments/date ranges and print the plan "
              "without logging in or scraping anything.",
     )
     return p
+
+
+def _apply_since(
+    plan: "dict[str, tuple[date, date]]", since: "date | None",
+) -> "dict[str, tuple[date, date]]":
+    """Pure: clamps each segment's start to `since` (backfill's hole-heal
+    option). A segment whose clamped start passes its end is dropped."""
+    if since is None:
+        return plan
+    out: "dict[str, tuple[date, date]]" = {}
+    for seg, (start, end) in plan.items():
+        new_start = max(start, since)
+        if new_start <= end:
+            out[seg] = (new_start, end)
+    return out
+
+
+def _run_is_partial(args) -> bool:
+    """True when the operator narrowed the run (--account/--segment/
+    --ledger-only/--since). A narrowed run did not cover every account x
+    segment x report type, so it must never advance the global 'synced
+    through' markers or the next unfiltered run would skip what this one
+    left out (2026-12-16 audit fix)."""
+    return bool(
+        getattr(args, "account", None) or getattr(args, "segment", None)
+        or getattr(args, "ledger_only", False) or getattr(args, "since", None)
+    )
+
+
+_SINGLE_INSTANCE_LOCK_PATH = "/tmp/ramboq_kite_console_sync.lock"
+_single_instance_fd = None
+
+
+def _acquire_single_instance_lock(path: "str | None" = None) -> bool:
+    """Non-blocking exclusive flock so an operator's manual run can never
+    overlap the daily cycle (two Playwright sessions on the same account
+    would race on Console login, the cooloff file and the same dedup keys).
+    The lock dies with the process, so a killed/crashed run never wedges it.
+    Returns False when another run holds it."""
+    global _single_instance_fd
+    import fcntl
+    if _single_instance_fd is not None:
+        return True  # already held by THIS process (e.g. main() called twice)
+    fd = open(path or _SINGLE_INSTANCE_LOCK_PATH, "a+")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fd.close()
+        return False
+    _single_instance_fd = fd
+    return True
+
+
+_EXIT_ALREADY_RUNNING = 75  # EX_TEMPFAIL -> the cycle's retry loop treats it as a failure
 
 
 def _filter_plan_to_segments(
@@ -4317,7 +4426,7 @@ async def main(argv: "list[str] | None" = None) -> int:
     combined: "dict | None" = None
 
     if args.mode == "backfill":
-        plan = backfill_plan(today)
+        plan = _apply_since(backfill_plan(today), args.since)
     else:
         # 2026-12-03 operator instruction: the CURRENT (in-progress)
         # month's realized P&L is now refreshed every 05:30 IST wake-up,
@@ -4354,6 +4463,14 @@ async def main(argv: "list[str] | None" = None) -> int:
         logger.warning("[KITE-CONSOLE-SYNC] no active Kite accounts to sync")
         return 0
 
+    if not _acquire_single_instance_lock():
+        logger.critical(
+            "[KITE-CONSOLE-SYNC] another Kite Console sync is already running "
+            "(single-instance lock held) -- exiting without touching Console"
+        )
+        return _EXIT_ALREADY_RUNNING
+
+    partial = _run_is_partial(args)
     exit_code = 0
     # 2026-12-05 fix — tracks whether EVERY account's tradebook+ledger
     # chunks came in clean, independent of `exit_code` (which also trips
@@ -4375,10 +4492,15 @@ async def main(argv: "list[str] | None" = None) -> int:
         if not outcome.ok_tradebook_ledger:
             mtd_marker_blocked = True
 
-    if args.mode == "sync":
+    if partial:
+        logger.info(
+            "[KITE-CONSOLE-SYNC] narrowed run (--account/--segment/--ledger-only/"
+            "--since): sync markers and reconciliation left untouched"
+        )
+    elif args.mode == "sync":
         await _advance_sync_mode_markers(combined, exit_code, mtd_marker_blocked, today)
 
-    if args.mode == "backfill" and exit_code == 0:
+    if args.mode == "backfill" and exit_code == 0 and not partial:
         # 2026-11-26 — also mark the sync-through marker on a successful
         # backfill (mirroring the sync branch above). This is an
         # EFFICIENCY fix, not a correctness one: without it, the FIRST

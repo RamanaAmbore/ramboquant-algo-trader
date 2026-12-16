@@ -1132,16 +1132,20 @@ class TestBuildLedgerSyncRow:
 class TestIngestLedgerRowsSqlShape:
     @pytest.mark.asyncio
     async def test_always_deletes_the_chunk_range_even_with_zero_rows(self):
-        """Confirms the REPLACE half of the contract runs even when the
-        fresh pull is empty — a genuinely no-activity month must clear
-        any stale rows a prior (buggy or since-corrected) pull left
-        behind, not leave them in place forever."""
+        """Confirms the REPLACE half of the contract runs when the fresh
+        pull is empty AND nothing is stored for the window (2026-12-16:
+        an empty pull over stored rows is refused instead -- see
+        test_pnl_sync_incremental_audit_2026_12_16.py)."""
+        from unittest.mock import MagicMock
         session = AsyncMock()
+        count_result = MagicMock()
+        count_result.scalar.return_value = 0
+        session.execute.side_effect = [count_result, MagicMock()]
         n = await mod.ingest_ledger_rows(
             session, "Z1####", [], pull_start=date(2026, 11, 1), pull_end=date(2026, 11, 30),
         )
         assert n == 0
-        session.execute.assert_awaited_once()  # delete only, no insert
+        assert session.execute.await_count == 2  # existence check, then delete (no insert)
         session.commit.assert_awaited_once()
         stmt = session.execute.call_args[0][0]
         from sqlalchemy.dialects import postgresql
