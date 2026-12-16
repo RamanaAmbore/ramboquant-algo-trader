@@ -592,6 +592,28 @@ async def _migrate_algo_orders_base(conn) -> None:
         await conn.execute(text(stmt))
 
 
+async def _migrate_fo_entry_baselines_columns(conn) -> None:
+    """Idempotent: `trade_id` / `reconcile_key` (entry_baseline_reconcile, 2026-12) and a
+    nullable `algo_order_id` on fo_entry_baselines. `create_all` never alters an existing
+    table, so a DB created before those columns (dev, 2026-12-16) failed every
+    `fetch_entry_baseline_rows` with UndefinedColumn and every opened-today model P&L
+    degraded to a gap. Prod already has them; `IF NOT EXISTS` makes this a no-op there."""
+    from sqlalchemy import text
+    await conn.execute(text(
+        "ALTER TABLE fo_entry_baselines ADD COLUMN IF NOT EXISTS trade_id VARCHAR(64)"
+    ))
+    await conn.execute(text(
+        "ALTER TABLE fo_entry_baselines ADD COLUMN IF NOT EXISTS reconcile_key VARCHAR(160)"
+    ))
+    await conn.execute(text(
+        "ALTER TABLE fo_entry_baselines ALTER COLUMN algo_order_id DROP NOT NULL"
+    ))
+    await conn.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_fo_entry_baselines_reconcile_key "
+        "ON fo_entry_baselines (reconcile_key)"
+    ))
+
+
 async def _migrate_agent_events_rename(conn) -> None:
     """One-shot rename of agent_events.test_mode → sim_mode (idempotent)."""
     from sqlalchemy import text
@@ -2161,6 +2183,7 @@ async def init_db() -> None:
         await _migrate_rename_kite_console_pnl_sync_to_broker_pnl_history(conn)
         await _migrate_create_tables(conn)
         await _migrate_algo_orders_base(conn)
+        await _migrate_fo_entry_baselines_columns(conn)
         await _migrate_agent_events_rename(conn)
         await _migrate_agent_events_mode(conn)
         await _migrate_market_report_generated_by(conn)
