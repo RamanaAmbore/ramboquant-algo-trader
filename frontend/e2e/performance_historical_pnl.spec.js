@@ -1077,8 +1077,24 @@ test.describe('PerformancePage — public-page Account/Symbol column-width consi
     await navigateToPerformanceViaShortcut(page);
 
     const posTrailingAcct = referenceBreakdownGrid(page).locator('.ag-header-cell[col-id="account"]');
+    // Narrow (phone) viewports column-virtualize: the trailing Account column
+    // only renders once the grid is scrolled to its right edge.
+    const narrow = (page.viewportSize()?.width ?? 1400) < 900;
+    if (narrow) {
+      await referenceBreakdownGrid(page).locator('.ag-center-cols-viewport, .ag-body-horizontal-scroll-viewport').first()
+        .evaluate((el) => {
+          const root = el.closest('.ag-root-wrapper') || document;
+          for (const v of root.querySelectorAll('.ag-center-cols-viewport, .ag-body-horizontal-scroll-viewport, .ag-header-viewport')) v.scrollLeft = v.scrollWidth;
+        });
+    }
     await expect(posTrailingAcct).toBeVisible({ timeout: 10_000 });
     const posBox = await posTrailingAcct.boundingBox();
+    if (narrow) {
+      // No spare row width to flex into on a phone: the column keeps (never
+      // shrinks below) its configured minWidth (56px in PerformancePage).
+      expect(posBox.width).toBeGreaterThanOrEqual(56);
+      return;
+    }
     // Unpinned + defaultColDef flex:1 stretches this well past its own
     // configured width:65 to fill leftover row space on a desktop
     // viewport — only asserting it's NOT pinned-fixed at 65, not a

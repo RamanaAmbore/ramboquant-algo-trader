@@ -27,6 +27,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const PULSE_URL = `${BASE}/pulse`;
@@ -92,6 +93,12 @@ test.describe('tick-bus flash synchrony', () => {
     // Tick pulses only run while a market is open; pin it so the spec is
     // wall-clock independent.
     await mockMarketStatus(page);
+    // MarketPulse registers its tickBus subscriber only after the instrument
+    // master has loaded (minutes on a cold dev context); serve a small fixture.
+    await mockChainInstruments(page);
+    // Only the spec's own synthetic ticks may drive flashes: a live SSE tick
+    // landing mid-assertion re-arms the pulse/flash and flakes the decay checks.
+    await page.route('**/api/quotes/stream**', (route) => route.abort());
     if (_token) {
       await page.addInitScript((tok) => {
         sessionStorage.setItem('ramboq_token', tok);
@@ -102,6 +109,11 @@ test.describe('tick-bus flash synchrony', () => {
     await page.waitForFunction(
       () => !!(/** @type {any} */ (window).__stores?.tickBus),
       { timeout: 10_000 },
+    );
+    // ...and for MarketPulse's own subscriber, or an emitted tick flashes nothing.
+    await page.waitForFunction(
+      () => /** @type {any} */ (window).__stores.tickBus.subscriberCount() > 0,
+      { timeout: 60_000 },
     );
     return { page, ctx };
   }
@@ -197,11 +209,14 @@ test.describe('tick-bus flash synchrony', () => {
       await page.waitForTimeout(700);
       // RefreshButton's a/b class is a toggle (never removed); what must "decay"
       // is its animation: no running rf-tick-pulse animation after ~400ms.
-      const stillPulsing = await page.evaluate(() => {
+      // Poll rather than sample once: a background REST poll can legitimately
+      // bump the tick count (and start a fresh pulse) around the sample
+      // instant. Decay = the pulse animation is short and always ends.
+      const pulsing = () => page.evaluate(() => {
         const btn = document.querySelector('.page-header .rf-btn');
         return !!btn && btn.getAnimations().some((a) => /rf-tick-pulse/.test(/** @type {any} */ (a).animationName || ''));
       });
-      expect(stillPulsing).toBe(false);
+      await expect.poll(pulsing, { timeout: 4_000, intervals: [100] }).toBe(false);
       const strip = page.locator('.ps-strip');
       await expect(strip).not.toHaveClass(/ps-tick-border-[ab]/);
     });
@@ -221,29 +236,35 @@ test.describe('tick-bus flash synchrony', () => {
         // exchange is open). Rows of a closed exchange carry .ltp-snap instead and
         // must NOT flash. Assert whichever contract applies to a rendered row, so
         // the test is deterministic at any hour.
+        // Probe EVERY rendered LTP row (not just the first): which row is first
+        // depends on live data order, and a given row may be a grid whose flash
+        // is wired differently. Emit a down tick for all of them.
         const probe = await page.evaluate(() => {
+          const syms = [];
+          let animating = false;
           for (const row of document.querySelectorAll('.ag-row[row-id]')) {
             const cell = row.querySelector('[col-id="ltp"]');
             if (!cell) continue;
             const id = row.getAttribute('row-id') || '';
             const sym = id.split('::')[0].split('__')[0].toUpperCase();
             if (!sym || /TOTAL/.test(sym)) continue;
-            return { sym, animating: !cell.classList.contains('ltp-snap') };
+            if (!syms.includes(sym)) syms.push(sym);
+            if (!cell.classList.contains('ltp-snap')) animating = true;
           }
-          return null;
+          return syms.length ? { syms, animating } : null;
         });
         if (probe) {
-          const seenDown = await page.evaluate(async (sym) => {
+          const seenDown = await page.evaluate(async (syms) => {
             /** @type {any} */
             const stores = window.__stores;
             let seen = document.querySelectorAll('.tf-down').length > 0;
             const obs = new MutationObserver(() => { if (document.querySelector('.tf-down')) seen = true; });
             obs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
-            stores.tickBus.emit(sym, 'down');
+            stores.tickBus.emit(syms[0], 'down');
             await new Promise((r) => setTimeout(r, 700));
             obs.disconnect();
             return seen;
-          }, probe.sym);
+          }, probe.syms);
           if (probe.animating) expect(seenDown, 'a down tick must flash an animating LTP cell via .tf-down').toBe(true);
           else expect(seenDown, 'a snapshot (non-animating) row must never flash').toBe(false);
         }

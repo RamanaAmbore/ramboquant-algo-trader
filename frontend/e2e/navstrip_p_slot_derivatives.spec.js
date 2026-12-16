@@ -245,6 +245,20 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
 
     await seedToken(page);
 
+    // Pin the positions book: the assertion is about page-independence of the
+    // P slot, and a live MCX book moves between the two page loads (a real
+    // ₹2.05L -> ₹2.25L drift made this flaky).
+    await page.route('**/api/positions**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        rows: [
+          { account: 'Z1####', tradingsymbol: 'NIFTY26DECFUT', exchange: 'NFO', pnl: 5000, quantity: 10 },
+          { account: 'Z2####', tradingsymbol: 'GOLD26DECFUT',  exchange: 'MCX', pnl: -2000, quantity: 5 },
+        ],
+        summary: [],
+      }),
+    }));
+
     // ── 1. Baseline on /pulse ──────────────────────────────────────
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
 

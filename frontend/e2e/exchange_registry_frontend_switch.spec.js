@@ -264,7 +264,8 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
       return;
     }
     await submitBtn.click();
-    await page.waitForTimeout(1500);
+    // The POST follows an async preflight; wait for it instead of a fixed sleep.
+    await expect.poll(() => capturedBody, { timeout: 15_000 }).not.toBeNull();
 
     expect(capturedBody, 'order POST was never intercepted — submit did not fire').not.toBeNull();
     expect(capturedBody.tradingsymbol).toBe(NIFTY_SYM);
