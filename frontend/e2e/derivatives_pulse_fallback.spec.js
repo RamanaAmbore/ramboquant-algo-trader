@@ -109,6 +109,6 @@ test('5-UX: loadPositions awaits positionsStore.load and reads the shared store 
   const idx = _src.indexOf('async function loadPositions(');
   expect(idx).toBeGreaterThan(-1);
   const body = _src.slice(idx, idx + 6000);
-  expect(body).toContain('await positionsStore.load({ fresh });');
+  expect(body).toContain('await positionsStore.load({ fresh, skipLtp });');
   expect(body).toContain('portfolioStore.positions');
 });
