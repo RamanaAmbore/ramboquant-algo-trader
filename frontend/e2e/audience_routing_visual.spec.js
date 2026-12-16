@@ -100,7 +100,7 @@ test.describe('Audience-routing redesign', () => {
     await page.screenshot({ path: `${SCREENSHOT_DIR}/dashboard-demo.png`, fullPage: false });
   });
 
-  test('3 · /showcase — hero toolkit text, 6 fact chips, 6 architecture cards', async ({ page }) => {
+  test('3 · /showcase — hero toolkit text, 6 fact chips, current-state section cards', async ({ page }) => {
     page.on('console', msg => msg.type() === 'error' && consoleErrors.push({ url: page.url(), text: msg.text() }));
     page.on('pageerror', err => consoleErrors.push({ url: page.url(), text: `UNCAUGHT: ${err.message}` }));
 
@@ -119,13 +119,12 @@ test.describe('Audience-routing redesign', () => {
     await expect(facts).toHaveCount(6, { timeout: 8000 });
 
     // Spot-check key chip values
-    await expect(page.locator('.show-fact-val').filter({ hasText: /~?70k/i }).first()).toBeVisible();
     await expect(page.locator('.show-fact-val').filter({ hasText: /^5$/ }).first()).toBeVisible();
-    await expect(page.locator('.show-fact-val').filter({ hasText: /24.7|24×7/i }).first()).toBeVisible();
+    await expect(page.locator('.show-fact-val').filter({ hasText: /^26$/ }).first()).toBeVisible();
 
-    // 3c — 6 architecture cards
+    // 3c — current-state section cards (see showcase_about_current_state.spec.js)
     const cards = page.locator('.show-card');
-    await expect(cards).toHaveCount(6, { timeout: 8000 });
+    await expect(cards).toHaveCount(14, { timeout: 8000 });
 
     await page.screenshot({ path: `${SCREENSHOT_DIR}/showcase.png`, fullPage: true });
   });

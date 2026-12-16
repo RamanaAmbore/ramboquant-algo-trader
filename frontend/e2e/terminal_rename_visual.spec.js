@@ -261,16 +261,16 @@ test.describe('/showcase page', () => {
     await loginForAlgo(page);
   });
 
-  test('h1 = "Rambo Terminal — Tour"', async ({ page }) => {
+  test('h1 = "About"', async ({ page }) => {
     await page.goto('/showcase', { waitUntil: 'domcontentloaded' });
     const h1 = page.locator('h1.show-title, h1').first();
     await expect(h1).toBeVisible({ timeout: TIMEOUT });
     const text = (await h1.textContent() || '').trim();
-    expect(text, `h1 was: "${text}"`).toBe('Rambo Terminal — Tour');
+    expect(text, `h1 was: "${text}"`).toBe('About');
   });
 
-  test('browser tab title contains "Rambo Terminal — Tour"', async ({ page }) => {
+  test('browser tab title is the About title', async ({ page }) => {
     await page.goto('/showcase', { waitUntil: 'domcontentloaded' });
-    await expect(page).toHaveTitle(/Rambo Terminal — Tour/i, { timeout: TIMEOUT });
+    await expect(page).toHaveTitle(/Ramana R\. Ambore, FRM · RamboQuant \| About/i, { timeout: TIMEOUT });
   });
 });

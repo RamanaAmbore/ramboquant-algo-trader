@@ -46,13 +46,13 @@
     {
       tag:   'Sim infra',
       title: 'Production-grade simulator',
-      body:  'Stress-test scenarios, market-state presets, σ-driven option re-pricing, per-agent test synthesis. Same engine code runs sim → paper → shadow → live — five execution modes with one tick loop, mode resolved per agent at dispatch time.',
+      body:  'Stress-test scenarios, market-state presets, σ-driven option re-pricing, per-agent test synthesis. The same engine and tick loop run sim, replay, paper, shadow and live; production is LIVE or HALT only, so a test mode can never reach a real broker.',
       link:  { label: 'Try the simulator', href: '/admin/execution?mode=sim' },
     },
     {
       tag:   'AI workflow',
       title: 'MCP server + research page',
-      body:  'Claude Code talks to live broker state through a 26-tool MCP server. Confirm-token gate on every mutating call. Every tool invocation logs to a tamper-evident audit table — same one a SEBI auditor would query.',
+      body:  'Claude Code talks to live broker state through a 26-tool MCP server. Confirm-token gate on every mutating call. Tool invocations are logged to an audit table.',
       link:  { label: 'See the MCP page', href: '/admin/mcp' },
     },
   ];

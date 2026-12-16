@@ -30,15 +30,6 @@
   let _mounted = $state(false);
   onMount(() => { _mounted = true; });
 
-  // Credential badges — displayed as pill chips below the name.
-  const CREDS = [
-    { label: 'FRM',          color: 'amber'  },
-    { label: 'CFA-L3 (cand.)', color: 'sky'    },
-    { label: 'Claude Certified Architect – Pro', color: 'amber' },
-    { label: 'M.Sc. CS',     color: 'purple' },
-    { label: 'Six Sigma GB', color: 'green'  },
-  ];
-
   // Contact channels.
   const CONTACT = {
     github:    'https://github.com/RamanaAmbore/algo-trader',
@@ -58,224 +49,209 @@
    * }>} */
   const sections = [
     {
-      title: 'Multi-mode execution ladder',
+      title: 'Execution ladder, mode pill and HALT',
       tag: 'Execution',
       color: 'var(--c-action)',
-      body: 'Every agent and order graduates through a confidence ladder before real money moves. Mode is now set exclusively from the navbar dropdown — one click switches the entire pipeline. Same engine runs fabricated (sim), historical (replay), paper (real quotes, no execution), and live (real orders).',
+      body: 'Every agent and order passes through one execution mode, set from the navbar mode pill. Production runs LIVE or HALT only; the safe-testing modes (paper, shadow, sim, replay) are dev-only, so a test can never reach a real broker. The same engine and tick loop run in every mode.',
       bullets: [
-        'Simulator — fabricated price moves drive the same agent engine that runs live. Run-in-Simulator on any agent for instant dry-fire.',
-        'Replay — historical Kite candles feed the paper trade engine for backtesting',
-        'Paper — real broker quotes, validated via Kite basket_margin API, no execution',
-        'Live — real broker orders. Prod default on fresh install; flip navbar to PAPER anytime for soak-testing',
-        'Shadow — logs exact Kite payload + margin validation without executing. Final pre-live audit trail.',
-        'Single navbar mode pill replaces per-order toggles — clearer mental model, fewer mistakes',
+        'LIVE — real broker orders. HALT — the production kill switch: nothing places or resumes a broker order while it is on',
+        'Paper — real broker quotes, margin validated, no execution. Shadow — logs the exact broker payload without sending it',
+        'Sim — fabricated price moves drive the same agent engine; Run-in-Simulator on any agent for a dry-fire',
+        'Replay — historical candles through the paper engine for backtesting, with session history to replay a past session',
+        'Owned sessions — a simulator or replay run belongs to one operator; a second start gets a clear refusal, not a silent takeover',
+        'A privileged production login always lands in LIVE; the non-live banner shows whenever a page is not on live data',
       ],
-      link: { href: '/admin/execution?mode=sim', label: 'Open Execution' },
+      link: { href: '/admin/execution', label: 'Open Execution' },
     },
     {
-      title: 'Declarative agent grammar',
+      title: 'Pulse, NavStrip and closed-hours snapshots',
+      tag: 'Live book',
+      color: 'var(--c-long)',
+      body: 'Pulse shows the whole book on two side-by-side grids: watchlists and movers on the left, positions and holdings on the right, with directional tints, a Day P&L mini-bar and a TOTAL row. The header NavStrip carries P&L, Margin, Cash and Holdings as compact slash-joined pills that stay consistent with every other page.',
+      bullets: [
+        'One shared symbol store arbitrates each price, day change and previous close, so the same number reads the same on Pulse, Dashboard, Derivatives and the order ticket',
+        'Day P&L is measured against the prior session settlement price; sold holdings move to positions so nothing is counted twice',
+        'Market P&L and Model P&L (a frozen-vol Greeks reprice) sit side by side; Expiry P&L is computed on the Derivatives TOTAL basis',
+        'Outside market hours the broker is not called: every surface shows the last in-session snapshot with its own captured-at stamp, never blanks',
+        'Currency selector (₹, $, £, €, AED) converts money columns only, and a country selector filters accounts and exchanges; both are display choices',
+      ],
+      link: { href: '/pulse', label: 'Open Pulse' },
+    },
+    {
+      title: 'Dashboard, NAV and performance',
+      tag: 'Reporting',
+      color: '#7dd3fc',
+      body: 'The Dashboard pairs a P&L analysis chart with a tabbed NAV / Capital / Equity sidebar, a MarketPulse summary and the activity feed. The NAV breakdown uses the same formula as the backend firm NAV, on real broker cash, and option premium on its own never moves NAV; only mark-to-market does.',
+      bullets: [
+        'Day P&L breakup modal: click the P slot in the NavStrip for overnight, intraday and holdings parts',
+        'Monthly statements and an investor portal render each partner\'s slice from the same ledger the operator sees',
+        'A public Performance page shows firm results to visitors, with the same store totals as the admin views',
+        'Frozen snapshot data is always labelled with when it was actually captured',
+      ],
+      link: { href: '/dashboard', label: 'Open Dashboard' },
+    },
+    {
+      title: 'Derivatives analytics and payoff chart',
+      tag: 'Quant math',
+      color: '#a5b4fc',
+      body: 'Black-Scholes pricer, calibrated IV per leg and a multi-leg payoff chart (hand-rolled SVG) with shaded P&L zones, breakevens, POP integrated against the lognormal pdf, expected value and R:R. A what-if DTE slider shows the curve as time passes, and draft legs let you try a trade before it exists.',
+      bullets: [
+        'Greeks (Δ Γ Θ V ρ) per leg and position-summed; one underlying move re-prices every contract coherently',
+        'Draft (hypothetical) positions and a Holdings toggle layer onto the payoff; the DTE slider never persists across underlyings or reloads',
+        'Legs, Positions and Close views; Close splits ITM-on-expiry, netted pairs and OTM so action items stand apart from monitor-only legs',
+        'MCX options resolve to their real underlying future, and commodity roots show the live contract month with an expiry-proximity chip',
+        'Closed positions show the lots actually closed',
+      ],
+      link: { href: '/admin/derivatives', label: 'Open Derivatives' },
+    },
+    {
+      title: 'Proxy hedges',
+      tag: 'Quant math',
+      color: '#c084fc',
+      body: 'A held instrument can stand in as a hedge for a different underlying: GOLDBEES units surface as a gram-equivalent leg against GOLDM options, and a stock with a beta regression on file shows as a beta-scaled hedge against NIFTY, with its R² as confidence. The conversion is derived live from broker prices, with no stored factor.',
+      bullets: [
+        'Proxy pairs live in a database table edited from Settings; default pairs cover the gold, silver, Nifty and Bank Nifty ETFs',
+        'Beta comes from a regression of daily returns, recomputed by a nightly background task when a row is more than 7 days old',
+        'A stale-beta chip turns amber after 2 days and red after 7 days or a failed regression, with the error in its tooltip',
+        'Implausible betas (|β| > 5) are rejected with a log line; GOLD, GOLDM and GOLDPETAL resolve as distinct roots',
+      ],
+      link: { href: '/admin/derivatives', label: 'See it on Derivatives' },
+    },
+    {
+      title: 'Order ticket, baskets, chase, draft and hedge',
+      tag: 'Trading',
+      color: '#fb923c',
+      body: 'One unified order ticket serves single orders, multi-leg baskets and multi-account execution. F&O quantity is entered in lots and converted to contracts at the request boundary. A spread-aware chase loop works LIMIT orders to a fill, and every order is margin-checked before it reaches the broker.',
+      bullets: [
+        'Basket: legs across several accounts submit in parallel, one broker call per account, with a shared basket tag',
+        'Target profit auto-attaches on fill (default +30%, tunable in Settings), sized to the filled quantity',
+        'Chase aggressiveness Low / Med / High; a rejected order aborts the chase instead of looping, and a kill never reports success for an unconfirmed cancel',
+        'Draft mode stages a position on the payoff chart without sending it; Hedge stages a protective leg that never blocks its parent',
+        'The ticket header shows contract LTP, underlying spot, days to expiry, OI, volume, spread, and position P&L for a close',
+        'Lot-multiple and per-order lot-cap guards, a held-orders review step for automated expiry closes, and per-order Reconcile against the broker book',
+      ],
+      link: { href: '/orders', label: 'Open Orders' },
+    },
+    {
+      title: 'Chart workspace',
+      tag: 'Charts',
+      color: '#38bdf8',
+      body: 'One chart for underlyings, futures, options and equities, shared by a modal (key k) and the /charts page. OHLCV bars, a live tick overlay, underlying spot and option Greeks, all hand-rolled SVG with no chart library.',
+      bullets: [
+        'Overlays: SMA 20/50, EMA 20/50, VWAP and Bollinger Bands; sub-panels for RSI 14 and MACD 12/26/9',
+        'Buy / sell signal markers can be toggled; overlay and signal choices persist across symbols and reloads',
+        'One chart store means the modal and the page always agree on symbol, range and indicators',
+      ],
+      link: { href: '/charts', label: 'Open Charts' },
+    },
+    {
+      title: 'Declarative agents, event agents and alert routing',
       tag: 'Risk engine',
       color: '#7dd3fc',
-      body: 'One small DSL — WHEN/DO, a preamble, and a shared statement vocabulary (order, alert, log, debug, help) — compiles down to a metric/scope/op/value tree in a database table. Build it with the form UI or type it directly in the Console; both produce the identical compiled rule. Adding a new condition type is one DB row plus one Python resolver function, never an engine change.',
+      body: 'One small DSL (WHEN / DO, a preamble and a shared statement vocabulary of order, alert, log, debug and help) compiles to a metric / scope / operator / value tree stored in the database. Build a rule with the form or type it in the Console; both compile to the identical rule. A new condition type is a database row plus a resolver, not an engine change.',
       bullets: [
-        '14 built-in agents across loss guardrails, expiry-day risk/auto-close, and market-schedule notifications',
-        'A side-effecting preamble statement (order, close_position, …) fires at most once per activation — never once per poll cycle',
-        'Cooldown + suppression-delta gates prevent alert storms during volatile sessions',
-        'Schedule-aware: market-hours agents skip when no segment is open',
-        'A routing tree resolves each alert\'s channels by tier — Telegram, ntfy, email, WebSocket, log — so most agents never hardcode where they notify',
+        'Built-in agents cover loss guardrails, expiry-day risk and auto-close per exchange, and market-schedule notices',
+        'Event agents turn tagged log records into alerts; every alert leads with its origin, mode and trailing agent tags',
+        'A routing tree picks delivery channels (Telegram, ntfy push, email, in-app, WebSocket, log) by rule, then by tier, then a catch-all',
+        'Cooldowns, suppression gates and market-hours awareness prevent alert storms; a side-effecting preamble fires once per activation, not every poll',
+        'Automated expiry closes are staged as held orders for review unless auto-release is turned on',
       ],
       link: { href: '/automation', label: 'Browse agents' },
+    },
+    {
+      title: 'Unified activity log and in-app alerting',
+      tag: 'Operator UX',
+      color: '#a78bfa',
+      body: 'One log surface backs the navbar Log modal, the Activity card, the Dashboard feed and the /activity page, all sharing the same tab and filter state, so the tab you were on is the tab you return to. Bell dropdowns and toasts add tier-aware audio for critical events.',
+      bullets: [
+        'Tabs for Orders, Agents, Terminal, Ticks, System, Conn and News, in a two-column layout on wide screens',
+        'Deep links, such as the broker-health badge opening the Conn tab',
+        'Web Audio chirps generated in the browser: no audio file ships; a mute toggle persists per browser',
+        'Keyboard-first: Bloomberg-style g + letter navigation, t order ticket, h log, k chart, / symbol search, ? for the cheatsheet',
+        'Every card uses one button group: search, expand, fullscreen, default size, download',
+      ],
+      link: { href: '/activity', label: 'Open Activity' },
     },
     {
       title: 'Chat-driven research and agent building (MCP)',
       tag: 'GenAI',
       color: '#5eead4',
-      body: 'Ask Claude Code, in plain English, to research a symbol or draft an agent — "build an agent that closes my NIFTY puts if delta crosses -0.5" — and the platform turns the conversation into a draft rule you review before saving, or a real order behind an explicit per-call confirm-token gate. Runs in your own Claude Code subscription; zero incremental cost.',
+      body: 'Ask Claude Code, in plain English, to research a symbol, read history or draft an agent, and the platform turns the conversation into a draft rule you review before saving. It runs in your own Claude Code subscription.',
       bullets: [
-        '26 MCP tools covering research, positions, orders, and agent drafting',
-        'Every state-changing call needs an explicit confirm token — nothing executes from a suggestion alone',
-        'Draft agents compile through the exact same grammar the form UI and Console use — no second code path to drift',
+        '26 MCP tools: 18 read, 2 persist (drafts always saved inactive) and 6 gated writes',
+        'Every state-changing call needs an explicit per-call confirm token; nothing executes from a suggestion alone',
+        'History tools read the audited orders, trades, realized P&L, tradebook and ledger tables',
+        'Draft agents compile through the same grammar as the form and the Console, so there is no second code path to drift',
       ],
       link: { href: '/admin/mcp', label: 'Open MCP' },
     },
     {
-      title: 'Derivatives analytics with σ-driven payoff',
-      tag: 'Quant math',
-      color: '#a5b4fc',
-      body: 'Black-Scholes pricer, calibrated IV per leg, multi-leg payoff with shaded P&L zone + breakevens + POP integrated against the lognormal pdf. The Close tab now surfaces three distinct buckets — ITM-on-expiry (amber), netted pairs (MCX only), OTM positions (mute) — so you see at-a-glance what needs operator action before settlement.',
-      bullets: [
-        'Greeks (Δ Γ Θ V ρ) in trader-friendly units, per-leg and position-summed',
-        'Expected value via trapezoidal integration of expiry curve × lognormal pdf',
-        'R:R ratio for bounded structures, ∞ rendered correctly for unbounded legs',
-        'Coherent underlying re-pricing — one "NIFTY −1%" tick cascades through every contract',
-        'ITM/Netted/OTM sections clearly separate action items from monitor-only positions',
-        'Symbol roots (CRUDEOIL) show contract month as a chip; ≤3 days to expiry flips the chip amber',
-      ],
-      link: { href: '/admin/derivatives', label: 'Open Derivatives' },
-    },
-    {
-      title: 'Proxy hedges — your GOLDBEES hedges GOLDM, your RELIANCE hedges NIFTY',
-      tag: 'Quant math · Major capability',
-      color: '#c084fc',
-      body: 'A capability the major Indian retail platforms (Sensibull / Streak / Opstra) don\'t offer at all and institutional tools (Bloomberg PRM / IBKR Portfolio Margin) charge thousands per year for. Pick GOLDM in the Underlying picker and your GOLDBEES units automatically surface as an eq leg in Legs — converted to gram-equivalent, then to GOLDM option lots, all from live broker LTPs. Pick NIFTY and any held stock with a β regression on file shows up as a beta-scaled hedge with its R² confidence. Math is derived per-render; nothing coded by hand or operator-tuned.',
-      bullets: [
-        'DB-backed `hedge_proxies` pair table (proxy_symbol → target_root) — operator edits from /admin/settings; six default pairs seeded on first boot covering GOLDBEES → GOLD/GOLDM, SILVERBEES → SILVER/SILVERM, NIFTYBEES → NIFTY, BANKBEES → BANKNIFTY',
-        'Conversion math is fully live: effective_qty = β × market_value / target_spot, where market_value comes from the holding row\'s qty × LTP and target_spot from /api/options/strategy-analytics. No factor stored anywhere — change the LTPs, the chip updates',
-        'Lot conversion surfaces in the Lots column AND the PROXY chip label: 1500 GOLDBEES = 0.15 GOLD lots / 1.5 GOLDM lots / 15 GOLDPETAL lots, same proxy, target-specific denominator',
-        'β regression: POST /api/admin/hedge-proxies/{id}/compute runs proxy_return = α + β × target_return on 60 days of daily closes; numpy regression yields β + R², written back to the row. MCX targets get a tighter 30-day window auto-applied so fresh-rollover contracts still regress cleanly',
-        'Daily background task at 02:30 IST recomputes every row older than 7 days, paces 1s/row to stay under Kite\'s 3 req/sec historical budget. Failed regressions now stamp regression_error too — distinguishes "broken pair" from "stale β" so the operator sees WHY a 7-day blackout is in effect',
-        'Stale-β chip on every PROXY tag: amber after 2 days, red after 7 days or any failed regression. Tooltip carries the precise age + the underlying error verbatim',
-        'Pathological-β rejection: |β| > 5 gets rejected with a clear log line (bad bar, split day, fat-finger trade); Bloomberg PRM caps to ±3, we\'re slightly more permissive for leveraged ETF proxies',
-        'Root-exact symbol resolution distinguishes GOLD ≠ GOLDM ≠ GOLDPETAL ≠ GOLDGUINEA (and SILVER vs SILVERM vs SILVERMIC) — startswith() would silently collide them',
-        'For Indian retail this is roughly a 100k+/yr institutional capability landing inside the operator\'s ₹0/month terminal',
-      ],
-      link: { href: '/admin/derivatives', label: 'See it on Derivatives' },
-    },
-    {
-      title: 'Multi-broker abstraction',
+      title: 'Multi-broker layer and two-process isolation',
       tag: 'Infra',
       color: '#86efac',
-      body: 'Single Broker ABC hides Zerodha Kite, Dhan, Groww behind one interface. Two Dhan partner apps + two Kite accounts + one Groww account run stable from a single VPS — even though Dhan enforces "one active session per partner app per source IP" at its auth backend.',
+      body: 'One Broker interface hides Zerodha Kite, Dhan and Groww. Broker sessions live in a separate connection service reached over a Unix socket, so the API restarts on every deploy without re-authenticating any broker; ticks cross processes through shared memory.',
       bullets: [
-        'IP-sharing across brokers — each Dhan account pairs with a Kite account on the SAME source IP (DH3747+ZJ6294 on IPv6 ::1, DH6847+ZG0790 on IPv4 69.62.78.136). Different brokers maintain independent per-IP session registries, so cross-broker sharing is invisible to each side',
-        'PriceBroker auto-failover for quote / LTP / historical — when Dhan returns `{}` for MCX commodities it doesn\'t expose (CRUDEOIL futures etc.), the new `_quote_has_data` predicate treats empty-success as soft failure and falls through to Kite. Eliminates the 8200-strike-fallback spot bug',
-        'Multi-account stabilizer in `Connections.rebuild_from_db` — groups Dhan rows by source_ip; if two would collide on the same egress IP, defers the lower-priority row with a clear warning log. Permanent guard rail at the connection layer',
-        'Hostinger edge filter documented + worked around — the upstream router only egresses ::1 + IPv4 from the documented /48. The IP-sharing fix uses both working IPs across brokers instead of provisioning new IPs',
-        'Per-account source_ip binds the HTTP pool manager via a custom requests.Adapter (IPv6 or IPv4)',
-        'Same-day-expiry rollover in the futures-anchor lookup — MCX commodity options expire ~5 business days BEFORE the futures, so the chart now rolls JUN options to the JUL future anchor once the option settles (matches the broker app)',
-        'Credentials encrypted at rest (Fernet, HKDF-derived key) — secrets.yaml is bootstrap-only',
+        'Per-account failures degrade only that account, and a blocked login shows red with its cause instead of looking healthy',
+        'Price-broker failover: an empty quote from one broker falls through to the next',
+        'Login failures carry a cross-call cooldown so a bad credential is never hammered',
+        'Closed-window calls are skipped by a clock-and-calendar gate, with exchange-aware holidays and special sessions',
+        'Credentials are encrypted at rest; account identifiers are masked in logs, alerts and this page',
       ],
       link: { href: '/admin/brokers', label: 'Brokers (admin)' },
     },
     {
-      title: 'Multi-account basket orders + auto profit targets',
-      tag: 'Trading',
-      color: '#fb923c',
-      body: 'Every order can now build a basket of legs across multiple accounts and auto-place a take-profit on fill. The chase engine validates each leg via Kite\'s basket_margin API before execution and handles margin offsets correctly — one order form, parallel execution across accounts.',
+      title: 'History, statements and broker back-fill',
+      tag: 'Records',
+      color: '#fbbf24',
+      body: 'The History page browses audited orders, trades, funds, realized P&L, tradebook and ledger across accounts. Scheduled jobs back-fill realized P&L, tradebook and ledger from the Kite Console and Dhan so lifetime and expiry figures rest on broker records.',
       bullets: [
-        'Basket-building UI: one symbol per leg, per-leg account dropdown. Margin strip shows per-account Required / Avail / After.',
-        'Auto profit target: default +30% (tunable in /admin/settings → algo.default_target_pct). Override per-order inline.',
-        'Submit → POST /api/orders/basket: one Kite basket_order call per account in parallel',
-        'Spread-aware adaptive chase loop — same code path paper + live, validates via basket_margin before any order touches the broker',
-        'REJECTED aborts the chase immediately so a broker reject can\'t loop into a fee-burning retry storm',
-        'Per-card Reconcile button — re-syncs ONE order\'s algo row against the broker book (postback miss / network drop / stuck OPEN row), no full sweep needed',
-        'Per-tick fill check (bid ≥ limit for SELL, ask ≤ limit for BUY); cancel + re-quote after N attempts',
-        'Partial-fill correctness: AlgoOrder.filled_quantity persists across chase partials; exit GTT sizing matches the actual filled portion, not the original ask',
-        'MCX qty unit fix: chase loop reverses Kite\'s lot-based status reporting back to contracts before comparing against remaining_qty (1-lot fill on 100-contract order no longer triggers a phantom partial)',
+        'Read-only routes: nothing on this page writes',
+        'Console back-fill retries same-day on failure and reports a clear reason, and never changes the trading login state',
+        'Entry baselines are captured for live F&O fills to power model P&L',
+        'An admin audit log records who changed what',
       ],
-      link: { href: '/orders', label: 'Open Orders' },
+      link: { href: '/admin/history', label: 'Open History' },
     },
     {
-      title: 'Rich order entry context',
-      tag: 'Trading',
-      color: '#10b981',
-      body: 'Underlying spot price, contract LTP, days-to-expiry, OI, volume, and bid-ask spread — all visible in the order modal before you place. ATM/ITM/OTM classification for options. Position cost and unrealized P&L shown for close orders.',
+      title: 'Market Update and Outlook',
+      tag: 'GenAI',
+      color: '#f472b6',
+      body: 'A daily Market Update and a Market Outlook are written with Gemini from accumulated news headlines. If Gemini is unavailable the system tries a backup Gemini model, then an optional backup provider, and finally publishes a plain deterministic digest, so the page is never blank.',
       bullets: [
-        'Contract LTP displayed in the modal header next to the symbol name — live, updates every 2s',
-        'Underlying spot price shown in header middle (for options/futures: the index or commodity root level)',
-        'Days-to-expiry chip in symbol meta row for F&O contracts; amber when ≤3 days to expiry',
-        'OI, Volume, bid-ask spread displayed in the market depth section',
-        'Position entry price + unrealized P&L shown for CLOSE orders',
-        'ATM/ITM/OTM classification shown for option orders',
-        'Chase aggressiveness toggle (Low / Med / High) relocated to price-entry row for LIMIT order type',
-        'Exchange-closed badge in header when market is closed',
+        'The backup provider never sees portfolio or account text',
+        'The page reports status, age and which generator produced the text',
+        'A give-up raises one actionable alert per day, and a quota failure costs at most one Gemini call a day',
       ],
-      link: { href: '/orders', label: 'Open Orders' },
-    },
-    {
-      title: 'Adaptive limit chasing',
-      tag: 'Trading',
-      color: '#ec4899',
-      body: 'Three aggressiveness modes — Low (patient, pegs to opposite side), Med (midpoint, fills when spread moves halfway), High (crosses spread for urgent fills). Template exit rules auto-attach on fill.',
-      bullets: [
-        'Low mode: re-quote to bid (SELL) or ask (BUY) every tick, patient fill at market price',
-        'Med mode: re-quote to midpoint, fill when spread tightens',
-        'High mode: cross the spread if needed, urgent execution for time-sensitive positions',
-        'Chase chain for LIMIT orders — cancel old + place new each tick, tracked in Order Activity',
-        'Partial-fill handling: exit GTT (TP/SL) sized to actually-filled qty, not original ask',
-        'Chase can be toggled per-ticket; persists across reloads when submitted',
-      ],
-      link: { href: '/orders', label: 'Open Orders' },
-    },
-    {
-      title: 'Holdings F&O signal — at-a-glance covered-call sizing',
-      tag: 'Operator UX',
-      color: 'var(--c-long)',
-      body: 'The Holdings grid surfaces F&O eligibility AND sized-position viability inline on every row, so the operator scans the book and sees "this stock has options + I hold enough for N covered calls + there\'s already an open derivative here" in one glance — no per-symbol drill-down required.',
-      bullets: [
-        'Green left stripe on holding rows where the stock has CE/PE listed (F&O underlying)',
-        'NL chip immediately after the symbol shows the integer or fractional lot count (e.g. 3L, 1.5L, 0.7L). One-decimal precision when fractional; bare integer when whole-lot',
-        'Chip turns amber when the underlying already has an open derivative position (covered call / hedge / spread in play) — warns the operator before they double-write the same underlying',
-        'Lot lookup memoized per-symbol; per-render zero-cost after the first hit',
-      ],
-      link: { href: '/pulse', label: 'Open Pulse' },
-    },
-    {
-      title: 'Unified card UX + page-header modal trio + connection health',
-      tag: 'Operator UX',
-      color: 'var(--c-info)',
-      body: 'Every card across every page speaks one UX language — Collapse / Default / Fullscreen sit top-right in the same cyan-400 trio, refresh affordances bake into the same icon family, a connection-status badge on every Refresh button shows broker-account health at-a-glance, and a page-header trio (Orders / Charts / Activity) opens canonical modals at the same viewport position regardless of which page launched them. One mental model, every surface.',
-      bullets: [
-        'Default-mode trio: Collapse → Default → Fullscreen (DefaultSize hidden when not maximized)',
-        'Fullscreen mode reverses to Refresh + Default — Collapse is hidden, OrderNotif + AgentNotif bells lift to viewport top-right',
-        'Page-header Orders / Charts / Activity modals share one frame (.canonical-modal-overlay/-panel) — same position, same close affordance, same Esc behaviour',
-        'Activity modal reuses the same 6-tab log surface (Orders / Agents / Terminal / Ticks / System / News) the Order-modal bottom panel and /console + /automation pages mount — single LogPanel, every callsite',
-        '2-column magazine layout on wide viewports — Agents, Terminal, System, Conn, News tabs switch to CSS Grid two-column at ≥900px so the operator scans twice the events per scroll; Orders tab stays single-column to preserve the orders book layout',
-        'Symbol anchors auto-resolve to the tradeable contract (NIFTY 50 → NIFTY26JUNFUT, CRUDEOIL → CRUDEOILM26JUNFUT) so chart + order modals open with the real future / option, not the spot key',
-        'Connection badge on Refresh: green (all broker accounts loaded), amber (partial), red (none) — single 15 s global poll, every Refresh icon subscribes',
-        'Charts scale to viewport in fullscreen mode (OptionsPayoff, PriceChart, dashboard equity curve)',
-        'Chart modal is now driven by a global store (openChartModal/closeChartModal) — keyboard shortcut `k` opens it from any page without per-component wiring; chart icon in every page header also triggers it',
-        'Activity modal mounted once at layout level — keyboard shortcut `h` + navbar bell open the same instance regardless of which page you\'re on; no duplicate mounts',
-        'Download (CSV export) now works in fullscreen mode — was previously blocked by the z-index stack',
-        'Markets-closed state: animations and the refresh button correctly idle when both NSE and MCX are closed — no phantom spinner overnight',
-      ],
-      link: { href: '/admin/derivatives', label: 'See it on Derivatives' },
-    },
-    {
-      title: 'Real-time alerting with tier-aware audio',
-      tag: 'In-app alerting',
-      color: '#a78bfa',
-      body: 'Two persistent surfaces keep the operator aware. Bell dropdowns in every page header list recent events with one-click drill-down to a rich modal; toast notifications fire on every agent_inapp_notify with a tier-aware Web Audio chirp — critical lands as a descending two-note urgent pattern, info as a single high chirp. Mute toggle in the bell panel persists per browser.',
-      bullets: [
-        'Order bell + Agent bell on every page header; badge persists while the panel is open so the operator reads items with the unread count for context',
-        'Web Audio API generates the tone — no audio file shipped, zero bundle weight',
-        'Sound autoplays cleanly after the first user interaction; silently no-ops on cold-load per browser policy',
-        'ntfy push delivery (mobile + desktop) — IPv4-forced via urllib to sidestep server IPv6 happy-eyeballs; fires alongside Telegram on every critical alert',
-        'Telegram + ntfy + email + WebSocket + log channels all wire through the same agent grammar — alert routing is per-agent opt-in',
-      ],
-      link: { href: '/automation/activity', label: 'View activity feed' },
+      link: { href: '/market', label: 'Open Market' },
     },
     {
       title: 'Production deployment',
       tag: 'Ops',
       color: '#c4b5fd',
-      body: 'GitHub push → webhook → branch-routed deploy → systemctl restart. Two environments on one box (prod/main + dev/non-main), separate databases, separate log streams, separate broker accounts.',
+      body: 'GitHub push, webhook, branch-routed deploy, service restart. Two environments on one server (production on main, dev on other branches) with separate databases, logs and broker accounts. Changes land on a workshop branch, then dev, then main.',
       bullets: [
-        'PostgreSQL 17 + SQLAlchemy 2.x async + asyncpg',
-        'Litestar 2.x + msgspec.Struct (≈10× faster than pydantic) + Polars route aggregation',
-        'SvelteKit 5 + ag-Grid v33 + hand-rolled SVG charts (no chart library, thin bundle)',
-        'ntfy push + Telegram dual-routed alerts (mobile delivery + web fallback)',
-        'OHLCV auto-heal: chart self-detects partial/stale bars and back-fills on tick (no operator action)',
-        'Day P&L breakup modal — click the P-slot in NavStrip for overnight/intraday/holdings breakdown, reconciled to broker pnl field',
+        'PostgreSQL 17 with async SQLAlchemy 2.x',
+        'Litestar API with msgspec; SvelteKit 5 with ag-Grid and hand-rolled SVG charts (no chart library)',
+        'Gated by pytest, Vitest, svelte-check and a Playwright smoke suite before any push',
+        'Ntfy push and Telegram alerts, with ntfy sent over IPv4 so delivery is reliable',
       ],
       link: { href: '/dashboard', label: 'Open Dashboard' },
     },
   ];
 
   const facts = [
-    { val: '~80k', lbl: 'lines of code' },
-    { val: '5',    lbl: 'execution modes' },
     { val: '3',    lbl: 'broker adapters' },
-    { val: '9+',   lbl: 'loss/risk agent types' },
-    { val: '24×7', lbl: 'background risk engine' },
+    { val: '5',    lbl: 'execution modes + HALT' },
+    { val: '26',   lbl: 'MCP tools' },
+    { val: '2',    lbl: 'processes: API + broker service' },
     { val: '0',    lbl: 'chart libraries (hand-rolled SVG)' },
-    { val: '1',    lbl: 'engineer (start to ship)' },
+    { val: '1',    lbl: 'architect, AI-augmented' },
   ];
 </script>
 
 <svelte:head>
   <title>Ramana R. Ambore, FRM · RamboQuant | About</title>
-  <meta name="description" content="Ramana R. Ambore, FRM — Principal System Analyst at Fidelity Investments, Platform Architect & Quant Developer at RamboQuant. FRM · CFA-L3 (cand.) · M.Sc. CS · Six Sigma GB." />
+  <meta name="description" content="Ramana R. Ambore, FRM — Principal System Analyst at Fidelity Investments, Platform Architect & Quant Developer at RamboQuant. FRM · CFA Level 3 candidate · Claude Certified Architect Professional (CCAP)." />
 </svelte:head>
 
 <div class="show" class:show-ready={_mounted}>
@@ -299,17 +275,17 @@
       <!-- Left column — product pitch leads; personal attribution muted at bottom -->
       <div class="show-hero-left">
         <!-- Product pitch — leads the card -->
-        <p class="show-tag">A production quant trading terminal that runs a real strategy: hold high-conviction stocks long, then use them (and cash) as margin for a toolkit of derivative strategies — covered calls, cash-secured puts, vertical / calendar spreads, collars, wheels, futures, hedges — letting the algo pick the right tool for the market and handle execution + risk. Built end-to-end by one engineer for the RamboQuant LLP partnership — you're looking at the live system, accounts masked.</p>
+        <p class="show-tag">A production quant trading terminal that runs a real strategy: hold high-conviction stocks long, then use them (and cash) as margin for a toolkit of derivative strategies — covered calls, cash-secured puts, vertical / calendar spreads, collars, wheels, futures, hedges — letting the algo pick the right tool for the market and handle execution + risk. Designed and built end-to-end by its platform architect, AI-augmented with Claude Code, for RamboQuant LLP — you're looking at the live system, accounts masked.</p>
 
         <!-- Attribution — visually muted "built by" block -->
         <div class="show-attribution">
           <span class="show-attr-name">Ramana R. Ambore, FRM</span>
           <span class="show-attr-sep">·</span>
-          <span class="show-attr-creds">FRM · CFA-L3 (cand.) · M.Sc. CS · Six Sigma GB · NTT Global top-40 innovator</span>
+          <span class="show-attr-creds">FRM · CFA Level 3 candidate · Claude Certified Architect Professional (CCAP) · PGCBM (XLRI) · Master's CS · Six Sigma Green Belt · IBM Certified DB2 DBA · Sun Certified Java Programmer</span>
           <div class="show-attr-roles">
             <span>Principal System Analyst · Fidelity Investments (19 yrs)</span>
             <span class="show-attr-sep">·</span>
-            <span>Platform Architect &amp; Quantitative Developer · RamboQuant LLP</span>
+            <span>Platform Architect &amp; Quantitative Developer · RamboQuant LLP (the brain behind the site)</span>
           </div>
 
           <!-- Contact buttons — compact, muted, icon+label -->
