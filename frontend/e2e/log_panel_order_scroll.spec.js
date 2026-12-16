@@ -44,6 +44,11 @@ import { loginAsAdmin } from './fixtures/auth.js';
 
 const MOBILE_VIEWPORT = { width: 390, height: 780 };
 
+/** IST wall-clock string (YYYY-MM-DDTHH:MM:SS, no offset) — the backend's shape. */
+function istWallClock(epochMs) {
+  return new Date(epochMs + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 19);
+}
+
 function bigOrders(n) {
   const rows = [];
   for (let i = 0; i < n; i++) {
@@ -54,7 +59,11 @@ function bigOrders(n) {
       transaction_type: i % 2 === 0 ? 'BUY' : 'SELL',
       quantity: 50,
       status: 'COMPLETE',
-      order_timestamp: new Date(Date.now() - i * 60_000).toISOString(),
+      // Backend order_timestamp is IST wall-clock with no offset (LogPanel's
+      // _applyDateFilter reads its first 10 chars as the IST date). A UTC ISO
+      // string would put the row on yesterday's date between 00:00 and 05:30
+      // IST, and the "today" filter would drop every terminal row.
+      order_timestamp: istWallClock(Date.now() - i * 1_000),
       average_price: 210.25,
       // LogPanel gates order rows on executionMode when gateByMode is
       // active. Boot mode on localhost defaults to 'idle' until the
@@ -99,6 +108,9 @@ async function mockOrdersFeed(page) {
  *  scrollTop of the list AND window.scrollY, so a test can assert BOTH
  *  that the list moved and that the page never did. */
 async function touchSwipeOrderList(page, { yDistance = -300 } = {}) {
+  // Wait for the mocked rows to paint before measuring, so the list has
+  // real overflow to scroll and the start position is settled.
+  await expect(page.locator('.lp-order-scroll .log-row').first()).toBeVisible();
   const box = await page.locator('.lp-order-scroll').boundingBox();
   const cdp = await page.context().newCDPSession(page);
   const before = await page.evaluate(() => ({
@@ -179,6 +191,9 @@ test.describe('LogPanel Order tab — scrolls on real touch input, not the page'
     await page.locator('body').click();
     await page.keyboard.press('h');
     await expect(page.locator('.canonical-modal-panel.alm-panel')).toBeVisible();
+    // `h` opens the modal on the last-used tab (activityStore.activeTab), not
+    // necessarily Orders — select the Orders tab explicitly.
+    await page.locator('.canonical-modal-panel.alm-panel').getByRole('tab', { name: /^orders$/i }).click();
     await expect(page.locator('.lp-order-scroll')).toBeVisible();
 
     const { before, after } = await touchSwipeOrderList(page);
