@@ -61,6 +61,7 @@ if str(_REPO_ROOT) not in sys.path:
 from backend.shared.exchanges import (  # noqa: E402
     ALL_EXCHANGES,
     COMMODITY_EXCHANGES,
+    CURRENCY_HOURS_EXCHANGES,
     COUNTRIES,
     DEMOTION_CLASSES,
     EXCHANGES,
@@ -126,6 +127,7 @@ def render_exchanges_json() -> str:
         "fo_exchanges": list(FO_EXCHANGES),
         "commodity_exchanges": list(COMMODITY_EXCHANGES),
         "countries": list(COUNTRIES),
+        "currency_hours_exchanges": list(CURRENCY_HOURS_EXCHANGES),
         "demotion_classes": [list(c) for c in DEMOTION_CLASSES],
         "exchange_meta": {
             code: {"country": EXCHANGES[code].country, "currency": EXCHANGES[code].currency}

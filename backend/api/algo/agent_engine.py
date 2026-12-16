@@ -1343,6 +1343,12 @@ def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:
     if not isinstance(ctx, dict):
         return False
     key = "nse_open" if seg_name == "equity" else "mcx_open"
+    # CDS/BCD trade 09:00-17:00 (hours_group "currency"), not equity hours.
+    # A ctx without `cds_open` (hand-built / pre-2026-12-16) falls back to
+    # the equity flag — the previous behaviour — never to a quiet False.
+    if (_shared_exchanges.hours_group_for_exchange(exchange) == "currency"
+            and "cds_open" in ctx):
+        key = "cds_open"
     if key not in ctx:
         logger.critical(
             f"[EXCHANGE-GATE-MISSING-KEY] _symbol_exchange_open({exchange!r}): "
@@ -5998,7 +6004,7 @@ def _ae_minutes_until(is_open: bool, had_session_today: bool, now,
     return mins_until_open, mins_until_close
 
 
-def _ae_segment_flags(seg_name: str, seg_cfg: dict, now) -> dict:
+def _ae_segment_flags(seg_name: str, seg_cfg: dict, now, prefix: "str | None" = None) -> dict:
     """Compute open/closed/holiday/minutes_since flags for one market segment.
 
     Routed through the canonical ``is_market_open()`` — the same
@@ -6033,7 +6039,7 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now) -> dict:
     from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
     from backend.shared.helpers.date_time_utils import is_market_open, resolve_dst_aware_sessions
 
-    prefix = "nse" if seg_name == "equity" else "mcx"
+    prefix = prefix or ("nse" if seg_name == "equity" else "mcx")
     holiday_exchange = seg_cfg.get("holiday_exchange", "NSE")
     # DST-aware (2026-11-21 fix) — resolves MCX's real non-agri close
     # time (23:30 in-DST, 23:55 winter) instead of the static YAML
@@ -6173,6 +6179,16 @@ def _build_context(now, sim_overrides: dict | None = None) -> dict:
     segments = app_config.get("market_segments", {})
     for seg_name, seg_cfg in segments.items():
         ctx.update(_ae_segment_flags(seg_name, seg_cfg, now))
+
+    # Currency-derivatives (CDS/BCD) order-hours group, 09:00-17:00 IST —
+    # separate from `market_segments` (see backend_config.yaml
+    # `currency_hours`). Adds cds_open/cds_closed/... keys only.
+    cds_cfg = app_config.get("currency_hours", None)
+    if cds_cfg:
+        try:
+            ctx.update(_ae_segment_flags("currency", cds_cfg, now, prefix="cds"))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"_build_context: cds flags failed ({e}); CDS gate falls back to equity hours")
 
     # Sim-mode overrides — a scenario's `market_state` block wins over the
     # computed values above. Only keys present in the override dict are

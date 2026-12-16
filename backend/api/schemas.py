@@ -519,6 +519,15 @@ class MarketResponse(msgspec.Struct):
     # the tri-state's middle value ('snapshot') is not reachable here.
     stale: bool = False
     source: str = "live"
+    # Additive (2026-12-16), computed per request by market.compute_market_status
+    # from cycle_date (never cached). status: "ok" (content from today's cycle)
+    # | "pending" (before 08:00 IST, today's cycle may still run) | "stale"
+    # (older than today's cycle after the window). age_days: IST days since
+    # cycle_date (None if unknown). generated_by: "ai" | "digest" (deterministic
+    # non-AI snapshot) | None (legacy row / placeholder).
+    status: str = "ok"
+    age_days: int | None = None
+    generated_by: str | None = None
 
 
 class MarketOutlookResponse(msgspec.Struct):

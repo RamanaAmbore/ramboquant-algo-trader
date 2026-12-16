@@ -611,6 +611,16 @@ async def _migrate_agent_events_rename(conn) -> None:
     """))
 
 
+async def _migrate_market_report_generated_by(conn) -> None:
+    """Additive nullable `market_report.generated_by` ('ai' | 'digest').
+    Idempotent (`ADD COLUMN IF NOT EXISTS`). Existing rows stay NULL
+    (= legacy / AI); no backfill."""
+    from sqlalchemy import text
+    await conn.execute(text(
+        "ALTER TABLE market_report ADD COLUMN IF NOT EXISTS generated_by VARCHAR(16)"
+    ))
+
+
 async def _migrate_agent_events_mode(conn) -> None:
     """One-shot add of agent_events.mode + sim-row backfill (Sprint 18, D5).
 
@@ -2153,6 +2163,7 @@ async def init_db() -> None:
         await _migrate_algo_orders_base(conn)
         await _migrate_agent_events_rename(conn)
         await _migrate_agent_events_mode(conn)
+        await _migrate_market_report_generated_by(conn)
         await _migrate_agents_columns(conn)
         await _migrate_users_columns(conn)
         await _migrate_audit_and_request(conn)

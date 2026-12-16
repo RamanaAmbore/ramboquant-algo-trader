@@ -99,3 +99,52 @@ Operator decision: use flash-lite as backup. Free-tier Gemini quotas are counted
 - **Failure class.** The fallback's exception is the one recorded by `last_genai_failure()`. The daily-cycle quota block (`task_markers.daily_content_quota_block_date`) and give-up alert therefore fire only when the fallback also fails with quota (or none is configured); a successful fallback is the normal success path.
 - **Call counts.** At most 2 Gemini model attempts per cycle attempt (each keeps the existing 3-try server-error retry); a quota day is still 1 attempt per IST day.
 - Tests: `backend/tests/test_genai_fallback_model.py`.
+
+## 2026-12-16 — resilient Market Update: provider chain, deterministic digest, status fields
+
+Operator ask: the public Market page must not silently serve a weeks-old report when Gemini is down.
+- **Provider chain (market update only).** Gemini primary -> `genai.fallback_model` (flash-lite) -> OPTIONAL backup provider.
+  `genai_api.get_market_update(strict, backup_context)`; the backup runs only when `backup_context` (a portfolio-free
+  verified-data block: index levels + public headlines, built by `background._market_backup_context()`) is supplied and the
+  backup is configured. The failure class recorded by `last_genai_failure()` stays GEMINI's (so `task_markers.daily_content_quota_block_date`
+  still fires and Gemini is still called at most once per quota day); it is cleared only when some provider returned content.
+  The OUTLOOK deliberately does not use the backup: its Portfolio Impact section is the point of the outlook, so a portfolio-free
+  version would be empty. It stays on primary + flash-lite.
+- **Backup provider settings** (`/admin/settings`, bucket genai): `genai.backup_provider_enabled` (bool, default `false`),
+  `genai.backup_base_url` (string, default `""`, must be `https://`; `/chat/completions` is appended), `genai.backup_model`
+  (string, default `""`), `genai.backup_timeout_s` (int, default 40). Secret: `secrets.yaml` key `genai_backup_api_key`
+  (sent only as a Bearer header). OpenAI-compatible chat completions via sync `httpx` forced to IPv4 (`local_address="0.0.0.0"`),
+  strict timeout (connect 5 s). Failure logs carry only the exception class / HTTP status, never the key, URL or body.
+- **Portfolio-free prompt, fail closed.** `genai_api.build_backup_market_prompt(now, data_context)` has no portfolio
+  parameter. It removes the `portfolio:`/`{{PORTFOLIO_SYMBOLS}}` trailer and item "4. Portfolio Highlights" from the configured user
+  message (renumbering item 5), swaps the "Gemini with Google Search grounding" disclaimer for "backup model from exchange data and
+  news headlines", and raises `ValueError` (backup skipped) if `portfolio|holding|position|{{` still appears in system or user text.
+- **Digest (non-AI last resort).** `market_digest.render_market_digest()` (pure) renders markdown whose first line is
+  `Auto-generated snapshot — AI summary temporarily unavailable`, sections Market Summary (NIFTY 50, BANK NIFTY, SENSEX, INDIA VIX
+  from the last two stored `ohlcv_daily` bars via `get_or_fetch_daily(db_only=True)`, no broker call), Top Movers (latest
+  `movers_snapshots` row), Market Events (latest 8 headlines from `news_headlines`) and Macro Snapshot (config `macros`, entries
+  older than 180 days omitted). Each item degrades independently; an all-empty digest is never published. No account identifiers by
+  construction. MCX GOLD/CRUDE front-month levels are NOT included (needs a symbol-resolver + broker/quote read; omitted on purpose).
+  Stored in the same `market_report` row with `generated_by='digest'`.
+- **Persistence.** `market_report.generated_by VARCHAR(16) NULL` ('ai' | 'digest'; NULL = legacy, treated as AI) via
+  `database._migrate_market_report_generated_by` (`ADD COLUMN IF NOT EXISTS`, no backfill). `_save_market_row` now returns bool.
+- **Cycle.** The digest is published ONLY at the give-up point (quota-blocked, or >= 08:00 IST), never on the first failed pass (a
+  digest row makes today "done" and would end the AI retries of a transient failure). It never overwrites a report generated today by AI.
+  `market_done` is true for an AI success OR a digest. Restart idempotency comes from the existing "generated today" check. Outlook
+  gate: the outlook is attempted only when today's market report is AI (`digest_only` days skip it) and, as before, not on a
+  quota-blocked day (the outlook has no backup provider). The give-up alert still fires once per IST day and says "Only the
+  auto-generated market snapshot (no AI summary) was published today"; failed-days is computed from the outlook's last AI date.
+- **GET /api/market additive fields** (computed per request by `market.compute_market_status`, never cached; defaults decode old
+  payloads): `status` `"ok"|"pending"|"stale"`, `age_days` int|null, `generated_by` `"ai"|"digest"|null`. Example:
+  `{"content":"…","cycle_date":"2026-12-15","refreshed_at":"…","stale":false,"source":"live","status":"stale","age_days":1,"generated_by":"digest"}`.
+  `ok` = cycle_date is today; `pending` = behind only because it is before 08:00 IST; `stale` = older after the window; the
+  unavailable placeholder gives `age_days: null`. Dev passes prod's three fields through unchanged (only dev's own DB fallback computes).
+- **Admin refresh.** `POST /api/admin/market/refresh` (`MarketAdminController`, `admin_guard`; AuditMiddleware logs the POST). Runs
+  one AI chain + digest attempt ignoring the quota-block marker; at most once per 10 minutes (marker
+  `task_markers.market_admin_refresh_last_at`, also stamped on failure; 429 with retry seconds); 409 while one runs; 403 on dev.
+  Response `{"outcome":"ai|digest|none","status":"ok|pending|stale","age_days":int|null,"generated_by":"ai|digest|null"}`.
+- **Health.** `GET /api/admin/health` gains `content: {market:{cycle_date,age_days,generated_by,status}, outlook:{…}}` (additive).
+- Invariants: the backup provider never receives portfolio or account text; a backup failure never masks Gemini's quota class; a
+  digest never replaces an AI report generated the same day and is never published before the give-up point; GET /api/market
+  status is never cached.
+  Tests: `backend/tests/test_market_resilience_2026_12_16.py`.

@@ -196,9 +196,10 @@ class TestGenuineMarginShortfallStillConfirmed:
 
     @pytest.mark.asyncio
     async def test_plain_untyped_exception_with_margin_text_still_blocks(self):
-        """Direct (non-cutover) SDK path — unchanged by this fix: a
-        plain, untyped `Exception` whose text genuinely describes a
-        margin problem must still produce a MARGIN_SHORTFALL blocker."""
+        """AMENDED 2026-12-16 (intended): a plain, UNTYPED `Exception`
+        whose text mentions margin is now inconclusive (no blocker); only
+        a typed BrokerInputError confirms a shortfall. Name kept for
+        history."""
         bm_exception = Exception(
             "Insufficient funds. Margin required: 650000.00. "
             "Margin available: 500000.00."
@@ -211,11 +212,8 @@ class TestGenuineMarginShortfallStillConfirmed:
         )
 
         codes = [b["code"] for b in blockers]
-        assert "MARGIN_SHORTFALL" in codes, (
-            f"a genuine margin-shortfall-shaped error must still "
-            f"confirm a real shortfall, got {blockers}"
-        )
-        assert not diag.get("margin_check_inconclusive")
+        assert "MARGIN_SHORTFALL" not in codes
+        assert diag.get("margin_check_inconclusive")
 
     @pytest.mark.asyncio
     async def test_remote_broker_genuine_margin_shortfall_still_blocks(self):

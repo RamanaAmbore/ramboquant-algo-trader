@@ -1866,6 +1866,10 @@ class MarketReport(Base):
         DateTime(timezone=True), nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
+    # 'ai' | 'digest' (deterministic non-AI snapshot). NULL = legacy row
+    # written before 2026-12-16 (treated as AI). Migration:
+    # database._migrate_market_report_generated_by.
+    generated_by: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class MarketOutlook(Base):

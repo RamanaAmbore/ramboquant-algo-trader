@@ -1333,7 +1333,37 @@ async def test_preflight_margin_net_non_numeric():
 
 @pytest.mark.asyncio
 async def test_preflight_basket_margin_raises_margin_keyword():
-    """basket_margin raises with 'margin' keyword → MARGIN_SHORTFALL blocker."""
+    """Typed BrokerInputError with margin text → confirmed MARGIN_SHORTFALL (structured signal)."""
+    from backend.api.algo.actions import run_preflight
+
+    broker = _make_broker_stub(
+        basket_margin_exception=__import__("backend.brokers.errors", fromlist=["BrokerInputError"]).BrokerInputError("Insufficient margin balance")
+    )
+    conns = _conns_with("ZG0790")
+
+    with patch("backend.brokers.connections.Connections", return_value=conns), \
+         patch("backend.brokers.registry.get_broker", return_value=broker), \
+         patch("backend.brokers.adapters.kite.get_lot_size",
+               new=AsyncMock(return_value=50)):
+        result = await run_preflight("ZG0790", {
+            "exchange":      "NFO",
+            "tradingsymbol": "NIFTY25APRFUT",
+            "quantity":      50,
+            "order_type":    "LIMIT",
+            "product":       "NRML",
+            "variety":       "regular",
+            "side":          "BUY",
+            "price":         22000.0,
+        })
+
+    assert result["ok"] is False
+    codes = [b["code"] for b in result["blocked"]]
+    assert "MARGIN_SHORTFALL" in codes
+
+
+@pytest.mark.asyncio
+async def test_preflight_untyped_exception_with_margin_text_is_inconclusive():
+    """2026-12-16: untyped exception whose TEXT says margin must NOT confirm a shortfall; inconclusive."""
     from backend.api.algo.actions import run_preflight
 
     broker = _make_broker_stub(
@@ -1356,9 +1386,9 @@ async def test_preflight_basket_margin_raises_margin_keyword():
             "price":         22000.0,
         })
 
-    assert result["ok"] is False
-    codes = [b["code"] for b in result["blocked"]]
-    assert "MARGIN_SHORTFALL" in codes
+    codes = [b["code"] for b in result.get("blocked", [])]
+    assert "MARGIN_SHORTFALL" not in codes
+    assert result["diagnostics"].get("margin_check_inconclusive")
 
 
 @pytest.mark.asyncio

@@ -488,6 +488,20 @@ class QuoteResponse(msgspec.Struct):
     depth_buy: list[DepthLevel] = []
     depth_sell: list[DepthLevel] = []
     volume: int = 0
+    # 2026-12-16: a failed/empty broker read must never look like data.
+    # `stale=True` + `error` tell the caller "ltp/depth here are NOT a live
+    # read — keep your last good quote". Defaults keep old clients working.
+    error: Optional[str] = None
+    stale: bool = False
+
+
+class _QuoteFetchFailed(Exception):
+    """Internal: carries a failure QuoteResponse out of the coalescing cache
+    so get_or_fetch never stores it as a good result."""
+
+    def __init__(self, resp: "QuoteResponse") -> None:
+        super().__init__(resp.error or "quote_failed")
+        self.resp = resp
 
 
 def _qt_fetch_full_quote(
@@ -533,16 +547,21 @@ def _fetch_ltp(
     depth_sell: list[DepthLevel] = []
     volume = 0
     ltp    = 0.0
+    error: str | None = None
 
     try:
         ltp, volume, depth_buy, depth_sell, bid, ask = _qt_fetch_full_quote(broker, broker_key)
     except Exception as e:
         logger.warning(f"Quote depth failed for {broker_key}: {e}")
+        error = "depth_unavailable"
         try:
             row = (broker.ltp([broker_key]) or {}).get(broker_key) or {}
             ltp = float(row.get("last_price") or 0.0)
         except Exception as e2:
             logger.error(f"Quote LTP fallback failed for {broker_key}: {e2}")
+            error = "quote_unavailable"
+    if error is None and ltp <= 0:
+        error = "no_quote"
 
     return QuoteResponse(
         tradingsymbol=disp_sym,
@@ -554,7 +573,59 @@ def _fetch_ltp(
         depth_buy=depth_buy,
         depth_sell=depth_sell,
         volume=volume,
+        error=error,
+        stale=error is not None,
     )
+
+
+async def _fetch_ltp_cached(
+    b_exch: str, b_sym: str, d_exch: str, d_sym: str,
+) -> QuoteResponse:
+    """2s coalescing cache around `_fetch_ltp` (Kite quote ~1 req/s/account).
+
+    Keyed on the broker key only; display names are re-stamped per caller.
+    A failure/empty result is never cached (raised through get_or_fetch)."""
+    from backend.api.cache import get_or_fetch
+
+    cache_key = f"quote_single:{b_exch.upper()}:{b_sym.upper()}"
+
+    def _fetch() -> QuoteResponse:
+        r = _fetch_ltp(b_exch, b_sym, b_exch, b_sym)
+        if r.error is not None:
+            raise _QuoteFetchFailed(r)
+        return r
+
+    try:
+        r = await get_or_fetch(cache_key, _fetch, ttl_seconds=2)
+    except _QuoteFetchFailed as f:
+        r = f.resp
+    return msgspec.structs.replace(r, tradingsymbol=d_sym, exchange=d_exch)
+
+
+_SINGLE_QUOTE_SUBSCRIBED: set = set()
+
+
+def _subscribe_single_to_ticker(b_exch: str, b_sym: str) -> None:
+    """Subscribe one contract to the live ticker, once per process (idempotent).
+
+    Uses subscribe_with_sym (never bare subscribe). Token resolved via
+    `_exchange_walk_order`, so an NCO request binds the MCX twin's token,
+    never the dead NCO shadow. Best-effort; failures are not remembered."""
+    key = (b_exch.upper(), b_sym.upper())
+    if key in _SINGLE_QUOTE_SUBSCRIBED:
+        return
+    try:
+        from backend.brokers.registry import get_sparkline_broker
+        full_map = _get_today_token_map(get_sparkline_broker())
+        for ex in _exchange_walk_order(key[0]):
+            tok = full_map.get((key[1], ex))
+            if tok is not None:
+                from backend.brokers.kite_ticker import get_ticker
+                get_ticker().subscribe_with_sym([(tok, key[1])])
+                _SINGLE_QUOTE_SUBSCRIBED.add(key)
+                return
+    except Exception as exc:  # noqa: BLE001
+        logger.debug(f"quote: ticker subscribe skipped for {key}: {exc}")
 
 
 class BatchQuoteRow(msgspec.Struct):
@@ -883,9 +954,9 @@ class QuoteController(Controller):
             key_map = await resolve_market_data_keys([input_key])
             broker_key = key_map.input_to_broker.get(input_key, input_key)
             b_exch, b_sym = broker_key.split(":", 1) if ":" in broker_key else (exchange, tradingsymbol)
-            return await asyncio.to_thread(
-                _fetch_ltp, b_exch, b_sym, exchange, tradingsymbol
-            )
+            # Best-effort live-tick subscription for the picked contract.
+            await asyncio.to_thread(_subscribe_single_to_ticker, b_exch, b_sym)
+            return await _fetch_ltp_cached(b_exch, b_sym, exchange, tradingsymbol)
         except Exception as e:
             logger.error(f"Quote API error: {e}")
             raise HTTPException(status_code=500, detail=str(e))

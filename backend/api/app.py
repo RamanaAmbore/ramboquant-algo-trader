@@ -46,7 +46,7 @@ from backend.api.routes.contact import ContactController
 from backend.api.routes.meta import MetaController
 from backend.api.routes.funds import FundsController
 from backend.api.routes.holdings import HoldingsController
-from backend.api.routes.market import MarketController
+from backend.api.routes.market import MarketAdminController, MarketController
 from backend.api.routes.news import NewsController
 from backend.api.routes.grammar import GrammarTokenController
 from backend.api.routes.instruments import InstrumentsController
@@ -207,6 +207,7 @@ _route_handlers = [
     PositionsController,
     FundsController,
     MarketController,
+    MarketAdminController,
     NewsController,
     GrammarTokenController,
     OrdersController,

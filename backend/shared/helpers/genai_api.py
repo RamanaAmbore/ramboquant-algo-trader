@@ -6,7 +6,7 @@ from google.genai import types
 
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_est
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.shared.helpers.settings import get_int, get_string
+from backend.shared.helpers.settings import get_bool, get_int, get_string
 from backend.shared.helpers.utils import secrets, ramboq_config, is_enabled
 
 logger = get_logger(__name__)
@@ -254,7 +254,121 @@ def _clean_genai_markdown(resp: str) -> str:
     return resp
 
 
-def get_market_update(strict: bool = False):
+# ── Optional backup provider (2026-12-16) ───────────────────────────────
+# Third hop after Gemini primary -> `genai.fallback_model`: an
+# OpenAI-compatible chat-completions endpoint, market update ONLY. It gets a
+# PORTFOLIO-FREE prompt (no holdings/positions/accounts, by construction: the
+# builder has no portfolio parameter and a fail-closed guard rejects any
+# prompt still mentioning a portfolio). The outlook never uses it: its whole
+# point is the portfolio-impact section.
+_BACKUP_DISCLAIMER_OLD = "AI (Gemini) with Google Search grounding"
+_BACKUP_DISCLAIMER_NEW = "AI (backup model) from exchange data and news headlines"
+_BACKUP_FORBIDDEN = re.compile(r"portfolio|\{\{|holding|position[s ]", re.I)
+
+
+def backup_provider_config() -> "dict | None":
+    """{base_url, model, api_key, timeout_s} when the backup provider is
+    enabled and fully configured, else None. The base URL must be https
+    (loopback http allowed) so the bearer key never travels in clear."""
+    if not get_bool("genai.backup_provider_enabled", False):
+        return None
+    base = (get_string("genai.backup_base_url", "") or "").strip().rstrip("/")
+    model = (get_string("genai.backup_model", "") or "").strip()
+    key = str(secrets.get("genai_backup_api_key") or "").strip()
+    if not (base and model and key):
+        return None
+    if not (base.startswith("https://") or base.startswith("http://127.0.0.1")
+            or base.startswith("http://localhost")):
+        logger.warning("[GENAI-BACKUP] base URL must be https - backup provider disabled")
+        return None
+    return {"base_url": base, "model": model, "api_key": key,
+            "timeout_s": max(5, get_int("genai.backup_timeout_s", 40))}
+
+
+def build_backup_market_prompt(now_ist: str, data_context: str) -> "tuple[str, str]":
+    """(system_msg, user_prompt) for the backup provider. Deliberately takes
+    NO portfolio argument. Raises ValueError if the result still contains
+    portfolio-related text (config drift) so the caller skips the backup."""
+    user = ramboq_config['genai_user_msg']
+    user = re.sub(r'(?m)^[ \t]*4\.\s*\*Portfolio Highlights\*.*\n?', '', user)
+    user = re.sub(r'(?m)^([ \t]*)5\.(\s*\*Insights)', r'\g<1>4.\2', user)
+    user = user.replace("Derivatives and Portfolio Highlights", "Derivatives")
+    user = user.replace(_BACKUP_DISCLAIMER_OLD, _BACKUP_DISCLAIMER_NEW)
+    user = re.sub(r'(?mi)^portfolio:[ \t]*\n?\{\{PORTFOLIO_SYMBOLS\}\}[ \t]*\n?', '', user)
+    user = user.replace('{{PORTFOLIO_SYMBOLS}}', '')
+    system = ramboq_config['genai_system_msg']
+    prompt = (
+        f"Current date and time: {now_ist}\n\n{user}\n\n"
+        "You have no web access. Use ONLY the verified data below for any "
+        "index level, price or headline; for anything not listed, describe "
+        "direction in words or omit it - never invent a number.\n\n"
+        f"{data_context}"
+    )
+    if _BACKUP_FORBIDDEN.search(system) or _BACKUP_FORBIDDEN.search(prompt):
+        raise ValueError("backup prompt still contains portfolio-related text")
+    return system, prompt
+
+
+def _backup_http_client(timeout_s: int):
+    """Sync httpx client. IPv4-only: the server's IPv6 addresses only route
+    to Kite, so an arbitrary host would hang on happy-eyeballs IPv6."""
+    import httpx
+    return httpx.Client(
+        transport=httpx.HTTPTransport(local_address="0.0.0.0"),
+        timeout=httpx.Timeout(float(timeout_s), connect=5.0),
+    )
+
+
+def _call_backup_provider(system_msg: str, prompt: str) -> "str | None":
+    """One chat-completions call. Returns text or None. Logs only the
+    exception class / HTTP status, never the key, URL or response body."""
+    cfg = backup_provider_config()
+    if cfg is None:
+        return None
+    payload = {
+        "model": cfg["model"],
+        "messages": [
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": float(ramboq_config['genai_temperature']),
+        "max_tokens": int(ramboq_config['genai_max_tokens']),
+    }
+    try:
+        with _backup_http_client(cfg["timeout_s"]) as client:
+            r = client.post(
+                cfg["base_url"] + "/chat/completions",
+                headers={"Authorization": f"Bearer {cfg['api_key']}"},
+                json=payload,
+            )
+        if r.status_code != 200:
+            logger.warning(f"[GENAI-BACKUP] provider returned HTTP {r.status_code}")
+            return None
+        text = r.json()["choices"][0]["message"]["content"]
+        return text if isinstance(text, str) and text.strip() else None
+    except Exception as e:  # never log str(e): may embed URL/headers
+        logger.warning(f"[GENAI-BACKUP] provider call failed: {type(e).__name__}")
+        return None
+
+
+def _market_update_via_backup(now_ist: str, backup_context: "str | None") -> "str | None":
+    """Backup hop for the market update. Needs a non-empty verified-data
+    context (no context -> no backup: it would hallucinate prices)."""
+    if not backup_context or backup_provider_config() is None:
+        return None
+    try:
+        system, prompt = build_backup_market_prompt(now_ist, backup_context)
+    except ValueError as e:
+        logger.warning(f"[GENAI-BACKUP] skipped: {e}")
+        return None
+    text = _call_backup_provider(system, prompt)
+    if not text:
+        return None
+    logger.info("[GENAI-BACKUP] market update produced by backup provider")
+    return _clean_genai_markdown(text)
+
+
+def get_market_update(strict: bool = False, backup_context: "str | None" = None):
     """
     Return the AI-generated market report.
 
@@ -262,6 +376,12 @@ def get_market_update(strict: bool = False):
     empty response, exception) returns the YAML static fallback.
     strict=True: return None in those failure cases so callers can decide
     what to show rather than serving stale static content.
+
+    Provider chain: Gemini primary -> `genai.fallback_model` -> optional
+    backup provider (only when `backup_context`, a portfolio-free verified
+    data block, is supplied and the backup is configured). The failure class
+    recorded by `last_genai_failure()` is ALWAYS Gemini's (so the quota-block
+    marker still fires); it is cleared only when some provider produced content.
     """
     now = timestamp_indian()
     now_est = timestamp_est()
@@ -314,6 +434,10 @@ def get_market_update(strict: bool = False):
         from backend.shared.helpers.recovery import already_logged
         if not already_logged(e):
             logger.error(f"Gemini market update failed: {e}")
+        backup = _market_update_via_backup(formatted_ist + " IST | " + formatted_est + " EST", backup_context)
+        if backup:
+            _LAST_FAILURE["kind"] = None
+            return backup
         return fallback
 
 

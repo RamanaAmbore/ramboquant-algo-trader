@@ -125,6 +125,21 @@ market_segments:
     hours_start: "09:00"
     hours_end:   "23:30"
 
+# Currency-derivatives order-hours group (CDS/BCD). NSE/BSE currency
+# derivatives trade 09:00-17:00 IST, NOT the equity 09:15-15:30 session.
+# Used ONLY by the order-hours gate (`_symbol_exchange_open`) and
+# /api/market/status `cds_open`. Deliberately NOT inside `market_segments`
+# (that dict feeds the margin-wallet / P&L / pre-open-pin segment mapping,
+# which must keep CDS/BCD in "equity"). Which exchanges belong to this
+# group is owned by backend/shared/exchanges.py (`hours_group="currency"`).
+currency_hours:
+  holiday_exchange: "NSE"
+  sessions:
+    - {start: "09:00", end: "17:00"}
+  evening_open_on_holidays: false
+  hours_start: "09:00"
+  hours_end:   "17:00"
+
 # Daily holiday refresh cron (fires `_task_holiday_refresh`). Time in IST,
 # HH:MM. Retries every 30 min until 08:00 IST on any failure.
 holiday_refresh_time: "05:30"

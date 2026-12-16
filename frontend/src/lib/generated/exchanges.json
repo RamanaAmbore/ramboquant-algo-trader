@@ -24,6 +24,10 @@
   "countries": [
     "IN"
   ],
+  "currency_hours_exchanges": [
+    "CDS",
+    "BCD"
+  ],
   "demotion_classes": [
     [
       "NFO",

@@ -262,3 +262,11 @@ Invariant: post-fill position refresh must invalidate both raw broker-cache and 
 - Invariant: a close is never hard-blocked by an unresolved lot size; an open is never sized from a client-supplied lot hint.
   Tests: `backend/tests/test_lot_unknown_close_and_basket_guards_2026_12_15.py`, `backend/tests/test_order_path_audit_2026_12_15.py`.
 
+
+**Order-ticket backend fixes — quote failure signalling, single-quote subscription, margin classification (2026-12-16)** —
+- **`GET /api/quote/`.** `QuoteResponse` gained `error: str|None` and `stale: bool` (defaults `None`/`False`, backward compatible). `_fetch_ltp` sets `error` to `depth_unavailable` (LTP ok, depth failed), `quote_unavailable` (both failed) or `no_quote` (ltp<=0); `stale` is `error is not None`. HTTP stays 200: the only consumer is `OrderDepth.svelte` (plus an e2e spec), and the frontend keeps its last good quote on `stale`. `_fetch_ltp_cached` adds a 2 s `get_or_fetch` coalescing cache keyed `quote_single:EXCH:SYM`; a failure is raised through the cache (`_QuoteFetchFailed`) so it is never stored.
+- **Ticker subscription.** `_subscribe_single_to_ticker` subscribes the requested contract once per process via `subscribe_with_sym` (never bare `subscribe`), resolving the token through `_exchange_walk_order`, so a requested `NCO:` key binds the MCX twin's token. A failure is not remembered, so the next poll retries.
+- **Preflight.** In `_preflight_check_margin`, an untyped exception whose text mentions margin/fund/balance is `margin_check_inconclusive` (no blocker); only a typed `BrokerInputError` with those keywords confirms `MARGIN_SHORTFALL`. `diagnostics.margin_wallet` is now set on every margin outcome. Test `test_preflight_basket_margin_raises_margin_keyword` was changed on purpose to use the typed error; the untyped case has its own test.
+- **Live AMO outside hours.** `_ticket_gate_market_hours_and_align_price` ignores `variety`; a live ticket on a closed exchange returns 409 "Exchange X is closed..." even for `amo`. Nothing is queued.
+- Invariant: a failed broker read never reaches the ticket as a 200 that looks like data, and a margin blocker is never confirmed from error text alone.
+  Tests: `backend/tests/test_order_ticket_backend_fixes_2026_12_16.py`.

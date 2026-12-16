@@ -493,6 +493,19 @@ SEEDS: list[tuple] = [
      "Backup Gemini model for the market update and outlook. Tried once when "
      "the primary model (genai_model) is quota-exhausted or overloaded; "
      "free-tier quotas are per model. Blank = no fallback.", None, None),
+    ("genai",       "genai.backup_provider_enabled", "bool", False,
+     "Enable the OPTIONAL second AI provider (OpenAI-compatible chat "
+     "completions) tried after Gemini and its fallback model fail, for the "
+     "market update only. It receives a portfolio-free prompt (market + "
+     "news only). API key: secrets.yaml `genai_backup_api_key`.", None, None),
+    ("genai",       "genai.backup_base_url",        "string", "",
+     "Base URL of the backup provider's OpenAI-compatible API, e.g. "
+     "https://api.openai.com/v1 (must be https). `/chat/completions` is appended.", None, None),
+    ("genai",       "genai.backup_model",           "string", "",
+     "Model name sent to the backup provider.", None, None),
+    ("genai",       "genai.backup_timeout_s",       "int", 40,
+     "Total request timeout for one backup-provider call.", "seconds",
+     {"min": 5, "max": 120, "step": 5}),
 
     # ── Auth ─────────────────────────────────────────────────────────────
     ("auth",        "auth.enforce_password_standard", "bool", False,

@@ -186,3 +186,12 @@ Full incident history: CLAUDE_HISTORY.md.
 - **Invariant:** a state-change trigger must treat a missing flag as unknown, never as closed or zero. An empty `segment_flags` (event-feed or hand-built `Context`) yields `None` for every token.
 
 
+
+**CDS/BCD currency derivatives get their own order-hours group, 09:00-17:00 IST (2026-12-16)** —
+- **Registry.** `ExchangeSpec.hours_group` ([exchanges.py](../../backend/shared/exchanges.py)): CDS and BCD are `"currency"`, everything else defaults to its `segment`. `CURRENCY_HOURS_EXCHANGES` and `hours_group_for_exchange()` read it; `exchanges.json` gains `currency_hours_exchanges` (`["CDS","BCD"]`). `segment` stays `"equity"`, so the margin wallet (`_preflight_margin_segment`), P&L bucket, pre-open pin and `market_segments` are unchanged.
+- **Config.** New top-level `currency_hours` in `backend_config.yaml` (09:00-17:00, holidays via NSE, weekends closed). It is deliberately not inside `market_segments`, which `_build_context` maps by name to `nse`/`mcx` prefixes.
+- **Gate.** `_build_context` adds `cds_open`/`cds_closed`/`minutes_*_cds_*` through `_ae_segment_flags(..., prefix="cds")`. `_symbol_exchange_open` reads `cds_open` for currency-group exchanges and falls back to `nse_open` when the key is absent (hand-built contexts), never to a quiet False.
+- **`GET /api/market/status`** gains `cds_open: bool` (default False in the struct; falls back to `nse_open` when `currency_hours` is missing). `any_open` now includes it.
+- **Not changed.** `exchange_clock`/`exchange_schedule` (snapshots, ticker window), the `market_lifecycle` synthesized `cds` entry and the quote closed-hours batch gate still treat CDS as 09:15-15:30. Open follow-up.
+- Invariant: which exchanges follow the currency session is decided only by `exchanges.py`; the hours gate never moves a margin wallet.
+  Tests: `backend/tests/test_order_ticket_backend_fixes_2026_12_16.py`.

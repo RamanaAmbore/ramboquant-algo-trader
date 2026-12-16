@@ -957,6 +957,7 @@ async def _load_market_from_db():
             content=row.content,
             cycle_date=row.cycle_date,
             refreshed_at=format_dual_tz(row.generated_at),
+            generated_by=getattr(row, "generated_by", None),
         )
     except Exception as e:
         logger.error(f"Background: market DB load failed: {e}")
@@ -986,7 +987,7 @@ async def _market_needs_refresh_today() -> bool:
         return True
 
 
-async def _save_market_to_db(resp) -> None:
+async def _save_market_to_db(resp) -> bool:
     """Upsert id=1 row with the latest market report.
 
     The async engine is bound to the main event loop. When this runs on
@@ -996,12 +997,13 @@ async def _save_market_to_db(resp) -> None:
     from backend.api.persistence import write_queue
     main = write_queue.get_main_loop()
     if main is not None and main.is_running() and asyncio.get_running_loop() is not main:
-        await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(_save_market_row(resp), main))
-        return
-    await _save_market_row(resp)
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(_save_market_row(resp), main))
+    return await _save_market_row(resp)
 
 
-async def _save_market_row(resp) -> None:
+async def _save_market_row(resp) -> bool:
+    """Upsert the id=1 row. Returns True when persisted, False on failure
+    (the failure is logged, never raised)."""
     from datetime import datetime, timezone
     from backend.api.database import async_session
     from backend.api.models import MarketReport
@@ -1015,15 +1017,181 @@ async def _save_market_row(resp) -> None:
                 row.cycle_date = resp.cycle_date
                 row.refreshed_at = resp.refreshed_at
                 row.generated_at = now_utc
+                row.generated_by = getattr(resp, "generated_by", None)
             else:
                 s.add(MarketReport(
                     id=1, content=resp.content, cycle_date=resp.cycle_date,
                     refreshed_at=resp.refreshed_at, generated_at=now_utc,
+                    generated_by=getattr(resp, "generated_by", None),
                 ))
             await s.commit()
         logger.info("Background: market report saved to DB")
+        return True
     except Exception as e:
         logger.error(f"Background: market DB save failed: {e}")
+        return False
+
+
+async def _market_row_today_info() -> "tuple[bool, str | None]":
+    """(generated_today_ist, generated_by) for the market_report row.
+    (False, None) when no row / on error. A legacy NULL generated_by is
+    reported as 'ai' (every pre-2026-12-16 row was AI)."""
+    from backend.api.database import async_session
+    from backend.api.models import MarketReport
+    from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
+
+    try:
+        async with async_session() as s:
+            row = await s.get(MarketReport, 1)
+        if not row:
+            return False, None
+        today = row.generated_at.astimezone(INDIAN_TIMEZONE).date() == timestamp_indian().date()
+        return today, (getattr(row, "generated_by", None) or "ai")
+    except Exception as e:
+        logger.warning(f"[DAILY-CONTENT] market row info read failed: {e}")
+        return False, None
+
+
+# (symbol, exchange, display name) — index bars read from the DB-backed
+# ohlcv_daily store (db_only: never a broker call).
+_DIGEST_INDICES = (
+    ("NIFTY 50", "NSE", "NIFTY 50"),
+    ("NIFTY BANK", "NSE", "BANK NIFTY"),
+    ("SENSEX", "BSE", "SENSEX"),
+    ("INDIA VIX", "NSE", "INDIA VIX"),
+)
+
+
+async def _digest_one_index(sym: str, exch: str, name: str) -> "dict | None":
+    """Last close + day change from the last two stored daily bars. None
+    (item omitted) on any failure or when no bar exists."""
+    from datetime import timedelta
+    from backend.api.persistence.ohlcv_store import get_or_fetch_daily
+    try:
+        today = timestamp_indian().date()
+        bars = await get_or_fetch_daily(sym, exch, today - timedelta(days=14), today, db_only=True)
+        bars = [b for b in (bars or []) if b.get("close")]
+        if not bars:
+            return None
+        last = bars[-1]
+        chg = None
+        if len(bars) >= 2 and bars[-2]["close"]:
+            chg = (last["close"] / bars[-2]["close"] - 1.0) * 100.0
+        return {"name": name, "last": float(last["close"]),
+                "change_pct": chg, "as_of": last.get("date")}
+    except Exception as e:
+        logger.warning(f"[DAILY-CONTENT] digest: index {name} unavailable ({type(e).__name__})")
+        return None
+
+
+async def _digest_movers() -> "list[dict]":
+    """Latest stored movers snapshot (DB read; symbols + percentages only)."""
+    import json as _json
+    try:
+        from backend.api.routes.watchlist import _load_latest_movers_snapshot
+        row = await _load_latest_movers_snapshot()
+        if row is None:
+            return []
+        payload = row.payload_json
+        rows = _json.loads(payload) if isinstance(payload, (str, bytes)) else payload
+        return [{"tradingsymbol": r.get("tradingsymbol"), "change_pct": r.get("change_pct"),
+                 "last_price": r.get("last_price")} for r in (rows or []) if isinstance(r, dict)]
+    except Exception as e:
+        logger.warning(f"[DAILY-CONTENT] digest: movers unavailable ({type(e).__name__})")
+        return []
+
+
+async def _digest_headlines() -> "list[dict]":
+    try:
+        from backend.api.routes.news import _build_news_response_from_db
+        news = await _build_news_response_from_db()
+        return [{"title": it.title, "source": it.source} for it in news.items[:8]]
+    except Exception as e:
+        logger.warning(f"[DAILY-CONTENT] digest: headlines unavailable ({type(e).__name__})")
+        return []
+
+
+async def _market_digest_inputs() -> dict:
+    """Gather digest inputs from DB-backed sources only (no broker call).
+    Each item degrades independently."""
+    idx = await asyncio.gather(*[_digest_one_index(*t) for t in _DIGEST_INDICES])
+    from backend.shared.helpers.utils import config as _cfg
+    return {
+        "indices": [i for i in idx if i],
+        "movers": await _digest_movers(),
+        "headlines": await _digest_headlines(),
+        "macros": (_cfg.get("macros") or {}),
+    }
+
+
+async def _market_backup_context() -> "str | None":
+    """Portfolio-free verified-data block for the backup AI provider, or
+    None when the backup is not configured / nothing verified is available."""
+    from backend.shared.helpers import genai_api
+    from backend.shared.helpers.market_digest import render_backup_data_context
+    if genai_api.backup_provider_config() is None:
+        return None
+    try:
+        inputs = await _market_digest_inputs()
+        ctx = render_backup_data_context(
+            indices=inputs["indices"], headlines=inputs["headlines"])
+        return ctx or None
+    except Exception as e:
+        logger.warning(f"[DAILY-CONTENT] backup context failed ({type(e).__name__})")
+        return None
+
+
+async def _publish_market_digest() -> bool:
+    """Build and publish the deterministic non-AI digest into the market
+    row (generated_by='digest'). Returns True when published. Never
+    overwrites AI content generated today; never publishes an empty digest."""
+    from backend.api import cache as _cache_mod
+    from backend.api.schemas import MarketResponse
+    from backend.shared.helpers.market_digest import has_substance, render_market_digest
+
+    try:
+        today_row, by = await _market_row_today_info()
+        if today_row and by != "digest":
+            logger.info("[DAILY-CONTENT] digest skipped - today's AI market report exists")
+            return False
+        inputs = await _market_digest_inputs()
+        today = timestamp_indian().date()
+        if not has_substance(today=today, **inputs):
+            logger.warning("[DAILY-CONTENT] digest skipped - no source produced any data")
+            return False
+        resp = MarketResponse(
+            content=render_market_digest(today=today, **inputs),
+            cycle_date=str(get_cycle_date(hours=0, mins=0)),
+            refreshed_at=timestamp_display(),
+            generated_by="digest",
+        )
+        _cache_mod.put("market", resp, ttl_seconds=86400)
+        saved = await _save_market_to_db(resp)
+        if saved is False:
+            return False
+        logger.warning("[DAILY-CONTENT] AI market report unavailable - published auto-generated digest")
+        try:
+            from backend.api.routes.ws import broadcast
+            import json
+            broadcast(json.dumps({"event": "market_updated", "refreshed_at": timestamp_display()}))
+        except Exception as e:
+            logger.error(f"[DAILY-CONTENT] digest WS broadcast failed: {e}")
+        return True
+    except Exception as e:
+        logger.error(f"[DAILY-CONTENT] digest publish failed: {type(e).__name__}: {e}")
+        return False
+
+
+async def run_admin_market_refresh_attempt() -> str:
+    """Admin-triggered: one AI-chain attempt (ignores the daily quota-block
+    marker), then the digest if AI failed and today has no AI report.
+    Returns 'ai' | 'digest' | 'none'. Rate limiting lives in the route."""
+    if await _perform_market_refresh_once():
+        return "ai"
+    await _daily_content_note_quota_failure()
+    if await _publish_market_digest():
+        return "digest"
+    return "none"
 
 
 async def _task_market(state: dict) -> None:
@@ -1692,7 +1860,12 @@ async def _perform_market_refresh_once() -> bool:
     from backend.api import cache as _cache_mod
 
     try:
-        result = await _run(fetch_fresh)
+        backup_ctx = await _market_backup_context()
+        if backup_ctx:
+            import functools
+            result = await _run(functools.partial(fetch_fresh, backup_context=backup_ctx))
+        else:
+            result = await _run(fetch_fresh)
     except Exception as e:
         logger.error(f"[DAILY-CONTENT] market fetch raised: {e}")
         return False
@@ -1970,6 +2143,7 @@ async def _daily_content_last_success_dates() -> "tuple[date | None, date | None
 def _build_daily_content_giveup_message(
     market_done: bool, news_done: bool, outlook_done: bool, today: date,
     market_last: "date | None", outlook_last: "date | None", cause: "str | None",
+    market_digest: bool = False,
 ) -> "tuple[str, int | None]":
     """(message, consecutive_failed_days). Failed days = today minus the
     oldest last-success date among the failed generated components
@@ -1977,7 +2151,9 @@ def _build_daily_content_giveup_message(
     failed = [n for n, ok in (("market", market_done), ("news", news_done),
                               ("outlook", outlook_done)) if not ok]
     lasts = []
-    if not market_done:
+    if not market_done and not market_digest:
+        # A digest row's generated_at is today but is not an AI success, so
+        # the failed-days count falls back to the outlook's last AI date.
         lasts.append(market_last)
     if not outlook_done:
         lasts.append(outlook_last)
@@ -1993,12 +2169,17 @@ def _build_daily_content_giveup_message(
         parts.append(_GENAI_CAUSE_TEXT.get(cause, _GENAI_CAUSE_TEXT["other"]) + ".")
     if not market_done and not outlook_done:
         parts.append("Outlook waits for market and news, so it was not attempted.")
+    if market_digest:
+        parts.append(
+            "Only the auto-generated market snapshot (no AI summary) was published today."
+        )
     parts.append("The public Market and Outlook pages are serving stale or placeholder content.")
     return " ".join(parts), days
 
 
 async def _daily_content_giveup_alert(
     market_done: bool, news_done: bool, outlook_done: bool,
+    market_digest: bool = False,
 ) -> bool:
     """Emit ONE actionable alert per IST day when the cycle gives up.
     Log-then-dispatch (never a direct sender); deduped across restarts by a
@@ -2012,7 +2193,8 @@ async def _daily_content_giveup_alert(
     market_last, outlook_last = await _daily_content_last_success_dates()
     cause = genai_api.last_genai_failure()
     msg, days = _build_daily_content_giveup_message(
-        market_done, news_done, outlook_done, today, market_last, outlook_last, cause)
+        market_done, news_done, outlook_done, today, market_last, outlook_last, cause,
+        market_digest=market_digest)
     try:
         await set_string(
             _GIVEUP_MARKER_KEY, today.isoformat(), category="task_markers",
@@ -2073,13 +2255,28 @@ async def _daily_content_refresh_cycle() -> None:
                 quota_blocked = await _daily_content_note_quota_failure()
 
         from backend.api.routes.news import _news_needs_reset_today
+        # Give-up point (quota-blocked, or past the 08:00 IST window): publish
+        # the deterministic digest so the page never silently serves an
+        # old report. NEVER earlier - a digest row makes today "done" and
+        # would end the AI retries of a transient failure.
+        give_up_now = quota_blocked or timestamp_indian().hour >= 8
+        if not market_done and give_up_now:
+            market_done = await _publish_market_digest()
+        digest_only = False
+        if market_done:
+            _, by = await _market_row_today_info()
+            digest_only = by == "digest"
+
         news_done = not await _news_needs_reset_today()
         if not news_done:
             news_done = await _perform_news_refresh_once()
 
+        # The outlook needs a real AI market report: a digest-only day must
+        # not feed digest text into an "AI analysis". (Documented gate.)
+        ai_market_done = market_done and not digest_only
         outlook_done = await _attempt_outlook_refresh_if_ready(
-            market_done and not quota_blocked, news_done)
-        if not outlook_done and market_done and news_done and not quota_blocked:
+            ai_market_done and not quota_blocked, news_done)
+        if not outlook_done and ai_market_done and news_done and not quota_blocked:
             quota_blocked = await _daily_content_note_quota_failure()
 
         try:
@@ -2097,10 +2294,12 @@ async def _daily_content_refresh_cycle() -> None:
             logger.warning(
                 f"[DAILY-CONTENT] give-up ({'quota exhausted' if quota_blocked else 'after 08:00 IST'}) — "
                 f"market_done={market_done} news_done={news_done} "
-                f"outlook_done={outlook_done}"
+                f"outlook_done={outlook_done} digest_only={digest_only}"
             )
             try:
-                await _daily_content_giveup_alert(market_done, news_done, outlook_done)
+                await _daily_content_giveup_alert(
+                    market_done and not digest_only, news_done, outlook_done,
+                    **({"market_digest": True} if digest_only else {}))
             except Exception as e:
                 logger.error(f"[DAILY-CONTENT] give-up alert failed: {e}")
             return

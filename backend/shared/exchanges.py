@@ -76,6 +76,12 @@ class ExchangeSpec:
     #: lower-priority (registry order) one must never overwrite a higher one in
     #: the frontend symbolStore. "" = never demoted (e.g. NSE/BSE).
     demotion_class: str = ""
+    #: Order-hours group. "" = same as `segment`. CDS/BCD are "currency":
+    #: their ORDER-HOURS gate (and /api/market/status `cds_open`) uses the
+    #: 09:00-17:00 currency-derivatives session, while `segment` stays
+    #: "equity" so the margin wallet / P&L bucket / pre-open pin mapping is
+    #: unchanged (2026-12-16).
+    hours_group: str = ""
 
 
 # Canonical order: equity-segment exchanges first (cash, then each F&O
@@ -89,8 +95,8 @@ _REGISTRY: tuple[ExchangeSpec, ...] = (
     ExchangeSpec(code="BSE", segment="equity", is_fo=False, is_commodity=False, country="IN", currency="INR"),
     ExchangeSpec(code="NFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="nfo_bfo"),
     ExchangeSpec(code="BFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="nfo_bfo"),
-    ExchangeSpec(code="CDS", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="cds_bcd"),
-    ExchangeSpec(code="BCD", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="cds_bcd"),
+    ExchangeSpec(code="CDS", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="cds_bcd", hours_group="currency"),
+    ExchangeSpec(code="BCD", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="cds_bcd", hours_group="currency"),
     ExchangeSpec(code="MCX", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR", demotion_class="commodity"),
     ExchangeSpec(code="NCO", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR", demotion_class="commodity"),
 )
@@ -114,6 +120,24 @@ FO_EXCHANGES: tuple[str, ...] = tuple(spec.code for spec in _REGISTRY if spec.is
 COMMODITY_EXCHANGES: tuple[str, ...] = tuple(
     spec.code for spec in _REGISTRY if spec.is_commodity
 )
+
+
+#: Currency-derivatives exchanges whose order-hours differ from equity
+#: (NSE/BSE currency derivatives trade 09:00-17:00 IST) — `{CDS, BCD}`.
+CURRENCY_HOURS_EXCHANGES: tuple[str, ...] = tuple(
+    spec.code for spec in _REGISTRY if spec.hours_group == "currency"
+)
+
+
+def hours_group_for_exchange(code: "str | None") -> "str | None":
+    """Order-hours group ("equity" / "commodity" / "currency") for an
+    exchange code; None for unknown. Defaults to the exchange's segment."""
+    if not code:
+        return None
+    spec = EXCHANGES.get(str(code).upper().strip())
+    if spec is None:
+        return None
+    return spec.hours_group or spec.segment
 
 
 def is_commodity_exchange(code: "str | None") -> bool:

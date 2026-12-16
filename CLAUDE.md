@@ -420,6 +420,7 @@ Detail lives in `docs/reference/` (moved verbatim from this file 2026-12-15; old
 **Symbol/exchange integrity, chain quotes** → [symbol-integrity.md](docs/reference/symbol-integrity.md)
 - *Chain-quotes off-market gate scoped to the chain's own excha*: a closed-hours chain gate asks about the chain's own exchange(s), never "any segment". An exchange the schedule does not model falls back to the prior unscoped check, never to "always …
 - *Symbol/exchange integrity campaign*: the symbol, exchange, lots and quote key that reach an order are the ones the operator selected and the depth shows, derived once; an NCO/BSE/other-exchange write never replaces an MCX/NSE …
+- *Order-ticket backend (2026-12-16)*: `GET /api/quote/` never presents a failed/empty broker read as data (`error`+`stale` flags, never cached, 2s coalescing cache, ticker `subscribe_with_sym` once per contract with MCX preferred over NCO); only a typed `BrokerInputError` may confirm a MARGIN_SHORTFALL, any untyped exception is `margin_check_inconclusive`; CDS/BCD order-hours (`hours_group="currency"`, 09:00-17:00) come from `exchanges.py`, never `market_segments`, and never change the margin wallet.
 - *Backend exchange predicates consolidated (2026-12-15)*: an exchange-class test (commodity, F&O, segment) is answered by the registry in `backend/shared/exchanges.py` (`is_commodity_exchange()`, `segment_for_exchange()`), never a local literal; `daily_book.segment` is derived from the same registry.
 
 ## UI Card Button Group
@@ -510,3 +511,7 @@ Workflow shortcuts in `/.claude/commands/`:
 - **`/prep`** — `/tprep` then `/refact` in one pass, merged report (still `workshop`-only, never pushes)
 - **`/btprep`** / **`/brefact`** / **`/bprep`** — Unattended nightly wrappers around `/tprep` / `/refact` / `/prep`, logging each run to `docs/audits/NIGHTLY_BATCH_LOG.md`. `/bprep` is the one the 01:00 IST nightly schedule invokes (`scripts/nightly_batch_runner.sh`, gated via a launchd job the operator loads explicitly — see that script's own header for why)
 - **`/council`** — Dispatch the 6-perspective planning council (architect/ux/risk/perf/devil/research), auto-invoked in plan mode for non-trivial tasks
+
+**Market Update resilience (2026-12-16)** — Gemini -> `genai.fallback_model` -> optional backup provider (`genai.backup_*`, key `genai_backup_api_key`) -> deterministic digest (`market_report.generated_by`), plus `status`/`age_days`/`generated_by` on `GET /api/market` and `POST /api/admin/market/refresh`. Details: [docs/reference/news-outlook.md](docs/reference/news-outlook.md).
+- Invariant: the backup provider never receives portfolio/account text (fail-closed prompt builder) and never overwrites Gemini's recorded quota class; the digest is published only at the give-up point and never replaces a same-day AI report; market `status` is computed per request, never cached.
+

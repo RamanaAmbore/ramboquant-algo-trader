@@ -1155,7 +1155,18 @@ async def _preflight_check_margin(
             )
         else:
             bm_msg = _pf_margin_exception_text(e).lower()
-            if any(k in bm_msg for k in ("margin", "fund", "shortfall", "balance")):
+            # 2026-12-16: only a STRUCTURED signal (a typed BrokerInputError
+            # — the adapter's wrap of the broker's own input/margin
+            # rejection) may confirm a shortfall. An untyped exception whose
+            # text merely contains margin/fund/balance (SDK method names,
+            # library errors) is inconclusive: no blocker, broker's own
+            # place_order stays the backstop.
+            from backend.brokers.errors import BrokerInputError
+            if not isinstance(e, BrokerInputError):
+                _pf_mark_margin_inconclusive_for_raised_exception(
+                    diag, account=account, symbol=symbol, e=e,
+                )
+            elif any(k in bm_msg for k in ("margin", "fund", "shortfall", "balance")):
                 from backend.shared.helpers.utils import mask_account_in_text
 
                 _masked_reason = mask_account_in_text(str(e)[:160]) or str(e)[:160]
@@ -1173,6 +1184,16 @@ async def _preflight_check_margin(
                 )
             else:
                 logger.debug(f"[PREFLIGHT] basket_margin raised for {account}: {e}")
+
+    # 2026-12-16: every margin outcome (confirmed, inconclusive, negative
+    # credit) reports which wallet was consulted so the ticket can label it.
+    try:
+        diag.setdefault(
+            "margin_wallet",
+            ((margins_res or (None, None))[0] or {}).get("_wallet", segment),
+        )
+    except Exception:  # noqa: BLE001
+        diag.setdefault("margin_wallet", segment)
 
     return new_blockers, diag
 
