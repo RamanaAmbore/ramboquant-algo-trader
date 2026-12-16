@@ -95,7 +95,7 @@ test.describe('Footer credits — Ramana R. Ambore & Gopi Podicheti', () => {
 
     // The text node containing Gopi should be in the footer
     const footerText = await footer.textContent();
-    expect(footerText).toMatch(/Ramana R\. Ambore\s*&\s*Gopi Podicheti/);
+    expect(footerText).toMatch(/Ramana R\. Ambore, FRM\s*&\s*Gopi Podicheti/);
   });
 
   test('footer scrolls horizontally instead of wrapping on a small mobile viewport, height never grows', async ({ page }) => {

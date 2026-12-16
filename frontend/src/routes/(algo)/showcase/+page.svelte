@@ -273,8 +273,8 @@
 </script>
 
 <svelte:head>
-  <title>Ramana R. Ambore · RamboQuant | About</title>
-  <meta name="description" content="Ramana R. Ambore — Principal System Analyst at Fidelity Investments, Platform Architect & Quant Developer at RamboQuant. FRM · CFA-L3 (cand.) · M.Sc. CS · Six Sigma GB." />
+  <title>Ramana R. Ambore, FRM · RamboQuant | About</title>
+  <meta name="description" content="Ramana R. Ambore, FRM — Principal System Analyst at Fidelity Investments, Platform Architect & Quant Developer at RamboQuant. FRM · CFA-L3 (cand.) · M.Sc. CS · Six Sigma GB." />
 </svelte:head>
 
 <div class="show" class:show-ready={_mounted}>
@@ -302,7 +302,7 @@
 
         <!-- Attribution — visually muted "built by" block -->
         <div class="show-attribution">
-          <span class="show-attr-name">Ramana R. Ambore</span>
+          <span class="show-attr-name">Ramana R. Ambore, FRM</span>
           <span class="show-attr-sep">·</span>
           <span class="show-attr-creds">FRM · CFA-L3 (cand.) · M.Sc. CS · Six Sigma GB · NTT Global top-40 innovator</span>
           <div class="show-attr-roles">

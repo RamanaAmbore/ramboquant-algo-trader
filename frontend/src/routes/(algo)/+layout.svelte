@@ -1875,7 +1875,7 @@
       <span class="algo-footer-text">
         Built by
         <a class="algo-footer-link"
-           href="https://ramanaambore.me" target="_blank" rel="noopener">Ramana R. Ambore</a>
+           href="https://ramanaambore.me" target="_blank" rel="noopener">Ramana R. Ambore, FRM</a>
         &amp; <span class="algo-footer-link">Gopi Podicheti</span>
       </span>
     </footer>

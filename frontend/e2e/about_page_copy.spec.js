@@ -142,9 +142,9 @@ test.describe('about page copy — source-level guards', () => {
     // as founder/employee — machine metadata, not visual duplication).
     const body = src.slice(src.indexOf('</svelte:head>'));
     const haritaMentions = (body.match(/Haritha Chikile/g) || []).length;
-    const ramanaMentions = (body.match(/Ramana R Ambore/g) || []).length;
+    const ramanaMentions = (body.match(/Ramana R. Ambore, FRM/g) || []).length;
     expect(haritaMentions, 'Haritha Chikile must appear exactly once (single section)').toBe(1);
-    expect(ramanaMentions, 'Ramana R Ambore must appear exactly once (single section)').toBe(1);
+    expect(ramanaMentions, 'Ramana R. Ambore, FRM must appear exactly once (single section)').toBe(1);
 
     // GitHub chip now lives inside the Architect prose section, not a
     // separate top block.
@@ -186,7 +186,8 @@ test.describe('about page copy — rendered page', () => {
     // Each name renders in exactly one place — proves consolidation, not
     // just a reorder of two duplicate blocks.
     await expect(page.getByText('Haritha Chikile', { exact: false })).toHaveCount(1);
-    await expect(page.getByText('Ramana R Ambore', { exact: false })).toHaveCount(1);
+    // Scoped to the page body, not the layout footer (which also credits him).
+    await expect(page.locator('main').getByText('Ramana R. Ambore, FRM', { exact: false })).toHaveCount(1);
 
     // Visual order: Founder section label sits above the Architect one.
     const founderLabel = page.locator('.prose-section-label', { hasText: 'Founder' });
