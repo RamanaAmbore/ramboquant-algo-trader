@@ -196,6 +196,17 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
     // audit finding #17) — the backend no longer returns these fields.
   };
 
+  /** Navigates to the settings page and waits until the mocked GET
+   *  /admin/global-switches has resolved. The page fetches global switches
+   *  only AFTER the (unmocked) settings list resolves, so without this wait
+   *  the flip buttons sit disabled on "…" until that slower call lands. */
+  async function gotoSettings(page) {
+    const switchesLoaded = page.waitForResponse((res) =>
+      res.url().includes('/api/admin/global-switches') && res.request().method() === 'GET');
+    await page.goto('/admin/settings', { waitUntil: 'domcontentloaded' });
+    await switchesLoaded;
+  }
+
   /** Grants manage_settings via a mocked whoami so the panel renders for any
    *  real test account (the shared dev account may lack the cap). Mirrors
    *  admin_mcp_author_token_draft.spec.js's mockWhoamiWithAuthorCap. */
@@ -244,7 +255,7 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
       const patches = [];
       await mockGlobalSwitches(page, patches);
 
-      await page.goto('/admin/settings');
+      await gotoSettings(page);
       const label = page.locator('.settings-row', { hasText: row.flipLabel });
       await label.waitFor({ state: 'visible', timeout: 15000 });
       const flipBtn = label.getByRole('button', { name: /Flip to AUTO/ });
@@ -278,7 +289,7 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
     const patches = [];
     await mockGlobalSwitches(page, patches, { expiry_close_hold_enabled: false });
 
-    await page.goto('/admin/settings');
+    await gotoSettings(page);
     const label = page.locator('.settings-row', { hasText: 'Hold expiry-close orders for review' });
     await label.waitFor({ state: 'visible', timeout: 15000 });
     const flipBtn = label.getByRole('button', { name: /Flip to HELD/ });
@@ -314,8 +325,8 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
     await mockGlobalSwitches(page, patches);
     await mockPaperStatusBranch(page, 'main');
 
-    await page.goto('/admin/settings');
-    const row = page.locator('.settings-row', { hasText: 'paper_trading_mode' });
+    await gotoSettings(page);
+    const row = page.locator('.settings-row', { has: page.getByText('paper_trading_mode', { exact: true }) });
     await row.waitFor({ state: 'visible', timeout: 15000 });
 
     await expect(row.getByText('Dev-only — prod uses the HALT toggle in the navbar instead.')).toBeVisible();
@@ -336,8 +347,8 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
     await mockGlobalSwitches(page, patches);
     await mockPaperStatusBranch(page, 'dev');
 
-    await page.goto('/admin/settings');
-    const row = page.locator('.settings-row', { hasText: 'paper_trading_mode' });
+    await gotoSettings(page);
+    const row = page.locator('.settings-row', { has: page.getByText('paper_trading_mode', { exact: true }) });
     await row.waitFor({ state: 'visible', timeout: 15000 });
 
     const flipBtn = row.getByRole('button', { name: /Flip to/ });
@@ -355,7 +366,7 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
     await mockWhoamiWithSettingsCap(page);
 
     await mockGlobalSwitches(page, []);
-    await page.goto('/admin/settings');
+    await gotoSettings(page);
     await page.locator('.settings-row', { hasText: 'Hold expiry-close orders for review' })
       .waitFor({ state: 'visible', timeout: 15000 });
 
