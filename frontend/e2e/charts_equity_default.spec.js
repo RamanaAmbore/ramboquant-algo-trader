@@ -26,6 +26,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis } from './fixtures/chartMocks.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -81,6 +82,7 @@ test.describe('/charts — NSE equity default symbol fix', () => {
     test(`SSOT: ${sym} — chart renders data, no "No data available"`, async ({ page }) => {
       test.setTimeout(120_000);
       await loginAsAdmin(page);
+      await mockChartApis(page);
 
       const chartUrl = `${BASE}/charts?symbol=${encodeURIComponent(sym)}&mode=live`;
 
@@ -119,14 +121,13 @@ test.describe('/charts — NSE equity default symbol fix', () => {
       const symUrls = histUrls.filter((u) =>
         new RegExp(`symbol=${encodeURIComponent(sym)}`, 'i').test(u),
       );
-      if (symUrls.length > 0) {
-        const hasNseExch = symUrls.some((u) => /exchange=NSE/i.test(u));
-        expect(
-          hasNseExch,
-          `${sym}: historical call for this symbol was made but no URL carried exchange=NSE.\n` +
-          `Calls seen:\n${symUrls.join('\n')}`,
-        ).toBe(true);
-      }
+      expect(symUrls.length, `${sym}: no historical call was made for this symbol`).toBeGreaterThan(0);
+      const hasNseExch = symUrls.some((u) => /exchange=NSE/i.test(u));
+      expect(
+        hasNseExch,
+        `${sym}: historical call for this symbol was made but no URL carried exchange=NSE.\n` +
+        `Calls seen:\n${symUrls.join('\n')}`,
+      ).toBe(true);
     });
   }
 
@@ -138,6 +139,7 @@ test.describe('/charts — NSE equity default symbol fix', () => {
   test('perf: RELIANCE cold chart load stays under 40 API calls', async ({ page }) => {
     test.setTimeout(90_000);
     await loginAsAdmin(page);
+    await mockChartApis(page);
 
     /** @type {string[]} */
     const apiCalls = [];
@@ -197,6 +199,7 @@ test.describe('/charts — NSE equity default symbol fix', () => {
   test('reuse + palette: .cw-range-group present, active btn is cyan-400', async ({ page }) => {
     test.setTimeout(90_000);
     await loginAsAdmin(page);
+    await mockChartApis(page);
     await page.goto(`${BASE}/charts?symbol=RELIANCE&mode=live`, { waitUntil: 'domcontentloaded' });
     await waitForRangeGroup(page);
 

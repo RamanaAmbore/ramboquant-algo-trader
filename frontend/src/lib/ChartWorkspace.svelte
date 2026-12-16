@@ -638,8 +638,10 @@
       // Returning an empty exchange here caused "No data available" for
       // every NSE equity because the historical endpoint couldn't resolve
       // the symbol without an exchange hint.
+      // Derivative suffixes need a digit before CE/PE (NIFTY26DEC23000CE),
+      // otherwise an equity whose name ends in C+E (RELIANCE) is excluded.
       const _isPlainEquity = /^[A-Z][A-Z0-9&-]*$/.test(upper) &&
-        !/(?:FUT|CE|PE)$/.test(upper);
+        !/(?:FUT|\d(?:CE|PE))$/.test(upper);
       if (_isPlainEquity) return { sym: upper, exch: 'NSE' };
       return { sym, exch: '' };
     }
