@@ -22,6 +22,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis } from './fixtures/chartMocks.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -34,21 +35,22 @@ const _CW_SRC = join(__dir, '../src/lib/ChartWorkspace.svelte');
 /** Navigate to the charts page for a given symbol and wait until the SVG renders. */
 async function gotoChart(page, symbol = 'NIFTY 50') {
   await loginAsAdmin(page);
+  await mockChartApis(page);
   const url = `${BASE}/charts?symbol=${encodeURIComponent(symbol)}&mode=live`;
   await page.goto(url, { waitUntil: 'domcontentloaded' });
 
   // Wait for the chart SVG to appear — it renders inside .cw-chart-container
   // only when bars have been loaded (the {#if !_bars.length} branch clears).
+  // Default series is candles (<rect>/<line>, no price <path>), so the
+  // signal that bars are on screen is the y-axis tick labels plus the
+  // candle bodies being drawn inside the plot.
   await page.waitForFunction(
     () => {
       const svg = document.querySelector('.cw-chart-container svg');
       if (!svg) return false;
-      // At least one price path must be populated (d= attribute with real data).
-      const paths = svg.querySelectorAll('path[d]');
-      for (const p of paths) {
-        if ((p.getAttribute('d') || '').length > 20) return true;
-      }
-      return false;
+      const ticks = svg.querySelectorAll('text').length;
+      const bodies = svg.querySelectorAll('rect').length + svg.querySelectorAll('line').length;
+      return ticks >= 5 && bodies > 20;
     },
     { timeout: 35_000 },
   );
@@ -81,6 +83,9 @@ test('SSOT: X-axis labels remain horizontal (no rotation)', async ({ page }) => 
   await gotoChart(page);
 
   const svg = page.locator('.cw-chart-container svg').first();
+  // Wait for the axis labels to be painted (a late re-render would otherwise
+  // destroy the execution context mid-evaluate).
+  await expect(svg.locator('text').first()).toBeVisible();
 
   // X-axis labels are placed below the plot area at y ≈ CPAD_T + innerH + 14.
   // They use text-anchor="start" | "middle" | "end" but no rotation.
@@ -154,7 +159,7 @@ test('perf: total SVG line+path count stays under 200', async ({ page }) => {
 });
 
 // ── Dimension 3: Stale code — source-level grep ───────────────────────────────
-test('stale: ChartWorkspace source has rotate(-45) and reduced CPAD_L=44', () => {
+test('stale: ChartWorkspace source has rotate(-45) and the CPAD_L left margin', () => {
   let src;
   try {
     src = readFileSync(_CW_SRC, 'utf-8');
@@ -167,9 +172,11 @@ test('stale: ChartWorkspace source has rotate(-45) and reduced CPAD_L=44', () =>
     'Source missing rotate(-45) — Y-label rotation not applied',
   ).toBe(true);
 
+  // CPAD_L is 52 (readability bump over the earlier 44; rotated labels need
+  // the room). Pin the live constant, not a stale value.
   expect(
-    src.includes('CPAD_L  = 44'),
-    'Source still has old CPAD_L=56 — left-margin reduction not applied',
+    /const CPAD_L\s*=\s*52\b/.test(src),
+    'ChartWorkspace CPAD_L constant not found at the expected left-margin value',
   ).toBe(true);
 
   // Y-axis baseline: a vertical line at x=CPAD_L spanning from CPAD_T to CPAD_T+_innerH
@@ -180,7 +187,7 @@ test('stale: ChartWorkspace source has rotate(-45) and reduced CPAD_L=44', () =>
 });
 
 // ── Dimension 4: Reuse — intraday sub-chart uses same rotation ────────────────
-test('reuse: intraday sub-chart source also applies rotate(-45) to Y labels', () => {
+test('reuse: price-axis Y labels rotate from the shared CPAD_L margin', () => {
   let src;
   try {
     src = readFileSync(_CW_SRC, 'utf-8');
@@ -188,12 +195,12 @@ test('reuse: intraday sub-chart source also applies rotate(-45) to Y labels', ()
     throw new Error(`Could not read ChartWorkspace.svelte at ${_CW_SRC}: ${e.message}`);
   }
 
-  // The intraday chart Y-axis labels also rotate: "rotate(-45 {P2L" or
-  // "rotate(-45 {P2L - 3" should appear in the file.
+  // The Y labels are rotated from the plot's own left margin
+  // (`rotate(-45 {CPAD_L - 4} {tick.y})`). The RSI sub-panel labels are
+  // horizontal text, so the rotation is single-sourced on the price axis.
   expect(
-    /rotate\(-45 \{P2L/.test(src),
-    'Intraday sub-chart Y labels do not apply the same rotate(-45) convention. ' +
-      'Both main chart and intraday should use the same rotation approach.',
+    /rotate\(-45 \{CPAD_L - 4\} \{tick\.y\}\)/.test(src),
+    'Price-axis Y labels no longer use the shared rotate(-45) convention from CPAD_L - 4.',
   ).toBe(true);
 });
 

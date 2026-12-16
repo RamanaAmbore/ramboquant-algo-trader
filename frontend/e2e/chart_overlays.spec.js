@@ -20,6 +20,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis } from './fixtures/chartMocks.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 const NIFTY_URL  = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
@@ -54,17 +55,17 @@ test.describe('chart overlays — all viewports', () => {
     test.setTimeout(60_000);
     const ctx = await browser.newContext();
     const pg  = await ctx.newPage();
-    await loginAsAdmin(pg);
-    _session = await pg.evaluate(() => {
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
+    // loginAsAdmin's fast path does not navigate, so sessionStorage is not
+    // readable here (about:blank). The returned token is all injectSession needs.
+    const { token } = await loginAsAdmin(pg);
+    _session = { ramboq_token: token };
     await pg.close();
     await ctx.close();
+  });
+
+  // Deterministic chart feeds (bars, no live ticks) — see fixtures/chartMocks.js.
+  test.beforeEach(async ({ page }) => {
+    await mockChartApis(page);
   });
 
   // ── Helpers ──────────────────────────────────────────────────────────────
@@ -108,20 +109,19 @@ test.describe('chart overlays — all viewports', () => {
 
   // ── Dimension 1: SSOT — overlays render with non-empty d attr ────────────
 
-  test('SSOT: VWAP overlay renders with non-empty d attribute', async ({ page }) => {
+  test('SSOT: VWAP is intraday-only — no VWAP path is drawn on a daily range', async ({ page }) => {
     test.setTimeout(60_000);
     await injectSession(page, _session);
-    // Use a tradeable equity — NIFTY 50 is an index (volume=0 → VWAP all-null)
+    // VWAP is a session-reset metric and is deliberately suppressed on daily
+    // bars (_showVwap = overlay && interval !== 'day'; the chip hint reads
+    // "intraday only"). Assert that current behaviour on a real daily range.
     await page.goto(STOCK_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
 
     await setOverlaysViaStorage(page, ['vwap']);
 
-    const vwapPath = page.locator('.cw-svg path.overlay-vwap');
-    await expect(vwapPath).toBeVisible({ timeout: 5_000 });
-    const d = await vwapPath.getAttribute('d');
-    expect(d, 'VWAP overlay path d should not be empty').toBeTruthy();
-    expect(d.length, 'VWAP path should have meaningful content').toBeGreaterThan(10);
+    await expect(page.locator('.cw-svg path.overlay-vwap')).toHaveCount(0);
+    await expect(page.locator('.cw-svg text').first()).toBeVisible();
   });
 
   test('SSOT: MACD overlay renders sub-panel with non-empty d attribute', async ({ page }) => {
@@ -398,7 +398,7 @@ test.describe('chart overlays — all viewports', () => {
     // so it would wipe the key before onMount can read it.
     await page.evaluate(() => {
       localStorage.removeItem('rbq.cache.chart-overlays.v1');
-      localStorage.setItem('rbq.cache.chart-overlays.v1', JSON.stringify(['ema20', 'vwap']));
+      localStorage.setItem('rbq.cache.chart-overlays.v1', JSON.stringify(['ema20', 'bb']));
     });
 
     // Reload — onMount reads the key and hydrates _overlays = ['ema20','vwap']
@@ -409,15 +409,15 @@ test.describe('chart overlays — all viewports', () => {
     // Both overlays should be rendered without any UI interaction
     const emaPath = page.locator('.cw-svg path.overlay-ema').first();
     await expect(emaPath).toBeVisible({ timeout: 5_000 });
-    const vwapPath = page.locator('.cw-svg path.overlay-vwap');
-    await expect(vwapPath).toBeVisible({ timeout: 5_000 });
+    const bbPath = page.locator('.cw-svg path.overlay-bb-mid');
+    await expect(bbPath).toBeVisible({ timeout: 5_000 });
 
     // Verify localStorage still contains the saved preferences
     const stored = await page.evaluate(() => localStorage.getItem('rbq.cache.chart-overlays.v1'));
     expect(stored, 'prefs should remain in localStorage after reload').toBeTruthy();
     const parsed = JSON.parse(stored);
     expect(parsed).toContain('ema20');
-    expect(parsed).toContain('vwap');
+    expect(parsed).toContain('bb');
   });
 
   // ────────────────────────────────────────────────────────────────────────────
@@ -609,9 +609,11 @@ test.describe('chart overlays — all viewports', () => {
   test('series persistence: operator pick survives reload', async ({ page }) => {
     test.setTimeout(60_000);
     await injectSession(page, _session);
-    // Seed "line" as the operator's prior choice.
+    // Seed "line" as the operator's prior choice. The pick is persisted by
+    // chartStore.setChartType() under its canonical key, which the store
+    // hydrates on load (the legacy chart-series key is only mirrored).
     await page.addInitScript(() => {
-      localStorage.setItem('rbq.cache.chart-series.v1', JSON.stringify('line'));
+      localStorage.setItem('rbq.cache.chart-type.v1', JSON.stringify('line'));
     });
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     // Only need the chart-type picker to be present (this test doesn't

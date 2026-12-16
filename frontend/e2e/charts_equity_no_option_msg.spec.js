@@ -24,6 +24,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { mockChartApis } from './fixtures/chartMocks.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
@@ -55,20 +56,17 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
     test.setTimeout(60_000);
     const ctx = await browser.newContext({ baseURL: BASE });
     const setupPage = await ctx.newPage();
-    await loginAsAdmin(setupPage);
-    // Read sessionStorage keys directly — loginAsAdmin return value gives
-    // {user_id, token} but injectSession needs the actual sessionStorage map.
-    _session = await setupPage.evaluate(() => {
-      /** @type {Record<string, string>} */
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
+    // loginAsAdmin's fast path does not navigate, so sessionStorage is not
+    // readable on about:blank. The returned token is all injectSession needs.
+    const { token } = await loginAsAdmin(setupPage);
+    _session = { ramboq_token: token };
     await setupPage.close();
     await ctx.close();
+  });
+
+  // Deterministic chart feeds (bars, no live ticks) — see fixtures/chartMocks.js.
+  test.beforeEach(async ({ page }) => {
+    await mockChartApis(page);
   });
 
   // ── 1. SSOT: no option-only noise for equity / index symbols ──────────────
@@ -98,6 +96,7 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
     const ctx = await browser.newContext({ baseURL: BASE });
     const page = await ctx.newPage();
     await injectSession(page, _session);
+    await mockChartApis(page);
 
     const xhrRequests = /** @type {string[]} */ ([]);
     page.on('request', (req) => {
@@ -106,12 +105,14 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
       }
     });
 
+    // Registered before navigation so the response cannot be missed.
+    const histDone = page.waitForResponse((r) => r.url().includes('/api/options/historical'), { timeout: 25_000 });
     await page.goto(`${BASE}/charts?symbol=RELIANCE&mode=live`, {
       waitUntil: 'domcontentloaded',
     });
     await expect(page.locator('.cw-range-group')).toBeVisible({ timeout: 25_000 });
-    // Brief pause to let deferred fetches settle.
-    await page.waitForTimeout(2_000);
+    // Deferred chart fetches settle once the historical bars have landed.
+    await histDone;
 
     expect(xhrRequests.length).toBeLessThanOrEqual(25);
     await ctx.close();
