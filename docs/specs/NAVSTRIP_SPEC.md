@@ -833,7 +833,7 @@ text itself drops "Day" per the split above):
 |---|---|---|
 | P:1 Market P&L | "Day Market P&L" | Realised + unrealised − prior settlement snapshot, all accounts (`_P1_HINT_TEXT`, PositionStrip.svelte). |
 | P:2 Model P&L | "Day Model P&L" | Model-derived F&O-only counterpart to Day Market P&L: frozen-vol Black-Scholes/Black-76 reprice delta since this morning's baseline. Blind to equity P&L and to vega moves (`_P2_HINT_TEXT`, PositionStrip.svelte). |
-| P:3 Lifetime P&L | "Lifetime P&L" | Cumulative P&L since position opened. Includes realised + unrealised. |
+| P:3 Lifetime P&L | "Lifetime P&L" | Broker `pnl` of the rows held now (realised + unrealised on the lots open since carry; for Kite, a prior session's realised is NOT included — the 2026-12-16 audit found `pnl` restarts at the FIFO cost of the carried lots each morning). |
 | P:4 Expiry P&L | "Expiry P&L" | Projected P&L at expiry using lognormal model. Shows what the F&O portfolio returns if held to expiry at current spot. |
 | M:1 Available Margin | "Available Margin" | Cash deployable right now for new orders. = Total margin − used margin. Updated after every order fill. |
 | M:2 Total Margin | "Total Margin" | Full collateral picture across all accounts. = Available + margin blocked for open positions. |

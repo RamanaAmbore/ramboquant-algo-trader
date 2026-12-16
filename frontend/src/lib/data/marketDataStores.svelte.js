@@ -335,7 +335,7 @@ export { TTL };
 // `meta` option doc for how this is consumed.
 /** @param {any} r */
 function _bookStaleMeta(r) {
-  return { staleAccounts: r?.stale_accounts ?? [], asOf: r?.as_of ?? null };
+  return { staleAccounts: r?.stale_accounts ?? [], asOf: r?.as_of ?? null, source: r?.source ?? null };
 }
 
 /**

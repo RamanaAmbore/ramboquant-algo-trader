@@ -399,6 +399,14 @@ class PositionsResponse(msgspec.Struct):
     # frontend can show a staleness hint ("as of <time>") instead of a
     # live label.  Null during market hours (live broker data).
     as_of: Optional[str] = None
+    # Where this response came from — the `closed_hours_or_broker()` source
+    # vocabulary (precedent: MarketResponse.source): "live" | "snapshot"
+    # (normal closed-hours read) | "snapshot-fallback" (broker call FAILED and
+    # the snapshot was served instead) | "stale-live" (a stale cached live
+    # frame). The last two are degraded, not confirmed-fresh data: the
+    # frontend marks them amber and never persists them to its Tier-2 cache
+    # (2026-12-16 NavStrip audit R1).
+    source: str = "live"
     # Accounts whose rows were substituted from the broker_apis last-known-
     # good frame cache because their circuit breaker was OPEN at fetch
     # time. Frontend NavStrip / TOTAL rollups tag aggregates as "stale @

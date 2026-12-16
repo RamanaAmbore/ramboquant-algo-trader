@@ -222,8 +222,7 @@
   }
 
   // P-slot hint texts. The per-slot ⓘ label triggers (`ps-label-trigger`)
-  // were removed for visual parity with P:3/P:4; the hint texts now feed
-  // only the shared group "P" panel. They are imported from
+  // were removed (2026-12-15); the hint texts feed only the shared group "P" panel. They are imported from
   // `$lib/data/pSlotLabels.js`, the SSOT shared with NavBreakdown, so
   // NavStrip and the breakdown grid/caption/CSV cannot drift.
   const _P1_HINT_TEXT = P1_HINT_TEXT;

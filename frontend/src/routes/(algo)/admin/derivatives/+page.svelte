@@ -180,12 +180,14 @@
   // is in flight" state — the three RefreshButton instances on this
   // page bind to this instead.
   let _refreshing   = $state(false);
-  async function _refreshAll() {
+  /** @param {{ skipLtp?: boolean }} [opts] RefreshButton passes `{ skipLtp: true }` when every
+   *  market is closed — positions then route with `?skip_ltp=1` (snapshot path, no broker LTP fetch). */
+  async function _refreshAll({ skipLtp = false } = {}) {
     if (_refreshing) return;
     _refreshing = true;
     try {
       await Promise.allSettled([
-        loadPositions({ fresh: true }),
+        loadPositions({ fresh: true, skipLtp }),
         loadSimStatus(),
         loadStrategy({ force: true }),
       ]);
@@ -4806,13 +4808,13 @@
   // splitClosedReopened — imported from $lib/derivatives/pageLoad.js
   // (moved for cc reduction; see pageLoad.js for the full implementation + docs)
 
-  async function loadPositions({ fresh = false } = {}) {
+  async function loadPositions({ fresh = false, skipLtp = false } = {}) {
     // Live broker positions — route through positionsStore so NavStrip and
     // this page share one SSOT fetch. Independent fetchPositions() calls
     // caused symbolStore to be written twice per poll (once by positionsStore
     // parse, once by publishPulseQuotes here), which oscillated liveLtp for
     // MCX futures that appear as both a position and an underlying anchor.
-    await positionsStore.load({ fresh });
+    await positionsStore.load({ fresh, skipLtp });
     // Stale-while-error: always process portfolioStore.positions.rows even
     // when an error is set — portfolioStore's own SWR/degraded guard
     // already retains the last-good broker snapshot (see

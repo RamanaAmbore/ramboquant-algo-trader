@@ -141,6 +141,14 @@ export function expiryPnl(c, spot, legAnalyticsBySymbol = {}) {
 }
 
 /**
+ * (2026-12-16 audit note) Live Kite data shows the INTRADAY `average_price` is
+ * the blended VWAP of ALL same-side fills of the day (closed lots included),
+ * and the NEXT-day average is the FIFO cost of the lots still held
+ * (GOLDM26DEC127000PE: 4094.83 -> 3755). So "unchanged entry cost" holds only
+ * within one session for a position with no fills in the closing direction;
+ * the exact Exp P&L algebra below relies on the all-fills VWAP identity, not
+ * on a cross-session cost basis.
+ *
  * Whether `average_price` (after a partial close) is assumed to be
  * cost-basis (unchanged entry cost) rather than breakeven-folded
  * (Kite re-averaging the remaining qty against realised P&L on the

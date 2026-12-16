@@ -23,3 +23,4 @@ e2e/order_ticket_exchange_and_market_notice.spec.js
 e2e/order_ticket_margin_advisory.spec.js
 e2e/model_pnl_lifecycle.spec.js
 e2e/pnl_opened_today_parity.spec.js
+e2e/positions_source_degraded_and_refresh_skip_ltp.spec.js

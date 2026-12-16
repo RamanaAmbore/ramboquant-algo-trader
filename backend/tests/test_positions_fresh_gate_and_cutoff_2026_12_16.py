@@ -121,3 +121,26 @@ class TestClosedHoursSpotsNoRest:
         with patch("backend.brokers.registry.get_market_data_broker", return_value=broker):
             assert pos._batch_fetch_spots({"MCX:X"}) == {"MCX:X": 5.0}
         broker.quote.assert_called_once()
+
+
+class TestResponseSourceTagR1:
+    """R1: the response carries the gate's source so snapshot-fallback and
+    stale-live frames are distinguishable from a normal snapshot / live read."""
+
+    def _resolve(self, source):
+        gate = AsyncMock(return_value=(_resp(), source))
+        with patch.object(pos, "_any_segment_open", return_value=False), \
+             patch.object(pos, "closed_hours_or_broker", gate), \
+             patch.object(pos, "_enrich_position_greeks"), \
+             patch.object(pos, "_enrich_model_day_pnl", AsyncMock()):
+            return asyncio.run(pos._resolve_positions_source(MagicMock(), False, False))
+
+    @pytest.mark.parametrize("src", ["snapshot", "snapshot-fallback", "stale-live", "live"])
+    def test_source_tag_is_carried(self, src):
+        assert self._resolve(src).source == src
+
+    def test_default_is_live_and_round_trips(self):
+        import msgspec
+        r = PositionsResponse(rows=[], summary=[], refreshed_at="x")
+        assert r.source == "live"
+        assert msgspec.json.decode(msgspec.json.encode(r))["source"] == "live"

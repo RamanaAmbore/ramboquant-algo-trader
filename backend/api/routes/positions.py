@@ -960,9 +960,11 @@ async def _fetch_ref_close_map(
     (account, symbol) pairs.  Only called for rows whose exchange is
     currently closed, to avoid DB hits for live MCX rows.
 
-    Uses the same cutoff logic as `_override_stale_close_from_snapshot`
-    (captured_at < today_08:00 IST) so the reference price is the true
-    prior-session settlement LTP, not any mid-session or same-session value.
+    Uses the same cutoff as `_override_stale_close_from_snapshot`:
+    `settlement_cutoff_for("NON-MCX")`, the last PASSED 08:00 IST boundary
+    (yesterday's 08:00 between 00:00 and 08:00 IST — NOT today's future
+    08:00), so the reference price is the true prior-session settlement LTP,
+    not any mid-session or same-session value.
 
     Returns {} on error so callers fall through to the existing broker value.
     """
@@ -3757,7 +3759,7 @@ def _model_option_portions(r) -> "tuple[int, int]":
 
     `carried` is non-zero only when the leg has a GENUINE prior-session
     baseline (`_model_leg_has_resolved_baseline`). A row with no day trades
-    and `overnight_quantity == 0` (Groww hardcodes 0; older snapshots omit
+    and `overnight_quantity == 0` (a broker row that ships 0; older snapshots omit
     the field) is read as a pure carry, never as "opened today"."""
     qty = int(r.quantity or 0)
     if qty == 0:
@@ -4196,6 +4198,15 @@ async def _resolve_positions_source(
         fallback_to_snapshot_on_broker_error=True,
         route_key="positions",
     )
+    # R1 (2026-12-16): carry the gate's source tag on the response so the
+    # frontend can tell a normal snapshot from a snapshot-fallback / stale-live
+    # frame (degraded). Replaced on a COPY — the cached object is never mutated.
+    try:
+        import msgspec as _msc_src
+        if getattr(resp, "source", "live") != source:
+            resp = _msc_src.structs.replace(resp, source=str(source))
+    except Exception:
+        pass
     # When market is closed and the DB has a genuine snapshot (as_of
     # is set), return it directly — scope/mask applied by caller.
     if source not in ("live", "stale-live") and getattr(resp, "as_of", None):

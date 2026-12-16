@@ -23,7 +23,8 @@
 //     stamps `_closedQty` with that same overnight-portion size so the
 //     closed piece's lots and P&L stay consistent. `closedContractsFor`
 //     itself (min(B,S)) is the whole-row figure used for flat rows.
-// Groww hardcodes overnight_quantity = 0, so a hidden overnight close can
+// (Audit 2026-12-16: Groww's `overnight_quantity` is read from `net_carry_forward_quantity`; the
+// hidden-overnight case below applies to any broker row that ships overnight_quantity = 0.) A hidden overnight close can
 // undersize this; the callers then fall back to the backend `lots`.
 
 /**
@@ -63,4 +64,41 @@ export function closedLotsFor(r, inst) {
 export function closedDisplayContracts(r) {
   const stamped = r?._closedQty;
   return stamped != null ? (Number(stamped) || 0) : closedContractsFor(r);
+}
+
+/**
+ * Entry average of a FLAT (closed) row's closed lots, derived from the
+ * day fills + realised P&L when the broker zeroed `average_price` (Kite
+ * zeroes quantity and average_price together once net qty hits zero).
+ *
+ * Only derived where the direction is KNOWN and the identity is exact:
+ *   oq < 0 (short carry) closed by buys only:  entry = buyVWAP  + pnl/|oq|
+ *   oq > 0 (long carry)  closed by sells only: entry = sellVWAP − pnl/oq
+ * Same-day round trips (oq == 0) have no recoverable direction from day
+ * totals, and mixed close+reopen rows blend fills, so they return null
+ * (rendered blank, never a guess). A broker/snapshot avg > 0 always wins.
+ *
+ * @param {any} r - raw broker/normalised position row
+ * @returns {{avg: number, qty: number}|null}
+ */
+export function closedEntryAvg(r) {
+  if (!r) return null;
+  const q = Number(r.quantity ?? r.qty) || 0;
+  if (q !== 0) return null;
+  const given = Number(r.average_price ?? r.avg_cost) || 0;
+  if (given > 0) return { avg: given, qty: closedContractsFor(r) };
+  const oq  = Number(r.overnight_quantity ?? r.overnight_qty) || 0;
+  const dbq = Number(r.day_buy_quantity)  || 0;
+  const dsq = Number(r.day_sell_quantity) || 0;
+  const dbv = Number(r.day_buy_value)  || 0;
+  const dsv = Number(r.day_sell_value) || 0;
+  const pnl = Number(r.pnl);
+  if (!Number.isFinite(pnl) || r.pnl == null) return null;
+  if (oq < 0 && dsq === 0 && dbq === -oq && dbv > 0) {
+    return { avg: dbv / dbq + pnl / dbq, qty: dbq };
+  }
+  if (oq > 0 && dbq === 0 && dsq === oq && dsv > 0) {
+    return { avg: dsv / dsq - pnl / dsq, qty: dsq };
+  }
+  return null;
 }
