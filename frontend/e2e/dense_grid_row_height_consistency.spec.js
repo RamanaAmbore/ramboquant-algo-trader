@@ -68,7 +68,9 @@ test.describe('Static source checks — admin/perf/+page.svelte hotspot table', 
   const content = readFile('src/routes/(algo)/admin/metrics/PerfRuntimeTab.svelte');
 
   test('cc/line header cells carry .algo-table-num (right-aligned numeric columns)', () => {
-    expect(content).toMatch(/<th class="algo-table-num"><span class="metric-label">cc/);
+    // The cc header is a clickable metric-label (hint anchor + InfoHint), so the
+    // span carries extra attributes; match the opening tag, not its exact text.
+    expect(content).toMatch(/<th class="algo-table-num"><span class="metric-label"[\s\S]*?>cc<InfoHint/);
     expect(content).toMatch(/<th class="algo-table-num">line<\/th>/);
   });
 
