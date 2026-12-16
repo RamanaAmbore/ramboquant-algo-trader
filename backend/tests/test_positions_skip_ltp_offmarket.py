@@ -168,9 +168,11 @@ async def test_skip_ltp_market_closed_uses_snapshot():
             skip_ltp=True,
         )
 
-    assert result is snapshot_resp, (
+    # 2026-12-16: the route stamps `source` on a copy, so compare content, not identity.
+    assert result.refreshed_at == snapshot_resp.refreshed_at and result.as_of == snapshot_resp.as_of, (
         "closed market + skip_ltp must return DB snapshot, not broker response"
     )
+    assert result.source == "snapshot"
     assert broker_call_count == 0, (
         f"broker was called {broker_call_count} times off-market — must be 0"
     )
