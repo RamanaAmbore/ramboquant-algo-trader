@@ -158,7 +158,7 @@ test.describe('OrderCard status pill — equal width across OPEN/FILLED/CANCELLE
         expect(Math.abs(w1 - w2), 'CANCELLED pill width must equal REJECTED pill width').toBeLessThanOrEqual(1.0);
         return w1;
       })(),
-      CANCEL_FAILED: await _measurePillWidthForChip(page, 'Held/Attn', 'ZG0000005'),
+      CANCEL_FAILED: await _measurePillWidthForChip(page, 'Pending/Attn', 'ZG0000005'),
     };
 
     const reference = widths.OPEN;

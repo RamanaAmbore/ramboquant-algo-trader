@@ -71,3 +71,59 @@ export function resolveLegRequestQty(leg, getInstrument) {
     lotSize: leg.lotSize, lots: leg.lots,
   });
 }
+
+/**
+ * Lots to seed a ticket with from a CONTRACT quantity: floor, never round, so a
+ * held quantity that is not a lot multiple (15 contracts @ lot 10) can never
+ * seed more than is held. Minimum 1 lot.
+ * @param {number} contracts
+ * @param {number} lotSize
+ */
+export function lotsFromContracts(contracts, lotSize) {
+  const ls = Number(lotSize) || 0;
+  const c = Math.abs(Number(contracts) || 0);
+  if (ls <= 0) return 1;
+  return Math.max(1, Math.floor(c / ls));
+}
+
+/** True when `contracts` is not a whole number of lots (seeded lots then fall short of / differ from held). */
+export function isOffLotQty(contracts, lotSize) {
+  const ls = Number(lotSize) || 0;
+  const c = Math.abs(Number(contracts) || 0);
+  return ls > 1 && c > 0 && c % ls !== 0;
+}
+
+/**
+ * Close-ticket seed for EXACTLY one account + product leg of a symbol — never
+ * the merged total of a Pulse row that spans products (Kite nets a close only
+ * within the same product). With an explicit `product` it picks that leg; with
+ * none and several non-flat product legs it picks the largest |qty| leg (and
+ * reports `ambiguous`). When no live leg is found it falls back to the host's
+ * own signed qty/product.
+ * @param {{symbol: string, account: string, product?: string|null, signedQty?: number,
+ *          positionRows?: any[]}} a
+ * @returns {{qty: number, currentQty: number, product: string|undefined, ambiguous: boolean}}
+ */
+export function resolveCloseSeed(a) {
+  const sym = up(a.symbol);
+  const acct = String(a.account || '');
+  const want = a.product ? up(a.product) : '';
+  const legs = [];
+  if (sym && acct && Array.isArray(a.positionRows)) {
+    for (const p of a.positionRows) {
+      if (String(p?.account || '') !== acct) continue;
+      if (up(p?.tradingsymbol || p?.symbol) !== sym) continue;
+      const q = Number(p?.quantity ?? p?.qty ?? 0) || 0;
+      if (q === 0) continue;
+      legs.push({ product: up(p?.product), q });
+    }
+  }
+  const pool = want ? legs.filter((l) => l.product === want) : legs;
+  if (pool.length) {
+    const best = pool.reduce((m, l) => (Math.abs(l.q) > Math.abs(m.q) ? l : m), pool[0]);
+    return { qty: Math.abs(best.q), currentQty: best.q, product: best.product || undefined,
+      ambiguous: !want && legs.length > 1 };
+  }
+  const sq = Number(a.signedQty) || 0;
+  return { qty: Math.abs(sq), currentQty: sq, product: a.product ? String(a.product) : undefined, ambiguous: false };
+}

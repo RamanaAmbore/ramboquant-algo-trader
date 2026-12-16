@@ -114,7 +114,8 @@
   import InfoHint from '$lib/InfoHint.svelte';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
-  import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
+  import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
+  import { resolveCloseSeed } from '$lib/order/lotQty.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
   import {
@@ -4448,11 +4449,19 @@
     // Submit button reflects the real pending action ("Submit · CLOSE ·
     // SELL 75") for position rows. Watchlist/mover/anchor rows (no
     // position) get currentQty=0.
-    const posQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
+    const rowPosQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
+    // A Pulse row is per (account, symbol) but MERGES product legs (NRML+MIS),
+    // so `qty_pos` can be a multi-product sum. Seed the close from exactly one
+    // account+product leg of the live book, never the merged total.
+    const _seed = rowPosQty !== 0 && preAccount
+      ? resolveCloseSeed({ symbol: _tsym, account: preAccount, product: r.product,
+          signedQty: rowPosQty, positionRows: portfolioStore.positions.rows })
+      : null;
+    const posQty = _seed ? _seed.currentQty : rowPosQty;
     openTicket({
       symbol:     _tsym,
       exchange:   r.exchange,
-      side,
+      side:       posQty > 0 ? 'SELL' : (posQty < 0 ? 'BUY' : side),
       qty:        Math.abs(posQty) || lot,
       lotSize:    lot,
       accounts:   realAccounts,
@@ -4466,7 +4475,7 @@
       // (see mergePositionRows); `undefined` here lets OrderTicket fall
       // back to its own default (NRML for F&O / CNC for equity) exactly
       // as before this fix, rather than guessing a possibly-wrong one.
-      product:    posQty !== 0 ? (r.product || undefined) : undefined,
+      product:    posQty !== 0 ? (r.product || _seed?.product || undefined) : undefined,
     });
   }
 

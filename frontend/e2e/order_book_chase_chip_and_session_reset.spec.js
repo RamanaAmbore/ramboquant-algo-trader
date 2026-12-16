@@ -178,10 +178,10 @@ test.describe('OrderBook — Chase chip + session-boundary reset', () => {
     // Let the initial _loadOrders() resolve.
     await page.waitForTimeout(600);
 
-    // 6, not 5 (audit fix, 2026-10) — the "Held/Attn" chip (HELD /
+    // 5 chips today (Pending/Attn, Chase, Open, Filled, Rejected/Cancelled); was 6 at audit fix 2026-10 — the "Held/Attn" chip (HELD /
     // CANCEL_FAILED) was added; see order_book_held_attention_chip.spec.js.
     const chips = page.locator('.ob-status-bar .ob-sc');
-    await expect(chips).toHaveCount(6);
+    await expect(chips).toHaveCount(5);
 
     // No "All" chip anywhere in the strip.
     await expect(page.locator('.ob-status-bar .ob-sc-l', { hasText: /^All$/ })).toHaveCount(0);
@@ -211,11 +211,9 @@ test.describe('OrderBook — Chase chip + session-boundary reset', () => {
     await expect(mergedChip.locator('.ob-sc-n')).toHaveText('2');
     await expect(mergedChip).toHaveAttribute('data-status', 'error');
 
-    // GTT chip present too (mocked to zero in this spec — see
-    // orderbook_gtt_chip.spec.js for GTT-specific coverage).
-    const gttChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^GTT$/ }) });
-    await expect(gttChip).toHaveCount(1);
-    await expect(gttChip.locator('.ob-sc-n')).toHaveText('0');
+    // The standalone GTT chip was removed on purpose (operator: "we don't
+    // need gtt count status pills") — assert it stays gone.
+    await expect(page.locator('.ob-status-bar .ob-sc-l', { hasText: /^GTT$/ })).toHaveCount(0);
   });
 
   test('Default view (nothing clicked) highlights ONLY Chase — the first non-zero chip in order', async ({ page }) => {

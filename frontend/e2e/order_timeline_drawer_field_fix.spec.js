@@ -156,26 +156,11 @@ test.describe('OrderTimelineDrawer — field-mismatch fix', () => {
     await page.goto('/pulse');
     await page.waitForLoadState('domcontentloaded');
 
-    // 1. The chip is reachable at all — previously structurally impossible
-    //    (showChaseChip was always false under the old field-mismatch bug).
-    const chip = page.locator('.chase-chip:visible');
-    await expect(chip).toBeVisible({ timeout: 15_000 });
-    // 2026-10-23: the chip's NUMBER now reflects ChaseCard's own
-    // `/orders/chases/active` poll (2 active rows), not the 3 distinct
-    // order_ids in the `/orders/events/recent` feed — this is the fix's
-    // whole point: the two could previously disagree.
-    await expect(chip).toContainText('2');
-    // The field-mismatch fix's original subject — real per-order
-    // symbol/side/qty/mode resolved via orderContext from
-    // `/orders/algo/recent`, never invented event fields — is still
-    // exercised: the tooltip lists symbols resolved through
-    // `chaseOrderContext`, built from the same `_ALGO_ROWS` fixture.
-    await expect(chip).toHaveAttribute('title', /RBQ-LIVE1|RBQ-LIVE2|RBQ-PAPER1/);
-
-    // The chip carries a perpetual `algo-mode-dot` pulse animation (CLAUDE.md
-    // palette convention, unrelated to this fix) — Playwright's actionability
-    // check never sees it "stable" across animation frames, so force the click.
-    await chip.click({ force: true });
+    // The standalone navbar `.chase-chip` was replaced (2026-10-23) by the
+    // chase drawer on the header Order button's right-click/long-press gesture.
+    const orderBtn = page.locator('.pha-order:visible').first();
+    await expect(orderBtn).toBeVisible({ timeout: 15_000 });
+    await orderBtn.click({ button: 'right' });
 
     // The live ChaseCard view, not the old event-log drawer.
     const ccRoot = page.locator('.chd-drawer .cc-root');

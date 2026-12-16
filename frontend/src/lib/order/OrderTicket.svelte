@@ -51,7 +51,7 @@
   import { createLatestGuard } from './latestGuard.js';
   import { checkIndependentSources, resolveExchangeHint, warnExchangeMismatch } from './ticketSymbolScope.js';
   import { fmtStrike } from '$lib/data/strikeFmt.js';
-  import { resolveRequestQty, isFoInstrument } from './lotQty.js';
+  import { resolveRequestQty, isFoInstrument, lotsFromContracts } from './lotQty.js';
   import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import ModalShell from '$lib/ModalShell.svelte';
@@ -799,7 +799,7 @@
   // svelte-ignore state_referenced_locally
   let _lots = $state(
     _lotSize > 0
-      ? Math.max(1, Math.round((Number($state.snapshot(qty)) || _lotSize) / _lotSize))
+      ? lotsFromContracts(Number($state.snapshot(qty)) || _lotSize, _lotSize)
       : 1
   );
   // svelte-ignore state_referenced_locally
@@ -834,7 +834,7 @@
   $effect(() => {
     const wasPlaceholder = _prevLotSize === 0 || _prevLotSize === 1;
     if (wasPlaceholder && _lotSize > 1 && !_lotsTouched) {
-      _lots = Math.max(1, Math.round((Number(qty) || _lotSize) / _lotSize));
+      _lots = lotsFromContracts(Number(qty) || _lotSize, _lotSize);
     }
     _prevLotSize = _lotSize;
   });
@@ -848,7 +848,7 @@
     untrack(() => { _lastPropQty = q; });
     const ls = untrack(() => _lotSize);
     if (q > 0 && ls > 0) {
-      const newLots = Math.max(1, Math.round(q / ls));
+      const newLots = lotsFromContracts(q, ls);
       untrack(() => { _lots = newLots; _lotsTouched = false; });
     } else if (q > 0 && ls === 0) {
       untrack(() => { _qty = q; });
@@ -973,7 +973,7 @@
     if (isAdd) {
       _lots = 1;
     } else {
-      _lots = Math.max(1, Math.round(Math.abs(currentQty) / _lotSize));
+      _lots = lotsFromContracts(currentQty, _lotSize);
     }
   });
 
@@ -2839,7 +2839,7 @@
         const ls = Number(inst.ls);
         _lotSize = ls;
         // Seed _lots = 1 and let the $effect derive _qty.
-        _lots = Math.max(1, qty > 0 ? Math.round(qty / ls) : 1);
+        _lots = (qty > 0 ? lotsFromContracts(qty, ls) : 1);
       }
     }
     // Draft pre-fill — when opened from a payoffDrafts row (initialDraftId

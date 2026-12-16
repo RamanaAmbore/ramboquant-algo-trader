@@ -140,10 +140,10 @@ async function installMocks(page, sequence) {
     });
   });
 
-  let call = 0;
+  // Deterministic stepping (no poll-cadence race): the response index only
+  // moves when the test calls `advance()`, never on the poller's own timing.
+  let idx = 0;
   await page.route(/\/api\/positions\/?(\?.*)?$/, (route) => {
-    call += 1;
-    const idx = Math.min(call, sequence.length) - 1;
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -155,6 +155,7 @@ async function installMocks(page, sequence) {
       }),
     });
   });
+  const advance = () => { idx = Math.min(idx + 1, sequence.length - 1); };
 
   await page.route(/\/api\/holdings\/?(\?.*)?$/, (route) =>
     route.fulfill({
@@ -171,6 +172,7 @@ async function installMocks(page, sequence) {
       body: JSON.stringify({ rows: [], refreshed_at: new Date().toISOString(), stale_accounts: [] }),
     })
   );
+  return { advance };
 }
 
 /** @param {import('@playwright/test').Page} page */
@@ -200,7 +202,7 @@ test.describe('NavStrip Exp P&L pill — freeze-on-gap (Fix 1, real-money)', () 
     // ── Scenario page: cycle 1 = both legs healthy (complete); cycle 2+ =
     // leg 2 gapped (underlying_ltp dropped to 0).
     await loginAsAdmin(page);
-    await installMocks(page, [
+    const { advance } = await installMocks(page, [
       [LEG1_HEALTHY(), LEG2_HEALTHY()],
       [LEG1_HEALTHY(), LEG2_GAPPY()],
     ]);
@@ -224,7 +226,8 @@ test.describe('NavStrip Exp P&L pill — freeze-on-gap (Fix 1, real-money)', () 
 
     // Cycle 2+ — the book-poller's 5s foreground cadence should have fired
     // at least once more by now, serving the gappy response.
-    await page.waitForTimeout(6_000);
+    advance();
+    await expect(expPill(page)).toHaveClass(/ps-exp-stale/, { timeout: 15_000 });
     const cycle2Text = (await expPill(page).textContent())?.trim();
     const cycle2Stale = await expPill(page).evaluate((el) => el.classList.contains('ps-exp-stale'));
     const cycle2Title = await expPill(page).getAttribute('title');

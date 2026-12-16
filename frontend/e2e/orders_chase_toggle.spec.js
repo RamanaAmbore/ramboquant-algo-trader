@@ -38,12 +38,9 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE_URL = 'https://ramboq.com';
 const TIMEOUT = 30_000;
 
 test.describe('/orders — Chases section visibility gate', () => {
-  test.use({ baseURL: BASE_URL });
-
   // Increase to 90 s to absorb the up-to-8 s rate-limit retry inside loginAsAdmin
   // plus prod page load time plus the 5 s chase-poller settle wait.
   test.setTimeout(90_000);
@@ -138,19 +135,18 @@ test.describe('/orders — Chases section visibility gate', () => {
     }
   });
 
-  test('LogPanel Activity section is present in the page', async ({ page }) => {
+  test('Activity section is present in the page', async ({ page }) => {
     const activitySection = page.locator('section.bucket-card-activity').first();
     await expect(activitySection).toBeAttached({ timeout: TIMEOUT });
     await expect(activitySection).toBeVisible({ timeout: TIMEOUT });
   });
 
-  test('LogPanel default-active tab is Order', async ({ page }) => {
-    // AlgoTabs renders .algo-tab buttons with aria-selected="true" on the active one.
-    // Wait for the tab strip to mount inside the Activity card.
-    const activeTab = page.locator('section.bucket-card-activity .algo-tab[aria-selected="true"]').first();
-    await expect(activeTab).toBeVisible({ timeout: TIMEOUT });
-    const tabText = await activeTab.textContent();
-    expect(tabText?.trim().toLowerCase()).toContain('order');
+  test('Activity card hosts the Orders book (no tab strip; Orders is the only view)', async ({ page }) => {
+    // The /orders Activity card embeds OrderBook directly (no LogPanel tab
+    // strip) — see the page's own comment above `section.bucket-card-activity`.
+    const bar = page.locator('section.bucket-card-activity .ob-status-bar').first();
+    await expect(bar).toBeVisible({ timeout: TIMEOUT });
+    await expect(page.locator('section.bucket-card-activity .algo-tab')).toHaveCount(0);
   });
 
   test('document order: chase region appears before Activity/LogPanel section', async ({ page }) => {
