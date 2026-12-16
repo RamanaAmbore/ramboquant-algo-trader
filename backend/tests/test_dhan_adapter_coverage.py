@@ -429,7 +429,8 @@ class TestNormalisePositions:
                 "costPrice": 2000.0,
                 "lastTradedPrice": 2100.0,
                 "previousClosePrice": 2050.0,
-                "carryFwdQty": 10,
+                "carryForwardBuyQty": 10,
+                "carryForwardSellQty": 0,
                 "dayBuyQty": 0,
                 "daySellQty": 0,
             }],
@@ -440,6 +441,7 @@ class TestNormalisePositions:
         pos = result["net"][0]
         assert pos["tradingsymbol"] == "INFY"
         assert pos["quantity"] == 10
+        assert pos["overnight_quantity"] == 10
         assert pos["exchange"] == "NSE"
 
     def test_normalise_position_mcx_contract(self):
@@ -456,7 +458,8 @@ class TestNormalisePositions:
                 "costPrice": 500.0,
                 "lastTradedPrice": 520.0,
                 "previousClosePrice": 510.0,
-                "carryFwdQty": 3,
+                "carryForwardBuyQty": 3,
+                "carryForwardSellQty": 0,
                 "dayBuyQty": 0,
                 "daySellQty": 0,
             }],
@@ -465,6 +468,7 @@ class TestNormalisePositions:
         pos = result["net"][0]
         # qty_contracts = netQty * multiplier = 3 * 100 = 300
         assert pos["quantity"] == 300
+        assert pos["overnight_quantity"] == 300
         assert pos["exchange"] == "MCX"
         # Kite-normalized: multiplier set to 1 after conversion
         assert pos["multiplier"] == 1

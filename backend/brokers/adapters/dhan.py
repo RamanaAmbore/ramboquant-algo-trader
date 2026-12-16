@@ -2062,21 +2062,21 @@ def _normalise_position_row(p: dict) -> dict:
         "day_sell_quantity":  dsq_contracts,
         # Day-trade cash values — forwarded to the /admin/derivatives
         # Candidates panel where `splitClosedReopened` uses them to
-        # split a closed-and-reopened leg into two display rows. The
-        # post-BH6 broker_apis day_change_val formula also reads
-        # these (`_bq × LTP − _bv`), so the units MUST match the
-        # contract-units quantities above.
+        # split a closed-and-reopened leg into two display rows, and
+        # read by the broker_apis day_change_val formula
+        # (`_bq x LTP - _bv`).
         #
-        # Always derive from `dayBuyAvg × dbq_contracts` rather than
-        # trusting Dhan's pre-computed `dayBuyValue` field. Dhan's
-        # docs are ambiguous on whether dayBuyValue is in
-        # `lots × price` or `contracts × price` (= absolute ₹); the
-        # derivation `dayBuyAvg × dbq_contracts` is contract-units
-        # regardless because dbq_contracts is post-multiply. Same
-        # for day_sell. (Audit Jun 26 2026 — risk surfaced when the
-        # broker_apis MCX × multiplier patch landed.)
-        "day_buy_value":      float(p.get("dayBuyAvg",  0) or 0) * dbq_contracts,
-        "day_sell_value":     float(p.get("daySellAvg", 0) or 0) * dsq_contracts,
+        # Dhan's real keys are `dayBuyValue` / `daySellValue`
+        # (verified against daily_book payload_json._raw, Dec 2026):
+        # ABSOLUTE rupees for every segment, including MCX where the
+        # qty is in lots (CRUDEOIL option: multiplier=100, dayBuyQty=1,
+        # dayBuyValue=72500.0 = 725.0 x 100). Matches the contracts-
+        # unit quantities above and Kite's absolute-rupee convention,
+        # so NO multiplier is applied. A key Dhan did not send stays
+        # None (never 0) so downstream gap detection can tell
+        # "absent" from "zero".
+        "day_buy_value":      _dhan_num_or_none(p.get("dayBuyValue")),
+        "day_sell_value":     _dhan_num_or_none(p.get("daySellValue")),
         # Multiplier=1 on the normalised row — qty is now in contracts
         # so the broker_apis day_change_val formula treats it the same
         # as Kite's contract-qty (no extra multiplication needed).
@@ -2098,13 +2098,16 @@ def _normalise_position_row(p: dict) -> dict:
         # rather than 0.
         "pnl":               pnl_calc,
         "realised":          realised,
-        "unrealised":        pnl_calc,
+        # Native `unrealizedProfit` when Dhan sent it, else the locally
+        # derived figure (pnl total itself stays local — see
+        # broker_apis._positions_total_pnl_expr).
+        "unrealised":        _dhan_num_or_none(p.get("unrealizedProfit"), pnl_calc),
         "day_change_val":    dcv_calc,
         "_raw":              p,
     }
 
 
-def _normalise_position_quantities(p: dict) -> tuple[int, int, int, int, int]:
+def _normalise_position_quantities(p: dict) -> tuple[int, int, "int | None", int, int]:
     """Convert Dhan's lot-based qty fields to contracts.
 
     Dhan returns netQty / dayBuy/SellQty in LOTS, not contracts.
@@ -2120,11 +2123,21 @@ def _normalise_position_quantities(p: dict) -> tuple[int, int, int, int, int]:
     dict because the qty is now already in contracts — the
     broker_apis day-PnL formula doesn't need to re-multiply.
 
+    overnight_qty is NET carry-forward: (carryForwardBuyQty -
+    carryForwardSellQty) x multiplier (signed like netQty). It is None
+    (never 0) when Dhan sent neither carry-forward key, so
+    baseline-gap flagging can tell "unknown" from "flat overnight".
+
     Returns (multiplier, qty, overnight_qty, day_buy_qty, day_sell_qty).
     """
     _mult = int(p.get("multiplier", 1) or 1) or 1
     qty_contracts = int(p.get("netQty",      0) or 0) * _mult
-    ovn_contracts = int(p.get("carryFwdQty", 0) or 0) * _mult
+    _cf_b = _dhan_num_or_none(p.get("carryForwardBuyQty"))
+    _cf_s = _dhan_num_or_none(p.get("carryForwardSellQty"))
+    ovn_contracts = (
+        None if _cf_b is None and _cf_s is None
+        else int((_cf_b or 0) - (_cf_s or 0)) * _mult
+    )
     dbq_contracts = int(p.get("dayBuyQty",   0) or 0) * _mult
     dsq_contracts = int(p.get("daySellQty",  0) or 0) * _mult
     return _mult, qty_contracts, ovn_contracts, dbq_contracts, dsq_contracts
@@ -2144,7 +2157,7 @@ def _dhan_position_avg(p: dict, qty_contracts: int) -> float:
 
 def _normalise_position_prices_and_pnl(
     p: dict, qty_contracts: int
-) -> tuple[float, float, float, float, float, float]:
+) -> tuple[float, float, float, float, float, "float | None"]:
     """Compute P&L ourselves — don't trust Dhan's pre-computed fields.
 
     Formulas (signed; long qty>0, short qty<0):
@@ -2161,7 +2174,8 @@ def _normalise_position_prices_and_pnl(
     )
     pnl_calc = (ltp - avg)   * qty_contracts if (ltp > 0 and avg > 0) else 0.0
     dcv_calc = (ltp - close) * qty_contracts if (ltp > 0 and close > 0) else 0.0
-    realised = _dhan_num(p.get("realisedProfit"))
+    # Real Dhan key is `realizedProfit` (z). Absent stays None, not 0.
+    realised = _dhan_num_or_none(p.get("realizedProfit"))
     return avg, ltp, close, pnl_calc, dcv_calc, realised
 
 
