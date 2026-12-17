@@ -11,6 +11,9 @@
  *   await mockChartApis(page, { days: 30 });   // shorter series
  */
 
+import { mockMarketStatus } from './marketStatus.js';
+import { mockWatchlistApi } from './watchlistMock.js';
+
 /**
  * Synthetic daily OHLCV bars ending yesterday, oldest first. Weekdays only,
  * so a 1Y request yields >150 bars like a real trading year.
@@ -60,4 +63,18 @@ export async function mockChartApis(page, opts = {}) {
     }));
   });
   await page.route('**/api/charts/price-history**', (route) => route.fulfill(json({ ticks: [] })));
+}
+
+/**
+ * Pin the app-shell feeds whose responses decide follow-up requests on a
+ * cold load (market hours, watchlists, simulator state). Without this the
+ * cold-load request count depends on live broker/watchlist data.
+ * @param {import('@playwright/test').Page} page
+ */
+export async function mockChartShell(page) {
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await page.route('**/api/simulator/status**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }),
+  }));
+  await mockWatchlistApi(page);
 }

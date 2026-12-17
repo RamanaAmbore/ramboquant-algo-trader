@@ -11,7 +11,6 @@
     "chain_basket_submit_no_false_market_closed_notice.spec.js",
     "chain_tab_load_speed.spec.js",
     "chart_axis_visibility.spec.js",
-    "charts_mobile_toolbar.spec.js",
     "closed_hours_ux.spec.js",
     "conn_tab_diag.spec.js",
     "console_event_token_submit.spec.js",

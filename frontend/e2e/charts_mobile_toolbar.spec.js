@@ -27,6 +27,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis, mockChartShell } from './fixtures/chartMocks.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -120,9 +121,15 @@ test.describe.serial('mobile toolbar — single-row layout', () => {
     expect(maxY - minY).toBeLessThanOrEqual(8);
   });
 
-  // ── 2. Performance: cold XHR count ≤ 25 ─────────────────────────────
+  // ── 2. Performance: cold XHR count ≤ 40 ─────────────────────────────
 
   test('cold-load XHR count on mobile ≤ 40', async ({ page }) => {
+    // Every live feed is mocked and SSE/ws is aborted, so the request set is a
+    // function of the app code, not of market hours or broker state. Counting
+    // is bounded by fixed awaited events (toolbar visible + chart history
+    // response + active range), never by networkidle.
+    await mockChartApis(page);
+    await mockChartShell(page);
     await injectSession(page, { ramboq_token: _session?.token ?? '' });
 
     let xhrCount = 0;
@@ -130,8 +137,11 @@ test.describe.serial('mobile toolbar — single-row layout', () => {
       if (req.resourceType() === 'xhr' || req.resourceType() === 'fetch') xhrCount++;
     });
 
-    await page.goto(CHARTS_URL, { waitUntil: 'networkidle', timeout: 30_000 });
+    const historical = page.waitForResponse((r) => r.url().includes('/api/options/historical'), { timeout: 30_000 });
+    await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
     await waitForToolbar(page);
+    await historical;
+    await expect(page.locator('.cw-range-btn.active').first()).toBeVisible({ timeout: 10_000 });
 
     // Budget: ≤ 40 XHR/fetch calls on cold load for mobile. 2026-11-03 —
     // re-baselined from 25: a live trace showed 34 real calls on a plain
