@@ -69,10 +69,11 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockDerivativesApi, blockLiveTicks, defaultStrategy } from './fixtures/derivMock.js';
+import { PULSE_FO_ROWS } from './fixtures/pulseEnv.js';
 import * as fs from 'fs';
 import * as path from 'path';
-
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 const SRC = path.resolve(
   process.cwd(),
   'src/routes/(algo)/admin/derivatives/+page.svelte'
@@ -239,375 +240,106 @@ test('SSOT: Snapshot TOTAL Day P&L is page-local (no snapshotTotals push); NavSt
   expect(stripSrc).not.toContain('snapshotTotals');
 });
 
-// ── Live UI checks ────────────────────────────────────────────────────────────
+// ── Live UI checks (mocked book, deterministic at any hour) ──────────────────
+//
+// The F&O book is PULSE_FO_ROWS (NIFTY future + CE, CRUDEOIL PE on MCX):
+//   F&O Day P&L = 3000 + 2000 - 1000 = 4000 (non-zero, mixed sign per leg).
+// Market is pinned open and every /api the page reads is routed, so no
+// assertion depends on the live dev book or the wall clock.
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
   { name: 'mobile',  width: 390,  height: 844 },
 ];
 
+const isoDaysAhead = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+
+/** /api/instruments master for PULSE_FO_ROWS with relative (never stale) expiries. */
+const FO_ITEMS = [
+  { s: 'NIFTY26DECFUT', e: 'NFO', t: 'FUT', ls: 75, ts: 0.05, u: 'NIFTY', x: isoDaysAhead(30), k: 0 },
+  { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 75, ts: 0.05, u: 'NIFTY', x: isoDaysAhead(30), k: 25000 },
+  { s: 'CRUDEOIL26DEC8500PE', e: 'MCX', t: 'PE', ls: 100, ts: 1, u: 'CRUDEOIL', x: isoDaysAhead(3), k: 8500 },
+];
+
+async function openDerivativesOnFoBook(page, vp) {
+  await page.setViewportSize({ width: vp.width, height: vp.height });
+  await blockLiveTicks(page);
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await mockDerivativesApi(page, { rows: PULSE_FO_ROWS, items: FO_ITEMS, strategy: defaultStrategy('NIFTY26DEC25000CE', 25000) });
+  const pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  await loginAsAdmin(page);
+  const ready = page.waitForResponse((r) => r.url().includes('/api/positions') && r.request().method() === 'GET');
+  await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await ready;
+  await page.locator('.opt-byund-card').waitFor({ state: 'attached', timeout: 25_000 });
+  return pageErrors;
+}
+
+/** Non-zero, non-dash money text ("—" and zero render as flat). */
+const isFlatText = (t) => t === '' || t === '—' || /^-?0(\.0+)?$/.test(t);
+
 for (const vp of VIEWPORTS) {
   test.describe(`/admin/derivatives — Day P&L health [${vp.name}]`, () => {
-    test.setTimeout(120_000);
+    test(`Snapshot Day P&L column is non-zero for the F&O book [${vp.name}]`, async ({ page }) => {
+      const pageErrors = await openDerivativesOnFoBook(page, vp);
 
-    test(`Snapshot Day P&L column is non-zero when positions exist [${vp.name}]`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
+      // Snapshot rows: Day P&L is the 5th cell (und, LTP, chg%, close, Day, ...).
+      const dayCells = page.locator('.byund-row:not(.byund-row-total) > span:nth-child(5)');
+      await expect(dayCells.first()).toBeVisible({ timeout: 20_000 });
+      const cellTexts = (await dayCells.allTextContents()).map((t) => t.trim());
+      expect(cellTexts.length).toBeGreaterThanOrEqual(2);
+      expect(cellTexts.some((t) => !isFlatText(t)), `Snapshot Day P&L cells all flat: ${cellTexts.join(' | ')}`).toBe(true);
 
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
+      // UX: Day P&L cells are right-aligned.
+      const align = await dayCells.first().evaluate((el) => getComputedStyle(el).textAlign);
+      expect(['right', 'end']).toContain(align);
 
-      const xhrUrls = [];
-      page.on('request', (req) => {
-        if (req.resourceType() === 'fetch' || req.resourceType() === 'xhr') {
-          xhrUrls.push(req.url());
-        }
-      });
-
-      // Auth — try default credentials, skip live checks if unavailable
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks above cover the fix');
-        return;
-      }
-
-      await page.goto(`${BASE}/admin/derivatives`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      // Snapshot card always mounts regardless of data
-      await page.locator('.opt-byund-card').waitFor({ state: 'attached', timeout: 25_000 });
-
-      // ── Perf budget ──────────────────────────────────────────────────────
-      const apiReqs = xhrUrls.filter(u => u.includes('/api/'));
-      expect(
-        apiReqs.length,
-        `Cold-load XHR budget exceeded: ${apiReqs.length} /api/ requests`
-      ).toBeLessThan(60);
-
-      // ── Check for snapshot rows ──────────────────────────────────────────
-      const dataRows = page.locator('.byund-row:not(.byund-row-total)');
-      const rowCount = await dataRows.count();
-
-      if (rowCount === 0) {
-        // No live positions — nothing to assert. Verify no JS errors.
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors, 'No unexpected JS errors on empty book').toHaveLength(0);
-        return;
-      }
-
-      // ── Day P&L non-zero assertion ───────────────────────────────────────
-      // For each snapshot row collect the Day P&L cell text.
-      // At least ONE row must show a non-zero, non-dash value.
-      // A row that is genuinely flat (pnl=0) is acceptable as zero; we only
-      // care that the column is not uniformly zero when there ARE positions.
-      const dayPnlCells = page.locator('.byund-row:not(.byund-row-total) .byund-day');
-      const cellCount = await dayPnlCells.count();
-
-      if (cellCount === 0) {
-        // Column not rendered (e.g. no derivative positions) — skip value check
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      const cellTexts = await Promise.all(
-        Array.from({ length: cellCount }, (_, i) =>
-          dayPnlCells.nth(i).textContent().then(t => t?.trim() ?? '')
-        )
-      );
-
-      // Regression guard: if ≥80% of Day P&L cells are exactly zero (not '—')
-      // that signals the regression state (Day P&L wired to 0 for most positions).
-      // '—' is valid for closed hours or missing data. Genuine flat days are rare
-      // across a full portfolio, so the 80% threshold keeps false-positive rate low.
-      const isZeroText = (t) =>
-        t === '' || t === '0' || t === '₹0' || t === '0.00' || t === '₹0.00';
-      const zeroCells = cellTexts.filter(isZeroText).length;
-      const dashCells = cellTexts.filter(t => t === '—').length;
-      const nonZeroNonDash = cellCount - zeroCells - dashCells;
-
-      if (cellCount >= 2 && zeroCells / cellCount >= 0.8 && nonZeroNonDash === 0) {
-        // 80%+ zero, no non-zero non-dash cells — regression state
-        throw new Error(
-          `Day P&L regression detected: ${zeroCells}/${cellCount} Snapshot Day P&L cells are zero (≥80%).\n` +
-          `Cell texts: ${cellTexts.join(' | ')}\n` +
-          'Expected meaningful non-zero values for positions with intraday movement.\n' +
-          'If overnight_quantity≠0 cells are also 0, check backend _override_stale_ltp_from_ticker.'
-        );
-      }
-
-      // ── UX: Day P&L cells in snapshot must be right-aligned ─────────────
-      if (cellCount > 0) {
-        const firstCellAlign = await dayPnlCells.first().evaluate(el =>
-          getComputedStyle(el).textAlign
-        );
-        expect(
-          ['right', 'end'],
-          `Snapshot Day P&L cell should be right-aligned, got: ${firstCellAlign}`
-        ).toContain(firstCellAlign);
-      }
-
-      // ── No JS errors ─────────────────────────────────────────────────────
-      const realErrors = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors, 'No unexpected JS errors on derivatives page').toHaveLength(0);
+      expect(pageErrors.filter((e) => !e.includes('EventSource'))).toHaveLength(0);
     });
 
-    test(`per-leg Day P&L is non-zero for selected underlying when positions exist [${vp.name}]`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
+    test(`per-leg Day P&L is non-zero for the selected underlying [${vp.name}]`, async ({ page }) => {
+      const pageErrors = await openDerivativesOnFoBook(page, vp);
 
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
-
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
-
-      await page.goto(`${BASE}/admin/derivatives`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      await page.locator('.opt-byund-card').waitFor({ state: 'attached', timeout: 25_000 });
-
-      // Check if legs grid is visible (requires an underlying to be selected)
-      const legsGrid = page.locator('.cand-row:not(.cand-row-total)');
-      const legsCount = await legsGrid.count().catch(() => 0);
-
-      if (legsCount === 0) {
-        // No legs rendered — nothing to check for this test
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Read per-leg Day P&L cells (.cand-day class on each leg row)
-      const legDayCells = page.locator('.cand-row:not(.cand-row-total) .cand-day');
-      const legCellCount = await legDayCells.count();
-
-      if (legCellCount === 0) {
-        // Column not present for this underlying type
-        return;
-      }
-
-      const legTexts = await Promise.all(
-        Array.from({ length: legCellCount }, (_, i) =>
-          legDayCells.nth(i).textContent().then(t => t?.trim() ?? '')
-        )
+      // Legs for u=NIFTY: the CE and the future. Day P&L is the first .cand-pnl of each leg row.
+      const legRows = page.locator('.cand-row:not(.cand-row-total)');
+      await expect(legRows.first()).toBeVisible({ timeout: 20_000 });
+      await expect.poll(() => legRows.count()).toBeGreaterThanOrEqual(2);
+      const legTexts = await legRows.locator('.cand-pnl:first-of-type, .cand-pnl').evaluateAll(
+        (cells) => cells.map((c) => c.textContent.trim()),
       );
+      expect(legTexts.length).toBeGreaterThan(0);
+      expect(legTexts.some((t) => !isFlatText(t)), `Leg Day P&L cells all flat: ${legTexts.join(' | ')}`).toBe(true);
 
-      // Same 80%-zero guard as the snapshot test
-      const isLegZero = (t) =>
-        t === '' || t === '0' || t === '₹0' || t === '0.00' || t === '₹0.00';
-      const legZeroCnt = legTexts.filter(isLegZero).length;
-      const legDashCnt = legTexts.filter(t => t === '—').length;
-      const legNonZeroNonDash = legCellCount - legZeroCnt - legDashCnt;
-
-      if (legCellCount >= 2 && legZeroCnt / legCellCount >= 0.8 && legNonZeroNonDash === 0) {
-        throw new Error(
-          `Per-leg Day P&L regression: ${legZeroCnt}/${legCellCount} leg cells are zero (≥80%).\n` +
-          `Leg cell texts: ${legTexts.join(' | ')}\n` +
-          'Expected meaningful non-zero values for legs with intraday movement.\n' +
-          'If overnight_quantity≠0 legs are also 0, check backend _override_stale_ltp_from_ticker.'
-        );
-      }
-
-      // No JS errors
-      const realErrors = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors).toHaveLength(0);
+      expect(pageErrors.filter((e) => !e.includes('EventSource'))).toHaveLength(0);
     });
 
-    test(`Payoff overlay DAY Δ row is visible when snapshot has non-zero Day P&L [${vp.name}]`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
+    test(`Payoff overlay Day P&L row is visible when the Snapshot TOTAL Day P&L is non-zero [${vp.name}]`, async ({ page }) => {
+      const pageErrors = await openDerivativesOnFoBook(page, vp);
 
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
+      const snapshotTotalDay = (await page.locator('.byund-row-total > span:nth-child(5)').textContent()).trim();
+      expect(isFlatText(snapshotTotalDay), `Snapshot TOTAL Day P&L is flat: "${snapshotTotalDay}"`).toBe(false);
 
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
+      // The overlay's "Day P&L" row (OptionsPayoff.svelte) must render, not hide.
+      const dayRow = page.locator('.payoff-stats .ps-row').filter({ hasText: 'Day P&L' }).first();
+      await expect(dayRow).toBeVisible({ timeout: 20_000 });
 
-      await page.goto(`${BASE}/admin/derivatives`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      await page.locator('.opt-byund-card').waitFor({ state: 'attached', timeout: 25_000 });
-
-      // Check if payoff chart card is present
-      const payoffCard = page.locator('.opt-payoff-card');
-      const payoffPresent = await payoffCard.count().catch(() => 0);
-      if (payoffPresent === 0) {
-        // No payoff card (no underlying selected or empty book) — skip
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Check snapshot to see if there's meaningful Day P&L at all
-      const snapshotDayTotal = page.locator('.byund-row-total .byund-day');
-      const totalDayText = await snapshotDayTotal.textContent().catch(() => '');
-      const totalDayTrimmed = (totalDayText || '').trim();
-      const isZero = (t) => t === '' || t === '0' || t === '₹0' || t === '—';
-
-      if (isZero(totalDayTrimmed)) {
-        // Snapshot TOTAL Day P&L is also zero/dash — no positions with day delta,
-        // DAY Δ hiding in payoff is correct in this state. Just verify no JS errors.
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Snapshot shows non-zero TOTAL Day P&L — payoff overlay DAY Δ must be visible.
-      // The stat overlay is visible when the payoff card is not collapsed.
-      // The DAY Δ row is identified by its text content 'DAY Δ'.
-      const dayDeltaRow = page.locator('.ps-stat-overlay .ps-row .ps-k:has-text("DAY")');
-      const dayDeltaCount = await dayDeltaRow.count().catch(() => 0);
-
-      if (dayDeltaCount === 0) {
-        // Payoff stat overlay may not be mounted (no legs for selected underlying).
-        // This is not a failure — only assert if the overlay is present.
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Overlay is present and Snapshot Day P&L is non-zero → DAY Δ must be visible
-      await expect(dayDeltaRow.first()).toBeVisible();
-
-      // No JS errors
-      const realErrors2 = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors2).toHaveLength(0);
+      expect(pageErrors.filter((e) => !e.includes('EventSource'))).toHaveLength(0);
     });
 
     test(`NavStrip P first slot (Day) matches Snapshot TOTAL Day P&L SSOT [${vp.name}]`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
+      const pageErrors = await openDerivativesOnFoBook(page, vp);
 
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
+      // Snapshot TOTAL Day P&L: the 5th cell of the TOTAL row (the amber .tf-cell).
+      const snapshotTotalDay = (await page.locator('.byund-row-total > span:nth-child(5)').textContent()).trim();
+      expect(isFlatText(snapshotTotalDay), `Snapshot TOTAL Day P&L is flat: "${snapshotTotalDay}"`).toBe(false);
 
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
+      // NavStrip P pill, first value slot (Day) — the .ps-k-p pill's own value.
+      const navPDay = page.locator('.ps-agg:has(.ps-k-p) > .ps-agg-v').first();
+      await expect(navPDay).toBeVisible({ timeout: 20_000 });
+      await expect.poll(async () => (await navPDay.textContent()).trim()).not.toMatch(/^(—|-?0(\.0+)?)?$/);
 
-      await page.goto(`${BASE}/admin/derivatives`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      await page.locator('.opt-byund-card').waitFor({ state: 'attached', timeout: 25_000 });
-
-      // Read Snapshot TOTAL row Day P&L. The TOTAL row's Day P&L cell is the
-      // FIRST `.num.tf-cell` span (three plain `.num` spans — LTP/chg%/Close —
-      // precede it with no data; `.tf-cell` marks the four amber-highlighted
-      // totals: Day, P&L, Exp, Extrinsic, in that order). There is no
-      // `.byund-day` class in the current markup (aggCompact-formatted cells
-      // are undecorated `.num` spans) — using that stale selector always
-      // matched zero elements and made this assertion vacuously skip.
-      const totalRow = page.locator('.byund-row-total');
-      const snapshotTotal = totalRow.locator('.num.tf-cell').first();
-      const snapshotTotalDay = (await snapshotTotal.textContent().catch(() => '')).trim();
-
-      // Read NavStrip P pill first value slot (ps-agg for P → first ps-agg-v child)
-      // The P pill: <span class="ps-agg">P</span> <span class="ps-agg-v">...</span>
-      // Locate the P label span, then get its parent's first ps-agg-v sibling
-      const navStripPDay = page.locator('.ps-agg:has(.ps-agg-k) .ps-agg-v').first();
-      const navPDayText = (await navStripPDay.textContent().catch(() => '')).trim();
-
-      // Both cells render via `aggCompact()` with NO currency prefix — a
-      // zero value renders as the plain string '0.00' (not '₹0'), and '—'
-      // is reserved for null/non-finite, never a genuine zero. Recognize
-      // the ACTUAL zero format on both sides instead of a stale/incorrect
-      // string set that never matched real output.
-      const isZero = (t) => t === '' || t === '—' || /^-?0(\.0+)?$/.test(t);
-      if (isZero(snapshotTotalDay)) {
-        // No positions with day delta — skip value comparison
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // When Snapshot TOTAL has a value, NavStrip P day slot must NOT be zero.
-      // (Exact text match is not asserted — NavStrip's total is unfiltered/
-      // all-exchanges while Snapshot's is F&O-only + account/strategy-
-      // filtered; see this file's header for why the two totals are SSOT-
-      // consistent by construction without being numerically identical.)
-      expect(
-        isZero(navPDayText),
-        `NavStrip P day value is "${navPDayText}" but Snapshot TOTAL Day is "${snapshotTotalDay}" — one of the two independent baseDayPnlForPosition-driven totals diverged from the underlying position book`
-      ).toBe(false);
-
-      // No JS errors
-      const realErrors = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors).toHaveLength(0);
+      expect(pageErrors.filter((e) => !e.includes('EventSource'))).toHaveLength(0);
     });
   });
 }
