@@ -108,6 +108,11 @@ test.describe('Audience-routing redesign', () => {
         await expect(nav.getByRole('link', { name: label })).toBeVisible();
       }
     } else {
+      // The drawer toggle needs the layout hydrated; wait for Svelte's dev stamp on it.
+      await page.waitForFunction(() => {
+        const el = document.querySelector('button.pub-hamburger');
+        return !!el && Object.keys(el).some((k) => k.startsWith('__svelte'));
+      }, null, { timeout: 15_000 });
       await page.locator('button.pub-hamburger').first().click();
       for (const label of labels) {
         await expect(page.locator('a.pub-mobile-item', { hasText: label }).first()).toBeVisible();
