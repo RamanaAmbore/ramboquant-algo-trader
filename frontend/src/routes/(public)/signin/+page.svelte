@@ -298,7 +298,7 @@
     right: 0.5rem;
     top: 50%;
     transform: translateY(-50%);
-    font-size: 0.65rem;
+    font-size: var(--fs-md);
     font-weight: 600;
     letter-spacing: 0.03em;
     /* P0 contrast fix: #6b7a8c measured 4.39:1 at this small size (just

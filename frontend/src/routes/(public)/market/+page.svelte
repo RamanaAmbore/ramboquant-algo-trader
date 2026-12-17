@@ -408,7 +408,7 @@
     gap: 0.25rem;
   }
   .market-tab {
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 500;
     color: #6b7894;
     background: transparent;
@@ -470,7 +470,7 @@
     gap: 0.15rem;
     padding: 0.45rem 0;
     border-bottom: 1px solid var(--cream-divider);
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     color: var(--cream-field-ink);
     line-height: 1.5;
   }
@@ -570,7 +570,7 @@
     border: 1px solid var(--cream-gold);
     padding: 0.42rem 1.1rem;
     border-radius: 0.35rem;
-    font-size: 0.72rem;
+    font-size: var(--fs-lg);
     font-weight: 700;
     letter-spacing: 0.04em;
     cursor: pointer;

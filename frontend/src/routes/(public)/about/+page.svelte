@@ -221,7 +221,7 @@
        heading instead of a separate top-level block + prose section). ──── */
   .principal-chip {
     display: inline-block;
-    font-size: 0.72rem;
+    font-size: var(--fs-lg);
     font-weight: 700;
     color: #7a5c10;
     background: var(--cream-bg);
@@ -283,7 +283,7 @@
     background: var(--cream-bg);
   }
   .cta-lead {
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 600;
     color: #5a7090;
     margin: 0;

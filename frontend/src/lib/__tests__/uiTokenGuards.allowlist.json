@@ -356,7 +356,7 @@
       "zIndex": 1
     },
     "routes/(algo)/showcase/+page.svelte": {
-      "hex": 22,
+      "hex": 15,
       "rgba": 14,
       "zIndex": 1
     },
@@ -368,8 +368,8 @@
       "rgba": 21
     },
     "routes/(public)/+layout.svelte": {
-      "hex": 44,
-      "rgba": 46,
+      "hex": 41,
+      "rgba": 44,
       "zIndex": 1
     },
     "routes/(public)/+page.svelte": {

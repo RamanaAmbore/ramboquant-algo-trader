@@ -402,14 +402,14 @@
     position: sticky;
     top: 4px;
     z-index: var(--z-nav);
-    background-color: #0c1830;
+    background-color: var(--navy-ink);
     background-image:
       linear-gradient(rgba(8,14,30,0.78), rgba(8,14,30,0.78)),
       url('/nav_image.webp');
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
-    border-bottom: 2px solid #c8a84b;
+    border-bottom: 2px solid var(--cream-gold);
     overflow: visible;
   }
 
@@ -497,7 +497,7 @@
      the outlined brand look the operator wants (vs. dropping the
      stroke entirely) while reading crisp. */
   .pub-brand-mobile .pub-brand-name    { font-size: 0.66rem; -webkit-text-stroke: 0.4px rgba(200,140,20,0.9); }
-  .pub-brand-mobile .pub-brand-sub     { font-size: 0.5rem; -webkit-text-stroke: 0.4px rgba(200,140,20,0.9); }
+  .pub-brand-mobile .pub-brand-sub     { font-size: var(--fs-2xs); -webkit-text-stroke: 0.4px rgba(200,140,20,0.9); }
   /* Operator (2026-09): shrunk from B2's 0.7rem floor specifically on
      this mobile brand lockup, to balance the tagline's visual height
      against the compact header logo's icon height at this one narrow
@@ -712,7 +712,7 @@
     padding: 0.8rem 1.4rem;
     /* Matches the desktop nav font-size reduction for visual
        parity between hamburger items and the inline nav links. */
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 500;
     color: rgba(220,232,255,0.8);
     background: transparent;
@@ -760,7 +760,7 @@
     position: sticky;
     bottom: 4px;
     z-index: var(--z-footer);
-    background-color: #0c1830;
+    background-color: var(--navy-ink);
     background-image:
       linear-gradient(rgba(8,14,30,0.78), rgba(8,14,30,0.78)),
       url('/nav_image.webp');
@@ -772,8 +772,8 @@
        Without the matching border-bottom, the footer's bottom edge
        fades straight into the accent-bottom strip, leaving the footer
        visually unanchored on its lower side. */
-    border-top:    1px solid rgba(200,168,75,0.45);
-    border-bottom: 1px solid rgba(200,168,75,0.45);
+    border-top:    1px solid var(--cream-gold-45);
+    border-bottom: 1px solid var(--cream-gold-45);
     min-height: 2rem;
     display: flex;
     align-items: center;

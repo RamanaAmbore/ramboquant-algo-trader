@@ -293,7 +293,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 600;
     color: var(--cream-ink);
     background: transparent;

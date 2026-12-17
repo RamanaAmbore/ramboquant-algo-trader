@@ -384,7 +384,7 @@
     text-align: center;
     padding: 4rem 1rem;
     color: var(--card-as-of-text, #7a6650);
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
   }
 
   .ip-error {
@@ -401,7 +401,7 @@
     font-size: 1.6rem; color: var(--card-accent-text-large, #b87a0a); margin-bottom: 0.3rem;
   }
   .ip-error-msg { font-weight: 700; color: #2a2418; margin-bottom: 0.4rem; }
-  .ip-error-hint { font-size: 0.72rem; color: var(--card-as-of-text, #7a6650); }
+  .ip-error-hint { font-size: var(--fs-lg); color: var(--card-as-of-text, #7a6650); }
 
   .ip-greeting {
     font-size: 1.05rem;

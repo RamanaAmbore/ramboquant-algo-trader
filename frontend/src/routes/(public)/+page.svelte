@@ -216,7 +216,7 @@
     color: var(--card-accent-text, #8f6000);
   }
   .trust-creds {
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 800;
     color: var(--cream-ink);
     letter-spacing: 0.02em;
@@ -370,7 +370,7 @@
     letter-spacing: -0.01em;
   }
   .terms-link {
-    font-size: 0.72rem;
+    font-size: var(--fs-lg);
     font-weight: 600;
     color: #8f6000;
     text-decoration: none;

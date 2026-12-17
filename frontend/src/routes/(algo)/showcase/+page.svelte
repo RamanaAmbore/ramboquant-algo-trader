@@ -111,7 +111,7 @@
       title: 'Dashboard, NAV and performance',
       tag: 'Reporting',
       short: 'Reporting',
-      color: '#7dd3fc',
+      color: 'var(--c-sky)',
       body: 'The Dashboard pairs a P&L analysis chart with a tabbed NAV / Capital / Equity sidebar, a MarketPulse summary and the activity feed. The NAV breakdown uses the same formula as the backend firm NAV, on real broker cash, and option premium on its own never moves NAV; only mark-to-market does.',
       bullets: [
         'Day P&L breakup modal: click the P slot in the NavStrip for overnight, intraday and holdings parts',
@@ -140,7 +140,7 @@
       title: 'Proxy hedges',
       tag: 'Quant math',
       short: 'Hedges',
-      color: '#c084fc',
+      color: 'var(--algo-violet)',
       body: 'A held instrument can stand in as a hedge for a different underlying: GOLDBEES units surface as a gram-equivalent leg against GOLDM options, and a stock with a beta regression on file shows as a beta-scaled hedge against NIFTY, with its R² as confidence. The conversion is derived live from broker prices, with no stored factor.',
       bullets: [
         'Proxy pairs live in a database table edited from Settings; default pairs cover the gold, silver, Nifty and Bank Nifty ETFs',
@@ -154,7 +154,7 @@
       title: 'Order ticket, baskets, chase, draft and hedge',
       tag: 'Trading',
       short: 'Orders',
-      color: '#fb923c',
+      color: 'var(--algo-orange)',
       body: 'One unified order ticket serves single orders, multi-leg baskets and multi-account execution. F&O quantity is entered in lots and converted to contracts at the request boundary. A spread-aware chase loop works LIMIT orders to a fill, and every order is margin-checked before it reaches the broker.',
       bullets: [
         'Basket: legs across several accounts submit in parallel, one broker call per account, with a shared basket tag',
@@ -183,7 +183,7 @@
       title: 'Declarative agents, event agents and alert routing',
       tag: 'Risk engine',
       short: 'Agents',
-      color: '#7dd3fc',
+      color: 'var(--c-sky)',
       body: 'One small DSL (WHEN / DO, a preamble and a shared statement vocabulary of order, alert, log, debug and help) compiles to a metric / scope / operator / value tree stored in the database. Build a rule with the form or type it in the Console; both compile to the identical rule. A new condition type is a database row plus a resolver, not an engine change.',
       bullets: [
         'Built-in agents cover loss guardrails, expiry-day risk and auto-close per exchange, and market-schedule notices',
@@ -198,7 +198,7 @@
       title: 'Unified activity log and in-app alerting',
       tag: 'Operator UX',
       short: 'Activity',
-      color: '#a78bfa',
+      color: 'var(--algo-ai)',
       body: 'One log surface backs the navbar Log modal, the Activity card, the Dashboard feed and the /activity page, all sharing the same tab and filter state, so the tab you were on is the tab you return to. Bell dropdowns and toasts add tier-aware audio for critical events.',
       bullets: [
         'Tabs for Orders, Agents, Terminal, Ticks, System, Conn and News, in a two-column layout on wide screens',
@@ -227,7 +227,7 @@
       title: 'Multi-broker layer and two-process isolation',
       tag: 'Infra',
       short: 'Brokers',
-      color: '#86efac',
+      color: 'var(--algo-green-text-bright)',
       body: 'One Broker interface hides Zerodha Kite, Dhan and Groww. Broker sessions live in a separate connection service reached over a Unix socket, so the API restarts on every deploy without re-authenticating any broker; ticks cross processes through shared memory.',
       bullets: [
         'Per-account failures degrade only that account, and a blocked login shows red with its cause instead of looking healthy',
@@ -242,7 +242,7 @@
       title: 'History, statements and broker back-fill',
       tag: 'Records',
       short: 'History',
-      color: '#fbbf24',
+      color: 'var(--algo-amber)',
       body: 'The History page browses audited orders, trades, funds, realized P&L, tradebook and ledger across accounts. Scheduled jobs back-fill realized P&L, tradebook and ledger from the Kite Console and Dhan so lifetime and expiry figures rest on broker records.',
       bullets: [
         'Read-only routes: nothing on this page writes',
