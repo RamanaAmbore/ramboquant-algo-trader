@@ -2419,7 +2419,7 @@
          (tabsExternal). Operator clicks still flow back via the
          two-way bound `activeTab` either way. -->
     {#if !tabsExternal}
-    <div class="oes-tabs" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+    <div class="oes-tabs" style="border-bottom: 1px solid var(--white-08);">
       <!-- Wrapper div (2026-09-30, alignment fix) — Svelte scoped styles
            can't reach AlgoTabs' own component root from here, so
            `flex-shrink: 0` is applied to this wrapper instead; keeps the
@@ -3493,7 +3493,7 @@
     align-items: center;
     gap: 0.35rem;
     padding: 0.4rem 0.4rem;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.10);
+    border-bottom: 1px solid var(--algo-amber-10);
     flex-wrap: nowrap;
     flex-shrink: 0;
     min-width: 0;
@@ -3578,14 +3578,14 @@
     font-weight: 700;
     color: var(--algo-slate);
     padding: 0.18rem 0.45rem;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.10);
+    background: var(--white-04);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     flex-shrink: 0;
   }
   .oes-sym-input {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: var(--white-04);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     padding: 0.18rem 0.45rem;
     color: var(--c-action);
@@ -3606,7 +3606,7 @@
     background: rgba(251, 191, 36, 0.06);
   }
   .oes-sym-input::placeholder {
-    color: rgba(251, 191, 36, 0.40);
+    color: var(--algo-amber-40);
     font-weight: 600;
   }
   .oes-sym-drop {
@@ -3619,9 +3619,9 @@
     max-height: 14rem;
     overflow-y: auto;
     background: #1b2540;
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    border: 1px solid var(--algo-amber-35);
     border-radius: 4px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 4px 12px var(--black-55);
     display: flex;
     flex-direction: column;
   }
@@ -3640,7 +3640,7 @@
     width: 100%;
   }
   .oes-sym-row:hover {
-    background: rgba(251, 191, 36, 0.12);
+    background: var(--algo-amber-12);
     color: var(--c-action);
   }
   .oes-sym-row-sym {
@@ -3665,7 +3665,7 @@
   .oes-wl-add {
     margin-left: auto;
     background: transparent;
-    border: 1px solid rgba(251,191,36,0.45);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
     padding: 0.18rem 0.55rem;
     border-radius: 3px;
@@ -3677,8 +3677,8 @@
     line-height: 1;
   }
   .oes-wl-add:hover:not(:disabled) {
-    background: rgba(251,191,36,0.10);
-    border-color: rgba(251,191,36,0.7);
+    background: var(--algo-amber-10);
+    border-color: var(--algo-amber-70);
   }
   .oes-wl-add:disabled { opacity: 0.55; cursor: wait; }
   /* When +W is rendered, the close button no longer needs to push
@@ -3706,8 +3706,8 @@
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
-    background: rgba(34, 211, 238, 0.08);
-    border: 1px solid rgba(34, 211, 238, 0.30);
+    background: var(--algo-cyan-bg-soft);
+    border: 1px solid var(--algo-cyan-border-soft);
     border-radius: 3px;
     color: var(--c-info);
     cursor: pointer;
@@ -3733,7 +3733,7 @@
        refresh + close buttons; glyph 0.95rem is proportional to the
        0.72rem header title text. */
     background: var(--close-btn-danger-bg);
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid var(--algo-red-35);
     color: var(--c-short);
     width: 1.4rem;
     height: 1.4rem;
@@ -3794,7 +3794,7 @@
     /* Themed amber tint (2026-09-30) — was plain white/gray, out of
        step with this surface's amber accent family (e.g. TemplateBar's
        border tones). */
-    background: rgba(251, 191, 36, 0.18);
+    background: var(--algo-amber-bg-hover);
     flex-shrink: 0;
   }
   .oes-tab-ltp {
@@ -3860,7 +3860,7 @@
     flex-wrap: wrap;
     gap: 0.3rem 0.6rem;
     padding-bottom: 0.4rem;
-    border-bottom: 1px solid rgba(74,222,128,0.18);
+    border-bottom: 1px solid var(--algo-green-18);
     margin-bottom: 0.2rem;
   }
   .bms-row {
@@ -3874,9 +3874,9 @@
     border: 1px solid;
   }
   .bms-row-ok    { border-color: rgba(74,222,128,0.35); background: rgba(74,222,128,0.08); color: var(--c-long); }
-  .bms-row-warn  { border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); color: var(--c-action); }
-  .bms-row-short { border-color: rgba(248,113,113,0.45); background: var(--c-short-10); color: var(--c-short); }
-  .bms-row-err   { border-color: rgba(248,113,113,0.35); background: rgba(248,113,113,0.08); color: var(--c-short); }
+  .bms-row-warn  { border-color: var(--algo-amber-35); background: var(--algo-amber-bg-soft); color: var(--c-action); }
+  .bms-row-short { border-color: var(--algo-red-45); background: var(--c-short-10); color: var(--c-short); }
+  .bms-row-err   { border-color: var(--algo-red-35); background: rgba(248,113,113,0.08); color: var(--c-short); }
   .bms-acct { font-weight: 700; margin-right: 0.15rem; }
   .bms-kv   { display: inline-flex; gap: 0.15rem; }
   .bms-k    { opacity: 0.65; }
@@ -3893,7 +3893,7 @@
     gap: 0.4rem 0.7rem;
     padding: 0.55rem 1rem;
     border-top: 2px solid var(--c-long);
-    background: rgba(74,222,128,0.18);
+    background: var(--algo-green-18);
     box-shadow: inset 0 4px 12px rgba(0,0,0,0.25);
     flex-shrink: 0;
     z-index: 2;
@@ -3984,7 +3984,7 @@
   }
   .oes-basket-pill-sell {
     color:        var(--c-short);
-    border-color: rgba(248,113,113,0.55);
+    border-color: var(--algo-red-border);
     background:   var(--c-short-22);
   }
   .oes-basket-pill-side {
@@ -3995,11 +3995,11 @@
   }
   .oes-basket-pill-sym {
     font-weight: 800;
-    color: var(--algo-blue-tint, #f1f7ff);
+    color: var(--algo-blue-tint);
   }
-  .oes-basket-pill-sym :global(.leg-root)   { color: var(--algo-blue-tint, #f1f7ff); font-weight: 700; }
+  .oes-basket-pill-sym :global(.leg-root)   { color: var(--algo-blue-tint); font-weight: 700; }
   .oes-basket-pill-sym :global(.leg-month)  { color: rgba(148,163,184,0.70); font-weight: 400; }
-  .oes-basket-pill-sym :global(.leg-strike) { color: var(--algo-blue-tint, #f1f7ff); }
+  .oes-basket-pill-sym :global(.leg-strike) { color: var(--algo-blue-tint); }
   .oes-basket-pill-sym :global(.leg-sep)    { opacity: 0.35; }
   /* Same amber-chip treatment as QtyInput.svelte's `.ot-lots-step`
      (the ticket form's own lot stepper) — reused, not reinvented, so
@@ -4015,8 +4015,8 @@
     align-items: center;
     justify-content: center;
     border-radius: 3px;
-    border: 1px solid rgba(251, 191, 36, 0.45);
-    background: rgba(251, 191, 36, 0.10);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     font-weight: 800;
     font-family: monospace;
@@ -4030,7 +4030,7 @@
     user-select: none;
   }
   .oes-basket-pill-step:hover:not(:disabled) {
-    background: var(--c-action-22, rgba(251, 191, 36, 0.22));
+    background: var(--c-action-22, var(--algo-amber-bg-strong));
     border-color: rgba(251, 191, 36, 0.75);
   }
   .oes-basket-pill-step:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -4038,7 +4038,7 @@
     min-width: 1rem;
     text-align: center;
     font-weight: 800;
-    color: var(--algo-blue-tint, #f1f7ff);
+    color: var(--algo-blue-tint);
   }
   .oes-basket-pill-qty {
     font-size: var(--fs-2xs);
@@ -4057,7 +4057,7 @@
   .oes-basket-pill-acct-wrap :global(.algo-select-btn) {
     height: 1.2rem;
     padding: 0 0.25rem;
-    background: rgba(255,255,255,0.06);
+    background: var(--white-06);
     color: var(--algo-slate);
     border: 1px solid rgba(125,211,252,0.32);
     border-radius: 2px;
@@ -4118,7 +4118,7 @@
   .oes-basket-pill-limit {
     width: 5em;
     background: rgba(15,25,45,0.7);
-    border: 1px solid rgba(125,211,252,0.3);
+    border: 1px solid var(--algo-sky-border-soft);
     border-radius: 3px;
     color: var(--algo-slate);
     font-family: 'Roboto Mono', monospace;
@@ -4385,7 +4385,7 @@
   /* Order cards */
   .oes-order-card {
     background: rgba(15,23,42,0.6);
-    border: 1px solid rgba(255,255,255,0.08);
+    border: 1px solid var(--white-08);
     border-radius: 3px;
     padding: 0.35rem 0.55rem;
     margin-bottom: 0.3rem;
@@ -4405,7 +4405,7 @@
   .oes-card-chase {
     font-size: var(--fs-xs);
     color: var(--c-action);
-    border: 1px solid rgba(251,191,36,0.4);
+    border: 1px solid var(--algo-amber-40);
     padding: 0 0.3rem;
     border-radius: 2px;
   }
@@ -4422,11 +4422,11 @@
   .oes-status-open,
   .oes-status-pending,
   .oes-status-trigger-pending,
-  .oes-status-validation-pending  { background: rgba(251,191,36,0.15); color: var(--c-action); border: 1px solid rgba(251,191,36,0.4); }
+  .oes-status-validation-pending  { background: var(--algo-amber-15); color: var(--c-action); border: 1px solid var(--algo-amber-40); }
   .oes-status-complete,
   .oes-status-filled              { background: rgba(74,222,128,0.12);  color: var(--c-long); border: 1px solid rgba(74,222,128,0.4); }
   .oes-status-unfilled,
-  .oes-status-rejected            { background: rgba(248,113,113,0.12);  color: var(--c-short); border: 1px solid rgba(248,113,113,0.4); }
+  .oes-status-rejected            { background: var(--algo-red-12);  color: var(--c-short); border: 1px solid rgba(248,113,113,0.4); }
   .oes-status-cancelled           { background: rgba(148,163,184,0.1); color: var(--algo-dim); border: 1px solid rgba(148,163,184,0.3); }
   /* LOCAL chip — marks algo_order rows that never reached Kite (preflight blocks). */
   .oes-local-chip {
@@ -4436,9 +4436,9 @@
     text-transform: uppercase;
     padding: 0.1rem 0.3rem;
     border-radius: 2px;
-    background: rgba(251,191,36,0.12);
+    background: var(--algo-amber-12);
     color: var(--c-action);
-    border: 1px solid rgba(251,191,36,0.35);
+    border: 1px solid var(--algo-amber-35);
   }
 
   /* Side pills */
@@ -4451,7 +4451,7 @@
     border-radius: 2px;
   }
   .oes-side-buy  { background: rgba(74,222,128,0.12); color: var(--c-long); border: 1px solid rgba(74,222,128,0.35); }
-  .oes-side-sell { background: rgba(248,113,113,0.12); color: var(--c-short); border: 1px solid rgba(248,113,113,0.35); }
+  .oes-side-sell { background: var(--algo-red-12); color: var(--c-short); border: 1px solid var(--algo-red-35); }
 
   /* ── Common action footer (modal-mode only) ─────────────────────── */
   /* Two-row stack: buttons on top, margin row below. */
@@ -4462,7 +4462,7 @@
     gap: 0.3rem;
     padding: 0.5rem 0.4rem;
     background: rgba(15, 23, 42, 0.55);
-    border-top: 1px solid rgba(251, 191, 36, 0.18);
+    border-top: 1px solid var(--algo-amber-bg-hover);
     flex-shrink: 0;
   }
   .oes-common-row {
@@ -4627,13 +4627,13 @@
     letter-spacing: 0.05em;
     padding: 0.15rem 0.4rem;
     border-radius: 3px;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     color: var(--text-muted);
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
   }
   .ot-draft-label.on {
     background: rgba(192,132,252,0.18);
-    border-color: rgba(192,132,252,0.55);
+    border-color: var(--algo-violet-border);
     color: var(--algo-violet);
   }
 
@@ -4660,8 +4660,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .oes-notice-err  { background: rgba(248,113,113,0.18); border-color: rgba(248,113,113,0.55); color: var(--c-short); }
-  .oes-notice-warn { background: rgba(251,191,36,0.16); border-color: rgba(251,191,36,0.50); color: var(--c-action); }
+  .oes-notice-err  { background: var(--algo-red-18); border-color: var(--algo-red-border); color: var(--c-short); }
+  .oes-notice-warn { background: rgba(251,191,36,0.16); border-color: var(--algo-amber-50); color: var(--c-action); }
   .oes-notice-info { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.50); color: #38bdf8; }
 
   /* Sticky result line — same shape as notice; replaces the
@@ -4683,21 +4683,21 @@
     text-overflow: ellipsis;
   }
   .oes-sticky-result-ok {
-    background: rgba(74,222,128,0.18);
-    border-color: rgba(74,222,128,0.55);
+    background: var(--algo-green-18);
+    border-color: var(--algo-green-border);
     color: var(--c-long);
   }
   /* Audit fix — basket partial-failure warn level. Amber palette so
      the operator sees "some succeeded, some failed" as distinct from
      full-success (green) and full-failure (red). */
   .oes-sticky-result-warn {
-    background: rgba(251,191,36,0.18);
-    border-color: rgba(251,191,36,0.55);
+    background: var(--algo-amber-bg-hover);
+    border-color: var(--algo-amber-border);
     color: var(--c-action);
   }
   .oes-sticky-result-err {
-    background: rgba(248,113,113,0.18);
-    border-color: rgba(248,113,113,0.55);
+    background: var(--algo-red-18);
+    border-color: var(--algo-red-border);
     color: var(--c-short);
   }
 
@@ -4745,7 +4745,7 @@
     font-size: var(--fs-sm);
     font-weight: 600;
     border: 1px solid transparent;
-    background: rgba(126, 151, 184, 0.10);
+    background: var(--slate-10);
     color: var(--algo-slate);
     white-space: nowrap;
     /* Alignment fix (2026-09-30) — at 320px width the Req/Avail text had
@@ -4806,8 +4806,8 @@
     opacity: 0.5;
   }
   .oes-margin-pill-ok {
-    background: rgba(74, 222, 128, 0.14);
-    border-color: rgba(74, 222, 128, 0.45);
+    background: var(--algo-green-bg-mid);
+    border-color: var(--algo-green-45);
     /* Token consolidation (item 11) — was a hardcoded #86efac literal;
        the established "long/ok" token elsewhere in the app is
        var(--c-long) (#4ade80). */
@@ -4815,11 +4815,11 @@
   }
   .oes-margin-pill-warn {
     background: rgba(251, 191, 36, 0.16);
-    border-color: rgba(251, 191, 36, 0.50);
+    border-color: var(--algo-amber-50);
     color: var(--c-action);
   }
   .oes-margin-pill-err {
-    background: rgba(248, 113, 113, 0.18);
+    background: var(--algo-red-18);
     border-color: var(--algo-red-border);
     color: var(--c-short);
   }
@@ -4887,14 +4887,14 @@
   .oes-common-side-buy  { border-color: var(--algo-green-border); color: var(--c-long); }
   .oes-common-side-sell { border-color: var(--algo-red-border); color: var(--c-short); }
   .oes-common-side-buy:hover  { background: rgba(74, 222, 128, 0.12); }
-  .oes-common-side-sell:hover { background: rgba(248, 113, 113, 0.12); }
+  .oes-common-side-sell:hover { background: var(--algo-red-12); }
   .oes-common-submit-buy {
-    background: rgba(74, 222, 128, 0.18);
+    background: var(--algo-green-18);
     border-color: rgba(74, 222, 128, 0.65);
     color: var(--c-long);
   }
   .oes-common-submit-sell {
-    background: rgba(248, 113, 113, 0.18);
+    background: var(--algo-red-18);
     border-color: rgba(248, 113, 113, 0.65);
     color: var(--c-short);
   }
@@ -4923,7 +4923,7 @@
      specificity than the single-class -buy/-sell/-basket rules, so it
      wins regardless of which of those also matches. */
   .oes-common-submit.oes-common-submit-draft {
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
     border-color: rgba(126, 151, 184, 0.65);
     border-style: dashed;
     color: var(--algo-muted);

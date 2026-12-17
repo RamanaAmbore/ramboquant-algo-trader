@@ -136,8 +136,8 @@
          modal is more emotional so operator wanted softer corners).
        - overflow: auto (algo-modal sets hidden) — long agent-fire
          reasoning can scroll. */
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1px solid rgba(248,113,113,0.45);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1px solid var(--algo-red-45);
     border-radius: 8px;
     padding: 0.85rem 1rem;
     width: min(30rem, calc(100vw - 2rem));
@@ -188,7 +188,7 @@
   .afm-topic {
     font-size: var(--fs-xs);
     color: var(--algo-muted);
-    background: rgba(255,255,255,0.06);
+    background: var(--white-06);
     padding: 0.05rem 0.35rem;
     border-radius: 3px;
   }
@@ -210,7 +210,7 @@
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid var(--algo-red-35);
     border-radius: 3px;
     color: var(--c-short);
     font-size: var(--fs-xl);
@@ -242,7 +242,7 @@
   }
   .afm-detail {
     background: rgba(0,0,0,0.22);
-    border: 1px solid rgba(255,255,255,0.06);
+    border: 1px solid var(--white-06);
     border-radius: 4px;
     padding: 0.45rem 0.55rem;
     font-size: var(--fs-md);
@@ -254,10 +254,10 @@
     justify-content: flex-end;
     margin-top: 0.7rem;
     padding-top: 0.55rem;
-    border-top: 1px solid rgba(255,255,255,0.08);
+    border-top: 1px solid var(--white-08);
   }
   .afm-btn {
-    background: rgba(255,255,255,0.06);
+    background: var(--white-06);
     border: 1px solid rgba(255,255,255,0.18);
     color: var(--algo-slate);
     padding: 0.35rem 0.7rem;
@@ -267,7 +267,7 @@
     cursor: pointer;
   }
   .afm-btn:hover {
-    background: rgba(255,255,255,0.12);
+    background: var(--white-12);
     border-color: rgba(255,255,255,0.3);
   }
   .afm-btn:disabled {

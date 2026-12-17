@@ -1579,7 +1579,7 @@
     position: sticky;
     top: calc(2.5rem + 1.5rem);
     z-index: 5;
-    background: linear-gradient(180deg, #1d2a44 0%, #1a2540 100%);
+    background: linear-gradient(180deg, var(--card-stop-mid) 0%, #1a2540 100%);
   }
 
   /* Collapsible cards (Iteration mode + Custom positions). Default
@@ -1609,8 +1609,8 @@
     width: 0.7rem;
   }
   :global(.sim-collapsible-running) {
-    background: rgba(248, 113, 113, 0.15);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: var(--algo-red-15);
+    border: 1px solid var(--algo-red-45);
     color: var(--c-short);
     padding: 0.06rem 0.4rem;
     border-radius: 999px;
@@ -1690,12 +1690,12 @@
     gap: 0.3rem;
     font-size: var(--fs-sm);
     cursor: pointer;
-    color: #c084fc;
+    color: var(--algo-violet);
     font-weight: 700;
   }
   .sim-record-cb {
     margin: 0;
-    accent-color: #c084fc;
+    accent-color: var(--algo-violet);
   }
   .sim-record-label-input {
     flex: 1;
@@ -1800,7 +1800,7 @@
     max-width: none;
   }
   :global(.sim-btn-primary) {
-    background: #6ee7b7; color: #022c1e; border-color: #6ee7b7;
+    background: var(--algo-green-text); color: #022c1e; border-color: var(--algo-green-text);
     font-weight: 700;
   }
   :global(.sim-btn-primary:hover:not(:disabled)) {
@@ -1818,22 +1818,22 @@
   }
   :global(.sim-btn-secondary:hover:not(:disabled)) {
     background: rgba(148,163,184,0.22);
-    border-color: #94a3b8;
+    border-color: var(--algo-dim);
   }
   :global(.sim-btn-load) {
-    background: rgba(16,185,129,0.15); color: #6ee7b7; border-color: rgba(16,185,129,0.5);
+    background: rgba(16,185,129,0.15); color: var(--algo-green-text); border-color: rgba(16,185,129,0.5);
   }
   :global(.sim-btn-load:hover) {
     background: rgba(74,222,128,0.25); border-color: var(--c-long);
   }
   :global(.sim-btn-step) {
-    background: rgba(125,211,252,0.15); color: #7dd3fc; border-color: rgba(125,211,252,0.5);
+    background: rgba(125,211,252,0.15); color: var(--c-sky); border-color: rgba(125,211,252,0.5);
   }
   :global(.sim-btn-step:hover) {
-    background: rgba(125,211,252,0.25); border-color: #7dd3fc;
+    background: rgba(125,211,252,0.25); border-color: var(--c-sky);
   }
   :global(.sim-btn-cycle) {
-    background: rgba(251,191,36,0.15); color: var(--c-action); border-color: rgba(251,191,36,0.5);
+    background: var(--algo-amber-15); color: var(--c-action); border-color: var(--algo-amber-50);
   }
   :global(.sim-btn-cycle:hover) {
     background: rgba(251,191,36,0.25); border-color: var(--c-action);
@@ -1867,7 +1867,7 @@
     gap: 0.35rem;
     padding: 0.15rem 0.45rem;
     border-radius: 3px;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     /* 2026-11 token-drift audit — this is the same navy base
        (13,22,42) as the shared alternating-row tint, but at double
        the alpha. A discrete pill badge needs more contrast against
@@ -1888,16 +1888,16 @@
   }
   .sim-pill-long  { border-color: rgba(56,189,248,0.45); }
   .sim-pill-short { border-color: rgba(251,146,60,0.45); }
-  .sim-pill-chase { border-color: rgba(251,191,36,0.45); background: rgba(251,191,36,0.06); }
+  .sim-pill-chase { border-color: var(--algo-amber-45); background: rgba(251,191,36,0.06); }
   .sim-pill-side-buy  { background: var(--c-long-22);  color: var(--c-long); }
   .sim-pill-side-sell { background: var(--c-short-22); color: var(--c-short); }
-  .sim-pill-sym { color: #fde68a; font-weight: 600; }
+  .sim-pill-sym { color: var(--algo-amber-text); font-weight: 600; }
   .sim-pill-qty { color: var(--algo-slate); }
-  .sim-pill-limit { color: #7dd3fc; }
+  .sim-pill-limit { color: var(--c-sky); }
   .sim-pill-attempts {
     color: var(--c-action);
     font-weight: 700;
-    border-left: 1px solid rgba(251,191,36,0.35);
+    border-left: 1px solid var(--algo-amber-35);
     padding-left: 0.35rem;
     margin-left: 0.1rem;
   }
@@ -1911,7 +1911,7 @@
     margin: 0.6rem 0;
     padding: 0.55rem 0.65rem 0.65rem;
     background: rgba(13, 21, 38, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--white-08);
     border-radius: 4px;
   }
   .sim-payoff-header {
@@ -1930,7 +1930,7 @@
   }
   .sim-payoff-meta { color: var(--algo-muted); }
   .sim-payoff-spot {
-    color: #fde68a;
+    color: var(--algo-amber-text);
     font-variant-numeric: tabular-nums;
     margin-left: auto;
   }
@@ -2011,7 +2011,7 @@
     gap: 0.18rem;
     margin-top: 0.45rem;
     padding-top: 0.4rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid var(--white-06);
   }
   .sim-leg-row {
     display: flex;
@@ -2037,9 +2037,9 @@
     min-width: 3.2rem;
     text-align: center;
   }
-  .sim-leg-side-long  { color: #7dd3fc; background: var(--algo-sky-bg); }
-  .sim-leg-side-short { color: #fb923c; background: rgba(251, 146, 60, 0.12);  }
-  .sim-leg-qty    { color: #fde68a; font-variant-numeric: tabular-nums; }
+  .sim-leg-side-long  { color: var(--c-sky); background: var(--algo-sky-bg); }
+  .sim-leg-side-short { color: var(--algo-orange); background: rgba(251, 146, 60, 0.12);  }
+  .sim-leg-qty    { color: var(--algo-amber-text); font-variant-numeric: tabular-nums; }
   .sim-leg-symbol { color: var(--algo-slate); font-weight: 700; }
   .sim-leg-price  {
     color: var(--algo-muted);
@@ -2073,7 +2073,7 @@
      consistent dark surface, not a quilt of different card styles. */
   .sim-card {
     background: linear-gradient(180deg, rgba(15,23,41,0.65) 0%, rgba(10,16,32,0.65) 100%);
-    border: 1px solid rgba(255,255,255,0.06);
+    border: 1px solid var(--white-06);
     border-radius: 0.35rem;
     padding: 0.55rem 0.85rem 0.7rem;
     margin-bottom: 0.55rem;
@@ -2137,10 +2137,10 @@
     border: 1px solid rgba(125, 211, 252, 0.25);
     color: var(--algo-slate);
   }
-  .sim-index-pill.up   { border-color: rgba(74, 222, 128, 0.45); }
-  .sim-index-pill.down { border-color: rgba(248, 113, 113, 0.45); }
+  .sim-index-pill.up   { border-color: var(--algo-green-45); }
+  .sim-index-pill.down { border-color: var(--algo-red-45); }
   .sim-index-name { color: var(--c-action); font-weight: 700; letter-spacing: 0.04em; }
-  .sim-index-spot { font-variant-numeric: tabular-nums; color: #fde68a; }
+  .sim-index-spot { font-variant-numeric: tabular-nums; color: var(--algo-amber-text); }
   .sim-index-pct  {
     font-variant-numeric: tabular-nums;
     font-weight: 700;
@@ -2163,7 +2163,7 @@
     color: var(--algo-muted);
     font-weight: 600;
     padding: 0.3rem 0.55rem;
-    border-bottom: 1px solid rgba(251,191,36,0.18);
+    border-bottom: 1px solid var(--algo-amber-bg-hover);
     text-transform: uppercase;
     letter-spacing: 0.05em;
     font-size: var(--fs-xs);
@@ -2193,7 +2193,7 @@
     font-style: italic;
     padding: 0.4rem 0.65rem;
     background: rgba(126, 151, 184, 0.05);
-    border: 1px dashed rgba(126, 151, 184, 0.25);
+    border: 1px dashed var(--slate-25);
     border-radius: 3px;
   }
   /* Live activity feed — agent fires + sim orders interleaved newest-
@@ -2206,7 +2206,7 @@
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     background: rgba(13, 21, 38, 0.4);
-    border: 1px solid rgba(251, 191, 36, 0.15);
+    border: 1px solid var(--algo-amber-15);
     border-radius: 4px;
     padding: 0.3rem 0.5rem;
   }
@@ -2216,7 +2216,7 @@
     gap: 0.5rem;
     align-items: baseline;
     padding: 0.2rem 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--white-04);
   }
   .sim-activity-row:last-child { border-bottom: none; }
   .sim-activity-ts {
@@ -2242,11 +2242,11 @@
   }
   .sim-activity-chip-order {
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.10);
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    background: var(--algo-amber-10);
+    border: 1px solid var(--algo-amber-35);
   }
   .sim-activity-slug {
-    color: #fde68a;
+    color: var(--algo-amber-text);
     font-weight: 700;
     white-space: nowrap;
   }
@@ -2292,7 +2292,7 @@
     text-transform: uppercase;
   }
   .sim-past-rerun:hover:not(:disabled) {
-    background: rgba(74, 222, 128, 0.18);
+    background: var(--algo-green-18);
     border-color: rgba(74, 222, 128, 0.70);
   }
   .sim-past-rerun:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -2307,13 +2307,13 @@
   .sim-past-end-time_limit,
   .sim-past-end-stopped           { color: var(--c-action); }
   .sim-past-end-failed            { color: var(--c-short); }
-  .sim-past-end-pending           { color: #7dd3fc; }
+  .sim-past-end-pending           { color: var(--c-sky); }
   .sim-past-all {
     display: inline-block;
     margin-top: 0.35rem;
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
-    color: #7dd3fc;
+    color: var(--c-sky);
     text-decoration: none;
   }
   .sim-past-all:hover { color: var(--c-action); }
@@ -2342,7 +2342,7 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
     padding-bottom: 0.15rem;
-    border-bottom: 1px solid rgba(251,191,36,0.18);
+    border-bottom: 1px solid var(--algo-amber-bg-hover);
   }
   :global(.custom-pos-row .field-input) {
     font-size: var(--fs-sm);
@@ -2362,7 +2362,7 @@
     transition: background 0.12s, border-color 0.12s;
   }
   .custom-pos-del:hover {
-    background: rgba(248,113,113,0.18);
+    background: var(--algo-red-18);
     border-color: rgba(248,113,113,0.65);
   }
   :global(.sim-fields-row .field-input) {
@@ -2396,7 +2396,7 @@
     margin-left: auto;
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
-    color: #7dd3fc;
+    color: var(--c-sky);
     text-decoration: none;
   }
   .iter-history-link:hover { color: var(--c-action); }
@@ -2421,7 +2421,7 @@
     max-width: 36rem;
   }
   .iter-corr-label {
-    color: #c084fc;
+    color: var(--algo-violet);
     font-weight: 700;
     letter-spacing: 0.04em;
   }
@@ -2435,14 +2435,14 @@
     margin-bottom: 0.5rem;
     padding: 0.4rem 0.6rem;
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.35);
+    border: 1px solid var(--algo-red-35);
     color: var(--c-short);
     border-radius: 3px;
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
   }
-  .iter-banner-warn code { color: #fde68a; background: rgba(251,191,36,0.10); padding: 0 0.2rem; border-radius: 2px; }
-  .iter-banner-warn a { color: #7dd3fc; text-decoration: underline; }
+  .iter-banner-warn code { color: var(--algo-amber-text); background: var(--algo-amber-10); padding: 0 0.2rem; border-radius: 2px; }
+  .iter-banner-warn a { color: var(--c-sky); text-decoration: underline; }
   .iter-form {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
@@ -2476,15 +2476,15 @@
     transition: background 0.08s, color 0.08s;
   }
   .iter-stepper-btn:hover {
-    background: rgba(251, 191, 36, 0.15);
-    color: #fde68a;
+    background: var(--algo-amber-15);
+    color: var(--algo-amber-text);
   }
   .iter-stepper-val {
     min-width: 2.5rem;
     text-align: center;
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
-    color: #fde68a;
+    color: var(--algo-amber-text);
     font-variant-numeric: tabular-nums;
     border-left: 1px solid var(--algo-amber-border-soft);
     border-right: 1px solid var(--algo-amber-border-soft);
@@ -2503,7 +2503,7 @@
     font-size: var(--fs-sm);
   }
   .iter-field-toggle input[type="checkbox"] {
-    accent-color: #fbbf24;
+    accent-color: var(--algo-amber);
     cursor: pointer;
   }
   .iter-actions {

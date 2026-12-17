@@ -190,7 +190,7 @@ test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (202
     // still the SAME fill colour token either way, not a wash, and
     // still well above WCAG's contrast floor (see this pill's own
     // in-file comment for the numbers).
-    expect(pillBlock).toMatch(/fill="var\(--algo-amber, #fbbf24\)"/);
+    expect(pillBlock).toMatch(/fill="var\(--algo-amber\)"/);
     expect(pillBlock).toMatch(/fill-opacity="0\.96"/);
     // No translucent wash token, and no stroke on the pill's own edge
     // (the border is the separate ring element, asserted below).
@@ -208,7 +208,7 @@ test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (202
     // (same hue, not a new colour) — see this pill's own comment.
     // Stroke-width 1.25 → 1.4 (2026-11-30 low-light follow-up, same
     // moderate bump as the fill-opacity above).
-    expect(ringBlock).toMatch(/stroke="var\(--algo-amber-border, rgba\(251,191,36,0\.55\)\)"/);
+    expect(ringBlock).toMatch(/stroke="var\(--algo-amber-border(?:, rgba\(251,191,36,0\.55\))?\)"/);
     expect(ringBlock).not.toMatch(/stroke="var\(--algo-amber, #fbbf24\)"/);
     expect(ringBlock).toMatch(/stroke-width="1\.4"/);
     expect(ringBlock).toMatch(/vector-effect="non-scaling-stroke"/);
@@ -216,7 +216,7 @@ test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (202
     const textIdx = src.indexOf('class="payoff-day-pnl-pill-text"');
     expect(textIdx, '.payoff-day-pnl-pill-text not found').toBeGreaterThan(-1);
     const textBlock = src.slice(textIdx, textIdx + 150);
-    expect(textBlock).toMatch(/fill="#0c1830"/);
+    expect(textBlock).toMatch(/fill="(?:#0c1830|var\(--navy-ink\))"/);
     expect(textBlock).not.toMatch(/fill="var\(--algo-amber/);
   });
 

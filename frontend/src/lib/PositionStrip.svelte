@@ -1024,7 +1024,7 @@
        (rgba(251,191,36,0.30), also used elsewhere in app.css); scoped
        override here only, so other consumers of that token are
        unaffected. */
-    border-bottom: 1px solid rgba(251, 191, 36, 0.18);
+    border-bottom: 1px solid var(--algo-amber-bg-hover);
     color: var(--algo-slate);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
@@ -1092,9 +1092,9 @@
      with the per-cell directional flash. Operator: "I don't see any
      animation refreshing nav strip". */
   @keyframes ps-heartbeat-pulse {
-    0%   { border-bottom-color: rgba(251, 191, 36, 0.20); }
-    30%  { border-bottom-color: rgba(251, 191, 36, 0.55); }
-    100% { border-bottom-color: rgba(251, 191, 36, 0.20); }
+    0%   { border-bottom-color: var(--algo-amber-20); }
+    30%  { border-bottom-color: var(--algo-amber-border); }
+    100% { border-bottom-color: var(--algo-amber-20); }
   }
   .ps-strip.ps-heartbeat {
     animation: ps-heartbeat-pulse 300ms ease-out forwards;
@@ -1131,7 +1131,7 @@
      "data refreshed, no live ticks." Same 300ms gate as the heartbeat. */
   .ps-strip.ps-poll-pulse {
     border-bottom-color: rgba(126, 151, 184, 0.60);
-    background: linear-gradient(180deg, #0a1020 0%, #141c2e 100%);
+    background: linear-gradient(180deg, var(--algo-bg-elev1) 0%, #141c2e 100%);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1139,7 +1139,7 @@
     .ps-strip.ps-poll-pulse { transition: none; }
   }
   .ps-strip:hover {
-    background: linear-gradient(180deg, #0a1020 0%, #1a2746 100%);
+    background: linear-gradient(180deg, var(--algo-bg-elev1) 0%, #1a2746 100%);
   }
 
   .ps-agg {
@@ -1183,7 +1183,7 @@
   /* Negative cash (margin debt) flips to red via .ps-neg. Reused by the M
      pill's 3rd value (available cash) and the H pill's value slot — both
      are non-directional magnitudes, same bright-sky hue. */
-  .ps-cash     { color: #7dd3fc; }
+  .ps-cash     { color: var(--c-sky); }
   /* Margin capacity — violet, clearly distinct from cash sky-blue. */
   .ps-margin     { color: var(--algo-violet); }           /* slot 1: available (bright violet) */
   .ps-margin-dim { color: var(--algo-violet-text); }      /* slot 2: total capacity (pastel violet) */
@@ -1343,7 +1343,7 @@
        rendered its fallback (a near-invisible white hairline), never the
        amber halo the comment above claimed. */
     background: var(--card-bg-gradient);
-    border: 1px solid rgba(251, 191, 36, 0.55);
+    border: 1px solid var(--algo-amber-border);
     border-radius: 6px;
     box-shadow: 0 8px 32px rgba(0,0,0,0.5);
     /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind

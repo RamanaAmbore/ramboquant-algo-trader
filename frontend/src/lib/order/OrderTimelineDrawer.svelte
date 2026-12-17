@@ -236,11 +236,11 @@
     bottom: 0;
     z-index: calc(var(--z-drawer) + 1);
     width: min(360px, 100vw);
-    background: #0d1829;
+    background: var(--algo-bg-elev2);
     border-left: 1px solid var(--algo-amber-border-soft);
     display: flex;
     flex-direction: column;
-    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.6);
+    box-shadow: -4px 0 24px var(--black-60);
     animation: otd-slide-in 0.18s ease-out;
   }
   @keyframes otd-slide-in {
@@ -257,7 +257,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 0.6rem 0.85rem;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.2);
+    border-bottom: 1px solid var(--algo-amber-20);
     background: var(--algo-bg-elev1);
     flex-shrink: 0;
   }
@@ -295,7 +295,7 @@
     flex-wrap: wrap;
     gap: 0.35rem;
     padding: 0.45rem 0.6rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--white-06);
     flex-shrink: 0;
   }
   .otd-chip {
@@ -309,11 +309,11 @@
   }
   .otd-chip-link {
     color: var(--algo-sky);
-    background: rgba(125, 211, 252, 0.12);
+    background: var(--algo-sky-bg);
     border-color: rgba(125, 211, 252, 0.4);
     cursor: pointer;
   }
-  .otd-chip-link:hover { background: rgba(125, 211, 252, 0.22); }
+  .otd-chip-link:hover { background: var(--algo-sky-bg-strong); }
   .otd-chip-basket {
     color: var(--algo-ai);
     background: rgba(167, 139, 250, 0.12);
@@ -327,7 +327,7 @@
     overflow-y: auto;
     padding: 0.5rem;
     scrollbar-width: thin;
-    scrollbar-color: rgba(251, 191, 36, 0.35) transparent;
+    scrollbar-color: var(--algo-amber-35) transparent;
   }
 
   .otd-empty {
@@ -340,8 +340,8 @@
 
   /* Per-order section */
   .otd-section {
-    background: linear-gradient(180deg, #1a2540 0%, #152033 100%);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: linear-gradient(180deg, #1a2540 0%, var(--card-stop-base) 100%);
+    border: 1px solid var(--white-08);
     border-radius: 5px;
     margin-bottom: 0.5rem;
     overflow: hidden;
@@ -357,8 +357,8 @@
     align-items: center;
     gap: 0.4rem;
     padding: 0.4rem 0.6rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    background: rgba(255, 255, 255, 0.03);
+    border-bottom: 1px solid var(--white-06);
+    background: var(--white-03);
   }
   .otd-symbol {
     font-family: var(--font-numeric);
@@ -444,13 +444,13 @@
      SIM/REPLAY green (sandbox/safe), PAPER sky, SHADOW orange, LIVE red —
      LIVE is the only mode that moves real money; it was previously green
      here, the exact footgun the navbar's own comment calls out. */
-  .otd-mode-sim     { color: var(--c-long); background: rgba(74,222,128,0.15);  border-color: var(--c-long); }
-  .otd-mode-replay  { color: var(--c-long); background: rgba(74,222,128,0.15);  border-color: var(--c-long); }
+  .otd-mode-sim     { color: var(--c-long); background: var(--algo-green-15);  border-color: var(--c-long); }
+  .otd-mode-replay  { color: var(--c-long); background: var(--algo-green-15);  border-color: var(--c-long); }
   .otd-mode-paper   { color: var(--algo-sky); background: var(--algo-sky-bg);  border-color: var(--algo-sky-border); }
   .otd-mode-shadow  { color: var(--algo-orange); background: rgba(251,146,60,0.15);  border-color: var(--algo-orange); }
-  .otd-mode-live    { color: var(--c-short); background: rgba(248,113,113,0.15);  border-color: var(--c-short); }
+  .otd-mode-live    { color: var(--c-short); background: var(--algo-red-15);  border-color: var(--c-short); }
   /* DRAFT — never placed, no broker round-trip. Dashed + muted, distinct
      from otd-mode-unknown's solid slate so the two don't read the same. */
-  .otd-mode-draft   { color: var(--algo-muted); background: rgba(126,151,184,0.10); border-color: rgba(126,151,184,0.45); border-style: dashed; }
+  .otd-mode-draft   { color: var(--algo-muted); background: var(--slate-10); border-color: rgba(126,151,184,0.45); border-style: dashed; }
   .otd-mode-unknown { color: var(--algo-dim); background: rgba(148,163,184,0.15); border-color: var(--algo-dim); }
 </style>

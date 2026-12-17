@@ -195,8 +195,8 @@
     gap: 0.4rem;
     min-height: 1.55rem;
     padding: 0.25rem 0.5rem 0.25rem 0.4rem;
-    background-image: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    background-color: #1d2a44;
+    background-image: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    background-color: var(--card-stop-mid);
     border: 1px solid rgba(251,191,36,0.25);
     border-radius: 3px;
     color: var(--algo-slate);
@@ -220,7 +220,7 @@
     margin: 0;
     background: transparent;
     border: none;
-    color: rgba(251,191,36,0.7);
+    color: var(--algo-amber-70);
     font-size: var(--fs-xl);
     line-height: 1;
     cursor: pointer;
@@ -257,10 +257,10 @@
     margin: 0;
     padding: 0.2rem 0;
     list-style: none;
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1.5px solid rgba(251,191,36,0.35);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1.5px solid var(--algo-amber-35);
     border-radius: 4px;
-    box-shadow: 0 10px 28px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06);
+    box-shadow: 0 10px 28px var(--black-55), inset 0 1px 0 var(--white-06);
     max-height: 14rem;
     overflow-y: auto;
     font-size: var(--fs-sm);
@@ -277,7 +277,7 @@
     border-left: 2px solid transparent;
   }
   .rbq-multi-option:hover {
-    background: rgba(251,191,36,0.15);
+    background: var(--algo-amber-15);
     color: var(--c-action);
     border-left-color: var(--c-action);
   }

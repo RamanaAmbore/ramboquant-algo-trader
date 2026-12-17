@@ -191,11 +191,11 @@
   .tour-progress {
     position: absolute; left: 0; right: 0; top: 0;
     height: 3px;
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
   }
   .tour-progress-bar {
     height: 100%;
-    background: linear-gradient(90deg, #fbbf24 0%, #fcd34d 100%);
+    background: linear-gradient(90deg, var(--algo-amber) 0%, #fcd34d 100%);
     width: 0%;
     animation: tour-fill var(--ms) linear forwards;
   }
@@ -217,7 +217,7 @@
     width: 1.4rem; height: 1.4rem;
     display: inline-flex; align-items: center; justify-content: center;
     background: var(--close-btn-danger-bg);
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid var(--algo-red-35);
     border-radius: 3px;
     color: var(--c-short); font-size: var(--fs-xl); cursor: pointer; line-height: 1;
     transition: background 0.1s;
@@ -283,11 +283,11 @@
   .tour-controls {
     display: flex; gap: 0.4rem; flex-wrap: wrap;
     padding-top: 0.8rem;
-    border-top: 1px solid rgba(126, 151, 184, 0.18);
+    border-top: 1px solid var(--slate-18);
   }
   .tour-ctrl-btn {
     padding: 0.3rem 0.65rem;
-    background: rgba(126, 151, 184, 0.10);
+    background: var(--slate-10);
     border: 1px solid rgba(126, 151, 184, 0.35);
     border-radius: 3px;
     color: var(--algo-slate);
@@ -299,7 +299,7 @@
     font-family: inherit;
   }
   .tour-ctrl-btn:hover:not(:disabled) {
-    background: rgba(126, 151, 184, 0.22);
+    background: var(--algo-muted-bg-strong);
     color: var(--algo-amber);
     border-color: var(--algo-amber-border-soft);
   }
@@ -313,7 +313,7 @@
   }
   .tour-ctrl-next:hover:not(:disabled) {
     background: var(--algo-amber-bg-strong);
-    border-color: rgba(251, 191, 36, 0.85);
+    border-color: var(--algo-amber-85);
     color: var(--algo-amber-text);
   }
 

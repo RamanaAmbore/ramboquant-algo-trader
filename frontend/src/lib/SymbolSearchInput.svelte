@@ -304,8 +304,8 @@
   }
 
   .ssi-input {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: var(--white-04);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     padding: 0.18rem 0.45rem;
     color: var(--c-action);
@@ -322,7 +322,7 @@
     background: rgba(251, 191, 36, 0.06);
   }
   .ssi-input::placeholder {
-    color: rgba(251, 191, 36, 0.40);
+    color: var(--algo-amber-40);
     font-weight: 600;
     text-transform: none;
   }
@@ -337,9 +337,9 @@
     max-height: 18rem;
     overflow-y: auto;
     background: #1b2540;
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    border: 1px solid var(--algo-amber-35);
     border-radius: 4px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 4px 16px var(--black-55);
     display: flex;
     flex-direction: column;
   }
@@ -391,7 +391,7 @@
      search combobox used before. Text colour on hover is left at the
      stronger amber too, matching the reference exactly. */
   .ssi-row:hover {
-    background: rgba(251, 191, 36, 0.15);
+    background: var(--algo-amber-15);
     color: var(--c-action);
     border-left-color: var(--c-action);
   }
@@ -404,7 +404,7 @@
      this class — they have no persistent "selected" state, only the
      transient hover above. */
   .ssi-row-active {
-    background: rgba(251, 191, 36, 0.12);
+    background: var(--algo-amber-12);
     border-left-color: rgba(251, 191, 36, 0.65);
   }
   .ssi-row-active::before {

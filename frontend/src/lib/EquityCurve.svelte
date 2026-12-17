@@ -283,10 +283,10 @@
       <defs>
         <linearGradient id="eq-grad-up" x1="0" y1="0" x2="0" y2={height}
                         gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#4ade80" />
-          <stop offset={`${(yOf(0) / height) * 100}%`} stop-color="#4ade80" />
-          <stop offset={`${(yOf(0) / height) * 100}%`} stop-color="#f87171" />
-          <stop offset="100%" stop-color="#f87171" />
+          <stop offset="0%" stop-color="var(--algo-green)" />
+          <stop offset={`${(yOf(0) / height) * 100}%`} stop-color="var(--algo-green)" />
+          <stop offset={`${(yOf(0) / height) * 100}%`} stop-color="var(--algo-red)" />
+          <stop offset="100%" stop-color="var(--algo-red)" />
         </linearGradient>
       </defs>
 
@@ -312,7 +312,7 @@
 
       <!-- Line -->
       <path d={linePath} fill="none"
-            stroke="#fbbf24" stroke-width="1.8"
+            stroke="var(--algo-amber)" stroke-width="1.8"
             stroke-linejoin="round" stroke-linecap="round"
             class="data-path"/>
 
@@ -339,7 +339,7 @@
         {@const _stMs = Date.parse(scrubbedTs)}
         {#if Number.isFinite(_stMs) && xDomain}
           <line x1={xOf(_stMs)} x2={xOf(_stMs)} y1={PAD_T} y2={height - PAD_B}
-                stroke="rgba(251,191,36,0.7)" stroke-width="1.25"
+                stroke="var(--algo-amber-70)" stroke-width="1.25"
                 stroke-dasharray="4 3" />
         {/if}
       {/if}

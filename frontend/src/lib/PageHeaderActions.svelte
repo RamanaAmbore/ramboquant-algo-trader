@@ -396,7 +396,7 @@
        The per-button accent colour lives on the border + icon stroke
        so the buttons read as a quiet trio rather than three saturated
        pills competing with the page-title chip. */
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--white-03);
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
   .pha-btn:disabled {
@@ -411,7 +411,7 @@
   /* ── Order button — muted amber ──────────────────────────────── */
   .pha-order {
     position: relative; /* hosts the .pha-chase-dot indicator below */
-    border: 1px solid rgba(251, 191, 36, 0.40);
+    border: 1px solid var(--algo-amber-40);
     color: var(--c-action);
   }
   .pha-order:hover:not(:disabled) {
@@ -433,7 +433,7 @@
     height: 7px;
     border-radius: 50%;
     background: var(--c-action);
-    box-shadow: 0 0 0 1.5px #0d1829;
+    box-shadow: 0 0 0 1.5px var(--algo-bg-elev2);
     animation: pha-chase-pulse 2s ease-in-out infinite;
   }
   @keyframes pha-chase-pulse {
@@ -452,7 +452,7 @@
   .pha-chart:hover:not(:disabled) {
     background: var(--c-info-14);
     border-color: rgba(103, 232, 249, 0.65);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
 
   /* ── Log / Activity button — muted orange ────────────────────
@@ -463,7 +463,7 @@
      Chart, orange Activity) stay visually separable. */
   .pha-log {
     border: 1px solid rgba(251, 146, 60, 0.45);
-    color: #fb923c;
+    color: var(--algo-orange);
   }
   .pha-log:hover:not(:disabled) {
     background: rgba(251, 146, 60, 0.14);

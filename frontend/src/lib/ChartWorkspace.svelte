@@ -2124,14 +2124,14 @@
         {#if _showVol}
           {#each _volBars as v}
             <rect x={v.x} y={v.y} width={v.w} height={v.h}
-                  fill={v.up ? 'rgba(74,222,128,0.30)' : 'rgba(248,113,113,0.30)'}/>
+                  fill={v.up ? 'var(--algo-green-border-soft)' : 'var(--algo-red-border-soft)'}/>
           {/each}
         {/if}
 
         <!-- Spot overlay (derivatives) — sky dashed line -->
         {#if _spotOverlayPath}
           <path d={_spotOverlayPath} fill="none"
-                stroke="#7dd3fc" stroke-width="1.2" stroke-dasharray="4 3" stroke-opacity="0.65"
+                stroke="var(--c-sky)" stroke-width="1.2" stroke-dasharray="4 3" stroke-opacity="0.65"
                 class="data-path"/>
         {/if}
 
@@ -2143,15 +2143,15 @@
           <path class="overlay-bb overlay-bb-fill data-path" d={_bbPaths.fill} fill="rgba(125,211,252,0.06)" stroke="none"/>
         {/if}
         {#if _overlays.includes('bb') && _bbPaths.upper}
-          <path class="overlay-bb overlay-bb-upper data-path" d={_bbPaths.upper} fill="none" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="3 2"/>
-          <path class="overlay-bb overlay-bb-lower data-path" d={_bbPaths.lower} fill="none" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="3 2"/>
-          <path class="overlay-bb overlay-bb-mid data-path"   d={_bbPaths.mid}   fill="none" stroke="#7dd3fc" stroke-width="1"/>
+          <path class="overlay-bb overlay-bb-upper data-path" d={_bbPaths.upper} fill="none" stroke="var(--c-sky)" stroke-width="1" stroke-dasharray="3 2"/>
+          <path class="overlay-bb overlay-bb-lower data-path" d={_bbPaths.lower} fill="none" stroke="var(--c-sky)" stroke-width="1" stroke-dasharray="3 2"/>
+          <path class="overlay-bb overlay-bb-mid data-path"   d={_bbPaths.mid}   fill="none" stroke="var(--c-sky)" stroke-width="1"/>
         {/if}
 
         <!-- Price layer — line / area / candle / plot -->
         {#if _chartType === 'area'}
-          <path d={_areaPath} fill="rgba(251,191,36,0.14)" stroke="none" class="data-path"/>
-          <path d={_linePath} fill="none" stroke="#fbbf24" stroke-width="1.8"
+          <path d={_areaPath} fill="var(--algo-amber-bg)" stroke="none" class="data-path"/>
+          <path d={_linePath} fill="none" stroke="var(--algo-amber)" stroke-width="1.8"
                 stroke-linejoin="round" stroke-linecap="round" class="data-path"/>
         {:else if _chartType === 'candle'}
           {#each _candles as c}
@@ -2162,10 +2162,10 @@
           {/each}
         {:else if _chartType === 'plot'}
           {#each _plotPoints as p}
-            <circle cx={p.x} cy={p.y} r="1.8" fill="#fbbf24"/>
+            <circle cx={p.x} cy={p.y} r="1.8" fill="var(--algo-amber)"/>
           {/each}
         {:else}
-          <path d={_linePath} fill="none" stroke="#fbbf24" stroke-width="1.8"
+          <path d={_linePath} fill="none" stroke="var(--algo-amber)" stroke-width="1.8"
                 stroke-linejoin="round" stroke-linecap="round" class="data-path"/>
         {/if}
 
@@ -2176,27 +2176,27 @@
              content for a tick if the path-builder depends on bar data
              that hasn't changed. -->
         {#if _overlays.includes('sma20') && _sma20Path}
-          <path class="overlay-sma overlay-sma20 data-path" d={_sma20Path} fill="none" stroke="#7dd3fc" stroke-width="1.4"
+          <path class="overlay-sma overlay-sma20 data-path" d={_sma20Path} fill="none" stroke="var(--c-sky)" stroke-width="1.4"
                 stroke-dasharray="4 3" stroke-linejoin="round" stroke-linecap="round"/>
         {/if}
         {#if _overlays.includes('sma50') && _sma50Path}
-          <path class="overlay-sma overlay-sma50 data-path" d={_sma50Path} fill="none" stroke="#c084fc" stroke-width="1.4"
+          <path class="overlay-sma overlay-sma50 data-path" d={_sma50Path} fill="none" stroke="var(--algo-violet)" stroke-width="1.4"
                 stroke-dasharray="6 3" stroke-linejoin="round" stroke-linecap="round"/>
         {/if}
 
         <!-- EMA overlays — same gating pattern as SMA -->
         {#if _overlays.includes('ema20') && _ema20Path}
-          <path class="overlay-ema overlay-ema20 data-path" d={_ema20Path} fill="none" stroke="#4ade80" stroke-width="1"
+          <path class="overlay-ema overlay-ema20 data-path" d={_ema20Path} fill="none" stroke="var(--algo-green)" stroke-width="1"
                 stroke-dasharray="4 3" stroke-linejoin="round" stroke-linecap="round"/>
         {/if}
         {#if _overlays.includes('ema50') && _ema50Path}
-          <path class="overlay-ema overlay-ema50 data-path" d={_ema50Path} fill="none" stroke="#fb923c" stroke-width="1"
+          <path class="overlay-ema overlay-ema50 data-path" d={_ema50Path} fill="none" stroke="var(--algo-orange)" stroke-width="1"
                 stroke-dasharray="6 3" stroke-linejoin="round" stroke-linecap="round"/>
         {/if}
 
         <!-- VWAP overlay — solid cyan line on the price panel -->
         {#if _overlays.includes('vwap') && _vwapPath}
-          <path class="overlay-vwap data-path" d={_vwapPath} fill="none" stroke="#7dd3fc"
+          <path class="overlay-vwap data-path" d={_vwapPath} fill="none" stroke="var(--c-sky)"
                 stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
         {/if}
 
@@ -2209,7 +2209,7 @@
           {@const rsiYOf = (/** @type {number} */ val) => rsiTop + ((100 - val) / 100) * (RSI_H - 6)}
           <!-- Background tint -->
           <rect x={CPAD_L} y={rsiTop} width={_chartW - CPAD_L - CPAD_R} height={RSI_H}
-                fill="rgba(255,255,255,0.02)" stroke="rgba(255,255,255,0.06)" stroke-width="0.5"/>
+                fill="rgba(255,255,255,0.02)" stroke="var(--white-06)" stroke-width="0.5"/>
           <!-- Overbought / oversold / mid threshold lines -->
           <line x1={CPAD_L} x2={_chartW - CPAD_R} y1={rsiYOf(70)} y2={rsiYOf(70)}
                 stroke="rgba(248,113,113,0.5)" stroke-width="1" stroke-dasharray="3 3"/>
@@ -2231,11 +2231,11 @@
               const y = rsiYOf(pt.rsi);
               return acc + (idx === 0 ? `M${x.toFixed(2)},${y.toFixed(2)}` : ` L${x.toFixed(2)},${y.toFixed(2)}`);
             }, '')}
-            <path class="overlay-rsi data-path" d={rsiPath} fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-linecap="round"/>
+            <path class="overlay-rsi data-path" d={rsiPath} fill="none" stroke="var(--algo-amber)" stroke-width="1.5" stroke-linecap="round"/>
           {/each}
           <!-- RSI label -->
           <text x={_chartW - CPAD_R - 4} y={rsiTop + 12}
-                text-anchor="end" fill="#fbbf24" font-size="10" font-weight="700" font-family="monospace">
+                text-anchor="end" fill="var(--algo-amber)" font-size="10" font-weight="700" font-family="monospace">
             RSI 14
           </text>
         {/if}
@@ -2255,7 +2255,7 @@
           {@const macdZero = macdTop + (macdPanelH - 6) / 2}
           <!-- Background tint -->
           <rect x={CPAD_L} y={macdTop} width={_chartW - CPAD_L - CPAD_R} height={macdPanelH}
-                fill="rgba(255,255,255,0.02)" stroke="rgba(255,255,255,0.06)" stroke-width="0.5"/>
+                fill="rgba(255,255,255,0.02)" stroke="var(--white-06)" stroke-width="0.5"/>
           <!-- Zero line -->
           <line x1={CPAD_L} x2={_chartW - CPAD_R} y1={macdZero} y2={macdZero}
                 stroke="color-mix(in srgb, var(--algo-slate) 25%, transparent)" stroke-width="1" stroke-dasharray="2 4"/>
@@ -2268,7 +2268,7 @@
                 {@const yH = macdYOf(pt.histogram)}
                 {@const barUp = pt.histogram >= 0}
                 <line x1={x} x2={x} y1={Math.min(yH, macdZero)} y2={Math.max(yH, macdZero)}
-                      stroke={barUp ? 'rgba(74,222,128,0.55)' : 'rgba(248,113,113,0.55)'}
+                      stroke={barUp ? 'var(--algo-green-border)' : 'var(--algo-red-border)'}
                       stroke-width="2" stroke-linecap="round"/>
               {/if}
             {/if}
@@ -2282,7 +2282,7 @@
             const y = macdYOf(pt.macd);
             return acc + (acc === '' ? `M${x.toFixed(2)},${y.toFixed(2)}` : ` L${x.toFixed(2)},${y.toFixed(2)}`);
           }, '')}
-          <path class="overlay-macd data-path" d={macdLinePath} fill="none" stroke="#fbbf24"
+          <path class="overlay-macd data-path" d={macdLinePath} fill="none" stroke="var(--algo-amber)"
                 stroke-width="1.4" stroke-linecap="round"/>
           <!-- Signal line -->
           {@const macdSignalPath = _macdSeries.reduce((acc, pt) => {
@@ -2293,11 +2293,11 @@
             const y = macdYOf(pt.signal);
             return acc + (acc === '' ? `M${x.toFixed(2)},${y.toFixed(2)}` : ` L${x.toFixed(2)},${y.toFixed(2)}`);
           }, '')}
-          <path class="overlay-macd data-path" d={macdSignalPath} fill="none" stroke="#f87171"
+          <path class="overlay-macd data-path" d={macdSignalPath} fill="none" stroke="var(--algo-red)"
                 stroke-width="1" stroke-dasharray="3 2" stroke-linecap="round"/>
           <!-- MACD label -->
           <text x={_chartW - CPAD_R - 4} y={macdTop + 12}
-                text-anchor="end" fill="#fbbf24" font-size="10" font-weight="700" font-family="monospace">
+                text-anchor="end" fill="var(--algo-amber)" font-size="10" font-weight="700" font-family="monospace">
             MACD
           </text>
         {/if}
@@ -2312,20 +2312,20 @@
             {#if sig.type === 'buy'}
               <!-- Up-pointing triangle anchored at (x, y) with tip up -->
               <polygon points="{sig.x},{sig.y} {sig.x - 5},{sig.y + 8} {sig.x + 5},{sig.y + 8}"
-                       fill="#4ade80" stroke="#0a0a0a" stroke-width="0.5"/>
+                       fill="var(--algo-green)" stroke="#0a0a0a" stroke-width="0.5"/>
               <text x={sig.x} y={sig.y + 19}
                     text-anchor="middle"
                     font-size="9" font-weight="700"
-                    fill="#4ade80" font-family="monospace"
+                    fill="var(--algo-green)" font-family="monospace"
                     class="signal-tag">{sig.tag}</text>
             {:else}
               <!-- Down-pointing triangle anchored at (x, y) with tip down -->
               <polygon points="{sig.x},{sig.y} {sig.x - 5},{sig.y - 8} {sig.x + 5},{sig.y - 8}"
-                       fill="#f87171" stroke="#0a0a0a" stroke-width="0.5"/>
+                       fill="var(--algo-red)" stroke="#0a0a0a" stroke-width="0.5"/>
               <text x={sig.x} y={sig.y - 11}
                     text-anchor="middle"
                     font-size="9" font-weight="700"
-                    fill="#f87171" font-family="monospace"
+                    fill="var(--algo-red)" font-family="monospace"
                     class="signal-tag">{sig.tag}</text>
             {/if}
           </g>
@@ -2426,7 +2426,7 @@
                   class="cw-yaxis-label"
                   text-anchor="end" dominant-baseline="middle"
                   transform="rotate(-45 {P2L - 3} {yt.y})"
-                  fill="#7e97b8" font-size="11" font-family="monospace">
+                  fill="var(--algo-muted)" font-size="11" font-family="monospace">
               {priceFmt(yt.v)}
             </text>
           {/each}
@@ -2573,9 +2573,9 @@
        to the plain canonical card surface every other generic card
        uses. */
     background: var(--card-bg-gradient);
-    border: 1.5px solid rgba(255, 255, 255, 0.10);
+    border: 1.5px solid var(--white-10);
     border-radius: 6px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--white-08);
     /* overflow: visible so the Overlays MultiSelect dropdown panel
        (position:absolute) is not clipped by the rounded card edge.
        The chart container below has its own `overflow: hidden` so the
@@ -2610,7 +2610,7 @@
     flex-direction: column;
     flex-shrink: 0;
     background: var(--ch-bg, linear-gradient(180deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0) 100%));
-    border-bottom: 1px solid var(--card-divider, rgba(126,151,184,0.40));
+    border-bottom: 1px solid var(--card-divider, var(--slate-40));
   }
   @media (min-width: 640px) {
     .cw-header {
@@ -2618,7 +2618,7 @@
       flex-wrap: nowrap;
       align-items: center;
     }
-    .cw-header .cw-picker  { flex-shrink: 0; border-bottom: none; border-right: 1px solid rgba(255,255,255,0.06); }
+    .cw-header .cw-picker  { flex-shrink: 0; border-bottom: none; border-right: 1px solid var(--white-06); }
     .cw-header .cw-controls { flex: 1 1 0; min-width: 0; border-bottom: none; }
   }
 
@@ -2631,7 +2631,7 @@
        tight against the controls row below — operator: "reduce the
        wasted vertical gap between button and chart minimal". */
     padding: 0.35rem 0.75rem 0.2rem;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
+    border-bottom: 1px solid var(--white-06);
     flex-wrap: wrap;
     flex-shrink: 0;
   }
@@ -2648,7 +2648,7 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.2rem 0.75rem 0.15rem;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
+    border-bottom: 1px solid var(--white-06);
     flex-wrap: wrap;
     flex-shrink: 0;
   }
@@ -2668,8 +2668,8 @@
   /* ── Range pill group ────────────────────────────────────── */
   .cw-range-group {
     display: inline-flex;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--white-04);
+    border: 1px solid var(--white-08);
     border-radius: 3px;
     overflow: hidden;
     flex-shrink: 0;
@@ -2687,7 +2687,7 @@
     padding: 0 0.55rem;
     background: transparent;
     border: 0;
-    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    border-right: 1px solid var(--white-06);
     color: var(--algo-muted);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
@@ -2715,7 +2715,7 @@
      don't". Cyan is now reserved for the ACTIVE state only, same
      convention `.cw-range-btn.active` already follows. */
   .cw-intraday-btn {
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--white-08);
     border-radius: 3px;
     flex-shrink: 0;
   }
@@ -2728,7 +2728,7 @@
      Active state surfaces buy/sell markers on the chart. Same
      2026-11-03 resting-border normalization as .cw-intraday-btn above. */
   .cw-signals-btn {
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--white-08);
     border-radius: 3px;
     flex-shrink: 0;
   }
@@ -2854,8 +2854,8 @@
     letter-spacing: 0.04em;
     padding: 0 0.55rem;
     border-radius: 3px;
-    border: 1px solid rgba(251,191,36,0.50);
-    background: rgba(251,191,36,0.12);
+    border: 1px solid var(--algo-amber-50);
+    background: var(--algo-amber-12);
     color: var(--c-action);
     cursor: pointer;
     margin-left: auto;
@@ -2918,7 +2918,7 @@
   .cw-fetch-spinner {
     width: 1.4rem;
     height: 1.4rem;
-    border: 2px solid rgba(251, 191, 36, 0.18);
+    border: 2px solid var(--algo-amber-bg-hover);
     border-top-color: var(--c-action);
     border-radius: 50%;
     animation: cw-fetch-spin 0.9s linear infinite;
@@ -3025,7 +3025,7 @@
   }
   .cw-mode-live  { color: var(--c-long); }
   .cw-mode-sim   { color: var(--c-action); }
-  .cw-mode-paper { color: #7dd3fc; }
+  .cw-mode-paper { color: var(--c-sky); }
   .cw-intraday-source {
     font-weight: 700;
     font-size: var(--fs-2xs);
@@ -3048,13 +3048,13 @@
     align-items: center;
     gap: 0.6rem;
     padding: 0.3rem 0.75rem;
-    border-top: 1px solid rgba(255,255,255,0.06);
+    border-top: 1px solid var(--white-06);
     font-family: monospace;
     font-size: var(--fs-sm);
     flex-wrap: wrap;
     flex-shrink: 0;
   }
-  .cw-info-sym   { color: #7dd3fc; font-weight: 700; }
+  .cw-info-sym   { color: var(--c-sky); font-weight: 700; }
   .cw-info-close { color: var(--algo-slate); font-variant-numeric: tabular-nums; }
   .cw-info-pct   { font-variant-numeric: tabular-nums; font-weight: 700; }
   .cw-pos { color: var(--c-long); }
@@ -3074,7 +3074,7 @@
     display: inline-block;
     width: 14px;
     height: 0;
-    border-top: 1px dashed #7dd3fc;
+    border-top: 1px dashed var(--c-sky);
     opacity: 0.7;
     vertical-align: middle;
     margin-right: 2px;
@@ -3088,7 +3088,7 @@
        vertical chrome between the controls row and the chart SVG. */
     padding: 0.1rem 0.75rem;
     flex-shrink: 0;
-    border-bottom: 1px solid rgba(255,255,255,0.04);
+    border-bottom: 1px solid var(--white-04);
   }
   .cw-fm-chip {
     display: inline-flex;
@@ -3123,7 +3123,7 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.4rem 0.75rem;
-    border-top: 1px solid rgba(255,255,255,0.06);
+    border-top: 1px solid var(--white-06);
     background: rgba(0,0,0,0.12);
     flex-wrap: wrap;
     flex-shrink: 0;
@@ -3145,7 +3145,7 @@
   .cw-greek-item-sep {
     margin-left: 0.5rem;
     padding-left: 0.5rem;
-    border-left: 1px solid rgba(255,255,255,0.10);
+    border-left: 1px solid var(--white-10);
   }
   .cw-gk-label {
     font-family: monospace;
@@ -3160,7 +3160,7 @@
     color: var(--algo-slate);
   }
   .cw-gk-amber { color: var(--c-action); }
-  .cw-gk-sky   { color: #7dd3fc; }
+  .cw-gk-sky   { color: var(--c-sky); }
 
   @media (max-width: 600px) {
     .cw-picker        { gap: 0.35rem; padding: 0.4rem 0.5rem; }

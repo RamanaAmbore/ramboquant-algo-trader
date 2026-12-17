@@ -825,8 +825,8 @@
     align-items: center;
     padding: 0 0.4rem;
     border-radius: 8px;
-    background: rgba(248, 113, 113, 0.18);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: var(--algo-red-18);
+    border: 1px solid var(--algo-red-45);
     color: var(--c-short);
     font-size: var(--fs-xs);
     font-weight: 800;
@@ -951,7 +951,7 @@
   }
   .cc-chip-o {
     background: rgba(251,113,133,0.18);
-    color: #fb7185;
+    color: var(--algo-rose);
     border: 1px solid rgba(251,113,133,0.4);
     font-size: var(--fs-md);
     padding: 0 0.3rem;
@@ -966,7 +966,7 @@
     letter-spacing: 0.05em;
     font-weight: 700;
     padding-bottom: 0.18rem;
-    border-bottom-color: rgba(255, 255, 255, 0.12);
+    border-bottom-color: var(--white-12);
   }
   .cc-row:last-child { border-bottom: none; }
   .cc-col { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1065,7 +1065,7 @@
     background: rgba(251, 191, 36, 0.04);
   }
   .cc-row-draft:hover {
-    background: rgba(251, 191, 36, 0.10);
+    background: var(--algo-amber-10);
   }
   /* "D" chip — amber, same pill shape as algo-status-pill */
   .cc-draft-chip {
@@ -1076,8 +1076,8 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    border: 1px solid rgba(251, 191, 36, 0.50);
-    background: rgba(251, 191, 36, 0.14);
+    border: 1px solid var(--algo-amber-50);
+    background: var(--algo-amber-bg);
     color: var(--c-action);
     white-space: nowrap;
   }
@@ -1091,7 +1091,7 @@
      same muted tone as the real-row account column, kept compact. */
   .cc-draft-acct-text {
     font-size: var(--fs-md);
-    color: var(--c-muted, #94a3b8);
+    color: var(--c-muted, var(--algo-dim));
     font-variant-numeric: tabular-nums;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1123,23 +1123,23 @@
   /* Visual separator between real chases and draft rows */
   .cc-draft-divider {
     height: 1px;
-    background: rgba(251, 191, 36, 0.20);
+    background: var(--algo-amber-20);
     margin: 0.25rem 0;
   }
   /* × remove button for drafts — amber palette, smaller than Kill */
   .cc-draft-remove {
     padding: 0.18rem 0.45rem;
     border-radius: 3px;
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    border: 1px solid var(--algo-amber-45);
     background: transparent;
-    color: rgba(251, 191, 36, 0.85);
+    color: var(--algo-amber-85);
     font-size: var(--fs-sm);
     font-weight: 700;
     cursor: pointer;
     line-height: 1;
   }
   .cc-draft-remove:hover {
-    background: rgba(251, 191, 36, 0.12);
+    background: var(--algo-amber-12);
     color: var(--c-action);
     border-color: rgba(251, 191, 36, 0.75);
   }
@@ -1151,7 +1151,7 @@
     background: rgba(125, 211, 252, 0.04);
   }
   .cc-pending-row:hover {
-    background: rgba(125, 211, 252, 0.10);
+    background: var(--algo-sky-10);
   }
   /* Status chip: OPEN and PENDING both amber (2026-10 P1 audit fix —
      see the template comment above for the "why", was green for OPEN). */
@@ -1166,8 +1166,8 @@
     white-space: nowrap;
   }
   .cc-pending-chip-pending {
-    border: 1px solid rgba(251, 191, 36, 0.50);
-    background: rgba(251, 191, 36, 0.12);
+    border: 1px solid var(--algo-amber-50);
+    background: var(--algo-amber-12);
     color: var(--c-action);
   }
   .cc-pending-acct {

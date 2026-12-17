@@ -672,7 +672,7 @@
   .nav-big {
     font-size: var(--fs-2xl); /* 1.55rem — above --fs-xl scale; token added to app.css */
     font-weight: 700;
-    color: var(--card-cell-text, #0c1830);
+    color: var(--card-cell-text, var(--navy-ink));
     line-height: 1.1;
     font-variant-numeric: tabular-nums;
   }

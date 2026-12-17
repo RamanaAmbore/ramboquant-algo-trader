@@ -36,8 +36,8 @@ test.describe('Stale-code: basket pill stepper has real button chrome', () => {
     const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
     const rule = src.match(/\.oes-basket-pill-step\s*\{[^}]*\}/)?.[0] ?? '';
     expect(rule).not.toContain('background: transparent');
-    expect(rule).toMatch(/background:\s*rgba\(251,\s*191,\s*36,/);
-    expect(rule).toMatch(/border:\s*1px solid rgba\(251,\s*191,\s*36,/);
+    expect(rule).toMatch(/background:\s*(?:rgba\(251,\s*191,\s*36,|var\(--algo-amber-)/);
+    expect(rule).toMatch(/border:\s*1px solid (?:rgba\(251,\s*191,\s*36,|var\(--algo-amber-)/);
     expect(rule).toContain('border-radius');
   });
 });
@@ -52,12 +52,12 @@ test.describe('Stale-code: chain grid has subtle column dividers', () => {
     // functionally, just expressed as box-shadow so it survives the
     // same repaint that used to drop border-bottom.
     const thRule = src.match(/\.chain-th-strike\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(thRule).toMatch(/box-shadow:[^;]*inset 1px 0 0 rgba\(255,\s*255,\s*255,\s*0\.03\)/);
-    expect(thRule).toMatch(/box-shadow:[^;]*inset -1px 0 0 rgba\(255,\s*255,\s*255,\s*0\.03\)/);
+    expect(thRule).toMatch(/box-shadow:[^;]*inset 1px 0 0 (?:rgba\(255,\s*255,\s*255,\s*0\.03\)|var\(--white-03\))/);
+    expect(thRule).toMatch(/box-shadow:[^;]*inset -1px 0 0 (?:rgba\(255,\s*255,\s*255,\s*0\.03\)|var\(--white-03\))/);
 
     const tdRule = src.match(/\.chain-row\s*>\s*td\.chain-td-strike\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(tdRule).toMatch(/border-left:\s*1px solid rgba\(255,\s*255,\s*255,\s*0\.03\)/);
-    expect(tdRule).toMatch(/border-right:\s*1px solid rgba\(255,\s*255,\s*255,\s*0\.03\)/);
+    expect(tdRule).toMatch(/border-left:\s*1px solid (?:rgba\(255,\s*255,\s*255,\s*0\.03\)|var\(--white-03\))/);
+    expect(tdRule).toMatch(/border-right:\s*1px solid (?:rgba\(255,\s*255,\s*255,\s*0\.03\)|var\(--white-03\))/);
   });
 
   test('Row dividers remain subtle (halved again 2026-09-29, "very very subtle" pass)', () => {

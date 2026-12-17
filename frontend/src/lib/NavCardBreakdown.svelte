@@ -235,7 +235,7 @@
     display: flex;
     flex-direction: column;
     background: var(--card-bg-gradient);
-    border: 1px solid rgba(251, 191, 36, 0.55);
+    border: 1px solid var(--algo-amber-border);
     border-radius: 6px;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
     outline: var(--modal-frame-ring);
@@ -265,18 +265,18 @@
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
-    background: var(--algo-cyan-bg, rgba(34,211,238,0.08));
-    border: 1px solid var(--algo-cyan-border, rgba(34,211,238,0.30));
+    background: var(--algo-cyan-bg, var(--algo-cyan-bg-soft));
+    border: 1px solid var(--algo-cyan-border, var(--algo-cyan-border-soft));
     border-radius: 3px;
-    color: var(--c-info, #22d3ee);
+    color: var(--c-info, var(--algo-cyan));
     cursor: pointer;
     flex-shrink: 0;
     padding: 0;
     transition: background 0.08s, border-color 0.08s;
   }
   .ncb-icon-btn:hover {
-    background: rgba(34,211,238,0.14);
-    border-color: rgba(34,211,238,0.65);
+    background: var(--algo-cyan-bg);
+    border-color: var(--algo-cyan-65);
   }
   .ncb-close {
     display: inline-flex;
@@ -322,7 +322,7 @@
     letter-spacing: 0.04em;
     padding: 0.35rem 0.5rem;
     background: var(--card-bg-gradient);
-    border-top: 1px solid rgba(126,151,184,0.10);
+    border-top: 1px solid var(--slate-10);
     flex-shrink: 0;
   }
   .ncb-caption span { flex: 1; }
@@ -341,8 +341,8 @@
      in scope here (see the `theme` prop's own doc-comment above for why
      the choice has to be resolved by the caller instead). */
   .ncb-panel.ncb-cream {
-    background: #fffdf8;              /* --card-surface-bg */
-    border: 1px solid #ddd8ce;         /* --card-surface-border */
+    background: var(--cream-card);              /* --card-surface-bg */
+    border: 1px solid var(--cream-line);         /* --card-surface-border */
     box-shadow: 0 8px 32px rgba(12, 24, 48, 0.18);
     outline: none;
   }
@@ -368,7 +368,7 @@
   }
   .ncb-cream .ncb-caption {
     color: #736448;                    /* --card-muted-text */
-    background: #fffdf8;               /* --card-surface-bg */
+    background: var(--cream-card);               /* --card-surface-bg */
     border-top: 1px solid #e0d9cc;      /* --card-divider */
   }
 </style>

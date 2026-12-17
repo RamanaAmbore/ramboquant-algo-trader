@@ -563,9 +563,9 @@
        before the real bucket is known, so it stays the generic
        "inactive / no signal" tone instead of tracking whichever
        `.rf-mkt-*` colour happens to be adjacent in the cascade. */
-    background: rgba(126, 151, 184, 0.14);
-    border: 1px solid rgba(126, 151, 184, 0.55);
-    color: #94a3b8;
+    background: var(--algo-muted-bg);
+    border: 1px solid var(--algo-muted-border);
+    color: var(--algo-dim);
   }
   /* Both NSE + MCX open — emerald, the "full markets active" tone. */
   .rf-mkt-both {
@@ -576,7 +576,7 @@
   .rf-mkt-both:hover:not(:disabled) {
     background: rgba(52, 211, 153, 0.26);
     border-color: rgba(52, 211, 153, 0.85);
-    color: #6ee7b7;
+    color: var(--algo-green-text);
   }
   .rf-mkt-both:focus-visible {
     outline: 2px solid rgba(52, 211, 153, 0.65);
@@ -591,7 +591,7 @@
   }
   .rf-mkt-mcx:hover:not(:disabled) {
     background: var(--c-action-22);
-    border-color: rgba(251, 191, 36, 0.85);
+    border-color: var(--algo-amber-85);
     color: #fcd34d;
   }
   .rf-mkt-mcx:focus-visible {
@@ -633,7 +633,7 @@
      mid-animation. Operator-reported root cause (reaudit Jun 2026). */
   .rf-btn.rf-spinning.rf-spinning svg {
     animation: rf-spin 0.9s linear infinite !important;
-    color: rgb(34, 211, 238); /* cyan-400 — manual Refresh */
+    color: var(--algo-cyan); /* cyan-400 — manual Refresh */
   }
   /* Post-hibernation refire — amber-400 overrides the default cyan so
      the operator can see at a glance "tab is catching up after idle"
@@ -681,11 +681,11 @@
     animation: rf-tick-pulse-b 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   }
   @keyframes rf-tick-pulse-a {
-    0%   { box-shadow: 0 0 0 0 rgba(125, 211, 252, 0.55); background-color: rgba(125, 211, 252, 0.14); }
+    0%   { box-shadow: 0 0 0 0 var(--algo-sky-border); background-color: rgba(125, 211, 252, 0.14); }
     100% { box-shadow: 0 0 8px 2px rgba(125, 211, 252, 0); background-color: transparent; }
   }
   @keyframes rf-tick-pulse-b {
-    0%   { box-shadow: 0 0 0 0 rgba(125, 211, 252, 0.55); background-color: rgba(125, 211, 252, 0.14); }
+    0%   { box-shadow: 0 0 0 0 var(--algo-sky-border); background-color: rgba(125, 211, 252, 0.14); }
     100% { box-shadow: 0 0 8px 2px rgba(125, 211, 252, 0); background-color: transparent; }
   }
   /* Poll-pulse — slow slate halo (1.5s) for background broker-data polls
@@ -771,7 +771,7 @@
     min-width: 16rem;
     max-width: min(18rem, 92vw);
     padding: 0.7rem 0.85rem 0.65rem;
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
     border-radius: 5px;
     color: var(--text-primary);
     font-size: var(--fs-md);
@@ -786,7 +786,7 @@
   }
   .rf-closed-body {
     margin-bottom: 0.6rem;
-    color: #94a3b8;
+    color: var(--algo-dim);
   }
   .rf-closed-actions {
     display: flex;
@@ -808,10 +808,10 @@
      popup (informational dismiss), not one half of a confirm/cancel pair. */
   .rf-closed-ok {
     border-color: rgba(126, 151, 184, 0.45);
-    color: #94a3b8;
+    color: var(--algo-dim);
   }
   .rf-closed-ok:hover {
-    background: rgba(126, 151, 184, 0.14);
+    background: var(--algo-muted-bg);
     color: var(--algo-slate);
   }
   /* (.rf-badge + .rf-badge-* CSS removed in audit-cleanup pass —
@@ -838,8 +838,8 @@
     font-family: var(--font-numeric);
     white-space: nowrap;
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.12);
-    border: 1px solid rgba(251, 191, 36, 0.4);
+    background: var(--algo-amber-12);
+    border: 1px solid var(--algo-amber-40);
     cursor: default;
   }
 </style>

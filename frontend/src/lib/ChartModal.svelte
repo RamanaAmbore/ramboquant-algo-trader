@@ -188,7 +188,7 @@
        navy gradient strip; the gradient itself is the prominence. */
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
     font-weight: 800;
     letter-spacing: 0.10em;
     text-transform: uppercase;
@@ -208,7 +208,7 @@
     align-items: center;
     justify-content: center;
     background: var(--close-btn-danger-bg);
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid var(--algo-red-35);
     border-radius: 3px;
     color: var(--c-short);
     font-size: var(--fs-xl);
@@ -275,18 +275,18 @@
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
-    background: var(--algo-cyan-bg, rgba(34,211,238,0.08));
-    border: 1px solid var(--algo-cyan-border, rgba(34,211,238,0.30));
+    background: var(--algo-cyan-bg, var(--algo-cyan-bg-soft));
+    border: 1px solid var(--algo-cyan-border, var(--algo-cyan-border-soft));
     border-radius: 3px;
-    color: var(--c-info, #22d3ee);
+    color: var(--c-info, var(--algo-cyan));
     cursor: pointer;
     flex-shrink: 0;
     padding: 0;
     transition: background 0.08s, border-color 0.08s;
   }
   .cm-refresh-btn:hover:not(:disabled) {
-    background: rgba(34,211,238,0.14);
-    border-color: rgba(34,211,238,0.65);
+    background: var(--algo-cyan-bg);
+    border-color: var(--algo-cyan-65);
   }
   .cm-refresh-btn:disabled { opacity: 0.45; cursor: default; }
   /* Refresh-state icon rotates while a fetch is in flight; static

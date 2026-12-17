@@ -98,9 +98,9 @@ test.describe('Part A.1 — .algo-icon-btn shared base (structural)', () => {
     expect(body).not.toMatch(/margin:\s*0;/);
     expect(body).not.toMatch(/border-radius:\s*3px/);
     // Deliberately kept local — NOT a byte-identical duplicate of the shared cyan default.
-    expect(body).toMatch(/background:\s*rgba\(126,\s*151,\s*184,\s*0\.14\)/);
-    expect(body).toMatch(/border:\s*1px solid rgba\(126,\s*151,\s*184,\s*0\.55\)/);
-    expect(body).toMatch(/color:\s*#94a3b8/);
+    expect(body).toMatch(/background:\s*(?:rgba\(126,\s*151,\s*184,\s*0\.14\)|var\(--algo-muted-bg\))/);
+    expect(body).toMatch(/border:\s*1px solid (?:rgba\(126,\s*151,\s*184,\s*0\.55\)|var\(--algo-muted-border\))/);
+    expect(body).toMatch(/color:\s*(?:#94a3b8|var\(--algo-dim\))/);
   });
 
   test('FullscreenButton: class applied, box-model deduped, margin-left:auto kept LOCAL', () => {

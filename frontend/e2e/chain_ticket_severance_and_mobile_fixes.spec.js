@@ -692,7 +692,7 @@ test.describe('Depth ladder + tab-strip divider — surface color consistency (2
     for (const sel of ['.chain-th-ce', '.chain-th-pe', '.chain-th-strike']) {
       const rule = CHAIN_TAB.match(new RegExp(`\\${sel}\\s*\\{[^}]*\\}`))?.[0] ?? '';
       expect(rule, `${sel} rule`).not.toBe('');
-      expect(rule).toMatch(/background:\s*linear-gradient\(rgba\(15,23,42,0\.65\), rgba\(15,23,42,0\.65\)\),\s*#1d2a44/);
+      expect(rule).toMatch(/background:\s*linear-gradient\(rgba\(15,23,42,0\.65\), rgba\(15,23,42,0\.65\)\),\s*(?:#1d2a44|var\(--card-stop-mid\))/);
       expect(rule).not.toMatch(/background:\s*var\(--chain-header-bg\)/);
       expect(rule).not.toMatch(/background:\s*var\(--chain-depth-bg\)/);
       expect(rule).not.toMatch(/background:\s*var\(--algo-bg-elev2/);
@@ -734,7 +734,7 @@ test.describe('Depth ladder + tab-strip divider — surface color consistency (2
   test('.oes-tabs-divider references the amber accent family, not plain white/gray', () => {
     const rule = SYMBOL_PANEL.match(/\.oes-tabs-divider\s*\{[\s\S]*?\n  \}/)?.[0] ?? '';
     expect(rule, '.oes-tabs-divider rule').not.toBe('');
-    expect(rule).toMatch(/background:\s*rgba\(251,\s*191,\s*36,\s*0\.18\)/);
+    expect(rule).toMatch(/background:\s*(?:rgba\(251,\s*191,\s*36,\s*0\.18\)|var\(--algo-amber-bg-hover\))/);
     expect(rule).not.toMatch(/background:\s*rgba\(255,\s*255,\s*255,/);
   });
 });

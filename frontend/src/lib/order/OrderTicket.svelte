@@ -843,7 +843,7 @@
 
   // Watch qty prop changes from parent (e.g. SymbolPanel picker row).
   // Only updates _lots when lotSize is known and operator hasn't manually adjusted.
-  let _lastPropQty = $state(Number(qty) || 0);
+  let _lastPropQty = $state(untrack(() => Number(qty) || 0));
   $effect(() => {
     const q = Number(qty) || 0;
     if (q === untrack(() => _lastPropQty)) return;
@@ -859,7 +859,7 @@
 
   // Watch price prop changes from parent (e.g. SymbolPanel picker row).
   // Only updates _price when operator hasn't manually set it.
-  let _lastPropPrice = $state(price ?? '');
+  let _lastPropPrice = $state(untrack(() => price ?? ''));
   $effect(() => {
     const p = price;
     if (p === untrack(() => _lastPropPrice)) return;
@@ -3601,7 +3601,7 @@
       flex-direction: row;
       align-items: flex-start;
       gap: 1.2rem;
-      border-bottom: 1px solid rgba(255,255,255,0.06);
+      border-bottom: 1px solid var(--white-06);
     }
     /* Shrink-to-content, not equal-grow (2026-09-30, operator: "there is
        a gap between validity and lots on desktop which are supposed to
@@ -3636,8 +3636,8 @@
        today's value when --ctl-h/--ctl-fs are unset. */
     --ctl-h: 1.7rem;
     --ctl-fs: var(--fs-md);
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1px solid rgba(251,191,36,0.35);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1px solid var(--algo-amber-35);
     border-radius: 8px;
     padding: 0.85rem 1rem;
     width: min(28rem, calc(100vw - 2rem));
@@ -3645,13 +3645,13 @@
     overflow-y: auto;
     color: var(--algo-slate);
     font-family: var(--font-numeric);
-    box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+    box-shadow: 0 12px 32px var(--black-60);
   }
   /* E1: focus-ping animation — 600ms amber ring pulse */
   @keyframes ot-ping {
-    0%   { box-shadow: 0 0 0 0 rgba(251,191,36,0.60), 0 12px 32px rgba(0,0,0,0.6); border-color: rgba(251,191,36,0.80); }
-    50%  { box-shadow: 0 0 0 6px rgba(251,191,36,0.20), 0 12px 32px rgba(0,0,0,0.6); border-color: rgba(251,191,36,0.90); }
-    100% { box-shadow: 0 0 0 0 rgba(251,191,36,0.00), 0 12px 32px rgba(0,0,0,0.6); border-color: rgba(251,191,36,0.35); }
+    0%   { box-shadow: 0 0 0 0 rgba(251,191,36,0.60), 0 12px 32px var(--black-60); border-color: rgba(251,191,36,0.80); }
+    50%  { box-shadow: 0 0 0 6px var(--algo-amber-20), 0 12px 32px var(--black-60); border-color: var(--algo-amber-90); }
+    100% { box-shadow: 0 0 0 0 rgba(251,191,36,0.00), 0 12px 32px var(--black-60); border-color: var(--algo-amber-35); }
   }
   .ot-modal--ping {
     animation: ot-ping 0.6s ease-out forwards;
@@ -3814,9 +3814,9 @@
     align-items: center;
     padding: 0.22rem 0.5rem;
     background: var(--c-action-14);
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    border: 1px solid var(--algo-amber-45);
     border-radius: 3px;
-    color: var(--algo-amber-text, #fde68a);
+    color: var(--algo-amber-text);
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
     font-weight: 800;
@@ -3830,7 +3830,7 @@
      bare-mode pickers haven't yet built a valid tradingsymbol. */
   .ot-sym-chip-warn {
     background: rgba(248, 113, 113, 0.08);
-    border-color: rgba(248, 113, 113, 0.35);
+    border-color: var(--algo-red-35);
     color: var(--c-short);
   }
   /* .ot-mkt-badge/.ot-mkt-open/.ot-mkt-closed removed 2026-10-21
@@ -3888,8 +3888,8 @@
     height: 0.72rem;
     line-height: 1;
     border-radius: 2px;
-    border: 1px solid rgba(125,211,252,0.55);
-    background: rgba(125,211,252,0.10);
+    border: 1px solid var(--algo-sky-border);
+    background: var(--algo-sky-10);
     color: var(--algo-sky);
     font-size: var(--fs-sm);
     font-weight: 700;
@@ -3897,7 +3897,7 @@
     vertical-align: 1px;
   }
   .ot-price-reset:hover {
-    background: rgba(125,211,252,0.22);
+    background: var(--algo-sky-bg-strong);
     border-color: rgba(125,211,252,0.85);
   }
 
@@ -3916,7 +3916,7 @@
      different y-centres. */
   .ot-side-toggle {
     display: flex;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     border-radius: 3px;
     overflow: hidden;
     height: 1.7rem;
@@ -3972,7 +3972,7 @@
     width: 100%;
     min-height: var(--ctl-h, 1.7rem);
     box-sizing: border-box;
-    background: #1d2a44;
+    background: var(--card-stop-mid);
     border: 1px solid rgba(251,191,36,0.25);
     border-radius: 3px;
     padding: 0.3rem 0.45rem;
@@ -3997,8 +3997,8 @@
   .ot-pills-nowrap { flex-wrap: nowrap; }
   .ot-pill {
     padding: 0.2rem 0.4rem;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.12);
+    background: var(--white-04);
+    border: 1px solid var(--white-12);
     border-radius: 3px;
     color: var(--text-muted);
     font-size: var(--fs-xs);
@@ -4008,8 +4008,8 @@
     white-space: nowrap;
   }
   .ot-pill.on {
-    background: rgba(251,191,36,0.18);
-    border-color: rgba(251,191,36,0.55);
+    background: var(--algo-amber-bg-hover);
+    border-color: var(--algo-amber-border);
     color: var(--c-action);
   }
   /* Disabled-pill — visible but unreachable. Used for Variety BO + ICE
@@ -4021,9 +4021,9 @@
     pointer-events: auto; /* keep title tooltip reachable */
   }
   .ot-pill-disabled:hover {
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
     color: var(--text-muted);
-    border-color: rgba(255,255,255,0.12);
+    border-color: var(--white-12);
   }
   /* Inline label + pill row: labels sit next to pills (instead of
      stacking above), so Type and Product fit on the same line
@@ -4132,7 +4132,7 @@
     min-height: var(--ctl-h, 1.55rem);
     border-radius: 3px;
     overflow: hidden;
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--white-04);
     border: 1px solid rgba(255, 255, 255, 0.18);
     box-sizing: border-box;
   }
@@ -4151,7 +4151,7 @@
     transition: background 0.12s, color 0.12s;
   }
   .ot-side-toggle-compact .ot-side-btn:hover:not(.on):not([disabled]) {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--white-06);
     /* A3 (2026-09 audit) — was flat hex #cbd5e1; now var(--algo-slate). */
     color: var(--algo-slate);
   }
@@ -4168,9 +4168,9 @@
      buy/sell choice) matches the same "on" language already used for
      .ot-chase-label.on / .ot-draft-label.on elsewhere in this file. */
   .ot-side-toggle-compact .ot-side-btn.on {
-    background: rgba(251,191,36,0.18);
+    background: var(--algo-amber-bg-hover);
     color: var(--c-action);
-    box-shadow: inset 0 0 0 1px rgba(251,191,36,0.55);
+    box-shadow: inset 0 0 0 1px var(--algo-amber-border);
   }
 
   /* Mode row */
@@ -4180,7 +4180,7 @@
     gap: 0.5rem;
     margin: 0.7rem 0;
     padding-top: 0.5rem;
-    border-top: 1px solid rgba(255,255,255,0.08);
+    border-top: 1px solid var(--white-08);
   }
   /* Wave C — read-only mode hint replaces the legacy mode pills.
      Operator clicks the navbar dropdown to change mode; this row
@@ -4200,11 +4200,11 @@
     padding: 0.10rem 0.45rem;
     border-radius: 3px;
     font-weight: 700;
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
     border: 1px solid color-mix(in srgb, var(--text-med) 20%, transparent);
   }
-  .ot-mode-hint-paper  { color: var(--algo-sky); border-color: rgba(125,211,252,0.50); background: rgba(125,211,252,0.10); }
-  .ot-mode-hint-live   { color: var(--c-short); border-color: rgba(248,113,113,0.55); background: var(--c-short-10); }
+  .ot-mode-hint-paper  { color: var(--algo-sky); border-color: rgba(125,211,252,0.50); background: var(--algo-sky-10); }
+  .ot-mode-hint-live   { color: var(--c-short); border-color: var(--algo-red-border); background: var(--c-short-10); }
   .ot-mode-hint-draft  { color: var(--algo-violet); border-color: rgba(192,132,252,0.50); background: rgba(192,132,252,0.10); }
   .ot-mode-hint-shadow { color: var(--algo-orange); border-color: rgba(251,146,60,0.50);  background: rgba(251,146,60,0.10); }
   .ot-mode-hint-src    { color: var(--text-muted); font-size: var(--fs-xs); }
@@ -4229,8 +4229,8 @@
      (it's keyed off the bound `draftMode` prop, not any local toggle)
      and stays — OrderTicket's own footer submit button still needs it. */
   .ot-submit.ot-submit-draft {
-    background: rgba(192,132,252,0.22);
-    border-color: rgba(192,132,252,0.55);
+    background: var(--algo-violet-bg-strong);
+    border-color: var(--algo-violet-border);
     color: var(--algo-violet);
   }
   .ot-submit.ot-submit-draft:hover:not(:disabled) {
@@ -4239,7 +4239,7 @@
     color: #e9d5ff;
   }
   .ot-chase-toggle input[type="checkbox"] {
-    accent-color: #fbbf24;
+    accent-color: var(--algo-amber);
     width: 0.85rem;
     height: 0.85rem;
     cursor: pointer;
@@ -4251,13 +4251,13 @@
     letter-spacing: 0.05em;
     padding: 0.15rem 0.4rem;
     border-radius: 3px;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     color: var(--text-muted);
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
   }
   .ot-chase-label.on {
-    background: rgba(251,191,36,0.18);
-    border-color: rgba(251,191,36,0.55);
+    background: var(--algo-amber-bg-hover);
+    border-color: var(--algo-amber-border);
     color: var(--c-action);
   }
 
@@ -4278,8 +4278,8 @@
   }
   /* B3: missing-draft amber notice */
   .ot-warn-draft-missing {
-    background: rgba(251,191,36,0.12);
-    border: 1px solid rgba(251,191,36,0.4);
+    background: var(--algo-amber-12);
+    border: 1px solid var(--algo-amber-40);
     color: var(--c-action);
     padding: 0.35rem 0.55rem;
     border-radius: 3px;
@@ -4321,7 +4321,7 @@
      padding + border on top of the constrained width. */
   .ot-ok {
     background: var(--c-long-10);
-    border: 1px solid rgba(74,222,128,0.45);
+    border: 1px solid var(--algo-green-45);
     color: var(--c-long);
     padding: 0.3rem 0.5rem;
     border-radius: 3px;
@@ -4339,8 +4339,8 @@
      min-width/max-width/box-sizing — same mobile-overflow backstop as
      .ot-ok above (2026-09-30); see that rule's comment for rationale. */
   .ot-pending {
-    background: var(--c-action-14, rgba(251,191,36,0.14));
-    border: 1px solid rgba(251,191,36,0.45);
+    background: var(--c-action-14, var(--algo-amber-bg));
+    border: 1px solid var(--algo-amber-45);
     color: var(--algo-amber, var(--c-action));
     padding: 0.3rem 0.5rem;
     border-radius: 3px;
@@ -4358,7 +4358,7 @@
      editable inputs. */
   .ot-account-readonly {
     color: var(--algo-slate);
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
     cursor: default;
     min-height: 1.55rem;
     padding: 0.25rem 0.5rem 0.25rem 0.4rem;
@@ -4377,7 +4377,7 @@
     margin-top: 0.4rem;
     padding: 0.3rem 0.5rem;
     border-radius: 3px;
-    background: rgba(125,211,252,0.08);
+    background: var(--algo-sky-bg-soft);
     border: 1px solid rgba(125,211,252,0.25);
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
@@ -4400,7 +4400,7 @@
   }
   .ot-funds-low {
     background: var(--c-short-10);
-    border-color: rgba(248,113,113,0.35);
+    border-color: var(--algo-red-35);
   }
   .ot-funds-low .ot-funds-v { color: var(--c-short); }
   /* Stale funds row (2026-09 real-money fix) — the matched account's row
@@ -4413,7 +4413,7 @@
   .ot-funds-stale {
     opacity: 0.75;
     border-style: dashed;
-    border-color: rgba(251, 191, 36, 0.45);
+    border-color: var(--algo-amber-45);
   }
   .ot-funds-stale-badge {
     color: var(--c-action);
@@ -4429,7 +4429,7 @@
     flex-direction: column;
     gap: 0.4rem;
     padding-top: 0.6rem;
-    border-top: 1px solid rgba(255,255,255,0.08);
+    border-top: 1px solid var(--white-08);
   }
   .ot-footer-actions {
     display: flex;
@@ -4447,7 +4447,7 @@
        region distinct from the buttons + form above. */
     padding: 0.35rem 0.5rem;
     background: rgba(15, 23, 42, 0.40);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--white-06);
     border-radius: 3px;
   }
   .ot-footer-info:empty { display: none; }
@@ -4475,18 +4475,18 @@
      green/red Submit. Reads as a secondary action: the operator
      can stack legs before placing the whole basket together. */
   .ot-basket {
-    background: rgba(251,191,36,0.10);
-    border-color: rgba(251,191,36,0.55);
+    background: var(--algo-amber-10);
+    border-color: var(--algo-amber-border);
     color: var(--c-action);
   }
   .ot-basket:hover:not(:disabled) {
-    background: rgba(251,191,36,0.20);
-    border-color: rgba(251,191,36,0.85);
+    background: var(--algo-amber-20);
+    border-color: var(--algo-amber-85);
   }
   .ot-basket:disabled { opacity: 0.45; cursor: not-allowed; }
   .ot-submit {
     background: var(--c-action);
-    color: #0c1830;
+    color: var(--navy-ink);
   }
   .ot-submit-buy  { background: var(--c-long); }
   .ot-submit-sell { background: var(--c-short); }
@@ -4505,13 +4505,13 @@
      fires regardless of which side the operator picked, so we override
      the green/red side variants for demo. */
   .ot-submit.ot-submit-demo {
-    background: rgba(251, 191, 36, 0.20);
+    background: var(--algo-amber-20);
     border: 1px solid rgba(251, 191, 36, 0.65);
     color: var(--c-action);
   }
   .ot-submit.ot-submit-demo:hover {
-    background: rgba(251, 191, 36, 0.35);
-    border-color: rgba(251, 191, 36, 0.90);
+    background: var(--algo-amber-35);
+    border-color: var(--algo-amber-90);
     color: #fcd34d;
   }
   /* Basket-mode primary action — amber outlined, distinct from the
@@ -4519,7 +4519,7 @@
   .ot-submit-basket-mode {
     background: rgba(74,222,128,0.12);
     color: var(--c-long);
-    border: 1px solid rgba(74,222,128,0.55);
+    border: 1px solid var(--algo-green-border);
   }
   .ot-submit-basket-mode:hover:not(:disabled) {
     background: var(--c-long-22);
@@ -4560,7 +4560,7 @@
     max-width: 26rem;
     width: 100%;
     background: linear-gradient(180deg, #0f172a 0%, #131c33 100%);
-    border: 1px solid rgba(251, 191, 36, 0.50);
+    border: 1px solid var(--algo-amber-50);
     border-radius: 6px;
     padding: 1.2rem 1.3rem 1rem;
     color: var(--algo-slate);
@@ -4594,7 +4594,7 @@
   }
   .ot-demo-body code {
     background: var(--c-info-14);
-    border: 1px solid rgba(34, 211, 238, 0.30);
+    border: 1px solid var(--algo-cyan-border-soft);
     border-radius: 3px;
     padding: 0 0.25rem;
     color: var(--algo-cyan-text);
@@ -4604,7 +4604,7 @@
     display: flex; gap: 0.5rem; justify-content: flex-start;
     margin-top: 0.85rem;
     padding-top: 0.7rem;
-    border-top: 1px solid rgba(126, 151, 184, 0.18);
+    border-top: 1px solid var(--slate-18);
   }
   .ot-demo-btn {
     padding: 0.38rem 0.85rem;
@@ -4629,13 +4629,13 @@
     color: #a5f3fc;
   }
   .ot-demo-btn-primary {
-    background: rgba(251, 191, 36, 0.20);
+    background: var(--algo-amber-20);
     border: 1px solid rgba(251, 191, 36, 0.65);
     color: var(--c-action);
   }
   .ot-demo-btn-primary:hover {
-    background: rgba(251, 191, 36, 0.35);
-    border-color: rgba(251, 191, 36, 0.90);
+    background: var(--algo-amber-35);
+    border-color: var(--algo-amber-90);
     color: #fcd34d;
   }
 </style>

@@ -2016,7 +2016,7 @@
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: rgba(251, 191, 36, 0.7);
+    color: var(--algo-amber-70);
     flex-shrink: 0;
   }
   /* Row 1 — Expiry label + Select, DTE chip, Spread% (2026-11-26,
@@ -2126,7 +2126,7 @@
        established raw-literal convention for this exact "small dark
        numeric input" pattern across the app (QtyInput.svelte,
        OrderTicket.svelte, and others), not a one-off inconsistency. */
-    background: #1d2a44;
+    background: var(--card-stop-mid);
     border: 1px solid color-mix(in srgb, var(--algo-amber) 25%, transparent);
     border-radius: 3px;
     color: var(--algo-slate);
@@ -2174,9 +2174,9 @@
     letter-spacing: 0.05em;
     padding: 0.15rem 0.4rem;
     border-radius: 3px;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     color: var(--text-muted);
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
   }
   .oct-hedge-label.on {
     background: var(--algo-sky-bg);
@@ -2201,7 +2201,7 @@
     width: 2.6rem;
     min-height: 1.4rem;
     padding: 0 0.3rem;
-    background: #1d2a44;
+    background: var(--card-stop-mid);
     border: 1px solid var(--algo-sky-border-soft);
     border-radius: 3px;
     color: var(--algo-slate);
@@ -2272,13 +2272,13 @@
     letter-spacing: 0.05em;
     padding: 0.15rem 0.4rem;
     border-radius: 3px;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     color: var(--text-muted);
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
   }
   .ot-draft-label.on {
     background: rgba(192,132,252,0.18);
-    border-color: rgba(192,132,252,0.55);
+    border-color: var(--algo-violet-border);
     color: var(--algo-violet);
   }
   /* Hard-disabled while Hedge is on (2026-11-28) — the new, SYMMETRIC
@@ -2300,8 +2300,8 @@
     font-weight: 700;
     color: var(--algo-slate);
     padding: 0.2rem 0.4rem;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.12);
+    background: var(--white-04);
+    border: 1px solid var(--white-12);
     border-radius: 3px;
   }
   /* Account picker uses the custom Select component (matches the
@@ -2340,8 +2340,8 @@
     letter-spacing: 0.05em;
     cursor: pointer;
   }
-  .oct-mode-btn + .oct-mode-btn { border-left: 1px solid rgba(255,255,255,0.12); }
-  .oct-mode-btn:hover { background: rgba(126,151,184,0.10); color: #f1f7ff; }
+  .oct-mode-btn + .oct-mode-btn { border-left: 1px solid var(--white-12); }
+  .oct-mode-btn:hover { background: var(--slate-10); color: var(--algo-blue-tint); }
   /* Audit fix — neutral cyan active state. Pre-fix the "place mode"
      workflow toggle painted green when on, which read as "direction =
      long" on every other surface (SymbolPanel uses green = BUY, red =
@@ -2358,17 +2358,17 @@
   .oct-instruments-error {
     display: flex; align-items: center; gap: 0.6rem;
     margin-top: 0.5rem; padding: 0.35rem 0.6rem;
-    background: rgba(248,113,113,0.10); border: 1px solid rgba(248,113,113,0.35);
+    background: var(--algo-red-bg); border: 1px solid var(--algo-red-35);
     border-radius: 4px;
   }
   .oct-instruments-error-msg { font-size: var(--fs-sm); color: var(--c-short); }
   .oct-instruments-retry {
     font-size: var(--fs-sm); font-weight: 600; padding: 0.15rem 0.5rem;
-    border: 1px solid rgba(251,191,36,0.55); border-radius: 3px;
-    background: rgba(251,191,36,0.10); color: var(--c-action);
+    border: 1px solid var(--algo-amber-border); border-radius: 3px;
+    background: var(--algo-amber-10); color: var(--c-action);
     cursor: pointer; white-space: nowrap;
   }
-  .oct-instruments-retry:hover { background: rgba(251,191,36,0.20); }
+  .oct-instruments-retry:hover { background: var(--algo-amber-20); }
   .oct-inst-err { color: var(--c-short); font-style: normal; display: flex; align-items: center; gap: 0.5rem; }
   .oct-retry-btn {
     padding: 0.15rem 0.5rem; border-radius: 2px;
@@ -2376,7 +2376,7 @@
     font-family: var(--font-numeric); font-size: var(--fs-xs); font-weight: 700;
     cursor: pointer; letter-spacing: 0.04em;
   }
-  .oct-retry-btn:hover { background: rgba(248,113,113,0.12); }
+  .oct-retry-btn:hover { background: var(--algo-red-12); }
 
   /* ── chain grid (mirrors admin/options styles) ────────────────── */
   .chain-futures {
@@ -2625,8 +2625,8 @@
      Top inset layer (added earlier the same session) is dropped — the
      Legs grid header never had one. Text color (var(--c-long)/
      var(--c-short)) intentionally untouched. */
-  .chain-th-ce      { text-align: right;  color: var(--c-long); padding: 0.2rem 0.5rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), #1d2a44; position: sticky; top: 0; z-index: 2; }
-  .chain-th-pe      { text-align: left;   color: var(--c-short); padding: 0.2rem 0.5rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), #1d2a44; position: sticky; top: 0; z-index: 2; }
+  .chain-th-ce      { text-align: right;  color: var(--c-long); padding: 0.2rem 0.5rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), var(--card-stop-mid); position: sticky; top: 0; z-index: 2; }
+  .chain-th-pe      { text-align: left;   color: var(--c-short); padding: 0.2rem 0.5rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), var(--card-stop-mid); position: sticky; top: 0; z-index: 2; }
   /* Operator: "reduce the space before and after strike in chain" —
      strike is a short 4-5 digit number, doesn't need the same
      horizontal padding as CE/PE (which carry a quote + a stepper
@@ -2648,7 +2648,7 @@
      (vs. the original cramped 0.1rem) without being as wide as the
      brief 0.4rem experiment. Kept in sync with the DATA row's own
      Strike cell padding (below) for header/body consistency. */
-  .chain-th-strike  { text-align: center; color: var(--algo-slate); padding: 0.2rem 0.22rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft), inset 1px 0 0 rgba(255,255,255,0.03), inset -1px 0 0 rgba(255,255,255,0.03); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), #1d2a44; position: sticky; top: 0; z-index: 2; }
+  .chain-th-strike  { text-align: center; color: var(--algo-slate); padding: 0.2rem 0.22rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft), inset 1px 0 0 var(--white-03), inset -1px 0 0 var(--white-03); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), var(--card-stop-mid); position: sticky; top: 0; z-index: 2; }
   .chain-row > td {
     /* Operator: "reduce the height of chain grid for strike prices
        by half". Vertical padding zeroed (was 0.1rem), button
@@ -2707,8 +2707,8 @@
        the "grid" reading operator asked for without adding visual
        clutter back in. Halved again 0.06->0.03 (2026-09-29, "very
        very subtle" pass). */
-    border-left: 1px solid rgba(255,255,255,0.03);
-    border-right: 1px solid rgba(255,255,255,0.03);
+    border-left: 1px solid var(--white-03);
+    border-right: 1px solid var(--white-03);
   }
   .chain-td-strike-atm { color: var(--c-action); font-weight: 800; letter-spacing: 0.04em; }
   .chain-cell-quote {
@@ -2859,7 +2859,7 @@
      this only adds the fill layer underneath them. */
   .chain-row-atm > td {
     background-image: linear-gradient(rgba(255,255,255,0.05), rgba(255,255,255,0.05));
-    box-shadow: inset 0 1px 0 rgba(251,191,36,0.18), inset 0 -1px 0 rgba(251,191,36,0.18);
+    box-shadow: inset 0 1px 0 var(--algo-amber-bg-hover), inset 0 -1px 0 var(--algo-amber-bg-hover);
   }
   /* Sticky "active row" — the strike the operator last poked. Distinct
      violet accent so it never fights the amber ATM stripe (which
@@ -2906,7 +2906,7 @@
        `background-image` carries both: the violet active tint painted
        on top, the white ATM tint beneath it — same ordering the
        box-shadow edges above use (active signal first/strongest). */
-    box-shadow: inset 0 1px 0 rgba(251,191,36,0.18), inset 0 -1px 0 rgba(167,139,250,0.55);
+    box-shadow: inset 0 1px 0 var(--algo-amber-bg-hover), inset 0 -1px 0 rgba(167,139,250,0.55);
     background-image:
       linear-gradient(rgba(167,139,250,0.14), rgba(167,139,250,0.14)),
       linear-gradient(rgba(255,255,255,0.05), rgba(255,255,255,0.05));
@@ -2915,8 +2915,8 @@
     display: inline-flex; align-items: center; gap: 0.3rem;
     font-family: monospace; font-size: var(--fs-md); font-weight: 700; letter-spacing: 0.05em;
     padding: 1px 6px; border-radius: 2px;
-    border: 1px solid rgba(251,191,36,0.55);
-    background: rgba(251,191,36,0.10);
+    border: 1px solid var(--algo-amber-border);
+    background: var(--algo-amber-10);
     color: var(--c-action);
   }
   /* Quiet-at-rest, full-strength-on-interaction — the strike grid
@@ -3018,7 +3018,7 @@
   }
   .chain-quick-toast {
     display: inline-block; padding: 2px 8px; border-radius: 2px;
-    background: rgba(74,222,128,0.18); color: var(--c-long);
+    background: var(--algo-green-18); color: var(--c-long);
     font-family: monospace; font-size: var(--fs-sm); font-weight: 700;
     letter-spacing: 0.04em; margin-left: 0.3rem;
     animation: chain-quick-fade 0.9s ease-out forwards;
@@ -3075,7 +3075,7 @@
     gap: 0.4rem;
     margin-top: 0.35rem;
     padding: 0.2rem 0.5rem;
-    background: rgba(125, 211, 252, 0.08);
+    background: var(--algo-sky-bg-soft);
     border: 1px solid rgba(125, 211, 252, 0.24);
     border-radius: 3px;
     font-family: monospace;
@@ -3117,12 +3117,12 @@
     border-radius: 3px;
     font-family: monospace;
     font-size: var(--fs-sm);
-    background: rgba(251, 191, 36, 0.10);
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    background: var(--algo-amber-10);
+    border: 1px solid var(--algo-amber-35);
     color: var(--algo-amber, var(--c-action));
   }
   .chain-spread-gate-error {
-    background: rgba(248, 113, 113, 0.10);
+    background: var(--algo-red-bg);
     border-color: rgba(248, 113, 113, 0.40);
     color: var(--c-short);
   }
@@ -3140,8 +3140,8 @@
     cursor: pointer;
   }
   .chain-spread-gate-btn-primary {
-    background: rgba(251, 191, 36, 0.20);
-    border-color: rgba(251, 191, 36, 0.55);
+    background: var(--algo-amber-20);
+    border-color: var(--algo-amber-border);
     color: var(--algo-amber, var(--c-action));
   }
   @keyframes chain-quick-fade {

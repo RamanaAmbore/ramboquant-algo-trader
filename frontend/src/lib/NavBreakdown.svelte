@@ -845,7 +845,7 @@
     overflow: hidden;
     border: 1.5px solid var(--algo-card-border);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35),
-                inset 0 1px 0 rgba(255, 255, 255, 0.06);
+                inset 0 1px 0 var(--white-06);
     /* Defensive background seal — prevents parent bleed if wrapper
        ever gains padding or a gap between child rows. Uses the
        elevated token so it matches algo-grid-chrome / ag-root-wrapper
@@ -915,7 +915,7 @@
        established var(--card-bg-gradient) convention — see the matching
        comment in PositionStrip.svelte's .ps-breakdown-panel. */
     background: var(--card-bg-gradient);
-    border-top: 1px solid rgba(126,151,184,0.10);
+    border-top: 1px solid var(--slate-10);
   }
   .nav-bd-caption span {
     flex: 1;
@@ -970,7 +970,7 @@
     text-underline-offset: 2px;
   }
   .nav-bd-link:hover {
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
 
   /* Retry button — cyan-400 palette matching RefreshButton / PageHeaderActions
@@ -979,7 +979,7 @@
     flex-shrink: 0;
     padding: 0.15rem 0.6rem;
     border-radius: 3px;
-    border: 1px solid rgba(34, 211, 238, 0.55);
+    border: 1px solid var(--algo-cyan-border);
     background: var(--c-info-14);
     color: var(--c-info);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -992,7 +992,7 @@
   .nav-bd-retry:hover {
     background: var(--c-info-22);
     border-color: rgba(34, 211, 238, 0.80);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
 
 </style>

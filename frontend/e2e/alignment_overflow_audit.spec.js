@@ -824,7 +824,7 @@ test.describe('Static source checks — Chain header row is distinct from the bo
     for (const sel of ['.chain-th-ce', '.chain-th-pe', '.chain-th-strike']) {
       const rule = ruleBody(content, sel) ?? '';
       expect(rule, `${sel} rule`).not.toBe('');
-      expect(rule).toMatch(/background:\s*linear-gradient\(rgba\(15,23,42,0\.65\), rgba\(15,23,42,0\.65\)\),\s*#1d2a44/);
+      expect(rule).toMatch(/background:\s*linear-gradient\(rgba\(15,23,42,0\.65\), rgba\(15,23,42,0\.65\)\),\s*(?:#1d2a44|var\(--card-stop-mid\))/);
     }
     // .chain-grid-wrap itself is on bare --card-bg-gradient (see the
     // dedicated describe block below) — the header's own two-layer
@@ -1160,7 +1160,7 @@ test.describe('Static source checks — OrderDepth.svelte (2026-09-30, order tic
     expect(beforeRule).toMatch(/inset:\s*0\s+-9999px;/);
     // Same amber alpha as .ot-depth-header-bg's border-bottom, kept in
     // sync with Chain's own .chain-th-* box-shadow amber throughout.
-    expect(beforeRule).toMatch(/border-top:\s*1px solid rgba\(251,191,36,0\.40\);/);
+    expect(beforeRule).toMatch(/border-top:\s*1px solid (?:rgba\(251,191,36,0\.40\)|var\(--algo-amber-40\));/);
     expect(beforeRule).not.toMatch(/border-top:\s*1px solid rgba\(255,255,255,0\.10\);/);
     // Unchanged literal value from the pre-reversal host rule — only
     // WHERE it paints moved, not the alpha tier itself.

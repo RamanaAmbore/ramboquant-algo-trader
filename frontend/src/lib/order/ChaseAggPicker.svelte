@@ -69,7 +69,7 @@
      the operator's eye lands on the urgency level without reading
      the glyph. Only the active pill carries the filled bg. */
   .cap-agg--ticket {
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     margin-left: 0.3rem;
   }
   .cap-pill--ticket {
@@ -77,8 +77,8 @@
     height: 1.1rem;
     padding: 0;
     border: 0;
-    border-right: 1px solid rgba(255,255,255,0.12);
-    background: rgba(255,255,255,0.04);
+    border-right: 1px solid var(--white-12);
+    background: var(--white-04);
     color: var(--text-muted);
     font-family: monospace;
     font-size: var(--fs-sm);
@@ -91,14 +91,14 @@
     transition: background 0.1s, color 0.1s, border-color 0.1s;
   }
   .cap-pill--ticket:last-child { border-right: 0; }
-  .cap-pill--ticket:hover { color: var(--algo-slate); background: rgba(255,255,255,0.08); }
+  .cap-pill--ticket:hover { color: var(--algo-slate); background: var(--white-08); }
   /* Audit fix — add border-color in .on state so the active pill
      visually matches OptionChainTab's chain-basket-chase-pill family.
      Pre-fix, switching from Ticket to Chain tab caused the same three
      pills to gain/lose visible borders. */
-  .cap-pill--low.on  { background: rgba(125,211,252,0.20); color: #7dd3fc; border-color: rgba(125,211,252,0.55); }
-  .cap-pill--med.on  { background: rgba(251,191,36,0.20);  color: var(--c-action); border-color: rgba(251,191,36,0.55); }
-  .cap-pill--high.on { background: rgba(248,113,113,0.20); color: var(--c-short); border-color: rgba(248,113,113,0.55); }
+  .cap-pill--low.on  { background: rgba(125,211,252,0.20); color: var(--c-sky); border-color: var(--algo-sky-border); }
+  .cap-pill--med.on  { background: var(--algo-amber-20);  color: var(--c-action); border-color: var(--algo-amber-border); }
+  .cap-pill--high.on { background: rgba(248,113,113,0.20); color: var(--c-short); border-color: var(--algo-red-border); }
 
   /* ── panel skin (amber / SymbolPanel) ───────────────────────────── */
   .cap-agg--panel {
@@ -110,7 +110,7 @@
     /* A3 (2026-09 audit) — stale rgba(200,216,240,α); alpha preserved. */
     color: color-mix(in srgb, var(--algo-slate) 65%, transparent);
     border: 0;
-    border-right: 1px solid rgba(251,191,36,0.20);
+    border-right: 1px solid var(--algo-amber-20);
     font-family: var(--font-numeric);
     font-size: var(--fs-xs);
     font-weight: 700;
@@ -121,9 +121,9 @@
        look wrong; reverted back to content-driven sizing. */
   }
   .cap-pill--panel:last-child { border-right: 0; }
-  .cap-pill--panel:hover { color: var(--c-action); background: rgba(251,191,36,0.08); }
+  .cap-pill--panel:hover { color: var(--c-action); background: var(--algo-amber-bg-soft); }
   .cap-pill--panel.on {
-    color: #0c1830;
+    color: var(--navy-ink);
     background: var(--c-action);
   }
 </style>

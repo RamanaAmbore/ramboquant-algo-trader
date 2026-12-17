@@ -155,8 +155,8 @@ test('SSOT: real Day P&L dart (violet, dayPnl-driven) and IST-anchored anchorDay
   // was last touched. The substring check below still proves the hex
   // fallback value is present; the count check now matches the real
   // wrapped form.
-  expect(opSrc.includes('#c084fc'), 'Expected the violet --algo-violet hex literal for the new dart').toBe(true);
-  const violetStrokeOrFill = (opSrc.match(/stroke="var\(--algo-violet, #c084fc\)"|fill="var\(--algo-violet, #c084fc\)"/g) || []).length;
+  expect(opSrc.includes('var(--algo-violet)'), 'Expected the violet --algo-violet token for the new dart').toBe(true);
+  const violetStrokeOrFill = (opSrc.match(/stroke="var\(--algo-violet\)"|fill="var\(--algo-violet\)"/g) || []).length;
   expect(violetStrokeOrFill, 'Expected #c084fc used as both stroke and fill across the 4 circles').toBeGreaterThanOrEqual(4);
 
   const OTHER_COLORS = ['#fbbf24', '#7dd3fc', '#4ade80', '#f87171'];
@@ -546,9 +546,9 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
     // the amber/sky darts elsewhere in this file which still use a bare
     // hex literal — an attribute-equals selector needs the exact
     // rendered string, so these target the wrapped form.
-    const fgViolet = page.locator('.payoff-svg-fg circle.payoff-dart-actual[fill="var(--algo-violet, #c084fc)"]');
-    const fgVioletRing = page.locator('.payoff-svg-fg circle.payoff-dart-actual[stroke="var(--algo-violet, #c084fc)"]');
-    const bgViolet = page.locator('.payoff-svg:not(.payoff-svg-fg) circle.payoff-dart-actual[fill="var(--algo-violet, #c084fc)"]');
+    const fgViolet = page.locator('.payoff-svg-fg circle.payoff-dart-actual[fill="var(--algo-violet)"]');
+    const fgVioletRing = page.locator('.payoff-svg-fg circle.payoff-dart-actual[stroke="var(--algo-violet)"]');
+    const bgViolet = page.locator('.payoff-svg:not(.payoff-svg-fg) circle.payoff-dart-actual[fill="var(--algo-violet)"]');
     await expect(fgViolet).toHaveCount(1, { timeout: 15_000 });
     await expect(fgVioletRing).toHaveCount(1, { timeout: 15_000 });
     await expect(bgViolet).toHaveCount(1, { timeout: 15_000 });
@@ -557,7 +557,7 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
     // whose `currentPnl` prop is never passed by either real call site,
     // confirmed via `grep -n "currentPnl=" src`) gives a live, known second
     // data point: value=EXPIRY_VALUE at fgSky's own cy.
-    const fgSky = page.locator('.payoff-svg-fg circle[fill="#7dd3fc"]');
+    const fgSky = page.locator('.payoff-svg-fg circle[fill="var(--c-sky)"]');
     await expect(fgSky).toHaveCount(1, { timeout: 15_000 });
 
     const violetCy = parseFloat((await fgViolet.getAttribute('cy')) ?? '');
@@ -576,7 +576,7 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
     // 2026-11-30: rendered attribute is the wrapped CSS custom-property
     // form — see the locator comment above for why.
     const violetStroke = await fgVioletRing.getAttribute('stroke');
-    expect(violetStroke).toBe('var(--algo-violet, #c084fc)');
+    expect(violetStroke).toBe('var(--algo-violet)');
     expect(violetStroke).not.toBe('#fbbf24'); // amber "today" dart
     expect(violetStroke).not.toBe('#7dd3fc'); // sky "expiry" dart
     expect(['#4ade80', '#f87171']).not.toContain(violetStroke); // app's long/short green/red

@@ -220,8 +220,8 @@
     margin-bottom: 0.5rem;
     padding: 0.25rem 0.65rem;
     border-radius: 3px;
-    background: rgba(248,113,113,0.12);
-    border: 1px solid rgba(248,113,113,0.35);
+    background: var(--algo-red-12);
+    border: 1px solid var(--algo-red-35);
     color: var(--c-short);
     font-size: var(--fs-md);
   }
@@ -270,10 +270,10 @@
     letter-spacing: 0.03em;
     transition: background 0.1s, border-color 0.1s, color 0.1s;
   }
-  .mode-pill:hover { background: rgba(255,255,255,0.06); }
+  .mode-pill:hover { background: var(--white-06); }
   .mode-pill-active {
     background: rgba(251,191,36,0.16);
-    border-color: rgba(251,191,36,0.55);
+    border-color: var(--algo-amber-border);
     color: var(--c-action);
   }
 
@@ -281,15 +281,15 @@
   .pnl-table-wrap {
     overflow-x: auto;
     border-radius: 4px;
-    border: 1.5px solid rgba(255,255,255,0.10);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+    border: 1.5px solid var(--white-10);
+    box-shadow: 0 2px 8px var(--black-45);
   }
   .pnl-table {
     width: 100%;
     border-collapse: collapse;
     font-size: var(--fs-md);
     font-family: var(--font-numeric);
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
   }
   .pnl-table thead tr { background: var(--algo-bg-elev1); }
   .pnl-table th {
@@ -299,21 +299,21 @@
     color: var(--c-action);
     text-transform: uppercase;
     letter-spacing: 0.07em;
-    border-bottom: 1px solid rgba(251,191,36,0.35);
+    border-bottom: 1px solid var(--algo-amber-35);
     border-right: 1px solid var(--algo-amber-border-soft);
     text-align: right;
     white-space: nowrap;
     cursor: pointer;
     user-select: none;
   }
-  .pnl-table th:hover { color: #fde68a; }
+  .pnl-table th:hover { color: var(--algo-amber-text); }
   .pnl-table th.th-left { text-align: left; }
   .pnl-table th:last-child { border-right: none; }
   .pnl-table td {
     padding: 0.28rem 0.6rem;
     color: var(--algo-slate);
-    border-bottom: 1px solid rgba(255,255,255,0.06);
-    border-right: 1px solid rgba(255,255,255,0.06);
+    border-bottom: 1px solid var(--white-06);
+    border-right: 1px solid var(--white-06);
     vertical-align: middle;
   }
   .pnl-table td:last-child { border-right: none; }

@@ -937,7 +937,7 @@
   }
   .no-data-banner {
     background: rgba(126,151,184,0.06);
-    border: 1px solid rgba(126,151,184,0.25);
+    border: 1px solid var(--slate-25);
     border-radius: 4px;
     color: var(--algo-slate);
     font-size: var(--fs-md);
@@ -982,7 +982,7 @@
   .csv-btn   { margin-left: auto; }
 
   .err-banner {
-    background: rgba(248,113,113,0.12);
+    background: var(--algo-red-12);
     border: 1px solid rgba(248,113,113,0.4);
     border-radius: 4px;
     color: var(--c-short);
@@ -996,10 +996,10 @@
     background: transparent;
     padding: 0.5rem 0.75rem;
     margin-bottom: 0.55rem;
-    border: 1.5px solid rgba(255, 255, 255, 0.10);
+    border: 1.5px solid var(--white-10);
     border-radius: 4px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45),
-                inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    box-shadow: 0 2px 8px var(--black-45),
+                inset 0 1px 0 var(--white-08);
   }
 
   .section-head {
@@ -1034,7 +1034,7 @@
     gap: 0.05rem;
     padding: 0 0.45rem;
     min-width: 0;
-    border-right: 1px solid rgba(255,255,255,0.08);
+    border-right: 1px solid var(--white-08);
     cursor: help;
   }
   /* The 7th .kv sits before .summary-meta — drop its right border so
@@ -1131,7 +1131,7 @@
     color: var(--algo-muted);
     font-family: var(--font-numeric);
     background: rgba(126,151,184,0.06);
-    border: 1px solid rgba(126,151,184,0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 3px;
     padding: 0.22rem 0.55rem;
     margin-bottom: 0.35rem;
@@ -1216,7 +1216,7 @@
      specificity (0,2,3 vs 0,2,3) — without it this rule drops to (0,2,2)
      and the stripe rule above wins on an odd row regardless of source
      order, silently killing hover feedback on every other row. */
-  .pnl-tbl tbody tr:hover td { background: rgba(255,255,255,0.03); }
+  .pnl-tbl tbody tr:hover td { background: var(--white-03); }
   .pnl-tbl .num  { text-align: right; font-variant-numeric: tabular-nums; }
   .pnl-tbl .mono { font-family: var(--font-numeric); }
   .pnl-tbl .sym  { font-weight: 600; letter-spacing: 0.02em; }
@@ -1240,7 +1240,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    background: rgba(125,211,252,0.12);
+    background: var(--algo-sky-bg);
     color: var(--algo-sky);
   }
 
@@ -1252,8 +1252,8 @@
     letter-spacing: 0.05em;
     padding: 0.28rem 0.75rem;
     border-radius: 4px;
-    border: 1px solid rgba(251,191,36,0.45);
-    background: rgba(251,191,36,0.1);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     cursor: pointer;
     transition: background 0.12s;
@@ -1286,14 +1286,14 @@
   .chevron.open { transform: rotate(90deg); }
 
   .modal {
-    background: linear-gradient(180deg, #0a1020 0%, #131c33 100%);
-    border: 1px solid rgba(251,191,36,0.35);
+    background: linear-gradient(180deg, var(--algo-bg-elev1) 0%, #131c33 100%);
+    border: 1px solid var(--algo-amber-35);
     border-radius: 6px;
     padding: 0.85rem 1rem;
     width: min(28rem, 92vw);
     max-height: 90vh;
     overflow-y: auto;
-    box-shadow: 0 8px 28px rgba(0,0,0,0.55);
+    box-shadow: 0 8px 28px var(--black-55);
     /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind
        border decoration, to show the modal") — unified ring, same as
        every other modal in the app. */
@@ -1364,7 +1364,7 @@
     position: relative;
   }
   .drop-zone:hover  { border-color: rgba(125,211,252,0.5); background: rgba(125,211,252,0.04); }
-  .drag-over { border-color: #7dd3fc !important; background: rgba(125,211,252,0.08) !important; }
+  .drag-over { border-color: var(--c-sky) !important; background: var(--algo-sky-bg-soft) !important; }
   .has-file  { border-color: rgba(74,222,128,0.4); color: var(--algo-slate); }
   .drop-prompt  { color: var(--algo-muted); }
   .drop-filename { font-weight: 600; color: var(--algo-slate); }

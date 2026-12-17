@@ -394,9 +394,9 @@
   :global(.tag-manual)       { color: var(--algo-cyan-text); background: var(--c-info-14); }
   /* TP / parent / basket linkage chips */
   :global(.log-chip-tp)      { color: var(--c-long); background: var(--algo-green-bg); }
-  :global(.log-chip-parent)  { color: var(--algo-sky); background: rgba(125, 211, 252, 0.10); }
+  :global(.log-chip-parent)  { color: var(--algo-sky); background: var(--algo-sky-10); }
   :global(.log-chip-child)   { color: var(--algo-violet); background: rgba(192, 132, 252, 0.12); }
-  :global(.log-chip-basket)  { color: var(--c-action); background: rgba(251, 191, 36, 0.10); }
+  :global(.log-chip-basket)  { color: var(--c-action); background: var(--algo-amber-10); }
 
   /* Partial-fill chip — cyan palette (info/attention, not error).
      Shown when filled_quantity > 0 and < quantity on a non-terminal row.
@@ -404,7 +404,7 @@
      operator attention" without competing visually with the status pill. */
   :global(.log-chip-partial-fill) {
     color: var(--algo-sky);
-    background: rgba(125, 211, 252, 0.12);
+    background: var(--algo-sky-bg);
     border: 1px solid rgba(125, 211, 252, 0.40);
   }
 .qty-unverified { color: var(--c-action); }

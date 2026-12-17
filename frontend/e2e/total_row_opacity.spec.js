@@ -118,7 +118,7 @@ test.describe('TOTAL row opacity — no scroll bleed', () => {
     for (const f of ['app.css', 'lib/MarketPulse.svelte']) {
       const src = readFileSync(resolve(SRC_ROOT, f), 'utf8');
       expect(src, `Expected opaque layered gradient pattern in ${f}`)
-        .toContain('linear-gradient(rgba(251,191,36,0.22), rgba(251,191,36,0.22))');
+        .toMatch(/linear-gradient\((?:rgba\(251,191,36,0\.22\)|var\(--algo-amber-bg-strong\)), (?:rgba\(251,191,36,0\.22\)|var\(--algo-amber-bg-strong\))\)/);
     }
     // Derivatives: same layered pattern, via the --algo-amber-22 token.
     const deriv = readFileSync(resolve(SRC_ROOT, 'routes/(algo)/admin/derivatives/+page.svelte'), 'utf8');

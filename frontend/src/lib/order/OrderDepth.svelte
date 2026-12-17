@@ -345,7 +345,7 @@
        explicit operator instruction. See app.css token comments for
        the full back-and-forth. */
     background: var(--card-bg-gradient);
-    border: 1px solid rgba(255,255,255,0.06);
+    border: 1px solid var(--white-06);
     border-radius: 3px;
     /* Match the Chain-tab strike grid height when the parent (the
        order modal) advertises --chain-depth-h. The depth content
@@ -407,7 +407,7 @@
      weight so the eye reads LTP first (the live number) and PREV
      second (the reference). */
   .ot-depth-prev {
-    color: var(--algo-sky, #7dd3fc);
+    color: var(--algo-sky, var(--c-sky));
     font-weight: 600;
     font-size: var(--fs-sm);
     text-transform: none;
@@ -576,8 +576,8 @@
      (Strike) to hang left+right borders off; the depth ladder's
      natural equivalent split is the Bid/Ask boundary itself (columns
      2 and 3), so one divider there rather than one per column. */
-  .ot-depth-label:nth-of-type(2) { border-right: 1px solid rgba(255,255,255,0.03); padding-right: 0.3rem; }
-  .ot-depth-label:nth-of-type(3) { border-left: 1px solid rgba(255,255,255,0.03); padding-left: 0.3rem; }
+  .ot-depth-label:nth-of-type(2) { border-right: 1px solid var(--white-03); padding-right: 0.3rem; }
+  .ot-depth-label:nth-of-type(3) { border-left: 1px solid var(--white-03); padding-left: 0.3rem; }
   /* Header row band (2026-09-30, operator: "let the row [with BID QTY
      / BID / ASK / ASK QTY] have a lower border end to end and a
      slightly different background to show this [as] a header") — a
@@ -788,9 +788,9 @@
     inset: 0 -9999px 0 -0.45rem;
     background-color: rgba(248,113,113,0.03);
   }
-  .ot-depth-bid     { color: var(--algo-green, var(--c-long)); border-right: 1px solid rgba(255,255,255,0.03); padding-right: 0.3rem; }
+  .ot-depth-bid     { color: var(--algo-green, var(--c-long)); border-right: 1px solid var(--white-03); padding-right: 0.3rem; }
   .ot-depth-bid-qty { color: var(--algo-green, var(--c-long)); opacity: 0.7; }
-  .ot-depth-ask     { color: var(--algo-red, var(--c-short)); border-left: 1px solid rgba(255,255,255,0.03); padding-left: 0.3rem; }
+  .ot-depth-ask     { color: var(--algo-red, var(--c-short)); border-left: 1px solid var(--white-03); padding-left: 0.3rem; }
   .ot-depth-ask-qty { color: var(--algo-red, var(--c-short)); opacity: 0.7; }
 
   /* Stale indicator — shows when error exists but old q is preserved */
@@ -809,7 +809,7 @@
      .ot-depth-diag, see markup comment above); this one rule survives
      since it's still referenced. */
   .ot-depth-spread {
-    color: var(--algo-sky, #7dd3fc);
+    color: var(--algo-sky, var(--c-sky));
   }
 
   /* Additional-info row (2026-09-30) — the original 0.65-opacity
@@ -889,7 +889,7 @@
        border-bottom color, kept in sync with Chain's .chain-th-*
        box-shadow amber throughout this file. */
     background-color: rgba(255,255,255,0.05);
-    border-top: 1px solid rgba(251,191,36,0.40);
+    border-top: 1px solid var(--algo-amber-40);
   }
   .ot-depth-diag-item {
     /* position: relative (no explicit z-index needed — document order

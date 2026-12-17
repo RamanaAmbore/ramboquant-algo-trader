@@ -44,7 +44,6 @@
     "pulse_account_isolation.spec.js",
     "pulse_account_seed_check.spec.js",
     "pulse_acct_options.spec.js",
-    "pulse_add_popup_dropdowns_verify.spec.js",
     "pulse_chrome_row.spec.js",
     "pulse_crudeoil_position_visible.spec.js",
     "pulse_debug_dump.spec.js",

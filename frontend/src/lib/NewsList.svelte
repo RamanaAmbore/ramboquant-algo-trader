@@ -162,7 +162,7 @@
   .newslist-time {
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
-    color: #7dd3fc;
+    color: var(--c-sky);
     font-variant-numeric: tabular-nums;
     min-width: 3rem;
   }
@@ -185,8 +185,8 @@
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     color: var(--algo-muted);
-    background: rgba(126, 151, 184, 0.10);
-    border: 1px solid rgba(126, 151, 184, 0.25);
+    background: var(--slate-10);
+    border: 1px solid var(--slate-25);
     padding: 1px 6px;
     border-radius: 2px;
     white-space: nowrap;

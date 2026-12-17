@@ -7,119 +7,108 @@
       "rgba": 3
     },
     "../AgentFireModal.svelte": {
-      "hex": 4,
-      "rgba": 21
+      "hex": 2,
+      "rgba": 14
     },
     "../AgentToast.svelte": {
-      "hex": 3,
-      "rgba": 16
+      "rgba": 13
     },
     "../AlgoTimestamp.svelte": {
-      "hex": 4
+      "hex": 3
     },
     "../BrokerHealthBadge.svelte": {
       "hex": 1,
-      "rgba": 6
+      "rgba": 1
     },
     "../CardHeader.svelte": {
-      "hex": 6,
+      "hex": 4,
       "rgba": 1
     },
     "../ChartCrosshair.svelte": {
       "hex": 2,
-      "rgba": 3
+      "rgba": 1
     },
     "../ChartModal.svelte": {
-      "hex": 3,
-      "rgba": 6,
+      "hex": 1,
+      "rgba": 1,
       "zIndex": 1
     },
     "../ChartWorkspace.svelte": {
-      "hex": 33,
-      "rgba": 46,
+      "hex": 7,
+      "rgba": 21,
       "zIndex": 2
     },
     "../ConfirmModal.svelte": {
-      "hex": 2,
       "rgba": 5,
       "zIndex": 1
     },
     "../DefaultSizeButton.svelte": {
-      "hex": 1,
-      "rgba": 6,
+      "rgba": 5,
       "zIndex": 2
     },
-    "../DisclosureChevron.svelte": {
-      "hex": 2
-    },
     "../EmptyState.svelte": {
-      "hex": 9,
-      "rgba": 6
+      "hex": 6,
+      "rgba": 3
     },
     "../EquityCurve.svelte": {
-      "hex": 8,
-      "rgba": 1
+      "hex": 3
     },
     "../FullscreenButton.svelte": {
-      "hex": 2,
-      "rgba": 3,
+      "hex": 1,
+      "rgba": 2,
       "zIndex": 2
     },
     "../GridDownloadButton.svelte": {
-      "hex": 1,
-      "rgba": 3
+      "rgba": 2
     },
     "../GridSearchButton.svelte": {
-      "hex": 1,
-      "rgba": 6
+      "rgba": 4
     },
     "../ImpersonationBanner.svelte": {
-      "hex": 7,
+      "hex": 5,
       "rgba": 1,
       "zIndex": 1
     },
     "../InfoHint.svelte": {
-      "hex": 5,
-      "rgba": 9
+      "hex": 3,
+      "rgba": 6
     },
     "../LoadingSkeleton.svelte": {
       "hex": 6,
-      "rgba": 3
+      "rgba": 1
     },
     "../LogPanel.svelte": {
-      "hex": 3,
-      "rgba": 45
+      "hex": 2,
+      "rgba": 21
     },
     "../MarketPulse.svelte": {
-      "hex": 12,
-      "rgba": 48
+      "hex": 10,
+      "rgba": 26
     },
     "../MultiPriceChart.svelte": {
-      "hex": 6,
-      "rgba": 6
+      "hex": 3,
+      "rgba": 2
     },
     "../MultiSelect.svelte": {
-      "hex": 7,
-      "rgba": 9
+      "hex": 2,
+      "rgba": 4
     },
     "../NavBreakdown.svelte": {
-      "hex": 2,
-      "rgba": 14
+      "rgba": 11
     },
     "../NavCard.svelte": {
-      "hex": 14,
+      "hex": 13,
       "rgba": 2
     },
     "../NavCardBreakdown.svelte": {
-      "hex": 8,
-      "rgba": 16
+      "hex": 4,
+      "rgba": 10
     },
     "../NavCombobox.svelte": {
-      "rgba": 3
+      "rgba": 1
     },
     "../NavTab.svelte": {
-      "hex": 5,
-      "rgba": 14,
+      "rgba": 12,
       "zIndex": 1
     },
     "../NavigationIndicator.svelte": {
@@ -127,158 +116,146 @@
       "rgba": 6
     },
     "../NewsList.svelte": {
-      "hex": 1,
-      "rgba": 4
+      "rgba": 2
     },
     "../OptionsPayoff.svelte": {
-      "hex": 80,
-      "rgba": 39,
+      "hex": 31,
+      "rgba": 16,
       "zIndex": 9
     },
     "../OrderBook.svelte": {
-      "hex": 21,
-      "rgba": 33,
+      "hex": 14,
+      "rgba": 22,
       "zIndex": 1
     },
     "../PageHeaderActions.svelte": {
-      "hex": 8,
-      "rgba": 9
+      "hex": 5,
+      "rgba": 7
     },
     "../PerformancePage.svelte": {
-      "hex": 35,
-      "rgba": 18
+      "hex": 26,
+      "rgba": 12
     },
     "../PnlAnalysis.svelte": {
-      "hex": 11,
-      "rgba": 27,
-      "zIndex": 1
-    },
-    "../PnlPanel.svelte": {
-      "hex": 5,
-      "rgba": 14
-    },
-    "../PositionStrip.svelte": {
-      "hex": 15,
+      "hex": 9,
       "rgba": 13,
       "zIndex": 1
     },
+    "../PnlPanel.svelte": {
+      "hex": 2,
+      "rgba": 5
+    },
+    "../PositionStrip.svelte": {
+      "hex": 12,
+      "rgba": 8,
+      "zIndex": 1
+    },
     "../PriceChart.svelte": {
-      "hex": 13,
-      "rgba": 16
+      "hex": 7,
+      "rgba": 6
     },
     "../RefreshButton.svelte": {
-      "hex": 8,
-      "rgba": 27
+      "hex": 2,
+      "rgba": 18
     },
     "../ReplayScrubber.svelte": {
-      "hex": 2,
-      "rgba": 8
-    },
-    "../Select.svelte": {
-      "hex": 7,
-      "rgba": 12
-    },
-    "../ShortcutCheatsheet.svelte": {
-      "hex": 1,
       "rgba": 3
     },
+    "../Select.svelte": {
+      "hex": 2,
+      "rgba": 7
+    },
+    "../ShortcutCheatsheet.svelte": {
+      "rgba": 2
+    },
     "../SymbolContextMenu.svelte": {
-      "rgba": 4
+      "rgba": 1
     },
     "../SymbolPanel.svelte": {
-      "hex": 14,
-      "rgba": 123,
+      "hex": 10,
+      "rgba": 63,
       "zIndex": 3
     },
     "../SymbolSearchInput.svelte": {
       "hex": 1,
-      "rgba": 9
+      "rgba": 2
     },
     "../Toast.svelte": {
-      "hex": 3,
-      "rgba": 8
-    },
-    "../ToastContainer.svelte": {
-      "rgba": 1
+      "hex": 2,
+      "rgba": 7
     },
     "../TourModal.svelte": {
-      "hex": 4,
-      "rgba": 7,
+      "hex": 3,
+      "rgba": 1,
       "zIndex": 1
     },
     "../UnifiedLog.svelte": {
-      "hex": 13,
-      "rgba": 9
+      "hex": 5,
+      "rgba": 5
     },
     "../account.js": {
       "hex": 7
     },
     "../command/AgentCliEditor.svelte": {
-      "hex": 3,
-      "rgba": 11
+      "rgba": 4
     },
     "../execution/RecordingsPanel.svelte": {
-      "hex": 4,
-      "rgba": 38
+      "rgba": 25
     },
     "../execution/ReplayPanel.svelte": {
-      "hex": 7,
-      "rgba": 21
+      "hex": 4,
+      "rgba": 13
     },
     "../execution/SessionOwnershipBanner.svelte": {
-      "hex": 2,
-      "rgba": 18,
+      "rgba": 15,
       "zIndex": 1
     },
     "../execution/SessionsList.svelte": {
-      "hex": 1,
-      "rgba": 15
+      "rgba": 6
     },
     "../execution/SimulatorPanel.svelte": {
-      "hex": 39,
-      "rgba": 64,
+      "hex": 13,
+      "rgba": 40,
       "zIndex": 1
     },
     "../icons/BellIcon.svelte": {
-      "hex": 11
+      "hex": 5
     },
     "../order/ChaseAggPicker.svelte": {
-      "hex": 2,
-      "rgba": 14
+      "rgba": 4
     },
     "../order/ChaseCard.svelte": {
-      "hex": 3,
-      "rgba": 27
+      "hex": 1,
+      "rgba": 14
     },
     "../order/OptionChainTab.svelte": {
-      "hex": 8,
-      "rgba": 75,
+      "hex": 2,
+      "rgba": 43,
       "zIndex": 5
     },
     "../order/OrderCard.svelte": {
-      "rgba": 5
+      "rgba": 2
     },
     "../order/OrderDepth.svelte": {
-      "hex": 3,
-      "rgba": 13,
+      "hex": 1,
+      "rgba": 7,
       "zIndex": 2
     },
     "../order/OrderTicket.svelte": {
-      "hex": 19,
-      "rgba": 96,
+      "hex": 13,
+      "rgba": 36,
       "zIndex": 1
     },
     "../order/OrderTimelineDrawer.svelte": {
-      "hex": 5,
-      "rgba": 33
+      "hex": 3,
+      "rgba": 20
     },
     "../order/QtyInput.svelte": {
-      "hex": 1,
-      "rgba": 4
+      "rgba": 2
     },
     "../order/SideToggle.svelte": {
-      "hex": 2,
-      "rgba": 4
+      "hex": 1,
+      "rgba": 3
     },
     "routes/(algo)/+layout.svelte": {
       "hex": 19,

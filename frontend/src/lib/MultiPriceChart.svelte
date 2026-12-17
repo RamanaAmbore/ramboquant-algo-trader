@@ -293,7 +293,7 @@
         {@const _stMs = Date.parse(scrubbedTs)}
         {#if Number.isFinite(_stMs)}
           <line x1={xOf(_stMs)} x2={xOf(_stMs)} y1={PAD_T} y2={height - PAD_B}
-                stroke="rgba(251,191,36,0.7)" stroke-width="1.25"
+                stroke="var(--algo-amber-70)" stroke-width="1.25"
                 stroke-dasharray="4 3" />
         {/if}
       {/if}
@@ -398,10 +398,10 @@
     letter-spacing: 0.04em;
     cursor: pointer;
   }
-  .mpc-yscale-btn + .mpc-yscale-btn { border-left: 1px solid rgba(255,255,255,0.12); }
-  .mpc-yscale-btn:hover { background: rgba(126,151,184,0.10); color: #f1f7ff; }
+  .mpc-yscale-btn + .mpc-yscale-btn { border-left: 1px solid var(--white-12); }
+  .mpc-yscale-btn:hover { background: var(--slate-10); color: var(--algo-blue-tint); }
   .mpc-yscale-btn.on {
-    background: rgba(74,222,128,0.18);
+    background: var(--algo-green-18);
     color: var(--c-long);
   }
   .mpc-svg {
@@ -445,10 +445,10 @@
     letter-spacing: 0.04em;
     padding: 0 0.18rem;
   }
-  .mpc-side-long  { color: #67e8f9; }
+  .mpc-side-long  { color: var(--algo-cyan-text); }
   .mpc-side-short { color: var(--c-action); }
   .mpc-sym {
-    color: #f1f7ff;
+    color: var(--algo-blue-tint);
     font-weight: 700;
   }
   .mpc-acct {

@@ -159,7 +159,7 @@
        let page content show through the nearly-transparent card). */
     background-color: rgba(29,42,68,0.98);
     background-image: linear-gradient(var(--toast-tint, transparent), var(--toast-tint, transparent));
-    box-shadow: 0 6px 24px rgba(0,0,0,0.60);
+    box-shadow: 0 6px 24px var(--black-60);
     animation: rbq-toast-in 0.20s ease-out both;
   }
 
@@ -214,7 +214,7 @@
     text-underline-offset: 2px;
     font-family: inherit;
   }
-  .rbq-toast-action:hover { color: #67e8f9; }
+  .rbq-toast-action:hover { color: var(--algo-cyan-text); }
 
   /* Dismiss × */
   .rbq-toast-x {

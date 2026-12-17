@@ -244,9 +244,9 @@
               transform="rotate(-45 {_pad.l - 8} {y + 3})"
               style="font-family: var(--font-numeric)">{_fmtChipInr(v)}</text>
       {/each}
-      <path d={path} fill="none" stroke="#fbbf24" stroke-width="2" class="data-path"/>
+      <path d={path} fill="none" stroke="var(--algo-amber)" stroke-width="2" class="data-path"/>
       <circle cx={xOf(history.length - 1)} cy={yOf(_navs[_navs.length - 1])}
-              r="3" fill="#fbbf24" stroke="#0a1020" stroke-width="1" />
+              r="3" fill="var(--algo-amber)" stroke="var(--algo-bg-elev1)" stroke-width="1" />
       {#if _hovX != null}
         <!-- showDot={false}: the last-point circle above is the data marker;
              the hovered point is read off the vertical line alone. -->
@@ -420,7 +420,7 @@
   .nav-tab-retry:hover {
     background: var(--c-info-22);
     border-color: rgba(34, 211, 238, 0.80);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
 
   /* Overlay chip — anchored top-LEFT INSIDE the chart wrapper.
@@ -464,7 +464,7 @@
   .nav-chip-val {
     font-size: var(--fs-lg);
     font-weight: 800;
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
   .nav-chip-delta {
     font-size: var(--fs-md);
@@ -498,8 +498,8 @@
     font-weight: 700;
     letter-spacing: 0.05em;
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.14);
-    border: 1px solid rgba(251, 191, 36, 0.40);
+    background: var(--algo-amber-bg);
+    border: 1px solid var(--algo-amber-40);
     cursor: default;
     pointer-events: auto;
   }

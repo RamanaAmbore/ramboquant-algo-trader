@@ -101,7 +101,7 @@
     background: var(--algo-bg-elev1);
     border: 1px solid rgba(251, 191, 36, 0.25);
     border-radius: 6px;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 8px 20px var(--black-55);
     list-style: none;
     margin: 0;
     padding: 0.2rem 0;
@@ -127,7 +127,7 @@
   }
   .nav-combo-item:hover,
   .nav-combo-item:focus-visible {
-    background: rgba(251,191,36,0.15);
+    background: var(--algo-amber-15);
     border-left-color: var(--c-action);
   }
   .nav-combo-item-active { font-weight: 800; }

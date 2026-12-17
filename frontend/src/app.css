@@ -128,6 +128,9 @@
   --algo-amber-70: rgba(251, 191, 36, 0.70);
   --algo-amber-85: rgba(251, 191, 36, 0.85);
   --algo-amber-90: rgba(251, 191, 36, 0.90);
+  /* Sprint 2 phase B1: repeated >=10x in lib components with identical value */
+  --algo-amber-40: rgba(251, 191, 36, 0.40);
+  --algo-amber-50: rgba(251, 191, 36, 0.50);
 
   /* ── Modal frame ring (2026-10-31) ─────────────────────────────────────
      Operator: "add some kind border decoration, to show the modal. some

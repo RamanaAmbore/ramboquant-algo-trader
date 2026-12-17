@@ -1682,8 +1682,8 @@
       <rect class="chart-bg" x={PAD_L} y={PAD_T} width={innerW} height={innerH}
             fill="var(--chart-bg-tint)" rx="0"/>
       <!-- Profit / loss shading (under the curves so the lines pop) -->
-      <path d={fillProfit} fill="rgba(74,222,128,0.10)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
-      <path d={fillLoss}   fill="rgba(248,113,113,0.10)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
+      <path d={fillProfit} fill="var(--algo-green-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
+      <path d={fillLoss}   fill="var(--algo-red-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
 
       <!-- Y-axis grid lines only — left-edge tick marks and faint
            numeric labels are gone; the spot-vertical chip column is
@@ -1783,12 +1783,12 @@
            Omitted when netCost is zero or out of the chart Y range. -->
       {#if _netCostY != null}
         <line x1={PAD_L} x2={W - PAD_R} y1={_netCostY.y} y2={_netCostY.y}
-              stroke="#fbbf24" stroke-width="0.75"
+              stroke="var(--algo-amber)" stroke-width="0.75"
               stroke-dasharray="4 3" stroke-opacity="0.55"
               pointer-events="none"/>
         <text x={W - PAD_R - 2} y={_netCostY.y - 3}
               text-anchor="end"
-              fill="#fbbf24" fill-opacity="0.70"
+              fill="var(--algo-amber)" fill-opacity="0.70"
               font-size="9" font-weight="600"
               style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums"
               pointer-events="none">
@@ -1814,7 +1814,7 @@
                eye reads spot → breakevens → σ-band in descending
                order of visual weight. -->
           <line x1={bx} x2={bx} y1={PAD_T} y2={height - PAD_B}
-                stroke="#fbbf24" stroke-width="1.5"
+                stroke="var(--algo-amber)" stroke-width="1.5"
                 stroke-opacity="0.65"
                 stroke-dasharray="6 3"/>
           <!-- Breakeven × curve intersection — Kite-style dart at
@@ -1822,14 +1822,14 @@
                marker reads as a quiet secondary anchor under the
                brighter spot dart. -->
           <circle cx={bx} cy={zeroY} r="4"
-                  fill="rgba(251, 191, 36, 0.12)"
+                  fill="var(--algo-amber-12)"
                   pointer-events="none"/>
           <circle cx={bx} cy={zeroY} r="3.5"
-                  fill="none" stroke="#fbbf24" stroke-width="1"
+                  fill="none" stroke="var(--algo-amber)" stroke-width="1"
                   stroke-opacity="0.55"
                   pointer-events="none"/>
           <circle cx={bx} cy={zeroY} r="2.25"
-                  fill="#fbbf24" stroke="#0c1830" stroke-width="0.75"
+                  fill="var(--algo-amber)" stroke="var(--navy-ink)" stroke-width="0.75"
                   fill-opacity="0.85"
                   pointer-events="none"/>
         {/if}
@@ -1846,11 +1846,11 @@
               stroke-opacity="0.65" class="data-path" clip-path="url(#{_clipId})"/>
       {/each}
       <!-- Expiry curve (dashed sky) -->
-      <path d={pathExpiry} fill="none" stroke="#7dd3fc"
+      <path d={pathExpiry} fill="none" stroke="var(--c-sky)"
             stroke-width="1.25" stroke-dasharray="4 3" stroke-opacity="0.85"
             class="data-path" clip-path="url(#{_clipId})"/>
       <!-- Today curve (solid amber, primary) -->
-      <path d={pathToday}  fill="none" stroke="#fbbf24" stroke-width="1.75"
+      <path d={pathToday}  fill="none" stroke="var(--algo-amber)" stroke-width="1.75"
             class="data-path" clip-path="url(#{_clipId})"/>
 
       <!-- Spot × today-curve dart — operator: "The one intersection
@@ -1868,12 +1868,12 @@
            wins if a future caller ever passes one. -->
       {#if (currentPnl ?? curveAtSpot?.today_value) != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={yOf(currentPnl ?? curveAtSpot?.today_value)} r="6" class="payoff-dart-today"
-                fill="none" stroke="#fbbf24" stroke-width="1.25"
+                fill="none" stroke="var(--algo-amber)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={yOf(currentPnl ?? curveAtSpot?.today_value)} r="3" class="payoff-dart-today"
-                fill="#fbbf24" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--algo-amber)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
 
@@ -1884,12 +1884,12 @@
            intersection point"). -->
       {#if curveAtSpot != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={yOf(curveAtSpot.expiry_value)} r="6" class="payoff-dart-expiry"
-                fill="none" stroke="#7dd3fc" stroke-width="1.25"
+                fill="none" stroke="var(--c-sky)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={yOf(curveAtSpot.expiry_value)} r="3" class="payoff-dart-expiry"
-                fill="#7dd3fc" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--c-sky)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
 
@@ -1905,12 +1905,12 @@
            real figure. -->
       {#if dayPnlY != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={dayPnlY} r="6" class="payoff-dart-actual"
-                fill="none" stroke="var(--algo-violet, #c084fc)" stroke-width="1.25"
+                fill="none" stroke="var(--algo-violet)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={dayPnlY} r="3" class="payoff-dart-actual"
-                fill="var(--algo-violet, #c084fc)" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--algo-violet)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
 
@@ -1925,13 +1925,13 @@
         <!-- Halo glow — trimmed to 3 px α 0.10 per operator: "make
              the spot price line and darts less prominent". -->
         <line x1={spotX} x2={spotX} y1={PAD_T} y2={height - PAD_B}
-              stroke="#22d3ee" stroke-width="3"
+              stroke="var(--algo-cyan)" stroke-width="3"
               stroke-opacity="0.10"
               pointer-events="none"/>
         <!-- Inner solid stroke — thinner + lower alpha so the
              spot line reads as a quieter reference. -->
         <line x1={spotX} x2={spotX} y1={PAD_T} y2={height - PAD_B}
-              stroke="#22d3ee" stroke-width="1.25" stroke-opacity="0.65"/>
+              stroke="var(--algo-cyan)" stroke-width="1.25" stroke-opacity="0.65"/>
       {/if}
 
       <!-- Y-axis labels — left-edge, horizontal. One label per yTicks
@@ -2021,10 +2021,10 @@
               stroke-width="1" stroke-dasharray="2 2"
               stroke-opacity="0.65" class="data-path" clip-path="url(#{_clipId})"/>
       {/each}
-      <path d={pathExpiry} fill="none" stroke="#7dd3fc"
+      <path d={pathExpiry} fill="none" stroke="var(--c-sky)"
             stroke-width="1.25" stroke-dasharray="4 3" stroke-opacity="0.85"
             class="data-path" clip-path="url(#{_clipId})"/>
-      <path d={pathToday}  fill="none" stroke="#fbbf24" stroke-width="1.75"
+      <path d={pathToday}  fill="none" stroke="var(--algo-amber)" stroke-width="1.75"
             class="data-path" clip-path="url(#{_clipId})"/>
       <!-- Foreground spot × today-curve dart — amber (today curve hue).
            Re-painted on the fg layer so the marker sits cleanly on
@@ -2034,23 +2034,23 @@
            never-wired `currentPnl` prop. -->
       {#if (currentPnl ?? curveAtSpot?.today_value) != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={yOf(currentPnl ?? curveAtSpot?.today_value)} r="6" class="payoff-dart-today"
-                fill="none" stroke="#fbbf24" stroke-width="1.25"
+                fill="none" stroke="var(--algo-amber)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={yOf(currentPnl ?? curveAtSpot?.today_value)} r="3" class="payoff-dart-today"
-                fill="#fbbf24" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--algo-amber)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
       <!-- Foreground spot × expiry-curve dart — sky-blue (expiry hue). -->
       {#if curveAtSpot != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={yOf(curveAtSpot.expiry_value)} r="6" class="payoff-dart-expiry"
-                fill="none" stroke="#7dd3fc" stroke-width="1.25"
+                fill="none" stroke="var(--c-sky)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={yOf(curveAtSpot.expiry_value)} r="3" class="payoff-dart-expiry"
-                fill="#7dd3fc" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--c-sky)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
       <!-- Foreground spot × actual Day P&L dart — violet (--algo-violet),
@@ -2058,12 +2058,12 @@
            layer for the same reason as the two darts above. -->
       {#if dayPnlY != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={dayPnlY} r="6" class="payoff-dart-actual"
-                fill="none" stroke="var(--algo-violet, #c084fc)" stroke-width="1.25"
+                fill="none" stroke="var(--algo-violet)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={dayPnlY} r="3" class="payoff-dart-actual"
-                fill="var(--algo-violet, #c084fc)" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--algo-violet)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
 
@@ -2167,7 +2167,7 @@
              curve segment behind it too. -->
         <rect x={spotX - spotChipW / 2 - 4} y={spotChipY - 4}
               width={spotChipW + 8} height={spotChipH + 8} rx="7"
-              fill="#0d1829"/>
+              fill="var(--algo-bg-elev2)"/>
         <!-- Bright cyan ring — the pill's visible border, deliberately
              a separate element with a navy gap on both sides (see the
              "Fill/border scheme" comment above for why a stroke drawn
@@ -2176,17 +2176,17 @@
               x={spotX - spotChipW / 2 - 2} y={spotChipY - 2}
               width={spotChipW + 4} height={spotChipH + 4} rx="5"
               fill="none"
-              stroke="var(--algo-cyan, #22d3ee)" stroke-width="1.5"
+              stroke="var(--algo-cyan)" stroke-width="1.5"
               vector-effect="non-scaling-stroke"/>
         <!-- Solid opaque cyan pill — dark navy text for contrast
              against the bright fill (see the comment above). -->
         <rect class="payoff-spot-pill"
               x={spotX - spotChipW / 2} y={spotChipY}
               width={spotChipW} height={spotChipH} rx="4"
-              fill="var(--algo-cyan, #22d3ee)"/>
+              fill="var(--algo-cyan)"/>
         <text class="payoff-spot-pill-text" x={spotX} y={spotChipY + spotChipH / 2 + 4}
               text-anchor="middle"
-              fill="#0c1830"
+              fill="var(--navy-ink)"
               font-size="12" font-weight="800"
               style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
           {spotLabel}
@@ -2307,7 +2307,7 @@
              the spot pill's own, untouched reference design. -->
         <rect x={spotX - expChipW / 2 - 4} y={expChipY - 4}
               width={expChipW + 8} height={expChipH + 8} rx="7"
-              fill="#0d1829"/>
+              fill="var(--algo-bg-elev2)"/>
         <!-- Softened ring (see tone-down comment above) — a separate
              element with a navy gap on both sides, same reasoning as
              the spot pill's own ring. Colour follows the sign (gold
@@ -2325,7 +2325,7 @@
              hue (not the spot pill's full-strength cyan-equivalent) —
              the colour itself stays toned down, only the
              opacity/weight move back up. -->
-        {@const expRingVar = expIsLoss ? 'var(--algo-amber-border, rgba(251,191,36,0.55))' : 'var(--algo-green-border, rgba(74,222,128,0.55))'}
+        {@const expRingVar = expIsLoss ? 'var(--algo-amber-border)' : 'var(--algo-green-border)'}
         <rect class="payoff-exp-pill-ring"
               class:payoff-exp-pill--loss={expIsLoss}
               class:payoff-exp-pill--profit={!expIsLoss}
@@ -2347,7 +2347,7 @@
               fill={expFillVar} fill-opacity="0.96"/>
         <text class="payoff-exp-pill-text" x={spotX} y={expChipY + expChipH / 2 + 4}
               text-anchor="middle"
-              fill="#0c1830"
+              fill="var(--navy-ink)"
               font-size="12" font-weight="700"
               style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
           {expLabel}
@@ -2429,7 +2429,7 @@
              outset is needed here than the Exp pill's 1px wash mask). -->
         <rect x={spotX - dayChipW / 2 - 4} y={dayChipY - 4}
               width={dayChipW + 8} height={dayChipH + 8} rx="7"
-              fill="#0d1829"/>
+              fill="var(--algo-bg-elev2)"/>
         <!-- Tone-down follow-up (2026-11-29, operator: "too
              overpowering", same ask as the Exp P&L pill's own comment
              above). Ring colour switched from the full-strength
@@ -2461,7 +2461,7 @@
               x={spotX - dayChipW / 2 - 2} y={dayChipY - 2}
               width={dayChipW + 4} height={dayChipH + 4} rx="5"
               fill="none"
-              stroke="var(--algo-amber-border, rgba(251,191,36,0.55))" stroke-width="1.4"
+              stroke="var(--algo-amber-border)" stroke-width="1.4"
               vector-effect="non-scaling-stroke"/>
         <!-- Pill fill — dark navy text for contrast against the
              bright fill, same pairing as the spot pill. `fill-
@@ -2470,10 +2470,10 @@
         <rect class="payoff-day-pnl-pill"
               x={spotX - dayChipW / 2} y={dayChipY}
               width={dayChipW} height={dayChipH} rx="4"
-              fill="var(--algo-amber, #fbbf24)" fill-opacity="0.96"/>
+              fill="var(--algo-amber)" fill-opacity="0.96"/>
         <text class="payoff-day-pnl-pill-text" x={spotX} y={dayChipY + dayChipH / 2 + 4}
               text-anchor="middle"
-              fill="#0c1830"
+              fill="var(--navy-ink)"
               font-size="11" font-weight="700"
               style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
           {dayLabel}
@@ -2629,7 +2629,7 @@
                 text-anchor={pin.anchor}
                 transform="rotate(-90 {bx + pin.dx} {pin.pinY})"
                 fill="#ffffff"
-                stroke="#0c1830"
+                stroke="var(--navy-ink)"
                 stroke-width="3"
                 paint-order="stroke fill"
                 font-size="10" font-weight="700"
@@ -3017,15 +3017,15 @@
     letter-spacing: 0.04em;
     padding: 1px 6px;
     border-radius: 2px;
-    border: 1px solid rgba(251,191,36,0.45);
-    background: rgba(251,191,36,0.10);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     cursor: pointer;
     /* SVG has z-index: 2 — reset must sit above it too. */
     z-index: 5;
   }
   .payoff-reset:hover {
-    background: rgba(251,191,36,0.20);
+    background: var(--algo-amber-20);
     border-color: rgba(251,191,36,0.65);
   }
 
@@ -3058,7 +3058,7 @@
      app, rather than a one-off look. */
   .payoff-dte-shell {
     background: rgba(15, 25, 45, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
     padding: 0.4rem 0.6rem;
     margin: 0.4rem 0 0.3rem;
@@ -3090,13 +3090,13 @@
     letter-spacing: 0.04em;
     padding: 1px 6px;
     border-radius: 2px;
-    border: 1px solid rgba(251,191,36,0.45);
-    background: rgba(251,191,36,0.10);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     cursor: pointer;
   }
   .payoff-dte-reset:hover {
-    background: rgba(251,191,36,0.20);
+    background: var(--algo-amber-20);
     border-color: rgba(251,191,36,0.65);
   }
   .payoff-dte-mode {
@@ -3109,13 +3109,13 @@
     font-variant-numeric: tabular-nums;
   }
   .payoff-dte-mode-live {
-    background: rgba(74, 222, 128, 0.15);
-    border: 1px solid rgba(74, 222, 128, 0.45);
+    background: var(--algo-green-15);
+    border: 1px solid var(--algo-green-45);
     color: var(--c-long);
   }
   .payoff-dte-mode-whatif {
-    background: rgba(251, 191, 36, 0.15);
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: var(--algo-amber-15);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
   }
   /* Same spin animation CardHeader.svelte's own spinner uses — `rbq-spin`
@@ -3197,10 +3197,10 @@
   .legend-toggle-on {
     background: rgba(125, 211, 252, 0.16);
     border-color: rgba(125, 211, 252, 0.65);
-    color: #7dd3fc;
+    color: var(--c-sky);
   }
   .legend-toggle-on:hover {
-    background: rgba(125, 211, 252, 0.22);
+    background: var(--algo-sky-bg-strong);
   }
   /* Top-right toggle stack (iteration 3 relocation) — mirrors
      `.payoff-stats`'s top-left placement (position:absolute; top:
@@ -3233,7 +3233,7 @@
      component's scoped CSS owns the rule) changed. */
   .payoff-draft-toggle {
     padding: 2px 8px;
-    border: 1px solid var(--algo-amber-border, rgba(251,191,36,0.45));
+    border: 1px solid var(--algo-amber-border, var(--algo-amber-45));
     border-radius: var(--btn-radius);
     cursor: pointer;
     font-size: var(--fs-sm);
@@ -3244,9 +3244,9 @@
   }
   .payoff-draft-toggle.is-on {
     color: var(--c-action);
-    background: var(--algo-amber-bg, rgba(251,191,36,0.14));
+    background: var(--algo-amber-bg);
   }
-  .payoff-draft-toggle:hover { background: var(--algo-amber-bg, rgba(251,191,36,0.14)); }
+  .payoff-draft-toggle:hover { background: var(--algo-amber-bg); }
   .legend-legs {
     display: inline-flex;
     align-items: baseline;
@@ -3306,11 +3306,11 @@
     border-radius: 50%;
     background: currentColor;
     opacity: 0.85;
-    box-shadow: 0 0 0 1px #0c1830;
+    box-shadow: 0 0 0 1px var(--navy-ink);
   }
   .legend-dart-today  { color: var(--c-action); }
-  .legend-dart-expiry { color: #7dd3fc; }
-  .legend-dart-actual { color: #c084fc; }
+  .legend-dart-expiry { color: var(--c-sky); }
+  .legend-dart-actual { color: var(--algo-violet); }
   /* Intermediate-DTE swatch — the stroke colour comes inline via
      `style="border-top-color: …"` because each slice gets its own
      interpolated hsl(). Dashed, matching the chart curve. */
@@ -3322,7 +3322,7 @@
   }
   /* O1: legend spot mark thinned to match the subtle 1px chart line */
   .legend-spot-mark { border-left: 1px solid rgba(34,211,238,0.4); }
-  .legend-be-mark   { border-left: 2px dashed #fde68a; }
+  .legend-be-mark   { border-left: 2px dashed var(--algo-amber-text); }
   /* Solid swatch for the spot legend — visually pairs with the
      SOLID cyan vertical drawn at the spot price (BE is dashed
      cream, σ ticks are dashed amber/light-blue). */
@@ -3373,7 +3373,7 @@
     margin-left: 0.2rem;
     font-size: 9px;
     font-weight: 500;
-    color: #fde68a;
+    color: var(--algo-amber-text);
     opacity: 0.75;
     letter-spacing: 0.06em;
   }
@@ -3410,8 +3410,8 @@
     font-family: var(--font-numeric);
     white-space: nowrap;
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.12);
-    border: 1px solid rgba(251, 191, 36, 0.4);
+    background: var(--algo-amber-12);
+    border: 1px solid var(--algo-amber-40);
     cursor: default;
   }
   /* Loading/error SPOT-row value cells (Fix 1, 2026-12-14) — inline-flex
@@ -3423,13 +3423,13 @@
     justify-content: flex-end;
     gap: 0.25rem;
   }
-  .ps-v.ps-spot { color: #7dd3fc; }
+  .ps-v.ps-spot { color: var(--c-sky); }
   /* Day-direction tint on the SPOT readout — green when above
      yesterday's close, red below. Falls through to the neutral
      cyan (`ps-spot-flat`) when prev_close is unavailable. */
   .ps-v.ps-spot-pos  { color: var(--c-long); }
   .ps-v.ps-spot-neg  { color: var(--c-short); }
-  .ps-v.ps-spot-flat { color: #7dd3fc; }
+  .ps-v.ps-spot-flat { color: var(--c-sky); }
   .ps-v.ps-pos  { color: var(--c-long); }
   .ps-v.ps-neg  { color: var(--c-short); }
   /* PREV row sits between SPOT and TDAY; neutral cyan so the eye
@@ -3493,7 +3493,7 @@
     max-width: 14rem;
   }
   .payoff-tt-spot {
-    color: #7dd3fc;
+    color: var(--c-sky);
   }
   @media (prefers-reduced-motion: reduce) {
     .data-path,

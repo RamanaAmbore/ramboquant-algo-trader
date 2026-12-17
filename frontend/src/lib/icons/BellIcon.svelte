@@ -27,12 +27,12 @@
      of the raw #9a3412 that was hard-coded in both previous callsites. -->
 <svg {width} {height} viewBox="0 0 16 16" aria-hidden="true" class={klass}>
   <path d="M8 2c-2.4 0-4 1.9-4 4.2 0 2.1-.8 3.6-1.7 4.5-.3.3-.1.8.3.8h10.8c.4 0 .6-.5.3-.8-.9-.9-1.7-2.4-1.7-4.5C12 3.9 10.4 2 8 2z"
-        fill="#fb923c"
-        stroke="#b45309" stroke-width="0.4"
+        fill="var(--algo-orange)"
+        stroke="var(--cream-amber)" stroke-width="0.4"
         stroke-linejoin="round" />
   <path d="M6.6 13c.2.8.8 1.3 1.4 1.3.6 0 1.2-.5 1.4-1.3z"
-        fill="#fb923c" stroke="#b45309" stroke-width="0.4"
+        fill="var(--algo-orange)" stroke="var(--cream-amber)" stroke-width="0.4"
         stroke-linejoin="round" />
-  <circle cx="8" cy="2.1" r="0.55" fill="#fb923c"
-          stroke="#b45309" stroke-width="0.4" />
+  <circle cx="8" cy="2.1" r="0.55" fill="var(--algo-orange)"
+          stroke="var(--cream-amber)" stroke-width="0.4" />
 </svg>

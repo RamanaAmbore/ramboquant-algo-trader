@@ -133,7 +133,7 @@
     background: linear-gradient(180deg, var(--algo-bg-elev2) 0%, var(--algo-bg-elev1) 100%);
     border: 1px solid var(--algo-amber-border);
     border-radius: 6px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 12px 32px var(--black-55);
     /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind
        border decoration, to show the modal") — unified ring, same as
        every other modal in the app. */
@@ -215,7 +215,7 @@
     background: rgba(34, 211, 238, 0.10);
     border: 1px solid var(--algo-cyan-border-soft);
     border-radius: 3px;
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
     font-size: var(--fs-xs);
     font-weight: 700;
     letter-spacing: 0.04em;

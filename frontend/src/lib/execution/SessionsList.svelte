@@ -382,7 +382,7 @@
   }
   .sl-refresh {
     margin-left: auto;
-    background: rgba(126,151,184,0.10);
+    background: var(--slate-10);
     border: 1px solid color-mix(in srgb, var(--text-med) 25%, transparent);
     color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
     border-radius: 4px;
@@ -390,15 +390,15 @@
     font-size: var(--fs-lg);
     cursor: pointer;
   }
-  .sl-refresh:hover { background: rgba(255,255,255,0.08); }
+  .sl-refresh:hover { background: var(--white-08); }
   .sl-refresh:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .sl-err {
     font-size: var(--fs-sm);
-    color: #fca5a5;
+    color: var(--algo-red-text-bright);
     padding: 0.3rem 0.5rem;
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.30);
+    border: 1px solid var(--algo-red-border-soft);
     border-radius: 3px;
   }
 
@@ -429,7 +429,7 @@
     padding: 0.35rem 0.5rem;
     border: 1px solid color-mix(in srgb, var(--text-med) 12%, transparent);
     border-radius: 4px;
-    background: rgba(255,255,255,0.03);
+    background: var(--white-03);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
@@ -446,7 +446,7 @@
   }
   .sl-row-active {
     border-color: rgba(74,222,128,0.40);
-    background: rgba(74,222,128,0.06);
+    background: var(--algo-green-bg-soft);
   }
   .sl-col-mode { overflow: hidden; }
   .sl-col-owner, .sl-col-started, .sl-col-ended {
@@ -477,7 +477,7 @@
     height: 0.4rem;
     border-radius: 50%;
     background: var(--c-long);
-    box-shadow: 0 0 0 2px rgba(74,222,128,0.18);
+    box-shadow: 0 0 0 2px var(--algo-green-18);
     animation: sl-pulse 1.6s ease-in-out infinite;
   }
   @keyframes sl-pulse {
@@ -489,7 +489,7 @@
     font-size: var(--fs-xs);
     padding: 0.12rem 0.45rem;
     border-radius: 3px;
-    background: rgba(126,151,184,0.08);
+    background: var(--algo-muted-bg-soft);
     border: 1px dashed color-mix(in srgb, var(--text-med) 25%, transparent);
     color: color-mix(in srgb, var(--text-med) 45%, transparent);
     cursor: not-allowed;
@@ -498,12 +498,12 @@
      text, pointer cursor. The `:disabled` rule above stays the fallback
      for a non-replayable row (paper/shadow, running, or no start_params). */
   .sl-replay-btn:not(:disabled) {
-    background: rgba(126,151,184,0.14);
+    background: var(--algo-muted-bg);
     border: 1px solid color-mix(in srgb, var(--text-med) 35%, transparent);
     color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
     cursor: pointer;
   }
-  .sl-replay-btn:not(:disabled):hover { background: rgba(255,255,255,0.08); }
+  .sl-replay-btn:not(:disabled):hover { background: var(--white-08); }
 
   .sl-reason {
     font-size: var(--fs-xs);

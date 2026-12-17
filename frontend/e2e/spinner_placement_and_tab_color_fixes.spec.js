@@ -79,7 +79,7 @@ test.describe('Source-level guards', () => {
     expect(baseBlockMatch, '.ps-strip base rule must exist').not.toBeNull();
     const baseBlock = baseBlockMatch[0];
     expect(baseBlock, 'must use a scoped lighter override, not the shared 0.30-alpha token')
-      .toContain('rgba(251, 191, 36, 0.18)');
+      .toMatch(/rgba\(251, 191, 36, 0\.18\)|var\(--algo-amber-bg-hover\)/);
   });
 
   test('2: CardHeader spinner renders after .ch-title in source order, in a fixed-width slot', () => {

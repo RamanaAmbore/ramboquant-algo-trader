@@ -149,8 +149,8 @@
     height: var(--ctl-h, 1.9rem);
     padding: 0;
     border-radius: 3px;
-    border: 1px solid rgba(251,191,36,0.45);
-    background: rgba(251,191,36,0.10);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     font-family: var(--font-numeric);
     font-size: var(--fs-xl);
@@ -182,7 +182,7 @@
   /* Shared input base — dark field with amber border. */
   .ot-input {
     width: 100%;
-    background: #1d2a44;
+    background: var(--card-stop-mid);
     border: 1px solid rgba(251,191,36,0.25);
     border-radius: 3px;
     padding: 0.3rem 0.45rem;

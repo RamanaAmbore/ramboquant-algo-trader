@@ -2778,14 +2778,14 @@
      Colors sourced from --card-strategy-* vars so the parent wrapper
      class (.card-theme-cream / .card-theme-dark) controls the palette. */
   .perf-strategy {
-    background: var(--card-strategy-bg, #faf7f0);
+    background: var(--card-strategy-bg, var(--cream-field-alt));
     border: 1px solid var(--card-strategy-border, #e0d9cc);
     border-radius: 0.3rem;
     padding: 0.45rem 0.75rem;
     margin-bottom: 0.6rem;
     font-size: var(--fs-lg);
     line-height: 1.4;
-    color: var(--card-strategy-text, #1e3050);
+    color: var(--card-strategy-text, var(--cream-field-ink));
   }
   .perf-strategy-lbl {
     font-weight: 700;
@@ -2797,7 +2797,7 @@
   }
   .perf-strategy-val {
     font-weight: 700;
-    color: var(--card-strategy-val, #0c1830);
+    color: var(--card-strategy-val, var(--navy-ink));
   }
   .perf-strategy-meta {
     color: var(--card-strategy-meta, #5a7090);
@@ -2811,7 +2811,7 @@
      too (2026-12-01) — see the mobile rule below for why. */
   .perf-strategy-sep {
     display: inline-block;
-    color: var(--card-strategy-sep, #c8a84b);
+    color: var(--card-strategy-sep, var(--cream-gold));
     font-weight: 600;
     margin: 0 0.45rem;
     vertical-align: baseline;
@@ -2919,16 +2919,16 @@
      used across the algo pages so the banner reads as part of the
      page, not a foreign element. */
   .perf-dark .perf-banner-outage {
-    background: rgba(251,191,36,0.10);
-    border-color: rgba(251,191,36,0.35);
-    color: #fde68a;
+    background: var(--algo-amber-10);
+    border-color: var(--algo-amber-35);
+    color: var(--algo-amber-text);
   }
   .perf-dark .perf-banner-outage .perf-banner-icon {
     color: var(--c-action);
   }
   .perf-dark .perf-banner-error {
     background: var(--algo-red-bg);
-    border-color: rgba(248,113,113,0.35);
+    border-color: var(--algo-red-35);
     color: #fda4a4;
   }
   .perf-dark .perf-banner-error .perf-banner-icon {
@@ -2967,7 +2967,7 @@
      (--algo-slate is #ffffff), invisible against this page's #fffdf8
      cream background. */
   .tabs-row :global(.algo-tab[aria-selected="true"]) {
-    color: var(--card-active-row-text, #1a2744) !important;
+    color: var(--card-active-row-text, var(--cream-ink)) !important;
     border-bottom-color: var(--card-active-border, rgba(212, 146, 12, 0.5)) !important;
     background: var(--card-active-row-bg, rgba(212, 146, 12, 0.13)) !important;
   }
@@ -3043,7 +3043,7 @@
     flex-wrap: nowrap;
   }
   .funds-nav-tabs :global(.algo-tab[aria-selected="true"]) {
-    color: var(--card-active-row-text, #1a2744) !important;
+    color: var(--card-active-row-text, var(--cream-ink)) !important;
     border-bottom-color: var(--card-active-border, rgba(212, 146, 12, 0.5)) !important;
     background: var(--card-active-row-bg, rgba(212, 146, 12, 0.13)) !important;
   }
@@ -3067,10 +3067,10 @@
     border-color: #2a4060;
     background: transparent;
   }
-  .perf-dark :global(.btn-secondary:hover:not(:disabled)) { background: rgba(255,255,255,0.06); }
+  .perf-dark :global(.btn-secondary:hover:not(:disabled)) { background: var(--white-06); }
 
   /* Dashboard timestamp — yellow to match log and algo-ts timestamps */
-  .perf-dark :global(.perf-ts) { color: #fde68a !important; }
+  .perf-dark :global(.perf-ts) { color: var(--algo-amber-text) !important; }
 
   /* Options deep-link pill — amber accent, scoped to .perf-dark so the
      algo-amber palette can't leak onto the public /performance grid
@@ -3082,9 +3082,9 @@
     font-weight: 600;
     padding: 0 0.28rem;
     border-radius: 0.18rem;
-    background: rgba(251,191,36,0.15);
+    background: var(--algo-amber-15);
     color: var(--c-action);
-    border: 1px solid rgba(251,191,36,0.40);
+    border: 1px solid var(--algo-amber-40);
     text-decoration: none;
     line-height: 1.4;
     cursor: pointer;
@@ -3092,7 +3092,7 @@
   }
   .perf-dark :global(.perf-opts-link:hover) {
     background: rgba(251,191,36,0.28);
-    color: #fde68a;
+    color: var(--algo-amber-text);
   }
 
   /* ── Account identity stripe + dot ──────────────────────────────────────

@@ -225,10 +225,10 @@
     height: 0.4rem;
     border-radius: 50%;
     background: var(--c-long);
-    box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.18);
+    box-shadow: 0 0 0 2px var(--algo-green-18);
   }
-  .sob-banner[data-mode='paper']  .sob-dot { background: #7dd3fc; }
-  .sob-banner[data-mode='shadow'] .sob-dot { background: #fb923c; }
+  .sob-banner[data-mode='paper']  .sob-dot { background: var(--c-sky); }
+  .sob-banner[data-mode='shadow'] .sob-dot { background: var(--algo-orange); }
 
   .sob-text { flex: 1; line-height: 1.3; }
   .sob-text strong { color: var(--c-action); font-weight: 700; }
@@ -255,13 +255,13 @@
   .sob-btn:disabled { opacity: 0.6; cursor: default; }
   .sob-btn-primary {
     background: rgba(74, 222, 128, 0.16);
-    border-color: rgba(74, 222, 128, 0.45);
+    border-color: var(--algo-green-45);
     color: var(--c-long);
   }
   .sob-btn-primary:hover:not(:disabled) { background: rgba(74, 222, 128, 0.26); }
   .sob-btn-force {
     background: rgba(248, 113, 113, 0.16);
-    border-color: rgba(248, 113, 113, 0.45);
+    border-color: var(--algo-red-45);
     color: var(--c-short);
   }
   .sob-btn-force:hover:not(:disabled) { background: rgba(248, 113, 113, 0.26); }

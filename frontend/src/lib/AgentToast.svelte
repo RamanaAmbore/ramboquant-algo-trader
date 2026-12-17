@@ -134,14 +134,14 @@
   .atst-toast {
     pointer-events: auto;
     background: linear-gradient(180deg, rgba(39, 53, 82, 0.97), rgba(29, 42, 68, 0.97));
-    border: 1px solid rgba(248,113,113,0.55);
+    border: 1px solid var(--algo-red-border);
     border-radius: 6px;
     padding: 0.5rem 0.6rem;
     width: min(20rem, 80vw);
     text-align: left;
     color: var(--algo-slate);
     font-family: var(--font-numeric);
-    box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+    box-shadow: 0 8px 24px var(--black-55);
     cursor: pointer;
     animation: atst-slide-in 0.18s ease-out both;
   }
@@ -166,13 +166,13 @@
   }
   .atst-tier-critical { color: var(--c-short); background: var(--algo-red-bg);   border-color: var(--algo-red-border);   }
   .atst-tier-high     { color: var(--c-action); background: var(--algo-amber-bg); border-color: var(--algo-amber-border); }
-  .atst-tier-medium   { color: #7dd3fc; background: var(--algo-sky-bg);   border-color: var(--algo-sky-border);   }
-  .atst-tier-info     { color: #a78bfa; background: rgba(167,139,250,0.14); border-color: rgba(167,139,250,0.55); }
+  .atst-tier-medium   { color: var(--c-sky); background: var(--algo-sky-bg);   border-color: var(--algo-sky-border);   }
+  .atst-tier-info     { color: var(--algo-ai); background: rgba(167,139,250,0.14); border-color: rgba(167,139,250,0.55); }
   .atst-sim {
     padding: 0 0.32rem;
     border-radius: 3px;
     background: rgba(251,113,133,0.16);
-    color: #fb7185;
+    color: var(--algo-rose);
     border: 1px solid rgba(251,113,133,0.42);
     font-size: var(--fs-2xs);
     font-weight: 800;
@@ -190,7 +190,7 @@
     border: 0;
     font-family: inherit;
   }
-  .atst-x:hover { color: var(--c-short); background: rgba(255,255,255,0.06); }
+  .atst-x:hover { color: var(--c-short); background: var(--white-06); }
   .atst-name {
     font-size: var(--fs-lg);
     font-weight: 700;

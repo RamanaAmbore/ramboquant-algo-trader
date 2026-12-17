@@ -86,7 +86,7 @@
     font-weight: 800;
   }
   .imp-banner-error {
-    color: #b91c1c;
+    color: var(--cream-red);
     font-weight: 700;
     font-size: var(--fs-lg);
   }
@@ -104,7 +104,7 @@
     transition: background-color 0.1s;
   }
   .imp-banner-end:hover:not(:disabled) {
-    background: #b45309;
+    background: var(--cream-amber);
   }
   .imp-banner-end:disabled {
     opacity: 0.55;

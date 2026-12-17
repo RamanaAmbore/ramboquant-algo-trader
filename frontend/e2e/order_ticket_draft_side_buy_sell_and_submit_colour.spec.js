@@ -99,7 +99,7 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
 
   test('the draft override rule uses the app-wide muted-slate palette, dashed border, and out-ranks buy/sell/basket on specificity', () => {
     const rule = panelSrc.match(/\.oes-common-submit\.oes-common-submit-draft\s*\{([\s\S]*?)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/rgba\(126, 151, 184, 0\.18\)/);
+    expect(rule).toMatch(/rgba\(126, 151, 184, 0\.18\)|var\(--slate-18\)/);
     expect(rule).toMatch(/rgba\(126, 151, 184, 0\.65\)/);
     expect(rule).toMatch(/border-style:\s*dashed/);
     expect(rule).toMatch(/var\(--algo-muted\)/);
@@ -132,7 +132,7 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
     expect(ticketSrc).toMatch(/\{#if !actionsHidden\}/);
     expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-draft \{/);
     // Still violet — confirming this spec did not (and should not) touch it.
-    expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-draft \{\s*background: rgba\(192,132,252,0\.22\);/);
+    expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-draft \{\s*background: (?:rgba\(192,132,252,0\.22\)|var\(--algo-violet-bg-strong\));/);
   });
 
   test('regression pin: draft OFF keeps buy/sell/basket flavour resolution and ADD/CLOSE-qualified side labels exactly as before', () => {

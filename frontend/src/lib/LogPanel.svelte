@@ -2415,8 +2415,8 @@
     background: linear-gradient(180deg,
       rgba(34, 211, 238, 0.18) 0%,
       rgba(34, 211, 238, 0.06) 100%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+    box-shadow: inset 0 1px 0 var(--white-06);
+    border-bottom: 1px solid var(--white-06) !important;
   }
 
   /* Tab strip wrapper — grows to fill remaining space in the flex row (legacy
@@ -2444,8 +2444,8 @@
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
-    background: var(--algo-cyan-bg, rgba(34,211,238,0.08));
-    border: 1px solid var(--algo-cyan-border, rgba(34,211,238,0.30));
+    background: var(--algo-cyan-bg, var(--algo-cyan-bg-soft));
+    border: 1px solid var(--algo-cyan-border, var(--algo-cyan-border-soft));
     border-radius: 3px;
     color: var(--c-info);
     cursor: pointer;
@@ -2456,9 +2456,9 @@
     padding: 0;
   }
   .lp-fs-btn:hover:not(:disabled) {
-    background: rgba(34,211,238,0.14);
-    border-color: rgba(34,211,238,0.65);
-    color: var(--algo-cyan-text, #67e8f9);
+    background: var(--algo-cyan-bg);
+    border-color: var(--algo-cyan-65);
+    color: var(--algo-cyan-text);
   }
 
   /* Close button in modal context */
@@ -2470,7 +2470,7 @@
     height: 1.4rem;
     padding: 0;
     background: var(--close-btn-danger-bg);
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid var(--algo-red-35);
     border-radius: 3px;
     color: var(--c-short);
     font-size: var(--fs-xl);
@@ -2613,8 +2613,8 @@
        .newslist-src on the news tab. */
     font-size: var(--fs-sm);
     color: var(--algo-muted);
-    background: rgba(126, 151, 184, 0.10);
-    border: 1px solid rgba(126, 151, 184, 0.25);
+    background: var(--slate-10);
+    border: 1px solid var(--slate-25);
     padding: 0 5px;
     border-radius: 2px;
     text-transform: uppercase;
@@ -2795,7 +2795,7 @@
     gap: 0.5rem;
     padding: 0.18rem 0;
     margin-bottom: 0.2rem;
-    border-bottom: 1px dashed rgba(251,191,36,0.12);
+    border-bottom: 1px dashed var(--algo-amber-12);
     flex-wrap: wrap;
   }
   /* Mode chips and the account multi-select are siblings now —
@@ -2806,7 +2806,7 @@
   .om-bar > .om-chip ~ .om-chip { margin-left: 0; }
   .om-chip {
     background: transparent;
-    border: 1px solid rgba(255,255,255,0.10);
+    border: 1px solid var(--white-10);
     border-right-width: 0;
     padding: 0.1rem 0.55rem;
     font-family: var(--font-numeric);
@@ -2828,21 +2828,21 @@
   .om-chip:first-child { border-top-left-radius: 3px; border-bottom-left-radius: 3px; }
   .om-chip:last-child  { border-right-width: 1px; border-top-right-radius: 3px; border-bottom-right-radius: 3px; }
   .om-chip:hover { color: var(--algo-slate); }
-  .om-chip.om-on.om-chip-all    { background: var(--c-action-14); color: var(--c-action); border-color: rgba(251,191,36,0.45); }
+  .om-chip.om-on.om-chip-all    { background: var(--c-action-14); color: var(--c-action); border-color: var(--algo-amber-45); }
   /* Paper — sky, matching .mode-pill-paper (uses the --algo-sky family
      throughout; was previously a mismatched darker blue literal). */
   .om-chip.om-on.om-chip-paper  { background: var(--algo-sky-bg); color: var(--algo-sky); border-color: var(--algo-sky-border); }
   /* LIVE chip on the Order-tab mode filter — red to match LIVE pill
      + LIVE banner. Operator selects "Live" → red glow signals "I'm
      about to look at real-broker orders". */
-  .om-chip.om-on.om-chip-live   { background: var(--c-short-14); color: var(--c-short); border-color: rgba(248,113,113,0.45); }
+  .om-chip.om-on.om-chip-live   { background: var(--c-short-14); color: var(--c-short); border-color: var(--algo-red-45); }
   /* Sim — canonical green var(--c-long), grouped with Replay below
      (both sandbox/safe modes), matching .mode-pill-sim. */
-  .om-chip.om-on.om-chip-sim    { background: rgba(74,222,128,0.14); color: var(--c-long); border-color: rgba(74,222,128,0.45); }
+  .om-chip.om-on.om-chip-sim    { background: var(--algo-green-bg-mid); color: var(--c-long); border-color: var(--algo-green-45); }
   /* Shadow — orange, matching the mode pill palette */
   .om-chip.om-on.om-chip-shadow { background: rgba(251,146,60,0.14); color: var(--algo-orange); border-color: rgba(251,146,60,0.45); }
   /* Replay — canonical green var(--c-long) */
-  .om-chip.om-on.om-chip-replay { background: rgba(74,222,128,0.14); color: var(--c-long); border-color: rgba(74,222,128,0.45); }
+  .om-chip.om-on.om-chip-replay { background: var(--algo-green-bg-mid); color: var(--c-long); border-color: var(--algo-green-45); }
   /* Halt — Alerts-tab only (`_ALERT_MODE_TABS`). Mirrors the prod
      kill-switch colour convention in `(algo)/+layout.svelte`'s
      `MODE_COLOR.halt`/`.algo-mode-badge[data-mode='halt']` (slate-200
@@ -2872,7 +2872,7 @@
     cursor: help;
   }
   :global(.log-pf-ok)  { color: var(--c-long); background: var(--c-long-10); }
-  :global(.log-pf-bad) { color: var(--c-short); background: rgba(248,113,113,0.12); }
+  :global(.log-pf-bad) { color: var(--c-short); background: var(--algo-red-12); }
 
   /* Chart icon inside the <pre> log rows — inline-flex so it sits flush
      next to the monospace text without breaking the line. Overrides the
@@ -2922,9 +2922,9 @@
   :global(.log-lot-chip) {
     font-size: var(--fs-xs);
     font-weight: 700;
-    background: rgba(251,191,36,0.12);
+    background: var(--algo-amber-12);
     color: var(--algo-amber);
-    border: 1px solid rgba(251,191,36,0.30);
+    border: 1px solid var(--algo-amber-border-soft);
     border-radius: 2px;
     padding: 0 0.25rem;
     margin-left: 0.2rem;
@@ -2977,7 +2977,7 @@
      reconcile button so the affordance reads identically on both
      surfaces. */
   .lp-oc-reconcile {
-    border: 1px solid rgba(125,211,252,0.55);
+    border: 1px solid var(--algo-sky-border);
     color: var(--algo-sky);
   }
   .lp-oc-reconcile:hover:not(:disabled) {
@@ -2993,7 +2993,7 @@
     align-items: center;
     gap: 0.3rem;
     padding: 0.25rem 0.3rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--white-06);
     background: rgba(0, 0, 0, 0.12);
   }
   .lp-search-input {
@@ -3020,7 +3020,7 @@
     align-items: center;
     justify-content: center;
     background: none;
-    border: 1px solid rgba(248, 113, 113, 0.30);
+    border: 1px solid var(--algo-red-border-soft);
     border-radius: 3px;
     color: var(--c-short);
     font-size: var(--fs-base);
@@ -3030,7 +3030,7 @@
     font-family: monospace;
     transition: background 0.08s;
   }
-  .lp-search-clear:hover { background: rgba(248, 113, 113, 0.12); }
+  .lp-search-clear:hover { background: var(--algo-red-12); }
 
   /* Expand / contract: the body wrapper is normally flex-1 (inherits
      from the heightClass on the child panels). When expanded, we grow

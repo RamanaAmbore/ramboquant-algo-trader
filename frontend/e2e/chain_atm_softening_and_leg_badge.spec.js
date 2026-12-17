@@ -38,7 +38,7 @@ test.describe('Stale-code: ATM row decoration softened', () => {
   test('.chain-row-atm box-shadow alpha stays at the softened 0.18, no stronger value remains', () => {
     const src = readFileSync(CHAIN_TAB_PATH, 'utf8');
     const rule = src.match(/\.chain-row-atm\s*>\s*td\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(rule).toMatch(/box-shadow:\s*inset 0 1px 0 rgba\(251,191,36,0\.18\),\s*inset 0 -1px 0 rgba\(251,191,36,0\.18\)/);
+    expect(rule).toMatch(/box-shadow:\s*inset 0 1px 0 (?:rgba\(251,191,36,0\.18\)|var\(--algo-amber-bg-hover\)),\s*inset 0 -1px 0 (?:rgba\(251,191,36,0\.18\)|var\(--algo-amber-bg-hover\))/);
     expect(rule).not.toContain('0.55');
   });
 
@@ -68,7 +68,7 @@ test.describe('Stale-code: ATM row decoration softened', () => {
   test('.chain-row-active.chain-row-atm > td keeps the amber top edge alongside the violet active bottom edge', () => {
     const src = readFileSync(CHAIN_TAB_PATH, 'utf8');
     const rule = src.match(/\.chain-row-active\.chain-row-atm\s*>\s*td\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(rule).toMatch(/box-shadow:\s*inset 0 1px 0 rgba\(251,191,36,0\.18\),\s*inset 0 -1px 0 rgba\(167,139,250,0\.55\)/);
+    expect(rule).toMatch(/box-shadow:\s*inset 0 1px 0 (?:rgba\(251,191,36,0\.18\)|var\(--algo-amber-bg-hover\)),\s*inset 0 -1px 0 rgba\(167,139,250,0\.55\)/);
   });
 });
 

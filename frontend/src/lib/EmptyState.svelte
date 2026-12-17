@@ -185,16 +185,16 @@
     background: rgba(148, 163, 184, 0.10);
     border: 1px solid rgba(148, 163, 184, 0.18);
     border-radius: 2px;
-    color: #94a3b8;
+    color: var(--algo-dim);
     font-style: normal;
   }
   .es-hint :global(strong) {
-    color: #94a3b8;
+    color: var(--algo-dim);
     font-weight: 700;
     font-style: normal;
   }
   .es-hint :global(a) {
-    color: #7dd3fc;
+    color: var(--c-sky);
     text-decoration: underline;
     text-underline-offset: 2px;
   }
@@ -204,7 +204,7 @@
     font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.08);
+    background: var(--algo-amber-bg-soft);
     border: 1px solid rgba(251, 191, 36, 0.28);
     border-radius: 3px;
     cursor: pointer;
@@ -212,8 +212,8 @@
     transition: background 0.15s, border-color 0.15s;
   }
   .es-action:hover {
-    background: rgba(251, 191, 36, 0.15);
-    border-color: rgba(251, 191, 36, 0.5);
+    background: var(--algo-amber-15);
+    border-color: var(--algo-amber-50);
   }
 
   /* Cream (public) theme */

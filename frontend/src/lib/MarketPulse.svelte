@@ -5645,12 +5645,12 @@
   :global(.badge-p) { color: var(--algo-sky); background: var(--algo-sky-bg);   }
   :global(.badge-h) { color: var(--c-long); background: var(--algo-green-bg); }
   :global(.badge-w) { color: var(--c-action); background: var(--algo-amber-bg); }
-  :global(.badge-u) { color: #c084fc; background: rgba(192,132,252,0.14); }
+  :global(.badge-u) { color: var(--algo-violet); background: var(--algo-violet-bg); }
   :global(.badge-m-pos) { color: var(--c-long); background: var(--algo-green-bg); }
   :global(.badge-m-neg) { color: var(--c-short); background: var(--algo-red-bg);   }
   :global(.badge-o) {
     background: rgba(251,113,133,0.18);
-    color: #fb7185;
+    color: var(--algo-rose);
     border: 1px solid rgba(251,113,133,0.4);
   }
   /* Covered-call lot-count badge — green pill with the number of whole
@@ -5683,7 +5683,7 @@
     display: inline-block;
     margin-left: 6px;
     padding: 0 4px;
-    color: rgba(248,113,113,0.45);
+    color: var(--algo-red-45);
     font-size: var(--fs-lg);
     font-weight: 700;
     line-height: 12px;
@@ -5694,7 +5694,7 @@
   }
   :global(.sym-remove:hover) {
     color: var(--c-short);
-    background: rgba(248,113,113,0.12);
+    background: var(--algo-red-12);
   }
   /* Compositor-thread :active so mobile / touch clicks feel
      responsive even when the main thread is busy. ag-Grid cell
@@ -5703,7 +5703,7 @@
      ~300ms double-tap-zoom delay off. */
   :global(.sym-remove:active) {
     transform: scale(0.92);
-    background: rgba(248,113,113,0.18);
+    background: var(--algo-red-18);
   }
   :global(.sym-remove) { touch-action: manipulation; }
 
@@ -5714,7 +5714,7 @@
     display: inline-block;
     margin-left: 4px;
     padding: 0 4px;
-    color: rgba(126,151,184,0.55);
+    color: var(--algo-muted-border);
     font-size: var(--fs-lg);
     font-weight: 700;
     line-height: 12px;
@@ -5725,11 +5725,11 @@
   }
   :global(.sym-actions:hover) {
     color: var(--c-action);
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
   }
   :global(.sym-actions:active) {
     transform: scale(0.92);
-    background: rgba(251,191,36,0.18);
+    background: var(--algo-amber-bg-hover);
   }
   :global(.sym-actions) { touch-action: manipulation; }
 
@@ -5752,7 +5752,7 @@
   :global(.ag-row:hover .sym-move) { opacity: 1; }
   :global(.sym-move:hover) {
     color: var(--c-action);
-    background: rgba(251,191,36,0.12);
+    background: var(--algo-amber-12);
   }
 
   /* Mobile / touch screens — hover doesn't trigger reliably, so the
@@ -5762,7 +5762,7 @@
     :global(.sym-move) { opacity: 0.55; }
     :global(.sym-move:active) {
       color: var(--c-action);
-      background: rgba(251,191,36,0.18);
+      background: var(--algo-amber-bg-hover);
     }
   }
 
@@ -5975,7 +5975,7 @@
     font-family: var(--font-numeric);
   }
   .mp-nonlive-banner[data-mode='sim'] {
-    background: rgba(74, 222, 128, 0.14);
+    background: var(--algo-green-bg-mid);
     border-color: var(--c-long);
   }
   .mp-nonlive-banner[data-mode='paper'] {
@@ -6087,7 +6087,7 @@
        out of scope here (operator asked specifically about Pulse). */
     border-radius: 4px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35),
-                inset 0 1px 0 rgba(255, 255, 255, 0.06);
+                inset 0 1px 0 var(--white-06);
     background: var(--card-bg-elevated);
     overflow: hidden;
     /* --ch-padding override removed (2026-10 CardHeader/grid consistency
@@ -6134,7 +6134,7 @@
   .mp-pinwatch-leftbar {
     display: flex;
     align-items: center;
-    border-left: 3px solid rgba(251, 191, 36, 0.85);
+    border-left: 3px solid var(--algo-amber-85);
     padding-left: 0.35rem;
   }
 
@@ -6283,10 +6283,10 @@
        Layered over opaque #1d2a44 base — prevents scrolled rows
        from bleeding through the pinned-bottom TOTAL row. */
     background:
-      linear-gradient(rgba(251,191,36,0.22), rgba(251,191,36,0.22)),
+      linear-gradient(var(--algo-amber-bg-strong), var(--algo-amber-bg-strong)),
       #1d2a44 !important;
-    border-top: 2px solid rgba(251, 191, 36, 0.70) !important;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.55) !important;
+    border-top: 2px solid var(--algo-amber-70) !important;
+    border-bottom: 1px solid var(--algo-amber-border) !important;
   }
   /* Keep the 2026-09 whisper cell-divider off the TOTAL stratum — same
      rule as app.css's `.ag-row.totals-row .ag-cell` (derivatives/
@@ -6304,7 +6304,7 @@
      direction tint so the row reads as an aggregate, not as a
      direction-coded data row. */
   :global(.ag-theme-algo .mp-total-row .ag-col-sym) {
-    background-color: rgba(251, 191, 36, 0.20) !important;
+    background-color: var(--algo-amber-20) !important;
   }
   /* TOTAL row LTP cell — suppress the incoming LTP heat colouring
      so the amber TOTAL stratum stays uniform. */
@@ -6511,14 +6511,14 @@
     font-weight: 700;
     color: var(--c-action);
     background: transparent;
-    border: 1px solid rgba(251, 191, 36, 0.4);
+    border: 1px solid var(--algo-amber-40);
     border-radius: 4px;
     cursor: pointer;
     transition: background 0.12s, border-color 0.12s;
   }
   .mp-add-btn:hover {
-    background: rgba(251, 191, 36, 0.10);
-    border-color: rgba(251, 191, 36, 0.7);
+    background: var(--algo-amber-10);
+    border-color: var(--algo-amber-70);
   }
 
   /* Section label inside the unified Add popup — separates the
@@ -6550,9 +6550,9 @@
   :global(.search-modal) {
     width: min(28rem, 92vw);
     background: var(--card-bg-gradient);
-    border: 1px solid rgba(251, 191, 36, 0.55);
+    border: 1px solid var(--algo-amber-border);
     border-radius: 6px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 16px 40px var(--black-60);
     /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind
        border decoration, to show the modal") — unified ring, same as
        every other modal in the app. */
