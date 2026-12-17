@@ -5,6 +5,8 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 import { stripChipsText } from '../src/lib/data/authorProfile.js';
 
 const FACTS = JSON.parse(readFileSync(
@@ -42,6 +44,11 @@ async function open(page, errors) {
   await loginAsAdmin(page);
   await page.route('**/api/**', (r) =>
     r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  // Registered after the catch-all so these take precedence: the quote SSE
+  // stream must not be answered with a JSON body (EventSource rejects it),
+  // and market status is pinned so the page never falls back to the clock.
+  await blockLiveTicks(page);
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
   await page.goto('/showcase', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.show-card').first()).toBeVisible({ timeout: 15000 });
 }
