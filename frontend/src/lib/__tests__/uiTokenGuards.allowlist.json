@@ -282,16 +282,14 @@
     },
     "routes/(algo)/+layout.svelte": {
       "hex": 19,
-      "rgba": 51,
-      "zIndex": 4
+      "rgba": 51
     },
     "routes/(algo)/activity/+page.svelte": {
       "rgba": 1
     },
     "routes/(algo)/admin/+page.svelte": {
       "hex": 1,
-      "rgba": 7,
-      "zIndex": 1
+      "rgba": 7
     },
     "routes/(algo)/admin/audit/+page.svelte": {
       "hex": 2,
@@ -372,7 +370,7 @@
     "routes/(public)/+layout.svelte": {
       "hex": 44,
       "rgba": 46,
-      "zIndex": 5
+      "zIndex": 1
     },
     "routes/(public)/+page.svelte": {
       "hex": 16,

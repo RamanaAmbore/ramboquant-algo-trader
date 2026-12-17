@@ -1099,7 +1099,7 @@
   open={!!portalUser}
   onClose={closePortal}
   ariaLabel="Investor Portal"
-  zIndex={200}
+  zIndex="var(--z-overlay)"
 >
   <div class="ip-modal card-theme-dark" role="presentation" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
       <header class="ip-modal-head">

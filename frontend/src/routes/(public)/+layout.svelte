@@ -362,7 +362,7 @@
        instead of scrolling with the diagonal-hatch body bg behind. */
     position: fixed;
     height: 4px;
-    z-index: 200;
+    z-index: var(--z-overlay);
     width: 100%;
     left: 0;
     right: 0;
@@ -401,7 +401,7 @@
   .pub-navbar {
     position: sticky;
     top: 4px;
-    z-index: 50;
+    z-index: var(--z-nav);
     background-color: #0c1830;
     background-image:
       linear-gradient(rgba(8,14,30,0.78), rgba(8,14,30,0.78)),
@@ -691,7 +691,7 @@
     top: 100%;
     left: 0;
     right: 0;
-    z-index: 49;
+    z-index: var(--z-strip);
     /* Cap to the visible viewport below the 4rem bar, minus the 4px fixed
        bottom accent strip (z-index 200). Short landscape viewports (800x360)
        otherwise push the last items (Sign Out) under that strip, unreachable.
@@ -759,7 +759,7 @@
   .pub-footer {
     position: sticky;
     bottom: 4px;
-    z-index: 40;
+    z-index: var(--z-footer);
     background-color: #0c1830;
     background-image:
       linear-gradient(rgba(8,14,30,0.78), rgba(8,14,30,0.78)),

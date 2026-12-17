@@ -2455,7 +2455,7 @@
     bottom: 0;
     left: 0;
     right: 0;
-    z-index: 40;
+    z-index: var(--z-footer);
     background: var(--algo-bg-elev1);
     /* Slice AT audit fix: was var(--algo-amber-20), now matches the
        navbar's --algo-amber-border so all three chrome bands share
@@ -2636,7 +2636,7 @@
     top: 3rem;
     left: 0;
     right: 0;
-    z-index: 45;
+    z-index: var(--z-page-header);
     background: var(--algo-bg-elev1);
     /* Symmetric tight padding — operator: "header row is getting
        more space at the bottom of the row within the row".
@@ -3047,7 +3047,7 @@
     padding: 0.2rem 0.5rem;
     border-radius: 4px;
     white-space: nowrap;
-    z-index: 61;
+    z-index: var(--z-popover-top);
   }
 
   /* ── Currency selector combobox ───────────────────────────────────────
@@ -3436,7 +3436,7 @@
     top: 3rem;
     left: 0;
     right: 0;
-    z-index: 48;
+    z-index: var(--z-subnav);
     height: 2rem;
     box-sizing: border-box;
     display: flex;
