@@ -204,7 +204,14 @@ test.describe('Payoff chart — spot three-state display (Fix 1, 2026-12-14)', (
     await refreshBtn.click();
 
     const errorRow = overlay.locator('[data-testid="payoff-spot-row-error"]');
-    await expect(errorRow).toBeVisible({ timeout: 15_000 });
+    // The failure is "confirmed" only by a response of the CURRENT load generation: a response
+    // that lands after a newer load superseded it is dropped, and with several workers the
+    // click can race exactly that. Drive the page's own 5s refetch cadence on the (fake) clock
+    // and re-assert until a failing response is accepted — no real-time sleeping.
+    await expect(async () => {
+      await page.clock.runFor(6_000);
+      await expect(errorRow).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 40_000 });
     await expect(overlay.locator('[data-testid="payoff-spot-row-loading"]')).toHaveCount(0);
     // The curve must still be showing — a failed refetch never blanks the
     // last-good data, only the spot pill's own state changes.

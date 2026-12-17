@@ -65,6 +65,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 test.setTimeout(60_000);
 
@@ -416,6 +417,8 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
     // from the initial-load settle and masking every later transition —
     // an artifact of this specific test technique, not a real defect.
     await page.clock.setFixedTime(new Date(PRE_FREEZE_ISO));
+    // Pin the server market status open too — the app prefers it over the pinned browser clock, so a real wall-clock outside market hours would otherwise close the quote gate mid-spec.
+    await mockMarketStatus(page);
     await loginAsAdmin(page);
     await blockLiveTicks(page);
 

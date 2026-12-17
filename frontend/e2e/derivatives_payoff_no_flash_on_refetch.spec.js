@@ -64,6 +64,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { blockLiveTicks, mockDerivativesApi, defaultStrategy } from './fixtures/derivMock.js';
 
 const DERIV_URL = '/admin/derivatives';
@@ -177,6 +178,8 @@ test.describe('Payoff chart — NSE overlay ticks live, not stepped (C2)', () =>
     await loginAsAdmin(page);
     // Market-open instant: the app's per-exchange gate only streams while NSE/MCX is open.
     await page.clock.setFixedTime(new Date('2026-12-16T11:00:00+05:30'));
+    // Pin the server market status open too — the app prefers it over the pinned browser clock, so a real wall-clock outside market hours would otherwise close the quote gate mid-spec.
+    await mockMarketStatus(page);
     await blockLiveTicks(page);
     // An NSE index has NO anchor future (the backend leaves spot_anchor_contract empty), so the
     // overlay takes the Tier-1b live-tick path (_undLive) instead of an anchor-contract tick.

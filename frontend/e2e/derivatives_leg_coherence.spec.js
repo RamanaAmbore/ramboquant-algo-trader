@@ -62,6 +62,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 test.setTimeout(60_000);
 
@@ -175,6 +176,8 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
     // (quoteStream's market watcher) closes the live SSE stream whenever BOTH markets are
     // closed, so a tick-driven spec is only deterministic at a market-open instant.
     await page.clock.setFixedTime(new Date('2026-12-16T11:00:00+05:30'));
+    // Pin the server market status open too — the app prefers it over the pinned browser clock, so a real wall-clock outside market hours would otherwise close the quote gate mid-spec.
+    await mockMarketStatus(page);
 
     const state = { rows: [_realRow(50)], tickLtp: null };
     await _mockCommonEndpoints(page, state);
@@ -243,6 +246,8 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
     // provisional row is reconciled against real wall time (a frozen clock never ages it).
     await page.clock.install({ time: new Date('2026-12-16T11:00:00+05:30') });
     await page.clock.resume();
+    // Pin the server market status open too — the app prefers it over the pinned browser clock, so a real wall-clock outside market hours would otherwise close the quote gate mid-spec.
+    await mockMarketStatus(page);
 
     // No real row for the symbol at all — the fill arrives purely via WS.
     const state = { rows: [], tickLtp: null };

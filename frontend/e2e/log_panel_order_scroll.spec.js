@@ -92,6 +92,10 @@ async function mockExecutionMode(page) {
 }
 
 async function mockOrdersFeed(page) {
+  // Catch-all FIRST (lowest priority): every API this spec does not mock resolves to an empty
+  // 200 so no live backend traffic re-lays out the dashboard cards mid-gesture.
+  await page.route('**/api/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ rows: [], items: [], summary: [] }) }));
   await mockExecutionMode(page);
   await page.route('**/api/orders/', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rows: bigOrders(120) }) })
@@ -111,15 +115,35 @@ async function touchSwipeOrderList(page, { yDistance = -300 } = {}) {
   // Wait for the mocked rows to paint before measuring, so the list has
   // real overflow to scroll and the start position is settled.
   await expect(page.locator('.lp-order-scroll .log-row').first()).toBeVisible();
-  const box = await page.locator('.lp-order-scroll').boundingBox();
+  // The dashboard card re-lays out while sibling cards load, so the gesture target can move
+  // between measuring the box and sending the swipe ("Position out of bounds" / no scroll).
+  // Measure until the box is unchanged across two animation frames.
+  // On the dashboard the card sits below the fold at phone height; bring it on screen first so
+  // the gesture's target point is inside the viewport.
+  await page.locator('.lp-order-scroll').scrollIntoViewIfNeeded();
+  const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+  let box = await page.locator('.lp-order-scroll').boundingBox();
+  let stableReads = 0;
+  let lastScrollY = -1;
+  for (let i = 0; i < 60 && stableReads < 3; i += 1) {
+    await frames();
+    const next = await page.locator('.lp-order-scroll').boundingBox();
+    const sy = await page.evaluate(() => window.scrollY);
+    const same = !!box && !!next && box.x === next.x && box.y === next.y && box.width === next.width && box.height === next.height && sy === lastScrollY;
+    stableReads = same ? stableReads + 1 : 0;
+    box = next;
+    lastScrollY = sy;
+  }
+  const vp = page.viewportSize() ?? { width: 390, height: 844 };
   const cdp = await page.context().newCDPSession(page);
   const before = await page.evaluate(() => ({
     listTop: document.querySelector('.lp-order-scroll')?.scrollTop ?? null,
     pageY: window.scrollY,
   }));
   await cdp.send('Input.synthesizeScrollGesture', {
+    // Centre of the part of the list that is actually on screen.
     x: box.x + box.width / 2,
-    y: box.y + box.height / 2,
+    y: (Math.max(box.y, 0) + Math.min(box.y + box.height, vp.height)) / 2,
     xDistance: 0,
     yDistance,
     gestureSourceType: 'touch',
