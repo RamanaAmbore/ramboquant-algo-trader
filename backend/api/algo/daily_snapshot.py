@@ -2215,7 +2215,7 @@ async def snapshot_sparkline(*, settled: bool = False) -> dict:
         rows.append({
             "date":         target_date,
             "account":      "__firm__",
-            "segment":      "equity" if exch in ("NSE", "BSE") else "derivatives",
+            "segment":      kite_seg_from_exchange(exch),
             "kind":         "sparkline",
             "symbol":       sym,
             "exchange":     exch,

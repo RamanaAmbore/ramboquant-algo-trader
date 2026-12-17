@@ -13,3 +13,12 @@ def test_sim_notify_during_run_default_agrees_with_seed():
     for src in (inspect.getsource(sim), inspect.getsource(ea)):
         m = re.search(r'get_bool\("simulator\.notify_during_run",\s*(True|False)\)', src)
         assert m and (m.group(1) == "True") is seed[3]
+
+
+def test_sparkline_snapshot_segment_uses_registry_classifier():
+    import backend.api.algo.daily_snapshot as ds
+    src = inspect.getsource(ds)
+    assert '"equity" if exch in ("NSE", "BSE") else "derivatives"' not in src
+    assert '"segment":      kite_seg_from_exchange(exch)' in src
+    assert ds.kite_seg_from_exchange("MCX") == "commodity"
+    assert ds.kite_seg_from_exchange("NSE") == "equity"
