@@ -34,6 +34,7 @@ import msgspec
 import numpy as np
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.algo.derivatives import (
     DEFAULT_IV,
@@ -894,7 +895,7 @@ def _resolve_position_live(symbol: str, account: Optional[str]) -> tuple[int, st
     try:
         positions = get_broker(account).positions() or {}
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"broker positions fetch failed: {e}")
+        raise internal_http_error(e, status_code=502, detail="broker positions fetch failed", context="options")
     nets = positions.get("net") or positions.get("day") or []
     for p in nets:
         if str(p.get("tradingsymbol", "")).upper() == symbol.upper():

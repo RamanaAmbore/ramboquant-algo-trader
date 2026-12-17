@@ -37,6 +37,7 @@ from typing import Optional
 import msgspec
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Parameter
 
 from backend.api.auth_guard import auth_or_demo_guard, admin_guard, is_admin_request
@@ -256,7 +257,7 @@ class GttController(Controller):
             rows: list[GttRow] = await get_or_fetch("gtts", _fetch_gtts, ttl_seconds=_GTT_TTL)
         except Exception as e:
             logger.error(f"GTT list API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="orders_gtt")
 
         rows = _filter_gtts_by_accounts(rows, accounts)
 

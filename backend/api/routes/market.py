@@ -11,6 +11,7 @@ import asyncio
 import msgspec
 from litestar import Controller, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.auth_guard import admin_guard
 from backend.api.cache import get_or_fetch
@@ -383,7 +384,7 @@ class MarketController(Controller):
             return await get_or_fetch("market_dev_proxy", _dev_market_content, ttl_seconds=_DEV_TTL)
         except Exception as e:
             logger.error(f"Market API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="market")
 
     @post("/dry-run", guards=[admin_guard])
     async def dry_run_market(self) -> MarketResponse:
@@ -407,7 +408,7 @@ class MarketController(Controller):
             return compute_outlook_status(resp)
         except Exception as e:
             logger.error(f"Market outlook API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="market")
 
     @get("/status")
     async def get_market_status(self) -> MarketStatusResponse:

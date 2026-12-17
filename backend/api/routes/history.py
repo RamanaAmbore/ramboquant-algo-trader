@@ -61,6 +61,7 @@ from typing import Optional
 import msgspec
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from sqlalchemy import select, and_, or_ as _sa_or, desc, false as _sa_false, func as _func
 
 from backend.api.database import (
@@ -582,10 +583,7 @@ async def _hist_fetch_ledger_entries(
             lambda: broker.funds_ledger(df.isoformat(), dt.isoformat()),
         )
     except Exception as e:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Ledger fetch failed: {e}",
-        )
+        raise internal_http_error(e, status_code=502, detail="Ledger fetch failed", context="history.ledger")
     return entries if isinstance(entries, list) else []
 
 
@@ -1030,9 +1028,9 @@ async def _hist_pnl_history_session() -> "async_sessionmaker":
     try:
         factory = await resolve_pnl_history_session_factory()
     except PnlHistorySourceUnavailable as e:
-        raise HTTPException(
-            status_code=503,
-            detail=f"broker P&L history source unavailable: {e}",
+        raise internal_http_error(
+            e, status_code=503, detail="broker P&L history source unavailable",
+            context="history.pnl_source",
         ) from e
     if factory is None:
         return async_session
@@ -1049,9 +1047,9 @@ async def _hist_call_pnl_source(coro_factory):
     try:
         return await coro_factory()
     except PnlHistorySourceUnavailable as e:
-        raise HTTPException(
-            status_code=503,
-            detail=f"broker P&L history source unavailable: {e}",
+        raise internal_http_error(
+            e, status_code=503, detail="broker P&L history source unavailable",
+            context="history.pnl_source",
         ) from e
 
 

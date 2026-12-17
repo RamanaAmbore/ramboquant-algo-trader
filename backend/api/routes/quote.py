@@ -18,6 +18,7 @@ from typing import AsyncGenerator, Optional
 import msgspec
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Parameter
 from litestar.response import ServerSentEvent
 
@@ -959,7 +960,7 @@ class QuoteController(Controller):
             return await _fetch_ltp_cached(b_exch, b_sym, exchange, tradingsymbol)
         except Exception as e:
             logger.error(f"Quote API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="quote")
 
     @post("/batch")
     async def batch_quote(self, data: BatchQuoteRequest) -> BatchQuoteResponse:

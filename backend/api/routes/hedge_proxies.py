@@ -21,6 +21,7 @@ from typing import Optional
 import msgspec
 from litestar import Controller, delete, get, patch, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from sqlalchemy import select, text
 
 from backend.api.rbac import cap_guard
@@ -546,7 +547,7 @@ class HedgeProxiesController(Controller):
                 from backend.brokers.registry import get_historical_brokers
                 broker = get_historical_brokers()[0]
             except Exception as exc:
-                raise HTTPException(status_code=503, detail=f"No broker available: {exc}") from exc
+                raise internal_http_error(exc, status_code=503, detail="No broker available", context="hedge_proxies") from exc
             beta, r2, n, sigma_t, sigma_p = await asyncio.to_thread(
                 _compute_regression, broker, row.proxy_symbol, row.target_root, 60,
             )

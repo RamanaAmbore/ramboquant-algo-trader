@@ -26,6 +26,7 @@ from __future__ import annotations
 import msgspec
 from litestar import Controller, get
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Parameter
 
 from backend.api.auth_guard import auth_or_demo_guard
@@ -102,7 +103,7 @@ class SymbolsController(Controller):
             )
         except Exception as exc:
             logger.error(f"Symbols resolve error symbol={symbol} exch={exchange}: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc))
+            raise internal_http_error(exc, context="symbols")
 
     @get("/root_of")
     async def root_of(
@@ -152,4 +153,4 @@ class SymbolsController(Controller):
             )
         except Exception as exc:
             logger.error(f"Symbols root_of error contract={contract} exch={exchange}: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc))
+            raise internal_http_error(exc, context="symbols")

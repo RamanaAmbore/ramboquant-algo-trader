@@ -8,6 +8,7 @@ import pandas as pd
 import polars as pl
 from litestar import Controller, Request, get
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.auth_guard import auth_or_demo_guard, is_admin_request
 from backend.api.rbac import (
@@ -520,4 +521,4 @@ class FundsController(Controller):
                     status_code=503,
                     detail="Broker (Kite) is temporarily unavailable. Try again shortly.",
                 )
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="funds")

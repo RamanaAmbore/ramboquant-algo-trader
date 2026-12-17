@@ -6,6 +6,7 @@ from functools import partial as functools_partial
 import polars as pl
 from litestar import Controller, Request, get
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from typing import Optional
 
 from backend.api.algo.pnl_math import (
@@ -4350,7 +4351,7 @@ class PositionsController(Controller):
                     return await apply_scope_and_mask(resp, request)
                 except Exception as e:
                     logger.error(f"Auto-swap ({auto_mode}) positions API error: {e}")
-                    raise HTTPException(status_code=500, detail=str(e))
+                    raise internal_http_error(e, context="positions")
 
         # ── Paper-only fast path ─────────────────────────────────────────────
         if mode == "paper":
@@ -4373,7 +4374,7 @@ class PositionsController(Controller):
                 return await apply_scope_and_mask(resp, request)
             except Exception as e:
                 logger.error(f"Paper positions API error: {e}")
-                raise HTTPException(status_code=500, detail=str(e))
+                raise internal_http_error(e, context="positions")
 
         try:
             resp = await _resolve_positions_source(request, fresh, skip_ltp)
@@ -4398,5 +4399,5 @@ class PositionsController(Controller):
                     status_code=503,
                     detail="Broker (Kite) is temporarily unavailable. Try again shortly.",
                 )
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="positions")
 

@@ -20,6 +20,7 @@ from typing import Literal
 import msgspec
 from litestar import Controller, Request, delete, get, post, put
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from sqlalchemy import select
 
 from backend.api.rbac import (
@@ -2016,7 +2017,7 @@ class AgentController(Controller):
             raise
         except Exception as e:
             logger.exception("dry-run: _dry_run_context raised")
-            raise HTTPException(status_code=502, detail=f"Could not build live context: {e}")
+            raise internal_http_error(e, status_code=502, detail="Could not build live context", context="agents.dry-run")
 
         # Belt-and-suspenders: log the actual traceback for any unexpected
         # error in the gates/eval/response-builder below. Litestar's default
@@ -2027,7 +2028,7 @@ class AgentController(Controller):
             raise
         except Exception as e:
             logger.exception(f"dry-run [{slug}]: response build raised — {e!r}")
-            raise HTTPException(status_code=500, detail=f"dry-run failed: {e}")
+            raise internal_http_error(e, detail="dry-run failed", context="agents.dry-run")
 
     # The actual gate / eval / response build logic lives in
     # _build_dry_run_response() at module scope so it's easily

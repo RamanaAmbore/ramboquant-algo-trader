@@ -25,6 +25,7 @@ from typing import Optional
 import msgspec
 from litestar import Controller, Request, delete, get, patch, post, put
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Parameter
 from litestar.status_codes import HTTP_200_OK
 
@@ -1676,7 +1677,7 @@ class OrdersController(Controller):
             return resp
         except Exception as e:
             logger.error(f"Orders API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="orders")
 
     @get("/algo/recent")
     async def list_algo_orders(self, request: Request, n: int = 100, mode: str = "all") -> list[AlgoOrderInfo]:

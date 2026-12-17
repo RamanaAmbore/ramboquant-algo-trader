@@ -30,6 +30,7 @@ from typing import Optional
 import msgspec
 from litestar import Controller, get
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.auth_guard import auth_or_demo_guard
 from backend.api.cache import get_or_fetch
@@ -364,4 +365,4 @@ class InstrumentsController(Controller):
             return await get_or_fetch("instruments", _fetch_instruments, ttl_seconds=_TTL_SECONDS)
         except Exception as e:
             logger.error(f"Instruments API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="instruments")
