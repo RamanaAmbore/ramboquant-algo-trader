@@ -14,7 +14,7 @@
   //   allowOrders         — row click opens SymbolPanel
 
   import { onMount, onDestroy, tick, untrack } from 'svelte';
-  import { symbolRoot } from '$lib/data/decomposeSymbol.js';
+  import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
@@ -114,7 +114,7 @@
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
   import AddToPulseModal from '$lib/AddToPulseModal.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
-  import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
+  import { accountDisplayOrder, sortAccountsBy, isRealAcct } from '$lib/data/accountSort.js';
   import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
   import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { resolveCloseSeed } from '$lib/order/lotQty.js';
@@ -3445,9 +3445,9 @@
     // — purely a UI hint; the actual exchange used below comes from
     // inst.e (the broker's authoritative value).
     const sym = String(inst.s || '').toUpperCase();
-    if (sym.endsWith('CE'))       typeInput = 'CE';
-    else if (sym.endsWith('PE'))  typeInput = 'PE';
-    else if (sym.endsWith('FUT') || inst.virtual) typeInput = 'FU';
+    if (String(inst.t || '').toUpperCase() === 'EQ') typeInput = 'EQ';
+    else if (isOptionSymbol(sym)) typeInput = sym.endsWith('PE') ? 'PE' : 'CE';
+    else if (isFutureSymbol(sym) || inst.virtual) typeInput = 'FU';
     else                          typeInput = 'EQ';
     // Virtual roots (GOLD, GOLD_NEXT) must be added directly — they are
     // intentionally the auto-roll watchlist entry, not a signal to open
@@ -4455,7 +4455,6 @@
     const inst = getInstrument?.(_tsym);
     const lot = Number(inst?.ls) || 0;
     const side = _computeTicketSide(r);
-    const isRealAcct = (/** @type {any} */ a) => !!(a && !String(a).includes('#'));
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
     // Pass currentQty (signed position qty) so SymbolPanel's footer
@@ -4510,7 +4509,6 @@
     if (!_tsymOk) return;
     const inst = getInstrument?.(_tsym);
     const lot = Number(inst?.ls) || 0;
-    const isRealAcct = (/** @type {any} */ a) => !!(a && !String(a).includes('#'));
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
     const posQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
@@ -4546,7 +4544,6 @@
     const inst = getInstrument?.(sym);
     const lot  = Number(inst?.ls) || 0;
     const side = Number(r.qty_pos) < 0 ? 'SELL' : 'BUY';
-    const isRealAcct = (/** @type {any} */ a) => !!(a && !String(a).includes('#'));
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
     const avg = Number(r.avg_combined);

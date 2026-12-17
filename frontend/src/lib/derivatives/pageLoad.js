@@ -13,7 +13,7 @@
 
 import { tradingSessionDateIST, isPastExpiryFreezeWindow } from '$lib/dateFormat.js';
 import { buildAcctMatcher, isFOSymbol } from '$lib/data/derivativesMath.js';
-import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
+import { decomposeSymbol, isFutureSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol.js';
 import { buildPositionRowFromBroker, splitClosedReopened, isExpiredHeldContract, expiredLegFrozenPnl, expiryPnlWithRealised } from '$lib/data/expiryPnl.js';
 import { splitPairedLots } from '$lib/data/lotPairSplit.js';
 
@@ -447,8 +447,8 @@ export function buildCandidatePositions({
     if (!matchAccount(p.account)) continue;
     const sym = p.symbol;
     if (!prefixRe.test(sym)) continue;
-    const isFut = /FUT$/i.test(sym);
-    const isOpt = /(CE|PE)$/i.test(sym);
+    const isFut = isFutureSymbol(sym);
+    const isOpt = isOptionSymbol(sym);
     if (!isFut && !isOpt) continue;
     const qty = Number(p?.qty || 0);
     const _inst = getInstrument(sym);
@@ -573,8 +573,8 @@ export function buildCandidatePositions({
   for (const d of drafts) {
     const sym = String(d.symbol || '').toUpperCase();
     if (!sym || !prefixRe.test(sym)) continue;
-    const isFut = /FUT$/i.test(sym);
-    const isOpt = /(CE|PE)$/i.test(sym);
+    const isFut = isFutureSymbol(sym);
+    const isOpt = isOptionSymbol(sym);
     if (!isFut && !isOpt) continue;
     if (!matchExpiry(sym)) continue;
     const _dInst = getInstrument(sym);
@@ -618,8 +618,8 @@ export function buildCandidatePositions({
     for (const entry of provisionalPositions.values()) {
       const sym = String(entry.tradingsymbol || '').toUpperCase();
       if (!sym || !prefixRe.test(sym)) continue;
-      const isFut = /FUT$/i.test(sym);
-      const isOpt = /(CE|PE)$/i.test(sym);
+      const isFut = isFutureSymbol(sym);
+      const isOpt = isOptionSymbol(sym);
       if (!isFut && !isOpt) continue;
       if (!matchExpiry(sym)) continue;
       if (!matchAccount(entry.account)) continue;
@@ -647,8 +647,8 @@ export function buildCandidatePositions({
     for (const entry of draftStorePositions.values()) {
       const sym = String(entry.tradingsymbol || '').toUpperCase();
       if (!sym || !prefixRe.test(sym)) continue;
-      const isFut = /FUT$/i.test(sym);
-      const isOpt = /(CE|PE)$/i.test(sym);
+      const isFut = isFutureSymbol(sym);
+      const isOpt = isOptionSymbol(sym);
       if (!isFut && !isOpt) continue;
       if (!matchExpiry(sym)) continue;
       if (!matchAccount(entry.account)) continue;

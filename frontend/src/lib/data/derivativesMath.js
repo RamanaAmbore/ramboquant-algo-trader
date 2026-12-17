@@ -615,6 +615,7 @@ export function computeExpiryBands({ annotated }) {
  *   getOptionUnderlyingLot: (root: string) => number,
  *   baseDayPnlForPosition: (p: any) => number,
  *   holdingsDayPnlByKey?: Record<string, number>,
+ *   holdingsDayPnlGet?: (sym: string, fallback: number|null) => { day_pnl: number|null },
  * }} params
  * @returns {Array<{
  *   underlying: string,
@@ -631,6 +632,7 @@ export function rollupByUnderlying({
   decomposeSymbol, targetsForProxy, getOptionUnderlyingLot,
   baseDayPnlForPosition,
   holdingsDayPnlByKey = {},
+  holdingsDayPnlGet = null,
 }) {
   const groups = new Map();
   const ensure = (root) => {
@@ -686,7 +688,11 @@ export function rollupByUnderlying({
     const qty = Number(h.opening_qty ?? h.opening_quantity ?? h.quantity ?? h.qty) || 0;
     const pnl = Number(h.pnl) || 0;
     // Use holdingsDayPnlByKey[sym] if present (nullish coalescing), else fallback to day_change_val.
-    const day = (holdingsDayPnlByKey[sym] ?? Number(h.day_change_val)) || 0;
+    // `holdingsDayPnlGet` (= holdingsDayPnlStore.get) is the preferred accessor;
+    // the plain map stays for callers/tests that pass one.
+    const day = (holdingsDayPnlGet
+      ? (holdingsDayPnlGet(sym, Number(h.day_change_val) || 0).day_pnl ?? 0)
+      : (holdingsDayPnlByKey[sym] ?? Number(h.day_change_val))) || 0;
     const _targets = targetsForProxy(sym);
     const credits = _targets.length ? _targets : [sym];
     for (const root of credits) {
@@ -754,7 +760,7 @@ export function perRootReduce({
     // above. isOpt is still computed (now gated behind a confirmed real
     // F&O symbol) to classify kind — that part was never the bug.
     if (!isFOSymbol(sym)) continue;
-    const isOpt = /(CE|PE)$/i.test(sym);
+    const isOpt = isOptionSymbol(sym);
     const c = { ...p, kind: isOpt ? 'opt' : 'fut' };
     const root = (decomposeSymbol(sym).root || sym).toUpperCase();
     if (!root) continue;

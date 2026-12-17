@@ -414,6 +414,29 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     return Number(p.day_change_val ?? p.day_pnl ?? 0);
   }
 
+  it('holdingsDayPnlGet (the holdingsDayPnlStore.get accessor) wins and receives day_change_val as fallback', () => {
+    const calls = [];
+    const holdings = [makeHold('TCS', 100, { day_change_val: 100 })];
+    const result = rollupByUnderlying({
+      positions: [makePos('TCS25SEPFUT', 50)],
+      holdings,
+      wantedSource: 'live',
+      matchAccount: () => true,
+      matchStrategy: () => true,
+      filterQ: '',
+      decomposeSymbol: (sym) => {
+        const m = /^([A-Z&]+?)\d+/.exec(sym);
+        return { root: m ? m[1] : sym };
+      },
+      targetsForProxy: () => [],
+      getOptionUnderlyingLot: (root) => (root === 'TCS' ? 1 : 0),
+      baseDayPnlForPosition: mockBaseDayPnlForPosition,
+      holdingsDayPnlGet: (sym, fb) => { calls.push([sym, fb]); return { day_pnl: 321 }; },
+    });
+    expect(calls).toEqual([['TCS', 100]]);
+    expect(result.find((g) => g.underlying === 'TCS').day_with).toBe(321);
+  });
+
   it('uses holdingsDayPnlByKey[sym] when present, overrides day_change_val', () => {
     // Holdings row with day_change_val: 100, but holdingsDayPnlByKey['TCS']: 250
     // Expected: day_with in rollup uses 250 (from override), not 100.

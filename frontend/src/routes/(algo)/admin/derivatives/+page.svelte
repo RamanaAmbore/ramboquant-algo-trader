@@ -57,7 +57,7 @@
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { expiryPnl, expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
-  import { decomposeSymbol, formatSymbol, symbolRoot } from '$lib/data/decomposeSymbol';
+  import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol';
   import { rootOfLabel, formatPositionSymbol, isVirtualRootShape, resolveVirtual } from '$lib/data/rootOf.js';
   import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
@@ -91,7 +91,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
-  import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap } from '$lib/data/accountSort.js';
+  import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
     annotateOptionCandidates, computeExpiryBands,
@@ -1131,7 +1131,7 @@
       filterQ: _filterByund,
       decomposeSymbol, targetsForProxy, getOptionUnderlyingLot,
       baseDayPnlForPosition,
-      holdingsDayPnlByKey: holdingsDayPnlStore.byKey,
+      holdingsDayPnlGet: (s, f) => holdingsDayPnlStore.get(s, f),
     });
   });
 
@@ -1694,7 +1694,7 @@
     const allow = _accountAllow;
     for (const p of positions) {
       if (allow && !allow.has(String(p.account || ''))) continue;
-      if (!/(CE|PE)$/i.test(p.symbol)) continue;
+      if (!isOptionSymbol(p.symbol)) continue;
       const u = symbolRoot(p.symbol);
       if (u) set.add(u);
     }
@@ -1705,7 +1705,7 @@
     const allow = _accountAllow;
     for (const p of positions) {
       if (allow && !allow.has(String(p.account || ''))) continue;
-      if (!/FUT$/i.test(p.symbol)) continue;
+      if (!isFutureSymbol(p.symbol)) continue;
       const u = symbolRoot(p.symbol);
       if (u && !_rootsWithOptions.has(u)) set.add(u);
     }
@@ -4207,9 +4207,6 @@
    *  form that non-admin sessions see on positions/holdings. The
    *  OrderTicket needs the real account_id to route correctly, so
    *  we filter masked entries out of any default-pick logic. */
-  function _isRealAccount(/** @type {string|null|undefined} */ a) {
-    return !!(a && !String(a).includes('#'));
-  }
   function _ticketAccountDefault() {
     // Filter is a leg filter, not an order-routing hint. Only seed when
     // the choice is unambiguous: exactly one real account is on the
@@ -7574,8 +7571,8 @@
         basketError = '';
         return;
       }
-      const cellKey = /(CE|PE)$/.test(sym)
-        ? _quickKeyOpt(0, /CE$/.test(sym) ? 'CE' : 'PE') + ':' + sym
+      const cellKey = isOptionSymbol(sym)
+        ? _quickKeyOpt(0, sym.endsWith('CE') ? 'CE' : 'PE') + ':' + sym
         : _quickKeyFut(sym);
       chainBasket = [...chainBasket, {
         key:      `${sideTag}|${cellKey}|${Date.now()}`,

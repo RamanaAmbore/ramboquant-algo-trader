@@ -174,7 +174,7 @@ const _posTier2 = $derived.by(() => {
       // lands. Reversed from the prior priority (polled-first) so Snapshot
       // Exp P&L / Legs TOTAL converge on the same source.
       const spot   = _rootSpotCache[root] || Number(p?.underlying_ltp || 0) || 0;
-      const isCE   = p._sym.endsWith('CE'), isPE = p._sym.endsWith('PE');
+      const isCE   = isOptionSymbol(p._sym) && p._sym.endsWith('CE'), isPE = isOptionSymbol(p._sym) && p._sym.endsWith('PE');
       const isOpt  = isCE || isPE;
       const kind   = isOpt ? 'opt' : 'fut';
       if (p._qty !== 0) {

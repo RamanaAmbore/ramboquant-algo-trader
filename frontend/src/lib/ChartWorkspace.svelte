@@ -42,7 +42,7 @@
   //   onSymbolChange?  — callback when the operator picks a new symbol
 
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
-  import { symbolRoot } from '$lib/data/decomposeSymbol.js';
+  import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { chartStore } from '$lib/data/chartStore.svelte.js';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
@@ -277,8 +277,8 @@
   // Require a digit before CE/PE to avoid false-positives on equities
   // like RELIANCE (which ends in "CE"). Real option tradingsymbols
   // always have a numeric strike before the CE/PE suffix.
-  const _isOption     = $derived(/\d(?:CE|PE)$/i.test(symbol));
-  const _isFuture     = $derived(/FUT$/i.test(symbol));
+  const _isOption     = $derived(isOptionSymbol(symbol));
+  const _isFuture     = $derived(isFutureSymbol(symbol));
   const _isDerivative = $derived(_isOption || _isFuture);
   const _underlying   = $derived.by(() => {
     if (!_isDerivative) return null;

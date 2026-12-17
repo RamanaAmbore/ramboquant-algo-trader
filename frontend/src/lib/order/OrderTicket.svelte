@@ -57,7 +57,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import ModalShell from '$lib/ModalShell.svelte';
   import { getDefaultAccount } from '$lib/data/accounts';
-  import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
+  import { accountDisplayOrder, sortAccountsBy, isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
   import { aggFmt, priceFmt } from '$lib/format';
   import { executionMode, orderModalFocusPing, marketOpenStore } from '$lib/stores';
   import {
@@ -1731,9 +1731,6 @@
   // wins when populated; otherwise we use whatever we self-fetched.
   // A masked-only list (e.g. ZG####) is treated as empty so we
   // don't pre-pick an unroutable value.
-  function _isRealAcct(/** @type {string|null|undefined} */ a) {
-    return !!(a && !String(a).includes('#'));
-  }
   // Current canonical order map (module-level singleton, kept in sync by
   // accountDisplayOrder.subscribe below).
   let _otOrderMap = $state(/** @type {Record<string,number>} */ ({}));

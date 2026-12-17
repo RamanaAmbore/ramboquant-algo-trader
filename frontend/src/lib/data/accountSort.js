@@ -112,3 +112,14 @@ export async function loadAccountOrder() {
   })();
   return _loadingPromise;
 }
+
+/**
+ * True when an account identifier is a REAL, routable broker account — not
+ * the masked `ZG####` form non-admin sessions see. The single shared
+ * predicate for "can this account id be sent to an order route".
+ * @param {string|null|undefined} a
+ * @returns {boolean}
+ */
+export function isRealAcct(a) {
+  return !!(a && !String(a).includes('#'));
+}

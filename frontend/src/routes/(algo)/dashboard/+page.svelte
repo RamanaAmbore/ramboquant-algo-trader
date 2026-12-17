@@ -150,7 +150,7 @@
     let { dayPnl, any } = sumFilteredDayPnl(_accountFilter(_positionsSummarized, _eqAccounts));
     for (const h of _accountFilter(_holdings, _eqAccounts)) {
       const sym = String(h.tradingsymbol || h.symbol || '').toUpperCase();
-      const v = holdingsDayPnlStore.byKey[sym] ?? (Number(h.day_change_val) || 0);
+      const v = holdingsDayPnlStore.get(sym, Number(h.day_change_val) || 0).day_pnl ?? 0;
       if (Number.isFinite(v)) { dayPnl += v; any = true; }
     }
     return any ? dayPnl : null;
@@ -822,7 +822,7 @@
     const raw = [];
     for (const h of _accountFilter(_holdings, accounts)) {
       const sym = String(h.tradingsymbol || h.symbol || '');
-      const pnl = holdingsDayPnlStore.byKey[sym.toUpperCase()] ?? (Number(h.day_change_val) || 0);
+      const pnl = holdingsDayPnlStore.get(sym, Number(h.day_change_val) || 0).day_pnl ?? 0;
       if (!sym) continue;
       if (cls) {
         const c = classifyByIndex(sym);
@@ -833,7 +833,7 @@
         pnl,
         inv_val: Number(h.inv_val ?? 0),
         ltp:     Number(h.last_price ?? h.ltp ?? 0),
-        day_pct: holdingsDayPnlStore.chgPctByKey[String(h.tradingsymbol || h.symbol || '').toUpperCase()] ?? null,
+        day_pct: holdingsDayPnlStore.get(String(h.tradingsymbol || h.symbol || ''), null).chg_pct,
       });
     }
     // Aggregate first, then drop zero-pnl symbols (the dedupe could

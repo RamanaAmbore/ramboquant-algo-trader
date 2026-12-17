@@ -9,6 +9,7 @@
   // via placeTicketOrder() without a new backend route.
 
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
   import { symbolRoot } from '$lib/data/decomposeSymbol.js';
   import { visibleInterval } from '$lib/stores';
   import { isMarketOpen } from '$lib/marketHours';
@@ -291,9 +292,6 @@
 
   // Account for order routing — required for basket submit.
   // Prefer the `account` prop; fall back to the first real account in `accounts`.
-  function _isRealAcct(/** @type {string|null|undefined} */ a) {
-    return !!(a && !String(a).includes('#'));
-  }
   /** @type {string[]} */
   let _selfAccounts = $state([]);
   const _allAccounts = $derived.by(() => {

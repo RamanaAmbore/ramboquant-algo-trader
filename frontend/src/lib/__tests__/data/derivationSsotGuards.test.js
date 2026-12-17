@@ -32,3 +32,28 @@ describe('dashboard day-change % comes from symbolStore, never a raw ohlc.close'
     expect(dashSrc).toContain('liveSnap(');
   });
 });
+
+// @ts-ignore
+import plSrc from '../../derivatives/pageLoad.js?raw';
+// @ts-ignore
+import spSrc from '../../SymbolPanel.svelte?raw';
+// @ts-ignore
+import cwSrc from '../../ChartWorkspace.svelte?raw';
+// @ts-ignore
+import derivSrc from '../../../routes/(algo)/admin/derivatives/+page.svelte?raw';
+import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+
+const stripComments = (/** @type {string} */ s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+describe('no bare CE/PE/FUT suffix regex classifies a symbol', () => {
+  for (const [name, src] of [['pageLoad.js', plSrc], ['SymbolPanel', spSrc], ['ChartWorkspace', cwSrc], ['derivatives page', derivSrc], ['MarketPulse', mpSrc]]) {
+    it(name, () => {
+      const code = stripComments(src);
+      expect(code).not.toMatch(/\/\(CE\|PE\)\$\/|\/FUT\$\/|\/CE\$\/|\/PE\$\/\.test|endsWith\('FUT'\)/);
+    });
+  }
+  it('classifier semantics', () => {
+    expect(isOptionSymbol('RELIANCE')).toBe(false);
+    expect(isFutureSymbol('NIFTY26DECFUT')).toBe(true);
+  });
+});

@@ -64,7 +64,7 @@
   import { resolveVirtual } from '$lib/data/rootOf.js';
   import { ticketHostContext, resolvePickedSymbol, resolveTicketScope, nextExplicitPick, applyContractPick, swapTab } from '$lib/order/ticketSymbolScope.js';
   import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveScopedHeaderChip } from '$lib/data/resolveUnderlying.js';
-  import { decomposeSymbol, symbolRoot, derivativeRoot } from '$lib/data/decomposeSymbol.js';
+  import { decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
   import { findNearestFuture, instrumentsCacheVersion, getInstrument, listFutures } from '$lib/data/instruments.js';
   import { rootOf } from '$lib/data/rootOf.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
@@ -2891,7 +2891,7 @@
                  `_chainMktExch`'s per-leg market-open badge). Keyboard
                  handler is already attached; the listitem role is
                  intentional for AT. -->
-            <span data-sym={leg.sym} class="oes-basket-pill oes-basket-pill-{leg.side === 'BUY' ? 'buy' : 'sell'} oes-basket-pill-type-{/CE$/.test(leg.sym) ? 'ce' : /PE$/.test(leg.sym) ? 'pe' : /FUT$/.test(leg.sym) ? 'fut' : 'eq'}"
+            <span data-sym={leg.sym} class="oes-basket-pill oes-basket-pill-{leg.side === 'BUY' ? 'buy' : 'sell'} oes-basket-pill-type-{isOptionSymbol(leg.sym) ? (/PE$/i.test(leg.sym) ? 'pe' : 'ce') : isFutureSymbol(leg.sym) ? 'fut' : 'eq'}"
                   class:is-disabled={basketSubmitting}
                   class:is-focused={_isFocused}
                   role="listitem"
