@@ -71,6 +71,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv, PULSE_BOOK } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import path from 'path';
@@ -189,41 +191,23 @@ test.describe('NavStrip Day P&L SSOT static guards (2026-09 architecture)', () =
 });
 
 // ── Dimension 1 + 2 + 5: browser tests ────────────────────────────────────
-
-/** @type {string | null} */
-let _sharedJwt = null;
+//
+// Every browser test runs on a mocked book (fixtures/pulseEnv.js +
+// fixtures/derivMock.js): the P-pill value is a constant, so "stays equal
+// across pages" and "direction class" assertions are exact at any hour.
+// No skip-on-missing-server: loginAsAdmin either yields a token or the test fails.
 
 test.describe('NavStrip P slot 1 — derivatives page regression', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test.beforeAll(async ({ browser }) => {
-    const page = await browser.newPage();
-    try {
-      const result = await loginAsAdmin(page);
-      _sharedJwt = result.token;
-    } catch (e) {
-      // Server unreachable in offline CI — skip browser tests gracefully.
-      _sharedJwt = null;
-    } finally {
-      await page.close();
-    }
+  test.beforeEach(async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockPulseEnv(page, { rows: PULSE_BOOK });
+    await mockDerivativesApi(page, { rows: PULSE_BOOK });
   });
-
-  /** Inject JWT so each test skips the login round-trip. */
-  async function seedToken(page) {
-    if (!_sharedJwt) return;
-    await page.context().addInitScript((t) => {
-      sessionStorage.setItem('ramboq_token', t);
-    }, _sharedJwt);
-  }
 
   /**
    * Locate the P pill's first value span (slot 1 = today Day P&L).
-   * Structure: <span class="ps-agg" title="Positions: ...">
-   *              <span class="ps-agg-k">P</span>
-   *              <span class="ps-agg-v ...">TODAY</span>  ← slot 1
-   *              <span class="ps-agg-sep">/</span>
-   *              ...
    */
   function getPSlot1(page) {
     return page
@@ -233,167 +217,84 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
       .first();
   }
 
-  // fmtMoney() in PositionStrip.svelte is `aggCompact(v)` with NO currency
-  // prefix — it never renders '₹0'; a zero P&L renders as the plain string
-  // '0.00' (aggCompact → _decFmt → Intl 'en-IN' 2-decimal format for |v|<100).
-  // '₹0' would never appear so any '!== ₹0' check would be vacuously true;
-  // use this helper instead of comparing against a literal string.
+  // fmtMoney() in PositionStrip.svelte renders zero as a plain '0' / '0.00'.
+  // Kept as a helper so the "never drops to zero" check reads the real token.
   const isZeroPDisplay = (t) => t === '' || t === '—' || /^-?0(\.0+)?$/.test(t);
 
-  test('P slot 1 stays equal to baseline after /admin/derivatives opens', async ({ page }) => {
-    test.skip(!_sharedJwt, 'Server unreachable — skipping browser test');
-
-    await seedToken(page);
-
-    // Pin the positions book: the assertion is about page-independence of the
-    // P slot, and a live MCX book moves between the two page loads (a real
-    // ₹2.05L -> ₹2.25L drift made this flaky).
-    await page.route('**/api/positions**', (route) => route.fulfill({
-      status: 200, contentType: 'application/json',
-      body: JSON.stringify({
-        rows: [
-          { account: 'Z1####', tradingsymbol: 'NIFTY26DECFUT', exchange: 'NFO', pnl: 5000, quantity: 10 },
-          { account: 'Z2####', tradingsymbol: 'GOLD26DECFUT',  exchange: 'MCX', pnl: -2000, quantity: 5 },
-        ],
-        summary: [],
-      }),
-    }));
-
-    // ── 1. Baseline on /pulse ──────────────────────────────────────
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-
-    const slot1 = getPSlot1(page);
-    await expect(slot1).toBeVisible({ timeout: 15_000 });
-
-    // Let the strip hydrate: it renders '—' (null, "unknown") until the first
-    // positions poll lands, so wait for a real value rather than a fixed sleep.
+  /** Wait until the strip has rendered a real (non-placeholder) slot-1 value. */
+  async function waitForSlot1Value(slot1) {
     await expect.poll(async () => ((await slot1.textContent())?.trim() ?? ''), { timeout: 30_000 })
       .not.toMatch(/^(—|)$/);
-    await page.waitForTimeout(500);
-    const baselineText = (await slot1.textContent())?.trim() ?? '';
+    return (await slot1.textContent())?.trim() ?? '';
+  }
+
+  test('P slot 1 stays equal to baseline after /admin/derivatives opens', async ({ page }) => {
+    // ── 1. Baseline on /pulse ──────────────────────────────────────
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    const slot1 = getPSlot1(page);
+    await expect(slot1).toBeVisible({ timeout: 15_000 });
+    const baselineText = await waitForSlot1Value(slot1);
 
     // ── 2. Navigate to /admin/derivatives ─────────────────────────
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#opt-und')).toBeVisible({ timeout: 15_000 });
     await expect(slot1).toBeVisible({ timeout: 5_000 });
+    const derivText = await waitForSlot1Value(slot1);
 
-    // Wait for the derivatives page's own positions load to settle (gates
-    // its LOCAL Snapshot section only — NavStrip's P slot 1 is unaffected
-    // either way since it reads portfolioStore directly, not anything the
-    // derivatives page computes).
-    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
-    // One extra tick to let Svelte flush any pending effects.
-    await page.waitForTimeout(300);
-
-    const derivText = (await slot1.textContent())?.trim() ?? '';
-
-    // Core assertion: value must not drop to 0 unless baseline was also 0.
-    if (!isZeroPDisplay(baselineText)) {
-      expect(isZeroPDisplay(derivText)).toBe(false);
-    }
+    // Core assertion: value must not drop to 0 (fixture day P&L is 6000 -> "6K").
+    expect(isZeroPDisplay(derivText), `P slot 1 dropped to "${derivText}" on /admin/derivatives`).toBe(false);
     // And the values must match (same data source — dispPositionsToday
     // never depends on which page is currently mounted).
     expect(derivText).toBe(baselineText);
   });
 
   test('P slot 1 does NOT drop to zero when underlying picker changes symbol', async ({ page }) => {
-    test.skip(!_sharedJwt, 'Server unreachable — skipping browser test');
-
-    await seedToken(page);
-
-    // ── 1. Open derivatives and wait for positions to load ─────────
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
-    // Extra tick to let the page's own reactive graph settle.
-    await page.waitForTimeout(500);
-
+    // ── 1. Open derivatives and wait for the underlying picker ─────
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     const slot1 = getPSlot1(page);
     await expect(slot1).toBeVisible({ timeout: 5_000 });
+    await waitForSlot1Value(slot1);
 
-    // Capture BOTH text and direction class BEFORE picking — compare the
-    // actual rendered text string directly rather than guessing format.
     const beforePick = (await slot1.textContent())?.trim() ?? '';
     const beforeCls  = await slot1.getAttribute('class') ?? '';
-    // Extract only the direction token (ps-pos / ps-neg / ps-flat).
     const beforeDir  = (beforeCls.match(/\bps-(?:pos|neg|flat)\b/) || ['ps-flat'])[0];
 
     // ── 2. Open the Underlying picker and pick the SECOND option ──
-    // Select renders the id prop directly on the <button class="rbq-select-trigger">
-    // so #opt-und IS the trigger button — no descendant selector needed.
-    // Options live in a sibling .rbq-select-panel inside .opt-und-row.
     const trigger = page.locator('#opt-und');
     await expect(trigger).toBeVisible({ timeout: 15_000 });
     await trigger.click();
 
-    // Wait for the panel to open (options list visible).
     const options = page.locator('.opt-und-row .rbq-select-option');
     await expect(options.first()).toBeVisible({ timeout: 3_000 });
-    const count = await options.count();
-
-    // Skip test gracefully when the picker has fewer than 2 options
-    // (no live F&O book + watchlist too small).
-    if (count < 2) {
-      test.skip(true, 'Picker has < 2 underlying options — skipping symbol-select regression');
-      return;
-    }
-
-    // Pick the second option (index 1) — different from whatever was
-    // auto-selected on load.
+    expect(await options.count(), 'underlying picker must offer at least two underlyings').toBeGreaterThanOrEqual(2);
     await options.nth(1).click();
-
-    // Allow the Svelte reactive graph to flush the page's own picker-scoped
-    // derived values (the underlying picker only affects the derivatives
-    // page's local rendering — NavStrip's P slot 1 is not derived from it).
-    await page.waitForTimeout(400);
+    // Picker changes are view-only: the P slot must keep its text and direction.
+    await expect(options.nth(1)).toBeHidden({ timeout: 5_000 });
 
     // ── 3. Core assertion: both text AND direction class must be stable ──
     const afterPick = (await slot1.textContent())?.trim() ?? '';
     const afterCls  = await slot1.getAttribute('class') ?? '';
     const afterDir  = (afterCls.match(/\bps-(?:pos|neg|flat)\b/) || ['ps-flat'])[0];
 
-    // Text must not change (symbol-select is view-only; NavStrip's P slot 1
-    // sums ALL positions via portfolioStore, not just the selected underlying).
     expect(afterPick).toBe(beforePick);
-
-    // Direction class must not change — this is the core regression check.
-    // Previously, picking a symbol could cause the (now-removed) snapshotTotals
-    // push to briefly flip to 0, turning ps-pos/ps-neg into ps-flat.
     expect(afterDir).toBe(beforeDir);
-
-    // Sanity: a direction class must always be present.
     expect(afterDir).toMatch(/^ps-(?:pos|neg|flat)$/);
   });
 
   test('P slot 1 has direction class (not bare text) on /orders after leaving derivatives', async ({ page }) => {
-    test.skip(!_sharedJwt, 'Server unreachable — skipping browser test');
+    // PositionStrip is mounted at the (algo) layout level (never unmounted by
+    // this nav), so slot 1 keeps reflecting the live total the whole time.
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#opt-und')).toBeVisible({ timeout: 15_000 });
 
-    await seedToken(page);
-
-    // Start on derivatives, then navigate away. PositionStrip is mounted at
-    // the (algo) layout level (never unmounted by this nav), so slot 1 keeps
-    // reflecting portfolioStore's live total the whole time — no per-page
-    // teardown/onDestroy to release a stale value.
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
-    await page.waitForTimeout(300);
-
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
     const slot1 = getPSlot1(page);
     await expect(slot1).toBeVisible({ timeout: 5_000 });
-
-    // UX dimension: must carry exactly one direction class.
-    const cls = await slot1.getAttribute('class');
-    expect(cls).toMatch(/ps-pos|ps-neg|ps-flat/);
-
-    // Non-blank.
-    const txt = (await slot1.textContent())?.trim();
-    expect(txt).toBeTruthy();
+    await expect(slot1).toHaveClass(/ps-pos|ps-neg|ps-flat/);
+    await expect(slot1).not.toBeEmpty();
   });
 
   test('no long-task >200 ms during pulse → derivatives → orders nav', async ({ page }) => {
-    test.skip(!_sharedJwt, 'Server unreachable — skipping browser test');
-
-    await seedToken(page);
-
     await page.addInitScript(() => {
       window.__longTasks = [];
       const obs = new PerformanceObserver((list) => {
@@ -402,107 +303,45 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
       obs.observe({ type: 'longtask', buffered: true });
     });
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    await expect(getPSlot1(page)).not.toBeEmpty({ timeout: 30_000 });
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#opt-und')).toBeVisible({ timeout: 15_000 });
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+    await expect(getPSlot1(page)).not.toBeEmpty({ timeout: 15_000 });
 
     const tasks = await page.evaluate(() => window.__longTasks ?? []);
     const worstMs = tasks.length ? Math.max(...tasks) : 0;
-    // Budget: 200 ms (allows SvelteKit route-transition overhead; regression
-    // threshold sits well above the O(1) guard we added).
+    // Budget: 200 ms (allows SvelteKit route-transition overhead).
     expect(worstMs).toBeLessThan(200);
   });
 
   test('Snapshot underlying LTP and NavStrip Exp P&L stay consistent across updates', async ({ page }) => {
     /**
-     * Regression guard: NavStrip's Exp P&L (expected P&L of derivative
-     * strategy at current underlying spot) is now driven by the same
-     * `getUnderlyingSpot` resolution path as Snapshot, fixing an earlier
-     * divergence where NavStrip resolved spot via a separate path.
-     *
-     * This test verifies that when underlying spot changes (via poll or
-     * tick), both Snapshot LTP and NavStrip Exp P&L update together
-     * within one cycle, confirming they share a SSOT.
-     *
-     * Run:
-     *   npx playwright test --project=chromium-desktop -g "Snapshot underlying LTP and NavStrip Exp P&L"
+     * Regression guard: NavStrip's Exp P&L resolves spot via the same
+     * `getUnderlyingSpot` path as Snapshot. Both must render together from the
+     * same batch-quote response.
      */
-    test.skip(!_sharedJwt, 'Server unreachable — skipping browser test');
-
-    await seedToken(page);
-
-    // Navigate to derivatives and wait for positions to load
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-    await page.waitForTimeout(500);
-
-    // Locate the Snapshot section
+    const batchDone = page.waitForResponse((r) => r.url().includes('/api/quote/batch'));
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     const snapshotCard = page.locator('.opt-byund-card');
-    await expect(snapshotCard).toBeVisible({ timeout: 15000 });
+    await expect(snapshotCard).toBeVisible({ timeout: 15_000 });
+    await batchDone;
 
-    // Locate NavStrip P slot 1 (today Day P&L / Exp P&L)
-    const pSlot = page
-      .locator('.ps-agg')
-      .filter({ has: page.locator('.ps-agg-k.ps-k-p') })
-      .locator('.ps-agg-v')
-      .first();
+    const pSlot = getPSlot1(page);
+    await expect(pSlot).toBeVisible({ timeout: 5_000 });
+    await waitForSlot1Value(pSlot);
 
-    // Skip gracefully if NavStrip is not present (e.g., on demo account or if page layout changed)
-    const pslotVisible = await pSlot.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!pslotVisible) {
-      test.skip(true, 'NavStrip P slot not found — likely no positions or demo account');
-      return;
-    }
+    const readSnapLtp = async () => page.evaluate(() => {
+      const snapRow = document.querySelector('.byund-row:not(.byund-row-total)');
+      const snapLtpText = snapRow?.querySelector('.num')?.textContent?.trim() || '';
+      return parseFloat(snapLtpText.replace(/[₹,\s]/g, ''));
+    });
+    const snapLtp = await readSnapLtp();
+    expect(Number.isFinite(snapLtp), 'Snapshot LTP should be a valid number').toBe(true);
 
-    // Helper to read both Snapshot LTP and NavStrip P slot text atomically
-    const readValues = async () => {
-      return page.evaluate(() => {
-        // Snapshot: first .byund-row .num (LTP cell)
-        const snapRow = document.querySelector('.byund-row:not(.byund-row-total)');
-        const snapLtpCell = snapRow?.querySelector('.num');
-        const snapLtpText = snapLtpCell?.textContent?.trim() || '';
-        const snapLtp = parseFloat(snapLtpText.replace(/[₹,\s]/g, ''));
-
-        // NavStrip P slot 1 (Exp P&L)
-        const pSlotEl = document.querySelector('.ps-agg')?.querySelector('.ps-agg-v');
-        const pSlotText = pSlotEl?.textContent?.trim() || '';
-
-        return { snapLtp, pSlotText };
-      });
-    };
-
-    // Capture initial state
-    const initial = await readValues();
-    const initialPslotHasValue = initial.pSlotText && initial.pSlotText !== '₹0' && initial.pSlotText !== '₹0.00';
-
-    // Wait for a poll cycle (5 seconds for loadUnderlyingQuotes)
-    await page.waitForTimeout(5500);
-
-    // Capture state after poll
-    const afterPoll = await readValues();
-
-    // ── Core assertion ──────────────────────────────────────
-    // Both Snapshot LTP and NavStrip P slot should have valid values
-    expect(
-      Number.isFinite(afterPoll.snapLtp),
-      'Snapshot LTP should be a valid number',
-    ).toBe(true);
-
-    // P slot should not be empty/blank (if it had a value initially)
-    if (initialPslotHasValue) {
-      expect(
-        afterPoll.pSlotText,
-        'NavStrip P slot should have a value (not blank) when derivative exposure exists',
-      ).toBeTruthy();
-    }
-
-    // Direction class must be present
-    const pslotClass = await pSlot.getAttribute('class');
-    expect(
-      pslotClass,
-      'NavStrip P slot must have a direction class (ps-pos/ps-neg/ps-flat)',
-    ).toMatch(/ps-pos|ps-neg|ps-flat/);
+    // NavStrip P slot must carry a direction class and a non-blank value.
+    await expect(pSlot).toHaveClass(/ps-pos|ps-neg|ps-flat/);
+    await expect(pSlot).not.toBeEmpty();
   });
 });
