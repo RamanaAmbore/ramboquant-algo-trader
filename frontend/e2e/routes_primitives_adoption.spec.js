@@ -63,6 +63,21 @@ for (const width of [375, 1400]) {
       expect((await cs(cell, 'fontFamily')).fontFamily).toBe('ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
     });
 
+    test('admin metrics: table numbers render through the shared fmtNum (en-IN grouping, 2dp, dash)', async ({ page }) => {
+      await open(page, width, '/admin/metrics', {
+        auth: true,
+        routes: [['**/api/admin/code-metrics/?*', 200, { total: 1, rows: [
+          { release_tag: 'v1', git_sha: 'abcdef1234', captured_at: '2026-12-01T10:00:00Z', backend_loc: 1234567, backend_complexity_avg: 3.14159, backend_complexity_max: null },
+        ] }]],
+      });
+      const row = page.locator('tbody tr').first();
+      await expect(row).toBeVisible();
+      const cells = row.locator('td.algo-table-num');
+      await expect(cells.nth(0)).toHaveText('12,34,567');
+      await expect(cells.nth(1)).toHaveText('3.14');
+      await expect(cells.nth(2)).toHaveText('—');
+    });
+
     test('strategies: P&L cells use the global .pos/.neg colours', async ({ page }) => {
       await open(page, width, '/strategies', {
         auth: true,

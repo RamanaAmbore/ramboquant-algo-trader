@@ -27,6 +27,7 @@
 -->
 <script>
   import { onMount, untrack } from 'svelte';
+  import { fmtNum } from './fmtNum.js';
   import {
     fetchPerfLatest,
     fetchPerfHistory,
@@ -236,13 +237,6 @@
   }
 
   // ── Formatting helpers ────────────────────────────────────────────────
-  function fmtNum(/** @type {number|null|undefined} */ n) {
-    if (n === null || n === undefined) return '—';
-    if (!Number.isFinite(n)) return '—';
-    if (Number.isInteger(n)) return n.toLocaleString('en-IN');
-    return n.toFixed(2);
-  }
-
   function fmtTs(/** @type {string} */ iso) {
     if (!iso) return '';
     try {

@@ -17,6 +17,7 @@
 -->
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import { fmtNum } from './fmtNum.js';
   import { marketAwareInterval } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import {
@@ -179,13 +180,6 @@
       });
       return ist + ' IST';
     } catch { return iso; }
-  }
-
-  function fmtNum(/** @type {number|null|undefined} */ n) {
-    if (n === null || n === undefined) return '—';
-    if (typeof n !== 'number') return String(n);
-    if (Number.isInteger(n)) return n.toLocaleString('en-IN');
-    return n.toFixed(2);
   }
 
   /** Build SVG path for a metric's trend series. Returns {path, area, dots, yMin, yMax}.
