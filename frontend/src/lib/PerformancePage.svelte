@@ -31,7 +31,7 @@
   import { formatSymbol, decomposeSymbol } from '$lib/data/decomposeSymbol';
   import { instrumentsCacheVersion } from '$lib/data/instruments';
   import { rootOfLabel } from '$lib/data/rootOf.js';
-  import { navTotalRow, aggregateDayPnlForPositions, baseDayPnlForPosition, dayChangePct, positionPrevMv, isBaselineGap, holdingDayPnl } from '$lib/data/nav';
+  import { navTotalRow, aggregateDayPnlForPositions, baseDayPnlForPosition, dayChangePct, positionPrevMv, isBaselineGap, holdingDayPnl, holdingPrevMv } from '$lib/data/nav';
   import { perfRowKey, positionsTotalsRow, holdingsTotalsRow, summaryTotalFromBody, navRowHasData } from '$lib/data/positionsTotals.js';
   import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
   import StaleBanner from '$lib/StaleBanner.svelte';
@@ -1488,7 +1488,14 @@
     // Row Day P&L is the canonical holdingDayPnl (same formula as the TOTAL
     // and portfolioStore), so the body rows always sum to the TOTAL row.
     const hRows = rawHoldings.filter(_keepAcct)
-      .map((r) => ({ ...r, day_change_val: holdingDayPnl(r) }))
+      .map((r) => {
+        const day = holdingDayPnl(r);
+        // Chg % is re-derived from the SAME Day P&L the row shows (over its
+        // prior-close market value) so the two cells can never disagree; the
+        // broker's pct is only the fallback when there is no prev_close.
+        return { ...r, day_change_val: day,
+                 day_change_percentage: dayChangePct(day, holdingPrevMv(r)) ?? r.day_change_percentage ?? null };
+      })
       .sort(_closedLast);
     const pRows = rawPositions.filter(_keepAcct).slice().sort(_closedLast);
     // Recompute total cur_val so the Weight % column always reflects
