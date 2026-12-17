@@ -29,6 +29,7 @@ import asyncio
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable, Optional
 
 # ---------------------------------------------------------------------------
@@ -66,6 +67,19 @@ _POLL_INTERVAL_S = 0.05  # 50ms — well under one tick cycle
 _FORWARD_TIMEOUT_S = 2.0
 _FORWARD_CONNECT_TIMEOUT_S = 0.5
 _FORWARD_BACKOFF_S = 5.0
+
+_FORWARD_POOL: "ThreadPoolExecutor | None" = None
+_FORWARD_POOL_LOCK = threading.Lock()
+
+
+def _forward_pool() -> "ThreadPoolExecutor":
+    """Lazily-built single-worker pool for coroutine-originated forwards."""
+    global _FORWARD_POOL
+    with _FORWARD_POOL_LOCK:
+        if _FORWARD_POOL is None:
+            _FORWARD_POOL = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="mmap-subscribe-forward")
+        return _FORWARD_POOL
 
 
 class MmapTickReader:
@@ -302,10 +316,8 @@ class MmapTickReader:
             self._forward_subscribe(body)  # plain thread: block (briefly) inline
         else:
             # Called from a coroutine: never block the event loop on the UDS.
-            threading.Thread(
-                target=self._forward_subscribe, args=(body,),
-                name="mmap-subscribe-forward", daemon=True,
-            ).start()
+            # One shared worker (bounded threads, FIFO order preserved).
+            _forward_pool().submit(self._forward_subscribe, body)
 
     def _forward_subscribe(self, body: dict) -> None:
         now = time.monotonic()

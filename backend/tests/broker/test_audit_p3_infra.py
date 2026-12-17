@@ -206,6 +206,27 @@ class TestMmapForwardNonBlocking:
 
         assert asyncio.run(go()) < 0.5   # returned while the POST was still blocked
 
+    def test_coroutine_forwards_share_one_worker_thread(self):
+        r = self._reader()
+        names: set[str] = set()
+
+        def record(*a, **k):
+            names.add(threading.current_thread().name)
+
+        async def go():
+            with patch("backend.brokers.client.sync._get_client") as gc:
+                gc.return_value.post.side_effect = record
+                for i in range(5):
+                    r.subscribe_with_sym([(100 + i, f"S{i}")])
+                for _ in range(100):
+                    if gc.return_value.post.call_count == 5:
+                        break
+                    await asyncio.sleep(0.02)
+                assert gc.return_value.post.call_count == 5
+
+        asyncio.run(go())
+        assert len(names) == 1 and next(iter(names)).startswith("mmap-subscribe-forward")
+
     def test_failure_backs_off(self):
         r = self._reader()
         with patch("backend.brokers.client.sync._get_client") as gc:
@@ -283,6 +304,25 @@ class TestTickBufferSchemaCheck:
         # writer laid out 64 slots, reader built for 32 (file is big enough to map)
         with pytest.raises(tb.TickBufferSchemaMismatch):
             tb.TickBufferReader(p, max_slots=32)
+
+    def test_writer_with_fewer_slots_than_reader_is_a_mismatch_not_valueerror(self, tmp_path):
+        from backend.brokers import tick_buffer as tb
+        p = str(tmp_path / "t")
+        w = tb.TickBufferWriter(p, max_slots=32)      # file shorter than a 64-slot reader needs
+        w.close()
+        tb._MISMATCH_LOGGED.clear()
+        with pytest.raises(tb.TickBufferSchemaMismatch):
+            tb.TickBufferReader(p, max_slots=64)
+
+    def test_tiny_or_blank_file_is_not_ready(self, tmp_path):
+        from backend.brokers import tick_buffer as tb
+        p = tmp_path / "t"
+        p.write_bytes(b"")
+        with pytest.raises(FileNotFoundError):
+            tb.TickBufferReader(str(p), max_slots=64)
+        p.write_bytes(b"\x00" * 100)
+        with pytest.raises(FileNotFoundError):
+            tb.TickBufferReader(str(p), max_slots=64)
 
     def test_unstamped_header_is_not_ready_not_mismatch(self, tmp_path):
         from backend.brokers import tick_buffer as tb

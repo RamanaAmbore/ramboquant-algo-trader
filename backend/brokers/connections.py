@@ -1682,6 +1682,9 @@ class GrowwConnection:
     enforces, but this proactively closes the gap.
     """
 
+    # Class-level default so instances built without __init__ (tests) work.
+    _refresh_fail_logged: bool = False
+
     # Groww tokens are valid for ~23 h from mint. Pre-warm fires when
     # the token age exceeds this threshold so the next market session
     # never opens on an expired token.
@@ -1717,6 +1720,9 @@ class GrowwConnection:
         # _is_token_expired() to trigger a refresh before the 23 h
         # validity window closes.
         self._conn_created_at: float = 0.0
+        # True once a failure of the current episode has been logged at ERROR;
+        # repeats log at WARNING (see refresh()).
+        self._refresh_fail_logged: bool = False
         # Login rate-limit cooloff — mirrors DhanConnection. After a
         # failed _build(), rapid retries are blocked for 120 s to avoid
         # hammering Groww's mint endpoint.
@@ -1864,8 +1870,12 @@ class GrowwConnection:
         try:
             token = self._resolve_token()
         except Exception as e:
-            logger.error(f"GrowwConnection {self.account!r} token resolve "
-                         f"failed: {e}")
+            # ERROR once per failure episode; repeats (cool-off retries every
+            # ~2 min) log at WARNING so they don't page the ERROR catch-all.
+            _log = logger.warning if self._refresh_fail_logged else logger.error
+            self._refresh_fail_logged = True
+            _log(f"GrowwConnection {self.account!r} token resolve "
+                 f"failed: {e}")
             _emit_conn_event(
                 self.account, "groww", "auth_fail",
                 {"error": str(e)[:200], "stage": "_resolve_token"},
@@ -1877,6 +1887,7 @@ class GrowwConnection:
         self._groww = GrowwAPI(token)
         self._conn_created_at = _time_mod.time()
         self._login_blocked_until = 0.0
+        self._refresh_fail_logged = False
         _emit_conn_event(self.account, "groww", "token_ok")
         _record_session_ok(self.account)
         logger.info(
@@ -1937,7 +1948,10 @@ class GrowwConnection:
         # Rate-limit gate — must be checked before acquiring the lock to
         # avoid blocking other threads while we wait out the cool-off.
         blocked = self._check_login_rate_limit(test_conn=False)
-        if blocked is not None:
+        # `blocked` is the stale handle, which is None after a failed boot
+        # _build() — indistinguishable from "not blocked" — so test the
+        # cool-off window explicitly instead of relying on the sentinel.
+        if blocked is not None or _time_mod.time() < self._login_blocked_until:
             return  # cooloff active; caller gets stale client via get_groww_conn
 
         cache_key = f"groww:{self.account}"
@@ -1973,7 +1987,11 @@ class GrowwConnection:
                     _next_retry = datetime.fromtimestamp(
                         self._login_blocked_until
                     ).strftime('%H:%M:%S')
-                    logger.error(
+                    # WARNING, not ERROR: `_build()` already logged the one
+                    # ERROR of this failure episode, and a bad credential now
+                    # retries every ~2 min (get_groww_conn / prewarm) — a bare
+                    # ERROR per retry would page the ERROR_AGENT catch-all.
+                    logger.warning(
                         "[GROWW-LOGIN] %r: auth failed — cooloff 120s. "
                         "Next retry at %s.",
                         self.account, _next_retry,

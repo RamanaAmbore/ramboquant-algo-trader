@@ -362,3 +362,62 @@ class TestAnySegmentOpenNow:
                 patch("backend.brokers.broker_apis._read_special_sessions_async",
                       new=AsyncMock(return_value=[])):
             assert self._run(cg._segment_open_now(seg, now)) is True
+
+
+class TestGrowwRetryHonoursCooloff:
+    """The boot-failure retry must go through refresh()'s real cool-off gate
+    (a None handle is indistinguishable from "not blocked" via the helper's
+    return value alone)."""
+
+    def test_inside_cooloff_no_mint(self):
+        c = _groww(import_error=RuntimeError("totp"))
+        c._login_blocked_until = time.time() + 100
+        with patch.object(c, "_build") as build, \
+                patch("backend.brokers.connections._load_cached_token") as load:
+            with pytest.raises(RuntimeError, match="not initialised"):
+                c.get_groww_conn()
+        build.assert_not_called()
+        load.assert_not_called()
+
+    def test_past_cooloff_mints_exactly_once(self):
+        c = _groww(import_error=RuntimeError("totp"))
+        c._login_blocked_until = time.time() - 1
+        handle = object()
+
+        def fake_build():
+            c._groww = handle
+
+        with patch.object(c, "_build", side_effect=fake_build) as build, \
+                patch("backend.brokers.connections._load_cached_token",
+                      return_value=(None, None)), \
+                patch("backend.brokers.connections._save_cached_token"), \
+                patch("backend.brokers.connections._cross_process_login_lock"):
+            assert c.get_groww_conn() is handle
+        build.assert_called_once()
+
+    def test_failed_retry_sets_cooloff_and_does_not_remint_next_call(self):
+        c = _groww(import_error=RuntimeError("totp"))
+        with patch.object(c, "_build") as build, \
+                patch("backend.brokers.connections._load_cached_token",
+                      return_value=(None, None)), \
+                patch("backend.brokers.connections._save_cached_token"), \
+                patch("backend.brokers.connections._cross_process_login_lock"):
+            for _ in range(3):
+                with pytest.raises(RuntimeError):
+                    c.get_groww_conn()
+        assert build.call_count == 1                  # cool-off blocked calls 2 and 3
+        assert c._login_blocked_until > time.time() + 100
+
+    def test_repeat_failures_log_warning_not_error(self):
+        from backend.brokers import connections as conn_mod
+        c = _groww(import_error=RuntimeError("totp"))
+        c._login_blocked_until = 0.0
+        with patch.object(conn_mod, "logger") as log, \
+                patch.object(c, "_build"), \
+                patch("backend.brokers.connections._load_cached_token",
+                      return_value=(None, None)), \
+                patch("backend.brokers.connections._save_cached_token"), \
+                patch("backend.brokers.connections._cross_process_login_lock"):
+            c.refresh()
+        log.error.assert_not_called()                 # refresh() itself never ERRORs
+        assert log.warning.called
