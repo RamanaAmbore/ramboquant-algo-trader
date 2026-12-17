@@ -49,24 +49,32 @@
  */
 import { test, expect } from '@playwright/test';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
-let _cachedToken = null;
-async function login(page) {
-  if (!_cachedToken) {
-    for (const u of ['rambo', 'ambore', 'admin']) {
-      const r = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+/** Cached-token login plus the market/book mocks and an empty order book feed. */
+async function setup(page) {
+  await loginAsAdmin(page);
+  await mockPulseEnv(page);
+  await page.route('**/api/orders/**', (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [], gtts: [], count: 0, refreshed_at: new Date().toISOString() }),
+    });
+  });
+}
+
+/** Wait until an element's bounding box stops moving (fullscreen transition settled). */
+async function waitForStableBox(locator) {
+  let last = null;
+  await expect.poll(async () => {
+    const box = await locator.boundingBox();
+    const key = box ? `${box.x},${box.y},${box.width},${box.height}` : 'none';
+    const stable = key === last;
+    last = key;
+    return stable;
+  }, { timeout: 5_000 }).toBe(true);
 }
 
 test.describe('OrderBook fullscreen — navbar/page-header/NavStrip offset', () => {
@@ -77,8 +85,8 @@ test.describe('OrderBook fullscreen — navbar/page-header/NavStrip offset', () 
 
   test('fullscreening OrderBook does not cover navbar/page-header/NavStrip', async ({ page }) => {
     test.setTimeout(60_000);
-    await login(page);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    await setup(page);
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
     const activityCard = page.locator('.bucket-card-activity').first();
     await expect(activityCard).toBeVisible({ timeout: 15_000 });
@@ -91,8 +99,8 @@ test.describe('OrderBook fullscreen — navbar/page-header/NavStrip offset', () 
     const phBoxBefore  = await phEl.boundingBox();
 
     const psStrip = page.locator('.ps-strip').first();
-    const psVisible = await psStrip.isVisible().catch(() => false);
-    const psBoxBefore = psVisible ? await psStrip.boundingBox() : null;
+    await expect(psStrip, 'NavStrip must render on /orders').toBeVisible({ timeout: 15_000 });
+    const psBoxBefore = await psStrip.boundingBox();
 
     // Scope the fullscreen button to OrderBook's own card so we don't
     // accidentally click the Order Entry card's fullscreen toggle above it.
@@ -112,7 +120,7 @@ test.describe('OrderBook fullscreen — navbar/page-header/NavStrip offset', () 
     // Wait past the `.fs-card-on` pop-in animation (150ms) so a
     // transform-in-progress doesn't produce a false pass/fail on the
     // geometry read below.
-    await page.waitForTimeout(400);
+    await waitForStableBox(obRoot);
 
     // Navbar / page-header must stay visible and un-occluded.
     await expect(navEl, 'navbar must stay visible while OrderBook is fullscreen').toBeVisible();
@@ -132,14 +140,12 @@ test.describe('OrderBook fullscreen — navbar/page-header/NavStrip offset', () 
       navBoxAfter.y + navBoxAfter.height,
       phBoxAfter.y + phBoxAfter.height,
     ];
-    if (psBoxBefore) {
-      const psBoxAfter = await psStrip.boundingBox();
-      expect(psBoxAfter, 'NavStrip must report a bounding box').not.toBeNull();
-      chromeBottoms.push(psBoxAfter.y + psBoxAfter.height);
-      // NavStrip's own geometry must be unchanged by the fullscreen toggle.
-      expect(psBoxAfter.y).toBeCloseTo(psBoxBefore.y, 0);
-      expect(psBoxAfter.height).toBeCloseTo(psBoxBefore.height, 0);
-    }
+    const psBoxAfter = await psStrip.boundingBox();
+    expect(psBoxAfter, 'NavStrip must report a bounding box').not.toBeNull();
+    chromeBottoms.push(psBoxAfter.y + psBoxAfter.height);
+    // NavStrip's own geometry must be unchanged by the fullscreen toggle.
+    expect(psBoxAfter.y).toBeCloseTo(psBoxBefore.y, 0);
+    expect(psBoxAfter.height).toBeCloseTo(psBoxBefore.height, 0);
     const deepestChromeBottom = Math.max(...chromeBottoms);
     expect(
       obBox.y,
