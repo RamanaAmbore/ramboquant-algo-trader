@@ -17,6 +17,11 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'fs';
+
+// Registry-derived About facts (scripts/generate_platform_facts.py).
+const FACTS = JSON.parse(readFileSync(
+  new URL('../src/lib/generated/platformFacts.json', import.meta.url).pathname, 'utf8'));
 
 const DEV_URL  = 'https://dev.ramboq.com';
 const PROD_URL = 'https://ramboq.com';
@@ -119,12 +124,12 @@ test.describe('Audience-routing redesign', () => {
     await expect(facts).toHaveCount(6, { timeout: 8000 });
 
     // Spot-check key chip values
-    await expect(page.locator('.show-fact-val').filter({ hasText: /^5$/ }).first()).toBeVisible();
-    await expect(page.locator('.show-fact-val').filter({ hasText: /^26$/ }).first()).toBeVisible();
+    await expect(page.locator('.show-fact-val').filter({ hasText: new RegExp(`^${FACTS.executionModes.count}$`) }).first()).toBeVisible();
+    await expect(page.locator('.show-fact-val').filter({ hasText: new RegExp(`^${FACTS.mcpTools.total}$`) }).first()).toBeVisible();
 
     // 3c — current-state section cards (see showcase_about_current_state.spec.js)
     const cards = page.locator('.show-card');
-    await expect(cards).toHaveCount(14, { timeout: 8000 });
+    await expect(cards).toHaveCount(15, { timeout: 8000 });
 
     await page.screenshot({ path: `${SCREENSHOT_DIR}/showcase.png`, fullPage: true });
   });

@@ -5,6 +5,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { stripChipsText } from '../src/lib/data/authorProfile.js';
 
 const FACTS = JSON.parse(readFileSync(
   new URL('../src/lib/generated/platformFacts.json', import.meta.url).pathname, 'utf8'));
@@ -26,6 +27,7 @@ const TITLES = [
   'History, statements and broker back-fill',
   'Market Update and Outlook',
   'Production deployment',
+  'Built to be safe',
 ];
 
 async function open(page, errors) {
@@ -88,11 +90,83 @@ test.describe('/showcase — current-state About page', () => {
     await expect(mcpCard).toContainText(`${FACTS.mcpTools.gated} gated writes`);
   });
 
+  test("What's new strip is dated, newest first and ties each item to a commit", async ({ page }) => {
+    await open(page, []);
+    const items = page.locator('.show-new-item');
+    const n = await items.count();
+    expect(n).toBeGreaterThanOrEqual(4);
+    expect(n).toBeLessThanOrEqual(6);
+    const dates = await page.locator('.show-new-date').allTextContents();
+    for (const d of dates) expect(d).toMatch(/^2026-12-\d{2}$/);
+    expect([...dates].sort().reverse()).toEqual(dates);
+    for (const r of await page.locator('.show-new-ref').allTextContents()) {
+      expect(r).toMatch(/^commit [0-9a-f]{7,}$/);
+    }
+  });
+
+  test('Built to be safe card lists every rule with its evidence pointer', async ({ page }) => {
+    await open(page, []);
+    const card = page.locator('#sec-safe');
+    await expect(card).toContainText('Built to be safe');
+    const rules = card.locator('.show-card-bullets li');
+    await expect(rules).toHaveCount(7);
+    for (const li of await rules.all()) {
+      await expect(li.locator('.show-safe-evidence')).toHaveText(/^(tests|code): \S+/);
+    }
+    for (const k of ['No broker calls while markets are closed', 'Accounts are masked',
+      'Production is LIVE or HALT only', 'HALT is read fresh', 'A margin estimate is advisory',
+      'Stale or fallback data is flagged, never cached']) {
+      await expect(card).toContainText(k);
+    }
+  });
+
   test('tour CTA opens the tour modal', async ({ page }) => {
     await open(page, []);
     await page.getByRole('button', { name: /take the.*tour/i }).click();
     await expect(page.locator('.tour-modal')).toBeVisible();
     await expect(page.locator('#tour-title')).toContainText(/Two-process broker layer/i);
+  });
+
+  test('jump-list is a sticky chip row on a phone and jumps below the header', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await open(page, []);
+    const jump = page.locator('.show-jump');
+    await expect(jump).toBeVisible();
+    await expect(jump.locator('.show-jump-chip')).toHaveCount(15);
+    await jump.getByRole('button', { name: 'Safety' }).click();
+    const target = page.locator('#sec-safe');
+    await expect.poll(async () => {
+      const t = (await target.boundingBox()).y;
+      const j = await jump.boundingBox();
+      return t >= j.y + j.height - 2 && t < 400;
+    }, { timeout: 5000 }).toBe(true);
+    // Still pinned after scrolling to the end of the page.
+    const j2 = await jump.boundingBox();
+    const hdr = await page.locator('.page-header').boundingBox();
+    expect(j2.y).toBeGreaterThanOrEqual(hdr.y + hdr.height - 2);
+    expect(j2.y).toBeLessThan(200);
+  });
+
+  test('jump-list is hidden on desktop', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await open(page, []);
+    await expect(page.locator('.show-jump')).toBeHidden();
+  });
+
+  test('landing trust strip shows CCAP third, from the shared module, without overflow', async ({ page }) => {
+    for (const [w, h] of [[360, 780], [1280, 900]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto('/', { waitUntil: 'domcontentloaded' });
+      const creds = page.locator('.trust-creds');
+      await expect(creds).toBeVisible();
+      await expect(creds).toHaveText(stripChipsText());
+      expect((await creds.innerText()).split(' · ')[2]).toBe('CCAP');
+      const over = await page.evaluate(() => {
+        const d = document.documentElement;
+        return Math.max(d.scrollWidth, document.body.scrollWidth) - d.clientWidth;
+      });
+      expect(over, `landing overflow at ${w}px`).toBeLessThanOrEqual(1);
+    }
   });
 
   for (const [w, h] of [[360, 780], [1280, 900]]) {

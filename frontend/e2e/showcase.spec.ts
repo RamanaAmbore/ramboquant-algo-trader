@@ -1,123 +1,66 @@
 import { test, expect } from '@playwright/test';
 
 /**
- * Showcase page (/about) — verify feature cards render with expected
- * text for order ticket enhancements and adaptive chase aggressiveness.
- * Test runs on desktop viewport only (no mobile-specific changes for showcase).
- *
- * 2026-11 (Track 3, T3.4, Bracket/Template/GTT removal): the standalone
- * "Brackets — bracket OCO across every broker" feature card (and its
- * /automation?tab=brackets link) and the "Wing-leg warning when a
- * Bracket..." bullet on this "Rich order entry context" card were removed
- * from +page.svelte — Bracket/Template/GTT support no longer exists.
- * The card-count assertion below (`toBeGreaterThanOrEqual(12)`) still
- * passes with one fewer card.
+ * Showcase page (/showcase, the algo About page) — the order-ticket / chase
+ * feature card renders its current copy, tags and link, and every card renders
+ * without console errors. Rewritten 2026-12 after the About refresh replaced
+ * the old "Rich order entry context" and "Adaptive limit chasing" cards with
+ * one "Order ticket, baskets, chase, draft and hedge" card. Every /api call is
+ * mocked.
  */
 
+const ORDER_CARD = 'Order ticket, baskets, chase, draft and hedge';
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.goto('/showcase', { waitUntil: 'domcontentloaded' });
+  // FOUC gate: .show-ready is set on mount.
+  await page.waitForSelector('.show-ready', { timeout: 15000 });
+});
+
 test.describe('Showcase page — order ticket features', () => {
-  test('displays rich order entry context card', async ({ page }) => {
-    // Navigate to showcase page (unauthenticated access allowed)
-    await page.goto('/showcase');
+  test('displays the order ticket card with its current bullets and link', async ({ page }) => {
+    const card = page.locator('.show-card').filter({ hasText: ORDER_CARD });
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('F&O quantity is entered in lots');
+    await expect(card).toContainText('Basket: legs across several accounts submit in parallel');
+    await expect(card).toContainText('Target profit auto-attaches on fill');
+    await expect(card).toContainText('Draft mode stages a position on the payoff chart');
+    await expect(card).toContainText('The ticket header shows contract LTP, underlying spot, days to expiry, OI, volume, spread');
 
-    // Wait for the page to settle (FOUC gate: .show-ready state)
-    await page.waitForSelector('.show-ready', { timeout: 5000 });
-
-    // Check for the "Rich order entry context" card
-    const richCardText = page.getByText('Rich order entry context');
-    await expect(richCardText).toBeVisible();
-
-    // Verify key features appear in the card bullets
-    await expect(page.getByText('Contract LTP displayed in the modal header')).toBeVisible();
-    await expect(page.getByText('Underlying spot price shown in header middle')).toBeVisible();
-    await expect(page.getByText('Days-to-expiry chip in symbol meta row')).toBeVisible();
-    await expect(page.getByText('OI, Volume, bid-ask spread displayed')).toBeVisible();
-    await expect(page.getByText('Position entry price + unrealized P&L shown')).toBeVisible();
-    await expect(page.getByText('ATM/ITM/OTM classification shown')).toBeVisible();
-    await expect(page.getByText('Chase aggressiveness toggle')).toBeVisible();
-    await expect(page.getByText('Exchange-closed badge in header')).toBeVisible();
-
-    // Verify the card links to /orders
-    const richCardLink = page.locator('.show-card').filter({
-      hasText: 'Rich order entry context'
-    }).getByRole('link', { name: /Open Orders/ });
-    await expect(richCardLink).toBeVisible();
-    await expect(richCardLink).toHaveAttribute('href', '/orders');
+    const link = card.getByRole('link', { name: /Open Orders/ });
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute('href', '/orders');
   });
 
-  test('displays adaptive limit chasing card', async ({ page }) => {
-    // Navigate to showcase page
-    await page.goto('/showcase');
-
-    // Wait for page settle
-    await page.waitForSelector('.show-ready', { timeout: 5000 });
-
-    // Check for the "Adaptive limit chasing" card
-    const chaseCardText = page.getByText('Adaptive limit chasing');
-    await expect(chaseCardText).toBeVisible();
-
-    // Verify key features appear in the card bullets
-    await expect(page.getByText('Low mode: re-quote to bid')).toBeVisible();
-    await expect(page.getByText('Med mode: re-quote to midpoint')).toBeVisible();
-    await expect(page.getByText('High mode: cross the spread')).toBeVisible();
-    await expect(page.getByText('Chase chain for LIMIT orders')).toBeVisible();
-    await expect(page.getByText('Partial-fill handling')).toBeVisible();
-    await expect(page.getByText('Chase can be toggled per-ticket')).toBeVisible();
-
-    // Verify the card links to /orders
-    const chaseCardLink = page.locator('.show-card').filter({
-      hasText: 'Adaptive limit chasing'
-    }).getByRole('link', { name: /Open Orders/ });
-    await expect(chaseCardLink).toBeVisible();
-    await expect(chaseCardLink).toHaveAttribute('href', '/orders');
+  test('displays the chase aggressiveness and kill-safety bullets', async ({ page }) => {
+    const card = page.locator('.show-card').filter({ hasText: ORDER_CARD });
+    await expect(card).toContainText('Chase aggressiveness Low / Med / High');
+    await expect(card).toContainText('a rejected order aborts the chase instead of looping');
+    await expect(card).toContainText('a kill never reports success for an unconfirmed cancel');
   });
 
-  test('cards have correct visual styling', async ({ page }) => {
-    // Navigate to showcase page
-    await page.goto('/showcase');
-
-    // Wait for page settle
-    await page.waitForSelector('.show-ready', { timeout: 5000 });
-
-    // Check that the Rich Order Entry card exists and has proper color accent
-    const richCard = page.locator('.show-card').filter({
-      hasText: 'Rich order entry context'
-    });
-    await expect(richCard).toBeVisible();
-
-    // Verify card structure — each card should have tag, title, body, bullets
-    const richCardTag = richCard.locator('.show-card-tag');
-    await expect(richCardTag).toBeVisible();
-    await expect(richCardTag).toHaveText('Trading');
-
-    // Check Adaptive Chasing card also appears with Trading tag
-    const chaseCard = page.locator('.show-card').filter({
-      hasText: 'Adaptive limit chasing'
-    });
-    await expect(chaseCard).toBeVisible();
-    const chaseCardTag = chaseCard.locator('.show-card-tag');
-    await expect(chaseCardTag).toBeVisible();
-    await expect(chaseCardTag).toHaveText('Trading');
+  test('cards have the tag, title, body, bullets structure', async ({ page }) => {
+    const card = page.locator('.show-card').filter({ hasText: ORDER_CARD });
+    await expect(card.locator('.show-card-tag')).toHaveText('Trading');
+    await expect(card.locator('.show-card-title')).toHaveText(ORDER_CARD);
+    await expect(card.locator('.show-card-body')).toBeVisible();
+    expect(await card.locator('.show-card-bullets li').count()).toBeGreaterThanOrEqual(5);
   });
 
   test('all feature cards render without console errors', async ({ page }) => {
-    // Capture console messages
-    const consoleMessages = [];
+    const consoleMessages: string[] = [];
     page.on('console', (msg) => {
-      if (msg.type() === 'error') {
-        consoleMessages.push(msg.text());
-      }
+      if (msg.type() !== 'error') return;
+      const t = msg.text();
+      if (/Failed to load resource|net::ERR|favicon|WebSocket connection|\/api\//i.test(t)) return;
+      consoleMessages.push(t);
     });
-
-    // Navigate to showcase
-    await page.goto('/showcase');
-    await page.waitForSelector('.show-ready', { timeout: 5000 });
-
-    // Assert no console errors
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.show-ready', { timeout: 15000 });
     expect(consoleMessages).toEqual([]);
-
-    // Verify the grid renders with expected number of cards (12 total now: 10 original + 2 new)
-    const cards = page.locator('.show-card');
-    const count = await cards.count();
-    expect(count).toBeGreaterThanOrEqual(12);
+    // 14 feature cards + the "Built to be safe" card.
+    await expect(page.locator('.show-card')).toHaveCount(15);
   });
 });

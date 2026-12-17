@@ -5,6 +5,8 @@
   import RefreshButton from '$lib/RefreshButton.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import TourModal from '$lib/TourModal.svelte';
+  import { WHATS_NEW } from '$lib/data/whatsNew.js';
+  import { SAFETY_RULES } from '$lib/data/safetyRules.js';
   import platformFacts from '$lib/generated/platformFacts.json';
   import { AUTHOR_NAME, AUTHOR_ROLES, credentialsFullText } from '$lib/data/authorProfile.js';
 
@@ -30,7 +32,20 @@
   // JS and its scoped CSS have arrived, so the gate releases at the
   // first frame where decoration is guaranteed.
   let _mounted = $state(false);
-  onMount(() => { _mounted = true; });
+  // The jump-list sticks just under the fixed header stack (navbar + strip +
+  // page-header), whose height varies by viewport; measure it instead of
+  // hard-coding rem guesses.
+  let _jumpTop = $state(113);
+  function _measureHeader() {
+    const h = document.querySelector('.page-header');
+    if (h) _jumpTop = Math.ceil(h.getBoundingClientRect().bottom);
+  }
+  onMount(() => {
+    _mounted = true;
+    _measureHeader();
+    window.addEventListener('resize', _measureHeader);
+    return () => window.removeEventListener('resize', _measureHeader);
+  });
 
   // Counts come from the generated registry mirror (scripts/generate_platform_facts.py);
   // a pytest fails when the JSON is stale, so the page can never drift from the code.
@@ -51,6 +66,7 @@
   /** @type {Array<{
    *   title: string,
    *   tag: string,
+   *   short: string,
    *   body: string,
    *   bullets: string[],
    *   link?: { href: string, label: string },
@@ -60,6 +76,7 @@
     {
       title: 'Execution ladder, mode pill and HALT',
       tag: 'Execution',
+      short: 'Execution',
       color: 'var(--c-action)',
       body: 'Every agent and order passes through one execution mode, set from the navbar mode pill. Production runs LIVE or HALT only; the safe-testing modes (paper, shadow, sim, replay) are dev-only, so a test can never reach a real broker. The same engine and tick loop run in every mode.',
       bullets: [
@@ -75,6 +92,7 @@
     {
       title: 'Pulse, NavStrip and closed-hours snapshots',
       tag: 'Live book',
+      short: 'Live book',
       color: 'var(--c-long)',
       body: 'Pulse shows the whole book on two side-by-side grids: watchlists and movers on the left, positions and holdings on the right, with directional tints, a Day P&L mini-bar and a TOTAL row. The header NavStrip carries P&L, Margin, Cash and Holdings as compact slash-joined pills that stay consistent with every other page.',
       bullets: [
@@ -89,6 +107,7 @@
     {
       title: 'Dashboard, NAV and performance',
       tag: 'Reporting',
+      short: 'Reporting',
       color: '#7dd3fc',
       body: 'The Dashboard pairs a P&L analysis chart with a tabbed NAV / Capital / Equity sidebar, a MarketPulse summary and the activity feed. The NAV breakdown uses the same formula as the backend firm NAV, on real broker cash, and option premium on its own never moves NAV; only mark-to-market does.',
       bullets: [
@@ -102,6 +121,7 @@
     {
       title: 'Derivatives analytics and payoff chart',
       tag: 'Quant math',
+      short: 'Derivatives',
       color: '#a5b4fc',
       body: 'Black-Scholes pricer, calibrated IV per leg and a multi-leg payoff chart (hand-rolled SVG) with shaded P&L zones, breakevens, POP integrated against the lognormal pdf, expected value and R:R. A what-if DTE slider shows the curve as time passes, and draft legs let you try a trade before it exists.',
       bullets: [
@@ -116,6 +136,7 @@
     {
       title: 'Proxy hedges',
       tag: 'Quant math',
+      short: 'Hedges',
       color: '#c084fc',
       body: 'A held instrument can stand in as a hedge for a different underlying: GOLDBEES units surface as a gram-equivalent leg against GOLDM options, and a stock with a beta regression on file shows as a beta-scaled hedge against NIFTY, with its R² as confidence. The conversion is derived live from broker prices, with no stored factor.',
       bullets: [
@@ -129,6 +150,7 @@
     {
       title: 'Order ticket, baskets, chase, draft and hedge',
       tag: 'Trading',
+      short: 'Orders',
       color: '#fb923c',
       body: 'One unified order ticket serves single orders, multi-leg baskets and multi-account execution. F&O quantity is entered in lots and converted to contracts at the request boundary. A spread-aware chase loop works LIMIT orders to a fill, and every order is margin-checked before it reaches the broker.',
       bullets: [
@@ -144,6 +166,7 @@
     {
       title: 'Chart workspace',
       tag: 'Charts',
+      short: 'Charts',
       color: '#38bdf8',
       body: 'One chart for underlyings, futures, options and equities, shared by a modal (key k) and the /charts page. OHLCV bars, a live tick overlay, underlying spot and option Greeks, all hand-rolled SVG with no chart library.',
       bullets: [
@@ -156,6 +179,7 @@
     {
       title: 'Declarative agents, event agents and alert routing',
       tag: 'Risk engine',
+      short: 'Agents',
       color: '#7dd3fc',
       body: 'One small DSL (WHEN / DO, a preamble and a shared statement vocabulary of order, alert, log, debug and help) compiles to a metric / scope / operator / value tree stored in the database. Build a rule with the form or type it in the Console; both compile to the identical rule. A new condition type is a database row plus a resolver, not an engine change.',
       bullets: [
@@ -170,6 +194,7 @@
     {
       title: 'Unified activity log and in-app alerting',
       tag: 'Operator UX',
+      short: 'Activity',
       color: '#a78bfa',
       body: 'One log surface backs the navbar Log modal, the Activity card, the Dashboard feed and the /activity page, all sharing the same tab and filter state, so the tab you were on is the tab you return to. Bell dropdowns and toasts add tier-aware audio for critical events.',
       bullets: [
@@ -184,6 +209,7 @@
     {
       title: 'Chat-driven research and agent building (MCP)',
       tag: 'GenAI',
+      short: 'MCP',
       color: '#5eead4',
       body: 'Ask Claude Code, in plain English, to research a symbol, read history or draft an agent, and the platform turns the conversation into a draft rule you review before saving. It runs in your own Claude Code subscription.',
       bullets: [
@@ -197,6 +223,7 @@
     {
       title: 'Multi-broker layer and two-process isolation',
       tag: 'Infra',
+      short: 'Brokers',
       color: '#86efac',
       body: 'One Broker interface hides Zerodha Kite, Dhan and Groww. Broker sessions live in a separate connection service reached over a Unix socket, so the API restarts on every deploy without re-authenticating any broker; ticks cross processes through shared memory.',
       bullets: [
@@ -211,6 +238,7 @@
     {
       title: 'History, statements and broker back-fill',
       tag: 'Records',
+      short: 'History',
       color: '#fbbf24',
       body: 'The History page browses audited orders, trades, funds, realized P&L, tradebook and ledger across accounts. Scheduled jobs back-fill realized P&L, tradebook and ledger from the Kite Console and Dhan so lifetime and expiry figures rest on broker records.',
       bullets: [
@@ -224,6 +252,7 @@
     {
       title: 'Market Update and Outlook',
       tag: 'GenAI',
+      short: 'Market',
       color: '#f472b6',
       body: 'A daily Market Update and a Market Outlook are written with Gemini from accumulated news headlines. If Gemini is unavailable both retry once on a backup Gemini model. The Market Update then tries an optional backup provider and finally publishes a plain deterministic digest, so it is never blank; the Outlook, which depends on portfolio impact, shows a temporarily-unavailable notice with the days since its last update instead.',
       bullets: [
@@ -236,6 +265,7 @@
     {
       title: 'Production deployment',
       tag: 'Ops',
+      short: 'Deploy',
       color: '#c4b5fd',
       body: 'GitHub push, webhook, branch-routed deploy, service restart. Two environments on one server (production on main, dev on other branches) with separate databases, logs and broker accounts. Changes land on a workshop branch, then dev, then main.',
       bullets: [
@@ -247,6 +277,19 @@
       link: { href: '/dashboard', label: 'Open Dashboard' },
     },
   ];
+
+  // Section jump-list (narrow screens). `scrollIntoView` + scroll-margin-top on
+  // the targets clears the fixed page-header and the sticky list itself.
+  const jumpItems = [
+    ...sections.map((s, i) => ({ id: `sec-${i + 1}`, label: s.short })),
+    { id: 'sec-safe', label: 'Safety' },
+  ];
+  /** @param {string} id */
+  function jumpTo(id) {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  /** Test-file basename for the evidence line of a safety rule. */
+  const _base = (/** @type {string} */ p) => p.split('/').pop();
 
   // 'processes' and 'architect' have no registry to derive from, so they stay literal.
   const facts = [
@@ -264,7 +307,7 @@
   <meta name="description" content="{AUTHOR_NAME} — {dayJob.title} at {dayJob.org}, {platform.title} at RamboQuant. {_credsHead}." />
 </svelte:head>
 
-<div class="show" class:show-ready={_mounted}>
+<div class="show" class:show-ready={_mounted} style="--show-jump-top: {_jumpTop}px">
   <!-- Canonical page-header — Refresh + Order + Chart + Log icons -->
   <div class="page-header">
     <span class="algo-title-group">
@@ -363,11 +406,33 @@
     </div>
   </header>
 
+  <!-- What's new — dated, each entry tied to a commit (data/whatsNew.js). -->
+  <section class="show-new" aria-labelledby="show-new-h">
+    <h2 id="show-new-h" class="show-new-title">What's new</h2>
+    <ul class="show-new-list">
+      {#each WHATS_NEW as n}
+        <li class="show-new-item">
+          <span class="show-new-date">{n.date}</span>
+          <span class="show-new-head">{n.title}</span>
+          <span class="show-new-body">{n.body}</span>
+          <span class="show-new-ref">commit {n.ref}</span>
+        </li>
+      {/each}
+    </ul>
+  </section>
+
+  <!-- Section jump-list — sticky chip row, narrow screens only. -->
+  <nav class="show-jump" aria-label="Jump to a section">
+    {#each jumpItems as j}
+      <button type="button" class="show-jump-chip" onclick={() => jumpTo(j.id)}>{j.label}</button>
+    {/each}
+  </nav>
+
   <!-- Zone 2 — Section cards. Each one teaches a concept and links to the live
        surface where the viewer can poke at it. -->
   <section class="show-grid">
     {#each sections as s, i}
-      <article class="show-card" style="--accent: {s.color}">
+      <article class="show-card" id={`sec-${i + 1}`} style="--accent: {s.color}">
         <div class="show-card-head">
           <span class="show-card-tag" style="--accent: {s.color}">{s.tag}</span>
           <span class="show-card-num">{String(i + 1).padStart(2, '0')}</span>
@@ -390,6 +455,24 @@
         {/if}
       </article>
     {/each}
+
+    <!-- Built to be safe — every rule names the test (or source file) that enforces it. -->
+    <article class="show-card show-safe" id="sec-safe" style="--accent: var(--c-long)">
+      <div class="show-card-head">
+        <span class="show-card-tag">Safety</span>
+        <span class="show-card-num">{String(sections.length + 1).padStart(2, '0')}</span>
+      </div>
+      <h2 class="show-card-title">Built to be safe</h2>
+      <p class="show-card-body">Each rule below is enforced by a named test or a documented invariant in the code, not just a promise.</p>
+      <ul class="show-card-bullets">
+        {#each SAFETY_RULES as r}
+          <li>
+            <strong class="show-safe-title">{r.title}.</strong> {r.rule}
+            <span class="show-safe-evidence">{r.pointers.some((p) => p.kind === 'test') ? 'tests' : 'code'}: {r.pointers.map((p) => _base(p.path)).join(', ')}</span>
+          </li>
+        {/each}
+      </ul>
+    </article>
   </section>
 
   <!-- Zone 3 — Simplified footer -->
@@ -408,6 +491,10 @@
   .show {
     max-width: 1180px;
     margin: 0 auto;
+    /* flex-column parent (.algo-content): without these the page grows to the
+       widest scroller inside it (jump-list, What's new row) instead of clipping. */
+    width: 100%;
+    min-width: 0;
     padding: 0.25rem 0.5rem 2rem;
     color: var(--algo-slate);
     /* FOUC gate — hidden until onMount sets .show-ready. */
@@ -705,6 +792,101 @@
     background: rgba(212, 146, 12, 0.14);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
     border-color: var(--accent);
+  }
+
+
+  /* ── What's new strip ─────────────────────────────────────────────── */
+  .show-new {
+    margin: 0 0 1.25rem;
+    padding: 0.7rem 0.85rem;
+    background: color-mix(in srgb, var(--c-action) 6%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c-action) 30%, transparent);
+    border-radius: 0.5rem;
+  }
+  .show-new-title {
+    margin: 0 0 0.5rem;
+    font-size: var(--fs-xl);
+    font-weight: 800;
+    color: var(--c-action);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  .show-new-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.6rem;
+  }
+  .show-new-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+  }
+  .show-new-date {
+    font-family: var(--font-numeric);
+    font-size: var(--fs-sm);
+    color: var(--algo-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .show-new-head { font-size: var(--fs-xl); font-weight: 700; color: var(--algo-slate); }
+  .show-new-body { font-size: var(--fs-lg); color: #9bb0d0; line-height: 1.4; overflow-wrap: anywhere; }
+  .show-new-ref { font-family: var(--font-numeric); font-size: var(--fs-sm); color: var(--algo-muted); }
+  @media (max-width: 600px) {
+    /* One swipeable row instead of six stacked blocks. */
+    .show-new-list {
+      display: flex;
+      overflow-x: auto;
+      scroll-snap-type: x proximity;
+      padding-bottom: 0.3rem;
+    }
+    .show-new-item { flex: 0 0 15rem; scroll-snap-align: start; }
+  }
+
+  /* ── Section jump-list (narrow screens only) ──────────────────────── */
+  .show-jump { display: none; }
+  @media (max-width: 899px) {
+    .show-jump {
+      display: flex;
+      gap: 0.35rem;
+      overflow-x: auto;
+      position: sticky;
+      /* just below the fixed navbar + strip + page-header (measured) */
+      top: var(--show-jump-top);
+      z-index: 5;
+      margin: 0 0 0.75rem;
+      padding: 0.4rem 0.25rem;
+      background: var(--algo-bg-elev2);
+      border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+      scrollbar-width: none;
+    }
+    .show-jump::-webkit-scrollbar { display: none; }
+    .show-jump-chip {
+      flex: 0 0 auto;
+      padding: 0.25rem 0.6rem;
+      font-family: inherit;
+      font-size: var(--fs-lg);
+      font-weight: 700;
+      color: var(--algo-slate);
+      background: color-mix(in srgb, #7dd3fc 10%, transparent);
+      border: 1px solid color-mix(in srgb, #7dd3fc 35%, transparent);
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .show-card { scroll-margin-top: calc(var(--show-jump-top) + 3rem); }
+  }
+
+  /* ── Built to be safe card ────────────────────────────────────────── */
+  .show-safe-title { color: #e8efff; font-weight: 700; }
+  .show-safe-evidence {
+    display: block;
+    margin-top: 0.1rem;
+    font-family: var(--font-numeric);
+    font-size: var(--fs-sm);
+    color: var(--algo-muted);
+    overflow-wrap: anywhere;
   }
 
   /* ── Footer ───────────────────────────────────────────────────────── */
