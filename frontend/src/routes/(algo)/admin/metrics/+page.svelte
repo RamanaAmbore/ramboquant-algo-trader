@@ -518,7 +518,7 @@
     text-transform: uppercase;
     margin: 1.2rem 0 0.4rem;
     color: var(--c-action);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
   }
   /* .metrics-table-wrap renamed to algo-table-wrap (handled globally).
      .metrics-table width:100% removed — algo-table global provides it. */

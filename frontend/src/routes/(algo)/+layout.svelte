@@ -2925,7 +2925,7 @@
      color is not consistent. GREEKS is good — make them uniform." */
   :global(.algo-content .section-heading) {
     color: var(--c-action);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     letter-spacing: 0.04em;
   }
   :global(.algo-content .page-title-chip) {
@@ -3407,7 +3407,7 @@
     --ch-border-bottom: 1px solid var(--card-divider);
     --ch-padding: 0;
     --ch-gap: 0.4rem;
-    --ch-title-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --ch-title-font-family: var(--font-numeric);
     --ch-title-size: 0.6rem;
     --ch-title-weight: 700;
     /* 2026-10-13 (CardHeader sweep round 3, Part A) — was var(--c-action)

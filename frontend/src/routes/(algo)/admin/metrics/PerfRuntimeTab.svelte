@@ -692,7 +692,7 @@
     text-transform: uppercase;
     margin: 0 0 0.5rem;
     color: var(--c-action);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
   }
 
   /* ── Regression list ──────────────────────────────────────────────── */
@@ -743,12 +743,12 @@
        case. Fallback replaced with var(--algo-slate); the var(--text, …)
        wrapper itself is kept in case a future --text token is added. */
     color: var(--text, var(--algo-slate));
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-lg);
   }
   .perf-reg-metric {
     color: var(--text-sub, #c4d0e0);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-md);
   }
   .perf-reg-nums {
@@ -795,7 +795,7 @@
     font-size: var(--fs-lg);
     font-weight: 600;
     color: var(--text, var(--algo-slate));
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -897,7 +897,7 @@
   }
   .perf-hotspot-chip {
     font-size: var(--fs-xs);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     color: var(--text-soft, var(--algo-dim));
     background: var(--algo-dim-bg);
     border: 1px solid rgba(148, 163, 184, 0.15);
@@ -943,7 +943,7 @@
     font-weight: 500;
   }
   .perf-fn-name {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     color: var(--text, var(--algo-slate));
     white-space: nowrap;
     max-width: 18rem;
@@ -952,7 +952,7 @@
   }
   .perf-fn-page {
     color: var(--text-sub, #c4d0e0);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-lg);
     white-space: nowrap;
     overflow: hidden;

@@ -995,7 +995,7 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--c-action);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     margin: 0;
   }
   .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, var(--algo-amber)); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--white-10); }

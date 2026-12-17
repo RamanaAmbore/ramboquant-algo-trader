@@ -626,7 +626,7 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
   }
 
   .cg-code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-md);
     line-height: 1.5;
     background: var(--card-stop-base);
@@ -655,7 +655,7 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
   }
 
   code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
   }
 
   .cg-inline {

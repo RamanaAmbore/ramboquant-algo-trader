@@ -287,7 +287,7 @@
     font-size: var(--fs-md); font-weight: 700; letter-spacing: 0.04em;
     text-transform: uppercase; color: var(--c-action);
     margin: 0 0 0.5rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
   }
   .strat-create {
     padding: 0.8rem 1rem;

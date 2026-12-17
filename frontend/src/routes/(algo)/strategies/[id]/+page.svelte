@@ -514,7 +514,7 @@
     margin: 0;
     font-size: var(--fs-md); font-weight: 700; letter-spacing: 0.04em;
     text-transform: uppercase; color: var(--c-action);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
   }
   .show-closed {
     font-size: var(--fs-md); color: var(--text-muted);

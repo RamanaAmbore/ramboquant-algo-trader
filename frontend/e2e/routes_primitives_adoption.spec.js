@@ -51,6 +51,18 @@ for (const width of [375, 1400]) {
       expect(await noOverflow(page)).toBeLessThanOrEqual(0);
     });
 
+    test('strategies: slug/number cells keep the monospace stack now sourced from --font-numeric', async ({ page }) => {
+      await open(page, width, '/strategies', {
+        auth: true,
+        routes: [['**/api/strategies/*', 200, { rows: [
+          { id: 1, slug: 'alpha', name: 'Alpha', owner_username: 'rambo', is_active: true, open_order_count: 1, closed_order_count: 2, realised_pnl: 1, unrealised_pnl: 2 },
+        ] }]],
+      });
+      const cell = page.locator('.strat-table td.td-slug').first();
+      await expect(cell).toBeVisible();
+      expect((await cs(cell, 'fontFamily')).fontFamily).toBe('ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
+    });
+
     test('strategies: P&L cells use the global .pos/.neg colours', async ({ page }) => {
       await open(page, width, '/strategies', {
         auth: true,
