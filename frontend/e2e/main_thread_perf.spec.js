@@ -188,6 +188,14 @@ async function seedAuth(page, jwt) {
 async function pinEnvironment(page) {
   await mockMarketStatus(page, { nse_open: true, mcx_open: true });
   await blockLiveTicks(page);
+  // The layout fetches /api/admin/settings after load and applies
+  // polling.idle_timeout_min to the hibernation threshold. An unmocked live
+  // response landing after a test sets its own threshold would overwrite it
+  // (back to the 5-min default), so the settings feed is pinned to the
+  // in-code defaults (an empty list is the documented fallback).
+  await page.route('**/api/admin/settings**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify([]),
+  }));
   await page.route('**/api/auth/whoami', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -454,10 +462,15 @@ test.describe('RefreshButton spin — visibility-return after hibernation', () =
 
   /** @param {import('@playwright/test').Page} page */
   async function setVisibility(page, state) {
-    await page.evaluate((s) => {
+    await page.evaluate(async (s) => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => s === 'hidden' });
       document.dispatchEvent(new Event('visibilitychange'));
+      // The app arms its hibernation timer inside the hidden listener and
+      // cancels it on return-to-visible. Yield one macrotask after a hide so
+      // that timer has fired first; otherwise a fast return cancels the
+      // hibernation and the spin never starts (a race, not a product defect).
+      if (s === 'hidden') await new Promise((r) => setTimeout(r, 10));
     }, state);
   }
 
