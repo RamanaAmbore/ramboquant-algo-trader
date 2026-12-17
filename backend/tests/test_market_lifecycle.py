@@ -145,7 +145,7 @@ def test_handler_callable_signature_matches_dispatcher():
 def test_audit_row_persistence_is_async_task():
     """Audit row write is fire-and-forget via asyncio.create_task."""
     src = _src()
-    assert "asyncio.create_task(_persist_audit_rows(" in src, (
+    assert "spawn_retained(_persist_audit_rows(" in src, (
         "Audit persistence is not fire-and-forget"
     )
 
@@ -1062,25 +1062,13 @@ async def test_poll_prewarm_key_matches_exchange_is_open_lookup_for_every_segmen
 
 
 @pytest.mark.asyncio
-async def test_funds_offhours_task_registered():
-    """_task_funds_offhours is in on_startup."""
+async def test_funds_offhours_task_removed():
+    """_task_funds_offhours was a pure no-op since 2026-10-28; removed 2026-12-17."""
     src = (
         Path(__file__).parent.parent / "api" / "background.py"
     ).read_text(encoding="utf-8")
-    assert "_task_funds_offhours" in src
-    assert 'name="bg-funds-offhours"' in src
-    m = re.search(
-        r"async def _task_funds_offhours\(\).*?(?=\nasync def |\Z)",
-        src, re.DOTALL,
-    )
-    assert m
-    body = m.group(0)
-    # 2026-10-28 reversal: the task is a no-op during closed hours — it must
-    # not perform the old off-hours broker fetch or any segment check.
-    assert "_fetch_margins_direct" not in body
-    assert "is_any_segment_open" not in body
-    # 30 min cadence (task still registered and still ticking)
-    assert "30 * 60" in body or "1800" in body
+    assert "_task_funds_offhours" not in src
+    assert "bg-funds-offhours" not in src
 
 
 # ---------------------------------------------------------------------------

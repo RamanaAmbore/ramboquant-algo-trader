@@ -17,6 +17,7 @@ Module layout (split from the original 2580-line file):
 """
 
 import asyncio
+from backend.shared.helpers.tasks import spawn_retained
 import importlib
 import sys
 from typing import Any, NamedTuple
@@ -1322,7 +1323,7 @@ async def _write_live_order(agent, action_type: str, resolved: dict,
             row_id = row.id
         try:
             from backend.api.algo.order_events import write_event
-            asyncio.create_task(write_event(
+            spawn_retained(write_event(
                 row_id, "agent_trigger",
                 f"{getattr(agent, 'slug', '?')}: {action_type}",
             ))

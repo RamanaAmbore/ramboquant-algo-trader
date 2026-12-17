@@ -44,6 +44,7 @@ beyond) is a registration, not a change to the dispatcher in
   own hold-recording path that threads the agent's real mode through.
 """
 import asyncio
+from backend.shared.helpers.tasks import spawn_retained
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -753,7 +754,7 @@ async def release_held_order(order_id: int, actor: str) -> dict:
     from backend.api.algo.order_events import write_event
     await write_event(row_id, "released", f"Released by {actor}: {side} {qty} {symbol}", {"actor": actor})
 
-    asyncio.create_task(_chase_released(
+    spawn_retained(_chase_released(
         row_id, account, symbol, exchange, side, qty, product, chase_level,
         agent_id=agent_id, rejection_hold_eligible=is_expiry_close_release,
     ))
@@ -1010,7 +1011,7 @@ async def release_repeated_rejection_hold(order_id: int, actor: str) -> dict:
         {"actor": actor},
     )
 
-    asyncio.create_task(_resume_chase_after_hold(
+    spawn_retained(_resume_chase_after_hold(
         row_id, account, symbol, exchange, side, qty, product, intent, already_filled,
         chase_level, agent_id=agent_id,
     ))

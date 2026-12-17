@@ -12,6 +12,7 @@ Usage:
 """
 
 import asyncio
+from backend.shared.helpers.tasks import spawn_retained
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -325,7 +326,7 @@ def _ch_maybe_fire_auto_tp(snap: dict, final_price: float) -> None:
     # product (was silently defaulting to NRML — snap["product"] is already
     # captured by _chase_snapshot_algo_row) and the actual filled quantity
     # (chase can take partials — snap["filled_quantity"]).
-    asyncio.create_task(_arm_take_profit(
+    spawn_retained(_arm_take_profit(
         parent_row_id=snap["id"],
         parent_account=snap["account"],
         parent_symbol=snap["symbol"],
@@ -1566,7 +1567,7 @@ async def _ch_poll_handle_complete(
     if cumulative_filled > 0:
         await _record_partial_fill(algo_order_id, quantity, avg_price, quantity)
     import asyncio as _asyncio
-    _asyncio.create_task(_emit_chase_terminal(
+    spawn_retained(_emit_chase_terminal(
         current_order_id, "chase_fill",
         symbol, transaction_type, quantity,
         final_price=avg_price, attempts=attempt,
@@ -1616,7 +1617,7 @@ def _ch_poll_handle_rejected(
     except Exception:
         pass
     import asyncio as _asyncio
-    _asyncio.create_task(_emit_chase_terminal(
+    spawn_retained(_emit_chase_terminal(
         current_order_id, "chase_failed",
         symbol, transaction_type, quantity,
         attempts=attempt, error=abort_msg, algo_order_id=algo_order_id,
