@@ -246,8 +246,8 @@
             <td>{r.owner_username ?? '—'}</td>
             <td class="algo-table-num">{r.open_order_count}</td>
             <td class="algo-table-num">{r.closed_order_count}</td>
-            <td class="algo-table-num {r.realised_pnl > 0 ? 'pnl-pos' : r.realised_pnl < 0 ? 'pnl-neg' : ''}">{_fmtInr(r.realised_pnl)}</td>
-            <td class="algo-table-num {r.unrealised_pnl > 0 ? 'pnl-pos' : r.unrealised_pnl < 0 ? 'pnl-neg' : ''}">{_fmtInr(r.unrealised_pnl)}</td>
+            <td class="algo-table-num {r.realised_pnl > 0 ? 'pos' : r.realised_pnl < 0 ? 'neg' : ''}">{_fmtInr(r.realised_pnl)}</td>
+            <td class="algo-table-num {r.unrealised_pnl > 0 ? 'pos' : r.unrealised_pnl < 0 ? 'neg' : ''}">{_fmtInr(r.unrealised_pnl)}</td>
             <td class="algo-table-num">{_fmtInr(r.capacity_cap_inr)}</td>
             <td class="algo-table-num">{_fmtPctOpt(r.target_volatility)}</td>
             <td>
@@ -347,8 +347,6 @@
     text-align: center; padding: 1.5rem !important;
     color: var(--c-muted); font-style: italic;
   }
-  .pnl-pos { color: var(--c-long); }
-  .pnl-neg { color: var(--c-short); }
 
   .pill-active   { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 3px;
                    background: rgba(74,222,128,0.16); color: var(--c-long);

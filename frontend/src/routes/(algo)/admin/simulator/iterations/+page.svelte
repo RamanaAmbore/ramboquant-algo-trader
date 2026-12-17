@@ -13,6 +13,7 @@
   import RefreshButton from '$lib/RefreshButton.svelte';
   import { fetchSimIterations } from '$lib/api';
   import { aggCompact } from '$lib/format';
+  import Notice from '$lib/Notice.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
 
@@ -113,7 +114,7 @@
   </span>
 </div>
 
-{#if error}<div class="err-banner">{error}</div>{/if}
+{#if error}<Notice tone="error">{error}</Notice>{/if}
 
 {#if loading}
   <LoadingSkeleton variant="block" rows={4} height="1.5rem" />
@@ -193,16 +194,6 @@
     margin-left: 0.75rem;
   }
   .back-link:hover { color: var(--c-action); }
-  .err-banner {
-    background: var(--c-short-10);
-    border: 1px solid var(--algo-red-35);
-    color: var(--c-short);
-    padding: 0.4rem 0.65rem;
-    border-radius: 4px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    margin-bottom: 0.5rem;
-  }
 
   .run-card {
     background: linear-gradient(180deg, rgba(20,30,55,0.65) 0%, rgba(13,21,38,0.65) 100%);

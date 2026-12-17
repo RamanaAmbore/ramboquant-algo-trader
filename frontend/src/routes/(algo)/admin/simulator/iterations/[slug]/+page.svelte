@@ -12,6 +12,7 @@
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import RefreshButton from '$lib/RefreshButton.svelte';
+  import Notice from '$lib/Notice.svelte';
   import ConfirmModal from '$lib/ConfirmModal.svelte';
   import { fetchSimIteration, replaySimIteration } from '$lib/api';
   import { aggCompact } from '$lib/format';
@@ -105,7 +106,7 @@
   </span>
 </div>
 
-{#if error}<div class="err-banner">{error}</div>{/if}
+{#if error}<Notice tone="error">{error}</Notice>{/if}
 
 {#if loading}
   <div class="loading">Loading iteration…</div>
@@ -193,16 +194,6 @@
     margin-left: 0.75rem;
   }
   .back-link:hover { color: var(--c-action); }
-  .err-banner {
-    background: var(--c-short-10);
-    border: 1px solid var(--algo-red-35);
-    color: var(--c-short);
-    padding: 0.4rem 0.65rem;
-    border-radius: 4px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    margin-bottom: 0.5rem;
-  }
   .loading, .empty {
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
