@@ -64,6 +64,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockDerivativesApi, blockLiveTicks, DEFAULT_SYM } from './fixtures/derivMock.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -202,10 +204,19 @@ test.describe('Static source checks — Greeks/Risk restructure shape', () => {
 
 // ── Suite 2: live checks — real rendered grid shape ────────────────────────
 
-async function gotoDerivativesWithStrategy(page) {
+/**
+ * Deterministic /admin/derivatives: one NIFTY option leg and its strategy
+ * (fixture defaultStrategy: aggregate Greeks + breakevens), market pinned
+ * open, live ticks blocked. The page opens on u=NIFTY, so the Greeks, Risk
+ * and Legs cards all render from mocked data at any hour.
+ */
+async function openMockedStrategy(page) {
   await loginAsAdmin(page);
-  await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.waitForSelector('.opt-kv-greeks', { timeout: 20_000 }).catch(() => {});
+  await blockLiveTicks(page);
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await mockDerivativesApi(page);
+  await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await expect(page.locator('.opt-kv-greeks').first()).toBeVisible({ timeout: 20_000 });
 }
 
 for (const vp of [
@@ -216,13 +227,8 @@ for (const vp of [
     test.use({ viewport: { width: vp.width, height: vp.height } });
 
     test('Greeks: one header row of 5 symbols, one value row of 5 values directly below, each value aligned under its own header', async ({ page }) => {
-      await gotoDerivativesWithStrategy(page);
+      await openMockedStrategy(page);
       const greeks = page.locator('.opt-kv-greeks').first();
-      const visible = await greeks.isVisible({ timeout: 5000 }).catch(() => false);
-      if (!visible) {
-        test.info().annotations.push({ type: 'skip', description: 'No strategy loaded — Greeks card not rendered' });
-        return;
-      }
 
       const shape = await greeks.evaluate((el) => {
         const ks = [...el.querySelectorAll('.kv-k')];
@@ -271,13 +277,9 @@ for (const vp of [
     });
 
     test('Risk: a real header row renders above the data, with the pairs-per-row count and visible header-cell count tracking the active breakpoint (2026-11-19)', async ({ page }) => {
-      await gotoDerivativesWithStrategy(page);
+      await openMockedStrategy(page);
       const risk = page.locator('.opt-kv-risk').first();
-      const visible = await risk.isVisible({ timeout: 5000 }).catch(() => false);
-      if (!visible) {
-        test.info().annotations.push({ type: 'skip', description: 'No strategy loaded — Risk card not rendered' });
-        return;
-      }
+      await expect(risk).toBeVisible({ timeout: 20_000 });
 
       const shape = await risk.evaluate((el) => {
         const hdrs = [...el.querySelectorAll('.kv-risk-colhdr')].filter(
@@ -362,13 +364,8 @@ test.describe('Live — forced-overflow worst case at 320px (both cards)', () =>
   test.use({ viewport: { width: 320, height: 900 } });
 
   test('Greeks: a genuinely overflowing row scrolls internally, card stays within the viewport, and the last column is reachable by scroll', async ({ page }) => {
-    await gotoDerivativesWithStrategy(page);
+    await openMockedStrategy(page);
     const greeks = page.locator('.opt-kv-greeks').first();
-    const visible = await greeks.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: 'No strategy loaded — Greeks card not rendered' });
-      return;
-    }
 
     const forced = await greeks.evaluate((el) => {
       const vs = [...el.querySelectorAll('.kv-v')];
@@ -409,13 +406,9 @@ test.describe('Live — forced-overflow worst case at 320px (both cards)', () =>
   });
 
   test('Risk: a genuinely overflowing row (3 breakevens) scrolls internally, card stays within the viewport', async ({ page }) => {
-    await gotoDerivativesWithStrategy(page);
+    await openMockedStrategy(page);
     const risk = page.locator('.opt-kv-risk').first();
-    const visible = await risk.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: 'No strategy loaded — Risk card not rendered' });
-      return;
-    }
+    await expect(risk).toBeVisible({ timeout: 20_000 });
 
     const forced = await risk.evaluate((el) => {
       const pairs = [...el.querySelectorAll('.kv-pair')];
@@ -432,11 +425,7 @@ test.describe('Live — forced-overflow worst case at 320px (both cards)', () =>
         cardRight: rect(card).right,
       };
     });
-    if (!forced) {
-      test.info().annotations.push({ type: 'skip', description: 'Breakevens row not found (strategy has no breakevens pair)' });
-      return;
-    }
-
+    expect(forced, 'Risk card must carry a Breakevens pair to force the overflow on').not.toBeNull();
     expect(forced.scrollW, '3-breakevens forced value must overflow the grid box').toBeGreaterThan(forced.clientW);
     expect(forced.overflowX).toBe('auto');
     expect(forced.cardRight, 'card right edge must stay within the 320px viewport').toBeLessThanOrEqual(321);
@@ -450,41 +439,14 @@ test.describe('Live — forced-overflow worst case at 320px (both cards)', () =>
 // (.cand-headrow) now share one --grid-row-height SSOT token (26px
 // desktop, 34px at <=720px). Each header cell bleeds into its column gap
 // via a negative margin, so adjacent header cells must touch edge to edge
-// with no visible seam. These checks are live, against a real loaded
+// with no visible seam. These checks run against a mocked, loaded
 // strategy: the Greeks / Risk cards and the Legs header must all render,
 // and a missing card is a failure, not a skip.
 
-/**
- * Pick the underlying through the page's own #opt-und picker and keep
- * re-picking until the Greeks card renders. The `?u=` seed is not enough
- * on its own: the picker's auto-select effect resets to the first option
- * whenever positions (re)load, so a single pick can be silently undone.
- * GOLD is the root with live F&O legs on the dev book (ZG0790 short MCX
- * GOLD PE); Greeks/Risk only render once its strategy has loaded.
- */
-async function pickUnderlying(page, root) {
-  const trigger = page.locator('button#opt-und');
-  const label = trigger.locator('.rbq-select-label');
-  const greeks = page.locator('.opt-kv-greeks').first();
-  await trigger.waitFor({ state: 'visible', timeout: 60_000 });
-  await expect.poll(async () => {
-    if (await greeks.isVisible().catch(() => false)) return true;
-    if ((await label.textContent())?.trim() !== root) {
-      const panelOpen = await page.locator('.rbq-select-panel').isVisible().catch(() => false);
-      if (!panelOpen) await trigger.click();
-      const opt = page.locator('.rbq-select-option-label', { hasText: new RegExp(`^${root}$`) }).first();
-      if (await opt.isVisible().catch(() => false)) await opt.click();
-    }
-    return false;
-  }, { timeout: 90_000, intervals: [1000, 2000] }).toBe(true);
-}
-
 async function gotoDerivativesLive(page) {
-  await loginAsAdmin(page);
-  await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 90_000 });
-  await pickUnderlying(page, 'GOLD');
-  await page.locator('.opt-kv-risk').first().waitFor({ state: 'visible', timeout: 30_000 });
-  await page.locator('.cand-headrow').first().waitFor({ state: 'attached', timeout: 30_000 });
+  await openMockedStrategy(page);
+  await expect(page.locator('.opt-kv-risk').first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.cand-headrow').first()).toBeAttached({ timeout: 20_000 });
 }
 
 /**
@@ -541,9 +503,6 @@ test.describe('Header-row sync — shared --grid-row-height and gapless header c
   test.setTimeout(150_000);
   // Each test sets its own viewport, so it runs once under chromium-desktop
   // rather than being repeated under every project's viewport.
-  test.beforeEach(({}, testInfo) => {
-    test.skip(testInfo.project.name !== 'chromium-desktop', 'viewport is set per test');
-  });
 
   for (const vp of [
     { name: 'desktop-1440', width: 1440, height: 900 },
@@ -593,9 +552,6 @@ for (const width of [1179, 1181]) {
   test.describe(`Header-row sync at the Risk & EV 1180px breakpoint [${width}px]`, () => {
     test.setTimeout(150_000);
     test.use({ viewport: { width, height: 900 } });
-    test.beforeEach(({}, testInfo) => {
-      test.skip(testInfo.project.name !== 'chromium-desktop', 'viewport is set per test');
-    });
 
     test('visible Risk header-cell count and row layout track the 1180px breakpoint; zero gap on both sides', async ({ page }) => {
       await gotoDerivativesLive(page);
@@ -619,10 +575,9 @@ for (const width of [1179, 1181]) {
 // one row shares the same background and adjacent rows genuinely differ —
 // this tests the logical-row requirement directly rather than re-encoding
 // the CSS nth-of-type math, which the implementation itself already
-// documents at length. Uses `gotoDerivativesLive` (the real GOLD picker,
-// which fails loudly on a timeout) rather than `gotoDerivativesWithStrategy`,
-// which silently annotates and returns when no strategy loads — a green
-// result there could mean nothing ran.
+// documents at length. Uses `gotoDerivativesLive` (the mocked NIFTY strategy,
+// whose cards are awaited with hard expects) so a green result always means
+// the Risk & EV grid actually rendered and was measured.
 
 async function measureRiskRowBackgrounds(page) {
   return page.evaluate(() => {
@@ -657,9 +612,6 @@ for (const vp of [
   test.describe(`Live — Risk & EV alternating row background [${vp.name}]`, () => {
     test.setTimeout(150_000);
     test.use({ viewport: { width: vp.width, height: vp.height } });
-    test.beforeEach(({}, testInfo) => {
-      test.skip(testInfo.project.name !== 'chromium-desktop', 'viewport is set per test');
-    });
 
     test('every cell in a visual row shares one background; adjacent rows differ', async ({ page }) => {
       await gotoDerivativesLive(page);
