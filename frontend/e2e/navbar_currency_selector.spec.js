@@ -36,6 +36,8 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockSimApi } from './fixtures/simApi.js';
 
 test.setTimeout(60_000);
 
@@ -64,6 +66,10 @@ const EXPECT_PNL_INR = '₹50K';
 const EXPECT_PNL_USD = '$600';
 
 async function mockPulseAndFxEndpoints(page) {
+  // Sim status/banner pinned to "no run" and the market/book baseline, so the
+  // navbar never shows a live sim banner from another operator's run.
+  await mockPulseEnv(page);
+  await mockSimApi(page);
   await page.route('**/api/market/status', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ nse_open: true, mcx_open: true, any_open: true, is_holiday: false }),
