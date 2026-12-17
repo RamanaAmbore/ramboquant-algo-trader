@@ -1,6 +1,7 @@
 import { resolveVirtual } from './rootOf.js';
 import { STALE_READ_MAX_MS } from './persistentCache.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
+import { MCX_COMMODITIES, MCX_AGRI_COMMODITIES, CDS_CURRENCIES } from './underlyingRoots.js';
 
 /**
  * Resolve an underlying name to a tradeable tradingsymbol + exchange.
@@ -757,24 +758,9 @@ export const INDEX_LTP_KEY = {
   BANKEX:     { tradingsymbol: 'BANKEX',           exchange: 'BSE' },
 };
 
-export const MCX_COMMODITIES = new Set([
-  'CRUDEOIL', 'CRUDEOILM', 'NATURALGAS', 'NATGASMINI',
-  'GOLD', 'GOLDM', 'GOLDPETAL', 'GOLDGUINEA',
-  'SILVER', 'SILVERM', 'SILVERMIC',
-  'COPPER', 'ZINC', 'LEAD', 'ALUMINIUM', 'NICKEL',
-  'MENTHAOIL', 'COTTON', 'CPO',
-]);
-
-// AGRI subset of MCX_COMMODITIES — trades a single 09:00-17:00 IST
-// session with no evening extension (see mcxCloseTime.js's
-// MCX_AGRI_CLOSE_TIME). Unlike the bullion/energy/base-metal roots in
-// the same MCX_COMMODITIES set, these don't track a global dollar-
-// denominated market, so MCX never extends their session into the
-// evening the way it does for CRUDEOIL/GOLD/SILVER/etc. — and their
-// close time therefore has no US-DST dependency either.
-export const MCX_AGRI_COMMODITIES = new Set(['MENTHAOIL', 'COTTON', 'CPO']);
-
-export const CDS_CURRENCIES = new Set(['USDINR', 'EURINR', 'GBPINR', 'JPYINR']);
+// Root sets live in underlyingRoots.js (one shared registry); re-exported here
+// for the existing importers.
+export { MCX_COMMODITIES, MCX_AGRI_COMMODITIES, CDS_CURRENCIES };
 
 // Kite spot-index quote-keys → tradeable F&O underlying root. The chart
 // + order modals use the same translation so e.g. "NIFTY 50" → "NIFTY"

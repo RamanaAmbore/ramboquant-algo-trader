@@ -4,6 +4,7 @@
 
 import { fetchAccounts } from '$lib/api';
 import { writable } from 'svelte/store';
+import { BARE_UNDERLYINGS } from '$lib/data/underlyingRoots.js';
 
 let _accounts = null;
 let _defaultAccount = '';
@@ -63,18 +64,7 @@ function _lsWrite(/** @type {string} */ key, /** @type {string} */ value) {
 // placed and surfaces no valid quote. Operator: "order entry is
 // showing crudeoil for symbol which is not a valid symbol. it
 // should be corrected everywhere".
-export const _BARE_UNDERLYINGS = new Set([
-  // Index underlyings (NSE)
-  'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50',
-  'SENSEX', 'BANKEX',
-  // MCX commodities
-  'CRUDEOIL', 'CRUDEOILM', 'GOLD', 'GOLDM', 'GOLDPETAL', 'GOLDGUINEA',
-  'SILVER', 'SILVERM', 'SILVERMIC',
-  'COPPER', 'NATURALGAS', 'NATGASMINI', 'ZINC', 'LEAD', 'LEADMINI',
-  'ALUMINIUM', 'ALUMINI', 'NICKEL', 'MENTHA', 'COTTON', 'CARDAMOM',
-  // CDS / currency underlyings
-  'USDINR', 'EURINR', 'GBPINR', 'JPYINR',
-]);
+export const _BARE_UNDERLYINGS = BARE_UNDERLYINGS;
 
 function _isTradableSymbol(/** @type {string} */ s) {
   const v = String(s || '').trim().toUpperCase();

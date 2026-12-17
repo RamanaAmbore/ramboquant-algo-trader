@@ -28,13 +28,10 @@ const _OPT_WEEKLY = /^([A-Z&]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/
 // Monthly futures: CRUDEOIL25JUNFUT
 const _FUT_MONTHLY = /^([A-Z&]+?)(\d{2})([A-Z]{3})FUT$/;
 
-// Known index roots that should be classified 'idx' rather than 'eq'.
-// Exported as the one shared index-root set (accounts.js `_BARE_UNDERLYINGS`
-// and resolveUnderlying's root sets build on / reference it).
-export const INDEX_ROOTS = new Set([
-  'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX',
-  'BANKEX', 'NIFTYIT', 'NIFTYMIDCAP', 'INDIAVIX',
-]);
+// Known index roots (classified 'idx' rather than 'eq') come from the one
+// shared root registry.
+import { INDEX_ROOTS } from '$lib/data/underlyingRoots.js';
+export { INDEX_ROOTS };
 const _IDX_ROOTS = INDEX_ROOTS;
 
 // Digit-anchored F&O / option classifiers (moved here from

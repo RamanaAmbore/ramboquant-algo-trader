@@ -43,6 +43,7 @@
 
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
   import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { segmentForExchange } from '$lib/data/exchangeSegment.js';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { chartStore } from '$lib/data/chartStore.svelte.js';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
@@ -846,7 +847,12 @@
         fetchOptionsHistorical(fetchSym, { days: _chartDays, interval: _interval, exchange: fetchExch, fresh }),
       ];
       if (_isDerivative && _underlying) {
-        const _spotExch = MCX_COMMODITIES.has((_underlying || '').toUpperCase()) ? 'MCX' : 'NFO';
+        // The derivative's own resolved exchange (instruments cache) decides the
+        // spot segment; the shared MCX root set is only the cold-cache fallback.
+        const _fe = String(fetchExch || '').toUpperCase();
+        const _spotExch = segmentForExchange(_fe) === 'commodity'
+          ? _fe
+          : (MCX_COMMODITIES.has((_underlying || '').toUpperCase()) ? 'MCX' : 'NFO');
         promises.push(
           fetchOptionsHistorical(_underlying, { days: _chartDays, interval: _interval, exchange: _spotExch })
             .catch(() => ({ bars: [] }))
