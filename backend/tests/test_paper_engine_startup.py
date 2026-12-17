@@ -305,7 +305,6 @@ def _patch_all_bg_tasks():
         "_task_purge_impersonation_events",
         "_task_purge_admin_email_events",
         "_task_market_lifecycle",
-        "_task_funds_offhours",
         "_task_closed_hours_refresh",
         "_task_warm_backfill",
         "_task_perf_snapshot",

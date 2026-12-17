@@ -4,10 +4,9 @@ per-segment cached helper (`is_segment_open_cached`), so they are valid
 against both the pre-change and post-change code shapes.
 
 Covers:
-  - `_task_funds_offhours`: a true no-op during the closed window (zero
-    broker calls, zero cache invalidation). This is a deliberate REVERSAL
-    of the prior behaviour (it used to poll broker because it was closed);
-    the test fails loudly if anyone restores the old off-hours fetch.
+  - `_task_closed_hours_refresh`: zero broker calls during the closed
+    window and the `funds` cache entry is NOT invalidated (the former
+    no-op `_task_funds_offhours` was removed 2026-12-17).
   - `_snapshot_stop_ticker()` at the 23:31 tick clears the connected flag
     in `_TICKER_CALENDAR_STATE` immediately, not at the midnight rollover.
   - Closed-hours display independence: `closed_hours_or_broker()` keeps
@@ -68,54 +67,33 @@ def _sleep_once_then_stop():
 
 
 # ---------------------------------------------------------------------------
-# _task_funds_offhours — reversal: no broker call while closed
+# _task_closed_hours_refresh — never calls the broker, never drops funds
+# (the dead _task_funds_offhours was removed 2026-12-17)
 # ---------------------------------------------------------------------------
 
-async def test_funds_offhours_makes_no_broker_call_when_all_segments_closed():
-    """Closed window (Saturday 02:00 IST, every segment shut): the task must
-    not call the margins broker fetch and must not invalidate the funds cache.
-
-    Old behaviour (pre-reversal) fetched margins here — this assertion is the
-    tripwire against that regression."""
+@pytest.mark.parametrize("when", [
+    datetime(2026, 10, 24, 2, 0, tzinfo=_IST),    # Saturday 02:00
+    datetime(2026, 10, 23, 23, 45, tzinfo=_IST),  # MCX already closed
+])
+async def test_closed_hours_refresh_no_broker_call_and_keeps_funds_entry(when):
     import backend.api.background as bg
 
-    saturday_0200 = datetime(2026, 10, 24, 2, 0, tzinfo=_IST)
     fetch = MagicMock(name="_fetch_margins_direct")
     invalidate = MagicMock(name="invalidate")
 
-    with patch("backend.api.background.timestamp_indian", return_value=saturday_0200), \
+    with patch("backend.api.background.timestamp_indian", return_value=when), \
          patch("backend.shared.helpers.date_time_utils.is_any_segment_open", return_value=False), \
          patch("backend.api.background._fetch_margins_direct", fetch), \
+         patch("backend.brokers.broker_apis._raw_cache_invalidate", MagicMock()), \
          patch("backend.api.cache.invalidate", invalidate), \
          patch("asyncio.sleep", new=_sleep_once_then_stop()):
         with pytest.raises(_StopLoop):
-            await bg._task_funds_offhours()
+            await bg._task_closed_hours_refresh()
 
-    assert fetch.call_count == 0, (
-        f"_task_funds_offhours must make ZERO broker calls while closed, "
-        f"but _fetch_margins_direct was called {fetch.call_count} time(s)"
-    )
-    assert invalidate.call_count == 0, (
-        f"_task_funds_offhours must not invalidate the funds cache while closed, "
-        f"but invalidate() was called {invalidate.call_count} time(s)"
-    )
-
-
-async def test_funds_offhours_no_broker_call_even_at_midnight_closed_window():
-    """Boundary inside the closed window (23:45 IST, MCX already closed)."""
-    import backend.api.background as bg
-
-    late_night = datetime(2026, 10, 23, 23, 45, tzinfo=_IST)
-    fetch = MagicMock(name="_fetch_margins_direct")
-
-    with patch("backend.api.background.timestamp_indian", return_value=late_night), \
-         patch("backend.shared.helpers.date_time_utils.is_any_segment_open", return_value=False), \
-         patch("backend.api.background._fetch_margins_direct", fetch), \
-         patch("asyncio.sleep", new=_sleep_once_then_stop()):
-        with pytest.raises(_StopLoop):
-            await bg._task_funds_offhours()
-
-    assert fetch.call_count == 0, "funds off-hours task must not poll the broker at 23:45 IST"
+    assert fetch.call_count == 0
+    busted = [c.args[0] for c in invalidate.call_args_list]
+    assert "funds" not in busted, "funds stale entry must survive closed-hours bust"
+    assert "positions" in busted and "holdings" in busted
 
 
 # ---------------------------------------------------------------------------
