@@ -35,6 +35,7 @@ def _one_shot_session(account_codes: list[str]):
     session_mock.__aexit__ = AsyncMock(return_value=False)
     result_mock = MagicMock()
     result_mock.all.return_value = [(a, "zerodha_kite") for a in account_codes]
+    result_mock.scalars.return_value.all.return_value = account_codes  # inactive-accounts query
     session_mock.execute = AsyncMock(return_value=result_mock)
     return session_mock
 
