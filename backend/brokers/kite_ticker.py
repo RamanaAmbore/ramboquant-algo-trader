@@ -1141,6 +1141,10 @@ class TickerManager:
         stale in-memory ticker state (operator's HARD refresh mode),
         not for handling a failover.
 
+        Teardown uses `disconnect_keep_reactor()` (NOT `stop()`): `stop()`
+        halts Twisted's process-wide reactor and marks `_reactor_dead`, which
+        would make the `start()` below a silent no-op.
+
         Brief LTP gap (~2-3s reconnect + on_connect flush) but the
         frontend SSE clients auto-reconnect and grids serve cached
         values during the gap, so functionality continues uninterrupted.

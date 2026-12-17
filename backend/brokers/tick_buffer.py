@@ -38,10 +38,13 @@ is nanoseconds; a UDS round-trip is milliseconds.
 
 from __future__ import annotations
 
+import logging
 import mmap
 import os
 import struct
 from typing import Iterator
+
+logger = logging.getLogger(__name__)
 
 # Tunables — keep in sync between writer + reader processes. Bumping
 # SCHEMA_VERSION forces both sides to recreate the buffer.
@@ -62,6 +65,22 @@ assert _SLOT_SIZE == 40, _SLOT_SIZE
 
 def _buffer_size(max_slots: int) -> int:
     return _HEADER_SIZE + max_slots * _SLOT_SIZE
+
+
+_MISMATCH_LOGGED: set[tuple] = set()
+
+
+class TickBufferNotReady(FileNotFoundError):
+    """The file exists but the writer has not stamped its header yet (the
+    zero-filled window between ftruncate and `_reset`). Subclasses
+    FileNotFoundError so callers' existing "writer not up yet, retry"
+    handling covers it."""
+
+
+class TickBufferSchemaMismatch(ValueError):
+    """The buffer's header disagrees with this reader's compiled-in layout
+    (schema_version or max_slots). Reading it would index the wrong
+    offsets and return garbage prices, so the reader refuses to open."""
 
 
 # ── Writer ────────────────────────────────────────────────────────────
@@ -176,6 +195,35 @@ class TickBufferReader:
             self._mm = mmap.mmap(fd, size, mmap.MAP_SHARED, mmap.PROT_READ)
         finally:
             os.close(fd)
+        try:
+            self._validate_header()
+        except Exception:
+            self._mm.close()
+            raise
+
+    def _validate_header(self) -> None:
+        """Refuse a buffer whose header schema_version / max_slots differ
+        from this reader's layout (e.g. writer and reader deployed on
+        different SCHEMA_VERSION / DEFAULT_MAX_SLOTS)."""
+        _v, _count, max_slots, _ts, schema = struct.unpack_from(_HEADER_FMT, self._mm, 0)
+        if schema == 0 and max_slots == 0:
+            raise TickBufferNotReady(f"{self.path}: writer has not initialised the header yet")
+        if schema != SCHEMA_VERSION or max_slots != self.max_slots:
+            # Logged once per (path, header) — the poll loop retries the open
+            # every 250 ms and must not flood the log.
+            _key = (self.path, schema, max_slots)
+            _log = logger.debug if _key in _MISMATCH_LOGGED else logger.error
+            _MISMATCH_LOGGED.add(_key)
+            _log(
+                "TickBufferReader: REFUSING %s — header schema_version=%s "
+                "max_slots=%s but reader expects schema_version=%s max_slots=%s "
+                "(writer/reader version skew; restart ramboq_conn and ramboq_api "
+                "together)", self.path, schema, max_slots, SCHEMA_VERSION, self.max_slots,
+            )
+            raise TickBufferSchemaMismatch(
+                f"{self.path}: schema_version={schema} max_slots={max_slots} "
+                f"!= expected {SCHEMA_VERSION}/{self.max_slots}"
+            )
 
     def header(self) -> tuple[int, int, int, int, int]:
         """Returns (version, slot_count, max_slots, last_write_ns,

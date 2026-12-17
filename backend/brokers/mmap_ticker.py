@@ -47,6 +47,7 @@ _known_absent_tokens: set[int] = set()
 from backend.brokers.tick_buffer import (
     DEFAULT_PATH,
     TickBufferReader,
+    TickBufferSchemaMismatch,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,15 @@ from backend.brokers.kite_ticker import BroadcastBus  # noqa: E402
 
 _POLL_INTERVAL_S = 0.05  # 50ms — well under one tick cycle
 
+# The UDS forward calls below are made from coroutines (routes/quote.py,
+# background.py, options.py, watchlist.py) through this SYNC API, so they
+# must never use the 30 s default of the shared sync client: a dead
+# conn-service would freeze the whole event loop. Short per-request timeout
+# + a failure back-off keep the worst case to ~one 2 s stall per window.
+_FORWARD_TIMEOUT_S = 2.0
+_FORWARD_CONNECT_TIMEOUT_S = 0.5
+_FORWARD_BACKOFF_S = 5.0
+
 
 class MmapTickReader:
     """Local-process tick reader backed by /dev/shm/ramboq_ticks.
@@ -64,12 +74,17 @@ class MmapTickReader:
     Singleton-friendly (instantiated once at app startup); all methods
     are safe to call from any thread or coroutine."""
 
+    # Class-level default so instances built without __init__ (tests) still work.
+    _forward_fail_until: float = 0.0
+
     def __init__(self, path: str = DEFAULT_PATH):
         self._path = path
         self._reader: Optional[TickBufferReader] = None
         self._reader_lock = threading.Lock()
         self._bus = BroadcastBus()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        # monotonic time until which UDS forwards are skipped (conn-service down)
+        self._forward_fail_until: float = 0.0
 
         # Local token↔sym caches — populated by subscribe_with_sym so
         # has_sym() and SSE payloads can resolve sym → token without
@@ -116,6 +131,10 @@ class MmapTickReader:
             try:
                 self._reader = TickBufferReader(self._path)
             except FileNotFoundError:
+                return None
+            except TickBufferSchemaMismatch:
+                # Already logged (once per attempt) by the reader itself; the
+                # poll loop retries every 250 ms, so don't add a traceback each time.
                 return None
             except Exception:
                 logger.exception("MmapTickReader: failed to open %s", self._path)
@@ -276,14 +295,55 @@ class MmapTickReader:
                 self._sym_to_token[sym.upper()] = tok
         # Fire-and-forget — failures here surface in the next tick
         # blackout and are visible via /internal/ticker/status.
+        body = {"pairs": [[t, s] for t, s in pairs]}
         try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self._forward_subscribe(body)  # plain thread: block (briefly) inline
+        else:
+            # Called from a coroutine: never block the event loop on the UDS.
+            threading.Thread(
+                target=self._forward_subscribe, args=(body,),
+                name="mmap-subscribe-forward", daemon=True,
+            ).start()
+
+    def _forward_subscribe(self, body: dict) -> None:
+        now = time.monotonic()
+        if now < self._forward_fail_until:
+            return  # conn-service recently unreachable — don't stall again
+        try:
+            import httpx
             from backend.brokers.client.sync import _get_client
             _get_client().post(
-                "/internal/ticker/subscribe",
-                json={"pairs": [[t, s] for t, s in pairs]},
+                "/internal/ticker/subscribe", json=body,
+                timeout=httpx.Timeout(_FORWARD_TIMEOUT_S,
+                                      connect=_FORWARD_CONNECT_TIMEOUT_S),
             )
         except Exception as e:
+            self._forward_fail_until = time.monotonic() + _FORWARD_BACKOFF_S
             logger.warning("MmapTickReader: subscribe forward failed: %s", e)
+
+    async def subscribe_with_sym_async(
+        self, token_sym_pairs: Iterable[tuple[int, str]],
+    ) -> None:
+        """Async twin of `subscribe_with_sym` for callers already in a
+        coroutine: uses the shared async UDS client, never blocks the loop."""
+        pairs = [(int(t), str(s or "")) for t, s in token_sym_pairs]
+        if not pairs:
+            return
+        for tok, sym in pairs:
+            if sym:
+                self._token_to_sym[tok] = sym
+                self._sym_to_token[sym.upper()] = tok
+        try:
+            from backend.brokers.client.transport import get_client
+            await get_client().post(
+                "/internal/ticker/subscribe",
+                json={"pairs": [[t, s] for t, s in pairs]},
+                timeout=_FORWARD_TIMEOUT_S,
+            )
+        except Exception as e:
+            logger.warning("MmapTickReader: async subscribe forward failed: %s", e)
 
     def get_token_for_sym(self, sym: str) -> int | None:
         """Return the token for a tradingsymbol, or None if not registered."""
@@ -320,14 +380,20 @@ class MmapTickReader:
     # ── status / diagnostics (UDS forward) ─────────────────────────────
 
     def status(self, stale_threshold_sec: int = 60, stale_top_n: int = 20) -> dict:
-        try:
-            from backend.brokers.client.sync import _get_client
-            resp = _get_client().get("/internal/ticker/status")
-            body = resp.json() or {}
-            if body.get("ok"):
-                return body.get("status") or {}
-        except Exception:
-            pass
+        if time.monotonic() >= self._forward_fail_until:
+            try:
+                import httpx
+                from backend.brokers.client.sync import _get_client
+                resp = _get_client().get(
+                    "/internal/ticker/status",
+                    timeout=httpx.Timeout(_FORWARD_TIMEOUT_S,
+                                          connect=_FORWARD_CONNECT_TIMEOUT_S),
+                )
+                body = resp.json() or {}
+                if body.get("ok"):
+                    return body.get("status") or {}
+            except Exception:
+                self._forward_fail_until = time.monotonic() + _FORWARD_BACKOFF_S
         # Fallback when conn_service is unreachable — surface what we
         # can see locally from the buffer header.
         r = self._open_reader()

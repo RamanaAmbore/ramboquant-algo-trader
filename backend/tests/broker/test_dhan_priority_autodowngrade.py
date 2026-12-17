@@ -371,7 +371,7 @@ class TestRecycleCredentialGuard:
         assert result is False
 
     def test_recycle_valid_creds_calls_stop_and_start(self):
-        """recycle() with valid credentials should call stop() and start()."""
+        """recycle() with valid credentials disconnects (keeping the reactor) and start()s."""
         tm = TickerManager()
         tm._current_account = "ZG0790"
         tm._started = True
@@ -390,11 +390,12 @@ class TestRecycleCredentialGuard:
         with patch("backend.brokers.connections.Connections") as mock_conn_class:
             mock_conn_class.return_value.conn = {"ZG0790": mock_conn}
 
-            with patch.object(tm, "stop") as mock_stop:
+            with patch.object(tm, "disconnect_keep_reactor") as mock_stop:
                 with patch.object(tm, "start") as mock_start:
                     result = tm.recycle()
 
-            # Verify stop() was called
+            # Verify the reactor-preserving disconnect was called (stop()
+            # would mark the reactor dead and make start() a no-op)
             mock_stop.assert_called_once()
             # Verify start() was called with extracted credentials
             mock_start.assert_called_once()
