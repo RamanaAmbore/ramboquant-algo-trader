@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isRealAcct } from '$lib/data/accountSort.js';
+import { isRealAcct } from '$lib/account.js';
 
 describe('isRealAcct', () => {
   it('real broker ids are routable; masked / blank are not', () => {
