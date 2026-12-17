@@ -25,6 +25,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis } from './fixtures/chartMocks.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 const CHARTS_URL    = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
@@ -39,21 +40,13 @@ test.describe('chart selection persistence', () => {
 
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(60_000);
+    // loginAsAdmin hands back the token it injects (cached or form login);
+    // reading sessionStorage from an un-navigated page is not allowed.
     const ctx = await browser.newContext();
     const pg  = await ctx.newPage();
-    await loginAsAdmin(pg);
-    _session = await pg.evaluate(() => {
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
+    const auth = await loginAsAdmin(pg);
+    _session = { ramboq_token: auth.token };
     await pg.close();
-    // Wrap ctx.close() — Playwright may fail to write stale trace artifacts
-    // from a previous failed run. The auth token is already captured; the
-    // close error is non-fatal for the test suite.
     await ctx.close().catch(() => {});
   });
 
@@ -80,6 +73,8 @@ test.describe('chart selection persistence', () => {
   async function freshPage(browser) {
     const ctx  = await browser.newContext();
     const page = await ctx.newPage();
+    // Chart feeds are mocked so the workspace renders from deterministic bars.
+    await mockChartApis(page, { days: 400 });
     // Inject auth on every new document (addInitScript runs on every full page load).
     if (_session.ramboq_token) {
       await page.addInitScript((tok) => {
@@ -231,31 +226,29 @@ test.describe('chart selection persistence', () => {
 
   // ── 4. Overlays survive navigation ───────────────────────────────────────
 
-  test('overlays localStorage key is an array and survives navigation', async ({ browser }) => {
+  test('overlay selection is written as an array and survives navigation', async ({ browser }) => {
     test.setTimeout(90_000);
     const { page, ctx } = await freshPage(browser);
     try {
       await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
       await waitForChart(page);
-      // Do NOT clear prefs here — the overlays $effect writes the key as
-      // part of the hydration cycle in onMount. Clearing AFTER mount would
-      // remove the key that was just written and the $effect won't re-fire.
-      // The test validates the key is present and an array (not its contents).
-
-      // After mount+hydration, the overlays key should be present and hold
-      // an array value. Poll until the $effect writes it.
+      // The overlays key is written by chartStore.setOverlays() when the
+      // operator changes the selection (hydration never writes it, so a
+      // fresh visit must not seed an empty list). Pick SMA 20 in the
+      // Indicators dropdown and wait for the write.
+      await clearPrefs(page);
+      const indicators = page.getByRole('region', { name: 'Chart indicators' });
+      await indicators.getByRole('button').first().click();
+      await page.getByRole('option', { name: /SMA 20/ }).click();
       await expect.poll(
-        async () => {
-          const raw = await page.evaluate(() =>
-            localStorage.getItem('rbq.cache.chart-overlays.v1')
-          );
-          if (raw === null) return false;
-          try { return Array.isArray(JSON.parse(raw)); } catch { return false; }
-        },
-        { timeout: 8_000, message: 'rbq.cache.chart-overlays.v1 should be an array in localStorage' },
-      ).toBe(true);
+        async () => page.evaluate(() => {
+          const raw = localStorage.getItem('rbq.cache.chart-overlays.v1');
+          try { return JSON.parse(raw ?? 'null'); } catch { return null; }
+        }),
+        { timeout: 8_000, message: 'rbq.cache.chart-overlays.v1 should hold the picked overlay' },
+      ).toEqual(expect.arrayContaining(['sma20']));
 
-      // Navigate away and back — key still an array.
+      // Navigate away and back — the selection is restored from the key.
       await page.goto(DASHBOARD_URL, { waitUntil: 'domcontentloaded' });
       await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
       await waitForChart(page);
@@ -264,12 +257,11 @@ test.describe('chart selection persistence', () => {
         JSON.parse(localStorage.getItem('rbq.cache.chart-overlays.v1') ?? 'null')
       );
       expect(Array.isArray(restored)).toBe(true);
+      expect(restored).toContain('sma20');
     } finally {
       await ctx.close().catch(() => {});
     }
   });
-
-  // ── 5. localStorage key namespace check (SSOT dimension) ─────────────────
 
   test('chart-pref keys use rbq.cache. namespace', async ({ browser }) => {
     test.setTimeout(60_000);
@@ -321,7 +313,8 @@ test.describe('chart selection persistence', () => {
 
       // Click the "Intraday" tab in the row-1 chart card.
       const intradayTab = page.getByRole('tab', { name: /Intraday/i }).first();
-      if (await intradayTab.isVisible({ timeout: 5_000 }).catch(() => false)) {
+      await expect(intradayTab, 'Intraday tab must render on the dashboard chart card').toBeVisible({ timeout: 5_000 });
+      {
         await intradayTab.click();
         // Wait for the persist $effect to write.
         await waitForLsPref(page, 'rbq.cache.dash-chart-tab.v1', 'intraday');
@@ -334,9 +327,6 @@ test.describe('chart selection persistence', () => {
         // The stored value should be restored to 'intraday' once the $effect
         // runs the hydration write-back. Poll to avoid a synchronous race.
         await waitForLsPref(page, 'rbq.cache.dash-chart-tab.v1', 'intraday', 8_000);
-      } else {
-        // Tab not found in this viewport — skip gracefully.
-        test.skip(true, 'Intraday tab not visible on this viewport');
       }
     } finally {
       await ctx.close().catch(() => {});
