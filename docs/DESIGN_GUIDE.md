@@ -50,7 +50,7 @@ Builds and maintains the RamboQuant platform end-to-end: a production applicatio
 | **IPC** | **mmap** at `/dev/shm/ramboq_ticks` (KiteTicker → API tick pipeline) · UDS at `/tmp/ramboq_conn.sock` (main API ↔ conn_service) · SSE (live LTP push) · WebSocket · in-process BroadcastBus |
 | **Queues** | In-process asyncio + `EventQueue` (algo/agent/order/mcp_audit) + `write_queue` (disk + db bulk-batched workers) · **ARQ + Redis** background worker as a separate systemd unit (`ramboq_worker.service`) |
 | **Brokers** | kiteconnect · dhanhq · growwapi · pyotp (Kite 2FA TOTP) · KiteTicker WebSocket · Fernet-encrypted credentials at rest |
-| **Intelligence** | Gemini (`google-genai`) market summaries · MCP server (17 read + 2 persist + 6 write-gated tools) · fpdf2 (monthly investor statements) · babel (i18n / number formatting) |
+| **Intelligence** | Gemini (`google-genai`) market summaries · MCP server (26 read + 2 persist + 6 write-gated tools) · fpdf2 (monthly investor statements) · babel (i18n / number formatting) |
 | **Security** | JWT HS256 (24h TTL) · PBKDF2-SHA256 password hashing · `cryptography.Fernet` (broker creds encryption) · maxminddb (visitor geolocation) |
 | **Deploy** | systemd (`ramboq_api`, `ramboq_conn`, `ramboq_dev_api`, `ramboq_worker`, `ramboq_hook`) · nginx reverse proxy · Cloudflare DNS · `webhook.ramboq.com` HMAC-authenticated auto-deploy hook |
 | **Observability** | Perf-snapshot cron + admin dashboard · web-vitals runtime capture (Playwright) · radon (cyclomatic complexity) · pytest-json-report (test-duration tracking) · vulture (dead-code detection) |
@@ -7109,7 +7109,7 @@ Curated index of the terms that appear repeatedly in this guide. Alphabetized so
 | **KiteTicker** | Persistent Kite WebSocket. One per conn_service process. Ticks land in `/dev/shm/ramboq_ticks` mmap; main API reads via `MmapTickReader`. |
 | **LP unit** | Limited-Partner accounting unit. `units_held × nav_per_unit = slice`. §22.6. |
 | **MarketPulse** | Two-side ag-Grid page (`/pulse`) — pinned watchlists + movers left, positions + holdings right. Canonical operator surface. |
-| **MCP** | Model Context Protocol — Claude-Code integration exposing 25 platform tools (17 read-only + 2 persist + 6 write-gated). |
+| **MCP** | Model Context Protocol — Claude-Code integration exposing 34 platform tools (26 read-only + 2 persist + 6 write-gated). |
 | **Notify** | Delivery channel wrapping an Alert — telegram / email / websocket / log. Vocabulary chain: Agent → Alert → Notify → Action. |
 | **OHLCV** | Open-High-Low-Close-Volume daily bars. Cached in `ohlcv_store` (3-tier: LRU → PostgreSQL → broker). 5-year retention. |
 | **Paper mode** | Live-quote execution against `PaperTradeEngine` — no broker orders. Mode 2 of the confidence ladder (sim → paper → shadow → live). |
