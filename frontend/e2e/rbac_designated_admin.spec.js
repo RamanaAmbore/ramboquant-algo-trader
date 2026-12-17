@@ -278,8 +278,9 @@ for (const slug of ACCESS_LOCKED_PAGES) {
 
     await page.goto(`${BASE}/admin/${slug}`, { waitUntil: 'domcontentloaded' });
     await inFlight;
-    // The layout is mounted (its nav is attached) and whoami has not resolved.
-    await expect(page.locator('.algo-nav-btn').first()).toBeAttached({ timeout: 20_000 });
+    // The page is in its caps-not-ready branch: the loading skeleton is what
+    // the operator sees while whoami is held, never the access-denied lock.
+    await expect(page.locator('.skel-card').first()).toBeVisible({ timeout: 20_000 });
 
     const earlyLockCount = await LOCK(page).count();
     await page.screenshot({
@@ -339,7 +340,7 @@ test.describe('[REGRESSION] slow-/whoami on mobile viewport', () => {
 
       await page.goto(`${BASE}/admin/${slug}`, { waitUntil: 'domcontentloaded' });
       await inFlight;
-      await expect(page.locator('.algo-nav-btn').first()).toBeAttached({ timeout: 20_000 });
+      await expect(page.locator('.skel-card').first()).toBeVisible({ timeout: 20_000 });
 
       const earlyLockCount = await LOCK(page).count();
       whoami.release();
@@ -656,7 +657,7 @@ test(`[UX] no access-denied flash on /admin/audit during RBAC bootstrap [${BASE}
   // While whoami is in flight, userCapsReady is still false →
   // LoadingSkeleton must show, NOT access-denied.
   await inFlight;
-  await expect(page.locator('.algo-nav-btn').first()).toBeAttached({ timeout: 20_000 });
+  await expect(page.locator('.skel-card').first()).toBeVisible({ timeout: 20_000 });
   const earlyLock = await LOCK(page).count();
 
   // After whoami resolves, the content must appear.
