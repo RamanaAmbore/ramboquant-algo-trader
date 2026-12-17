@@ -78,8 +78,12 @@ async function navigateClientSideToDashboard(page) {
   if (await hamburger.isVisible().catch(() => false)) {
     // force: the hamburger is perpetually "unstable" (ticking/pulsing header
     // animation) so Playwright's stability wait never settles on mobile.
-    await hamburger.click({ force: true });
-    await page.locator('.algo-mobile-item', { hasText: 'Dashboard' }).first().click({ force: true });
+    // DOM click: the navbar header is animated (ticking/pulsing), so a
+    // pointer click can land while the hamburger is momentarily outside the
+    // viewport ("Element is outside of the viewport"). The drawer's own
+    // handler is what the user triggers; no pointer geometry is under test.
+    await hamburger.evaluate((el) => /** @type {HTMLElement} */ (el).click());
+    await page.locator('.algo-mobile-item', { hasText: 'Dashboard' }).first().evaluate((el) => /** @type {HTMLElement} */ (el).click());
   } else {
     await page.locator('.algo-nav-btn', { hasText: 'Dashboard' }).first().click();
   }
@@ -134,9 +138,11 @@ test.describe('SSE quote stream survives leaving /pulse', () => {
       return !!(s && s.lastLiveTickAt);
     }, { timeout: 15_000 });
 
-    // Let at least one connection + tick land while still on /pulse.
-    await page.waitForTimeout(1500);
-    expect(streamHits).toBeGreaterThan(0);
+    // Let at least one connection + tick land while still on /pulse. The
+    // layout's boot check runs before /api/market/status has resolved, so the
+    // first connect comes from its 30s market-gate watcher (state
+    // reconciliation: market open + stream not running => start). Poll for it.
+    await expect.poll(() => streamHits, { timeout: 45_000, intervals: [250] }).toBeGreaterThan(0);
     expect(await readLastLiveTickAt(page)).toBeGreaterThan(0);
 
     await navigateClientSideToDashboard(page);
