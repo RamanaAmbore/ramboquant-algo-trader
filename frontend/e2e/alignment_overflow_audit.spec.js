@@ -1636,7 +1636,9 @@ test.describe('Static source checks — Legs (.cand-grid) left-padding unified',
   const pageContent = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
 
   test('.cand-row > span (data cell) uses the shared var, not the old bare 4px literal', () => {
-    const body = ruleBody(candContent, '.cand-row > span');
+    // Anchor to a real selector line (start of line), not the same text quoted in a comment.
+    const m = candContent.match(/^\s*\.cand-row > span\s*\{([^}]*)\}/m);
+    const body = m ? m[1] : null;
     expect(body, '.cand-row > span rule must exist').not.toBeNull();
     expect(body).toMatch(/padding-left:\s*var\(--grid-pad-left\)/);
   });
