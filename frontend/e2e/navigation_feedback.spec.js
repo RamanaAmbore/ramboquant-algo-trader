@@ -1,315 +1,240 @@
 /**
  * navigation_feedback.spec.js
  *
- * Verifies the navigation loading indicator (top-bar cyan progress strip)
- * and hover-preload behaviour added in the "Navigation: top-bar progress
- * indicator + hover-preload" change.
+ * Verifies the navigation loading indicator (top-bar progress strip) and the
+ * hover-preload behaviour. Runs local (default baseURL) with mocked /api calls.
  *
  * Quality dimensions checked (per feedback_test_dimensions.md):
- *  1. SSOT — NavigationIndicator is the single component mounted once
- *     per layout root; no duplicate indicators.
- *  2. Performance — indicator appears ≤100ms after navigation start;
- *     disappears ≤3s after landing.
- *  3. Stale-code grep — no old `_navigating` bool patterns outside the
- *     new component file.
- *  4. Reusable-component usage — NavigationIndicator used in both
- *     algo + public layouts (not duplicated inline).
- *  5. UX colour + element consistency — algo variant uses cyan (#22d3ee),
- *     pub variant uses gold (#c8a84b).
+ *  1. SSOT — NavigationIndicator is the single component mounted once per
+ *     layout root; no duplicate indicators.
+ *  2. Performance — indicator appears shortly after the click and clears once
+ *     the target page lands.
+ *  3. Stale-code grep — the layouts and component still expose the shared
+ *     start()/complete() contract (static read, relative paths only).
+ *  4. Reusable-component usage — NavigationIndicator used in both the algo and
+ *     public layouts (not duplicated inline).
+ *  5. UX colour + element consistency — algo variant carries the cyan class,
+ *     public variant the gold class.
  *
- * Runs on chromium-desktop (1366×768) + chromium-mobile (390×844).
+ * Every test runs on every project: the nav control is picked by viewport
+ * (desktop inline nav vs. hamburger drawer), so no test is skipped.
  */
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
-import { resolve } from 'path';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE  = process.env.BASE_URL  || 'https://dev.ramboq.com';
-const _PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+const ALGO_LAYOUT = new URL('../src/routes/(algo)/+layout.svelte', import.meta.url);
+const PUB_LAYOUT = new URL('../src/routes/(public)/+layout.svelte', import.meta.url);
+const INDICATOR = new URL('../src/lib/NavigationIndicator.svelte', import.meta.url);
 
-// ── Auth helper ──────────────────────────────────────────────────────────────
-// Token is cached per worker process. Retry with back-off on 429 to
-// handle parallel workers hitting the rate limiter simultaneously.
-let _cachedToken = /** @type {string | null} */ (null);
-
-async function loginAsAdmin(page) {
-  if (_cachedToken) {
-    await page.context().addInitScript((t) => {
-      sessionStorage.setItem('ramboq_token', t);
-    }, _cachedToken);
-    return;
-  }
-  // Try each username with up to 3 attempts (back-off on 429).
-  for (const u of ['ambore', 'rambo']) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const r = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: u, password: _PASS },
-      });
-      if (r.ok()) {
-        _cachedToken = (await r.json()).access_token;
-        break;
-      }
-      if (r.status() === 429 && attempt < 2) {
-        // Back off: 1s then 2s.
-        await new Promise(res => setTimeout(res, (attempt + 1) * 1000));
-        continue;
-      }
-      break;
-    }
-    if (_cachedToken) break;
-  }
-  if (!_cachedToken) {
-    // Skip rather than hard-fail — the PLAYWRIGHT_PASS env var is not set
-    // in this context. Static SSOT checks still run regardless.
-    test.skip(true, `loginAsAdmin: credentials unavailable for ${BASE}. Set PLAYWRIGHT_PASS env var.`);
-    return;
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// Algo nav is inline at lg (1024px); public nav is inline at md (768px).
+const ALGO_INLINE_MIN = 1024;
+const PUB_INLINE_MIN = 768;
 
 /**
- * Navigate to `from`, then click a nav button that goes to `to` and assert
- * the indicator appears quickly and eventually disappears.
+ * Mock the APIs the layouts poll on load, so no request leaves the local server.
+ * Admin caps come from a mocked whoami; unmocked /api calls answer 404.
+ * @param {import('@playwright/test').Page} page
  */
-async function assertIndicatorOnNav(page, from, navSelector, indicatorSelector) {
-  await page.goto(`${BASE}${from}`, { waitUntil: 'domcontentloaded' });
-  // Wait for the nav to be present.
-  await page.waitForSelector(navSelector, { state: 'visible', timeout: 15_000 });
+async function mockNavApi(page) {
+  await page.routeWebSocket(/\/ws\//, () => {});
+  await page.route('**/api/auth/whoami', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ username: 'rambo', role: 'admin', display_name: 'Test Operator', caps: [] }),
+  }));
+  await page.route('**/api/charts/paper-status', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ branch: 'dev', enabled: false, paper_trading_mode: true, effective_mode: 'paper', shadow_mode: false, open_order_count: 0 }),
+  }));
+  await page.route('**/api/**', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"not mocked"}' }));
+}
 
-  // Click the nav target and measure time-to-indicator.
+/**
+ * Wait until the layout has hydrated. A nav click before hydration is a plain
+ * full-page load, and a click after the router is live but before the layout
+ * component initialises is a client navigation with no onNavigate listener, so
+ * no indicator mounts. In dev builds Svelte stamps `__svelte_meta` on each
+ * element it creates, which only happens once the layout's script has run.
+ * The local dev server is the test target, so that marker is the signal.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} navSelector nav control of the layout under test
+ */
+async function waitForHydration(page, navSelector) {
+  await page.waitForFunction((sel) => {
+    const el = document.querySelector(sel);
+    return !!el && Object.keys(el).some((k) => k.startsWith('__svelte'));
+  }, navSelector, { timeout: 15_000 });
+}
+
+/**
+ * SvelteKit runs onNavigate only after the target route's chunk has loaded, so
+ * a cold dev-server compile of that chunk would delay the indicator past its
+ * budget. Visit each target once in a throwaway context so the measured click
+ * sees a warm route, the same state a returning visitor gets.
+ * @param {import('@playwright/test').Browser} browser
+ * @param {string[]} paths
+ * @param {boolean} signedIn
+ * @param {string} navSelector
+ */
+async function warmRoutes(browser, paths, signedIn, navSelector) {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  if (signedIn) await loginAsAdmin(page);
+  await mockNavApi(page);
+  for (const path of paths) {
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    await waitForHydration(page, navSelector);
+  }
+  await ctx.close();
+}
+
+/**
+ * Resolve an algo nav destination: the inline button on desktop, or the drawer
+ * item (opening the hamburger first) on narrow viewports. Returns the locator
+ * to click, so the indicator wait can start immediately before the click.
+ */
+async function algoNavTarget(page, label) {
+  const width = page.viewportSize()?.width ?? 0;
+  if (width >= ALGO_INLINE_MIN) {
+    const btn = page.locator('button.algo-nav-btn', { hasText: label }).first();
+    await expect(btn).toBeVisible();
+    return btn;
+  }
+  await page.locator('button.algo-hamburger').first().click();
+  const item = page.locator('button.algo-mobile-item', { hasText: label }).first();
+  await expect(item).toBeVisible();
+  return item;
+}
+
+/** Resolve a public nav destination: inline link on desktop, drawer link on narrow. */
+async function pubNavTarget(page, label) {
+  const width = page.viewportSize()?.width ?? 0;
+  if (width >= PUB_INLINE_MIN) {
+    const link = page.locator('a.pub-nav-btn', { hasText: label }).first();
+    await expect(link).toBeVisible();
+    return link;
+  }
+  await page.locator('button.pub-hamburger').first().click();
+  const item = page.locator('a.pub-mobile-item', { hasText: label }).first();
+  await expect(item).toBeVisible();
+  return item;
+}
+
+/**
+ * Click `target` and measure the indicator. The attached-wait is armed
+ * immediately before the click, so a fast transition is still caught; the
+ * attach must land within `appearMs`. The indicator must clear once the
+ * target page has landed.
+ */
+async function clickAndAssertIndicator(page, target, { appearMs = 800, clearMs = 3500, variant = '' } = {}) {
+  const selector = variant ? `.nav-indicator.nav-indicator-${variant}` : '.nav-indicator';
+  const attached = page.locator(selector).waitFor({ state: 'attached', timeout: appearMs });
   const t0 = Date.now();
-  await page.locator(navSelector).first().click();
-
-  // The indicator should become visible quickly (within 600ms — allows
-  // for browser paint latency in Playwright's headless mode, which is
-  // slower than a real browser).
-  await expect(page.locator(indicatorSelector)).toBeVisible({ timeout: 600 });
-  const elapsed = Date.now() - t0;
-  expect(elapsed, 'indicator should appear within 600ms of click').toBeLessThan(600);
-
-  // After page loads the indicator should disappear (≤3s total).
-  await expect(page.locator(indicatorSelector)).toBeHidden({ timeout: 3000 });
+  await target.click();
+  await attached;
+  expect(Date.now() - t0, `indicator should appear within ${appearMs}ms of click`).toBeLessThan(appearMs);
+  await expect(page.locator('.nav-indicator')).toBeHidden({ timeout: clearMs });
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// Desktop tests (1366×768)
+// Algo layout (signed-in workspace)
 // ════════════════════════════════════════════════════════════════════════════
-test.describe(`Navigation indicator — desktop [${BASE}]`, () => {
+test.describe('Navigation indicator — algo layout', () => {
   test.describe.configure({ mode: 'serial' });
-  test.use({ viewport: { width: 1366, height: 768 } });
 
-  test('algo layout: indicator appears + disappears on nav click', async ({ page }) => {
-    const vp = page.viewportSize();
-    if (vp && vp.width < 1024) test.skip(true, 'desktop-only test (algo-nav-btn hidden below lg)');
+  test.beforeAll(async ({ browser }) => {
+    await warmRoutes(browser, ['/pulse', '/orders', '/charts'], true, '.algo-nav-btn, .algo-hamburger');
+  });
 
+  test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.algo-nav-btn', { state: 'visible', timeout: 15_000 });
-
-    // Click Orders button (a stable inline nav target).
-    const ordersBtn = page.locator('button.algo-nav-btn:has-text("Orders")').first();
-    await expect(ordersBtn).toBeVisible({ timeout: 5_000 });
-
-    // Listen for indicator DOM attachment BEFORE clicking to avoid
-    // missing a fast transition.
-    const indicatorP = page.locator('.nav-indicator').waitFor({ state: 'attached', timeout: 800 });
-    const t0 = Date.now();
-    await ordersBtn.click();
-    await indicatorP;
-    expect(Date.now() - t0).toBeLessThan(800);
-
-    // Should hide after navigation completes.
-    await expect(page.locator('.nav-indicator')).toBeHidden({ timeout: 3500 });
+    await mockNavApi(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.algo-nav-btn:visible, .algo-hamburger:visible').first()).toBeVisible();
+    await waitForHydration(page, '.algo-nav-btn, .algo-hamburger');
   });
 
-  test('algo layout: only one indicator is mounted (no duplicates)', async ({ page }) => {
-    const vp = page.viewportSize();
-    if (vp && vp.width < 1024) test.skip(true, 'desktop-only test (algo-nav-btn hidden below lg)');
-
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.algo-nav-btn', { state: 'visible', timeout: 15_000 });
-
-    // Trigger a navigation so the indicator renders.
-    const indicatorP = page.locator('.nav-indicator').waitFor({ state: 'attached', timeout: 800 });
-    await page.locator('button.algo-nav-btn:has-text("Orders")').first().click();
-    await indicatorP;
-
-    // Exactly one indicator element while active.
-    const count = await page.locator('.nav-indicator').count();
-    expect(count, 'exactly one .nav-indicator should be in the DOM').toBe(1);
+  test('indicator appears and disappears on nav click', async ({ page }) => {
+    await clickAndAssertIndicator(page, await algoNavTarget(page, 'Orders'));
   });
 
-  test('algo layout: Charts nav click shows indicator', async ({ page }) => {
-    const vp = page.viewportSize();
-    if (vp && vp.width < 1024) test.skip(true, 'desktop-only test (algo-nav-btn hidden below lg)');
-
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.algo-nav-btn', { state: 'visible', timeout: 15_000 });
-
-    const chartsBtn = page.locator('button.algo-nav-btn:has-text("Charts")').first();
-    await expect(chartsBtn).toBeVisible({ timeout: 5_000 });
-
-    const indicatorP = page.locator('.nav-indicator').waitFor({ state: 'attached', timeout: 800 });
-    const t0 = Date.now();
-    await chartsBtn.click();
-    await indicatorP;
-    expect(Date.now() - t0).toBeLessThan(800);
-
-    // Charts page can be slower — give 5s for indicator to clear.
-    await expect(page.locator('.nav-indicator')).toBeHidden({ timeout: 5000 });
+  test('only one indicator is mounted while active (no duplicates)', async ({ page }) => {
+    const target = await algoNavTarget(page, 'Orders');
+    const attached = page.locator('.nav-indicator').waitFor({ state: 'attached', timeout: 800 });
+    await target.click();
+    await attached;
+    await expect(page.locator('.nav-indicator')).toHaveCount(1);
   });
 
-  test('algo layout: indicator uses algo variant (cyan colour)', async ({ page }) => {
-    // algo-nav-btn is in the lg:flex desktop nav (hidden below 1024px).
-    const vp = page.viewportSize();
-    if (vp && vp.width < 1024) test.skip(true, 'desktop-only test (algo-nav-btn hidden below lg)');
-
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.algo-nav-btn', { state: 'visible', timeout: 15_000 });
-
-    const indicatorP = page.locator('.nav-indicator').waitFor({ state: 'attached', timeout: 800 });
-    await page.locator('button.algo-nav-btn:has-text("Orders")').first().click();
-    await indicatorP;
-
-    // Must carry the algo-variant class.
-    await expect(page.locator('.nav-indicator.nav-indicator-algo')).toBeVisible({ timeout: 600 });
+  test('Charts nav click shows indicator', async ({ page }) => {
+    await clickAndAssertIndicator(page, await algoNavTarget(page, 'Charts'), { clearMs: 5000 });
   });
 
-  test('public layout: indicator appears on nav link click', async ({ page }) => {
-    // Public layout — no auth needed.
-    // Skip on mobile viewports — desktop pub-nav-btn is hidden md:flex,
-    // only the hamburger shows below md breakpoint.
-    const vp = page.viewportSize();
-    if (vp && vp.width < 768) test.skip(true, 'desktop-only test (pub-nav-btn hidden on mobile)');
-
-    await page.goto(`${BASE}/about`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.pub-nav-btn', { state: 'visible', timeout: 15_000 });
-
-    const marketLink = page.locator('a.pub-nav-btn:has-text("Market")').first();
-    await expect(marketLink).toBeVisible({ timeout: 5_000 });
-
-    // Start a listener BEFORE clicking so we don't miss a fast transition.
-    const indicatorP = page.locator('.nav-indicator').waitFor({ state: 'attached', timeout: 800 });
-    const t0 = Date.now();
-    await marketLink.click();
-    await indicatorP;
-    expect(Date.now() - t0).toBeLessThan(800);
-
-    // Indicator should clear after navigation completes.
-    await expect(page.locator('.nav-indicator')).toBeHidden({ timeout: 3500 });
-  });
-
-  test('public layout: indicator uses pub variant (gold colour class)', async ({ page }) => {
-    const vp = page.viewportSize();
-    if (vp && vp.width < 768) test.skip(true, 'desktop-only test (pub-nav-btn hidden on mobile)');
-
-    await page.goto(`${BASE}/about`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.pub-nav-btn', { state: 'visible', timeout: 15_000 });
-
-    const indicatorP = page.locator('.nav-indicator.nav-indicator-pub').waitFor({ state: 'attached', timeout: 800 });
-    await page.locator('a.pub-nav-btn:has-text("Market")').first().click();
-    await indicatorP;
+  test('indicator uses the algo variant (cyan class)', async ({ page }) => {
+    const target = await algoNavTarget(page, 'Orders');
+    const attached = page.locator('.nav-indicator.nav-indicator-algo').waitFor({ state: 'attached', timeout: 800 });
+    await target.click();
+    await attached;
+    await expect(page.locator('.nav-indicator.nav-indicator-algo')).toBeVisible();
   });
 });
 
 // ════════════════════════════════════════════════════════════════════════════
-// Mobile tests (390×844 — iPhone 14 form factor)
+// Public layout (anonymous visitor)
 // ════════════════════════════════════════════════════════════════════════════
-test.describe(`Navigation indicator — mobile [${BASE}]`, () => {
+test.describe('Navigation indicator — public layout', () => {
   test.describe.configure({ mode: 'serial' });
-  test.use({ viewport: { width: 390, height: 844 } });
 
-  test('algo layout mobile: indicator shows on hamburger-initiated nav', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-
-    // Open hamburger.
-    const hamburger = page.locator('button.algo-hamburger').first();
-    await expect(hamburger).toBeVisible({ timeout: 15_000 });
-    await hamburger.click();
-
-    // Wait for mobile drawer.
-    const ordersItem = page.locator('button.algo-mobile-item:has-text("Orders")').first();
-    await expect(ordersItem).toBeVisible({ timeout: 3_000 });
-
-    const t0 = Date.now();
-    await ordersItem.click();
-
-    await expect(page.locator('.nav-indicator')).toBeVisible({ timeout: 600 });
-    expect(Date.now() - t0).toBeLessThan(600);
-
-    await expect(page.locator('.nav-indicator')).toBeHidden({ timeout: 3500 });
+  test.beforeAll(async ({ browser }) => {
+    await warmRoutes(browser, ['/about', '/market'], false, '.pub-nav-btn, .pub-hamburger');
   });
 
-  test('public layout mobile: indicator shows on mobile menu nav', async ({ page }) => {
-    await page.goto(`${BASE}/about`, { waitUntil: 'domcontentloaded' });
+  test.beforeEach(async ({ page }) => {
+    await mockNavApi(page);
+    await page.goto('/about', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.pub-nav-btn:visible, .pub-hamburger:visible').first()).toBeVisible();
+    await waitForHydration(page, '.pub-nav-btn, .pub-hamburger');
+  });
 
-    // Open hamburger.
-    const hamburger = page.locator('button.pub-hamburger').first();
-    await expect(hamburger).toBeVisible({ timeout: 15_000 });
-    await hamburger.click();
+  test('indicator appears and disappears on nav link click', async ({ page }) => {
+    await clickAndAssertIndicator(page, await pubNavTarget(page, 'Market'), { clearMs: 3500 });
+  });
 
-    const marketItem = page.locator('a.pub-mobile-item:has-text("Market")').first();
-    await expect(marketItem).toBeVisible({ timeout: 3_000 });
-
-    // Set up the waitFor BEFORE clicking so a fast transition is caught.
-    const indicatorP = page.locator('.nav-indicator').waitFor({ state: 'attached', timeout: 1000 });
-    const t0 = Date.now();
-    await marketItem.click();
-    await indicatorP;
-    expect(Date.now() - t0).toBeLessThan(1000);
-
-    await expect(page.locator('.nav-indicator')).toBeHidden({ timeout: 3500 });
+  test('indicator uses the public variant (gold class)', async ({ page }) => {
+    const target = await pubNavTarget(page, 'Market');
+    const attached = page.locator('.nav-indicator.nav-indicator-pub').waitFor({ state: 'attached', timeout: 800 });
+    await target.click();
+    await attached;
   });
 });
 
 // ════════════════════════════════════════════════════════════════════════════
-// SSOT / stale-code grep checks (static analysis, no browser needed)
+// SSOT / stale-code checks (static, relative paths, no browser needed)
 // ════════════════════════════════════════════════════════════════════════════
 test.describe('SSOT + stale-code checks (static)', () => {
   test('NavigationIndicator is the single source — no inline duplicates', () => {
-    // Ensure neither layout implements its own ad-hoc navigating state
-    // outside the shared NavigationIndicator component.
-    const algoLayout = readFileSync(
-      resolve('/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/+layout.svelte'),
-      'utf8'
-    );
-    const pubLayout = readFileSync(
-      resolve('/Users/ramanambore/projects/ramboq/frontend/src/routes/(public)/+layout.svelte'),
-      'utf8'
-    );
+    const algoLayout = readFileSync(ALGO_LAYOUT, 'utf8');
+    const pubLayout = readFileSync(PUB_LAYOUT, 'utf8');
 
     // Both layouts must import NavigationIndicator.
     expect(algoLayout).toContain("import NavigationIndicator from '$lib/NavigationIndicator.svelte'");
     expect(pubLayout).toContain("import NavigationIndicator from '$lib/NavigationIndicator.svelte'");
 
     // Both layouts must use onNavigate + afterNavigate.
-    expect(algoLayout).toContain('onNavigate');
-    expect(algoLayout).toContain('afterNavigate');
-    expect(pubLayout).toContain('onNavigate');
-    expect(pubLayout).toContain('afterNavigate');
-
-    // Both layouts must bind the indicator ref.
-    expect(algoLayout).toContain('bind:this={_navIndicator}');
-    expect(pubLayout).toContain('bind:this={_navIndicator}');
-
-    // Both layouts must call preloadCode on hover.
-    expect(algoLayout).toContain('preloadCode');
-    expect(pubLayout).toContain('preloadCode');
+    for (const src of [algoLayout, pubLayout]) {
+      expect(src).toContain('onNavigate');
+      expect(src).toContain('afterNavigate');
+      // Both bind the indicator ref and preload on hover.
+      expect(src).toContain('bind:this={_navIndicator}');
+      expect(src).toContain('preloadCode');
+    }
   });
 
   test('NavigationIndicator component has both variant classes', () => {
-    const src = readFileSync(
-      resolve('/Users/ramanambore/projects/ramboq/frontend/src/lib/NavigationIndicator.svelte'),
-      'utf8'
-    );
+    const src = readFileSync(INDICATOR, 'utf8');
     expect(src).toContain('nav-indicator-algo');
     expect(src).toContain('nav-indicator-pub');
     // Both start() and complete() must be exported.
