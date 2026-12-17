@@ -7,6 +7,7 @@
 
   import { onMount, onDestroy, untrack } from 'svelte';
   import { moneyCompact } from '$lib/data/moneyFmt';
+  import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { SvelteMap } from 'svelte/reactivity';
   import { goto } from '$app/navigation';
@@ -7150,7 +7151,7 @@
         // Legs anchor row and the Payoff overlay for the same underlying.
         const _resolvedUndTs = resolveDisplayUnderlyingTs(g.underlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture);
         const _close = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedUndTs, _kiteClose).value;
-        const _pct   = (_ltp != null && _close != null && _close > 0) ? ((_ltp - _close) / _close) * 100 : null;
+        const _pct   = recomputeDayChange(_ltp, _close)?.day_change_pct ?? null;
         // Day P&L / lifetime P&L already filtered by matchAccount/matchStrategy
         // on the _byUnderlyingTotals row; Exp P&L via _rowExpPnlFor — the
         // SAME function the on-screen row calls, so the export can never
@@ -7262,7 +7263,7 @@
                never disagree with any of them for the same underlying. -->
           {@const _resolvedUndTs = resolveDisplayUnderlyingTs(g.underlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture)}
           {@const _close = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedUndTs, _kiteClose).value}
-          {@const _pct   = (_ltp != null && _close != null && _close > 0) ? ((_ltp - _close) / _close) * 100 : null}
+          {@const _pct   = recomputeDayChange(_ltp, _close)?.day_change_pct ?? null}
           <!-- Filter consistency (§5, tightened item-3 round 4): Day P&L /
                lifetime P&L come from THIS row's own g.day_without /
                g.pnl_without — already filtered by the same

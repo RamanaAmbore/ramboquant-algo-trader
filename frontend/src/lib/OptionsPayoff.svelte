@@ -269,7 +269,7 @@
 
   const spotPct = $derived.by(() => {
     if (spot == null || prevClose == null || prevClose <= 0) return null;
-    return ((spot - prevClose) / prevClose) * 100;
+    return recomputeDayChange(spot, prevClose)?.day_change_pct ?? null;
   });
 
   // Apply the realised-P&L offset to the entire payoff curve. Closed
@@ -763,6 +763,7 @@
   import { untrack, onDestroy } from 'svelte';
   import { priceFmt, aggFmt, aggCompact, ltpDayClass, fmtPctScaled } from '$lib/format';
   import { moneyFmt } from '$lib/data/moneyFmt';
+  import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { interpAt } from '$lib/data/derivativesMath.js';
   import { todayIST } from '$lib/dateFormat.js';
   import LegLabel from '$lib/LegLabel.svelte';

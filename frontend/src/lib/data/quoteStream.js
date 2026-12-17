@@ -33,8 +33,8 @@
 import { writable, get } from 'svelte/store';
 import { browser } from '$app/environment';
 import { mergeSymbolUpdate, mergeSymbolBatch } from './symbolStore.svelte.js';
-import { isNseOpen, isMcxOpen, fetchMarketStatus } from '../marketHours.js';
-import { visibleInterval } from '../stores.js';
+import { isNseOpen, isMcxOpen } from '../marketHours.js';
+import { visibleInterval, marketOpenStore } from '../stores.js';
 import { debugLog } from '../debug/debugLog.js';
 
 /**
@@ -258,8 +258,9 @@ function _open() {
 // bother to refresh ticks. broker updates position data, cash, etc. that
 // is the only that needs to be updated. no tick data refresh."
 //
-// Implementation: a separate 30s watcher checks isNseOpen() || isMcxOpen()
-// + fetches the server-side market status every 30s. When NEITHER is open
+// Implementation: a watcher subscribed to the shared `marketOpenStore`
+// (isNseOpen() || isMcxOpen(), recomputed every 30s and on every landed
+// /api/market/status poll). When NEITHER is open
 // we close the SSE (stop ticks); when transitioning to open we reopen it.
 // SSE auto-reconnect handles re-subscription internally.
 // ---------------------------------------------------------------------------
@@ -293,13 +294,16 @@ export function startMarketGatedQuoteStream() {
       }
     }, 5_000);
   }
-  // Watcher — 30s cadence, visibility-aware (pauses in hidden tabs).
-  // Re-checks on every tick whether we should be streaming or paused.
+  // Watcher — subscribes to the SHARED `marketOpenStore` (stores.js): one
+  // 30s visibility-aware poll (+ an immediate recompute whenever a
+  // /api/market/status fetch lands) feeding every consumer, instead of this
+  // gate running its own 30s timer that also re-fetched /api/market/status
+  // on every tick. Re-checks on every emission whether we should be
+  // streaming or paused.
   let _prevAny = isNseOpen() || isMcxOpen();
-  _gateInterval = visibleInterval(async () => {
+  _gateInterval = marketOpenStore.subscribe(({ nseOpen, mcxOpen }) => {
     try {
-      try { await fetchMarketStatus(); } catch { /* silent */ }
-      const anyOpen = isNseOpen() || isMcxOpen();
+      const anyOpen = !!(nseOpen || mcxOpen);
       if (anyOpen) {
         // State-reconciliation, not edge-detection: reopen whenever the
         // market is open and the stream isn't actually running — covers
@@ -318,9 +322,9 @@ export function startMarketGatedQuoteStream() {
       }
       _prevAny = anyOpen;
     } catch (_) {
-      /* silent — next tick retries */
+      /* silent — next emission retries */
     }
-  }, 30_000);
+  });
 }
 
 /** Tear down the gate watcher (companion to stopQuoteStream). */
