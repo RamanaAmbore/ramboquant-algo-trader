@@ -396,6 +396,18 @@
     border-color: rgba(251,191,36,0.5);
     color: var(--c-action);
   }
+  /* Cream (public) theme — the chip sits on a light page. */
+  :global(.card-theme-cream) .info-btn {
+    color: var(--cream-placeholder);
+    border-color: var(--cream-field-border);
+    background: transparent;
+  }
+  :global(.card-theme-cream) .info-btn:hover,
+  :global(.card-theme-cream) .info-btn.open {
+    color: var(--cream-gold);
+    border-color: var(--cream-gold);
+    background: var(--cream-gold-18);
+  }
   .info-btn.open {
     background: var(--c-action-22);
     color: var(--c-action);

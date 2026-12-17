@@ -167,6 +167,16 @@
     animation: rbq-toast-out 0.15s ease-in both;
   }
 
+  /* Cream (public) theme — light card, navy text. */
+  :global(.card-theme-cream) .rbq-toast {
+    background-color: var(--cream-card);
+    border-color: var(--cream-line);
+    box-shadow: 0 6px 24px var(--cream-shadow);
+  }
+  :global(.card-theme-cream) .rbq-toast-msg { color: var(--cream-text); }
+  :global(.card-theme-cream) .rbq-toast-action { color: var(--cream-blue); }
+  :global(.card-theme-cream) .rbq-toast-x { color: var(--cream-placeholder); }
+
   /* Icon column */
   .rbq-toast-icon {
     flex: 0 0 auto;

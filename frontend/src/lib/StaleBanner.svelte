@@ -63,6 +63,9 @@
     border-color: var(--algo-red-border-soft);
     color: var(--algo-red-text);
   }
+  /* Cream (public) theme */
+  :global(.card-theme-cream) .stale-banner-info  { background: var(--cream-amber-bg); border-color: var(--cream-amber); color: var(--cream-amber); }
+  :global(.card-theme-cream) .stale-banner-error { background: var(--cream-red-bg);   border-color: var(--cream-red);   color: var(--cream-red); }
   .stale-banner-icon {
     font-size: var(--fs-xl);
     flex-shrink: 0;

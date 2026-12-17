@@ -215,4 +215,15 @@
     background: rgba(251, 191, 36, 0.15);
     border-color: rgba(251, 191, 36, 0.5);
   }
+
+  /* Cream (public) theme */
+  :global(.card-theme-cream) .es,
+  :global(.card-theme-cream) .es-icon,
+  :global(.card-theme-cream) .es-hint { color: var(--cream-placeholder); }
+  :global(.card-theme-cream) .es-title { color: var(--cream-ink); }
+  :global(.card-theme-cream) .es-hint :global(strong) { color: var(--cream-text); }
+  :global(.card-theme-cream) .es-hint :global(a) { color: var(--cream-blue); }
+  :global(.card-theme-cream) .es-action {
+    color: var(--cream-amber); background: var(--cream-amber-bg); border-color: var(--cream-amber);
+  }
 </style>
