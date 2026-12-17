@@ -375,8 +375,21 @@ test.describe('PositionStrip mobile — internal scroll only, no page-level shif
       gestureSourceType: 'touch',
       speed: 800,
     });
-    // Let momentum/animation settle.
-    await page.waitForTimeout(500);
+    // Let momentum settle: wait until the scroller's scrollLeft has been
+    // unchanged for 10 consecutive animation frames (no fixed sleep).
+    await page.evaluate(() => new Promise((resolve) => {
+      const el = document.querySelector('.ps-strip-scroll');
+      let last = -1;
+      let stable = 0;
+      const tick = () => {
+        const v = el.scrollLeft;
+        stable = v === last ? stable + 1 : 0;
+        last = v;
+        if (stable >= 10) resolve(undefined);
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
 
     const post = await page.evaluate(() => {
       const scrollEl = document.querySelector('.ps-strip-scroll');
