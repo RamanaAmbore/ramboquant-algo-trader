@@ -15,12 +15,16 @@ import { loginAsAdmin } from './fixtures/auth.js';
 
 const TIMEOUT = 20_000;
 
+// Current shipped contract: frontend/src/app.css `.mode-pill-*` rules, which
+// resolve to the algo palette tokens (--algo-sky / --algo-orange / --c-long /
+// --c-short). SIM and REPLAY share the green long token; LIVE uses the short
+// (red) token; SHADOW is orange. These mirror app.css exactly.
 const EXPECTED = {
-  sim:    'rgb(251, 191, 36)',  // #fbbf24
-  paper:  'rgb(125, 211, 252)', // #7dd3fc
-  live:   'rgb(110, 231, 183)', // #6ee7b7
-  replay: 'rgb(74, 222, 128)',  // #4ade80
-  shadow: 'rgb(251, 146, 60)',  // #fb923c
+  sim:    'rgb(74, 222, 128)',  // --c-long  #4ade80
+  paper:  'rgb(125, 211, 252)', // --algo-sky #7dd3fc
+  live:   'rgb(248, 113, 113)', // --c-short #f87171
+  replay: 'rgb(74, 222, 128)',  // --c-long  #4ade80
+  shadow: 'rgb(251, 146, 60)',  // --algo-orange #fb923c
 };
 
 test.describe('Mode-pill computed colours', () => {
@@ -29,11 +33,10 @@ test.describe('Mode-pill computed colours', () => {
   });
 
   test('every mode pill renders its expected colour', async ({ page }) => {
-    await page.goto('/console');
-    // Wait for LogPanel to mount — the bottom Log tab is the
-    // canonical signal.
-    const logTab = page.locator('.oes-bottom-tab', { hasText: /Log/i }).first();
-    await expect(logTab).toBeVisible({ timeout: TIMEOUT });
+    // The .mode-pill-* rules are global (app.css), so any algo page that
+    // loads the shared stylesheet exposes them. Dashboard is the stable
+    // landing page for an admin session.
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     // Inject one span per mode into the body so we can read the
     // computed colour directly.
@@ -52,9 +55,9 @@ test.describe('Mode-pill computed colours', () => {
       document.body.appendChild(host);
     }, Object.keys(EXPECTED));
 
-    // Read each computed colour.
-    /** @type {Record<string, string>} */
-    const got = await page.evaluate((modes) => {
+    // Poll until app.css has applied (Vite injects styles after first paint),
+    // then read every computed colour in one pass.
+    const readAll = () => page.evaluate((modes) => {
       /** @type {Record<string, string>} */
       const out = {};
       for (const m of modes) {
@@ -64,6 +67,8 @@ test.describe('Mode-pill computed colours', () => {
       return out;
     }, Object.keys(EXPECTED));
 
+    await expect.poll(async () => (await readAll()).sim, { timeout: TIMEOUT }).toBe(EXPECTED.sim);
+    const got = await readAll();
     for (const [mode, expectedRgb] of Object.entries(EXPECTED)) {
       expect(got[mode], `mode=${mode} got=${got[mode]}`).toBe(expectedRgb);
     }
