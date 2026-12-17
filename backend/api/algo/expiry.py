@@ -499,7 +499,13 @@ def _resolve_segment_close_times(today: "date | None" = None) -> "tuple[dtime, d
 # 2026-12-17: derived from the registry — every F&O exchange this engine's
 # NFO/MCX routing does NOT handle (BFO, CDS, BCD, NCO). CDS/BCD legs
 # previously fell through the ternary into the MCX instrument list silently.
-_EXP_SUPPORTED_FO_EXCHANGES = frozenset({"NFO", "MCX"})
+#: Ordered: the exchanges whose expiring positions this engine routes and
+#: auto-closes (also the default `exchange` fan-out of the expiry_auto_close
+#: sim/paper actions).
+EXPIRY_ROUTED_EXCHANGES: tuple[str, ...] = tuple(
+    e for e in ("NFO", "MCX") if e in FO_EXCHANGES
+)
+_EXP_SUPPORTED_FO_EXCHANGES = frozenset(EXPIRY_ROUTED_EXCHANGES)
 _EXP_UNSUPPORTED_EXCHANGES = frozenset(FO_EXCHANGES) - _EXP_SUPPORTED_FO_EXCHANGES
 
 

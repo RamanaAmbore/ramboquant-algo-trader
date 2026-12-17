@@ -1078,7 +1078,7 @@ _spark_warm_at: Optional[str] = None   # ISO-8601 UTC string
 _TOKEN_MAP_CACHE: dict[str, dict[tuple[str, str], int]] = {}
 _TOKEN_MAP_LOCK = threading.Lock()
 
-_SPARKLINE_EXCHANGES = ("NSE", "NFO", "BSE", "BFO", "MCX", "CDS")
+from backend.shared.exchanges import SPARKLINE_EXCHANGES as _SPARKLINE_EXCHANGES  # noqa: E402
 
 
 def _qt_broker_token_map(broker) -> "dict[tuple[str, str], int]":  # type: ignore[no-untyped-def]
@@ -1192,9 +1192,10 @@ def _exchange_walk_order(exch: str) -> list[str]:
     symbol is found on the first fallback without walking derivatives exchanges.
     All others: start with the requested exchange then walk the remaining list.
     """
+    from backend.shared.exchanges import SPARKLINE_EXCHANGES as _SPK
     if exch in ("NSE", "BSE"):
         companion = "BSE" if exch == "NSE" else "NSE"
-        return [exch, companion] + [e for e in ("MCX", "CDS", "NFO", "BFO") if e not in (exch, companion)]
+        return [exch, companion] + [e for e in _SPK if e not in (exch, companion)]
     # A lower-priority commodity exchange (NCO) lists the SAME tradingsymbols
     # as MCX with dead quotes. Walk the higher-priority listing first so the
     # token registered via subscribe_with_sym(tok, sym) for a collided symbol
@@ -1208,7 +1209,7 @@ def _exchange_walk_order(exch: str) -> list[str]:
             key=exchange_priority_rank,
         )
     return ahead + [exch] + [
-        e for e in ("MCX", "CDS", "NFO", "BFO", "NSE", "BSE") if e != exch and e not in ahead
+        e for e in _SPK if e != exch and e not in ahead
     ]
 
 

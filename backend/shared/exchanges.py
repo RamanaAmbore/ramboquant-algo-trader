@@ -263,3 +263,21 @@ def exchange_priority_rank(code: str) -> int:
     if not code:
         return len(EXCHANGE_PRIORITY)
     return EXCHANGE_PRIORITY.get(str(code).upper().strip(), len(EXCHANGE_PRIORITY))
+
+
+# ── Token-walk / sparkline exchange set ───────────────────────────────────
+# The exchanges whose instrument dumps feed the symbol->token map (sparklines,
+# OHLCV / intraday token lookups, live LTP). Deliberately EXCLUDES the
+# lower-priority shadow listings BCD and NCO (dead quotes; extra ~90k-row
+# dumps — see the OOM incident notes). Order is the lookup order: first
+# match wins. Validated against the registry so a renamed/removed exchange
+# drops out instead of silently lingering.
+_TOKEN_WALK_ORDER: tuple[str, ...] = ("NSE", "NFO", "BSE", "BFO", "MCX", "CDS")
+SPARKLINE_EXCHANGES: tuple[str, ...] = tuple(c for c in _TOKEN_WALK_ORDER if c in EXCHANGES)
+
+
+def token_lookup_order(exchange: "str | None") -> list[str]:
+    """Exchange walk for a (symbol, exchange) -> token lookup: the requested
+    exchange first, then every other `SPARKLINE_EXCHANGES` entry in order."""
+    first = (exchange or "").upper().strip()
+    return ([first] if first else []) + [e for e in SPARKLINE_EXCHANGES if e != first]

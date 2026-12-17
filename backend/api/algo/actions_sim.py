@@ -282,7 +282,9 @@ async def _sim_expiry_close(agent, action_type: str, params: dict) -> None:
     just that one (old single-exchange agent shape, or a test).
     """
     raw_exch = (params.get("exchange") or "").upper()
-    exchanges = [raw_exch] if raw_exch in ("NFO", "MCX") else ["NFO", "MCX"]
+    from backend.api.algo.expiry import EXPIRY_ROUTED_EXCHANGES
+    exchanges = ([raw_exch] if raw_exch in EXPIRY_ROUTED_EXCHANGES
+                 else list(EXPIRY_ROUTED_EXCHANGES))
     all_pos = _sim_positions_in_scope({"scope": "total"})
     any_targets = False
     for exch in exchanges:
