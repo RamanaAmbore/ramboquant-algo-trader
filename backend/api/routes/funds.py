@@ -221,7 +221,8 @@ def _fetch() -> FundsResponse:
 def _empty_funds_response() -> FundsResponse:
     """Closed-hours, cross-session, no cached value: serve nothing rather
     than call the broker (see `_funds_snapshot_fn`)."""
-    return FundsResponse(rows=[], refreshed_at=timestamp_display(), stale_accounts=[])
+    return FundsResponse(rows=[], refreshed_at=timestamp_display(), stale_accounts=[],
+                         source="empty-cross-session", stale=True)
 
 
 #: Raw broker-shaped fields summed into the TOTAL row — mirrors

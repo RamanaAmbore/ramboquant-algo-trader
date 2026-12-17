@@ -56,6 +56,7 @@ def test_empty_funds_response_shape():
     from backend.api.routes.funds import _empty_funds_response
     r = _empty_funds_response()
     assert r.rows == [] and r.stale_accounts == []
+    assert r.source == "empty-cross-session" and r.stale is True
 
 
 @pytest.mark.asyncio
@@ -79,3 +80,24 @@ def test_invalidate_removes_stale_entry():
     _cache.put("funds", 1, 30)
     _cache.invalidate("funds")
     assert _cache.peek_stale("funds") is None
+
+
+def test_closed_hours_task_does_not_invalidate_funds():
+    """The 30-min closed-hours bust must keep the stale funds entry."""
+    import backend.api.background as bg
+    src = inspect.getsource(bg._task_closed_hours_refresh)
+    assert 'invalidate("funds")' not in src
+    assert 'invalidate("positions")' in src
+
+
+def test_dead_funds_offhours_task_removed():
+    import backend.api.background as bg
+    assert not hasattr(bg, "_task_funds_offhours")
+    assert "bg-funds-offhours" not in inspect.getsource(bg)
+
+
+def test_stale_entry_survives_ttl_expiry_for_peek_stale():
+    _cache.put("funds", "v", -1)
+    assert _cache.peek("funds") is None
+    assert _cache.peek_stale("funds") == "v"
+    _cache.invalidate("funds")

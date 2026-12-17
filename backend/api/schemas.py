@@ -518,6 +518,12 @@ class FundsResponse(msgspec.Struct):
     # Accounts whose rows were substituted from the broker_apis last-known-
     # good frame cache. See PositionsResponse.stale_accounts for details.
     stale_accounts: list[str] = []
+    # Provenance of the payload. "empty-cross-session" = closed-hours, a
+    # different trading session than the last close and no cached value, so
+    # `rows` is empty by design (NOT "no funds"); frontends should show a
+    # stale/unavailable state. "" = normal.
+    source: str = ""
+    stale: bool = False
 
 
 # ---------------------------------------------------------------------------

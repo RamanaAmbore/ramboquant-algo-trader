@@ -9583,54 +9583,15 @@ async def _task_market_lifecycle() -> None:
         await asyncio.sleep(30)
 
 
-async def _task_funds_offhours() -> None:
-    """No-op during closed-market hours — REVERSED 2026-10-28 per explicit
-    operator instruction.
-
-    Original design (kept here verbatim so a future reader isn't
-    confused by the apparent mismatch between this function's name and
-    its now-empty body): "Low-cadence funds refresh during closed-market
-    hours. Operator may transfer money during off-hours; the funds-cache
-    must still update so /performance + NavCard reflect the new balance
-    without waiting until the next session. Runs every 30 min when NO
-    segment is open." That design deliberately called the broker every
-    30 min specifically BECAUSE the market was closed — the opposite of
-    this change's goal of reducing real broker calls during the closed
-    window (23:31→08:00 IST and weekends/holidays).
-
-    The real broker fetch is removed entirely. `/api/funds` is
-    unaffected: it already serves the frozen `daily_book`/`nav_daily`
-    snapshot during closed hours via `closed_hours_or_broker()`
-    (`routes/funds.py`) — same "freeze to last-known-good" invariant as
-    every other closed-hours display route (see docs/reference/broker-conn.md "Staleness
-    indicator freeze rule" / "Market-close snapshot — frozen state
-    visible until next market open"). The only behavior change is that
-    an operator's off-hours money transfer will no longer be reflected
-    in that frozen snapshot until the next normal `_task_performance`
-    cycle after the market reopens — the funds view does not go blank or
-    stale-beyond-its-existing-freeze; it simply stays frozen to whatever
-    was last fetched before close, instead of being refreshed again
-    overnight.
-
-    This function is kept (rather than deleted and unregistered from the
-    supervisor) purely so a future reversal doesn't need to re-plumb a
-    new task from scratch — see `on_startup`'s
-    `bg-funds-offhours` registration.
-    """
-    # Startup settle — unchanged even though the body below is now a
-    # no-op, so a future re-enable doesn't also need to re-add this.
-    await asyncio.sleep(60)
-
-    while True:
-        await asyncio.sleep(30 * 60)
-
-
 async def _task_closed_hours_refresh() -> None:
     """Bust broker and API caches every 30 min while all market segments are closed.
 
     Invalidates the 30s broker raw cache (positions/holdings/margins) and the
-    API-side TTL cache (positions/holdings/funds) so the next inbound request
-    gets fresh data rather than a stale memoised response.
+    API-side TTL cache (positions/holdings) so the next inbound request
+    gets fresh data rather than a stale memoised response. The ``funds``
+    cache entry is deliberately NOT invalidated: funds has no DB snapshot, so
+    the stale entry (served via ``peek_stale``) is the only frozen source on a
+    weekend/holiday; popping it blanked the Funds page and understated NAV.
 
     Intentionally does NOT call snapshot_daily_book().  Closed-hours snapshot
     writes caused Saturday refresh rows to become the latest_batch in
@@ -9638,8 +9599,7 @@ async def _task_closed_hours_refresh() -> None:
     collapsed NavStrip P1 to zero.  Settlement writes belong exclusively to
     _task_daily_snapshot.
 
-    Complements ``_task_funds_offhours`` (funds-only, 30 min) and
-    ``_task_daily_snapshot`` (settlement pass at 16:15 / 00:15).
+    Complements ``_task_daily_snapshot`` (settlement pass at 16:15 / 00:15).
     When any segment opens the iteration is skipped; the live
     ``_task_performance`` poller resumes its 5-min cadence.
     """
@@ -9673,7 +9633,7 @@ async def _task_closed_hours_refresh() -> None:
 
                 invalidate("positions")
                 invalidate("holdings")
-                invalidate("funds")
+                # funds entry intentionally kept — see docstring.
                 logger.info(f"Background: closed-hours cache bust at {now_ist.isoformat()}")
         except asyncio.CancelledError:
             logger.info("Background: closed-hours refresh loop exiting (cancelled)")
@@ -11952,7 +11912,6 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(_task_purge_impersonation_events,      name="bg-purge-impersonation-events"), name="bg-purge-impersonation-events"),
         asyncio.create_task(_supervised(_task_purge_admin_email_events,        name="bg-purge-admin-email-events"), name="bg-purge-admin-email-events"),
         asyncio.create_task(_supervised(_task_market_lifecycle,                name="bg-market-lifecycle"), name="bg-market-lifecycle"),
-        asyncio.create_task(_supervised(_task_funds_offhours,                  name="bg-funds-offhours"),  name="bg-funds-offhours"),
         asyncio.create_task(_supervised(_task_closed_hours_refresh,            name="bg-closed-hours-refresh"), name="bg-closed-hours-refresh"),
         asyncio.create_task(_supervised(_task_warm_backfill,                   name="bg-warm-backfill"),   name="bg-warm-backfill"),
         asyncio.create_task(_supervised(_task_perf_snapshot,                   name="bg-perf-snapshot"),   name="bg-perf-snapshot"),
