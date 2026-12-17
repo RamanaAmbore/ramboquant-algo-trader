@@ -415,16 +415,25 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
       // LTP is the first `.num` cell after Account — a non-pinned column.
       const ltpCell = firstRow.locator('.num').first();
 
-      // Scroll once first and let the grid settle (empirically confirmed:
-      // the VERY FIRST transition away from scrollLeft=0 can shift the
-      // resolved Symbol-column max-content width by a few px as Chrome's
-      // grid track sizing re-measures post-interaction; comparing two
-      // ALREADY-scrolled positions avoids that one-time settle artifact
-      // entirely while still proving the real thing — that the pinned
-      // cells don't move with further horizontal scroll, and a numeric
-      // cell does).
+      // The Symbol track's resolved width arrives in two steps after mount
+      // (the header's bind:clientWidth measurement feeds --pin-left-account
+      // one frame behind the grid's own track sizing: 166px -> 206px, a 40px
+      // step). Wait until the Account pin offset is consistent with the
+      // Symbol cell's current geometry before any sample, so the "before"
+      // reading is never taken mid-settle. Then scroll once and let the
+      // grid settle again; comparing two ALREADY-settled scrolled positions
+      // proves the real thing — that the pinned cells don't move with
+      // further horizontal scroll, and a numeric cell does.
+      const settled = () => page.evaluate(() => {
+        const sc = document.querySelector('.cand-scroll');
+        const sym = document.querySelector('.cand-row:not(.cand-row-total) .cand-sym-acct');
+        const pin = parseFloat(getComputedStyle(sc).getPropertyValue('--pin-left-account'));
+        const symLeft = parseFloat(getComputedStyle(sym).left);
+        return Math.abs(pin - (symLeft + sym.getBoundingClientRect().width)) < 1;
+      });
+      await expect.poll(settled, { message: 'Account pin offset never matched the Symbol cell geometry' }).toBe(true);
       await page.locator('.cand-scroll').evaluate((el) => { el.scrollLeft = 100; });
-      await page.waitForTimeout(200);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
       const before = {
         sym: (await symCell.boundingBox()).x,
@@ -433,7 +442,7 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
       };
 
       await page.locator('.cand-scroll').evaluate((el) => { el.scrollLeft = 300; });
-      await page.waitForTimeout(200);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
       const after = {
         sym: (await symCell.boundingBox()).x,
