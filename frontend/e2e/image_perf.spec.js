@@ -94,6 +94,8 @@ function isImage(contentType) {
  * @param {string} url
  */
 async function measureImageBytes(page, url) {
+  // The navbar bull is rendered after the caps-ready hydration, which can land
+  // after the 'load' event, so the measurement waits for the bull to decode.
   /** @type {Array<{url: string, bytes: number, ct: string}>} */
   const records = [];
   const pending = [];
@@ -110,7 +112,10 @@ async function measureImageBytes(page, url) {
   // 'load' waits for every <img> the document requests; the SSE/polling
   // streams never idle, so networkidle is not a usable settle point.
   await page.goto(url, { waitUntil: 'load' });
+  await expect.poll(() => page.locator('img[src="/bull.webp"]').first().evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
   await Promise.all(pending);
+  // A budget bound passes trivially if the navbar bull is not in the measured set.
+  expect(records.some((r) => r.url.endsWith('/bull.webp')), `${url} must measure bull.webp`).toBe(true);
   const total = records.reduce((a, r) => a + r.bytes, 0);
   return { total, records };
 }
