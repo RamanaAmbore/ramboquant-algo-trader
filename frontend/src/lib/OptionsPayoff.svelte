@@ -762,6 +762,7 @@
 
   import { untrack, onDestroy } from 'svelte';
   import { priceFmt, aggFmt, aggCompact, ltpDayClass, fmtPctScaled } from '$lib/format';
+  import { moneyFmt } from '$lib/data/moneyFmt';
   import { interpAt } from '$lib/data/derivativesMath.js';
   import { todayIST } from '$lib/dateFormat.js';
   import LegLabel from '$lib/LegLabel.svelte';
@@ -947,7 +948,7 @@
   });
 
   function fmtMoney(/** @type {number} */ v) {
-    return `₹${aggFmt(v)}`;
+    return moneyFmt(v);
   }
   function fmtSpot(/** @type {number} */ v) {
     return `₹${priceFmt(v)}`;

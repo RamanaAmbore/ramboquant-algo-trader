@@ -35,6 +35,7 @@
 -->
 <script>
   import { onDestroy, untrack } from 'svelte';
+  import { moneyCompact } from '$lib/data/moneyFmt';
   import { aggCompact } from '$lib/format';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt } from '$lib/data/algoGridUtils.js';
@@ -445,7 +446,7 @@
   }
   function _fmt(v) {
     if (v == null || !Number.isFinite(v)) return '—';
-    return aggCompact(v);
+    return moneyCompact(v, { bare: true });
   }
 
   // ── Account colour helper ────────────────────────────────────────────

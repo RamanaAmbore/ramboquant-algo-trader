@@ -187,3 +187,20 @@ describe('moneyFmtGrid — ag-Grid valueFormatter contract', () => {
     expect(moneyFmtGrid({ value: NaN })).toBe('—');
   });
 });
+
+describe('moneyCompact — bare (symbol-free, still currency-aware)', () => {
+  it('INR default is byte-identical to aggCompact (signed value included)', () => {
+    for (const v of [0, 950, 12345, -45000, 123456, 25_000_000]) {
+      expect(moneyCompact(v, { bare: true })).toBe(aggCompact(v));
+    }
+  });
+  it('converts before compacting and never prefixes a symbol', () => {
+    _mockCurrency.symbol = '$';
+    _mockCurrency.convertFromInr = (v) => v / 100;
+    expect(moneyCompact(1_000_000, { bare: true })).toBe(aggCompact(10_000));
+  });
+  it('null rate -> raw INR compact with the * marker', () => {
+    _mockCurrency.convertFromInr = () => null;
+    expect(moneyCompact(12345, { bare: true })).toBe(`${aggCompact(12345)}*`);
+  });
+});

@@ -19,6 +19,7 @@
 -->
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import { moneyFmt as _fmtInr } from '$lib/data/moneyFmt';
   import { fetchNavHistory } from '$lib/api';
   import { marketAwareInterval } from '$lib/stores';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
@@ -167,12 +168,6 @@
     if (_ac) { _ac.abort(); _ac = null; }
   });
 
-  function _fmtInr(/** @type {number} */ n) {
-    if (n == null || !isFinite(n)) return '—';
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency', currency: 'INR', maximumFractionDigits: 0,
-    }).format(n);
-  }
   function _fmtChipInr(/** @type {number|null|undefined} */ v) {
     if (v == null || !isFinite(v)) return '—';
     if (Math.abs(v) >= 10000000) return `${(v/10000000).toFixed(2)}Cr`;

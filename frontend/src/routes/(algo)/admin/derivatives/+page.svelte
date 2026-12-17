@@ -6,6 +6,7 @@
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { moneyCompact } from '$lib/data/moneyFmt';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { SvelteMap } from 'svelte/reactivity';
   import { goto } from '$app/navigation';
@@ -5749,13 +5750,13 @@
    */
   function fmtMoney(/** @type {number|null|undefined} */ v, /** @type {boolean} */ _signed = true) {
     if (v == null) return '—';
-    return aggCompact(v);
+    return moneyCompact(v, { bare: true });
   }
   /** Max-profit / max-loss formatter — null reads as '∞' because the
    *  backend nulls those fields on unbounded payoff legs. */
   function fmtUnbounded(/** @type {number|null|undefined} */ v, /** @type {boolean} */ _signed = true) {
     if (v == null) return '∞';
-    return aggCompact(v);
+    return moneyCompact(v, { bare: true });
   }
 
   /** Risk-of-ruin ratio (|max_loss| / |net_cost|). Hoisted out of an

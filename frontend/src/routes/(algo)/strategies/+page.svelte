@@ -12,6 +12,7 @@
 -->
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
   import { marketAwareInterval } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import {
@@ -141,15 +142,6 @@
   });
   onDestroy(() => { _teardown?.(); });
 
-  // Kept local: aggCompact uses uppercase K/L/C with no '₹' prefix and
-  // 2-decimal L. This surface uses lowercase 'k', 1-decimal 'k', no Cr
-  // band, and a '₹' prefix — intentional compact style for strategy cards.
-  function _fmtInr(/** @type {number|null} */ v) {
-    if (v == null || !isFinite(v)) return '—';
-    if (Math.abs(v) >= 100000) return `₹${(v/100000).toFixed(2)}L`;
-    if (Math.abs(v) >= 1000)   return `₹${(v/1000).toFixed(1)}k`;
-    return `₹${Number(v).toFixed(0)}`;
-  }
   function _fmtPctOpt(/** @type {number|null} */ v) {
     if (v == null) return '—';
     return `${(Number(v) * 100).toFixed(1)}%`;

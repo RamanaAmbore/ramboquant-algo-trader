@@ -25,6 +25,7 @@
 -->
 <script>
   import { onMount } from 'svelte';
+  import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
   import { formatDateIST } from '$lib/dateFormat.js';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
@@ -496,18 +497,6 @@
     return `/admin/audit?request_id=${encodeURIComponent(r.request_id)}`;
   }
 
-  // Kept local: diverges from aggCompact in three ways — (1) '₹' prefix,
-  // (2) 'Cr' suffix (aggCompact uses 'C'), (3) en-IN grouping for values
-  // below 1L instead of the K-compact form. History grid uses 'Cr' to
-  // match the operator's convention elsewhere on the history surface.
-  function _fmtInr(/** @type {number|null|undefined} */ v) {
-    if (v == null || !isFinite(v)) return '—';
-    const abs = Math.abs(v);
-    const sign = v < 0 ? '-' : '';
-    if (abs >= 1e7) return `${sign}₹${(abs/1e7).toFixed(2)}Cr`;
-    if (abs >= 1e5) return `${sign}₹${(abs/1e5).toFixed(2)}L`;
-    return `${sign}₹${Math.round(abs).toLocaleString('en-IN')}`;
-  }
   function _fmtPrice(/** @type {number|null|undefined} */ v) {
     if (v == null) return '—';
     return Number(v).toFixed(2);

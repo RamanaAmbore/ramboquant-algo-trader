@@ -67,13 +67,19 @@ export function moneyFmt(v, { signed = false } = {}) {
  * internal branches never embed a second sign (same technique
  * `format.js`'s own `inrCompact` uses, for the same reason).
  * @param {number|null|undefined} v
- * @param {{ signed?: boolean, spaced?: boolean }} [opts]
+ * @param {{ signed?: boolean, spaced?: boolean, bare?: boolean }} [opts] `bare` omits the currency symbol (still converts).
  * @returns {string}
  */
-export function moneyCompact(v, { signed = false, spaced = false } = {}) {
+export function moneyCompact(v, { signed = false, spaced = false, bare = false } = {}) {
   if (v == null || !isFinite(v)) return '—';
   const n = Number(v);
   const converted = currencyStore.convertFromInr(n);
+  if (bare) {
+    // Symbol-free (column/chip context already says "money"): same K/L/C
+    // compacting as `aggCompact`, but on the CONVERTED magnitude. A missing
+    // rate shows the raw INR figure with the `*` marker.
+    return converted == null ? `${aggCompact(n)}*` : aggCompact(converted);
+  }
   if (converted == null) {
     const sign = n < 0 ? '-' : (signed && n > 0 ? '+' : '');
     const abs = Math.abs(n);
