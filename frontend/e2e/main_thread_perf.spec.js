@@ -21,25 +21,30 @@
  *     `_positionsSummary` → `_positionsTotal` → `$effect grid.setGridOption`
  *     ran as a synchronous long task. Fix: same `$effect → $state` bridge.
  *
- * This test asserts per page:
+ * Determinism (Dec 2026 campaign): every test pins the market to OPEN, aborts
+ * the live quote stream and websockets, and serves the book / holdings /
+ * settings / watchlist APIs from fixtures, so no assertion depends on the
+ * wall clock, the live book, or dev-server load. Timing windows that measure
+ * a rate or heap growth are deliberate observation windows (in-page timers),
+ * not arbitrary sleeps; every other wait is an explicit element, request or
+ * in-page condition.
+ *
+ * This spec asserts per page:
  *   1. No long tasks (>100 ms) during a button-click interaction.
  *   2. Button click-to-visible-feedback latency <350 ms.
- *   3. JS heap growth during 30 s idle <5 MB/min (leak guard).
+ *   3. JS heap growth during an observation window <5 MB/min (leak guard).
  *   4. Relevant API request rate is sane.
  *
- * Auth strategy: login ONCE per describe group in beforeAll using the page
- * fixture (Playwright manages lifecycle). The JWT token is captured to a
- * module-level variable then restored via addInitScript in each test —
- * avoids hammering /api/auth/login with parallel requests that trigger the
- * 5/min rate-limiter, and avoids browser.newContext() tracing-artifact issues.
- *
- * Run against dev:
+ * Run against localhost (default) or dev:
  *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com npx playwright test \
  *     e2e/main_thread_perf.spec.js --project=chromium-desktop --workers=1
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi, blockLiveTicks } from './fixtures/derivMock.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -57,7 +62,8 @@ async function instrumentLongTasks(page) {
       });
       obs.observe({ type: 'longtask', buffered: true });
     } catch (_) {
-      // longtask not supported — skip silently.
+      // longtask not supported in this browser build — the assertions below
+      // then read an empty list, which is the documented behaviour.
     }
   });
 }
@@ -70,129 +76,96 @@ async function heapMB(page) {
 }
 
 /**
- * Click the page-header RefreshButton and measure:
- *   - click-to-feedback latency (ms)
- *   - long tasks that fired during / after the click
- *
- * Returns { clickToFeedbackMs, longTasks, maxLongTask, totalLongTaskMs }.
+ * Deliberate observation window, measured on the page clock. Used only where
+ * the assertion is a RATE or a GROWTH over time (heap, request rate) and no
+ * DOM/request condition can stand in for it.
+ */
+function observationWindow(page, ms) {
+  return page.evaluate((d) => new Promise((r) => setTimeout(r, d)), ms);
+}
+
+/** Resolve once the page's RefreshButton is present and idle. */
+async function waitForRefreshIdle(page) {
+  const btn = page.locator('.page-header .rf-btn').first();
+  await expect(btn).toBeVisible({ timeout: 30_000 });
+  await expect(btn).not.toHaveClass(/rf-spinning/, { timeout: 15_000 });
+  return btn;
+}
+
+/**
+ * Click the page-header RefreshButton and measure click-to-feedback latency
+ * and the long tasks the click produced.
  */
 async function clickRefreshAndMeasure(page) {
-  // Clear any long tasks from the idle phase before we click.
   await page.evaluate(() => { window.__longTasks = []; });
+  const refreshBtn = page.locator('.page-header .rf-btn').first();
+  await expect(refreshBtn).toBeVisible({ timeout: 10_000 });
 
-  const refreshBtn = page.locator(
-    '.page-header button[aria-label*="Refresh"], ' +
-    '.page-header button[title*="Refresh"], ' +
-    '.page-header .rf-btn'
-  ).first();
+  const tClick = Date.now();
+  await refreshBtn.click();
+  // "feedback" = the button enters loading (spinner class) OR an /api request
+  // starts. Whichever comes first confirms the click was processed by JS.
+  await Promise.race([
+    page.waitForFunction(() => !!document.querySelector('.rf-btn.rf-spinning'),
+      null, { timeout: 350 }).catch(() => null),
+    page.waitForRequest((req) => req.url().includes('/api/'), { timeout: 350 })
+      .catch(() => null),
+  ]);
+  const clickToFeedbackMs = Date.now() - tClick;
+  console.log(`[click] refresh → feedback: ${clickToFeedbackMs} ms`);
 
-  const btnVisible = await refreshBtn.isVisible({ timeout: 5_000 }).catch(() => false);
-  let clickToFeedbackMs = -1;
-
-  if (btnVisible) {
-    const tClick = Date.now();
-    await refreshBtn.click();
-    // "feedback" = button enters loading (spinner appears) OR a network request
-    // fires for /api/*. Either confirms the click was processed by JS.
-    await Promise.race([
-      page.waitForFunction(() => {
-        return !!document.querySelector(
-          '.rf-btn.rf-spinning, [aria-label*="Refreshing"], ' +
-          '[aria-busy="true"], .loading, .spinner'
-        );
-      }, { timeout: 200 }).catch(() => null),
-      page.waitForRequest(req => req.url().includes('/api/'), { timeout: 200 })
-        .catch(() => null),
-      page.waitForTimeout(200),
-    ]);
-    clickToFeedbackMs = Date.now() - tClick;
-    console.log(`[click] refresh → feedback: ${clickToFeedbackMs} ms`);
-  } else {
-    // Fallback: try any header button (collapse, etc.)
-    const anyBtn = page.locator('.page-header button, .bucket-header button').first();
-    const anyVisible = await anyBtn.isVisible({ timeout: 3_000 }).catch(() => false);
-    if (anyVisible) {
-      const tClick = Date.now();
-      await anyBtn.click();
-      await page.waitForTimeout(200);
-      clickToFeedbackMs = Date.now() - tClick;
-      console.log(`[click] fallback button → feedback: ${clickToFeedbackMs} ms`);
-    } else {
-      console.log('[click] no button found — skipping click measurement');
-    }
-  }
-
-  // Drain any queued tasks that fired in response to the click.
-  await page.waitForTimeout(500);
+  // Drain: wait for the refresh to finish, then one full frame + macrotask so
+  // any task the click queued has run and been reported to the observer.
+  await expect(refreshBtn).not.toHaveClass(/rf-spinning/, { timeout: 15_000 });
+  await page.evaluate(() => new Promise((r) =>
+    requestAnimationFrame(() => setTimeout(r, 0))));
 
   const longTasks = await page.evaluate(() => window.__longTasks ?? []);
   const maxLongTask = longTasks.length > 0
     ? Math.max(...longTasks.map(t => t.duration))
     : 0;
-  const totalLongTaskMs = longTasks.reduce((s, t) => s + t.duration, 0);
-
-  console.log(`[long-tasks] count: ${longTasks.length}, max: ${maxLongTask.toFixed(1)} ms, total: ${totalLongTaskMs.toFixed(1)} ms`);
-  if (longTasks.length > 0) {
-    for (const t of longTasks.slice(0, 5)) {
-      console.log(`  ↳ ${t.duration.toFixed(1)} ms @ ${t.startTime.toFixed(0)} ms`);
-    }
-  }
-
-  return { clickToFeedbackMs, longTasks, maxLongTask, totalLongTaskMs };
+  console.log(`[long-tasks] count: ${longTasks.length}, max: ${maxLongTask.toFixed(1)} ms`);
+  return { clickToFeedbackMs, longTasks, maxLongTask };
 }
 
 /**
  * Assert the common perf dimensions after a click:
  *   1. Max long task < 100 ms (RAIL interaction budget).
- *   2. Click-to-feedback < 350 ms (allows ~100 ms network RTT to dev server).
- *   3. JS heap growth during idle < 5 MB/min.
+ *   2. Click-to-feedback < 350 ms.
+ *   3. JS heap growth during the observation window < 5 MB/min.
  */
 function assertPerfDimensions({ maxLongTask, clickToFeedbackMs, heapGrowthPerMin }) {
   expect(maxLongTask,
     `Max long-task was ${maxLongTask.toFixed(1)} ms — main-thread blocked`
   ).toBeLessThan(100);
-
-  if (clickToFeedbackMs >= 0) {
-    expect(clickToFeedbackMs,
-      `Click-to-feedback took ${clickToFeedbackMs} ms — main thread was blocked`
-    ).toBeLessThan(350);
-  }
-
+  expect(clickToFeedbackMs,
+    `Click-to-feedback took ${clickToFeedbackMs} ms — main thread was blocked`
+  ).toBeLessThan(350);
   expect(heapGrowthPerMin,
     `JS heap growing at ${heapGrowthPerMin.toFixed(2)} MB/min — possible memory leak`
   ).toBeLessThan(5);
 }
 
-// ── Shared idle + heap setup ────────────────────────────────────────────────
-
+/** Heap growth over a fixed observation window. */
 async function settleAndMeasureHeap(page, settleSecs = 20) {
   const before = await heapMB(page);
-  await page.waitForTimeout(settleSecs * 1000);
+  await observationWindow(page, settleSecs * 1000);
   const after = await heapMB(page);
   const growthPerMin = (after - before) / (settleSecs / 60);
   console.log(`[heap] before: ${before.toFixed(1)} MB, after ${settleSecs}s: ${after.toFixed(1)} MB, growth: ${growthPerMin.toFixed(2)} MB/min`);
   return { heapGrowthPerMin: growthPerMin };
 }
 
-// ── Single-login helper ─────────────────────────────────────────────────────
-// Restores the JWT into a fresh page before navigation so the app boots as
-// an authenticated operator without going through the sign-in form again.
-
 /**
- * Seed sessionStorage + extra headers with a pre-captured JWT token so the
- * page boots as if the operator already signed in. Call this BEFORE
- * page.goto() (the initScript fires before page scripts run).
+ * Seed sessionStorage + the auth header with a pre-captured JWT so the page
+ * boots as an authenticated operator. Call BEFORE page.goto().
  *
  * @param {import('@playwright/test').Page} page
- * @param {string} jwt  JWT string captured from a prior loginAsAdmin call.
+ * @param {string} jwt
  */
 async function seedAuth(page, jwt) {
   await page.addInitScript((token) => {
-    // Write the token into sessionStorage so the auth store picks it up
-    // when the Svelte stores initialize (before any fetch fires).
     sessionStorage.setItem('ramboq_token', token);
-    // Also seed a minimal user object so the role-check effect doesn't
-    // redirect to /signin on first render.
     const parts = token.split('.');
     if (parts.length === 3) {
       try {
@@ -202,21 +175,97 @@ async function seedAuth(page, jwt) {
           role: payload.role,
           display_name: payload.display_name,
         }));
-      } catch (_) { /* ignore */ }
+      } catch (_) { /* malformed payload: the auth store falls back to whoami */ }
     }
   }, jwt);
 }
 
-// ── Module-level JWT cache ──────────────────────────────────────────────────
-// One login per test file execution; all tests share the token via this var.
+/**
+ * Pin the environment shared by every test: market open, live ticks blocked,
+ * whoami granting manage_settings (for the settings-list ordering case).
+ * @param {import('@playwright/test').Page} page
+ */
+async function pinEnvironment(page) {
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+  await page.route('**/api/auth/whoami', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      username: 'rambo', role: 'admin', display_name: 'Test Operator',
+      caps: ['manage_settings'],
+    }),
+  }));
+}
+
+/** Book-backed pages (/pulse, /dashboard): fixture book + pinned environment. */
+async function mockBookPage(page) {
+  await pinEnvironment(page);
+  await mockPulseEnv(page);
+  await page.route('**/api/charts/intraday-equity**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ points: [] }),
+  }));
+  await page.route('**/api/nav/latest**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({}),
+  }));
+}
+
+/** /admin/derivatives: derivatives fixture + pinned environment. */
+async function mockDerivativesPage(page) {
+  await pinEnvironment(page);
+  await mockDerivativesApi(page);
+  await page.route('**/api/admin/hedge-proxies**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ proxies: [] }),
+  }));
+}
+
+/**
+ * Record every class transition of the page-header RefreshButton in-page,
+ * with a timestamp and the spinner SVG colour at that moment. The log is
+ * analysed by the test, so transient states (a spinner lasting a few ms
+ * against a fast fixture) are observed rather than sampled.
+ */
+async function recordRefreshButton(page) {
+  await page.evaluate(() => {
+    window.__rfLog = [];
+    let last = null;
+    const sample = () => {
+      const b = document.querySelector('.page-header .rf-btn');
+      if (!b) return;
+      const cls = b.className;
+      if (cls === last) return;
+      last = cls;
+      const svg = b.querySelector('svg');
+      const icon = b.querySelector('svg');
+      window.__rfLog.push({
+        t: performance.now(),
+        cls,
+        color: svg ? getComputedStyle(svg).color : '',
+        anim: icon ? getComputedStyle(icon).animationName : '',
+      });
+    };
+    new MutationObserver(sample).observe(document.body, {
+      subtree: true, attributes: true, attributeFilter: ['class'], childList: true,
+    });
+    sample();
+  });
+}
+
+/** Resolve with the first log entry matching `pred`, polling in-page. */
+function waitForRfEntry(page, predSource) {
+  return page.waitForFunction((src) => {
+    const pred = new Function('e', `return (${src})(e);`);
+    return (window.__rfLog || []).some(pred);
+  }, predSource.toString(), { timeout: 20_000 });
+}
+
+// ── Single-login helper ─────────────────────────────────────────────────────
 
 /** @type {string} */
 let _sharedJwt = '';
 
 /**
  * Login once, capture JWT. Call from beforeAll.
- * Uses a full browser context (real cookies) so the login flow completes.
- *
  * @param {import('@playwright/test').Browser} browser
  */
 async function ensureJwtWithBrowser(browser) {
@@ -224,8 +273,6 @@ async function ensureJwtWithBrowser(browser) {
   const ctx = await browser.newContext({ baseURL: BASE });
   const page = await ctx.newPage();
   try {
-    // loginAsAdmin returns the token itself (fast path never navigates, so a
-    // page.evaluate(sessionStorage) on about:blank would throw SecurityError).
     const { token } = await loginAsAdmin(page);
     if (!token) throw new Error('Login succeeded but no token found in sessionStorage');
     _sharedJwt = token;
@@ -250,9 +297,11 @@ test.describe('/admin/derivatives — RefreshButton click: no main-thread block'
   test('chromium-desktop: max long task < 100 ms, click-to-feedback < 350 ms', async ({ page }) => {
     await instrumentLongTasks(page);
     await seedAuth(page, _sharedJwt);
-    await page.goto('/admin/derivatives', { waitUntil: 'load', timeout: 90_000 });
+    await mockDerivativesPage(page);
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 90_000 });
     await page.locator('.ag-root-wrapper, .card, main').first()
       .waitFor({ state: 'visible', timeout: 30_000 });
+    await waitForRefreshIdle(page);
     const { heapGrowthPerMin } = await settleAndMeasureHeap(page, 20);
     const perf = await clickRefreshAndMeasure(page);
     assertPerfDimensions({ ...perf, heapGrowthPerMin });
@@ -262,9 +311,11 @@ test.describe('/admin/derivatives — RefreshButton click: no main-thread block'
     await page.setViewportSize({ width: 390, height: 844 });
     await instrumentLongTasks(page);
     await seedAuth(page, _sharedJwt);
-    await page.goto('/admin/derivatives', { waitUntil: 'load', timeout: 90_000 });
+    await mockDerivativesPage(page);
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 90_000 });
     await page.locator('.ag-root-wrapper, .card, main').first()
       .waitFor({ state: 'visible', timeout: 30_000 });
+    await waitForRefreshIdle(page);
     const { heapGrowthPerMin } = await settleAndMeasureHeap(page, 20);
     const perf = await clickRefreshAndMeasure(page);
     assertPerfDimensions({ ...perf, heapGrowthPerMin });
@@ -285,8 +336,10 @@ test.describe('/pulse — RefreshButton click: no main-thread block', () => {
   test('chromium-desktop: max long task < 100 ms, click-to-feedback < 350 ms', async ({ page }) => {
     await instrumentLongTasks(page);
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
     await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+    await waitForRefreshIdle(page);
     const { heapGrowthPerMin } = await settleAndMeasureHeap(page, 20);
     const perf = await clickRefreshAndMeasure(page);
     assertPerfDimensions({ ...perf, heapGrowthPerMin });
@@ -296,8 +349,10 @@ test.describe('/pulse — RefreshButton click: no main-thread block', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await instrumentLongTasks(page);
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
     await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+    await waitForRefreshIdle(page);
     const { heapGrowthPerMin } = await settleAndMeasureHeap(page, 20);
     const perf = await clickRefreshAndMeasure(page);
     assertPerfDimensions({ ...perf, heapGrowthPerMin });
@@ -306,21 +361,9 @@ test.describe('/pulse — RefreshButton click: no main-thread block', () => {
 
 // ── /pulse — loadPulse store migration: request-rate guard ─────────────────
 //
-// Background: MarketPulse.loadPulse() was migrated to consume from the shared
-// positionsStore / holdingsStore (layout-resident cross-page pollers) rather
-// than calling fetchPositions() / fetchHoldings() directly.
-//
-// Expected rate (post-migration, ~24 req/min):
-//   - Layout book poller: 5s cadence → 12/min for positions + 12/min for
-//     holdings = 24/min total.
-//   - loadPulse(force=false): reads .value directly, 0 HTTP calls.
-//   - Manual Refresh or mount: loadPulse(force=true) → 1 positions + 1 holdings.
-//
-// Before migration (~36 req/min):
-//   - fetchPositions() + fetchHoldings() called directly every 10s → 12/min.
-//   - Plus layout poller 12/min each → 36/min total.
-//
-// This test guards against regression to 36+ req/min.
+// Expected rate (post-migration, ~24 req/min) — layout book poller 5 s cadence
+// for positions + holdings. Before migration ~36/min. This guards against a
+// regression to direct fetchPositions() calls.
 
 test.describe('loadPulse store migration — request-rate guard', () => {
   test.describe.configure({ mode: 'serial' });
@@ -333,17 +376,16 @@ test.describe('loadPulse store migration — request-rate guard', () => {
 
   test('chromium-desktop: /positions request rate < 30/min over 30 s', async ({ page }) => {
     const posReqs = [];
-    page.on('request', req => {
-      if (req.url().includes('/api/auth/positions')) posReqs.push(Date.now());
+    page.on('request', (req) => {
+      if (req.url().includes('/api/positions')) posReqs.push(Date.now());
     });
-
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
-    await page.locator('.ag-row').first()
-      .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     const t0 = Date.now();
-    await page.waitForTimeout(30_000);
+    await observationWindow(page, 30_000);
     const elapsed = (Date.now() - t0) / 60_000;
     const rate = posReqs.length / elapsed;
     console.log(`[rate] /positions: ${posReqs.length} reqs in 30 s → ${rate.toFixed(1)}/min`);
@@ -355,25 +397,20 @@ test.describe('loadPulse store migration — request-rate guard', () => {
 
   test('chromium-desktop: single Refresh fires at most 3 /positions calls', async ({ page }) => {
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
-    await page.locator('.ag-row').first()
-      .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
-    // Settle so mount-time requests are done.
-    await page.waitForTimeout(5_000);
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+    const btn = await waitForRefreshIdle(page);
+    await recordRefreshButton(page);
 
+    // Count only the requests issued by the click: start counting at the click.
     const posAfterReqs = [];
-    page.on('request', req => {
-      if (req.url().includes('/api/auth/positions')) posAfterReqs.push(Date.now());
+    page.on('request', (req) => {
+      if (req.url().includes('/api/positions')) posAfterReqs.push(Date.now());
     });
-
-    // Click the Refresh button.
-    const refreshBtn = page.locator(
-      '.page-header button[aria-label*="Refresh"], .page-header .rf-btn'
-    ).first();
-    if (await refreshBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await refreshBtn.click();
-    }
-    await page.waitForTimeout(2_000);
+    await btn.click();
+    await waitForRfEntry(page, (e) => /rf-spinning/.test(e.cls));
+    await expect(btn).not.toHaveClass(/rf-spinning/, { timeout: 15_000 });
 
     console.log(`[rate] single Refresh → ${posAfterReqs.length} /positions calls`);
     expect(posAfterReqs.length,
@@ -384,46 +421,27 @@ test.describe('loadPulse store migration — request-rate guard', () => {
   test('chromium-mobile: /positions request rate < 30/min over 30 s', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const posReqs = [];
-    page.on('request', req => {
-      if (req.url().includes('/api/auth/positions')) posReqs.push(Date.now());
+    page.on('request', (req) => {
+      if (req.url().includes('/api/positions')) posReqs.push(Date.now());
     });
-
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
-    await page.locator('.ag-row').first()
-      .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     const t0 = Date.now();
-    await page.waitForTimeout(30_000);
+    await observationWindow(page, 30_000);
     const rate = posReqs.length / ((Date.now() - t0) / 60_000);
     console.log(`[rate] mobile /positions: ${posReqs.length} reqs in 30 s → ${rate.toFixed(1)}/min`);
-
     expect(rate).toBeLessThan(30);
   });
 });
 
 // ── RefreshButton spin — visibility-return after hibernation ──────────────────
 //
-// When the tab returns from hibernation (≥ polling.idle_timeout_min hidden),
-// `postHibernationRefiring` flips true → every RefreshButton gains the
-// `rf-spinning` class within 100 ms (Svelte microtask flush). The button stops
-// spinning within 3 s (max-wait timer) OR when all refire callbacks settle
-// (whichever comes first).
-//
-// Brief tab-switch (< threshold): button must NOT spin (no hibernation).
-//
-// Test strategy — no fake clocks (page.clock.install is unreliable with
-// cross-context module variable access):
-//   1. After page load, call window.__rbq_setHibMs(0) to set threshold to
-//      0 minutes = 0 ms, so the next visibilitychange → hidden immediately
-//      queues _enterHibernation() with setTimeout(fn, 0).
-//   2. Hide tab via visibilitychange event.
-//   3. Wait 300 ms real time for the 0 ms timer to fire.
-//   4. Show tab — _exitHibernation() sets postHibernationRefiring = true.
-//   5. RefreshButton has rf-spinning class within 100 ms (Svelte flush).
-//   6. Button stops spinning within 3 s (max-wait timer clears the flag).
-//
-// NOTE: window.__rbq_setHibMs(N) takes MINUTES. setHibMs(0) → 0 ms. ✓
+// When the tab returns from hibernation, `postHibernationRefiring` flips true →
+// every RefreshButton gains `rf-spinning` + `rf-refiring` and stops within 3 s.
+// A brief tab switch (< threshold) must NOT spin the button.
 
 test.describe('RefreshButton spin — visibility-return after hibernation', () => {
   test.describe.configure({ mode: 'serial' });
@@ -434,83 +452,43 @@ test.describe('RefreshButton spin — visibility-return after hibernation', () =
     await ensureJwtWithBrowser(browser);
   });
 
-  /**
-   * Shared body: verifies RefreshButton spins after hibernation + stops spinning.
-   * @param {import('@playwright/test').Page} page
-   */
+  /** @param {import('@playwright/test').Page} page */
+  async function setVisibility(page, state) {
+    await page.evaluate((s) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => s === 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  }
+
+  /** @param {import('@playwright/test').Page} page */
   async function runReconnectTest(page) {
-    // No fake clock — uses real timers throughout.
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+    const refreshBtn = await waitForRefreshIdle(page);
+    await recordRefreshButton(page);
 
-    // Wait for page to settle.
-    await page.locator('.ag-row').first()
-      .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
-    await page.waitForTimeout(500);
+    // Threshold 0 minutes → the hidden transition arms an immediate hibernation.
+    await page.evaluate(() => { window.__rbq_setHibMs(0); });
+    await setVisibility(page, 'hidden');
+    // Return to visible: _exitHibernation() sets postHibernationRefiring.
+    await setVisibility(page, 'visible');
 
-    // Override hibernation threshold to 0 minutes = 0 ms (real time).
-    // window.__rbq_setHibMs is exposed by stores.js after module init.
-    // 0 minutes → Math.max(0, 0) * 60 * 1000 = 0 ms threshold.
-    await page.evaluate(() => {
-      if (typeof window.__rbq_setHibMs === 'function') {
-        window.__rbq_setHibMs(0); // 0 minutes = 0 ms
-      }
-    });
-
-    // Hide the tab — starts the 0 ms hibernation timer.
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', {
-        configurable: true, get: () => 'hidden',
-      });
-      Object.defineProperty(document, 'hidden', {
-        configurable: true, get: () => true,
-      });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-
-    // Real-time wait for the 0 ms timer to fire and _enterHibernation() to run.
-    // setTimeout(fn, 0) fires on the next task; 300 ms is generous.
-    await page.waitForTimeout(300);
-
-    // Return to visible — _exitHibernation() fires and sets postHibernationRefiring = true.
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', {
-        configurable: true, get: () => 'visible',
-      });
-      Object.defineProperty(document, 'hidden', {
-        configurable: true, get: () => false,
-      });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-
-    // RefreshButton should have rf-spinning class within 100 ms of visibility-return.
-    // (Allows for Svelte's microtask-scheduling latency after a store write.)
-    const refreshBtn = page.locator('.page-header .rf-btn').first();
-    await expect(refreshBtn).toHaveClass(/rf-spinning/, { timeout: 1_000 });
-    console.log('[reconnect] RefreshButton has rf-spinning class after hibernation-return');
-
-    // rf-refiring class must also be present (amber palette path) during refire.
-    await expect(refreshBtn).toHaveClass(/rf-refiring/, { timeout: 500 });
-    console.log('[reconnect] RefreshButton has rf-refiring class (amber state)');
-
-    // Spinner SVG color should be violet-500 (rgb(139, 92, 246)) during refire.
-    // This validates the CSS rule `.rf-btn.rf-spinning.rf-refiring svg { color: rgb(139, 92, 246) }`.
-    const spinnerColor = await refreshBtn.locator('svg').first().evaluate((el) =>
-      window.getComputedStyle(el).color
-    );
-    console.log(`[reconnect] spinner SVG color during refire: "${spinnerColor}"`);
-    expect(spinnerColor,
-      `Spinner SVG color during refire should be violet-500 rgb(139, 92, 246), got "${spinnerColor}"`
+    // The log captures the transient spinning + refiring states.
+    await waitForRfEntry(page, (e) => /rf-spinning/.test(e.cls) && /rf-refiring/.test(e.cls));
+    const refireColor = await page.evaluate(() =>
+      (window.__rfLog.find((e) => /rf-refiring/.test(e.cls)) || {}).color);
+    console.log(`[reconnect] spinner SVG color during refire: "${refireColor}"`);
+    expect(refireColor,
+      `Spinner SVG color during refire should be violet-500 rgb(139, 92, 246), got "${refireColor}"`
     ).toBe('rgb(139, 92, 246)');
 
-    // Button stops spinning after _RECONNECT_MAX_MS = 3 s (real timer).
-    // No clock advance needed — waitForTimeout lets the real timer fire.
+    // Stops spinning within the 3 s max-wait (5 s assertion budget).
     await expect(refreshBtn).not.toHaveClass(/rf-spinning/, { timeout: 5_000 });
-    console.log('[reconnect] RefreshButton stopped spinning within 3 s real-time wait');
-
-    // After refire completes, rf-refiring class must also be gone.
     await expect(refreshBtn).not.toHaveClass(/rf-refiring/, { timeout: 500 });
-    console.log('[reconnect] rf-refiring class cleared after refire completed');
+    console.log('[reconnect] RefreshButton stopped spinning and rf-refiring cleared');
   }
 
   test('chromium-desktop: RefreshButton spins after hibernation, stops within 3 s', async ({ page }) => {
@@ -524,54 +502,28 @@ test.describe('RefreshButton spin — visibility-return after hibernation', () =
 
   // Guard: brief tab switch (< threshold) must NOT spin the RefreshButton.
   test('brief tab-switch (under threshold) — RefreshButton does NOT spin', async ({ page }) => {
-    // Default threshold is 5 minutes — do NOT override it.
-    // We hide for 2 s real time (well under 5 min) and expect no spin.
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
-    await page.locator('.ag-row').first()
-      .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
-    await page.waitForTimeout(500);
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+    const refreshBtn = await waitForRefreshIdle(page);
+    await recordRefreshButton(page);
 
-    // Hide for 2 s (well under the 5-min default threshold).
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', {
-        configurable: true, get: () => 'hidden',
-      });
-      Object.defineProperty(document, 'hidden', {
-        configurable: true, get: () => true,
-      });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    await page.waitForTimeout(2_000);
+    // Default threshold (5 min) is untouched: a 2 s hide must not hibernate.
+    await setVisibility(page, 'hidden');
+    await observationWindow(page, 2_000);
+    await setVisibility(page, 'visible');
 
-    // Return to visible — hibernation did NOT engage (only 2 s, < 5 min).
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', {
-        configurable: true, get: () => 'visible',
-      });
-      Object.defineProperty(document, 'hidden', {
-        configurable: true, get: () => false,
-      });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-
-    await page.waitForTimeout(300);
-    // RefreshButton must not have rf-spinning class.
-    const refreshBtn = page.locator('.page-header .rf-btn').first();
-    await expect(refreshBtn).not.toHaveClass(/rf-spinning/, { timeout: 500 });
+    // Observation window after the return, then the log must hold no spin.
+    await observationWindow(page, 300);
+    const spun = await page.evaluate(() => window.__rfLog.some((e) => /rf-spinning/.test(e.cls)));
+    expect(spun, 'brief tab-switch must not spin the RefreshButton').toBe(false);
+    await expect(refreshBtn).not.toHaveClass(/rf-spinning/);
     console.log('[reconnect] confirmed: no rf-spinning on brief tab-switch (under 5-min threshold)');
   });
 });
 
 // ── RefreshButton color distinction — violet refire vs cyan manual ────────────
-//
-// Verifies the visual distinction between the two spinner modes:
-//   - Manual Refresh click: rf-spinning WITHOUT rf-refiring → cyan-400
-//     `rgb(34, 211, 238)` on the SVG icon.
-//   - Post-hibernation refire: rf-spinning WITH rf-refiring → violet-500
-//     `rgb(139, 92, 246)` on the SVG icon (asserted in the hibernation block).
-//
-// This block covers only the manual-click path (no rf-refiring class, cyan).
 
 test.describe('RefreshButton color — manual click is cyan, not amber', () => {
   test.describe.configure({ mode: 'serial' });
@@ -582,57 +534,28 @@ test.describe('RefreshButton color — manual click is cyan, not amber', () => {
     await ensureJwtWithBrowser(browser);
   });
 
-  /**
-   * Shared body: clicks Refresh manually and asserts rf-refiring is absent
-   * and the spinner SVG color is cyan-400.
-   * @param {import('@playwright/test').Page} page
-   */
+  /** @param {import('@playwright/test').Page} page */
   async function runManualColorTest(page) {
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
-    await page.locator('.ag-row').first()
-      .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
-    await page.waitForTimeout(500);
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+    const refreshBtn = await waitForRefreshIdle(page);
+    await recordRefreshButton(page);
 
-    const refreshBtn = page.locator('.page-header .rf-btn').first();
-    if (!await refreshBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      console.log('[color] no rf-btn — skip');
-      return;
-    }
-
-    // Click — triggers manual loading, NOT refire.
     await refreshBtn.click();
+    await waitForRfEntry(page, (e) => /rf-spinning/.test(e.cls));
+    await expect(refreshBtn).not.toHaveClass(/rf-spinning/, { timeout: 15_000 });
 
-    // Wait for rf-spinning to appear.
-    await page.waitForFunction(
-      () => !!document.querySelector('.rf-btn.rf-spinning'),
-      { timeout: 2_000 }
-    ).catch(() => {});
-
-    const isSpinning = await refreshBtn.evaluate(
-      (el) => el.classList.contains('rf-spinning')
-    );
-    if (!isSpinning) {
-      console.log('[color] button did not enter rf-spinning — skip color check');
-      return;
-    }
-
+    const manual = await page.evaluate(() =>
+      window.__rfLog.filter((e) => /rf-spinning/.test(e.cls) && !/rf-refiring/.test(e.cls)));
+    expect(manual.length, 'manual Refresh must enter the spinning state').toBeGreaterThan(0);
     // rf-refiring must NOT be present for a manual click.
-    const hasRefiring = await refreshBtn.evaluate(
-      (el) => el.classList.contains('rf-refiring')
-    );
-    expect(hasRefiring,
-      'Manual Refresh click should NOT set rf-refiring class on the button'
-    ).toBe(false);
-    console.log('[color] confirmed: rf-refiring absent during manual Refresh click');
-
-    // SVG color should be cyan-400 rgb(34, 211, 238) — NOT amber.
-    const spinnerColor = await refreshBtn.locator('svg').first().evaluate(
-      (el) => window.getComputedStyle(el).color
-    );
-    console.log(`[color] spinner SVG color during manual Refresh: "${spinnerColor}"`);
-    expect(spinnerColor,
-      `Manual Refresh spinner should be cyan-400 rgb(34, 211, 238), got "${spinnerColor}"`
+    expect(manual.every((e) => !/rf-refiring/.test(e.cls)),
+      'Manual Refresh click should NOT set rf-refiring class on the button').toBe(true);
+    // SVG colour cyan-400 — NOT amber.
+    expect(manual[0].color,
+      `Manual Refresh spinner should be cyan-400 rgb(34, 211, 238), got "${manual[0].color}"`
     ).toBe('rgb(34, 211, 238)');
   }
 
@@ -646,19 +569,11 @@ test.describe('RefreshButton color — manual click is cyan, not amber', () => {
   });
 });
 
-// ── RefreshButton spinner — monotonic-animation guard (Jun 2026 reaudit) ────
+// ── RefreshButton spinner — animation contract ─────────────────────────────
 //
-// Root cause closed (Jun 2026): the per-tick rotation animation
-// (`rf-tick-rotate`, 0.25s finite) used to share the SAME <svg> element
-// as the spin animation (`rf-spinning`). When `loading` flipped true during
-// Refresh, the SVG element was recycled (no DOM replace), so the `rf-spinning`
-// animation continued from wherever the prior `rf-tick-rotate` left off —
-// producing a random start angle on every click. Fix: separate the glyph
-// element (`rf-spin-icon`) so the spinner always starts from 0.
-//
-// This test is a DOM / animation-state check (not perf), so it just clicks
-// Refresh, captures the computed animation-name at the moment the button
-// enters the loading state, and asserts the spinner animation is active.
+// Fix (Jun 2026): the spin glyph is a separate element (`rf-spin-icon`) so the
+// spinner always starts from 0. The contract checked here: a click puts the
+// button into the spinning state and the glyph element carries the spin class.
 
 test.describe('RefreshButton spinner — animation contract', () => {
   test.describe.configure({ mode: 'serial' });
@@ -671,59 +586,31 @@ test.describe('RefreshButton spinner — animation contract', () => {
 
   test('chromium-desktop: spinner class present during loading state on /pulse', async ({ page }) => {
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
-    await page.locator('.ag-row').first()
-      .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
-
-    const refreshBtn = page.locator('.page-header .rf-btn').first();
-    if (!await refreshBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      console.log('[spinner] no rf-btn found — skip spinner check');
-      return;
-    }
-
-    let spinnerClass = '';
-    page.on('request', async () => {
-      // Capture button classes as soon as any api request fires.
-      spinnerClass = await refreshBtn.getAttribute('class').catch(() => '');
-    });
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+    const refreshBtn = await waitForRefreshIdle(page);
+    await recordRefreshButton(page);
 
     await refreshBtn.click();
-    await page.waitForTimeout(500);
-
-    console.log(`[spinner] button classes during loading: "${spinnerClass}"`);
-    // Accept: either `rf-spinning` shows on the button itself, or a child has it.
-    const spinnerPresent = spinnerClass.includes('rf-spinning') ||
-      await page.locator('.rf-btn .rf-spin-icon, .rf-btn.rf-spinning').isVisible().catch(() => false);
-    expect(spinnerPresent,
-      `Spinner class not found during Refresh loading state. Classes: "${spinnerClass}"`
-    ).toBe(true);
+    await waitForRfEntry(page, (e) => /rf-spinning/.test(e.cls));
+    await expect(refreshBtn).not.toHaveClass(/rf-spinning/, { timeout: 15_000 });
+    const spinAnims = await page.evaluate(() =>
+      window.__rfLog.filter((e) => /rf-spinning/.test(e.cls)).map((e) => e.anim));
+    console.log(`[spinner] rf-spin-icon animation-name while spinning: ${JSON.stringify(spinAnims)}`);
+    expect(spinAnims.length).toBeGreaterThan(0);
+    expect(spinAnims[0], 'spin glyph must carry a running spin animation').not.toBe('none');
+    expect(spinAnims[0]).not.toBe('');
   });
 });
 
 // ── RefreshButton 800 ms post-loading cooldown — double-animation guard ──────
 //
-// Root cause closed (2026-06-28): after the manual Refresh spinner stops
-// (loading true → false), the next SSE tick arriving via symbolTickCount
-// would immediately trigger rf-tick-rotate. The operator perceived this as
-// the button "animating twice" — once during the spinner, once right after.
-//
-// Fix: a per-instance cooldown (800 ms, tracked as a plain timestamp so
-// it never becomes reactive state) gates the symbolTickCount subscriber.
-// When performance.now() < _loadingExitAt the pulse is skipped. After the
-// 800 ms window expires, normal SSE-tick pulses resume.
-//
-// Test strategy (no fake clocks):
-//   1. Navigate to /pulse, wait for rows to load.
-//   2. Click Refresh. Wait for spinner to appear then disappear.
-//   3. Immediately after spinner clears, sample the button's class list
-//      over 1 000 ms (10 × 100 ms polls).
-//   4. Assert no rf-tick-a / rf-tick-b class appears during that window
-//      (cooldown active).
-//   5. Wait 900 ms more (cooldown fully expired). Emit a synthetic
-//      window-level SSE tick via the symbolTickCount store test hook
-//      exposed at window.__rbq_bumpTickCount — if the store exposes it.
-//      If not (no hook wired), skip the positive assertion gracefully.
-//   6. Run on chromium-desktop + chromium-mobile.
+// Fix (2026-06-28): a per-instance cooldown (800 ms after the spinner stops)
+// gates the symbolTickCount subscriber, so a tick landing right after a manual
+// Refresh does not pulse the button a second time. Checked in-page with the
+// log: a tick inside the cooldown produces no class transition; after the
+// cooldown expires the same tick does pulse.
 
 test.describe('RefreshButton — 800 ms post-loading cooldown', () => {
   test.describe.configure({ mode: 'serial' });
@@ -734,91 +621,53 @@ test.describe('RefreshButton — 800 ms post-loading cooldown', () => {
     await ensureJwtWithBrowser(browser);
   });
 
-  /**
-   * Watch the button's class attribute for `durationMs` and return true if a
-   * NEW rf-tick-a / rf-tick-b pulse (a class transition) was observed.
-   *
-   * @param {import('@playwright/test').Page} page
-   * @param {import('@playwright/test').Locator} btn
-   * @param {number} durationMs
-   */
-  async function pollForTickClass(page, btn, durationMs) {
-    // Observe class *transitions* instead of sampling presence: rf-tick-a/b
-    // persist on the button after any earlier live tick, so mere presence is
-    // not evidence of a pulse that fired inside the window.
-    return btn.evaluate((el, ms) => new Promise((resolve) => {
-      const tick = () => (el.className.match(/rf-tick-[ab]/) || [''])[0];
-      let prev = tick();
-      let fired = false;
-      const mo = new MutationObserver(() => {
-        const cur = tick();
-        if (cur && cur !== prev) fired = true;
-        prev = cur;
-      });
-      mo.observe(el, { attributes: true, attributeFilter: ['class'] });
-      setTimeout(() => { mo.disconnect(); resolve(fired); }, ms);
-    }), durationMs);
-  }
-
+  /** @param {import('@playwright/test').Page} page */
   async function runCooldownTest(page) {
     await seedAuth(page, _sharedJwt);
-    await page.goto('/pulse', { waitUntil: 'load', timeout: 90_000 });
-    await page.locator('.ag-row').first()
-      .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
+    await mockBookPage(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 30_000 });
+    const refreshBtn = await waitForRefreshIdle(page);
+    await recordRefreshButton(page);
 
-    const btn = page.locator('.page-header .rf-btn').first();
-    if (!await btn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      console.log('[cooldown] no rf-btn — skip');
-      return;
-    }
+    await refreshBtn.click();
+    await expect(refreshBtn).not.toHaveClass(/rf-spinning/, { timeout: 15_000 });
 
-    // Settle so mount-time SSE ticks are absorbed before we start measuring.
-    await page.waitForTimeout(1_000);
+    // Everything below runs in-page so the cooldown is measured against the
+    // same clock that stamps the spinner stop and the tick-class log.
+    const result = await page.evaluate(() => new Promise((resolve, reject) => {
+      const stores = window.__stores;
+      if (!stores?.symbolTickCount) return reject(new Error('window.__stores.symbolTickCount not exposed'));
+      const log = window.__rfLog;
+      const firstSpin = log.findIndex((e) => /rf-spinning/.test(e.cls));
+      if (firstSpin < 0) return reject(new Error('spinner never observed'));
+      const stopEntry = log.slice(firstSpin + 1).find((e) => !/rf-spinning/.test(e.cls));
+      if (!stopEntry) return reject(new Error('spinner never stopped'));
+      const tStop = stopEntry.t;
+      const pulsesAfter = (from, to) => window.__rfLog.filter(
+        (e) => /rf-tick-[ab]/.test(e.cls) && e.t > from && e.t < to).length;
+      const at = (t, fn) => setTimeout(fn, Math.max(0, t - performance.now()));
+      // Tick inside the cooldown (100 ms after the spinner stop).
+      at(tStop + 100, () => stores.symbolTickCount.update((n) => n + 1));
+      // Read the negative window at tStop + 600, still inside the 800 ms cooldown.
+      at(tStop + 600, () => {
+        const duringCooldown = pulsesAfter(tStop, tStop + 800);
+        // The same tick after the cooldown (900 ms) must pulse.
+        at(tStop + 900, () => stores.symbolTickCount.update((n) => n + 1));
+        at(tStop + 1_400, () => resolve({
+          duringCooldown,
+          afterCooldown: pulsesAfter(tStop + 900, tStop + 1_400),
+        }));
+      });
+    }));
 
-    // Click Refresh and wait for the spinner to appear.
-    await btn.click();
-    await page.waitForFunction(
-      () => !!document.querySelector('.rf-btn.rf-spinning'),
-      { timeout: 3_000 }
-    ).catch(() => {});
-
-    // Wait for the spinner to disappear (loading=false).
-    await page.waitForFunction(
-      () => !document.querySelector('.rf-btn.rf-spinning'),
-      { timeout: 15_000 }
-    ).catch(() => {});
-
-    console.log('[cooldown] spinner stopped — sampling for tick class over 600 ms (strictly inside the 800 ms cooldown)');
-
-    // Sample for 1 000 ms — cooldown window is 800 ms, so the entire window
-    // is covered even accounting for clock jitter.
-    // 600 ms, not 1 000: a live SSE tick landing after the 800 ms cooldown
-    // legitimately pulses; sampling past the window made this flaky on live data.
-    const tickClassDuringCooldown = await pollForTickClass(page, btn, 600);
-
-    expect(tickClassDuringCooldown,
-      'rf-tick-a / rf-tick-b appeared within 1 s of spinner stopping — cooldown not working'
-    ).toBe(false);
-
-    console.log('[cooldown] confirmed: no tick-pulse class fired during 800 ms cooldown');
-
-    // Positive assertion: after cooldown expires (900 ms past the 1 000 ms
-    // sample window = 1 900 ms after spinner stop), if the page exposes a
-    // test hook to bump the tick count, verify the pulse does fire.
-    await page.waitForTimeout(1_300);
-    const hasBumpHook = await page.evaluate(
-      () => typeof window.__rbq_bumpTickCount === 'function'
-    );
-    if (hasBumpHook) {
-      await page.evaluate(() => window.__rbq_bumpTickCount());
-      const tickClassAfterCooldown = await pollForTickClass(page, btn, 600);
-      expect(tickClassAfterCooldown,
-        'rf-tick-a / rf-tick-b did NOT appear after cooldown expired — pulse broken'
-      ).toBe(true);
-      console.log('[cooldown] confirmed: tick-pulse resumes after cooldown window');
-    } else {
-      console.log('[cooldown] no __rbq_bumpTickCount hook — skipping positive assertion');
-    }
+    expect(result.duringCooldown,
+      'rf-tick-a / rf-tick-b appeared inside the 800 ms cooldown — cooldown not working'
+    ).toBe(0);
+    expect(result.afterCooldown,
+      'rf-tick-a / rf-tick-b did NOT appear after cooldown expired — pulse broken'
+    ).toBeGreaterThan(0);
+    console.log('[cooldown] confirmed: no tick pulse inside the cooldown, pulse resumes after it');
   }
 
   test('chromium-desktop: no rf-tick-rotate during 800 ms cooldown on /pulse', async ({ page }) => {
@@ -833,29 +682,12 @@ test.describe('RefreshButton — 800 ms post-loading cooldown', () => {
 
 // ── Primary-before-secondary fetch ordering ─────────────────────────────────
 //
-// Per-page architectural slice (2026-06-28): every page classifies its data
-// fetches as PRIMARY (what the operator needs to see FIRST — drives the main
-// grids/chart) vs SECONDARY (decorative, below-the-fold, or only used inside
-// modals). SECONDARY fetches defer via setTimeout(0) so the PRIMARY network
-// request starts first and the primary content paints first.
-//
-// This describe block guards the ordering: for each instrumented page we
-// record the timestamp of the FIRST observed PRIMARY request and the FIRST
-// observed SECONDARY request. The primary timestamp must be ≤ the secondary
-// timestamp. Also asserts secondary still lands within a 4-second window
-// after primary (so it doesn't silently regress to "never loads").
-//
-// Run individually:
-//   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com npx playwright test \
-//     e2e/main_thread_perf.spec.js \
-//     -g 'Primary-before-secondary' --project=chromium-desktop --workers=1
+// Each page classifies its data fetches as PRIMARY (drives the main grids)
+// vs SECONDARY (deferred via setTimeout(0)). The primary request must be
+// issued no later than the secondary one.
 
 /**
- * Hook page.on('request') and record the FIRST request whose URL matches
- * `primaryRe` and the FIRST request whose URL matches `secondaryRe`. Returns
- * timestamps + the captured URL strings. Tolerates either being absent (test
- * decides whether absence is acceptable — typically primary is mandatory).
- *
+ * Hook page.on('request') and record the FIRST request matching each regex.
  * @param {import('@playwright/test').Page} page
  * @param {RegExp} primaryRe
  * @param {RegExp} secondaryRe
@@ -880,9 +712,6 @@ function watchRequestOrder(page, primaryRe, secondaryRe) {
 }
 
 /**
- * Shared assertion: primary fired before secondary, with both fired within
- * a reasonable window of mount.
- *
  * @param {{ tFirstPrimary:number, tFirstSecondary:number,
  *           urlPrimary:string, urlSecondary:string }} obs
  * @param {string} label
@@ -896,12 +725,7 @@ function assertOrdering(obs, label) {
   expect(obs.tFirstSecondary,
     `${label}: secondary request was never observed (didn't load within window)`
   ).toBeGreaterThan(0);
-  // Primary should fire BEFORE secondary. Allow a small tolerance window of
-  // 50ms — both are scheduled in the same microtask boundary in some paths,
-  // but the setTimeout(0) deferral typically separates them by one task tick
-  // (4ms+). The 50ms tolerance lets co-scheduled requests pass while still
-  // catching real regressions (e.g. when the secondary loads SYNCHRONOUSLY
-  // before primary's fetch even fires).
+  // 50 ms tolerance: both can be scheduled in the same task boundary.
   expect(obs.tFirstSecondary + 50,
     `${label}: secondary fired before primary — defer pattern broken`
   ).toBeGreaterThanOrEqual(obs.tFirstPrimary);
@@ -917,37 +741,29 @@ test.describe('Primary-before-secondary fetch ordering', () => {
   });
 
   /**
-   * Shared body — instruments the request hook BEFORE goto, navigates, lets
-   * primary + secondary settle, then asserts ordering.
-   *
    * @param {import('@playwright/test').Page} page
    * @param {{ path:string, primaryRe:RegExp, secondaryRe:RegExp, label:string,
-   *           settleMs?:number }} opts
+   *           mock:(page: import('@playwright/test').Page) => Promise<void> }} opts
    */
   async function runOrderingTest(page, opts) {
     await seedAuth(page, _sharedJwt);
+    await opts.mock(page);
     const obs = watchRequestOrder(page, opts.primaryRe, opts.secondaryRe);
-    await page.goto(opts.path, { waitUntil: 'load', timeout: 90_000 });
-    // Wait long enough for the deferred setTimeout(0) to fire AND the
-    // secondary network round-trip to land. 4s covers slow dev-server
-    // responses without making the test brittle.
-    // Poll until BOTH requests are observed (cap 25 s) instead of a fixed
-    // sleep: a loaded dev proxy can delay the deferred secondary beyond 4 s,
-    // which is latency, not an ordering regression.
+    await page.goto(opts.path, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    // Requests are observed at issue time, so no response wait is needed; the
+    // poll only bounds how long the deferred secondary may take to be issued.
     await expect.poll(() => obs.tFirstPrimary > 0 && obs.tFirstSecondary > 0,
-      { timeout: Math.max(opts.settleMs ?? 4_000, 25_000) }).toBe(true).catch(() => {});
+      { timeout: 25_000 }).toBe(true);
     assertOrdering(obs, opts.label);
   }
 
   test('/dashboard — loadHero positions before equity + nav', async ({ page }) => {
     await runOrderingTest(page, {
       path: '/dashboard',
-      // PRIMARY: positions (loadHero's first batch member). /api/positions/
-      // is the actual endpoint (BASE='/api', path='/positions/').
       primaryRe: /\/api\/positions(\/|\?)/,
-      // SECONDARY: intraday-equity OR nav/latest — both are deferred together.
       secondaryRe: /\/api\/(charts\/intraday-equity|nav\/latest)/,
       label: '/dashboard',
+      mock: mockBookPage,
     });
   });
 
@@ -958,17 +774,17 @@ test.describe('Primary-before-secondary fetch ordering', () => {
       primaryRe: /\/api\/positions(\/|\?)/,
       secondaryRe: /\/api\/(charts\/intraday-equity|nav\/latest)/,
       label: '/dashboard-mobile',
+      mock: mockBookPage,
     });
   });
 
   test('/admin/derivatives — positions before hedge-proxies', async ({ page }) => {
     await runOrderingTest(page, {
       path: '/admin/derivatives',
-      // PRIMARY: positions (loadPositions fires first in onMount).
       primaryRe: /\/api\/positions(\/|\?)/,
-      // SECONDARY: hedge-proxies (deferred via setTimeout(0)).
       secondaryRe: /\/api\/admin\/hedge-proxies/,
       label: '/admin/derivatives',
+      mock: mockDerivativesPage,
     });
   });
 
@@ -979,40 +795,25 @@ test.describe('Primary-before-secondary fetch ordering', () => {
       primaryRe: /\/api\/positions(\/|\?)/,
       secondaryRe: /\/api\/admin\/hedge-proxies/,
       label: '/admin/derivatives-mobile',
+      mock: mockDerivativesPage,
     });
   });
 
   test('/admin/settings — settings list before watchlists', async ({ page }) => {
-    // /admin/settings is gated by the manage_settings capability — if the
-    // test JWT doesn't carry it, the access-denied panel renders and no
-    // fetches fire. Skip cleanly in that case rather than failing on what
-    // is really a role-config issue, not a perf regression.
-    await seedAuth(page, _sharedJwt);
-    // The settings list (primary) and pinned watchlists (secondary) only load
-    // when the UI role holds manage_settings (the shared test admin does not),
-    // so grant that cap on the /api/auth/me response the page's RBAC bootstrap
-    // reads. The data endpoints themselves stay real (backend allows admin).
-    await page.route('**/api/auth/whoami', async (route) => {
-      const resp = await route.fetch();
-      const body = await resp.json().catch(() => ({}));
-      const caps = Array.isArray(body.caps) ? body.caps : [];
-      if (!caps.includes('manage_settings')) caps.push('manage_settings');
-      await route.fulfill({ response: resp, json: { ...body, caps } });
+    // whoami (pinEnvironment) grants manage_settings, so the settings list
+    // renders for the test operator and the access-denied state never shows.
+    await runOrderingTest(page, {
+      path: '/admin/settings',
+      primaryRe: /\/api\/admin\/settings(\/|\?)/,
+      secondaryRe: /\/api\/watchlist(\/|\?)/,
+      label: '/admin/settings',
+      mock: async (p) => {
+        await mockBookPage(p);
+        await p.route('**/api/admin/settings**', (route) => route.fulfill({
+          status: 200, contentType: 'application/json', body: JSON.stringify({}),
+        }));
+      },
     });
-    const obs = watchRequestOrder(page,
-      /\/api\/admin\/settings(\/|\?)/,
-      /\/api\/watchlist(\/|\?)/,
-    );
-    await page.goto('/admin/settings', { waitUntil: 'load', timeout: 90_000 });
-    // Poll for both requests (latency on a loaded dev proxy is not an ordering regression).
-    await expect.poll(() => obs.tFirstPrimary > 0 && obs.tFirstSecondary > 0,
-      { timeout: 25_000 }).toBe(true).catch(() => {});
-    const denied = await page.locator('text=Access denied').isVisible().catch(() => false);
-    if (denied) {
-      test.skip(true, 'Test JWT lacks manage_settings cap — perf ordering ' +
-        'unobservable when the page renders the access-denied empty state.');
-      return;
-    }
-    assertOrdering(obs, '/admin/settings');
+    await expect(page.getByText('Access denied')).toHaveCount(0);
   });
 });
