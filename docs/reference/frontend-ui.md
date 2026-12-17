@@ -448,3 +448,45 @@ The Payoff chart's `.payoff-dte-shell` slider reprices the "today" curve as if N
 - Invariant: exchange precedence is one function (`exchangeRank`), a header chip never shows a front-month price under a different real underlying contract, a ticket never submits with an unresolved exchange, and a closed position displays the size that was actually closed.
   Tests: `exchangeRankSsot.test.js`, `instrumentsExchangePriority.test.js`, `closedQty`/`lotsForRow.test.js`, `countryMath.test.js`, `resolveUnderlying.test.js`; the wrong-symbol e2e `order_ticket_symbol_change_submits_new_symbol.spec.js`.
 
+
+## UI primitives (Sprint 2 phase A, 2026-12-17)
+
+Shared tokens and components every new surface must use instead of raw literals. Defined in
+`frontend/src/app.css` (header index) and `frontend/src/lib/`. A Vitest ratchet
+(`src/lib/__tests__/uiTokenGuards.test.js` + `uiTokenGuards.allowlist.json`) counts raw hex/rgba,
+bare `z-index` literals and `text-[#hex]` per file: counts may only go down (regenerate with
+`UPDATE_UI_TOKEN_ALLOWLIST=1 npx vitest run src/lib/__tests__/uiTokenGuards.test.js`; the update refuses to raise a count).
+`text-[#hex]` is at 0 and banned outright.
+
+**Breakpoint.** 640px is the one canonical phone cut. Legacy 600/720px queries are migrated opportunistically.
+
+**Colours.** `--c-sky` (#7dd3fc) is the info colour for text/pills/notices; `--c-info` is CYAN (#22d3ee, interactive
+affordance) — distinct on purpose. Alpha scale: `--algo-<colour>-<NN>` (amber/red/green/cyan/sky), neutrals
+`--white-03..12`, `--slate-10/18/25/30/40`, `--black-45/55/60`. `--text-pos`/`--text-neg` back `.pos`/`.neg`
+(`.cell-pos`/`.cell-neg` remain the grid cell classes). `--text-accent/-cash/-violet` were unused and deleted.
+
+**Overlays / stacking.** `--overlay-backdrop` (+ `--overlay-backdrop-blur`); z ladder additions with values equal to the
+literals they name: `--z-footer` 40, `--z-page-header` 45, `--z-subnav` 48, `--z-strip` 49, `--z-popover` 60,
+`--z-popover-top` 61, `--z-chart-overlay` 80, `--z-overlay` 200, `--z-banner-under` 249, `--z-banner` 250,
+`--z-card-fullscreen` 9998, `--z-card-fullscreen-top` 9999 (app.css's own fullscreen rules already use them).
+
+**Spacing.** `--sp-1..--sp-6` = 0.2 / 0.3 / 0.4 / 0.5 / 0.75 / 1 rem.
+
+**Cream (public) theme.** `--cream-*` (`gold #c8a84b`, `ink #1a2744`, `paper`, `card`, `line`, `bg`, `green`, `field-*`, …) and
+`--card-stop-base/mid/hi` for the dark gradient stops. Select and MultiSelect share one light block,
+`.rbq-field-light` in app.css (components only keep their few component-specific light rules). StaleBanner, Toast,
+EmptyState, InfoHint chip, Pill, Switch and Notice have `.card-theme-cream` paths (InfoHint's portalled popout stays dark).
+
+**Components.**
+- `Pill.svelte` — `tone` long|short|info|action|muted|warn|stale, `size` sm|md, optional `title` (rendered as an InfoHint).
+- `Switch.svelte` — `role="switch"` checkbox, bindable `checked`, `label`/`ariaLabel`.
+- `Notice.svelte` — inline banner, `tone` info|warn|error|success (error/warn use `role=alert`).
+- `ModalShell.svelte` — opt-in `size` sm|md|lg|full (`--modal-w-*`, capped to viewport − gutter so 320px phones never overflow);
+  no `size` = unchanged. Default `zIndex` is `var(--z-modal)`; backdrop uses `--overlay-backdrop`.
+- `icons/TrendIcon`, `icons/CloseIcon` (`size` md|sm), `icons/ExpandIcon` — only paths that were repeated in >= 2 files.
+- Pure logic lives in `lib/utils/uiPrimitives.js` (Vitest: `uiPrimitives.test.js`). Browser coverage: the unlinked
+  `/ui-primitives` route + `e2e/ui_primitives.spec.js`.
+
+**Classes.** `.tabular`, `.pos`, `.neg`, `.spin`; `.algo-btn` with tone modifiers `-primary -action -amber -danger -buy -sky -ghost`
+(built on `--btn-*`; Tailwind safelists `algo-btn*` because tones are often composed dynamically). Keyframes `rbq-spin`,
+`rbq-pulse`, `rbq-fade`, `rbq-flash` live once in app.css. PnlAnalysis's private button is now `.pa-btn`.
