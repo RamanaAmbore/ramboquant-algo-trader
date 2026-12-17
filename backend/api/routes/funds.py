@@ -9,7 +9,7 @@ import polars as pl
 from litestar import Controller, Request, get
 from litestar.exceptions import HTTPException
 
-from backend.api.auth_guard import is_admin_request
+from backend.api.auth_guard import auth_or_demo_guard, is_admin_request
 from backend.api.rbac import (
     cap_guard, resolve_role_from_connection, user_scope_for_connection, normalise_role,
 )
@@ -360,23 +360,48 @@ async def order_margin_for(
     }
 
 
+def _loaded_account_codes() -> set[str]:
+    """Real account codes the broker layer has loaded (local connections, or
+    the conn-service's list under cutover) — same source the order ticket's
+    account dropdown uses."""
+    from backend.brokers.connections import Connections
+    codes = set(Connections().conn.keys())
+    if not codes:
+        from backend.brokers.client import is_cutover_on
+        if is_cutover_on():
+            from backend.brokers.client.remote_broker import list_remote_accounts
+            codes = {r["account"] for r in list_remote_accounts() if r.get("account")}
+    return codes
+
+
 class FundsController(Controller):
     path = "/api/funds"
 
-    # `/order-margin` is explicitly OUT of scope for RBAC Wave 1 / W6 —
-    # tracked for Wave 2 (plan's N13: "anonymous data leaks via ...
-    # order-margin"). It is left unguarded here on purpose; do not add
-    # a guard to it as a side effect of this fix without a dedicated
-    # investigation of that route's own exploit scenario.
-    @get("/order-margin")
+    # `/order-margin` is guarded with auth_or_demo_guard (same as the quote
+    # routes the order ticket also calls) and only accepts a REAL loaded
+    # account code — masked demo codes are rejected, so the route can never
+    # be used to probe arbitrary accounts. 2026-12-17 audit.
+    @get("/order-margin", guards=[auth_or_demo_guard])
     async def get_order_margin(
-        self, account: str, symbol: str, exchange: str, side: str, qty: int,
+        self, request: Request, account: str, symbol: str, exchange: str, side: str, qty: int,
         product: str = "MIS", order_type: str = "MARKET", price: float = 0.0,
     ) -> dict:
-        return await order_margin_for(
-            account=account, symbol=symbol, exchange=exchange, side=side, qty=qty,
-            product=product, order_type=order_type, price=price,
-        )
+        # Demo (anonymous) callers only ever hold masked codes and cannot
+        # trade, so a real code from them is a probe, not a ticket.
+        if getattr(request.state, "is_demo", False):
+            raise HTTPException(status_code=403, detail="Sign in required")
+        if account not in _loaded_account_codes():
+            raise HTTPException(status_code=400, detail="Unknown account")
+        try:
+            return await order_margin_for(
+                account=account, symbol=symbol, exchange=exchange, side=side, qty=qty,
+                product=product, order_type=order_type, price=price,
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("order-margin dry run failed")
+            raise HTTPException(status_code=502, detail="Margin check unavailable")
 
     # RBAC Wave 1 / W6 fix (2026-12-06) — see PositionsController's own
     # comment in positions.py for the full exploit/fix rationale. Unlike

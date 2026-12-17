@@ -162,15 +162,13 @@ class TestFundsHttpGuard:
         assert resp.status_code == 403, resp.text
 
     @pytest.mark.asyncio
-    async def test_order_margin_route_still_reachable_unguarded(self, app):
-        """Regression: `/api/funds/order-margin` (Wave 2 item, explicitly
-        out of scope here) must remain reachable without a JWT — this
-        fix must not have accidentally guarded it."""
+    async def test_order_margin_route_requires_auth(self, app):
+        """2026-12-17: `/api/funds/order-margin` is guarded (was anonymous)."""
         from litestar.testing import AsyncTestClient
         with patch(
             "backend.api.routes.funds.order_margin_for",
             new=AsyncMock(return_value={"required_margin": 0}),
-        ):
+        ) as m:
             async with AsyncTestClient(app=app) as client:
                 resp = await client.get(
                     "/api/funds/order-margin",
@@ -179,7 +177,8 @@ class TestFundsHttpGuard:
                         "side": "BUY", "qty": 1,
                     },
                 )
-        assert resp.status_code != 401 and resp.status_code != 403, resp.text
+        assert resp.status_code in (401, 403), resp.text  # anonymous demo -> 403
+        m.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_risk_gets_200_full_view(self, app):
