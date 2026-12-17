@@ -35,20 +35,14 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-
+/** Sign in with the shared cached token, then pin the book/market/live ticks. */
 async function signIn(page) {
-  for (const creds of [
-    { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-    { user: 'rambo', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-  ]) {
-    try {
-      await loginAsAdmin(page, creds);
-      return creds.user;
-    } catch (_) { /* try next */ }
-  }
-  throw new Error('Could not sign in');
+  await loginAsAdmin(page);
+  // Fixture book + market open + SSE aborted. Routes registered later
+  // (mockMovers) take precedence over the pulse env's watchlist catch-all.
+  await mockPulseEnv(page);
 }
 
 /** Wire a minimal movers fixture with winners AND losers. */
@@ -101,7 +95,7 @@ test.describe('Movers Winners + Losers grids regression', () => {
       sessionStorage.removeItem('mp.selectedShow');
     });
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // SSOT: Winners bucket is present and visible.
     const winners = page.locator('.mp-bucket-winners').first();
@@ -145,7 +139,7 @@ test.describe('Movers Winners + Losers grids regression', () => {
       );
     });
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Stale: the old 'src:movers' token must NOT survive — both grids must render.
     const winners = page.locator('.mp-bucket-winners').first();
@@ -196,7 +190,7 @@ test.describe('Movers Winners + Losers grids regression', () => {
       sessionStorage.removeItem('mp.selectedShow');
     });
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // On mobile both buckets stack vertically — both must be present.
     const winners = page.locator('.mp-bucket-winners').first();

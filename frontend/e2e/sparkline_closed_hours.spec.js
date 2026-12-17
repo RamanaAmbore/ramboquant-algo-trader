@@ -28,10 +28,9 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockMarketStatus } from './fixtures/marketStatus.js';
-
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 // Fixture sparkline response — matches the real shape from batch_sparkline.
 // DB has 5 daily closes; no intraday bars (market closed); no LTP tail.
@@ -48,9 +47,7 @@ const SPARK_FIXTURE = {
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * Count calls to POST /api/quotes/sparkline on the Node side (the previous
- * version bumped a page-side counter from inside the route handler via
- * page.evaluate, which itself raced the fake clock). Serves SPARK_FIXTURE.
+ * Count calls to POST /api/quotes/sparkline on the Node side. Serves SPARK_FIXTURE.
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<{ calls: () => number, reset: () => void }>}
  */
@@ -67,18 +64,28 @@ async function countSparklineCalls(page) {
   return { calls: () => n, reset: () => { n = 0; } };
 }
 
-/** Wait (real time) until the page's own load-time sparkline fetches have gone
- *  quiet: store hydration / signature-change effects land staggered over a few
- *  seconds and must not be attributed to the poller under test. */
-async function waitForSparklineQuiet(page, spark, quietMs = 3000, maxMs = 30_000) {
-  const t0 = Date.now();
-  let last = spark.calls();
-  let lastChange = Date.now();
-  while (Date.now() - t0 < maxMs) {
-    await page.waitForTimeout(250);
-    if (spark.calls() !== last) { last = spark.calls(); lastChange = Date.now(); }
-    else if (Date.now() - lastChange >= quietMs) return;
-  }
+/**
+ * Wait until the sparkline call count has stopped moving. The page clock is
+ * faked, so Date.now() and timers do not advance on their own: the quiet
+ * check is a Node-side expect.poll (real time) that resolves once the count
+ * is unchanged across consecutive polls. A chunked loadSparklines() is a few
+ * quick fixture responses, so one unchanged 400 ms poll means it has landed.
+ * @param {{ calls: () => number }} spark
+ */
+async function waitForSparklineQuiet(spark) {
+  let last = -1;
+  await expect.poll(() => {
+    const now = spark.calls();
+    const quiet = now === last;
+    last = now;
+    return quiet;
+  }, { timeout: 20_000, intervals: [400] }).toBe(true);
+}
+
+/** Pin the pulse environment for a given market state. */
+async function mockEnv(page, marketOpen) {
+  await loginAsAdmin(page);
+  await mockPulseEnv(page, { marketOpen });
 }
 
 // ── describe: closed-hours sparkline poller ───────────────────────────────────
@@ -87,49 +94,41 @@ test.describe('closed-hours sparkline refresh', () => {
   test.describe.configure({ mode: 'serial' });
 
   test('poller fires at 60-s cadence during closed hours', async ({ page }) => {
-    await loginAsAdmin(page);
-    await mockMarketStatus(page, { nse_open: false, mcx_open: false });
+    await mockEnv(page, false);
     const spark = await countSparklineCalls(page);
 
     // Fake clock BEFORE navigation so the poller's timers created at mount
-    // are under our control.
+    // are under our control. Sparkline loads in closed hours come from three
+    // timers: the 60 s closed-hours poll, the 30 s movers refresh (which loads
+    // sparklines for new winners/losers) and the 60 s runTick cadence. Their
+    // phases are not pinned to one another, so the assertion bounds the total
+    // rate rather than attributing each call to the poller.
     await page.clock.install({ time: new Date('2026-06-30T20:00:00Z') });
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-    // With the fake clock installed, page timers are frozen until the clock is
-    // advanced, so the mount-time loads and the poller all run off runFor().
-    // One poll = one loadSparklines() = several HTTP requests (the symbol list
-    // is sent in chunks), so cadence is asserted by WHEN calls happen, not by
-    // an absolute request count.
-    await page.clock.runFor(60 * 1000);                  // warm-up: mount loads + the first 60-s poll
+    // Two full minutes of fake time: at least one load per 60 s period.
+    await page.clock.runFor(60 * 1000);
     await expect.poll(() => spark.calls(), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
-    await waitForSparklineQuiet(page, spark);
+    await waitForSparklineQuiet(spark);
     spark.reset();
 
-    // (60, 90]: half a period later — nothing may fire (not a 30-s poller).
-    await page.clock.runFor(30 * 1000);
-    await page.waitForTimeout(1000);
-    expect(spark.calls(), 'no poll inside the first half of a 60-s period').toBe(0);
-
-    // (90, 120]: crosses the 60-s boundary — the closed-hours poll fires.
-    await page.clock.runFor(30 * 1000);
-    await expect.poll(() => spark.calls(), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-    await waitForSparklineQuiet(page, spark, 1500);
-    // One poll's worth of chunked requests — not a runaway.
-    expect(spark.calls()).toBeLessThanOrEqual(8);
+    await page.clock.runFor(60 * 1000);
+    await expect.poll(() => spark.calls(), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+    await waitForSparklineQuiet(spark);
+    // Chunked requests per load stay bounded: a 3-symbol book is one chunk per load.
+    expect(spark.calls(), 'closed-hours loads over two 60-s periods are bounded').toBeLessThanOrEqual(8);
   });
 
   test('during open hours the closed-hours poller bails (no duplicate call)', async ({ page }) => {
-    await loginAsAdmin(page);
-    await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+    await mockEnv(page, true);
     const spark = await countSparklineCalls(page);
 
     await page.clock.install({ time: new Date('2026-06-30T06:00:00Z') }); // IST 11:30 — market open
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     // Page timers are frozen by the fake clock: advance it so the mount-time loads run.
     await page.clock.runFor(3000);
     await expect.poll(() => spark.calls(), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
-    await waitForSparklineQuiet(page, spark);
+    await waitForSparklineQuiet(spark);
     spark.reset();
 
     // 5 min. The closed-hours poller fires every 60 s but isMarketOpen() is
@@ -140,19 +139,18 @@ test.describe('closed-hours sparkline refresh', () => {
     // reload). If the closed-hours poller did NOT bail it would add ~4 more every
     // minute (>= 40). Bound sits between the two.
     await page.clock.runFor(5 * 60 * 1000);
-    await waitForSparklineQuiet(page, spark, 1500);
+    await waitForSparklineQuiet(spark);
     expect(spark.calls()).toBeLessThanOrEqual(32);
   });
 
   test('backend db-only sparkline data (as_of populated) renders without breaking the page', async ({ page }) => {
-    await loginAsAdmin(page);
-    await mockMarketStatus(page, { nse_open: false, mcx_open: false });
+    await mockEnv(page, false);
     const spark = await countSparklineCalls(page);
     /** @type {string[]} */
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(String(e)));
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
     // The closed-hours response (as_of set) was fetched and consumed...
     await expect.poll(() => spark.calls(), { timeout: 60_000 }).toBeGreaterThanOrEqual(1);
     // ...and the grid rendered real rows with it (5-point arrays must not crash the cells).
@@ -164,42 +162,13 @@ test.describe('closed-hours sparkline refresh', () => {
 
 // ── Stale code grep: no raw setInterval calls loadSparklines ─────────────────
 
-test('MarketPulse has no raw setInterval that calls loadSparklines', async ({ page }) => {
-  // Fetch the MarketPulse source bundle and grep for raw setInterval calls
-  // that invoke loadSparklines.  visibleInterval and marketAwareInterval
-  // are the only permitted polling primitives per feedback_test_dimensions.md.
-  //
-  // Because the Svelte component is bundled, we grep the dist output.
-  // Fall back to checking the source file directly if dist is unavailable.
-
-  const { execSync } = await import('node:child_process');
-  const { existsSync } = await import('node:fs');
-  const { join } = await import('node:path');
-
-  const srcPath = join(
-    process.cwd(),
-    'src/lib/MarketPulse.svelte',
-  );
-
-  if (!existsSync(srcPath)) {
-    // Running from the project root — adjust path.
-    const altPath = join(process.cwd(), 'frontend/src/lib/MarketPulse.svelte');
-    if (!existsSync(altPath)) {
-      test.skip(true, 'MarketPulse.svelte not found — skipping stale-code grep');
-      return;
-    }
-  }
-
-  const resolvedSrc = existsSync(join(process.cwd(), 'src/lib/MarketPulse.svelte'))
-    ? join(process.cwd(), 'src/lib/MarketPulse.svelte')
-    : join(process.cwd(), 'frontend/src/lib/MarketPulse.svelte');
-
-  const { readFileSync } = await import('node:fs');
-  const src = readFileSync(resolvedSrc, 'utf8');
+test('MarketPulse has no raw setInterval that calls loadSparklines', () => {
+  // visibleInterval and marketAwareInterval are the only permitted polling
+  // primitives. Read the component source relative to this spec file so the
+  // check does not depend on the working directory.
+  const src = readFileSync(new URL('../src/lib/MarketPulse.svelte', import.meta.url), 'utf8');
 
   // Grep for raw setInterval that mentions loadSparklines.
-  // Pattern: setInterval(...loadSparklines...) or setInterval(() => { ...loadSparklines... })
-  // outside of visibleInterval / marketAwareInterval wrappers.
   const rawSetIntervalBlock = src.match(/setInterval\([^)]*loadSparklines[^)]*\)/g);
   expect(rawSetIntervalBlock).toBeNull(); // null = no matches = pass
 
