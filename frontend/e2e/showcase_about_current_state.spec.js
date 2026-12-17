@@ -3,7 +3,11 @@
 // intact, no console errors and no horizontal overflow at 360 and 1280.
 // Every /api call is mocked; no live backend is used.
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+
+const FACTS = JSON.parse(readFileSync(
+  new URL('../src/lib/generated/platformFacts.json', import.meta.url).pathname, 'utf8'));
 
 test.setTimeout(60_000);
 
@@ -65,6 +69,23 @@ test.describe('/showcase — current-state About page', () => {
       expect(text).toContain(k);
     }
     expect(errors).toEqual([]);
+  });
+
+  test('facts strip and MCP card show the generated registry counts', async ({ page }) => {
+    await open(page, []);
+    const vals = (await page.locator('.show-fact-val').allTextContents()).map((t) => t.trim());
+    expect(vals).toEqual([
+      String(FACTS.brokerAdapters.count),
+      String(FACTS.executionModes.count),
+      String(FACTS.mcpTools.total),
+      '2',
+      String(FACTS.chartLibraries.count),
+      '1',
+    ]);
+    const mcpCard = page.locator('.show-card', { hasText: 'Chat-driven research' });
+    await expect(mcpCard).toContainText(
+      `${FACTS.mcpTools.total} MCP tools: ${FACTS.mcpTools.read} read, ${FACTS.mcpTools.persist} persist`);
+    await expect(mcpCard).toContainText(`${FACTS.mcpTools.gated} gated writes`);
   });
 
   test('tour CTA opens the tour modal', async ({ page }) => {

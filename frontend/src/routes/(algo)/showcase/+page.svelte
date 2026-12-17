@@ -5,6 +5,7 @@
   import RefreshButton from '$lib/RefreshButton.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import TourModal from '$lib/TourModal.svelte';
+  import platformFacts from '$lib/generated/platformFacts.json';
   import { AUTHOR_NAME, AUTHOR_ROLES, credentialsFullText } from '$lib/data/authorProfile.js';
 
   // Tour open-state. Triggered by the "Take the tour" CTA in the hero right column.
@@ -31,6 +32,9 @@
   let _mounted = $state(false);
   onMount(() => { _mounted = true; });
 
+  // Counts come from the generated registry mirror (scripts/generate_platform_facts.py);
+  // a pytest fails when the JSON is stale, so the page can never drift from the code.
+  const mcp = platformFacts.mcpTools;
   const _creds = credentialsFullText();
   const { dayJob, platform } = AUTHOR_ROLES;
   const _credsHead = _creds.split(' · ').slice(0, 3).join(' · ');
@@ -89,7 +93,7 @@
       body: 'The Dashboard pairs a P&L analysis chart with a tabbed NAV / Capital / Equity sidebar, a MarketPulse summary and the activity feed. The NAV breakdown uses the same formula as the backend firm NAV, on real broker cash, and option premium on its own never moves NAV; only mark-to-market does.',
       bullets: [
         'Day P&L breakup modal: click the P slot in the NavStrip for overnight, intraday and holdings parts',
-        'Monthly statements and an investor portal render each partner\'s slice from the same ledger the operator sees',
+        'Monthly statements are emailed to each partner automatically, once per partner and month, with an admin audit page; a revocable private link shows a partner their own NAV slice',
         'A public Performance page shows firm results to visitors, with the same store totals as the admin views',
         'Frozen snapshot data is always labelled with when it was actually captured',
       ],
@@ -183,9 +187,9 @@
       color: '#5eead4',
       body: 'Ask Claude Code, in plain English, to research a symbol, read history or draft an agent, and the platform turns the conversation into a draft rule you review before saving. It runs in your own Claude Code subscription.',
       bullets: [
-        '26 MCP tools: 18 read, 2 persist (drafts always saved inactive) and 6 gated writes',
-        'Every state-changing call needs an explicit per-call confirm token; nothing executes from a suggestion alone',
-        'History tools read the audited orders, trades, realized P&L, tradebook and ledger tables',
+        `${mcp.total} MCP tools: ${mcp.read} read, ${mcp.persist} persist (agent drafts always land inactive and in paper mode) and ${mcp.gated} gated writes`,
+        'Every gated write (orders and agent state changes) needs an explicit per-call confirm token minted by the operator; nothing executes from a suggestion alone',
+        'History tools read the audited orders, trades, funds, realized P&L, tradebook and ledger tables',
         'Draft agents compile through the same grammar as the form and the Console, so there is no second code path to drift',
       ],
       link: { href: '/admin/mcp', label: 'Open MCP' },
@@ -221,10 +225,10 @@
       title: 'Market Update and Outlook',
       tag: 'GenAI',
       color: '#f472b6',
-      body: 'A daily Market Update and a Market Outlook are written with Gemini from accumulated news headlines. If Gemini is unavailable the system tries a backup Gemini model, then an optional backup provider, and finally publishes a plain deterministic digest, so the page is never blank.',
+      body: 'A daily Market Update and a Market Outlook are written with Gemini from accumulated news headlines. If Gemini is unavailable both retry once on a backup Gemini model. The Market Update then tries an optional backup provider and finally publishes a plain deterministic digest, so it is never blank; the Outlook, which depends on portfolio impact, shows a temporarily-unavailable notice with the days since its last update instead.',
       bullets: [
-        'The backup provider never sees portfolio or account text',
-        'The page reports status, age and which generator produced the text',
+        'The backup provider handles the Market Update only and never sees portfolio or account text',
+        'The Market Update API reports status, age in days and which generator (AI or digest) produced the text',
         'A give-up raises one actionable alert per day, and a quota failure costs at most one Gemini call a day',
       ],
       link: { href: '/market', label: 'Open Market' },
@@ -244,13 +248,14 @@
     },
   ];
 
+  // 'processes' and 'architect' have no registry to derive from, so they stay literal.
   const facts = [
-    { val: '3',    lbl: 'broker adapters' },
-    { val: '5',    lbl: 'execution modes + HALT' },
-    { val: '26',   lbl: 'MCP tools' },
-    { val: '2',    lbl: 'processes: API + broker service' },
-    { val: '0',    lbl: 'chart libraries (hand-rolled SVG)' },
-    { val: '1',    lbl: 'architect, AI-augmented' },
+    { val: String(platformFacts.brokerAdapters.count),   lbl: 'broker adapters' },
+    { val: String(platformFacts.executionModes.count),   lbl: 'execution modes + HALT' },
+    { val: String(mcp.total),                            lbl: 'MCP tools' },
+    { val: '2',                                          lbl: 'processes: API + broker service' },
+    { val: String(platformFacts.chartLibraries.count),   lbl: 'chart libraries (hand-rolled SVG)' },
+    { val: '1',                                          lbl: 'architect, AI-augmented' },
   ];
 </script>
 
