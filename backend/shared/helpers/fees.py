@@ -84,8 +84,15 @@ def compute_order_fees(order: dict) -> float:
     if qty <= 0 or price <= 0:
         return 0.0
 
-    is_option = sym.endswith("CE") or sym.endswith("PE")
-    is_future = sym.endswith("FUT")
+    # Classify via the real symbol parser (a cash equity such as "...CE"/"...PE"
+    # must not be charged F&O fees). Lazy import: shared layer must not pull
+    # backend.api at import time.
+    from backend.api.algo.derivatives import parse_tradingsymbol
+    parsed = parse_tradingsymbol(sym)
+    if not parsed:
+        return 0.0
+    is_option = parsed.get("kind") == "opt"
+    is_future = parsed.get("kind") == "fut"
     if not (is_option or is_future):
         return 0.0
 

@@ -93,3 +93,21 @@ def test_non_fno_returns_zero():
 
 def test_zero_qty_returns_zero():
     assert compute_order_fees(_opt_order("SELL", qty=0)) == 0.0, "Zero qty must return 0.0"
+
+
+def test_cash_equity_ending_ce_pe_fut_is_not_charged_fo_fees():
+    from backend.shared.helpers.fees import compute_order_fees
+    for sym in ("PIRAMALCE", "SOMEPE", "ABCFUT"):
+        assert compute_order_fees({
+            "tradingsymbol": sym, "transaction_type": "BUY",
+            "quantity": 100, "fill_price": 100.0,
+        }) == 0.0
+
+
+def test_real_option_and_future_still_charged():
+    from backend.shared.helpers.fees import compute_order_fees
+    for sym in ("NIFTY26DEC25000CE", "NIFTY26DECFUT"):
+        assert compute_order_fees({
+            "tradingsymbol": sym, "transaction_type": "SELL",
+            "quantity": 75, "fill_price": 100.0,
+        }) > 0
