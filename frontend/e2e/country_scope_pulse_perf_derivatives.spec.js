@@ -43,7 +43,10 @@ test.describe('country scope wave 2 — structure', () => {
     expect(dv).toMatch(/countryForExchange\(it\.e\)/);
   });
   test('Derivatives anchor quote keys derive exchange from the anchor (no NCO borrow)', () => {
-    expect(dv.match(/anchorQuoteKey\(/g)?.length).toBe(2);
+    // The two anchor pushes moved into the shared buildUnderlyingSpotPairs
+    // (resolveUnderlying.js), which keys each anchor on its OWN exchange.
+    expect(dv).toContain('buildUnderlyingSpotPairs(');
+    expect(rd('lib/data/resolveUnderlying.js')).toContain('anchorQuoteKey(');
     expect(dv).not.toMatch(/\$\{exch\}:\$\{_anchor\}/);
     expect(dv).not.toMatch(/\$\{r\?\.exchange \|\| 'MCX'\}:\$\{anchor\}/);
   });

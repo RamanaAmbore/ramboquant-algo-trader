@@ -90,7 +90,7 @@ function sliceDerivedBlock(/** @type {string} */ name) {
 test.describe('SymbolPanel Chain-tab LTP resolution (2026-10-17 fix; re-based onto the shared anchor resolver 2026-12-14)', () => {
   test('imports resolveScopedHeaderChip + decomposeSymbol + findNearestFuture + instrumentsCacheVersion', () => {
     expect(SRC).toMatch(/import\s*\{[^}]*\bresolveScopedHeaderChip\b[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
-    expect(SRC).toMatch(/import\s*\{\s*decomposeSymbol\s*\}\s*from\s*['"]\$lib\/data\/decomposeSymbol\.js['"]/);
+    expect(SRC).toMatch(/import\s*\{[^}]*\bdecomposeSymbol\b[^}]*\}\s*from\s*['"]\$lib\/data\/decomposeSymbol\.js['"]/);
     expect(SRC).toMatch(/import\s*\{\s*findNearestFuture,\s*instrumentsCacheVersion,/);
   });
 

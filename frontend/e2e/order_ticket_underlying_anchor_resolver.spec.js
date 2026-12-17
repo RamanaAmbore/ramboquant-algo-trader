@@ -160,7 +160,7 @@ test.describe('OrderTicket underlying-anchor resolver (2026-12-14 store-derivati
     // GOLD/GOLDM wide-cycle fix) — this test only needs to confirm the
     // two it names are present, not that the import line is byte-exact.
     expect(SRC).toMatch(/import\s*\{[^}]*\bresolveScopedHeaderChip\b[^}]*\}\s*from\s*['"]\$lib\/data\/resolveUnderlying\.js['"]/);
-    expect(SRC).toMatch(/import\s*\{\s*formatSymbol,\s*decomposeSymbol\s*\}\s*from\s*['"]\$lib\/data\/decomposeSymbol['"]/);
+    expect(SRC).toMatch(/import\s*\{[^}]*\bformatSymbol\b[^}]*\bdecomposeSymbol\b[^}]*\}\s*from\s*['"]\$lib\/data\/decomposeSymbol['"]/);
     expect(SRC).toMatch(/import\s*\{\s*isTimestampStale\s*\}\s*from\s*['"]\$lib\/data\/symbolStoreArbitration\.js['"]/);
   });
 

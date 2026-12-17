@@ -134,7 +134,8 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
 
     // Detection pattern: digit-prefixed CE|PE suffix to avoid false-positives
     // on equities like RELIANCE that end in the letters C+E.
-    expect(src).toContain('/\\d(?:CE|PE)$/i');
+    // (now the shared digit-anchored classifier, not an inline regex).
+    expect(src).toContain('isOptionSymbol(symbol)');
   });
 
   // ── 4. Reusable: option path still works for a known option symbol ────────

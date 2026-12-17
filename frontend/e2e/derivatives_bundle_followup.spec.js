@@ -354,7 +354,7 @@ test('SSOT: instruments.js findNearestFuture strict-expiry documentation present
 
 test('SSOT: resolveUnderlying covers MCX_COMMODITIES set (CRUDEOIL present)', () => {
   const src = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/lib/data/resolveUnderlying.js'),
+    path.resolve(process.cwd(), 'src/lib/data/underlyingRoots.js'),
     'utf8'
   );
 

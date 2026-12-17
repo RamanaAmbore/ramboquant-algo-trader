@@ -56,7 +56,8 @@ test.describe('OrderTicket _resolvedExchange — bare-root rescue uses the TRUE 
     // which tests the wrong variable (_underlying, not sym) — must be gone.
     expect(block).not.toMatch(/if\s*\(!_hasContractSuffix\)\s*\{\s*\n\s*const fut = findNearestFuture\(sym\);/);
     // The fix: always extract the leading-letters root from `sym` first.
-    expect(block).toMatch(/const _bareRoot = String\(sym\.match\(\/\^\(\[A-Z\]\+\)\/\)\?\.\[1\]\s*\|\|\s*sym\)/);
+    // (via the shared symbolRoot() extractor — handles & roots like M&M).
+    expect(block).toMatch(/const _bareRoot = symbolRoot\(sym\) \|\| sym;/);
     expect(block).toMatch(/findNearestFuture\(_bareRoot\)/);
   });
 

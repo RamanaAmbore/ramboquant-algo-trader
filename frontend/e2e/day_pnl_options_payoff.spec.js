@@ -127,7 +127,9 @@ for (const vp of VIEWPORTS) {
       await page.locator('[class*="payoff"], .payoff-overlay, .payoff-card').first().waitFor({ state: 'attached', timeout: 25_000 }).catch(() => {});
 
       // Check if OptionsPayoff component mounted (has a DAY P&L row)
-      const dayPnlRowPresent = await page.locator('text=DAY P&L').first().isVisible().catch(() => false);
+      // Scope to the payoff overlay's own chip row — a bare text match also hits the Legs grid's "Day P&L" header.
+      const dayPnlRow = page.locator('.ps-row').filter({ has: page.locator('.ps-k', { hasText: /Day P&L/ }) }).first();
+      const dayPnlRowPresent = await dayPnlRow.isVisible().catch(() => false);
 
       if (!dayPnlRowPresent) {
         // Payoff overlay not visible or not mounted — static checks cover the guard
@@ -139,7 +141,7 @@ for (const vp of VIEWPORTS) {
       }
 
       // DAY P&L row is visible — verify it shows a value (even if ₹0.00 for flat day)
-      const dayPnlValueEl = await page.locator('text=DAY P&L').first().locator('..').locator('[class*="value"], .num, span').last().textContent().catch(() => '');
+      const dayPnlValueEl = await dayPnlRow.locator('.ps-v').first().textContent().catch(() => '');
 
       // Should show some value (₹X or ₹0.00 or — for N/A)
       if (dayPnlValueEl) {

@@ -27,6 +27,20 @@ const TIMEOUT = 20_000;
 
 /** Navigate to the Console tab's AgentCliEditor and wait for it to be ready. */
 async function goConsole(page) {
+  // Deterministic instrument master — the virtual roots (GOLD, CRUDEOIL) are seeded from
+  // the cache, so the assertions must not depend on whichever contracts live data lists today.
+  const iso = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const items = [
+    { s: 'CRUDEOIL27JANFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: iso(40), k: 0 },
+    { s: 'CRUDEOIL27FEBFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: iso(70), k: 0 },
+    { s: 'CRUDEOILM27JANFUT', e: 'MCX', t: 'FUT', ls: 10, ts: 1, u: 'CRUDEOILM', x: iso(40), k: 0 },
+    { s: 'GOLD27FEBFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'GOLD', x: iso(70), k: 0 },
+    { s: 'GOLD27APRFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'GOLD', x: iso(130), k: 0 },
+  ];
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: iso(0), count: items.length, items }),
+  }));
   await loginAsAdmin(page);
   await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
   const textarea = page.locator('textarea.agent-cli-textarea');

@@ -177,7 +177,9 @@ test.describe('Static source checks — SimulatorPanel.svelte (.sim-summary-grid
     await page.goto('/admin/execution', { waitUntil: 'domcontentloaded' }).catch(() => {});
     await page.waitForTimeout(2500);
 
-    const table = page.locator('.sim-summary-grid').first();
+    // The page also renders the Past-simulations table (same class, Fees / Net P&L headers) —
+    // scope to the positions/holdings summary, the one with the Day P&L column.
+    const table = page.locator('.sim-summary-grid').filter({ hasText: 'Day P&L' }).first();
     const visible = await table.isVisible({ timeout: 5000 }).catch(() => false);
     if (!visible) {
       test.info().annotations.push({ type: 'skip', description: 'no simulator summary rendered (sim not seeded)' });

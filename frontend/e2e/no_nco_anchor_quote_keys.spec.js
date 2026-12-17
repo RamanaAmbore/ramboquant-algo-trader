@@ -14,7 +14,9 @@ import { loginAsAdmin } from './fixtures/auth.js';
 test('source: anchor quote keys are never built from a borrowed exchange', () => {
   const ps = fs.readFileSync('src/lib/PositionStrip.svelte', 'utf8');
   expect(ps).not.toMatch(/`\$\{resolved\.exchange\}:\$\{anchor\}`/);
-  expect(ps).toContain('anchorQuoteKey(');
+  // Anchor keys come from the shared builder, which uses anchorQuoteKey().
+  expect(ps).toContain('buildUnderlyingSpotPairs(');
+  expect(fs.readFileSync('src/lib/data/resolveUnderlying.js', 'utf8')).toContain('anchorQuoteKey(');
   const pl = fs.readFileSync('src/lib/data/pulseLoad.js', 'utf8');
   expect(pl).not.toMatch(/`\$\{info\.exchange\}:\$\{realAnchor\}`/);
 });

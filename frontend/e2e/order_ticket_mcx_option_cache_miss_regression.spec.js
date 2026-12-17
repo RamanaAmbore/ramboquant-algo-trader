@@ -107,7 +107,7 @@ test.describe('OrderTicket — MCX option instruments-cache-miss exchange resolu
     // Must resolve via a root extraction + findNearestFuture, not just
     // repeat the bare-root `findNearestFuture(sym)` call (which only
     // works when `sym` itself IS the bare root, not a suffixed contract).
-    expect(block).toContain("sym.match(/^([A-Z]+)/)");
+    expect(block).toContain('symbolRoot(sym)');
   });
 
   // 2026-12-11 amendment: for a DATED contract, a caller-supplied `exchange`

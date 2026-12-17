@@ -89,6 +89,13 @@ async function _waitForDistinctColors(page, timeoutMs) {
 
 test.describe('Account marker — left-edge stripe', () => {
   test.beforeEach(async ({ page }) => {
+    // Deterministic rank map (GET /api/admin/brokers/order feeds acctColor's
+    // rank list) — without it the colours fall back to the djb2 hash, which
+    // collides for the real 5-account set and made this spec data-dependent.
+    await page.route('**/api/admin/brokers/order', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ ZG0790: 10, ZJ6294: 20, DH3747: 100, GR87DF: 200, DH6847: 999 }),
+    }));
     await loginAsAdmin(page);
   });
 
