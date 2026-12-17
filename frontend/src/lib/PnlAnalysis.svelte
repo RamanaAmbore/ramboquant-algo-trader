@@ -521,7 +521,7 @@
       ]} />
   </div>
   {#if loading}<span class="filter-spinner">Loading…</span>{/if}
-  <button class="algo-btn algo-btn-dim csv-btn"
+  <button class="pa-btn pa-btn-dim csv-btn"
           title="Backfill historical P&L from a Kite Console CSV export"
           onclick={() => csvOpen = true}>
     ↑ Backfill CSV
@@ -858,10 +858,10 @@
     </div>
 
     <div class="upload-actions">
-      <button class="algo-btn" onclick={uploadCsv} disabled={csvLoading}>
+      <button class="pa-btn" onclick={uploadCsv} disabled={csvLoading}>
         {csvLoading ? 'Uploading…' : 'Upload'}
       </button>
-      <button class="algo-btn algo-btn-dim" onclick={() => csvOpen = false}>Close</button>
+      <button class="pa-btn pa-btn-dim" onclick={() => csvOpen = false}>Close</button>
     </div>
 
     {#if csvError}
@@ -1244,7 +1244,7 @@
     color: var(--algo-sky);
   }
 
-  .algo-btn {
+  .pa-btn {
     font-size: var(--fs-md);
     font-family: var(--font-numeric);
     font-weight: 700;
@@ -1258,9 +1258,9 @@
     cursor: pointer;
     transition: background 0.12s;
   }
-  .algo-btn:hover:not(:disabled) { background: var(--algo-amber-bg); }
-  .algo-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .algo-btn-dim {
+  .pa-btn:hover:not(:disabled) { background: var(--algo-amber-bg); }
+  .pa-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .pa-btn-dim {
     /* A3 (2026-09 audit) — stale rgba(200,216,240,α); alpha preserved. */
     border-color: color-mix(in srgb, var(--algo-slate) 20%, transparent);
     background: color-mix(in srgb, var(--algo-slate) 5%, transparent);
