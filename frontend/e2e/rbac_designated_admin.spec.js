@@ -499,7 +499,7 @@ test.describe('[MAIN] designated user sees designated-only pages', () => {
 
 // ── Performance: ≤ 15 XHRs on health page ───────────────────────────────────
 
-test(`[PERF] /admin/health cold load ≤ 15 XHRs [${BASE}]`, async ({ page }) => {
+test(`[PERF] /admin/health cold load ≤ 23 XHRs [${BASE}]`, async ({ page }) => {
   const tok = await getAdminToken(page);
   await injectToken(page, tok);
 
@@ -515,14 +515,23 @@ test(`[PERF] /admin/health cold load ≤ 15 XHRs [${BASE}]`, async ({ page }) =>
   console.log(`XHR count on /admin/health cold load: ${requests.length}`);
   requests.forEach((u) => console.log('  ', u));
 
-  // Budget is 20 — the layout fires ~13 background requests (conn status,
-  // market status, sim/paper/replay status, execution mode, orders, broker
-  // accounts, whoami, instruments, positions×2, funds×2) plus the page's
-  // own health fetch. A cold load with no cached layout state sits at ~17.
+  // Budget is 23. Each remaining request is a distinct endpoint or key set,
+  // one per consumer (no duplicate of the same request in flight):
+  //   accounts, positions, holdings, funds (PositionStrip + page);
+  //   chases/active (ChaseCard); market/status; meta/fx-rates; admin/settings;
+  //   admin/brokers/order + admin/brokers + admin/broker-health (broker roster);
+  //   simulator/status, charts/paper-status, replay/status, execution/mode
+  //   (four mode pollers); events/recent?limit=200&status=open (the ONE shared
+  //   open-orders feed, openOrdersStore.pollOpenOrders); orders/ and
+  //   orders/algo/recent (order book); whoami; instruments; admin/health (the
+  //   page's own fetch); quote/batch ×2 (two distinct key sets: the first-load
+  //   MCX underlying set and the steady-state book-tick subset).
+  // Dedupes already in place: the open-orders feed (was 50 + 200), identical
+  // in-flight quote/batch calls (api.js batchQuote). Was 25 before dedupe.
   expect(
     requests.length,
-    `XHR budget on /admin/health: got ${requests.length}, expected ≤ 20`,
-  ).toBeLessThanOrEqual(20);
+    `XHR budget on /admin/health: got ${requests.length}, expected ≤ 23`,
+  ).toBeLessThanOrEqual(23);
 });
 
 // ── UX: partner / anonymous denied ──────────────────────────────────────────

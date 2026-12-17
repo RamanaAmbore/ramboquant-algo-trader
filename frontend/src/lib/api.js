@@ -956,8 +956,23 @@ export const renameWatchlistItem  = (wlId, itemId, alias) =>
   _patch(`/watchlist/${wlId}/items/${itemId}`, { alias }, { auth: true });
 export const fetchWatchlistQuotes = (id)    => _get(`/watchlist/${id}/quotes`, { auth: true });
 export const fetchMovers          = ()      => _get('/watchlist/movers', { auth: true });
-/** POST /api/quote/batch — fetch LTP/bid/ask/day-change for arbitrary keys. */
-export const batchQuote           = (keys)  => _post('/quote/batch', { keys }, { auth: _hasToken() });
+/** In-flight batch-quote requests keyed by their sorted key set. Two consumers
+ *  that ask for the same keys while the first request is still out (e.g.
+ *  PositionStrip's cold-start underlying-spot load fired from three effects)
+ *  share one POST and one response, instead of each hitting /quote/batch. */
+const _batchQuoteInflight = new Map();
+
+/** POST /api/quote/batch — fetch LTP/bid/ask/day-change for arbitrary keys.
+ *  Concurrent calls with an identical key set share one in-flight request. */
+export const batchQuote = (keys) => {
+  const sig = [...keys].sort().join(',');
+  const pending = _batchQuoteInflight.get(sig);
+  if (pending) return pending;
+  const req = _post('/quote/batch', { keys }, { auth: _hasToken() })
+    .finally(() => _batchQuoteInflight.delete(sig));
+  _batchQuoteInflight.set(sig, req);
+  return req;
+};
 
 /** POST /api/quotes/sparkline
  *  symbols: [{tradingsymbol, exchange}, …]
