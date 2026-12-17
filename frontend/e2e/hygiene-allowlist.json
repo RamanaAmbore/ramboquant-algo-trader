@@ -28,7 +28,6 @@
     "demo_dhan_dropdown.spec.js",
     "detailed_check.spec.js",
     "fs_btn_pinned.spec.js",
-    "image_perf.spec.js",
     "impersonation.spec.js",
     "lab_chat_panel.spec.js",
     "modal_shell_tour_canary.spec.js",
