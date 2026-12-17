@@ -36,6 +36,44 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
+import { mockEmptyBooks } from './fixtures/watchlistMock.js';
+
+/** Admin identity for /api/auth/whoami (the caps the admin role holds in rbac.js). */
+const ADMIN_WHOAMI = {
+  username: 'rambo', role: 'admin', display_name: 'Test Operator',
+  caps: ['view_aggregate', 'view_all_books', 'view_settings_readonly', 'view_audit',
+    'view_brokers', 'view_pulse', 'view_charts', 'view_market_summary', 'view_strategies',
+    'manage_brokers', 'test_broker_connection', 'run_simulator', 'export_reports',
+    'view_nav', 'trigger_nav_compute'],
+};
+
+/**
+ * Mock the /pulse shell: whoami as admin, market open, live ticks blocked, the
+ * books empty, and any other /api answered with an empty object. Nothing
+ * reaches the dev backend.
+ */
+async function mockPulseShell(page) {
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.route('**/api/auth/whoami', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ADMIN_WHOAMI) }));
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+  await mockEmptyBooks(page);
+  // One healthy account so the navbar broker-chip (and its popup) always renders.
+  await page.route('**/api/admin/broker-health', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      accounts: [{ account: 'ZG0790', broker: 'kite', state: 'green', reason: '', last_good_at: null, last_check_at: null }],
+      ticker_idle: false, ticker_idle_reason: '',
+    }),
+  }));
+  await page.route('**/api/admin/brokers', (r) => r.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify([{ account: 'ZG0790', loaded: true }]),
+  }));
+}
 
 const TIMEOUT = 30000;
 // canonical-modal-header padding: 0.35rem 0.85rem
@@ -72,23 +110,24 @@ const TOLERANCE_PX = 3;
 test.describe('NavStrip breakdown close-button gap — all four slots (2026-10-31)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: TIMEOUT }).catch(() => {});
-    await page.waitForTimeout(2000);
+    await mockPulseShell(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
+    await expect(page.locator('.ps-strip')).toBeVisible({ timeout: 15000 });
   });
 
   async function measureSlot(page, slotClass) {
     const value = page.locator(`.ps-strip ${slotClass}`)
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]').first();
-    const visible = await value.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!visible) return null;
+    await expect(value).toBeVisible({ timeout: 15000 });
     await value.click();
     const panel = page.locator('.ps-breakdown-panel');
     await expect(panel).toBeVisible({ timeout: 5000 });
     const panelBox = await panel.boundingBox();
     const closeBox = await panel.locator('.ps-bd-close').boundingBox();
     await page.keyboard.press('Escape');
-    await expect(panel).not.toBeVisible({ timeout: 3000 }).catch(() => {});
-    if (!panelBox || !closeBox) return null;
+    await expect(panel).not.toBeVisible({ timeout: 3000 });
+    expect(panelBox, `${slotClass} breakdown panel box`).toBeTruthy();
+    expect(closeBox, `${slotClass} breakdown close box`).toBeTruthy();
     return {
       rightGap: (panelBox.x + panelBox.width) - (closeBox.x + closeBox.width),
       topGap: closeBox.y - panelBox.y,
@@ -98,11 +137,7 @@ test.describe('NavStrip breakdown close-button gap — all four slots (2026-10-3
   test('P/M/H slots all share the same close-button gap', async ({ page }) => {
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     const results = {};
     // 2026-12: C pill removed (folded into M's 3rd value) — only P/M/H remain.
@@ -110,11 +145,8 @@ test.describe('NavStrip breakdown close-button gap — all four slots (2026-10-3
       results[slot] = await measureSlot(page, cls);
     }
 
-    const measured = Object.entries(results).filter(([, v]) => v !== null);
-    if (measured.length < 2) {
-      test.info().annotations.push({ type: 'skip', description: 'Fewer than 2 slots measurable' });
-      return;
-    }
+    const measured = Object.entries(results);
+    expect(measured.length).toBe(3);
 
     const [, first] = measured[0];
     for (const [slot, gaps] of measured) {
@@ -130,27 +162,21 @@ test.describe('NavStrip breakdown close-button gap — all four slots (2026-10-3
 test.describe('NavStrip breakdown close-button gap regression', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: TIMEOUT }).catch(() => {});
-    await page.waitForTimeout(2000); // Allow NavStrip data to populate
+    await mockPulseShell(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
+    await expect(page.locator('.ps-strip')).toBeVisible({ timeout: 15000 });
   });
 
   test('desktop: breakdown panel opens on P pill click', async ({ page }) => {
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     // Click the first P value (not the label, which opens InfoHint)
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
-    const pVisible = await pValue.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!pVisible) {
-      test.skip();
-    }
+    await expect(pValue).toBeVisible({ timeout: 15000 });
 
     await pValue.click();
     const panel = page.locator('.ps-breakdown-panel');
@@ -160,21 +186,13 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
   test('desktop: close button distance from panel right edge matches canonical padding', async ({ page }) => {
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     // Open P breakdown
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
-    const pVisible = await pValue.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!pVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'P-slot value not visible' });
-      return;
-    }
+    await expect(pValue).toBeVisible({ timeout: 15000 });
 
     await pValue.click();
     const panel = page.locator('.ps-breakdown-panel');
@@ -198,24 +216,19 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
     expect(distanceFromRight).toBeLessThanOrEqual(EXPECTED_RIGHT_PADDING_PX + TOLERANCE_PX);
   });
 
-  test('desktop: close button position matches BrokerHealthBadge consistency check', async ({ page }) => {
+  test('desktop: close button position matches BrokerHealthBadge consistency check', async ({ page }, testInfo) => {
+    // The navbar broker-chip that opens BrokerHealthBadge is hidden at phone
+    // widths (it lives in the hamburger drawer), so this comparison is desktop-only.
+    test.skip(testInfo.project.name === 'mobile-portrait', 'broker-chip is desktop-only navbar chrome');
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     // Open P breakdown
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
-    const pVisible = await pValue.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!pVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'P-slot value not visible' });
-      return;
-    }
+    await expect(pValue).toBeVisible({ timeout: 15000 });
 
     await pValue.click();
     const psPanel = page.locator('.ps-breakdown-panel');
@@ -228,12 +241,7 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
 
     // Now open BrokerHealthBadge modal for comparison
     const chip = page.locator('.broker-chip').first();
-    const chipVisible = await chip.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!chipVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'Broker chip not visible, skipping consistency check' });
-      return;
-    }
-
+    await expect(chip).toBeVisible({ timeout: 15000 });
     await chip.click();
     const bhModal = page.locator('.bh-modal');
     await expect(bhModal).toBeVisible({ timeout: 5000 });
@@ -263,21 +271,13 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
     // after scrolling the body internally.
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     // Open P breakdown (has multiple account rows if available)
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
-    const pVisible = await pValue.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!pVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'P-slot value not visible' });
-      return;
-    }
+    await expect(pValue).toBeVisible({ timeout: 15000 });
 
     await pValue.click();
     const panel = page.locator('.ps-breakdown-panel');
@@ -289,13 +289,18 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
 
     // Try to scroll the body (if there's scrollable content)
     const body = panel.locator('.ps-bd-body');
-    const bodyScrollHeight = await body.evaluate(el => el.scrollHeight);
-    const bodyClientHeight = await body.evaluate(el => el.clientHeight);
 
-    if (bodyScrollHeight > bodyClientHeight) {
-      // Content is scrollable; scroll it
+    // Force scrollable content so the structural check always runs: a spacer
+    // taller than the body makes the body scroll while the header stays put.
+    await body.evaluate((el) => {
+      const spacer = document.createElement('div');
+      spacer.style.height = '800px';
+      el.appendChild(spacer);
+    });
+    expect(await body.evaluate((el) => el.scrollHeight)).toBeGreaterThan(await body.evaluate((el) => el.clientHeight));
+    {
       await body.evaluate(el => el.scrollTop = el.scrollHeight);
-      await page.waitForTimeout(100);
+      await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
       // Re-measure the header
       const headerBoxAfter = await header.boundingBox();
@@ -314,8 +319,6 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
 
       expect(closeBtnBoxAfter.x).toBe(closeBtnBoxBefore.x);
       expect(closeBtnBoxAfter.y).toBe(closeBtnBoxBefore.y);
-    } else {
-      test.info().annotations.push({ type: 'skip', description: 'Content not tall enough to scroll in this environment' });
     }
   });
 
@@ -323,21 +326,13 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
     // Mobile viewport should also maintain the close button at the canonical distance
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     // Open P breakdown
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
-    const pVisible = await pValue.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!pVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'P-slot value not visible' });
-      return;
-    }
+    await expect(pValue).toBeVisible({ timeout: 15000 });
 
     await pValue.click();
     const panel = page.locator('.ps-breakdown-panel');
@@ -364,20 +359,12 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
     // Bonus check: ESC works on mobile too
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
-    const pVisible = await pValue.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!pVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'P-slot value not visible' });
-      return;
-    }
+    await expect(pValue).toBeVisible({ timeout: 15000 });
 
     await pValue.click();
     const panel = page.locator('.ps-breakdown-panel');
@@ -391,20 +378,12 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
   test('mobile-portrait: close button X click closes the breakdown', async ({ page }) => {
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
-    const pVisible = await pValue.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!pVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'P-slot value not visible' });
-      return;
-    }
+    await expect(pValue).toBeVisible({ timeout: 15000 });
 
     await pValue.click();
     const panel = page.locator('.ps-breakdown-panel');
