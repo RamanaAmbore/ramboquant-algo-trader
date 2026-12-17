@@ -12,6 +12,7 @@
 -->
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import Switch from '$lib/Switch.svelte';
   import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
   import { marketAwareInterval } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
@@ -229,7 +230,7 @@
             <td class="algo-table-num">{_fmtInr(r.unrealised_pnl)}</td>
             <td><input bind:value={editForm.capacity_cap_inr} type="number" class="field-input field-input-sm field-input-num" /></td>
             <td><input bind:value={editForm.target_volatility} type="number" step="0.01" class="field-input field-input-sm field-input-num" /></td>
-            <td><input type="checkbox" bind:checked={editForm.is_active} /></td>
+            <td><Switch bind:checked={editForm.is_active} ariaLabel="Strategy active" /></td>
             <td class="td-actions">
               <button class="btn-primary btn-sm" onclick={saveEdit}>Save</button>
               <button class="btn-secondary btn-sm" onclick={cancelEdit}>Cancel</button>

@@ -23,6 +23,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import exchangeRegistry from '$lib/generated/exchanges.json';
 
+  import Switch from '$lib/Switch.svelte';
   // Pinned-watchlist symbols feed the orders.default_symbol dropdown
   // (operator request: "When you update in settings it should show the
   // drop down from pinned symbols"). Loaded lazily on mount; falls back
@@ -824,7 +825,7 @@
                     class:text-red-400={!!p.regression_error}>
                   {_shortDate(p.regression_at)}{p.regression_error ? ' ⚠' : ''}
                 </td>
-                <td class="p-1"><input type="checkbox" bind:checked={p.is_active} /></td>
+                <td class="p-1"><Switch bind:checked={p.is_active} ariaLabel="Proxy active" /></td>
                 <td class="p-1 flex gap-1">
                   <button class="btn-primary text-[length:var(--fs-sm)] py-0.5 px-2"
                           disabled={!!computingProxy[p.id]}

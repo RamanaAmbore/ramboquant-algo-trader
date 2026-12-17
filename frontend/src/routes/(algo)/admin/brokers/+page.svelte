@@ -19,6 +19,7 @@
   //     pipeline works end-to-end.
 
   import { onDestroy } from 'svelte';
+  import Switch from '$lib/Switch.svelte';
   import { visibleInterval } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { accountDisplayOrder } from '$lib/data/accountSort.js';
@@ -858,11 +859,8 @@
                bind:value={form.notes} />
       </div>
       <div class="bf-field bf-field-toggle">
-        <label class="field-label" for="bf-active">Status</label>
-        <label class="bf-toggle">
-          <input id="bf-active" type="checkbox" bind:checked={form.is_active} />
-          <span>active</span>
-        </label>
+        <span class="field-label">Status</span>
+        <Switch bind:checked={form.is_active} label="active" />
       </div>
       <div class="bf-field bf-field-toggle">
         <span class="field-label">Historical data</span>
@@ -1228,14 +1226,6 @@
     flex-direction: row;
     align-items: flex-end;
     gap: 0.5rem;
-  }
-  .bf-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    font-size: var(--fs-sm);
-    font-family: monospace;
-    color: var(--algo-slate);
   }
   .bf-hint {
     color: var(--algo-muted);

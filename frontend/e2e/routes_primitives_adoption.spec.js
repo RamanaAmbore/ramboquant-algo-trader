@@ -40,6 +40,17 @@ for (const width of [375, 1400]) {
       expect(await noOverflow(page)).toBeLessThanOrEqual(0);
     });
 
+    test('admin tokens: the create form uses the shared Switch (role=switch) for Active', async ({ page }) => {
+      await open(page, width, '/admin/tokens', { auth: true, routes: [['**/api/admin/grammar/tokens*', 200, []]] });
+      await page.getByRole('button', { name: '+ New token' }).click();
+      const sw = page.getByRole('switch', { name: 'Active' });
+      await expect(sw).toHaveCount(1);
+      await expect(sw).toBeChecked();
+      await sw.evaluate((el) => el.click());
+      await expect(sw).not.toBeChecked();
+      expect(await noOverflow(page)).toBeLessThanOrEqual(0);
+    });
+
     test('strategies: P&L cells use the global .pos/.neg colours', async ({ page }) => {
       await open(page, width, '/strategies', {
         auth: true,
