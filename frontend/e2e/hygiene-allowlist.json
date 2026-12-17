@@ -61,7 +61,6 @@
     "pulse_show_filter_verify.spec.js",
     "pulse_sparkline_render.spec.js",
     "pulse_unified_add_verify.spec.js",
-    "rbac_designated_admin.spec.js",
     "recent_fixes_verify.spec.js",
     "refresh_and_nav_changes.spec.js",
     "research_economic_snapshot_verify.spec.js",

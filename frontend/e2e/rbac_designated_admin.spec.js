@@ -46,11 +46,13 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'node:url';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname  = path.dirname(__filename);
 
-const BASE   = process.env.PLAYWRIGHT_BASE_URL      || 'https://dev.ramboq.com';
+const BASE   = process.env.PLAYWRIGHT_BASE_URL      || 'http://localhost:5174';
 const _PASS  = process.env.PLAYWRIGHT_PASS           || 'admin1234';
 // Designated user credentials — required for designated-only tests.
 // Set PLAYWRIGHT_DESIGNATED_USER + PLAYWRIGHT_DESIGNATED_PASS in CI secrets.
@@ -75,7 +77,7 @@ const ADMIN_ACCESSIBLE_PAGES = [
 const DESIGNATED_ONLY_PAGES = [
   { path: '/admin/settings',   title: 'Settings',   cap: 'manage_settings'        },
   { path: '/admin',            title: 'Users',       cap: 'manage_users'           },
-  { path: '/admin/statements', title: 'Statements', cap: 'manage_investor_tokens' },
+  { path: '/admin/statements', title: 'Monthly statements', cap: 'manage_investor_tokens' },
 ];
 
 // Every admin page that renders an "Access denied" EmptyState at top-level.
@@ -103,6 +105,75 @@ const ACCESS_LOCKED_PAGES = [
   ...ACCESS_LOCKED_PAGES_ADMIN_OK,
   ...ACCESS_LOCKED_PAGES_DESIGNATED_ONLY,
 ];
+
+// ── Mocked identity + shell ─────────────────────────────────────────────────
+//
+// Every RBAC assertion is about what the client renders for a given role, so
+// the identity is mocked (whoami), not read from the dev backend. Admin holds
+// the admin cap set; designated holds every cap (rbac.js lists 'designated' on
+// each one). Market status is pinned open and live ticks are blocked, and any
+// other /api answers with an empty object, so no page depends on live data.
+
+const ADMIN_CAPS = [
+  'view_aggregate', 'view_all_books', 'view_settings_readonly', 'view_audit',
+  'view_brokers', 'view_pulse', 'view_charts', 'view_market_summary', 'view_strategies',
+  'manage_brokers', 'test_broker_connection', 'run_simulator', 'export_reports',
+  'view_nav', 'trigger_nav_compute',
+];
+const DESIGNATED_CAPS = [
+  'view_aggregate', 'view_all_books', 'view_derivatives', 'view_strategies_catalog',
+  'view_agents_catalog', 'view_settings_readonly', 'view_audit', 'view_users', 'view_brokers',
+  'view_research', 'use_research_chat', 'view_pulse', 'view_charts', 'view_market_summary',
+  'place_order', 'modify_order', 'cancel_order', 'view_strategies', 'manage_own_strategies',
+  'reassign_strategies', 'manage_own_agents', 'disable_any_agent', 'manage_grammar_tokens',
+  'adjust_risk_floors', 'manage_settings', 'view_hedge_proxies', 'manage_hedge_proxies',
+  'manage_brokers', 'test_broker_connection', 'manage_users', 'approve_users', 'manage_admins',
+  'impersonate', 'manage_investor_tokens', 'run_simulator', 'run_replay',
+  'manage_research_threads', 'mint_mcp_token', 'export_reports', 'view_nav',
+  'trigger_nav_compute', 'use_mcp_tools',
+];
+const WHOAMI = {
+  admin: { username: 'rambo', role: 'admin', display_name: 'Test Operator', caps: ADMIN_CAPS },
+  designated: { username: 'ambore', role: 'designated', display_name: 'Test Designated', caps: DESIGNATED_CAPS },
+};
+
+/** Page titles the admin-accessible pages render in .page-title-chip. */
+const PAGE_TITLE = { brokers: 'Brokers', audit: 'Audit', history: 'History', health: 'Health' };
+
+/**
+ * Install the deterministic shell. `whoamiRole` picks the identity answered
+ * by /api/auth/whoami; the optional `whoamiGate` promise holds that response
+ * until released, so a test can observe the page while /whoami is in flight.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ whoamiRole?: 'admin'|'designated', whoamiGate?: Promise<void> | null }} [opts]
+ */
+async function mockShell(page, { whoamiRole = 'admin', whoamiGate = null } = {}) {
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.route('**/api/auth/whoami', async (route) => {
+    if (whoamiGate) await whoamiGate;
+    await route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify(WHOAMI[whoamiRole]),
+    });
+  });
+}
+
+/** A one-shot gate: `held` resolves when released through `release()`. */
+function gate() {
+  /** @type {() => void} */
+  let release = () => {};
+  const held = new Promise((res) => { release = res; });
+  return { held, release };
+}
+
+/** Two animation frames: enough for Svelte to flush a state change to the DOM. */
+function settleFrames(page) {
+  return page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res(null)))));
+}
+
+const LOCK = (page) => page.locator('.es-rich').filter({ hasText: /access denied/i });
 
 // ── Auth helpers ────────────────────────────────────────────────────────────
 
@@ -200,25 +271,21 @@ for (const slug of ACCESS_LOCKED_PAGES) {
     const tok = await getAdminToken(page);
     await injectToken(page, tok);
 
-    // Intercept /whoami and delay it 1500ms to widen the boot window.
-    // Without this delay the race might not reproduce on a fast network.
-    await page.route('**/api/auth/whoami', async (route) => {
-      await new Promise((res) => setTimeout(res, 1500));
-      await route.continue();
-    });
+    // Hold /whoami open: the page is observed while identity is still in flight.
+    const whoami = gate();
+    await mockShell(page, { whoamiGate: whoami.held });
+    const inFlight = page.waitForRequest((r) => r.url().includes('/api/auth/whoami'));
 
-    const url = `${BASE}/admin/${slug}`;
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${BASE}/admin/${slug}`, { waitUntil: 'domcontentloaded' });
+    await inFlight;
+    // The layout is mounted (its nav is attached) and whoami has not resolved.
+    await expect(page.locator('.algo-nav-btn').first()).toBeAttached({ timeout: 20_000 });
 
-    // Wait 500ms — long enough for the page to mount + render its initial
-    // branch, but short enough that /whoami is still in flight.
-    await page.waitForTimeout(500);
-
-    const earlyLockCount = await page.locator('.es-rich')
-      .filter({ hasText: /access denied/i }).count();
+    const earlyLockCount = await LOCK(page).count();
     await page.screenshot({
       path: `test-results/rbac-slow-whoami-${slug}-early.png`,
     });
+    whoami.release();
     expect(
       earlyLockCount,
       `/admin/${slug}: access-denied EmptyState must NOT show while /whoami is in flight. Found ${earlyLockCount}.`,
@@ -234,16 +301,19 @@ for (const slug of ACCESS_LOCKED_PAGES_ADMIN_OK) {
   test(`[REGRESSION] /admin/${slug} renders after slow /whoami resolves [${BASE}]`, async ({ page }) => {
     const tok = await getAdminToken(page);
     await injectToken(page, tok);
-    await page.route('**/api/auth/whoami', async (route) => {
-      await new Promise((res) => setTimeout(res, 1500));
-      await route.continue();
-    });
+    const whoami = gate();
+    await mockShell(page, { whoamiGate: whoami.held });
+    const inFlight = page.waitForRequest((r) => r.url().includes('/api/auth/whoami'));
+    const resolved = page.waitForResponse((r) => r.url().includes('/api/auth/whoami'));
 
     await page.goto(`${BASE}/admin/${slug}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(2000);
-    const finalLockCount = await page.locator('.es-rich')
-      .filter({ hasText: /access denied/i }).count();
+    await inFlight;
+    whoami.release();
+    await resolved;
+    // Let the caps-ready state flush into the DOM before reading the page.
+    await settleFrames(page);
+    await expect(page.locator('.page-title-chip').first()).toContainText(PAGE_TITLE[slug]);
+    const finalLockCount = await LOCK(page).count();
     await page.screenshot({
       path: `test-results/rbac-slow-whoami-${slug}-final.png`,
     });
@@ -263,16 +333,16 @@ test.describe('[REGRESSION] slow-/whoami on mobile viewport', () => {
     test(`mobile: no access-denied flash on /admin/${slug} [${BASE}]`, async ({ page }) => {
       const tok = await getAdminToken(page);
       await injectToken(page, tok);
-      await page.route('**/api/auth/whoami', async (route) => {
-        await new Promise((res) => setTimeout(res, 1500));
-        await route.continue();
-      });
+      const whoami = gate();
+      await mockShell(page, { whoamiGate: whoami.held });
+      const inFlight = page.waitForRequest((r) => r.url().includes('/api/auth/whoami'));
 
       await page.goto(`${BASE}/admin/${slug}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(500);
+      await inFlight;
+      await expect(page.locator('.algo-nav-btn').first()).toBeAttached({ timeout: 20_000 });
 
-      const earlyLockCount = await page.locator('.es-rich')
-        .filter({ hasText: /access denied/i }).count();
+      const earlyLockCount = await LOCK(page).count();
+      whoami.release();
       expect(
         earlyLockCount,
         `mobile /admin/${slug}: access-denied EmptyState must NOT show while /whoami is in flight.`,
@@ -430,9 +500,9 @@ test(`[REGRESSION] every admin page with access-denied lock has bridge+guard`, a
 test(`[REUSABLE] admin pages use canonical page-header + algo-card structure [${BASE}]`, async ({ page }) => {
   const tok = await getAdminToken(page);
   await injectToken(page, tok);
+  await mockShell(page);
   await page.goto(`${BASE}/admin/health`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.page-title-chip, .es-rich', { timeout: 12000 }).catch(() => {});
-  await page.waitForTimeout(2000);
+  await expect(page.locator('.page-title-chip').first()).toBeVisible({ timeout: 20_000 });
 
   await expect(page.locator('.page-header')).toBeVisible();
   await expect(page.locator('.page-header .page-title-chip').first()).toContainText('Health');
@@ -445,13 +515,12 @@ for (const cfg of ADMIN_ACCESSIBLE_PAGES) {
   test(`[MAIN] admin user sees ${cfg.path} without access-denied [${BASE}]`, async ({ page }) => {
     const tok = await getAdminToken(page);
     await injectToken(page, tok);
+    await mockShell(page, { whoamiRole: 'admin' });
     await page.goto(`${BASE}${cfg.path}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.page-title-chip, .es-rich, .algo-card', {
-      timeout: 12000,
-    }).catch(() => {});
-    await page.waitForTimeout(2000);
+    // The page is settled once its title chip renders (caps resolved).
+    await expect(page.locator('.page-title-chip').first()).toBeVisible({ timeout: 20_000 });
 
-    const lockCount  = await page.locator('.es-rich').filter({ hasText: /access denied/i }).count();
+    const lockCount  = await LOCK(page).count();
     const titleCount = await page.locator('.page-title-chip').count();
 
     await page.screenshot({
@@ -470,19 +539,18 @@ for (const cfg of ADMIN_ACCESSIBLE_PAGES) {
 // ── Main: designated-only pages ─────────────────────────────────────────────
 
 test.describe('[MAIN] designated user sees designated-only pages', () => {
-  test.skip(!HAS_DESIGNATED, 'PLAYWRIGHT_DESIGNATED_PASS not set');
-
+  // The identity is mocked (whoami returns the designated role), so these run
+  // without the designated password: the cached admin token only authenticates
+  // the request, and the role the page sees is the mocked one.
   for (const cfg of DESIGNATED_ONLY_PAGES) {
     test(`designated user sees ${cfg.path} without access-denied [${BASE}]`, async ({ page }) => {
-      const tok = await getDesignatedToken(page);
+      const tok = await getAdminToken(page);
       await injectToken(page, tok);
+      await mockShell(page, { whoamiRole: 'designated' });
       await page.goto(`${BASE}${cfg.path}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.page-title-chip, .es-rich, .algo-card', {
-        timeout: 12000,
-      }).catch(() => {});
-      await page.waitForTimeout(2000);
+      await expect(page.locator('.page-title-chip').first()).toBeVisible({ timeout: 20_000 });
 
-      const lockCount = await page.locator('.es-rich').filter({ hasText: /access denied/i }).count();
+      const lockCount = await LOCK(page).count();
 
       await page.screenshot({
         path: `test-results/rbac-designated-${cfg.title.toLowerCase()}.png`,
@@ -503,6 +571,7 @@ test(`[PERF] /admin/health cold load ≤ 23 XHRs [${BASE}]`, async ({ page }) =>
   const tok = await getAdminToken(page);
   await injectToken(page, tok);
 
+  await mockShell(page, { whoamiRole: 'admin' });
   const requests = /** @type {string[]} */ ([]);
   page.on('request', (req) => {
     if (req.resourceType() === 'xhr' || req.resourceType() === 'fetch') {
@@ -510,7 +579,17 @@ test(`[PERF] /admin/health cold load ≤ 23 XHRs [${BASE}]`, async ({ page }) =>
     }
   });
 
-  await page.goto(`${BASE}/admin/health`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/admin/health`, { waitUntil: 'domcontentloaded' });
+  // The page never goes network-idle (polling), so settle on the rendered page
+  // and then on a request count that has stopped changing across samples.
+  await expect(page.locator('.page-title-chip').first()).toBeVisible({ timeout: 20_000 });
+  let previous = -1;
+  await expect.poll(() => {
+    const now = requests.length;
+    const stable = now === previous;
+    previous = now;
+    return stable;
+  }, { intervals: [500, 500, 500, 500, 500, 500], timeout: 20_000 }).toBe(true);
 
   console.log(`XHR count on /admin/health cold load: ${requests.length}`);
   requests.forEach((u) => console.log('  ', u));
@@ -537,13 +616,20 @@ test(`[PERF] /admin/health cold load ≤ 23 XHRs [${BASE}]`, async ({ page }) =>
 // ── UX: partner / anonymous denied ──────────────────────────────────────────
 
 test(`[UX] anonymous user cannot access /admin/brokers [${BASE}]`, async ({ page }) => {
-  // No token — anonymous session.
-  await page.goto(`${BASE}/admin/brokers`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(2000);
+  // No token — anonymous session. Identity is mocked as anonymous (no role).
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.goto(`${BASE}/admin/brokers`, { waitUntil: 'domcontentloaded' });
+  // Settle once the route has decided: the signin redirect, the access-denied
+  // lock, or the page chrome.
+  await page.waitForFunction(() => location.pathname.includes('/signin') || location.pathname.includes('/login')
+    || !!document.querySelector('.es-rich') || !!document.querySelector('.page-title-chip'), null, { timeout: 20_000 });
 
   const url          = page.url();
   const onSignin     = url.includes('/signin') || url.includes('/login');
-  const deniedCount  = await page.locator('.es-rich').filter({ hasText: /access denied/i }).count();
+  const deniedCount  = await LOCK(page).count();
   const brokerCards  = await page.locator('.brokers-list-header').count();
 
   await page.screenshot({ path: 'test-results/rbac-anon-denied-brokers.png' });
@@ -560,17 +646,25 @@ test(`[UX] anonymous user cannot access /admin/brokers [${BASE}]`, async ({ page
 test(`[UX] no access-denied flash on /admin/audit during RBAC bootstrap [${BASE}]`, async ({ page }) => {
   const tok = await getAdminToken(page);
   await injectToken(page, tok);
+  // Hold whoami so the bootstrap window is observable.
+  const whoami = gate();
+  await mockShell(page, { whoamiRole: 'admin', whoamiGate: whoami.held });
+  const inFlight = page.waitForRequest((r) => r.url().includes('/api/auth/whoami'));
+  const resolved = page.waitForResponse((r) => r.url().includes('/api/auth/whoami'));
   await page.goto(`${BASE}/admin/audit`, { waitUntil: 'domcontentloaded' });
 
-  // Immediately after DOM load, userCapsReady is still false →
+  // While whoami is in flight, userCapsReady is still false →
   // LoadingSkeleton must show, NOT access-denied.
-  await page.waitForTimeout(300);
-  const earlyLock = await page.locator('.es-rich').filter({ hasText: /access denied/i }).count();
+  await inFlight;
+  await expect(page.locator('.algo-nav-btn').first()).toBeAttached({ timeout: 20_000 });
+  const earlyLock = await LOCK(page).count();
 
-  // After full settle, content must appear.
-  await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(2000);
-  const finalLock = await page.locator('.es-rich').filter({ hasText: /access denied/i }).count();
+  // After whoami resolves, the content must appear.
+  whoami.release();
+  await resolved;
+  await settleFrames(page);
+  await expect(page.locator('.page-title-chip').first()).toContainText('Audit');
+  const finalLock = await LOCK(page).count();
 
   await page.screenshot({ path: 'test-results/rbac-audit-no-flash.png' });
 
