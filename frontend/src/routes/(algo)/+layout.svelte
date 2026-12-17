@@ -2746,7 +2746,7 @@
     font-variant-numeric: tabular-nums;
   }
   .algo-brand-short { display: none; }
-  @media (max-width: 639px) {
+  @media (max-width: 640px) {
     .algo-footer-brand { display: inline; }
     .algo-brand-full  { display: none; }
     .algo-brand-short { display: inline; }
@@ -3236,6 +3236,12 @@
     outline: none;
   }
   .chd-close:hover { color: var(--c-short); background: var(--close-btn-neutral-bg-hover); }
+
+  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
+  @media (hover: none) {
+    .chd-close { position: relative; }
+    .chd-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  }
   .chd-body {
     flex: 1;
     overflow-y: auto;
@@ -3463,6 +3469,12 @@
     transition: color 0.1s;
   }
   .demo-banner-close:hover { color: rgba(148, 163, 184, 0.90); }
+
+  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
+  @media (hover: none) {
+    .demo-banner-close { position: relative; }
+    .demo-banner-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  }
 
   /* Demo banner — shift below ps-strip when active */
   :global(.algo-viewport:has(.ps-strip)) .demo-banner {

@@ -1979,6 +1979,12 @@
     flex-shrink: 0;
   }
   .aw-export-close:hover { color: var(--text-primary); }
+
+  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
+  @media (hover: none) {
+    .aw-export-close { position: relative; }
+    .aw-export-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  }
   .aw-export-body {
     flex: 1;
     min-height: 0;
@@ -2058,7 +2064,7 @@
     color: var(--c-muted);
     border: 1px solid var(--slate-25);
   }
-  @media (max-width: 600px) {
+  @media (max-width: 640px) {
     .aw-export-modal { width: 94vw; max-height: 90vh; }
   }
 

@@ -10642,7 +10642,7 @@
     pointer-events: none;
     max-width: 22rem;
   }
-  @media (max-width: 720px) {
+  @media (max-width: 640px) {
     .order-toast-stack {
       top: 4rem;
       right: 0.5rem;

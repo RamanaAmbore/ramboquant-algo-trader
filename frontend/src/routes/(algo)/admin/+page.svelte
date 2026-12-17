@@ -1426,6 +1426,12 @@
   }
   .ip-modal-x:hover { background: var(--algo-red-12); color: var(--algo-red-text-bright); }
 
+  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
+  @media (hover: none) {
+    .ip-modal-x { position: relative; }
+    .ip-modal-x::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  }
+
   .ip-modal-error {
     padding: 0.5rem 0.7rem;
     background: var(--algo-red-12); border: 1px solid rgba(248,113,113,0.4);

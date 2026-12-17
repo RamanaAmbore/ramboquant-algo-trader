@@ -1366,6 +1366,12 @@
     font-size: var(--fs-lg);
   }
   .thr-del:hover { background: var(--algo-red-12); }
+
+  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
+  @media (hover: none) {
+    .thr-del { position: relative; }
+    .thr-del::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  }
   .thr-section-label {
     font-family: var(--font-numeric);
     font-size: var(--fs-xs);

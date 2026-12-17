@@ -78,6 +78,26 @@ for (const width of [375, 1400]) {
       await expect(cells.nth(2)).toHaveText('—');
     });
 
+    test('algo layout: chase-drawer close gets a 44px tap area on coarse pointers only; footer brand flips at 640', async ({ page }) => {
+      await open(page, width, '/showcase', { auth: true });
+      const close = page.locator('.chd-close');
+      await expect(close).toHaveCount(1);
+      const noHover = await page.evaluate(() => matchMedia('(hover: none)').matches);
+      const after = await close.evaluate((el) => { const c = getComputedStyle(el, '::after'); return { w: c.width, h: c.height, content: c.content }; });
+      if (noHover) {
+        expect(after.w).toBe('44px');
+        expect(after.h).toBe('44px');
+      } else {
+        expect(after.content === 'none' || after.content === 'normal').toBe(true);
+      }
+      // the 640px canonical phone cut: the short brand shows at <=640, the full one above
+      const short = page.locator('.algo-brand-short').first();
+      if (await short.count()) {
+        const disp = await short.evaluate((el) => getComputedStyle(el).display);
+        expect(disp === 'none').toBe(width > 640);
+      }
+    });
+
     test('strategies: P&L cells use the global .pos/.neg colours', async ({ page }) => {
       await open(page, width, '/strategies', {
         auth: true,
