@@ -43,6 +43,9 @@
   onMount(() => {
     _mounted = true;
     _measureHeader();
+    // PositionStrip (layout chrome) shifts the page-header after first paint on
+    // some loads; re-measure once the frame settles.
+    requestAnimationFrame(_measureHeader);
     window.addEventListener('resize', _measureHeader);
     return () => window.removeEventListener('resize', _measureHeader);
   });
@@ -286,6 +289,7 @@
   ];
   /** @param {string} id */
   function jumpTo(id) {
+    _measureHeader();
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   /** Test-file basename for the evidence line of a safety rule. */
