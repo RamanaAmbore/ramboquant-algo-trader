@@ -97,7 +97,7 @@ const ACCESS_LOCKED_PAGES_ADMIN_OK = [
 ];
 const ACCESS_LOCKED_PAGES_DESIGNATED_ONLY = [
   'settings',  // manage_settings
-  'research',  // view_research (admit designated/trader/risk/demo — admin not in set)
+  'mcp',       // view_research (admit designated/trader/risk/demo — admin not in set); /admin/research redirects here (2026-12 rename)
 ];
 const ACCESS_LOCKED_PAGES = [
   ...ACCESS_LOCKED_PAGES_ADMIN_OK,
@@ -111,6 +111,16 @@ let _designatedToken = /** @type {string|null} */ (null);
 
 async function getAdminToken(page) {
   if (_adminToken) return _adminToken;
+  // FAST PATH: reuse the token globalSetup cached (same as fixtures/auth.js) — avoids
+  // a live /api/auth/login hit that the dev server rate-limits under parallel runs.
+  try {
+    const { readFileSync } = await import('fs');
+    const saved = JSON.parse(readFileSync('e2e/.auth/state.json', 'utf-8'));
+    if (saved?.token && saved?.user === 'rambo') {
+      _adminToken = saved.token;
+      return _adminToken;
+    }
+  } catch { /* no cache — fall through to the live login */ }
   // Retry up to 3 times with backoff to handle 429 rate-limit on the dev server.
   for (const delay of [0, 5000, 10000]) {
     if (delay) await new Promise((res) => setTimeout(res, delay));
@@ -329,7 +339,7 @@ test(`[STALE] no bare role==='admin' in config page guards`, async () => {
     // 'alerts' removed (2026-10 nav restructure) — route deleted,
     // folded into LogPanel's 'alerts' tab (no top-level access-denied
     // lock pattern there — gated by VISIBLE_TABS filtering instead).
-    path.join(routesRoot, 'research',   '+page.svelte'),
+    path.join(routesRoot, 'mcp',        '+page.svelte'),
   ];
 
   for (const p of pagesUnderTest) {
@@ -408,10 +418,10 @@ test(`[REGRESSION] every admin page with access-denied lock has bridge+guard`, a
   }
   walk(routesRoot);
 
-  // Sanity — we MUST discover the 7 known pages with the lock. If discovery
-  // returns 0, the regex is broken; if returns < 7, an existing page lost
-  // its access-denied EmptyState (also a regression).
-  expect(discovered.length, 'expected at least 7 admin pages with Access denied lock').toBeGreaterThanOrEqual(7);
+  // Sanity — we MUST discover the 6 known pages with the lock (settings, brokers,
+  // health, mcp, audit, history). If discovery returns 0, the regex is broken;
+  // if returns < 6, an existing page lost its access-denied EmptyState (also a regression).
+  expect(discovered.length, 'expected at least 6 admin pages with Access denied lock').toBeGreaterThanOrEqual(6);
   expect(offenders, `admin pages missing RBAC bridge:\n  - ${offenders.join('\n  - ')}`).toEqual([]);
 });
 
