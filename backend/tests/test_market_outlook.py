@@ -687,3 +687,14 @@ class TestDbOnlyOutlookRoute:
         body = m.group(0)
         assert "get_market_outlook" not in body
         assert "fetch_fresh" not in body
+
+
+def test_content_window_single_constant_shared_by_both_statuses():
+    import inspect
+    from datetime import datetime
+    import backend.api.routes.market as m
+    assert m._CONTENT_WINDOW_END_HOUR == 8
+    assert m._content_window_open(datetime(2026, 12, 17, 7, 59))
+    assert not m._content_window_open(datetime(2026, 12, 17, 8, 0))
+    assert "now.hour < 8" not in inspect.getsource(m)
+    assert inspect.getsource(m).count("window_open = _content_window_open(now)") == 2

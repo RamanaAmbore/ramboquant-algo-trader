@@ -80,6 +80,18 @@ def fetch_fresh(backup_context: "str | None" = None) -> MarketResponse | None:
     )
 
 
+
+#: IST hour at which the daily content cycle (market update + outlook,
+#: 05:30-08:00 IST) is considered finished. Before it, a missing "today"
+#: report is `pending`, not `stale`. Shared by the market-update and outlook
+#: status computations so the two windows can never drift apart.
+_CONTENT_WINDOW_END_HOUR = 8
+
+
+def _content_window_open(now) -> bool:
+    return now.hour < _CONTENT_WINDOW_END_HOUR
+
+
 def compute_market_status(resp: MarketResponse, now=None) -> MarketResponse:
     """Return `resp` with `status`/`age_days` set from its `cycle_date` vs
     today's IST date (`generated_by` is left as stored). Pure, never cached
@@ -98,7 +110,7 @@ def compute_market_status(resp: MarketResponse, now=None) -> MarketResponse:
             last = _date.fromisoformat(resp.cycle_date)
         except Exception:
             last = None
-    window_open = now.hour < 8
+    window_open = _content_window_open(now)
     if last is None:
         return msgspec.structs.replace(
             resp, status="pending" if window_open else "stale", age_days=None)
@@ -200,7 +212,7 @@ def compute_outlook_status(resp: MarketOutlookResponse, now=None) -> MarketOutlo
             last = _date.fromisoformat(resp.cycle_date)
         except Exception:
             last = None
-    window_open = now.hour < 8  # today's 05:30-08:00 IST cycle may still run
+    window_open = _content_window_open(now)  # today's 05:30-08:00 IST cycle may still run
     if last is None:
         return msgspec.structs.replace(
             resp, status="pending" if window_open else "unavailable", unavailable_days=None)
