@@ -2100,6 +2100,10 @@
   // operator holds, parsed via the instruments cache for the
   // underlying name.
   const _underlyingsWithActivePositions = $derived.by(() => {
+    // getInstrument reads a plain module-level index — track the cache-version
+    // signal so this set re-derives once the instruments cache warms.
+    /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
+    $instrumentsCacheVersion;
     const set = new Set();
     if (!getInstrument) return set;
     for (const p of positions) {

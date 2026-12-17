@@ -30,7 +30,7 @@
 
   import { priceFmt, qtyFmt } from '$lib/format';
   import { orderQtyView } from '$lib/order/orderQty.js';
-  import { getInstrument } from '$lib/data/instruments';
+  import { getInstrument, instrumentsCacheVersion } from '$lib/data/instruments';
   import { isDraftOrderRow } from '$lib/data/draftOrderRow.js';
   import { parseHold } from '$lib/data/holdRecord.js';
   import { formatDualTz } from '$lib/stores';
@@ -129,7 +129,13 @@
   // zero/absent case, never a genuine fill.
   const _filled    = $derived((Number(order?.average_price) > 0) ? Number(order.average_price) : (Number(order?.fill_price) > 0) ? Number(order.fill_price) : null);
   const _ts        = $derived(order?.order_timestamp || order?.created_at || null);
-  const _qv = $derived(orderQtyView(order, { lotSize: getInstrument(String(order?.symbol || order?.tradingsymbol || '').toUpperCase())?.ls }));
+  const _qv = $derived.by(() => {
+    // Cache-version dependency: getInstrument() reads a plain module index,
+    // so without this read the lot size froze at its cold-cache value.
+    /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
+    $instrumentsCacheVersion;
+    return orderQtyView(order, { lotSize: getInstrument(String(order?.symbol || order?.tradingsymbol || '').toUpperCase())?.ls });
+  });
 
   /** @param {any} o */
   function _slippage(o) {

@@ -32,7 +32,8 @@
     batchQuote,
     fetchFirmNavPublic,
   } from '$lib/api';
-  import { positionsStore, holdingsStore, fundsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { positionsStore, holdingsStore, fundsStore, publishPulseQuotes } from '$lib/data/marketDataStores.svelte.js';
+  import { liveSnap, getSnapshot } from '$lib/data/symbolStore.svelte.js';
   import { positionsDerivedStore } from '$lib/data/positionsDerivedStore.svelte.js';
   import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
@@ -728,29 +729,19 @@
   // /quote/batch response shape: {refreshed_at, items: [BatchQuoteRow]}.
   // We index by "${exchange}:${tradingsymbol}" so universe queries can
   // pluck back out by key. Polled every 60 s during active viewing.
-  /** @type {Record<string, {ltp:number, close:number, change_pct:number, ohlc?:{close?:number}, previous_close?:number}>} */
-  let _marketQuotes = $state({});
-
-  // Build a market-wide row list from quotes for the given universe.
-  // Each row carries `kind: 'market'`, with `pnl` holding the day
-  // percentage (used both as the sort key and the display value).
-  // `ltp` rides along so the row can show the live spot alongside
-  // the move. User-scoped rows (Holdings / Positions buckets) use
-  // `kind: 'user'` with pnl in rupees and inv_val for the % cell.
+  // Market-wide quotes live in symbolStore (published by Pulse's batchQuote
+  // poll via publishPulseQuotes). The day-change % is read from the store's
+  // arbitrated `day_change_pct` — never recomputed from a raw ohlc.close here
+  // (Kite's close lags the prior session; the store holds the settlement-basis
+  // pair).
   function _marketRows(keys) {
     const out = [];
     for (const k of keys) {
-      const q = _marketQuotes[k];
-      if (!q) continue;
-      const ltp = Number(q.ltp) || 0;
-      // Backend already computes change_pct; fall back to manual
-      // calc only when zero / missing (defensive against partial fills).
-      let pct = Number(q.change_pct);
-      if (!isFinite(pct) || pct === 0) {
-        const close = Number(q.ohlc?.close ?? q.close ?? q.previous_close) || 0;
-        if (close > 0 && ltp > 0) pct = ((ltp - close) / close) * 100;
-      }
-      if (pct == null || !isFinite(pct) || pct === 0) continue;
+      const snap = liveSnap(symbolFromQuoteKey(k));
+      if (!snap) continue;
+      const ltp = Number(snap.ltp) || 0;
+      const pct = Number(snap.day_change_pct);
+      if (!Number.isFinite(pct) || pct === 0) continue;
       out.push({
         symbol: symbolFromQuoteKey(k),
         pnl:    pct,           // sort key + display %
@@ -1351,14 +1342,11 @@
   async function _fetchNifty() {
     try {
       const res = await batchQuote(['NSE:NIFTY 50']);
-      const q = res?.quotes?.['NSE:NIFTY 50'] ?? res?.['NSE:NIFTY 50'] ?? null;
-      if (!q) return;
-      // Prefer change_percent / change_pct; fall back to (ltp-close)/close*100
-      if (q.change_percent != null)     { _niftyDayPct = Number(q.change_percent); return; }
-      if (q.change_pct    != null)     { _niftyDayPct = Number(q.change_pct);     return; }
-      const ltp   = Number(q.last_price  ?? q.ltp  ?? 0);
-      const close = Number(q.ohlc?.close ?? q.close ?? 0);
-      if (close > 0 && ltp > 0) _niftyDayPct = ((ltp - close) / close) * 100;
+      // Publish through symbolStore and read the arbitrated day_change_pct
+      // back (never recompute from a raw ohlc.close here).
+      publishPulseQuotes(res?.items ?? []);
+      const pct = getSnapshot('NIFTY 50')?.day_change_pct;
+      if (pct != null && Number.isFinite(Number(pct))) _niftyDayPct = Number(pct);
     } catch (_) { /* leave null — chip stays "—" */ }
   }
 
