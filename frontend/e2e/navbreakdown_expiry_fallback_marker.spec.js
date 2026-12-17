@@ -41,7 +41,7 @@ test.describe('NavBreakdown Expiry P&L fallback marker (2026-12-14)', () => {
   test('NavBreakdown imports resolveExpiryPnlForAccount and uses it to build _pByAcct.expiryIsFallback', () => {
     const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
     expect(source).toMatch(
-      /import \{ modelDayPnlContribution, resolveExpiryPnlForAccount \} from '\$lib\/data\/nav\.js';/
+      /import \{[^}]*\bresolveExpiryPnlForAccount\b[^}]*\} from '\$lib\/data\/nav\.js';/
     );
     const pByAcctStart = source.indexOf('const _pByAcct');
     const pByAcctEnd = source.indexOf('});', pByAcctStart);
