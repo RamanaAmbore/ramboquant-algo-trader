@@ -295,15 +295,24 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   // ── 12. Navbar entry present ──────────────────────────────────────────────
   test('navbar config group trigger is active on /admin/perf (Perf entry wired)', async ({ page }) => {
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' });
 
-    // Navbar config group items render as <button role="menuitem"> (not <a>).
-    // Verify the Config group trigger is active (lit) because we are on /admin/perf,
-    // which confirms the route is registered in the config group.
-    const configTrigger = page.locator('nav button.algo-group-trigger').filter({ hasText: 'Config' });
-    await expect(configTrigger).toBeVisible({ timeout: 4000 });
-    // The trigger carries algo-nav-btn-active when currentPage is in config group.
-    await expect(configTrigger).toHaveClass(/algo-nav-btn-active/, { timeout: 4000 });
+    // Desktop: the inline Config disclosure trigger is lit while the operator
+    // is on a page inside that group. The inline nav is `hidden lg:flex`
+    // (Tailwind lg = 1024px); below that the same group lives in the
+    // hamburger drawer, so the drawer item for the current page carries
+    // algo-mobile-active instead.
+    const width = page.viewportSize()?.width ?? 1400;
+    if (width < 1024) {
+      await page.locator('.algo-hamburger').first().click();
+      const activeItem = page.locator('nav.algo-mobile-dropdown .algo-mobile-item.algo-mobile-active');
+      await expect(activeItem).toHaveText(/Metrics/, { timeout: 4000 });
+    } else {
+      const configTrigger = page.locator('nav button.algo-group-trigger').filter({ hasText: 'Config' });
+      await expect(configTrigger).toBeVisible({ timeout: 4000 });
+      // The trigger carries algo-nav-btn-active when currentPage is in config group.
+      await expect(configTrigger).toHaveClass(/algo-nav-btn-active/, { timeout: 4000 });
+    }
   });
 
   // ── 13. RefreshButton triggers re-fetch ──────────────────────────────────
