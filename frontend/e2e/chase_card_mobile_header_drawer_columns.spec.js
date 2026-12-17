@@ -136,11 +136,13 @@ test.describe('ChaseCard header-drawer mobile column layout (compact=false)', ()
     expect(sideBox.clientWidth).toBeGreaterThanOrEqual(sideBox.scrollWidth);
     await expect(side).toHaveText('SELL');
 
-    // Qty ("1250") — pre-fix also clipped to a single character at 17px.
+    // Qty (1250) — rendered through the shared qtyFmt (orderQty.js SSOT), so
+    // thousands are grouped ("1,250"). Pre-fix it also clipped to a single
+    // character at 17px.
     const qty = row.locator('.cc-col-qty');
     const qtyBox = await qty.evaluate((el) => ({ clientWidth: el.clientWidth, scrollWidth: el.scrollWidth }));
     expect(qtyBox.clientWidth).toBeGreaterThanOrEqual(qtyBox.scrollWidth);
-    await expect(qty).toHaveText('1250');
+    await expect(qty).toHaveText('1,250');
 
     // Attempts ("12") — audit's named "clips" column.
     const att = row.locator('.cc-col-att');
