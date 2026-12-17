@@ -188,14 +188,14 @@
   .back-link {
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
-    color: #7dd3fc;
+    color: var(--c-sky);
     text-decoration: none;
     margin-left: 0.75rem;
   }
   .back-link:hover { color: var(--c-action); }
   .err-banner {
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.35);
+    border: 1px solid var(--algo-red-35);
     color: var(--c-short);
     padding: 0.4rem 0.65rem;
     border-radius: 4px;
@@ -206,7 +206,7 @@
 
   .run-card {
     background: linear-gradient(180deg, rgba(20,30,55,0.65) 0%, rgba(13,21,38,0.65) 100%);
-    border: 1px solid rgba(251,191,36,0.18);
+    border: 1px solid var(--algo-amber-18);
     border-radius: 4px;
     margin-bottom: 0.75rem;
     overflow: hidden;
@@ -217,7 +217,7 @@
     gap: 0.6rem;
     padding: 0.4rem 0.65rem;
     background: rgba(251,191,36,0.05);
-    border-bottom: 1px solid rgba(251,191,36,0.12);
+    border-bottom: 1px solid var(--algo-amber-12);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
   }
@@ -232,7 +232,7 @@
   .iter-scroll {
     overflow-x: auto;
     scrollbar-width: thin;
-    scrollbar-color: rgba(126, 151, 184, 0.4) transparent;
+    scrollbar-color: var(--slate-40) transparent;
   }
   .iter-table {
     /* width: 100% removed — algo-table global provides it. */
@@ -243,7 +243,7 @@
     color: var(--algo-muted);
     font-weight: 600;
     padding: 0.3rem 0.55rem;
-    border-bottom: 1px solid rgba(251,191,36,0.10);
+    border-bottom: 1px solid var(--algo-amber-10);
     text-transform: uppercase;
     letter-spacing: 0.05em;
   }
@@ -255,7 +255,7 @@
     cursor: pointer;
     transition: background 0.08s;
   }
-  .iter-row:hover { background: rgba(251,191,36,0.08); }
+  .iter-row:hover { background: var(--algo-amber-bg-soft); }
   .iter-row td {
     padding: 0.3rem 0.55rem;
   }
@@ -269,6 +269,6 @@
   .er-ok      { color: var(--c-long); }
   .er-warn    { color: var(--c-action); }
   .er-err     { color: var(--c-short); }
-  .er-pending { color: #7dd3fc; }
+  .er-pending { color: var(--c-sky); }
   .er-other   { color: var(--text-muted); }
 </style>

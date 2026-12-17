@@ -123,7 +123,7 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
     expect(
       src,
       'header color must be #67e8f9',
-    ).toContain('#67e8f9');
+    ).toMatch(/#67e8f9|var\(--algo-cyan-text\)/);
   });
 
   // ── Live computed-style checks ───────────────────────────────────────────────

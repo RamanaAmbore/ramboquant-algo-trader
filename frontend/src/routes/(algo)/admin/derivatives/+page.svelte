@@ -7963,15 +7963,15 @@
      — the Legs card (its only remaining user) now renders its control
      cluster via CardHeader's own built-in CardControls, which needs
      no outer no-wrap wrapper span. */
-  .tag-deriv  { color: var(--algo-sky); background: rgba(125,211,252,0.10); }
+  .tag-deriv  { color: var(--algo-sky); background: var(--algo-sky-10); }
   .tag-long   { color: var(--c-long); background: var(--algo-green-bg); }
   .tag-short  { color: var(--c-short); background: var(--algo-red-bg); }
   /* Greek chips in the payoff header — distinct cyan tint so they
      read as a different category from the amber net-cost / max-PnL
      chips. Theta + Vega flip to a red variant when negative (short
      premium / long volatility carry the inverse sign convention). */
-  .tag-greek      { color: #c084fc; background: rgba(192,132,252,0.10); }
-  .tag-greek-neg  { color: #fda4af; background: rgba(253,164,175,0.10); }
+  .tag-greek      { color: var(--algo-violet); background: rgba(192,132,252,0.10); }
+  .tag-greek-neg  { color: var(--algo-rose-text); background: rgba(253,164,175,0.10); }
   /* Greek chip value — the click trigger for its InfoHint popover (no
      separate visible (i) chip). Styled as plain text matching the
      surrounding chip, with only `cursor: pointer` + a hover underline
@@ -8323,7 +8323,7 @@
        margin, unlike the header cells above), so a plain `-1px` offset
        paints exactly at the grid track's own right edge — the same
        x-position the header's own compensated offset lands at.
-       `var(--sep-color)` (rgba(126,151,184,0.10)) is the SAME subtle
+       `var(--sep-color)` (var(--slate-10)) is the SAME subtle
        whisper-hairline token `.byund-row > span`/`.cand-row > span` use
        for their own ordinary per-cell dividers (see those rules'
        comments) — the stronger 0.40 literal this used before is
@@ -8795,7 +8795,7 @@
     height: 1.4rem;
     border-radius: 3px;
     border: 1px solid rgba(248,113,113,0.4);
-    background: rgba(248,113,113,0.08);
+    background: var(--algo-red-pnl-bg);
     color: var(--c-short);
     font-size: var(--fs-xl);
     line-height: 1;
@@ -8803,7 +8803,7 @@
     transition: background 0.12s, border-color 0.12s;
   }
   .leg-del:hover {
-    background: rgba(248,113,113,0.18);
+    background: var(--algo-red-18);
     border-color: rgba(248,113,113,0.65);
   }
 
@@ -8824,8 +8824,8 @@
     font-weight: 600;
     letter-spacing: 0.02em;
     color: var(--text-muted);
-    background: rgba(126,151,184,0.10);
-    border: 1px solid rgba(126,151,184,0.30);
+    background: var(--slate-10);
+    border: 1px solid var(--slate-30);
     border-radius: 3px;
     cursor: help;
   }
@@ -8893,7 +8893,7 @@
     white-space: nowrap;
     flex-shrink: 0;
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.12);
+    background: var(--algo-amber-12);
     border: 1px solid rgba(251, 191, 36, 0.4);
     cursor: default;
   }
@@ -8912,13 +8912,13 @@
     line-height: 1.5;
   }
   .cand-open-chip {
-    background: rgba(74, 222, 128, 0.15);
+    background: var(--algo-green-15);
     border: 1px solid rgba(74, 222, 128, 0.4);
     color: var(--c-long);
   }
   .cand-closed-chip {
     background: rgba(126, 151, 184, 0.12);
-    border: 1px solid rgba(126, 151, 184, 0.3);
+    border: 1px solid var(--slate-30);
     color: var(--c-muted);
   }
 
@@ -9192,7 +9192,7 @@
   .byund-headrow { --row-bg: var(--grid-header-bg); }
   .byund-row { --row-bg: transparent; }
   .byund-row:nth-of-type(odd) { --row-bg: var(--ag-odd-row-background-color, var(--grid-row-alt-bg)); }
-  .byund-row:hover { --row-bg: rgba(34, 211, 238, 0.05); }
+  .byund-row:hover { --row-bg: var(--algo-cyan-05); }
   /* Header row — deep-dark bg + muted-slate text + amber bottom border,
      matching .hist-table (History page) canonical header treatment.
      Standardized (2026-10 CardHeader/grid consistency pass, Part B) on
@@ -9317,7 +9317,7 @@
   /* Row hover — cyan tint, matching History hover rgba(34,211,238,0.05).
      `.byund-und` excluded — same reason as the odd-stripe rule above. */
   .byund-row:hover > span:not(.byund-und) {
-    background-color: rgba(34,211,238,0.05) !important;
+    background-color: var(--algo-cyan-05) !important;
   }
   /* Flat neutral tint (2026-09-30 consistency pass) — was
      `acctColor(underlying) + '1a'`, running a SYMBOL string through
@@ -9342,7 +9342,7 @@
     /* Opaque, row-tint-aware composite (2026-11-28 original fix;
        REWRITTEN 2026-11-29, audit finding #4) — the original fix
        composited this cell's own 10%-slate identity tint against a
-       flat `#1d2a44` via `color-mix`, which made ODD-stripe and HOVER
+       flat `var(--card-stop-mid)` via `color-mix`, which made ODD-stripe and HOVER
        states need their OWN separate, hand-duplicated override rules
        (now deleted) to stay opaque — exactly the "retyping its own
        literals instead of sharing the mechanism" the Legs grid's
@@ -9355,9 +9355,9 @@
        `!important` amber background wins regardless of what this rule
        resolves to. */
     background:
-      linear-gradient(rgba(126, 151, 184, 0.10), rgba(126, 151, 184, 0.10)),
+      linear-gradient(var(--slate-10), var(--slate-10)),
       linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
     /* Right-edge divider now comes from the shared `.grid-pin-divider`
        utility class (app.css, `--grid-pin-divider`) applied in markup —
        2026-11-28, pinned-identity-column fix — replacing this cell's
@@ -9720,11 +9720,11 @@
   :global(.cand-row.row-tint-odd):not(:global(.cand-row-total)) {
     background:
       linear-gradient(var(--row-tint-odd-bg), var(--row-tint-odd-bg)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
     --row-bg: var(--row-tint-odd-bg);
   }
   :global(.cand-row.row-tint-even):not(:global(.cand-row-total)) {
-    background: var(--grid-pin-bg-base, #1d2a44);
+    background: var(--grid-pin-bg-base, var(--card-stop-mid));
     --row-bg: transparent;
   }
 
@@ -9987,7 +9987,7 @@
        divider reserved for the genuinely LAST pinned column (Account,
        immediately below); Symbol sits one column before it and needs
        its own, visually distinct boundary. */
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
   .cand-headrow > .cand-acct-cell,
   .cand-row-underlying-anchor > .cand-acct-cell,
@@ -10017,7 +10017,7 @@
   .byund-row-total > span {
     background:
       linear-gradient(var(--algo-amber-22), var(--algo-amber-22)),
-      var(--grid-pin-bg-base, #1d2a44) !important;
+      var(--grid-pin-bg-base, var(--card-stop-mid)) !important;
     /* Read by every pinned TOTAL-row identity cell below so its own
        background composite matches the REAL (already two-layer-opaque)
        amber stratum here, instead of a flat `var(--algo-amber-22)` on
@@ -10154,7 +10154,7 @@
     grid-column: 1 / -1;
     background:
       linear-gradient(var(--c-underlying-bg), var(--c-underlying-bg)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
     --row-bg: var(--c-underlying-bg);
     border-bottom: 1px solid var(--sep-color);
     cursor: default;
@@ -10319,7 +10319,7 @@
      block. 2026-10-18 follow-up, operator: "in legs, after chg% there
      is a vertical bar for other rows. do the same for gold." */
   .cand-anchor-chg-sep {
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
   /* cand-split-tag, cand-eq-tag, cand-proxy-tag, cand-row.cand-eq, and
      all cand-row variant styles moved to CandidateLegRow.svelte. */
@@ -10407,7 +10407,7 @@
     z-index: 2;
     background:
       linear-gradient(var(--grid-header-bg), var(--grid-header-bg)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
     /* Read by every pinned header cell below (checkbox/St/Symbol/
        Account) so their own background composite matches THIS row's
        real background instead of a hardcoded flat navy (2026-11-28,
@@ -10567,7 +10567,7 @@
   /* "Clear" button styled subtly red so the destructive action stands
      out from "+ Add row" / "Analyze" without being scary. */
   :global(.opt-clear) {
-    border-color: rgba(248,113,113,0.45) !important;
+    border-color: var(--algo-red-45) !important;
     color: var(--c-short) !important;
   }
   :global(.opt-clear:hover) {
@@ -10591,7 +10591,7 @@
   }
   .src-stale {
     color: var(--c-action);
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
   }
   .src-tag {
     margin-left: 0.3rem;
@@ -10620,11 +10620,11 @@
     border: 1px solid currentColor;
     font-weight: 700;
   }
-  .leg-src-fresh { color: var(--algo-sky); background: rgba(125,211,252,0.10); }
-  .leg-src-stale { color: var(--c-action); background: rgba(251,191,36,0.10); }
+  .leg-src-fresh { color: var(--algo-sky); background: var(--algo-sky-10); }
+  .leg-src-stale { color: var(--c-action); background: var(--algo-amber-10); }
   /* "chain" source pill on legs added via the chain picker — sky-blue
      to distinguish from manual / live / sim. */
-  .leg-source-chain { color: #c084fc; }
+  .leg-source-chain { color: var(--algo-violet); }
 
   /* ── Order-completion toast stack ─────────────────────────────────
      Fixed top-right, pointer-events: none on the wrapper so the
@@ -10654,10 +10654,10 @@
     pointer-events: auto;
     background: rgba(13,21,38,0.96);
     border: 1px solid rgba(167,139,250,0.55);
-    border-left: 3px solid #a78bfa;
+    border-left: 3px solid var(--algo-ai);
     border-radius: 0.35rem;
     padding: 0.45rem 0.65rem 0.4rem;
-    box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    box-shadow: 0 6px 18px var(--black-45);
     font-family: var(--font-numeric);
     color: var(--text-hi);
     animation: order-toast-in 180ms ease-out;
@@ -10687,16 +10687,16 @@
     border-radius: 0.2rem;
     font-weight: 700;
     background: rgba(167,139,250,0.14);
-    color: #a78bfa;
+    color: var(--algo-ai);
     border: 1px solid rgba(167,139,250,0.55);
   }
   .order-toast-mode-paper { background: var(--algo-sky-bg);  color: var(--algo-sky); border-color: var(--algo-sky-border); }
-  .order-toast-mode-live  { background: rgba(248,113,113,0.18); color: #fca5a5; border-color: rgba(248,113,113,0.5); }
+  .order-toast-mode-live  { background: var(--algo-red-18); color: var(--algo-red-text-bright); border-color: var(--algo-red-text-dim); }
   /* FILL toast — emerald, fired when a position_filled ws event lands.
      Either replaces an in-flight placement toast (updates its status to
      FILLED in place) or pushes fresh when the fill came from an algo
      path the operator didn't manually place. */
-  .order-toast-mode-fill  { background: rgba(74,222,128,0.18);  color: var(--c-long); border-color: rgba(74,222,128,0.5); }
+  .order-toast-mode-fill  { background: var(--algo-green-18);  color: var(--c-long); border-color: var(--algo-green-text-dim); }
   .order-toast-status { font-weight: 600; }
   .order-toast-close {
     margin-left: auto;
@@ -10711,7 +10711,7 @@
     border-radius: 0.2rem;
     padding: 0;
   }
-  .order-toast-close:hover { color: #fff; background: rgba(255,255,255,0.08); }
+  .order-toast-close:hover { color: #fff; background: var(--white-08); }
 
   .order-toast-body {
     display: flex; align-items: baseline; gap: 0.4rem;
@@ -10756,14 +10756,14 @@
     background: linear-gradient(180deg,
                   rgba(34, 211, 238, 0.18) 0%,
                   rgba(34, 211, 238, 0.06) 100%);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
     border-bottom-color: rgba(34, 211, 238, 0.40);
   }
   .byund-chg-sep {
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
   .cand-chg-sep-hdr {
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
   /* Vertical header hairline (2026-10, operator: "legs grid header...
      does not have vertical cell borders. that needs to be changed") —

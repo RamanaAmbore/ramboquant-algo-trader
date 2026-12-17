@@ -170,7 +170,7 @@
     justify-content: center;
     padding: 1.5rem 1rem;
     margin: 0.75rem 0;
-    border: 1px solid rgba(126,151,184,0.10);
+    border: 1px solid var(--slate-10);
     border-radius: 4px;
     color: var(--c-muted);
     font-size: var(--fs-md);

@@ -512,7 +512,7 @@
   /* ── Hero ─────────────────────────────────────────────────────────── */
   .show-hero {
     padding: 0.5rem 0 1.75rem;
-    border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+    border-bottom: 1px solid var(--slate-18);
     margin-bottom: 1.5rem;
   }
 
@@ -552,10 +552,10 @@
     margin-top: auto;
     padding: 0.75rem 0.85rem;
     border-radius: 0.375rem;
-    background: color-mix(in srgb, #7dd3fc 14%, transparent);
-    border: 1px solid color-mix(in srgb, #7dd3fc 45%, transparent);
+    background: color-mix(in srgb, var(--c-sky) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c-sky) 45%, transparent);
     font-size: var(--fs-lg);
-    color: #7dd3fc;
+    color: var(--c-sky);
     line-height: 1.5;
   }
   .show-attr-name {
@@ -591,8 +591,8 @@
     align-items: center;
     gap: 0.25rem;
     padding: 0.3rem 0.6rem;
-    background: color-mix(in srgb, #7dd3fc 8%, transparent);
-    border: 1px solid color-mix(in srgb, #7dd3fc 35%, transparent);
+    background: color-mix(in srgb, var(--c-sky) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c-sky) 35%, transparent);
     border-radius: 4px;
     /* A3 (2026-09 audit) — was flat hex #cbd5e1; now var(--algo-slate).
        Verified this page is a narrative "tour" page, not a colour-
@@ -605,8 +605,8 @@
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
   .show-contact-btn:hover {
-    background: color-mix(in srgb, #7dd3fc 14%, transparent);
-    border-color: color-mix(in srgb, #7dd3fc 55%, transparent);
+    background: color-mix(in srgb, var(--c-sky) 14%, transparent);
+    border-color: color-mix(in srgb, var(--c-sky) 55%, transparent);
     /* A3 (2026-09 audit) — was flat hex #e2e8f0; now var(--algo-slate). */
     color: var(--algo-slate);
   }
@@ -629,7 +629,7 @@
     gap: 0.4rem;
   }
   .show-fact {
-    background: rgba(126, 151, 184, 0.08);
+    background: var(--algo-muted-bg-soft);
     border: 1px solid rgba(126, 151, 184, 0.20);
     border-radius: 0.3rem;
     padding: 0.45rem 0.7rem;
@@ -661,7 +661,7 @@
   .show-cta-tour {
     width: 100%;
     padding: 0.55rem 1.1rem;
-    background: rgba(251, 191, 36, 0.20);
+    background: var(--algo-amber-20);
     border: 1px solid rgba(251, 191, 36, 0.65);
     border-radius: 5px;
     color: var(--c-action);
@@ -674,15 +674,15 @@
     animation: cta-pulse 3.6s ease-in-out infinite;
   }
   .show-cta-tour:hover {
-    background: rgba(251, 191, 36, 0.35);
-    border-color: rgba(251, 191, 36, 0.90);
+    background: var(--algo-amber-35);
+    border-color: var(--algo-amber-90);
     color: #fcd34d;
     animation: none;
     transform: translateY(-1px);
   }
   @keyframes cta-pulse {
     0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0); }
-    50%      { box-shadow: 0 0 0 6px rgba(251, 191, 36, 0.10); }
+    50%      { box-shadow: 0 0 0 6px var(--algo-amber-10); }
   }
   @media (prefers-reduced-motion: reduce) {
     .show-cta-tour { animation: none; }
@@ -705,7 +705,7 @@
   }
   .show-card {
     background: rgba(15, 25, 45, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-top: 3px solid var(--accent);
     border-radius: 0.5rem;
     padding: 1rem 1.1rem 0.9rem;
@@ -863,7 +863,7 @@
       margin: 0 0 0.75rem;
       padding: 0.4rem 0.25rem;
       background: var(--algo-bg-elev2);
-      border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+      border-bottom: 1px solid var(--slate-18);
       scrollbar-width: none;
     }
     .show-jump::-webkit-scrollbar { display: none; }
@@ -874,8 +874,8 @@
       font-size: var(--fs-lg);
       font-weight: 700;
       color: var(--algo-slate);
-      background: color-mix(in srgb, #7dd3fc 10%, transparent);
-      border: 1px solid color-mix(in srgb, #7dd3fc 35%, transparent);
+      background: color-mix(in srgb, var(--c-sky) 10%, transparent);
+      border: 1px solid color-mix(in srgb, var(--c-sky) 35%, transparent);
       border-radius: 999px;
       cursor: pointer;
     }
@@ -898,7 +898,7 @@
     text-align: center;
     padding: 1.25rem 1rem 0.5rem;
     margin-top: 1.5rem;
-    border-top: 1px solid rgba(126, 151, 184, 0.18);
+    border-top: 1px solid var(--slate-18);
   }
   .show-footer-line {
     font-size: var(--fs-xl);

@@ -139,8 +139,8 @@ test.describe('One-off hex text colors converged onto exact-matching named token
     // Deliberately-preserved exceptions — documented in-file as a different
     // role (pill text color) distinct from the cell-text #4e6080 cluster;
     // left untouched by this wave (see handback report).
-    expect(ruleBody(content, '.hist-side-sell')).toMatch(/#fca5a5/);
-    expect(ruleBody(content, '.hist-pill.st-err')).toMatch(/#fca5a5/);
+    expect(ruleBody(content, '.hist-side-sell')).toMatch(/#fca5a5|var\(--algo-red-text-bright\)/);
+    expect(ruleBody(content, '.hist-pill.st-err')).toMatch(/#fca5a5|var\(--algo-red-text-bright\)/);
   });
 
   test('SimulatorPanel.svelte .sim-summary-total converges #fde68a onto var(--algo-amber-text)', () => {

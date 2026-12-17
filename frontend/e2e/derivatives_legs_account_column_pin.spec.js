@@ -305,16 +305,16 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
     expect(src).toContain('--row-bg: var(--algo-amber-22);');
     expect(src).toContain('--row-bg: var(--c-underlying-bg);');
     expect(legSrc).toContain('--row-bg: transparent;');
-    expect(legSrc).toContain('--row-bg: rgba(34,211,238,0.05)');
+    expect(legSrc).toMatch(/--row-bg: (rgba\(34,211,238,0\.05\)|var\(--algo-cyan-05\))/);
 
     // The Symbol cell's own identity tint (account-colour/long/short/
     // expiry-band) must still composite as an ADDITIONAL top layer over
     // `--row-bg`, not replace it with flat navy — a real three-layer
     // gradient stack, not a flat `color-mix(..., #1d2a44)` single layer.
     expect(legSrc).toContain('linear-gradient(color-mix(in srgb, var(--acct-color, transparent) 14%, transparent)');
-    expect(legSrc).toContain('linear-gradient(rgba(74, 222, 128, 0.10), rgba(74, 222, 128, 0.10))');
-    expect(legSrc).toContain('linear-gradient(rgba(248, 113, 113, 0.10), rgba(248, 113, 113, 0.10))');
-    expect(legSrc).toContain('linear-gradient(rgba(251, 191, 36, 0.12), rgba(251, 191, 36, 0.12))');
+    expect(legSrc).toContain('linear-gradient(var(--algo-green-bg), var(--algo-green-bg))');
+    expect(legSrc).toContain('linear-gradient(var(--algo-red-bg), var(--algo-red-bg))');
+    expect(legSrc).toContain('linear-gradient(var(--algo-amber-12), var(--algo-amber-12))');
   });
 
   for (const mode of ['legs', 'paired', 'expiry']) {

@@ -58,7 +58,7 @@ test.describe('Legs grid header opacity (source)', () => {
     // ...but it must now sit on an opaque base, not stand alone as the
     // entire `background:` value.
     expect(rule).not.toMatch(/background:\s*rgba\(15,\s*23,\s*42,\s*0\.65\);/);
-    expect(rule).toMatch(/#1d2a44/);
+    expect(rule).toMatch(/#1d2a44|var\(--card-stop-mid\)/); // same opaque value, tokenised 2026-12-17
   });
 
   test('the sibling non-sticky .byund-headrow is untouched — its alpha is harmless (never scrolls under content)', () => {

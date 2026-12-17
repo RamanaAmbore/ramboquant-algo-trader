@@ -947,7 +947,7 @@
     width: 9rem;
     padding: 0.32rem 0.5rem;
     background: rgba(15, 23, 42, 0.65);
-    border: 1px solid rgba(126, 151, 184, 0.30);
+    border: 1px solid var(--slate-30);
     border-radius: 4px;
     color: var(--algo-slate);
     font-family: var(--font-numeric);
@@ -970,15 +970,15 @@
     font-size: var(--fs-sm); font-weight: 700;
     letter-spacing: 0.05em;
     background: rgba(15, 23, 42, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.30);
+    border: 1px solid var(--slate-30);
     color: var(--algo-slate);
   }
-  .hist-pill.st-ok      { background: rgba(74, 222, 128, 0.15);  border-color: rgba(74,222,128,0.5);  color: var(--c-long); }
-  .hist-pill.st-err     { background: rgba(248, 113, 113, 0.15); border-color: rgba(248,113,113,0.5); color: #fca5a5; }
-  .hist-pill.st-warn    { background: rgba(251, 191, 36, 0.15);  border-color: rgba(251,191,36,0.5);  color: var(--c-action); }
+  .hist-pill.st-ok      { background: var(--algo-green-15);  border-color: var(--algo-green-text-dim);  color: var(--c-long); }
+  .hist-pill.st-err     { background: var(--algo-red-15); border-color: var(--algo-red-text-dim); color: var(--algo-red-text-bright); }
+  .hist-pill.st-warn    { background: var(--algo-amber-15);  border-color: rgba(251,191,36,0.5);  color: var(--c-action); }
   .hist-pill.st-pending { background: rgba(34, 211, 238, 0.13);  border-color: rgba(34,211,238,0.45); color: var(--algo-cyan-text); }
   .hist-pill-info       { background: rgba(34, 211, 238, 0.13);  border-color: rgba(34,211,238,0.45); color: var(--algo-cyan-text); }
-  .hist-pill-warn       { background: rgba(251, 191, 36, 0.12);  border-color: rgba(251,191,36,0.4);  color: var(--c-action); }
+  .hist-pill-warn       { background: var(--algo-amber-12);  border-color: rgba(251,191,36,0.4);  color: var(--c-action); }
 
   /* Chrome delegated to .algo-grid-chrome class on each element. */
   .hist-table-wrap {
@@ -1020,8 +1020,8 @@
     text-transform: uppercase;
     font-family: var(--font-numeric);
   }
-  .hist-side-buy  { background: rgba(74, 222, 128, 0.15);  color: var(--c-long); border: 1px solid rgba(74,222,128,0.45); }
-  .hist-side-sell { background: rgba(248, 113, 113, 0.15); color: #fca5a5; border: 1px solid rgba(248,113,113,0.45); }
+  .hist-side-buy  { background: var(--algo-green-15);  color: var(--c-long); border: 1px solid var(--algo-green-45); }
+  .hist-side-sell { background: var(--algo-red-15); color: var(--algo-red-text-bright); border: 1px solid var(--algo-red-45); }
 
   .cell-pos { color: var(--c-long); }
   /* 2026-09-28 audit fix — "History grid uses a different red for
@@ -1056,7 +1056,7 @@
     color: #a5f3fc;
   }
   .hist-audit-none {
-    font-size: var(--fs-sm); color: rgba(126, 151, 184, 0.55);
+    font-size: var(--fs-sm); color: var(--algo-muted-border);
     font-family: var(--font-numeric);
   }
 
@@ -1066,7 +1066,7 @@
     margin-bottom: 0.55rem;
     padding: 0.5rem 0.7rem;
     background: rgba(15, 23, 42, 0.40);
-    border: 1px dashed rgba(126, 151, 184, 0.30);
+    border: 1px dashed var(--slate-30);
     border-radius: 4px;
   }
   .hist-backfill-btn {

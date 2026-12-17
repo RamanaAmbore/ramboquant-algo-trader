@@ -272,7 +272,7 @@
   .section-heading {
     font-size: 1rem;
     font-weight: 700;
-    color: #0c1830;
+    color: var(--navy-ink);
     letter-spacing: -0.005em;
     text-transform: none;
     margin: 1.5rem 0 0.75rem;
@@ -285,7 +285,7 @@
      .faq-item already carries its own border-bottom, so dividers
      between items still render; the first item just no longer has
      a stray line above it. */
-  .faq-item { border-bottom: 1px solid #ddd8ce; }
+  .faq-item { border-bottom: 1px solid var(--cream-line); }
   .faq-question {
     width: 100%;
     text-align: left;
@@ -295,7 +295,7 @@
     justify-content: space-between;
     font-size: 0.85rem;
     font-weight: 600;
-    color: #1a2744;
+    color: var(--cream-ink);
     background: transparent;
     border: none;
     cursor: pointer;
@@ -318,13 +318,13 @@
   .faq-answer {
     padding: 0 0 1rem;
     font-size: 0.83rem;
-    color: #1e3050;
+    color: var(--cream-field-ink);
     line-height: 1.7;
   }
 
   /* Flow diagrams */
   .flow-card {
-    border: 1px solid #ddd8ce;
+    border: 1px solid var(--cream-line);
     border-radius: 4px;
     overflow: hidden;
   }
@@ -393,7 +393,7 @@
        existing card-chrome convention (`.pub-form-panel`, app.css) rather
        than the dark-side amber token, which has no presence anywhere on
        this cream-themed page. */
-    border: 1px solid var(--card-surface-border, #ddd8ce);
+    border: 1px solid var(--card-surface-border, var(--cream-line));
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
   }
   /* Wrap = the actual flex centering container. `min-width:

@@ -393,7 +393,7 @@
     align-items: flex-end;
     padding: 0.5rem 0.65rem;
     background: rgba(15, 23, 42, 0.45);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
     margin-bottom: 0.7rem;
   }
@@ -426,7 +426,7 @@
        against the shared grey rule (verified live: this component's
        scoped selector carries higher specificity), so this is a
        robustness fix against the repaint bug, not a visibility fix. */
-    box-shadow: inset 0 -1px 0 rgba(251, 191, 36, 0.30);
+    box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft);
     color: var(--text-muted);
     font-weight: 800; letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -455,14 +455,14 @@
     color: var(--c-muted); font-style: italic;
   }
 
-  .audit-ts        { color: #94a3b8; white-space: nowrap; }
+  .audit-ts        { color: var(--algo-dim); white-space: nowrap; }
   .audit-actor     { color: var(--c-action); font-weight: 700; }
   .audit-action    { color: var(--algo-slate); }
-  .audit-target-type { color: #67e8f9; font-weight: 700; margin-right: 0.3rem; }
+  .audit-target-type { color: var(--algo-cyan-text); font-weight: 700; margin-right: 0.3rem; }
   .audit-target-id   { color: var(--algo-slate); }
   .audit-summary   { max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .audit-req-id    { color: var(--c-muted); font-size: var(--fs-sm); }
-  .audit-ip        { color: #94a3b8; font-size: var(--fs-sm); white-space: nowrap; }
+  .audit-ip        { color: var(--algo-dim); font-size: var(--fs-sm); white-space: nowrap; }
 
   .audit-status {
     display: inline-block;
@@ -471,7 +471,7 @@
     font-size: var(--fs-sm);
     font-weight: 800;
   }
-  .audit-st-ok    { background: rgba(74, 222, 128, 0.18); color: var(--c-long); }
+  .audit-st-ok    { background: var(--algo-green-18); color: var(--c-long); }
   .audit-st-warn  { background: var(--c-action-22); color: var(--c-action); }
   .audit-st-err   { background: var(--c-short-22); color: var(--c-short); }
 
@@ -484,15 +484,15 @@
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--algo-slate);
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
     border: 1px solid rgba(126, 151, 184, 0.32);
   }
-  .audit-role-admin      { background: rgba(251, 191, 36, 0.16); border-color: rgba(251, 191, 36, 0.45); color: var(--c-action); }
-  .audit-role-designated { background: rgba(192, 132, 252, 0.16); border-color: rgba(192, 132, 252, 0.45); color: #c084fc; }
-  .audit-role-trader     { background: rgba(74, 222, 128, 0.18); border-color: rgba(74, 222, 128, 0.45); color: var(--c-long); }
-  .audit-role-risk       { background: rgba(251, 191, 36, 0.18); border-color: rgba(251, 191, 36, 0.45); color: var(--c-action); }
-  .audit-role-partner    { background: rgba(74, 222, 128, 0.13); border-color: rgba(74, 222, 128, 0.35); color: #86efac; }
-  .audit-role-demo       { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.45); color: #c084fc; }
+  .audit-role-admin      { background: rgba(251, 191, 36, 0.16); border-color: var(--algo-amber-45); color: var(--c-action); }
+  .audit-role-designated { background: rgba(192, 132, 252, 0.16); border-color: rgba(192, 132, 252, 0.45); color: var(--algo-violet); }
+  .audit-role-trader     { background: var(--algo-green-18); border-color: var(--algo-green-45); color: var(--c-long); }
+  .audit-role-risk       { background: var(--algo-amber-18); border-color: var(--algo-amber-45); color: var(--c-action); }
+  .audit-role-partner    { background: var(--algo-green-cascade); border-color: var(--algo-green-flash); color: var(--algo-green-text-bright); }
+  .audit-role-demo       { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.45); color: var(--algo-violet); }
   .audit-role-system     { background: rgba(196, 192, 168, 0.18); border-color: rgba(196, 192, 168, 0.45); color: #d4d0a8; }
 
   /* Filter pills above the column filters. Scope the table to a
@@ -504,7 +504,7 @@
   .audit-pill {
     padding: 0.28rem 0.7rem;
     background: rgba(15, 23, 42, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.30);
+    border: 1px solid var(--slate-30);
     border-radius: 999px;
     color: var(--algo-slate);
     font-size: var(--fs-sm); font-weight: 700;
@@ -515,8 +515,8 @@
   .audit-pill:hover { background: rgba(34, 211, 238, 0.10); }
   .audit-pill.active {
     background: rgba(34, 211, 238, 0.16);
-    border-color: rgba(34, 211, 238, 0.65);
-    color: #67e8f9;
+    border-color: var(--algo-cyan-65);
+    color: var(--algo-cyan-text);
   }
 
   /* Quick-filter row (slice AP). Smaller chips than category pills so
@@ -532,16 +532,16 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #94a3b8;
+    color: var(--algo-dim);
     font-family: var(--font-numeric);
     margin-right: 0.2rem;
   }
   .audit-quick {
     padding: 0.18rem 0.55rem;
     background: rgba(15, 23, 42, 0.45);
-    border: 1px solid rgba(126, 151, 184, 0.22);
+    border: 1px solid var(--algo-muted-bg-strong);
     border-radius: 3px;
-    color: #94a3b8;
+    color: var(--algo-dim);
     font-size: var(--fs-xs);
     font-weight: 600;
     letter-spacing: 0.04em;
@@ -551,22 +551,22 @@
   .audit-quick:hover { background: var(--c-info-08); color: var(--algo-slate); }
   .audit-quick.active {
     background: var(--c-info-14);
-    border-color: rgba(34, 211, 238, 0.55);
-    color: #67e8f9;
+    border-color: var(--algo-cyan-border);
+    color: var(--algo-cyan-text);
   }
   .audit-quicksep {
     width: 1px; height: 0.9rem;
-    background: rgba(126, 151, 184, 0.3);
+    background: var(--slate-30);
     margin: 0 0.25rem;
   }
   .audit-quick.audit-quick-errors.active {
     background: rgba(248, 113, 113, 0.16);
-    border-color: rgba(248, 113, 113, 0.55);
+    border-color: var(--algo-red-border);
     color: var(--c-short);
   }
   .audit-quick.audit-quick-mine.active {
     background: rgba(251, 191, 36, 0.16);
-    border-color: rgba(251, 191, 36, 0.55);
+    border-color: var(--algo-amber-border);
     color: var(--c-action);
   }
 
@@ -582,14 +582,14 @@
     font-weight: 700;
     letter-spacing: 0.04em;
     color: var(--algo-slate);
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
     border: 1px solid rgba(126, 151, 184, 0.32);
     font-family: var(--font-numeric);
   }
-  .audit-cat-order   { background: rgba(74, 222, 128, 0.18); border-color: rgba(74, 222, 128, 0.45); color: var(--c-long); }
-  .audit-cat-agent   { background: rgba(34, 211, 238, 0.16); border-color: rgba(34, 211, 238, 0.45); color: #67e8f9; }
-  .audit-cat-user    { background: rgba(251, 191, 36, 0.18); border-color: rgba(251, 191, 36, 0.45); color: var(--c-action); }
-  .audit-cat-config  { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.45); color: #c084fc; }
+  .audit-cat-order   { background: var(--algo-green-18); border-color: var(--algo-green-45); color: var(--c-long); }
+  .audit-cat-agent   { background: rgba(34, 211, 238, 0.16); border-color: rgba(34, 211, 238, 0.45); color: var(--algo-cyan-text); }
+  .audit-cat-user    { background: var(--algo-amber-18); border-color: var(--algo-amber-45); color: var(--c-action); }
+  .audit-cat-config  { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.45); color: var(--algo-violet); }
   .audit-cat-system  { background: rgba(196, 192, 168, 0.18); border-color: rgba(196, 192, 168, 0.45); color: #d4d0a8; }
 
   .audit-pager {

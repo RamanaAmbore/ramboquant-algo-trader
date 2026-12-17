@@ -179,8 +179,8 @@
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     color: var(--c-action);
-    background: rgba(251,191,36,0.10);
-    border: 1px solid rgba(251,191,36,0.35);
+    background: var(--algo-amber-10);
+    border: 1px solid var(--algo-amber-35);
     padding: 0.15rem 0.45rem;
     border-radius: 3px;
     letter-spacing: 0.04em;
@@ -188,14 +188,14 @@
   .back-link {
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
-    color: #7dd3fc;
+    color: var(--c-sky);
     text-decoration: none;
     margin-left: 0.75rem;
   }
   .back-link:hover { color: var(--c-action); }
   .err-banner {
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.35);
+    border: 1px solid var(--algo-red-35);
     color: var(--c-short);
     padding: 0.4rem 0.65rem;
     border-radius: 4px;
@@ -218,7 +218,7 @@
   }
   .card {
     background: linear-gradient(180deg, rgba(20,30,55,0.65) 0%, rgba(13,21,38,0.65) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--white-08);
     border-radius: 4px;
     padding: 0.65rem 0.75rem;
   }
@@ -253,7 +253,7 @@
     font-variant-numeric: tabular-nums;
   }
   .slug    { color: var(--c-action); font-weight: 700; }
-  .regime  { color: #c084fc; font-weight: 700; }
+  .regime  { color: var(--algo-violet); font-weight: 700; }
   .er {
     text-transform: uppercase;
     font-size: var(--fs-xs);
@@ -263,7 +263,7 @@
   .er-ok      { color: var(--c-long); }
   .er-warn    { color: var(--c-action); }
   .er-err     { color: var(--c-short); }
-  .er-pending { color: #7dd3fc; }
+  .er-pending { color: var(--c-sky); }
   .er-other   { color: var(--text-muted); }
 
   .empty-inline {
@@ -277,8 +277,8 @@
     margin-top: 0.75rem;
     width: 100%;
     padding: 0.45rem 0.65rem;
-    background: rgba(251,191,36,0.18);
-    border: 1px solid rgba(251,191,36,0.55);
+    background: var(--algo-amber-18);
+    border: 1px solid var(--algo-amber-border);
     color: var(--c-action);
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
@@ -290,7 +290,7 @@
   }
   .replay-btn:hover:not(:disabled) {
     background: rgba(251,191,36,0.28);
-    border-color: rgba(251,191,36,0.85);
+    border-color: var(--algo-amber-85);
   }
   .replay-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .hint {
@@ -304,7 +304,7 @@
     color: var(--c-short);
     font-weight: 700;
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.35);
+    border: 1px solid var(--algo-red-35);
     padding: 0 0.3rem;
     border-radius: 2px;
     font-size: var(--fs-xs);

@@ -1958,8 +1958,8 @@
     right: 0;
     z-index: var(--z-nav);
     background: var(--algo-bg-elev1);
-    /* Was border-bottom: 1px solid #fbbf24 (alpha 1.0) — ~2.5× heavier
-       than the footer's rgba(251,191,36,0.2) and page-header's 0.30
+    /* Was border-bottom: 1px solid var(--algo-amber) (alpha 1.0) — ~2.5× heavier
+       than the footer's var(--algo-amber-20) and page-header's 0.30
        border. Slice AT audit fix: matched to canonical
        --algo-amber-border (0.55) for a uniform hairline across all
        chrome bands. */
@@ -2009,7 +2009,7 @@
     width: auto;
     display: block;
     filter: drop-shadow(0 0 3px rgba(251,191,36,0.75))
-            drop-shadow(0 0 6px rgba(251,191,36,0.45));
+            drop-shadow(0 0 6px var(--algo-amber-45));
   }
   .algo-brand-bull-sm { height: 1.05rem; }
 
@@ -2080,7 +2080,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   :global(.algo-nav-btn:hover) {
-    background: rgba(251,191,36,0.1);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     border-left-color: var(--c-action);
   }
@@ -2096,7 +2096,7 @@
     border-left-color: transparent;
   }
   :global(.algo-nav-btn-active) {
-    background: rgba(251,191,36,0.15);
+    background: var(--algo-amber-15);
     color: var(--c-action);
     font-weight: 700;
     border-left-color: var(--c-action);
@@ -2142,7 +2142,7 @@
   /* LIVE gets a halo so it reads as the urgent / pay-attention pill
      even at a glance — matches the live-banner-pulse rhythm. */
   .algo-mode-badge[data-mode='live'] {
-    box-shadow: 0 0 8px rgba(248, 113, 113, 0.45);
+    box-shadow: 0 0 8px var(--algo-red-45);
   }
   .algo-mode-badge::before {
     content: '';
@@ -2167,7 +2167,7 @@
     font-size: var(--fs-md);
     font-weight: 500;
     border-radius: 0.25rem;
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     border: 1px solid rgba(251,191,36,0.32);
     cursor: pointer;
@@ -2179,7 +2179,7 @@
     white-space: nowrap;
   }
   .algo-pub-link:hover {
-    background: rgba(251,191,36,0.20);
+    background: var(--algo-amber-20);
     border-color: rgba(251,191,36,0.5);
     color: var(--c-action);
   }
@@ -2194,8 +2194,8 @@
     color: var(--algo-slate);
     padding: 0.18rem 0.5rem;
     border-radius: 3px;
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1px solid rgba(255,255,255,0.1);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1px solid var(--white-10);
     margin-right: 0.25rem;
     white-space: nowrap;
     font-family: var(--font-numeric);
@@ -2208,7 +2208,7 @@
     text-transform: uppercase;
   }
   /* Designated tier — violet, matches the DESIGNATED badge in /admin. */
-  .algo-user-role.algo-user-role-designated { color: #c084fc; }
+  .algo-user-role.algo-user-role-designated { color: var(--algo-violet); }
   /* Admin tier — amber-400, canonical config/ops colour. */
   .algo-user-role.algo-user-role-admin { color: var(--c-action); }
   /* Trader — green-400 (BUY/long convention, active-trading role). */
@@ -2280,11 +2280,11 @@
     transition: background-color 0.06s, color 0.06s;
   }
   .algo-group-item:hover {
-    background: rgba(251,191,36,0.12);
+    background: var(--algo-amber-12);
     color: var(--c-action);
   }
   .algo-group-item-active {
-    background: rgba(251,191,36,0.18);
+    background: var(--algo-amber-18);
     color: var(--c-action);
     font-weight: 700;
   }
@@ -2302,7 +2302,7 @@
     transition: background-color 0.06s;
     outline: none;
   }
-  .algo-hamburger:hover { background: rgba(251,191,36,0.12); }
+  .algo-hamburger:hover { background: var(--algo-amber-12); }
 
   /* Mobile dropdown — position:fixed + portalled to document.body so it
      escapes the navbar's own stacking context (navbar is position:fixed;
@@ -2347,15 +2347,15 @@
     color: rgba(180,200,230,0.8);
     background: transparent;
     border: none;
-    border-bottom: 1px solid rgba(126,151,184,0.10);
+    border-bottom: 1px solid var(--slate-10);
     cursor: pointer;
     font-family: var(--font-numeric);
     transition: background-color 0.05s;
     outline: none;
   }
   .algo-mobile-item:last-child { border-bottom: none; }
-  .algo-mobile-item:hover { background: rgba(251,191,36,0.1); color: var(--c-action); }
-  .algo-mobile-active { color: var(--c-action); background: rgba(251,191,36,0.1); }
+  .algo-mobile-item:hover { background: var(--algo-amber-10); color: var(--c-action); }
+  .algo-mobile-active { color: var(--c-action); background: var(--algo-amber-10); }
 
   /* Group caption inside the mobile drawer — small all-caps label that
      marks each section (Monitor / Analyze / Modes / Build / Config).
@@ -2363,12 +2363,12 @@
   .algo-mobile-group-label {
     font-size: var(--fs-xs);
     font-weight: 700;
-    color: rgba(251,191,36,0.55);
+    color: var(--algo-amber-border);
     letter-spacing: 0.18em;
     text-transform: uppercase;
     padding: 0.55rem 1.25rem 0.2rem;
     background: rgba(0,0,0,0.18);
-    border-top: 1px solid rgba(255,255,255,0.04);
+    border-top: 1px solid var(--white-04);
   }
   .algo-mobile-group-label + .algo-mobile-item { border-top: none; }
   .algo-mobile-dropdown > .algo-mobile-group-label:first-child {
@@ -2383,7 +2383,7 @@
     color: var(--c-action);
     font-size: var(--fs-lg);
     font-weight: 500;
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
     border-top: 1px solid rgba(251,191,36,0.32);
     margin-top: 0.3rem;
     padding-top: 0.55rem;
@@ -2457,7 +2457,7 @@
     right: 0;
     z-index: 40;
     background: var(--algo-bg-elev1);
-    /* Slice AT audit fix: was rgba(251,191,36,0.2), now matches the
+    /* Slice AT audit fix: was var(--algo-amber-20), now matches the
        navbar's --algo-amber-border so all three chrome bands share
        the same hairline weight. */
     border-top: 1px solid var(--algo-amber-border);
@@ -2513,9 +2513,9 @@
   .algo-footer > .algo-footer-text:last-child { margin-right: auto; }
   .algo-footer-sep  { font-size: var(--fs-sm); color: rgba(251,191,36,0.6); margin: 0 0.4rem; flex-shrink: 0; }
   .algo-footer-link {
-    color: rgba(251,191,36,0.85);
+    color: var(--algo-amber-85);
     text-decoration: none;
-    border-bottom: 1px dotted rgba(251,191,36,0.45);
+    border-bottom: 1px dotted var(--algo-amber-45);
     white-space: nowrap;
   }
   .algo-footer-link:hover { color: var(--c-action); border-bottom-color: var(--c-action); }
@@ -2676,7 +2676,7 @@
     align-self: stretch;
     flex-shrink: 0;
     white-space: nowrap;
-    border-right: 1px solid rgba(255,255,255,0.10);
+    border-right: 1px solid var(--white-10);
     padding-right: 0.35rem;
     margin-right: 0.1rem;
   }
@@ -2740,7 +2740,7 @@
      own row. */
   :global(.algo-ts) {
     font-size: var(--fs-sm);
-    color: #7dd3fc;
+    color: var(--c-sky);
     font-family: var(--font-numeric);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
@@ -2854,11 +2854,11 @@
   :global(.algo-content .text-muted) { color: var(--algo-muted); }
   :global(.algo-content .field-label) { color: var(--algo-muted); }
   :global(.algo-content .field-input) {
-    background: #152033;
-    border-color: rgba(255,255,255,0.12);
+    background: var(--card-stop-base);
+    border-color: var(--white-12);
     color: var(--algo-slate);
     color-scheme: dark;
-    accent-color: #fbbf24;
+    accent-color: var(--algo-amber);
   }
   :global(.algo-content .field-input:focus) { border-color: var(--c-action) !important; }
 
@@ -2895,8 +2895,8 @@
      so the dropdown reads as a continuation of the OrderPopup instead
      of a foreign OS widget. */
   :global(.algo-content select.field-input) {
-    background-image: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    background-color: #1d2a44;
+    background-image: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    background-color: var(--card-stop-mid);
     border-color: rgba(251,191,36,0.25);
   }
   :global(.algo-content select.field-input:hover) {
@@ -2904,19 +2904,19 @@
   }
   :global(.algo-content select.field-input option),
   :global(.algo-content select option) {
-    background-color: #1d2a44;
+    background-color: var(--card-stop-mid);
     color: var(--algo-slate);
     padding: 0.35rem 0.5rem;
   }
   :global(.algo-content select.field-input option:checked),
   :global(.algo-content select option:checked) {
-    background-color: #273552;
+    background-color: var(--card-stop-hi);
     color: var(--c-action);
     font-weight: 700;
   }
   :global(.algo-content select.field-input option:hover),
   :global(.algo-content select option:hover) {
-    background-color: rgba(251,191,36,0.15);
+    background-color: var(--algo-amber-15);
     color: var(--c-action);
   }
   /* section-heading in algo context: align to canonical .algo-card-title
@@ -2946,13 +2946,13 @@
     background: transparent;
   }
   :global(.algo-content .btn-secondary:hover:not(:disabled)) {
-    background: rgba(251,191,36,0.1);
+    background: var(--algo-amber-10);
     border-color: rgba(251,191,36,0.5);
     color: var(--c-action);
   }
   :global(.algo-content .btn-tertiary) { color: var(--algo-slate); }
-  :global(.algo-content .btn-tertiary:hover) { background: rgba(251,191,36,0.1); color: var(--c-action); }
-  :global(.algo-content .btn-tertiary.active) { color: var(--c-action); background: rgba(251,191,36,0.15); }
+  :global(.algo-content .btn-tertiary:hover) { background: var(--algo-amber-10); color: var(--c-action); }
+  :global(.algo-content .btn-tertiary.active) { color: var(--c-action); background: var(--algo-amber-15); }
 
   /* ── Execution-mode combobox ─────────────────────────────────────────── */
   .mode-combo-wrap {
@@ -2992,12 +2992,12 @@
   }
   /* Per-mode colour override via data-mode attribute so the trigger
      matches the colour scheme previously applied via inline style. */
-  .algo-mode-badge[data-mode='idle']   { color:#94a3b8; background:rgba(148,163,184,0.10);  border-color:rgba(148,163,184,0.45); }
-  .algo-mode-badge[data-mode='paper']  { color:#7dd3fc; background:rgba(125,211,252,0.10);  border-color:#7dd3fc; }
+  .algo-mode-badge[data-mode='idle']   { color:var(--algo-dim); background:rgba(148,163,184,0.10);  border-color:rgba(148,163,184,0.45); }
+  .algo-mode-badge[data-mode='paper']  { color:var(--c-sky); background:var(--algo-sky-10);  border-color:var(--c-sky); }
   /* LIVE: red palette — see MODE_COLOR comment. Heavier fill alpha
      than the safer modes so the pill reads as ALARMED on a glance. */
   .algo-mode-badge[data-mode='live']   { color:var(--c-short); background:var(--c-short-22); border-color:var(--c-short); }
-  .algo-mode-badge[data-mode='shadow'] { color:#fb923c; background:rgba(251,146,60,0.10);  border-color:#fb923c; }
+  .algo-mode-badge[data-mode='shadow'] { color:var(--algo-orange); background:rgba(251,146,60,0.10);  border-color:var(--algo-orange); }
   /* SIM uses green — matches REPLAY and CLAUDE.md spec: "SIM/REPLAY green". */
   .algo-mode-badge[data-mode='sim']    { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
   .algo-mode-badge[data-mode='replay'] { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
@@ -3039,8 +3039,8 @@
     position: absolute;
     top: calc(100% + 4px);
     right: 0;
-    background: rgba(248,113,113,0.12);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: var(--algo-red-12);
+    border: 1px solid var(--algo-red-45);
     color: var(--c-short);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
@@ -3120,11 +3120,11 @@
   .broker-chip-ok {
     color: var(--c-long);
     background: rgba(74, 222, 128, 0.12);
-    border: 1px solid rgba(74, 222, 128, 0.5);
+    border: 1px solid var(--algo-green-text-dim);
   }
   .broker-chip-partial {
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.12);
+    background: var(--algo-amber-12);
     border: 1px solid rgba(251, 191, 36, 0.5);
   }
   /* Ticker idle (2026-10-24) — market calendar confirms closed, so the
@@ -3143,12 +3143,12 @@
   }
   .broker-chip-down {
     color: var(--c-short);
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.55);
+    background: var(--algo-red-bg-mid);
+    border: 1px solid var(--algo-red-border);
     animation: algo-mode-dot 2s ease-in-out infinite;
   }
   .broker-chip-unknown {
-    color: #94a3b8;
+    color: var(--algo-dim);
     background: rgba(148, 163, 184, 0.10);
     border: 1px solid rgba(148, 163, 184, 0.40);
   }
@@ -3211,7 +3211,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 0.6rem 0.85rem;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.2);
+    border-bottom: 1px solid var(--algo-amber-20);
     background: var(--algo-bg-elev1);
     flex-shrink: 0;
   }
@@ -3241,7 +3241,7 @@
     overflow-y: auto;
     padding: 0.5rem;
     scrollbar-width: thin;
-    scrollbar-color: rgba(251, 191, 36, 0.35) transparent;
+    scrollbar-color: var(--algo-amber-35) transparent;
   }
   /* Shell owns the empty/error state explicitly — ChaseCard itself stays
      silent (renders nothing) when it has zero chases/pending/draft rows,
@@ -3288,13 +3288,13 @@
   .persist-chip:hover { filter: brightness(1.15); }
   .persist-chip-soft {
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.12);
+    background: var(--algo-amber-12);
     border: 1px solid rgba(251, 191, 36, 0.5);
   }
   .persist-chip-hard {
     color: var(--c-short);
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.55);
+    background: var(--algo-red-bg-mid);
+    border: 1px solid var(--algo-red-border);
   }
 
   /* ── Status-driven surface card — used across algo pages ───────────────────
@@ -3309,11 +3309,11 @@
      (`.opt-trade-surface`, `.brokers-h`, …) inherit a single
      visual rhythm. */
   :global(.algo-status-card) {
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1.5px solid rgba(255,255,255,0.1);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1.5px solid var(--white-10);
     border-radius: 6px;
     padding: 0.75rem;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08);
+    box-shadow: 0 2px 8px var(--black-45), inset 0 1px 0 var(--white-08);
     color: var(--algo-slate);
     transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
   }
@@ -3331,7 +3331,7 @@
   :global(.algo-status-card[data-status="running"]) {
     border-color: rgba(251,191,36,0.65);
     border-left-color: var(--c-action);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45), 0 0 0 1px rgba(251,191,36,0.18);
+    box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px var(--algo-amber-18);
   }
   :global(.algo-status-card[data-status="cooldown"]) {
     border-color: rgba(251,191,36,0.4);
@@ -3340,7 +3340,7 @@
   :global(.algo-status-card[data-status="error"]) {
     border-color: rgba(248,113,113,0.85);
     border-left-color: var(--c-short);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45), 0 0 0 1px rgba(248,113,113,0.28);
+    box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px rgba(248,113,113,0.28);
   }
 
   /* ── View-transition cross-fade (slice AY, item 23) ─────────────────
@@ -3445,7 +3445,7 @@
     gap: 0.75rem;
     padding: 0 0.75rem;
     background: rgba(15, 23, 42, 0.97);
-    border-bottom: 1px solid rgba(126, 151, 184, 0.30);
+    border-bottom: 1px solid var(--slate-30);
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
   }

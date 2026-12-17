@@ -1106,5 +1106,5 @@
     border-bottom: 1px solid var(--sep-color);
   }
   .settings-row:last-child { border-bottom: 0; }
-  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, #fbbf24); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.10); }
+  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, var(--algo-amber)); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--white-10); }
 </style>

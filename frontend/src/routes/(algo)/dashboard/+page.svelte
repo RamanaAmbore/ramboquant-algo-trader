@@ -2241,8 +2241,8 @@
     display: inline-flex;
     align-items: center;
     gap: 0.42rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: var(--white-03);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     padding: 0.22rem 0.55rem;
     font-family: var(--font-numeric);
@@ -2258,7 +2258,7 @@
   }
   .eq-chip-swatch { display: block; flex-shrink: 0; }
   .eq-chip-label  { display: inline-block; }
-  .eq-chip:hover { background: rgba(255, 255, 255, 0.06); color: var(--algo-slate); }
+  .eq-chip:hover { background: var(--white-06); color: var(--algo-slate); }
   /* Off state — swatch fades so the operator scans 'what's drawn' by
      chip brightness alone. */
   .eq-chip:not(.eq-chip-on) .eq-chip-swatch { opacity: 0.35; }
@@ -2287,7 +2287,7 @@
 
   .eq-chip-comb.eq-chip-on,
   .eq-chip-dComb.eq-chip-on {
-    background: rgba(74, 222, 128, 0.14);
+    background: var(--algo-green-bg-mid);
     border-color: var(--algo-green-border);
     color: var(--c-long);
   }
@@ -2432,7 +2432,7 @@
     padding: 0.05rem 0.32rem;
     margin-left: 0.35rem;
     border-radius: 8px;
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
     color: var(--algo-slate);
     font-size: var(--fs-xs);
     font-weight: 800;
@@ -2497,7 +2497,7 @@
     margin-top: 0.6rem;
     padding: 0.4rem 0.55rem;
     background: rgba(15, 25, 45, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
   }
   .oo-header {
@@ -2560,7 +2560,7 @@
   .oo-pill-sell {
     background: var(--algo-red-bg);
     border-color: var(--algo-red-border-soft);
-    color: #fca5a5;
+    color: var(--algo-red-text-bright);
   }
   .oo-side   { font-weight: 800; font-size: var(--fs-xs); letter-spacing: 0.06em; }
   .oo-qty    { font-weight: 700; }
@@ -2651,7 +2651,7 @@
      `!important` so they win against the theme's row-level `color`. */
   :global(.ag-theme-algo .util-warn) {
     color: var(--c-action) !important;
-    background-color: rgba(251,191,36,0.08) !important;
+    background-color: var(--algo-amber-bg-soft) !important;
   }
   :global(.ag-theme-algo .util-mild) {
     color: #e5c87a !important;
@@ -2701,7 +2701,7 @@
     font-family: var(--font-numeric);
     transition: background 0.1s;
   }
-  .wl-row:hover { background: rgba(255, 255, 255, 0.04); }
+  .wl-row:hover { background: var(--white-04); }
   .wl-sym {
     font-size: var(--fs-lg);
     font-weight: 700;
@@ -2756,8 +2756,8 @@
     gap: 0.4rem;
     padding: 0.35rem 0.6rem;
     margin-bottom: 0.3rem;
-    background: rgba(248, 113, 113, 0.07);
-    border: 1px solid rgba(248, 113, 113, 0.25);
+    background: var(--algo-red-cascade-sm);
+    border: 1px solid var(--algo-red-cascade-lg);
     border-radius: 4px;
     color: var(--c-short);
     font-size: var(--fs-lg);
@@ -2779,7 +2779,7 @@
   .dash-nav-retry:hover {
     background: var(--algo-cyan-bg-strong);
     border-color: rgba(34, 211, 238, 0.80);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
 
 </style>

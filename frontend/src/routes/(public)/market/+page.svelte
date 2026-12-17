@@ -371,7 +371,7 @@
   :global(.market-report .md-h3) {
     font-size: 1.05rem;
     font-weight: 700;
-    color: #1a2744;
+    color: var(--cream-ink);
     margin: 1.25rem 0 0.5rem;
     border-left: 3px solid #d4920c;
     border-bottom: none;
@@ -380,16 +380,16 @@
   :global(.market-report .md-h4) {
     font-size: 0.9rem;
     font-weight: 600;
-    color: #1a2744;
+    color: var(--cream-ink);
     margin: 1rem 0 0.35rem;
   }
-  :global(.market-report .md-p)  { font-size: 0.875rem; color: #1e3050; line-height: 1.65; margin: 0.25rem 0; }
+  :global(.market-report .md-p)  { font-size: 0.875rem; color: var(--cream-field-ink); line-height: 1.65; margin: 0.25rem 0; }
   :global(.market-report .md-ul) { margin: 0.25rem 0 0.5rem 1.25rem; list-style: disc; }
-  :global(.market-report .md-li) { font-size: 0.875rem; color: #1e3050; line-height: 1.6; margin: 0.15rem 0; }
-  :global(.market-report .md-hr) { border: none; border-top: 1px solid #ddd8ce; margin: 0.75rem 0; }
+  :global(.market-report .md-li) { font-size: 0.875rem; color: var(--cream-field-ink); line-height: 1.6; margin: 0.15rem 0; }
+  :global(.market-report .md-hr) { border: none; border-top: 1px solid var(--cream-line); margin: 0.75rem 0; }
   :global(.market-report .md-gap){ height: 0.4rem; }
-  :global(.market-report strong) { font-weight: 700; color: #1a2744; }
-  :global(.market-report em)     { font-style: italic; color: #1e3050; }
+  :global(.market-report strong) { font-weight: 700; color: var(--cream-ink); }
+  :global(.market-report em)     { font-style: italic; color: var(--cream-field-ink); }
 
   /* Tab row — sits OUTSIDE the white panel. Active tab carries a
      champagne BOTTOM border; the row itself has no border so the
@@ -419,7 +419,7 @@
     transition: color 0.12s, border-color 0.12s, background-color 0.12s;
   }
   .market-tab:hover {
-    color: #1a2744;
+    color: var(--cream-ink);
     border-bottom-color: rgba(212,146,12,0.5);
     background: rgba(212,146,12,0.07);
   }
@@ -429,7 +429,7 @@
      underline + 10% champagne background. Operator: "have nav funds
      background decoration to other tabs in public pages." */
   .market-tab-active {
-    color: #1a2744;
+    color: var(--cream-ink);
     font-weight: 700;
     border-bottom-color: #d4920c;
     background: rgba(212,146,12,0.13);
@@ -469,9 +469,9 @@
     /* Very tight gap — timestamp sits flush next to the headline. */
     gap: 0.15rem;
     padding: 0.45rem 0;
-    border-bottom: 1px solid #e7e0cf;
+    border-bottom: 1px solid var(--cream-divider);
     font-size: 0.85rem;
-    color: #1e3050;
+    color: var(--cream-field-ink);
     line-height: 1.5;
   }
   .news-row:last-child { border-bottom: 0; }
@@ -483,7 +483,7 @@
        so a 5-char "HH:MM" doesn't reserve 3rem of empty space. */
   }
   .news-title {
-    color: #1a2744;
+    color: var(--cream-ink);
     text-decoration: none;
     font-weight: 500;
   }
@@ -544,7 +544,7 @@
     align-items: center;
     text-align: center;
     padding: 2.5rem 1rem;
-    color: #1a1e35;
+    color: var(--cream-text);
   }
   .market-empty-icon {
     font-size: 2rem;
@@ -554,7 +554,7 @@
   .market-empty-title {
     font-size: 1rem;
     font-weight: 700;
-    color: #0c1830;
+    color: var(--navy-ink);
     margin-bottom: 0.35rem;
   }
   .market-empty-sub {
@@ -565,9 +565,9 @@
     margin-bottom: 1rem;
   }
   .market-empty-retry {
-    background: #0c1830;
+    background: var(--navy-ink);
     color: #f0d070;
-    border: 1px solid #c8a84b;
+    border: 1px solid var(--cream-gold);
     padding: 0.42rem 1.1rem;
     border-radius: 0.35rem;
     font-size: 0.72rem;

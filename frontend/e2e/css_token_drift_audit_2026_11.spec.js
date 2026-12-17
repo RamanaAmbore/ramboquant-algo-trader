@@ -183,7 +183,8 @@ test.describe('Static — Issue 2: amber alpha scale extraction', () => {
     // match, or an existing var()+fallback already in place) — this guard
     // documents the intentional residual so a future pass doesn't assume
     // they were missed.
-    expect(countLiteral(DERIV_SRC, 251, 191, 36, '0\\.10')).toBeGreaterThan(0);
+    // 2026-12-17: the 0.10 alpha now spells var(--algo-amber-10) (same value) — count either spelling.
+    expect(countLiteral(DERIV_SRC, 251, 191, 36, '0\\.10') + (DERIV_SRC.match(/var\(--algo-amber-10\)/g) || []).length).toBeGreaterThan(0);
   });
 });
 

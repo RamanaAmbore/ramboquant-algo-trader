@@ -118,5 +118,5 @@
     color: #5a7090; background: transparent; border: none; cursor: pointer;
     padding: 0.15rem 0.35rem;
   }
-  .pw-toggle:hover { color: #1e3050; }
+  .pw-toggle:hover { color: var(--cream-field-ink); }
 </style>

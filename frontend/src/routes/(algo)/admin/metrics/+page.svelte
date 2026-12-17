@@ -476,7 +476,7 @@
     align-items: center;
     gap: 0.3rem;
     font-size: var(--fs-lg);
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     line-height: 1.2;
   }
   .metrics-tile-latest {
@@ -505,7 +505,7 @@
     display: flex;
     justify-content: space-between;
     font-size: var(--fs-md);
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     font-variant-numeric: tabular-nums;
   }
   /* Canonical .algo-section-title typography — operator: "header text
@@ -526,7 +526,7 @@
     padding: 0.32rem 0.5rem;
     text-align: left;
   }
-  .metrics-table th { color: var(--text-soft, #94a3b8); font-weight: 500; }
+  .metrics-table th { color: var(--text-soft, var(--algo-dim)); font-weight: 500; }
   /* Inline metric label + InfoHint chip in table headers. */
   .metric-label {
     display: inline-flex;
@@ -534,18 +534,18 @@
     gap: 0.25rem;
     white-space: nowrap;
   }
-  .metrics-tag code { font-size: var(--fs-xl); color: #67e8f9; }
+  .metrics-tag code { font-size: var(--fs-xl); color: var(--algo-cyan-text); }
   .metrics-sha {
     margin-left: 0.4rem;
     font-size: var(--fs-lg);
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     font-family: var(--font-numeric);
   }
-  .metrics-ts { color: var(--text-soft, #94a3b8); }
+  .metrics-ts { color: var(--text-soft, var(--algo-dim)); }
   .metrics-drill {
     background: var(--c-info-14);
-    border: 1px solid rgba(34, 211, 238, 0.55);
-    color: #67e8f9;
+    border: 1px solid var(--algo-cyan-border);
+    color: var(--algo-cyan-text);
     padding: 0.18rem 0.5rem;
     border-radius: 4px;
     cursor: pointer;
@@ -587,12 +587,12 @@
     gap: 0.6rem;
     align-items: baseline;
   }
-  .metrics-modal-ts { font-size: var(--fs-lg); color: var(--text-soft, #94a3b8); font-weight: 400; }
+  .metrics-modal-ts { font-size: var(--fs-lg); color: var(--text-soft, var(--algo-dim)); font-weight: 400; }
   .metrics-modal-close {
     background: var(--close-btn-neutral-bg);
     border: none;
     border-radius: 3px;
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     font-size: 1.4rem;
     cursor: pointer;
     line-height: 1;
@@ -607,7 +607,7 @@
   .metrics-modal-body h4 {
     margin: 0.8rem 0 0.3rem;
     font-size: var(--fs-xl);
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     font-weight: 500;
   }
   .metrics-modal-notes {
@@ -643,7 +643,7 @@
     .metrics-test-grid { grid-template-columns: 1fr; }
   }
   .metrics-test-side {
-    background: rgba(34, 211, 238, 0.05);
+    background: var(--algo-cyan-05);
     border: 1px solid rgba(34, 211, 238, 0.18);
     border-radius: 4px;
     padding: 0.4rem 0.5rem;
@@ -667,7 +667,7 @@
   }
   .metrics-test-slow-label {
     font-size: var(--fs-lg);
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     margin: 0.4rem 0 0.15rem;
     font-weight: 500;
   }
@@ -675,7 +675,7 @@
     margin: 0;
     padding-left: 1.2rem;
     font-size: var(--fs-lg);
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
   }
   .metrics-test-slow-list li {
     display: flex;
@@ -701,7 +701,7 @@
   }
   .metrics-test-skip {
     font-size: var(--fs-lg);
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     margin: 0.2rem 0 0.4rem;
     font-style: italic;
   }

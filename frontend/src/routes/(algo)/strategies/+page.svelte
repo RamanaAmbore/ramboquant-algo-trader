@@ -276,7 +276,7 @@
     background: var(--c-short-10);
     border: 1px solid rgba(248, 113, 113, 0.40);
     border-radius: 4px;
-    color: #fca5a5; font-size: var(--fs-lg);
+    color: var(--algo-red-text-bright); font-size: var(--fs-lg);
     margin-bottom: 0.7rem;
   }
   /* Canonical .algo-card-title palette + typography — operator: "GREEKS
@@ -291,7 +291,7 @@
   .strat-create {
     padding: 0.8rem 1rem;
     background: rgba(15, 23, 42, 0.45);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 6px;
     margin-bottom: 0.9rem;
   }
@@ -312,16 +312,16 @@
 
   .strat-table-wrap {
     overflow-x: auto;
-    border: 1.5px solid rgba(255,255,255,0.10);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08);
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
+    border: 1.5px solid var(--white-10);
+    box-shadow: 0 2px 8px var(--black-45), inset 0 1px 0 var(--white-08);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
     border-radius: 6px;
   }
   /* .strat-table width:100% removed — algo-table global provides it. */
   .strat-table th {
     text-align: left;
     padding: 0.45rem 0.6rem;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.30);
+    border-bottom: 1px solid var(--algo-amber-border-soft);
     color: var(--text-muted);
     font-weight: 800; letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -357,7 +357,7 @@
                    text-transform: uppercase; font-family: var(--font-numeric); }
   .pill-inactive { display: inline-block; padding: 0.1rem 0.4rem; border-radius: 3px;
                    background: rgba(126,151,184,0.16); color: var(--c-muted);
-                   border: 1px solid rgba(126,151,184,0.40);
+                   border: 1px solid var(--slate-40);
                    font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.04em;
                    text-transform: uppercase; font-family: var(--font-numeric); }
 

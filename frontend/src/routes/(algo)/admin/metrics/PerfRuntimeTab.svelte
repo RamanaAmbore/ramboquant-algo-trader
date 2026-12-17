@@ -698,7 +698,7 @@
   /* ── Regression list ──────────────────────────────────────────────── */
   .perf-no-regressions {
     font-size: var(--fs-lg);
-    color: var(--algo-muted, #94a3b8);
+    color: var(--algo-muted, var(--algo-dim));
     font-style: italic;
     margin: 0;
   }
@@ -726,13 +726,13 @@
     flex-shrink: 0;
   }
   .perf-reg-badge--amber {
-    background: rgba(251, 191, 36, 0.14);
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: var(--algo-amber-bg);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
   }
   .perf-reg-badge--red {
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: var(--algo-red-bg-mid);
+    border: 1px solid var(--algo-red-45);
     color: var(--c-short);
   }
   .perf-reg-page {
@@ -771,8 +771,8 @@
     }
   }
   .perf-card {
-    background: rgba(34, 211, 238, 0.05);
-    border: 1px solid rgba(34, 211, 238, 0.22);
+    background: var(--algo-cyan-05);
+    border: 1px solid var(--algo-cyan-bg-strong);
     border-radius: 6px;
     padding: 0.5rem 0.6rem 0.4rem;
     display: flex;
@@ -780,7 +780,7 @@
     gap: 0.3rem;
   }
   .perf-card--regressed {
-    border-color: rgba(251, 191, 36, 0.35);
+    border-color: var(--algo-amber-35);
     background: rgba(251, 191, 36, 0.04);
   }
 
@@ -811,13 +811,13 @@
     cursor: default;
   }
   .perf-card-badge--amber {
-    background: rgba(251, 191, 36, 0.14);
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: var(--algo-amber-bg);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
   }
   .perf-card-badge--red {
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: var(--algo-red-bg-mid);
+    border: 1px solid var(--algo-red-45);
     color: var(--c-short);
   }
 
@@ -879,7 +879,7 @@
 
   /* Shared SVG class for action/amber cc_max */
   :global(.perf-area-action) {
-    fill: rgba(251, 191, 36, 0.14);
+    fill: var(--algo-amber-bg);
     stroke: none;
   }
   :global(.perf-line-action) {
@@ -898,8 +898,8 @@
   .perf-hotspot-chip {
     font-size: var(--fs-xs);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    color: var(--text-soft, #94a3b8);
-    background: rgba(148, 163, 184, 0.08);
+    color: var(--text-soft, var(--algo-dim));
+    background: var(--algo-dim-bg);
     border: 1px solid rgba(148, 163, 184, 0.15);
     border-radius: 3px;
     padding: 0.05rem 0.32rem;
@@ -939,7 +939,7 @@
     text-align: right;
   }
   .perf-hotspot-table th {
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     font-weight: 500;
   }
   .perf-fn-name {

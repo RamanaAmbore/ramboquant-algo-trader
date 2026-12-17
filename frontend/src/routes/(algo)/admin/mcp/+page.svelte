@@ -1076,7 +1076,7 @@
   .lab-chat { margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; }
   .lab-chat-input {
     background: rgba(0, 0, 0, 0.3);
-    border: 1px solid rgba(126, 151, 184, 0.25);
+    border: 1px solid var(--slate-25);
     border-radius: 0.25rem;
     padding: 0.4rem 0.5rem;
     color: var(--algo-slate);
@@ -1119,7 +1119,7 @@
     margin: 0;
     padding: 0.5rem 0.7rem;
     background: rgba(0, 0, 0, 0.35);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 0.35rem;
     color: var(--algo-slate);
     font-family: var(--font-numeric);
@@ -1159,7 +1159,7 @@
   .lab-chat-reply :global(code),
   .thr-thesis-body :global(code) {
     font-family: var(--font-numeric);
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--white-08);
     padding: 0.05rem 0.3rem;
     border-radius: 0.2rem;
   }
@@ -1186,8 +1186,8 @@
        from the page header above it. */
     margin: 1.4rem 0 0.4rem;
     padding-top: 0.5rem;
-    border-top: 1px solid rgba(126, 151, 184, 0.08);
-    border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+    border-top: 1px solid var(--algo-muted-bg-soft);
+    border-bottom: 1px solid var(--slate-18);
   }
 
   /* ── Research tab: two-column rail + main ─────────────────────── */
@@ -1201,7 +1201,7 @@
 
   .lab-rail {
     background: rgba(15, 25, 45, 0.4);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 0.5rem;
     padding: 0.4rem 0.4rem 0.6rem;
     max-height: 70vh;
@@ -1267,8 +1267,8 @@
     cursor: pointer;
     transition: background 0.12s;
   }
-  .rail-row:hover    { background: rgba(126, 151, 184, 0.08); }
-  .rail-row-on       { background: rgba(251, 191, 36, 0.10); }
+  .rail-row:hover    { background: var(--algo-muted-bg-soft); }
+  .rail-row-on       { background: var(--algo-amber-10); }
   .rail-sym {
     grid-column: 1; grid-row: 1;
     font-family: var(--font-numeric);
@@ -1299,7 +1299,7 @@
   /* ── Main pane ────────────────────────────────────────────────── */
   .lab-main {
     background: rgba(15, 25, 45, 0.4);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 0.5rem;
     padding: 0.8rem;
     min-height: 50vh;
@@ -1365,7 +1365,7 @@
     cursor: pointer;
     font-size: var(--fs-lg);
   }
-  .thr-del:hover { background: rgba(248, 113, 113, 0.12); }
+  .thr-del:hover { background: var(--algo-red-12); }
   .thr-section-label {
     font-family: var(--font-numeric);
     font-size: var(--fs-xs);
@@ -1393,7 +1393,7 @@
   }
   .msg-user      { background: rgba(56, 189, 248, 0.06);  border-color: rgba(56, 189, 248, 0.22); }
   .msg-assistant { background: rgba(251, 191, 36, 0.05);  border-color: var(--algo-amber-bg-strong); }
-  .msg-tool      { background: rgba(126, 151, 184, 0.06); border-color: rgba(126, 151, 184, 0.22); }
+  .msg-tool      { background: rgba(126, 151, 184, 0.06); border-color: var(--algo-muted-bg-strong); }
   .msg-role {
     font-family: var(--font-numeric);
     font-size: var(--fs-xs);
@@ -1413,7 +1413,7 @@
   .msg-body :global(ol) { margin: 0 0 0.5rem; padding-left: 1.3rem; }
   .msg-body :global(code) {
     font-family: var(--font-numeric);
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--white-08);
     padding: 0.05rem 0.3rem;
     border-radius: 0.2rem;
   }
@@ -1435,7 +1435,7 @@
   /* ── Drafts tab ───────────────────────────────────────────────── */
   .lab-drafts {
     background: rgba(15, 25, 45, 0.4);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 0.5rem;
     padding: 0.8rem;
     margin-top: 0.6rem;
@@ -1455,7 +1455,7 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     color: var(--algo-muted);
-    border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+    border-bottom: 1px solid var(--slate-18);
   }
   .drafts-table td {
     padding: 0.36rem 0.5rem;
@@ -1511,7 +1511,7 @@
   /* ── Audit tab ───────────────────────────────────────────────── */
   .lab-audit {
     background: rgba(15, 25, 45, 0.4);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 0.5rem;
     padding: 0.8rem;
     margin-top: 0.6rem;
@@ -1592,7 +1592,7 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     color: var(--algo-muted);
-    border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+    border-bottom: 1px solid var(--slate-18);
   }
   .research-table td {
     padding: 0.34rem 0.5rem;
@@ -1612,8 +1612,8 @@
     border: 1px solid transparent;
   }
   .audit-status-ok     { background: rgba(34, 197, 94, 0.15);  border-color: rgba(34, 197, 94, 0.4);  color: var(--c-long); }
-  .audit-status-denied { background: rgba(248, 113, 113, 0.15); border-color: rgba(248, 113, 113, 0.4); color: var(--c-short); }
-  .audit-status-error  { background: rgba(251, 191, 36, 0.15); border-color: rgba(251, 191, 36, 0.4); color: var(--c-action); }
+  .audit-status-denied { background: var(--algo-red-15); border-color: rgba(248, 113, 113, 0.4); color: var(--c-short); }
+  .audit-status-error  { background: var(--algo-amber-15); border-color: rgba(251, 191, 36, 0.4); color: var(--c-action); }
   .audit-args, .audit-rid {
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
@@ -1641,7 +1641,7 @@
   }
   .lab-card {
     background: rgba(15, 25, 45, 0.4);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 0.5rem;
     padding: 0.8rem;
   }
@@ -1660,7 +1660,7 @@
   }
   .lab-card code {
     font-family: var(--font-numeric);
-    background: rgba(126, 151, 184, 0.10);
+    background: var(--slate-10);
     padding: 0 0.25rem;
     border-radius: 0.2rem;
     font-size: var(--fs-md);
@@ -1668,7 +1668,7 @@
   }
   .code-block {
     background: rgba(0, 0, 0, 0.35);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 0.35rem;
     padding: 0.55rem 0.7rem;
     color: var(--algo-slate);
@@ -1681,8 +1681,8 @@
   .copy-btn {
     margin-top: 0.4rem;
     padding: 0.25rem 0.7rem;
-    background: rgba(251, 191, 36, 0.12);
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    background: var(--algo-amber-12);
+    border: 1px solid var(--algo-amber-35);
     color: var(--c-action);
     border-radius: 0.35rem;
     font-family: var(--font-numeric);
@@ -1716,7 +1716,7 @@
   }
   .jwt-empty {
     padding: 0.5rem 0.7rem;
-    background: rgba(248, 113, 113, 0.08);
+    background: var(--algo-red-pnl-bg);
     border: 1px solid var(--algo-red-border-soft);
     border-radius: 0.35rem;
     color: var(--c-short);
@@ -1726,7 +1726,7 @@
   .jwt-or {
     margin-top: 0.9rem !important;
     padding-top: 0.6rem;
-    border-top: 1px dashed rgba(126, 151, 184, 0.18);
+    border-top: 1px dashed var(--slate-18);
     color: var(--algo-muted) !important;
     font-size: var(--fs-md) !important;
   }
@@ -1740,7 +1740,7 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     color: var(--algo-muted);
-    border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+    border-bottom: 1px solid var(--slate-18);
   }
   .tools-table td {
     padding: 0.32rem 0.5rem;
@@ -1767,7 +1767,7 @@
   }
   .mint-grid input {
     background: rgba(0, 0, 0, 0.3);
-    border: 1px solid rgba(126, 151, 184, 0.25);
+    border: 1px solid var(--slate-25);
     border-radius: 0.25rem;
     padding: 0.32rem 0.45rem;
     color: var(--algo-slate);
@@ -1786,7 +1786,7 @@
   }
   .mint-update-textarea {
     background: rgba(0, 0, 0, 0.3);
-    border: 1px solid rgba(126, 151, 184, 0.25);
+    border: 1px solid var(--slate-25);
     border-radius: 0.25rem;
     padding: 0.4rem 0.5rem;
     color: var(--algo-slate);
@@ -1816,12 +1816,12 @@
     margin-top: 0.6rem;
     padding: 0.5rem 0.7rem;
     background: rgba(251, 191, 36, 0.06);
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    border: 1px solid var(--algo-amber-35);
     border-radius: 0.4rem;
   }
   .mint-result.mint-expired {
     background: rgba(126, 151, 184, 0.06);
-    border-color: rgba(126, 151, 184, 0.25);
+    border-color: var(--slate-25);
     opacity: 0.65;
   }
   .mint-purpose {
@@ -1838,7 +1838,7 @@
   }
   .mint-token {
     background: rgba(0, 0, 0, 0.4);
-    border: 1px solid rgba(126, 151, 184, 0.25);
+    border: 1px solid var(--slate-25);
     padding: 0.25rem 0.55rem;
     border-radius: 0.3rem;
     font-family: var(--font-numeric);
@@ -1948,7 +1948,7 @@
     border: 1px solid transparent;
   }
   .pill-bull    { background: rgba(34, 197, 94, 0.15);  border-color: rgba(34, 197, 94, 0.4);  color: var(--c-long); }
-  .pill-bear    { background: rgba(248, 113, 113, 0.15); border-color: rgba(248, 113, 113, 0.4); color: var(--c-short); }
-  .pill-neutral { background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.35); color: var(--c-action); }
+  .pill-bear    { background: var(--algo-red-15); border-color: rgba(248, 113, 113, 0.4); color: var(--c-short); }
+  .pill-neutral { background: var(--algo-amber-12); border-color: var(--algo-amber-35); color: var(--c-action); }
   .pill-unsure  { background: rgba(126, 151, 184, 0.15); border-color: rgba(126, 151, 184, 0.35); color: var(--algo-slate); }
 </style>

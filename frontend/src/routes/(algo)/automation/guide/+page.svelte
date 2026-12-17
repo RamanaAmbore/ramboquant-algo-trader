@@ -572,7 +572,7 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
     color: var(--c-info);
     text-decoration: none;
     padding: 0.15rem 0.5rem;
-    border: 1px solid var(--algo-cyan-border-soft, rgba(34, 211, 238, 0.30));
+    border: 1px solid var(--algo-cyan-border-soft, var(--algo-cyan-border-soft));
     border-radius: 4px;
     white-space: nowrap;
   }
@@ -629,9 +629,9 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: var(--fs-md);
     line-height: 1.5;
-    background: #152033;
+    background: var(--card-stop-base);
     border: 1px solid #334155;
-    border-left: 3px solid #fbbf24;
+    border-left: 3px solid var(--algo-amber);
     color: #f1f5f9;
     padding: 0.45rem 0.6rem;
     border-radius: 0.25rem;
@@ -659,7 +659,7 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
   }
 
   .cg-inline {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--white-06);
     padding: 0.05rem 0.3rem;
     border-radius: 0.2rem;
     font-size: var(--fs-md);

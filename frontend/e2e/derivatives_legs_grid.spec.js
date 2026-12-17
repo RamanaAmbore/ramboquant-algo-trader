@@ -56,8 +56,8 @@ test('SSOT: cand-row-long/short carry no background-color tint of their own', ()
   // plain `.cand-row-long`/`-short` rules left are the neutral :hover ones.
   const plain = /(^|\n)\s*\.cand-row-(long|short)\s*\{[^}]*\}/g;
   expect(src.match(plain) || [], 'no standalone .cand-row-long/short fill rule remains').toHaveLength(0);
-  expect(src).toMatch(/\.cand-row-long:hover\s*\{\s*background:\s*rgba\(34,211,238,0\.05\)/);
-  expect(src).toMatch(/\.cand-row-short:hover\s*\{\s*background:\s*rgba\(34,211,238,0\.05\)/);
+  expect(src).toMatch(/\.cand-row-long:hover\s*\{\s*background:\s*(rgba\(34,211,238,0\.05\)|var\(--algo-cyan-05\))/);
+  expect(src).toMatch(/\.cand-row-short:hover\s*\{\s*background:\s*(rgba\(34,211,238,0\.05\)|var\(--algo-cyan-05\))/);
 });
 
 test('SSOT: cand-row-long/short hover uses neutral cyan, not direction tint', () => {

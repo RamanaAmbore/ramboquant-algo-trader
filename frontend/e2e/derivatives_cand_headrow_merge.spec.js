@@ -91,7 +91,7 @@ test.describe('Fix 1 — .cand-headrow declared exactly once, conflicting font-s
     expect(body).toMatch(/font-weight:\s*var\(--grid-header-font-weight\)/);
     expect(body).toMatch(/text-transform:\s*uppercase/);
     expect(body).toMatch(/position:\s*sticky/);
-    expect(body).toMatch(/#1d2a44/);
+    expect(body).toMatch(/#1d2a44|var\(--card-stop-mid\)/); // same value (token adoption 2026-12-17)
   });
 
   test('padding shorthand/override merge trap avoided — shorthand precedes the bottom-only override, not the other way round', () => {
@@ -149,7 +149,7 @@ test.describe('Fix 2 — underlying chip no longer borrows the account colour pa
     const m = page_src.match(/\.byund-und\s*\{([\s\S]*?)\n\s*\}/);
     expect(m, '.byund-und rule body').toBeTruthy();
     const body = m[1];
-    expect(body).toContain('rgba(126, 151, 184, 0.10)');
+    expect(body).toMatch(/rgba\(126, 151, 184, 0\.10\)|var\(--slate-10\)/); // --slate-10 is that exact value
   });
 
   test('CandidateLegRow.svelte keeps its own legitimate per-ACCOUNT acctColor usage untouched', () => {

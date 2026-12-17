@@ -41,13 +41,13 @@ test.describe('derivatives +page.svelte — anchor-row dividers match the 0.40 f
     const body = ruleBody(src, '.cand-row-underlying-anchor > .cand-anchor-label,\n  .cand-row-total > .cand-total-label')
       ?? src.match(/\.cand-row-underlying-anchor > \.cand-anchor-label,[^{]*\{([^}]*)\}/)?.[1] ?? null;
     expect(body).not.toBeNull();
-    expect(body).toMatch(/box-shadow:\s*inset -1px 0 0 0 rgba\(126,\s*151,\s*184,\s*0\.40\)/);
+    expect(body).toMatch(/box-shadow:\s*inset -1px 0 0 0 (rgba\(126,\s*151,\s*184,\s*0\.40\)|var\(--slate-40\))/);
   });
 
   test('.cand-anchor-chg-sep box-shadow uses rgba(126,151,184,0.40), matching CandidateLegRow .cand-chg-sep', () => {
     const body = ruleBody(src, '.cand-anchor-chg-sep');
     expect(body).not.toBeNull();
-    expect(body).toMatch(/box-shadow:\s*inset -1px 0 0 0 rgba\(126,\s*151,\s*184,\s*0\.40\)/);
+    expect(body).toMatch(/box-shadow:\s*inset -1px 0 0 0 (rgba\(126,\s*151,\s*184,\s*0\.40\)|var\(--slate-40\))/);
   });
 
   test('neither rule uses --algo-muted-border (which resolves to 0.55, the confirmed bug)', () => {
@@ -89,7 +89,9 @@ test.describe('Muted-gray RGB typo fixed: 125,145,184 -> 126,151,184', () => {
     // corrected RGB as a plain literal — confirm the correct RGB triple
     // appears for each, not a token (no exact-alpha token exists for these).
     for (const alpha of ['0.18', '0.42', '0.30', '0.45', '0.15', '0.3']) {
-      expect(src).toContain(`126, 151, 184, ${alpha}`);
+      // 2026-12-17: exact-alpha slate tokens exist now (--slate-18/-30), so those two may be tokenised.
+      const tok = { '0.18': 'var(--slate-18)', '0.30': 'var(--slate-30)', '0.3': 'var(--slate-30)' }[alpha];
+      expect(src.includes(`126, 151, 184, ${alpha}`) || (tok && src.includes(tok))).toBe(true);
     }
   });
 });

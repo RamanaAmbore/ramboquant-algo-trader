@@ -1375,7 +1375,7 @@
 <style>
   .ip-modal {
     background: #0f172a;
-    /* Border normalized from a bespoke slate rgba(126,151,184,0.30) to the
+    /* Border normalized from a bespoke slate var(--slate-30) to the
        shared amber modal token (2026-10-31 border-decoration audit,
        operator: "add some kind border decoration, to show the modal") —
        this was the only modal in the app with a different border color
@@ -1389,19 +1389,19 @@
     overflow-y: auto;
     padding: 1rem 1.2rem 1.3rem;
     color: var(--algo-slate);
-    box-shadow: 0 18px 36px rgba(0,0,0,0.45);
+    box-shadow: 0 18px 36px var(--black-45);
     outline: var(--modal-frame-ring);
     outline-offset: -2px;
   }
   .ip-modal-head {
     display: flex; align-items: flex-start; justify-content: space-between;
     margin-bottom: 0.8rem;
-    border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+    border-bottom: 1px solid var(--slate-18);
     padding-bottom: 0.6rem;
   }
   .ip-modal-title {
     font-size: var(--fs-lg); font-weight: 800; letter-spacing: 0.06em;
-    text-transform: uppercase; color: #67e8f9;
+    text-transform: uppercase; color: var(--algo-cyan-text);
     font-family: var(--font-numeric);
   }
   .ip-modal-subtitle {
@@ -1414,27 +1414,27 @@
      decoration matching every other tab strip in the workspace. */
   .ip-modal-tabs {
     margin-bottom: 0.8rem;
-    border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+    border-bottom: 1px solid var(--slate-18);
   }
 
   .ip-modal-x {
-    background: var(--close-btn-neutral-bg); border: 1px solid rgba(126, 151, 184, 0.30);
+    background: var(--close-btn-neutral-bg); border: 1px solid var(--slate-30);
     color: var(--algo-slate); border-radius: 4px;
     width: 1.6rem; height: 1.6rem;
     font-size: 1.1rem; line-height: 1; cursor: pointer;
     transition: background 0.1s;
   }
-  .ip-modal-x:hover { background: rgba(248, 113, 113, 0.12); color: #fca5a5; }
+  .ip-modal-x:hover { background: var(--algo-red-12); color: var(--algo-red-text-bright); }
 
   .ip-modal-error {
     padding: 0.5rem 0.7rem;
-    background: rgba(248,113,113,0.12); border: 1px solid rgba(248,113,113,0.4);
-    color: #fca5a5; border-radius: 4px;
+    background: var(--algo-red-12); border: 1px solid rgba(248,113,113,0.4);
+    color: var(--algo-red-text-bright); border-radius: 4px;
     font-size: var(--fs-lg); margin-bottom: 0.7rem;
   }
   .ip-modal-fresh {
     background: var(--c-long-10);
-    border: 1px solid rgba(74, 222, 128, 0.35);
+    border: 1px solid var(--algo-green-flash);
     border-radius: 6px;
     padding: 0.7rem 0.9rem;
     margin-bottom: 0.9rem;
@@ -1451,7 +1451,7 @@
     flex: 1; min-width: 0;
     padding: 0.3rem 0.5rem;
     background: rgba(15, 23, 42, 0.65);
-    border: 1px solid rgba(126, 151, 184, 0.30);
+    border: 1px solid var(--slate-30);
     border-radius: 4px;
     color: var(--algo-slate);
     font-family: var(--font-numeric);
@@ -1489,7 +1489,7 @@
   }
   .ip-modal-tbl-wrap {
     overflow-x: auto;
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
   }
   /* .ip-modal-tbl width:100% removed — algo-table global provides it. */
@@ -1498,7 +1498,7 @@
     background: rgba(15, 23, 42, 0.65);
     color: var(--text-muted); letter-spacing: 0.06em;
     text-transform: uppercase; font-weight: 800;
-    border-bottom: 1px solid rgba(126, 151, 184, 0.30);
+    border-bottom: 1px solid var(--slate-30);
   }
   .ip-modal-tbl th.th-num { text-align: right; }
   .ip-modal-tbl td {
@@ -1515,9 +1515,9 @@
     font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.06em;
     text-transform: uppercase; border-radius: 2px;
   }
-  .ip-pill-active  { background: rgba(74, 222, 128, 0.15); color: var(--c-long); border: 1px solid rgba(74,222,128,0.4); }
-  .ip-pill-revoked { background: rgba(248, 113, 113, 0.12); color: #fca5a5; border: 1px solid rgba(248,113,113,0.35); }
-  .ip-pill-expired { background: rgba(126, 151, 184, 0.12); color: var(--algo-slate); border: 1px solid rgba(126,151,184,0.3); }
+  .ip-pill-active  { background: var(--algo-green-15); color: var(--c-long); border: 1px solid rgba(74,222,128,0.4); }
+  .ip-pill-revoked { background: var(--algo-red-12); color: var(--algo-red-text-bright); border: 1px solid var(--algo-red-35); }
+  .ip-pill-expired { background: rgba(126, 151, 184, 0.12); color: var(--algo-slate); border: 1px solid var(--slate-30); }
 
-  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, #fbbf24); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.10); }
+  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, var(--algo-amber)); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--white-10); }
 </style>

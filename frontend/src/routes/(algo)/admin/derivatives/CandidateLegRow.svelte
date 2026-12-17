@@ -866,7 +866,7 @@
   }
   .cand-state-badge-btn:hover,
   .cand-state-badge-btn:focus-visible {
-    background: rgba(255,255,255,0.10);
+    background: var(--white-10);
   }
 
   /* 2026-09-28 audit fix — Svelte scoped CSS is per-component: a rule
@@ -938,7 +938,7 @@
      :has(+ ...) pattern PnlAnalysis.svelte already uses for this exact
      "suppress the last row's own divider" case. */
   .cand-row:has(+ .cand-row-total) { border-bottom: none; }
-  .cand-row:hover { background: rgba(34,211,238,0.05); --row-bg: rgba(34,211,238,0.05); }  /* cyan — matches History hover */
+  .cand-row:hover { background: var(--algo-cyan-05); --row-bg: var(--algo-cyan-05); }  /* cyan — matches History hover */
   /* All cells fill the full row track height and restore 0.2rem vertical
      breathing room at cell level (moved from container padding). */
   .cand-row > span {
@@ -1067,8 +1067,8 @@
      and account tint on the symbol cell are the only background
      layers on the row. Hover falls through to the neutral .cand-row:hover.
      No background-color set so row-tint-odd alternating stripe shows through. */
-  .cand-row-long:hover  { background: rgba(34,211,238,0.05); }
-  .cand-row-short:hover { background: rgba(34,211,238,0.05); }
+  .cand-row-long:hover  { background: var(--algo-cyan-05); }
+  .cand-row-short:hover { background: var(--algo-cyan-05); }
 
   /* ── Equity row tint ──────────────────────────────────────────────── */
   /* Soft sky tint on the whole eq row so it reads as a different
@@ -1096,7 +1096,7 @@
        never by load order. */
     background:
       linear-gradient(rgba(56, 189, 248, 0.05), rgba(56, 189, 248, 0.05)),
-      var(--grid-pin-bg-base, #1d2a44) !important;
+      var(--grid-pin-bg-base, var(--card-stop-mid)) !important;
     --row-bg: rgba(56, 189, 248, 0.05) !important;
   }
 
@@ -1208,7 +1208,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    border-bottom: 1px solid rgba(126,151,184,0.25);
+    border-bottom: 1px solid var(--slate-25);
   }
   .cand-sym-acct {
     /* `position: sticky` comes from the `grid-pin-sticky` markup class
@@ -1240,7 +1240,7 @@
       linear-gradient(color-mix(in srgb, var(--acct-color, transparent) 14%, transparent),
                        color-mix(in srgb, var(--acct-color, transparent) 14%, transparent)),
       linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
   }
   /* Same three-layer composite for the row-state overrides below — each
      is a semi-transparent identity tint (10-12% alpha) that must show
@@ -1251,21 +1251,21 @@
      this one file alone. */
   .cand-row.cand-row-long  .cand-sym-acct {
     background:
-      linear-gradient(rgba(74, 222, 128, 0.10), rgba(74, 222, 128, 0.10)),
+      linear-gradient(var(--algo-green-bg), var(--algo-green-bg)),
       linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)),
-      var(--grid-pin-bg-base, #1d2a44) !important;
+      var(--grid-pin-bg-base, var(--card-stop-mid)) !important;
   }
   .cand-row.cand-row-short .cand-sym-acct {
     background:
-      linear-gradient(rgba(248, 113, 113, 0.10), rgba(248, 113, 113, 0.10)),
+      linear-gradient(var(--algo-red-bg), var(--algo-red-bg)),
       linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)),
-      var(--grid-pin-bg-base, #1d2a44) !important;
+      var(--grid-pin-bg-base, var(--card-stop-mid)) !important;
   }
   .cand-row.expiry-band-close .cand-sym-acct {
     background:
-      linear-gradient(rgba(251, 191, 36, 0.12), rgba(251, 191, 36, 0.12)),
+      linear-gradient(var(--algo-amber-12), var(--algo-amber-12)),
       linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)),
-      var(--grid-pin-bg-base, #1d2a44) !important;
+      var(--grid-pin-bg-base, var(--card-stop-mid)) !important;
   }
   /* CE / PE text tint on the symbol main (Sensibull / Streak convention). */
   :global(.cand-sym .sym-main)        { color: var(--algo-slate); font-weight: 500; }
@@ -1273,7 +1273,7 @@
   :global(.cand-sym .sym-main.sym-pe) { color: var(--c-short); }
   /* Always-visible grey separator on symbol cell right edge — marks the
      boundary before the LTP/chg% market-data block, matching other grids. */
-  .cand-sym-acct { box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40); }
+  .cand-sym-acct { box-shadow: inset -1px 0 0 0 var(--slate-40); }
   /* SINGLE vertical right border on the symbol cell, encoding
      POSITION DIRECTION (long vs short). 2 px wide, flush against the
      right edge. Green when qty > 0 (long), red when qty < 0 (short),
@@ -1350,12 +1350,12 @@
   .cand-split-closed {
     color: var(--c-short);
     background: var(--algo-red-bg);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    border: 1px solid var(--algo-red-45);
   }
   .cand-split-open {
     color: var(--c-long);
     background: var(--algo-green-bg);
-    border: 1px solid rgba(74, 222, 128, 0.45);
+    border: 1px solid var(--algo-green-45);
   }
   /* Provisional (~) and draft-store (D) chips — amber palette signals
      "non-confirmed / awaiting settlement". Both chips use the same
@@ -1386,7 +1386,7 @@
   /* Proxy-hedge chip — magenta tint distinguishes a proxy leg (GOLDBEES
      hedging GOLD, NIFTYBEES hedging NIFTY etc.) from a direct STOCK leg. */
   .cand-proxy-tag {
-    color: #c084fc;
+    color: var(--algo-violet);
     background: rgba(192, 132, 252, 0.16);
     border: 1px solid rgba(192, 132, 252, 0.45);
   }
@@ -1478,7 +1478,7 @@
   }
   .cand-row.expiry-band-netted.cand-row-long:hover,
   .cand-row.expiry-band-netted.cand-row-short:hover {
-    background-color: rgba(34,211,238,0.05);
+    background-color: var(--algo-cyan-05);
   }
   /* Legacy band aliases — keep while _expiryStatus still references them.
      Background stripped so they no longer override expiry-band-close amber;
@@ -1488,7 +1488,7 @@
      amber-soft background and amber left bar. */
   .cand-row.cand-row-equity-close {
     background-color: transparent;
-    box-shadow: inset 2px 0 0 rgba(248, 113, 113, 0.50);
+    box-shadow: inset 2px 0 0 var(--algo-red-text-dim);
   }
   .cand-row.cand-row-commodity-close {
     background-color: transparent;
@@ -1510,14 +1510,14 @@
     border-bottom: 1px solid color-mix(in srgb, var(--algo-slate) 8%, transparent);
     /* Opaque background floor (2026-11-29 audit fix #9) — this header
        had no background of its own at all, so after the `0aceb8185`
-       fix gave every `.cand-row` sibling an opaque flat `#1d2a44`
+       fix gave every `.cand-row` sibling an opaque flat `var(--card-stop-mid)`
        floor, this row alone kept showing `.cand-scroll`/`.opt-legs-
        card`'s ambient top-to-bottom gradient behind it instead —
        visually inconsistent with the rows immediately above/below it.
        Full-width, not sticky — unlike the pill above, the plain flat
        colour here is identical everywhere along this row, so it needs
        no --row-bg/grid-pin-bg composite of its own. */
-    background: var(--grid-pin-bg-base, #1d2a44);
+    background: var(--grid-pin-bg-base, var(--card-stop-mid));
   }
   .expiry-band-header:first-of-type,
   .expiry-band-header-close:first-child {
@@ -1588,31 +1588,31 @@
   }
   .expiry-band-header-close .expiry-band-count {
     background: var(--algo-amber-border-soft);
-    color: #fed7aa;
+    color: var(--algo-orange-text);
     border: 1px solid var(--algo-amber-border);
   }
   /* NETTED — slate pill, balanced. Mid-attention band: positions
      cancel each other at settlement, operator should see the pair
      structure but no action needed. */
   .expiry-band-header-netted .expiry-band-pill {
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
     border-color: rgba(126, 151, 184, 0.42);
     color: var(--algo-slate);
   }
   .expiry-band-header-netted .expiry-band-count {
-    background: rgba(126, 151, 184, 0.30);
+    background: var(--slate-30);
     color: var(--algo-slate);
     border: 1px solid rgba(126, 151, 184, 0.45);
   }
   /* OUT OF THE MONEY — muted pill, lowest visual weight.
      Traceability only; these expire worthless. */
   .expiry-band-header-otm .expiry-band-pill {
-    background: rgba(126, 151, 184, 0.10);
+    background: var(--slate-10);
     border-color: rgba(126, 151, 184, 0.28);
     color: var(--c-muted);
   }
   .expiry-band-header-otm .expiry-band-count {
-    background: rgba(126, 151, 184, 0.22);
+    background: var(--algo-muted-bg-strong);
     color: var(--c-muted);
     border: 1px solid rgba(126, 151, 184, 0.35);
   }
@@ -1649,9 +1649,9 @@
   .expiry-id-netted {
     background: rgba(126, 151, 184, 0.15);
     color: var(--algo-dim);
-    border: 1px solid rgba(126, 151, 184, 0.3);
+    border: 1px solid var(--slate-30);
   }
   .cand-chg-sep {
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
 </style>

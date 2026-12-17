@@ -680,7 +680,7 @@
     transition: color 0.1s, background 0.1s;
   }
   :global(.oc-sym-btn:hover) {
-    color: #7dd3fc !important;
+    color: var(--c-sky) !important;
     text-decoration: underline;
   }
 

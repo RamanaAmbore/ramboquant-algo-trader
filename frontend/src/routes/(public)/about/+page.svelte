@@ -135,9 +135,9 @@
 
   /* ── Card shell — public palette tokens ────────────────────────────────── */
   .about-card {
-    background: #fffdf8;
+    background: var(--cream-card);
     border-radius: 0.5rem;
-    border: 1px solid #ddd8ce;
+    border: 1px solid var(--cream-line);
     box-shadow: 0 1px 4px rgba(0,0,0,0.07);
     overflow: hidden;
     /* Card fills the parent `.pub-card` width (capped at 1280px by the
@@ -152,8 +152,8 @@
   .stat-strip {
     display: flex;
     align-items: stretch;
-    background: #f5f2eb;
-    border-bottom: 1px solid #e7e0cf;
+    background: var(--cream-bg);
+    border-bottom: 1px solid var(--cream-divider);
     padding: 0 1.75rem;
   }
   .stat-item {
@@ -163,13 +163,13 @@
   }
   .stat-divider {
     width: 1px;
-    background: #ddd8ce;
+    background: var(--cream-line);
     margin: 1rem 0;
   }
   .stat-num {
     font-size: 2.5rem;
     font-weight: 900;
-    color: #1a2744;
+    color: var(--cream-ink);
     line-height: 1;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
@@ -189,7 +189,7 @@
        comparable visual weight to the numerics. */
     font-size: 1.35rem;
     font-weight: 800;
-    color: #1a2744;
+    color: var(--cream-ink);
     letter-spacing: 0.03em;
     line-height: 2.5rem;
   }
@@ -224,8 +224,8 @@
     font-size: 0.72rem;
     font-weight: 700;
     color: #7a5c10;
-    background: #f5f2eb;
-    border: 1px solid #c8a84b;
+    background: var(--cream-bg);
+    border: 1px solid var(--cream-gold);
     border-radius: 9999px;
     padding: 0.2rem 0.75rem;
     text-decoration: none;
@@ -246,7 +246,7 @@
   }
   .about-prose p {
     font-size: 0.9rem;
-    color: #1e3050;
+    color: var(--cream-field-ink);
     line-height: 1.75;
     margin-bottom: 1.1rem;
     /* No max-width override: the card itself is capped at 760px on
@@ -268,7 +268,7 @@
     letter-spacing: 0.1em;
     margin-bottom: 0.75rem;
     padding-bottom: 0.4rem;
-    border-bottom: 1px solid #e7e0cf;
+    border-bottom: 1px solid var(--cream-divider);
   }
 
   /* ── CTA row ───────────────────────────────────────────────────────────── */
@@ -279,8 +279,8 @@
     flex-wrap: wrap;
     gap: 0.75rem;
     padding: 1.1rem 1.5rem;
-    border-top: 1px solid #e7e0cf;
-    background: #f5f2eb;
+    border-top: 1px solid var(--cream-divider);
+    background: var(--cream-bg);
   }
   .cta-lead {
     font-size: 0.85rem;
@@ -298,7 +298,7 @@
     font-weight: 700;
     padding: 0.35rem 1rem;
     border-radius: 9999px;
-    border: 1px solid #c8a84b;
+    border: 1px solid var(--cream-gold);
     color: #7a5c10;
     background: transparent;
     text-decoration: none;

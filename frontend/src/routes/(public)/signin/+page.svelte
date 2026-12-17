@@ -311,7 +311,7 @@
     padding: 0.15rem 0.35rem;
   }
   .pw-toggle:hover {
-    color: #1e3050;
+    color: var(--cream-field-ink);
   }
   /* Autofill override moved to app.css so it applies on every page
      mounting .pub-form-panel-body — not just /signin. */

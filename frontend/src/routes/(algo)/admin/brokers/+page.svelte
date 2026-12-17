@@ -1000,7 +1000,7 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     margin: 0;
   }
-  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, #fbbf24); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.10); }
+  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, var(--algo-amber)); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--white-10); }
 
   /* Horizontal scroll wrapper — narrow viewports otherwise push the
      status pill (and the action buttons) out past the card edge.
@@ -1024,7 +1024,7 @@
     color: var(--algo-muted);
     font-weight: 700;
     padding: 0.25rem 0.4rem;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
+    border-bottom: 1px solid var(--white-06);
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
@@ -1063,8 +1063,8 @@
     letter-spacing: 0.04em;
   }
   .status-loaded   { color: var(--c-long); background: var(--c-long-10); }
-  .status-pending  { color: var(--c-action); background: rgba(251,191,36,0.10); }
-  .status-inactive { color: var(--algo-muted); background: rgba(126,151,184,0.10); }
+  .status-pending  { color: var(--c-action); background: var(--algo-amber-10); }
+  .status-inactive { color: var(--algo-muted); background: var(--slate-10); }
 
   .brokers-hist-cell { text-align: center; }
   .brokers-hist-pill {
@@ -1077,7 +1077,7 @@
     letter-spacing: 0.06em;
   }
   .brokers-hist-pill.hist-on  { background: rgba(34,211,238,0.18); border: 1px solid rgba(103,232,249,0.55); color: var(--c-info); }
-  .brokers-hist-pill.hist-off { background: rgba(126,151,184,0.10); border: 1px solid rgba(126,151,184,0.30); color: var(--algo-muted); }
+  .brokers-hist-pill.hist-off { background: var(--slate-10); border: 1px solid var(--slate-30); color: var(--algo-muted); }
 
   .brokers-form-toggle {
     padding: 0.25rem 0.6rem;
@@ -1092,8 +1092,8 @@
     white-space: nowrap;
   }
   .brokers-form-toggle:hover  { background: rgba(34,211,238,0.20); }
-  .brokers-form-toggle.active { background: rgba(34,211,238,0.25); color: #67e8f9; border-color: rgba(103,232,249,0.75); }
-  .brokers-form-toggle:not(.active) { color: var(--algo-muted); border-color: rgba(126,151,184,0.30); background: rgba(126,151,184,0.08); }
+  .brokers-form-toggle.active { background: rgba(34,211,238,0.25); color: var(--algo-cyan-text); border-color: rgba(103,232,249,0.75); }
+  .brokers-form-toggle:not(.active) { color: var(--algo-muted); border-color: var(--slate-30); background: var(--algo-muted-bg-soft); }
 
   .bf-hint-block {
     display: block;
@@ -1179,14 +1179,14 @@
     padding: 0;
     text-decoration: underline;
   }
-  .restore-link:hover { color: #67e8f9; }
+  .restore-link:hover { color: var(--algo-cyan-text); }
   .priority-dropdown {
     position: absolute;
     top: calc(100% + 2px);
     left: 0;
     z-index: 20;
-    background: #1d2a44;
-    border: 1px solid rgba(255,255,255,0.12);
+    background: var(--card-stop-mid);
+    border: 1px solid var(--white-12);
     border-radius: 4px;
     box-shadow: 0 4px 12px rgba(0,0,0,0.5);
     display: flex;
@@ -1203,7 +1203,7 @@
     cursor: pointer;
     background: none;
     border: none;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
+    border-bottom: 1px solid var(--white-06);
   }
   .priority-dropdown-item:last-child { border-bottom: none; }
   .priority-dropdown-item:hover { background: rgba(255,255,255,0.07); }
@@ -1267,14 +1267,14 @@
     font-size: var(--fs-sm);
     padding: 0.15rem 0.35rem;
     background: rgba(15, 23, 42, 0.6);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     color: var(--algo-slate);
     cursor: pointer;
     outline: none;
     height: 1.6rem;
   }
-  .conn-date:focus { border-color: rgba(251, 191, 36, 0.45); }
+  .conn-date:focus { border-color: var(--algo-amber-45); }
   .conn-filter-field :global(.rbq-select) { min-width: 9rem; }
 
   .conn-table {
@@ -1287,7 +1287,7 @@
     color: var(--algo-muted);
     font-weight: 700;
     padding: 0.2rem 0.4rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--white-06);
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
