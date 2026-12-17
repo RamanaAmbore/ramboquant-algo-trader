@@ -106,6 +106,19 @@ def _append_total_row(df: pl.DataFrame, present: list[str]) -> pl.DataFrame:
     return pl.concat([df.select(['account', *present]), totals], how='diagonal')
 
 
+def _available_cash(cash, option_premium):
+    """The ONE definition of ``available_cash = cash - option_premium``.
+
+    Accepts either Polars expressions (``_add_derived_columns``) or plain
+    scalars (``_funds_rebuild_total_row``). A null/None source is coalesced
+    to 0 — a display rollup degrades gracefully instead of propagating null
+    into a non-nullable field.
+    """
+    if isinstance(cash, pl.Expr) or isinstance(option_premium, pl.Expr):
+        return cash.fill_null(0) - option_premium.fill_null(0)
+    return (cash or 0.0) - (option_premium or 0.0)
+
+
 def _add_derived_columns(df_all: pl.DataFrame) -> pl.DataFrame:
     """Compute derived columns after TOTAL aggregation so the TOTAL row
     also carries correct derived values.
@@ -127,7 +140,7 @@ def _add_derived_columns(df_all: pl.DataFrame) -> pl.DataFrame:
 
     return df_all.with_columns([
         _col('avail_margin').fill_null(0).alias('available_funds'),
-        (_col('cash').fill_null(0) - _col('option_premium').fill_null(0)).alias('available_cash'),
+        _available_cash(_col('cash'), _col('option_premium')).alias('available_cash'),
     ])
 
 
@@ -232,9 +245,7 @@ def _empty_funds_response() -> FundsResponse:
 #: `_add_derived_columns`, they are recomputed below from the summed
 #: raw fields (`avail_margin`, `cash`, `option_premium`), never summed
 #: independently.
-_FUNDS_TOTAL_SUM_FIELDS = (
-    "cash", "live_cash", "avail_margin", "used_margin", "collateral", "option_premium",
-)
+_FUNDS_TOTAL_SUM_FIELDS = tuple(_SUM_COLS)
 
 
 def _funds_rebuild_total_row(scoped_rows: list) -> FundsRow:
@@ -262,7 +273,7 @@ def _funds_rebuild_total_row(scoped_rows: list) -> FundsRow:
         live_cash=sums.get("live_cash"),
         option_premium=option_premium,
         available_funds=(avail_margin or 0.0),
-        available_cash=((cash or 0.0) - (option_premium or 0.0)),
+        available_cash=_available_cash(cash, option_premium),
     )
 
 
