@@ -35,6 +35,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const TIMEOUT = 30_000;
 
@@ -56,6 +57,7 @@ function makeDraft(id) {
  *  own bid/ask has loaded (depth gate), and the dev backend has no live
  *  quote for this (expired) contract — so serve one. */
 async function mockQuoteAndPreflight(page) {
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
   // One routable account so Submit is enabled ("Pick an account" otherwise).
   await page.route('**/api/accounts**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
@@ -91,6 +93,7 @@ async function mockQuoteAndPreflight(page) {
  *  backed by the given mutable array (so a test can inspect what was
  *  requested, and GET reflects whatever the array currently holds). */
 async function mockDraftsApi(page, draftRows) {
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
   await page.route('**/api/orders/drafts', async (route) => {
     const req = route.request();
     if (req.method() === 'GET') {
@@ -141,6 +144,7 @@ test.describe('Payoff draft persistence (server-backed, 2026-10)', () => {
       });
     });
 
+    await mockMarketStatus(page, { nse_open: true, mcx_open: true });
     await loginAsAdmin(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
@@ -168,9 +172,10 @@ test.describe('Payoff draft persistence (server-backed, 2026-10)', () => {
   test('a genuinely empty draft list renders no "D" rows (confirmed-empty, not a load failure)', async ({ page }) => {
     await mockDraftsApi(page, []);
     await loginAsAdmin(page);
+    // Wait for the drafts load itself to resolve before asserting absence.
+    const draftsLoaded = page.waitForResponse((r) => /\/api\/orders\/drafts(\?|$)/.test(r.url()) && r.request().method() === 'GET');
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
-    // Give the async load() a moment to resolve before asserting absence.
-    await page.waitForTimeout(1500);
+    await draftsLoaded;
     await expect(page.locator('.cc-row-draft')).toHaveCount(0);
   });
 
