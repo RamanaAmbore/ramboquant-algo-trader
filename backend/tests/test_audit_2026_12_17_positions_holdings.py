@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import inspect
 
+import pytest
+
 
 def test_peek_raw_reads_ssot_cache_without_private_access():
     from backend.shared.helpers.ssot_fetch import ssot_fetch, peek_raw
@@ -36,3 +38,21 @@ def test_holdings_skip_ltp_gated_on_segment_open():
     assert "_skip_ltp_live" in src
     assert "_any_segment_open" in src
     assert "if skip_ltp:\n                resp = await _broker_fn()" not in src
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exch,expect_call", [("BCD", True), ("NCO", True), ("NFO", True), ("NSE", False)])
+async def test_preflight_instruments_gate_uses_registry(exch, expect_call):
+    from backend.api.algo import actions_preflight as pf
+    from backend.api import cache
+
+    class B:
+        calls = 0
+
+        def instruments(self, e):
+            B.calls += 1
+            return []
+
+    cache.invalidate(f"{pf._PREFLIGHT_INSTR_CACHE_PREFIX}ACC:{exch}")
+    await pf._preflight_fetch_instruments(B(), exch, 10, "ACC")
+    assert (B.calls > 0) is expect_call

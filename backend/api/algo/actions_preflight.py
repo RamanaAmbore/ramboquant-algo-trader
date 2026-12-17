@@ -1366,7 +1366,7 @@ async def _preflight_fetch_instruments(broker, exchange: str, qty: int, account:
     is TRIMMED (see `_preflight_trim_instruments`), not the raw broker
     response.
     """
-    if exchange not in ("NFO", "BFO", "MCX", "CDS") or qty <= 0:
+    if exchange not in FO_EXCHANGES or qty <= 0:
         return None
     from backend.api.cache import get_or_fetch
 
