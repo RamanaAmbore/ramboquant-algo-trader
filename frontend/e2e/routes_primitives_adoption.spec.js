@@ -98,6 +98,21 @@ for (const width of [375, 1400]) {
       }
     });
 
+    test('algo layout: close glyphs come from CloseIcon with unchanged geometry', async ({ page }) => {
+      await open(page, width, '/showcase', { auth: true });
+      const drawerSvg = page.locator('.chd-close svg');
+      await expect(drawerSvg).toHaveCount(1);
+      expect(await drawerSvg.evaluate((el) => ({ w: el.getAttribute('width'), vb: el.getAttribute('viewBox'), d: el.querySelector('path').getAttribute('d'), sw: el.querySelector('path').getAttribute('stroke-width') })))
+        .toEqual({ w: '14', vb: '0 0 14 14', d: 'M2 2l10 10M12 2L2 12', sw: '1.8' });
+      const burger = page.locator('.algo-hamburger');
+      if (await burger.isVisible()) {
+        await burger.click();
+        const svg = burger.locator('svg');
+        await expect(svg.locator('path')).toHaveAttribute('d', 'M6 18L18 6M6 6l12 12');
+        expect((await svg.evaluate((el) => getComputedStyle(el).width))).toBe('20px');
+      }
+    });
+
     test('strategies: P&L cells use the global .pos/.neg colours', async ({ page }) => {
       await open(page, width, '/strategies', {
         auth: true,

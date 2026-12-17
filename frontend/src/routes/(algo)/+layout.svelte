@@ -1,5 +1,6 @@
 <script>
   import { goto, onNavigate, afterNavigate, preloadCode } from '$app/navigation';
+  import CloseIcon from '$lib/icons/CloseIcon.svelte';
   import { page } from '$app/state';
   import { onMount, onDestroy, setContext } from 'svelte';
   import { get } from 'svelte/store';
@@ -1707,9 +1708,7 @@
           aria-expanded={menuOpen}
         >
           {#if menuOpen}
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
-            </svg>
+            <CloseIcon class="w-5 h-5" />
           {:else}
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
@@ -1801,10 +1800,7 @@
         <div class="chd-header">
           <span class="chd-title">Active Chases</span>
           <button class="chd-close" onclick={() => { chaseDrawerOpen.set(false); }} aria-label="Close">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-              <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" stroke-width="1.8"
-                    stroke-linecap="round"/>
-            </svg>
+            <CloseIcon size="sm" px={14} strokeWidth={1.8} />
           </button>
         </div>
         <div class="chd-body">
