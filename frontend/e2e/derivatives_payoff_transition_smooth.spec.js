@@ -327,6 +327,22 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
       return;
     }
 
+    // Record (class, computed duration) at every class mutation on the stack,
+    // so the snap window is observed atomically. The 350ms window can close
+    // (or be re-armed by a second domain move) between a class assertion and
+    // a later getComputedStyle read under load; the observer cannot miss it.
+    await page.evaluate(() => {
+      const probe = () => {
+        const el = document.querySelector('.payoff-svg .data-path');
+        return el ? getComputedStyle(el).transitionDuration : null;
+      };
+      const host = document.querySelector('.payoff-svg-stack');
+      window.__snapLog = [];
+      new MutationObserver(() => {
+        window.__snapLog.push({ snap: host.classList.contains('payoff-snap'), td: probe() });
+      }).observe(host, { attributes: true, attributeFilter: ['class'] });
+    });
+
     const svg = page.locator('svg.payoff-svg').first();
     await svg.dispatchEvent('wheel', { deltaY: -500, clientX: 10, clientY: 10 });
 
@@ -335,20 +351,27 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
     // must snap together with the (never-animatable) grid/zero-line
     // during an active zoom, never visibly lag behind it.
     await expect(stack).toHaveClass(/payoff-snap/);
-    const duringZoom = await page.evaluate(() => {
-      const el = document.querySelector('.payoff-svg .data-path');
-      return el ? getComputedStyle(el).transitionDuration : null;
-    });
-    expect(duringZoom, 'expected 0s transition-duration while .payoff-snap is active').toBe('0s');
+    const snapEntries = await page.evaluate(() => window.__snapLog.filter((e) => e.snap).map((e) => e.td));
+    expect(snapEntries.length, 'expected .payoff-snap to be applied at least once').toBeGreaterThan(0);
+    expect(snapEntries, 'expected 0s transition-duration while .payoff-snap is active').toContain('0s');
+    expect(snapEntries.every((td) => td === '0s'), 'every snap-active read must be 0s').toBe(true);
 
     // After the snap window elapses, `.payoff-snap` is released and a
     // routine subsequent value update gets the smooth transition again.
-    await expect(stack).not.toHaveClass(/payoff-snap/, { timeout: 5_000 });
-    const afterZoom = await page.evaluate(() => {
+    // Atomic read of (class, duration) in one evaluate, polled until the snap
+    // has cleared: the release is a 350ms timer, so the duration must be read
+    // in the same frame as the class check, never in a separate round-trip.
+    const readSnapState = () => page.evaluate(() => {
       const el = document.querySelector('.payoff-svg .data-path');
-      return el ? getComputedStyle(el).transitionDuration : null;
+      return {
+        snap: document.querySelector('.payoff-svg-stack').classList.contains('payoff-snap'),
+        td: el ? getComputedStyle(el).transitionDuration : null,
+      };
     });
-    expect(afterZoom, 'expected the smooth transition restored once .payoff-snap clears').not.toBe('0s');
+    await expect.poll(async () => {
+      const r = await readSnapState();
+      return r.snap === false && r.td !== null && r.td !== '0s';
+    }, { timeout: 10_000, message: 'expected the smooth transition restored once .payoff-snap clears' }).toBe(true);
   });
 
   test('a live price update (the live spot moving against a stable curve) actually glides through intermediate frames, not an instant jump', async ({ page }) => {

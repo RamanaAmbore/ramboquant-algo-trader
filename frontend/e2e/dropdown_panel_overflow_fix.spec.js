@@ -253,6 +253,39 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     await page.screenshot({ path: 'test-results/dropdown-overflow-fix-console-activity.png' });
   });
 
+  test('same-page URL sync (replaceState) never starts a route view transition', async ({ page }) => {
+    // Spy on startViewTransition: the layout's onNavigate cross-fade must not
+    // fire for the derivatives page's own ?u=/&e= replaceState sync.
+    await page.addInitScript(() => {
+      window.__vtSpy = [];
+      const orig = document.startViewTransition ? document.startViewTransition.bind(document) : null;
+      if (orig) {
+        document.startViewTransition = (cb) => { window.__vtSpy.push(location.pathname); return orig(cb); };
+      }
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAsAdmin(page);
+    await mockDropdownEnv(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [
+      optionRow({ account: 'ZG0790' }),
+      optionRow({ account: 'ZG0791', symbol: 'NIFTY26DEC25000PE' }),
+    ] });
+    const accountsLoaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/accounts/');
+    await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, { waitUntil: 'domcontentloaded' });
+    await accountsLoaded;
+
+    await expect(page.locator('#opt-und'), 'Underlying Select trigger visible').toBeVisible({ timeout: 20_000 });
+    await page.locator('#opt-und').click();
+    await page.locator('.rbq-select-panel').getByText('BANKNIFTY', { exact: true }).click();
+
+    // The sync effect rewrites ?u= via goto({ replaceState: true }) after a
+    // 150ms debounce. Wait for that rewrite, then assert no cross-fade fired.
+    await expect.poll(() => new URL(page.url()).searchParams.get('u'), { timeout: 10_000 }).toBe('BANKNIFTY');
+    const spy = await page.evaluate(() => window.__vtSpy);
+    expect(spy, 'same-page query update must not start a route view transition').toEqual([]);
+  });
+
   test('regression: derivatives Underlying Select + account MultiSelect still position under trigger (no clipping ancestor)', async ({ page, isMobile }) => {
     // Desktop-width probe by design (1440x900 below). Under a mobile-emulated
     // context the hit-test coordinate space is offset from the 1440-wide

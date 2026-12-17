@@ -67,6 +67,12 @@
     _navIndicator?.start();
 
     if (!document.startViewTransition) return;
+    // Same-page query/hash updates (e.g. the Derivatives page's replaceState
+    // URL sync for ?u=&e=) are not page changes. A cross-fade there blanks
+    // the whole page to hit-testing for ~240ms, so a click (or a just-opened
+    // dropdown probe) landing in that window reaches nothing. Only a real
+    // pathname change gets the route cross-fade.
+    if (navigation.from && navigation.to && navigation.from.url.pathname === navigation.to.url.pathname) return;
     return new Promise((resolve) => {
       document.startViewTransition(async () => {
         resolve();
