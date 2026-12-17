@@ -13,7 +13,6 @@
     "chart_axis_visibility.spec.js",
     "closed_hours_ux.spec.js",
     "conn_tab_diag.spec.js",
-    "console_event_token_submit.spec.js",
     "console_unify_cli_dispatch.spec.js",
     "crudeoil_add_sell.spec.js",
     "css_token_drift_audit_2026_11.spec.js",
