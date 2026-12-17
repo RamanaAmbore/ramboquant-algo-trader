@@ -113,8 +113,15 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
     await expect(page.locator('.cw-range-group')).toBeVisible({ timeout: 25_000 });
     // Deferred chart fetches settle once the historical bars have landed.
     await histDone;
+    // Freeze the tally at the moment the bars landed — a periodic poll that fires while the
+    // assertion runs (more likely on a loaded CI box) is not part of the cold-load budget.
+    const atHist = xhrRequests.slice();
 
-    expect(xhrRequests.length).toBeLessThanOrEqual(25);
+    // Budget on DISTINCT endpoints (the cold-load fan-out: 22 today) plus a loose cap on the
+    // raw count, so a slow server re-issuing the same poll cannot flip the spec red, while a
+    // newly added endpoint or a request storm still does.
+    expect(new Set(atHist).size).toBeLessThanOrEqual(25);
+    expect(atHist.length).toBeLessThanOrEqual(40);
     await ctx.close();
   });
 

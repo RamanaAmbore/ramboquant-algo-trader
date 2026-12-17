@@ -60,6 +60,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 
 const BASE    = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const TIMEOUT = 25_000;
@@ -153,6 +154,19 @@ function futuresFixtureRow() {
 }
 
 async function mockDerivativesData(page) {
+  // Deterministic: no live ticks, no live batch quote, a pinned instrument master and no
+  // running simulator — otherwise the Exp P&L pill briefly (and under CI load, durably)
+  // shows the pre-instruments fallback ("10K") because it is waiting on the live dev backend.
+  await blockLiveTicks(page);
+  await page.route('**/api/quote/batch**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }) }));
+  await page.route('**/api/simulator/status**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) }));
+  const _exp = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: new Date().toISOString().slice(0, 10), count: 1,
+      items: [{ s: 'NIFTY28DECFUT', e: 'NFO', t: 'FUT', ls: 75, ts: 0.05, u: 'NIFTY', x: _exp, k: 0 }] }) }));
   await page.route('**/api/market/status**', async (route) => {
     await route.fulfill({
       status: 200,
