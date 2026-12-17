@@ -364,6 +364,22 @@ def _funds_from_df(df) -> tuple[float, list[str]]:
     return cash_sum, accounts
 
 
+#: account -> broker_accounts.broker_id, refreshed by `_resolve_conn_keys()`
+#: (the DB row is authoritative; the registry default "zerodha_kite" is
+#: indistinguishable from a real Kite id, so a cold registry could route a
+#: Dhan/Groww account onto the Kite NAV formula).
+_DB_BROKER_IDS: dict[str, str] = {}
+
+
+def _broker_kind_from_id(bid: str) -> str:
+    bid = (bid or "").lower()
+    if "dhan" in bid:
+        return "dhan"
+    if "groww" in bid:
+        return "groww"
+    return "kite"
+
+
 def _resolve_broker_kind_for_account(acct: str) -> str:
     """Normalise `backend.brokers.registry._broker_id_for(acct)` (the
     codebase's one canonical, DB-backed broker-identity resolver — see
@@ -388,16 +404,15 @@ def _resolve_broker_kind_for_account(acct: str) -> str:
     mirrors `broker_apis._broker_kind(broker)`'s identical default for
     a `None` broker.
     """
+    db_bid = _DB_BROKER_IDS.get(acct)
+    if db_bid:
+        return _broker_kind_from_id(db_bid)
     try:
         from backend.brokers.registry import _broker_id_for
-        bid = (_broker_id_for(acct) or "").lower()
+        bid = _broker_id_for(acct) or ""
     except Exception:
         return "kite"
-    if "dhan" in bid:
-        return "dhan"
-    if "groww" in bid:
-        return "groww"
-    return "kite"
+    return _broker_kind_from_id(bid)
 
 
 def _funds_kite_cash_from_df(df) -> tuple[float, list[str]]:
@@ -1165,7 +1180,15 @@ async def _resolve_conn_keys() -> list[str]:
         from backend.api.models import BrokerAccount
         from sqlalchemy import select as _select
         async with shared_async_session() as _sess:
-            rows = (await _sess.execute(_select(BrokerAccount.account))).scalars().all()
+            pairs = (await _sess.execute(
+                _select(BrokerAccount.account, BrokerAccount.broker_id)
+            )).all()
+        rows = [a for a, _b in pairs]
+        # Authoritative broker identity for the NAV formula choice
+        # (`_resolve_broker_kind_for_account`) — see nav-pnl.md.
+        for _a, _b in pairs:
+            if _a and _b:
+                _DB_BROKER_IDS[str(_a)] = str(_b)
         db_keys = [str(a) for a in rows if a]
         merged = list(keys)
         for k in db_keys:
