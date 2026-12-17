@@ -26,6 +26,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 test.setTimeout(45_000);
 
@@ -88,6 +89,8 @@ test.describe('OrderBook CSV export (/orders) — shared exportRowsToCsv', () =>
   test('download produces RFC-4180-escaped CSV and revokes its blob URL', async ({ page }) => {
     await _installBlobUrlSpy(page);
     await loginAsAdmin(page);
+    await mockMarketStatus(page);
+    await page.route('**/api/quotes/stream', (route) => route.abort());
     await page.route('**/api/orders/', (route) => {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rows: [_quoteRow()] }) });
     });
@@ -136,10 +139,16 @@ test.describe('OrderBook CSV export (/orders) — shared exportRowsToCsv', () =>
     expect(text).not.toContain('\\"');
 
     // Blob URL was created exactly once and revoked.
-    await page.waitForTimeout(100); // downloadCsv's setTimeout(...,0) revoke
+    // downloadCsv revokes on a setTimeout(0) — poll until the revoke lands.
+    await expect.poll(
+      async () => page.evaluate(() => {
+        const s = /** @type {any} */ (window).__blobSpy;
+        return s.created.length >= 1 && s.created.every((u) => s.revoked.includes(u));
+      }),
+      { timeout: 10_000 },
+    ).toBe(true);
     const spy = await page.evaluate(() => /** @type {any} */ (window).__blobSpy);
     expect(spy.created.length).toBeGreaterThanOrEqual(1);
-    expect(spy.revoked.length).toBeGreaterThanOrEqual(1);
     expect(spy.revoked).toEqual(expect.arrayContaining(spy.created));
   });
 });
@@ -148,6 +157,8 @@ test.describe('LogPanel CSV export (/activity, Orders tab) — shared csvEscape 
   test('download escapes an embedded quote as "" (not \\") and revokes its blob URL', async ({ page }) => {
     await _installBlobUrlSpy(page);
     await loginAsAdmin(page);
+    await mockMarketStatus(page);
+    await page.route('**/api/quotes/stream', (route) => route.abort());
     await page.route('**/api/orders/', (route) => {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rows: [_quoteRow()] }) });
     });
@@ -185,10 +196,15 @@ test.describe('LogPanel CSV export (/activity, Orders tab) — shared csvEscape 
     expect(text).not.toContain('\\"');
     expect(text.split('\r\n')[0]).toBe('time,ref,symbol,side,qty,price,status,account');
 
-    await page.waitForTimeout(100);
+    await expect.poll(
+      async () => page.evaluate(() => {
+        const s = /** @type {any} */ (window).__blobSpy;
+        return s.created.length >= 1 && s.created.every((u) => s.revoked.includes(u));
+      }),
+      { timeout: 10_000 },
+    ).toBe(true);
     const spy = await page.evaluate(() => /** @type {any} */ (window).__blobSpy);
     expect(spy.created.length).toBeGreaterThanOrEqual(1);
-    expect(spy.revoked.length).toBeGreaterThanOrEqual(1);
     expect(spy.revoked).toEqual(expect.arrayContaining(spy.created));
   });
 });
