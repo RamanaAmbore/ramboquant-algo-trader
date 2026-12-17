@@ -687,7 +687,7 @@
               ].filter(Boolean).join('<br>')} />
 
               <div class="flex items-baseline gap-2 flex-wrap">
-                <span class="font-mono text-[#7dd3fc] break-all">{s.key}</span>
+                <span class="font-mono text-[var(--c-sky)] break-all">{s.key}</span>
                 {#if isModified(s)}
                   <span class="px-1 rounded bg-[var(--c-action-14)] text-[var(--c-action)] border border-[var(--algo-amber-border-soft)] text-[length:var(--fs-xs)] shrink-0">mod</span>
                 {/if}

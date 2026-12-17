@@ -5475,13 +5475,13 @@
               onclick={() => optionPickerSide = 'CE'}
               class="text-[0.65rem] font-bold px-2.5 py-0.5 transition-colors
                      {optionPickerSide === 'CE'
-                       ? 'bg-[var(--c-action)] text-[#0a1628]'
+                       ? 'bg-[var(--c-action)] text-[var(--navy-ink-deep)]'
                        : 'text-[var(--c-muted)] hover:bg-[var(--algo-amber-bg-soft)]'}">CE</button>
             <button type="button"
               onclick={() => optionPickerSide = 'PE'}
               class="text-[0.65rem] font-bold px-2.5 py-0.5 transition-colors
                      {optionPickerSide === 'PE'
-                       ? 'bg-[var(--c-action)] text-[#0a1628]'
+                       ? 'bg-[var(--c-action)] text-[var(--navy-ink-deep)]'
                        : 'text-[var(--c-muted)] hover:bg-[var(--algo-amber-bg-soft)]'}">PE</button>
           </span>
           <!-- Strike dropdown -->

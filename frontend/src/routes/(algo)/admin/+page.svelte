@@ -670,7 +670,7 @@
               <span class="text-[0.6rem] text-[var(--c-muted)] font-mono">{user.account_id}</span>
               <span class="px-1.5 py-0.5 rounded text-[0.6rem] font-semibold uppercase border
                 {user.role === 'designated'
-                  ? 'bg-[var(--algo-violet-bg)] text-[#c084fc] border-violet-500/40'
+                  ? 'bg-[var(--algo-violet-bg)] text-[var(--algo-violet)] border-violet-500/40'
                   : user.role === 'admin'
                     ? 'bg-[var(--algo-amber-bg)] text-[var(--algo-amber)] border-amber-500/40'
                     : user.role === 'trader'
@@ -964,7 +964,7 @@
     {#snippet right()}
       <button
         onclick={() => { showEmailHistory = !showEmailHistory; if (showEmailHistory) loadEmailEvents(); }}
-        class="text-[0.62rem] text-[#7dd3fc] hover:text-[#bae6fd] font-mono flex items-center gap-1 transition-colors">
+        class="text-[0.62rem] text-[var(--c-sky)] hover:text-[var(--algo-sky-text)] font-mono flex items-center gap-1 transition-colors">
         {showEmailHistory ? 'hide history' : 'show history'}
         <DisclosureChevron open={showEmailHistory} />
       </button>
@@ -1101,7 +1101,7 @@
   ariaLabel="Investor Portal"
   zIndex={200}
 >
-  <div class="ip-modal card-theme-dark" onclick={(e) => e.stopPropagation()}>
+  <div class="ip-modal card-theme-dark" role="presentation" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
       <header class="ip-modal-head">
         <div>
           <div class="ip-modal-title">Investor portal</div>

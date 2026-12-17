@@ -3515,7 +3515,7 @@
   ariaLabel="Demo mode"
   zIndex="var(--z-modal-in-command)"
 >
-  <div class="ot-demo-modal"
+  <div class="ot-demo-modal" role="presentation"
        onkeydown={(e) => e.stopPropagation()}>
     <button type="button" class="ot-demo-close" aria-label="Close"
             onclick={() => _demoSubmitOpen = false}>×</button>

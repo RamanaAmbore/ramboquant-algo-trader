@@ -748,7 +748,7 @@
     <span class="w-2 h-2 rounded-full {status.active ? 'bg-red-500 animate-pulse' : 'bg-slate-500'}"></span>
     <span class="text-[var(--c-action)] font-semibold">{status.active ? 'RUNNING' : 'idle'}</span>
     {#if status.scenario}
-      <span class="font-mono text-[#7dd3fc]">scenario: {status.scenario}</span>
+      <span class="font-mono text-[var(--c-sky)]">scenario: {status.scenario}</span>
       <span class="text-[var(--c-muted)]">|</span>
       <span>seed: {status.seed_mode}</span>
       <span class="text-[var(--c-muted)]">|</span>
@@ -761,7 +761,7 @@
       </span>
       <span class="text-[var(--c-muted)]">|</span>
       <span title="Simulated market state — segment flags + minutes-since-open drive time-aware agents">
-        market: <span class="text-[#fde68a]">{status.market_state_preset ?? 'mid_session'}</span>
+        market: <span class="text-[var(--algo-amber-text)]">{status.market_state_preset ?? 'mid_session'}</span>
       </span>
       <span class="text-[var(--c-muted)]">|</span>
       <span title={status.started_at ? logTime(status.started_at) : ''}>

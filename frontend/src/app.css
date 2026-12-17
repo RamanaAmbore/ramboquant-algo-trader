@@ -10,7 +10,7 @@
    UI primitives index (2026-12 Sprint 2 phase A) — where each shared token /
    class lives. Prefer these over raw literals; frontend/src/lib/__tests__/
    uiTokenGuards.test.js ratchets raw hex/rgba, z-index literals and
-   text-[#hex] counts so they can only go DOWN.
+   text-[hex] counts so they can only go DOWN.
 
    BREAKPOINT: 640px is the ONE canonical phone cut (`@media (max-width:
    640px)`). Legacy 600px/720px queries still exist at call sites and are
