@@ -158,10 +158,18 @@ def _kite_failover_list(exclude: set[str] | None = None) -> list[str]:
     return kite_accts
 
 
-def _resolve_kite_creds(account: str) -> tuple[str | None, str | None]:
+def _resolve_kite_creds(
+    account: str, *, validate: bool = False,
+) -> tuple[str | None, str | None]:
     """Return (api_key, access_token) for a specific Kite account, or
     (None, None) when the token can't be minted (auth failure, network,
-    etc.)."""
+    etc.).
+
+    `validate=True` (morning restart + failover swap only) probes the token
+    with `get_kite_conn(test_conn=True)` (a profile() call, re-minting if
+    Kite rejected it). It is deliberately NOT done on the 30s Phase-1 retry
+    path (`_try_start_ticker`): the probe is a blocking HTTP call (and a
+    possible TOTP login) on conn-service's event loop."""
     from backend.brokers.connections import Connections
 
     conn = Connections().conn.get(account)
@@ -172,10 +180,17 @@ def _resolve_kite_creds(account: str) -> tuple[str | None, str | None]:
     if tok_getter is None or not ak:
         return None, None
     try:
+        # Validate (profile() probe, re-mint when stale) BEFORE handing the
+        # token to the ticker: a cached token that Kite already rejected
+        # would otherwise start a WebSocket that never connects.
+        validator = getattr(conn, "get_kite_conn", None)
+        if validate and validator is not None:
+            validator(test_conn=True)
         tok = tok_getter()
     except Exception:
         logger.warning(
-            "conn_service: get_access_token(%s) failed during failover selection",
+            "conn_service: token validation/get_access_token(%s) failed during "
+            "ticker credential resolution",
             account,
         )
         return None, None
@@ -228,13 +243,13 @@ def _first_live_failover_candidate(
     for acct in eligible:
         if _is_login_cooling_off(acct):
             continue
-        api_key, access_token = _resolve_kite_creds(acct)
+        api_key, access_token = _resolve_kite_creds(acct, validate=True)
         if api_key and access_token:
             return acct, api_key, access_token
     return None
 
 
-def _pick_kite_account() -> tuple[str | None, str | None, str]:
+def _pick_kite_account(*, validate: bool = False) -> tuple[str | None, str | None, str]:
     """Return credentials + code for the highest-priority Kite account
     whose token is live. Returns (None, None, "") when no Kite account
     is authenticated yet — caller decides whether to retry.
@@ -242,8 +257,19 @@ def _pick_kite_account() -> tuple[str | None, str | None, str]:
     Delegates to `_kite_failover_list()` for ordering so cold-start and
     watchdog paths share the same priority resolution.
     """
-    for acct in _kite_failover_list():
-        api_key, tok = _resolve_kite_creds(acct)
+    accounts = _kite_failover_list()
+    # A freshly failed-over account (persisted across process restarts)
+    # is tried last, not first — otherwise a reactor-death restart would
+    # re-pick the very account the watchdog just abandoned.
+    try:
+        from backend.brokers.kite_ticker import get_ticker
+        _t = get_ticker()
+        cooled = [a for a in accounts if _t.is_account_in_failover_cooloff(a)]
+        accounts = [a for a in accounts if a not in cooled] + cooled
+    except Exception:
+        logger.warning("conn_service: failover-cooloff ordering failed", exc_info=True)
+    for acct in accounts:
+        api_key, tok = _resolve_kite_creds(acct, validate=validate)
         if api_key and tok:
             return api_key, tok, acct
     return None, None, ""
@@ -709,10 +735,11 @@ async def _ticker_watchdog() -> None:
             # treating it as an unhealthy connection and triggering failover.
             # Prevents the false-positive swap storm that fires at NSE close
             # (15:30 IST) and MCX close (23:30 IST) every session.
-            from backend.shared.helpers.date_time_utils import (
-                is_any_segment_open, timestamp_indian,
-            )
-            if not is_any_segment_open(timestamp_indian()):
+            # Async calendar path (the sync is_any_segment_open() reads
+            # holidays through a run_on_main_loop-dependent tier that is
+            # inert inside this process).
+            from backend.brokers.service.calendar_gate import any_segment_open_now
+            if not await any_segment_open_now():
                 ticker.reset_unhealthy()
                 continue
 
@@ -801,10 +828,30 @@ def _write_ticker_swap_audit(prev_account: str, next_account: str, ok: bool) -> 
         pass
 
 
+def _prewarm_force_stale_kite_token(conn, account: str, now_ist) -> bool:
+    """Drop a Kite token minted before today's 06:00 IST expiry so the
+    following `get_kite_conn(test_conn=True)` really re-mints instead of
+    trusting a profile() probe. Returns True when the token was cleared.
+    Self-limiting: once the re-mint succeeds `_conn_created_at` is after
+    06:00 so later 60s ticks in the window clear nothing."""
+    from backend.brokers.connections import _save_cached_token
+    cutoff = now_ist.replace(hour=6, minute=0, second=0, microsecond=0)
+    created = getattr(conn, "_conn_created_at", None)
+    if created is not None and created >= cutoff:
+        return False
+    conn._access_token = None
+    try:
+        _save_cached_token(account, "")
+    except Exception:
+        logger.warning("[PREWARM] %s: failed to clear cached token", account, exc_info=True)
+    return True
+
+
 async def _task_prewarm_tokens() -> None:
     """Hourly token pre-warm — prevents cold TOTP auth in the hot path at market open.
 
-    Kite: pre-warm only in the 05:45–05:59 IST window (tokens expire at 06:00 IST).
+    Kite: pre-warm only in the 06:00–06:14 IST window (tokens expire at 06:00 IST;
+          a pre-06:00 profile() probe still succeeds so a mint there would be inert).
     Dhan: pre-warm if token age > 22 h (expiry is at 23 h from mint; co-expiry risk
           when two accounts are minted at the same time).
     Groww: pre-warm if _is_token_expired() returns True (no fixed clock time).
@@ -826,15 +873,19 @@ async def _task_prewarm_tokens() -> None:
         for account, conn in list(Connections().conn.items()):
             try:
                 if isinstance(conn, KiteConnection):
-                    # Pre-warm only in the 05:45–05:59 IST window — tokens
-                    # expire at 06:00 IST sharp; minting before that prevents
-                    # the first market-open call from hitting a cold TOTP flow.
-                    if now_ist.hour == 5 and now_ist.minute >= 45:
+                    # Pre-warm in the 06:00–06:14 IST window. Tokens expire at
+                    # 06:00 IST sharp; BEFORE that, profile() still succeeds so
+                    # get_kite_conn(test_conn=True) never re-mints (and a token
+                    # minted pre-06:00 would itself die at 06:00). After 06:00
+                    # the profile() probe fails, clears the token and mints a
+                    # fresh one that lives through the trading day.
+                    if now_ist.hour == 6 and now_ist.minute < 15:
                         logger.info(
-                            "[PREWARM] %s (kite): token age check — refreshing "
-                            "before 06:00 cutoff", account,
+                            "[PREWARM] %s (kite): token age check — re-minting "
+                            "after 06:00 expiry", account,
                         )
                         try:
+                            _prewarm_force_stale_kite_token(conn, account, now_ist)
                             conn.get_kite_conn(test_conn=True)
                             logger.info(
                                 "[PREWARM] %s: token renewed OK "
@@ -848,7 +899,7 @@ async def _task_prewarm_tokens() -> None:
                     else:
                         logger.debug(
                             "[PREWARM] %s (kite): token fresh, skipping "
-                            "(not in 05:45 window)", account,
+                            "(not in 06:00 window)", account,
                         )
 
                 elif isinstance(conn, DhanConnection):
@@ -914,7 +965,7 @@ async def _task_prewarm_tokens() -> None:
                 )
 
         await _asyncio.sleep(60)  # 60s — matches background.py _task_token_refresh cadence;
-        # hourly polling statistically misses the 05:45–05:59 Kite token-expiry window
+        # hourly polling statistically misses the 06:00–06:14 Kite token-expiry window
 
 
 async def _ticker_quiet_window_now() -> bool:
@@ -1003,7 +1054,7 @@ def _restart_ticker_for_new_day() -> None:
     Reuses `_pick_kite_account()` (the SAME priority-ordered credential
     resolver `_try_start_ticker()` already uses for cold-start/failover)
     so this reads whichever token `_task_prewarm_tokens()` already minted
-    in its 05:45–05:59 IST window — no new login is triggered here.
+    in its 06:00–06:14 IST window — no new login is triggered here.
 
     Replicates `_try_start_ticker()`'s wiring steps (tick-buffer attach +
     `set_loop()`) inline, rather than calling `_try_start_ticker()`
@@ -1046,7 +1097,7 @@ def _restart_ticker_for_new_day() -> None:
         except Exception:
             log.exception("conn_service: [TICKER-CYCLE] tick buffer attach failed")
 
-    api_key, access_token, account = _pick_kite_account()
+    api_key, access_token, account = _pick_kite_account(validate=True)
     if not (api_key and access_token):
         log.warning(
             "conn_service: [TICKER-CYCLE] morning restart — no live Kite "

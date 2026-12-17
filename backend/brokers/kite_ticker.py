@@ -248,6 +248,9 @@ def _build_stale_list(
     return stale, stale_top, max_age
 
 
+_FAILOVER_COOLOFF_PATH = "/tmp/ramboq_kite_failover_cooloff.json"
+
+
 class TickerManager:
     """
     Singleton-safe wrapper around KiteTicker. Owns the WebSocket
@@ -1076,9 +1079,57 @@ class TickerManager:
         skip it for `cool_seconds` so we don't bounce between two
         simultaneously-broken Kite accounts."""
         import time
+        self._load_failover_cooloff_once()
         with self._lock:
             ts = self._failover_cooloff.get(account, 0.0)
             return ts > 0 and (time.time() - ts) < cool_seconds
+
+    # ── Failover cool-off persistence ────────────────────────────────────
+    # A failover that ends in a process restart (reactor death) would
+    # otherwise forget which account just failed and re-pick it. Same
+    # /tmp JSON pattern as the Kite/Dhan login cooloff files.
+
+    @staticmethod
+    def _failover_cooloff_path() -> str | None:
+        import os
+        override = os.environ.get("RAMBOQ_FAILOVER_COOLOFF_PATH")
+        if override:
+            return override
+        if os.environ.get("PYTEST_RUNNING"):
+            return None  # never touch the shared /tmp file under pytest
+        return _FAILOVER_COOLOFF_PATH
+
+    def _persist_failover_cooloff(self) -> None:
+        path = self._failover_cooloff_path()
+        if not path:
+            return
+        import json
+        try:
+            with self._lock:
+                data = dict(self._failover_cooloff)
+            with open(path, "w") as fh:
+                json.dump(data, fh)
+        except Exception as exc:
+            logger.warning("KiteTicker: failed to persist failover cooloff: %s", exc)
+
+    def _load_failover_cooloff_once(self) -> None:
+        if getattr(self, "_cooloff_loaded", False):
+            return
+        self._cooloff_loaded = True
+        path = self._failover_cooloff_path()
+        if not path:
+            return
+        import json, os
+        try:
+            if not os.path.exists(path):
+                return
+            with open(path) as fh:
+                data = json.load(fh)
+            with self._lock:
+                for acct, ts in (data or {}).items():
+                    self._failover_cooloff.setdefault(str(acct), float(ts))
+        except Exception as exc:
+            logger.warning("KiteTicker: failed to read failover cooloff: %s", exc)
 
     def recycle(self) -> bool:
         """Hard-reset the ticker on the CURRENT account.
@@ -1157,7 +1208,10 @@ class TickerManager:
             self._token_to_sym.clear()
             self._sym_to_token.clear()
             self._virtual_root_aliases.clear()
-        self.stop()
+        # disconnect_keep_reactor(), NOT stop(): stop() kills Twisted's
+        # process-wide reactor and marks _reactor_dead, so the start()
+        # below would silently no-op (the restart() invariant).
+        self.disconnect_keep_reactor()
         self._subscribed = set()
         self._pending    = set(prev_subs)
         self.start(api_key, access_token, account=prev_account)
@@ -1183,6 +1237,7 @@ class TickerManager:
         if prev_account:
             with self._lock:
                 self._failover_cooloff[prev_account] = time.time()
+            self._persist_failover_cooloff()
         logger.warning(
             f"KiteTicker: failover {prev_account or '?'} → {account} "
             f"(re-subscribing {len(prev_subs)} token(s))"
@@ -1194,8 +1249,11 @@ class TickerManager:
         # incoming account.
         self.record_swap(prev_account, account)
         self.reset_unhealthy()
-        # Clean shutdown of the old socket (idempotent if already closed).
-        self.stop()
+        # Clean disconnect of the old socket WITHOUT stopping the Twisted
+        # reactor. stop() would mark _reactor_dead so the start() below
+        # no-ops and the watchdog exits for a process restart, which then
+        # re-picks the same (failed) primary account.
+        self.disconnect_keep_reactor()
         # Re-init state (stop() resets _started; reuse __init__-style defaults).
         self._subscribed = set()
         self._pending = set(prev_subs)

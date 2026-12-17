@@ -667,6 +667,18 @@ class KiteConnection:
             or now - self._conn_created_at > timedelta(hours=CONN_RESET_HOURS)
         )
 
+    def _is_token_expired(self, now=None) -> bool:
+        """Heartbeat-facing expiry probe (same contract as Dhan/Groww).
+
+        True when no access token is held (login failed / cleared by a
+        failed profile() probe) or the session is past CONN_RESET_HOURS,
+        so the conn-service heartbeat never stamps a tokenless Kite
+        connection green.
+        """
+        if not self._access_token:
+            return True
+        return self._is_kite_conn_expired(now if now is not None else timestamp_indian())
+
     def _validate_or_clear_kite_token(self) -> bool:
         """Try a lightweight profile() call to validate the cached token.
 
@@ -1881,7 +1893,12 @@ class GrowwConnection:
 
     def _is_token_expired(self) -> bool:
         """True when the Groww token is older than CONN_RESET_HOURS or
-        was never minted in this process (e.g. import-error on startup)."""
+        was never minted in this process (e.g. import-error or a failed
+        boot ``_build()`` leaving ``_groww`` as None)."""
+        if self._groww is None:
+            # A missing SDK can never be fixed by a re-mint: report "not
+            # expired" so heartbeat/prewarm don't loop on it forever.
+            return not isinstance(self._import_error, ImportError)
         return (
             self._conn_created_at > 0
             and _time_mod.time() > self._conn_created_at + self.CONN_RESET_HOURS * 3600
@@ -1970,10 +1987,15 @@ class GrowwConnection:
                     )
 
     def get_groww_conn(self):
-        if self._groww is not None and self._is_token_expired():
+        if self._is_token_expired():
+            # Also covers a boot-time _build() failure (_groww is None):
+            # refresh() is cooloff-gated, so this retries at most once per
+            # cooloff window instead of staying dead until a process restart.
             logger.info(
-                "[GROWW-LOGIN] %r: token expired (age >%dh) — triggering refresh",
-                self.account, self.CONN_RESET_HOURS,
+                "[GROWW-LOGIN] %r: %s — triggering refresh",
+                self.account,
+                "not initialised" if self._groww is None
+                else f"token expired (age >{self.CONN_RESET_HOURS}h)",
             )
             self.refresh()
         if self._groww is None:
