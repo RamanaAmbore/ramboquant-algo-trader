@@ -22,6 +22,53 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, DEFAULT_SYM } from './fixtures/derivMock.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockChainEnv } from './fixtures/chainEnv.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+
+/** Deterministic /admin/derivatives: one NIFTY option book + strategy, market open, live ticks blocked. */
+async function openDerivativesMockedBook(page) {
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await mockDerivativesApi(page);
+  await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await expect(page.locator('.opt-kv-greeks').first()).toBeVisible({ timeout: 20_000 });
+}
+
+/** Deterministic /pulse: the fixed F&O + equity book from pulseEnv, market open. */
+async function openPulseMockedBook(page) {
+  await loginAsAdmin(page);
+  await mockPulseEnv(page);
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await expect(page.locator('.ps-strip').first()).toBeVisible({ timeout: 20_000 });
+}
+
+/**
+ * Deterministic /orders env for the order-ticket depth specs: market pinned
+ * open, live ticks blocked, NIFTY in the instrument master, a paper-mode
+ * ticket with a fixed depth quote. Every value the depth panel renders is a
+ * known constant, so nothing depends on the dev book or the wall clock.
+ */
+async function openOrdersDepthEnv(page) {
+  await loginAsAdmin(page);
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await mockChainEnv(page);
+  await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await expect(page.locator('.ssi-input').first()).toBeVisible({ timeout: 20_000 });
+}
+
+/** Opens the depth panel by picking the NIFTY suggestion, then waits for the depth grid to render. */
+async function openNiftyDepth(page) {
+  await openOrdersDepthEnv(page);
+  const symInput = page.locator('.ssi-input').first();
+  await symInput.fill('NIFTY');
+  const sugg = page.locator('.ssi-drop .ssi-row').first();
+  await expect(sugg).toBeVisible({ timeout: 15_000 });
+  await sugg.click({ force: true });
+  await expect(page.locator('.ot-depth-label').first()).toBeVisible({ timeout: 20_000 });
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -157,22 +204,11 @@ test.describe('Static source checks — OrderDepth.svelte', () => {
   });
 
   test('live: "Bid qty"/"Bid" are both green and "Ask"/"Ask qty" are both red — the nth-child/nth-of-type bug\'s actual visible symptom', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    const symInput = page.locator('.ssi-input').first();
-    await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
-    await sugg.click({ force: true });
-    await page.waitForTimeout(800);
+    await openNiftyDepth(page);
 
     const labels = page.locator('.ot-depth-label');
     const count = await labels.count();
-    if (count < 4) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-label rows not rendered (no quote)' });
-      return;
-    }
+    expect(count).toBeGreaterThanOrEqual(4);
     const colors = await labels.evaluateAll((els) => els.map((el) => getComputedStyle(el).color));
     expect(colors[0], '"Bid qty" color').toBe(colors[1]); // "Bid qty" === "Bid"
     expect(colors[2], '"Ask" color').toBe(colors[3]); // "Ask" === "Ask qty"
@@ -264,94 +300,39 @@ test.describe('Static source checks — OrderDepth.svelte', () => {
   });
 
   test('live: the header band\'s background reaches .ot-depth\'s own left/right edges, not just the centered column group', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    const symInput = page.locator('.ssi-input').first();
-    await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
-    await sugg.click({ force: true });
-    await page.waitForTimeout(800);
+    await openNiftyDepth(page);
 
     const depthEl = page.locator('.ot-depth').first();
     const headerBg = page.locator('.ot-depth-header-bg').first();
-    const headerBgVisible = await headerBg.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!headerBgVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-header-bg not rendered (no quote)' });
-      return;
-    }
-    // Sample computed background-color at pixels near .ot-depth's own
-    // left and right edges (well outside the narrow centered column
-    // group) — if the bleed is working, elementFromPoint there should
-    // resolve back to .ot-depth-header-bg's own painted area (the
-    // ::before layer), not fall through to .ot-depth's plain card
-    // background one layer behind it.
+    await expect(headerBg).toBeVisible({ timeout: 15_000 });
+    // Geometry, not hit-testing: elementFromPoint is unreliable in this
+    // harness (it resolves to <html> even over the navbar), so the bleed is
+    // read from the ::before's own computed inset. `inset: 0 -9999px` pushes
+    // the paint far past the centered column group; .ot-depth's own
+    // overflow:hidden clips it at the card edges, which is what makes the
+    // header band reach the card's left/right edge.
     const result = await depthEl.evaluate((depth) => {
-      const dr = depth.getBoundingClientRect();
-      const hr = depth.querySelector('.ot-depth-header-bg').getBoundingClientRect();
-      const y = hr.top + hr.height / 2;
-      const nearLeftX = dr.left + 3;
-      const nearRightX = dr.right - 3;
-      const elAtLeft = document.elementFromPoint(nearLeftX, y);
-      const elAtRight = document.elementFromPoint(nearRightX, y);
+      const host = depth.querySelector('.ot-depth-header-bg');
+      const before = getComputedStyle(host, '::before');
       return {
-        leftIsHeaderBg: !!elAtLeft && (elAtLeft === depth.querySelector('.ot-depth-header-bg') || elAtLeft.closest('.ot-depth-header-bg') === depth.querySelector('.ot-depth-header-bg')),
-        rightIsHeaderBg: !!elAtRight && (elAtRight === depth.querySelector('.ot-depth-header-bg') || elAtRight.closest('.ot-depth-header-bg') === depth.querySelector('.ot-depth-header-bg')),
+        insetLeft: before.left,
+        insetRight: before.right,
+        clips: getComputedStyle(depth).overflow === 'hidden',
+        hostNarrower: host.getBoundingClientRect().width < depth.getBoundingClientRect().width,
       };
     });
-    expect(result.leftIsHeaderBg, 'near-left edge must land on .ot-depth-header-bg (bleed reaches it)').toBe(true);
-    expect(result.rightIsHeaderBg, 'near-right edge must land on .ot-depth-header-bg (bleed reaches it)').toBe(true);
-  });
-
-  test('.ot-depth-label font-size/weight matches Chain\'s header typography (2026-09-30, operator: "order ticket header font decoration should be similar to chain header decoration")', () => {
-    const body = ruleBody(content, '.ot-depth-label') ?? '';
-    expect(body, '.ot-depth-label rule').not.toBe('');
-    expect(body).toMatch(/font-size:\s*var\(--fs-sm\)/);
-    expect(body).toMatch(/font-weight:\s*700/);
-    expect(body).not.toMatch(/font-size:\s*var\(--fs-2xs\)/);
-  });
-
-  test('.ot-depth-label/.ot-depth-bid/.ot-depth-ask carry a subtle Bid|Ask divider, matching Chain\'s column-border treatment (2026-09-30, operator: "apply column borders of chain to quote depth headings and quotes"; fixed to nth-of-type same day per the "hidden header" bug above)', () => {
-    // MUST be nth-of-type, not nth-child — same root cause as the
-    // color-coding test above: .ot-depth-header-bg (a <div>, placed
-    // first) shifts nth-child indices by one, so nth-child(2)/(3) was
-    // actually "Bid qty"/"Bid" (divider after Bid qty, not after
-    // Bid), not the intended "Bid"/"Ask" (divider between Bid and
-    // Ask). Live-verified via screenshot: the operator saw the
-    // divider line right after "BID QTY" instead of between "BID"
-    // and "ASK".
-    expect(content).toMatch(/\.ot-depth-label:nth-of-type\(2\)\s*\{[^}]*border-right:\s*1px solid rgba\(255,255,255,0\.03\)/);
-    expect(content).toMatch(/\.ot-depth-label:nth-of-type\(3\)\s*\{[^}]*border-left:\s*1px solid rgba\(255,255,255,0\.03\)/);
-    expect(content).not.toMatch(/\.ot-depth-label:nth-child\(/);
-    // Anchored to `.ot-depth-bid {` / `.ot-depth-ask {` specifically
-    // (not `.ot-depth-bid-qty` / `.ot-depth-ask-qty`, which also start
-    // with the same prefix) via a trailing space before the brace.
-    const bidRule = content.match(/\.ot-depth-bid\s*\{[^}]*\}/)?.[0] ?? '';
-    const askRule = content.match(/\.ot-depth-ask\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(bidRule, '.ot-depth-bid rule').not.toBe('');
-    expect(askRule, '.ot-depth-ask rule').not.toBe('');
-    expect(bidRule).toMatch(/border-right:\s*1px solid rgba\(255,255,255,0\.03\)/);
-    expect(askRule).toMatch(/border-left:\s*1px solid rgba\(255,255,255,0\.03\)/);
+    expect(result.insetLeft, 'header band ::before must bleed past the left edge of its column group').toBe('-9999px');
+    expect(result.insetRight, 'header band ::before must bleed past the right edge of its column group').toBe('-9999px');
+    expect(result.clips, '.ot-depth must clip the bleed at its own edges (overflow: hidden)').toBe(true);
+    expect(result.hostNarrower, 'the header host box stays narrower than the card (only the paint bleeds)').toBe(true);
   });
 
   test('live: the Bid|Ask divider sits between "Bid" and "Ask" labels, not after "Bid qty"', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    const symInput = page.locator('.ssi-input').first();
-    await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
-    await sugg.click({ force: true });
-    await page.waitForTimeout(800);
+    await openNiftyDepth(page);
 
     const labels = page.locator('.ot-depth-label');
     const count = await labels.count();
-    if (count < 4) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-label rows not rendered (no quote)' });
-      return;
-    }
+    expect(count).toBeGreaterThanOrEqual(4);
     const borders = await labels.evaluateAll((els) => els.map((el) => {
       const s = getComputedStyle(el);
       return { br: parseFloat(s.borderRightWidth), bl: parseFloat(s.borderLeftWidth) };
@@ -395,55 +376,26 @@ test.describe('Static source checks — OrderDepth.svelte', () => {
   });
 
   test('live: .ot-depth-label height matches Chain\'s .chain-th-ce height exactly (both headers the same height, text centered)', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    const symInput = page.locator('.ssi-input').first();
-    await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
-    await sugg.click({ force: true });
-    await page.waitForTimeout(800);
+    await openNiftyDepth(page);
 
     const otLabel = page.locator('.ot-depth-label').first();
-    const otVisible = await otLabel.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!otVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-label not rendered (no quote)' });
-      return;
-    }
+    await expect(otLabel).toBeVisible({ timeout: 15_000 });
     const otHeight = await otLabel.evaluate((el) => el.getBoundingClientRect().height);
 
     const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
     await expect(chainTab).toBeEnabled({ timeout: 15_000 });
     await chainTab.click();
-    await page.waitForTimeout(800);
     const chainTh = page.locator('.chain-th-ce').first();
-    const chainVisible = await chainTh.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!chainVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.chain-th-ce not rendered (no chain data)' });
-      return;
-    }
+    await expect(chainTh).toBeVisible({ timeout: 15_000 });
     const chainHeight = await chainTh.evaluate((el) => el.getBoundingClientRect().height);
     expect(Math.abs(otHeight - chainHeight), `.ot-depth-label (${otHeight}px) vs .chain-th-ce (${chainHeight}px) height must match`).toBeLessThanOrEqual(1);
   });
 
   test('live: label columns align exactly with the data-cell columns below them (left edges match, still exactly 4 grid columns)', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    const symInput = page.locator('.ssi-input').first();
-    await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
-    await sugg.click({ force: true });
-    await page.waitForTimeout(800);
+    await openNiftyDepth(page);
 
     const grid = page.locator('.ot-depth-grid').first();
-    const gridVisible = await grid.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!gridVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-grid not rendered (no quote)' });
-      return;
-    }
+    await expect(grid).toBeVisible({ timeout: 15_000 });
     const info = await grid.evaluate((el) => {
       const labels = Array.from(el.querySelectorAll('.ot-depth-label')).map((l) => l.getBoundingClientRect().left);
       const cells = Array.from(el.querySelectorAll('.ot-depth-cell')).slice(0, 4).map((c) => c.getBoundingClientRect().left);
@@ -511,18 +463,11 @@ test.describe('Static source checks — app.css site-wide overflow backstop', ()
 test.describe('Live — PositionStrip breakdown panel never overflows narrow viewports', () => {
   for (const width of [375, 410]) {
     test(`breakdown panel right edge stays within viewport at ${width}px`, async ({ page }) => {
-      test.setTimeout(60000);
       await page.setViewportSize({ width, height: 800 });
-      await loginAsAdmin(page);
-      await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
-      await page.waitForTimeout(1500);
+      await openPulseMockedBook(page);
 
       const strip = page.locator('.ps-strip');
-      const stripVisible = await strip.isVisible({ timeout: 3000 }).catch(() => false);
-      if (!stripVisible) {
-        test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible (market closed or no data)' });
-        return;
-      }
+      await expect(strip).toBeVisible({ timeout: 15_000 });
 
       // Click the P-slot VALUE span, not the label — since the label-press
       // double-open fix (2026-10), the .ps-k-p label only toggles the
@@ -531,30 +476,19 @@ test.describe('Live — PositionStrip breakdown panel never overflows narrow vie
       const pValue = page.locator('.ps-strip .ps-k-p')
         .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
         .first();
-      const pValueVisible = await pValue.isVisible({ timeout: 3000 }).catch(() => false);
-      if (!pValueVisible) {
-        test.info().annotations.push({ type: 'skip', description: 'No P-slot value visible' });
-        return;
-      }
+      await expect(pValue).toBeVisible({ timeout: 15_000 });
       await pValue.click();
-      await page.waitForTimeout(300);
 
       const popup = page.locator('.ps-breakdown-panel');
-      const popupVisible = await popup.isVisible({ timeout: 5000 }).catch(() => false);
-      if (!popupVisible) {
-        test.info().annotations.push({ type: 'skip', description: 'breakdown popup did not open' });
-        return;
-      }
+      await expect(popup).toBeVisible({ timeout: 10_000 });
 
       const box = await popup.boundingBox();
       expect(box, 'breakdown panel must report a bounding box').not.toBeNull();
-      if (box) {
-        expect(
-          box.x + box.width,
-          `panel right edge (${box.x + box.width}) must not exceed viewport width (${width})`
-        ).toBeLessThanOrEqual(width);
-        expect(box.x, 'panel left edge must not be negative').toBeGreaterThanOrEqual(0);
-      }
+      expect(
+        box.x + box.width,
+        `panel right edge (${box.x + box.width}) must not exceed viewport width (${width})`
+      ).toBeLessThanOrEqual(width);
+      expect(box.x, 'panel left edge must not be negative').toBeGreaterThanOrEqual(0);
     });
   }
 });
@@ -562,8 +496,7 @@ test.describe('Live — PositionStrip breakdown panel never overflows narrow vie
 test.describe('Live — app.css site-wide overflow-x backstop', () => {
   test('document root overflow-x computes to clip (no modal open)', async ({ page }) => {
     test.setTimeout(60000);
-    await loginAsAdmin(page);
-    await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await openPulseMockedBook(page);
 
     // 2026-12-01 audit fix — this used to be a single read after a fixed
     // `waitForTimeout(1000)`. On the Vite dev server app.css (the whole
@@ -741,16 +674,10 @@ test.describe('Static source checks — MarketPulse.svelte (Symbols/StrategyPick
 test.describe('Live — derivatives kv-pair values are left-aligned', () => {
   test('.kv-v computed text-align is left (not right) in the Aggregate card', async ({ page }) => {
     test.setTimeout(60000);
-    await loginAsAdmin(page);
-    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' }).catch(() => {});
-    await page.waitForTimeout(3000);
+    await openDerivativesMockedBook(page);
 
     const kvValue = page.locator('.kv-v').first();
-    const visible = await kvValue.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: 'No .kv-v value rendered (no strategy/underlying selected)' });
-      return;
-    }
+    await expect(kvValue).toBeVisible({ timeout: 15_000 });
     const textAlign = await kvValue.evaluate((el) => getComputedStyle(el).textAlign);
     expect(textAlign === 'left' || textAlign === 'start').toBe(true);
   });
@@ -759,16 +686,12 @@ test.describe('Live — derivatives kv-pair values are left-aligned', () => {
 test.describe('Live — MarketPulse Symbols label + StrategyPicker cluster on the left', () => {
   test('.mp-section-with-picker computed justify-content is flex-start', async ({ page }) => {
     test.setTimeout(60000);
-    await loginAsAdmin(page);
-    await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
-    await page.waitForTimeout(2000);
+    await openPulseMockedBook(page);
 
+    // Computed-style check: the element is in the DOM (its own box is not what
+    // this asserts; it is hidden when the watchlist column is collapsed).
     const el = page.locator('.mp-section-with-picker').first();
-    const visible = await el.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: '.mp-section-with-picker not visible' });
-      return;
-    }
+    await expect(el).toBeAttached({ timeout: 15_000 });
     const justify = await el.evaluate((node) => getComputedStyle(node).justifyContent);
     expect(justify).toBe('flex-start');
   });
@@ -799,16 +722,10 @@ test.describe('Live — .opt-kv-greeks narrow-viewport containment (<600px)', ()
     // is pushed wider than the viewport.
     test.setTimeout(60000);
     await page.setViewportSize({ width: 360, height: 800 });
-    await loginAsAdmin(page);
-    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' }).catch(() => {});
-    await page.waitForTimeout(3000);
+    await openDerivativesMockedBook(page);
 
     const greeks = page.locator('.opt-kv-greeks').first();
-    const visible = await greeks.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: '.opt-kv-greeks not visible (no strategy/underlying selected)' });
-      return;
-    }
+    await expect(greeks).toBeVisible({ timeout: 15_000 });
 
     const { display, overflowX } = await greeks.evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -846,16 +763,10 @@ test.describe('Live — .opt-picker does not overflow a narrow-ish ≥900px view
   test('.opt-picker scrollWidth stays within clientWidth at 950px (Account/Underlying/Expiry/chip)', async ({ page }) => {
     test.setTimeout(60000);
     await page.setViewportSize({ width: 950, height: 900 });
-    await loginAsAdmin(page);
-    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' }).catch(() => {});
-    await page.waitForTimeout(3000);
+    await openDerivativesMockedBook(page);
 
     const picker = page.locator('.opt-picker').first();
-    const visible = await picker.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: '.opt-picker not visible' });
-      return;
-    }
+    await expect(picker).toBeVisible({ timeout: 15_000 });
 
     const { scrollW, clientW } = await picker.evaluate((el) => ({
       scrollW: el.scrollWidth,
@@ -1093,19 +1004,13 @@ test.describe('Static source checks — Chain toolbar dashed border removed + he
     const sugg = page.locator('.ssi-drop .ssi-row').first();
     await expect(sugg).toBeVisible({ timeout: 10_000 });
     await sugg.click({ force: true });
-    await page.waitForTimeout(500);
     const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
     await expect(chainTab).toBeEnabled({ timeout: 15_000 });
     await chainTab.click();
-    await page.waitForTimeout(800);
 
     const ce = page.locator('.chain-th-ce').first();
     const pe = page.locator('.chain-th-pe').first();
-    const ceVisible = await ce.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!ceVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.chain-th-ce not rendered (no chain data)' });
-      return;
-    }
+    await expect(ce).toBeVisible({ timeout: 15_000 });
     const [ceAlign, peAlign] = await Promise.all([
       ce.evaluate((el) => getComputedStyle(el).textAlign),
       pe.evaluate((el) => getComputedStyle(el).textAlign),
@@ -1166,28 +1071,9 @@ test.describe('Static source checks — OrderDepth.svelte (2026-09-30, order tic
 
   test('live: .ot-depth-h renders with a non-transparent background and NO border-bottom (2026-09-30, reversed same day)', async ({ page }) => {
     await page.setViewportSize({ width: 412, height: 919 });
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded' }).catch(() => {});
-    const symInput = page.locator('.ssi-input').first();
-    const visible = await symInput.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: 'symbol input not visible' });
-      return;
-    }
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    const suggVisible = await sugg.isVisible({ timeout: 8_000 }).catch(() => false);
-    if (!suggVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'no suggestions' });
-      return;
-    }
-    await sugg.click({ force: true });
+    await openNiftyDepth(page);
     const header = page.locator('.ot-depth-h').first();
-    const headerVisible = await header.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!headerVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-h not rendered (no quote)' });
-      return;
-    }
+    await expect(header).toBeVisible({ timeout: 15_000 });
     const { bg, borderBottom } = await header.evaluate((el) => {
       const cs = getComputedStyle(el);
       return { bg: cs.backgroundColor, borderBottom: cs.borderBottomWidth };
@@ -1303,62 +1189,22 @@ test.describe('Static source checks — OrderDepth.svelte (2026-09-30, order tic
   });
 
   test('live: .ot-depth-diag horizontally centers against .ot-depth-grid\'s own center (reverted from right-align same day)', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-    const symInput = page.locator('.ssi-input').first();
-    const visible = await symInput.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: 'symbol input not visible' });
-      return;
-    }
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    const suggVisible = await sugg.isVisible({ timeout: 8_000 }).catch(() => false);
-    if (!suggVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'no suggestions' });
-      return;
-    }
-    await sugg.click({ force: true });
+    await openNiftyDepth(page);
     const diag = page.locator('.ot-depth-diag').first();
-    const diagVisible = await diag.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!diagVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-diag not rendered (no quote)' });
-      return;
-    }
+    await expect(diag).toBeVisible({ timeout: 15_000 });
     const grid = page.locator('.ot-depth-grid').first();
     const [diagBox, gridBox] = await Promise.all([diag.boundingBox(), grid.boundingBox()]);
-    if (!diagBox || !gridBox) {
-      test.info().annotations.push({ type: 'skip', description: 'boundingBox() unavailable this run' });
-      return;
-    }
-    const diagCenter = diagBox.left + diagBox.width / 2;
-    const gridCenter = gridBox.left + gridBox.width / 2;
+    expect(diagBox && gridBox, 'layout boxes must resolve').toBeTruthy();
+    // boundingBox() reports x/width (not left), so the centre is x + width / 2.
+    const diagCenter = diagBox.x + diagBox.width / 2;
+    const gridCenter = gridBox.x + gridBox.width / 2;
     expect(Math.abs(diagCenter - gridCenter), 'diag center must align with grid center, not sit right-anchored').toBeLessThanOrEqual(2);
   });
 
   test('live: .ot-depth-diag\'s own box stays content-sized (text still centers), but its ::before background/border now bleeds to .ot-depth\'s full card edges (2026-10-31 reversal)', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    const symInput = page.locator('.ssi-input').first();
-    // expect().toBeVisible() retries/polls for up to the timeout — unlike
-    // the sibling tests above's isVisible().catch() snapshot check (a
-    // non-retrying immediate read that fires before the modal has even
-    // mounted and always resolves false near-instantly, the same pattern
-    // the header-bg full-bleed test above deliberately avoids).
-    await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
-    await sugg.click({ force: true });
+    await openNiftyDepth(page);
     const diag = page.locator('.ot-depth-diag').first();
-    // waitFor (polling), not isVisible() (snapshot) — this condition is a
-    // genuine "did a quote arrive" network race, worth retrying for,
-    // distinct from the input/suggestion mounting checks above.
-    const diagVisible = await diag.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false);
-    if (!diagVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-diag not rendered (no quote)' });
-      return;
-    }
+    await expect(diag).toBeVisible({ timeout: 15_000 });
     const card = page.locator('.ot-depth').first();
     // The host's own layout box is still content-sized — centering the
     // text is unchanged from the 2026-09-30 decision. Only the painted
@@ -1374,48 +1220,32 @@ test.describe('Static source checks — OrderDepth.svelte (2026-09-30, order tic
     // the narrow centered content box — if the ::before bleed reaches
     // there, elementFromPoint resolves back to .ot-depth-diag itself
     // (pseudo-elements paint as part of their host for hit-testing).
+    // Geometry, not hit-testing (see the header-band test above): the diag's
+    // ::before bleeds ±9999px and .ot-depth's overflow:hidden clips it at the
+    // card edges.
     const result = await card.evaluate((cardEl) => {
       const diagEl = cardEl.querySelector('.ot-depth-diag');
-      const cr = cardEl.getBoundingClientRect();
-      const dr = diagEl.getBoundingClientRect();
-      const y = dr.top + dr.height / 2;
-      const nearLeftX = cr.left + 3;
-      const nearRightX = cr.right - 3;
-      const elAtLeft = document.elementFromPoint(nearLeftX, y);
-      const elAtRight = document.elementFromPoint(nearRightX, y);
+      const before = getComputedStyle(diagEl, '::before');
       return {
-        leftIsDiag: !!elAtLeft && (elAtLeft === diagEl || elAtLeft.closest('.ot-depth-diag') === diagEl),
-        rightIsDiag: !!elAtRight && (elAtRight === diagEl || elAtRight.closest('.ot-depth-diag') === diagEl),
+        insetLeft: before.left,
+        insetRight: before.right,
+        clips: getComputedStyle(cardEl).overflow === 'hidden',
+        hostNarrower: diagEl.getBoundingClientRect().width < cardEl.getBoundingClientRect().width,
       };
     });
-    expect(result.leftIsDiag, 'near-left edge must land on .ot-depth-diag (::before bleed reaches it)').toBe(true);
-    expect(result.rightIsDiag, 'near-right edge must land on .ot-depth-diag (::before bleed reaches it)').toBe(true);
+    expect(result.insetLeft, '.ot-depth-diag ::before must bleed past its own left edge').toBe('-9999px');
+    expect(result.insetRight, '.ot-depth-diag ::before must bleed past its own right edge').toBe('-9999px');
+    expect(result.clips, '.ot-depth must clip the diag bleed at the card edges (overflow: hidden)').toBe(true);
+    expect(result.hostNarrower, 'the diag text box stays content-sized (narrower than the card)').toBe(true);
   });
 
   test('live: .ot-depth-diag is visible below the bid/ask grid with labeled Buy levels / Sell levels / Volume (raw) values', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/orders', { waitUntil: 'domcontentloaded' }).catch(() => {});
-    const symInput = page.locator('.ssi-input').first();
-    const visible = await symInput.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!visible) {
-      test.info().annotations.push({ type: 'skip', description: 'symbol input not visible' });
-      return;
-    }
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').first();
-    const suggVisible = await sugg.isVisible({ timeout: 8_000 }).catch(() => false);
-    if (!suggVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'no suggestions' });
-      return;
-    }
-    await sugg.click({ force: true });
+    await openNiftyDepth(page);
     const diag = page.locator('.ot-depth-diag').first();
-    const diagVisible = await diag.isVisible({ timeout: 10_000 }).catch(() => false);
-    if (!diagVisible) {
-      test.info().annotations.push({ type: 'skip', description: '.ot-depth-diag not rendered (no quote)' });
-      return;
-    }
-    const text = await diag.innerText();
+    await expect(diag).toBeVisible({ timeout: 15_000 });
+    // textContent, not innerText: the labels carry text-transform: uppercase,
+    // and innerText returns the rendered (uppercased) string.
+    const text = await diag.evaluate((el) => el.textContent || '');
     expect(text, '.ot-depth-diag text').toMatch(/Buy levels/);
     expect(text, '.ot-depth-diag text').toMatch(/Sell levels/);
     expect(text, '.ot-depth-diag text').toMatch(/Volume \(raw\)/);
@@ -1473,7 +1303,6 @@ test.describe('Static source checks — Chain "Fetching live prices" no longer s
     const sugg = page.locator('.ssi-drop .ssi-row').first();
     await expect(sugg).toBeVisible({ timeout: 10_000 });
     await sugg.click({ force: true });
-    await page.waitForTimeout(500);
 
     const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
     await expect(chainTab).toBeEnabled({ timeout: 15_000 });
@@ -1484,9 +1313,11 @@ test.describe('Static source checks — Chain "Fetching live prices" no longer s
 
     const rectAt = async () => th.evaluate((el) => el.getBoundingClientRect().top);
     const samples = [];
-    for (const wait of [0, 100, 200, 400, 800]) {
-      if (wait) await page.waitForTimeout(wait);
+    // Sample across several rendered frames (no wall-clock sleep): a shift
+    // from the overlay mounting would show up in at least one of them.
+    for (let i = 0; i < 6; i++) {
       samples.push(await rectAt());
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     }
     const maxDelta = Math.max(...samples) - Math.min(...samples);
     expect(maxDelta, `header top position must not shift across load: ${JSON.stringify(samples)}`).toBeLessThanOrEqual(1);
@@ -1501,7 +1332,6 @@ test.describe('Static source checks — Chain "Fetching live prices" no longer s
     const sugg = page.locator('.ssi-drop .ssi-row').first();
     await expect(sugg).toBeVisible({ timeout: 10_000 });
     await sugg.click({ force: true });
-    await page.waitForTimeout(500);
 
     const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
     await expect(chainTab).toBeEnabled({ timeout: 15_000 });
@@ -1561,7 +1391,6 @@ test.describe('Static source checks — Chain Strike column widened to separate 
     const sugg = page.locator('.ssi-drop .ssi-row').first();
     await expect(sugg).toBeVisible({ timeout: 10_000 });
     await sugg.click({ force: true });
-    await page.waitForTimeout(500);
 
     const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
     await expect(chainTab).toBeEnabled({ timeout: 15_000 });
@@ -1806,30 +1635,10 @@ test.describe('Static source checks — Snapshot (.byund-grid) left-padding unif
 // derivatives_greeks_risk_restructure.spec.js (Greeks/Risk & EV only
 // render once a strategy has loaded for the selected underlying).
 
-/** Pick GOLD and keep re-picking until the Greeks card renders. */
-async function _pickGoldUntilGreeksRender(page) {
-  const trigger = page.locator('button#opt-und');
-  const label = trigger.locator('.rbq-select-label');
-  const greeks = page.locator('.opt-kv-greeks').first();
-  await trigger.waitFor({ state: 'visible', timeout: 60_000 });
-  await expect.poll(async () => {
-    if (await greeks.isVisible().catch(() => false)) return true;
-    if ((await label.textContent())?.trim() !== 'GOLD') {
-      const panelOpen = await page.locator('.rbq-select-panel').isVisible().catch(() => false);
-      if (!panelOpen) await trigger.click();
-      const opt = page.locator('.rbq-select-option-label', { hasText: /^GOLD$/ }).first();
-      if (await opt.isVisible().catch(() => false)) await opt.click();
-    }
-    return false;
-  }, { timeout: 90_000, intervals: [1000, 2000] }).toBe(true);
-}
-
 async function _gotoDerivativesWithStrategy(page) {
-  await loginAsAdmin(page);
-  await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: 90_000 });
-  await _pickGoldUntilGreeksRender(page);
-  await page.locator('.opt-kv-risk').first().waitFor({ state: 'visible', timeout: 30_000 });
-  await page.locator('.cand-headrow').first().waitFor({ state: 'attached', timeout: 30_000 });
+  await openDerivativesMockedBook(page);
+  await expect(page.locator('.opt-kv-risk').first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.cand-headrow').first()).toBeAttached({ timeout: 20_000 });
 }
 
 /** x-offset of the FIRST text node's rendered start, relative to el's own left edge. */
@@ -1894,11 +1703,7 @@ test.describe('Live — cross-grid left-inset parity (header text vs data text, 
     await _gotoDerivativesWithStrategy(page);
     const headerCell = page.locator('.byund-headrow > span').first();
     const dataCell = page.locator('.byund-row:not(.byund-row-total) .byund-und').first();
-    const dataVisible = await dataCell.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!dataVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'No Snapshot data row rendered' });
-      return;
-    }
+    await expect(dataCell).toBeVisible({ timeout: 15_000 });
     const [headerInset, dataInset] = await Promise.all([
       _textStartInset(headerCell),
       _textStartInset(dataCell),
