@@ -56,3 +56,18 @@ async def test_preflight_instruments_gate_uses_registry(exch, expect_call):
     cache.invalidate(f"{pf._PREFLIGHT_INSTR_CACHE_PREFIX}ACC:{exch}")
     await pf._preflight_fetch_instruments(B(), exch, 10, "ACC")
     assert (B.calls > 0) is expect_call
+
+
+@pytest.mark.parametrize("exch,unsupported", [
+    ("BFO", True), ("NCO", True), ("CDS", True), ("BCD", True),
+    ("NFO", False), ("MCX", False), ("NSE", False), ("bcd", True), (None, False),
+])
+def test_expiry_unsupported_exchange_derived_from_registry(exch, unsupported):
+    from backend.api.algo.expiry import _exp_is_unsupported_exchange
+    assert _exp_is_unsupported_exchange(exch) is unsupported
+
+
+def test_expiry_unsupported_set_covers_every_registry_fo_exchange_not_routed():
+    from backend.api.algo.expiry import _EXP_UNSUPPORTED_EXCHANGES
+    from backend.shared.exchanges import FO_EXCHANGES
+    assert _EXP_UNSUPPORTED_EXCHANGES | {"NFO", "MCX"} == set(FO_EXCHANGES)
