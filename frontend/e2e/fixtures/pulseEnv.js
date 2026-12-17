@@ -90,8 +90,10 @@ export async function mockPulseEnv(page, opts = {}) {
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ cycle_date: '2026-12-17', count: instruments.length, items: instruments }),
   }));
+  // GET /api/watchlist returns an array of lists (watchlistMock.js); an object
+  // here made MarketPulse's `(lists || []).filter(...)` throw and left grid cells blank.
   await page.route('**/api/watchlist**', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }),
+    status: 200, contentType: 'application/json', body: JSON.stringify([]),
   }));
   await page.route('**/api/quote/batch', async (route) => {
     let keys = [];
