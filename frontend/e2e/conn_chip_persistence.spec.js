@@ -23,8 +23,56 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
+import { mockEmptyBooks } from './fixtures/watchlistMock.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+
+/** Admin identity for /api/auth/whoami (the caps the admin role holds in rbac.js). */
+const ADMIN_WHOAMI = {
+  username: 'rambo', role: 'admin', display_name: 'Test Operator',
+  caps: ['view_aggregate', 'view_all_books', 'view_settings_readonly', 'view_audit',
+    'view_brokers', 'view_pulse', 'view_charts', 'view_market_summary', 'view_strategies',
+    'manage_brokers', 'test_broker_connection', 'run_simulator', 'export_reports',
+    'view_nav', 'trigger_nav_compute'],
+};
+
+/**
+ * Mock the /dashboard shell: whoami as admin, market open, live ticks blocked,
+ * empty books, both broker accounts loaded, and any other /api answered with
+ * an empty object. Nothing reaches the dev backend or depends on the clock.
+ * `brokerDelayMs` holds the broker-status response to test the first frame.
+ */
+async function mockDashShell(page, { brokerHold = null } = {}) {
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.route('**/api/auth/whoami', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ADMIN_WHOAMI) }));
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+  await mockEmptyBooks(page);
+  await page.route('**/api/admin/brokers', async (route) => {
+    if (brokerHold) await brokerHold;
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([
+        { account: 'ZG0790', loaded: true },
+        { account: 'ZJ6294', loaded: true },
+      ]),
+    });
+  });
+  await page.route('**/api/admin/broker-health', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      accounts: [
+        { account: 'ZG0790', broker: 'kite', state: 'green', reason: '', last_good_at: null, last_check_at: null },
+        { account: 'ZJ6294', broker: 'kite', state: 'green', reason: '', last_good_at: null, last_check_at: null },
+      ],
+      ticker_idle: false, ticker_idle_reason: '',
+    }),
+  }));
+}
 
 // Canonical snapshot used as the seeded localStorage value.
 // `total: 2, loaded: 2` — both accounts healthy — forces chip class
@@ -53,14 +101,10 @@ test.describe('Conn chip persistence', () => {
     // overwrite our seeded snapshot during the assertion window. The chip must
     // render from localStorage, not from a round-trip. We delay the response
     // long enough to capture the first render state.
-    await page.route('**/api/admin/brokers', async (route) => {
-      if (route.request().method() === 'GET') {
-        // Delay 8 s — longer than our assertion window (~2 s), shorter than
-        // the test timeout, so the route eventually resolves and doesn't leak.
-        await new Promise((res) => setTimeout(res, 8_000));
-      }
-      await route.continue();
-    });
+    // Hold the broker poll until the assertions below have read the first frame.
+    let releaseBrokers = () => {};
+    const brokerHold = new Promise((res) => { releaseBrokers = res; });
+    await mockDashShell(page, { brokerHold });
 
     // Seed the connStatus snapshot into localStorage before the target page
     // loads. addInitScript runs before any script on the page, so the store
@@ -96,11 +140,13 @@ test.describe('Conn chip persistence', () => {
     const chipText = await brokerChip.textContent();
     expect(chipText, 'chip label should show loaded/total from seeded snapshot')
       .toMatch(/2\s*[/\/]\s*2|2\s+of\s+2/);
+    releaseBrokers();
   });
 
   // ── Dimension 2: Perf — conn persistence must not add extra fetches ─────────
   test('D2 Perf — persistence adds zero extra broker fetches on /dashboard', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDashShell(page);
 
     // Seed localStorage so the chip renders from cache, not from a fresh poll.
     await page.addInitScript(
@@ -117,14 +163,16 @@ test.describe('Conn chip persistence', () => {
       if (type === 'xhr' || type === 'fetch') {
         const path = req.url().replace(/https?:\/\/[^/]+/, '');
         allXhr.push(path);
-        if (path.startsWith('/api/admin/brokers')) brokerFetches.push(path);
+        // Exact match: /api/admin/brokers/order is a separate display-order fetch.
+        if (path.split('?')[0] === '/api/admin/brokers') brokerFetches.push(path);
       }
     });
 
+    // Settle on the rendered chip and its broker response, not a fixed sleep.
+    const brokerSettled = page.waitForResponse((r) => r.url().includes('/api/admin/brokers'));
     await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-
-    // 2s settle — enough for synchronous onMount polls to fire.
-    await page.waitForTimeout(2_000);
+    await brokerSettled;
+    await expect(page.locator('button.broker-chip').first()).toBeVisible({ timeout: 15_000 });
 
     const total = allXhr.length;
     console.log(`D2 Perf: ${total} XHR/fetch total on /dashboard cold load (2s window).`);
@@ -148,6 +196,7 @@ test.describe('Conn chip persistence', () => {
   // ── Dimension 3: Stale code — bundled JS contains the cache key ───────────
   test('D3 Stale code — bundle contains rbq.cache.connStatus.v1', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDashShell(page);
 
     // Collect JS asset URLs while loading a page.
     const jsUrls = [];
@@ -159,6 +208,8 @@ test.describe('Conn chip persistence', () => {
     });
 
     await page.goto(`${BASE}/dashboard`, { waitUntil: 'load', timeout: 60_000 });
+    // Hydration means every route and store module has been requested.
+    await expect(page.locator('.algo-user-pill').first()).toBeVisible({ timeout: 15_000 });
 
     console.log(`D3 Stale: collected ${jsUrls.length} JS chunk URLs.`);
 
@@ -184,6 +235,7 @@ test.describe('Conn chip persistence', () => {
   // ── Dimension 4: Reusable — key uses canonical prefix, wiped on logout ────
   test('D4 Reusable — rbq.cache.* prefix is wiped on logout', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDashShell(page);
 
     // Seed the conn-status key AND a canary key under the same prefix.
     // Both must be wiped when authStore.logout() fires.
@@ -249,6 +301,7 @@ test.describe('Conn chip persistence', () => {
   // ── Dimension 5: UX colour — .broker-chip-ok dot is green ─────────────────
   test('D5 UX colour — broker-chip-ok dot has green computed style', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDashShell(page);
 
     // Seed a healthy snapshot so the chip renders with broker-chip-ok class.
     await page.addInitScript(
