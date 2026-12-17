@@ -11,7 +11,7 @@
  *   and the shared matcher closures repeated across 5+ $derived.by blocks.
  */
 
-import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
+import { decomposeSymbol, isFOSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol.js';
 import { getInstrument } from '$lib/data/instruments';
 import { closedDisplayContracts } from '$lib/data/closedQty.js';
 
@@ -803,7 +803,6 @@ export function perRootReduce({
 // Kite's FUT contracts always carry a YY+3-letter-month tail immediately
 // before FUT (e.g. GOLDM24SEPFUT) — requiring that shape similarly excludes
 // any equity symbol that happened to end in the literal "FUT".
-const _FO_SYMBOL_RE = /(\d(?:CE|PE)|\d{2}[A-Z]{3}FUT)$/i;
 
 /**
  * Single shared F&O classification predicate (2026-09 fix) — replaces two
@@ -820,9 +819,7 @@ const _FO_SYMBOL_RE = /(\d(?:CE|PE)|\d{2}[A-Z]{3}FUT)$/i;
  * @param {string|null|undefined} sym
  * @returns {boolean}
  */
-export function isFOSymbol(sym) {
-  return _FO_SYMBOL_RE.test(String(sym || ''));
-}
+export { isFOSymbol };
 
 // Options only — a digit must sit immediately before the CE/PE suffix,
 // same requirement as `_FO_SYMBOL_RE`'s option branch above (and
@@ -835,7 +832,6 @@ export function isFOSymbol(sym) {
 // long future. `/\d(CE|PE)$/i` requires the digit directly before the
 // suffix so a plain equity ticker ending in the literal "CE"/"PE"
 // (confirmed real example: PRINCEPIPE) is never misclassified either.
-const _OPTION_SYMBOL_RE = /\d(?:CE|PE)$/i;
 
 /**
  * True only for a real option contract (CE/PE, digit-anchored) — never a
@@ -850,9 +846,7 @@ const _OPTION_SYMBOL_RE = /\d(?:CE|PE)$/i;
  * @param {string|null|undefined} sym
  * @returns {boolean}
  */
-export function isOptionSymbol(sym) {
-  return _OPTION_SYMBOL_RE.test(String(sym || ''));
-}
+export { isOptionSymbol };
 
 /**
  * Legs-grid per-row lifetime P&L cell (2026-09 fix, revised). Row-own

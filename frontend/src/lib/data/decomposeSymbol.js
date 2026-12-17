@@ -20,19 +20,36 @@
 export const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 // Monthly options:  NIFTY25APR22000CE, RELIANCE25APR2800CE
-const _OPT_MONTHLY = /^([A-Z]+?)(\d{2})([A-Z]{3})(\d+(?:\.\d+)?)(CE|PE)$/;
+const _OPT_MONTHLY = /^([A-Z&]+?)(\d{2})([A-Z]{3})(\d+(?:\.\d+)?)(CE|PE)$/;
 
 // Weekly options — Kite: NIFTY YY M DD STRIKE CE/PE  (M single-digit / O/N/D)
-const _OPT_WEEKLY = /^([A-Z]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/;
+const _OPT_WEEKLY = /^([A-Z&]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/;
 
 // Monthly futures: CRUDEOIL25JUNFUT
-const _FUT_MONTHLY = /^([A-Z]+?)(\d{2})([A-Z]{3})FUT$/;
+const _FUT_MONTHLY = /^([A-Z&]+?)(\d{2})([A-Z]{3})FUT$/;
 
-// Known index roots that should be classified 'idx' rather than 'eq'
-const _IDX_ROOTS = new Set([
+// Known index roots that should be classified 'idx' rather than 'eq'.
+// Exported as the one shared index-root set (accounts.js `_BARE_UNDERLYINGS`
+// and resolveUnderlying's root sets build on / reference it).
+export const INDEX_ROOTS = new Set([
   'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX',
   'BANKEX', 'NIFTYIT', 'NIFTYMIDCAP', 'INDIAVIX',
 ]);
+const _IDX_ROOTS = INDEX_ROOTS;
+
+// Digit-anchored F&O / option classifiers (moved here from
+// derivativesMath.js, which re-exports them, so pure data modules such as
+// pulseUnified.js can use them without pulling in the instruments cache).
+// A digit must sit immediately before CE/PE so an equity ticker that merely
+// ends in the letters CE/PE (RELIANCE, PRINCEPIPE, ACE) is never an option.
+const _FO_SYMBOL_RE = /(\d(?:CE|PE)|\d{2}[A-Z]{3}FUT)$/i;
+const _OPTION_SYMBOL_RE = /\d(?:CE|PE)$/i;
+/** @param {string|null|undefined} sym */
+export function isFOSymbol(sym) { return _FO_SYMBOL_RE.test(String(sym || '')); }
+/** @param {string|null|undefined} sym */
+export function isOptionSymbol(sym) { return _OPTION_SYMBOL_RE.test(String(sym || '')); }
+/** True for a real futures contract (`…26JUNFUT`), never an equity ending in FUT. */
+export function isFutureSymbol(sym) { return /\d{2}[A-Z]{3}FUT$/i.test(String(sym || '')); }
 
 // Short month codes for weekly format (single char + 2-digit day)
 const _SHORT_MONTH = {

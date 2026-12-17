@@ -36,7 +36,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
-  import { formatSymbol, decomposeSymbol } from '$lib/data/decomposeSymbol';
+  import { formatSymbol, decomposeSymbol, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol';
   import { placeTicketOrder, previewOrderMargin, fetchAccounts, modifyOrder, fetchStrategies, cancelOrder } from '$lib/api';
   import {
     buildModifyPayload,
@@ -432,19 +432,18 @@
     const resolved = (typeof _resolvedSymbol === 'string' ? _resolvedSymbol : '').toUpperCase();
     const raw = (symbol || '').toUpperCase();
     const s = resolved || raw;
-    if (/CE$/.test(s)) return 'CE';
-    if (/PE$/.test(s)) return 'PE';
-    if (/FUT$/.test(s)) return 'FUT';
-    // Check the instruments cache: if the symbol is a known equity
-    // row (RELIANCE / INFY / TCS etc.), force EQ regardless of the
-    // picker row's Type filter intent. Operator who scoped Type=OPT
-    // and then picked an equity by accident gets EQ behaviour, not
-    // option-mode with a missing strike. (Operator: "lots does not
-    // get updated as qty as it was a stock".)
+    // Instruments cache is authoritative: a known EQ row (RELIANCE / PRINCEPIPE
+    // — tickers that merely END in CE/PE) is equity regardless of suffix.
+    // Operator who scoped Type=OPT and then picked an equity by accident
+    // gets EQ behaviour, not option-mode with a missing strike.
     if (s) {
       const inst = getInstrument(s);
       if (inst?.t === 'EQ') return 'EQ';
+      if (inst?.t === 'CE' || inst?.t === 'PE' || inst?.t === 'FUT') return inst.t;
     }
+    // Digit-anchored classifiers (never a bare /CE$/ — RELIANCE is not an option).
+    if (isOptionSymbol(s)) return decomposeSymbol(s).optType || (s.endsWith('PE') ? 'PE' : 'CE');
+    if (isFutureSymbol(s)) return 'FUT';
     if (symType === 'OPT') return _pickedOptType || 'CE';
     if (symType === 'FUT') return 'FUT';
     // Bare commodity/index root fallback (2026-10-22 fix, live
@@ -475,7 +474,7 @@
   // Type filter; defaults to off when symbol already carries a
   // FUT/CE/PE suffix or when symType is ALL/EQ.
   const _underlying = $derived((symbol || '').toUpperCase());
-  const _hasContractSuffix = $derived(/(FUT|CE|PE)$/.test(_underlying));
+  const _hasContractSuffix = $derived(isFOSymbol(_underlying));
   const _wantsFut = $derived(symType === 'FUT' && !_hasContractSuffix && !!_underlying);
   const _wantsOpt = $derived(symType === 'OPT' && !_hasContractSuffix && !!_underlying);
   const _isBareUnderlying = $derived(_wantsFut || _wantsOpt);
@@ -1576,8 +1575,8 @@
     const inst = getInstrument(sym);
     if (inst?.t === 'CE') return 'CE';
     if (inst?.t === 'PE') return 'PE';
-    if (sym.endsWith('CE')) return 'CE';
-    if (sym.endsWith('PE')) return 'PE';
+    if (inst?.t === 'EQ') return null;
+    if (isOptionSymbol(sym)) return sym.endsWith('PE') ? 'PE' : 'CE';
     return null;
   });
 
