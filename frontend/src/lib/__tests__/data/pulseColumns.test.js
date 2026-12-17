@@ -2045,3 +2045,23 @@ describe('mkNavBreakdownCols — reads nav_positions, not the stale pos_m2m fiel
     expect(row.nav_cash + row.nav_positions + row.holdings_mtm).toBeCloseTo(row.nav, 2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// P-slot grid headers are sourced from pSlotLabels.js (PILL_LABELS), the same
+// object NavStrip uses — a relabel there must move every Pulse header with it.
+// ---------------------------------------------------------------------------
+import { PILL_LABELS } from '../../data/pSlotLabels.js';
+describe('Pulse P&L headers come from PILL_LABELS', () => {
+  it('mkRightColDefs market / model / lifetime headers', () => {
+    const cols = mkRightColDefs(makeOpts());
+    const h = (id) => cols.find((c) => c.field === id || c.colId === id)?.headerName;
+    expect(h('day_pnl')).toBe(PILL_LABELS.market);
+    expect(h('model_day_pnl')).toBe(PILL_LABELS.model);
+    expect(h('pnl')).toBe(PILL_LABELS.lifetime);
+  });
+  it('mkPosSummaryCols market / lifetime headers', () => {
+    const cols = mkPosSummaryCols({ numericHdr: '', pnlCellClass: () => '', dirCellClass: () => '', aggFmtGrid: () => '', pctFmtGrid: () => '' });
+    expect(cols.find((c) => c.field === 'day_pnl').headerName).toBe(PILL_LABELS.market);
+    expect(cols.find((c) => c.field === 'pnl').headerName).toBe(PILL_LABELS.lifetime);
+  });
+});

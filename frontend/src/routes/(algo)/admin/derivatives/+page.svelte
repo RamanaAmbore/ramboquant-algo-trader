@@ -2987,7 +2987,11 @@
     for (const c of candidatePositions) {
       if (!_isLegEnabled(c)) continue;
       if (c.kind !== 'opt') continue;
-      const cost = Number(c.avg_cost ?? 0);
+      // Same per-leg cost accessor the Legs grid / Pulse P&L% use (row avg_cost,
+      // else the strategy-analytics leg's) — no private `avg_cost ?? 0` copy.
+      // SIGNED on purpose (net debit +, net credit −), so the abs-valued
+      // `sumEnabledCostBasis` denominator is not applicable here.
+      const cost = Number(legCost(c, legAnalyticsBySymbol[c.symbol]) ?? 0);
       const qty  = Number(c.qty ?? 0);
       if (!qty) continue;
       total += cost * qty;

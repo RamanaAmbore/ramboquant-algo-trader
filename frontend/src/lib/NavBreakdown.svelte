@@ -43,7 +43,6 @@
   import { fundsStore, holdingsStore, positionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
   import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
   import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
-  import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { acctStyleVars } from '$lib/account';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
@@ -401,21 +400,16 @@
   // reopening the documented "cur_val=inv_val trap"), and `lifetimePnl`
   // summed raw, un-ticked `h.pnl` — so this popup could show a DIFFERENT
   // number than the NavStrip pill it exists to explain, between polls.
+  // `value` now has NO local fallback at all: store value, else null.
   const _hByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const key  = acct.toUpperCase();
       const rows = _pulseHoldings.filter(h => String(h.account) === acct);
       const todayMtm = holdingsDayPnlStore.byAccount[key] ?? 0;
-      const value = portfolioAggregates.liveHoldingsValueByAccount?.[key]
-        ?? rows.reduce((s, h) => {
-          const sym = String(h?.tradingsymbol || '').toUpperCase();
-          const ltp = liveSnap(sym)?.ltp;
-          const qty = Number(h?.quantity || 0);
-          const lastPx = Number(h?.last_price || 0);
-          if (ltp != null && ltp > 0 && qty !== 0) return s + ltp * qty;
-          if (lastPx > 0 && qty !== 0) return s + lastPx * qty;
-          return s + Number(h?.cur_val || 0);
-        }, 0);
+      // The store's per-account value is the ONLY source — no local
+      // ltp x qty / cur_val re-derivation. Unresolved (degraded / pre-load)
+      // is null -> rendered as an em-dash, never a locally invented figure.
+      const value = portfolioAggregates.liveHoldingsValueByAccount?.[key] ?? null;
       const lifetimePnl = portfolioAggregates.liveHoldingsTotalByAccount?.[key]
         ?? rows.reduce((s, h) => s + Number(h.pnl ?? 0), 0);
       return { account: acct, todayMtm, value, lifetimePnl };
@@ -425,7 +419,7 @@
   const _hTotal = $derived.by(() => ({
     // TOTAL todayMtm from SSOT — matches NavStrip dispHoldingsToday exactly.
     todayMtm:    holdingsDayPnlStore.byAccount['TOTAL'] ?? _hByAcct.reduce((s, r) => s + r.todayMtm, 0),
-    value:       _hByAcct.reduce((s, r) => s + r.value, 0),
+    value:       _sumResolved(_hByAcct.map(r => r.value)),
     lifetimePnl: _hByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
   }));
 

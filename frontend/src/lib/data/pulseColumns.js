@@ -14,6 +14,7 @@
 // closures. Accessors ensure the closures see the current $state value
 // on every ag-Grid redraw — not the stale binding captured at mount.
 
+import { PILL_LABELS } from '$lib/data/pSlotLabels.js';
 import { aggCompact, ltpDayClass, pctFmtGrid as _pctFmtGrid } from '$lib/format.js';
 import { dayChangePct } from '$lib/data/nav.js';
 import { positionStateBadge } from '$lib/data/positionStateBadge.js';
@@ -752,7 +753,7 @@ export function mkRightColDefs({
     // MarketPulse.svelte's `holdingsColDefs` builder clones this column
     // back to the original "Day P&L" header for that grid specifically;
     // only the Positions grid shows "Market P&L".
-    { field: 'day_pnl', headerName: 'Market P&L', width: 58, minWidth: 45, maxWidth: 72,
+    { field: 'day_pnl', headerName: PILL_LABELS.market, width: 58, minWidth: 45, maxWidth: 72,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'day_pnl'),
       // baseline_stale (2026-11 Day P&L audit; 6D follow-up fixed a loss-
@@ -783,7 +784,7 @@ export function mkRightColDefs({
     // under the same "Model P&L" name would be its own drift. Excluded
     // from the Holdings grid in MarketPulse.svelte (F&O-only concept,
     // same as model_price).
-    { field: 'model_day_pnl', headerName: 'Model P&L', colId: 'model_day_pnl',
+    { field: 'model_day_pnl', headerName: PILL_LABELS.model, colId: 'model_day_pnl',
       width: 68, minWidth: 58, maxWidth: 88,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'model_day_pnl'),
@@ -792,7 +793,7 @@ export function mkRightColDefs({
       // amount or a future's linear value is never mistaken for a repriced one.
       tooltipValueGetter: (p) => modelBasisTooltip(p.data?.model_day_pnl_basis, p.value),
       headerTooltip: 'Model-derived (mark-to-model) Day P&L — frozen-vol Black-Scholes/Black-76 reprice since this morning\'s baseline. Options and futures only.' },
-    { field: 'pnl', headerName: 'P&L', width: 58, minWidth: 45, maxWidth: 72,
+    { field: 'pnl', headerName: PILL_LABELS.lifetime, width: 58, minWidth: 45, maxWidth: 72,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'pnl'),
       valueFormatter: aggFmtGrid },
@@ -896,13 +897,13 @@ export function mkPosSummaryCols({ numericHdr, pnlCellClass, dirCellClass, aggFm
     // 2026-11-29 cross-grid width consistency pass) — see mkAcctColTrailing's comment above.
     { field: 'account',               headerName: 'Account', width: 90, minWidth: 70, maxWidth: 110,
       cellClass: 'ag-col-fill' },
-    { field: 'day_pnl',               headerName: 'Market P&L', width: 78,
+    { field: 'day_pnl',               headerName: PILL_LABELS.market, width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
     { field: 'day_change_percentage', headerName: 'Chg %',   width: 60,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: dirCellClass, valueFormatter: pctFmtGrid },
-    { field: 'pnl',                   headerName: 'P&L',     width: 78,
+    { field: 'pnl',                   headerName: PILL_LABELS.lifetime, width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
   ];

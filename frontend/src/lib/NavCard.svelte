@@ -95,8 +95,8 @@
   // Day P&L % relative to NAV (avoids /0 when nav is fresh/zero).
   // firmDayPct is explicitly null when firmDayPnl is null (genuinely
   // unknown) — never computed as 0/0 or coerced from a null numerator.
-  const shareDayPct = $derived(shareNav > 0 ? (shareDayPnl / shareNav * 100) : 0);
-  const firmDayPct  = $derived(firmDayPnl == null ? null : (firmNav > 0 ? (firmDayPnl / firmNav * 100) : 0));
+  const shareDayPct = $derived(shareNav > 0 ? (shareDayPnl / shareNav * 100) : null);
+  const firmDayPct  = $derived(firmDayPnl == null ? null : (firmNav > 0 ? (firmDayPnl / firmNav * 100) : null));
 
   // Show YOUR SHARE panel only when the user has a stake
   const showMyShare = $derived(isLoggedIn && sharePct > 0);
@@ -185,6 +185,10 @@
     _prevLoggedIn = now;
   });
 
+  /** "+1.23%" / "-0.40%" — or "—" when the percent is unknown (null), never a fabricated 0%. */
+  function pctLabel(/** @type {number|null|undefined} */ p) {
+    return p == null || !Number.isFinite(p) ? '—' : `${signLabel(p)}${pctFmt(Math.abs(p))}%`;
+  }
   function signLabel(val) {
     if (val > 0) return '+';
     if (val < 0) return '';   // minus already in number
@@ -402,7 +406,7 @@
                "Day P&L" (short, leading) states the real scope clearly,
                distinct from the historical Realized/Unrealized row below. -->
           Day P&L: {signLabel(shareDayPnl)}₹{aggCompact(Math.abs(shareDayPnl))}
-          ({signLabel(shareDayPct)}{pctFmt(Math.abs(shareDayPct))}%)
+          ({pctLabel(shareDayPct)})
         </div>
         <div class="nav-meta tabular-nums">
           contribution: ₹{aggCompact(contribution)}
@@ -474,12 +478,12 @@
                    holdings Day P&L -- correct, confirmed behavior, not
                    something this rename changes. -->
               Day P&L: {signLabel(firmDayPnl)}₹{aggCompact(Math.abs(firmDayPnl))}
-              ({signLabel(firmDayPct)}{pctFmt(Math.abs(firmDayPct ?? 0))}%)
+              ({pctLabel(firmDayPct)})
             </div>
           {:else}
             <div class="nav-sub {pnlClass(firmDayPnl)} tabular-nums {flash.classOf('firmDayPnl')}">
               Day P&L: {signLabel(firmDayPnl)}₹{aggCompact(Math.abs(firmDayPnl))}
-              ({signLabel(firmDayPct)}{pctFmt(Math.abs(firmDayPct ?? 0))}%)
+              ({pctLabel(firmDayPct)})
             </div>
           {/if}
           {#if _hasRealizedSplit}
