@@ -22,6 +22,7 @@
 import {
   aggregateDayPnlForPositions,
   dayChangePct,
+  holdingDayPnl,
   positionPrevMv,
 } from './nav.js';
 
@@ -86,6 +87,37 @@ export function positionsTotalsRow(rows, { dayPnlTotal = null, lifetimePnlTotal 
     close_price: null,
     last_price: null,
     _baselineStaleCount: staleCount,
+  };
+}
+
+/**
+ * Holdings pinned TOTAL row. Every row's Day P&L is `holdingDayPnl(row)` (the
+ * SAME canonical formula portfolioStore's `_holdTier2` uses) and the TOTAL is
+ * the sum of exactly those figures, so the body rows always add up to TOTAL.
+ * Percent rules: P&L % = pnl / inv_val, Day % = day / (cur_val - day); both
+ * `null` (never 0) when the basis is not positive.
+ * @param {any[]} rows rows the grid actually shows
+ * @returns {any|null}
+ */
+export function holdingsTotalsRow(rows) {
+  if (!rows?.length) return null;
+  const sum = (/** @type {string} */ f) => rows.reduce((s, r) => s + _n(r[f]), 0);
+  const pnl = sum('pnl');
+  const cur = sum('cur_val');
+  const inv = sum('inv_val');
+  const day = rows.reduce((s, r) => s + holdingDayPnl(r), 0);
+  return {
+    account: '',
+    tradingsymbol: 'TOTAL',
+    pnl,
+    pnl_percentage: inv > 0 ? (pnl / inv) * 100 : null,
+    day_change_val: day,
+    day_change_percentage: dayChangePct(day, cur - day),
+    quantity: sum('quantity'),
+    average_price: null,
+    close_price: null,
+    inv_val: inv,
+    cur_val: cur,
   };
 }
 

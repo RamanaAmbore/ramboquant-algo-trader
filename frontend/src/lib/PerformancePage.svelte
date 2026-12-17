@@ -30,8 +30,8 @@
   import { formatSymbol, decomposeSymbol } from '$lib/data/decomposeSymbol';
   import { instrumentsCacheVersion } from '$lib/data/instruments';
   import { rootOfLabel } from '$lib/data/rootOf.js';
-  import { navTotalRow, aggregateDayPnlForPositions, baseDayPnlForPosition, dayChangePct, positionPrevMv, isBaselineGap } from '$lib/data/nav';
-  import { perfRowKey, positionsTotalsRow, summaryTotalFromBody, navRowHasData } from '$lib/data/positionsTotals.js';
+  import { navTotalRow, aggregateDayPnlForPositions, baseDayPnlForPosition, dayChangePct, positionPrevMv, isBaselineGap, holdingDayPnl } from '$lib/data/nav';
+  import { perfRowKey, positionsTotalsRow, holdingsTotalsRow, summaryTotalFromBody, navRowHasData } from '$lib/data/positionsTotals.js';
   import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
   import StaleBanner from '$lib/StaleBanner.svelte';
   import { applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
@@ -99,7 +99,6 @@
   import { mkWeightPctCol, mkDeltaCol, mkThetaCol, mkNavBreakdownCols, _tcFlashClass, ltpHeatClasses, ltpHeatVs } from '$lib/data/pulseColumns.js';
   import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { postSortGroups2Level } from '$lib/data/pulseGridSetup.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
 
   // "Historical Performance" container ────────────────────────────────
   import { fetchHistoryPnlByAccountMonth } from '$lib/api';
@@ -1304,33 +1303,6 @@
     grid.applyTransaction({ update, add, remove });
   }
 
-  function makeHoldingsTotals(rows) {
-    if (!rows?.length) return null;
-    const sum = (f) => rows.reduce((s, r) => s + (Number(r[f]) || 0), 0);
-    const total_pnl        = sum('pnl');
-    const total_cur_val    = sum('cur_val');
-    const total_day_change = holdingsDayPnlStore.total ?? sum('day_change_val');
-    // Earlier this derived total_inv_val from cur_val - pnl. That's an
-    // approximation that drifts when holdings have partial intraday
-    // sells (opening_quantity ≠ quantity). The HoldingRow schema carries
-    // inv_val directly — just sum it.
-    const total_inv_val    = sum('inv_val');
-    const total_prev_val   = total_cur_val - total_day_change;
-    return {
-      account: '',
-      tradingsymbol: 'TOTAL',
-      pnl:                   total_pnl,
-      pnl_percentage:        total_inv_val  ? (total_pnl        / total_inv_val  * 100) : 0,
-      day_change_val:        total_day_change,
-      day_change_percentage: dayChangePct(total_day_change, total_prev_val),
-      quantity:              sum('quantity'),
-      average_price: null,
-      close_price:   null,
-      inv_val:               total_inv_val,
-      cur_val:               total_cur_val,
-    };
-  }
-
   /** Predicate: row belongs to the current account selection (or all). */
   function _keepAcct(r) {
     const base = selectedAccounts.length === 0
@@ -1364,20 +1336,18 @@
     return ac - bc;
   }
 
-  /** Comparator: sort rows by account for cross-grid consistency. */
-  const _byAcct = (a, b) => String(a.account || '').localeCompare(String(b.account || ''));
-
   /** Predicate: identifies TOTAL aggregate rows. */
   const _isTotalRow = (/** @type {any} */ r) =>
     r?.tradingsymbol === 'TOTAL' || r?.account === 'TOTAL';
 
   /**
-   * Split an array into { body, total } where TOTAL rows are pinned
-   * and body rows are sorted by account for cross-grid row-order parity.
+   * Split an array into { body, total } where TOTAL rows are pinned.
+   * Body order is applied by `_byAcctOrder` at the call sites (the single
+   * cross-grid account order — the old pre-sort here was dead).
    */
   function _splitByTotal(rows) {
     return {
-      body:  rows.filter(r => !_isTotalRow(r)).slice().sort(_byAcct),
+      body:  rows.filter(r => !_isTotalRow(r)).slice(),
       total: rows.filter(_isTotalRow),
     };
   }
@@ -1513,17 +1483,21 @@
     // specific account picked we drop other accounts AND the TOTAL row.
     // Symbol filter retired — CardHeader's Search control on each
     // detail grid card handles the equivalent.
-    const hRows = rawHoldings.filter(_keepAcct).slice().sort(_closedLast);
+    // Row Day P&L is the canonical holdingDayPnl (same formula as the TOTAL
+    // and portfolioStore), so the body rows always sum to the TOTAL row.
+    const hRows = rawHoldings.filter(_keepAcct)
+      .map((r) => ({ ...r, day_change_val: holdingDayPnl(r) }))
+      .sort(_closedLast);
     const pRows = rawPositions.filter(_keepAcct).slice().sort(_closedLast);
     // Recompute total cur_val so the Weight % column always reflects
     // the currently-filtered view (per-account picks change the base).
     _holdingsTotalCurVal = hRows.reduce(
       (s, r) => s + (Number(r.cur_val) || 0), 0);
-    const hTotals = makeHoldingsTotals(hRows);
+    const hTotals = holdingsTotalsRow(hRows);
     // Positions TOTAL (PLAN 12): the Market P&L and lifetime P&L legs come
     // from the SAME shared stores NavStrip / Pulse read, scoped to the
     // effective account set; the local row sum is only the fallback when
-    // a store value is null (same precedent as makeHoldingsTotals).
+    // a store value is null (same precedent as holdingsTotalsRow).
     const _eff = _effAccounts();
     const pTotals = positionsTotalsRow(pRows, {
       dayPnlTotal: positionsDayPnlStore.filteredTotal(_eff),

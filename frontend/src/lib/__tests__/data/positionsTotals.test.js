@@ -129,3 +129,26 @@ describe('PerformancePage source guards', () => {
     expect(src).toContain('navErrors');
   });
 });
+
+import { holdingsTotalsRow } from '$lib/data/positionsTotals.js';
+import { holdingDayPnl } from '$lib/data/nav.js';
+
+describe('holdingsTotalsRow', () => {
+  const rows = [
+    { account: 'A', tradingsymbol: 'X', quantity: 10, last_price: 110, prev_close: 100, day_change_val: 0, pnl: 150, cur_val: 1100, inv_val: 950 },
+    { account: 'B', tradingsymbol: 'Y', quantity: 5, last_price: 0, prev_close: 0, day_change_val: 20, pnl: 50, cur_val: 500, inv_val: 450 },
+  ];
+  it('TOTAL day P&L is the sum of holdingDayPnl of each row (rows add up)', () => {
+    const t = holdingsTotalsRow(rows);
+    expect(t.day_change_val).toBe(rows.reduce((s, r) => s + holdingDayPnl(r), 0));
+    expect(t.day_change_val).toBe(120);
+    expect(t.pnl).toBe(200);
+    expect(t.pnl_percentage).toBeCloseTo((200 / 1400) * 100);
+  });
+  it('percent is null (never 0) with no cost basis, and null for empty rows', () => {
+    expect(holdingsTotalsRow([])).toBeNull();
+    const t = holdingsTotalsRow([{ quantity: 1, pnl: 0, cur_val: 0, inv_val: 0, day_change_val: 0 }]);
+    expect(t.pnl_percentage).toBeNull();
+    expect(t.day_change_percentage).toBeNull();
+  });
+});

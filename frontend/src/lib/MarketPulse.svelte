@@ -2743,15 +2743,22 @@
         if (r.account === 'TOTAL') return !filterActive;
         return _includesHoldAcct(r.account);
       })
-      .map(r => ({
-        account: r.account,
-        day_pnl: holdingsDayPnlStore.byAccount[r.account] ?? (Number(r.day_change_val) || 0),
-        pnl:     Number(r.pnl)            || 0,
-        cur_val: Number(r.cur_val)        || 0,
-        inv_val: Number(r.inv_val)        || 0,
-        day_change_percentage: r.day_change_percentage ?? null,
-        pnl_percentage:        r.pnl_percentage        ?? null,
-      }));
+      .map(r => {
+        const day_pnl = holdingsDayPnlStore.byAccount[r.account] ?? (Number(r.day_change_val) || 0);
+        const cur_val = Number(r.cur_val) || 0;
+        return {
+          account: r.account,
+          day_pnl,
+          pnl:     Number(r.pnl)            || 0,
+          cur_val,
+          inv_val: Number(r.inv_val)        || 0,
+          // Recomputed from the SAME day_pnl the cell shows (positions path
+          // does the same) so Day % can never disagree with Day P&L when the
+          // store override differs from the backend's pre-computed percent.
+          day_change_percentage: dayChangePct(day_pnl, cur_val - day_pnl),
+          pnl_percentage:        r.pnl_percentage        ?? null,
+        };
+      });
   });
 
   // Sum body rows into a synthesised TOTAL — used when an account
