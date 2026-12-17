@@ -1,5 +1,6 @@
 <script>
   import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { acctColor } from '$lib/account';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -283,9 +284,10 @@
     const sym = String(row.tradingsymbol).toUpperCase();
     const inst = getInstrument(sym);
     const lot  = Number(inst?.ls || 1);
-    // Exchange — instrument cache wins; otherwise default by source
-    // (holdings = NSE equities, positions = NFO F&O most of the time).
-    const exch = inst?.e || (source === 'holdings' ? 'NSE' : 'NFO');
+    // Exchange — instrument cache wins, then the row's own; never a guessed
+    // default. '' = unresolved: the ticket resolves it itself and refuses to
+    // submit while it stays unresolved.
+    const exch = inst?.e || resolveRowExchange(row, sym);
     const heldQty = Number(row.quantity) || 0;
     const isLong  = heldQty > 0;
     orderTicketProps = {
@@ -896,7 +898,7 @@
   // _optionsLinkRenderer) so ag-Grid can mount it cleanly.
   function _symWithChartRenderer(params) {
     const sym   = String(params.value || '');
-    const exch  = String(params.data?.exchange || (params.data?.product === 'CNC' ? 'NSE' : 'NFO'));
+    const exch  = resolveRowExchange(params.data, sym);
     const wrap  = document.createElement('span');
     wrap.style.cssText = 'display:inline-flex;align-items:center;gap:0;width:100%';
     const txt = document.createElement('span');
@@ -922,7 +924,7 @@
   function _posSymRenderer(params) {
     const sym  = String(params.value || '');
     const acct = params.data?.account || '';
-    const exch = String(params.data?.exchange || 'NFO');
+    const exch = resolveRowExchange(params.data, sym);
     const span = document.createElement('span');
     span.style.cssText = 'display:inline-flex;align-items:center;gap:0;width:100%';
     const _dispTxtPos = sym === 'TOTAL' ? sym : _fmtSymCached(sym, exch);
@@ -1263,7 +1265,7 @@
       onCellContextMenu: (ev) => {
         if (!ev.data || !ev.event) return;
         const sym  = String(ev.data.tradingsymbol || '');
-        const exch = String(ev.data.exchange || (ev.data.product === 'CNC' ? 'NSE' : 'NFO'));
+        const exch = resolveRowExchange(ev.data, sym);
         if (!sym || sym === 'TOTAL') return;
         ev.event.preventDefault();
         const me = /** @type {MouseEvent} */ (ev.event);

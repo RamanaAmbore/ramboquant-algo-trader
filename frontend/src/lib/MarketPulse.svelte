@@ -14,6 +14,8 @@
   //   allowOrders         — row click opens SymbolPanel
 
   import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import { resolveRowExchange } from '$lib/data/rowExchange.js';
+  import { kindExchangeFallback } from '$lib/data/countryMath.js';
   import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
@@ -406,7 +408,8 @@
         optionPickerExpiry,
       );
       if (!inst) { error = 'Symbol not in cache — retry.'; return; }
-      await addToWatchlistDeduped(targetId, inst.s, inst.e || 'NFO');
+      if (!inst.e) { error = 'Exchange unresolved — retry.'; return; }
+      await addToWatchlistDeduped(targetId, inst.s, inst.e);
       symInput = '';
       closeOptionPicker();
       await loadActive();
@@ -3383,7 +3386,10 @@
   // path (AddToPulseModal's `_handleSymbolPick`), which carries the
   // real exchange in inst.e.
   function _exchangeForType(t) {
-    return t === 'EQ' ? 'NSE' : 'NFO';
+    // Registry-ordered preference by picker kind (countryMath.kindExchangeFallback)
+    // instead of a hardcoded NSE/NFO pair.
+    const kind = t === 'FU' ? 'FUT' : t;
+    return kindExchangeFallback(t === 'EQ', kind)[0] || '';
   }
 
   // Resolve the target watchlist id for the next add. When the
@@ -4559,7 +4565,7 @@
     const _draftRootFut = _draftRoot && findNearestFuture ? findNearestFuture(_draftRoot) : null;
     openTicket({
       symbol:    sym,
-      exchange:  r.exchange || inst?.e || _draftRootFut?.e || 'NFO',
+      exchange:  r.exchange || inst?.e || _draftRootFut?.e || '',
       side,
       action:    'open',
       // 2026-11-04 fix (operator: "basically the draft position
@@ -4742,8 +4748,9 @@
   async function ctxAddWatch(row) {
     closeContextMenu();
     const sym  = String(row.tradingsymbol || '').trim();
-    const exch = String(row.exchange || 'NFO').trim();
+    const exch = resolveRowExchange(row, sym);
     if (!sym) return;
+    if (!exch) { error = 'Exchange unresolved'; return; }
     const targetId = focusedListId ?? [...activeIds][0];
     if (!targetId) return;
     try {
@@ -5321,7 +5328,8 @@
       // they want to track here too.
       const targetId = focusedListId ?? [...activeIds][0];
       if (!targetId) throw new Error('No active watchlist');
-      await addToWatchlistDeduped(targetId, sym, exch || 'NFO');
+      if (!exch) throw new Error('Exchange unresolved');
+      await addToWatchlistDeduped(targetId, sym, exch);
       await loadActive();
     }} />
 {/if}

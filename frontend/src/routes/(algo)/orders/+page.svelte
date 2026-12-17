@@ -1,5 +1,6 @@
 <script>
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
+  import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { selectedStrategyId, strategyOpenSymbols } from '$lib/stores';
@@ -232,7 +233,7 @@
   function _buildModifyProps(/** @type {any} */ o) {
     return {
       symbol:    String(o.tradingsymbol || '').toUpperCase(),
-      exchange:  o.exchange || 'NFO',
+      exchange:  resolveRowExchange(o, String(o.tradingsymbol || '')),
       side:      o.transaction_type,
       action:    'modify',
       orderId:   String(o.order_id || ''),
@@ -260,7 +261,7 @@
       ? 'SELL' : 'BUY';
     orderTicketProps = {
       symbol:         sym,
-      exchange:       draft.exchange || inst?.e || 'NFO',
+      exchange:       draft.exchange || inst?.e || '',
       side,
       action:         'open',
       qty:            absQty || lot,
