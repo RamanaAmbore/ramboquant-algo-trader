@@ -1066,7 +1066,16 @@ class HoldingsController(Controller):
             # ?skip_ltp=1 — RefreshButton's both-closed click: broker path
             # refreshes metadata; overlay freezes closed-exchange LTPs.
             # ?fresh=1 — bypass closed-hours gate entirely.
-            if skip_ltp:
+            # Guard (mirrors positions.py): skip_ltp only bypasses the
+            # closed-hours gate while a segment is actually open; off-market
+            # the click falls through to the snapshot gate so no live broker
+            # call is made during the closed window.
+            _skip_ltp_live = False
+            if skip_ltp and not fresh:
+                import asyncio as _asyncio
+                from backend.api.helpers.snapshot_gate import _any_segment_open
+                _skip_ltp_live = await _asyncio.to_thread(_any_segment_open)
+            if _skip_ltp_live:
                 resp = await _broker_fn()
             elif not fresh:
                 resp, source = await closed_hours_or_broker(

@@ -983,9 +983,9 @@ class TestClosedHoursRefreshNoDailyBookWrite:
         assert 'invalidate("holdings")' in src, (
             "invalidate should be called for holdings API cache"
         )
-        assert 'invalidate("funds")' in src, (
-            "invalidate should be called for funds API cache"
-        )
+        # funds is deliberately kept (stale entry is the only frozen source
+        # on weekends/holidays) -- 2026-12-17 audit P1.
+        assert 'invalidate("funds")' not in src
 
 
 # ---------------------------------------------------------------------------

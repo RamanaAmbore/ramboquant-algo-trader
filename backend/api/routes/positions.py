@@ -4162,8 +4162,9 @@ async def _resolve_positions_source(
         # stale and must be rebuilt now via the real fetch inside
         # _fetch_scoped, instead of being served for up to another
         # full ttl_seconds=_TTL window on top of that staleness.
+        from backend.shared.helpers.ssot_fetch import peek_raw
         global _route_cache_built_from
-        _raw_peek = broker_apis._fetch_positions_cached._result_cache.get("positions")
+        _raw_peek = peek_raw(broker_apis._fetch_positions_cached, "positions")
         if _raw_peek is not _route_cache_built_from:
             invalidate("positions")
 
@@ -4177,7 +4178,7 @@ async def _resolve_positions_source(
         async def _fetch_scoped() -> PositionsResponse:
             resp = await _fetch(force_refresh=fresh)
             global _route_cache_built_from
-            _route_cache_built_from = broker_apis._fetch_positions_cached._result_cache.get("positions")
+            _route_cache_built_from = peek_raw(broker_apis._fetch_positions_cached, "positions")
             return resp
 
         return await get_or_fetch("positions", _fetch_scoped, ttl_seconds=_TTL)

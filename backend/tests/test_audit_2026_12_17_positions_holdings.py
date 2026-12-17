@@ -1,0 +1,38 @@
+"""Audit 2026-12-17: holdings skip_ltp closed guard, peek_raw accessor."""
+from __future__ import annotations
+
+import inspect
+
+
+def test_peek_raw_reads_ssot_cache_without_private_access():
+    from backend.shared.helpers.ssot_fetch import ssot_fetch, peek_raw
+
+    @ssot_fetch(mode="coalesce", key="k")
+    def fn(force_refresh=False):
+        return {"v": 1}
+
+    assert peek_raw(fn, "k") is None
+    first = fn()
+    assert peek_raw(fn, "k") is first
+    fn._invalidate("k")
+    assert peek_raw(fn, "k") is None
+
+
+def test_peek_raw_tolerates_unwrapped_callable():
+    from backend.shared.helpers.ssot_fetch import peek_raw
+    assert peek_raw(lambda: 1, "x") is None
+
+
+def test_positions_route_uses_peek_raw_not_private_cache():
+    import backend.api.routes.positions as p
+    src = inspect.getsource(p)
+    assert "._result_cache" not in src
+    assert "peek_raw(broker_apis._fetch_positions_cached" in src
+
+
+def test_holdings_skip_ltp_gated_on_segment_open():
+    import backend.api.routes.holdings as h
+    src = inspect.getsource(h)
+    assert "_skip_ltp_live" in src
+    assert "_any_segment_open" in src
+    assert "if skip_ltp:\n                resp = await _broker_fn()" not in src
