@@ -1,5 +1,5 @@
 import { writable } from 'svelte/store';
-import { _setExpiryLookup } from './decomposeSymbol.js';
+import { _setExpiryLookup, symbolRoot } from './decomposeSymbol.js';
 import { seedRootMapFromInstruments, getVirtualRoots } from './rootOf.js';
 import { isMcxFutureStillCurrent } from '../dateFormat.js';
 
@@ -126,8 +126,7 @@ function _derivedUnderlying(it) {
   //   CRUDEOIL25APRFUT          → CRUDEOIL   (commodity future)
   //   BANKNIFTY26APR51500CE     → BANKNIFTY
   //   RELIANCE                   → RELIANCE   (equity)
-  const m = it.s.match(/^([A-Z]+)/);
-  return m ? m[1] : it.s;
+  return symbolRoot(it.s) || it.s;
 }
 
 // Exported solely for direct Vitest coverage of the exchange-collision

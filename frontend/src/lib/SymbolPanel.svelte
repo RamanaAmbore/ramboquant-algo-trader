@@ -64,7 +64,7 @@
   import { resolveVirtual } from '$lib/data/rootOf.js';
   import { ticketHostContext, resolvePickedSymbol, resolveTicketScope, nextExplicitPick, applyContractPick, swapTab } from '$lib/order/ticketSymbolScope.js';
   import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveScopedHeaderChip } from '$lib/data/resolveUnderlying.js';
-  import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
+  import { decomposeSymbol, symbolRoot, derivativeRoot } from '$lib/data/decomposeSymbol.js';
   import { findNearestFuture, instrumentsCacheVersion, getInstrument, listFutures } from '$lib/data/instruments.js';
   import { rootOf } from '$lib/data/rootOf.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
@@ -359,7 +359,7 @@
         const ruMod = await import('$lib/data/resolveUnderlying');
         await mod.loadInstruments?.();
         const mapped = ruMod.KITE_INDEX_QUOTE_KEY_TO_ROOT[upper] || upper;
-        const root = mapped.replace(/\d.*$/, '') || mapped;
+        const root = symbolRoot(mapped) || mapped;
         _hasFNOForSymbol = !!mod.hasFNO?.(root);
       } catch (_) {
         _hasFNOForSymbol = false;
@@ -448,8 +448,7 @@
     // Match the same shapes parse_tradingsymbol() handles backend-side:
     // monthly options + futures + weekly options. The root is the
     // alpha prefix before the date/strike token.
-    const m = up.match(/^([A-Z&]+)\d/);
-    return m ? m[1] : up;
+    return derivativeRoot(up) ?? up.match(/^([A-Z&]+)\d/)?.[1] ?? up;
   }
 
   function _setActiveTab(/** @type {'ticket'|'chain'|'chart'|'cli'} */ id) {

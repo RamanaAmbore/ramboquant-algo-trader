@@ -325,3 +325,32 @@ let _lookupExpiry = (_sym) => null;
 export function _setExpiryLookup(fn) {
   if (typeof fn === 'function') _lookupExpiry = fn;
 }
+
+
+/**
+ * Root (underlying) of an option/future tradingsymbol, or `null` for anything
+ * else. Handles `&` roots (M&M, M&MFIN) — the single shared extraction every
+ * "root of this contract" site routes through instead of an ad-hoc
+ * `/^([A-Z]+)/` or `.replace(/\d.*$/, '')`.
+ * @param {string|null|undefined} sym
+ * @returns {string|null}
+ */
+export function derivativeRoot(sym) {
+  const s = String(sym || '').toUpperCase().trim();
+  if (!s) return null;
+  const d = decomposeSymbol(s);
+  return (d.kind === 'opt' || d.kind === 'fut') ? d.root : null;
+}
+
+/**
+ * Root of any symbol: the derivative root when it parses as a contract,
+ * otherwise the symbol with a trailing digit-onward run stripped (never an
+ * empty string — a ticker that starts with a digit returns itself).
+ * @param {string|null|undefined} sym
+ * @returns {string}
+ */
+export function symbolRoot(sym) {
+  const s = String(sym || '').toUpperCase().trim();
+  if (!s) return '';
+  return derivativeRoot(s) || s.replace(/\d.*$/, '').trim() || s;
+}

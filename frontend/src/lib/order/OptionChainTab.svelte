@@ -9,6 +9,7 @@
   // via placeTicketOrder() without a new backend route.
 
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { symbolRoot } from '$lib/data/decomposeSymbol.js';
   import { visibleInterval } from '$lib/stores';
   import { isMarketOpen } from '$lib/marketHours';
   import {
@@ -204,7 +205,7 @@
     const upper = String(symbol).toUpperCase().trim();
     // Normalise index quote-key forms first, then strip digit-suffix.
     const mapped = _KITE_IDX_TO_ROOT[upper] || upper;
-    return mapped.replace(/\d.*$/, '') || mapped;
+    return symbolRoot(mapped) || mapped;
   });
 
   // Derive the seed expiry from the symbol prop when it's a specific

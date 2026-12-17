@@ -42,6 +42,7 @@
   //   onSymbolChange?  — callback when the operator picks a new symbol
 
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
+  import { symbolRoot } from '$lib/data/decomposeSymbol.js';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { chartStore } from '$lib/data/chartStore.svelte.js';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
@@ -281,8 +282,7 @@
   const _isDerivative = $derived(_isOption || _isFuture);
   const _underlying   = $derived.by(() => {
     if (!_isDerivative) return null;
-    const m = symbol.match(/^([A-Z]+)/i);
-    return m ? m[1].toUpperCase() : null;
+    return symbolRoot(symbol) || null;
   });
 
   // ── Front-month resolution for bare MCX commodity roots ──────────

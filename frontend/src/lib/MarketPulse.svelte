@@ -14,6 +14,7 @@
   //   allowOrders         — row click opens SymbolPanel
 
   import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import { symbolRoot } from '$lib/data/decomposeSymbol.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
@@ -4553,7 +4554,7 @@
     // trusting this hint, but resolve it here too so the hint is never
     // actively wrong when the cache IS warm for the contract's root
     // future even though the option row itself missed.
-    const _draftRoot = sym.match(/^([A-Z]+)/)?.[1] || '';
+    const _draftRoot = symbolRoot(sym);
     const _draftRootFut = _draftRoot && findNearestFuture ? findNearestFuture(_draftRoot) : null;
     openTicket({
       symbol:    sym,

@@ -41,7 +41,7 @@
   import { todayIST } from '$lib/dateFormat.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
-  import { formatSymbol } from '$lib/data/decomposeSymbol';
+  import { formatSymbol, symbolRoot } from '$lib/data/decomposeSymbol';
   import {
     classifyByIndex,
     FO_QUOTE_KEYS, MIDCAP_QUOTE_KEYS, SMLCAP_QUOTE_KEYS,
@@ -716,8 +716,7 @@
   // CRUDEOIL25APRFUT, RELIANCE26APR1360CE, etc.
   function _parseUnderlyingPrefix(sym) {
     if (!sym) return '';
-    const m = String(sym).match(/^([A-Z]+)/);
-    return m ? m[1] : String(sym);
+    return symbolRoot(sym) || String(sym);
   }
 
   // Market-wide quotes for Top Winners/Losers — Underlying / Midcap /

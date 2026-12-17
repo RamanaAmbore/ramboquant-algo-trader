@@ -17,7 +17,7 @@
  * with no mocking.
  */
 
-import { decomposeSymbol } from './decomposeSymbol.js';
+import { decomposeSymbol, derivativeRoot } from './decomposeSymbol.js';
 
 /**
  * Derive the F&O underlying root to jump to from "Open in Options".
@@ -32,7 +32,7 @@ import { decomposeSymbol } from './decomposeSymbol.js';
  */
 export function rootForOptionsLink(tradingsymbol, underlyingHint) {
   const ts = String(tradingsymbol || '').toUpperCase();
-  return ts.replace(/\d.*$/, '') || String(underlyingHint || '').replace(/\s+/g, '') || ts;
+  return derivativeRoot(ts) || ts.replace(/\d.*$/, '') || String(underlyingHint || '').replace(/\s+/g, '') || ts;
 }
 
 /**

@@ -37,7 +37,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
-  import { formatSymbol, decomposeSymbol, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol';
+  import { formatSymbol, decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol';
   import { placeTicketOrder, previewOrderMargin, fetchAccounts, modifyOrder, fetchStrategies, cancelOrder } from '$lib/api';
   import {
     buildModifyPayload,
@@ -663,7 +663,7 @@
       // no-op for a genuinely bare root and the correct argument for an
       // already-resolved contract either way — collapses both branches
       // into the one that was already proven correct.
-      const _bareRoot = String(sym.match(/^([A-Z]+)/)?.[1] || sym);
+      const _bareRoot = symbolRoot(sym) || sym;
       const fut = findNearestFuture(_bareRoot);
       if (fut?.e) return fut.e;
     }
@@ -738,7 +738,7 @@
         // "GOLD26OCT142000CE") and check whether that root has a
         // listed future — an option always trades on the same exchange
         // as its underlying future.
-        const root = String(sym.match(/^([A-Z]+)/)?.[1] || '');
+        const root = symbolRoot(sym);
         const fut = root ? findNearestFuture(root) : null;
         if (fut?.e) return [fut.e];
       }
@@ -1454,8 +1454,7 @@
       const d = decomposeSymbol(up);
       return (d?.root && d.kind !== 'eq') ? d.root : null;
     }
-    const m = up.match(/^([A-Z&]+)\d/);
-    return m ? m[1] : null;
+    return derivativeRoot(up) ?? up.match(/^([A-Z&]+)\d/)?.[1] ?? null;
   }
 
   const _rootSym = $derived.by(() => {

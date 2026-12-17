@@ -56,7 +56,7 @@
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { expiryPnl, expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
-  import { decomposeSymbol, formatSymbol } from '$lib/data/decomposeSymbol';
+  import { decomposeSymbol, formatSymbol, symbolRoot } from '$lib/data/decomposeSymbol';
   import { rootOfLabel, formatPositionSymbol, isVirtualRootShape, resolveVirtual } from '$lib/data/rootOf.js';
   import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
@@ -1694,7 +1694,7 @@
     for (const p of positions) {
       if (allow && !allow.has(String(p.account || ''))) continue;
       if (!/(CE|PE)$/i.test(p.symbol)) continue;
-      const u = p.symbol.replace(/\d.*$/, '');
+      const u = symbolRoot(p.symbol);
       if (u) set.add(u);
     }
     return set;
@@ -1705,7 +1705,7 @@
     for (const p of positions) {
       if (allow && !allow.has(String(p.account || ''))) continue;
       if (!/FUT$/i.test(p.symbol)) continue;
-      const u = p.symbol.replace(/\d.*$/, '');
+      const u = symbolRoot(p.symbol);
       if (u && !_rootsWithOptions.has(u)) set.add(u);
     }
     return set;
@@ -1827,7 +1827,7 @@
     const _allow = _accountAllow;
     for (const p of positions) {
       if (_allow && !_allow.has(String(p.account || ''))) continue;
-      const r = p.symbol.replace(/\d.*$/, '');
+      const r = symbolRoot(p.symbol);
       if (r) _rootQtySum.set(r, (_rootQtySum.get(r) || 0) + Math.abs(Number(p.qty || 0)));
     }
     // Tier 1 — Options positions on this root. Cyan-highlighted label
@@ -4180,7 +4180,7 @@
     };
     push(selectedUnderlying);
     for (const p of positions) {
-      push(String(p.symbol || '').replace(/\d.*$/, ''));
+      push(symbolRoot(p.symbol));
     }
     for (const u of _staticUnderlyingChoices) push(u);
     return out;
@@ -4359,7 +4359,7 @@
     // trusting this hint, but resolve it here too so the hint is never
     // actively wrong when the cache IS warm for the contract's root
     // future even though the option row itself missed.
-    const _draftRoot = sym.match(/^([A-Z]+)/)?.[1] || '';
+    const _draftRoot = symbolRoot(sym);
     const _draftRootFut = _draftRoot ? findNearestFuture(_draftRoot) : null;
     openTicket({
       symbol:    sym,

@@ -39,3 +39,27 @@ describe('decomposeSymbol handles & roots', () => {
     expect(o.strike).toBe(3000);
   });
 });
+
+import { symbolRoot, derivativeRoot } from '$lib/data/decomposeSymbol.js';
+
+describe('symbolRoot / derivativeRoot', () => {
+  it('handles & roots and every contract shape', () => {
+    expect(symbolRoot('M&M26DECFUT')).toBe('M&M');
+    expect(symbolRoot('M&MFIN26DEC300CE')).toBe('M&MFIN');
+    expect(symbolRoot('NIFTY2640722700CE')).toBe('NIFTY');
+    expect(symbolRoot('CRUDEOIL26DECFUT')).toBe('CRUDEOIL');
+    expect(symbolRoot('GOLDM26DEC152000PE')).toBe('GOLDM');
+  });
+  it('non-derivatives: strip trailing digits, never empty', () => {
+    expect(symbolRoot('RELIANCE')).toBe('RELIANCE');
+    expect(symbolRoot('M&M')).toBe('M&M');
+    expect(symbolRoot('BAJAJ-AUTO')).toBe('BAJAJ-AUTO');
+    expect(symbolRoot('3MINDIA')).toBe('3MINDIA');
+    expect(symbolRoot('')).toBe('');
+  });
+  it('derivativeRoot is null for equities', () => {
+    expect(derivativeRoot('RELIANCE')).toBeNull();
+    expect(derivativeRoot('PRINCEPIPE')).toBeNull();
+    expect(derivativeRoot('M&M26DECFUT')).toBe('M&M');
+  });
+});
