@@ -78,7 +78,7 @@ const HEALTHY_POSITION = {
  * @param {import('@playwright/test').Page} page
  * @param {{ degradeAfter: number }} opts
  */
-async function installDegradedPositionsMock(page, { degradeAfter }) {
+async function installDegradedPositionsMock(page, { degradeAfter, source = null }) {
   let callCount = 0;
 
   // NOTE: Playwright glob `*` does not match `/` — fetchPositions() calls
@@ -102,7 +102,11 @@ async function installDegradedPositionsMock(page, { degradeAfter }) {
               summary: [],
               refreshed_at: 'degraded-poll',
               as_of: null,
-              stale_accounts: ['ZG0790'],
+              // Degraded via stale_accounts (the original 2026-09 signal) by
+              // default; the `source` variant degrades via the R1 contract
+              // (source 'snapshot-fallback' | 'stale-live', stale_accounts []).
+              stale_accounts: source ? [] : ['ZG0790'],
+              ...(source ? { source } : {}),
             }
           : {
               rows: [HEALTHY_POSITION],
@@ -133,12 +137,31 @@ async function installDegradedPositionsMock(page, { degradeAfter }) {
   );
 }
 
+/** Market open (NSE) so the book poller runs its 5s foreground cadence.
+ *  Without this the real clock decides: outside market hours and outside
+ *  the 08:00 / 23:45 snapshot grace windows _tickBookPollers skips every
+ *  poll, so the degraded response never lands (the spec timed out). */
+async function mockMarketOpen(page) {
+  await page.route('**/api/market/status', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ nse_open: true, mcx_open: false, any_open: true, is_holiday: false }),
+    })
+  );
+}
+
 test.describe('NavStrip — degraded positions fetch freezes at last-known-good', () => {
   test.setTimeout(150_000);
 
-  test('P lifetime pill keeps its last non-zero value and .ps-stale appears when a poll comes back degraded', async ({ page }) => {
+  for (const variant of [
+    { name: 'stale_accounts substitution', source: null },
+    { name: 'source snapshot-fallback (R1 contract, stale_accounts empty)', source: 'snapshot-fallback' },
+  ]) {
+  test(`P lifetime pill keeps its last non-zero value and .ps-stale appears when a poll degrades via ${variant.name}`, async ({ page }) => {
     await loginAsAdmin(page);
-    await installDegradedPositionsMock(page, { degradeAfter: 1 });
+    await mockMarketOpen(page);
+    await installDegradedPositionsMock(page, { degradeAfter: 1, source: variant.source });
 
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
@@ -169,7 +192,7 @@ test.describe('NavStrip — degraded positions fetch freezes at last-known-good'
     // (not the nominal 5 s), so wait on the staleness indicator itself
     // — the first observable consequence of the degraded poll landing —
     // instead of a fixed sleep.
-    await expect(strip).toHaveClass(/ps-stale/, { timeout: 90_000 });
+    await expect(strip).toHaveClass(/ps-stale/, { timeout: TIMEOUT });
 
     // THE FIX: the P lifetime pill must still show the SAME value — not 0,
     // not blank. Before the fix, positionsStore.value would have been
@@ -179,7 +202,7 @@ test.describe('NavStrip — degraded positions fetch freezes at last-known-good'
     // Staleness indicator: the strip now carries the existing `.ps-stale`
     // amber-tint convention, driven by positionsStore.meta.degraded — not
     // a newly-invented visual pattern (see PositionStrip.svelte's _anyDegraded).
-    await expect(strip).toHaveClass(/ps-stale/, { timeout: 90_000 });
+    await expect(strip).toHaveClass(/ps-stale/, { timeout: TIMEOUT });
 
     // REVERTED (2026-09-29): the A10 amber (--algo-amber color-mix) was
     // found to collide with @keyframes ps-heartbeat-pulse, which animates
@@ -211,4 +234,5 @@ test.describe('NavStrip — degraded positions fetch freezes at last-known-good'
 
     console.log('[navstrip_degraded_fetch_freeze] value held frozen through degraded poll:', healthyText);
   });
+  }
 });
