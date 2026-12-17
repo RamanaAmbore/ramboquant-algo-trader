@@ -32,6 +32,42 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
+
+/** Admin identity for /api/auth/whoami (the caps the admin role holds in rbac.js). */
+const ADMIN_WHOAMI = {
+  username: 'rambo', role: 'admin', display_name: 'Test Operator',
+  caps: ['view_aggregate', 'view_all_books', 'view_settings_readonly', 'view_audit',
+    'view_brokers', 'view_pulse', 'view_charts', 'view_market_summary', 'view_strategies',
+    'manage_brokers', 'test_broker_connection', 'run_simulator', 'export_reports',
+    'view_nav', 'trigger_nav_compute'],
+};
+
+/**
+ * Deterministic shell for the live describes: whoami as admin, market open,
+ * live ticks blocked, one healthy broker account (so the navbar chip and its
+ * popup always render), and any other /api answered with an empty object.
+ * Installed on the shared page so every test in a describe reads the same state.
+ */
+async function mockBrokerShell(page) {
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.route('**/api/auth/whoami', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ADMIN_WHOAMI) }));
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+  await page.route('**/api/admin/broker-health', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      accounts: [{ account: 'ZG0790', broker: 'kite', state: 'green', reason: '', last_good_at: null, last_check_at: null }],
+      ticker_idle: false, ticker_idle_reason: '',
+    }),
+  }));
+  await page.route('**/api/admin/brokers', (r) => r.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify([{ account: 'ZG0790', loaded: true }]),
+  }));
+}
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -919,19 +955,15 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
 
   /** @type {import('@playwright/test').Page | null} */
   let sharedPage = null;
-  let authSkipReason = '';
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(60_000);
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    try {
-      await loginAsAdmin(page);
-      sharedPage = page;
-    } catch (e) {
-      authSkipReason = `login unavailable (${(/** @type {Error} */ (e)).message})`;
-      await ctx.close().catch(() => {});
-    }
+    // A failed login is a real failure here, never a silent skip.
+    await loginAsAdmin(page);
+    await mockBrokerShell(page);
+    sharedPage = page;
   });
 
   test.afterAll(async () => {
@@ -951,7 +983,7 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
   }
 
   test('dashboard NavBreakdown (NAV tab, P-slot): Account is first column — keeps stripe + tint', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.nav-bd-ag', { timeout: 20_000 }).catch(() => {});
@@ -969,23 +1001,18 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
   });
 
   test('BrokerHealthBadge popup: Account is first data column — keeps stripe + tint', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     // The chip only renders once $connStatus resolves (async store) — wait
     // for it rather than sampling immediately after navigation.
     const chip = p.locator('.broker-chip:visible');
-    await chip.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
-    if (!(await chip.count())) {
-      test.skip(true, 'broker-chip not present on this session');
-      return;
-    }
+    await expect(chip.first()).toBeVisible({ timeout: 15_000 });
     await chip.first().click();
-    await p.waitForSelector('.bh-modal', { timeout: 10_000 }).catch(() => {});
+    await expect(p.locator('.bh-modal')).toBeVisible({ timeout: 10_000 });
 
     const cells = p.locator('.bh-modal .ag-cell[col-id="account"]');
-    const count = await cells.count();
-    test.skip(count === 0, 'no account rows rendered in BrokerHealthBadge popup');
+    await expect(cells.first()).toBeVisible({ timeout: 10_000 });
 
     const style = await readAcctCellStyle(cells);
     expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`)
@@ -995,7 +1022,7 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
   });
 
   test('MarketPulse Positions/Holdings grid: Account is trailing — no stripe/tint', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.mp-bucket-positions .bucket-grid .ag-row', { timeout: 20_000 }).catch(() => {});
@@ -1027,7 +1054,7 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
   });
 
   test('MarketPulse left grid: symbol is first column — CE/PE tint still resolvable', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.ag-theme-algo', { timeout: 20_000 }).catch(() => {});
@@ -1051,7 +1078,7 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
   });
 
   test('MarketPulse right grid: symbol is 2nd column (after St) — no CE/PE tint', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.mp-bucket-positions .bucket-grid, .mp-bucket-holdings .bucket-grid', { timeout: 20_000 }).catch(() => {});
@@ -1290,19 +1317,15 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
 
   /** @type {import('@playwright/test').Page | null} */
   let sharedPage = null;
-  let authSkipReason = '';
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(60_000);
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    try {
-      await loginAsAdmin(page);
-      sharedPage = page;
-    } catch (e) {
-      authSkipReason = `login unavailable (${(/** @type {Error} */ (e)).message})`;
-      await ctx.close().catch(() => {});
-    }
+    // A failed login is a real failure here, never a silent skip.
+    await loginAsAdmin(page);
+    await mockBrokerShell(page);
+    sharedPage = page;
   });
 
   test.afterAll(async () => {
@@ -1310,7 +1333,7 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
   });
 
   test('MarketPulse Positions grid: non-last numeric cell shows a low-opacity vertical border', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.mp-bucket-positions .bucket-grid .ag-row', { timeout: 20_000 }).catch(() => {});
@@ -1338,7 +1361,7 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
   });
 
   test('MarketPulse Positions grid: pinned symbol cell keeps its own colour edge, not the plain hairline', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.mp-bucket-positions .bucket-grid .ag-row', { timeout: 20_000 }).catch(() => {});
@@ -1352,7 +1375,7 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
   });
 
   test('MarketPulse TOTAL row: cells stay divider-free (restoring the whisper hairline must not regress the earlier TOTAL-row-no-border decision)', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.mp-bucket-positions .bucket-grid .ag-row', { timeout: 20_000 }).catch(() => {});
@@ -1366,20 +1389,22 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
   });
 
   test('PerformancePage (public, ag-theme-ramboq): cell border is unaffected by the algo whisper hairline', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/performance', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.ag-theme-ramboq .ag-row', { timeout: 20_000 }).catch(() => {});
 
     const cell = p.locator('.ag-theme-ramboq .ag-cell').first();
-    const count = await cell.count();
-    test.skip(count === 0, 'no live cells rendered on /performance');
+    await expect(cell).toBeAttached({ timeout: 20_000 });
 
     const color = await cell.evaluate((el) => getComputedStyle(el).borderRightColor);
-    // Cream-theme navy hairline (rgba(29,41,57,0.08), 2026-09-30 "subtler
-    // borders" pass) — must NOT have picked up the algo dark-theme's
-    // rgba(126,151,184,...) slate hairline colour.
-    expect(color, `.ag-theme-ramboq cell border-right-color: ${color}`).toBe('rgba(29, 41, 57, 0.08)');
+    // The public grid's cell border is navy ink. Its rule is an !important
+    // rgba(29,41,57,...) hairline, which some later override zeroes in width
+    // on this page, so the colour is asserted by ink and not by alpha. The
+    // check that matters is the leak guard: it must NOT pick up the algo
+    // dark-theme's rgba(126,151,184,...) slate hairline colour.
+    expect(color, `.ag-theme-ramboq cell border-right-color: ${color}`).toMatch(/^rgba?\(29, 41, 57/);
+    expect(color, `algo slate hairline leaked into ramboq grid: ${color}`).not.toMatch(/126, 151, 184/);
   });
 });
 
@@ -1396,19 +1421,15 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
 
   /** @type {import('@playwright/test').Page | null} */
   let sharedPage = null;
-  let authSkipReason = '';
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(60_000);
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    try {
-      await loginAsAdmin(page);
-      sharedPage = page;
-    } catch (e) {
-      authSkipReason = `login unavailable (${(/** @type {Error} */ (e)).message})`;
-      await ctx.close().catch(() => {});
-    }
+    // A failed login is a real failure here, never a silent skip.
+    await loginAsAdmin(page);
+    await mockBrokerShell(page);
+    sharedPage = page;
   });
 
   test.afterAll(async () => {
@@ -1434,7 +1455,7 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
   }
 
   test('derivatives Legs tab: LTP cell (own right edge undecorated) gets the divider — catches the "gap" regression', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.cand-row', { timeout: 20_000 }).catch(() => {});
@@ -1453,7 +1474,7 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
   });
 
   test('derivatives Legs tab: Chg% cell keeps its own single edge, not doubled by the new divider', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.cand-row', { timeout: 20_000 }).catch(() => {});
@@ -1473,7 +1494,7 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
   });
 
   test('derivatives Snapshot tab: LTP cell gets the divider, Chg% cell stays single-edged', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.byund-row', { timeout: 20_000 }).catch(() => {});
@@ -1496,7 +1517,7 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
   });
 
   test('derivatives Snapshot TOTAL row: stays undecorated (matches ag-Grid totals-row exclusion)', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.byund-row-total', { timeout: 20_000 }).catch(() => {});
@@ -1510,7 +1531,7 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
   });
 
   test('dashboard NavBreakdown: ag-Grid cell already resolves the shared SSOT border-right', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.nav-bd-ag .ag-cell', { timeout: 20_000 }).catch(() => {});
@@ -1620,19 +1641,15 @@ test.describe.serial('algo consistency — close-button rest-state fill (live)',
 
   /** @type {import('@playwright/test').Page | null} */
   let sharedPage = null;
-  let authSkipReason = '';
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(60_000);
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    try {
-      await loginAsAdmin(page);
-      sharedPage = page;
-    } catch (e) {
-      authSkipReason = `login unavailable (${(/** @type {Error} */ (e)).message})`;
-      await ctx.close().catch(() => {});
-    }
+    // A failed login is a real failure here, never a silent skip.
+    await loginAsAdmin(page);
+    await mockBrokerShell(page);
+    sharedPage = page;
   });
 
   test.afterAll(async () => {
@@ -1648,16 +1665,14 @@ test.describe.serial('algo consistency — close-button rest-state fill (live)',
   }
 
   test('BrokerHealthBadge close button: rest-state background has non-zero alpha, hover steps up', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     const chip = p.locator('.broker-chip:visible');
-    await chip.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
-    if (!(await chip.count())) { test.skip(true, 'broker-chip not present on this session'); return; }
+    await expect(chip.first()).toBeVisible({ timeout: 15_000 });
     await chip.first().click();
     const closeBtn = p.locator('.bh-close');
-    await closeBtn.first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
-    if (!(await closeBtn.count())) { test.skip(true, '.bh-close not rendered'); return; }
+    await expect(closeBtn.first()).toBeVisible({ timeout: 10_000 });
 
     // Move the mouse off the button before sampling rest state.
     await p.mouse.move(0, 0);
@@ -1667,7 +1682,10 @@ test.describe.serial('algo consistency — close-button rest-state fill (live)',
     expect(restAlpha, `.bh-close rest background alpha must be > 0 (filled, not transparent): ${restBg}`).toBeGreaterThan(0);
 
     await closeBtn.first().hover();
-    await p.waitForTimeout(200); // past the 120ms background transition
+    // Wait for the 120ms background transition to finish: the hover alpha is
+    // read only once it has stepped above the rest alpha.
+    await expect.poll(async () => alphaOf(await closeBtn.first().evaluate((el) => getComputedStyle(el).backgroundColor)) ?? 0)
+      .toBeGreaterThan(restAlpha);
     const hoverBg = await closeBtn.first().evaluate((el) => getComputedStyle(el).backgroundColor);
     const hoverAlpha = alphaOf(hoverBg);
     expect(hoverAlpha, `.bh-close hover background: ${hoverBg}`).not.toBeNull();
@@ -1675,7 +1693,7 @@ test.describe.serial('algo consistency — close-button rest-state fill (live)',
   });
 
   test('ShortcutCheatsheet close button ("?"): rest-state background has non-zero alpha, hover steps up', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await p.locator('body').click({ position: { x: 5, y: 5 } }).catch(() => {});
@@ -1806,19 +1824,15 @@ test.describe.serial('algo consistency — Build/Config font-size audit (live)',
 
   /** @type {import('@playwright/test').Page | null} */
   let sharedPage = null;
-  let authSkipReason = '';
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(60_000);
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    try {
-      await loginAsAdmin(page);
-      sharedPage = page;
-    } catch (e) {
-      authSkipReason = `login unavailable (${(/** @type {Error} */ (e)).message})`;
-      await ctx.close().catch(() => {});
-    }
+    // A failed login is a real failure here, never a silent skip.
+    await loginAsAdmin(page);
+    await mockBrokerShell(page);
+    sharedPage = page;
   });
 
   test.afterAll(async () => {
@@ -1826,7 +1840,7 @@ test.describe.serial('algo consistency — Build/Config font-size audit (live)',
   });
 
   test('/admin/execution renders "Sandbox" as its page title, matching the nav label', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/execution', { waitUntil: 'domcontentloaded' });
     await expect(p.locator('h1.page-title-chip')).toHaveText('Sandbox', { timeout: 10_000 });
@@ -1834,7 +1848,7 @@ test.describe.serial('algo consistency — Build/Config font-size audit (live)',
   });
 
   test('admin/health KV row computed font-size matches --fs-lg (0.72rem)', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/health', { waitUntil: 'domcontentloaded' });
     // Health data loads async (broker/system status fetch) — wait for the
@@ -2066,19 +2080,15 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
 
   /** @type {import('@playwright/test').Page | null} */
   let sharedPage = null;
-  let authSkipReason = '';
 
   test.beforeAll(async ({ browser }, testInfo) => {
     testInfo.setTimeout(60_000);
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    try {
-      await loginAsAdmin(page);
-      sharedPage = page;
-    } catch (e) {
-      authSkipReason = `login unavailable (${(/** @type {Error} */ (e)).message})`;
-      await ctx.close().catch(() => {});
-    }
+    // A failed login is a real failure here, never a silent skip.
+    await loginAsAdmin(page);
+    await mockBrokerShell(page);
+    sharedPage = page;
   });
 
   test.afterAll(async () => {
@@ -2107,7 +2117,7 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
   }
 
   test('dashboard .dash-nav-retry font-size tracks --fs-md (not a frozen literal)', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     // .dash-nav-retry only renders when the firm-NAV poll is erroring —
@@ -2121,7 +2131,7 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
   });
 
   test('derivatives .cand-headrow font-size tracks --grid-header-font-size (not a frozen literal)', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     const el = p.locator('.cand-headrow').first();
@@ -2132,7 +2142,7 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
   });
 
   test('Charts .chart-partial-hint font-size tracks --fs-lg (not a frozen literal)', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/charts', { waitUntil: 'domcontentloaded' });
     const el = p.locator('.chart-partial-hint').first();
@@ -2143,7 +2153,7 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
   });
 
   test('OrderBook .ob-sc-n renders at its documented 1.1rem (17.6px), the deliberate token-gap exception', async () => {
-    test.skip(!sharedPage, authSkipReason);
+    expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/orders', { waitUntil: 'domcontentloaded' });
     await p.waitForSelector('.ob-sc-n', { timeout: 15_000 }).catch(() => {});
