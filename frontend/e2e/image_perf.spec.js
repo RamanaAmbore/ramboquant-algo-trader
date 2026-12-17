@@ -31,10 +31,35 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
 const TIMEOUT = 20_000;
+
+/** Admin identity for /api/auth/whoami (the caps the admin role holds in rbac.js). */
+const ADMIN_WHOAMI = {
+  username: 'rambo', role: 'admin', display_name: 'Test Operator',
+  caps: ['view_aggregate', 'view_all_books', 'view_settings_readonly', 'view_audit',
+    'view_brokers', 'view_pulse', 'view_charts', 'view_market_summary', 'view_strategies',
+    'manage_brokers', 'test_broker_connection', 'run_simulator', 'export_reports',
+    'view_nav', 'trigger_nav_compute'],
+};
+
+/**
+ * Answer every /api call locally (empty object; whoami as admin), pin market
+ * status and block live ticks, so payload measurements never include live
+ * data responses and never depend on the clock.
+ */
+async function mockShell(page) {
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.route('**/api/auth/whoami', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ADMIN_WHOAMI) }));
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+}
 
 // Pre-optimization hot-path baseline was ~156 KB (favicon.ico 66 KB +
 // favicon.png 32 KB + apple-touch 19 KB + app-icon.svg 19 KB +
@@ -71,18 +96,21 @@ function isImage(contentType) {
 async function measureImageBytes(page, url) {
   /** @type {Array<{url: string, bytes: number, ct: string}>} */
   const records = [];
-  page.on('response', async (resp) => {
+  const pending = [];
+  page.on('response', (resp) => {
     const ct = resp.headers()['content-type'] || '';
     if (!isImage(ct)) return;
-    try {
-      const body = await resp.body();
-      records.push({ url: resp.url(), bytes: body.length, ct });
-    } catch {
+    pending.push(resp.body().then(
+      (body) => { records.push({ url: resp.url(), bytes: body.length, ct }); },
       // Some responses (304, redirects, aborts) can't yield a body —
       // ignore. They're not counted toward the page's image payload.
-    }
+      () => {},
+    ));
   });
-  await page.goto(url, { waitUntil: 'networkidle' });
+  // 'load' waits for every <img> the document requests; the SSE/polling
+  // streams never idle, so networkidle is not a usable settle point.
+  await page.goto(url, { waitUntil: 'load' });
+  await Promise.all(pending);
   const total = records.reduce((a, r) => a + r.bytes, 0);
   return { total, records };
 }
@@ -90,6 +118,7 @@ async function measureImageBytes(page, url) {
 test.describe('Image performance + SSOT', () => {
   // --- Dimension 1: SSOT ---------------------------------------------------
   test('landing page renders bull.webp logo', async ({ page }) => {
+    await mockShell(page);
     await page.goto('/');
     // The public navbar ships TWO bull <img> elements — one inside the
     // desktop nav-inner (md:flex) and one inside the mobile nav-inner
@@ -106,6 +135,7 @@ test.describe('Image performance + SSOT', () => {
 
   // --- Dimension 2: Performance (cold load budget) -------------------------
   test('landing page image payload under budget', async ({ page }) => {
+    await mockShell(page);
     const { total, records } = await measureImageBytes(page, '/');
     const top = [...records]
       .sort((a, b) => b.bytes - a.bytes)
@@ -163,6 +193,7 @@ test.describe('Image performance + SSOT', () => {
 
   // --- Dimension 5: UX — navbar logo above-fold + eager-loaded ------------
   test('navbar bull is eagerly loaded (LCP-eligible)', async ({ page }) => {
+    await mockShell(page);
     await page.goto('/');
     const bulls = page.locator('img[src="/bull.webp"]');
     await expect(bulls.locator('visible=true').first()).toBeVisible({ timeout: TIMEOUT });
@@ -182,25 +213,14 @@ test.describe('Image performance + SSOT', () => {
 
   // --- Admin / algo surface ------------------------------------------------
   //
-  // Login-gated. The auth fixture has a 3-attempt rate-limit retry
-  // loop (0/3/8s sleeps) that can burn 12-20s on cold prod, and under
-  // heavy parallel runs (all 3 playwright projects + other specs all
-  // hitting /api/auth/login) the backend will 429 every attempt and
-  // throw "no token in sessionStorage after signin". That's a backend
-  // rate-limit flake, not an image-budget regression — surface it as
-  // a SKIP (with diagnostic) so the spec remains green.
+  // Login-gated on the cached admin token (no form login, no rate-limit path).
   test.describe('algo navbar after login', () => {
     test('dashboard bull image payload under budget', async ({ page }) => {
-      // 120s leaves a 4× retry budget even when ALL three projects collide.
+      // loginAsAdmin reads the globalSetup token cache; a login failure here is
+      // a real failure of the auth fixture, not something this spec may skip.
       test.setTimeout(120_000);
-      try {
-        await loginAsAdmin(page);
-      } catch (e) {
-        // Rate-limit / token-not-set falls back to "demo mode" on prod;
-        // either way it's external infra noise, not our spec's contract.
-        test.skip(true, `login fixture flaked (rate-limit or auth backend): ${e?.message || e}`);
-        return;
-      }
+      await loginAsAdmin(page);
+      await mockShell(page);
       const { total, records } = await measureImageBytes(page, '/dashboard');
       const top = [...records]
         .sort((a, b) => b.bytes - a.bytes)
