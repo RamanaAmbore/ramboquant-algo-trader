@@ -1,7 +1,7 @@
 import { writable } from 'svelte/store';
 import { _setExpiryLookup, symbolRoot } from './decomposeSymbol.js';
 import { seedRootMapFromInstruments, getVirtualRoots } from './rootOf.js';
-import { isMcxFutureStillCurrent } from '../dateFormat.js';
+import { isMcxFutureStillCurrent, todayIST } from '../dateFormat.js';
 
 // Default-exchange priority (lower wins) — mirrors backend EXCHANGE_PRIORITY,
 // which is the registry's own all_exchanges order. Unknown exchanges rank last.
@@ -232,13 +232,8 @@ export function _buildIndexes(items) {
   instrumentsCacheVersion.update((n) => n + 1);
 }
 
-function _todayIST() {
-  // Match the API's cycle_date (date in Asia/Kolkata).
-  const s = new Date().toLocaleString('en-CA', {
-    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-  });
-  return s.replaceAll('/', '-'); // "2026-04-05"
-}
+// Match the API's cycle_date (date in Asia/Kolkata) — one SSOT in dateFormat.js.
+const _todayIST = todayIST;
 
 async function _fetchAndCache() {
   const { fetchInstruments } = await import('$lib/api');

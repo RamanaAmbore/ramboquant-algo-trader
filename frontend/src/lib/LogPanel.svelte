@@ -1,5 +1,6 @@
 <script>
   import { onDestroy, onMount, untrack } from 'svelte';
+  import { todayIST, ymdIST, parseBrokerTs } from '$lib/dateFormat.js';
   import { parseLogLineTime, parseLogLineDate, logTime, formatDualTz, executionMode, visibleInterval, withGuard } from '$lib/stores';
   import {
     fetchRecentAgentEvents, fetchSimEvents,
@@ -1606,16 +1607,15 @@
 
   const _TERMINAL_STATUSES = new Set(['COMPLETE', 'CANCELLED', 'REJECTED', 'EXPIRED']);
   function _applyDateFilter(rows) {
-    const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
-    const today = istNow.toISOString().slice(0, 10);
+    const today = todayIST();
     return rows.filter(o => {
       // order_timestamp is already IST; created_at is UTC — offset before slicing
       let ts = '';
       if (o.order_timestamp) {
         ts = String(o.order_timestamp).slice(0, 10);
       } else if (o.created_at) {
-        ts = new Date(new Date(o.created_at).getTime() + 5.5 * 60 * 60 * 1000)
-               .toISOString().slice(0, 10);
+        const cd = parseBrokerTs(o.created_at, { naiveAs: 'utc' });
+        ts = cd ? ymdIST(cd) : '';
       }
       const term = _TERMINAL_STATUSES.has((o.status || '').toUpperCase());
       return !(ts && ts !== today && term);
@@ -1680,15 +1680,7 @@
     // no T separator, no Z suffix). Normalise the space to T + tag
     // as IST so the resulting Date instance is in the correct zone.
     // The existing ISO path with T / Z is unchanged.
-    const d = input instanceof Date
-      ? input
-      : (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}/.test(input))
-        ? new Date(
-            input.includes('T') || input.includes('Z')
-              ? input
-              : input.replace(' ', 'T') + '+05:30'
-          )
-        : null;
+    const d = parseBrokerTs(input);
     if (d && !isNaN(d.getTime())) {
       // Short dual-zone format for log rows — just the times, no date
       // prefix, since hundreds of rows on the same page don't need the
@@ -1843,15 +1835,7 @@
     if (!input) {
       return `<span class="log-row-time log-row-time-empty">—</span>`;
     }
-    const d = input instanceof Date
-      ? input
-      : (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}/.test(input))
-        ? new Date(
-            input.includes('T') || input.includes('Z')
-              ? input
-              : input.replace(' ', 'T') + '+05:30'
-          )
-        : null;
+    const d = parseBrokerTs(input);
     if (d && !isNaN(d.getTime())) {
       return `<span class="log-row-time">${_escAttr(formatDualTz(d))}</span>`;
     }
@@ -1866,15 +1850,7 @@
    *  span. Returns a string (or '—' fallback). */
   function _simpleTimeText(input) {
     if (!input) return '—';
-    const d = input instanceof Date
-      ? input
-      : (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}/.test(input))
-        ? new Date(
-            input.includes('T') || input.includes('Z')
-              ? input
-              : input.replace(' ', 'T') + '+05:30'
-          )
-        : null;
+    const d = parseBrokerTs(input);
     if (d && !isNaN(d.getTime())) return formatDualTz(d);
     return typeof input === 'string' ? (input || '—') : '—';
   }
@@ -1914,12 +1890,8 @@
     if (!input) return 0;
     if (input instanceof Date) return +input || 0;
     if (typeof input !== 'string') return 0;
-    if (/^\d{4}-\d{2}-\d{2}/.test(input)) {
-      const norm = input.includes('T') || input.includes('Z')
-        ? input
-        : input.replace(' ', 'T') + '+05:30';
-      return +new Date(norm) || 0;
-    }
+    const d = parseBrokerTs(input);
+    if (d) return +d || 0;
     return Date.parse(input) || 0;
   }
 

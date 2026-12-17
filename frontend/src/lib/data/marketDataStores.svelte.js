@@ -32,7 +32,7 @@ import {
   batchQuote, fetchSparklines,
   fetchOrders, fetchAlgoOrdersRecent,
 } from '$lib/api';
-import { isCurrentTradingSession } from '$lib/dateFormat.js';
+import { isCurrentTradingSession, parseBrokerTs } from '$lib/dateFormat.js';
 import { noteOrderPollFills } from './orderFillDetector.js';
 import {
   FO_QUOTE_KEYS, MIDCAP_QUOTE_KEYS, SMLCAP_QUOTE_KEYS,
@@ -490,13 +490,14 @@ function _ordersIsCompleteStatus(/** @type {string} */ st) {
 function _ordersRowTsMs(/** @type {any} */ o) {
   if (o?.order_timestamp) {
     const s = String(o.order_timestamp).trim();
-    const m = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
-    return m ? Date.parse(`${m[1]}T${m[2]}+05:30`) : Date.parse(s);
+    const d = parseBrokerTs(s);
+    return d ? d.getTime() : Date.parse(s);
   }
   if (o?.created_at) {
     const s = String(o.created_at).trim();
     if (!s) return NaN;
-    return /[Zz]|[+-]\d{2}:\d{2}$/.test(s) ? Date.parse(s) : Date.parse(`${s}Z`);
+    const d = parseBrokerTs(s, { naiveAs: 'utc' });
+    return d ? d.getTime() : Date.parse(s);
   }
   return NaN;
 }

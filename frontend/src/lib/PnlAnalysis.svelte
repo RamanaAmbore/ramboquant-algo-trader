@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { todayIST } from '$lib/dateFormat.js';
   import { aggCompact, fmtPctScaled } from '$lib/format.js';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
   import { fetchPnlBenchmarks } from '$lib/api.js';
@@ -114,10 +115,6 @@
   let hovX      = $state(/** @type {number|null} */ (null));
 
   // ── Helpers ────────────────────────────────────────────────────────────────
-  function todayIST() {
-    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  }
-
   function pnlClass(v) {
     if (v == null || isNaN(v)) return '';
     return v >= 0 ? 'pos' : 'neg';

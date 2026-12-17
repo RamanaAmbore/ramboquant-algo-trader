@@ -48,7 +48,7 @@
 
 import { displaySymbol } from './displaySymbol.js';
 import { formatSymbol } from './decomposeSymbol.js';
-import { isMcxFutureStillCurrent } from '../dateFormat.js';
+import { isMcxFutureStillCurrent, todayIST } from '../dateFormat.js';
 
 // ---------------------------------------------------------------------------
 // Internal state
@@ -146,7 +146,7 @@ export function seedRootMapFromInstruments(items) {
 
 /** @returns {string}  Today's date as YYYY-MM-DD in IST (matches backend _ist_today_iso) */
 function _todayIso() {
-  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  return todayIST();
 }
 
 // Kite FUT pattern: ROOT + YY + MON + FUT   e.g. CRUDEOIL26JUNFUT
