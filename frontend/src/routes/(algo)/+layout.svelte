@@ -3469,7 +3469,8 @@
   /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
   @media (hover: none) {
     .demo-banner-close { position: relative; }
-    .demo-banner-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+    /* 44px wide, but only as tall as the 2rem banner so the hit area never spills onto the page header below. */
+    .demo-banner-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 2rem; transform: translate(-50%, -50%); }
   }
 
   /* Demo banner — shift below ps-strip when active */
