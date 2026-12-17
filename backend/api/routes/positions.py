@@ -2364,13 +2364,18 @@ def _patch_close_from_snapshot_map(
     return patched_idx
 
 
-async def _apply_second_pass_fallback(raw: pd.DataFrame) -> list:
+async def _apply_second_pass_fallback(raw: pd.DataFrame, cutoff=None) -> list:
     """Fallback for rows whose ``prev_close`` is still 0 after the first pass.
 
     Reads ``daily_book.ltp`` directly because the snapshot at 23:45 IST is
     captured before the MCX BHAV publishes at 00:15 IST, so the stored
     ``prev_close`` at that time equals last-traded ≈ ltp (stale).
     ``daily_book.ltp`` in the settlement snapshot IS the settlement price.
+
+    ``cutoff`` is the caller's last-passed-08:00 boundary; only snapshots
+    with ``captured_at < :cutoff`` count (the prev_close invariant — a
+    same-session row must never become "previous close"). When omitted it is
+    resolved via ``settlement_cutoff_for("NON-MCX")``.
 
     Only fires when at least one row still has ``prev_close == 0.0``.
     Returns the list of indices patched.  On any DB error logs a warning and
@@ -2387,6 +2392,9 @@ async def _apply_second_pass_fallback(raw: pd.DataFrame) -> list:
     zero_indices = raw.index[zero_mask].tolist()
     syms_needing_fallback = list({str(raw.at[i, 'tradingsymbol']) for i in zero_indices})
     try:
+        if cutoff is None:
+            from backend.api.helpers.exchange_clock import settlement_cutoff_for
+            cutoff = await settlement_cutoff_for("NON-MCX")
         async with async_session() as session:
             result2 = await session.execute(_sql_text("""
                 SELECT DISTINCT ON (account, symbol) account, symbol, ltp AS prev_close
@@ -2394,8 +2402,9 @@ async def _apply_second_pass_fallback(raw: pd.DataFrame) -> list:
                 WHERE kind = 'positions'
                   AND ltp IS NOT NULL AND ltp > 0
                   AND symbol = ANY(:syms)
+                  AND captured_at < :cutoff
                 ORDER BY account, symbol, captured_at DESC
-            """), {"syms": syms_needing_fallback})
+            """), {"syms": syms_needing_fallback, "cutoff": cutoff})
             fallback_map: dict[tuple[str, str], float] = {
                 (str(acc), str(sym)): float(pc)
                 for acc, sym, pc in result2.all()
@@ -2445,7 +2454,7 @@ async def _override_stale_close_from_snapshot(raw: pd.DataFrame) -> None:
     (snapshot_map, prev_pnl_map, prev_pnl_kind_map,
      prev_pnl_qty_map) = await _fetch_snapshot_close_map(raw, today_ist_cutoff)
     patched_idx = _patch_close_from_snapshot_map(raw, snapshot_map)
-    patched_idx2 = await _apply_second_pass_fallback(raw)
+    patched_idx2 = await _apply_second_pass_fallback(raw, today_ist_cutoff)
 
     # Backfill prev_settlement_pnl — yesterday's total_pnl for each position
     # that exists in the daily_book snapshot.  Rows opened today have no entry
