@@ -640,20 +640,17 @@ test.describe('Static source checks — derivatives +page.svelte (kv-pair alignm
     expect(body).not.toMatch(/justify-content:\s*center/);
   });
 
-  test('.chain-basket-toast no longer centers its text', () => {
-    const body = ruleBody(content, '.chain-basket-toast');
-    expect(body, '.chain-basket-toast rule must exist').not.toBeNull();
-    expect(body).not.toMatch(/text-align:\s*center/);
+  test('dead .chain-* scoped CSS stays deleted from the derivatives page (OptionChainTab owns the chain grid)', () => {
+    // The page's markup never rendered .chain-* elements (the chain picker moved into
+    // lib/order/OptionChainTab.svelte, which carries its own scoped styles), so the 2026-12
+    // cleanup removed the ~480-line dead block, including the old .chain-basket-toast rule.
+    const style = content.slice(content.indexOf('<style>'));
+    expect(style).not.toMatch(/\.chain-[a-z]/);
+    expect(content).not.toMatch(/@keyframes chain-quick-fade/);
   });
 
-  test('regression guard: numeric-grid centered cells are untouched (out of scope)', () => {
-    // .leg-source, .chain-cell-quote, .chain-basket-lots are numeric/label
-    // grid cells, not empty-state or toast text — the audit explicitly
-    // scoped the "left-align centered text" fix to empty-states + toast
-    // only. Confirm they still center (no accidental blast-radius edit).
+  test('regression guard: .leg-source numeric/label cell is untouched (still centered)', () => {
     expect(ruleBody(content, '.leg-source')).toMatch(/text-align:\s*center/);
-    expect(ruleBody(content, '.chain-cell-quote')).toMatch(/text-align:\s*center/);
-    expect(ruleBody(content, '.chain-basket-lots')).toMatch(/text-align:\s*center/);
   });
 });
 
