@@ -589,7 +589,7 @@ if __name__ == "__main__":
 
     logger.info(f"Today's Date in EST: {today_est()}")
     logger.info(f"Today's Date in IST: {today_indian()}")
-    logger.info(f"Current Time in IST: {today_local()}")
+    logger.info(f"Current Time in IST: {timestamp_indian().date()}")
 
     logger.info(f"Current Time in IST: {current_time_indian()}")
     logger.info(f"Current Time in EST: {current_time_local()}")

@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from datetime import date, datetime, timedelta
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Any, TypedDict
 
 from backend.api.persistence.store_base import PersistentStoreBase
@@ -596,7 +597,7 @@ async def get_or_fetch_daily(
         return _serve_tier1_hit(cached, from_d, to_d)
 
     # ── Tier 2: DB fetch ──────────────────────────────────────────────────────
-    today = date.today()
+    today = timestamp_indian().date()
     db_bars = await _ohlcv_store._db_fetch_existing(sym, exch, from_d, to_d)
 
     if db_bars and _is_complete_range(db_bars, from_d, to_d):

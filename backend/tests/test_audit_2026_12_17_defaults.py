@@ -65,3 +65,34 @@ def test_expiry_auto_close_default_exchanges_from_expiry_engine():
     import backend.api.algo.actions_sim as s, backend.api.algo.actions_paper as p
     for m in (s, p):
         assert "EXPIRY_ROUTED_EXCHANGES" in inspect.getsource(m)
+
+
+def test_calendar_paths_use_ist_not_system_clock():
+    import backend.api.routes.instruments as a
+    import backend.api.persistence.backfill as b
+    import backend.api.persistence.ohlcv_store as c
+    import backend.api.routes.exchange_schedule as d
+    import backend.api.routes.options_helpers as e
+    import backend.api.background as f
+    for m in (a, b, c, d, e, f):
+        src = inspect.getsource(m)
+        assert "date.today()" not in src, m.__name__
+        assert "datetime.now()" not in src, m.__name__
+
+
+def test_exchange_schedule_dto_uses_ist_today(monkeypatch):
+    from datetime import date, datetime
+    from types import SimpleNamespace
+    import backend.api.routes.exchange_schedule as d
+    from zoneinfo import ZoneInfo
+    monkeypatch.setattr(d, "timestamp_indian",
+                        lambda: datetime(2026, 12, 17, 0, 30, tzinfo=ZoneInfo("Asia/Kolkata")))
+    # the IST date, never the (possibly UTC) system date, decides editability
+    src = inspect.getsource(d._to_dto)
+    assert "timestamp_indian().date()" in src
+
+
+def test_date_time_utils_ist_log_line_uses_ist_date():
+    import backend.shared.helpers.date_time_utils as u
+    src = inspect.getsource(u)
+    assert "Current Time in IST: {today_local()}" not in src

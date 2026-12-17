@@ -4771,7 +4771,7 @@ async def _snapshot_probe_nse_mcx() -> None:
     """
     from datetime import date as _date
     global _snapshot_fired_today
-    today = _date.today()
+    today = timestamp_indian().date()
     sessions = exchange_clock.sessions_with_snapshot_time_now()
     for session in sessions:
         if _snapshot_fired_today.get(session.gate) == today:

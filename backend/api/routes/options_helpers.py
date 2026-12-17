@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import threading as _threading
 from datetime import date, datetime, timedelta
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Optional, TYPE_CHECKING
 
 from litestar.exceptions import HTTPException
@@ -322,7 +323,7 @@ async def _historical_ohlcv_store(
     from datetime import date as _date, timedelta as _td
     from backend.api.persistence.ohlcv_store import get_or_fetch_daily
     resolved_exch = (exchange or "NFO").upper()
-    to_d = _date.today() - _td(days=1)
+    to_d = timestamp_indian().date() - _td(days=1)
     from_d = to_d - _td(days=days + 5)
 
     try:
@@ -468,7 +469,7 @@ async def _historical_intraday_store(
     """
     from datetime import date as _date, timedelta as _td
     resolved_exch = (exchange or "NFO").upper()
-    to_d = _date.today()
+    to_d = timestamp_indian().date()
     from_d = to_d - _td(days=days)
 
     try:
@@ -763,7 +764,7 @@ async def _historical_broker_loop(
             hist_cache_put, record_first_cold_empty, HistoricalResponseCls,
         )
 
-    to_d = datetime.now()
+    to_d = timestamp_indian().replace(tzinfo=None)  # naive IST wall clock
     from_d = to_d - timedelta(days=days)
 
     for broker in brokers:

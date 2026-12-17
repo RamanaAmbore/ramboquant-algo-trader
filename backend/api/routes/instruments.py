@@ -24,6 +24,7 @@ Field abbreviations keep payload small:
 
 import re as _re
 from datetime import date
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Optional
 
 import msgspec
@@ -217,7 +218,7 @@ def _build_expiries_index(items: list) -> "dict[str, list[str]]":
     CE/PE only; instruments with no expiry or a past expiry are skipped so that
     stale persisted instrument data can never return expired contracts to the chain tab.
     """
-    today_iso = date.today().isoformat()
+    today_iso = timestamp_indian().date().isoformat()
     idx: dict[str, set[str]] = {}
     for inst in items:
         if inst.t not in ("CE", "PE") or not inst.x:
@@ -308,7 +309,7 @@ def _fetch_instruments() -> InstrumentsResponse:
 
     logger.info(f"Instruments: loaded {len(items)} rows across {len(_EXCHANGES)} exchanges")
     return InstrumentsResponse(
-        cycle_date=date.today().isoformat(),
+        cycle_date=timestamp_indian().date().isoformat(),
         count=len(items),
         items=items,
     )
@@ -347,7 +348,7 @@ def _fetch_chain_instruments() -> "InstrumentsResponse | None":
         f"across {len(_chain_exchanges)} exchanges ({'+'.join(_chain_exchanges)})"
     )
     return InstrumentsResponse(
-        cycle_date=date.today().isoformat(),
+        cycle_date=timestamp_indian().date().isoformat(),
         count=len(items),
         items=items,
     )
