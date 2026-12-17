@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.shared.exchanges import is_commodity_exchange
-from backend.brokers.base import Broker, _exchange_contracts_to_wire
+from backend.brokers.base import Broker, _exchange_contracts_to_wire, check_qty_ceiling
 from backend.brokers.connections import KiteConnection
 from backend.brokers.errors import (
     BrokerAuthError, BrokerNetworkError, BrokerOrderError,
@@ -284,41 +284,10 @@ def _check_kite_qty_ceiling(
     symbol: str,
     is_close: bool,
 ) -> None:
-    """Last-line-of-defence absurd-qty ceiling for place_order.
-
-    MCX/NCO qty is LOTS on Kite.  50 lots is an exceptional but
-    plausible institutional close; more than that on a new open order
-    is almost certainly a typo.
-
-    NFO/CDS/BFO qty is CONTRACTS.  50 000 catches 5-digit numeric
-    typos while allowing large index-option books.
-
-    Close orders (intent="close") bypass both ceilings so a full
-    position unwind of any size can go through.
-    """
-    if not is_close and is_commodity_exchange(exchange) and qty > 50:
-        logger.error(
-            "[ADAPTER-QTY-CEILING] REFUSING %s %s: qty=%s (MCX/NCO lots) "
-            "> 50-lot absurd-value ceiling.", exchange, symbol, qty,
-        )
-        raise ValueError(
-            f"[ADAPTER-QTY-CEILING] {exchange} qty={qty} exceeds 50-lot "
-            f"absurd-value ceiling for {symbol}. Refusing at adapter layer."
-        )
-    if not is_close and exchange in ("NFO", "CDS", "BFO") and qty > 50000:
-        logger.error(
-            "[ADAPTER-QTY-CEILING] REFUSING %s %s: qty=%s > 50000-contract "
-            "absurd-value ceiling.", exchange, symbol, qty,
-        )
-        raise ValueError(
-            f"[ADAPTER-QTY-CEILING] {exchange} qty={qty} exceeds 50000-"
-            f"contract absurd-value ceiling for {symbol}. Refusing at adapter layer."
-        )
-    if is_close and qty > 50 and is_commodity_exchange(exchange):
-        logger.info(
-            "[ADAPTER-QTY-CEILING] close-intent bypass: %s %s qty=%s lots "
-            "(ceiling skipped for position unwind).", exchange, symbol, qty,
-        )
+    """Kite's absurd-qty ceiling — thin wrapper over the shared
+    `base.check_qty_ceiling` (Kite quantities are LOTS for MCX/NCO and
+    CONTRACTS for contract-denominated F&O)."""
+    check_qty_ceiling(exchange, qty, symbol, is_close, qty_unit="lots")
 
 
 def _truncate_tag(kwargs: dict[str, Any]) -> None:
@@ -507,7 +476,11 @@ class KiteBroker(Broker):
             )
             if k in kwargs
         }
-        return self.kite.modify_order(order_id=order_id, **sdk_kwargs)
+        _KITE_RATE_LIMITER.throttle("orders")
+        try:
+            return self.kite.modify_order(order_id=order_id, **sdk_kwargs)
+        except Exception as e:
+            raise _kite_exc(e) from e
 
     def cancel_order(self, order_id: str, **kwargs: Any) -> str:
         # KiteConnect.cancel_order() only accepts variety/order_id/

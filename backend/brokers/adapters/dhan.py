@@ -40,11 +40,14 @@ import time
 from typing import Any
 from urllib.request import urlopen
 
-from backend.brokers.base import Broker
+from backend.brokers.base import Broker, check_qty_ceiling
 from backend.brokers.errors import (
     BrokerAuthError, BrokerRateLimitError, BrokerNetworkError,
     BrokerOrderError, BrokerInputError, BrokerError, BrokerCapabilityError,
+    BrokerLoginError,
 )
+from backend.brokers.adapters import _adapter_common as _ac
+from backend.shared.exchanges import is_commodity_exchange, segment_for_exchange, CURRENCY_HOURS_EXCHANGES
 from backend.brokers.rate_limiter import TokenBucketLimiter
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.ssot_fetch import ssot_fetch
@@ -171,16 +174,15 @@ _DHAN_SEGMENT_TO_EXCHANGE: dict[str, str] = {
 # probe. ANY mapped segment reporting active means the exchange is
 # open. Module-level constant (slice M6) — was previously a local
 # inside `market_status()` and re-allocated per call.
+# Derived from `_DHAN_SEGMENT_TO_EXCHANGE` (the one segment<->exchange
+# table) rather than hand-maintained; the index pseudo-segment is excluded.
 _XCHG_TO_DHAN_MARKET_STATUS: dict[str, tuple[str, ...]] = {
-    "NSE": ("NSE_EQ",),
-    "BSE": ("BSE_EQ",),
-    "NFO": ("NSE_FNO",),
-    "BFO": ("BSE_FNO",),
-    "CDS": ("NSE_CURRENCY",),
-    "MCX": ("MCX_COMM",),
+    _ex: (_seg,)
+    for _seg, _ex in _DHAN_SEGMENT_TO_EXCHANGE.items()
+    if _seg != "IDX_I" and _seg.split("_")[0] != "IDX"
 }
 
-_DHAN_OPEN_STATUS_STRINGS = frozenset({"OPEN", "TRADING", "ACTIVE", "Y", "YES", "TRUE"})
+_DHAN_OPEN_STATUS_STRINGS = _ac.OPEN_STATUS_STRINGS
 
 
 def _extract_dhan_status_rows(resp: Any, target_codes: tuple[str, ...]) -> list[dict] | None:
@@ -208,15 +210,8 @@ def _extract_dhan_status_rows(resp: Any, target_codes: tuple[str, ...]) -> list[
 def _dhan_row_indicates_open(row: dict, target_codes: tuple[str, ...]) -> bool:
     """Return True when this row's segment matches AND its status
     reads as open (boolean True or one of the accepted strings)."""
-    seg = str(row.get("exchangeSegment") or row.get("segment") or "").upper()
-    if seg not in target_codes:
-        return False
-    st = row.get("status")
-    if isinstance(st, bool):
-        return st
-    if isinstance(st, str):
-        return st.upper() in _DHAN_OPEN_STATUS_STRINGS
-    return False
+    return _ac.status_row_indicates_open(
+        row, target_codes, ("exchangeSegment", "segment"), ("status",))
 
 _dhan_instruments_lock = threading.Lock()
 _DHAN_INSTRUMENTS_DATE: str = ""            # IST date string when cache was built
@@ -547,7 +542,7 @@ def _apply_dhan_instruments(data: dict) -> None:
         _DHAN_LOT_BY_MCX_ROOT.clear()
         _root_candidates: dict[str, set[int]] = {}
         for _exch, _rows in data["by_exchange"].items():
-            if _exch in ("MCX", "NCO"):
+            if is_commodity_exchange(_exch):
                 for _row in _rows:
                     _sid = str(_row.get("security_id") or "")
                     _ls  = int(_row.get("lot_size") or 0)
@@ -817,12 +812,14 @@ def _check_dhan_rotation_pattern(
 # Broker boundary and translate here. Kite's "BSE" and "BFO" map to
 # Dhan's BSE_EQ / BSE_FNO. CDS / BCD don't have direct Dhan counterparts
 # (currency derivatives) — left out until needed.
+# Derived from `_DHAN_SEGMENT_TO_EXCHANGE` (index pseudo-segment excluded);
+# currency exchanges (CDS/BCD) are deliberately NOT routable for orders and
+# NCO has no Dhan segment at all — `_dhan_exchange()` raises BrokerInputError
+# for any exchange missing here.
 _EXCHANGE_TO_DHAN: dict[str, str] = {
-    "NSE": "NSE_EQ",
-    "BSE": "BSE_EQ",
-    "NFO": "NSE_FNO",
-    "BFO": "BSE_FNO",
-    "MCX": "MCX_COMM",
+    _ex: _seg
+    for _seg, _ex in _DHAN_SEGMENT_TO_EXCHANGE.items()
+    if not _seg.startswith("IDX") and _ex not in CURRENCY_HOURS_EXCHANGES
 }
 
 # Kite transaction_type ("BUY" / "SELL") is identical to Dhan; no map needed.
@@ -846,7 +843,11 @@ def _dhan_exchange(kite_exchange: str) -> str:
     """Translate a Kite-style exchange string to Dhan's exchange-segment."""
     seg = _EXCHANGE_TO_DHAN.get(kite_exchange)
     if not seg:
-        raise ValueError(f"No Dhan exchange-segment mapping for {kite_exchange!r}")
+        raise BrokerInputError(
+            f"No Dhan exchange-segment mapping for {kite_exchange!r} "
+            f"(Dhan adapter does not route this exchange)",
+            broker="dhan",
+        )
     return seg
 
 
@@ -999,9 +1000,10 @@ class _DhanSDKProxy:
                     broker._last_resp = {"shape": type(resp).__name__, "status_hint": "ok"}
                 if _looks_like_auth_failure(resp):
                     remarks = resp.get("remarks", "auth failure")
-                    raise RuntimeError(
+                    raise BrokerLoginError(
                         f"Dhan auth failure for {broker.account!r} persisted after re-login: "
-                        f"{remarks!r}"
+                        f"{remarks!r}",
+                        broker="dhan",
                     )
             return resp
 
@@ -1099,17 +1101,9 @@ class DhanBroker(Broker):
         # account so we can confirm which fields actually arrive in prod
         # (Dhan v2 documentation is incomplete on the realized-P&L +
         # option-premium fields the normaliser optimistically reads).
-        global _DHAN_MARGINS_LOGGED
-        try:
-            if self.account not in _DHAN_MARGINS_LOGGED:
-                _DHAN_MARGINS_LOGGED.add(self.account)
-                _raw = resp.get("data") if isinstance(resp, dict) else resp
-                logger.info(
-                    f"Dhan margins[{self.account}] raw response keys: "
-                    f"{sorted((_raw or {}).keys()) if isinstance(_raw, dict) else type(_raw).__name__}"
-                )
-        except Exception:
-            pass
+        _ac.log_raw_keys_once(
+            _DHAN_MARGINS_LOGGED, self.account, "Dhan",
+            resp.get("data") if isinstance(resp, dict) else resp, logger)
         return _normalise_margins(resp, segment)
 
     @recoverable("dhan.orders", attempts=2, backoff_s=0.5,
@@ -1351,8 +1345,8 @@ class DhanBroker(Broker):
 
     # ── Market data ───────────────────────────────────────────────────
 
-    @recoverable("dhan.ltp", attempts=2, backoff_s=0.5,
-                 retry_on=(ConnectionError, TimeoutError))
+    # No @recoverable here: every failure inside is swallowed into `{}` (so
+    # PriceBroker walks the chain), meaning a retry decorator could never fire.
     def ltp(self, symbols: list[str]) -> dict:
         """Audit fix (B-2) — was returning {} by design which silently
         broke `_task_trail_stop` for every Dhan trailing position (the
@@ -1392,8 +1386,6 @@ class DhanBroker(Broker):
             return {}
         return _parse_dhan_ohlc_response(resp, sid_to_key, len(symbols))
 
-    @recoverable("dhan.quote", attempts=2, backoff_s=0.5,
-                 retry_on=(ConnectionError, TimeoutError))
     def quote(self, symbols: list[str]) -> dict:
         """Empty dict — `quote()` is a richer shape than `ltp()`
         (depth + OI + day-change + OHLC), and Dhan's batch quote API
@@ -1551,20 +1543,10 @@ class DhanBroker(Broker):
         order — see `_margin_for_order`; NOT Kite's nested final/initial
         shape). Slower than Kite's single round-trip but functionally
         equivalent."""
-        out: list[dict] = []
-        for o in orders:
-            try:
-                out.append(self._margin_for_order(o))
-            except Exception as e:
-                logger.warning(f"DhanBroker.basket_order_margins failed for "
-                               f"{o.get('tradingsymbol')}: {e}")
-                # `total: None` (not 0.0) — a genuine failure must never
-                # read as "zero margin required" (item 5). The `error`
-                # string is preserved so `_preflight_check_margin`'s
-                # keyword-matching fallback can still classify this as a
-                # MARGIN_SHORTFALL when the text says so.
-                out.append({"total": None, "error": str(e), "raw": None})
-        return out
+        # A failing order yields `total: None` (never 0.0) plus the error
+        # text, so the preflight margin gate's keyword fallback still works.
+        return _ac.margins_per_order(
+            orders, self._margin_for_order, logger, "DhanBroker")
 
     def place_order(self, *, intent: str | None = None, **kwargs: Any) -> str:
         """Translate Kite kwargs to Dhan and dispatch. Returns Dhan order_id.
@@ -1572,16 +1554,21 @@ class DhanBroker(Broker):
         Accepts the same kwargs as KiteBroker.place_order. security_id is
         resolved from tradingsymbol + exchange via the instruments cache.
         `intent` is consumed here and not forwarded to the Dhan SDK."""
-        del intent  # RamboQuant-level hint; not a Dhan SDK parameter
-        _variety = str(kwargs.pop("variety", "regular") or "regular").lower()
-        if _variety in ("amo", "after_market", "after-market"):
-            raise NotImplementedError(
-                "Dhan adapter does not yet route AMO orders. Submit during "
-                "market hours or route via the Kite-mirrored account."
-            )
+        # `intent` is a RamboQuant-level hint (not a Dhan SDK parameter);
+        # read it for the absurd-qty ceiling before it is dropped.
+        _is_close = (intent or "").lower() == "close"
+        _ac.refuse_amo(kwargs, "Dhan")
         exchange      = kwargs.get("exchange", "")
         tradingsymbol = kwargs.get("tradingsymbol", "")
+        # Refuse a non-positive quantity and an absurd one before any SDK
+        # work (Dhan wire qty is LOTS for MCX, contracts otherwise).
+        _qty = _ac.require_positive_qty(kwargs.get("quantity"), "Dhan")
+        check_qty_ceiling(str(exchange).upper(), _qty, str(tradingsymbol),
+                          _is_close, qty_unit="lots", label="DHAN")
 
+        # Exchange routability first: an unsupported exchange (CDS/BCD/NCO)
+        # is a typed input error, not an instruments-cache RuntimeError.
+        ex_seg = _dhan_exchange(exchange)
         security_id = str(kwargs.get("security_id") or "")
         if not security_id:
             security_id = _resolve_security_id(
@@ -1593,7 +1580,6 @@ class DhanBroker(Broker):
                 f"CSV loaded successfully (check DhanBroker.instruments())."
             )
 
-        ex_seg  = _dhan_exchange(exchange)
         product = _PRODUCT_TO_DHAN.get(kwargs.get("product", "MIS"), "INTRADAY")
         otype   = _ORDER_TYPE_TO_DHAN.get(kwargs.get("order_type", "MARKET"), "MARKET")
         tag     = kwargs.get("tag")
@@ -1605,7 +1591,7 @@ class DhanBroker(Broker):
                 security_id=security_id,
                 exchange_segment=ex_seg,
                 transaction_type=kwargs.get("transaction_type", "BUY"),
-                quantity=_dhan_int(kwargs.get("quantity")),
+                quantity=_qty,
                 order_type=otype,
                 product_type=product,
                 price=_dhan_num(kwargs.get("price")),
@@ -1631,6 +1617,30 @@ class DhanBroker(Broker):
             raise cls(f"Dhan place_order rejected: {resp}", broker="dhan", code=code)
         return str(resp.get("data", {}).get("orderId", ""))
 
+    def _modify_quantity_and_type(self, order_id: str, kwargs: dict) -> tuple[int, str]:
+        """Quantity + order_type for a modify; a price-only modify (either
+        omitted) is filled from the order's current values via
+        `order_status()`. Refuses (never sends None) when unresolvable."""
+        need_qty = not kwargs.get("quantity")
+        need_otype = not kwargs.get("order_type")
+        current: dict = {}
+        if need_qty or need_otype:
+            try:
+                current = self.order_status(order_id) or {}
+            except Exception as e:
+                logger.warning(f"DhanBroker.modify_order: order_status({order_id}) failed: {e}")
+                current = {}
+            if (need_qty and not current.get("quantity")) or (
+                    need_otype and not current.get("order_type")):
+                raise BrokerOrderError(
+                    f"Dhan modify_order: quantity/order_type not supplied and "
+                    f"could not be resolved from order_status({order_id!r}); "
+                    f"refusing to send None.",
+                    broker="dhan",
+                )
+        quantity = int(current["quantity"]) if need_qty else int(kwargs["quantity"])
+        return quantity, (kwargs.get("order_type") or current.get("order_type"))
+
     def modify_order(self, order_id: str, **kwargs: Any) -> str:
         # 2026-10 audit fix: dhanhq 2.2.0's `modify_order(self, order_id,
         # order_type, leg_name, quantity, price, trigger_price,
@@ -1654,19 +1664,27 @@ class DhanBroker(Broker):
         # adapter's AlgoOrder-less call path, so DAY (the only validity
         # this adapter ever places orders with) is the correct default
         # rather than inventing a new convention here.
+        # A PRICE-ONLY modify (quantity/order_type omitted — the common chase
+        # re-price) must not send None for them: fill from the order's current
+        # values via `order_status()` (same approach as groww.modify_order).
+        quantity, _raw_otype = self._modify_quantity_and_type(order_id, kwargs)
+        price = kwargs.get("price")
+        trigger = kwargs.get("trigger_price")
         resp = self._sdk.modify_order(
             order_id=order_id,
-            order_type=_ORDER_TYPE_TO_DHAN.get(kwargs.get("order_type", ""), None),
+            order_type=_ORDER_TYPE_TO_DHAN.get(_raw_otype, _raw_otype),
             leg_name=kwargs.get("leg_name") or "ENTRY_LEG",
-            quantity=int(kwargs.get("quantity", 0)) if kwargs.get("quantity") else None,
-            price=float(kwargs.get("price") or 0) if kwargs.get("price") else None,
-            trigger_price=(float(kwargs.get("trigger_price") or 0)
-                           if kwargs.get("trigger_price") else None),
+            quantity=quantity,
+            price=float(price or 0) if price else None,
+            trigger_price=float(trigger or 0) if trigger else None,
             disclosed_quantity=int(kwargs.get("disclosed_quantity") or 0),
             validity=kwargs.get("validity") or "DAY",
         )
         if not isinstance(resp, dict) or resp.get("status") != "success":
-            raise RuntimeError(f"Dhan modify_order rejected: {resp}")
+            raise BrokerOrderError(
+                f"Dhan modify_order rejected: {resp}", broker="dhan",
+                code=resp.get("code") if isinstance(resp, dict) else None,
+            )
         return order_id
 
     def cancel_order(self, order_id: str, **kwargs: Any) -> str:
@@ -1796,14 +1814,7 @@ def _dhan_num_or_none(*values: Any) -> float | None:
     a leaf when its metric is None rather than treating it as a real 0.
     Mirrors `groww.py`'s `_gf_native_or_none` convention.
     """
-    for v in values:
-        if v is None or v == "":
-            continue
-        try:
-            return float(v)
-        except (TypeError, ValueError):
-            continue
-    return None
+    return _ac.first_float_or_none(*values)
 
 
 def _dhan_int(v: Any, default: int = 0) -> int:
@@ -2368,6 +2379,15 @@ def _normalise_orders(resp: Any) -> list[dict]:
     return [_dhan_normalise_one_order(o) for o in _unwrap(resp)]
 
 
+def _dhan_trade_is_commodity(t: dict, seg: str) -> bool:
+    """True for an MCX/NCO trade row — by Dhan segment code OR by the
+    row's own exchange field (an NCO trade carries no MCX_COMM segment)."""
+    return (
+        is_commodity_exchange(_DHAN_SEGMENT_TO_EXCHANGE.get(seg.upper()))
+        or is_commodity_exchange(t.get("exchange"))
+    )
+
+
 def _normalise_trades(
     resp: Any,
     *,
@@ -2402,7 +2422,9 @@ def _normalise_trades(
         _kite_ts = _dhan_to_kite_symbol(_raw_ts_t)
         _tq  = int(t.get("tradedQuantity", 0) or 0)
         _seg = str(t.get("exchangeSegment") or "")
-        if _seg == "MCX_COMM" and _tq > 0:
+        # Lot-scale every commodity (MCX/NCO) trade: by segment code, or by the
+        # row's own exchange field (an NCO trade carries no MCX_COMM segment).
+        if _tq > 0 and _dhan_trade_is_commodity(t, _seg):
             _sid = str(t.get("securityId") or "")
             _ls  = _DHAN_LOT_BY_SECURITY.get(_sid, 0)
             if _ls > 1:
@@ -2491,16 +2513,17 @@ def _parse_dhan_date(s: Any):
 # vocabulary ('equity' / 'commodity'). Anything unrecognised collapses
 # to 'equity' (the safest default — equity wallet covers NSE / BSE
 # cash + F&O + CDS for almost every operator).
+# Derived from the canonical exchange registry via `_DHAN_SEGMENT_TO_EXCHANGE`
+# (Dhan segment code -> Kite exchange -> registry segment).
 _DHAN_SEGMENT_MAP = {
-    "NSE_EQ":       "equity",
-    "BSE_EQ":       "equity",
-    "NSE_FNO":      "equity",
-    "BSE_FNO":      "equity",
-    "NSE_CURRENCY": "equity",
-    "BSE_CURRENCY": "equity",
-    "MCX_COMM":     "commodity",
+    _seg: (segment_for_exchange(_ex) or "equity")
+    for _seg, _ex in _DHAN_SEGMENT_TO_EXCHANGE.items()
+    if not _seg.startswith("IDX")
 }
 
 
 def _dhan_exchange_to_segment(exchange: str) -> str:
-    return _DHAN_SEGMENT_MAP.get((exchange or "").upper(), "equity")
+    key = (exchange or "").upper()
+    if key in _DHAN_SEGMENT_MAP:
+        return _DHAN_SEGMENT_MAP[key]
+    return segment_for_exchange(key) or "equity"

@@ -24,6 +24,14 @@ class BrokerAuthError(BrokerError):
     """Token expired, invalid credentials, session invalidated (401)."""
 
 
+class BrokerLoginError(BrokerAuthError, RuntimeError):
+    """A login/session failure that must classify as `BrokerAuthError`
+    (chase: non-recoverable; breaker: auth) while staying a
+    `RuntimeError` for the many pre-existing `except RuntimeError` catch
+    sites around `get_dhan_conn()` / the SDK proxy. Same dual-base
+    precedent as `KiteLoginCoolingOff`."""
+
+
 class BrokerRateLimitError(BrokerError):
     """Rate limit hit — caller should back off and retry (429)."""
 
@@ -42,6 +50,12 @@ class BrokerInputError(BrokerError):
 
 class BrokerCapabilityError(BrokerError):
     """Broker does not support the requested capability or order type."""
+
+
+class AbsurdQtyError(BrokerInputError, ValueError):
+    """Order quantity above the adapter's absurd-value ceiling. A
+    `BrokerInputError` (chase: never recoverable) that is also a
+    `ValueError` for the pre-existing `except ValueError` catch sites."""
 
 
 class KiteLoginCoolingOff(RuntimeError):

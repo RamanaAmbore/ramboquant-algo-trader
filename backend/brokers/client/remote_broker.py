@@ -36,6 +36,8 @@ from backend.brokers.capabilities import (
 from backend.brokers.errors import (
     BrokerAuthError,
     BrokerCapabilityError,
+    BrokerLoginError,
+    AbsurdQtyError,
     BrokerInputError,
     BrokerNetworkError,
     BrokerOrderError,
@@ -174,6 +176,8 @@ class RemoteBroker(Broker):
                 "BrokerOrderError":      BrokerOrderError,
                 "BrokerInputError":      BrokerInputError,
                 "BrokerCapabilityError": BrokerCapabilityError,
+                "BrokerLoginError":      BrokerLoginError,
+                "AbsurdQtyError":        AbsurdQtyError,
                 "BrokerError":           BrokerError,
             }
             _exc_cls = _ERROR_TYPE_MAP.get(_error_type, BrokerError)

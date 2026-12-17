@@ -58,7 +58,8 @@ def _ramboq_allowed_gai_family():
     return socket.AF_INET
 urllib3.util.connection.allowed_gai_family = _ramboq_allowed_gai_family
 
-from backend.brokers.errors import BrokerNetworkError, KiteLoginCoolingOff
+from backend.brokers.errors import BrokerLoginError, BrokerNetworkError, KiteLoginCoolingOff
+from backend.brokers.adapters._adapter_common import flock_poll
 from backend.shared.helpers.backoff import exponential_backoff_seconds
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.decorators import retry_kite_conn
@@ -154,20 +155,15 @@ def _cross_process_login_lock(account: str):
     safe_name = _safe_lock_name(account)
     lock_path = os.path.join(_LOCK_DIR, f"{safe_name}.lock")
     fp = None
-    deadline = _time_mod.monotonic() + _LOCK_TIMEOUT_S
     try:
         fp = open(lock_path, 'a+')
-        while True:
-            try:
-                fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break  # acquired
-            except BlockingIOError:
-                if _time_mod.monotonic() >= deadline:
-                    raise BrokerNetworkError(
-                        f"login lock timeout for {account!r} — "
-                        f"another process may be stuck (waited {_LOCK_TIMEOUT_S:.0f}s)"
-                    )
-                _time_mod.sleep(_LOCK_POLL_S)
+        flock_poll(
+            fp, fcntl.LOCK_EX, timeout_s=_LOCK_TIMEOUT_S, poll_s=_LOCK_POLL_S,
+            timeout_exc=lambda: BrokerNetworkError(
+                f"login lock timeout for {account!r} — "
+                f"another process may be stuck (waited {_LOCK_TIMEOUT_S:.0f}s)"
+            ),
+        )
         yield
     finally:
         if fp is not None:
@@ -402,20 +398,15 @@ def _cache_file_lock(shared: bool = False):
         pass
     fp = None
     flag = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
-    deadline = _time_mod.monotonic() + _LOCK_TIMEOUT_S
     try:
         fp = open(lock_path, 'a+')
-        while True:
-            try:
-                fcntl.flock(fp.fileno(), flag | fcntl.LOCK_NB)
-                break  # acquired
-            except BlockingIOError:
-                if _time_mod.monotonic() >= deadline:
-                    raise BrokerNetworkError(
-                        f"token cache lock timeout (waited {_LOCK_TIMEOUT_S:.0f}s) — "
-                        f"another process may be stuck on {lock_path}"
-                    )
-                _time_mod.sleep(_LOCK_POLL_S)
+        flock_poll(
+            fp, flag, timeout_s=_LOCK_TIMEOUT_S, poll_s=_LOCK_POLL_S,
+            timeout_exc=lambda: BrokerNetworkError(
+                f"token cache lock timeout (waited {_LOCK_TIMEOUT_S:.0f}s) — "
+                f"another process may be stuck on {lock_path}"
+            ),
+        )
         yield
     finally:
         if fp is not None:
@@ -1467,9 +1458,10 @@ class DhanConnection:
         if test_conn:
             # Token is known-dead; raise so the broker layer surfaces the
             # failure rather than returning empty DataFrames for 130 s.
-            raise RuntimeError(
+            raise BrokerLoginError(
                 f"Dhan login rate-limited for {self.account!r} — "
-                f"token known dead; wait {wait_s}s before retrying"
+                f"token known dead; wait {wait_s}s before retrying",
+                broker="dhan",
             )
         if self._dhan is not None:
             logger.warning(
@@ -1478,9 +1470,10 @@ class DhanConnection:
                 f"returning last-known client"
             )
             return self._dhan
-        raise RuntimeError(
+        raise BrokerLoginError(
             f"Dhan login rate-limited for {self.account!r} — "
-            f"wait {wait_s}s before retrying"
+            f"wait {wait_s}s before retrying",
+            broker="dhan",
         )
 
     def _mint_and_build(self) -> None:

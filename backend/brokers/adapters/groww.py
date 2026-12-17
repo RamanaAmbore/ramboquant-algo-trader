@@ -40,7 +40,8 @@ import requests.exceptions
 from collections import defaultdict
 from typing import Any, Callable
 
-from backend.brokers.base import Broker, _validate_exchange_qty_multiple
+from backend.brokers.base import Broker, _validate_exchange_qty_multiple, check_qty_ceiling
+from backend.brokers.adapters import _adapter_common as _ac
 from backend.brokers.errors import (
     BrokerAuthError, BrokerRateLimitError, BrokerNetworkError, BrokerError,
     BrokerInputError, BrokerOrderError,
@@ -300,7 +301,7 @@ _XCHG_TO_GROWW_MARKET_STATUS: dict[str, tuple[str, ...]] = {
     "MCX": ("MCX", "MCX_COMM"),
 }
 
-_GROWW_OPEN_STATUS_STRINGS = frozenset({"OPEN", "TRADING", "ACTIVE", "Y", "YES", "TRUE"})
+_GROWW_OPEN_STATUS_STRINGS = _ac.OPEN_STATUS_STRINGS
 
 # Set of Groww accounts whose raw margin response keys have been logged.
 # Paired with the one-time INFO log in margins() to confirm field names
@@ -347,15 +348,8 @@ def _extract_groww_status_rows(resp: Any, target_codes: tuple[str, ...]) -> list
 def _groww_row_indicates_open(row: dict, target_codes: tuple[str, ...]) -> bool:
     """Return True when this row's segment matches AND its status
     reads as open (boolean True or one of the accepted strings)."""
-    seg = str(row.get("segment") or row.get("exchange") or "").upper()
-    if seg not in target_codes:
-        return False
-    st = row.get("status") or row.get("trading_status")
-    if isinstance(st, bool):
-        return st
-    if isinstance(st, str):
-        return st.upper() in _GROWW_OPEN_STATUS_STRINGS
-    return False
+    return _ac.status_row_indicates_open(
+        row, target_codes, ("segment", "exchange"), ("status", "trading_status"))
 
 # Kite order_type → Groww order_type. Values match GrowwAPI constants:
 #   GrowwAPI.ORDER_TYPE_MARKET             = "MARKET"
@@ -635,17 +629,8 @@ class GrowwBroker(Broker):
         # response keys per account, mirroring the Dhan adapter pattern.
         # Confirms which of the optimistically-mapped fields
         # (realised_pnl, option_premium, etc.) actually arrive.
-        global _GROWW_MARGINS_LOGGED
-        try:
-            if self.account not in _GROWW_MARGINS_LOGGED:
-                _GROWW_MARGINS_LOGGED.add(self.account)
-                _raw = resp if isinstance(resp, dict) else None
-                logger.info(
-                    f"Groww margins[{self.account}] raw response keys: "
-                    f"{sorted((_raw or {}).keys()) if isinstance(_raw, dict) else type(resp).__name__}"
-                )
-        except Exception:
-            pass
+        _ac.log_raw_keys_once(
+            _GROWW_MARGINS_LOGGED, self.account, "Groww", resp, logger)
         return _normalise_margins(resp, segment)
 
     # Confirmed via growwapi 1.5.0 source (`GrowwAPI.get_order_list`):
@@ -856,8 +841,9 @@ class GrowwBroker(Broker):
         except Exception as e:
             logger.debug(f"Groww ltp segment={seg}: {e}")
 
-    @recoverable("groww.ltp", attempts=2, backoff_s=0.5,
-                 retry_on=(ConnectionError, TimeoutError))
+    # No @recoverable: `_ltp_fetch_segment` swallows every non-auth failure
+    # (so one bad segment never blanks the others), meaning a retry
+    # decorator on this method could never fire.
     def ltp(self, symbols: list[str]) -> dict:
         """Groww's `get_ltp` wants a Tuple of `"EXCHANGE_TRADINGSYMBOL"` keys
         plus a segment. The codebase passes Kite-style `"NSE:RELIANCE"`
@@ -1141,71 +1127,66 @@ class GrowwBroker(Broker):
         (`_preflight_resolve_available_margin` in actions_preflight.py
         reads availability from `broker.margins()`, a wholly separate
         call, never from this per-leg dict's `available` key)."""
-        out: list[dict] = []
-        for o in orders:
-            try:
-                exch = o.get("exchange", "")
-                ex, seg = _groww_exchange_and_segment(exch)
-                resp = self.groww.get_order_margin_details(
-                    segment=seg,
-                    orders=[{
-                        "trading_symbol": o.get("tradingsymbol", ""),
-                        "transaction_type": o.get("transaction_type", "BUY"),
-                        "quantity": int(o.get("quantity", 0)),
-                        "price": float(o.get("price") or 0),
-                        "order_type": _ORDER_TYPE_TO_GROWW.get(
-                            o.get("order_type", "MARKET"), "MARKET"),
-                        "product": _PRODUCT_TO_GROWW.get(
-                            o.get("product", "MIS"), "MIS"),
-                        "exchange": ex,
-                    }],
-                )
-                data = resp if isinstance(resp, dict) else {}
-                # 2026-10 margin-gate activation fix (item 4/5) — TEMPORARY
-                # raw-shape diagnostic, requested by the live-verification
-                # step before the Dhan/Groww margin gate can be enforced
-                # for real. Keep in place until the orchestrator confirms
-                # the field names + units from a real dev-deploy call and
-                # explicitly asks for removal/downgrade. In conn-service
-                # (cutover) mode this call runs INSIDE the conn_service
-                # process, so this line lands in the conn_service log, not
-                # ramboq_api's.
-                logger.info(f"[MARGIN-RAW-GROWW] {self.account} raw "
-                            f"get_order_margin_details response: {data!r}")
-                # Missing-vs-zero fix (item 5): `_gf_or_none` returns None
-                # (not a coerced 0.0) when the field is genuinely absent —
-                # a field-name drift or Groww-side schema change must
-                # surface as "unknown", never as a silently-wrong "zero
-                # margin needed". `_preflight_leg_required`
-                # (actions_preflight.py) now reads this flat top-level
-                # `total` key directly (item 4 — it previously only
-                # checked Kite's nested final/initial shape, so this value
-                # was NEVER read at all, regardless of what it held).
-                # `total_requirement` is confirmed directly from Groww's
-                # published OpenAPI schema (two independent sources
-                # agree); `span`/`exposure` field names are corroborated
-                # but less certain — `_gf_or_none`'s multi-key fallback
-                # covers both candidate spellings seen in the docs, and
-                # neither feeds the real gating decision (display/
-                # diagnostics only), so a miss there is cosmetic, not a
-                # safety gap.
-                out.append({
-                    "total":    _gf_or_none(data, "total_requirement"),
-                    "var":      _gf_or_none(data, "span_margin_required", "span_required"),
-                    "exposure": _gf_or_none(data, "exposure_margin_required", "exposure_required"),
-                    "available": {"cash": None},
-                    "raw":      resp,
-                })
-            except Exception as e:
-                logger.warning(f"GrowwBroker.basket_order_margins failed for "
-                               f"{o.get('tradingsymbol')}: {e}")
-                # `total: None` (not 0.0) — a genuine failure must never
-                # read as "zero margin required" (item 5). The `error`
-                # string is preserved so `_preflight_check_margin`'s
-                # keyword-matching fallback can still classify this as a
-                # MARGIN_SHORTFALL when the text says so.
-                out.append({"total": None, "error": str(e), "raw": None})
-        return out
+        # A failing order yields `total: None` (never 0.0) plus the error
+        # text so the preflight keyword fallback can still classify it.
+        return _ac.margins_per_order(
+            orders, self._margin_for_order, logger, "GrowwBroker")
+
+    def _margin_for_order(self, o: dict) -> dict:
+        """One-order margin call; returns the FLAT per-order dict. Raises on
+        failure (the shared loop turns that into an error row)."""
+        exch = o.get("exchange", "")
+        ex, seg = _groww_exchange_and_segment(exch)
+        resp = self.groww.get_order_margin_details(
+            segment=seg,
+            orders=[{
+                "trading_symbol": o.get("tradingsymbol", ""),
+                "transaction_type": o.get("transaction_type", "BUY"),
+                "quantity": int(o.get("quantity", 0)),
+                "price": float(o.get("price") or 0),
+                "order_type": _ORDER_TYPE_TO_GROWW.get(
+                    o.get("order_type", "MARKET"), "MARKET"),
+                "product": _PRODUCT_TO_GROWW.get(
+                    o.get("product", "MIS"), "MIS"),
+                "exchange": ex,
+            }],
+        )
+        data = resp if isinstance(resp, dict) else {}
+        # 2026-10 margin-gate activation fix (item 4/5) — TEMPORARY
+        # raw-shape diagnostic, requested by the live-verification
+        # step before the Dhan/Groww margin gate can be enforced
+        # for real. Keep in place until the orchestrator confirms
+        # the field names + units from a real dev-deploy call and
+        # explicitly asks for removal/downgrade. In conn-service
+        # (cutover) mode this call runs INSIDE the conn_service
+        # process, so this line lands in the conn_service log, not
+        # ramboq_api's.
+        logger.info(f"[MARGIN-RAW-GROWW] {self.account} raw "
+                    f"get_order_margin_details response: {data!r}")
+        # Missing-vs-zero fix (item 5): `_gf_or_none` returns None
+        # (not a coerced 0.0) when the field is genuinely absent —
+        # a field-name drift or Groww-side schema change must
+        # surface as "unknown", never as a silently-wrong "zero
+        # margin needed". `_preflight_leg_required`
+        # (actions_preflight.py) now reads this flat top-level
+        # `total` key directly (item 4 — it previously only
+        # checked Kite's nested final/initial shape, so this value
+        # was NEVER read at all, regardless of what it held).
+        # `total_requirement` is confirmed directly from Groww's
+        # published OpenAPI schema (two independent sources
+        # agree); `span`/`exposure` field names are corroborated
+        # but less certain — `_gf_or_none`'s multi-key fallback
+        # covers both candidate spellings seen in the docs, and
+        # neither feeds the real gating decision (display/
+        # diagnostics only), so a miss there is cosmetic, not a
+        # safety gap.
+        return {
+            "total":    _gf_or_none(data, "total_requirement"),
+            "var":      _gf_or_none(data, "span_margin_required", "span_required"),
+            "exposure": _gf_or_none(data, "exposure_margin_required", "exposure_required"),
+            "available": {"cash": None},
+            "raw":      resp,
+        }
 
     def place_order(self, *, intent: str | None = None, **kwargs: Any) -> str:
         """Place a live order via the Groww SDK. Returns Groww's order id.
@@ -1251,15 +1232,20 @@ class GrowwBroker(Broker):
         # explicit Groww-side handling that isn't wired today; raise
         # so the operator knows the request isn't honored instead of
         # silently landing AMO orders as regular-hours.
-        # `intent` is a RamboQuant-level hint; not forwarded to Groww SDK.
-        del intent
-        _variety = str(kwargs.pop("variety", "regular") or "regular").lower()
-        if _variety in ("amo", "after_market", "after-market"):
-            raise NotImplementedError(
-                "Groww adapter does not yet route AMO orders. Submit during "
-                "market hours or route via the Kite-mirrored account."
-            )
+        # `intent` is a RamboQuant-level hint; not forwarded to Groww SDK
+        # (read here for the absurd-qty ceiling only).
+        _is_close = (intent or "").lower() == "close"
+        _ac.refuse_amo(kwargs, "Groww")
         ex, seg = _groww_exchange_and_segment(kwargs.get("exchange", ""))
+        _qty = _ac.require_positive_qty(kwargs.get("quantity"), "Groww")
+        # Groww sends CONTRACTS on the wire (MCX included), so the 50-lot
+        # commodity ceiling only applies when the caller supplied lot_size.
+        check_qty_ceiling(
+            str(kwargs.get("exchange") or "").upper(), _qty,
+            str(kwargs.get("tradingsymbol") or ""), _is_close,
+            lot_size=int(kwargs.get("lot_size") or 0), qty_unit="contracts",
+            label="GROWW",
+        )
         # Fail closed (audit P0-3, 2026-12-15): a missing or unmapped
         # order_type/product used to silently become MARKET / MIS — an
         # unintended market order or intraday product on live money. Every
@@ -1279,7 +1265,7 @@ class GrowwBroker(Broker):
                 exchange=ex,
                 order_type=_otype,
                 product=_prod,
-                quantity=int(kwargs.get("quantity", 0)),
+                quantity=_qty,
                 segment=seg,
                 trading_symbol=kwargs.get("tradingsymbol", ""),
                 transaction_type=kwargs.get("transaction_type", "BUY"),
@@ -1528,8 +1514,10 @@ class GrowwBroker(Broker):
                 f"exchange (e.g. 'NFO', 'MCX', 'NSE') so the segment "
                 f"resolves deterministically. gtt_id={gtt_id!r}"
             )
+        # Resolve BEFORE the try: a bad exchange must surface as its own
+        # ValueError, not as an UnboundLocalError on `seg` in the handler.
+        _, seg = _groww_exchange_and_segment(exchange)
         try:
-            _, seg = _groww_exchange_and_segment(exchange)
             resp = self.groww.cancel_smart_order(
                 segment=seg,
                 smart_order_type="GTT",
@@ -1553,7 +1541,9 @@ class GrowwBroker(Broker):
         Paginates automatically (page_size=50 max per Groww docs)."""
         out: list[dict] = []
         page = 0
-        while True:
+        # Same safety cap as the order-list pagination: a looping/pathological
+        # API response must not spin forever.
+        while page < self._GROWW_ORDER_LIST_MAX_PAGES:
             resp = self.groww.get_smart_order_list(
                 smart_order_type="GTT",
                 status="ACTIVE",
@@ -1569,6 +1559,11 @@ class GrowwBroker(Broker):
             if len(rows) < 50:
                 break
             page += 1
+        else:
+            logger.warning(
+                "GrowwBroker.get_gtts: stopped at the %d-page safety cap "
+                "(%d rows) — response never ended", self._GROWW_ORDER_LIST_MAX_PAGES, len(out),
+            )
         return out
 
     def translate_qty(self, exchange: str, raw_qty: int, lot_size: int) -> int:
@@ -1655,14 +1650,7 @@ def _gf_or_none(row: dict, *keys: str) -> float | None:
     alerts on nothing but an unmapped field. See `grammar.py`'s
     None-means-missing metric-resolver convention.
     """
-    for k in keys:
-        v = row.get(k)
-        if v is not None:
-            try:
-                return float(v)
-            except (TypeError, ValueError):
-                continue
-    return None
+    return _ac.first_float_or_none(*(row.get(k) for k in keys))
 
 
 def _unwrap(resp: Any, key: str = "data") -> Any:
