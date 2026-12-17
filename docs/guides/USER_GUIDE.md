@@ -1169,7 +1169,7 @@ Highlights:
 - **₹0 incremental cost** — your Claude Code subscription is the
   only LLM. Server-side helpers (auto-title, news sentiment) use
   the free tier of Gemini 2.5 Flash.
-- **26 MCP tools** — 18 read, 2 persist, 6 gated write
+- **34 MCP tools** — 26 read, 2 persist, 6 gated write
   (place_order, cancel_order, modify_order, activate_agent,
   deactivate_agent, update_agent).
 - **Per-call confirm-token gate** — every write requires a
@@ -1191,7 +1191,7 @@ once (~3 minutes of one-time setup) then come back to the
 - **Trader Guide** (the button on the Console tab of `/automation`, and on the order-ticket CLI tab) — the plain-language reference for writing agents and orders: every condition, operator, and alert or action statement, with examples. Its source of truth is the in-app page itself.
 - **[AGENTS_GUIDE.md](AGENTS_GUIDE.md)** — short companion for testing agents: the four-stage validation ladder (validate → dry-run → simulator → activate), the rules that decide when an agent re-fires, and the built-in agents to study.
 - **[SIMULATOR_GUIDE.md](SIMULATOR_GUIDE.md)** — hands-on Sandbox workflow (`/admin/execution`, renamed from "Lab"). Scenarios, Run-in-Simulator, custom positions, iteration mode, market-state presets, troubleshooting.
-- **[LAB_MCP_GUIDE.md](LAB_MCP_GUIDE.md)** — chat-driven research, agent drafting, and the per-call confirm-token gate. Covers GenAI usage, Claude Code setup, and the 26 MCP tools.
+- **[LAB_MCP_GUIDE.md](LAB_MCP_GUIDE.md)** — chat-driven research, agent drafting, and the per-call confirm-token gate. Covers GenAI usage, Claude Code setup, and the 34 MCP tools.
 - **[ADMIN_GUIDE.md](ADMIN_GUIDE.md)** — exact button labels, JSON conditions, API endpoints. The operations reference.
 - **[CLAUDE.md](CLAUDE.md)** — architectural notes for engineers + AI assistants. Covers the code structure, data flow, and design decisions.
 - **`/admin/tokens`** — explore the agent grammar (every metric / scope / operator the platform knows about).

@@ -26,7 +26,7 @@ Flash. Nothing else gets billed.
 2. [GenAI in this platform](#2-genai-in-this-platform)
 3. [One-time setup (~3 minutes)](#3-one-time-setup-3-minutes)
 4. [The daily workflow — 7 steps](#4-the-daily-workflow--7-steps)
-5. [The 26 MCP tools](#5-the-26-mcp-tools)
+5. [The 34 MCP tools](#5-the-34-mcp-tools)
 6. [The confirm-token gate](#6-the-confirm-token-gate)
 7. [Agents — built-in and custom](#7-agents--built-in-and-custom)
 8. [Configuration knobs](#8-configuration-knobs)
@@ -46,7 +46,7 @@ Three actors:
 | **RamboQuant API** | The book of record. Live broker access, agent engine, simulator, audit trail, paper engine. | `dev.ramboq.com` / `ramboq.com`. |
 | **MCP server** | A thin bridge — stdio subprocess Claude Code spawns. Forwards tool calls from the LLM to the API. | `backend/mcp/kite_server.py`, lives in your repo, runs locally during your Claude session. |
 
-The MCP server has **26 tools** (18 read, 2 persist, 6 gated write).
+The MCP server has **34 tools** (26 read, 2 persist, 6 gated write).
 Every write needs an operator-minted, single-use, 60-second,
 purpose-bound confirm token. No LLM-initiated trade or activation
 moves a rupee without that token.
@@ -308,9 +308,9 @@ Same gate, same audit, same Telegram ping.
 
 ---
 
-## 5. The 26 MCP tools
+## 5. The 34 MCP tools
 
-26 tools split three ways: 18 read (no token), 2 persist (drafts always inactive), 6 gated write (require per-call confirm token).
+34 tools split three ways: 26 read (no token), 2 persist (drafts always inactive), 6 gated write (require per-call confirm token).
 
 ### Read (18)
 Market: `get_quote`, `get_ohlcv`, `get_recent_news` (with sentiment). Analytics: `get_option_analytics`, `get_options_chain_snapshot`. Book: `get_positions`, `get_holdings`, `get_funds_summary`, `get_watchlist`. Macro: `get_economic_snapshot`. Agents: `list_agents`, `dry_run_agent`. Research: `list_research_threads`, `get_research_thread`. Orders: `get_order_events` (per-order event timeline). Audit: `get_audit_recent` (LLM self-check). Diagnostic: `get_server_info`. P&L: `get_pnl_attribution`.
@@ -779,7 +779,7 @@ Edit `loss-positions-total-default` once → every consumer updates.
 
 ## 11. Phase history (shipped)
 
-19 phases, 26 tools. Zero incremental cost.
+19 phases, 34 tools. Zero incremental cost.
 
 | Phase | Headline |
 |---|---|
