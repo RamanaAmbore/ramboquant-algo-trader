@@ -69,7 +69,7 @@ for (let i = 0; i < 90; i++) {
   await new Promise((r) => setTimeout(r, 1000));
 }
 const r = spawnSync('npx', ['playwright', 'test', ...specs,
-  '--project=chromium-desktop', '--project=mobile-portrait', '--workers=3', '--reporter=list',
+  '--project=chromium-desktop', '--project=mobile-portrait', `--workers=${process.env.E2E_WORKERS || 3}`, '--reporter=list',
   `--output=/tmp/pw_out_affected_${port}`],
   { cwd: FE, stdio: 'inherit', env: { ...process.env, PLAYWRIGHT_BASE_URL: `http://localhost:${port}` } });
 stop();

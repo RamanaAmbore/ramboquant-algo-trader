@@ -97,6 +97,12 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
     const page = await ctx.newPage();
     await injectSession(page, _session);
     await mockChartApis(page);
+    // The watchlist list is not part of mockChartApis: unmocked it returns the live dev
+    // backend's lists and the page then fetches EACH list's detail (+ a batch quote) — a
+    // data-dependent, timing-dependent extra 3-4 XHRs that has nothing to do with the chart's
+    // cold-load fan-out this budget guards.
+    await page.route('**/api/watchlist**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify([]) }));
 
     const xhrRequests = /** @type {string[]} */ ([]);
     page.on('request', (req) => {
