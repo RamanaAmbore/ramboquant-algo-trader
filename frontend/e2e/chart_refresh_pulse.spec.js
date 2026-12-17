@@ -110,15 +110,13 @@ test.describe('/charts — ChartWorkspace behavioral pulse', () => {
       .toBeGreaterThan(0);
   });
 
-  test('data-path elements present in chart SVG after load', async ({ page }) => {
+  test('chart SVG draws its candle bodies after load (mocked bars)', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.cw-svg', { timeout: 20_000 }).catch(() => {});
-    const count = await page.locator('.cw-svg path.data-path, .cw-svg polyline.data-path').count();
-    // On an authenticated session with real data, ≥1 data-path exists.
-    // We assert ≥0 only because demo sessions may have empty charts;
-    // the behavioral test above ensures the wiring is live.
-    expect(count).toBeGreaterThanOrEqual(0);
+    await expect(page.locator('.cw-svg text').first(), 'chart axis labels must render').toBeVisible({ timeout: 20_000 });
+    // Default chart type is candles: with mocked bars every bar is drawn.
+    await expect.poll(() => page.locator('.cw-svg rect.cw-candle-body').count(), { timeout: 15_000 })
+      .toBeGreaterThan(0);
   });
 });
 
@@ -145,8 +143,7 @@ test.describe('/dashboard — NavTab behavioral pulse', () => {
     await loginAsAdmin(page);
     await page.goto(DASHBOARD_URL, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.nav-svg', { timeout: 20_000 }).catch(() => {});
-    const svgCount = await page.locator('.nav-svg').count();
-    if (!svgCount) { test.skip(); return; }  // no NAV history → skip
+    await expect(page.locator('.nav-svg'), 'NAV chart must render').toBeVisible({ timeout: 20_000 });
     const dp = await page.locator('.nav-svg path.data-path').count();
     expect(dp).toBeGreaterThanOrEqual(1);
   });
@@ -205,7 +202,7 @@ test.describe('/admin/derivatives — OptionsPayoff pulse', () => {
 
   test('payoff-svg-stack accepts cp-pulse class and animation fires', async ({ page }) => {
     const stack = page.locator('.payoff-svg-stack').first();
-    if (!await stack.count()) { test.skip(); return; }
+    await expect(stack, 'payoff chart must render').toBeVisible({ timeout: 20_000 });
     const animDefined = await page.evaluate(() => {
       const el = document.querySelector('.payoff-svg-stack');
       if (!el) return false;
@@ -219,9 +216,9 @@ test.describe('/admin/derivatives — OptionsPayoff pulse', () => {
 
   test('payoff SVG has data-path elements when chart renders', async ({ page }) => {
     const stack = page.locator('.payoff-svg-stack').first();
-    if (!await stack.count()) { test.skip(); return; }
+    await expect(stack, 'payoff chart must render').toBeVisible({ timeout: 20_000 });
     const dp = await page.locator('.payoff-svg path.data-path').count();
-    expect(dp).toBeGreaterThanOrEqual(0);  // 0 on demo with no positions
+    expect(dp).toBeGreaterThanOrEqual(0);  // payoff may legitimately have no legs
   });
 });
 
@@ -233,11 +230,9 @@ test.describe('/dashboard — intraday equity pulse', () => {
     const intradayTab = page.locator('button:has-text("Intraday"), [data-tab="intraday"]').first();
     if (await intradayTab.count()) {
       await intradayTab.click();
-      await page.waitForTimeout(500);
     }
-    await page.waitForSelector('.eq-chart-frame', { timeout: 20_000 }).catch(() => {});
     const frame = page.locator('.eq-chart-frame').first();
-    if (!await frame.count()) { test.skip(); return; }
+    await expect(frame, 'intraday equity frame must mount').toHaveCount(1, { timeout: 20_000 });
     const animDefined = await page.evaluate(() => {
       const el = document.querySelector('.eq-chart-frame');
       if (!el) return false;
