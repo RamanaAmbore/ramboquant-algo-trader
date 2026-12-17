@@ -25,6 +25,7 @@
   // outcome routes through onSubmit(payload).
 
   import { onMount, onDestroy, untrack, getContext } from 'svelte';
+  import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { get } from 'svelte/store';
   import OrderDepth from './OrderDepth.svelte';
   import ChaseAggPicker from './ChaseAggPicker.svelte';
@@ -1447,7 +1448,7 @@
     if (!sym) return null;
     const up = sym.toUpperCase();
     const ex = (exch || '').toUpperCase();
-    if (ex === 'MCX' || ex === 'CDS') {
+    if (usesVirtualRoot(ex)) {
       const r = rootOf(up, ex);
       if (r !== up) return r;
       const d = decomposeSymbol(up);

@@ -1,5 +1,6 @@
 import { resolveVirtual } from './rootOf.js';
 import { STALE_READ_MAX_MS } from './persistentCache.js';
+import { anchorQuoteKey } from './anchorQuoteKey.js';
 
 /**
  * Resolve an underlying name to a tradeable tradingsymbol + exchange.
@@ -833,4 +834,43 @@ export function resolveAnchorToTradeable(anchor, findNearestFut) {
   if (!root) return upper;  // already tradeable (equity or specific contract)
   const fut = findNearestFut?.(root);
   return fut?.s ? String(fut.s) : null;
+}
+
+/**
+ * Shared builder for the `{ root, quoteKey }` list handed to
+ * `loadUnderlyingSpots` / `loadUnderlyingQuotes` — one implementation for
+ * PositionStrip (NavStrip Exp P&L) and the derivatives page so the two can
+ * never disagree on which contracts get subscribed.
+ *
+ *  - every distinct `root` resolves via `resolveUnderlying` (deduped by root);
+ *  - every `anchors` entry (the REAL settlement-cycle future, e.g. GOLD's Feb
+ *    future for a Dec option) is added once as `<ANCHOR>__ANCHOR`, keyed on
+ *    the anchor's OWN best exchange, unless a pair already targets it.
+ *
+ * @param {object} a
+ * @param {Iterable<string>} a.roots
+ * @param {Iterable<{ anchor: string, fallbackExchange?: string }>} [a.anchors]
+ * @param {((u:string) => any) | null | undefined} a.findNearestFuture
+ * @param {(sym:string) => string[]} a.listExchangesForSymbol
+ * @returns {Array<{ root: string, quoteKey: string }>}
+ */
+export function buildUnderlyingSpotPairs({ roots, anchors = [], findNearestFuture, listExchangesForSymbol }) {
+  /** @type {Array<{ root: string, quoteKey: string }>} */
+  const out = [];
+  const seenRoots = new Set();
+  for (const root of roots || []) {
+    if (!root || seenRoots.has(root)) continue;
+    seenRoots.add(root);
+    const r = resolveUnderlying(root, findNearestFuture);
+    if (r?.quoteKey) out.push({ root, quoteKey: r.quoteKey });
+  }
+  for (const a of anchors || []) {
+    const anchor = String(a?.anchor || '').toUpperCase();
+    if (!anchor || out.some((p) => p.quoteKey.endsWith(`:${anchor}`))) continue;
+    out.push({
+      root: `${anchor}__ANCHOR`,
+      quoteKey: anchorQuoteKey(anchor, listExchangesForSymbol(anchor), a?.fallbackExchange || 'MCX'),
+    });
+  }
+  return out;
 }

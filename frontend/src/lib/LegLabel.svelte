@@ -12,6 +12,7 @@
   //              intended for narrow basket-pill contexts.
 
   import { decomposeSymbol, composeMonthToken } from '$lib/data/decomposeSymbol.js';
+  import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { getInstrument, instrumentsCacheVersion } from '$lib/data/instruments.js';
   import { rootOfLabel } from '$lib/data/rootOf.js';
 
@@ -26,7 +27,7 @@
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
     const eUp = (exchange || '').toUpperCase();
-    if (eUp !== 'MCX' && eUp !== 'CDS') return null;
+    if (!usesVirtualRoot(eUp)) return null;
     const rl = rootOfLabel(sym || '', eUp);
     // rootOfLabel returns the raw contract for far-month and non-virtual —
     // only use the virtual label when it differs from the raw symbol.

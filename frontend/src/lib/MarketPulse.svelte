@@ -14,6 +14,7 @@
   //   allowOrders         — row click opens SymbolPanel
 
   import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
     fetchWatchlists, fetchWatchlist, createWatchlist,
@@ -3631,7 +3632,7 @@
                    : row.opt_type === 'PE' ? 'sym-pe'
                    : '';
     const _exchU = String(row.exchange || '').toUpperCase();
-    const _isMcxCds = _exchU === 'MCX' || _exchU === 'CDS';
+    const _isMcxCds = usesVirtualRoot(_exchU);
     const _rawSym = String(row.tradingsymbol || '');
     const _resolvedContract = _isMcxCds ? resolveVirtual(_rawSym, _exchU) : _rawSym;
     const symTitle = (_isMcxCds && _resolvedContract && _resolvedContract !== main)

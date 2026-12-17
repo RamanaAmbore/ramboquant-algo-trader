@@ -51,6 +51,7 @@
   import { modelDayPnlContribution, modelDayPnlHasGap, resolveExpiryPnlForAccount } from '$lib/data/nav.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isOptionSymbol } from '$lib/data/derivativesMath.js';
+  import { isFOExchange } from '$lib/data/exchangeSegment.js';
   import { liveCashOf, fundsRowUtilPct } from '$lib/data/fundsAggregate.js';
 
   /** @type {{
@@ -218,12 +219,11 @@
   // Fallback: sum p.pnl for derivative positions per account — covers the case
   // where lognormal spot price resolution hasn't fired yet (open positions with
   // no symbolStore snapshot at popup-open time).
-  const _DERIV_EXCHS = new Set(['NFO', 'MCX', 'CDS', 'BFO']);
   const _expiryFallback = $derived.by(() => {
     /** @type {Map<string, number>} */
     const m = new Map();
     for (const p of _positions) {
-      if (!_DERIV_EXCHS.has(String(p?.exchange || '').toUpperCase())) continue;
+      if (!isFOExchange(p?.exchange)) continue;
       const acct = String(p?.account || '');
       if (!acct) continue;
       m.set(acct, (m.get(acct) ?? 0) + Number(p?.pnl ?? 0));

@@ -11,7 +11,6 @@
   import { get } from 'svelte/store';
   import { moneyCompact } from '$lib/data/moneyFmt';
   import { getInstrument, loadInstruments, findNearestFuture, listExchangesForSymbol } from '$lib/data/instruments';
-  import { anchorQuoteKey } from '$lib/data/anchorQuoteKey.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { cachedDelete } from '$lib/data/persistentCache';
   import { isNseOpen, isMcxOpen } from '$lib/marketHours';
@@ -22,8 +21,9 @@
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isSlotFreshAfterTransition } from '$lib/data/navStripFreeze.js';
   import { bookChanged } from '$lib/data/bookChanged';
-  import { resolveUnderlying } from '$lib/data/resolveUnderlying';
-  import { decomposeSymbol } from '$lib/data/decomposeSymbol';
+  import { buildUnderlyingSpotPairs } from '$lib/data/resolveUnderlying';
+  import { isFOExchange } from '$lib/data/exchangeSegment.js';
+  import { decomposeSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol';
   import { loadUnderlyingSpots, underlyingSpotStore } from '$lib/data/underlyingSpotStore.svelte.js';
   // baseDayPnlForPosition computation lives in portfolioStore.svelte.js now (poll-only,
   // §1 redesign — no live-tick delta term; livePositionDayPnl was removed entirely, not
@@ -313,48 +313,32 @@
     // Futures use their own tradingsymbol as the spot key — already in
     // symbolStore from _publishPositionsRows — so they don't need a
     // separate batchQuote here.
-    /** @type {Array<{ root: string, quoteKey: string }>} */
-    const pairs = [];
-    const seen = new Set();
+    /** @type {Set<string>} */
+    const roots = new Set();
+    /** @type {Array<{ anchor: string, fallbackExchange: string }>} */
+    const anchors = [];
     const snap = untrack(() => positions);
     for (const p of snap) {
       const sym  = String(p?.tradingsymbol || '').toUpperCase();
-      const exch = String(p?.exchange || '').toUpperCase();
-      if (!['NFO', 'MCX', 'CDS', 'BFO'].includes(exch)) continue;
-      const isOpt = sym.endsWith('CE') || sym.endsWith('PE');
-      if (!isOpt) continue;
+      // Registry F&O exchanges (exchanges.json fo_exchanges), digit-anchored
+      // option test — an equity ending in CE/PE (RELIANCE) is not an option.
+      if (!isFOExchange(p?.exchange)) continue;
+      if (!isOptionSymbol(sym)) continue;
       // Use decomposeSymbol (pure regex, no cache) as primary so spots
       // are fetched even when the instruments cache is cold. Fall back
       // to getInstrument(sym)?.u only as a secondary resolution path.
       const decomp = decomposeSymbol(sym);
       const root = decomp.root || getInstrument(sym)?.u;
       if (!root) continue;
-      const resolved = resolveUnderlying(root, findNearestFuture);
-      if (!resolved?.quoteKey || seen.has(resolved.quoteKey)) continue;
-      seen.add(resolved.quoteKey);
-      pairs.push({ root, quoteKey: resolved.quoteKey });
-      // 2026-12-01 anchor-consistency fix (operator: "whatever you show
-      // in payoff layover for underlying price, show it in position legs
-      // of derivatives too and snapshot and other places... consistent
-      // across") — when this held option row carries the backend's
-      // resolved `underlying_anchor_contract` (the REAL settlement-cycle
-      // future, e.g. GOLD's Feb future anchoring a Dec option; front-month
-      // is a real but WRONG contract for GOLD/GOLDM/SILVER/SILVERM), also
-      // subscribe to it so NavStrip's Exp P&L pill (via
-      // portfolioStore.svelte.js:computeRootSpotCache/getUnderlyingSpot)
-      // can read a live tick on the SAME contract the Payoff chart / Legs
-      // grid / Snapshot grid now price off. `__ANCHOR` suffix mirrors the
-      // derivatives page's own strategy-anchor subscription convention
-      // (avoids colliding with this root's own front-month quoteKey).
+      roots.add(root);
+      // Held option rows carry the backend's resolved
+      // `underlying_anchor_contract` (the REAL settlement-cycle future);
+      // subscribe to it so NavStrip's Exp P&L reads a live tick on the SAME
+      // contract the Payoff chart / Legs grid price off.
       const anchor = p?.underlying_anchor_contract ? String(p.underlying_anchor_contract).toUpperCase() : '';
-      if (anchor) {
-        const anchorKey = anchorQuoteKey(anchor, listExchangesForSymbol(anchor), p?.exchange || 'MCX');
-        if (!seen.has(anchorKey)) {
-          seen.add(anchorKey);
-          pairs.push({ root: `${anchor}__ANCHOR`, quoteKey: anchorKey });
-        }
-      }
+      if (anchor) anchors.push({ anchor, fallbackExchange: p?.exchange || 'MCX' });
     }
+    const pairs = buildUnderlyingSpotPairs({ roots, anchors, findNearestFuture, listExchangesForSymbol });
     if (pairs.length === 0) return;
     debugLog('navstrip:spot', 'request', { pairs });
     await loadUnderlyingSpots(pairs);

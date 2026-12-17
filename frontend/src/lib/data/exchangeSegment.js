@@ -71,3 +71,27 @@ export function exchangeRank(exch) {
 export function isKnownExchange(exch) {
   return _RANK.has(String(exch || '').toUpperCase());
 }
+
+const _FO_EXCH_SET = new Set(exchangeRegistry.fo_exchanges);
+
+/** True when `exch` is a registry F&O exchange (NFO/BFO/CDS/BCD/MCX/NCO). */
+export function isFOExchange(exch) {
+  return _FO_EXCH_SET.has(String(exch || '').toUpperCase());
+}
+
+// Exchanges whose futures roll through a virtual continuous root (CRUDEOIL,
+// GOLD, USDINR -> front/next contract). Derived from the registry as the
+// PRIMARY exchange of the commodity and currency demotion classes
+// (MCX of MCX/NCO, CDS of CDS/BCD) — the registry does not yet carry an
+// explicit virtual-root flag, and rootOf.js only builds root maps for these
+// two, so NCO/BCD are deliberately excluded until it does.
+const _VIRTUAL_ROOT_SET = new Set(
+  (exchangeRegistry.demotion_classes || [])
+    .filter((cls) => cls.some((c) => _COMMODITY_SET.has(c)) || cls.some((c) => (exchangeRegistry.currency_hours_exchanges || []).includes(c)))
+    .map((cls) => cls[0]),
+);
+
+/** True when `exch` uses virtual-root contracts (MCX, CDS). Case-insensitive, null-safe. */
+export function usesVirtualRoot(exch) {
+  return _VIRTUAL_ROOT_SET.has(String(exch || '').toUpperCase());
+}

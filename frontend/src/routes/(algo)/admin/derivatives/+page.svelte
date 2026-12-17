@@ -6,6 +6,7 @@
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { SvelteMap } from 'svelte/reactivity';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -51,7 +52,7 @@
     findNearestFuture, hasFNO,
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
-  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState } from '$lib/data/resolveUnderlying';
+  import { resolveUnderlying, buildUnderlyingSpotPairs, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState } from '$lib/data/resolveUnderlying';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { expiryPnl, expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
@@ -1408,48 +1409,24 @@
    *  everything else lands on NSE:<root>. */
   const _underlyingQuoteKeys = $derived.by(() => {
     void instrumentsReady; // re-derive after instruments load so findNearestFuture resolves MCX contracts
-    /** @type {Array<{ root: string, quoteKey: string }>} */
-    const out = [];
-    const seen = new Set();
-    for (const g of _byUnderlyingTotals) {
-      const r = resolveUnderlying(g.underlying, findNearestFuture);
-      if (r?.quoteKey) { out.push({ root: g.underlying, quoteKey: r.quoteKey }); seen.add(g.underlying); }
-    }
+    const roots = _byUnderlyingTotals.map((g) => g.underlying);
     // Include selectedUnderlying when not already covered by portfolio positions so
     // freshly-selected MCX virtual roots (e.g. GOLDM with no open positions) get
     // their front-month futures subscribed to KiteTicker via loadUnderlyingQuotes.
-    if (selectedUnderlying && !seen.has(selectedUnderlying)) {
-      const r = resolveUnderlying(selectedUnderlying, findNearestFuture);
-      if (r?.quoteKey) out.push({ root: selectedUnderlying, quoteKey: r.quoteKey });
-    }
-    // Anchor contract subscription (§5): strategy.spot_anchor_contract can be
-    // a DIFFERENT contract than the front-month resolution above (e.g. a
-    // far-month MCX option chain whose pricing anchor isn't the front-month
-    // future). Without a dedicated subscription entry here, liveSpot/
-    // payoffSpot's Tier-1 anchor read (liveSnap(anchor)?.ltp) never gets a
-    // batch-quote refresh or ticker subscription and can silently serve a
-    // days-old localStorage-cached price. Reuses the underlying's own
-    // resolved exchange (MCX/CDS anchors always share the underlying's
-    // exchange) since the strategy response carries no exchange field.
-    const _stratUnd = String(strategy?.underlying || '').toUpperCase();
-    const _anchor    = String(strategy?.spot_anchor_contract || '').toUpperCase();
-    if (_anchor && !out.some(p => p.quoteKey.endsWith(`:${_anchor}`))) {
-      // Exchange comes from the anchor itself (MCX before NCO), never the front-month's.
-      out.push({ root: `${_anchor}__ANCHOR`, quoteKey: anchorQuoteKey(_anchor, listExchangesForSymbol(_anchor), 'MCX') });
-    }
-    // Held-position anchor subscription (2026-12-01 consistency fix): the
-    // strategy-anchor entry above only covers the currently-SELECTED
-    // underlying's loaded strategy. Every OTHER held underlying in the
-    // Snapshot grid needs its own real anchor contract (from the backend's
-    // `underlying_anchor_contract` on its position rows) subscribed too,
-    // or its row keeps serving front-month forever regardless of this
-    // fix — mirrors the strategy-anchor entry's own `__ANCHOR` suffix
-    // convention to avoid colliding with that root's front-month entry.
+    if (selectedUnderlying) roots.push(selectedUnderlying);
+    // Anchor contracts (§5): strategy.spot_anchor_contract can be a DIFFERENT
+    // contract than the front-month resolution (a far-month MCX option chain
+    // whose pricing anchor isn't the front-month future), and every OTHER held
+    // underlying needs its own real anchor (`underlying_anchor_contract`) too —
+    // see buildUnderlyingSpotPairs (shared with PositionStrip).
+    const anchors = [];
+    const _anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
+    if (_anchor) anchors.push({ anchor: _anchor, fallbackExchange: 'MCX' });
     for (const g of _byUnderlyingTotals) {
-      const anchor = pickHeldAnchorContract(g.underlying, [...positions, ...holdings], decomposeSymbol);
-      if (!anchor || out.some(p => p.quoteKey.endsWith(`:${anchor}`))) continue;
-      out.push({ root: `${anchor}__ANCHOR`, quoteKey: anchorQuoteKey(anchor, listExchangesForSymbol(anchor), 'MCX') });
+      const held = pickHeldAnchorContract(g.underlying, [...positions, ...holdings], decomposeSymbol);
+      if (held) anchors.push({ anchor: held, fallbackExchange: 'MCX' });
     }
+    const out = buildUnderlyingSpotPairs({ roots, anchors, findNearestFuture, listExchangesForSymbol });
     return out;
   });
 
@@ -4432,7 +4409,7 @@
   function _anchorIsTradable(/** @type {any} */ anchor) {
     if (!anchor?.resolvedTs) return false;
     const exch = String(anchor.exchange || '').toUpperCase();
-    if (exch !== 'MCX' && exch !== 'CDS') return false;
+    if (!usesVirtualRoot(exch)) return false;
     return !isVirtualRootShape(anchor.resolvedTs, exch);
   }
 

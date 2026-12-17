@@ -1,5 +1,6 @@
 <script>
   import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { acctColor } from '$lib/account';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
@@ -62,7 +63,7 @@
     let v = _symFmtCache.get(cacheKey);
     if (v === undefined) {
       const eUp = (exch || '').toUpperCase();
-      if (eUp === 'MCX' || eUp === 'CDS') {
+      if (usesVirtualRoot(eUp)) {
         const rl = rootOfLabel(sym, eUp);
         v = rl !== sym ? rl : formatSymbol(sym);
       } else {
