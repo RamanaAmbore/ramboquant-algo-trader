@@ -27,14 +27,14 @@ from backend.api.algo.nav import _resolve_conn_keys
 
 def _one_shot_session(account_codes: list[str]):
     """Build a single mock async-context-manager session whose
-    .execute().scalars().all() returns the given account code strings —
+    .execute().all() returns (account, broker_id) pairs for the given codes —
     same AsyncMock __aenter__/__aexit__ pattern already used by
     test_broker_connection_events.py for shared_async_session."""
     session_mock = AsyncMock()
     session_mock.__aenter__ = AsyncMock(return_value=session_mock)
     session_mock.__aexit__ = AsyncMock(return_value=False)
     result_mock = MagicMock()
-    result_mock.scalars.return_value.all.return_value = account_codes
+    result_mock.all.return_value = [(a, "zerodha_kite") for a in account_codes]
     session_mock.execute = AsyncMock(return_value=result_mock)
     return session_mock
 
