@@ -21,11 +21,37 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis } from './fixtures/chartMocks.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 const CHARTS_URL      = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
 const DERIVATIVES_URL = `${BASE}/admin/derivatives`;
 const DASHBOARD_URL   = `${BASE}/dashboard`;
+
+// Every chart feed is mocked (fixtures/chartMocks.js) so the pulse fires
+// off deterministic bars instead of live dev data.
+test.beforeEach(async ({ page }) => {
+  await mockChartApis(page, { days: 400 });
+});
+
+/**
+ * Install a class observer before any navigation. It counts every time a
+ * .cw-root gains a cp-pulse-[ab] class, so a pulse that lands and clears
+ * between two polls is still seen. Survives in-page navigations.
+ */
+async function recordCwPulses(page) {
+  await page.addInitScript(() => {
+    window.__cwPulses = 0;
+    new MutationObserver((muts) => {
+      for (const m of muts) {
+        const el = m.target;
+        if (el instanceof Element && el.matches('.cw-root') && /cp-pulse-[ab]/.test(el.className)) {
+          if (!/cp-pulse-[ab]/.test(m.oldValue || '')) window.__cwPulses++;
+        }
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+  });
+}
 
 // ── Behavioral test helpers ────────────────────────────────────────────────
 
@@ -74,15 +100,14 @@ async function waitForPulseFlip(page, selector, { timeout = 8000 } = {}) {
 // ── BEHAVIORAL: /charts — pulse fires on data load ─────────────────────────
 test.describe('/charts — ChartWorkspace behavioral pulse', () => {
   test('cw-root gains cp-pulse-[ab] class when bars land (real data flow)', async ({ page }) => {
+    await recordCwPulses(page);
     await loginAsAdmin(page);
-    // Navigate but DON'T wait for networkidle — we want to catch the
-    // pulse as bars stream in, not after everything has settled.
     await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
-    // waitForPulseFlip installs a MutationObserver that catches the class
-    // flip whether it happens before or after the observer starts.
-    const result = await waitForPulseFlip(page, '.cw-root', { timeout: 10_000 });
-    // 'pre' means bars loaded so fast the class was already set — also pass.
-    expect(['flip', 'pre']).toContain(result);
+    // The observer was installed before navigation, so a pulse that fires
+    // as the mocked bars land is counted even if it has already cleared.
+    await expect(page.locator('.cw-root')).toBeVisible({ timeout: 20_000 });
+    await expect.poll(() => page.evaluate(() => window.__cwPulses), { timeout: 10_000 })
+      .toBeGreaterThan(0);
   });
 
   test('data-path elements present in chart SVG after load', async ({ page }) => {
@@ -154,6 +179,8 @@ test('stale: no duplicate pulse CSS inside chart component style blocks', async 
 test('primitive file exists — cp-pulse-kf-a keyframe present in global CSS', async ({ page }) => {
   await loginAsAdmin(page);
   await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
+  // Vite injects component CSS with the modules; wait for the chart to mount.
+  await expect(page.locator('.cw-root')).toBeVisible({ timeout: 20_000 });
   const hasKf = await page.evaluate(() => {
     for (const sheet of document.styleSheets) {
       try {
@@ -227,22 +254,25 @@ test.describe('/dashboard — intraday equity pulse', () => {
 test('throttle: rapid range-chip clicks produce ≤2 pulse class changes', async ({ page }) => {
   await loginAsAdmin(page);
   await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.cw-root', { timeout: 10_000 });
+  await expect(page.locator('.cw-range-group')).toBeVisible({ timeout: 20_000 });
 
-  // Count class attribute changes on .cw-root that carry cp-pulse-[ab]
-  // during a 600ms window of rapid range-chip clicks. The 250ms throttle
-  // in createChartRefreshPulse means at most floor(600/250)+1 = 3 pulses
-  // can land in that window even with unlimited triggers.
+  // Count class changes on .cw-root that carry cp-pulse-[ab] while a burst
+  // of range-chip clicks is dispatched back to back. The 250ms throttle in
+  // createChartRefreshPulse caps the pulses that can land in the 600ms window.
   const count = await page.evaluate(() => new Promise((resolve) => {
     const el = document.querySelector('.cw-root');
-    if (!el) { resolve(0); return; }
+    if (!el) { resolve(-1); return; }
     let pulses = 0;
     const obs = new MutationObserver(() => {
       if (/cp-pulse-[ab]/.test(el.className)) pulses++;
     });
     obs.observe(el, { attributes: true, attributeFilter: ['class'] });
+    const chips = [...document.querySelectorAll('.cw-range-group .cw-range-btn')]
+      .filter((b) => !b.classList.contains('cw-intraday-btn') && !b.classList.contains('cw-signals-btn'));
+    for (let i = 0; i < 12; i++) chips[i % chips.length]?.click();
     setTimeout(() => { obs.disconnect(); resolve(pulses); }, 600);
   }));
+  expect(count, 'cw-root must exist for the throttle probe').toBeGreaterThanOrEqual(0);
 
   // Throttle = 250ms → at most 3 pulses fit in 600ms even with unlimited
   // triggers. We allow ≤4 for one frame of slack.
