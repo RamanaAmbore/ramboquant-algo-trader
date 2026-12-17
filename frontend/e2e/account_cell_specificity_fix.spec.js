@@ -70,6 +70,20 @@ const PALETTE_RGB = new Set([
 
 const REAL_ACCOUNT_RE = /^(Z[A-Z]\d{4}|DH\d{4}|GR[0-9A-Z]{4})$/;
 
+// Mocked broker roster + health for the BrokerHealthBadge live test. Account
+// codes match REAL_ACCOUNT_RE; both rows are loaded/green so the modal grid
+// renders non-empty ag-col-acct cells.
+const BH_MOCK_BROKERS = [
+  { id: 1, account: 'DH6847', broker_id: 'dhan', is_active: true, loaded: true, poll_priority: 'hot', has_api_secret: true, has_password: true, has_totp_token: true, has_access_token: false, extra_config: {}, priority: 100 },
+  { id: 2, account: 'ZG0790', broker_id: 'zerodha_kite', is_active: true, loaded: true, poll_priority: 'hot', has_api_secret: true, has_password: true, has_totp_token: true, has_access_token: false, extra_config: {}, priority: 100 },
+];
+const BH_MOCK_HEALTH = {
+  accounts: [
+    { account: 'DH6847', broker: 'dhan', state: 'green', reason: 'healthy', last_good_at: null, last_check_at: null, is_active_ticker: false, circuit_state: 'closed', consecutive_fail_count: 0, circuit_open_until: null, poll_priority: 'hot', auto_downgrade_enabled: false, auto_downgraded_at: null, auto_downgrade_reason: null },
+    { account: 'ZG0790', broker: 'kite', state: 'green', reason: 'healthy', last_good_at: null, last_check_at: null, is_active_ticker: true, circuit_state: 'closed', consecutive_fail_count: 0, circuit_open_until: null, poll_priority: 'hot', auto_downgrade_enabled: false, auto_downgraded_at: null, auto_downgrade_reason: null },
+  ],
+};
+
 /**
  * Parse an alpha channel out of either `rgba(r, g, b, a)` or the
  * `color(srgb r g b / a)` form some Chromium versions serialise
@@ -213,18 +227,19 @@ test.describe('Account-cell background specificity fix', () => {
   });
 
   test('live: BrokerHealthBadge account cell rendering is unchanged', async ({ page }) => {
+    // Mocked broker roster + health so the modal always has real account rows.
+    await page.route('**/api/admin/brokers', (route) => route.fulfill({ json: BH_MOCK_BROKERS }));
+    await page.route('**/api/admin/broker-health', (route) => route.fulfill({ json: BH_MOCK_HEALTH }));
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
-    const chip = page.locator('.broker-chip').first();
+    // The desktop chip is display:none below the mobile breakpoint; the
+    // visible one is the mobile mirror, so target the visible chip.
+    const chip = page.locator('.broker-chip:visible').first();
     await expect(chip).toBeVisible({ timeout: TIMEOUT });
     await chip.click();
     await expect(page.locator('.bh-modal')).toBeVisible({ timeout: 5_000 });
 
     const cell = page.locator('.bh-modal .ag-row .ag-cell.ag-col-acct').first();
-    try {
-      await cell.waitFor({ state: 'attached', timeout: 10_000 });
-    } catch (_) {
-      test.skip(true, 'no broker-health account rows rendered');
-    }
+    await cell.waitFor({ state: 'attached', timeout: 10_000 });
 
     const cells = await page.evaluate(() => {
       const out = [];
@@ -235,9 +250,7 @@ test.describe('Account-cell background specificity fix', () => {
       return out;
     });
     const real = cells.filter(c => REAL_ACCOUNT_RE.test(c.text));
-    if (!real.length) {
-      test.skip(true, `no real-account rows — cells=${JSON.stringify(cells.slice(0, 5))}`);
-    }
+    expect(real.length, `cells=${JSON.stringify(cells.slice(0, 5))}`).toBeGreaterThan(0);
     for (const c of real) {
       expect(c.bw).toBe('3px');
       const alpha = _alphaOf(c.bg);
