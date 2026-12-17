@@ -32,8 +32,9 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockMarketStatus } from './fixtures/marketStatus.js';
-import { blockLiveTicks } from './fixtures/derivMock.js';
+import { PULSE_BOOK, mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockWatchlistApi, PINNED_LIST } from './fixtures/watchlistMock.js';
+import { syntheticBars } from './fixtures/chartMocks.js';
 
 /** Admin identity for /api/auth/whoami (the caps the admin role holds in rbac.js). */
 const ADMIN_WHOAMI = {
@@ -44,28 +45,95 @@ const ADMIN_WHOAMI = {
     'view_nav', 'trigger_nav_compute'],
 };
 
+/** Two masked broker accounts so every account-keyed grid has >1 row. */
+const ALGO_ACCOUNTS = ['ZG0790', 'ZG0791'];
+
+/** Positions: F&O (option + future), an MCX option and an equity leg across both accounts. */
+const ALGO_BOOK = [
+  ...PULSE_BOOK,
+  {
+    tradingsymbol: 'NIFTY26DEC24500PE', symbol: 'NIFTY26DEC24500PE', account: 'ZG0791',
+    exchange: 'NFO', quantity: 75, average_price: 100, last_price: 80, pnl: -1500, realised: 0,
+    unrealised: -1500, prev_settlement_pnl: -500, overnight_quantity: 75, day_buy_quantity: 0,
+    day_sell_quantity: 0, day_buy_value: 0, day_sell_value: 0, close_price: 85,
+  },
+];
+
+/** Holdings: one equity line per account. */
+const ALGO_HOLDINGS = [
+  {
+    tradingsymbol: 'INFY', symbol: 'INFY', account: 'ZG0791', exchange: 'NSE', quantity: 20,
+    average_price: 1500, last_price: 1600, close_price: 1580, pnl: 2000, realised: 0,
+    unrealised: 2000, day_change: 400, day_change_percentage: 1.27,
+  },
+  {
+    tradingsymbol: 'TCS', symbol: 'TCS', account: 'ZG0790', exchange: 'NSE', quantity: 5,
+    average_price: 3500, last_price: 3600, close_price: 3550, pnl: 500, realised: 0,
+    unrealised: 500, day_change: 250, day_change_percentage: 0.7,
+  },
+];
+
+/** Funds: one row per account (cash, margins) — drives NavBreakdown and the funds grids. */
+const ALGO_FUNDS = ALGO_ACCOUNTS.map((account, i) => ({
+  account, cash: 500000 - i * 200000, live_cash: 500000 - i * 200000,
+  avail_margin: 450000 - i * 170000, used_margin: 50000 + i * 30000, net: 500000 - i * 200000,
+}));
+
 /**
  * Deterministic shell for the live describes: whoami as admin, market open,
- * live ticks blocked, one healthy broker account (so the navbar chip and its
- * popup always render), and any other /api answered with an empty object.
- * Installed on the shared page so every test in a describe reads the same state.
+ * live ticks blocked, two broker accounts with a populated F&O + equity book,
+ * holdings, funds and a pinned watchlist with CE/PE/equity rows. Any /api
+ * path not explicitly mocked is answered with an empty object. Installed on
+ * the shared page so every test in a describe reads the same state.
  */
 async function mockBrokerShell(page) {
   await page.route('**/api/**', (r) =>
     r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.route('**/api/auth/whoami', (r) =>
     r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ADMIN_WHOAMI) }));
-  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
-  await blockLiveTicks(page);
+  // mockPulseEnv: market status, live-tick block, positions, batch quotes, instruments.
+  await mockPulseEnv(page, { rows: ALGO_BOOK });
+  await page.route('**/api/holdings**', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ rows: ALGO_HOLDINGS, summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+  }));
+  await page.route('**/api/funds**', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ rows: ALGO_FUNDS, summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+  }));
+  // Registered last so it wins over mockPulseEnv's empty watchlist route.
+  await mockWatchlistApi(page, {
+    lists: [{
+      ...PINNED_LIST, item_count: 3,
+      items: [
+        { id: 101, watchlist_id: PINNED_LIST.id, tradingsymbol: 'NIFTY26DEC25000CE', exchange: 'NFO', sort_order: 0, alias: null },
+        { id: 102, watchlist_id: PINNED_LIST.id, tradingsymbol: 'CRUDEOIL26DEC8500PE', exchange: 'MCX', sort_order: 1, alias: null },
+        { id: 103, watchlist_id: PINNED_LIST.id, tradingsymbol: 'RELIANCE', exchange: 'NSE', sort_order: 2, alias: null },
+      ],
+    }],
+  });
+  // Per-account NAV (drives the NAV grid on /performance: Account is the first column).
+  await page.route('**/api/nav/by-account**', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      rows: ALGO_ACCOUNTS.map((account, i) => ({
+        account, cash_total: 500000 - i * 200000, live_cash: 500000 - i * 200000,
+        avail_margin: 450000 - i * 170000, holdings_mtm: 30000 + i * 5000,
+        nav_positions: 25000 - i * 10000, nav: 555000 - i * 205000, nav_formula: 'v5',
+      })),
+      total: null, as_of: new Date().toISOString(), errors: [],
+    }),
+  }));
   await page.route('**/api/admin/broker-health', (r) => r.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
-      accounts: [{ account: 'ZG0790', broker: 'kite', state: 'green', reason: '', last_good_at: null, last_check_at: null }],
+      accounts: ALGO_ACCOUNTS.map((account) => ({ account, broker: 'kite', state: 'green', reason: '', last_good_at: null, last_check_at: null })),
       ticker_idle: false, ticker_idle_reason: '',
     }),
   }));
   await page.route('**/api/admin/brokers', (r) => r.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify([{ account: 'ZG0790', loaded: true }]),
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify(ALGO_ACCOUNTS.map((account) => ({ account, loaded: true }))),
   }));
 }
 import * as fs from 'node:fs';
@@ -314,7 +382,7 @@ test.describe('algo consistency — SSOT stale-code guard', () => {
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     // Wait for MarketPulse's stylesheet chunk (carrying the :global(.cell-muted)
     // rule) to be loaded — any ag-theme-algo element proves the chunk is live.
-    await page.waitForSelector('.ag-theme-algo', { timeout: 20_000 }).catch(() => {});
+    await expect(page.locator('.ag-theme-algo').first()).toBeAttached({ timeout: 20_000 });
 
     const result = await page.evaluate(() => {
       const container = document.createElement('div');
@@ -739,18 +807,15 @@ test.describe('algo consistency — live routes render dark tokens', () => {
 test.describe.serial('algo consistency — perf', () => {
   test.setTimeout(120_000);
   test('cross-route lap keeps heap growth under 8 MB', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'JS heap API is chromium-only');
-    try {
-      await loginAsAdmin(page);
-    } catch (e) {
-      test.skip(true, `login unavailable (${(/** @type {Error} */ (e)).message})`);
-      return;
-    }
+    // The heap probe is a Chromium-only API; both configured projects are chromium.
+    expect(browserName, 'JS heap API (performance.memory) requires chromium').toBe('chromium');
+    await loginAsAdmin(page);
+    await mockBrokerShell(page);
 
     // Warm-up lap — first mount of each route amortizes lazy imports.
     for (const r of ALGO_ROUTES.slice(0, 5)) {
       await page.goto(r, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(200);
+      await expect(page.locator('.algo-viewport').first()).toBeAttached({ timeout: 30_000 });
     }
 
     // Baseline
@@ -761,15 +826,12 @@ test.describe.serial('algo consistency — perf', () => {
       const p = /** @type {any} */ (performance);
       return p.memory ? p.memory.usedJSHeapSize : null;
     });
-    if (before == null) {
-      test.skip(true, 'performance.memory unavailable — chromium flag not set');
-      return;
-    }
+    expect(before, 'performance.memory must be exposed by chromium').not.toBeNull();
 
     // Measured lap — five routes
     for (const r of ALGO_ROUTES.slice(0, 5)) {
       await page.goto(r, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(300);
+      await expect(page.locator('.algo-viewport').first()).toBeAttached({ timeout: 30_000 });
     }
 
     await page.evaluate(() => {
@@ -986,12 +1048,11 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.nav-bd-ag', { timeout: 20_000 }).catch(() => {});
 
     const cells = p.locator('.card-body:not([hidden]) .nav-bd-ag .ag-cell[col-id="account"]')
       .filter({ hasNotText: 'TOTAL' });
-    const count = await cells.count();
-    test.skip(count === 0, 'no non-TOTAL NavBreakdown P-slot account rows rendered');
+    await expect(cells.first()).toBeAttached({ timeout: 20_000 });
+    expect(await cells.count(), 'non-TOTAL NavBreakdown account rows').toBeGreaterThan(0);
 
     const style = await readAcctCellStyle(cells);
     expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`)
@@ -1025,26 +1086,17 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.mp-bucket-positions .bucket-grid .ag-row', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.mp-bucket-positions .bucket-grid .ag-row').first()).toBeAttached({ timeout: 20_000 });
 
-    // Account is the LAST column of a ~20-column grid — ag-Grid virtualises
-    // off-screen columns out of the DOM entirely, so the (already-scrolled-
-    // out) Account cells aren't present until brought into view. Click the
-    // pinned-left symbol cell of the first row, then press End (ag-Grid's
-    // keyboard shortcut to focus the row's last cell) to force it in.
-    const firstSymCell = p.locator('.mp-bucket-positions .bucket-grid .ag-row').first()
-      .locator('.ag-cell[col-id="tradingsymbol"]');
-    if (await firstSymCell.count()) {
-      await firstSymCell.click();
-      await p.keyboard.press('End');
-      await p.waitForTimeout(500);
-    }
+    // Account is the LAST column of a wide grid — ag-Grid virtualises
+    // off-screen columns, so scroll the horizontal viewport to the end first.
+    await scrollGridsToEnd(p, '.mp-bucket-positions .bucket-grid, .mp-bucket-holdings .bucket-grid');
 
     const cells = p.locator(
       '.mp-bucket-positions .bucket-grid .ag-cell[col-id="account"], .mp-bucket-holdings .bucket-grid .ag-cell[col-id="account"]'
     ).filter({ hasNotText: 'TOTAL' });
-    const count = await cells.count();
-    test.skip(count === 0, 'no non-TOTAL account rows rendered in Positions/Holdings');
+    await expect(cells.first()).toBeAttached({ timeout: 10_000 });
+    expect(await cells.count(), 'non-TOTAL account rows in Positions/Holdings').toBeGreaterThan(0);
 
     const style = await readAcctCellStyle(cells);
     expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`)
@@ -1057,11 +1109,11 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.ag-theme-algo', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.ag-theme-algo').first()).toBeAttached({ timeout: 20_000 });
 
     const ceOrPe = p.locator('.mp-col-left .sym-main.sym-ce, .mp-col-left .sym-main.sym-pe');
-    const count = await ceOrPe.count();
-    test.skip(count === 0, 'no CE/PE symbol rows in Pinned/Watchlist/Movers to sample');
+    await expect(ceOrPe.first()).toBeVisible({ timeout: 15_000 });
+    expect(await ceOrPe.count(), 'CE/PE symbol rows in Pinned/Watchlist/Movers').toBeGreaterThan(0);
 
     const color = await ceOrPe.first().evaluate((el) => getComputedStyle(el).color);
     // var(--c-long) / var(--c-short) both resolve to a real (non-slate) rgb —
@@ -1081,7 +1133,7 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.mp-bucket-positions .bucket-grid, .mp-bucket-holdings .bucket-grid', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.mp-bucket-positions .bucket-grid .ag-row').first()).toBeAttached({ timeout: 20_000 });
 
     // Non-vacuous guard: find a right-grid symbol cell whose visible text
     // looks like an option contract (ends CE/PE) before asserting absence
@@ -1090,8 +1142,8 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
     const optionLike = p.locator(
       '.mp-bucket-positions .bucket-grid .sym-main, .mp-bucket-holdings .bucket-grid .sym-main'
     ).filter({ hasText: /CE$|PE$/ });
-    const count = await optionLike.count();
-    test.skip(count === 0, 'no CE/PE option rows in Positions/Holdings to sample');
+    await expect(optionLike.first()).toBeAttached({ timeout: 10_000 });
+    expect(await optionLike.count(), 'CE/PE option rows in Positions/Holdings').toBeGreaterThan(0);
 
     const hasTintClass = await optionLike.first().evaluate((el) =>
       el.classList.contains('sym-ce') || el.classList.contains('sym-pe'));
@@ -1099,14 +1151,32 @@ test.describe.serial('algo consistency — first-column-only decoration (live)',
   });
 });
 
+/** Scrolls every matching ag-Grid horizontal viewport to its end so trailing columns virtualise in. */
+async function scrollGridsToEnd(p, gridSelector) {
+  await p.locator(gridSelector).first().waitFor({ state: 'attached', timeout: 10_000 });
+  await p.evaluate((sel) => {
+    for (const grid of document.querySelectorAll(sel)) {
+      for (const el of grid.querySelectorAll('.ag-center-cols-viewport, .ag-body-horizontal-scroll-viewport, .ag-body-viewport')) {
+        el.scrollLeft = el.scrollWidth;
+      }
+    }
+  }, gridSelector);
+}
+
 /* ── PerformancePage (public /performance) — first-column-only decoration,
  * live checks (2026-09 fix, operator sign-off) ────────────────────────
- * No login required — /performance is the public page. Best-effort: skip
- * (not fail) when no live row data is present (e.g. idle Sunday session,
- * empty demo account). The deterministic gate is the source-level test
- * above; these confirm the computed style actually matches. ───────────── */
+ * /performance is mounted behind the mocked admin shell so the grids always
+ * carry rows (no live book, no silent skip). The deterministic gate is the
+ * source-level test above; these confirm the computed style actually matches. ── */
 test.describe.serial('algo consistency — PerformancePage account decoration (live)', () => {
   test.setTimeout(60_000);
+
+  // Deterministic data for the performance grids (positions, holdings, funds):
+  // the same shell the other live describes use, behind a cached admin token.
+  test.beforeEach(async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockBrokerShell(page);
+  });
 
   /** Reads border-left-width/-color off a locator's first match. */
   async function readAcctBorder(locator) {
@@ -1125,32 +1195,29 @@ test.describe.serial('algo consistency — PerformancePage account decoration (l
    * scope explicitly to the section whose <h2> reads "Breakdown".
    */
   function breakdownSection(page) {
-    return page.locator('section:not(.hidden)')
-      .filter({ has: page.locator('h2.section-heading', { hasText: 'Breakdown' }) });
+    return page.locator('section.perf-grid-card:not(.hidden)')
+      .filter({ has: page.locator('[data-testid$="breakdown-grid"]') });
   }
 
   test('positionsCols Breakdown grid (Account trailing): keeps stripe/tint (all-account-columns rule, 2026-11-29)', async ({ page }) => {
     await page.goto('/performance', { waitUntil: 'domcontentloaded' });
-    await page.locator('.tabs-row').first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
+    await expect(page.locator('.tabs-row').first()).toBeVisible({ timeout: 15_000 });
     // Positions tab is the default — Breakdown grid is positionsCols.
     const section = breakdownSection(page).first();
     const rows = section.locator('.ag-theme-quartz .ag-row').filter({ hasNotText: 'TOTAL' });
+    await expect(rows.first()).toBeAttached({ timeout: 20_000 });
+    await expect(rows.first()).toBeAttached({ timeout: 20_000 });
     const rowCount = await rows.count();
-    test.skip(rowCount === 0, 'no live positions rows rendered');
+    expect(rowCount, 'no live positions rows rendered').toBeGreaterThan(0);
 
-    // Account is the LAST column — force it into view (pinned symbol
-    // column click, then End) before sampling, same as the MarketPulse
-    // trailing-column checks above.
-    const firstSymCell = rows.first().locator('.ag-cell[col-id="tradingsymbol"]');
-    if (await firstSymCell.count()) {
-      await firstSymCell.click();
-      await page.keyboard.press('End');
-      await page.waitForTimeout(500);
-    }
-
+    // Account is the LAST column — scroll it into view before sampling.
+    // Virtualised trailing column: scroll to the end and retry until the Account
+    // cells are materialised (ag-Grid renders them after the scroll event).
     const cells = section.locator('.ag-theme-quartz .ag-cell[col-id="account"]').filter({ hasNotText: 'TOTAL' });
-    const count = await cells.count();
-    test.skip(count === 0, 'no non-TOTAL account cells rendered in positions Breakdown grid');
+    await expect(async () => {
+      await scrollGridsToEnd(page, '.ag-theme-quartz');
+      expect(await cells.count(), 'no non-TOTAL account cells rendered in positions Breakdown grid').toBeGreaterThan(0);
+    }).toPass({ timeout: 15_000 });
 
     const style = await readAcctBorder(cells);
     expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`).toBeGreaterThanOrEqual(3);
@@ -1159,26 +1226,25 @@ test.describe.serial('algo consistency — PerformancePage account decoration (l
   test('holdingsCols Breakdown grid (Account trailing): keeps stripe/tint (all-account-columns rule, 2026-11-29)', async ({ page }) => {
     await page.goto('/performance', { waitUntil: 'domcontentloaded' });
     const tabsRow = page.locator('.tabs-row').first();
-    await tabsRow.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
+    await expect(tabsRow).toBeVisible({ timeout: 15_000 });
     const holdingsTab = tabsRow.locator('button[role="tab"]').nth(1);
-    if (await holdingsTab.count()) await holdingsTab.click();
-    await page.waitForTimeout(500);
+    await holdingsTab.click();
+    await expect(holdingsTab).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
 
     const section = breakdownSection(page).first();
     const rows = section.locator('.ag-theme-quartz .ag-row').filter({ hasNotText: 'TOTAL' });
+    await expect(rows.first()).toBeAttached({ timeout: 20_000 });
+    await expect(rows.first()).toBeAttached({ timeout: 20_000 });
     const rowCount = await rows.count();
-    test.skip(rowCount === 0, 'no live holdings rows rendered');
+    expect(rowCount, 'no live holdings rows rendered').toBeGreaterThan(0);
 
-    const firstSymCell = rows.first().locator('.ag-cell[col-id="tradingsymbol"]');
-    if (await firstSymCell.count()) {
-      await firstSymCell.click();
-      await page.keyboard.press('End');
-      await page.waitForTimeout(500);
-    }
-
+    // Virtualised trailing column: scroll to the end and retry until the Account
+    // cells are materialised (ag-Grid renders them after the scroll event).
     const cells = section.locator('.ag-theme-quartz .ag-cell[col-id="account"]').filter({ hasNotText: 'TOTAL' });
-    const count = await cells.count();
-    test.skip(count === 0, 'no non-TOTAL account cells rendered in holdings Breakdown grid');
+    await expect(async () => {
+      await scrollGridsToEnd(page, '.ag-theme-quartz');
+      expect(await cells.count(), 'no non-TOTAL account cells rendered in holdings Breakdown grid').toBeGreaterThan(0);
+    }).toPass({ timeout: 15_000 });
 
     const style = await readAcctBorder(cells);
     expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`).toBeGreaterThanOrEqual(3);
@@ -1191,12 +1257,14 @@ test.describe.serial('algo consistency — PerformancePage account decoration (l
     // so scope to it explicitly rather than matching every grid on the
     // page (Summary/Breakdown grids for the default 'positions' tab are
     // also visible at the same time).
-    await page.waitForSelector('.ag-theme-quartz', { timeout: 15_000 }).catch(() => {});
+    await expect(page.locator('.ag-theme-quartz').first()).toBeAttached({ timeout: 15_000 });
     const navGrid = page.locator('.ag-theme-quartz').first();
 
     const cells = navGrid.locator('.ag-cell[col-id="account"]').filter({ hasNotText: 'TOTAL' });
+    await expect(cells.first()).toBeAttached({ timeout: 20_000 });
+    await expect(cells.first()).toBeAttached({ timeout: 20_000 });
     const count = await cells.count();
-    test.skip(count === 0, 'no non-TOTAL account cells rendered in NAV grid');
+    expect(count, 'no non-TOTAL account cells rendered in NAV grid').toBeGreaterThan(0);
 
     const style = await readAcctBorder(cells);
     expect(Number.parseFloat(style.borderLeftWidth), `border-left: ${style.borderLeftWidth}`).toBeGreaterThanOrEqual(3);
@@ -1336,13 +1404,14 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.mp-bucket-positions .bucket-grid .ag-row', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.mp-bucket-positions .bucket-grid .ag-row').first()).toBeAttached({ timeout: 20_000 });
 
     // A middle numeric column (LTP) — not the pinned symbol cell, not the
     // trailing last column.
     const cell = p.locator('.mp-bucket-positions .bucket-grid .ag-row .ag-cell[col-id="ltp"]').first();
+    await expect(cell.first()).toBeAttached({ timeout: 20_000 });
     const count = await cell.count();
-    test.skip(count === 0, 'no LTP cells rendered in Positions grid');
+    expect(count, 'no LTP cells rendered in Positions grid').toBeGreaterThan(0);
 
     const style = await cell.evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -1364,11 +1433,12 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.mp-bucket-positions .bucket-grid .ag-row', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.mp-bucket-positions .bucket-grid .ag-row').first()).toBeAttached({ timeout: 20_000 });
 
     const symCell = p.locator('.mp-bucket-positions .bucket-grid .ag-row .ag-cell.ag-col-sym').first();
+    await expect(symCell.first()).toBeAttached({ timeout: 20_000 });
     const count = await symCell.count();
-    test.skip(count === 0, 'no symbol cells rendered in Positions grid');
+    expect(count, 'no symbol cells rendered in Positions grid').toBeGreaterThan(0);
 
     const width = await symCell.evaluate((el) => getComputedStyle(el).borderRightWidth);
     expect(Number.parseFloat(width), `symbol cell border-right: ${width} — must stay 0 to avoid doubling with its direction-bar edge`).toBe(0);
@@ -1378,11 +1448,12 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.mp-bucket-positions .bucket-grid .ag-row', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.mp-bucket-positions .bucket-grid .ag-row').first()).toBeAttached({ timeout: 20_000 });
 
     const totalCell = p.locator('.ag-theme-algo .mp-total-row .ag-cell').first();
+    await expect(totalCell.first()).toBeAttached({ timeout: 20_000 });
     const count = await totalCell.count();
-    test.skip(count === 0, 'no TOTAL row rendered (no positions/holdings in this session)');
+    expect(count, 'no TOTAL row rendered rendered').toBeGreaterThan(0);
 
     const width = await totalCell.evaluate((el) => getComputedStyle(el).borderRightWidth);
     expect(Number.parseFloat(width), `mp-total-row cell border-right: ${width} — TOTAL stratum must stay divider-free (total_row_muted_colors_no_border.spec.js contract)`).toBe(0);
@@ -1392,7 +1463,7 @@ test.describe.serial('algo consistency — whisper cell hairline (live)', () => 
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/performance', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.ag-theme-ramboq .ag-row', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.ag-theme-ramboq .ag-row').first()).toBeAttached({ timeout: 20_000 });
 
     const cell = p.locator('.ag-theme-ramboq .ag-cell').first();
     await expect(cell).toBeAttached({ timeout: 20_000 });
@@ -1458,12 +1529,13 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.cand-row', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.cand-row').first()).toBeAttached({ timeout: 20_000 });
 
     const ref = await ssotDividerValue(p);
     const cell = p.locator('.cand-row:not(.cand-row-total) > span.leg-ltp').first();
+    await expect(cell.first()).toBeAttached({ timeout: 20_000 });
     const count = await cell.count();
-    test.skip(count === 0, 'no Legs rows rendered this session (empty book)');
+    expect(count, 'no Legs rows rendered').toBeGreaterThan(0);
 
     const got = await cell.evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -1477,11 +1549,12 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.cand-row', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.cand-row').first()).toBeAttached({ timeout: 20_000 });
 
     const cell = p.locator('.cand-row:not(.cand-row-total) > span.cand-chg-sep').first();
+    await expect(cell.first()).toBeAttached({ timeout: 20_000 });
     const count = await cell.count();
-    test.skip(count === 0, 'no Legs rows rendered this session (empty book)');
+    expect(count, 'no Legs rows rendered').toBeGreaterThan(0);
 
     const style = await cell.evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -1497,13 +1570,14 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.byund-row', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.byund-row').first()).toBeAttached({ timeout: 20_000 });
 
     const ref = await ssotDividerValue(p);
 
     const ltpCell = p.locator('.byund-row:not(.byund-row-total) > span:not(.byund-und):not(.byund-chg-sep)').first();
+    await expect(ltpCell.first()).toBeAttached({ timeout: 20_000 });
     const count = await ltpCell.count();
-    test.skip(count === 0, 'no Snapshot rows rendered this session (empty book)');
+    expect(count, 'no Snapshot rows rendered').toBeGreaterThan(0);
     const ltpStyle = await ltpCell.evaluate((el) => {
       const cs = getComputedStyle(el);
       return { width: cs.borderRightWidth, color: cs.borderRightColor };
@@ -1520,11 +1594,12 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.byund-row-total', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.byund-row-total').first()).toBeAttached({ timeout: 20_000 });
 
     const cell = p.locator('.byund-row-total > span').first();
+    await expect(cell.first()).toBeAttached({ timeout: 20_000 });
     const count = await cell.count();
-    test.skip(count === 0, 'no Snapshot TOTAL row rendered this session (empty book)');
+    expect(count, 'no Snapshot TOTAL row rendered').toBeGreaterThan(0);
 
     const width = await cell.evaluate((el) => getComputedStyle(el).borderRightWidth);
     expect(width, `TOTAL row border-right-width: ${width}`).toBe('0px');
@@ -1534,12 +1609,13 @@ test.describe.serial('algo consistency — whisper vertical divider parity, hand
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.nav-bd-ag .ag-cell', { timeout: 20_000 }).catch(() => {});
+    await expect(p.locator('.nav-bd-ag .ag-cell').first()).toBeAttached({ timeout: 20_000 });
 
     const ref = await ssotDividerValue(p);
     const cell = p.locator('.nav-bd-ag .ag-cell:not(.ag-column-last)').first();
+    await expect(cell.first()).toBeAttached({ timeout: 20_000 });
     const count = await cell.count();
-    test.skip(count === 0, 'no NavBreakdown rows rendered this session');
+    expect(count, 'no NavBreakdown rows rendered').toBeGreaterThan(0);
 
     const got = await cell.evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -1696,11 +1772,11 @@ test.describe.serial('algo consistency — close-button rest-state fill (live)',
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await p.locator('body').click({ position: { x: 5, y: 5 } }).catch(() => {});
+    await p.locator('body').click({ position: { x: 5, y: 5 } });
     await p.keyboard.press('?');
     const closeBtn = p.locator('.sc-close');
-    await closeBtn.first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
-    if (!(await closeBtn.count())) { test.skip(true, 'cheatsheet did not open'); return; }
+    await expect(closeBtn.first()).toBeVisible({ timeout: 10_000 });
+    await expect(closeBtn.first()).toBeVisible({ timeout: 10_000 });
 
     await p.mouse.move(0, 0);
     const restBg = await closeBtn.first().evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -1709,7 +1785,8 @@ test.describe.serial('algo consistency — close-button rest-state fill (live)',
     expect(restAlpha, `.sc-close rest background alpha must be > 0 (filled, not transparent): ${restBg}`).toBeGreaterThan(0);
 
     await closeBtn.first().hover();
-    await p.waitForTimeout(200);
+    await expect.poll(() => closeBtn.first().evaluate((el) => getComputedStyle(el).backgroundColor)
+      .then((bg) => alphaOf(bg) ?? -1)).toBeGreaterThan(restAlpha);
     const hoverBg = await closeBtn.first().evaluate((el) => getComputedStyle(el).backgroundColor);
     const hoverAlpha = alphaOf(hoverBg);
     expect(hoverAlpha, `.sc-close hover alpha (${hoverAlpha}) must exceed rest alpha (${restAlpha})`).toBeGreaterThan(restAlpha);
@@ -1853,10 +1930,11 @@ test.describe.serial('algo consistency — Build/Config font-size audit (live)',
     await p.goto('/admin/health', { waitUntil: 'domcontentloaded' });
     // Health data loads async (broker/system status fetch) — wait for the
     // first KV row rather than assuming it's present at domcontentloaded.
-    await p.waitForSelector('.kv-row', { timeout: 15_000 }).catch(() => {});
+    await expect(p.locator('.kv-row').first()).toBeAttached({ timeout: 15_000 });
     const row = p.locator('.kv-row').first();
+    await expect(row.first()).toBeAttached({ timeout: 20_000 });
     const count = await row.count();
-    test.skip(count === 0, 'no .kv-row rendered on /admin/health');
+    expect(count, 'no .kv-row rendered on /admin/health').toBeGreaterThan(0);
     const fs_ = await row.evaluate((el) => getComputedStyle(el).fontSize);
     expect(fs_, `.kv-row computed font-size: ${fs_}`).toBe('11.52px'); // 0.72rem @ 16px root
   });
@@ -2119,15 +2197,21 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
   test('dashboard .dash-nav-retry font-size tracks --fs-md (not a frozen literal)', async () => {
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
-    await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    // .dash-nav-retry only renders when the firm-NAV poll is erroring —
-    // not guaranteed on a healthy session. Skip rather than fail when
-    // the strip isn't present.
-    const el = p.locator('.dash-nav-retry').first();
-    await el.waitFor({ state: 'attached', timeout: 5_000 }).catch(() => {});
-    test.skip(await el.count() === 0, '.dash-nav-retry not rendered (no NAV fetch error this session)');
-    const resolved = await tokenDerivationCheck(el, '--fs-md');
-    expect(resolved, `.dash-nav-retry font-size under --fs-md override: ${resolved}`).toBe('37px');
+    // .dash-nav-retry renders only when the firm-NAV fetch errors, so force
+    // that failure for this test and restore the shell handler afterwards.
+    const failNav = (/** @type {import('@playwright/test').Route} */ r) =>
+      r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'forced NAV failure' }) });
+    const navPattern = '**/api/auth/firm-nav**';
+    await p.route(navPattern, failNav);
+    try {
+      await p.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+      const el = p.locator('.dash-nav-retry').first();
+      await expect(el).toBeAttached({ timeout: 15_000 });
+      const resolved = await tokenDerivationCheck(el, '--fs-md');
+      expect(resolved, `.dash-nav-retry font-size under --fs-md override: ${resolved}`).toBe('37px');
+    } finally {
+      await p.unroute(navPattern, failNav);
+    }
   });
 
   test('derivatives .cand-headrow font-size tracks --grid-header-font-size (not a frozen literal)', async () => {
@@ -2135,8 +2219,7 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     const el = p.locator('.cand-headrow').first();
-    await el.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => {});
-    test.skip(await el.count() === 0, '.cand-headrow not rendered (Legs/Expiry tab not populated this session)');
+    await expect(el).toBeAttached({ timeout: 15_000 });
     const resolved = await tokenDerivationCheck(el, '--grid-header-font-size');
     expect(resolved, `.cand-headrow font-size under --grid-header-font-size override: ${resolved}`).toBe('37px');
   });
@@ -2144,22 +2227,34 @@ test.describe.serial('algo consistency — Monitor-group font-size audit (live)'
   test('Charts .chart-partial-hint font-size tracks --fs-lg (not a frozen literal)', async () => {
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
-    await p.goto('/charts', { waitUntil: 'domcontentloaded' });
-    const el = p.locator('.chart-partial-hint').first();
-    await el.waitFor({ state: 'attached', timeout: 10_000 }).catch(() => {});
-    test.skip(await el.count() === 0, '.chart-partial-hint not rendered (no partial-data warning this session)');
-    const resolved = await tokenDerivationCheck(el, '--fs-lg');
-    expect(resolved, `.chart-partial-hint font-size under --fs-lg override: ${resolved}`).toBe('37px');
+    // The partial-history hint renders while the first history response is
+    // flagged partial; serve one partial response for this test only.
+    const partialHist = (/** @type {import('@playwright/test').Route} */ r) => r.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ symbol: 'NIFTY', instrument_token: 1234, interval: 'day', bars: syntheticBars(120), partial: true }),
+    });
+    const histPattern = '**/api/options/historical**';
+    await p.route(histPattern, partialHist);
+    try {
+      await p.goto('/charts', { waitUntil: 'domcontentloaded' });
+      const el = p.locator('.chart-partial-hint').first();
+      await expect(el).toBeAttached({ timeout: 10_000 });
+      const resolved = await tokenDerivationCheck(el, '--fs-lg');
+      expect(resolved, `.chart-partial-hint font-size under --fs-lg override: ${resolved}`).toBe('37px');
+    } finally {
+      await p.unroute(histPattern, partialHist);
+    }
   });
 
   test('OrderBook .ob-sc-n renders at its documented 1.1rem (17.6px), the deliberate token-gap exception', async () => {
     expect(sharedPage, 'shared admin page').not.toBeNull();
     const p = /** @type {import('@playwright/test').Page} */ (sharedPage);
     await p.goto('/orders', { waitUntil: 'domcontentloaded' });
-    await p.waitForSelector('.ob-sc-n', { timeout: 15_000 }).catch(() => {});
+    await expect(p.locator('.ob-sc-n').first()).toBeAttached({ timeout: 15_000 });
     const el = p.locator('.ob-sc-n').first();
+    await expect(el.first()).toBeAttached({ timeout: 20_000 });
     const count = await el.count();
-    test.skip(count === 0, 'no .ob-sc-n rendered on /orders (no chase queue active this session)');
+    expect(count, 'no .ob-sc-n rendered on /orders rendered').toBeGreaterThan(0);
     const fs_ = await el.evaluate((node) => getComputedStyle(node).fontSize);
     expect(fs_, `.ob-sc-n computed font-size: ${fs_}`).toBe('17.6px'); // 1.1rem @ 16px root
   });
