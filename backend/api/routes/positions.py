@@ -729,6 +729,8 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
             # opens), yesterday's closed legs are correctly excluded
             # (floor has advanced past their date) leaving only the
             # carried-overnight open positions.
+            # INTENTIONALLY not `snapshot_sql.latest_batch_cte`: this variant
+            # is DISTINCT ON + a per-batch cutoff_ts (see helpers/snapshot_sql.py).
             result = await session.execute(_sql_text(f"""
                 WITH latest_batch AS (
                     -- cutoff_ts: the 08:00 IST boundary of the trading

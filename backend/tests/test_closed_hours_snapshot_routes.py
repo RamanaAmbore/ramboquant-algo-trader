@@ -1199,7 +1199,9 @@ async def test_holdings_snapshot_sql_excludes_bad_payload_rows():
     guard is present AND the query joins on MAX(captured_at) per account so stale
     rows from past sessions never carry into today's sum.
     """
-    src = _HOL_SRC.read_text(encoding="utf-8")
+    # The CTE now comes from the shared snapshot_sql builder (2026-12-17).
+    from backend.api.routes.holdings import _HOLDINGS_SNAPSHOT_SQL
+    src = _HOL_SRC.read_text(encoding="utf-8") + _HOLDINGS_SNAPSHOT_SQL
     assert "MAX(captured_at)" in src, (
         "_holdings_snapshot SQL must anchor on MAX(captured_at) per account "
         "(latest-batch pattern) so closed-out symbols from past months don't "

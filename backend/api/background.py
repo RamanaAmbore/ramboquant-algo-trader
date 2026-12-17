@@ -3980,13 +3980,10 @@ async def _preload_db_lkg_cache() -> None:
     from backend.api.database import async_session
     from sqlalchemy import text as _sql_text
 
-    _SQL = """
-        WITH latest_batch AS (
-            SELECT account, kind, MAX(captured_at) AS max_at
-            FROM daily_book
-            WHERE kind IN ('holdings', 'positions', 'funds')
-            GROUP BY account, kind
-        )
+    from backend.api.helpers.snapshot_sql import latest_batch_cte
+    # funds rows may carry ltp 0/NULL -> no `ltp > 0` filter here (see above).
+    _SQL = f"""
+        WITH {latest_batch_cte(kind_sql="IN ('holdings', 'positions', 'funds')", group_by_kind=True, require_ltp=False)}
         SELECT db.account, db.kind, db.symbol, db.exchange,
                db.qty, db.avg_cost, db.ltp, db.day_pnl, db.total_pnl,
                db.captured_at

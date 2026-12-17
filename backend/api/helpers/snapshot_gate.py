@@ -408,13 +408,9 @@ async def latest_snapshot_ltp_map(kind: str) -> dict[tuple[str, str], tuple[floa
     out: dict[tuple[str, str], tuple[float, float | None]] = {}
     try:
         async with async_session() as session:
-            result = await session.execute(_sql_text("""
-                WITH latest_batch AS (
-                    SELECT account, MAX(captured_at) AS max_at
-                    FROM daily_book
-                    WHERE kind = :kind AND ltp IS NOT NULL AND ltp > 0
-                    GROUP BY account
-                )
+            from backend.api.helpers.snapshot_sql import latest_batch_cte
+            result = await session.execute(_sql_text(f"""
+                WITH {latest_batch_cte(kind_sql="= :kind")}
                 SELECT db.account, db.symbol, db.ltp, db.day_pnl
                 FROM daily_book db
                 JOIN latest_batch lb

@@ -39,14 +39,10 @@ _IST = ZoneInfo("Asia/Kolkata")
 # Closed-hours snapshot helpers
 # ---------------------------------------------------------------------------
 
-_HOLDINGS_SNAPSHOT_SQL = """
-    WITH latest_batch AS (
-        SELECT account, MAX(captured_at) AS max_at
-        FROM daily_book
-        WHERE kind = 'holdings' AND ltp IS NOT NULL AND ltp > 0
-          AND captured_at < :snapshot_cutoff
-        GROUP BY account
-    ),
+from backend.api.helpers.snapshot_sql import latest_batch_cte as _latest_batch_cte
+
+_HOLDINGS_SNAPSHOT_SQL = f"""
+    WITH {_latest_batch_cte(kind_sql="= 'holdings'", cutoff_param="snapshot_cutoff")},
     prev_batch AS (
         SELECT DISTINCT ON (db.account, db.symbol)
                db.account, db.symbol, db.ltp AS prev_ltp
