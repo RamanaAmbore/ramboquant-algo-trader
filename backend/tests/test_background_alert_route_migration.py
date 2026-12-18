@@ -39,6 +39,7 @@ fixed via `mask_account()`.
 """
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import inspect
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,7 +49,7 @@ import pytest
 
 import backend.api.background as bg
 
-_SRC = Path("backend/api/background.py").read_text()
+_SRC = BG_SOURCE.read_text()
 
 
 def test_alert_route_no_longer_imported_anywhere_in_background():

@@ -34,6 +34,7 @@ Five quality dimensions:
 """
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import asyncio
 import re
 import pathlib
@@ -42,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-_BG_PATH = pathlib.Path(__file__).parents[1] / "api" / "background.py"
+_BG_PATH = BG_SOURCE
 _MARKET_PATH = pathlib.Path(__file__).parents[1] / "api" / "routes" / "market.py"
 
 

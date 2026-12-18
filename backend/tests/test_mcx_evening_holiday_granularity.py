@@ -26,6 +26,7 @@ Covers:
 """
 from __future__ import annotations
 
+from backend.tests.bg_source import bg_source
 from datetime import date, time as dtime, datetime
 from unittest.mock import MagicMock, patch, AsyncMock
 from zoneinfo import ZoneInfo
@@ -481,7 +482,7 @@ async def test_holiday_refresh_skips_reconcile_entirely_on_failed_fetch():
     from backend.api import background as bg
     import inspect
 
-    src = inspect.getsource(bg)
+    src = bg_source()
     # The caller's guard must be an explicit `is not None` check, not a
     # bare truthiness check that would also (wrongly) skip a genuine
     # empty-set success.

@@ -27,6 +27,7 @@ Five quality dimensions:
 """
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import asyncio
 import pathlib
 
@@ -34,7 +35,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
-_BG_PATH = pathlib.Path(__file__).parents[1] / "api" / "background.py"
+_BG_PATH = BG_SOURCE
 
 
 def _fake_proc(returncode=0, stdout=b"", stderr=b""):

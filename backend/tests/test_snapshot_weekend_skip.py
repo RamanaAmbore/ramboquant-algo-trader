@@ -12,6 +12,7 @@ running the full coroutine, since _probe_nse_mcx is a nested closure.
 
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 from datetime import date
 
 
@@ -92,7 +93,7 @@ def test_saturday_mcx_open_still_skips():
 def test_background_py_contains_weekend_guard():
     """Ensure the weekend guard is present in the source file (regression guard)."""
     import pathlib
-    src = pathlib.Path(__file__).parent.parent / "api" / "background.py"
+    src = BG_SOURCE
     text = src.read_text()
     assert "today_d.weekday() >= 5" in text, (
         "Weekend guard missing from background.py _ds_startup_snapshot. "

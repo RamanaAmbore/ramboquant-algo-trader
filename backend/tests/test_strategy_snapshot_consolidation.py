@@ -19,6 +19,7 @@ latter does a ticker/broker LTP lookup that isn't a pure SQL aggregate.
 """
 from __future__ import annotations
 
+from backend.tests.bg_source import bg_source
 import inspect
 from datetime import date
 from types import SimpleNamespace
@@ -46,7 +47,7 @@ def test_task_strategy_snapshot_not_in_startup_create_task_list():
     """Belt-and-suspenders source check: no asyncio.create_task call must
     reference the removed function name."""
     import backend.api.background as bg
-    src = inspect.getsource(bg)
+    src = bg_source()
     # Only the historical docstring mention in _task_post_market_cron may
     # remain; there must be no asyncio.create_task(_task_strategy_snapshot...
     assert "asyncio.create_task(_task_strategy_snapshot" not in src

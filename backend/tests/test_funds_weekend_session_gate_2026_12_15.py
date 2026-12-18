@@ -2,6 +2,7 @@
 (weekend-reset) margins; NAV leg stays understated."""
 from __future__ import annotations
 
+from backend.tests.bg_source import bg_source
 import ast
 import inspect
 from datetime import date, datetime
@@ -93,7 +94,7 @@ def test_closed_hours_task_does_not_invalidate_funds():
 def test_dead_funds_offhours_task_removed():
     import backend.api.background as bg
     assert not hasattr(bg, "_task_funds_offhours")
-    assert "bg-funds-offhours" not in inspect.getsource(bg)
+    assert "bg-funds-offhours" not in bg_source()
 
 
 def test_stale_entry_survives_ttl_expiry_for_peek_stale():

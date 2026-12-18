@@ -18,6 +18,7 @@ Five quality dimensions:
                    lifecycle handler registration.
 """
 
+from backend.tests.bg_source import BG_SOURCE
 import ast
 import json
 import re
@@ -35,7 +36,7 @@ from sqlalchemy.orm import DeclarativeBase
 # Source paths
 # ---------------------------------------------------------------------------
 _WATCHLIST_SRC  = Path(__file__).parent.parent / "api" / "routes" / "watchlist.py"
-_BG_SRC         = Path(__file__).parent.parent / "api" / "background.py"
+_BG_SRC         = BG_SOURCE
 _HANDLERS_SRC   = Path(__file__).parent.parent / "api" / "algo" / "market_lifecycle_handlers.py"
 
 

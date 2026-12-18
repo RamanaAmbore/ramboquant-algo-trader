@@ -3,6 +3,7 @@ Tests for get_or_fetch timeout and lock-release behaviour (cache.py).
 Also verifies the _CHAIN_SYM_TTL constant in options.py.
 """
 
+from backend.tests.bg_source import BG_SOURCE
 import asyncio
 import time
 
@@ -98,7 +99,7 @@ def test_task_instruments_has_120s_startup_delay():
     causes a concurrent double-NFO-peak OOM (seen 2026-07-25 on expiry day).
     """
     import re
-    src = open("backend/api/background.py").read()
+    src = BG_SOURCE.read_text()
     m = re.search(r'async def _task_instruments\b.*?(?=\nasync def |\Z)', src, re.DOTALL)
     assert m is not None, "_task_instruments not found in background.py"
     body = m.group(0)
@@ -215,7 +216,7 @@ def test_sparkline_startup_warm_is_disabled():
     subsequent warm attempts (segment open, midnight boundary).
     """
     import re
-    src = open("backend/api/background.py").read()
+    src = BG_SOURCE.read_text()
     m = re.search(r'async def _task_sparkline_warm\b.*?(?=\nasync def |\Z)', src, re.DOTALL)
     assert m is not None, "_task_sparkline_warm not found in background.py"
     body = m.group(0)

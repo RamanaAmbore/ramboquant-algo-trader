@@ -11,6 +11,7 @@ These tests verify structural properties of the implementation:
 No mocking required — pure structural verification via inspection.
 """
 
+from backend.tests.bg_source import bg_source
 import inspect
 import pytest
 
@@ -42,7 +43,7 @@ class TestOrderLifecycleGapFixes:
         )
 
         # Check it's registered in on_startup
-        src = inspect.getsource(bg)
+        src = bg_source()
         assert "bg-open-order-watchdog" in src, (
             "watchdog must be registered with name 'bg-open-order-watchdog' in on_startup"
         )
