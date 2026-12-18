@@ -42,3 +42,7 @@ mermaid-filter.err
 .claude/last_e2e_run.json
 .claude/last_e2e_base_cache.json
 .claude/.nightly-e2e/
+
+# build output
+coverage.json
+test-results/
