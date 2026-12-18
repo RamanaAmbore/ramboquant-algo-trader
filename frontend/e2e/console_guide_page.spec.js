@@ -22,11 +22,22 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockConsoleCliCatalog } from './fixtures/consoleCliCatalog.js';
 
 const TIMEOUT = 20_000;
 
 test.describe('Console CLI guide page', () => {
   test.beforeEach(async ({ page }) => {
+    // Pin the shared reads the /automation page makes so the Console tab never
+    // waits on the live dev backend (the guide link lives in its CardHeader).
+    await mockMarketStatus(page);
+    await mockConsoleCliCatalog(page);
+    await page.route('**/api/quotes/stream', (route) => route.abort());
+    await page.route((url) => new URL(url).pathname === '/api/agents/', (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
     await loginAsAdmin(page);
   });
 
@@ -61,7 +72,7 @@ test.describe('Console CLI guide page', () => {
   });
 
   test('Guide link on the Console tab navigates to /automation/guide', async ({ page }) => {
-    await page.goto('/automation?tab=console');
+    await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
     // Guide link relocated (2026-10) from its own row inside ConsoleTab to
     // the page-level CardHeader sharing the Console/Agents tab row — same
     // `.console-guide-btn` class, now found via `a.console-guide-btn`.

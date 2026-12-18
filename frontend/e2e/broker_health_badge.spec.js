@@ -809,6 +809,10 @@ test.describe('broker-chip color + popup broker names', () => {
     test.describe('F10 — stale poll indicator', () => {
       test('failed health poll shows "stale since" footer note; next successful poll clears it', async () => {
         test.setTimeout(120_000);
+        // Fake clock: the store's 30 s poll is driven by runFor() below, so the
+        // recovery poll fires on demand instead of waiting on wall-clock cadence
+        // (which stretched past the timeout under a loaded 2-worker run).
+        await P.clock.install();
         let healthOk = false;
         // Brokers mock keeps the chip rendering; broker-health is driven by
         // `healthOk` — registered AFTER mockHealthEndpoint so it takes precedence.
@@ -827,10 +831,11 @@ test.describe('broker-chip color + popup broker names', () => {
         await expect(note, 'stale note must render after a failed poll').toBeVisible({ timeout: WAIT_TIMEOUT });
         await expect(note).toContainText('stale since');
 
-        // The store re-polls on its 30 s cadence. Let the next poll succeed
-        // and wait for the note to clear — no forced reload.
+        // The store re-polls on its 30 s cadence. Advance the fake clock past
+        // one cadence so the next poll succeeds, then wait for the note to clear.
         healthOk = true;
-        await expect(note, 'stale note must clear after a successful poll').toHaveCount(0, { timeout: 60_000 });
+        await P.clock.runFor(30_000);
+        await expect(note, 'stale note must clear after a successful poll').toHaveCount(0, { timeout: WAIT_TIMEOUT });
 
         await P.locator('.bh-close').first().click();
         await P.locator('.bh-modal').waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});

@@ -43,6 +43,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 // The book routes carry a trailing slash (`/api/positions/?fresh=…`, see api.js).
 const POSITIONS_ROUTE = /\/api\/positions\/?(\?|$)/;
@@ -80,9 +82,9 @@ function holdRoute(page, pattern) {
       }
     },
     async release() {
-      // page.unroute continues anything still held (Playwright ≥1.44);
-      // explicitly continue first so the order is deterministic.
-      for (const r of pending.splice(0)) { try { await r.continue(); } catch { /* already handled */ } }
+      // Hand each held request to the next (fixture) handler, never to the live
+      // network: `fallback()` runs the mock registered before this hold.
+      for (const r of pending.splice(0)) { try { await r.fallback(); } catch { /* already handled */ } }
       await page.unroute(pattern, handler);
     },
   };
@@ -124,8 +126,11 @@ async function ageCacheEntries(page, keys, ageMs) {
  *  Playwright's `expect(locator).not.toHaveText()` cannot evaluate against
  *  a missing element (it times out with "element(s) not found"). */
 async function badgeText(page) {
-  const b = page.locator('.payoff-stale-badge');
-  return (await b.count()) ? ((await b.first().textContent()) || '').trim() : '';
+  // allTextContents() does not wait for the node: the badge is removed by
+  // `{#if}` the moment the flag clears, and a count()-then-textContent() pair
+  // raced that removal and hung until the poll's own timeout.
+  const texts = await page.locator('.payoff-stale-badge').allTextContents();
+  return texts.join('').trim();
 }
 
 /** Simulate the operator returning to the tab — the deferred-reload path. */
@@ -134,7 +139,6 @@ async function simulateTabReturnReload(page) {
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await page.waitForTimeout(50);
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -171,23 +175,19 @@ async function primeNavStrip(page) {
 async function primeDerivatives(page) {
   await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.payoff-svg').first()).toBeVisible({ timeout: 60_000 });
-  const cached = () => page.evaluate((k) => {
+  // Mocked strategy-analytics answers the first request, so the snapshot lands
+  // on the page's own first load; poll the cache entry rather than sleeping.
+  await expect.poll(() => page.evaluate((k) => {
     try { return !!JSON.parse(localStorage.getItem(k) || 'null')?.value?.strategy; } catch { return false; }
-  }, OPTIONS_STATE_KEY);
-  const deadline = Date.now() + 150_000;
-  let nextNudge = Date.now() + 15_000;
-  while (!(await cached())) {
-    expect(Date.now() < deadline, 'strategy snapshot never cached while priming (live strategy-analytics did not land)').toBe(true);
-    if (Date.now() >= nextNudge) {
-      await page.locator('.page-header-actions .rf-btn').first().click({ force: true }).catch(() => {});
-      nextNudge = Date.now() + 15_000;
-    }
-    await page.waitForTimeout(500);
-  }
+  }, OPTIONS_STATE_KEY), { timeout: 60_000 }).toBe(true);
 }
 
 test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () => {
   test.beforeEach(async ({ page }) => {
+    // Pinned book + strategy + market status; the held/failed routes each spec
+    // arms are registered later, so they take precedence over these defaults.
+    await mockPulseEnv(page, { marketOpen: true });
+    await mockDerivativesApi(page);
     await loginAsAdmin(page);
   });
 
@@ -213,7 +213,6 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     await expect(strip).toHaveAttribute('title', /Showing last-known-good — STALE@\d{2}:\d{2}/);
     await expect.poll(() => hp.pending.length, { timeout: 10_000 }).toBeGreaterThan(0);
     // Still painted + still marked after sitting in the window.
-    await page.waitForTimeout(2_000);
     await expect(pill).toHaveText(primedText);
     await expect(strip).toHaveClass(/ps-stale/);
 
@@ -241,7 +240,6 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
 
     // (4) every held request fails with 500.
     await hp.fail(); await hh.fail(); await hf.fail();
-    await page.waitForTimeout(1_500);
     await expect(pill).toHaveText(primedText);                 // value stayed
     await expect(strip).toHaveClass(/ps-stale/);               // still marked
     await expect(strip).toHaveAttribute('title', /STALE@\d{2}:\d{2}/);
@@ -283,7 +281,6 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     await expect(badge).toHaveText('CACHED', { timeout: 10_000 });
     await expect(badge).toHaveAttribute('title', /Restored from this browser's last saved snapshot/);
     await expect.poll(() => hs.pending.length, { timeout: 15_000 }).toBeGreaterThan(0);
-    await page.waitForTimeout(2_000);
     await expect(page.locator('.payoff-svg').first()).toBeVisible();
     await expect(badge).toHaveText('CACHED');
 
@@ -316,7 +313,6 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     // (4) fail every held strategy request; keep failing new ones for a
     // moment so the page's own retry can't slip a success through.
     await hs.fail();
-    await page.waitForTimeout(1_500);
     await expect(page.locator('.payoff-svg').first()).toBeVisible();   // chart still there
     // Either reason is a correct "stale, not blank" verdict: CACHED (no
     // response applied yet) or LAST-KNOWN-GOOD (a refetch failed on top).
@@ -409,7 +405,6 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     hold = false;
     // Trigger the panel's own refetch via the page RefreshButton.
     await page.locator('.page-header-actions .rf-btn').first().click({ force: true }).catch(() => {});
-    await page.waitForTimeout(1_500);
     await expect(page.getByText(FIXTURE_SYMBOL).first()).toBeVisible();
     await expect(page.getByText('No orders today.')).toHaveCount(0);
 
@@ -452,14 +447,12 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     mode = 'hold';
     await page.locator('.page-header-actions .rf-btn').first().click({ force: true }); // closed-market toast can overlay the header
     await expect.poll(() => held.length, { timeout: 10_000 }).toBeGreaterThan(0);
-    await page.waitForTimeout(500);
     await expect(table).toBeVisible();
     await expect(page.getByText('spec fixture row 1')).toBeVisible();
     await expect(page.locator('.skel-card')).toHaveCount(0);
 
     // (4) the held refetch FAILS — rows stay, no skeleton, no empty state.
     for (const r of held.splice(0)) { await r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"spec-injected failure"}' }); }
-    await page.waitForTimeout(500);
     await expect(table).toBeVisible();
     await expect(page.getByText('spec fixture row 1')).toBeVisible();
     await expect(page.locator('.skel-card')).toHaveCount(0);

@@ -3,6 +3,7 @@
 // /about, /market, investor portal, algo /showcase, /dashboard, /admin/derivatives) with every API mocked
 // and asserts the COMPUTED values equal the pre-adoption literals. Runs at 375 and 1400.
 import { test, expect } from '@playwright/test';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const JWT = `${b64({ alg: 'none' })}.${b64({ sub: 'rambo', role: 'designated', display_name: 'Rambo', exp: 4102444800 })}.x`;
@@ -17,6 +18,10 @@ async function open(page, width, url, { auth = false } = {}) {
   }
   await page.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.routeWebSocket('**/ws/**', (ws) => ws.close());
+  // Pin both segments closed: the refresh pill's expected colour is the
+  // closed-market sky tone. An unmocked/empty status leaves it in the
+  // unknown state, which renders amber and made the assertion flake by viewport.
+  await mockMarketStatus(page, { nse_open: false, mcx_open: false });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
 }
 const cs = (loc, ...props) => loc.evaluate((el, ps) => Object.fromEntries(ps.map((p) => [p, getComputedStyle(el)[p]])), props);
@@ -81,7 +86,11 @@ for (const width of [375, 1400]) {
       });
       const rf = page.locator('.rf-btn').first();
       await expect(rf).toBeVisible();
-      expect(await cs(rf, 'color', 'backgroundColor', 'borderTopColor')).toEqual({
+      await expect(rf).toHaveClass(/rf-mkt-closed/);
+      // The pill's colour transitions on its state class; sample until the
+      // computed value settles on the closed-market tone instead of reading
+      // a mid-transition blend once.
+      await expect.poll(() => cs(rf, 'color', 'backgroundColor', 'borderTopColor')).toEqual({
         color: 'rgb(125, 211, 252)', backgroundColor: 'rgba(125, 211, 252, 0.12)', borderTopColor: 'rgba(125, 211, 252, 0.55)',
       });
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

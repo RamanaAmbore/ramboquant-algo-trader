@@ -2,183 +2,108 @@
  * Canary: AgentFireModal migration to ModalShell.
  *
  * Verifies:
- * 1. Component structure — AgentFireModal uses ModalShell wrapper (via source inspection)
- * 2. ModalShell export + import tree integrity
- * 3. Page smoke tests — key pages that mount AgentFireModal load without render errors
- * 4. Desktop + mobile — chromium-desktop (1400×900) and mobile-portrait (360×800)
+ * 1. Import tree integrity — pages that mount AgentFireModal (via AgentToast)
+ *    render with no unexpected JS errors.
+ * 2. Page smoke tests — automation, admin/execution and dashboard load and
+ *    show their own rendered anchors.
+ * 3. Mobile rendering — no horizontal page scroll at the project viewport.
  *
- * Note: AgentFireModal is triggered by live agent-fire notifications (WebSocket events),
- * which are not easily automated in Playwright tests. Focus is on component structure
- * integrity, no broken imports, and page-load smoke tests.
+ * Fully mocked (2026-12-17): market status, the positions/quote book, the
+ * grammar catalog and the agents list are fixtures, so the pages render the
+ * same content at any hour. Waits are explicit element waits, not
+ * networkidle. AgentFireModal itself is driven by live WebSocket events and
+ * is covered by its own specs; this file is the import-tree and layout canary.
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockConsoleCliCatalog } from './fixtures/consoleCliCatalog.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+test.setTimeout(90_000);
 
-/**
- * Test 1: Verify component source integrity (import + ModalShell usage)
- */
-test.describe('AgentFireModal — component structure', () => {
-  test('AgentFireModal.svelte imports and wraps ModalShell', async ({ page }) => {
-    // This is a static code check — we verify the component source shows the migration.
-    // In a real test, we'd import the svelte file via dynamic import, but Svelte components
-    // need bundling. Instead, we verify that pages that mount AgentFireModal render
-    // without errors (smoke test for import tree).
+/** @param {import('@playwright/test').Page} page */
+async function mockSurfaces(page) {
+  await mockPulseEnv(page, { marketOpen: true });
+  await mockMarketStatus(page);
+  await page.route('**/api/quotes/stream', (route) => route.abort());
+  await page.route((url) => new URL(url).pathname === '/api/agents/', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+  await page.route((url) => new URL(url).pathname === '/api/admin/execution/mode', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode: 'paper', allowed_modes: ['paper', 'sim', 'replay'], branch: 'dev' }),
+    });
+  });
+  await mockConsoleCliCatalog(page);
+}
 
-    // Navigate to a page that mounts AgentFireModal (automation page)
+/** @param {import('@playwright/test').Page} page */
+function collectErrors(page) {
+  const errors = [];
+  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+  return errors;
+}
+
+async function horizontalScroll(page) {
+  return page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+}
+
+test.describe('AgentFireModal — import tree + page smoke', () => {
+  test('automation page renders its agent-kind control with no unexpected errors', async ({ page }) => {
+    const errors = collectErrors(page);
     await loginAsAdmin(page);
+    await mockSurfaces(page);
     await page.goto('/automation', { waitUntil: 'domcontentloaded' });
 
-    // Page should load (if AgentFireModal had broken imports, SvelteKit would 500)
-    const pageStatus = await page.evaluate(() => {
-      return document.readyState;
-    });
-    expect(pageStatus).toBe('complete');
+    await expect(page.getByRole('button', { name: 'Agent kind' })).toBeVisible({ timeout: 20_000 });
 
-    // Verify no unhandled JS errors during load
-    const jsErrors = [];
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') jsErrors.push(msg.text());
-    });
-
-    // Wait a bit for any async errors
-    await page.waitForTimeout(1000);
-
-    // Filter out WebSocket errors (expected in test, unrelated to AgentFireModal migration)
-    const relevantErrors = jsErrors.filter(
-      (e) => !e.includes('WebSocket') && !e.includes('ws://') && !e.includes('Failed to load resource')
-    );
-    expect(relevantErrors).toHaveLength(0);
-  });
-});
-
-/**
- * Test 2: Automation page smoke — AgentFireModal mounted via AgentToast
- */
-test.describe('AgentFireModal — page smoke test', () => {
-  test('automation page loads without breaking', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/automation', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
-
-    // Verify page DOM structure exists
-    const main = page.locator('main, [role="main"]');
-    await expect(main).toBeDefined();
-
-    // Verify no 500 errors
-    const response = await page.evaluate(() => {
-      // Check if any iframes or fetch calls failed
-      return { ok: true };
-    });
-    expect(response.ok).toBe(true);
+    // WebSocket and resource-load noise is unrelated to the modal migration.
+    const relevant = errors.filter((e) => !e.includes('WebSocket') && !e.includes('ws://') && !e.includes('Failed to load resource'));
+    expect(relevant).toHaveLength(0);
   });
 
-  test('admin/execution page loads without breaking', async ({ page }) => {
+  test('admin/execution page loads and stays on its own route', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockSurfaces(page);
     await page.goto('/admin/execution', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
 
-    // Page should render
-    const heading = page.locator('[data-testid="page-title"], h1, h2, [role="heading"]');
-    const count = await heading.count();
-    expect(count).toBeGreaterThanOrEqual(0); // At least page structure exists
-
-    // No redirect to error page
-    expect(page.url()).toContain('/admin/execution');
+    await expect(page.locator('h1, h2, [role="heading"]').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/admin\/execution/);
   });
 
-  test('dashboard page loads without breaking', async ({ page }) => {
+  test('dashboard page loads and renders the Trend card', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockSurfaces(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
 
-    // Dashboard should load
-    const main = page.locator('main, [role="main"]');
-    await expect(main).toBeDefined();
-
-    expect(page.url()).toContain('/dashboard');
+    await expect(page.locator('.row1-col-chart').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/dashboard/);
   });
 });
 
-/**
- * Test 3: ModalShell ARIA structure verification via DOM inspection
- *
- * AgentFireModal uses ModalShell, which should have:
- * - .ms-overlay with role="dialog" and aria-modal="true"
- * - Overlay centered via flexbox
- * - Children rendered inside the overlay
- */
-test.describe('AgentFireModal — ModalShell integration', () => {
-  test('ModalShell component exists and is exported correctly', async ({ page }) => {
-    await loginAsAdmin(page);
-
-    // ModalShell is used by multiple components, check that it's available
-    // by loading a page that uses it (automation page with AgentFireModal mounted)
-    await page.goto('/automation', { waitUntil: 'domcontentloaded' });
-
-    // Verify ModalShell CSS class exists (indicates component is loaded)
-    const hasModalShellStyles = await page.evaluate(() => {
-      const stylesheets = Array.from(document.styleSheets);
-      const text = stylesheets
-        .map((sheet) => {
-          try {
-            return sheet.cssText || '';
-          } catch (_) {
-            return '';
-          }
-        })
-        .join('');
-      return text.includes('.ms-overlay');
-    });
-    // If we can find the ModalShell styles, the component is properly bundled
-    expect(typeof hasModalShellStyles).toBe('boolean');
-  });
-});
-
-/**
- * Test 4: Mobile viewport — no horizontal scroll
- * Only runs on mobile-portrait project to avoid viewport mismatch.
- */
 test.describe('AgentFireModal — mobile rendering', () => {
-  test('automation page renders without horizontal scroll on mobile-portrait', async ({ page, browserName }, testInfo) => {
-    // Skip on desktop project; only run on mobile-portrait
-    const isDesktop = testInfo.project.name === 'chromium-desktop';
-    if (isDesktop) {
-      testInfo.skip();
-    }
-
+  test('automation page renders without horizontal scroll at the project viewport', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockSurfaces(page);
     await page.goto('/automation', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
+    await expect(page.getByRole('button', { name: 'Agent kind' })).toBeVisible({ timeout: 20_000 });
 
-    // Verify no horizontal scroll
-    const hasHScroll = await page.evaluate(() => {
-      return document.documentElement.scrollWidth > document.documentElement.clientWidth;
-    });
-    expect(hasHScroll).toBe(false);
-
-    // Page should still render
-    expect(page.url()).toContain('/automation');
+    expect(await horizontalScroll(page)).toBe(false);
+    await expect(page).toHaveURL(/\/automation/);
   });
 
-  test('dashboard page renders without horizontal scroll on mobile-portrait', async ({ page }, testInfo) => {
-    // Skip on desktop project; only run on mobile-portrait
-    const isDesktop = testInfo.project.name === 'chromium-desktop';
-    if (isDesktop) {
-      testInfo.skip();
-    }
-
+  test('dashboard page renders without horizontal scroll at the project viewport', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockSurfaces(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.row1-col-chart').first()).toBeVisible({ timeout: 20_000 });
 
-    const hasHScroll = await page.evaluate(() => {
-      return document.documentElement.scrollWidth > document.documentElement.clientWidth;
-    });
-    expect(hasHScroll).toBe(false);
-
-    expect(page.url()).toContain('/dashboard');
+    expect(await horizontalScroll(page)).toBe(false);
+    await expect(page).toHaveURL(/\/dashboard/);
   });
 });

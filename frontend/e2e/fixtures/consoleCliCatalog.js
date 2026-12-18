@@ -14,8 +14,11 @@
  * through untouched.
  */
 
-const ROWS = [
-  { grammar_kind: 'condition', token_kind: 'metric', token: 'pnl', value_type: 'number', params_schema: null },
+/** Catalog description for the `pnl` metric (asserted verbatim by the hover-description spec). */
+export const PNL_DESCRIPTION = 'Realised plus unrealised P&L of the matched scope, in account currency.';
+
+export const ROWS = [
+  { grammar_kind: 'condition', token_kind: 'metric', token: 'pnl', value_type: 'number', params_schema: null, description: PNL_DESCRIPTION },
   { grammar_kind: 'condition', token_kind: 'scope', token: 'positions.total', params_schema: null },
   { grammar_kind: 'notify', token_kind: 'channel', token: 'telegram', value_type: 'enum', params_schema: { gate: { type: 'boolean', required: false } } },
   { grammar_kind: 'notify', token_kind: 'channel', token: 'log', value_type: 'enum', params_schema: null },
@@ -33,12 +36,16 @@ const ROWS = [
   },
 ];
 
-/** @param {import('@playwright/test').Page} page */
-export async function mockConsoleCliCatalog(page) {
+/**
+ * @param {import('@playwright/test').Page} page
+ * @param {any[]} [extraRows] extra catalog rows appended to ROWS (spec-local tokens)
+ */
+export async function mockConsoleCliCatalog(page, extraRows = []) {
+  const all = [...ROWS, ...extraRows];
   await page.route((url) => new URL(url).pathname === '/api/admin/grammar/tokens', (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const grammar = new URL(route.request().url()).searchParams.get('grammar');
-    const rows = grammar ? ROWS.filter((r) => r.grammar_kind === grammar) : ROWS;
+    const rows = grammar ? all.filter((r) => r.grammar_kind === grammar) : all;
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
   });
 }

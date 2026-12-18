@@ -93,7 +93,6 @@ test.describe('CardHeader — unified card header component', () => {
 
     if (await fullscreenBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
       await fullscreenBtn.click();
-      await page.waitForTimeout(300); // Allow layout to settle
 
       // Verify fullscreen state
       const cardControls = page.locator('.card-controls');

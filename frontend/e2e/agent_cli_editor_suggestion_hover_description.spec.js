@@ -18,11 +18,10 @@
  *   - `.agent-cli-suggest-desc` only renders `{#if _hoverDesc}` — no
  *     empty box for an undescribed token.
  *
- * Uses a real catalog token ('pnl', a condition metric with a non-empty
- * `description` in backend/config/grammars/agent_grammar.yaml) and
- * fetches that description live from `GET /api/admin/grammar/tokens`
- * rather than hardcoding the expected string, per this app's existing
- * convention of never re-deriving facts the backend already owns.
+ * Fully mocked (2026-12-17): the grammar catalog comes from
+ * `fixtures/consoleCliCatalog.js`, whose `pnl` metric row carries a fixed
+ * `PNL_DESCRIPTION`. The spec asserts that catalog string verbatim.
+ * No live dev.ramboq.com call and no `networkidle` wait.
  *
  * Viewport: chromium-desktop only (CLI authoring is not a mobile-first
  * surface — matches every other AgentCliEditor-adjacent spec).
@@ -30,39 +29,55 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockConsoleCliCatalog, PNL_DESCRIPTION } from './fixtures/consoleCliCatalog.js';
 
 test.use({ projects: ['chromium-desktop'] });
 
 const TIMEOUT = 20_000;
 
+/** @param {import('@playwright/test').Page} page */
+async function mockConsolePage(page) {
+  await mockMarketStatus(page);
+  await page.route('**/api/quotes/stream', (route) => route.abort());
+  await page.route((url) => new URL(url).pathname === '/api/admin/execution/mode', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode: 'paper', allowed_modes: ['paper', 'live', 'shadow', 'sim', 'replay'], branch: 'dev' }),
+    });
+  });
+  await page.route((url) => new URL(url).pathname === '/api/agents/', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+  await mockConsoleCliCatalog(page);
+}
+
+/** Opens the Console tab and waits for the mocked catalog to land. */
+async function gotoConsole(page) {
+  const catalogLoaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/admin/grammar/tokens');
+  await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
+  await catalogLoaded;
+  await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: TIMEOUT });
+}
+
 test.describe('AgentCliEditor — suggestion hover/focus shows description (Sprint 11)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockConsolePage(page);
   });
 
-  test('hovering the "pnl" suggestion pill shows its real catalog description; mouseleave clears it', async ({ page }) => {
-    // Fetch the real description straight from the backend — never
-    // hardcode a copy of config that could drift.
-    const tokensResp = await page.request.get('/api/admin/grammar/tokens?grammar=condition');
-    expect(tokensResp.ok()).toBe(true);
-    const tokens = await tokensResp.json();
-    const pnlToken = tokens.find((t) => t.token === 'pnl' && t.token_kind === 'metric');
-    expect(pnlToken).toBeTruthy();
-    expect(pnlToken.description).toBeTruthy();
-
-    await page.goto('/console');
-    await page.waitForLoadState('networkidle');
+  test('hovering the "pnl" suggestion pill shows its catalog description; mouseleave clears it', async ({ page }) => {
+    await gotoConsole(page);
 
     const cliTextarea = page.locator('.agent-cli-textarea');
-    await expect(cliTextarea).toBeVisible({ timeout: TIMEOUT });
     await cliTextarea.click();
     // pressSequentially fires real keydown/keyup per character — the
-    // textarea's own onkeyup={_updateCursor} needs this (a plain .fill()
-    // never moves cursorPos, which would leave the suggester evaluating
-    // at position 0 instead of after "pn").
+    // textarea's own onkeyup={_updateCursor} needs this.
     await cliTextarea.pressSequentially('WHEN pn', { delay: 15 });
 
-    const pnlPill = page.locator('.agent-cli-suggest-pill', { hasText: 'pnl' }).first();
+    const pnlPill = page.locator('[data-testid="agent-cli-dropdown-row"]', { hasText: 'pnl' }).first();
     await expect(pnlPill).toBeVisible({ timeout: TIMEOUT });
 
     // No description shown before hovering anything.
@@ -71,36 +86,32 @@ test.describe('AgentCliEditor — suggestion hover/focus shows description (Spri
     await pnlPill.hover();
     const descEl = page.locator('.agent-cli-suggest-desc');
     await expect(descEl).toBeVisible({ timeout: TIMEOUT });
-    await expect(descEl).toHaveText(pnlToken.description);
+    await expect(descEl).toHaveText(PNL_DESCRIPTION);
 
     // mouseleave (moving to the textarea, away from the pill) clears it.
     await cliTextarea.hover();
     await expect(page.locator('.agent-cli-suggest-desc')).toHaveCount(0);
   });
 
-  test('keyboard focus on the suggestion pill shows the description; blur clears it', async ({ page }) => {
-    const tokensResp = await page.request.get('/api/admin/grammar/tokens?grammar=condition');
-    const tokens = await tokensResp.json();
-    const pnlToken = tokens.find((t) => t.token === 'pnl' && t.token_kind === 'metric');
-
-    await page.goto('/console');
-    await page.waitForLoadState('networkidle');
+  test('arrow-key navigation shows the active suggestion description; textarea blur clears it', async ({ page }) => {
+    await gotoConsole(page);
 
     const cliTextarea = page.locator('.agent-cli-textarea');
-    await expect(cliTextarea).toBeVisible({ timeout: TIMEOUT });
     await cliTextarea.click();
     await cliTextarea.pressSequentially('WHEN pn', { delay: 15 });
 
-    const pnlPill = page.locator('.agent-cli-suggest-pill', { hasText: 'pnl' }).first();
+    const pnlPill = page.locator('[data-testid="agent-cli-dropdown-row"]', { hasText: 'pnl' }).first();
     await expect(pnlPill).toBeVisible({ timeout: TIMEOUT });
+    await expect(page.locator('.agent-cli-suggest-desc')).toHaveCount(0);
 
-    await pnlPill.focus();
+    // ArrowDown makes the first row active (keyboard path, no pointer involved).
+    await cliTextarea.press('ArrowDown');
     const descEl = page.locator('.agent-cli-suggest-desc');
     await expect(descEl).toBeVisible({ timeout: TIMEOUT });
-    await expect(descEl).toHaveText(pnlToken.description);
+    await expect(descEl).toHaveText(PNL_DESCRIPTION);
 
-    // Blur by moving focus back to the textarea.
-    await cliTextarea.focus();
+    // Blurring the textarea closes the dropdown and clears the description.
+    await cliTextarea.blur();
     await expect(page.locator('.agent-cli-suggest-desc')).toHaveCount(0);
   });
 });

@@ -41,8 +41,8 @@
       "rgba": 5
     },
     "../DefaultSizeButton.svelte": {
-      "rgba": 5,
-      "hex": 1
+      "hex": 1,
+      "rgba": 5
     },
     "../EmptyState.svelte": {
       "hex": 6,
@@ -57,12 +57,12 @@
       "zIndex": 2
     },
     "../GridDownloadButton.svelte": {
-      "rgba": 2,
-      "hex": 1
+      "hex": 1,
+      "rgba": 2
     },
     "../GridSearchButton.svelte": {
-      "rgba": 5,
-      "hex": 1
+      "hex": 1,
+      "rgba": 5
     },
     "../ImpersonationBanner.svelte": {
       "hex": 4,
@@ -93,8 +93,8 @@
       "rgba": 4
     },
     "../NavBreakdown.svelte": {
-      "rgba": 12,
-      "hex": 2
+      "hex": 2,
+      "rgba": 12
     },
     "../NavCard.svelte": {
       "hex": 13,
@@ -108,9 +108,9 @@
       "rgba": 1
     },
     "../NavTab.svelte": {
+      "hex": 2,
       "rgba": 11,
-      "zIndex": 1,
-      "hex": 2
+      "zIndex": 1
     },
     "../NavigationIndicator.svelte": {
       "hex": 4,
@@ -165,8 +165,8 @@
       "rgba": 7
     },
     "../ShortcutCheatsheet.svelte": {
-      "rgba": 2,
-      "hex": 1
+      "hex": 1,
+      "rgba": 2
     },
     "../SymbolContextMenu.svelte": {
       "rgba": 1

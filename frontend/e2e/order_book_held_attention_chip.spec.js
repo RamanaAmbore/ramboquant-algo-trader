@@ -31,6 +31,7 @@
  *   cd frontend && npx playwright test \
  *     e2e/order_book_held_attention_chip.spec.js --project=chromium-desktop
  */
+import { loginAsAdmin } from './fixtures/auth.js';
 import { test, expect } from '@playwright/test';
 
 const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
@@ -38,31 +39,7 @@ const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 let _cachedAuth = null;
 
 async function authOnce(page) {
-  if (!_cachedAuth) {
-    const envToken = process.env.PLAYWRIGHT_AUTH_TOKEN;
-    let tok = envToken || null;
-    if (!tok) {
-      for (const delay of [0, 20000, 65000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: _AUTH_USER, password: _AUTH_PASS },
-        });
-        if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-        if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login ${resp.status()}`);
-      }
-    }
-    if (!tok) throw new Error('authOnce: login rate-limited');
-    _cachedAuth = { token: tok, user_id: _AUTH_USER };
-  }
-  const { token, user_id } = _cachedAuth;
-  await page.goto('/');
-  await page.evaluate(({ tok, usr }) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: usr, username: usr, role: 'admin', display_name: usr,
-    }));
-  }, { tok: token, usr: user_id });
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
+  await loginAsAdmin(page);
 }
 
 // Fixed "now" = 2026-09-30 10:00 IST = 2026-09-30T04:30:00Z — keeps every
@@ -140,7 +117,7 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
     await page.goto('/orders');
     await page.waitForLoadState('domcontentloaded');
     await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
-    await page.waitForTimeout(600);
+    await expect(page.locator('.ob-status-bar .ob-sc')).toHaveCount(5);
 
     const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Pending\/Attn$/ }) });
     await expect(heldChip).toHaveCount(1);
@@ -168,7 +145,7 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
     await page.goto('/orders');
     await page.waitForLoadState('domcontentloaded');
     await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
-    await page.waitForTimeout(600);
+    await expect(page.locator('.ob-status-bar .ob-sc')).toHaveCount(5);
 
     const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Pending\/Attn$/ }) });
     await heldChip.click();
@@ -187,7 +164,7 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
     await page.goto('/orders');
     await page.waitForLoadState('domcontentloaded');
     await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
-    await page.waitForTimeout(600);
+    await expect(page.locator('.ob-status-bar .ob-sc')).toHaveCount(5);
 
     const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Pending\/Attn$/ }) });
     await heldChip.click();

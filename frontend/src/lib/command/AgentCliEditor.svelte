@@ -697,11 +697,15 @@
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       _activeIndex = Math.min(_activeIndex + 1, list.length - 1);
+      // Keyboard users never focus a row (the textarea's blur unmounts the
+      // dropdown), so the arrow-active row is what drives the description.
+      _hoverLabel = list[_activeIndex] ?? null;
       return;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       _activeIndex = Math.max(_activeIndex - 1, 0);
+      _hoverLabel = list[_activeIndex] ?? null;
       return;
     }
     // Tab auto-selects the top (best-match) suggestion when nothing has
