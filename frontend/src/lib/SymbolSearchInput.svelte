@@ -405,7 +405,7 @@
      transient hover above. */
   .ssi-row-active {
     background: var(--algo-amber-12);
-    border-left-color: rgba(251, 191, 36, 0.65);
+    border-left-color: var(--algo-amber-65);
   }
   .ssi-row-active::before {
     content: '✓';

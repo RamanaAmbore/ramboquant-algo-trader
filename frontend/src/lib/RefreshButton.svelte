@@ -595,7 +595,7 @@
     color: #fcd34d;
   }
   .rf-mkt-mcx:focus-visible {
-    outline: 2px solid rgba(251, 191, 36, 0.65);
+    outline: 2px solid var(--algo-amber-65);
     outline-offset: 1px;
   }
   /* Market closed — sky, unified with the broker-idle colour (2026-10-24

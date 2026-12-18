@@ -3026,7 +3026,7 @@
   }
   .payoff-reset:hover {
     background: var(--algo-amber-20);
-    border-color: rgba(251,191,36,0.65);
+    border-color: var(--algo-amber-65);
   }
 
   @keyframes pulse-opacity {
@@ -3097,7 +3097,7 @@
   }
   .payoff-dte-reset:hover {
     background: var(--algo-amber-20);
-    border-color: rgba(251,191,36,0.65);
+    border-color: var(--algo-amber-65);
   }
   .payoff-dte-mode {
     margin-left: auto;

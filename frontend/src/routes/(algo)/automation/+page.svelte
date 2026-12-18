@@ -1998,7 +1998,7 @@
     font-size: var(--fs-sm);
     color: var(--algo-amber, var(--algo-amber));
     background: var(--algo-amber-18, var(--algo-amber-18));
-    border: 1px solid rgba(251,191,36,0.4);
+    border: 1px solid var(--algo-amber-40);
     border-radius: 4px;
     padding: 0.4rem 0.6rem;
     margin: 0;
@@ -2057,7 +2057,7 @@
   .aw-export-copy-btn {
     background: var(--c-action-14);
     color: var(--c-action);
-    border: 1px solid rgba(251,191,36,0.4);
+    border: 1px solid var(--algo-amber-40);
   }
   .aw-export-close-btn {
     background: transparent;

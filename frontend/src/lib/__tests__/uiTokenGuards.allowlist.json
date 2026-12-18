@@ -166,7 +166,7 @@
     },
     "../OptionsPayoff.svelte": {
       "hex": 28,
-      "rgba": 16,
+      "rgba": 14,
       "zIndex": 9,
       "borderRadius": 10,
       "boxShadow": 1,
@@ -221,13 +221,13 @@
     },
     "../PriceChart.svelte": {
       "hex": 2,
-      "rgba": 6,
+      "rgba": 5,
       "borderRadius": 4,
       "fontFamily": 7
     },
     "../RefreshButton.svelte": {
       "hex": 2,
-      "rgba": 18,
+      "rgba": 17,
       "borderRadius": 4,
       "boxShadow": 8
     },
@@ -270,7 +270,7 @@
     },
     "../SymbolSearchInput.svelte": {
       "hex": 1,
-      "rgba": 2,
+      "rgba": 1,
       "borderRadius": 2,
       "boxShadow": 1,
       "fontFamily": 2
@@ -365,7 +365,7 @@
     },
     "../order/OrderTicket.svelte": {
       "hex": 13,
-      "rgba": 35,
+      "rgba": 33,
       "zIndex": 1,
       "borderRadius": 23,
       "boxShadow": 5,
@@ -391,7 +391,7 @@
     },
     "routes/(algo)/+layout.svelte": {
       "hex": 19,
-      "rgba": 51,
+      "rgba": 43,
       "borderRadius": 12,
       "boxShadow": 8,
       "fontSize": 1
@@ -423,7 +423,7 @@
     },
     "routes/(algo)/admin/derivatives/+page.svelte": {
       "hex": 8,
-      "rgba": 41,
+      "rgba": 39,
       "zIndex": 3,
       "borderRadius": 17,
       "boxShadow": 21,
@@ -431,7 +431,7 @@
     },
     "routes/(algo)/admin/derivatives/CandidateLegRow.svelte": {
       "hex": 7,
-      "rgba": 44,
+      "rgba": 41,
       "zIndex": 1,
       "borderRadius": 8,
       "boxShadow": 17,
@@ -447,12 +447,12 @@
     },
     "routes/(algo)/admin/history/+page.svelte": {
       "hex": 3,
-      "rgba": 13,
+      "rgba": 11,
       "borderRadius": 5
     },
     "routes/(algo)/admin/mcp/+page.svelte": {
       "hex": 5,
-      "rgba": 52,
+      "rgba": 50,
       "fontFamily": 1
     },
     "routes/(algo)/admin/metrics/+page.svelte": {
@@ -478,12 +478,12 @@
       "borderRadius": 4
     },
     "routes/(algo)/admin/statements/+page.svelte": {
-      "rgba": 12,
+      "rgba": 10,
       "borderRadius": 3
     },
     "routes/(algo)/automation/+page.svelte": {
       "hex": 13,
-      "rgba": 23,
+      "rgba": 21,
       "borderRadius": 17,
       "fontFamily": 1
     },
@@ -507,7 +507,7 @@
     },
     "routes/(algo)/showcase/+page.svelte": {
       "hex": 15,
-      "rgba": 14,
+      "rgba": 13,
       "zIndex": 1,
       "borderRadius": 4,
       "boxShadow": 2,

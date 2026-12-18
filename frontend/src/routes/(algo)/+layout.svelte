@@ -2023,7 +2023,7 @@
     letter-spacing: 0.18em;
     /* Faint amber — reads as a quiet section stamp against the navbar,
        not a label competing with the brand. */
-    color: rgba(251,191,36,0.4);
+    color: var(--algo-amber-40);
     text-transform: uppercase;
     line-height: 1;
     /* Container padding is 0.5rem (8px); -3px leaves a 5px gap between
@@ -2176,7 +2176,7 @@
   }
   .algo-pub-link:hover {
     background: var(--algo-amber-20);
-    border-color: rgba(251,191,36,0.5);
+    border-color: var(--algo-amber-50);
     color: var(--c-action);
   }
 
@@ -2896,7 +2896,7 @@
     border-color: rgba(251,191,36,0.25);
   }
   :global(.algo-content select.field-input:hover) {
-    border-color: rgba(251,191,36,0.5);
+    border-color: var(--algo-amber-50);
   }
   :global(.algo-content select.field-input option),
   :global(.algo-content select option) {
@@ -2943,7 +2943,7 @@
   }
   :global(.algo-content .btn-secondary:hover:not(:disabled)) {
     background: var(--algo-amber-10);
-    border-color: rgba(251,191,36,0.5);
+    border-color: var(--algo-amber-50);
     color: var(--c-action);
   }
   :global(.algo-content .btn-tertiary) { color: var(--algo-slate); }
@@ -3121,7 +3121,7 @@
   .broker-chip-partial {
     color: var(--c-action);
     background: var(--algo-amber-12);
-    border: 1px solid rgba(251, 191, 36, 0.5);
+    border: 1px solid var(--algo-amber-50);
   }
   /* Ticker idle (2026-10-24) — market calendar confirms closed, so the
      KiteTicker WebSocket was never attempted today, by design. Distinct
@@ -3291,7 +3291,7 @@
   .persist-chip-soft {
     color: var(--c-action);
     background: var(--algo-amber-12);
-    border: 1px solid rgba(251, 191, 36, 0.5);
+    border: 1px solid var(--algo-amber-50);
   }
   .persist-chip-hard {
     color: var(--c-short);
@@ -3331,12 +3331,12 @@
     opacity: 0.82;
   }
   :global(.algo-status-card[data-status="running"]) {
-    border-color: rgba(251,191,36,0.65);
+    border-color: var(--algo-amber-65);
     border-left-color: var(--c-action);
     box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px var(--algo-amber-18);
   }
   :global(.algo-status-card[data-status="cooldown"]) {
-    border-color: rgba(251,191,36,0.4);
+    border-color: var(--algo-amber-40);
     border-left-color: rgba(251,191,36,0.75);
   }
   :global(.algo-status-card[data-status="error"]) {

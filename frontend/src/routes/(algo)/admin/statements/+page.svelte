@@ -331,7 +331,7 @@
   }
   .ms-pill:hover { background: rgba(34, 211, 238, 0.10); }
   .ms-pill.active { border-color: var(--algo-cyan-65); color: var(--algo-cyan-text); }
-  .ms-pill.ms-pill-pending.active { border-color: rgba(251, 191, 36, 0.65); color: var(--c-action); }
+  .ms-pill.ms-pill-pending.active { border-color: var(--algo-amber-65); color: var(--c-action); }
   .ms-pill.ms-pill-failed.active  { border-color: rgba(248, 113, 113, 0.65); color: var(--algo-red-text-bright); }
   .ms-pill.ms-pill-sent.active    { border-color: rgba( 74, 222, 128, 0.65); color: var(--c-long); }
   .ms-pill-n {
@@ -401,6 +401,6 @@
   }
   .ms-pill-status.ms-pill-pending {
     background: var(--algo-amber-15); color: var(--c-action);
-    border: 1px solid rgba(251, 191, 36, 0.4);
+    border: 1px solid var(--algo-amber-40);
   }
 </style>

@@ -723,7 +723,7 @@
   }
   .chart-reset:hover {
     background: var(--algo-amber-20);
-    border-color: rgba(251,191,36,0.65);
+    border-color: var(--algo-amber-65);
   }
   /* Wheel-zoom + drag-pan affordances. The crosshair cursor signals
      "interactive" before the user notices the wheel works. */

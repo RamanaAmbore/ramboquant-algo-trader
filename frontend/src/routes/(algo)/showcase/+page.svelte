@@ -662,7 +662,7 @@
     width: 100%;
     padding: 0.55rem 1.1rem;
     background: var(--algo-amber-20);
-    border: 1px solid rgba(251, 191, 36, 0.65);
+    border: 1px solid var(--algo-amber-65);
     border-radius: 5px;
     color: var(--c-action);
     font-size: var(--fs-xl);

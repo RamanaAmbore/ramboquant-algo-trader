@@ -4506,7 +4506,7 @@
      the green/red side variants for demo. */
   .ot-submit.ot-submit-demo {
     background: var(--algo-amber-20);
-    border: 1px solid rgba(251, 191, 36, 0.65);
+    border: 1px solid var(--algo-amber-65);
     color: var(--c-action);
   }
   .ot-submit.ot-submit-demo:hover {
@@ -4630,7 +4630,7 @@
   }
   .ot-demo-btn-primary {
     background: var(--algo-amber-20);
-    border: 1px solid rgba(251, 191, 36, 0.65);
+    border: 1px solid var(--algo-amber-65);
     color: var(--c-action);
   }
   .ot-demo-btn-primary:hover {

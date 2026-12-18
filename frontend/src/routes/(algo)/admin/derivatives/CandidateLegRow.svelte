@@ -1416,7 +1416,7 @@
   .cand-row.expiry-band-close {
     background-color: var(--algo-amber-bg-soft);
     --row-bg: var(--algo-amber-bg-soft);
-    box-shadow: inset 2px 0 0 rgba(251, 191, 36, 0.65);
+    box-shadow: inset 2px 0 0 var(--algo-amber-65);
   }
   .cand-row.expiry-band-netted {
     /* No background-color: let row-tint-odd alternating stripe show through. */
@@ -1459,7 +1459,7 @@
   .cand-row.expiry-band-close.cand-row-short {
     background-color: var(--algo-amber-bg-soft);
     --row-bg: var(--algo-amber-bg-soft);
-    box-shadow: inset 2px 0 0 rgba(251, 191, 36, 0.65);
+    box-shadow: inset 2px 0 0 var(--algo-amber-65);
   }
   .cand-row.expiry-band-netted.cand-row-long,
   .cand-row.expiry-band-netted.cand-row-short {
@@ -1492,7 +1492,7 @@
   }
   .cand-row.cand-row-commodity-close {
     background-color: transparent;
-    box-shadow: inset 2px 0 0 rgba(251, 191, 36, 0.50);
+    box-shadow: inset 2px 0 0 var(--algo-amber-50);
   }
 
   /* ── Expiry band section header ───────────────────────────────────── */

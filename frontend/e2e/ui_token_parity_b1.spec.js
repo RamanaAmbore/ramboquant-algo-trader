@@ -93,6 +93,7 @@ const TOKEN_VALUES = {
   '--navy-ink': 'rgb(12, 24, 48)',
   '--algo-amber-40': 'rgba(251, 191, 36, 0.4)',
   '--algo-amber-50': 'rgba(251, 191, 36, 0.5)',
+  '--algo-amber-65': 'rgba(251, 191, 36, 0.65)',
   '--algo-red-40': 'rgba(248, 113, 113, 0.4)',
   '--c-white': 'rgb(255, 255, 255)',
   '--algo-green-bg': 'rgba(74, 222, 128, 0.1)',

@@ -8894,7 +8894,7 @@
     flex-shrink: 0;
     color: var(--c-action);
     background: var(--algo-amber-12);
-    border: 1px solid rgba(251, 191, 36, 0.4);
+    border: 1px solid var(--algo-amber-40);
     cursor: default;
   }
 
@@ -10746,7 +10746,7 @@
 
   /* 1. Outer border — matches .canonical-modal-panel border exactly. */
   :global(.opt-payoff.fs-card-on) {
-    border: 1px solid rgba(251, 191, 36, 0.40) !important;
+    border: 1px solid var(--algo-amber-40) !important;
   }
 
   /* 2. Header accent — scoped to payoff fullscreen only.

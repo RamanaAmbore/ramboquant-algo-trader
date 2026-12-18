@@ -1383,7 +1383,7 @@
   .thr-thesis { margin-bottom: 1rem; }
   .thr-thesis-body {
     background: rgba(251, 191, 36, 0.05);
-    border-left: 2px solid rgba(251, 191, 36, 0.4);
+    border-left: 2px solid var(--algo-amber-40);
     padding: 0.6rem 0.7rem;
     color: var(--algo-slate);
     font-size: var(--fs-lg);
@@ -1619,7 +1619,7 @@
   }
   .audit-status-ok     { background: rgba(34, 197, 94, 0.15);  border-color: rgba(34, 197, 94, 0.4);  color: var(--c-long); }
   .audit-status-denied { background: var(--algo-red-15); border-color: rgba(248, 113, 113, 0.4); color: var(--c-short); }
-  .audit-status-error  { background: var(--algo-amber-15); border-color: rgba(251, 191, 36, 0.4); color: var(--c-action); }
+  .audit-status-error  { background: var(--algo-amber-15); border-color: var(--algo-amber-40); color: var(--c-action); }
   .audit-args, .audit-rid {
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);

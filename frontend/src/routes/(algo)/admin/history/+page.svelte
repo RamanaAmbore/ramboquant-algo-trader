@@ -975,10 +975,10 @@
   }
   .hist-pill.st-ok      { background: var(--algo-green-15);  border-color: var(--algo-green-text-dim);  color: var(--c-long); }
   .hist-pill.st-err     { background: var(--algo-red-15); border-color: var(--algo-red-text-dim); color: var(--algo-red-text-bright); }
-  .hist-pill.st-warn    { background: var(--algo-amber-15);  border-color: rgba(251,191,36,0.5);  color: var(--c-action); }
+  .hist-pill.st-warn    { background: var(--algo-amber-15);  border-color: var(--algo-amber-50);  color: var(--c-action); }
   .hist-pill.st-pending { background: rgba(34, 211, 238, 0.13);  border-color: rgba(34,211,238,0.45); color: var(--algo-cyan-text); }
   .hist-pill-info       { background: rgba(34, 211, 238, 0.13);  border-color: rgba(34,211,238,0.45); color: var(--algo-cyan-text); }
-  .hist-pill-warn       { background: var(--algo-amber-12);  border-color: rgba(251,191,36,0.4);  color: var(--c-action); }
+  .hist-pill-warn       { background: var(--algo-amber-12);  border-color: var(--algo-amber-40);  color: var(--c-action); }
 
   /* Chrome delegated to .algo-grid-chrome class on each element. */
   .hist-table-wrap {
