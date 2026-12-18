@@ -131,21 +131,15 @@ async function _mockCommonEndpoints(page, state) {
   // COMPLETE", so pin the cadence to 5000 ms by rewriting ONLY that row of
   // the real settings response. Every other setting passes through
   // untouched. The layout re-arms its interval once this response lands.
-  await page.route('**/api/admin/settings**', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const resp = await route.fetch();
-    const json = await resp.json();
-    const isWrapped = !Array.isArray(json);
-    const rows = isWrapped ? (json.settings || []) : json;
-    const patched = rows.map((r) => (r?.key === 'polling.slow_ms'
-      ? { ...r, value: 5000, default_value: 5000 }
-      : r));
-    if (!patched.some((r) => r?.key === 'polling.slow_ms')) {
-      patched.push({ key: 'polling.slow_ms', value: 5000, default_value: 5000 });
-    }
-    const body = isWrapped ? { ...json, settings: patched } : patched;
+  // Fixture settings: only the cadence row matters here, so the response is a
+  // fixed one-row list instead of a fetch of the live settings book.
+  await page.route('**/api/admin/settings**', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
     state.settingsServed = true;
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([{ key: 'polling.slow_ms', value: 5000, default_value: 5000 }]),
+    });
   });
 
   await page.route('**/api/instruments**', (route) => {

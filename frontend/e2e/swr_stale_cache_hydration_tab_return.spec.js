@@ -329,7 +329,7 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     await expect(page.locator('.payoff-svg').first()).toBeVisible();
   });
 
-  test('Derivatives: a BRAND-NEW tab (empty sessionStorage) restores the expired shared-tier snapshot — _readCacheEntry localStorage branch', async ({ page, context }) => {
+  test('Derivatives: a BRAND-NEW tab (no sessionStorage snapshot) restores the expired shared-tier snapshot — _readCacheEntry localStorage branch', async ({ page, context }) => {
     await primeDerivatives(page);
     await ageCacheEntries(page, [OPTIONS_STATE_KEY, ...BOOK_KEYS], 30 * 60 * 1000);
 
@@ -338,8 +338,12 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     // localStorage tier via `cachedRead(..., { allowStale: true })`.
     const tab2 = await context.newPage();
     // Route mocks are per page, not per context: the fresh tab needs its own.
+    // It is authenticated the same way as the first tab (token in its own
+    // sessionStorage, the one the app reads on boot); the derivatives snapshot
+    // tier is what must be empty, and it is.
     await mockPulseEnv(tab2, { marketOpen: true });
     await mockDerivativesApi(tab2);
+    await loginAsAdmin(tab2);
     const hs = holdRoute(tab2, STRATEGY_ROUTE);
     await hs.arm();
     await tab2.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
