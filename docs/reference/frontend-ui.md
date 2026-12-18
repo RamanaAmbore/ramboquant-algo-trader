@@ -487,6 +487,19 @@ EmptyState, InfoHint chip, Pill, Switch and Notice have `.card-theme-cream` path
 - Pure logic lives in `lib/utils/uiPrimitives.js` (Vitest: `uiPrimitives.test.js`). Browser coverage: the unlinked
   `/ui-primitives` route + `e2e/ui_primitives.spec.js`.
 
+**Phase B1 adoption (lib/**, 2026-12-17).** Raw colour literals in `lib/**/*.svelte` style blocks and markup
+style/SVG-paint attributes now use the tokens above wherever the token value is byte-identical (script/JS strings,
+canvas, near-match alphas and the cream theme's own literals were left alone on purpose). Added `--algo-amber-40/-50`,
+`--algo-red-40`, `--c-white` (each repeated >= 10x), `--z-tour` (110) and `--z-confirm` (400); z-index literals in
+PositionStrip/DefaultSizeButton/banners/SymbolPanel/ChartWorkspace/TourModal/ConfirmModal/PnlAnalysis map to `--z-*`.
+Identical `--font-numeric` stacks use the token; numeric roots gained `tabular-nums`; under `(hover: none) and
+(pointer: coarse)` `.algo-icon-btn` and `.canonical-modal-header > button` get a >= 44px `::after` hit area; page-chrome
+lib components use the 640px cut. Bespoke popovers (BrokerHealthBadge, RefreshButton, PositionStrip breakdown,
+NavCombobox, ChartWorkspace overlay panel) are anchored, not centred, and ShortcutCheatsheet/NavCardBreakdown/ConfirmModal
+use a different backdrop alpha/width than `--overlay-backdrop`/`--modal-w-sm`, so they stay bespoke rather than change
+look. Parity is proven by `e2e/ui_token_parity_b1`, `ui_z_index_parity_b1`, `ui_typography_parity_b1`,
+`ui_phone_chrome_tap_b1`, `ui_icon_adoption_b1` plus before/after computed-style snapshots.
+
 **Classes.** `.tabular`, `.pos`, `.neg`, `.spin`; `.algo-btn` with tone modifiers `-primary -action -amber -danger -buy -sky -ghost`
 (built on `--btn-*`; Tailwind safelists `algo-btn*` because tones are often composed dynamically). Keyframes `rbq-spin`,
 `rbq-pulse`, `rbq-fade`, `rbq-flash` live once in app.css. PnlAnalysis's private button is now `.pa-btn`.
