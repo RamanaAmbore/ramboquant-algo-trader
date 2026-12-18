@@ -429,6 +429,10 @@ class KiteBroker(Broker):
             raise _kite_exc(e) from e
 
     def place_order(self, *, intent: str | None = None, **kwargs: Any) -> str:
+        # `lot_size` is an advisory kwarg for contract-denominated adapters
+        # (Groww's 50-lot ceiling); Kite's wire unit is already lots and
+        # KiteConnect.place_order() rejects unknown kwargs, so drop it here.
+        kwargs.pop("lot_size", None)
         _truncate_tag(kwargs)
         # M3 — LIMIT/SL price validation + absurd-qty ceiling before SDK call.
         # Both checks are pure logic extracted to module-level helpers to keep

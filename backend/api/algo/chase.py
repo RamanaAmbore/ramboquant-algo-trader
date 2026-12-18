@@ -1155,6 +1155,7 @@ def _place_order(account: str, symbol: str, transaction_type: str,
         price=price,
         validity=cfg.validity,
         intent=cfg.intent,
+        lot_size=lot_size,
     )
     return str(order_id)
 

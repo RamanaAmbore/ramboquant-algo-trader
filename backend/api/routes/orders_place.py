@@ -802,6 +802,7 @@ async def _opp_arm_tp_live_place(
             validity="DAY",
             tag=f"rb-tp-{parent_row_id}",
             intent="close",
+            lot_size=int(_ls or 0),
         )
         async with _async_session2() as _s2:
             tp_upd = (await _s2.execute(
@@ -1846,6 +1847,7 @@ async def _ticket_place_or_chase_live(
             trigger_price=data.trigger_price,
             validity="DAY",
             tag=f"rq-{live_algo_id}" if live_algo_id else "ramboq-ticket",
+            lot_size=int(ls_for_translate or 0),
         )
     return order_id, chase_eligible
 

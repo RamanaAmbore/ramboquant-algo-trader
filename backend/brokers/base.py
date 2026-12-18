@@ -401,6 +401,11 @@ class Broker(ABC):
         may exceed the ceiling that guards against typo-driven new opens.
         The kwarg is consumed by the adapter and never forwarded to the
         broker SDK.
+
+        `lot_size` (optional kwarg, contracts per lot) is advisory: callers
+        that know it pass it so a contract-denominated adapter (Groww) can
+        apply the 50-lot commodity ceiling in LOTS; adapters whose wire unit
+        is already lots (Kite, Dhan) ignore it and never forward it.
         """
 
     @abstractmethod
