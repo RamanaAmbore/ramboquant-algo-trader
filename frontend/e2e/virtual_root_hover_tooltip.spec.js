@@ -121,7 +121,7 @@ async function signIn(page) {
 
 test.describe('Pulse virtual-root symbol cells', () => {
   test.setTimeout(60_000);
-  // `waitUntil: 'networkidle'` reliably hits the 60s timeout on /pulse —
+  // Waiting for network-idle reliably hits the 60s timeout on /pulse —
   // the page opens a persistent SSE connection (/api/quotes/stream) plus
   // ongoing poll cycles, so the network never genuinely goes idle (2026-12-03
   // fix, found while verifying an unrelated change to this same file). Each

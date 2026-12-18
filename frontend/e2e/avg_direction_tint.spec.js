@@ -159,7 +159,7 @@ async function mockPerfPageData(page) {
 test('PerformancePage: long position Avg cell has cell-pos class', async ({ page }) => {
   await signIn(page);
   await mockPerfPageData(page);
-  await page.goto('/performance', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-ramboq .ag-cell, .ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   const hasPos = await page.evaluate(() => {
@@ -179,7 +179,7 @@ test('PerformancePage: long position Avg cell has cell-pos class', async ({ page
 test('PerformancePage: short position Avg cell has cell-neg class', async ({ page }) => {
   await signIn(page);
   await mockPerfPageData(page);
-  await page.goto('/performance', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-ramboq .ag-cell, .ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   const hasNeg = await page.evaluate(() => {
@@ -199,7 +199,7 @@ test('PerformancePage: short position Avg cell has cell-neg class', async ({ pag
 test('PerformancePage: long holding Avg cell has cell-pos class', async ({ page }) => {
   await signIn(page);
   await mockPerfPageData(page);
-  await page.goto('/performance', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-ramboq .ag-cell, .ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   const hasPos = await page.evaluate(() => {
@@ -219,7 +219,7 @@ test('PerformancePage: long holding Avg cell has cell-pos class', async ({ page 
 test('PerformancePage: LTP cell does NOT get cell-pos/neg from qty', async ({ page }) => {
   await signIn(page);
   await mockPerfPageData(page);
-  await page.goto('/performance', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-ramboq .ag-cell, .ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   // LTP column must not carry cell-pos/cell-neg from quantity — those classes

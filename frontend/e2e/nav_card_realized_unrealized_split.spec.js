@@ -54,6 +54,17 @@ import { test, expect } from '@playwright/test';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
+/** Open /performance and wait for the NavCard's book fetches (instead of `networkidle`, which
+ *  SSE/polling never reaches): positions and holdings both answered. */
+async function gotoPerformance(page, url = `${BASE}/performance`) {
+  const answered = Promise.all([
+    page.waitForResponse(/\/api\/positions\//),
+    page.waitForResponse(/\/api\/holdings\//),
+  ]);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await answered;
+}
+
 // 2026-12-01 fix — Unrealized moved from this page's own page-local
 // `rawPositions`/`rawHoldings` fetch into the SHARED, SWR-cached
 // `portfolioAggregates.unrealizedTotal` (`$lib/data/portfolioStore.svelte.js`,
@@ -142,7 +153,7 @@ test('FIRM NAV shows Realized + Unrealized, each from its own source, summing to
   await page.route('**/api/admin/history/pnl-by-account-month**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(HIST_FIXTURE_UNFILTERED) }));
 
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   // 2026-11-30 (operator: "you can show realized and unrealized in the
   // same row... realized first and then unrealized next") — ONE
@@ -181,7 +192,8 @@ test('positionUnrealizedOnly fallback rule is actually exercised, not bypassed �
   await page.route('**/api/admin/history/pnl-by-account-month**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(HIST_FIXTURE_UNFILTERED) }));
 
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
+  await expect(navCum(page)).toBeVisible({ timeout: 15_000 });
   const unrealizedText = await navCum(page).textContent();
 
   // Direct, SSOT re-derivation via the real shared helper (not a second
@@ -246,7 +258,7 @@ test('sub-line + Realized/Unrealized share one row when the panel is wide, stack
   //    `max-width: 28rem` (448px); figures this size fit on one row
   //    at this width. ────────────────────────────────────────────
   await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
   const cumWide = navCum(page);
   await expect(cumWide).toBeVisible({ timeout: 15_000 });
   const subWide = page.locator('.nav-panel-firm .nav-sub');
@@ -275,7 +287,7 @@ test('sub-line + Realized/Unrealized share one row when the panel is wide, stack
   //    to the original stacked layout; the row must never truncate or
   //    overlap. ───────────────────────────────────────────────────
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.reload({ waitUntil: 'networkidle' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
   const cumNarrow = navCum(page);
   await expect(cumNarrow).toBeVisible({ timeout: 15_000 });
   const subNarrow = page.locator('.nav-panel-firm .nav-sub');
@@ -298,7 +310,7 @@ test('falls back to the single "Portfolio Gain" line (not "Cumulative") when gra
       body: JSON.stringify({ cells: [], segment_cells: [], segment_net_cells: [] }),
     }));
 
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   const cum = navCum(page);
   await expect(cum.first()).toBeVisible({ timeout: 15_000 });

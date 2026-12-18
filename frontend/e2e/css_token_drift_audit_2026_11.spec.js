@@ -206,12 +206,13 @@ test.describe('Static — Issue 3: --grid-cell-divider aliases --sep-color', () 
 
 test.describe('Live — computed color at both ends of the alias chain', () => {
   test(':root custom properties resolve to the pre-refactor literal values (public /performance page)', async ({ page }) => {
-    // networkidle, not domcontentloaded — in dev mode Vite injects app.css
+    // Wait for the custom property itself (no network-idle wait) — in dev mode Vite injects app.css
     // as a JS-module style tag slightly after DOMContentLoaded fires;
     // reading getPropertyValue too early returns '' for every custom
     // property, not just the ones this fix touched (confirmed against
     // --algo-amber-bg, a long-pre-existing token, before picking this fix).
-    await page.goto('/performance', { waitUntil: 'networkidle', timeout: 60_000 });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--sep-color').trim() !== '');
     const vars = await page.evaluate(() => {
       const cs = getComputedStyle(document.documentElement);
       return {

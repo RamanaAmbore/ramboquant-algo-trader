@@ -51,7 +51,7 @@ test('NavCard "as of" renders dual-timezone format, not raw ISO', async ({ page 
     })
   );
 
-  await page.goto('/performance', { waitUntil: 'networkidle' });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded' });
 
   const asOfEl = page.locator('.nav-as-of');
   await expect(asOfEl).toBeVisible({ timeout: 15_000 });

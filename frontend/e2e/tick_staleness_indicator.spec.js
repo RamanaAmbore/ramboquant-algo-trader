@@ -119,7 +119,7 @@ test.describe('tick staleness indicator', () => {
 
     // 6. Navigate to /pulse (mounts RefreshButton + the layout's
     //    window.__stores exposure).
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle', timeout: 30_000 }).catch(() => {});
+    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
 
     // 7. Wait for the dev/localhost-gated window.__stores exposure
     //    (layout onMount) to land, then monkey-patch toast.warning with
