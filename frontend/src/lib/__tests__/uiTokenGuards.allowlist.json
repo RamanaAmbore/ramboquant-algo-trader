@@ -28,8 +28,8 @@
       "rgba": 1
     },
     "../ChartModal.svelte": {
-      "hex": 1,
-      "rgba": 1,
+      "hex": 2,
+      "rgba": 3,
       "zIndex": 1
     },
     "../ChartWorkspace.svelte": {
@@ -41,7 +41,8 @@
       "rgba": 5
     },
     "../DefaultSizeButton.svelte": {
-      "rgba": 5
+      "rgba": 5,
+      "hex": 1
     },
     "../EmptyState.svelte": {
       "hex": 6,
@@ -51,15 +52,17 @@
       "hex": 1
     },
     "../FullscreenButton.svelte": {
-      "hex": 1,
+      "hex": 2,
       "rgba": 2,
       "zIndex": 2
     },
     "../GridDownloadButton.svelte": {
-      "rgba": 2
+      "rgba": 2,
+      "hex": 1
     },
     "../GridSearchButton.svelte": {
-      "rgba": 4
+      "rgba": 5,
+      "hex": 1
     },
     "../ImpersonationBanner.svelte": {
       "hex": 4,
@@ -75,14 +78,14 @@
     },
     "../LogPanel.svelte": {
       "hex": 2,
-      "rgba": 21
+      "rgba": 23
     },
     "../MarketPulse.svelte": {
       "hex": 10,
       "rgba": 26
     },
     "../MultiPriceChart.svelte": {
-      "hex": 1,
+      "hex": 2,
       "rgba": 2
     },
     "../MultiSelect.svelte": {
@@ -90,7 +93,8 @@
       "rgba": 4
     },
     "../NavBreakdown.svelte": {
-      "rgba": 11
+      "rgba": 12,
+      "hex": 2
     },
     "../NavCard.svelte": {
       "hex": 13,
@@ -98,14 +102,15 @@
     },
     "../NavCardBreakdown.svelte": {
       "hex": 4,
-      "rgba": 10
+      "rgba": 12
     },
     "../NavCombobox.svelte": {
       "rgba": 1
     },
     "../NavTab.svelte": {
       "rgba": 11,
-      "zIndex": 1
+      "zIndex": 1,
+      "hex": 2
     },
     "../NavigationIndicator.svelte": {
       "hex": 4,
@@ -125,7 +130,7 @@
       "zIndex": 1
     },
     "../PageHeaderActions.svelte": {
-      "hex": 5,
+      "hex": 6,
       "rgba": 7
     },
     "../PerformancePage.svelte": {
@@ -160,14 +165,15 @@
       "rgba": 7
     },
     "../ShortcutCheatsheet.svelte": {
-      "rgba": 2
+      "rgba": 2,
+      "hex": 1
     },
     "../SymbolContextMenu.svelte": {
       "rgba": 1
     },
     "../SymbolPanel.svelte": {
       "hex": 10,
-      "rgba": 61,
+      "rgba": 62,
       "zIndex": 2
     },
     "../SymbolSearchInput.svelte": {
@@ -175,7 +181,7 @@
       "rgba": 2
     },
     "../Toast.svelte": {
-      "hex": 2,
+      "hex": 3,
       "rgba": 7
     },
     "../TourModal.svelte": {

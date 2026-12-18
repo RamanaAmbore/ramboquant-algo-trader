@@ -970,7 +970,7 @@
     text-underline-offset: 2px;
   }
   .nav-bd-link:hover {
-    color: var(--algo-cyan-text);
+    color: #67e8f9;
   }
 
   /* Retry button — cyan-400 palette matching RefreshButton / PageHeaderActions
@@ -979,7 +979,7 @@
     flex-shrink: 0;
     padding: 0.15rem 0.6rem;
     border-radius: 3px;
-    border: 1px solid var(--algo-cyan-border);
+    border: 1px solid rgba(34, 211, 238, 0.55);
     background: var(--c-info-14);
     color: var(--c-info);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -992,7 +992,7 @@
   .nav-bd-retry:hover {
     background: var(--c-info-22);
     border-color: rgba(34, 211, 238, 0.80);
-    color: var(--algo-cyan-text);
+    color: #67e8f9;
   }
 
 

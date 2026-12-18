@@ -420,7 +420,7 @@
   .nav-tab-retry:hover {
     background: var(--c-info-22);
     border-color: rgba(34, 211, 238, 0.80);
-    color: var(--algo-cyan-text);
+    color: #67e8f9;
   }
 
   /* Overlay chip — anchored top-LEFT INSIDE the chart wrapper.
@@ -464,7 +464,7 @@
   .nav-chip-val {
     font-size: var(--fs-lg);
     font-weight: 800;
-    color: var(--algo-cyan-text);
+    color: #67e8f9;
   }
   .nav-chip-delta {
     font-size: var(--fs-md);

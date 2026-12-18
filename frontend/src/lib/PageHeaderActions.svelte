@@ -450,7 +450,7 @@
   .pha-chart:hover:not(:disabled) {
     background: var(--c-info-14);
     border-color: rgba(103, 232, 249, 0.65);
-    color: var(--algo-cyan-text);
+    color: #67e8f9;
   }
 
   /* ── Log / Activity button — muted orange ────────────────────

@@ -110,7 +110,7 @@
   .grid-search-btn.on {
     background: rgba(34, 211, 238, 0.26);
     border-color: rgba(34, 211, 238, 0.85);
-    color: var(--algo-cyan-text);
+    color: #67e8f9;
   }
   .grid-search-btn:focus-visible {
     outline: 2px solid var(--algo-cyan-65);
@@ -126,7 +126,7 @@
     margin: 0 0.3rem 0 auto;
     padding: 0 0.4rem;
     background: var(--c-info-08);
-    border: 1px solid var(--algo-cyan-border);
+    border: 1px solid rgba(34, 211, 238, 0.55);
     border-radius: 3px;
     color: var(--algo-slate);
     font-family: var(--font-numeric);

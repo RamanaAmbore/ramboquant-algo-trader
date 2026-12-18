@@ -2483,12 +2483,15 @@
 /* ── Touch tap targets (Sprint 2 B1 step 6) ───────────────────────────────
    Icon buttons are 1.4rem (~22px) — below the 44px touch guideline. On touch
    devices ONLY ((hover: none) and (pointer: coarse)) a transparent ::after
-   grows the HIT area to >= 44x44 without changing the visible box, layout or
-   any desktop behaviour. Covers .algo-icon-btn (card controls: fullscreen,
-   default-size, search, download, refresh) and the direct buttons of a
-   .canonical-modal-header (close / download). Neighbouring icon buttons sit
-   >= 26px apart, so an expanded zone only ever claims the margin OUTSIDE a
-   neighbour's visible box, never the neighbour itself. */
+   grows the HIT area without changing the visible box, layout or any desktop
+   behaviour. Covers .algo-icon-btn (card controls: fullscreen, default-size,
+   search, download, refresh) and the direct buttons of a .canonical-modal-header
+   (close / download).
+   Dense rows: neighbouring icon buttons sit only ~27px apart, so a 44px-wide
+   zone would swallow the facing edge of the next button (later sibling paints
+   on top). Buttons in a row therefore get >= 44px of HEIGHT and just +4px of
+   width (inside the ~4.8px gap), never touching a neighbour's visible box;
+   a LONE icon button (no icon-button sibling) gets the full 44x44. */
 @media (hover: none) and (pointer: coarse) {
   .algo-icon-btn,
   .canonical-modal-header > button {
@@ -2500,9 +2503,13 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    width: max(100%, 44px);
+    width: calc(100% + 4px);
     height: max(100%, 44px);
     transform: translate(-50%, -50%);
+  }
+  .algo-icon-btn:not(.algo-icon-btn + .algo-icon-btn):not(:has(+ .algo-icon-btn))::after,
+  .canonical-modal-header > button:only-of-type::after {
+    width: max(100%, 44px);
   }
 }
 

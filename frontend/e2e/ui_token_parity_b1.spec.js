@@ -137,3 +137,19 @@ test('swapped component sources use tokens, not the literals they were converted
     expect(style, f).not.toMatch(/(?<![\w&/-])#(7dd3fc|fbbf24|4ade80|f87171|22d3ee)\b/i);
   }
 });
+
+// Public pages re-point --c-info / --algo-cyan-bg / --algo-cyan-border / --algo-cyan-bg-soft / --algo-cyan-text to the
+// champagne-gold palette inside .pub-viewport (routes/(public)/+layout.svelte). A literal cyan swapped for one of
+// those tokens would turn gold on public pages, so the swap must never introduce them. Guard: the four cyan
+// literals that were deliberately kept in these components are still literals.
+test('cyan literals in CardControls-family components were NOT swapped for the public-theme-overridden tokens', () => {
+  const keep = [
+    ['DefaultSizeButton.svelte', '#67e8f9'], ['GridDownloadButton.svelte', '#67e8f9'], ['GridSearchButton.svelte', '#67e8f9'],
+    ['NavTab.svelte', '#67e8f9'], ['NavBreakdown.svelte', '#67e8f9'],
+  ];
+  for (const f of keep.map((k) => k[0])) {
+    const src = readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');
+    const style = (src.match(/^<style[^>]*>[\s\S]*?^<\/style>/gm) || []).join('\n');
+    expect(style, f).toMatch(/#67e8f9|rgba\(34, ?211, ?238, ?0?\.(14|55|08)\)/);
+  }
+});

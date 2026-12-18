@@ -214,7 +214,7 @@
     text-underline-offset: 2px;
     font-family: inherit;
   }
-  .rbq-toast-action:hover { color: var(--algo-cyan-text); }
+  .rbq-toast-action:hover { color: #67e8f9; }
 
   /* Dismiss × */
   .rbq-toast-x {

@@ -188,7 +188,7 @@
        navy gradient strip; the gradient itself is the prominence. */
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
-    color: var(--algo-cyan-text);
+    color: #67e8f9;
     font-weight: 800;
     letter-spacing: 0.10em;
     text-transform: uppercase;
@@ -275,7 +275,7 @@
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
-    background: var(--algo-cyan-bg, var(--algo-cyan-bg-soft));
+    background: var(--algo-cyan-bg, rgba(34,211,238,0.08));
     border: 1px solid var(--algo-cyan-border, var(--algo-cyan-border-soft));
     border-radius: 3px;
     color: var(--c-info, var(--algo-cyan));
@@ -285,7 +285,7 @@
     transition: background 0.08s, border-color 0.08s;
   }
   .cm-refresh-btn:hover:not(:disabled) {
-    background: var(--algo-cyan-bg);
+    background: rgba(34,211,238,0.14);
     border-color: var(--algo-cyan-65);
   }
   .cm-refresh-btn:disabled { opacity: 0.45; cursor: default; }

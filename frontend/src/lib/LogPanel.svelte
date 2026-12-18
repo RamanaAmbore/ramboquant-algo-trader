@@ -2444,7 +2444,7 @@
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
-    background: var(--algo-cyan-bg, var(--algo-cyan-bg-soft));
+    background: var(--algo-cyan-bg, rgba(34,211,238,0.08));
     border: 1px solid var(--algo-cyan-border, var(--algo-cyan-border-soft));
     border-radius: 3px;
     color: var(--c-info);
@@ -2456,7 +2456,7 @@
     padding: 0;
   }
   .lp-fs-btn:hover:not(:disabled) {
-    background: var(--algo-cyan-bg);
+    background: rgba(34,211,238,0.14);
     border-color: var(--algo-cyan-65);
     color: var(--algo-cyan-text);
   }
