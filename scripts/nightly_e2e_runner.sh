@@ -73,6 +73,7 @@ if (( DRY )); then
   echo "[dry-run]   each round: cd $PROJECT_DIR && claude -p \"/e2efix\" --permission-mode bypassPermissions   (.claude/commands/e2efix.md; worktree+temp branch, commits to workshop by pathspec, never pushes)"
   echo "[dry-run]   after each round: fresh worktree of workshop HEAD, run ONLY queued specs, node $SUMMARY --verify prunes queue.json"
   echo "[dry-run]   stop when queue empty, $MAX_ROUNDS rounds done, or $((MAX_SECS/3600))h elapsed; leftovers keep a diagnosis in the log"
+  echo "[dry-run] phase 5: scripts/prune_old_plans.sh (deletes .claude/plans/done files older than 90 days by file-name date, commits by pathspec)"
   echo "[dry-run] phase 4: node $SUMMARY --finalize ... (final queue size appended to $NIGHT_LOG)"
   echo "[dry-run] done"
   exit 0
@@ -180,4 +181,5 @@ node "$SUMMARY" --finalize --date "$IST_DATE" --dir "$STATE_DIR" --log "$NIGHT_L
 git -C "$PROJECT_DIR" add "$NIGHT_LOG" && git -C "$PROJECT_DIR" commit -o "$NIGHT_LOG" -m "chore(e2e): nightly full-suite log $IST_DATE (queue $FINAL)
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" >/dev/null 2>&1 || echo "log commit skipped (untracked or index busy)"
+"$PROJECT_DIR/scripts/prune_old_plans.sh" || true
 echo "=== done; final queue size $FINAL ==="
