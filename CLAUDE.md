@@ -511,7 +511,6 @@ Workflow shortcuts in `/.claude/commands/`:
 - **`/tprep`** — Batch-find test/coverage gaps against current CLAUDE.md gates, write+fix to green, commit to `workshop`
 - **`/refact`** — Batch-find CC-gate hotspots (D/E/F), refactor to clean with no behavior change, commit to `workshop`
 - **`/prep`** — `/tprep` then `/refact` in one pass, merged report (still `workshop`-only, never pushes)
-- **`/btprep`** / **`/brefact`** / **`/bprep`** — Unattended nightly wrappers around `/tprep` / `/refact` / `/prep`, logging each run to `docs/audits/NIGHTLY_BATCH_LOG.md`. `/bprep` is the one the 01:00 IST nightly schedule invokes (`scripts/nightly_batch_runner.sh`, gated via a launchd job the operator loads explicitly — see that script's own header for why)
 - **`/e2efix`** — Nightly unattended resolver for the failing-Playwright queue (`.claude/.nightly-e2e/queue.json`); invoked by `scripts/nightly_e2e_runner.sh` after the 03:00 IST full-suite run (launchd `scripts/com.ramboq.nightly-e2e.plist`, operator loads it explicitly)
 - **`/council`** — Dispatch the 6-perspective planning council (architect/ux/risk/perf/devil/research), auto-invoked in plan mode for non-trivial tasks
 

@@ -2,8 +2,8 @@
 # Nightly FULL Playwright suite + unattended fix phase.
 #
 # Schedule: invoked every 15 min by launchd (scripts/com.ramboq.nightly-e2e.plist, StartInterval 900);
-# self-gates to 03:00-03:14 IST, once per IST date (marker file) — the same IST-tracking pattern as
-# scripts/nightly_batch_runner.sh (this machine's local zone has DST, IST does not).
+# self-gates to 03:00-03:14 IST, once per IST date (marker file); this machine's local zone has DST,
+# IST does not, so a fixed local-clock StartCalendarInterval would drift an hour twice a year.
 #
 # Operator install (NOT loaded automatically):
 #   cp ~/projects/ramboq/scripts/com.ramboq.nightly-e2e.plist ~/Library/LaunchAgents/
