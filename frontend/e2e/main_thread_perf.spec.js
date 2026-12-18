@@ -97,7 +97,10 @@ async function waitForRefreshIdle(page) {
  * and the long tasks the click produced.
  */
 async function clickRefreshAndMeasure(page) {
-  await page.evaluate(() => { window.__longTasks = []; });
+  // Window start: the observer's buffered entries (page-load tasks) can be
+  // delivered after this clear, so only tasks that begin at/after the click
+  // count toward this click's budget.
+  const tWindow = await page.evaluate(() => { window.__longTasks = []; return performance.now(); });
   const refreshBtn = page.locator('.page-header .rf-btn').first();
   await expect(refreshBtn).toBeVisible({ timeout: 10_000 });
 
@@ -120,7 +123,7 @@ async function clickRefreshAndMeasure(page) {
   await page.evaluate(() => new Promise((r) =>
     requestAnimationFrame(() => setTimeout(r, 0))));
 
-  const longTasks = await page.evaluate(() => window.__longTasks ?? []);
+  const longTasks = await page.evaluate((t0) => (window.__longTasks ?? []).filter((t) => t.startTime >= t0), tWindow);
   const maxLongTask = longTasks.length > 0
     ? Math.max(...longTasks.map(t => t.duration))
     : 0;

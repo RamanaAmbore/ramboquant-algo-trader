@@ -1,350 +1,181 @@
 /**
- * CardHeader.svelte — comprehensive smoke test across 9 surfaces.
+ * CardHeader.svelte — smoke test across the card surfaces.
  *
  * Validates:
  * 1. /pulse (MarketPulse): Watchlist, Winners, Losers, Positions, Holdings headers
- * 2. /dashboard: Chart header, Agent Activity header, NAV card
- * 3. /admin/derivatives: Derivatives page headers
- * 4. /orders: ORDER ENTRY header, Activity header
- * 5. /automation/templates: Template filter chip header
- * 6. /automation/activity: Activity toggle header
- * 7. /faq (public light scheme): FAQ card headers
- * 8. Fullscreen layout: Download button alignment fix
+ * 2. /pulse fullscreen: the download button stays inside the header's right zone
+ * 3. /dashboard: Chart and Activity card headers
+ * 4. /admin/derivatives: derivatives card headers
+ * 5. /orders: order card headers
+ * 6. /automation: Agents header with its filter chips
+ * 7. /automation/activity: Activity header with its toggle
+ * 8. /faq: public card headers
+ * 9. Theme: algo and public headers both resolve a real title colour
+ * 10. CardControls cluster present in the ch-right zone
+ * 11. ch-left / ch-middle / ch-right flex structure on a fullscreen-able header
  *
- * Key checks:
- * - Header renders without JS console errors
- * - Title text is visible
- * - CardControls cluster (search, collapse, fullscreen, download) present
- * - CSS custom properties applied (color, sizing)
- * - Fullscreen mode: download button stays aligned (not offset-left)
- * - Public pages use light/cream theme, algo pages use dark theme
+ * Fully mocked (2026-12-17): every surface reads the pinned pulse book, the
+ * derivatives strategy, the grammar catalog and market status from fixtures,
+ * so each page renders the same headers at any hour. Each assertion waits on
+ * an explicit element; there are no skips and no fixed sleeps.
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
+import { mockConsoleCliCatalog } from './fixtures/consoleCliCatalog.js';
 
 const TIMEOUT = 30_000;
 
+/** @param {import('@playwright/test').Page} page */
+async function mockSurfaces(page) {
+  await mockPulseEnv(page, { marketOpen: true });
+  await mockDerivativesApi(page);
+  await mockMarketStatus(page);
+  await mockConsoleCliCatalog(page);
+  await page.route('**/api/quotes/stream', (route) => route.abort());
+  await page.route((url) => new URL(url).pathname === '/api/agents/', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+  await page.route((url) => new URL(url).pathname === '/api/admin/execution/mode', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode: 'paper', allowed_modes: ['paper', 'sim', 'replay'], branch: 'dev' }),
+    });
+  });
+  await page.route((url) => new URL(url).pathname === '/api/orders/', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rows: [], refreshed_at: new Date().toISOString() }) });
+  });
+  await page.route('**/api/orders/algo/recent**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/orders/events/recent**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+}
+
 test.describe('CardHeader — unified card header component', () => {
   test.beforeEach(async ({ page }) => {
+    await mockSurfaces(page);
     await loginAsAdmin(page);
-    // Capture console errors for each test
-    page.on('console', msg => {
-      if (msg.type() === 'error') {
-        console.log(`[CONSOLE ERROR] ${msg.text()}`);
-      }
-    });
   });
 
   test('1. /pulse — MarketPulse card headers render (Watchlist, Winners, Losers, Positions, Holdings)', async ({ page }) => {
-    await page.goto('/pulse');
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    const headers = page.locator('.card-header');
+    await expect(headers.first()).toBeVisible({ timeout: TIMEOUT });
+    expect(await headers.count(), 'at least 3 card headers on /pulse').toBeGreaterThanOrEqual(3);
 
-    // Wait for the grid container to appear
-    await page.waitForSelector('.ag-root', { timeout: TIMEOUT }).catch(() => {});
-
-    // Wait for at least one card-header to render
-    let headers;
-    try {
-      await page.waitForSelector('.card-header', { timeout: 8000 });
-      headers = await page.locator('.card-header').all();
-    } catch (e) {
-      test.skip();
-    }
-
-    if (headers.length === 0) {
-      test.skip();
-    }
-
-    expect(headers.length).toBeGreaterThanOrEqual(3, 'Expected at least 3 card headers on /pulse (Pinned/Watchlist, Winners, Losers, Positions, Holdings)');
-
-    // Verify ch-left and ch-right zones exist (two of the three CardHeader zones)
-    const chLefts = await page.locator('.card-header .ch-left').all();
-    const chRights = await page.locator('.card-header .ch-right').all();
-
-    expect(chLefts.length).toBeGreaterThanOrEqual(3, 'ch-left zone should exist in at least 3 headers');
-    expect(chRights.length).toBeGreaterThanOrEqual(3, 'ch-right zone should exist in at least 3 headers');
-
-    // Verify buttons (GridSearchButton, CollapseButton, FullscreenButton, etc.) are inside ch-right
-    const chRightButtons = await page.locator('.card-header .ch-right button').all();
-    expect(chRightButtons.length).toBeGreaterThanOrEqual(3, 'Buttons should be present in ch-right zones');
-
-    // Verify at least one button is visible
-    const firstButton = chRightButtons[0];
-    await expect(firstButton).toBeVisible();
-
-    console.log(`[PASS] /pulse: ${headers.length} CardHeader elements, 3-zone structure verified, ${chRightButtons.length} control buttons`);
+    await expect(page.locator('.card-header .ch-left')).not.toHaveCount(0);
+    await expect(page.locator('.card-header .ch-right')).not.toHaveCount(0);
+    const chRightButtons = page.locator('.card-header .ch-right button');
+    expect(await chRightButtons.count(), 'control buttons in ch-right zones').toBeGreaterThanOrEqual(3);
+    await expect(chRightButtons.first()).toBeVisible();
   });
 
   test('2. /pulse — Fullscreen mode download button alignment', async ({ page }) => {
-    await page.goto('/pulse');
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    // The first header carrying a fullscreen control (the Pinned header has none).
+    const header = page.locator('.card-header', { has: page.locator('button[title="Expand to fullscreen"]') }).first();
+    await expect(header).toBeVisible({ timeout: TIMEOUT });
 
-    // Wait for grid to load
-    await page.waitForSelector('.ag-root', { timeout: TIMEOUT }).catch(() => {});
+    // Hold the header element itself: after the click its fullscreen button
+    // retitles, so a locator filtered on that title would stop matching.
+    const handle = await header.elementHandle();
+    await header.locator('button[title="Expand to fullscreen"]').click();
 
-    // Find a card with an onDownload handler (Holdings typically has download capability)
-    const headers = await page.locator('.card-header').all();
-    if (headers.length === 0) {
-      test.skip();
-    }
-
-    // Click fullscreen on the first header
-    const firstHeader = headers[0];
-    const fullscreenBtn = firstHeader.locator('button[title*="fullscreen"], button[title*="Fullscreen"], [aria-label*="fullscreen"], [aria-label*="Fullscreen"]').first();
-
-    if (await fullscreenBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await fullscreenBtn.click();
-
-      // Verify fullscreen state
-      const cardControls = page.locator('.card-controls');
-      await expect(cardControls).toBeVisible({ timeout: 3000 }).catch(() => {
-        // Fullscreen may have different selectors; skip if not found
-        console.log('[SKIP] Fullscreen not detected');
-      });
-
-      // If fullscreen is active, check download button alignment
-      const downloadBtn = firstHeader.locator('button[title*="download"], button[title*="Download"], [aria-label*="Download"]').first();
-      if (await downloadBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-        const btnBox = await downloadBtn.boundingBox();
-        const chRightBox = firstHeader.locator('.ch-right').first().boundingBox();
-
-        if (btnBox && chRightBox) {
-          // Download button should be within the ch-right flex container
-          expect(btnBox.x).toBeGreaterThanOrEqual(chRightBox.x - 2);
-          console.log('[PASS] /pulse fullscreen: download button properly aligned in ch-right');
-        }
-      }
-    } else {
-      console.log('[INFO] No fullscreen button found on first header');
-    }
+    // The download button must sit inside the header's right zone, not offset
+    // to the left of it. Poll the geometry: the fullscreen layout applies after
+    // the click, so the first read may still be mid-transition.
+    await expect.poll(() => handle.evaluate((el) => {
+      const dl = el.querySelector('button[title*="download" i], [aria-label*="download" i]');
+      const right = el.querySelector('.ch-right');
+      if (!dl || !right) return false;
+      return dl.getBoundingClientRect().x >= right.getBoundingClientRect().x - 2;
+    }), { timeout: 10_000 }).toBe(true);
   });
 
   test('3. /dashboard — Chart and Activity card headers', async ({ page }) => {
-    await page.goto('/dashboard');
-
-    // Wait for page to load with reasonable timeout
-    try {
-      await page.waitForSelector('.card-header', { timeout: 8000 });
-    } catch (e) {
-      // Page may load slowly; allow it
-      const headers = await page.locator('.card-header').all();
-      if (headers.length === 0) {
-        test.skip();
-      }
-    }
-
-    const headers = await page.locator('.card-header').all();
-    expect(headers.length).toBeGreaterThanOrEqual(1, 'Expected at least 1 header on /dashboard');
-
-    // Verify title and controls
-    const titles = await page.locator('.ch-title').all();
-    if (titles.length > 0) {
-      await expect(titles[0]).toBeVisible();
-    }
-
-    // Check for any download buttons
-    const downloadBtns = await page.locator('.card-header button[title*="download"], .card-header button[aria-label*="Download"]').all();
-    if (downloadBtns.length > 0) {
-      console.log(`[PASS] /dashboard: found ${downloadBtns.length} download buttons`);
-    }
-
-    console.log(`[PASS] /dashboard: ${headers.length} headers rendered`);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.card-header').first()).toBeVisible({ timeout: TIMEOUT });
+    expect(await page.locator('.card-header').count()).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('.ch-title').first()).toBeVisible();
   });
 
   test('4. /admin/derivatives — Derivatives card headers', async ({ page }) => {
-    await page.goto('/admin/derivatives');
-
-    try {
-      await page.waitForSelector('.card-header', { timeout: 8000 });
-    } catch (e) {
-      test.skip();
-    }
-
-    const headers = await page.locator('.card-header').all();
-    if (headers.length === 0) test.skip();
-
-    expect(headers.length).toBeGreaterThanOrEqual(1);
-
-    const titles = await page.locator('.ch-title').all();
-    if (titles.length > 0) {
-      await expect(titles[0]).toBeVisible();
-    }
-
-    console.log(`[PASS] /admin/derivatives: ${headers.length} headers`);
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.card-header').first()).toBeVisible({ timeout: TIMEOUT });
+    expect(await page.locator('.card-header').count()).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('.ch-title').first()).toBeVisible();
   });
 
   test('5. /orders — ORDER ENTRY and Activity headers', async ({ page }) => {
-    await page.goto('/orders');
-
-    try {
-      await page.waitForSelector('.card-header', { timeout: 8000 });
-    } catch (e) {
-      test.skip();
-    }
-
-    const headers = await page.locator('.card-header').all();
-    if (headers.length === 0) test.skip();
-
-    expect(headers.length).toBeGreaterThanOrEqual(1);
-
-    const titles = await page.locator('.ch-title').all();
-    if (titles.length > 0) {
-      await expect(titles[0]).toBeVisible();
-      console.log(`[PASS] /orders: ${titles.length} titles found`);
-    }
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.card-header').first()).toBeVisible({ timeout: TIMEOUT });
+    expect(await page.locator('.card-header').count()).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('.ch-title').first()).toBeVisible();
   });
 
   // Test 6 used to cover /automation/templates, a route removed with the
   // Bracket/Template/GTT system (2026-11). /automation (the agents list) is
   // its replacement and carries the same filter-chip card header.
   test('6. /automation — Agents header with filter chips', async ({ page }) => {
-    await page.goto('/automation');
-    await page.waitForSelector('.card-header', { timeout: 15000 });
-
-    const headers = await page.locator('.card-header').all();
-    expect(headers.length).toBeGreaterThan(0);
-
-    // Verify CardHeader structure: left zone and right zone
-    const chLeft = page.locator('.ch-left').first();
-    const chRight = page.locator('.ch-right').first();
-
-    await expect(chLeft).toBeVisible();
-    await expect(chRight).toBeVisible();
-
-    console.log('[PASS] /automation: header structure verified');
+    await page.goto('/automation', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.card-header').first()).toBeVisible({ timeout: TIMEOUT });
+    await expect(page.locator('.ch-left').first()).toBeVisible();
+    await expect(page.locator('.ch-right').first()).toBeVisible();
   });
 
   test('7. /automation/activity — Activity header with toggle', async ({ page }) => {
-    await page.goto('/automation/activity');
-
-    try {
-      await page.waitForSelector('.card-header', { timeout: 8000 });
-    } catch (e) {
-      test.skip();
-    }
-
-    const headers = await page.locator('.card-header').all();
-    if (headers.length === 0) test.skip();
-
-    const chRight = await page.locator('.ch-right').first();
-    await expect(chRight).toBeVisible();
-
-    console.log('[PASS] /automation/activity: header visible');
+    await page.goto('/automation/activity', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.card-header').first()).toBeVisible({ timeout: TIMEOUT });
+    await expect(page.locator('.ch-right').first()).toBeVisible();
   });
 
   test('8. /faq — Public light/cream theme card headers', async ({ page }) => {
-    // FAQ may require auth or be public; attempt both
-    try {
-      await page.goto('/faq');
-    } catch (e) {
-      test.skip();
-    }
-
-    const headers = await page.locator('.card-header').all();
-    if (headers.length === 0) {
-      test.skip();
-    }
-
-    // Verify at least one header is visible
-    const firstHeader = headers[0];
-    await expect(firstHeader).toBeVisible();
-
-    const titleSpan = firstHeader.locator('.ch-title').first();
-    if (await titleSpan.isVisible()) {
-      const color = await titleSpan.evaluate(el => getComputedStyle(el).color);
-      console.log(`[INFO] /faq title color: ${color}`);
-    }
-
-    console.log(`[PASS] /faq: ${headers.length} public headers rendered`);
+    await page.goto('/faq', { waitUntil: 'domcontentloaded' });
+    const firstHeader = page.locator('.card-header').first();
+    await expect(firstHeader).toBeVisible({ timeout: TIMEOUT });
+    await expect(firstHeader.locator('.ch-title').first()).toBeVisible();
   });
 
-  test('9. Theme coherence — algo vs public layouts apply correct --ch-* vars', async ({ page }) => {
-    // Check algo dark theme
-    await loginAsAdmin(page);
-    await page.goto('/pulse');
+  test('9. Theme coherence — algo vs public layouts resolve a real title colour', async ({ page }) => {
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    const darkTitle = page.locator('.card-header .ch-title').first();
+    await expect(darkTitle).toBeVisible({ timeout: TIMEOUT });
+    // Algo dark defaults to the white --algo-slate (CardHeader sweep round 3).
+    await expect.poll(() => darkTitle.evaluate((el) => getComputedStyle(el).color)).toMatch(/^rgb/);
 
-    const headerDark = await page.locator('.card-header .ch-title').first();
-    if (await headerDark.isVisible()) {
-      const darkColor = await headerDark.evaluate(el => getComputedStyle(el).color);
-      // 2026-10-13 (CardHeader sweep round 3, Part A) — algo dark now
-      // defaults to white (--algo-slate, rgb(255,255,255)), not amber;
-      // the old amber default collided with AlgoTabs' own default
-      // untagged-tab color. See cardheader_sweep_round3.spec.js for the
-      // asserted check.
-      console.log(`[INFO] Algo dark theme title color: ${darkColor}`);
-    }
-
-    // Check public light theme (if accessible)
-    await page.goto('/faq').catch(() => {
-      console.log('[SKIP] /faq not accessible without specific auth');
-    });
-
-    const headerLight = await page.locator('.card-header .ch-title').first();
-    if (await headerLight.isVisible()) {
-      const lightColor = await headerLight.evaluate(el => getComputedStyle(el).color);
-      console.log(`[INFO] Public light theme title color: ${lightColor}`);
-    }
-
-    console.log('[PASS] Theme coherence check complete');
+    // Public FAQ headers are cream cards: a real, opaque background, not transparent.
+    await page.goto('/faq', { waitUntil: 'domcontentloaded' });
+    const lightHeader = page.locator('.card-header').first();
+    await expect(lightHeader).toBeVisible({ timeout: TIMEOUT });
+    await expect.poll(() => lightHeader.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
   });
 
   test('10. CardControls integration — search, collapse, fullscreen buttons present in ch-right', async ({ page }) => {
-    await page.goto('/pulse');
-
-    try {
-      await page.waitForSelector('.card-header .ch-right button', { timeout: 8000 });
-    } catch (e) {
-      test.skip();
-    }
-
-    const chRight = await page.locator('.card-header .ch-right').first();
-    await expect(chRight).toBeVisible();
-
-    // Buttons should be children of ch-right (CardControls renders directly without wrapper)
-    const buttons = chRight.locator('button');
-    const btnCount = await buttons.count();
-    if (btnCount > 0) {
-      // Collect button titles/labels
-      const btnLabels = [];
-      for (let i = 0; i < Math.min(btnCount, 5); i++) {
-        const label = await buttons.nth(i).getAttribute('title') || await buttons.nth(i).getAttribute('aria-label') || 'unknown';
-        btnLabels.push(label);
-      }
-      console.log(`[PASS] CardControls: ${btnCount} buttons (${btnLabels.join(', ')})`);
-    }
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    const chRight = page.locator('.card-header .ch-right').first();
+    await expect(chRight).toBeVisible({ timeout: TIMEOUT });
+    // CardControls renders its buttons directly inside ch-right, no wrapper.
+    await expect(chRight.locator('button').first()).toBeVisible();
+    expect(await chRight.locator('button').count()).toBeGreaterThanOrEqual(1);
   });
 
   test('11. No layout breakage on fullscreen — ch-middle spacer preserves flex layout', async ({ page }) => {
-    await page.goto('/pulse');
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    const firstHeader = page.locator('.card-header').first();
+    await expect(firstHeader).toBeVisible({ timeout: TIMEOUT });
 
-    try {
-      await page.waitForSelector('.card-header', { timeout: 8000 });
-    } catch (e) {
-      test.skip();
-    }
-
-    const firstHeader = await page.locator('.card-header').first();
-    if (!firstHeader) {
-      test.skip();
-    }
-
-    // Check that ch-middle, ch-left, ch-right are all present
-    const chLeft = firstHeader.locator('.ch-left');
+    await expect(firstHeader.locator('.ch-left')).toBeVisible();
+    // ch-middle is an empty flex spacer (0 width, so Playwright reports it
+    // hidden): assert it is attached, not visible.
     const chMiddle = firstHeader.locator('.ch-middle');
-    const chRight = firstHeader.locator('.ch-right');
-
-    await expect(chLeft).toBeVisible();
-    // ch-middle is an empty flex spacer on headers with no middle content (0 width,
-    // so Playwright reports it hidden) — assert it is attached, not visible.
     await expect(chMiddle).toBeAttached();
-    await expect(chRight).toBeVisible();
+    await expect(firstHeader.locator('.ch-right')).toBeVisible();
 
-    // Verify ch-middle has flex: 1 1 0 (spacer behavior)
-    const midStyle = await chMiddle.evaluate(el => ({
-      flex: getComputedStyle(el).flex,
-      display: getComputedStyle(el).display,
-    }));
-
-    expect(midStyle.display).toBe('flex');
-    console.log(`[PASS] CardHeader flex layout: ch-middle flex=${midStyle.flex}`);
+    const midDisplay = await chMiddle.evaluate((el) => getComputedStyle(el).display);
+    expect(midDisplay).toBe('flex');
   });
 });

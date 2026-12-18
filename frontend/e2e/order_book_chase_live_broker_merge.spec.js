@@ -26,6 +26,7 @@
  *   cd frontend && npx playwright test \
  *     e2e/order_book_chase_live_broker_merge.spec.js --project=chromium-desktop
  */
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { test, expect } from '@playwright/test';
 
@@ -35,6 +36,7 @@ let _cachedAuth = null;
 
 async function authOnce(page) {
   await loginAsAdmin(page);
+  await mockMarketStatus(page);
 }
 
 // Fixed "now" = 2026-09-30 10:00 IST — same convention as the sibling spec
@@ -119,6 +121,7 @@ test.describe('OrderBook — chase chip fires for a real LIVE chase (broker-matc
 
   test('Chase chip counts a live order whose broker row and algo row share broker_order_id', async ({ page }) => {
     await authOnce(page);
+    await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
@@ -144,6 +147,7 @@ test.describe('OrderBook — chase chip fires for a real LIVE chase (broker-matc
 
   test('Open chip alone (no Chase click) still shows the live-chased row only once', async ({ page }) => {
     await authOnce(page);
+    await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
@@ -166,6 +170,7 @@ test.describe('OrderBook — Cancel stale-broker-id guard (plan item 3)', () => 
 
   test('Cancel refuses and toasts when chase has superseded the broker_order_id since the last poll', async ({ page }) => {
     await authOnce(page);
+    await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
 
     // Call-counted /algo/recent mock — call #1 (initial _loadOrders on

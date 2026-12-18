@@ -233,6 +233,9 @@ test.describe('Derivatives page with NO OrderBook/LogPanel mounted anywhere', ()
     // Connect the WS route but NEVER send anything over it — proves the
     // refresh below is not secretly WS-driven.
     await page.routeWebSocket('**/ws/performance', () => {});
+    // Fake clock: the layout poller's cadence and the "let time pass" windows
+    // are driven by runFor() instead of wall-clock sleeps.
+    await page.clock.install();
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
@@ -249,7 +252,7 @@ test.describe('Derivatives page with NO OrderBook/LogPanel mounted anywhere', ()
 
     // Let a few seconds pass while the order is still OPEN — this is the
     // detector's seeding pass; it must not fire anything.
-    await page.waitForTimeout(3_000);
+    await page.clock.runFor(3_000);
     await expect(page.getByText('Order Book', { exact: false })).toHaveCount(0);
     const callsBeforeFill = state.strategyCalls.length;
 
@@ -297,6 +300,7 @@ test.describe('Derivatives page with NO OrderBook/LogPanel mounted anywhere', ()
     await _mockCommonEndpoints(page, state);
 
     await page.routeWebSocket('**/ws/performance', () => {});
+    await page.clock.install();
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
@@ -308,7 +312,7 @@ test.describe('Derivatives page with NO OrderBook/LogPanel mounted anywhere', ()
     // Let several poller ticks pass with the order staying COMPLETE
     // throughout (steady state, no transition) — no fresh=1 call, and
     // therefore no qty=10 strategy-analytics POST, should ever appear.
-    await page.waitForTimeout(12_000);
+    await page.clock.runFor(12_000);
 
     const sawFreshQty = state.strategyCalls.some(c => c.qty === 10);
     expect(sawFreshQty).toBe(false);

@@ -35,6 +35,7 @@
  *   cd frontend && npx playwright test wave2_payoff_day_model_pnl_chip --project=chromium-desktop --workers=1
  */
 
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
@@ -62,6 +63,10 @@ function optionRow({ symbol, account, qty, avgCost, ltp, pnl = 0, modelDayPnl })
 }
 
 async function blockLiveTicks(page) {
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await page.route('**/api/simulator/status**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }),
+  }));
   await page.route('**/api/quotes/stream', (route) => route.abort());
   await page.routeWebSocket('**/ws/performance', (ws) => ws.close());
   await page.routeWebSocket('**/ws/algo', (ws) => ws.close());

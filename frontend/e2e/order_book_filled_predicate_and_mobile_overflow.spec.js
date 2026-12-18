@@ -34,12 +34,14 @@
  *   cd frontend && npx playwright test \
  *     e2e/order_book_filled_predicate_and_mobile_overflow.spec.js --project=chromium-desktop
  */
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { test, expect } from '@playwright/test';
 
 /** Shared cached-token auth (no live /api/auth/login from the spec). */
 async function authOnce(page) {
   await loginAsAdmin(page);
+  await mockMarketStatus(page);
 }
 
 // Fixed "now" = 2026-09-30 10:00 IST = 2026-09-30T04:30:00Z — keeps every
@@ -104,6 +106,7 @@ test.describe('OrderBook — FILLED predicate + mobile status-bar overflow', () 
 
   test('algo-only FILLED row counts under the "Filled" chip and renders when that chip is active', async ({ page }) => {
     await authOnce(page);
+    await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
@@ -140,6 +143,7 @@ test.describe('OrderBook — FILLED predicate + mobile status-bar overflow', () 
     test(`status-bar 5 chips stay readable (no ellipsis-clip) and never force page-level overflow at ${vw}px width`, async ({ page }) => {
       await page.setViewportSize({ width: vw, height: 720 });
       await authOnce(page);
+      await mockMarketStatus(page);
       await page.clock.setFixedTime(new Date(_NOW_ISO));
       await mockOrdersEndpoints(page);
 

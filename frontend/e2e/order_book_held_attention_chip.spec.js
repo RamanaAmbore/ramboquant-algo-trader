@@ -31,6 +31,7 @@
  *   cd frontend && npx playwright test \
  *     e2e/order_book_held_attention_chip.spec.js --project=chromium-desktop
  */
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { test, expect } from '@playwright/test';
 
@@ -40,6 +41,7 @@ let _cachedAuth = null;
 
 async function authOnce(page) {
   await loginAsAdmin(page);
+  await mockMarketStatus(page);
 }
 
 // Fixed "now" = 2026-09-30 10:00 IST = 2026-09-30T04:30:00Z — keeps every
@@ -111,6 +113,7 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
 
   test('Pending/Attn chip shows combined count and is the default-highlighted chip over Open', async ({ page }) => {
     await authOnce(page);
+    await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockEndpoints(page);
 
@@ -139,6 +142,7 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
 
   test('HELD row from a PRIOR trading session is still visible — not dropped by the session filter', async ({ page }) => {
     await authOnce(page);
+    await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockEndpoints(page);
 
@@ -158,6 +162,7 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
 
   test('CANCEL_FAILED row shows the ⚠ KILL FAILED pill text and a Reconcile action', async ({ page }) => {
     await authOnce(page);
+    await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockEndpoints(page);
 

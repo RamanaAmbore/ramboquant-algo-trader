@@ -7,6 +7,7 @@
  * after at least one failed poll has landed, not after a fixed sleep. The
  * spec used to read the live dev book and sleep 2.5 s / 4 s.
  */
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
@@ -28,6 +29,7 @@ const _BROKER_ROWS = [
 test('OrderBook freezes to last-known-good rows when the broker fetch fails', async ({ page }) => {
   test.setTimeout(60_000);
   await loginAsAdmin(page);
+  await mockMarketStatus(page);
   await page.clock.setFixedTime(new Date(_NOW_ISO));
 
   let brokerFails = false;

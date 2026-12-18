@@ -110,6 +110,11 @@ test.describe('AgentCliEditor — suggestion hover/focus shows description (Spri
     await expect(descEl).toBeVisible({ timeout: TIMEOUT });
     await expect(descEl).toHaveText(PNL_DESCRIPTION);
 
+    // ArrowUp clamps at the first row (never wraps), so the single active row
+    // and its description stay put.
+    await cliTextarea.press('ArrowUp');
+    await expect(descEl).toHaveText(PNL_DESCRIPTION);
+
     // Blurring the textarea closes the dropdown and clears the description.
     await cliTextarea.blur();
     await expect(page.locator('.agent-cli-suggest-desc')).toHaveCount(0);
