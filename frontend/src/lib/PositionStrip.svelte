@@ -992,7 +992,7 @@
     top: 49px;
     left: 0;
     right: 0;
-    z-index: 49;
+    z-index: var(--z-strip);
     /* Operator (mobile): "very thin gap between navstrip top and the
        navbar's border, showing page text through the slit when
        scrolling." Root cause: navbar (position:fixed, z-index 50) and

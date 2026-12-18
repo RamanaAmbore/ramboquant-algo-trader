@@ -34,7 +34,7 @@
    *  envelope) — only call sites that must win every stacking fight
    *  (e.g. the LIVE-mode-switch confirm) should override this. */
   /** @type {{ zIndex?: number | string }} */
-  let { zIndex = 400 } = $props();
+  let { zIndex = 'var(--z-confirm)' } = $props();
   let _open    = $state(false);
   let _title   = $state('Confirm');
   let _message = $state('');

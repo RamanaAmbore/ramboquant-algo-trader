@@ -3613,7 +3613,7 @@
     position: absolute;
     top: 100%;
     left: 0;
-    z-index: 60;
+    z-index: var(--z-popover);
     margin-top: 2px;
     min-width: 14rem;
     max-height: 14rem;

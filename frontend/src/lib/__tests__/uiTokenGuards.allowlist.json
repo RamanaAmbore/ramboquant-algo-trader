@@ -36,15 +36,13 @@
     "../ChartWorkspace.svelte": {
       "hex": 7,
       "rgba": 21,
-      "zIndex": 2
-    },
-    "../ConfirmModal.svelte": {
-      "rgba": 5,
       "zIndex": 1
     },
+    "../ConfirmModal.svelte": {
+      "rgba": 5
+    },
     "../DefaultSizeButton.svelte": {
-      "rgba": 5,
-      "zIndex": 2
+      "rgba": 5
     },
     "../EmptyState.svelte": {
       "hex": 6,
@@ -66,8 +64,7 @@
     },
     "../ImpersonationBanner.svelte": {
       "hex": 5,
-      "rgba": 1,
-      "zIndex": 1
+      "rgba": 1
     },
     "../InfoHint.svelte": {
       "hex": 3,
@@ -138,8 +135,7 @@
     },
     "../PnlAnalysis.svelte": {
       "hex": 9,
-      "rgba": 13,
-      "zIndex": 1
+      "rgba": 13
     },
     "../PnlPanel.svelte": {
       "hex": 2,
@@ -147,8 +143,7 @@
     },
     "../PositionStrip.svelte": {
       "hex": 12,
-      "rgba": 8,
-      "zIndex": 1
+      "rgba": 8
     },
     "../PriceChart.svelte": {
       "hex": 7,
@@ -174,7 +169,7 @@
     "../SymbolPanel.svelte": {
       "hex": 10,
       "rgba": 63,
-      "zIndex": 3
+      "zIndex": 2
     },
     "../SymbolSearchInput.svelte": {
       "hex": 1,
@@ -186,8 +181,7 @@
     },
     "../TourModal.svelte": {
       "hex": 3,
-      "rgba": 1,
-      "zIndex": 1
+      "rgba": 1
     },
     "../UnifiedLog.svelte": {
       "hex": 5,
@@ -207,8 +201,7 @@
       "rgba": 13
     },
     "../execution/SessionOwnershipBanner.svelte": {
-      "rgba": 15,
-      "zIndex": 1
+      "rgba": 15
     },
     "../execution/SessionsList.svelte": {
       "rgba": 6

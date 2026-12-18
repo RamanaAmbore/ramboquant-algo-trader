@@ -60,7 +60,7 @@
   .imp-banner {
     position: sticky;
     top: 0;
-    z-index: 250;  /* above the navbar (z-50/100) so it never gets covered */
+    z-index: var(--z-banner);  /* above the navbar (z-50/100) so it never gets covered */
     width: 100%;
     background: #fef3c7;            /* amber-100 */
     border-bottom: 2px solid var(--c-action); /* amber-400 — canonical algo palette */

@@ -50,7 +50,7 @@
     // stacking (e.g. "var(--z-modal-nested)" when opened from inside a
     // full-screen card). Default matches ModalShell's own default so
     // every other caller is unaffected.
-    zIndex = /** @type {number | string} */ (200),
+    zIndex = /** @type {number | string} */ ('var(--z-overlay)'),
   } = $props();
 
   /** @type {HTMLDivElement | null} */

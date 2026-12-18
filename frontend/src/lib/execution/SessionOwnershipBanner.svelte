@@ -199,7 +199,7 @@
   .sob-banner {
     position: sticky;
     top: 0;
-    z-index: 249;   /* just under ImpersonationBanner's 250 so a support
+    z-index: var(--z-banner-under);   /* just under ImpersonationBanner's 250 so a support
                         session impersonating another operator always
                         reads first */
     width: 100%;

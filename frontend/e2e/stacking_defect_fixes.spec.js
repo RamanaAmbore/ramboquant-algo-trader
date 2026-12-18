@@ -139,7 +139,7 @@ test.describe('Static source checks — LIVE-mode confirm critical tier', () => 
 
   test('ConfirmModal accepts a zIndex prop (no longer hardcoded to 400 for every instance)', () => {
     const confirmModal = readFile('src/lib/ConfirmModal.svelte');
-    expect(confirmModal).toMatch(/let \{ zIndex = 400 \} = \$props\(\);/);
+    expect(confirmModal).toMatch(/let \{ zIndex = (?:400|'var\(--z-confirm\)') \} = \$props\(\);/);
     expect(confirmModal).toMatch(/<ModalShell open=\{_open\} onClose=\{_cancel\} ariaLabel="Confirm action" \{zIndex\}>/);
   });
 

@@ -816,7 +816,7 @@
 
 <!-- CSV upload modal -->
 <ModalShell open={csvOpen} onClose={() => csvOpen = false}
-            ariaLabel="Backfill Kite P&L CSV" zIndex={300}>
+            ariaLabel="Backfill Kite P&L CSV" zIndex="var(--z-modal)">
   <div class="modal">
     <div class="modal-head">
       <h2 class="modal-title">Backfill Kite P&L CSV</h2>

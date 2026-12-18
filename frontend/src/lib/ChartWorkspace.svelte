@@ -2830,7 +2830,7 @@
     left: auto;
     right: 0;
     min-width: 9rem;
-    z-index: 80;
+    z-index: var(--z-chart-overlay);
   }
 
   /* ── Hover popup (shared by historical and intraday) ─────────────────

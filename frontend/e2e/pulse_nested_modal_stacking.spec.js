@@ -56,7 +56,7 @@ test.describe('Static source checks — AddToPulseModal forwards zIndex (minimal
   const addModal = readFile('src/lib/AddToPulseModal.svelte');
 
   test('accepts a zIndex prop defaulting to 200 (unchanged default for every other caller)', () => {
-    expect(addModal).toMatch(/zIndex = \/\*\* @type \{number \| string\} \*\/ \(200\)/);
+    expect(addModal).toMatch(/zIndex = \/\*\* @type \{number \| string\} \*\/ \((?:200|'var\(--z-overlay\)')\)/);
   });
 
   test('forwards zIndex to the internal ModalShell', () => {

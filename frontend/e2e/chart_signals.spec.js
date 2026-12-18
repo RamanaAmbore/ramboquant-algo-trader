@@ -271,12 +271,13 @@ test.describe('chart buy/sell signal markers', () => {
     const hasSell = (await sellTri.count()) > 0;
 
     if (hasBuy) {
-      const fill = await buyTri.getAttribute('fill');
-      expect(fill?.toLowerCase()).toBe('#4ade80');
+      // fill is a var(--algo-green) attribute — assert the computed paint (rgb of #4ade80)
+      const fill = await buyTri.evaluate((el) => getComputedStyle(el).fill);
+      expect(fill).toBe('rgb(74, 222, 128)');
     }
     if (hasSell) {
-      const fill = await sellTri.getAttribute('fill');
-      expect(fill?.toLowerCase()).toBe('#f87171');
+      const fill = await sellTri.evaluate((el) => getComputedStyle(el).fill);
+      expect(fill).toBe('rgb(248, 113, 113)');
     }
     // At least one of the two must have rendered — otherwise the test
     // can't verify the palette commitment.

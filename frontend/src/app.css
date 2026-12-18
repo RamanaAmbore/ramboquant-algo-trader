@@ -415,6 +415,8 @@
   --z-banner:             250;   /* ImpersonationBanner — above navbar */
   --z-card-fullscreen:    9998;  /* .fs-backdrop — full-screen card scrim */
   --z-card-fullscreen-top:9999;  /* .fs-card-on — the full-screen card itself */
+  --z-tour:               110;   /* TourModal */
+  --z-confirm:            400;   /* ConfirmModal default (callers override with a --z-* token) */
 
   /* Vertical-bar separator — shared by CardHeader (.ch-sep),
      MarketPulse (.mp-head-sep), and PositionStrip (.ps-agg-sep).
