@@ -1631,7 +1631,7 @@ async def _subscribe_filled_pairs(pairs: "list[tuple[str, str]]") -> None:
             if tok:
                 batch.append((int(tok), sym_u))
         if batch:
-            _ticker.subscribe_with_sym(batch)
+            await _ticker.subscribe_with_sym_async(batch)
             logger.info(
                 f"post-fill resubscribe: {[s for _, s in batch]}"
             )

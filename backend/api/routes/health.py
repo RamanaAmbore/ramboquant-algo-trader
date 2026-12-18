@@ -381,7 +381,7 @@ class HealthController(Controller):
             sim = _sim_status()
             paper = _paper_status()
             sparkline_warm = _sparkline_warm_status()
-            ticker = _ticker_status()
+            ticker = await asyncio.to_thread(_ticker_status)
             git_hash = await asyncio.to_thread(_git_hash)
             git_subject = await asyncio.to_thread(_git_subject)
             branch = str(config.get("deploy_branch") or "?")

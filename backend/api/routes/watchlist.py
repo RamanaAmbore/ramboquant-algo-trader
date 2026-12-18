@@ -1858,7 +1858,7 @@ async def _add_item_ticker_subscribe(tradingsymbol: str, exchange: str) -> None:
         from backend.brokers.kite_ticker import get_ticker
         tok = await _resolve_token_for_sym(tradingsymbol, exchange)
         if tok is not None:
-            get_ticker().subscribe_with_sym([(tok, tradingsymbol)])
+            await get_ticker().subscribe_with_sym_async([(tok, tradingsymbol)])
             logger.debug(
                 f"Watchlist: subscribed ticker token={tok} for "
                 f"{exchange}:{tradingsymbol}"

@@ -433,6 +433,15 @@ class TickerManager:
                 self._sym_to_token[sym.upper()] = tok
         self.subscribe(tok for tok, _ in pairs)
 
+    async def subscribe_with_sym_async(
+        self, token_sym_pairs: Iterable[tuple[int, str]],
+    ) -> None:
+        """Async twin of `subscribe_with_sym` (same contract as
+        `MmapTickReader.subscribe_with_sym_async`). The in-process manager
+        has no UDS hop, so this is the plain call; coroutines use it so one
+        name works for both ticker flavours."""
+        self.subscribe_with_sym(token_sym_pairs)
+
     def has_sym(self, sym: str) -> bool:
         """Return True if `sym` (case-insensitive) is already subscribed.
 

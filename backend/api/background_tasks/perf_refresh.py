@@ -1275,7 +1275,7 @@ async def _perf_subscribe_book_symbols(
         if _need_resolve:
             _all_batch = await _bg_resolve_tokens_chunked(_need_resolve, _rts)
             if _all_batch:
-                _ticker.subscribe_with_sym(_all_batch)
+                await _ticker.subscribe_with_sym_async(_all_batch)
         # Register virtual root aliases so SSE emits root sym alongside futures/index sym.
         # This lets frontend surfaces read getSnapshot("CRUDEOIL") at tick cadence.
         _all_aliases = {**_mcx_aliases, **_nfo_aliases}

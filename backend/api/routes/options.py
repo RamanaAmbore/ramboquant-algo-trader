@@ -1323,7 +1323,7 @@ async def _subscribe_anchor_nowait(anchor_sym: str, exchange: str) -> None:
         from backend.brokers.kite_ticker import get_ticker
         tok = await _resolve_token_for_sym(anchor_sym, exchange)
         if tok:
-            get_ticker().subscribe_with_sym([(tok, anchor_sym)])
+            await get_ticker().subscribe_with_sym_async([(tok, anchor_sym)])
     except Exception:
         pass  # non-critical — background task covers within 5 min
 

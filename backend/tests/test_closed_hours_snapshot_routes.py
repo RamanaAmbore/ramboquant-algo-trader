@@ -663,7 +663,7 @@ async def test_batch_quote_open_calls_broker():
         mock_registry.return_value = mock_broker
         _mock_sp.return_value = MagicMock()
         _mock_tk.return_value = MagicMock()
-        _mock_tk.return_value.subscribe_with_sym = MagicMock()
+        _mock_tk.return_value.subscribe_with_sym_async = AsyncMock()
 
         import asyncio
 
@@ -715,7 +715,7 @@ async def test_sparkline_closed_skips_broker_ltp():
         _mock_sp_reg.return_value.ltp = mock_ltp_call
         ticker_mock = MagicMock()
         ticker_mock.get_ltp = MagicMock(return_value=None)
-        ticker_mock.subscribe_with_sym = MagicMock()
+        ticker_mock.subscribe_with_sym_async = AsyncMock()
         _mock_tk.return_value = ticker_mock
 
         import asyncio as _asyncio
@@ -773,7 +773,7 @@ async def test_sparkline_open_calls_broker_ltp():
         _mock_sp_reg.return_value = sp_mock
         ticker_mock = MagicMock()
         ticker_mock.get_ltp = MagicMock(return_value=None)  # force broker.ltp() path
-        ticker_mock.subscribe_with_sym = MagicMock()
+        ticker_mock.subscribe_with_sym_async = AsyncMock()
         _mock_tk.return_value = ticker_mock
 
         async def _fake_to_thread(fn, *args):

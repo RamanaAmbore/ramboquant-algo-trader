@@ -934,7 +934,7 @@ async def _subscribe_batch_universe_to_ticker(seen_pairs: list[tuple[str, str]])
                     break
         if _sub_pairs:
             from backend.brokers.kite_ticker import get_ticker
-            get_ticker().subscribe_with_sym(_sub_pairs)
+            await get_ticker().subscribe_with_sym_async(_sub_pairs)
     except Exception as exc:  # noqa: BLE001
         logger.debug(f"batch_quote: ticker subscribe skipped: {exc}")
 
@@ -1767,7 +1767,7 @@ async def _build_spark_token_map(
 
     ticker = get_ticker()
     if token_map:
-        ticker.subscribe_with_sym(
+        await ticker.subscribe_with_sym_async(
             [(tok, sym) for sym, tok in token_map.items()]
         )
     return token_map
@@ -2157,7 +2157,7 @@ def _qt_try_start_ticker_deferred(ticker) -> None:
         logger.warning(f"sparkline warm: deferred ticker start failed: {exc}")
 
 
-def _ticker_seed_early(token_map: dict[str, int]) -> None:
+async def _ticker_seed_early(token_map: dict[str, int]) -> None:
     """Seed KiteTicker subscriptions BEFORE the historical-data warm fetches.
 
     Errors swallowed silently — historical fetches still proceed without WS push.
@@ -2167,9 +2167,10 @@ def _ticker_seed_early(token_map: dict[str, int]) -> None:
     try:
         from backend.brokers.kite_ticker import get_ticker
         ticker = get_ticker()
-        if not ticker.status().get("started"):
+        if not (await asyncio.to_thread(ticker.status)).get("started"):
             _qt_try_start_ticker_deferred(ticker)
-        ticker.subscribe_with_sym([(tok, sym) for sym, tok in token_map.items()])
+        await ticker.subscribe_with_sym_async(
+            [(tok, sym) for sym, tok in token_map.items()])
         logger.info(
             f"sparkline warm: pushed {len(token_map)} token(s) to TickerManager (pre-fetch)"
         )
@@ -2266,7 +2267,7 @@ async def warm_sparkline_cache(symbols: list[tuple[str, str]], days: int = 5) ->
 
     token_map = await _qt_warm_build_token_map(norm)
     if token_map:
-        _ticker_seed_early(token_map)
+        await _ticker_seed_early(token_map)
 
     cached_count, intraday_count = await _qt_warm_run_stores(
         norm, _ohlcv_store, _intraday_store, from_daily, yesterday, today_date,

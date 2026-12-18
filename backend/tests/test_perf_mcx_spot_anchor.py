@@ -40,7 +40,7 @@ async def _run_subscribe(book_pairs_override, active_futures_return):
     # Mock ticker — has_sym always False so everything goes to resolve
     mock_ticker = MagicMock()
     mock_ticker.has_sym.return_value = False
-    mock_ticker.subscribe_with_sym = MagicMock()
+    mock_ticker.subscribe_with_sym_async = AsyncMock()
 
     # _perf_collect_book_pairs returns (book_pairs, book_seen)
     book_seen = set(book_pairs_override)
@@ -82,13 +82,13 @@ async def test_mcx_option_triggers_future_subscription():
         active_futures_return=["CRUDEOIL25AUGFUT"],
     )
 
-    assert ticker.subscribe_with_sym.called, (
+    assert ticker.subscribe_with_sym_async.called, (
         "subscribe_with_sym must be called at least once"
     )
     # Collect all (token, sym) pairs that were subscribed
     all_subscribed_syms = {
         sym
-        for call in ticker.subscribe_with_sym.call_args_list
+        for call in ticker.subscribe_with_sym_async.call_args_list
         for _tok, sym in call.args[0]
     }
     assert "CRUDEOIL25AUGFUT" in all_subscribed_syms, (
@@ -110,9 +110,9 @@ async def test_nse_option_does_not_trigger_mcx_future():
     # future must never appear in the subscription batch.
     all_subscribed_syms = {
         sym
-        for call in ticker.subscribe_with_sym.call_args_list
+        for call in ticker.subscribe_with_sym_async.call_args_list
         for _tok, sym in call.args[0]
-    } if ticker.subscribe_with_sym.called else set()
+    } if ticker.subscribe_with_sym_async.called else set()
 
     assert "CRUDEOIL25AUGFUT" not in all_subscribed_syms, (
         "CRUDEOIL25AUGFUT must NOT be subscribed for NFO option positions"
@@ -131,12 +131,12 @@ async def test_nfo_option_triggers_nse_underlying_subscription():
         active_futures_return=[],  # MCX path returns nothing (irrelevant here)
     )
 
-    assert ticker.subscribe_with_sym.called, (
+    assert ticker.subscribe_with_sym_async.called, (
         "subscribe_with_sym must be called at least once for NFO option"
     )
     all_subscribed_syms = {
         sym
-        for call in ticker.subscribe_with_sym.call_args_list
+        for call in ticker.subscribe_with_sym_async.call_args_list
         for _tok, sym in call.args[0]
     }
     # underlying_ltp_key("NIFTY") returns "NSE:NIFTY 50" so "NIFTY 50" is the subscribed sym
@@ -158,9 +158,9 @@ async def test_stock_nfo_option_triggers_nse_underlying_subscription():
 
     all_subscribed_syms = {
         sym
-        for call in ticker.subscribe_with_sym.call_args_list
+        for call in ticker.subscribe_with_sym_async.call_args_list
         for _tok, sym in call.args[0]
-    } if ticker.subscribe_with_sym.called else set()
+    } if ticker.subscribe_with_sym_async.called else set()
 
     assert "RELIANCE" in all_subscribed_syms, (
         f"RELIANCE (NSE underlying) must be subscribed when RELIANCE24AUG3000CE (NFO) is held; "
@@ -182,7 +182,7 @@ async def test_nfo_underlying_not_duplicated_if_already_in_book():
 
     all_subscribed_syms_list = [
         sym
-        for call in ticker.subscribe_with_sym.call_args_list
+        for call in ticker.subscribe_with_sym_async.call_args_list
         for _tok, sym in call.args[0]
     ]
     count = all_subscribed_syms_list.count("NIFTY")
@@ -205,7 +205,7 @@ async def test_mcx_future_not_duplicated_if_already_in_book():
 
     all_subscribed_syms_list = [
         sym
-        for call in ticker.subscribe_with_sym.call_args_list
+        for call in ticker.subscribe_with_sym_async.call_args_list
         for _tok, sym in call.args[0]
     ]
     count = all_subscribed_syms_list.count("CRUDEOIL25AUGFUT")

@@ -70,7 +70,7 @@ class TestSubscribeFilledPairsHelper:
     async def test_resolves_token_and_subscribes_with_sym(self):
         from backend.api.routes.orders import _subscribe_filled_pairs
 
-        mock_ticker = MagicMock()
+        mock_ticker = MagicMock(subscribe_with_sym_async=AsyncMock())
         tok_map = {("NIFTY24800CE", "NFO"): 12345}
 
         with (
@@ -84,7 +84,7 @@ class TestSubscribeFilledPairsHelper:
             await _subscribe_filled_pairs([("NIFTY24800CE", "NFO")])
 
         mock_kick.assert_called_once()
-        mock_ticker.subscribe_with_sym.assert_called_once_with(
+        mock_ticker.subscribe_with_sym_async.assert_called_once_with(
             [(12345, "NIFTY24800CE")]
         )
 
@@ -92,7 +92,7 @@ class TestSubscribeFilledPairsHelper:
     async def test_empty_pairs_still_kicks_but_does_not_subscribe(self):
         from backend.api.routes.orders import _subscribe_filled_pairs
 
-        mock_ticker = MagicMock()
+        mock_ticker = MagicMock(subscribe_with_sym_async=AsyncMock())
         with (
             patch("backend.api.background.kick_performance") as mock_kick,
             patch("backend.brokers.kite_ticker.get_ticker", return_value=mock_ticker),
@@ -100,13 +100,13 @@ class TestSubscribeFilledPairsHelper:
             await _subscribe_filled_pairs([])
 
         mock_kick.assert_called_once()
-        mock_ticker.subscribe_with_sym.assert_not_called()
+        mock_ticker.subscribe_with_sym_async.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_unresolved_token_skips_subscribe_but_still_kicks(self):
         from backend.api.routes.orders import _subscribe_filled_pairs
 
-        mock_ticker = MagicMock()
+        mock_ticker = MagicMock(subscribe_with_sym_async=AsyncMock())
         with (
             patch("backend.api.background.kick_performance") as mock_kick,
             patch("backend.brokers.kite_ticker.get_ticker", return_value=mock_ticker),
@@ -118,7 +118,7 @@ class TestSubscribeFilledPairsHelper:
             await _subscribe_filled_pairs([("UNKNOWNSYM", "NFO")])
 
         mock_kick.assert_called_once()
-        mock_ticker.subscribe_with_sym.assert_not_called()
+        mock_ticker.subscribe_with_sym_async.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_never_raises_on_ticker_failure(self):
@@ -141,7 +141,7 @@ class TestSubscribeFilledPairsHelper:
         get_or_fetch_instruments() call, not one per pair."""
         from backend.api.routes.orders import _subscribe_filled_pairs
 
-        mock_ticker = MagicMock()
+        mock_ticker = MagicMock(subscribe_with_sym_async=AsyncMock())
         tok_map = {("A", "NFO"): 1, ("B", "NFO"): 2}
         fetch_mock = AsyncMock(return_value=tok_map)
 
@@ -156,8 +156,8 @@ class TestSubscribeFilledPairsHelper:
             await _subscribe_filled_pairs([("a", "nfo"), ("b", "nfo")])
 
         fetch_mock.assert_called_once_with("NFO")
-        mock_ticker.subscribe_with_sym.assert_called_once()
-        batch = mock_ticker.subscribe_with_sym.call_args[0][0]
+        mock_ticker.subscribe_with_sym_async.assert_called_once()
+        batch = mock_ticker.subscribe_with_sym_async.call_args[0][0]
         assert set(batch) == {(1, "A"), (2, "B")}
 
 
@@ -320,7 +320,7 @@ class TestKitePostbackSubscribeWithSym:
         func_src = src[func_start:]
         sub_pos = func_src.index("get_ticker().subscribe")
         call_text = func_src[sub_pos:sub_pos + 40]
-        assert call_text.startswith("get_ticker().subscribe_with_sym("), (
+        assert call_text.startswith("get_ticker().subscribe_with_sym_async("), (
             f"expected subscribe_with_sym(...), got: {call_text!r}"
         )
 
@@ -344,7 +344,7 @@ class TestKitePostbackSubscribeWithSym:
             "instrument_token": 738561,
         })
 
-        mock_ticker = MagicMock()
+        mock_ticker = MagicMock(subscribe_with_sym_async=AsyncMock())
 
         with (
             patch("backend.api.routes.orders_postback._pb_verify_signature",
@@ -363,7 +363,7 @@ class TestKitePostbackSubscribeWithSym:
                 pass  # fanout import may fail in test isolation; subscribe
                       # call happens before the return, so it still fires
 
-        mock_ticker.subscribe_with_sym.assert_called_once_with(
+        mock_ticker.subscribe_with_sym_async.assert_called_once_with(
             [(738561, "RELIANCE")]
         )
 
@@ -385,7 +385,7 @@ class TestKitePostbackSubscribeWithSym:
             "instrument_token": 738561,
         })
 
-        mock_ticker = MagicMock()
+        mock_ticker = MagicMock(subscribe_with_sym_async=AsyncMock())
 
         with (
             patch("backend.api.routes.orders_postback._pb_verify_signature",
@@ -403,7 +403,7 @@ class TestKitePostbackSubscribeWithSym:
             except Exception:
                 pass
 
-        mock_ticker.subscribe_with_sym.assert_not_called()
+        mock_ticker.subscribe_with_sym_async.assert_not_called()
 
 
 # ===========================================================================

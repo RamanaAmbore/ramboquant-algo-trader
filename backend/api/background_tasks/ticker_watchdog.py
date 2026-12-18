@@ -312,7 +312,7 @@ async def _bg_watchdog_one_cycle(
 ) -> None:
     """Single watchdog poll: check ticker health and act if disconnected too long."""
     ticker = get_ticker()
-    status = ticker.status()
+    status = await asyncio.to_thread(ticker.status)
     # Watchdog applies only to a ticker that's STARTED but has
     # been disconnected longer than the threshold. A ticker that
     # never started is the warm task's job to recover.

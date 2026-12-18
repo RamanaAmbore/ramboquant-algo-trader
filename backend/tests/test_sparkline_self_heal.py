@@ -134,7 +134,7 @@ async def test_self_heal_fires_when_db_empty_broker_healthy():
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),
@@ -202,7 +202,7 @@ async def test_self_heal_skipped_when_broker_in_cooloff():
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),
@@ -255,7 +255,7 @@ async def test_self_heal_not_triggered_when_db_populated():
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),

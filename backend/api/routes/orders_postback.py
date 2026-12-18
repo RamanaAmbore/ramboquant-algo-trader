@@ -1125,7 +1125,7 @@ async def kite_postback_handler(request) -> dict:
         if status == "COMPLETE" and instrument_token:
             try:
                 from backend.brokers.kite_ticker import get_ticker
-                get_ticker().subscribe_with_sym(
+                await get_ticker().subscribe_with_sym_async(
                     [(int(instrument_token), str(tradingsymbol or "").upper())]
                 )
                 logger.info(

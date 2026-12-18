@@ -316,7 +316,7 @@ async def _task_sparkline_warm(state: dict) -> None:
                         if tok is not None and not isinstance(tok, BaseException)
                     ]
                     if batch:
-                        _tk.subscribe_with_sym(batch)
+                        await _tk.subscribe_with_sym_async(batch)
                         registered += len(batch)
                 except Exception as _ce:
                     logger.debug(
