@@ -27,6 +27,14 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+
+/** One fixed CNC holding so the H pill and the Holdings TOTAL row both exist. */
+const HOLDING_ROW = {
+  tradingsymbol: 'RELIANCE', symbol: 'RELIANCE', exchange: 'NSE', account: 'ZG0790', product: 'CNC',
+  quantity: 10, opening_quantity: 10, t1_quantity: 0, average_price: 2800, last_price: 3300, close_price: 3200,
+  pnl: 5000, day_change: 1000, day_change_percentage: 3.125, collateral_quantity: 0,
+};
 
 // ── session injection ─────────────────────────────────────────────────────────
 
@@ -97,7 +105,7 @@ async function readGridTotalCell(gridContainer, colId) {
     const max = await viewport.evaluate((el) => el.scrollWidth - el.clientWidth);
     for (let x = 0; x <= max && !(await cell.count()); x += 100) {
       await viewport.evaluate((el, left) => { el.scrollLeft = left; }, x);
-      await gridContainer.page().waitForTimeout(150);
+      await cell.waitFor({ state: 'attached', timeout: 1_000 }).catch(() => {});
     }
   }
   const text = await cell.innerText().catch(() => null);
@@ -127,6 +135,7 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
 
   test('P slot 2 (lifetime P&L) matches Positions grid TOTAL P&L', async ({ page }) => {
     await injectSession(page, _session);
+    await mockPulseEnv(page, { marketOpen: true });
     await page.goto('/pulse');
 
     // Wait for the NavStrip to appear and have non-zero data.
@@ -140,7 +149,6 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
     ).toBeVisible({ timeout: 30_000 });
 
     // Allow one extra poll cycle so data has settled from the same fetch.
-    await page.waitForTimeout(1_500);
 
     // Read P pill slots [day, lifetime, expiry]
     const [_pDay, _pTheo, pLifetime, _pExpiry] = await readPillSlots(page, 0);
@@ -165,6 +173,7 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
 
   test('P slot 1 (Day P&L) matches Positions grid TOTAL day_pnl', async ({ page }) => {
     await injectSession(page, _session);
+    await mockPulseEnv(page, { marketOpen: true });
     await page.goto('/pulse');
 
     const pPill = page.locator('.ps-agg').first();
@@ -174,8 +183,6 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
     await expect(
       posGrid.locator('.ag-floating-bottom-container .ag-row').first()
     ).toBeVisible({ timeout: 30_000 });
-
-    await page.waitForTimeout(1_500);
 
     const [pDay, _pTheo, _pLifetime, _pExpiry] = await readPillSlots(page, 0);
     expect(pDay, 'P slot 1 must parse to a number').not.toBeNull();
@@ -198,24 +205,23 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
 
   test('H pill slot 2 (holdings value) and slot 3 (lifetime P&L) consistent with Holdings TOTAL', async ({ page }) => {
     await injectSession(page, _session);
+    await mockPulseEnv(page, { marketOpen: true });
+    await page.route('**/api/holdings**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [HOLDING_ROW], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+    }));
     await page.goto('/pulse');
 
     const hPill = page.locator('.ps-agg').nth(2);  // H is the 3rd pill (0-indexed; 2026-12: C folded into M)
     await expect(hPill).toBeVisible({ timeout: 20_000 });
 
     const holdGrid = page.locator('.mp-bucket-holdings').first();
-    // If holdings grid is absent (no holdings), skip gracefully.
     const holdGridExists = await holdGrid.count();
-    if (!holdGridExists) {
-      test.skip(true, 'No holdings grid visible — skipping H pill check');
-      return;
-    }
+    expect(holdGridExists, 'holdings grid is rendered for the fixed holding').toBeGreaterThan(0);
 
     await expect(
       holdGrid.locator('.ag-floating-bottom-container .ag-row').first()
     ).toBeVisible({ timeout: 30_000 });
-
-    await page.waitForTimeout(1_500);
 
     // H pill: [today, holdingsValue, holdingsLifetimePnl]
     const [_hDay, hValue, hLifetime] = await readPillSlots(page, 2);
