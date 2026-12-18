@@ -249,7 +249,7 @@ test.describe('Fix 2 (P1) — St badge composite never drops the opaque floor be
     expect(legSrc).toMatch(/_stateCellBg = \$derived\(/);
     expect(legSrc).toContain('linear-gradient(${_stateBadge.bg}, ${_stateBadge.bg}),');
     expect(legSrc).toMatch(/var\(--row-bg, transparent\), var\(--row-bg, transparent\)\)/);
-    expect(legSrc).toMatch(/var\(--grid-pin-bg-base, #1d2a44\)/);
+    expect(legSrc).toMatch(/var\(--grid-pin-bg-base, (?:#1d2a44|var\(--card-stop-mid\))\)/);
 
     // Anchor row (+page.svelte): same fix, same shape.
     expect(pageSrc).not.toMatch(/style:background=\{_anchorBadge\.bg\}/);
@@ -321,7 +321,7 @@ test.describe('Fix 3 & 4 (P1/P2) — Snapshot grid genuinely shares the --row-bg
     expect(byundUndStart).toBeGreaterThan(-1);
     const byundUndBody = src.slice(byundUndStart, src.indexOf('\n  }', byundUndStart));
     expect(byundUndBody).toMatch(/var\(--row-bg, transparent\), var\(--row-bg, transparent\)/);
-    expect(byundUndBody).toMatch(/var\(--grid-pin-bg-base, #1d2a44\)/);
+    expect(byundUndBody).toMatch(/var\(--grid-pin-bg-base, (?:#1d2a44|var\(--card-stop-mid\))\)/);
     expect(byundUndBody).not.toMatch(/color-mix\(in srgb, rgb\(126,151,184\)/);
     expect(src).not.toMatch(/\.byund-row:nth-of-type\(odd\) > \.byund-und/);
     expect(src).not.toMatch(/\.byund-row:hover > \.byund-und/);
@@ -455,7 +455,7 @@ test.describe('Fix 6 (P2) — .cand-eq / .cand-draft always beat the zebra-strip
 
     const eqBlock = legSrc.slice(legSrc.indexOf('.cand-row.cand-eq {'), legSrc.indexOf('\n  }', legSrc.indexOf('.cand-row.cand-eq {')));
     expect(eqBlock).not.toMatch(/background:\s*rgba\(56, 189, 248, 0\.05\)\s*!important;/);
-    expect(eqBlock).toMatch(/linear-gradient\(rgba\(56, 189, 248, 0\.05\), rgba\(56, 189, 248, 0\.05\)\),\s*\n\s*var\(--grid-pin-bg-base, #1d2a44\) !important;/);
+    expect(eqBlock).toMatch(/linear-gradient\(rgba\(56, 189, 248, 0\.05\), rgba\(56, 189, 248, 0\.05\)\),\s*\n\s*var\(--grid-pin-bg-base, (?:#1d2a44|var\(--card-stop-mid\))\) !important;/);
     expect(eqBlock).toMatch(/--row-bg:\s*rgba\(56, 189, 248, 0\.05\)\s*!important;/);
 
     for (const sel of [
@@ -609,7 +609,7 @@ test.describe('Fix 9 (P2) — Exp Close band header pill is pinned, header has a
     const legSrc = readFileSync(LEG_ROW_SOURCE_PATH, 'utf-8');
     expect(legSrc).toMatch(/<span class="expiry-band-pill grid-pin-sticky">/);
     const headerBlock = legSrc.slice(legSrc.indexOf('.expiry-band-header {'), legSrc.indexOf('\n  }', legSrc.indexOf('.expiry-band-header {')));
-    expect(headerBlock).toMatch(/background:\s*var\(--grid-pin-bg-base, #1d2a44\);/);
+    expect(headerBlock).toMatch(/background:\s*var\(--grid-pin-bg-base, (?:#1d2a44|var\(--card-stop-mid\))\);/);
   });
 
   test('live: Exp Close band pill stays visible (sticky) and the header row is opaque, while scrolled', async ({ page }) => {

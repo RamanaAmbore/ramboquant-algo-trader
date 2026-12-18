@@ -110,7 +110,7 @@
     opacity: 0.55;
     cursor: not-allowed;
   }
-  @media (max-width: 600px) {
+  @media (max-width: 640px) {
     .imp-banner {
       flex-wrap: wrap;
       font-size: var(--fs-lg);

@@ -100,7 +100,7 @@
     display: none;
   }
 
-  @media (max-width: 600px) {
+  @media (max-width: 640px) {
     .rbq-toast-container {
       top: 3.8rem;
       right: 0.5rem;
