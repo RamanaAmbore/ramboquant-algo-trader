@@ -24,7 +24,7 @@
  *              "market open/closed" badge for a whole exchange.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { segmentOpenForExchange, isNseOpen, isMcxOpen } from '$lib/marketHours';
 
 describe('segmentOpenForExchange — delegates to the real isNseOpen()/isMcxOpen(), fails closed for unknown codes', () => {
@@ -40,8 +40,24 @@ describe('segmentOpenForExchange — delegates to the real isNseOpen()/isMcxOpen
     expect(segmentOpenForExchange('NSE')).toBe(isNseOpen());
   });
 
-  it('an equity-segment code (CDS) resolves to isNseOpen(), not isMcxOpen() (2026-10-20 regression)', () => {
-    expect(segmentOpenForExchange('CDS')).toBe(isNseOpen());
+  // CDS is a currency code with its own 09:00-17:00 window (exchanges.py
+  // hours_group="currency"). Pinned to fixed instants so the answer never
+  // depends on the wall clock the suite happens to run at.
+  it('CDS follows its own currency window: open at 11:00 IST on a weekday, closed at 20:00 IST when MCX is open', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-16T05:30:00Z')); // Wed 11:00 IST
+      expect(segmentOpenForExchange('CDS')).toBe(true);
+      expect(segmentOpenForExchange('NSE')).toBe(isNseOpen());
+
+      vi.setSystemTime(new Date('2026-12-16T14:30:00Z')); // Wed 20:00 IST
+      expect(isMcxOpen()).toBe(true);
+      expect(isNseOpen()).toBe(false);
+      // Never resolves to MCX hours (the 2026-10-20 regression).
+      expect(segmentOpenForExchange('CDS')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('an unrecognized exchange code is fail-closed false, never the permissive any-segment-open check', () => {
