@@ -109,8 +109,8 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
     ).toContain('opt-payoff.fs-card-on');
     expect(
       src,
-      'border must be rgba(251, 191, 36, 0.40)',
-    ).toContain('rgba(251, 191, 36, 0.40)');
+      'border must use the --algo-amber-40 token (= rgba(251, 191, 36, 0.40), pinned in ui_token_parity_b1.spec.js)',
+    ).toContain('var(--algo-amber-40) !important');
   });
 
   test('source contains payoff fullscreen header cyan override', () => {
