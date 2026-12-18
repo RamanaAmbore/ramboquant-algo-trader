@@ -27,7 +27,7 @@
   import { fmtTsIST } from '$lib/dateFormat.js';
   import { fetchModeSessions, replayModeSession } from '$lib/api';
   import { toast } from '$lib/data/toastStore.svelte.js';
-  import { aggFmt } from '$lib/format';
+  import { moneyFmt } from '$lib/data/moneyFmt';
 
   // `null` = never loaded yet (distinct from "loaded, zero rows") so a
   // failed/404 first fetch never renders as a confirmed-empty list —
@@ -186,12 +186,10 @@
     expandedId = expandedId === id ? null : id;
   }
 
-  /** Same '₹' + aggFmt(v) convention PnlPanel.svelte already uses —
-   *  aggFmt itself renders the leading "-" for a negative value and no
-   *  "+" for a positive one (format.js's own documented rule; color
-   *  coding carries direction instead). */
+  /** Routed through moneyFmt so the navbar currency selector applies
+   *  (symbol-prefixed, minus before the symbol, no "+"; colour carries direction). */
   function _fmtMoney(v) {
-    return '₹' + aggFmt(Number(v) || 0);
+    return moneyFmt(Number(v) || 0);
   }
 
   /** `max_drawdown` (`mode_session_summary.py:_compute_max_drawdown()`)
