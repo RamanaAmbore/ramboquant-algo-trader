@@ -134,12 +134,12 @@ Or use **`/depl`** to run all three phases in one command.
 **Branch sync invariant**: when any phase completes, all three branches must be at the same commit.  
 After `/dprod` finishes: `git checkout workshop && git merge main --ff-only && git push origin workshop` — always.
 
-**Plan before implement** — always enter plan mode for non-trivial tasks. During plan mode, write `.claude/PLAN.md` using the format below, then call ExitPlanMode for operator approval. After ExitPlanMode, output exactly: *"Plan ready — run `/impl` to build only, or `/depl` to build + deploy to prod."* Then **STOP**. Do not start implementing. Do not ask for permissions. Do not take any further action. Wait silently for the operator to run `/impl`, `/ddev`, `/dprod`, or `/depl`.
+**Plan before implement** — always enter plan mode for non-trivial tasks. During plan mode, write `.claude/plans/active.md` using the format below, then call ExitPlanMode for operator approval. After ExitPlanMode, output exactly: *"Plan ready — run `/impl` to build only, or `/depl` to build + deploy to prod."* Then **STOP**. Do not start implementing. Do not ask for permissions. Do not take any further action. Wait silently for the operator to run `/impl`, `/ddev`, `/dprod`, or `/depl`.
 
 **Operator's role**: requirements, design, defect identification — plan mode only.  
 **Claude's role**: research, implementation, test loops, doc updates, deployment — background.
 
-**Implement** (`/impl`): reads `.claude/PLAN.md` → dispatches agents → loops tests to green → commits to `workshop`. Never pushes.  
+**Implement** (`/impl`): reads `.claude/plans/active.md` → dispatches agents → loops tests to green → commits to `workshop`. Never pushes.  
 **Dev deploy** (`/ddev`): sync remote+local dev first (`git fetch origin && git checkout dev && git pull origin dev`), then merge workshop→dev, run pytest + svelte-check, push dev only if all pass.  
 **Prod deploy** (`/dprod`): operator explicitly requests → all doc/spec commits go to `workshop` first → merge workshop→dev → merge dev→main → push all three. Final step: `git checkout workshop && git merge main --ff-only && git push origin workshop` so all branches are in sync.  
 **Full pipeline** (`/depl`): impl → ddev → dprod in one command, bypass-permissions throughout.
@@ -148,7 +148,7 @@ After `/dprod` finishes: `git checkout workshop && git merge main --ff-only && g
 
 **Sync rule after every dprod**: fast-forward workshop to main (`git checkout workshop && git merge main --ff-only && git push origin workshop`) so all three branches end at the same commit.
 
-### Plan file format (`.claude/PLAN.md`)
+### Plan file format (`.claude/plans/active.md`)
 
 Write this file during plan mode before calling ExitPlanMode:
 
@@ -501,7 +501,7 @@ shows only the **remaining quantity** (`quantity`, not `opening_quantity`).
 
 Workflow shortcuts in `/.claude/commands/`:
 
-- **`/impl`** — Read `.claude/PLAN.md`, dispatch agents, loop tests to green, commit — ready for `/ddev`
+- **`/impl`** — Read `.claude/plans/active.md`, dispatch agents, loop tests to green, commit — ready for `/ddev`
 - **`/ddev`** — Run tests (pytest + svelte-check); push to dev only if both pass
 - **`/dprod`** — Update docs/spec/DESIGN_GUIDE/PDF + CC gate; merge dev→main; push prod
 - **`/depl`** — Full pipeline: impl → ddev → dprod in one command (bypass-permissions)

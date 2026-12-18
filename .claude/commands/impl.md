@@ -24,20 +24,20 @@ retry the script and do not treat the denial itself as a failure to report.
 Then call `EnterPlanMode`. This restore step is also best-effort — if denied for the
 same reason, proceed to `EnterPlanMode` anyway.
 
-Read `.claude/PLAN.md` (written during plan mode), dispatch implementation agents,
+Read `.claude/plans/active.md` (written during plan mode), dispatch implementation agents,
 run tests until green, commit, and report ready for `/ddev`.
 
 ---
 
 ## Step 0 — Guard
 
-Check `.claude/PLAN.md` exists. If missing, auto-discover from the Claude plans folder:
+Check `.claude/plans/active.md` exists. If missing, auto-discover from the Claude plans folder:
 ```bash
 ls -t ~/.claude/plans/*.md 2>/dev/null | head -1
 ```
 If a plan file is found there, copy it **and delete the source** so it cannot be re-selected on a future run:
 ```bash
-_src=$(ls -t ~/.claude/plans/*.md | head -1) && cp "$_src" .claude/PLAN.md && rm "$_src"
+_src=$(ls -t ~/.claude/plans/*.md | head -1) && cp "$_src" .claude/plans/active.md && rm "$_src"
 ```
 Then proceed. If no plan file exists anywhere:
 ```
@@ -50,7 +50,7 @@ Stop.
 
 ## Step 1 — Read plan
 
-Read `.claude/PLAN.md` in full. Extract:
+Read `.claude/plans/active.md` in full. Extract:
 - **Title** — from the `# Plan:` heading
 - **Agent tasks** — each non-"skip" line under `## Agents`
 - **Test strategy** — `pytest`, `svelte-check`, `playwright` flags under `## Tests` (a missing/absent flag never disables a surface: frontend source changes always run Playwright, backend changes always run pytest)
@@ -74,7 +74,7 @@ For each non-"skip" agent listed under `## Agents`, dispatch the matching subage
 
 **Parallel rule**: dispatch all independent agents in one message (single tool call with multiple Agent blocks). If a backend agent must finish before a frontend agent can start (e.g. API shape changes), sequence them.
 
-Pass each agent its task text verbatim from PLAN.md, plus the project context it needs (working directory, relevant file paths from the plan).
+Pass each agent its task text verbatim from active.md, plus the project context it needs (working directory, relevant file paths from the plan).
 
 **Test requirement (standing rule — non-negotiable)**: Every agent brief MUST include the following instruction verbatim:
 > "For every file you change or create, you MUST write or update at least one test that covers the changed behaviour. This is mandatory — not optional.
@@ -176,15 +176,15 @@ If audit finds a defect, dispatch one more targeted fix, re-run affected tests, 
 
 First, archive the plan (so the rename is included in the same commit):
 ```
-mv .claude/PLAN.md .claude/PLAN.done.md
+mv .claude/plans/active.md ".claude/plans/done/$(date +%F)-<short-slug>.md"
 ```
 
 **Commit message verification (before git commit):**
 1. Run `git diff --name-only --cached` — list every staged file.
-2. For each claim in the PLAN.md `## Commit message` draft, grep the staged diff:
+2. For each claim in the active.md `## Commit message` draft, grep the staged diff:
    `git diff --cached | grep -n "<key changed line or function name>"`
    If not found, the claim is wrong — rewrite that part of the message.
-3. The PLAN.md `## Commit message` is a DRAFT only. Derive the final message from the actual diff — what files changed, what the key code change was, not what was planned.
+3. The active.md `## Commit message` is a DRAFT only. Derive the final message from the actual diff — what files changed, what the key code change was, not what was planned.
 4. Every claim in the commit message must map to a verifiable line in `git diff --cached`.
 
 Then stage implementation files AND all `.claude/` changes (archived plan, any new command/skill files):
@@ -277,6 +277,6 @@ Call `EnterPlanMode` to return to plan mode after completion.
 
 - Never push — `/impl` only commits. `/ddev` pushes.
 - Never modify `secrets.yaml` or any file listed in `.gitignore`.
-- If PLAN.md has `playwright: no` and `svelte-check: no` and `pytest: no`, still run svelte-check as a baseline sanity check (background).
+- If active.md has `playwright: no` and `svelte-check: no` and `pytest: no`, still run svelte-check as a baseline sanity check (background).
 - The plan's `## Done when` is informational — tests passing is the machine-checkable gate.
 - **Standing rule (hard gate)**: Every code change must ship with a new or updated test. This is enforced in Step 2 (agent brief) and Step 4 (self-audit). No commit without tests.

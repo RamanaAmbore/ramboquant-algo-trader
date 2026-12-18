@@ -46,3 +46,4 @@ mermaid-filter.err
 # build output
 coverage.json
 test-results/
+.claude/plans/active.md

@@ -62,7 +62,7 @@ Launch all checks simultaneously with `run_in_background: true` in a single mess
    `mobile-portrait` against the LOCAL vite server (it proxies `/api` to dev; the listed
    specs mock every API they assert on, so they are deterministic). Capture passed/failed
    counts. Only a NEW failure blocks the push (passes at base, fails on the change; or any red in strict specs matching order|pnl|nav|position|chase|margin, or in specs added by the change) — fix the spec (stale) or the app (regression); never
-   skip or delete. `preexisting_failures` (also red at base) do not block: report them and leave them to the nightly queue (`/e2efix`). If `.claude/PLAN.md` named extra Playwright specs for this change, run
+   skip or delete. `preexisting_failures` (also red at base) do not block: report them and leave them to the nightly queue (`/e2efix`). If `.claude/plans/active.md` named extra Playwright specs for this change, run
    those too (`npx playwright test <spec> --project=chromium-desktop --project=mobile-portrait`).
 
 All four run in parallel. Wait for all Monitor notifications before evaluating results.
