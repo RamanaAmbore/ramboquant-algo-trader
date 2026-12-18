@@ -102,12 +102,12 @@ describe('EquityCurve.svelte — benchmarkPoints prop (Sprint 30)', () => {
     // Strategy line (just above): solid amber, no dasharray.
     const stratIdx = EQUITY_SRC.indexOf('<!-- Line -->');
     const stratBlock = EQUITY_SRC.slice(stratIdx, stratIdx + 220);
-    expect(stratBlock).toContain('stroke="#fbbf24"');
+    expect(stratBlock).toContain('stroke="var(--algo-amber)"'); // was #fbbf24 (identical token value)
     expect(stratBlock).not.toContain('stroke-dasharray');
     // Scrubber anchor: amber dashed "4 3" — a DIFFERENT dash pattern
     // from the benchmark's "6 3", and a DIFFERENT colour family
     // (rgba amber vs. the cyan token) than the benchmark line.
-    expect(EQUITY_SRC).toContain('stroke="rgba(251,191,36,0.7)"');
+    expect(EQUITY_SRC).toContain('stroke="var(--algo-amber-70)"'); // was rgba(251,191,36,0.7)
     expect(EQUITY_SRC).toContain('stroke-dasharray="4 3"');
   });
 

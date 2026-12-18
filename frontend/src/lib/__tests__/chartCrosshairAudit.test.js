@@ -40,7 +40,7 @@ import { readFileSync } from 'node:fs';
 
 describe('ChartCrosshair.svelte — canonical line styling', () => {
   it('hardcodes the canonical amber dashed stroke (ChartWorkspace\'s own pre-migration look)', () => {
-    expect(CROSSHAIR_SRC).toContain('stroke="rgba(251,191,36,0.5)"');
+    expect(CROSSHAIR_SRC).toContain('stroke="var(--algo-amber-50)"'); // was rgba(251,191,36,0.5)
     expect(CROSSHAIR_SRC).toContain('stroke-width="1"');
     expect(CROSSHAIR_SRC).toContain('stroke-dasharray="3 2"');
   });
@@ -130,7 +130,7 @@ describe('PriceChart.svelte — plain-hover crosshair via ChartCrosshair (Wave 2
   });
 
   it('keeps the replay-scrubber line untouched (separate concept, out of scope)', () => {
-    expect(PRICE_SRC).toContain('stroke="rgba(251,191,36,0.7)" stroke-width="1.25"');
+    expect(PRICE_SRC).toContain('stroke="var(--algo-amber-70)" stroke-width="1.25"'); // was rgba(251,191,36,0.7)
     expect(PRICE_SRC).toContain('stroke-dasharray="4 3"');
   });
 });
