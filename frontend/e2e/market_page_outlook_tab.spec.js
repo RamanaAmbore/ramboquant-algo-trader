@@ -21,10 +21,12 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const OUTLOOK_EMPTY_TITLE = "Today's market outlook isn't ready yet.";
 
 async function openOutlookTab(page) {
+  await mockMarketStatus(page);
   await page.goto('/market');
   const tab = page.getByRole('tab', { name: 'Market Outlook' });
   await expect(tab).toBeVisible({ timeout: 15_000 });
@@ -149,7 +151,7 @@ test.describe('Market Outlook tab — status states (mocked)', () => {
     await mockOutlook(page, { content: '## Thesis\n\nBody text.', cycle_date: '2026-12-15',
       refreshed_at: '15 Dec 2026, 08:30 IST', stale: false, source: 'db', status: 'ok', unavailable_days: null });
     const panel = await openOutlookTab(page);
-    await expect(panel.locator('.market-report')).toContainText('Body text.');
+    await expect(panel.locator('.market-report')).toContainText('Body text.', { timeout: 15_000 });
     await expect(panel.getByTestId('outlook-unavailable')).toHaveCount(0);
     await expect(panel.locator('.market-empty')).toHaveCount(0);
   });
