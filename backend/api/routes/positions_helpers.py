@@ -565,6 +565,29 @@ def extract_snapshot_product(payload_json: object) -> str:
     return "NRML"
 
 
+def _snapshot_overnight_contracts(payload_json, effective_qty, exchange, row_lot_size) -> float:
+    """overnight_quantity in CONTRACTS (payload value, scaled out of lots on MCX).
+
+    Falls back to `effective_qty` for snapshots written before the field existed."""
+    oq = _parse_overnight_qty(payload_json, effective_qty)
+    if _parse_payload_num(payload_json, "overnight_quantity") is not None:
+        oq *= _payload_qty_unit_factor(exchange, effective_qty, payload_json, row_lot_size)
+    return oq
+
+
+def _should_rebase_snapshot_baseline(prev_pnl_val, payload_json, oq, prev_close,
+                                     prev_settlement_kind, computed_day_pnl) -> bool:
+    """True for a CARRIED row with a resolved baseline, a real prior close and the
+    intraday decomposition (holdings-pro-rated baselines are left alone)."""
+    return bool(
+        prev_pnl_val is not None
+        and _parse_payload_num(payload_json, "overnight_quantity") is not None
+        and oq and prev_close and prev_close > 0
+        and prev_settlement_kind != "holdings"
+        and computed_day_pnl is not None
+    )
+
+
 def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
     """Build a PositionRow from a 14+-column daily_book raw snapshot tuple.
 
@@ -623,10 +646,7 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
     _total = float(total_pnl) if total_pnl is not None else 0.0
     # Snapshots written before this fix have no overnight_quantity field — fall
     # back to effective_qty (the old behavior: all held qty = overnight qty).
-    _oq = _parse_overnight_qty(payload_json, effective_qty)
-    # MCX payload quantities are in lots; qty/avg/total_pnl are contracts.
-    if _parse_payload_num(payload_json, 'overnight_quantity') is not None:
-        _oq *= _payload_qty_unit_factor(exchange, effective_qty, payload_json, row_lot_size)
+    _oq = _snapshot_overnight_contracts(payload_json, effective_qty, exchange, row_lot_size)
 
     computed_day_pnl = _compute_snapshot_day_pnl(actual_previous_close, _total, _avg, _oq, day_pnl)
     # 2026-12-16 cross-session fix: the stored baseline (yesterday's total_pnl)
@@ -635,10 +655,8 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
     # formula above is exact against the settlement price, so the baseline the
     # baseline-diff SSOT subtracts is re-derived from it (carried rows only;
     # holdings-pro-rated baselines and rows without a prior close untouched).
-    if (prev_pnl_val is not None and _parse_payload_num(payload_json, 'overnight_quantity') is not None
-            and _oq and actual_previous_close
-            and actual_previous_close > 0 and prev_settlement_kind != "holdings"
-            and computed_day_pnl is not None):
+    if _should_rebase_snapshot_baseline(prev_pnl_val, payload_json, _oq, actual_previous_close,
+                                        prev_settlement_kind, computed_day_pnl):
         prev_pnl_val = _total - float(computed_day_pnl)
 
     return build_snapshot_position_row(
