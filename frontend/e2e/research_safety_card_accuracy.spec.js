@@ -79,19 +79,21 @@ test.describe('Lab Safety card — accuracy fix (static source)', () => {
 test.describe('Lab Safety card — accuracy fix (rendered DOM)', () => {
   test.setTimeout(60_000);
 
-  // Skipped against the local webServer: /admin/mcp is gated by the
-  // `view_research` capability, which the local `rambo` test account (the only
-  // credential available to this harness's global-setup) does not carry —
-  // confirmed via a live run (Access-denied screenshot, capability gate in
-  // +page.svelte). The static-source tests above are the primary coverage
-  // for this fix and need no login. research_place_order_verify.spec.js
-  // already exercises the rendered Settings tab against dev.ramboq.com
-  // with a properly-privileged account; re-enable this test there (or once
-  // local `rambo` carries `view_research`) by removing `.skip`.
-  test.skip('the live Settings tab shows the corrected Safety card text to the operator', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/admin/mcp');
-    await page.waitForLoadState('domcontentloaded');
+  // Mocked session: a designated-role JWT in sessionStorage plus empty API envelopes, so the page's
+  // `view_research` gate and the Settings tab render without a live backend or a privileged account.
+  test('the live Settings tab shows the corrected Safety card text to the operator', async ({ page }) => {
+    const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const jwt = `${b64({ alg: 'none' })}.${b64({ sub: 'rambo', role: 'designated', display_name: 'Rambo', exp: 4102444800 })}.x`;
+    await page.addInitScript((t) => {
+      sessionStorage.setItem('ramboq_token', t);
+      sessionStorage.setItem('ramboq_user', JSON.stringify({ username: 'rambo', role: 'designated', display_name: 'Rambo' }));
+    }, jwt);
+    await page.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+    // Registered after the catch-all so it wins: the page gates on the caps list from /whoami.
+    await page.route('**/api/auth/whoami**', (r) => r.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ username: 'rambo', role: 'designated', display_name: 'Rambo', caps: ['view_research', 'view_pulse'] }) }));
+    await page.routeWebSocket('**/ws/**', (ws) => ws.close());
+    await page.goto('/admin/mcp', { waitUntil: 'domcontentloaded' });
 
     await page.locator('.algo-tab', { hasText: 'Settings' }).click();
 

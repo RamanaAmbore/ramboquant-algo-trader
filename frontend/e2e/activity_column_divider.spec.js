@@ -366,7 +366,7 @@ test.describe('activity multi-column layout — context-aware', () => {
   // and the runtime behaviour is exercised by the ActivityLogModal +
   // /orders card tests, which share the SAME ActivityLogSurface
   // component. Skip the live /dashboard probe to keep the spec stable.
-  test.skip('desktop: /dashboard Activity card renders single column (context=card)', async () => {});
+  // (No placeholder test here: an empty-bodied test.skip was removed — it asserted nothing.)
 
   // ── Mount point 4: /activity page on desktop is TWO columns ──────────────
   test('desktop: /activity page renders two columns (context=page)', async ({ page, viewport }) => {
