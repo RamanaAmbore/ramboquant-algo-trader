@@ -51,13 +51,20 @@ const tier2 = (page) => page.evaluate(() => {
 });
 
 async function load(page, opts, path = '/dashboard') {
+  // Weekday-session wall clock: closed-session price blanking reads Date.now(), so the pills only
+  // carry a value inside a session (Thu 2026-12-17 10:30 IST). Timers still run; only Date is fixed.
+  await page.clock.setFixedTime(new Date('2026-12-17T05:00:00Z'));
   await loginAsAdmin(page);
   await install(page, opts);
   const polled = page.waitForResponse(/\/api\/positions\/?(\?.*)?$/, { timeout: TIMEOUT });
   await page.goto(path, { waitUntil: 'domcontentloaded' });
   await polled;
   await expect(strip(page)).toBeVisible({ timeout: TIMEOUT });
-  await page.waitForTimeout(1_500);
+  // Ingestion barrier: a degraded frame is awaited by its own ps-stale assertion; every other frame
+  // must paint a real value before the caller asserts a NEGATIVE (not amber / not persisted).
+  if (!['snapshot-fallback', 'stale-live'].includes(opts?.source)) {
+    await expect(strip(page).locator('.ps-agg-v').first()).not.toHaveText(/^(—|)$/, { timeout: TIMEOUT });
+  }
 }
 
 test.describe('R1: response source drives the degraded state and the Tier-2 write', () => {
@@ -80,7 +87,7 @@ test.describe('R1: response source drives the degraded state and the Tier-2 writ
   test('a live read is persisted to Tier-2 and not amber', async ({ page }) => {
     await load(page, { source: 'live' });
     await expect(strip(page)).not.toHaveClass(/ps-stale/);
-    expect((await tier2(page)).length).toBeGreaterThan(0);
+    await expect.poll(async () => (await tier2(page)).length, { timeout: TIMEOUT }).toBeGreaterThan(0);
   });
 });
 

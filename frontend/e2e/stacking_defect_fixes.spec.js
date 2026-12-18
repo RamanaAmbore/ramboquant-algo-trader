@@ -1111,14 +1111,9 @@ test.describe('Functional — InfoHint popup z-index outranks NavBreakdown (real
     await loginAsAdmin(page);
     await mockModeApi(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' }).catch(() => {});
-    await page.waitForTimeout(1500);
 
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!stripVisible) {
-      test.info().annotations.push({ type: 'skip', description: 'PositionStrip not visible (market closed or no data)' });
-      return;
-    }
+    await expect(strip).toBeVisible({ timeout: 20_000 });
 
     // Open the P label's InfoHint popout and read its computed z-index
     // BEFORE interacting elsewhere — InfoHint's own click-outside-closes

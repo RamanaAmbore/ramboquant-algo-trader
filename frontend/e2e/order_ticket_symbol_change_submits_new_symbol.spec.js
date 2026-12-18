@@ -61,7 +61,7 @@ async function pickSymbol(page, query) {
   // Hard failure (no Enter fallback): the instruments mock below guarantees the row.
   await expect(opt, `search row for ${query}`).toBeVisible({ timeout: 25_000 });
   await opt.click();
-  await page.waitForTimeout(600);
+  await expect(page.locator('.oes-picker .ssi-row')).toHaveCount(0);
 }
 
 async function openTicket(page, prefill) {
@@ -93,7 +93,7 @@ test.describe('ticket orders the CURRENTLY selected symbol, not the one it opene
     await expect(submit).toBeVisible({ timeout: 5_000 });
     await expect(submit, 'Submit must be enabled (accounts/instruments/preflight are mocked)').toBeEnabled({ timeout: 8_000 });
     await submit.click();
-    await page.waitForTimeout(1_500);
+    await expect.poll(() => placed.length, { timeout: 10_000 }).toBe(1);
 
     expect(leaked, 'no un-mocked order POST').toEqual([]);
     expect(placed.length).toBe(1);
@@ -195,7 +195,7 @@ test.describe('Chain tab flows', () => {
     await expect(submit).toBeVisible({ timeout: 5_000 });
     await expect(submit, 'Submit must be enabled (accounts/instruments/preflight are mocked)').toBeEnabled({ timeout: 8_000 });
     await submit.click();
-    await page.waitForTimeout(1_500);
+    await expect.poll(() => placed.length, { timeout: 10_000 }).toBe(1);
 
     expect(leaked, 'no un-mocked order POST').toEqual([]);
     expect(placed.length).toBe(1);
@@ -224,7 +224,7 @@ test.describe('Chain tab flows', () => {
     const virt = page.locator('.oes-picker .ssi-row').filter({ hasText: 'virtual' }).first();
     await expect(virt, 'virtual SILVER root row').toBeVisible({ timeout: 15_000 });
     await virt.click();
-    await page.waitForTimeout(600);
+    await expect(page.locator('.oes-picker .ssi-row')).toHaveCount(0);
 
     const buy = page.locator('button.ot-side-buy').first();
     if (await buy.count()) await buy.click();
@@ -236,7 +236,7 @@ test.describe('Chain tab flows', () => {
     const submit = page.locator('.oes-common-submit').first();
     await expect(submit, 'Submit must be enabled (accounts/instruments/preflight are mocked)').toBeEnabled({ timeout: 8_000 });
     await submit.click();
-    await page.waitForTimeout(1_500);
+    await expect.poll(() => placed.length, { timeout: 10_000 }).toBe(1);
     expect(leaked).toEqual([]);
     expect(placed.length).toBe(1);
     expect(String(placed[0].tradingsymbol).toUpperCase()).toBe('SILVER26DECFUT');
@@ -259,7 +259,7 @@ test.describe('Chain tab flows', () => {
     const buy = page.locator('button.chain-btn-buy[title="BUY 339.75 CE"]').first();
     await expect(buy).toBeVisible({ timeout: 10_000 });
     await buy.click();
-    await page.waitForTimeout(800);
+    await expect(page.locator('.oes-basket-pill').first()).toBeVisible({ timeout: 10_000 });
     const err = await page.locator('.chain-basket-err').allInnerTexts().catch(() => []);
     expect(err.join(' '), 'accounts are mocked, so no account error').not.toMatch(/account/i);
     const staged = await page.locator('.oes-basket-pill').evaluateAll((els) => els.map((e) => e.getAttribute('data-sym')));

@@ -262,7 +262,7 @@ async function _openNiftyChain(page, sym = 'NIFTY') {
   const sugg = page.locator('.ssi-drop .ssi-row').first();
   await expect(sugg).toBeVisible({ timeout: 10_000 });
   await sugg.click({ force: true });
-  await page.waitForTimeout(500);
+  await expect(page.locator('.ssi-drop .ssi-row')).toHaveCount(0);
 
   const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
   await expect(chainTab).toBeEnabled({ timeout: 15_000 });

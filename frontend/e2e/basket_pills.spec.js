@@ -122,7 +122,6 @@ test('basket pills render in the shell bottom bar', async ({ page }) => {
   // "+" button inside a strike row OR on the futures pill — either
   // is a valid add-to-basket affordance. The chain-tab markup uses
   // `.chain-strike-add` (button) or `.chain-fut-add`.
-  await page.waitForTimeout(1500);  // let chain quotes settle
   const addButton = page.locator('.oct-root button')
     .filter({ hasText: /^\+$/ })
     .first();
@@ -157,7 +156,6 @@ test('command line + chain legs both surface as pills', async ({ page }) => {
   await pickFirstAccount(page);
 
   await openChainFromRow(page);
-  await page.waitForTimeout(1500);
 
   // 1. Add from chain via first "+" button.
   const chainAdd = page.locator('.oct-root button')
@@ -215,7 +213,6 @@ test('switching the shared account mid-build tags each leg with its own account 
   await pickFirstAccount(page);
 
   await openChainFromRow(page);
-  await page.waitForTimeout(1500);  // let chain quotes settle
 
   // Shared account picker inside the modal — drives `_sharedAccount` in
   // SymbolPanel.svelte, which feeds the `account` prop into both the
