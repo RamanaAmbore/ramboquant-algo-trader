@@ -337,10 +337,15 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     // construction, so `_readCacheEntry` must fall through to the shared
     // localStorage tier via `cachedRead(..., { allowStale: true })`.
     const tab2 = await context.newPage();
+    // Route mocks are per page, not per context: the fresh tab needs its own.
+    await mockPulseEnv(tab2, { marketOpen: true });
+    await mockDerivativesApi(tab2);
     const hs = holdRoute(tab2, STRATEGY_ROUTE);
     await hs.arm();
     await tab2.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await expect(tab2.locator('.payoff-svg').first()).toBeVisible({ timeout: 20_000 });
+    // A brand-new page boots the whole derivatives route cold; under a 2-worker
+    // run that first paint takes longer than the 20 s used for warm pages.
+    await expect(tab2.locator('.payoff-svg').first()).toBeVisible({ timeout: 60_000 });
     await expect(tab2.locator('.payoff-stale-badge')).toHaveText('CACHED', { timeout: 10_000 });
     await expect(tab2.getByText(/Resolving spot/i)).toHaveCount(0);
     await hs.release();
