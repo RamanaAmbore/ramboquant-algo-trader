@@ -30,6 +30,17 @@ def latest_batch_cte(
     require_ltp   — row filter ``ltp IS NOT NULL AND ltp > 0`` (False for
                     readers that must keep funds rows whose ltp is 0/NULL).
     cutoff_param  — bind-parameter name for ``captured_at < :<name>``.
+
+    NOT used by ``routes/positions.py``'s snapshot query (kept inline on
+    purpose, reviewed 2026-12-18): that CTE is ``SELECT DISTINCT ON
+    (account) ... ORDER BY account, captured_at DESC`` and derives a
+    per-batch ``cutoff_ts`` column (the 08:00 IST session boundary of THAT
+    batch's own ``captured_at``) that the ``prev_batch`` / baseline-P&L
+    CTEs join on. This helper is the ``GROUP BY`` + ``MAX(captured_at)``
+    form with no per-row derived column. Folding the two together needs a
+    second, DISTINCT ON form here and changes the Day-P&L baseline query's
+    text without a fixture DB to prove identical rows (CLAUDE.md
+    close_price/ltp invariant), so they stay separate until one exists.
     """
     cols = "account, kind" if group_by_kind else "account"
     where = [f"kind {kind_sql}"]
