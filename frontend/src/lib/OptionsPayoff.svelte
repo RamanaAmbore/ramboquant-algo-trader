@@ -1763,7 +1763,7 @@
                spanSigmas=2.5 means every whole-σ is a milestone). -->
           <text x={xt.x} y={height - PAD_B + 14}
                 text-anchor="middle"
-                fill="#ffffff"
+                fill="var(--c-white)"
                 font-size="11" font-weight="600"
                 style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
             {Math.round(xt.s).toLocaleString('en-IN')}
@@ -1946,7 +1946,7 @@
           <text x={PAD_L - 6} y={t.y + 4}
                 text-anchor="end"
                 transform="rotate(-45 {PAD_L - 6} {t.y + 4})"
-                fill="#ffffff"
+                fill="var(--c-white)"
                 font-size="11" font-weight="600"
                 style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
             {_axisFmt(t.v)}
@@ -2628,7 +2628,7 @@
                 x={bx + pin.dx} y={pin.pinY}
                 text-anchor={pin.anchor}
                 transform="rotate(-90 {bx + pin.dx} {pin.pinY})"
-                fill="#ffffff"
+                fill="var(--c-white)"
                 stroke="var(--navy-ink)"
                 stroke-width="3"
                 paint-order="stroke fill"

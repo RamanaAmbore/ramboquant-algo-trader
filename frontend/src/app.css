@@ -131,6 +131,8 @@
   /* Sprint 2 phase B1: repeated >=10x in lib components with identical value */
   --algo-amber-40: rgba(251, 191, 36, 0.40);
   --algo-amber-50: rgba(251, 191, 36, 0.50);
+  --algo-red-40: rgba(248, 113, 113, 0.40);
+  --c-white: #ffffff;   /* literal white (>=10 repeats); --algo-slate is the white TEXT-on-dark role */
 
   /* ── Modal frame ring (2026-10-31) ─────────────────────────────────────
      Operator: "add some kind border decoration, to show the modal. some

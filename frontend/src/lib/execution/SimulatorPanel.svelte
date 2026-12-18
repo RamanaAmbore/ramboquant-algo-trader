@@ -2353,7 +2353,7 @@
     width: 1.4rem;
     height: 1.4rem;
     border-radius: 3px;
-    border: 1px solid rgba(248,113,113,0.4);
+    border: 1px solid var(--algo-red-40);
     background: rgba(248,113,113,0.08);
     color: var(--c-short);
     font-size: var(--fs-xl);

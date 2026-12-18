@@ -286,7 +286,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     expect(ringBlock).toMatch(/stroke="var\(--algo-cyan(?:, #22d3ee)?\)"/);
     expect(ringBlock).toMatch(/stroke-width="1\.5"/);
     expect(ringBlock).toMatch(/vector-effect="non-scaling-stroke"/);
-    expect(ringBlock).not.toMatch(/stroke="#ffffff"/);
+    expect(ringBlock).not.toMatch(/stroke="(?:#ffffff|var\(--c-white\))"/);
 
     const spotTextIdx = src.indexOf('class="payoff-spot-pill-text"');
     expect(spotTextIdx, 'top spot pill text (.payoff-spot-pill-text) not found').toBeGreaterThan(-1);
@@ -639,7 +639,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     expect(labelIdx, 'BE label markup not found').toBeGreaterThan(-1);
     const block = src.slice(labelIdx, labelIdx + 350);
 
-    expect(block).toMatch(/fill="#ffffff"/);
+    expect(block).toMatch(/fill="(?:#ffffff|var\(--c-white\))"/);
     expect(block).not.toMatch(/fill="(?:#fbbf24|var\(--algo-amber\))"/);
     // The halo is unchanged — same colour, same width, same paint
     // order (stroke painted first/behind, so it reads as an outline

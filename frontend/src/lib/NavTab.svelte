@@ -479,7 +479,7 @@
   .nav-chip-overlay.nav-chip-pos .nav-chip-delta { color: var(--c-long); }
   .nav-chip-overlay.nav-chip-neg {
     background: var(--c-short-10);
-    border-color: rgba(248, 113, 113, 0.40);
+    border-color: var(--algo-red-40);
   }
   .nav-chip-overlay.nav-chip-neg .nav-chip-val,
   .nav-chip-overlay.nav-chip-neg .nav-chip-delta { color: var(--c-short); }

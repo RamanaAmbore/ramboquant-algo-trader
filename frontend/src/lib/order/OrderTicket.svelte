@@ -4264,7 +4264,7 @@
 
   .ot-err {
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.4);
+    border: 1px solid var(--algo-red-40);
     color: var(--c-short);
     padding: 0.35rem 0.55rem;
     border-radius: 3px;

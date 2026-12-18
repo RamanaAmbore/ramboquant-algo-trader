@@ -296,7 +296,7 @@
               class={Math.abs(v) < 0.001 ? 'chart-grid-zero' : 'chart-grid-line'} />
         <text x={PAD_L - 6} y={yOf(v) + 3} text-anchor="end"
               transform="rotate(-45 {PAD_L - 6} {yOf(v) + 3})"
-              fill="#ffffff"
+              fill="var(--c-white)"
               font-size="11"
               font-weight={Math.abs(v) < 0.001 ? 700 : 600}>
           {v >= 0 ? '+' : '−'}{priceFmt(Math.abs(v))}
@@ -307,7 +307,7 @@
       {#each xLabels as l}
         <line class="chart-grid-line-minor" x1={l.x} x2={l.x} y1={PAD_T} y2={height - PAD_B} />
         <text x={l.x} y={height - PAD_B + 14} text-anchor="middle"
-              fill="#ffffff" font-size="11" font-weight="600">{l.label}</text>
+              fill="var(--c-white)" font-size="11" font-weight="600">{l.label}</text>
       {/each}
 
       <!-- Line -->

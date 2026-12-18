@@ -93,7 +93,7 @@
   .imp-banner-end {
     flex-shrink: 0;
     background: #d97706;            /* amber-600 */
-    color: #fff;
+    color: var(--c-white);
     border: none;
     border-radius: 0.25rem;
     padding: 0.3rem 0.8rem;

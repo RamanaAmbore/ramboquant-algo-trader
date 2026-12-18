@@ -519,7 +519,7 @@
     font-size: var(--fs-sm);
     color: var(--c-short);
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.40);
+    border: 1px solid var(--algo-red-40);
     border-radius: 3px;
     padding: 0.3rem 0.5rem;
     margin-top: -0.1rem;

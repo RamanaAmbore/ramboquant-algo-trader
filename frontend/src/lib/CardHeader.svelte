@@ -187,7 +187,7 @@
     font-family: var(--ch-title-font-family, inherit);
     font-size: var(--ch-title-size, var(--fs-sm, 0.6rem));
     font-weight: var(--ch-title-weight, 700);
-    color: var(--ch-title-color, var(--algo-slate, #ffffff));
+    color: var(--ch-title-color, var(--algo-slate, var(--c-white)));
     letter-spacing: var(--ch-title-letter-spacing, 0.04em);
     text-transform: var(--ch-title-transform, uppercase);
     white-space: nowrap;

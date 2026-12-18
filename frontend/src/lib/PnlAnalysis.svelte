@@ -983,7 +983,7 @@
 
   .err-banner {
     background: var(--algo-red-12);
-    border: 1px solid rgba(248,113,113,0.4);
+    border: 1px solid var(--algo-red-40);
     border-radius: 4px;
     color: var(--c-short);
     font-size: var(--fs-md);

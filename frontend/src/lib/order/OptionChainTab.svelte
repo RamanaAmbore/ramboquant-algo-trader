@@ -3123,7 +3123,7 @@
   }
   .chain-spread-gate-error {
     background: var(--algo-red-bg);
-    border-color: rgba(248, 113, 113, 0.40);
+    border-color: var(--algo-red-40);
     color: var(--c-short);
   }
   .chain-spread-gate-msg { flex: 1 1 auto; font-variant-numeric: tabular-nums; }

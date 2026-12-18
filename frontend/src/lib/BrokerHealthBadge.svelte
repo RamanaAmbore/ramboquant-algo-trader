@@ -548,7 +548,7 @@
        pill SHAPE (vs. derivatives' square-2px CLOSED/OPEN chips) are
        left alone — open design questions, not addressed here. */
     background: var(--c-short-10);
-    border: 1px solid rgba(248, 113, 113, 0.4);
+    border: 1px solid var(--algo-red-40);
     vertical-align: middle;
     flex-shrink: 0;
   }

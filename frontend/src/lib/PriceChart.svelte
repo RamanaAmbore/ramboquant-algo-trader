@@ -481,7 +481,7 @@
         <line class="chart-grid-line" x1={PAD_L} x2={W - PAD_R} y1={t.y} y2={t.y}/>
         <text x={PAD_L - 4} y={t.y + 3} text-anchor="end"
               transform="rotate(-45 {PAD_L - 4} {t.y + 3})"
-              fill="#ffffff" font-size="11" font-weight="600" font-family="monospace">
+              fill="var(--c-white)" font-size="11" font-weight="600" font-family="monospace">
           {priceFmt(t.v)}
         </text>
       {/each}
@@ -495,7 +495,7 @@
         {/if}
         <text x={xt.x} y={height - 6}
               text-anchor={i === 0 ? 'start' : (i === xTicks.length - 1 ? 'end' : 'middle')}
-              fill="#ffffff" font-size="11" font-weight="600" font-family="monospace">
+              fill="var(--c-white)" font-size="11" font-weight="600" font-family="monospace">
           {xt.label}
         </text>
       {/each}
@@ -552,12 +552,12 @@
              onmouseleave={hideHover}
              role="img" aria-label="{ev.kind} {ev.side}">
             <circle cx={cx} cy={cy} r="6"
-                    fill={markerColors[ev.kind] || '#fff'}
+                    fill={markerColors[ev.kind] || 'var(--c-white)'}
                     fill-opacity="0.18"
-                    stroke={markerColors[ev.kind] || '#fff'}
+                    stroke={markerColors[ev.kind] || 'var(--c-white)'}
                     stroke-width="1.5"/>
             <circle cx={cx} cy={cy} r="2.5"
-                    fill={markerColors[ev.kind] || '#fff'}/>
+                    fill={markerColors[ev.kind] || 'var(--c-white)'}/>
           </g>
         {/if}
       {/each}

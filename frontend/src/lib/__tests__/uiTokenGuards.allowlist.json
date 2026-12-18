@@ -17,11 +17,10 @@
       "hex": 3
     },
     "../BrokerHealthBadge.svelte": {
-      "hex": 1,
-      "rgba": 1
+      "hex": 1
     },
     "../CardHeader.svelte": {
-      "hex": 4,
+      "hex": 3,
       "rgba": 1
     },
     "../ChartCrosshair.svelte": {
@@ -34,7 +33,7 @@
       "zIndex": 1
     },
     "../ChartWorkspace.svelte": {
-      "hex": 7,
+      "hex": 5,
       "rgba": 21,
       "zIndex": 1
     },
@@ -49,7 +48,7 @@
       "rgba": 3
     },
     "../EquityCurve.svelte": {
-      "hex": 3
+      "hex": 1
     },
     "../FullscreenButton.svelte": {
       "hex": 1,
@@ -63,7 +62,7 @@
       "rgba": 4
     },
     "../ImpersonationBanner.svelte": {
-      "hex": 5,
+      "hex": 4,
       "rgba": 1
     },
     "../InfoHint.svelte": {
@@ -83,7 +82,7 @@
       "rgba": 26
     },
     "../MultiPriceChart.svelte": {
-      "hex": 3,
+      "hex": 1,
       "rgba": 2
     },
     "../MultiSelect.svelte": {
@@ -105,7 +104,7 @@
       "rgba": 1
     },
     "../NavTab.svelte": {
-      "rgba": 12,
+      "rgba": 11,
       "zIndex": 1
     },
     "../NavigationIndicator.svelte": {
@@ -116,7 +115,7 @@
       "rgba": 2
     },
     "../OptionsPayoff.svelte": {
-      "hex": 31,
+      "hex": 28,
       "rgba": 16,
       "zIndex": 9
     },
@@ -135,7 +134,7 @@
     },
     "../PnlAnalysis.svelte": {
       "hex": 9,
-      "rgba": 13
+      "rgba": 12
     },
     "../PnlPanel.svelte": {
       "hex": 2,
@@ -146,7 +145,7 @@
       "rgba": 8
     },
     "../PriceChart.svelte": {
-      "hex": 7,
+      "hex": 2,
       "rgba": 6
     },
     "../RefreshButton.svelte": {
@@ -168,7 +167,7 @@
     },
     "../SymbolPanel.svelte": {
       "hex": 10,
-      "rgba": 63,
+      "rgba": 61,
       "zIndex": 2
     },
     "../SymbolSearchInput.svelte": {
@@ -204,11 +203,11 @@
       "rgba": 15
     },
     "../execution/SessionsList.svelte": {
-      "rgba": 6
+      "rgba": 5
     },
     "../execution/SimulatorPanel.svelte": {
       "hex": 13,
-      "rgba": 40,
+      "rgba": 39,
       "zIndex": 1
     },
     "../icons/BellIcon.svelte": {
@@ -223,7 +222,7 @@
     },
     "../order/OptionChainTab.svelte": {
       "hex": 2,
-      "rgba": 43,
+      "rgba": 42,
       "zIndex": 5
     },
     "../order/OrderCard.svelte": {
@@ -236,7 +235,7 @@
     },
     "../order/OrderTicket.svelte": {
       "hex": 13,
-      "rgba": 36,
+      "rgba": 35,
       "zIndex": 1
     },
     "../order/OrderTimelineDrawer.svelte": {

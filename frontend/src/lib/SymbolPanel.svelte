@@ -4424,7 +4424,7 @@
   .oes-status-complete,
   .oes-status-filled              { background: rgba(74,222,128,0.12);  color: var(--c-long); border: 1px solid rgba(74,222,128,0.4); }
   .oes-status-unfilled,
-  .oes-status-rejected            { background: var(--algo-red-12);  color: var(--c-short); border: 1px solid rgba(248,113,113,0.4); }
+  .oes-status-rejected            { background: var(--algo-red-12);  color: var(--c-short); border: 1px solid var(--algo-red-40); }
   .oes-status-cancelled           { background: rgba(148,163,184,0.1); color: var(--algo-dim); border: 1px solid rgba(148,163,184,0.3); }
   /* LOCAL chip — marks algo_order rows that never reached Kite (preflight blocks). */
   .oes-local-chip {
@@ -4865,7 +4865,7 @@
     padding: 0.2rem 0.5rem;
     font-size: var(--fs-xs);
     border-radius: 3px;
-    border: 1px solid rgba(248, 113, 113, 0.40);
+    border: 1px solid var(--algo-red-40);
     background: transparent;
     color: rgba(248, 113, 113, 0.85);
     cursor: pointer;
