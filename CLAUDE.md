@@ -507,7 +507,6 @@ Workflow shortcuts in `/.claude/commands/`:
 - **`/depl`** — Full pipeline: impl → ddev → dprod in one command (bypass-permissions)
 - **`/tlm`** — Run daily TLM audit pipeline, parse P1 findings, fix + commit
 - **`/cc`** — Show cyclomatic complexity grades (C/D/E/F summary + top 10 hotspots)
-- **`/push`** — Quick push workshop→dev→main (no test gates — doc/config-only changes only)
 - **`/tprep`** — Batch-find test/coverage gaps against current CLAUDE.md gates, write+fix to green, commit to `workshop`
 - **`/refact`** — Batch-find CC-gate hotspots (D/E/F), refactor to clean with no behavior change, commit to `workshop`
 - **`/prep`** — `/tprep` then `/refact` in one pass, merged report (still `workshop`-only, never pushes)
