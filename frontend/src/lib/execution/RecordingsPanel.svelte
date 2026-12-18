@@ -424,4 +424,7 @@
     border: 1px solid var(--algo-red-border-soft);
     border-radius: 3px;
   }
+
+  /* Sprint 2 B1: numeric surface — digits align in columns (inherited by every value cell) */
+  .rec-card { font-variant-numeric: tabular-nums; }
 </style>

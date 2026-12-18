@@ -651,7 +651,7 @@
      (2026-07-01): "make header text color uniform across cards.
      GREEKS is good." */
   .nav-panel-label {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     font-weight: 700;
     letter-spacing: 0.04em;

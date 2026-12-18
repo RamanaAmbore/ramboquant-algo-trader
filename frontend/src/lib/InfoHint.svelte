@@ -545,7 +545,7 @@
     line-height: 1.5;
   }
   .info-dd-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-md);
     color: var(--c-sky);
   }

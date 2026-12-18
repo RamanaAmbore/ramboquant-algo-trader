@@ -3114,4 +3114,7 @@
   .perf-hist-pnl :global(.ag-row.hist-mtd-row .ag-cell) {
     font-style: italic;
   }
+
+  /* Sprint 2 B1: numeric surface — digits align in columns (inherited by every value cell) */
+  .perf-root { font-variant-numeric: tabular-nums; }
 </style>

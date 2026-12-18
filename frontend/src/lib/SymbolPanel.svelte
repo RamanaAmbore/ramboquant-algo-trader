@@ -3404,7 +3404,7 @@
      — operator (2026-07-01): "Order entry vs Greeks — many examples
      like that. GREEKS is good. Make them consistent and uniform." */
   .oes-modal-name {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     color: var(--c-action);
     font-weight: 700;

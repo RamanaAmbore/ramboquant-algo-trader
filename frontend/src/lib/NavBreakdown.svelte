@@ -995,4 +995,7 @@
     color: var(--algo-cyan-text);
   }
 
+
+  /* Sprint 2 B1: numeric surface — digits align in columns (inherited by every value cell) */
+  .nav-bd-wrap { font-variant-numeric: tabular-nums; }
 </style>

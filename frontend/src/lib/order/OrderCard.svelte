@@ -408,4 +408,7 @@
     border: 1px solid rgba(125, 211, 252, 0.40);
   }
 .qty-unverified { color: var(--c-action); }
+
+  /* Sprint 2 B1: numeric surface — digits align in columns (inherited by every value cell) */
+  .order-card { font-variant-numeric: tabular-nums; }
 </style>

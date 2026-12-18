@@ -765,4 +765,7 @@
     }
   }
   :global(.price-chart .ev-marker) { cursor: pointer; }
+
+  /* Sprint 2 B1: numeric surface — digits align in columns (inherited by every value cell) */
+  .price-chart { font-variant-numeric: tabular-nums; }
 </style>

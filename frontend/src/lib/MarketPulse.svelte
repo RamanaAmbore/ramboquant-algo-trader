@@ -6108,7 +6108,7 @@
      tokens locked to canonical .algo-card-title; only COLOR varies
      per bucket (semantic — positions/holdings/winners/losers/watch). */
   .mp-bucket-label {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     font-weight: 700;
     letter-spacing: 0.04em;
@@ -6526,7 +6526,7 @@
      read as distinct without needing tabs. Canonical .algo-card-title
      tokens (operator 2026-07-01: "GREEKS is good, make uniform"). */
   :global(.mp-add-section-label) {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     font-weight: 700;
     text-transform: uppercase;
