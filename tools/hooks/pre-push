@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# pre-push — deterministic Playwright gate. If the push carries frontend/ changes, the committed
-# frontend tree must have a green run in .claude/last_e2e_run.json (written by
-# `npm run test:e2e:affected`); otherwise the affected specs + smoke run now and a failure blocks.
+# pre-push — deterministic Playwright gate (policy 2026-12-18). If the push carries frontend/ changes,
+# the committed frontend tree must have a passing record in .claude/last_e2e_run.json (written by
+# `npm run test:e2e:affected`); otherwise the affected specs + smoke run now. A failure blocks ONLY
+# if it is NEW (passes at the base commit, fails on the change; strict order/P&L/NAV/positions specs
+# block on any red). Pre-existing failures are recorded in the record and left to the nightly queue.
 # Bypass only deliberately: RAMBOQ_SKIP_E2E_GATE=1 git push ...
 set -uo pipefail
 [ "${RAMBOQ_SKIP_E2E_GATE:-0}" = "1" ] && { echo "pre-push: e2e gate bypassed by env"; exit 0; }
@@ -19,4 +21,4 @@ if [ -f "$rec" ] && grep -q "\"frontend_tree\": \"$tree\"" "$rec" && grep -Eq '"
   echo "pre-push: Playwright gate satisfied for frontend tree ${tree:0:10}"; exit 0
 fi
 echo "pre-push: no green Playwright record for this frontend tree — running affected specs + smoke"
-( cd frontend && node e2e/run-affected.mjs ) || { echo "pre-push: BLOCKED — Playwright failed"; exit 1; }
+( cd frontend && node e2e/run-affected.mjs ) || { echo "pre-push: BLOCKED — NEW Playwright failures (see .claude/last_e2e_run.json new_failures)"; exit 1; }

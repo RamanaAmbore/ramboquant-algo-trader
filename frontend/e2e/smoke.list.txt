@@ -24,3 +24,20 @@ e2e/order_ticket_margin_advisory.spec.js
 e2e/model_pnl_lifecycle.spec.js
 e2e/pnl_opened_today_parity.spec.js
 e2e/positions_source_degraded_and_refresh_skip_ltp.spec.js
+# Widened 2026-12-18 (shared surfaces: NavStrip, Pulse, order ticket, derivatives, public pages, ui primitives).
+# Each verified green 3x in a row on desktop + mobile-portrait with mocked/stable data.
+e2e/navstrip_daypnl_null_vs_zero.spec.js
+e2e/navstrip_degraded_fetch_freeze.spec.js
+e2e/navstrip_margin_null_init.spec.js
+e2e/navstrip_pslot_closed_hours.spec.js
+e2e/navstrip_snapshot_sync.spec.js
+e2e/navstrip_day_pnl_freeze_gate_regression.spec.js
+e2e/pulse_columns_canary.spec.js
+e2e/order_ticket_submit_timeout_pending.spec.js
+e2e/order_ticket_mobile_overflow.spec.js
+e2e/public_nav_breakpoint_fit.spec.js
+e2e/ui_primitives.spec.js
+e2e/routes_primitives_adoption.spec.js
+e2e/about_page_copy.spec.js
+e2e/footer_credits.spec.js
+e2e/derivatives_payoff_regression.spec.js

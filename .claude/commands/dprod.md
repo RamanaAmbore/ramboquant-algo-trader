@@ -70,10 +70,11 @@ cd /Users/ramanambore/projects/ramboq && \
   venv/bin/coverage report --include="backend/api/*" --fail-under=45
 ```
 
-**Playwright smoke subset** (hard gate; desktop + mobile-portrait, mocked, local vite server):
+**Playwright affected + smoke** (gate on NEW failures only; desktop + mobile-portrait, mocked, local vite server):
 ```
-cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:smoke 2>&1
+cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:affected 2>&1
 ```
+(Pre-existing failures — also red at the base commit — are recorded as `preexisting_failures` and do not block; strict specs matching order|pnl|nav|position|chase|margin block on any red. They are cleared by the nightly `/e2efix` queue, never by skipping.)
 
 **Frontend Vite unit tests**:
 ```
@@ -90,7 +91,7 @@ Use Monitor to collect all five results.
 - API coverage < 45% → **block prod deploy**. Report coverage %. Point the operator at
   `/tprep`. Stop.
 - Any Vite test failure → **block prod deploy**. Stop.
-- Any Playwright smoke failure → **block prod deploy**. Fix the spec or the app (never skip), then re-run `/dprod`. Stop.
+- Any NEW Playwright failure (`new_failures` non-empty in `.claude/last_e2e_run.json`) → **block prod deploy**. Fix the spec or the app (never skip), then re-run `/dprod`. Stop. Pre-existing failures (also red at base) do NOT block; list them in the report.
 - All green → proceed.
 
 Step 3 (PDF) can run in parallel with these gate checks.

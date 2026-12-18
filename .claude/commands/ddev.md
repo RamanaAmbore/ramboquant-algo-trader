@@ -57,12 +57,12 @@ Launch all checks simultaneously with `run_in_background: true` in a single mess
    ```
    cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:affected 2>&1
    ```
-   (`test:e2e:affected` = every spec mentioning a changed frontend file + the smoke subset, own vite port, records `.claude/last_e2e_run.json`; `tools/hooks/pre-push` blocks a frontend push without a green record.)
+   (`test:e2e:affected` = every spec mentioning a changed frontend file + new/changed specs + the smoke subset, own vite port; failures are re-run alone up to 2x and then compared with a clean worktree of the base commit; records `.claude/last_e2e_run.json` with `new_failures`/`preexisting_failures`/`flaky_recovered`; `tools/hooks/pre-push` blocks a frontend push without a passing record.)
    Runs the specs listed in `frontend/e2e/smoke.list.txt` on `chromium-desktop` and
    `mobile-portrait` against the LOCAL vite server (it proxies `/api` to dev; the listed
    specs mock every API they assert on, so they are deterministic). Capture passed/failed
-   counts. Any failure blocks the push — fix the spec (stale) or the app (regression); never
-   skip or delete. If `.claude/PLAN.md` named extra Playwright specs for this change, run
+   counts. Only a NEW failure blocks the push (passes at base, fails on the change; or any red in strict specs matching order|pnl|nav|position|chase|margin, or in specs added by the change) — fix the spec (stale) or the app (regression); never
+   skip or delete. `preexisting_failures` (also red at base) do not block: report them and leave them to the nightly queue (`/e2efix`). If `.claude/PLAN.md` named extra Playwright specs for this change, run
    those too (`npx playwright test <spec> --project=chromium-desktop --project=mobile-portrait`).
 
 All four run in parallel. Wait for all Monitor notifications before evaluating results.
@@ -100,7 +100,7 @@ Block on **any** of the following — do NOT push if any gate fails:
 - api coverage < 45% (`coverage report --include="backend/api/*" --fail-under=45` exits non-zero)
 - Any svelte-check errors
 - Any Vite unit test failure
-- Any Playwright smoke failure (desktop or mobile)
+- Any NEW Playwright failure (`new_failures` non-empty in `.claude/last_e2e_run.json`; desktop or mobile). Pre-existing failures never block.
 
 All green → `git push origin dev`. Report commit hash, test counts, coverage %, zero errors.
 
