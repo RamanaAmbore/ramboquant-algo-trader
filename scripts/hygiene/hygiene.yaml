@@ -1,0 +1,39 @@
+# Hygiene pipeline configuration (scripts/hygiene/run.sh). Parsed by hyglib.core.load_config.
+schedule:
+  start_ist: "01:30"        # due once IST time >= this and no done-marker for the IST date
+  courtesy_cutoff_ist: "10:00"  # courtesy skips (index.lock / load) stop applying after this
+  wall_cap_hours: 6         # global cap measured from the FIRST start of the day
+  max_attempts: 3           # crashed/interrupted runs are resumed at most this many times per IST day
+  min_free_gb: 5
+  retention_days: 30        # .claude/.hygiene/<date> dirs kept
+  report_retention_days: 90 # docs/audits/HYGIENE_*.md kept
+  deadman_hours: 36
+  degraded_nights_alert: 3
+weekly:
+  weekday: 6                # Python weekday(): Sunday
+  enable_file: ".claude/.hygiene/weekly.enabled"
+claude:
+  monthly_budget_usd: 25.0  # claude stages disabled once this month's recorded spend exceeds it
+  max_turns: 60
+  session_timeout_min: 90
+  auth_check_timeout_s: 60
+retry:
+  attempts: 2               # retries after the first attempt (backoff 5s, 20s)
+# cadence: daily|weekly|always. skip_if_unchanged: stage is skipped when workshop HEAD is unchanged
+# since the last successful run (docs-only changes skip only those flagged skip_on_docs_only).
+stages:
+  preflight: {enabled: true, cadence: daily, timeout_min: 10, depends_on: []}
+  scan:      {enabled: true, cadence: daily, timeout_min: 40, depends_on: [preflight]}
+  cleanup:   {enabled: true, cadence: daily, timeout_min: 30, depends_on: [preflight], skip_if_unchanged: true}
+  verify:    {enabled: true, cadence: daily, timeout_min: 60, depends_on: [preflight], skip_if_unchanged: true}
+  e2e:       {enabled: true, cadence: daily, timeout_min: 240, depends_on: [preflight], skip_if_unchanged: true, skip_on_docs_only: true}
+  fix:       {enabled: true, cadence: daily, timeout_min: 120, depends_on: [e2e], needs_claude: true, skip_if_unchanged: true, only_if_queue: true}
+  tighten:   {enabled: true, cadence: daily, timeout_min: 30, depends_on: [verify], skip_if_unchanged: true}
+  weekly:    {enabled: true, cadence: weekly, timeout_min: 150, depends_on: [verify], needs_claude: true}
+  publish:   {enabled: true, cadence: always, timeout_min: 10, depends_on: []}
+budgets:
+  file_size:
+    new_py_max_lines: 1500
+    new_svelte_max_lines: 1200
+  jscpd_min_tokens: 80
+  token_candidate_min_repeats: 10

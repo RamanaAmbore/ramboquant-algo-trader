@@ -1,9 +1,34 @@
 # /e2efix — Nightly unattended resolver for the failing-Playwright queue
 
-Invoked by `scripts/nightly_e2e_runner.sh` (headless, bypassPermissions) after the 03:00 IST full-suite
-run when `.claude/.nightly-e2e/queue.json` is non-empty. Goal: leave the queue EMPTY by fixing specs or
+Invoked headless (bypassPermissions) by stage 5 of the hygiene pipeline (`scripts/hygiene/run.sh`) or by the legacy
+`scripts/nightly_e2e_runner.sh`, when the e2e queue is non-empty. Goal: leave the queue EMPTY by fixing specs or
 app regressions, with real fixes only. The script owns the loop (max 3 rounds, ~4h wall time per night)
 and re-verifies the queue after each round; one invocation of this command is ONE round.
+
+## Mode (read first)
+
+- **Hygiene mode** — env `HYGIENE_WORKTREE` is set (invoked by `scripts/hygiene/run.sh`, stage 5 `fix`): work ONLY inside
+  `$HYGIENE_WORKTREE` (your cwd) on branch `$HYGIENE_BRANCH` (`hygiene/<date>`); commit there, never on `workshop`; the
+  queue lives in `$HYGIENE_E2E_DIR/queue.json` (+ `<date>.json` beside it), not `.claude/.nightly-e2e/`. Do not create
+  your own worktree/branch, do not cherry-pick onto `workshop`. `git push`, ssh, scp and rsync are blocked by the sandbox
+  (`HYGIENE_NO_PUSH=1`); do not try to work around that. Never read or print `backend/config/secrets.yaml`.
+  The operator merges the branch later with `scripts/hygiene/merge.sh <date>`.
+- **Standalone mode** (`HYGIENE_WORKTREE` unset; the legacy `nightly_e2e_runner.sh`): exactly the original behaviour below
+  (temp worktree + branch, land on `workshop` by pathspec, queue in `.claude/.nightly-e2e/`).
+
+## Assertion-count guard (both modes)
+
+A spec fix must not reduce the number of `expect(` calls or delete tests. After every spec commit run
+`python3 scripts/hygiene/assertion_guard.py --base <commit before the fix> --head HEAD --worktree "$PWD"` and make it exit 0.
+It fails when a spec's `expect(` count or test count drops, or the spec is deleted. A spec may be deleted ONLY as a genuine
+duplicate of another spec: record `{"frontend/e2e/<spec>": "<why it is a duplicate of <other spec>>"}` in
+`$HYGIENE_E2E_DIR/../<date>/justified_deletes.json` (standalone: `.claude/.nightly-e2e/justified_deletes.json`) before
+committing the deletion. The pipeline re-runs the guard after your session and reverts any violating commit.
+
+## Real app regressions
+
+When a failing spec exposes a real app regression, fix the app AND add/extend a test for it, commit it separately, and list it
+PROMINENTLY at the top of your final report as `APP REGRESSION: <spec> — <one line> — <commit>`.
 
 ## Hard rules
 

@@ -91,3 +91,71 @@ describe('2026-12 derivation audit — remaining source guards', () => {
     expect(blk).not.toContain('Number(c.avg_cost ?? 0)');
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Hygiene ratchet (2026-12-19): SSOT-pattern counts per file across ALL of frontend/src, shrink-only.
+// New offenders fail the push; existing ones are allow-listed at their current counts. Regenerate (lowers only):
+//   UPDATE_SSOT_ALLOWLIST=1 npx vitest run src/lib/__tests__/data/derivationSsotGuards.test.js
+// ---------------------------------------------------------------------------------------------------------------
+// @ts-ignore
+import { writeFileSync } from 'node:fs';
+// @ts-ignore
+import { fileURLToPath } from 'node:url';
+import ssotAllow from './ssotPatterns.allowlist.json';
+
+const ALL_SRC = import.meta.glob(
+  ['../../../**/*.svelte', '../../../**/*.js', '!../../../**/__tests__/**', '!../../../lib/generated/**'],
+  { query: '?raw', import: 'default', eager: true },
+);
+
+export const SSOT_RULES = {
+  // symbol-kind classification belongs to decomposeSymbol.js (isOptionSymbol / isFutureSymbol)
+  bareCePe: /\/\(CE\|PE\)\$\/|\/CE\$\/|\/PE\$\/|endsWith\(['"](?:CE|PE)['"]\)/g,
+  // money/date helpers have one home each
+  localHelperCopy: /\b(?:function|const)\s+(?:_fmtInr|todayIST|isRealAcct|fmtMoney)\b/g,
+};
+
+/** @param {string} src @returns {Record<string, number>} */
+export function ssotCounts(src) {
+  const code = stripComments(src);
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const [k, re] of Object.entries(SSOT_RULES)) out[k] = (code.match(re) ?? []).length;
+  return out;
+}
+
+const ssotCurrent = /** @type {Record<string, Record<string, number>>} */ ({});
+for (const [p, src] of Object.entries(ALL_SRC)) {
+  const c = ssotCounts(/** @type {string} */ (src));
+  if (Object.values(c).some((n) => n > 0)) ssotCurrent[p.replace(/^(\.\.\/)+/, '')] = c;
+}
+
+if (/** @type {any} */ (process.env).UPDATE_SSOT_ALLOWLIST === '1') {
+  /** @type {Record<string, Record<string, number>>} */
+  const next = {};
+  for (const [f, c] of Object.entries(ssotCurrent)) {
+    for (const [rule, n] of Object.entries(c)) {
+      const before = /** @type {any} */ (ssotAllow).files?.[f]?.[rule];
+      if (n > (before ?? 0) && Object.keys(/** @type {any} */ (ssotAllow).files ?? {}).length) throw new Error(`refusing to raise ${rule} for ${f}: ${before ?? 0} -> ${n}`);
+      if (n > 0) (next[f] ??= {})[rule] = n;
+    }
+  }
+  writeFileSync(fileURLToPath(new URL('./ssotPatterns.allowlist.json', import.meta.url)), JSON.stringify({ files: next }, null, 2) + '\n');
+}
+
+describe('SSOT pattern ratchet (counts may only go down)', () => {
+  for (const rule of Object.keys(SSOT_RULES)) {
+    it(`no file exceeds its allow-listed ${rule} count`, () => {
+      const over = [];
+      for (const [f, c] of Object.entries(ssotCurrent)) {
+        const allowed = /** @type {any} */ (ssotAllow).files?.[f]?.[rule] ?? 0;
+        if (c[rule] > allowed) over.push(`${f}: ${c[rule]} > ${allowed}`);
+      }
+      expect(over, `new ${rule} offender — use the shared SSOT helper (decomposeSymbol / format) instead`).toEqual([]);
+    });
+  }
+  it('the counter detects the patterns it guards (sanity)', () => {
+    expect(ssotCounts("const x = /(CE|PE)$/.test(s); s.endsWith('PE'); function fmtMoney(v){}")).toEqual({ bareCePe: 2, localHelperCopy: 1 });
+    expect(ssotCounts('// /CE$/ in a comment\nconst ok = 1')).toEqual({ bareCePe: 0, localHelperCopy: 0 });
+  });
+});

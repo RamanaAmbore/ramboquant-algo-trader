@@ -1,0 +1,6 @@
+# Hygiene-pipeline tooling only (isolated from backend/requirements*.txt)
+pyyaml
+ruff
+vulture
+radon
+pip-audit

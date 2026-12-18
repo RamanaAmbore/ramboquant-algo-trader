@@ -1,0 +1,41 @@
+{
+  "files": {
+    "MarketPulse.svelte": {
+      "bareCePe": 1
+    },
+    "OptionsPayoff.svelte": {
+      "localHelperCopy": 1
+    },
+    "PositionStrip.svelte": {
+      "localHelperCopy": 1
+    },
+    "SymbolPanel.svelte": {
+      "bareCePe": 1
+    },
+    "account.js": {
+      "localHelperCopy": 1
+    },
+    "data/lotPairSplit.js": {
+      "bareCePe": 1
+    },
+    "data/portfolioStore.svelte.js": {
+      "bareCePe": 2
+    },
+    "data/pulseUnified.js": {
+      "bareCePe": 1
+    },
+    "dateFormat.js": {
+      "localHelperCopy": 1
+    },
+    "order/OrderTicket.svelte": {
+      "bareCePe": 2
+    },
+    "routes/(algo)/admin/derivatives/+page.svelte": {
+      "bareCePe": 1,
+      "localHelperCopy": 1
+    },
+    "routes/investor/[token]/+page.svelte": {
+      "localHelperCopy": 1
+    }
+  }
+}

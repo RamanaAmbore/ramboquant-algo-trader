@@ -1,6 +1,11 @@
 #!/bin/zsh
 # Nightly FULL Playwright suite + unattended fix phase.
 #
+# NOTE (2026-12-19): this is now STAGE 4 (e2e) + 5 (fix) of the unified hygiene pipeline (scripts/hygiene/run.sh,
+# docs/guides/HYGIENE_PIPELINE.md), which runs the same suite behind a dead API proxy (E2E_API_TARGET) on its own
+# branch hygiene/<date>. This script is kept working STANDALONE (legacy launchd job com.ramboq.nightly-e2e, 03:00 IST
+# window, commits to workshop). Do not load both jobs: swap with the commands in scripts/hygiene/run.sh's header.
+#
 # Schedule: invoked every 15 min by launchd (scripts/com.ramboq.nightly-e2e.plist, StartInterval 900);
 # self-gates to 03:00-03:14 IST, once per IST date (marker file); this machine's local zone has DST,
 # IST does not, so a fixed local-clock StartCalendarInterval would drift an hour twice a year.

@@ -47,3 +47,9 @@ mermaid-filter.err
 coverage.json
 test-results/
 .claude/plans/active.md
+
+# Hygiene pipeline (scripts/hygiene): runtime state ignored, baseline committed
+.claude/.hygiene/*
+!.claude/.hygiene/baseline.json
+tools/hygiene/.venv/
+tools/hygiene/node_modules/
