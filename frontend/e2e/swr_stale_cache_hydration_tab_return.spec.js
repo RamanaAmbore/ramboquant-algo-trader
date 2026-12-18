@@ -186,8 +186,21 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
   test.beforeEach(async ({ page }) => {
     // Pinned book + strategy + market status; the held/failed routes each spec
     // arms are registered later, so they take precedence over these defaults.
+    // Pin the browser clock inside a weekday NSE/MCX session (Thu 2026-12-17 10:30 IST). The mocked market
+    // status says "open", but the closed-session price-blanking rule reads Date.now(): run on a weekend or
+    // overnight, a hydrated book had its prices blanked (pill "₹0.00" instead of the primed value), so the
+    // spec passed or failed by wall-clock time. Timers still run; only Date is fixed.
+    await page.clock.setFixedTime(new Date('2026-12-17T05:00:00Z'));
     await mockPulseEnv(page, { marketOpen: true });
     await mockDerivativesApi(page);
+    // /api/funds had no mock: it fell through to whichever backend the dev server proxies to, so the
+    // NavStrip's M/C pills (and its ps-stale tint) depended on live data and load-dependent timing.
+    await page.route('**/api/funds**', (r) => r.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [{ account: 'ZG0790', cash: 500000, avail_margin: 300000, used_margin: 200000, collateral: 100000,
+        live_cash: 450000, option_premium: 0, available_funds: 300000, available_cash: 500000 }],
+        summary: [], refreshed_at: new Date().toISOString(), source: 'live', as_of: null, stale_accounts: [] }),
+    }));
     await loginAsAdmin(page);
   });
 
