@@ -201,3 +201,28 @@ def test_all_modules_share_the_original_logger_name():
     for m in SUBMODULES:
         if "logger" in m.__dict__:
             assert m.__dict__["logger"] is bg.logger
+
+
+# ── Path(__file__) depth: the bodies moved one directory deeper ─────────────
+def test_repo_root_expressions_resolve_to_the_repo_root():
+    """`pnl_sync` / `perf_snapshot` derive the repo root from ``__file__`` inline
+    and `ops_tasks._deploy_sync_repo_root` via ``parents[3]``; all three must land
+    on the repo root after the move (venv, scripts/ and .log hang off it)."""
+    from pathlib import Path
+
+    from backend.api.background_tasks import ops_tasks, perf_snapshot, pnl_sync
+
+    expected = Path(__file__).resolve().parents[2]
+    assert (expected / "scripts" / "perf_baseline.py").exists()
+    assert ops_tasks._deploy_sync_repo_root() == expected
+    for mod in (pnl_sync, perf_snapshot):
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        assert "Path(__file__).resolve().parent.parent.parent.parent" in src
+        assert Path(mod.__file__).resolve().parent.parent.parent.parent == expected
+    # The facade-level alias still reaches the same function.
+    assert bg._deploy_sync_repo_root() == expected
+
+
+def test_dir_of_facade_lists_rebindable_state():
+    listed = set(dir(bg))
+    assert set(bg._STATE_OWNER) <= listed

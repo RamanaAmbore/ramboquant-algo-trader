@@ -429,6 +429,9 @@ _STATE_OWNER = {
 
 
 class _FacadeModule(types.ModuleType):
+    def __dir__(self):
+        return sorted(set(super().__dir__()) | set(_STATE_OWNER))
+
     def __getattr__(self, name):
         owner = _STATE_OWNER.get(name)
         if owner is not None:
