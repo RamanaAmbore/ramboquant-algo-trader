@@ -18,11 +18,6 @@ const PUBLIC = ['/', '/about', '/market', '/contact', '/faq', '/signin', '/auth/
 // Generic empty envelope: every list key a page may read `.length` on is present and empty.
 const EMPTY_ENVELOPE = JSON.stringify({ rows: [], points: [], series: [], history: [], items: [], accounts: [], summary: [], data: [], events: [], orders: [] });
 
-// Pre-existing page errors (identical on the pre-adoption tree): /dashboard reads `.length` on a value the
-// mocked endpoints never supply. Only THIS message is tolerated, and only there; any other error fails.
-const KNOWN_PAGE_ERRORS = { '/dashboard': /Cannot read properties of undefined \(reading 'length'\)/ };
-const unexpected = (url, errors) => errors.filter((e) => !(KNOWN_PAGE_ERRORS[url] && KNOWN_PAGE_ERRORS[url].test(e)));
-
 async function prep(page, width, auth) {
   await page.setViewportSize({ width, height: 800 });
   if (auth) {
@@ -53,7 +48,7 @@ for (const width of [320, 1400]) {
       await expect(page.locator('.algo-content').first()).toBeVisible();
       expect(new URL(page.url()).pathname).toBe(url);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-      expect(unexpected(url, errors)).toEqual([]);
+      expect(errors).toEqual([]);
     });
   }
   for (const url of PUBLIC) {

@@ -572,7 +572,7 @@
       {/if}
     </div>
     <div class="summary-meta">
-      {data.summary.n_dates}d · {data.summary.n_accounts}a · {data.from_date} → {data.to_date}
+      {data.summary?.n_dates ?? '—'}d · {data.summary?.n_accounts ?? '—'}a · {data.from_date ?? '—'} → {data.to_date ?? '—'}
     </div>
   </div>
 
@@ -705,7 +705,9 @@
     />
 
     {#if breakTab === 'segment'}
-      {#if data.by_segment.length === 0}
+      {#if !Array.isArray(data.by_segment)}
+        <p class="empty-hint">Unavailable.</p>
+      {:else if data.by_segment.length === 0}
         <p class="empty-hint">No data in range.</p>
       {:else}
         <div class="tbl-wrap">
@@ -727,7 +729,9 @@
         </div>
       {/if}
     {:else if breakTab === 'account'}
-      {#if data.by_account.length === 0}
+      {#if !Array.isArray(data.by_account)}
+        <p class="empty-hint">Unavailable.</p>
+      {:else if data.by_account.length === 0}
         <p class="empty-hint">No data in range.</p>
       {:else}
         <div class="tbl-wrap">
