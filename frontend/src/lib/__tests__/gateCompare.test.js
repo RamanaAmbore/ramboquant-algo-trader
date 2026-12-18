@@ -66,6 +66,7 @@ describe('retry + classification', () => {
     expect(c.def['e2e/a.js']).toBe('pass');
   });
   it('record status is pass iff no new failures', () => {
+    /** @type {any} */
     const base = { treeHash: 't', head: 'h', base: 'b', changedSrc: [], affected: [], smoke: 1, specs: 1, counts: {}, preexisting: ['x'], flakyRecovered: [], strict: new Set(), ts: 'now' };
     expect(buildRecord({ ...base, newFailures: [] }).status).toBe('pass');
     expect(buildRecord({ ...base, newFailures: ['y'] }).status).toBe('fail');
