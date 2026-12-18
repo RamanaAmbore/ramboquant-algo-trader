@@ -1,4 +1,5 @@
 <script>
+  import CloseIcon from '$lib/icons/CloseIcon.svelte';
   /**
    * OrderTimelineDrawer — right-edge slide-in drawer showing live event
    * timeline for every OPEN chase order.
@@ -137,10 +138,7 @@
     <div class="otd-header">
       <span class="otd-title">Chase Timeline</span>
       <button class="otd-close" onclick={() => onClose?.()} aria-label="Close">
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-          <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" stroke-width="1.8"
-                stroke-linecap="round"/>
-        </svg>
+        <CloseIcon size="sm" px={14} strokeWidth={1.8} />
       </button>
     </div>
 

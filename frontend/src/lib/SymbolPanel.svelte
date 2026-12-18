@@ -1,4 +1,5 @@
 <script>
+  import TrendIcon from '$lib/icons/TrendIcon.svelte';
   // SymbolPanel — unified symbol-keyed modal. Replaces three older
   // surfaces: OrderEntryShell (tabbed order entry), SymbolChartModal
   // (standalone chart popup), and SymbolActions (the ⋯ row-menu).
@@ -2389,10 +2390,7 @@
             {#if !inline && _localSymbol}
               <button type="button" class="oes-chart-btn" title="Chart — {_localSymbol}"
                       onclick={() => _chartModalOpen = true}>
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M2 13h12M3 11l3-4 3 2 4-6" stroke="currentColor" stroke-width="1.9"
-                        stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
+                <TrendIcon size={13} />
               </button>
             {/if}
             <span class="oes-header-cluster">

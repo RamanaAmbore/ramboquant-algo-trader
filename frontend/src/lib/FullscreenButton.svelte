@@ -37,6 +37,7 @@
   page behind, not the card itself.
 -->
 <script>
+  import ExpandIcon from '$lib/icons/ExpandIcon.svelte';
   let { isFullscreen = $bindable(false), label = 'card' } = $props();
   // Side-effects (backdrop, close-btn, scroll-lock, Escape handler) live in
   // DefaultSizeButton.svelte, which is mounted only while isFullscreen=true.
@@ -59,11 +60,7 @@
     aria-label={`Expand ${label} to fullscreen`}
     title="Expand to fullscreen">
     <!-- Expand / fullscreen icon — four arrows pointing outward -->
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-      <path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"
-        fill="none" stroke="currentColor" stroke-width="1.5"
-        stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
+    <ExpandIcon size={13} />
   </button>
 {/if}
 

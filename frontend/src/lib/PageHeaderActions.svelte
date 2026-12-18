@@ -1,4 +1,5 @@
 <script>
+  import TrendIcon from '$lib/icons/TrendIcon.svelte';
   /**
    * PageHeaderActions — three vibrant action icons for every algo page header.
    *
@@ -289,10 +290,7 @@
             title="Charts{symbol ? ` — ${formatSymbol(symbol)}` : ''}"
             aria-label="Open Charts">
       <!-- Polyline chart glyph -->
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M2 13h12M3 11l3-4 3 2 4-6" stroke="currentColor" stroke-width="1.9"
-              stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+      <TrendIcon size={13} />
     </button>
   {/if}
 
