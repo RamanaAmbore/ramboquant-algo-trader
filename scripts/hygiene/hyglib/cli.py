@@ -47,7 +47,7 @@ def main(argv=None):
         for pf in (hyg / date).glob("children.pids"):
             for p in pf.read_text().split():
                 try:
-                    os.killpg(os.getpgid(int(p)), 9)
+                    os.killpg(int(p), 9)
                 except Exception:
                     pass
         stagelib.remove_worktree(core.REPO, st)

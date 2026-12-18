@@ -69,9 +69,9 @@ class Stage:
 
     def kill(self, p):
         try:
-            os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+            os.killpg(p.pid, signal.SIGTERM)   # start_new_session=True => pgid == pid, even after the leader exits
             time.sleep(1)
-            os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+            os.killpg(p.pid, signal.SIGKILL)
         except Exception:
             pass
 
@@ -138,9 +138,9 @@ def stage_preflight(s):
         for line in pf.read_text().split():
             try:
                 pid = int(line)
-                cmd = core._ps_cmd(pid)
-                if cmd and ("hygiene" in cmd or "vite" in cmd or "playwright" in cmd):
-                    os.killpg(os.getpgid(pid), signal.SIGKILL); killed += 1
+                members = subprocess.run(["pgrep", "-g", str(pid)], capture_output=True, text=True).stdout.split()
+                if members:  # the recorded leader's process group is ours (we created it): kill it as a unit
+                    os.killpg(pid, signal.SIGKILL); killed += 1
             except Exception:
                 pass
         pf.unlink(missing_ok=True)
