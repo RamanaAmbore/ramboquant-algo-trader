@@ -1,4 +1,5 @@
 """Preflight margin: MCX falls back to the equity wallet when the commodity wallet is disabled."""
+from backend.tests.bg_source import BG_SOURCE
 import asyncio
 from pathlib import Path
 
@@ -60,7 +61,7 @@ def test_take_profit_price_is_tick_aligned_in_source():
 
 
 def test_broker_issue_upsert_uses_cast_not_double_colon():
-    src = (_ROOT / "backend/api/background.py").read_text(encoding="utf-8")
+    src = BG_SOURCE.read_text(encoding="utf-8")
     assert "CAST(:breakdown AS jsonb)" in src
     assert ":breakdown::jsonb" not in src
 

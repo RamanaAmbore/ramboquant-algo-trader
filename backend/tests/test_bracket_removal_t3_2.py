@@ -47,6 +47,7 @@ position-lock infrastructure (Track-1), and any frontend/doc file.
 """
 from __future__ import annotations
 
+from backend.tests.bg_source import bg_source
 import ast
 
 import pytest
@@ -102,7 +103,7 @@ class TestBackgroundTrailStopOcoWatcherGone:
         import inspect
         import backend.api.background as bg
 
-        src = inspect.getsource(bg)
+        src = bg_source()
         assert 'asyncio.create_task(_supervised(_task_trail_stop,' not in src
         assert 'asyncio.create_task(_supervised(_task_oco_pair_watcher,' not in src
 

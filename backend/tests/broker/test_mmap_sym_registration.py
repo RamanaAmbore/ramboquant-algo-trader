@@ -399,11 +399,8 @@ class TestPollLoopSsot:
 
     def test_background_contains_register_universe(self):
         """Verify that _register_universe_with_ticker is defined in background.py."""
-        src = (
-            Path(__file__).resolve().parent.parent.parent
-            / "api"
-            / "background.py"
-        ).read_text(encoding="utf-8")
+        from backend.tests.bg_source import bg_source
+        src = bg_source()
         assert "_register_universe_with_ticker" in src, (
             "background.py must contain _register_universe_with_ticker "
             "for startup sym→token registration"

@@ -1,3 +1,4 @@
+from backend.tests.bg_source import bg_source
 import inspect
 import re
 
@@ -34,5 +35,5 @@ def test_readers_use_shared_builder_and_positions_difference_is_documented():
     import backend.api.routes.positions as p
     assert "latest_batch_cte" in inspect.getsource(sg.latest_snapshot_ltp_map)
     assert "latest_batch_cte" in inspect.getsource(h)
-    assert "latest_batch_cte" in inspect.getsource(bg)
+    assert "latest_batch_cte" in bg_source()
     assert "INTENTIONALLY not `snapshot_sql.latest_batch_cte`" in inspect.getsource(p)

@@ -23,6 +23,7 @@ instance (matches the pattern in test_retention_new_tables.py).
 
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import json
 import re
 import statistics
@@ -42,7 +43,7 @@ from sqlalchemy.orm import DeclarativeBase
 # Source paths
 # ---------------------------------------------------------------------------
 
-BG_SRC       = Path(__file__).parent.parent / "api" / "background.py"
+BG_SRC       = BG_SOURCE
 SETTINGS_SRC = Path(__file__).parent.parent / "shared" / "helpers" / "settings.py"
 MODELS_SRC   = Path(__file__).parent.parent / "api" / "models.py"
 DB_SRC       = Path(__file__).parent.parent / "api" / "database.py"

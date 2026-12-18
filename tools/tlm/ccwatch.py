@@ -31,6 +31,7 @@ CC_TARGETS = [
     "backend/api/algo/agent_engine.py",
     "backend/api/algo/template_attach.py",
     "backend/api/background.py",
+    "backend/api/background_tasks",
 ]
 
 # Radon grade ordering — higher index = worse

@@ -18,6 +18,7 @@ Five quality dimensions per CLAUDE.md test_dimensions feedback:
 
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import ast
 import inspect
 import re
@@ -536,7 +537,7 @@ async def test_no_callbacks_no_exception(
 async def test_background_task_wires_lifecycle():
     """_task_market_lifecycle is registered in on_startup."""
     src = (
-        Path(__file__).parent.parent / "api" / "background.py"
+        BG_SOURCE
     ).read_text(encoding="utf-8")
     assert "_task_market_lifecycle" in src
     assert 'name="bg-market-lifecycle"' in src
@@ -546,7 +547,7 @@ async def test_background_task_wires_lifecycle():
 async def test_background_task_calls_poll_loop():
     """_task_market_lifecycle awaits market_lifecycle.poll()."""
     src = (
-        Path(__file__).parent.parent / "api" / "background.py"
+        BG_SOURCE
     ).read_text(encoding="utf-8")
     m = re.search(
         r"async def _task_market_lifecycle\(\).*?(?=\nasync def |\Z)",
@@ -1065,7 +1066,7 @@ async def test_poll_prewarm_key_matches_exchange_is_open_lookup_for_every_segmen
 async def test_funds_offhours_task_removed():
     """_task_funds_offhours was a pure no-op since 2026-10-28; removed 2026-12-17."""
     src = (
-        Path(__file__).parent.parent / "api" / "background.py"
+        BG_SOURCE
     ).read_text(encoding="utf-8")
     assert "_task_funds_offhours" not in src
     assert "bg-funds-offhours" not in src

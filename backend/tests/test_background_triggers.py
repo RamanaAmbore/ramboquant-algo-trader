@@ -29,6 +29,7 @@ Scenario catalogue:
 
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import asyncio
 import inspect
 from pathlib import Path
@@ -41,7 +42,7 @@ import pytest
 # Source-level stale checks (dimensions 4 + 8 + 9)
 # ---------------------------------------------------------------------------
 
-_SRC = Path("backend/api/background.py").read_text()
+_SRC = BG_SOURCE.read_text()
 
 
 def test_build_segments_removed_from_source():
@@ -478,7 +479,7 @@ class TestStartupOpenCheck:
         regardless of delegation depth.
         """
         from pathlib import Path
-        src = Path("backend/api/background.py").read_text()
+        src = BG_SOURCE.read_text()
         assert "is_exchange_open" in src, (
             "Startup snapshot helper must call "
             "exchange_clock.is_exchange_open (not _snapshot_probe_nse_mcx) "
