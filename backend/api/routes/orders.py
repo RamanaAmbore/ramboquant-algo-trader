@@ -2132,7 +2132,10 @@ class OrdersController(Controller):
         try:
             get_broker(acct)
         except Exception as e:
-            raise HTTPException(status_code=404, detail=f"account {acct} not loaded ({e})")
+            raise internal_http_error(
+                e, status_code=404, detail=f"account {acct} not loaded",
+                context="reconcile account lookup",
+            )
 
         invalidate("orders")
         broker_status_by_id = await _broker_order_snapshot()

@@ -304,6 +304,9 @@ class HedgeProxyInfo(msgspec.Struct):
     updated_at:        str             = ""
 
 
+_CONFLICT_DETAIL = "Conflict: the change collides with an existing record."
+
+
 class HedgeProxyCreate(msgspec.Struct):
     proxy_symbol: str
     target_root:  str
@@ -505,7 +508,10 @@ class HedgeProxiesController(Controller):
                 await sess.commit()
             except Exception as exc:
                 await sess.rollback()
-                raise HTTPException(status_code=409, detail=f"Conflict: {exc}") from exc
+                raise internal_http_error(
+                    exc, status_code=409, detail=_CONFLICT_DETAIL,
+                    context="hedge proxy",
+                ) from exc
             await sess.refresh(row)
             return _to_info(row)
 
@@ -529,7 +535,10 @@ class HedgeProxiesController(Controller):
                 await sess.commit()
             except Exception as exc:
                 await sess.rollback()
-                raise HTTPException(status_code=409, detail=f"Conflict: {exc}") from exc
+                raise internal_http_error(
+                    exc, status_code=409, detail=_CONFLICT_DETAIL,
+                    context="hedge proxy",
+                ) from exc
             await sess.refresh(row)
             return _to_info(row)
 

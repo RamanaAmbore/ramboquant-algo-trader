@@ -25,6 +25,7 @@ from litestar.exceptions import HTTPException
 from sqlalchemy import select, func
 
 from backend.api.database import async_session
+from backend.api.helpers.http_errors import internal_http_error
 from backend.api.models import Strategy, StrategyLot, StrategySnapshot, AlgoOrder, User
 from backend.api.rbac import cap_guard, resolve_role_from_connection
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -652,6 +653,9 @@ async def _strat_check_update_auth(s, request, row: "Strategy", data: "StrategyU
         )
 
 
+_CONFLICT_DETAIL = "Conflict: the change collides with an existing record."
+
+
 async def _strat_apply_update_fields(s, row: "Strategy", data: "StrategyUpdate") -> None:
     """Apply validated patch fields to the Strategy ORM row and commit."""
     if data.slug is not None:
@@ -676,7 +680,9 @@ async def _strat_apply_update_fields(s, row: "Strategy", data: "StrategyUpdate")
         await s.commit()
     except Exception as exc:
         await s.rollback()
-        raise HTTPException(status_code=409, detail=f"Conflict: {exc}") from exc
+        raise internal_http_error(
+            exc, status_code=409, detail=_CONFLICT_DETAIL, context="strategy update",
+        ) from exc
 
 
 # ── Controller ────────────────────────────────────────────────────────────
