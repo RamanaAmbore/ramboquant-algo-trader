@@ -117,6 +117,38 @@ def _parse_overnight_qty(payload_json, fallback_qty: float) -> float:
     return float(oq_raw) if oq_raw is not None else float(fallback_qty)
 
 
+def _payload_qty_unit_factor(exchange, qty, payload_json, lot_size) -> float:
+    """Contracts-per-unit factor for the quantity fields embedded in `payload_json`.
+
+    `daily_book.qty` is stored in CONTRACTS but the raw broker row kept in
+    `payload_json` is verbatim, and Kite ships MCX quantities (`quantity`,
+    `overnight_quantity`, `day_buy_quantity`...) in LOTS. Using the payload's
+    `overnight_quantity` against contract-denominated `avg`/`total_pnl` made the
+    post-close Day P&L of every MCX row ~lot_size times too small on the
+    price-move term (GOLD27FEBFUT -200: -171,496 instead of +254,600; 2026-12-18
+    MCX close, firm Day P&L swung ~7.3L negative).
+
+    Only commodity exchanges are scaled. The unit is read from the row itself
+    (`|qty| / |payload quantity|` when that is a whole number >= 2); a row with a
+    zero payload quantity (closed) falls back to the stored `lot_size`. Anything
+    ambiguous returns 1.0 (the previous behaviour).
+    """
+    from backend.shared.exchanges import is_commodity_exchange
+    if not is_commodity_exchange(exchange):
+        return 1.0
+    pq = _parse_payload_num(payload_json, "quantity")
+    if pq:
+        ratio = abs(float(qty or 0)) / abs(pq)
+        if ratio >= 2 and abs(ratio - round(ratio)) < 1e-6:
+            return float(round(ratio))
+        return 1.0
+    try:
+        ls = float(lot_size) if lot_size is not None else 0.0
+    except (TypeError, ValueError):
+        ls = 0.0
+    return ls if ls > 1 else 1.0
+
+
 def _parse_payload_num(payload_json, key: str) -> "float | None":
     """Return a top-level numeric field from payload_json, or None when
     absent/unparseable. `payload_json` embeds the broker's raw row dict
@@ -539,7 +571,7 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
     Column order: account, symbol, exchange, qty, avg_cost, ltp,
     day_pnl, total_pnl, payload_json, captured_at, prev_close (aliased
     as 'previous_close' in the SQL), prev_ltp, prev_settlement_pnl,
-    prev_close_backup, [prev_settlement_kind, prev_settlement_qty].
+    prev_close_backup, [prev_settlement_kind, prev_settlement_qty, row_lot_size].
 
     The last two columns (indices 14/15) are optional — behind `len`
     guards so older 13/14-column fixtures (pre-audit-item-#4) still parse,
@@ -555,6 +587,7 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
     previous_close_backup = raw_row[13] if len(raw_row) > 13 else None
     prev_settlement_kind = raw_row[14] if len(raw_row) > 14 else None
     prev_settlement_qty = raw_row[15] if len(raw_row) > 15 else None
+    row_lot_size = raw_row[16] if len(raw_row) > 16 else None
 
     extras = extract_snapshot_extras(payload_json)
     # daily_book.qty is already in CONTRACTS — _positions_qty_fields converted
@@ -591,6 +624,9 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
     # Snapshots written before this fix have no overnight_quantity field — fall
     # back to effective_qty (the old behavior: all held qty = overnight qty).
     _oq = _parse_overnight_qty(payload_json, effective_qty)
+    # MCX payload quantities are in lots; qty/avg/total_pnl are contracts.
+    if _parse_payload_num(payload_json, 'overnight_quantity') is not None:
+        _oq *= _payload_qty_unit_factor(exchange, effective_qty, payload_json, row_lot_size)
 
     computed_day_pnl = _compute_snapshot_day_pnl(actual_previous_close, _total, _avg, _oq, day_pnl)
     # 2026-12-16 cross-session fix: the stored baseline (yesterday's total_pnl)

@@ -799,7 +799,8 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
                        db.ltp, db.day_pnl, db.total_pnl, db.payload_json,
                        db.captured_at, db.prev_close AS previous_close,
                        pb.prev_ltp, pf.total_pnl AS prev_settlement_pnl, db.prev_close_backup,
-                       pf.kind AS prev_settlement_kind, pf.qty AS prev_settlement_qty
+                       pf.kind AS prev_settlement_kind, pf.qty AS prev_settlement_qty,
+                       db.lot_size AS row_lot_size
                 FROM daily_book db
                 JOIN latest_batch lb
                   ON db.account = lb.account AND db.captured_at = lb.max_at
