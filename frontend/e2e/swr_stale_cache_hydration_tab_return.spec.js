@@ -457,6 +457,10 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     let mode = 'serve';
     /** @type {Array<import('@playwright/test').Route>} */
     const held = [];
+    // The audit page gates on the /whoami caps list; unmocked, it raced the proxied backend and rendered
+    // "Access denied" instead of the table whenever that call was slow or failed.
+    await page.route('**/api/auth/whoami**', (route) => route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ username: 'rambo', role: 'designated', display_name: 'Rambo', caps: ['view_audit', 'view_pulse'] }) }));
     await page.route(AUDIT_ROUTE, (route) => {
       if (mode === 'serve') return route.fulfill({ status: 200, contentType: 'application/json', body });
       held.push(route);
