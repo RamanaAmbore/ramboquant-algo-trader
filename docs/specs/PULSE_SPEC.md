@@ -2055,6 +2055,18 @@ lot count separately.
 - Tests: `frontend/src/lib/__tests__/data/lotsForRow.test.js` (`pulseDisplayQty`),
   `pulseColumns.test.js`, `derivativesMath.test.js` (`legIsClosed`, `legDisplayQty`).
 
+**Model P&L column and lifecycle (2026-12-16).** The Model P&L cell reads the row's own raw
+`model_day_pnl` with no fallback (`frontend/src/lib/data/pulseColumns.js`), the same value
+`modelDayPnlStrict()` returns in `frontend/src/lib/data/nav.js`. A flat closed leg shows its realised
+day P&L (backend `model_day_pnl_basis = "realised"`), and an expired option shows its settlement
+(`"settled"`). An open leg with no resolved model value renders the gap marker, not a silent
+Day P&L stand-in. Totals use `sumModelDayPnl()` plus `modelDayPnlHasGap()`, so the aggregate
+carries the same marker. Backend stamping: `_model_stamp_non_option_rows()` and
+`_enrich_model_day_pnl()` in `backend/api/routes/positions.py`. Entry-fill baselines
+(`fo_entry_baselines`) supply the entry price for a leg opened today. Tests:
+`backend/tests/test_model_day_pnl_lifecycle_2026_12_16.py`, `backend/tests/test_pnl_lifecycle_matrix_2026_12_16.py`.
+See [NAVSTRIP_SPEC](NAVSTRIP_SPEC.md) §1 slot 2 for the P:2 pill rules.
+
 **Resolved (2026-12-03, operator decision).** Holdings Capt % and Model were flagged above as
 disagreeing with CLAUDE.md's documented F&O-only intent. The operator's decision was to fix the
 code to match intent, not to update the doc to match the code: the MarketPulse holdings filter
@@ -2923,3 +2935,4 @@ See `PULSE_SPEC.md §9 Known Defects` section (BD1–BD4 fixed in `b1d7654c`, D1
 | 2026-12-01 | v1.29 Legs grid closed-leg checkbox: §17.7a new. The dim on `cand-closed` rows now targets every direct child cell except the payoff checkbox (`.cand-pin-cb`), so a closed leg's checkbox reads as a live control. Visual only; payoff and TOTAL-row inclusion logic unchanged. Files: `frontend/src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte`. |
 | 2026-12-02 | v1.30 Real settlement-anchor contract supersedes front-month for a HELD GOLD/GOLDM/SILVER/SILVERM position, everywhere: §17.1 rewritten. Snapshot/NavStrip/Pulse now show the same real anchor contract the Payoff marker already used, for any held position — front-month is unchanged for an unheld/browsing root. New `PositionRow.underlying_anchor_contract` field; new shared resolver `resolveAnchorContractSpot()`/`pickHeldAnchorContract()`/`resolveDisplayUnderlyingTs()` (`resolveUnderlying.js`). Files: `backend/api/schemas.py`, `backend/api/routes/positions.py`, `backend/api/background.py`, `frontend/src/lib/data/resolveUnderlying.js`, `frontend/src/lib/data/underlyingSpotStore.svelte.js`, `frontend/src/lib/data/pulseLoad.js`, `frontend/src/lib/data/portfolioStore.svelte.js`, `frontend/src/lib/PositionStrip.svelte`, `frontend/src/routes/(algo)/admin/derivatives/+page.svelte`. |
 | 2026-12-03 | v1.31 Model Price column, P&L-cluster reorder, closed F&O Qty/Lots fix: §13 Positions and Holdings column lists rewritten to the actual `mkRightColDefs()` order (the prior lists were stale and omitted Chg %, O/N Qty, Capt %, Open/Vol/OI). §14 `lotsForRow` description corrected. §17.10 new (Legs column order, Model price, closed-position Qty/Lots). Files: `frontend/src/lib/data/pulseColumns.js`, `frontend/src/lib/data/pulseUnified.js`, `frontend/src/lib/data/lotsForRow.js`, `frontend/src/lib/data/expiryPnl.js`, `frontend/src/routes/(algo)/admin/derivatives/+page.svelte`, `frontend/src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte`, `backend/api/schemas.py`, `backend/api/routes/positions.py`. |
+| 2026-12-18 | §17.10 Model P&L column lifecycle (2026-12-16 audit): flat closed legs carry `model_day_pnl_basis="realised"`, expired options `"settled"`; open legs with no model value show the gap marker instead of an actual-Day-P&L stand-in. Files: `frontend/src/lib/data/pulseColumns.js`, `frontend/src/lib/data/nav.js`, `backend/api/routes/positions.py`. |

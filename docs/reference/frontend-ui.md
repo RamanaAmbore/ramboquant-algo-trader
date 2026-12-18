@@ -81,15 +81,23 @@ path is one pure function, `computeSymbolMerge()`, so the decision the tests exe
 
 
 **`marketOpenStore` — one shared market-open poll (2026-11)** —
-- `marketOpenStore` ([stores.js:1438-1444](../../frontend/src/lib/stores.js#L1438)) is one `readable` backed by
-  `createMarketOpenPoll()` ([marketHours.js:316](../../frontend/src/lib/marketHours.js#L316)). It replaces four independent
+- `marketOpenStore` ([stores.js:1429-1435](../../frontend/src/lib/stores.js#L1429)) is one `readable` backed by
+  `createMarketOpenPoll()` ([marketHours.js:412](../../frontend/src/lib/marketHours.js#L412)). It replaces four independent
   30s pollers, each calling `isNseOpen()`/`isMcxOpen()` and caching locally: `RefreshButton.svelte` ([:121](../../frontend/src/lib/RefreshButton.svelte#L121)),
   `PositionStrip.svelte` ([:360](../../frontend/src/lib/PositionStrip.svelte#L360)), `OrderTicket.svelte` ([:2584](../../frontend/src/lib/order/OrderTicket.svelte#L2584))
   and `SymbolPanel.svelte`'s Chain-tab resolution ([:2138](../../frontend/src/lib/SymbolPanel.svelte#L2138)).
-- It is wired through `visibleInterval` ([stores.js:1434-1436](../../frontend/src/lib/stores.js#L1434)), not a bare
+- It is wired through `visibleInterval` ([stores.js:1426](../../frontend/src/lib/stores.js#L1426)), not a bare
   `setInterval`. Per the `stores.js` comment, that keeps pause-while-hidden, immediate refire on return and the
   hibernation subscriber. `visibleInterval` returns a teardown function, which `clearIntervalFn` invokes.
 - Consolidation test: `frontend/src/lib/__tests__/marketOpenStoreConsolidation.test.js`.
+- Other consumers on the same store (not separate timers): `quoteStream.js` gates its SSE stream
+  through a `marketOpenStore` subscription ([quoteStream.js:304](../../frontend/src/lib/data/quoteStream.js#L297)),
+  and `marketAwareInterval()` ([stores.js:530](../../frontend/src/lib/stores.js#L530)) fires its
+  closed-to-open edge from a `marketOpenStore` subscription. Its main cadence is still its own
+  `visibleInterval`, which no-ops outside market hours.
+- **Edge latency.** The store recomputes every 30s and at once whenever a `/api/market/status`
+  fetch lands. A market open or close therefore reaches every consumer within one shared tick,
+  at most about 30s, never one timer per consumer.
 
 **`baselineGapDayPnlSubstitute` — OPEN RISK, needs an operator decision (2026-11-28)** —
 - `baselineGapDayPnlSubstitute(p)` ([nav.js:119-121](../../frontend/src/lib/data/nav.js#L119)) returns the row's own
@@ -478,14 +486,20 @@ literals they name: `--z-footer` 40, `--z-page-header` 45, `--z-subnav` 48, `--z
 EmptyState, InfoHint chip, Pill, Switch and Notice have `.card-theme-cream` paths (InfoHint's portalled popout stays dark).
 
 **Components.**
-- `Pill.svelte` — `tone` long|short|info|action|muted|warn|stale, `size` sm|md, optional `title` (rendered as an InfoHint).
-- `Switch.svelte` — `role="switch"` checkbox, bindable `checked`, `label`/`ariaLabel`.
-- `Notice.svelte` — inline banner, `tone` info|warn|error|success (error/warn use `role=alert`).
+- `Pill.svelte` — `tone` long|short|info|action|muted|warn|stale (default muted), `size` sm|md
+  (default sm), optional `title` (rendered as an InfoHint chip beside the pill).
+- `Switch.svelte` — `role="switch"` checkbox, bindable `checked`, `disabled`, `label` (visible
+  name) or `ariaLabel` (name when no visible label), `onchange(checked)`.
+- `Notice.svelte` — inline banner, `tone` info|warn|error|success (default info), optional `icon`
+  glyph override. `warn`/`error` use `role="alert"`; `info`/`success` use `role="status"`.
 - `ModalShell.svelte` — opt-in `size` sm|md|lg|full (`--modal-w-*`, capped to viewport − gutter so 320px phones never overflow);
   no `size` = unchanged. Default `zIndex` is `var(--z-modal)`; backdrop uses `--overlay-backdrop`.
-- `icons/TrendIcon`, `icons/CloseIcon` (`size` md|sm), `icons/ExpandIcon` — only paths that were repeated in >= 2 files.
+- `icons/TrendIcon`, `icons/ExpandIcon` (numeric `size`, default 13px), `icons/CloseIcon`
+  (`size` md|sm, 24-grid or 14-grid glyph) — only paths that were repeated in >= 2 files.
 - Pure logic lives in `lib/utils/uiPrimitives.js` (Vitest: `uiPrimitives.test.js`). Browser coverage: the unlinked
-  `/ui-primitives` route + `e2e/ui_primitives.spec.js`.
+  `/ui-primitives` route (`frontend/src/routes/ui-primitives/+page.svelte`) + `e2e/ui_primitives.spec.js`.
+- Adoption is partial. Existing modals, pills, buttons and tabs are not yet migrated to these
+  components (tracked in `.claude/plans/backlog/2026-12-18-implementation-backlog.md`); new surfaces use them.
 
 **Phase B1 adoption (lib/**, 2026-12-17).** Raw colour literals in `lib/**/*.svelte` style blocks and markup
 style/SVG-paint attributes now use the tokens above wherever the token value is byte-identical (script/JS strings,

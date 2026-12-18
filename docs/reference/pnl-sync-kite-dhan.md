@@ -2,7 +2,7 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
-**Kite Console P&L, tradebook and ledger backfill — Playwright over the Kite web Console (2026-11-27)** —
+**Kite Console P&L, tradebook and ledger backfill — Playwright over the Kite web Console (2026-11-27)** —**Kite Console P&L, tradebook and ledger backfill — Playwright over the Kite web Console (2026-11-27)** —
 Kite Connect has no historical trade or P&L report, so [scripts/kite_console_pnl_sync.py](../../scripts/kite_console_pnl_sync.py)
 drives the Kite Console web UI offline. It must never place orders. It runs standalone (outside
 `ramboq_api`/`ramboq_conn`); the operator owns the schedule. The module docstring is the reference for selectors.
@@ -468,3 +468,6 @@ costing about 12 minutes per run; not changed because the empty-state selector i
   deletes stored ledger rows; the MTD range always covers the marker's own month tail; a cycle interrupted
   by a restart is resumed, and a multi-day stall always raises its own alert.
 - Tests: `backend/tests/test_pnl_sync_incremental_audit_2026_12_16.py`.
+
+**Background task package layout (2026-12-17)** — The former single-file `backend/api/background.py` task bodies live in [`backend/api/background_tasks/`](../../backend/api/background_tasks/), one module per task family. The P&L sync tasks are in [`pnl_sync.py`](../../backend/api/background_tasks/pnl_sync.py). Other families include `lifecycle.py`, `market_status.py`, `session_cycle.py`, `perf_refresh.py`, `broker_fetch.py`, `order_tasks.py` and `retention.py`. `background.py` is a facade. It re-exports every name, owns `_supervised`, `on_startup` and `on_shutdown`, and forwards `mock.patch` and attribute writes to the owning module.
+- Invariant: rebindable module state (for example `_MARKET_STATUS_CACHE`, `_DAILY_CONTENT_TASK`) is read and written only in its owning module, so a patch on the facade reaches the function body that looks the name up. Tests: `test_background_surface.py`, `test_background_startup_registry.py`, `test_background_helpers.py`. Long loops in the split package have no behavioural tests yet (open in the backlog).

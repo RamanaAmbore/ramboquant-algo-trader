@@ -666,6 +666,23 @@ Below the payoff chart, the **Days to Expiry (DTE)** slider moves the "today" cu
 
 A position you have squared off shows the quantity that was actually closed, not the size you opened at. If you closed and then re-opened the same contract the same day, the closed piece and the open piece appear as two rows, each with its own lots, so the closed row no longer repeats the open row's numbers. If the lot size for a contract is not yet loaded (just after a restart), the lots shown for a closed row may fall back to the figure the server stored, and can read differently for a few minutes.
 
+On the Model P&L figure, a closed leg counts its realised day P&L, and an option whose expiry has
+passed counts its settlement. Nothing is re-priced for those. An open leg the platform cannot price
+yet shows a `*` on the total, so a partly estimated figure is never mistaken for a full model value.
+
+### Funds on weekends and holidays
+
+When every market is closed and you are in a different trading session from the last close (a
+Saturday, or a Monday holiday), the funds figures do not refresh live. You see the last funds
+figures captured before the close. If none were captured, the funds figures show a dash (`—`)
+rather than zero. The reason is that a live weekend read returns reset margins, which would
+not match the frozen positions and show a false move. Funds update again when a market reopens.
+
+### Margin estimates are advice, not a block
+
+The margin strip on the ticket can show "margin estimate — broker has final say" as an info notice.
+An estimate never stops an order. Only the broker's own verdict at placement can reject it.
+
 ### The currency and country selectors (top navbar)
 
 - **Currency** — a small dropdown showing the current symbol (₹ by default; $, £, € and AED are also offered). Switching it converts the money columns on the NavStrip pills, the Pulse positions and holdings grids and the Performance page at the day's exchange rate. It is a display choice only: orders, alerts and anything the server writes into a message stay in rupees, and volume, open interest and percentages never change. If the rate is unavailable, the rupee figure is shown with a `*`.
@@ -710,7 +727,9 @@ Open `/orders` → **Ticket** tab. The entry form now has a basket-building work
 
 You see a margin strip above the pills: Required / Avail / After (post-trade) for each account. Offset-aware via Kite's `kite.basket_order_margins` API. All legs go live or paper together — the navbar mode applies to the whole basket.
 
-Submit fails (400) with a clear message if any account has insufficient margin. Edit the basket and retry.
+An insufficient-margin estimate on any account is shown as an info notice and does not stop that
+account's leg. The broker decides at placement, and a real shortfall comes back as a rejection on
+that leg.
 
 ### Option chain tab — expiry picker populated from API
 

@@ -129,16 +129,27 @@ sign-coloured (`ps-pos` / `ps-neg` / `ps-flat`) like the other P slots.
 - **Frontend path.** The frontend sums each row's `modelDayPnlContribution()` via `sumModelDayPnl()`
   (both `frontend/src/lib/data/nav.js`), exposed as `portfolioAggregates.modelDayPnl` in
   `portfolioStore.svelte.js`. There is no separate cache or getter.
-- **F&O-scoped actual-Day-P&L fallback (operator decision, 2026-12-03).** A row with no resolved
-  `model_day_pnl` (e.g. an F&O leg opened or closed earlier today, where no
-  `prev_settlement_pnl`/baseline exists yet) is no longer silently skipped. For an F&O leg only
-  (`isFOSymbol`), `modelDayPnlContribution()` falls back to that SAME leg's own actual market Day
-  P&L — the identical `baseDayPnlForPosition()` value P:1 already sums for this row — so P:2
-  roughly reconciles with P:1 instead of silently under-reporting with no on-screen indicator. A
-  row WITH a resolved model value still uses the model figure (legitimately different from the
-  actual move by theta/vega bleed), so the two slots are not expected to match exactly even after
-  this fix. A non-F&O (equity) row has no model concept at all and is NOT given this fallback — it
+- **Per-row basis (`model_day_pnl_basis`, 2026-12-16 Model P&L lifecycle).** The backend labels
+  what each `model_day_pnl` is made of (`backend/api/schemas.py`, `PositionRow`):
+  `"model"` (an open option re-priced by the frozen-vol model: actual Day P&L plus a correction on
+  the still-open quantity), `"linear"` (a future: model equals actual), `"realised"` (a flat,
+  closed F&O leg: its realised day P&L, final, never a model estimate) and `"settled"` (an option
+  whose real expiry is before the session date: its settlement is the actual Day P&L, nothing to
+  re-price). Stamping lives in `_model_stamp_non_option_rows()` and `_enrich_model_day_pnl()`
+  ([`backend/api/routes/positions.py`](../../backend/api/routes/positions.py)). A closed leg
+  therefore contributes its own realised figure to P:2, so a closed leg's P:2 value equals its
+  realised day P&L.
+- **Gap marker, not a silent fallback (2026-12-16 amends the 2026-12-03 rule).** The former
+  F&O-wide fallback to actual Day P&L for every F&O row is gone for flat and resolvable rows, since
+  they now carry their own value. What remains: an OPEN F&O leg with no resolved model value (no
+  spot, no baseline, no entry fill). `modelDayPnlContribution()` still uses that leg's actual Day
+  P&L so the total reconciles, but `modelDayPnlHasGap()` (`frontend/src/lib/data/nav.js`) reports
+  it and the pill shows the `*` marker with a tooltip, so the figure is never presented as pure
+  model. A `baseline_stale` leg contributes nothing and is still counted as a gap. An equity row
   still contributes nothing, preserving the pure-equity "renders `—`" behaviour below.
+- **Strict reader.** `modelDayPnlStrict(r)` returns the row's own `model_day_pnl` or `null`, with
+  no fallback. Surfaces that must keep model distinct from actual Day P&L (the payoff overlay,
+  Pulse Model P&L column) use it, so they never show Model P&L equal to Day P&L by accident.
 - **Null, never 0.** A row that makes no contribution at all (a non-F&O row with no resolved model
   value) is excluded. The aggregate returns `null` only when zero rows made a contribution (for
   example a pure-equity book). A flat `0` would falsely read as a confirmed flat model book.
@@ -897,8 +908,8 @@ horizontally on narrow screens.
 ### No positions or holdings
 
 - P pill shows `0.0 / —  / 0.0 / 0.0` (slot 2 Model P&L is `—` only when no F&O leg makes a
-  contribution at all — an equity-only or empty book; see §1 slot 2 for the F&O-scoped
-  actual-Day-P&L fallback a leg with no resolved `model_day_pnl` now gets instead of being skipped)
+  contribution at all — an equity-only or empty book. An open F&O leg with no resolved
+  `model_day_pnl` contributes its actual Day P&L with the `*` gap marker; see §1 slot 2)
 - H pill shows `0.0 / 0.0 / 0.0`
 - M pill reflects margin capacity (typically all available); slot 3 shows broker cash only
 
@@ -1005,7 +1016,7 @@ after close (snapshot path). See [DESIGN_GUIDE.md §21.5.5](DESIGN_GUIDE.md) for
 
 - **Slot alignment**: P pill renders slot 1 / slot 2 / slot 3 / slot 4 with correct delimiters; M pill renders three slots (Available / Total / Cash) and no standalone C pill exists
 - **SSOT synchronization**: P:1 matches MarketPulse Positions TOTAL row Day P&L; P:3 matches Positions TOTAL P&L
-- **Model P&L (P:2)**: `.ps-model` class present; shows `—` (null) only when no row makes a contribution (e.g. pure-equity book), never `0`; an F&O row with no resolved `model_day_pnl` falls back to its own actual Day P&L rather than being skipped (2026-12-03); same value across NavStrip and any other reader of `portfolioAggregates.modelDayPnl`; the P-pill breakdown popup (`NavBreakdown.svelte`) sums the same per-row `modelDayPnlContribution()` values per account
+- **Model P&L (P:2)**: `.ps-model` class present; shows `—` (null) only when no row makes a contribution (e.g. pure-equity book), never `0`; an OPEN F&O row with no resolved `model_day_pnl` contributes its actual Day P&L and sets the `*` gap marker (`modelDayPnlHasGap`), flat rows carry `basis="realised"` (2026-12-16); `tests/test_model_day_pnl_lifecycle_2026_12_16.py` and `tests/test_pnl_lifecycle_matrix_2026_12_16.py` (backend); same value across NavStrip and any other reader of `portfolioAggregates.modelDayPnl`; the P-pill breakdown popup (`NavBreakdown.svelte`) sums the same per-row `modelDayPnlContribution()` values per account
 - **Holdings slots**: H:1, H:2, H:3 match Holdings grid TOTAL row values
 - **H:1 live recomputation**: When holding LTP available (SSE tick or `h.last_price` fallback), computes `(ltp − close) × qty`; uses `previous_close` as price reference; post-settlement guard skips formula when `|ltp − close| ≤ 0.005` and falls back to snapshot `day_change_val`
 - **H:1 fallback path**: When no live LTP available (cold-cache, unwatched equity), displays snapshot `day_change_val` directly
@@ -1073,3 +1084,4 @@ after close (snapshot path). See [DESIGN_GUIDE.md §21.5.5](DESIGN_GUIDE.md) for
 | 2026-12-01 | v2.3.1 FIRM NAV breakdown popup follow-up (commit `f07025c56`): (1) popup gated to `isLoggedIn` — anonymous visitors still see the FIRM NAV figures, just not the per-account drill-down. (2) Popup palette now matches the mounting page's theme (`theme` prop resolved from the DOM ancestor at click time) instead of the hardcoded dark/algo look — `/performance` renders the public cream palette (`ag-theme-ramboq` grid). (3) NavStrip's `.ps-strip-scroll` gap widened 0.6rem → 1rem so the P/M/H pill groups read as clearly separated. Files: `frontend/src/lib/NavCard.svelte`, `frontend/src/lib/NavCardBreakdown.svelte`, `frontend/src/lib/PositionStrip.svelte`. |
 | 2026-12-02 | v2.3.2 P pill slot 2 renamed "Adjusted Market Change" → "Theoretical Day P&L" (operator: "Is it the adjustment or theoretical day p&l. I want to see theoretical day p&l"), everywhere the label appears — InfoHint tooltip, the slot's own `title` attribute, code comments, this spec. The stale "not yet wired to live data" title text was also corrected (the field has been live since 2026-12-01). The P-pill breakdown popup (`NavBreakdown.svelte`, opened by any of the four P-pill values) now also references the current Theoretical Day P&L total in its caption footnote, reconciled from the same `portfolioAggregates.theoreticalDailyLoss` getter the pill itself reads — it is a portfolio-wide scalar with no per-account breakdown, so it is a caption figure, not a 4th grid column. Files: `frontend/src/lib/PositionStrip.svelte`, `frontend/src/lib/NavBreakdown.svelte`, `frontend/src/lib/data/portfolioStore.svelte.js`. |
 | 2026-12-02 | v2.3.3 NavStrip's Exp P&L (P:4) now reads the real settlement-anchor contract for a HELD GOLD/GOLDM/SILVER/SILVERM position, same as the Payoff chart marker, instead of always front-month — `getUnderlyingSpot(root, anchorTs)` gained the optional `anchorTs` param, threaded from `PositionStrip.svelte`'s own `_loadUnderlyingSpots()` anchor subscription. See `docs/specs/PULSE_SPEC.md` §17.1 (rewritten) for the full cross-surface fix this is one consumer of. Files: `frontend/src/lib/data/underlyingSpotStore.svelte.js`, `frontend/src/lib/PositionStrip.svelte`. |
+| 2026-12-18 | v2.4 Model P&L lifecycle (2026-12-16 audit): (1) `PositionRow.model_day_pnl_basis` added (`model` / `linear` / `realised` / `settled`); flat F&O legs now carry their realised day P&L as `realised`, and expired options carry the settlement as `settled`. (2) Open F&O legs with no resolved model value are marked by `modelDayPnlHasGap()` (`*` marker), replacing the blanket actual-Day-P&L fallback for flat and resolvable rows. (3) `frontend/src/lib/data/nav.js`: new `modelDayPnlStrict()` (no fallback, used by the payoff overlay and Pulse Model P&L column); `modelDayPnlContribution()` and `sumModelDayPnl()` follow the basis rules above. (4) Entry-fill baselines (`fo_entry_baselines`) and the Kite cross-session baseline rebase feed the model and Day P&L (see [PULSE_SPEC](PULSE_SPEC.md) §11.1 and [nav-pnl.md](../reference/nav-pnl.md)). Files: `frontend/src/lib/data/nav.js`, `backend/api/schemas.py`, `backend/api/routes/positions.py`, `backend/api/algo/pnl_math.py`. |

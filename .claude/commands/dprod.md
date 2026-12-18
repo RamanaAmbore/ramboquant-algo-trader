@@ -34,7 +34,7 @@ Run `git log main..dev --oneline`. If nothing ahead, report "already up to date"
 - `backend/api/routes/` or `backend/api/algo/` → check `docs/specs/` relevance
 - `frontend/src/routes/` → check `docs/guides/USER_GUIDE.md`
 - `backend/brokers/` → check `docs/guides/ADMIN_GUIDE.md`
-- `backend/api/background.py` or core architecture → `docs/DESIGN_GUIDE.md`
+- `backend/api/background.py` or `backend/api/background_tasks/` or core architecture → `docs/DESIGN_GUIDE.md`
 
 ### 2. Update affected docs (background doc agents dispatched in parallel)
 Only update docs where the commit log shows a behaviour change visible to that doc's audience. Skip if changes are internal refactors with no operator-visible effect. Dispatch all `doc` subagents in one message (parallel). Wait for all to complete.

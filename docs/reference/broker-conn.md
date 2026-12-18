@@ -224,15 +224,20 @@ Invariant: a local forwarder stopped by a scheduled job must have a restart path
 Full incident history: CLAUDE_HISTORY.md.
 
 **Closed-window broker calls gated; nightly WebSocket cycle in conn_service (2026-10-28)** — Closed-window
-loops (`_task_order_poll` [order_poll.py:278](../../backend/api/algo/order_poll.py#L278), `_task_trail_stop`
-[background.py:5909](../../backend/api/background.py#L5909), `_task_oco_pair_watcher` [background.py:6446](../../backend/api/background.py#L6446),
-`_task_funds_offhours` [background.py:8046](../../backend/api/background.py#L8046)) skip broker calls via a cached clock-plus-calendar check.
-`is_any_segment_open_cached()` ([background.py:418](../../backend/api/background.py#L418)) reads `_MARKET_STATUS_CACHE` ([:207](../../backend/api/background.py#L207)),
-resolved once per IST day by `_resolve_market_status_today()` ([background.py:311](../../backend/api/background.py#L311)) from `_hr_run_once()`
-([:5196](../../backend/api/background.py#L5196)); the per-segment variant is `is_segment_open_cached()` ([:369](../../backend/api/background.py#L369)).
-Call sites: `_task_trail_stop` ([:5956](../../backend/api/background.py#L5956)), `_task_oco_pair_watcher` ([:6510](../../backend/api/background.py#L6510)),
-`_task_order_poll` ([order_poll.py:314](../../backend/api/algo/order_poll.py#L314)). Funds freeze at the last pre-23:31 value.
-`_snapshot_stop_ticker()` ([background.py:3315](../../backend/api/background.py#L3315)) marks idle at 23:31 in a `finally` ([:3363](../../backend/api/background.py#L3363)).
+loops (`_task_order_poll` [order_poll.py:296](../../backend/api/algo/order_poll.py#L296), plus the
+GTT and order-route paths in [orders_gtt.py](../../backend/api/routes/orders_gtt.py) and
+[orders_helpers.py](../../backend/api/routes/orders_helpers.py)) skip broker calls via a cached
+clock-plus-calendar check. `is_any_segment_open_cached()` ([market_status.py:350](../../backend/api/background_tasks/market_status.py#L350))
+reads `_MARKET_STATUS_CACHE` ([market_status.py:135](../../backend/api/background_tasks/market_status.py#L135)),
+resolved once per IST day by `_resolve_market_status_today()` ([market_status.py:243](../../backend/api/background_tasks/market_status.py#L243));
+the per-segment variant is `is_segment_open_cached()` ([market_status.py:301](../../backend/api/background_tasks/market_status.py#L301)).
+Call site: `_task_order_poll` ([order_poll.py:339](../../backend/api/algo/order_poll.py#L339)).
+Closed-hours funds are not polled: the funds cache entry is retained across the close, so the last
+pre-close value (or an `empty-cross-session` stale response, see [ADMIN_GUIDE](../guides/ADMIN_GUIDE.md))
+is served. The 30-min closed-hours refresh (`_task_closed_hours_refresh`,
+[lifecycle.py:51](../../backend/api/background_tasks/lifecycle.py#L51)) busts the raw broker caches
+(positions, holdings, margins) and the API positions and holdings entries; it never invalidates `funds`.
+`_snapshot_stop_ticker()` ([session_cycle.py:192](../../backend/api/background_tasks/session_cycle.py#L192)) marks idle at 23:31 in a `finally`.
 Conn_service's upstream KiteTicker disconnects at MCX close+1 min and reconnects at the next open (default 08:00), both read from
 `exchange_schedule` via `resolve_mcx_gate_bounds(today)` ([calendar_gate.py:167](../../backend/brokers/service/calendar_gate.py#L167)),
 read by `_read_exchange_schedule_rows_async()` ([broker_apis.py:3237](../../backend/brokers/broker_apis.py#L3237)). Fallback is the

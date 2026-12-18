@@ -3756,37 +3756,34 @@ dangling reference to a potentially stale ID.
 
 ### 20.4 Closed-hours snapshot refresh — post-settlement data persistence
 
-`backend/api/background.py::_task_closed_hours_refresh` runs every 30 minutes after market 
-close to persist fresh broker data (`positions`, `holdings`, `funds`, `trades`) into `daily_book`, 
-then invalidates the live-data cache layer so closed-hours routes serve updated snapshots.
+`backend/api/background_tasks/lifecycle.py::_task_closed_hours_refresh` runs every 30 minutes while
+every segment is closed. It busts the caches so closed-hours routes re-read on the next request.
+It does not write `daily_book`. Settlement writes belong to `_task_daily_snapshot`.
 
-**Why this task exists**: Between segment close (~15:30 IST for NSE, 23:30 IST for MCX) and 
-settlement completion (30–60 min later), broker systems update position close prices and 
-realised P&L. Without this task, closed-hours API routes serve stale pre-settlement snapshots 
-until the next market open. The operator checks NAV or positions during overnight hours and sees 
-yesterday's settlement prices + P&L, not today's reconciled values.
+**Why this task exists**: Between segment close (~15:30 IST for NSE, 23:30 IST for MCX) and
+settlement completion (30–60 min later), broker-side figures move. A cached read from before
+settlement would otherwise be served until the next market open.
 
-**Guard condition**: Only runs when `is_any_segment_open()` is False. Skips the write when 
-any segment is open (avoids polluting `daily_book` with mid-session LTPs that change every 
-second).
+**Guard condition**: Only acts when `is_any_segment_open()` is False. While any segment is open,
+the iteration does nothing and the live poller runs.
 
 **Execution steps**:
-1. Check market open state; if any segment open, sleep and retry
-2. Call `snapshot_daily_book(settled=False)` to fetch current broker state (positions, 
-   holdings, funds, trades)
-3. Write/upsert to `daily_book` table via idempotent UPSERT (`ON CONFLICT ... DO UPDATE`)
-4. Call `cache.invalidate_batch(['positions', 'holdings', 'funds'])` to clear the live-data 
-   route cache
-5. SSE broadcast `book_changed` event so frontend re-fetches fresh data
+1. Sleep 120 s after startup so the daily-snapshot startup pass runs first.
+2. Each 30-min iteration: if no segment is open, bust the raw broker caches for `positions`,
+   `holdings` and `margins` (`_raw_cache_invalidate`).
+3. Invalidate the API-side TTL entries for `positions` and `holdings`.
+4. The `funds` entry is deliberately NOT invalidated. Funds has no DB snapshot, so the retained
+   entry is the only frozen source on a weekend or holiday.
 
 **Complementary tasks**:
-- `_task_funds_offhours` (30 min, post-market-close) — funds-only snapshot; subset of this task
 - `_task_daily_snapshot` (16:15 IST / 00:15 IST) — settlement pass; marks rows with `settled=True`
 - `_task_sparkline_warm` (startup + 00:30 IST) — refreshes ticker universe from `daily_book` 
   past 7 days
 
 **Files:**
-- `backend/api/background.py::_task_closed_hours_refresh`
+- `backend/api/background_tasks/lifecycle.py::_task_closed_hours_refresh` (busts the raw broker
+  positions, holdings and margins caches and the API positions and holdings entries; the `funds`
+  entry is retained across the close)
 - `backend/api/algo/daily_snapshot.py::snapshot_daily_book` — broker data collection
 - `backend/api/cache.py::invalidate_batch` — cache clear
 
@@ -6337,15 +6334,17 @@ the nightly disconnect and morning reconnect belong there, not in the API proces
 **The API process resolves market status once per day.** Several background loops used to
 recompute "is any segment open?" independently on every tick.
 
-- `_resolve_market_status_today()` ([background.py:311](../backend/api/background.py#L311)) resolves
-  each segment once per IST day into a module-level cache. It runs at startup after the special-
-  sessions warm, and lazily on the first call each day.
-- `is_any_segment_open_cached()` ([background.py:418](../backend/api/background.py#L418)) is the
-  shared check. The trailing-stop, OCO-watcher and order-poll loops call it before any broker call.
-  It fails open: a cold or stale cache returns True, so a missed resolve costs one extra poll and
-  never a missed stop.
-- Funds refresh (`_task_funds_offhours`) no longer polls broker while closed. Funds freeze at the
-  last value fetched before the close, under the staleness freeze rule.
+- `_resolve_market_status_today()` ([market_status.py:243](../backend/api/background_tasks/market_status.py#L243))
+  resolves each segment once per IST day into a module-level cache. It runs at startup after the
+  special-sessions warm, and lazily on the first call each day.
+- `is_any_segment_open_cached()` ([market_status.py:350](../backend/api/background_tasks/market_status.py#L350))
+  is the shared check. The order-poll loop and the GTT and order-route paths call it before any
+  broker call. It fails open: a cold or stale cache returns True, so a missed resolve costs one extra
+  poll and never a missed stop.
+- Funds are not polled while closed. The funds cache entry is retained across the close, and a
+  closed-hours funds read serves that retained entry or an `empty-cross-session` stale response
+  (`FundsResponse.source` / `stale`, [funds.py](../backend/api/routes/funds.py)). The 30-min closed-
+  hours refresh never invalidates `funds`.
 
 **Invariants.** A closed-window broker call is skipped by the cached check. The quiet window is
 computed from the clock plus the DB calendar, never stored and never hardcoded. A scheduled nightly

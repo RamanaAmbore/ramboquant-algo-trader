@@ -221,7 +221,7 @@ After committing, identify which documentation surfaces are affected and update 
 | `frontend/src/lib/data/nav.js` | `docs/specs/NAVSTRIP_SPEC.md` |
 | `frontend/src/lib/data/expiryPnl.js` | `docs/specs/PULSE_SPEC.md` |
 | `frontend/src/routes/(algo)/admin/derivatives/` | `docs/specs/PULSE_SPEC.md` |
-| `backend/api/routes/` or `backend/api/background.py` | `docs/specs/BROKER_SPEC.md` or `docs/specs/PULSE_SPEC.md` |
+| `backend/api/routes/` or `backend/api/background.py` or `backend/api/background_tasks/` | `docs/specs/BROKER_SPEC.md` or `docs/specs/PULSE_SPEC.md` |
 | `backend/brokers/` | `docs/specs/BROKER_SPEC.md` |
 | Any operator-visible behaviour change | `docs/guides/USER_GUIDE.md` |
 
