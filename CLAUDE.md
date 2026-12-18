@@ -505,13 +505,10 @@ Workflow shortcuts in `/.claude/commands/`:
 - **`/ddev`** — Run tests (pytest + svelte-check); push to dev only if both pass
 - **`/dprod`** — Update docs/spec/DESIGN_GUIDE/PDF + CC gate; merge dev→main; push prod
 - **`/depl`** — Full pipeline: impl → ddev → dprod in one command (bypass-permissions)
-- **`/tlm`** — Run daily TLM audit pipeline, parse P1 findings, fix + commit
-- **`/cc`** — Show cyclomatic complexity grades (C/D/E/F summary + top 10 hotspots)
 - **`/tprep`** — Batch-find test/coverage gaps against current CLAUDE.md gates, write+fix to green, commit to `workshop`
 - **`/refact`** — Batch-find CC-gate hotspots (D/E/F), refactor to clean with no behavior change, commit to `workshop`
 - **`/prep`** — `/tprep` then `/refact` in one pass, merged report (still `workshop`-only, never pushes)
 - **`/e2efix`** — Nightly unattended resolver for the failing-Playwright queue (`.claude/.nightly-e2e/queue.json`); invoked by `scripts/nightly_e2e_runner.sh` after the 03:00 IST full-suite run (launchd `scripts/com.ramboq.nightly-e2e.plist`, operator loads it explicitly)
-- **`/council`** — Dispatch the 6-perspective planning council (architect/ux/risk/perf/devil/research), auto-invoked in plan mode for non-trivial tasks
 
 **Market Update resilience (2026-12-16)** — Gemini -> `genai.fallback_model` -> optional backup provider (`genai.backup_*`, key `genai_backup_api_key`) -> deterministic digest (`market_report.generated_by`), plus `status`/`age_days`/`generated_by` on `GET /api/market` and `POST /api/admin/market/refresh`. Details: [docs/reference/news-outlook.md](docs/reference/news-outlook.md).
 - Invariant: the backup provider never receives portfolio/account text (fail-closed prompt builder) and never overwrites Gemini's recorded quota class; the digest is published only at the give-up point and never replaces a same-day AI report; market `status` is computed per request, never cached.
