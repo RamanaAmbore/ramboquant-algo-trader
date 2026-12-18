@@ -198,11 +198,9 @@ def _extract_dhan_status_rows(resp: Any, target_codes: tuple[str, ...]) -> list[
     if isinstance(resp, dict):
         rows = []   # fresh list — not _unwrap's empty reference
         for code in target_codes:
-            v = resp.get(code) or resp.get(code.lower())
-            if isinstance(v, dict):
-                rows.append({"exchangeSegment": code, **v})
-            elif isinstance(v, (str, bool)):
-                rows.append({"exchangeSegment": code, "status": v})
+            row = _ac.flat_status_row(resp, code, "exchangeSegment")
+            if row is not None:
+                rows.append(row)
         return rows if rows else None
     return None
 
@@ -1447,32 +1445,18 @@ class DhanBroker(Broker):
             NSE_FNO / BSE_FNO → derivatives (NFO / BFO)
             MCX_COMM → commodity (MCX)
         """
-        resp = self._call_market_status_sdk(exchange)
-        if resp is None:
-            return None
-        target_codes = _XCHG_TO_DHAN_MARKET_STATUS.get((exchange or "").upper())
-        if not target_codes:
-            return None
-        rows = _extract_dhan_status_rows(resp, target_codes)
-        if rows is None:
-            # SDK returned an unparseable shape — fall through.
-            return None
-        for row in rows:
-            if _dhan_row_indicates_open(row, target_codes):
-                return True
-        # All mapped segments report closed.
-        return False
+        return _ac.market_status_from_response(
+            self._call_market_status_sdk(exchange), exchange,
+            _XCHG_TO_DHAN_MARKET_STATUS,
+            _extract_dhan_status_rows, _dhan_row_indicates_open)
 
     def _call_market_status_sdk(self, exchange: str) -> Any | None:
         """Discover the SDK method by name (raw handle for discovery only)
         and invoke via proxy so the auth-retry path picks up a fresh handle.
         Returns raw response or None on miss/failure."""
         sdk = self.dhan  # raw handle for method-name discovery only
-        status_method_name = next(
-            (n for n in ("get_market_status", "market_status", "get_exchange_status")
-             if getattr(sdk, n, None) is not None),
-            None,
-        )
+        status_method_name = _ac.discover_sdk_method(
+            sdk, ("get_market_status", "market_status", "get_exchange_status"))
         if status_method_name is None:
             return None
         try:

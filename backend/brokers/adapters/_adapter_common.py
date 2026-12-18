@@ -80,6 +80,46 @@ def status_row_indicates_open(
     return False
 
 
+def flat_status_row(data: dict, code: str, seg_key: str) -> dict | None:
+    """One status row for segment `code` from a flat-dict-by-segment market
+    status response (`{code: {...} | "OPEN" | True}`); None when absent or
+    not a dict/str/bool. `seg_key` is the adapter's segment field name."""
+    v = data.get(code) or data.get(code.lower())
+    if isinstance(v, dict):
+        return {seg_key: code, **v}
+    if isinstance(v, (str, bool)):
+        return {seg_key: code, "status": v}
+    return None
+
+
+def discover_sdk_method(sdk: Any, names: tuple[str, ...]) -> str | None:
+    """First of `names` that `sdk` exposes (non-None attribute), else None."""
+    return next((n for n in names if getattr(sdk, n, None) is not None), None)
+
+
+def market_status_from_response(
+    resp: Any,
+    exchange: str,
+    mapping: dict[str, tuple[str, ...]],
+    extract: Callable[[Any, tuple[str, ...]], list[dict] | None],
+    row_open: Callable[[dict, tuple[str, ...]], bool],
+) -> bool | None:
+    """Shared tail of the Dhan/Groww `market_status()` probes.
+
+    None = no response / unmapped exchange / unparseable shape (caller's
+    next probe applies); True = ANY mapped segment reads open; False = all
+    mapped segments read closed."""
+    if resp is None:
+        return None
+    target_codes = mapping.get((exchange or "").upper())
+    if not target_codes:
+        return None
+    rows = extract(resp, target_codes)
+    if rows is None:
+        return None
+    return any(row_open(row, target_codes) for row in rows)
+
+
 def first_float_or_none(*values: Any) -> float | None:
     """Coerce the first genuinely-present value to float; None (never a
     coerced 0.0) when every candidate is absent/None/empty-string."""

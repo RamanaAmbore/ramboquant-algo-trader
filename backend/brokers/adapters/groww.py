@@ -320,12 +320,7 @@ def _first(d: dict, *keys: str, default: Any = "") -> Any:
 
 def _groww_status_row_for_code(data: dict, code: str) -> dict | None:
     """Build one status row for a segment code from a flat-dict response."""
-    v = data.get(code) or data.get(code.lower())
-    if isinstance(v, dict):
-        return {"segment": code, **v}
-    if isinstance(v, (str, bool)):
-        return {"segment": code, "status": v}
-    return None
+    return _ac.flat_status_row(data, code, "segment")
 
 
 def _extract_groww_status_rows(resp: Any, target_codes: tuple[str, ...]) -> list[dict] | None:
@@ -1060,20 +1055,10 @@ class GrowwBroker(Broker):
         to Groww's segment vocabulary. Same shape semantics as Dhan:
         ANY mapped segment reporting active means the exchange is
         open."""
-        resp = self._call_market_status_sdk(exchange)
-        if resp is None:
-            return None
-        target_codes = _XCHG_TO_GROWW_MARKET_STATUS.get((exchange or "").upper())
-        if not target_codes:
-            return None
-        rows = _extract_groww_status_rows(resp, target_codes)
-        if rows is None:
-            # SDK returned a shape we can't parse — probe falls through.
-            return None
-        for row in rows:
-            if _groww_row_indicates_open(row, target_codes):
-                return True
-        return False
+        return _ac.market_status_from_response(
+            self._call_market_status_sdk(exchange), exchange,
+            _XCHG_TO_GROWW_MARKET_STATUS,
+            _extract_groww_status_rows, _groww_row_indicates_open)
 
     def _call_market_status_sdk(self, exchange: str) -> Any | None:
         """Discover the SDK method + invoke; returns raw response or None on miss/failure."""
