@@ -421,3 +421,43 @@ class TestGrowwRetryHonoursCooloff:
             c.refresh()
         log.error.assert_not_called()                 # refresh() itself never ERRORs
         assert log.warning.called
+
+
+class TestKiteHeartbeatRollover:
+    """Closed-day case: a token minted after 06:00 stays healthy until the
+    NEXT 06:00 IST rollover, not 23 h after minting."""
+
+    def _kite(self, token, created):
+        from backend.brokers.connections import KiteConnection
+
+        c = object.__new__(KiteConnection)
+        c._access_token = token
+        c._conn_created_at = created
+        return c
+
+    @staticmethod
+    def _ist(day, h, m=0):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        return datetime(2026, 12, day, h, m, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    def test_closed_day_before_rollover_not_expired_even_past_23h(self):
+        # minted Sat 06:10, probed Sun 05:30 (23h20m old, rollover not yet passed)
+        c = self._kite("t", self._ist(19, 6, 10))
+        assert c._is_token_expired(self._ist(20, 5, 30)) is False
+
+    def test_expired_once_rollover_passed(self):
+        c = self._kite("t", self._ist(19, 6, 10))
+        assert c._is_token_expired(self._ist(20, 6, 1)) is True
+
+    def test_minted_before_rollover_expires_at_that_rollover(self):
+        c = self._kite("t", self._ist(19, 5, 0))
+        assert c._is_token_expired(self._ist(19, 6, 0)) is True
+        assert c._is_token_expired(self._ist(19, 5, 59)) is False
+
+    def test_unknown_age_with_token_is_not_expired(self):
+        assert self._kite("t", None)._is_token_expired(self._ist(20, 12)) is False
+
+    def test_tokenless_still_expired(self):
+        assert self._kite(None, self._ist(20, 6, 5))._is_token_expired(self._ist(20, 7)) is True

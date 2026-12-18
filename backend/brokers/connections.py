@@ -662,13 +662,32 @@ class KiteConnection:
         """Heartbeat-facing expiry probe (same contract as Dhan/Groww).
 
         True when no access token is held (login failed / cleared by a
-        failed profile() probe) or the session is past CONN_RESET_HOURS,
-        so the conn-service heartbeat never stamps a tokenless Kite
-        connection green.
+        failed profile() probe) or the held token's known age spans Kite's
+        06:00 IST daily rollover (Kite invalidates every token then), so
+        the conn-service heartbeat never stamps a tokenless or genuinely
+        rolled-over connection green.
+
+        Deliberately NOT the 23 h `CONN_RESET_HOURS` re-login horizon: on a
+        closed day the pre-warm only re-mints from 06:00, so a session
+        minted at 06:05 passes 23 h at 05:05 the next morning and the chip
+        would go red ~1 h before the token is really invalid. An unknown
+        age (`_conn_created_at` None) with a token present is NOT treated
+        as expired — the token's presence plus the real profile() probe
+        (`_validate_or_clear_kite_token`) are the authority there.
         """
         if not self._access_token:
             return True
-        return self._is_kite_conn_expired(now if now is not None else timestamp_indian())
+        created = self._conn_created_at
+        if created is None:
+            return False
+        return created < self._last_kite_rollover(
+            now if now is not None else timestamp_indian())
+
+    @staticmethod
+    def _last_kite_rollover(now):
+        """Most recent 06:00 IST (Kite's daily token rollover) at or before `now`."""
+        rollover = now.replace(hour=6, minute=0, second=0, microsecond=0)
+        return rollover if now >= rollover else rollover - timedelta(days=1)
 
     def _validate_or_clear_kite_token(self) -> bool:
         """Try a lightweight profile() call to validate the cached token.
