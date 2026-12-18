@@ -35,8 +35,10 @@ Process boundary:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+from typing import Callable
 
 from litestar import Litestar
 
@@ -225,6 +227,7 @@ def _is_login_cooling_off(account: str) -> bool:
 
 def _first_live_failover_candidate(
     eligible: list[str],
+    resolve: Callable[..., tuple[str | None, str | None]] | None = None,
 ) -> tuple[str, str, str] | None:
     """Try each candidate in `eligible`, IN ORDER, until one resolves a
     live Kite token. Returns (account, api_key, access_token) for the
@@ -240,10 +243,11 @@ def _first_live_failover_candidate(
     `eligible` list. That candidate was then re-picked identically on
     every subsequent 30s watchdog cycle forever.
     """
+    resolve = resolve or _resolve_kite_creds
     for acct in eligible:
         if _is_login_cooling_off(acct):
             continue
-        api_key, access_token = _resolve_kite_creds(acct, validate=True)
+        api_key, access_token = resolve(acct, validate=True)
         if api_key and access_token:
             return acct, api_key, access_token
     return None
@@ -515,7 +519,41 @@ def _watchdog_slowed_interval_s() -> float:
     return float(max(30, get_int("kite_ticker.all_down_watchdog_seconds", 60)))
 
 
-def _attempt_failover_swap(ticker, log, cooldown_s: float) -> bool:
+def _failover_eligible(ticker, cooldown_s: float) -> list[str]:
+    """Failover candidates: priority order, minus the active account and any
+    account still inside its own failover cool-off."""
+    current = ticker.current_account() or ""
+    return [
+        a for a in _kite_failover_list(exclude={current})
+        if not ticker.is_account_in_failover_cooloff(a, cooldown_s)
+    ]
+
+
+async def _attempt_failover_swap_async(ticker, log, cooldown_s: float) -> bool:
+    """`_attempt_failover_swap` for the watchdog coroutine.
+
+    The credential validation (`profile()` probe / possible TOTP login) is a
+    blocking HTTP call, so it runs in a worker thread here, in the same
+    candidate order and stopping at the first live token exactly like
+    `_first_live_failover_candidate`. The swap itself (teardown + restart)
+    still runs synchronously on the loop, unchanged, so it stays atomic
+    against the other ticker lifecycle tasks."""
+    pre: dict[str, tuple[str | None, str | None]] = {}
+    if ticker.swaps_since(cooldown_s) <= 0:
+        for acct in _failover_eligible(ticker, cooldown_s):
+            if _is_login_cooling_off(acct):
+                continue
+            pre[acct] = await asyncio.to_thread(
+                _resolve_kite_creds, acct, validate=True)
+            if all(pre[acct]):
+                break
+    return _attempt_failover_swap(
+        ticker, log, cooldown_s,
+        resolve=lambda acct, validate=False: pre.get(acct, (None, None)),
+    )
+
+
+def _attempt_failover_swap(ticker, log, cooldown_s: float, resolve=None) -> bool:
     """Phase 4 of the watchdog state machine: try to swap to a healthier
     Kite account.
 
@@ -538,11 +576,7 @@ def _attempt_failover_swap(ticker, log, cooldown_s: float) -> bool:
         return True  # still within cooldown — not all-down
 
     current = ticker.current_account() or ""
-    eligible = _kite_failover_list(exclude={current})
-    eligible = [
-        a for a in eligible
-        if not ticker.is_account_in_failover_cooloff(a, cooldown_s)
-    ]
+    eligible = _failover_eligible(ticker, cooldown_s)
 
     if not eligible:
         # Defensive belt+braces: the top-of-loop is_reactor_dead() check
@@ -566,7 +600,7 @@ def _attempt_failover_swap(ticker, log, cooldown_s: float) -> bool:
     # top-priority candidate with a healthier lower-priority candidate
     # sitting right behind it in the same list would be re-picked
     # identically, and silently stuck on, every single 30s cycle forever.
-    picked = _first_live_failover_candidate(eligible)
+    picked = _first_live_failover_candidate(eligible, resolve)
     if picked is None:
         # Logged once per cycle here (not per-candidate inside the loop
         # above) — _resolve_kite_creds() already warns on its own on an
@@ -779,7 +813,7 @@ async def _ticker_watchdog() -> None:
 
             # ── Phase 4: swap eligibility ───────────────────────────────
             _slowed_s = _watchdog_slowed_interval_s()
-            swap_has_candidates = _attempt_failover_swap(
+            swap_has_candidates = await _attempt_failover_swap_async(
                 ticker, log, _watchdog_cooldown_s()
             )
             if not swap_has_candidates:
@@ -1046,7 +1080,17 @@ def _disconnect_ticker_for_quiet_window() -> None:
         )
 
 
-def _restart_ticker_for_new_day() -> None:
+async def _preresolve_morning_creds():
+    """Validated (profile() probe, re-mint) credentials for the morning
+    restart, resolved in a worker thread. None when the ticker is already
+    started (the restart then no-ops) so no pointless validation is done."""
+    from backend.brokers.kite_ticker import get_ticker
+    if get_ticker().status().get("started"):
+        return None
+    return await asyncio.to_thread(_pick_kite_account, validate=True)
+
+
+def _restart_ticker_for_new_day(creds=None) -> None:
     """Rebind the KiteTicker to the freshly-minted access_token at the
     start of the morning restart window (default 08:00 IST — see below,
     the actual time is calendar-driven).
@@ -1097,7 +1141,10 @@ def _restart_ticker_for_new_day() -> None:
         except Exception:
             log.exception("conn_service: [TICKER-CYCLE] tick buffer attach failed")
 
-    api_key, access_token, account = _pick_kite_account(validate=True)
+    # `creds` is pre-resolved off-loop by the caller (the validating pick
+    # is a blocking HTTP call); fall back to resolving inline for sync callers.
+    api_key, access_token, account = (
+        creds if creds is not None else _pick_kite_account(validate=True))
     if not (api_key and access_token):
         log.warning(
             "conn_service: [TICKER-CYCLE] morning restart — no live Kite "
@@ -1222,7 +1269,8 @@ async def _task_daily_ticker_cycle() -> None:
                     _last_restart_date = today
                     try:
                         if await conn_should_attempt_connect():
-                            _restart_ticker_for_new_day()
+                            _restart_ticker_for_new_day(
+                                await _preresolve_morning_creds())
                         else:
                             logger.info(
                                 "conn_service: [TICKER-CYCLE] %s IST — "
