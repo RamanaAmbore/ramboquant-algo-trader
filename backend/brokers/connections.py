@@ -68,7 +68,11 @@ from backend.shared.helpers.singleton_base import SingletonBase
 from backend.shared.helpers.utils import generate_totp, secrets, config
 
 
-_DHAN_LOGIN_COOLOFF_PATH = "/tmp/ramboq_dhan_login_cooloff.json"
+# Directory for cross-process state files (circuit breaker, login cool-offs, locks).
+# Production leaves it at /tmp; the test suite points it at a per-session temp dir
+# so test runs never read or pollute the real files.
+_STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR", "/tmp")
+_DHAN_LOGIN_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_dhan_login_cooloff.json")
 
 # Kite's own cross-call login cool-off (mirrors _DHAN_LOGIN_COOLOFF_PATH).
 # Unlike Dhan's documented flat 2-minute generate_token rate limit, Zerodha
@@ -78,7 +82,7 @@ _DHAN_LOGIN_COOLOFF_PATH = "/tmp/ramboq_dhan_login_cooloff.json"
 # blocks further automated attempts from that IP while a manual browser
 # login from a different IP still succeeds. See KiteConnection.get_kite_conn
 # / _attempt_login_with_cooloff for the escalating cool-off this file uses.
-_KITE_LOGIN_COOLOFF_PATH = "/tmp/ramboq_kite_login_cooloff.json"
+_KITE_LOGIN_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_kite_login_cooloff.json")
 
 
 def _get_source_ip_from_secrets(section: str, account: str) -> str | None:

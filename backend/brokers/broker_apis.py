@@ -362,7 +362,11 @@ _BREAKER_LOCK = threading.Lock()
 # Separate lock for CB-state file I/O — never held at the same time as
 # _BREAKER_LOCK to avoid lock-order deadlocks.
 _CB_PERSIST_LOCK = threading.Lock()
-_CB_STATE_PATH = "/tmp/ramboq_cb_state.json"
+# Directory for cross-process state files (circuit breaker, login cool-offs, locks).
+# Production leaves it at /tmp; the test suite points it at a per-session temp dir
+# so test runs never read or pollute the real files.
+_STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR", "/tmp")
+_CB_STATE_PATH = os.path.join(_STATE_DIR, "ramboq_cb_state.json")
 
 # Circuit-breaker thresholds.
 _CB_FAIL_THRESHOLD: int = 3          # consecutive fails to open the breaker
@@ -443,7 +447,7 @@ _dhan_next_poll: dict[str, float] = {}  # account → next allowed poll epoch
 # see _is_dhan_interval_due() which reads without acquiring this lock.
 _dhan_next_poll_lock = threading.Lock()
 
-_COOLOFF_PATH = "/tmp/ramboq_dhan_cooloff.json"
+_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_dhan_cooloff.json")
 
 # Load persisted cooloff entries that haven't expired yet (survives restarts).
 try:

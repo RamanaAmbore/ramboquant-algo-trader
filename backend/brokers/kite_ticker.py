@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import threading
 import time
 from typing import Iterable
@@ -248,7 +249,11 @@ def _build_stale_list(
     return stale, stale_top, max_age
 
 
-_FAILOVER_COOLOFF_PATH = "/tmp/ramboq_kite_failover_cooloff.json"
+# Directory for cross-process state files (circuit breaker, login cool-offs, locks).
+# Production leaves it at /tmp; the test suite points it at a per-session temp dir
+# so test runs never read or pollute the real files.
+_STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR", "/tmp")
+_FAILOVER_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_kite_failover_cooloff.json")
 
 
 class TickerManager:
