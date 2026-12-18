@@ -433,7 +433,8 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
       });
       await expect.poll(settled, { message: 'Account pin offset never matched the Symbol cell geometry' }).toBe(true);
       await page.locator('.cand-scroll').evaluate((el) => { el.scrollLeft = 100; });
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      // The pin offset is re-measured one frame after a scroll; sample only once it has settled again.
+      await expect.poll(settled, { message: 'Account pin offset did not re-settle after the first scroll' }).toBe(true);
 
       const before = {
         sym: (await symCell.boundingBox()).x,
@@ -442,7 +443,7 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
       };
 
       await page.locator('.cand-scroll').evaluate((el) => { el.scrollLeft = 300; });
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await expect.poll(settled, { message: 'Account pin offset did not re-settle after the second scroll' }).toBe(true);
 
       const after = {
         sym: (await symCell.boundingBox()).x,
