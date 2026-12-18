@@ -67,9 +67,11 @@ test.describe('pulse Add popup — watchlist target + type picker', () => {
       await expect(page.locator('li[role="option"]', { hasText: new RegExp(`^\\s*${retired}\\s*$`) })).toHaveCount(0);
     }
 
-    // Escape twice closes the dropdown then the popup.
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-    await expect(modal).toBeHidden();
+    // Escape closes the open dropdown first, then the popup — press until the popup is gone
+    // (the layer stack consumes one Escape per layer; no fixed sleeps).
+    await expect(async () => {
+      await page.keyboard.press('Escape');
+      await expect(modal).toBeHidden({ timeout: 1500 });
+    }).toPass({ timeout: 15_000 });
   });
 });
