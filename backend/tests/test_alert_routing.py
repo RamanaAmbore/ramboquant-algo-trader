@@ -391,7 +391,9 @@ def test_unrouted_alert_agent_events_is_structurally_built_from_catch_all_channe
     `CATCH_ALL_CHANNELS` reference at all)."""
     import inspect
 
-    src = inspect.getsource(event_agents)
+    from backend.api.algo import event_agent_specs
+
+    src = inspect.getsource(event_agent_specs)
     start = src.index("UNROUTED_ALERT_AGENT = {")
     end = src.index("\n}\n", start)
     block = src[start:end]
