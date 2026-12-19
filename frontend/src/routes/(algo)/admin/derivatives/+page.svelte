@@ -7,6 +7,7 @@
 
   import { onMount, onDestroy, untrack } from 'svelte';
   import { moneyCompact } from '$lib/data/moneyFmt';
+  import { MCX_UNDERLYINGS as _MCX_UNDERLYINGS, sumHintKeydown as _sumHintKeydown, downloadBlob } from '$lib/data/derivativesPageHelpers.js';
   import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { SvelteMap } from 'svelte/reactivity';
@@ -804,9 +805,6 @@
   });
   /** @type {Record<string, HTMLElement|undefined>} */
   let _sumHintAnchor = $state({});
-  function _sumHintKeydown(/** @type {KeyboardEvent} */ e, /** @type {() => void} */ fn) {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
-  }
 
   // View inside the Legs card, picked via the Legs/Paired/Exp Close
   // dropdown (2026-11, replaces the old 2-option Legs/Exp-Close
@@ -836,14 +834,6 @@
   // some pipelines normalise GOLDM-style names without preserving
   // exchange, so detecting segment from the symbol is more robust
   // than reading c.exchange. Add new MCX names here as needed.
-  const _MCX_UNDERLYINGS = new Set([
-    'GOLD', 'GOLDM', 'GOLDGUINEA', 'GOLDPETAL',
-    'SILVER', 'SILVERM', 'SILVERMIC',
-    'CRUDEOIL', 'CRUDEOILM', 'NATURALGAS', 'NATURALGASM',
-    'COPPER', 'ZINC', 'ZINCMINI', 'LEAD', 'LEADMINI',
-    'ALUMINIUM', 'ALUMINI', 'NICKEL',
-    'MENTHAOIL', 'COTTON', 'CASTORSEED', 'KAPAS',
-  ]);
 
   // Hoisted — used in the {#each} template; defining inside {#if} would
   // allocate a new object on every render cycle.
@@ -2288,17 +2278,7 @@
         underlying: selectedUnderlying.toUpperCase(),
         accounts,
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      // Deferred revoke (not synchronous) — Safari can abort the
-      // download if the blob URL is revoked before the browser's own
-      // save-dialog hand-off finishes.
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      downloadBlob(blob, filename);
       toast.success(`Payoff clip downloaded — ${selectedUnderlying.toUpperCase()}`);
     } catch (e) {
       // fetchPayoffClip() already resolves a distinct, specific message
