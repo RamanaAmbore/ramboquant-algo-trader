@@ -360,7 +360,7 @@
   .ncb-cream .ncb-icon-btn {
     background: rgba(143, 96, 0, 0.08);
     border: 1px solid rgba(143, 96, 0, 0.30);
-    color: var(--card-accent-text);                    /* --card-accent-text */
+    color: #8f6000;                    /* --card-accent-text */
   }
   .ncb-cream .ncb-icon-btn:hover {
     background: rgba(143, 96, 0, 0.14);

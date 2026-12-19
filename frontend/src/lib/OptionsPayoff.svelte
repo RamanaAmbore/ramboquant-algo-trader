@@ -3209,7 +3209,7 @@
     width: 6px;
     height: 6px;
     margin-right: 0.3rem;
-    border-radius: 50%;
+    border-radius: var(--radius-dot, 50%);
     border: 1px solid currentColor;
     background: transparent;
     vertical-align: 0.05em;

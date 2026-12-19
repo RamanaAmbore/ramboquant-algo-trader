@@ -134,7 +134,7 @@
       "borderRadius": 3
     },
     "../NavCardBreakdown.svelte": {
-      "hex": 3,
+      "hex": 4,
       "rgba": 12,
       "borderRadius": 3,
       "boxShadow": 2,
@@ -166,7 +166,7 @@
     },
     "../OptionsPayoff.svelte": {
       "hex": 28,
-      "rgba": 14,
+      "rgba": 12,
       "zIndex": 9,
       "borderRadius": 10,
       "boxShadow": 1,
@@ -364,7 +364,7 @@
       "borderRadius": 1
     },
     "../order/OrderTicket.svelte": {
-      "hex": 12,
+      "hex": 13,
       "rgba": 33,
       "zIndex": 1,
       "borderRadius": 23,
