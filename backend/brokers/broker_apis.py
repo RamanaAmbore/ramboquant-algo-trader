@@ -47,181 +47,21 @@ def _broker_id_safe(account: str) -> str:
 # TTL: entries older than 1 hour are treated as absent so overnight stale
 # values don't bleed into the next session.  Process restart clears the
 # dict (in-memory only by design — next successful fetch repopulates).
-_LAST_GOOD_LTP: dict[str, tuple[float, float]] = {}
-_LAST_GOOD_LTP_LOCK = threading.Lock()
-_LAST_GOOD_LTP_TTL_S: float = 3600.0  # 1 hour
-
-
-
-def is_dead_quote(
-    ltp, close, volume, bid, ask,
-) -> bool:
-    """True for a quote that carries no market evidence: ltp equals the
-    previous close, nothing has traded today and there is no bid or ask.
-
-    The conjunction is deliberately narrow. Genuinely illiquid live
-    options routinely show volume 0 (and often one-sided depth), but they
-    either have a bid/ask or an ltp that moved off close. Only the
-    all-absent combination (the NCO shadow-contract shape: ltp==close,
-    volume 0, empty depth) is treated as dead. Callers: the live /api/quote
-    batch path applies it only while the segment is open (a closed segment
-    keeps today's behaviour), while quote.py's LKG warm path applies it
-    regardless of open state so a dead quote is never persisted as LKG.
-    """
-    try:
-        l = float(ltp or 0)
-        c = float(close or 0)
-        v = float(volume or 0)
-    except (TypeError, ValueError):
-        return False
-    if not (l > 0 and c > 0 and abs(l - c) < 1e-9 and v == 0):
-        return False
-    return not (bid or 0) and not (ask or 0)
-
-
-def record_good_ltp(symbol: str, ltp: float, exchange: "str | None" = None) -> None:
-    """Record `ltp` as the last-known-good price for `symbol`.
-
-    Only writes when ltp > 0.  Thread-safe."""
-    if not symbol or not (ltp > 0):
-        return
-    now = _time.time()
-    with _LAST_GOOD_LTP_LOCK:
-        _LAST_GOOD_LTP[_lkg_key(symbol, exchange)] = (now, float(ltp))
-
-
-def get_last_good_ltp(
-    symbol: str, max_age_s: float = _LAST_GOOD_LTP_TTL_S, exchange: "str | None" = None
-) -> float | None:
-    """Return the cached last-known-good LTP for `symbol` if it was
-    recorded within the last `max_age_s` seconds, else None.
-
-    Thread-safe read; returns None when symbol unknown or entry expired."""
-    if not symbol:
-        return None
-    now = _time.time()
-    with _LAST_GOOD_LTP_LOCK:
-        entry = _lkg_lookup(_LAST_GOOD_LTP, symbol, exchange)
-    if entry is None:
-        return None
-    ts, ltp = entry
-    if now - ts > max_age_s:
-        return None
-    return ltp
-
-
-def get_last_good_ltp_with_ts(
-    symbol: str, max_age_s: float = _LAST_GOOD_LTP_TTL_S, exchange: "str | None" = None
-) -> "tuple[float, float] | None":
-    """Like `get_last_good_ltp`, but also returns the real unix timestamp
-    the value was captured at (`record_good_ltp`'s own `now`), so callers
-    that must display an honest "data last updated" indicator (e.g. a
-    closed-hours `as_of` field) never substitute `datetime.now()` for the
-    actual capture time.
-
-    Returns `(ltp, captured_at_unix_ts)`, or `None` when `symbol` is
-    unknown or the entry has expired — never fabricates a timestamp for a
-    cold cache."""
-    if not symbol:
-        return None
-    now = _time.time()
-    with _LAST_GOOD_LTP_LOCK:
-        entry = _lkg_lookup(_LAST_GOOD_LTP, symbol, exchange)
-    if entry is None:
-        return None
-    ts, ltp = entry
-    if now - ts > max_age_s:
-        return None
-    return (ltp, ts)
-
-
-# ---------------------------------------------------------------------------
-# Last-known-good QUOTE cache (open/close/volume/oi/change)
-# ---------------------------------------------------------------------------
-# Companion to _LAST_GOOD_LTP.  While the LTP cache holds the most recent
-# scalar price per symbol, this one holds the full non-LTP snapshot fields
-# (open, close, volume, oi, change, change_pct, bid, ask) so /api/quote/batch
-# can serve real values during closed hours instead of dropping every
-# non-LTP field to null.
-#
-# Shape: {"EXCH:SYMBOL": (unix_ts, {open, close, volume, oi, change, change_pct, bid, ask})}
-# Populated by batch_quote's live path (successful broker.quote() response).
-# Read by batch_quote's closed-hours path (skip broker call).
-# TTL: 24h — same window used by the closed-hours LTP fallback so both
-# scalar and snapshot fields survive Fri→Mon dark windows and one-day
-# holidays.  Process restart clears the dict (in-memory by design; next
-# session's live path repopulates).
-_LAST_GOOD_QUOTE: dict[str, tuple[float, dict]] = {}
-_LAST_GOOD_QUOTE_LOCK = threading.Lock()
-_LAST_GOOD_QUOTE_TTL_S: float = 86400.0  # 24 hours
-
-
-def record_good_quote(symbol: str, fields: dict, exchange: "str | None" = None) -> None:
-    """Record `fields` as the last-known-good non-LTP snapshot for `symbol`.
-
-    Only writes when at least one meaningful field (open, close, volume, oi)
-    is non-null/non-zero — silently drops empty payloads so a broker miss
-    doesn't overwrite a real prior snapshot.  Thread-safe."""
-    if not symbol or not isinstance(fields, dict):
-        return
-    # Guard: don't clobber a real prior snapshot with an empty broker response.
-    _meaningful = any(
-        fields.get(k) not in (None, 0, 0.0)
-        for k in ("open", "close", "volume", "oi")
-    )
-    if not _meaningful:
-        return
-    now = _time.time()
-    # Copy so caller mutations don't leak into the cache.
-    _clean = {
-        k: fields.get(k)
-        for k in ("open", "close", "volume", "oi", "change", "change_pct", "bid", "ask")
-    }
-    with _LAST_GOOD_QUOTE_LOCK:
-        _LAST_GOOD_QUOTE[_lkg_key(symbol, exchange)] = (now, _clean)
-
-
-def get_last_good_quote(
-    symbol: str, max_age_s: float = _LAST_GOOD_QUOTE_TTL_S, exchange: "str | None" = None
-) -> dict | None:
-    """Return the cached last-known-good non-LTP snapshot for `symbol` if it
-    was recorded within `max_age_s`, else None.
-
-    Thread-safe.  Returned dict is a shallow copy so callers may mutate it."""
-    if not symbol:
-        return None
-    now = _time.time()
-    with _LAST_GOOD_QUOTE_LOCK:
-        entry = _lkg_lookup(_LAST_GOOD_QUOTE, symbol, exchange)
-    if entry is None:
-        return None
-    ts, payload = entry
-    if now - ts > max_age_s:
-        return None
-    return dict(payload)
-
-
-def get_last_good_quote_with_ts(
-    symbol: str, max_age_s: float = _LAST_GOOD_QUOTE_TTL_S, exchange: "str | None" = None
-) -> "tuple[dict, float] | None":
-    """Like `get_last_good_quote`, but also returns the real unix timestamp
-    the snapshot was captured at, for the same reason as
-    `get_last_good_ltp_with_ts` above.
-
-    Returns `(snapshot_dict, captured_at_unix_ts)`, or `None` when
-    `symbol` is unknown or the entry has expired — never fabricates a
-    timestamp for a cold cache."""
-    if not symbol:
-        return None
-    now = _time.time()
-    with _LAST_GOOD_QUOTE_LOCK:
-        entry = _lkg_lookup(_LAST_GOOD_QUOTE, symbol, exchange)
-    if entry is None:
-        return None
-    ts, payload = entry
-    if now - ts > max_age_s:
-        return None
-    return (dict(payload), ts)
+from backend.brokers.broker_last_good import (  # noqa: F401  re-export
+    _LAST_GOOD_LTP,
+    _LAST_GOOD_LTP_LOCK,
+    _LAST_GOOD_LTP_TTL_S,
+    is_dead_quote,
+    record_good_ltp,
+    get_last_good_ltp,
+    get_last_good_ltp_with_ts,
+    _LAST_GOOD_QUOTE,
+    _LAST_GOOD_QUOTE_LOCK,
+    _LAST_GOOD_QUOTE_TTL_S,
+    record_good_quote,
+    get_last_good_quote,
+    get_last_good_quote_with_ts,
+)
 
 
 def _ts_label(unix_ts: float) -> str:
@@ -234,15 +74,23 @@ def _ts_label(unix_ts: float) -> str:
         return str(int(unix_ts))
 
 
-def _col_f64(col: str) -> pl.Expr:
-    """Return a Float64 expression for `col`, coercing nulls/bad values to 0.0."""
-    return pl.col(col).cast(pl.Float64, strict=False).fill_null(0.0)
-
-
-def _col_f64_nullable(col: str) -> pl.Expr:
-    """Like _col_f64 but keeps nulls as nulls (for broker-value trust checks)."""
-    return pl.col(col).cast(pl.Float64, strict=False)
-
+from backend.brokers.broker_enrich import (  # noqa: F401  re-export
+    _col_f64,
+    _col_f64_nullable,
+    _build_holdings_pnl_expr,
+    _build_holdings_curval_exprs,
+    _build_holdings_dcv_expr,
+    _apply_holdings_dcv_fallback,
+    _enrich_holdings_qty_col,
+    _build_holdings_computed_exprs,
+    _enrich_holdings_writeback,
+    _enrich_holdings,
+    _capture_per_account_signal,
+    _stale_accounts_from_signal,
+    _broker_kind,
+    _positions_total_pnl_expr,
+    _enrich_positions,
+)
 
 # RAMBOQ_USE_CONN_SERVICE — when set on the main API process, the
 # zero-arg public fetch_* entry points proxy to conn_service over UDS
@@ -1857,375 +1705,6 @@ def _fetch_holdings_local(connections=Connections, account=None, kite=None, brok
     return df_holdings
 
 
-def _build_holdings_pnl_expr(
-    lf: "pl.DataFrame",
-    has_pnl: bool,
-) -> "pl.Expr":
-    """Polars expression for the `pnl` column in holdings enrichment.
-    Trust broker pnl when not-null AND non-zero; otherwise compute from
-    (ltp-avg)*qty.
-    Caller must confirm has_ltp + has_avg + has_qty before calling.
-    Uses `quantity` (remaining shares) not `opening_quantity` (original lot) so
-    partial-sold holdings don't overstate P&L on the already-sold portion.
-
-    The non-zero guard is required because Kite sends pnl=0.0 explicitly
-    (not null) during the pre-market window when last_price=0. Trusting that
-    zero would set cur_val = inv_val + 0 = inv_val, making the NavStrip H slot
-    show invested amount instead of current market value.
-    At true breakeven (ltp==avg) the formula also gives 0, so there is no
-    regression for genuinely flat positions.
-    """
-    _ltp = _col_f64("last_price")
-    _avg = _col_f64("average_price")
-    _qty = _col_f64("quantity")
-    _pnl_calc = (_ltp - _avg) * _qty
-    if has_pnl:
-        _broker_pnl = _col_f64_nullable("pnl")
-        # Trust broker pnl only when non-null AND non-zero. A zero from the
-        # broker is indistinguishable from "no data" (e.g. Kite pre-market
-        # window sends pnl=0 when last_price=0). At true breakeven (ltp==avg)
-        # the computed formula also gives 0, so there is no regression.
-        _valid_prices = (_ltp > 0) & (_avg > 0)
-        return (
-            pl.when(_broker_pnl.is_not_null() & (_broker_pnl != 0.0))
-            .then(_broker_pnl)
-            .when(_valid_prices)
-            .then(_pnl_calc)
-            .otherwise(pl.lit(0.0))
-            .alias("pnl")
-        )
-    return (
-        pl.when((_ltp > 0) & (_avg > 0))
-        .then(_pnl_calc)
-        .otherwise(pl.lit(0.0))
-        .alias("pnl")
-    )
-
-
-def _build_holdings_curval_exprs(
-    lf: "pl.DataFrame",
-    has_qty: bool = True,
-    cols: "set | None" = None,
-) -> list["pl.Expr"]:
-    """Polars expressions for cur_val and pnl_percentage.
-    Requires `pnl` to already exist as a materialised column in `lf`
-    (i.e. from a prior with_columns pass). Do NOT call this in the same
-    with_columns pass that computes `pnl` — sibling aliases are invisible
-    to each other within a single pass.
-
-    cur_val = ltp × qty when ltp > 0, otherwise inv_val (fallback).
-    Using inv_val + pnl was wrong: when Kite sends last_price=0 during
-    the pre-market / rate-limit cooloff window, pnl=0 too, so
-    cur_val = inv_val + 0 = inv_val — showing invested value as current
-    value in the NavStrip H slot.
-
-    When `quantity` is absent but `opening_quantity` is present, use the
-    latter. When neither qty column is available (broker frame has neither),
-    fall back to inv_val + pnl (old formula) to avoid a ColumnNotFoundError.
-    """
-    _pnl_expr = pl.col("pnl")
-    _inv_expr = _col_f64("inv_val")
-    _ltp_expr = _col_f64("last_price")
-
-    # Resolve qty column — prefer `quantity` (remaining shares), fall back
-    # to `opening_quantity`, then to None (no qty column present).
-    _all_cols = cols if cols is not None else set(lf.columns)
-    _qty_col = (
-        "quantity"         if has_qty and "quantity"         in _all_cols else
-        "opening_quantity" if "opening_quantity"              in _all_cols else
-        None
-    )
-
-    if _qty_col is not None:
-        _qty_expr = _col_f64(_qty_col)
-        _cur_val_expr = (
-            pl.when(_ltp_expr > 0)
-            .then(_ltp_expr * _qty_expr)
-            .otherwise(_inv_expr)
-            .alias("cur_val")
-        )
-    else:
-        # No qty column available — fall back to inv_val + pnl so the
-        # function does not crash with ColumnNotFoundError.
-        _cur_val_expr = (_inv_expr + _pnl_expr).alias("cur_val")
-
-    return [
-        _cur_val_expr,
-        pl.when(_inv_expr != 0.0)
-        .then(_pnl_expr / _inv_expr * 100.0)
-        .otherwise(pl.lit(0.0))
-        .alias("pnl_percentage"),
-    ]
-
-
-def _build_holdings_dcv_expr(
-    lf: "pl.DataFrame",
-    has_avg: bool,
-    has_pnl: bool,
-    has_dcv: bool,
-) -> "pl.Expr":
-    """Polars expression for day_change_val in holdings enrichment.
-    Caller must confirm has_ltp + has_close + has_qty before calling.
-    Day P&L = pnl − overnight_pnl (handles still-held / partial-sold /
-    full-sold positions). Falls back to (ltp-close)*qty when intraday
-    fields or broker pnl are absent.
-    Uses `quantity` (remaining shares) not `opening_quantity` so partial-sold
-    holdings compute day P&L only on the unsold portion.
-    """
-    _ltp = _col_f64("last_price")
-    _cls = _col_f64("prev_close")
-    _qty = _col_f64("quantity")
-    if has_avg and has_pnl:
-        _avg2      = _col_f64("average_price")
-        _pnl2      = _col_f64_nullable("pnl")
-        _overnight = (_cls - _avg2) * _qty
-        _dcv_calc = pl.when(_pnl2.is_not_null()).then(
-            _pnl2 - _overnight
-        ).otherwise(
-            (_ltp - _cls) * _qty
-        )
-    else:
-        _dcv_calc = (_ltp - _cls) * _qty
-
-    if has_dcv:
-        _broker_dcv = _col_f64_nullable("day_change_val")
-        return (
-            pl.when(_broker_dcv.is_not_null())
-            .then(_broker_dcv)
-            .otherwise(_dcv_calc)
-            .alias("day_change_val")
-        )
-    return (
-        pl.when((_ltp > 0) & (_cls > 0))
-        .then(_dcv_calc)
-        .otherwise(pl.lit(0.0))
-        .alias("day_change_val")
-    )
-
-
-def _apply_holdings_dcv_fallback(df: pd.DataFrame) -> None:
-    """Fallback: when polars pass left day_change_val==0 but the broker supplied
-    a scalar day_change (ltp−close) with a valid close, multiply by quantity
-    (remaining shares, not opening_quantity). Handles Dhan/Groww rows where
-    backfill symbol resolution failed so the main formula could not fire.
-    Mutates df in place; no-op when required columns absent.
-    """
-    _qty_col = "quantity" if "quantity" in df.columns else "opening_quantity"
-    _cols = ("day_change", "day_change_val", "prev_close", _qty_col)
-    if not all(c in df.columns for c in _cols):
-        return
-    _f_dcv = pd.to_numeric(df["day_change_val"],  errors="coerce").fillna(0)
-    _f_dc  = pd.to_numeric(df["day_change"],       errors="coerce").fillna(0)
-    _f_cls = pd.to_numeric(df["prev_close"],        errors="coerce").fillna(0)
-    _f_qty = pd.to_numeric(df[_qty_col],           errors="coerce").fillna(0)
-    _mask  = (_f_dcv == 0) & (_f_dc != 0) & (_f_cls > 0) & (_f_qty != 0)
-    if _mask.any():
-        df.loc[_mask, "day_change_val"] = (_f_dc * _f_qty)[_mask]
-
-
-def _enrich_holdings_qty_col(cols: set) -> str:
-    """Select the correct qty column: `quantity` (remaining) preferred; fallback opening_quantity."""
-    return "quantity" if "quantity" in cols else "opening_quantity"
-
-
-def _build_holdings_computed_exprs(
-    lf: "pl.DataFrame",
-    has_ltp: bool,
-    has_avg: bool,
-    has_qty: bool,
-    has_close: bool,
-    has_pnl: bool,
-    has_invval: bool,
-    has_dcv: bool,
-    cols: set,
-) -> "list[pl.Expr]":
-    """Build pass-2 Polars derived-column expressions for holdings enrichment.
-    Called from _enrich_holdings after pnl has already been materialised in lf
-    by a separate pass-1 with_columns call. This function must NOT add the pnl
-    expression — that is owned by pass 1 in _enrich_holdings.
-    Extracted to keep parent CC at grade C.
-    """
-    exprs: list[pl.Expr] = []
-
-    if has_pnl and has_invval:
-        # pnl was materialised in pass 1 (_enrich_holdings) before this
-        # function is called; it is a real column in lf, not a sibling alias.
-        exprs.extend(_build_holdings_curval_exprs(lf, has_qty=has_qty, cols=cols))
-
-    if has_close and has_avg:
-        exprs.append(
-            (_col_f64("prev_close") - _col_f64("average_price"))
-            .alias("price_change")
-        )
-
-    if has_ltp and has_close and has_qty:
-        exprs.append(_build_holdings_dcv_expr(lf, has_avg, has_pnl, has_dcv))
-    elif "day_change" in cols:
-        # Last-resort path: broker shipped a scalar day_change but not the
-        # individual price columns needed for the formula. Multiply by
-        # `quantity` (remaining shares) when available; fall back to
-        # `opening_quantity` for adapters that only ship the original lot.
-        _qty_name = "quantity" if has_qty else "opening_quantity"
-        if _qty_name in cols:
-            exprs.append(
-                (_col_f64("day_change") * _col_f64(_qty_name))
-                .alias("day_change_val")
-            )
-
-    if has_pnl and has_qty:
-        exprs.append(
-            pl.when(pl.col("quantity").cast(pl.Float64) != 0.0)
-            .then(pl.col("pnl").cast(pl.Float64) / pl.col("quantity").cast(pl.Float64))
-            .otherwise(pl.lit(0.0))
-            .alias("pnl_per_share")
-        )
-
-    return exprs
-
-
-def _enrich_holdings_writeback(df: pd.DataFrame, lf: "pl.DataFrame") -> None:
-    """Write computed Polars columns back to the pandas DataFrame in-place."""
-    for c in ("pnl", "inv_val", "cur_val", "pnl_percentage", "price_change", "day_change_val", "pnl_per_share"):
-        if c in lf.columns:
-            df[c] = lf[c].to_pandas()
-
-
-def _enrich_holdings(df: pd.DataFrame) -> pd.DataFrame:
-    """Polars-vectorized computed-column enrichment for holdings DataFrames.
-
-    Converts the pandas DataFrame to a Polars DataFrame once, applies derived
-    columns in two sequential with_columns passes, then converts back to pandas:
-      Pass 1 — pnl (must be materialised before pass 2 because Polars
-                sibling aliases are invisible within a single with_columns call)
-      Pass 2 — cur_val, pnl_percentage, price_change, day_change_val
-
-    This replaces ~8 separate pd.to_numeric().fillna() + Series-arithmetic
-    sequences — ~2-3× faster for typical 20-50 row per-account frames because
-    Polars casts object-dtype columns to Float64 faster than pandas.
-
-    All semantics from the original pandas path are preserved exactly — the
-    same fallback priority rules, NaN-vs-0 sentinel distinctions, and the
-    broker-value trust hierarchy (use broker column when not-null, fall back
-    to our formula otherwise).
-    """
-    cols = set(df.columns)
-
-    # Merge pledged (collateral_quantity) and unsettled (t1_quantity) shares into
-    # effective quantity so holdings locked as margin collateral remain visible.
-    # Kite returns quantity=0, collateral_quantity=N for pledged holdings —
-    # leaving them separate zeros out inv_val/cur_val and hides them in Pulse.
-    if "quantity" in cols:
-        _qty = pd.to_numeric(df["quantity"], errors="coerce").fillna(0).astype(int)
-        if "collateral_quantity" in cols:
-            _qty = _qty + pd.to_numeric(df["collateral_quantity"], errors="coerce").fillna(0).astype(int)
-        if "t1_quantity" in cols:
-            _qty = _qty + pd.to_numeric(df["t1_quantity"], errors="coerce").fillna(0).astype(int)
-        df["quantity"] = _qty
-        cols = set(df.columns)  # refresh after mutate
-
-    # ── inv_val = avg × qty (remaining shares, not opening_quantity) ──
-    # Use `quantity` (remaining after partial sells) for all value/P&L
-    # computations. `opening_quantity` is kept as a display-only field.
-    _qty_col_name = _enrich_holdings_qty_col(cols)
-    if {"average_price", _qty_col_name}.issubset(cols):
-        df["inv_val"] = (
-            pd.to_numeric(df["average_price"], errors="coerce").fillna(0)
-            * pd.to_numeric(df[_qty_col_name], errors="coerce").fillna(0)
-        )
-
-    # ── Polars block: pnl (pass 1), then cur_val / pnl_percentage /
-    #    price_change / day_change_val (pass 2) ──────────────────────
-    # Build a polars frame from the current pandas df (after inv_val).
-    # Two passes are required because Polars sibling aliases are invisible
-    # within a single with_columns call — pnl must be in the frame before
-    # cur_val / pnl_percentage can reference it.
-    cols = set(df.columns)  # refresh after inv_val
-
-    has_ltp    = "last_price"     in cols
-    has_avg    = "average_price"  in cols
-    has_qty    = "quantity"       in cols  # remaining shares after partial sells
-    has_close  = "prev_close"     in cols
-    has_pnl    = "pnl"            in cols
-    has_invval = "inv_val"        in cols
-    has_dcv    = "day_change_val" in cols
-
-    lf = pl.from_pandas(df, nan_to_null=True)
-
-    # ── Pass 1: materialise pnl so pass-2 expressions can reference it
-    #    as a real column (sibling aliases are invisible within a single
-    #    with_columns call — the Polars sibling-alias bug).
-    if has_ltp and has_avg and has_qty:
-        lf = lf.with_columns([_build_holdings_pnl_expr(lf, has_pnl)])
-        has_pnl = True  # pnl now exists in the frame
-
-    # ── Pass 2: cur_val, pnl_percentage, price_change, day_change_val
-    #    These may reference the pnl column materialised in pass 1.
-    exprs2 = _build_holdings_computed_exprs(
-        lf, has_ltp, has_avg, has_qty, has_close,
-        has_pnl, has_invval, has_dcv, cols,
-    )
-    if exprs2:
-        lf = lf.with_columns(exprs2)
-
-    # Write back only the columns that now exist in the polars frame
-    # (avoids KeyError if an expression alias didn't fire).
-    _enrich_holdings_writeback(df, lf)
-
-    _apply_holdings_dcv_fallback(df)
-
-    # authorised_date — keep in pandas (datetime parse + strftime is
-    # one line; not worth a polars round-trip for a rarely-present column).
-    if "authorised_date" in df.columns:
-        df["authorised_date"] = pd.to_datetime(
-            df["authorised_date"], errors="coerce"
-        ).dt.strftime("%d%b%y")
-
-    return df
-
-
-def _capture_per_account_signal(frames: list[pd.DataFrame]) -> list[dict]:
-    """Extract {account, stale, fetch_failed, stale_since} from each
-    input frame's OWN `.attrs` before `_apply_backfill_to_list` collapses
-    them into one combined frame via `pd.concat`.
-
-    2026-09-27 audit fix: `pd.concat` clears `.attrs` on the resulting
-    frame whenever the inputs' attrs differ — the normal case here, since
-    only a stale/failed account's frame carries these keys at all. A
-    fetch_failed frame with zero rows is ALSO excluded from `non_empty`
-    entirely (silently absent from the concatenated data), so its signal
-    would be lost twice over without this capture. Stashed onto the
-    combined frame's own attrs as `_per_account_signal` so
-    `positions.py`'s stale/outage detection (which needs this recorded
-    BEFORE concat, per its own docstrings) can still read it after the
-    fact. See `positions.py:_extract_per_account_signal`.
-    """
-    out: list[dict] = []
-    for df in frames:
-        attrs = getattr(df, "attrs", {}) or {}
-        acct = attrs.get("account")
-        if not acct and not df.empty and "account" in df.columns:
-            acct = df["account"].iloc[0]
-        out.append({
-            "account": str(acct) if acct else None,
-            "stale": bool(attrs.get("stale", False)),
-            "fetch_failed": bool(attrs.get("fetch_failed", False)),
-            "stale_since": attrs.get("stale_since"),
-            "empty": bool(df.empty),
-        })
-    return out
-
-
-def _stale_accounts_from_signal(combined: "pd.DataFrame") -> set[str]:
-    """Account codes flagged `stale=True` in `combined.attrs['_per_account_signal']`
-    (set by `_apply_backfill_to_list`). Used by the post-backfill LKG
-    re-record passes in `_fetch_holdings_cached`/`_fetch_positions_cached`
-    to skip re-stamping a stale-substituted account's `stale_since` —
-    see those call sites for the 2026-09-27 audit fix this backs.
-    """
-    return {
-        s["account"] for s in (combined.attrs.get("_per_account_signal") or [])
-        if s.get("stale") and s.get("account")
-    }
 
 
 def _apply_backfill_to_list(
@@ -2581,225 +2060,6 @@ def _fetch_positions_local(connections=Connections, account=None, kite=None, bro
         _record_lkg_frame("positions", account, df_positions)
     return df_positions
 
-
-def _broker_kind(broker) -> str:
-    """Resolve a broker adapter instance to its P&L-sourcing category:
-    'kite' (default — also covers the legacy `kite=` path where
-    `broker is None`), 'dhan', or 'groww'.
-
-    Reads `broker.broker_id` rather than `type(broker).__name__`. The
-    latter always reads "RemoteBroker" when running under
-    RAMBOQ_USE_CONN_SERVICE=1 (main API process), which would silently
-    misclassify every Dhan/Groww account as Kite. `broker_id` is
-    overridden correctly by every adapter (KiteBroker → "zerodha_kite",
-    DhanBroker → "dhan", GrowwBroker → "groww") AND by RemoteBroker
-    (forwards the real vendor id from conn_service), so this works
-    identically in both process topologies.
-    """
-    if broker is None:
-        return "kite"
-    try:
-        bid = str(getattr(broker, "broker_id", "") or "").lower()
-    except Exception:
-        return "kite"
-    if "dhan" in bid:
-        return "dhan"
-    if "groww" in bid:
-        return "groww"
-    return "kite"
-
-
-def _positions_total_pnl_expr(
-    broker_kind: str,
-    broker_pnl: "pl.Expr",
-    broker_realised: "pl.Expr",
-    broker_unrealised: "pl.Expr",
-    pnl_calc: "pl.Expr",
-    pnl_calc_valid: "pl.Expr",
-) -> "pl.Expr":
-    """Per-broker `current_total_profit = realised + unrealised` sourcing.
-
-    Pure function — polars Exprs in, polars Expr out — so it can be
-    unit-tested independently of the enrichment pipeline it feeds.
-
-      • Kite:  native `pnl` already equals `realised + unrealised`
-        (confirmed via Zerodha's own forum statement). Use it directly
-        when non-null. Adding `realised` on top double-counts — that
-        was the historical bug this function fixes.
-      • Groww: mirrors Kite when its native `pnl` is non-null. Falls
-        back to `realised + unrealised` only when `pnl` is null/absent
-        (the adapter must emit a genuine null for "absent" — see
-        `backend/brokers/adapters/groww.py`'s row-builder note).
-      • Dhan:  no trustworthy native combined field. Always
-        `realised (native) + (ltp − avg) × qty` (locally derived,
-        `pnl_calc` — both inputs broker-authoritative for Dhan). The
-        adapter's own `pnl` field is itself just `pnl_calc` under a
-        different name, so it is never read here. `pnl_calc_valid`
-        (`(ltp>0)&(avg>0)`) gates the derived term to 0 on cold/pre-open
-        rows — matches the Dhan adapter's own `_normalise_position_
-        prices_and_pnl` guard, so a pre-open ltp=0 row contributes
-        `realised` only rather than a phantom `−avg×qty` loss.
-
-    Callers must pass `broker_realised` / `broker_unrealised` already
-    `.fill_null(0.0)`'d (NaN/absent realised must be a no-op, not a
-    null-poisoned sum) — see the two call-site invocations for the
-    exact construction.
-    """
-    _bn = (broker_kind or "kite").lower()
-    if _bn == "dhan":
-        _guarded_calc = pl.when(pnl_calc_valid).then(pnl_calc).otherwise(pl.lit(0.0))
-        return broker_realised + _guarded_calc
-    if _bn == "groww":
-        return (
-            pl.when(broker_pnl.is_not_null())
-            .then(broker_pnl)
-            .otherwise(broker_realised + broker_unrealised)
-        )
-    # Kite (default).
-    return (
-        pl.when(broker_pnl.is_not_null())
-        .then(broker_pnl)
-        .otherwise(pnl_calc)
-    )
-
-
-def _enrich_positions(df: pd.DataFrame, broker_kind: str = "kite") -> pd.DataFrame:
-    """Polars-vectorized computed-column enrichment for positions DataFrames.
-
-    Converts to Polars once, evaluates all P&L and day-change expressions in a
-    single with_columns pass, converts back to pandas. Replaces ~10 sequential
-    pd.to_numeric().fillna() + Series-arithmetic chains. All semantics preserved:
-
-      • day_change   = LTP − close (cosmetic per-share delta)
-      • pnl          = current_total_profit (realised + unrealised),
-                        sourced per-broker via `_positions_total_pnl_expr`
-                        (`broker_kind` param — "kite"/"dhan"/"groww";
-                        default "kite"). Kite/Groww trust native `pnl`
-                        directly when present (already the combined
-                        total — do NOT add `realised` on top, that
-                        double-counts); Dhan/Groww-fallback compute
-                        `realised + (LTP−avg)×qty` from primitives.
-      • day_change_val:
-          1. Decomposed intraday formula (full field set) — freezes closed positions
-          2. broker.m2m when intraday fields absent
-          3. Adapter-shipped day_change_val when present
-          4. Naive (LTP−close)×qty otherwise
-      • day_change_percentage = day_change_val / |close × qty| × 100
-      • pnl_percentage        = pnl / |avg × qty| × 100
-    """
-    cols = set(df.columns)
-    _intraday_fields = {'overnight_quantity', 'day_buy_quantity',
-                        'day_sell_quantity', 'day_buy_value', 'day_sell_value'}
-    has_intraday = _intraday_fields.issubset(cols)
-
-    lf = pl.from_pandas(df, nan_to_null=True)
-
-    _ltp = _col_f64('last_price')
-    _avg = _col_f64('average_price')
-    _cls = _col_f64('prev_close')
-    _qty = _col_f64('quantity')
-
-    _pnl_calc = (_ltp - _avg) * _qty
-
-    # ── day_change_val (decomposed intraday formula or fallbacks) ────
-    if has_intraday:
-        # Canonical formula — see `backend/api/algo/pnl_math.py` for the
-        # rationale. `decomposed_intraday_pnl` takes scalars or polars
-        # exprs interchangeably (each op is `+ * −` so polars Expr math
-        # broadcasts the same way pandas Series math does).
-        _oq = _col_f64('overnight_quantity')
-        _bq = _col_f64('day_buy_quantity')
-        _sq = _col_f64('day_sell_quantity')
-        _bv = _col_f64('day_buy_value')
-        _sv = _col_f64('day_sell_value')
-        _dcv_calc_expr = decomposed_intraday_pnl(
-            _oq, _ltp, _cls, _bq, _bv, _sv, _sq,
-        )
-        # Validity guard: zero when LTP unhealthy (pre-open warm-up).
-        _dcv_expr = pl.when(_ltp > 0).then(_dcv_calc_expr).otherwise(pl.lit(0.0))
-    else:
-        # Pre-intraday fallback. When close is missing/zero for fresh same-day
-        # buys, use (LTP − avg) × qty so the row shows movement since entry.
-        _dcv_naive = naive_day_pnl(_ltp, _cls, _qty)
-        _dcv_entry = (_ltp - _avg) * _qty
-        _dcv_calc_expr = pl.when((_cls <= 0) & (_avg > 0) & (_ltp > 0)).then(_dcv_entry).otherwise(_dcv_naive)
-        if 'm2m' in cols:
-            _broker_m2m = _col_f64_nullable('m2m')
-            _dcv_expr = (
-                pl.when(_broker_m2m.is_not_null())
-                .then(_broker_m2m)
-                .otherwise(_dcv_calc_expr)
-            )
-        elif 'day_change_val' in cols:
-            _broker_dcv = _col_f64_nullable('day_change_val')
-            _dcv_expr = (
-                pl.when(_broker_dcv.is_not_null())
-                .then(_broker_dcv)
-                .otherwise(_dcv_calc_expr)
-            )
-        else:
-            _dcv_expr = pl.when((_ltp > 0) & (_cls > 0)).then(_dcv_calc_expr).otherwise(pl.lit(0.0))
-
-    # ── pnl (current_total_profit = realised + unrealised) ─────────────
-    # Per-broker sourcing — see `_positions_total_pnl_expr` docstring.
-    # Historical bug: `_broker_pnl + _broker_realised` unconditionally
-    # double-counted for Kite, since Kite's native `pnl` already equals
-    # realised + unrealised (confirmed via Zerodha's own forum statement).
-    if 'pnl' in cols:
-        _broker_pnl = _col_f64_nullable('pnl')
-        _broker_realised = (
-            _col_f64_nullable('realised').fill_null(0.0)
-            if 'realised' in cols else pl.lit(0.0)
-        )
-        _broker_unrealised = (
-            _col_f64_nullable('unrealised').fill_null(0.0)
-            if 'unrealised' in cols else pl.lit(0.0)
-        )
-        _pnl_expr = _positions_total_pnl_expr(
-            broker_kind, _broker_pnl, _broker_realised, _broker_unrealised, _pnl_calc,
-            (_ltp > 0) & (_avg > 0),
-        )
-    else:
-        _pnl_expr = (
-            pl.when((_ltp > 0) & (_avg > 0))
-            .then(_pnl_calc)
-            .otherwise(pl.lit(0.0))
-        )
-
-    # First pass: day_change, pnl, day_change_val (independent of each other).
-    lf = lf.with_columns([
-        (_ltp - _cls).alias("day_change"),
-        _pnl_expr.alias("pnl"),
-        _dcv_expr.alias("day_change_val"),
-    ])
-    # Second pass: percentages that depend on the first pass results.
-    # Contract A note: a position opened TODAY has prev_close=0 (no prior
-    # session for this symbol), so |close × qty| collapses to 0 and the
-    # percent would round to 0. Fall back to |avg × qty| (= notional at
-    # entry) so opened-today rows still show a meaningful Day % — the same
-    # number the operator computes mentally as `(LTP − entry)/entry × 100`.
-    _close_denom = (_cls * _col_f64('quantity')).abs()
-    _avg_denom   = (_col_f64('average_price') * _col_f64('quantity')).abs()
-    lf = lf.with_columns([
-        pl.when(_close_denom != 0.0)
-        .then(pl.col("day_change_val") / _close_denom * 100.0)
-        .when(_avg_denom != 0.0)
-        .then(pl.col("day_change_val") / _avg_denom * 100.0)
-        .otherwise(pl.lit(0.0))
-        .alias("day_change_percentage"),
-        pl.when((_col_f64('average_price') * _col_f64('quantity')).abs() != 0.0)
-        .then(pl.col("pnl") / (_col_f64('average_price') * _col_f64('quantity')).abs() * 100.0)
-        .otherwise(pl.lit(0.0))
-        .alias("pnl_percentage"),
-    ])
-
-    # Write computed columns back to pandas.
-    for c in ("day_change", "pnl", "day_change_val",
-              "day_change_percentage", "pnl_percentage"):
-        if c in lf.columns:
-            df[c] = lf[c].to_pandas()
-
-    return df
 
 
 def backfill_market_data(df) -> int:
@@ -3377,7 +2637,6 @@ from backend.brokers.broker_calendar import (  # noqa: F401  re-export
     _fetch_nse_holiday_master_json,
     _fetch_holidays_from_nse,
     _fetch_mcx_evening_closed_dates,
-    _upsert_mcx_evening_closed_sessions_coro,
     _sync_mcx_dst_close_time_coro,
     _read_market_holidays_sync,
     _read_market_holidays_async,
@@ -3386,6 +2645,146 @@ from backend.brokers.broker_calendar import (  # noqa: F401  re-export
     _upsert_market_holidays_coro,
     _trigger_holidays_store_populate,
 )
+
+
+async def _upsert_mcx_evening_closed_sessions_coro(dates: set) -> int:
+    """Auto-insert a zero-width (``start_time == end_time == 00:00:00``)
+    ``market_special_sessions`` row for ``exchange="MCX"`` for each date
+    in *dates* — EXCLUDING weekend dates (verified:
+    ``next_market_open_ist()``'s weekend branch treats mere ROW EXISTENCE
+    for a date as "open" regardless of that row's own start/end window,
+    so auto-inserting a closed row on e.g. a Sunday would incorrectly
+    flip that Sunday to a valid trading day in that unrelated function).
+
+    ``source="nse_auto"`` so this NEVER collides with/overwrites an
+    operator-entered row (e.g. a Diwali Muhurat session) for the same
+    (exchange, date, start_time) — the ON CONFLICT clause only updates
+    rows this same auto-job previously wrote.  Idempotent — re-running
+    with the same *dates* re-upserts the identical row.
+
+    Reconciliation (2026-10-20 fix): also DELETEs any previously
+    auto-inserted row whose date is no longer in *dates* — i.e. NSE has
+    since revised that date's evening session back to "Open". Without
+    this, a date that briefly appeared "evening closed" in the feed
+    stayed wrongly blocked forever. The delete is deliberately narrow:
+    - ``exchange='MCX' AND source='nse_auto' AND start_time=end_time``
+      (the exact auto-insert marker) — NEVER an operator/manual row, and
+      NEVER a non-zero-width special session (a real Muhurat window).
+    - ``date >= today`` (IST) — NEVER a historical row; the past can't
+      be re-opened and doesn't need reconciling.
+    - computed as a set-difference against the freshly-queried existing
+      rows, not a blind "delete where date not in (...)" over the whole
+      table, so an empty *dates* genuinely means "clear everything
+      forward-looking" rather than relying on SQL array-vs-empty-list
+      edge cases.
+
+    **Caller contract, load-bearing**: *dates* must come from a
+    SUCCESSFUL fetch (``_fetch_mcx_evening_closed_dates()`` returning
+    not-``None``). Passing an empty set because the fetch FAILED (as
+    opposed to a genuine "nothing is closed this year" result) would
+    make this function delete every real evening-closed row during a
+    transient NSE outage — letting real orders through on an evening
+    MCX is genuinely, deliberately closed. This function has no way to
+    tell the two apart itself; callers must gate on the fetch's own
+    ``None``/not-``None`` distinction before calling this at all.
+
+    Returns ``len(rows)`` — the count of (post weekend-exclusion) dates
+    ATTEMPTED via the INSERT, not necessarily the count actually applied:
+    the ON CONFLICT clause's ``WHERE ... source = 'nse_auto'`` guard
+    silently skips any row whose existing (exchange, date, start_time)
+    key already belongs to an operator/manual row, so this count can
+    overstate what was really written for a date an operator has already
+    claimed. Any DB failure — upsert, reconcile, or connection — is
+    logged (not silently swallowed, previously `except Exception: return 0`
+    logged nothing at all) and returns 0.
+    """
+    from datetime import datetime, time as dtime, timezone
+    from sqlalchemy import text as _text, bindparam
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+    try:
+        from backend.api.database import async_session
+    except Exception as e:
+        logger.warning(f"_upsert_mcx_evening_closed_sessions_coro: DB session import failed: {e}")
+        return 0
+    non_weekend = {d for d in dates if d.weekday() < 5}
+    now_utc = datetime.now(timezone.utc)
+    today = timestamp_indian().date()
+    zero = dtime(0, 0, 0)
+    rows = [
+        {"exchange": "MCX", "date": d, "start_time": zero, "end_time": zero,
+         "reason": "MCX evening session closed (NSE holiday feed)",
+         "source": "nse_auto", "created_at": now_utc}
+        for d in non_weekend
+    ]
+    _upsert_sql = _text("""
+        INSERT INTO market_special_sessions
+            (exchange, date, start_time, end_time, reason, source, created_at)
+        VALUES
+            (:exchange, :date, :start_time, :end_time, :reason, :source, :created_at)
+        ON CONFLICT (exchange, date, start_time) DO UPDATE SET
+            end_time   = EXCLUDED.end_time,
+            reason     = EXCLUDED.reason,
+            source     = EXCLUDED.source
+        WHERE market_special_sessions.source = 'nse_auto'
+    """)
+    _select_existing_sql = _text("""
+        SELECT date FROM market_special_sessions
+        WHERE exchange = 'MCX' AND source = 'nse_auto'
+          AND start_time = end_time AND date >= :today
+    """)
+    try:
+        async with async_session() as s:
+            if rows:
+                await s.execute(_upsert_sql, rows)
+            existing = await s.execute(_select_existing_sql, {"today": today})
+            existing_dates = {r[0] for r in existing.fetchall()}
+            if not non_weekend and existing_dates:
+                # Defense-in-depth (2026-10-20 fix, re-scoped same day): an
+                # ALL-EMPTY fresh closed-set with existing auto-rows present
+                # is suspicious, not a legitimate "NSE revised everything
+                # back to open" — a real year carries ~8-9 evening-closed
+                # dates. This is a second layer behind item 3's
+                # None-on-malformed-COM fix: a renamed field or an
+                # all-entries-failed-to-parse response could still produce
+                # an innocent-looking empty `set()` through some other path.
+                # Skip the reconciliation delete entirely rather than wipe
+                # every real row.
+                #
+                # Checked against `non_weekend` (the weekday-filtered set
+                # that actually feeds the DELETE's `stale` computation
+                # below), not the raw `dates` param — a fetch returning only
+                # weekend-falling closed dates used to leave `dates`
+                # non-empty but `non_weekend` empty, bypassing this guard
+                # and reconciling away every existing row anyway. Closed.
+                logger.warning(
+                    "[MCX-EVENING-CLOSED] refusing to reconcile — fresh "
+                    "weekday closed-set is empty but %d existing auto-row(s) "
+                    "found; treating as suspicious, not a legitimate full "
+                    "revert: %s",
+                    len(existing_dates), sorted(existing_dates),
+                )
+            else:
+                stale = existing_dates - non_weekend
+                if stale:
+                    _delete_sql = _text("""
+                        DELETE FROM market_special_sessions
+                        WHERE exchange = 'MCX' AND source = 'nse_auto'
+                          AND start_time = end_time AND date IN :stale_dates
+                    """).bindparams(bindparam("stale_dates", expanding=True))
+                    await s.execute(_delete_sql, {"stale_dates": list(stale)})
+                    logger.info(
+                        "[MCX-EVENING-CLOSED] reconciled %d stale auto-row(s) "
+                        "no longer in the NSE feed's closed set: %s",
+                        len(stale), sorted(stale),
+                    )
+            await s.commit()
+        return len(rows)
+    except Exception as e:
+        logger.warning(
+            f"_upsert_mcx_evening_closed_sessions_coro: DB upsert/reconcile "
+            f"failed (non-fatal, existing rows untouched this cycle): {e}"
+        )
+        return 0
 # Each dict has keys: date (datetime.date), start (datetime.time),
 # end (datetime.time).  Empty lists are cached to avoid retry-storm.
 _SPECIAL_SESSION_CACHE: dict[str, tuple] = {}
