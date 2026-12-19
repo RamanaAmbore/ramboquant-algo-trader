@@ -1,30 +1,15 @@
 <script>
+  import SeoHead from '$lib/SeoHead.svelte';
   import { AUTHOR_NAME, AUTHOR_ROLES, credentialsJsonLd, credentialsProse, stripChipsText } from '$lib/data/authorProfile.js';
   const { dayJob, platform } = AUTHOR_ROLES;
   const stripCreds = stripChipsText();
 </script>
 
+<SeoHead title="About RamboQuant | RamboQuant Analytics"
+  description="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors."
+  path="/about" />
+
 <svelte:head>
-  <title>About RamboQuant | RamboQuant Analytics</title>
-  <meta name="description" content="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors." />
-
-  <!-- Open Graph -->
-  <meta property="og:title" content="About RamboQuant | RamboQuant Analytics" />
-  <meta property="og:description" content="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors." />
-  <meta property="og:url" content="https://ramboq.com/about" />
-  <meta property="og:type" content="website" />
-  <meta property="og:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta property="og:image:width" content="600" />
-  <meta property="og:image:height" content="600" />
-  <meta property="og:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-  <meta property="og:site_name" content="RamboQuant Analytics" />
-
-  <!-- Twitter -->
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="About RamboQuant | RamboQuant Analytics" />
-  <meta name="twitter:description" content="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors." />
-  <meta name="twitter:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta name="twitter:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
 
   <!-- JSON-LD structured data -->
   {@html `<script type="application/ld+json">${JSON.stringify({
