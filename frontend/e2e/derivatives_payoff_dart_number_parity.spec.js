@@ -97,8 +97,10 @@ test('SSOT: _chartExpPnlAtSpot and legsExpPnlAtSpot are fully removed, not just 
 
   // The printed Exp P&L number must read curveAtSpot.expiry_value directly
   // — the exact expression the dart's own y-position uses.
-  // 2026-12-20: the readout is now the Exp row of the Exp pill's click popup
-  // (and the combined fallback row) — same single-sourced curve value.
+  const rowMatch = opSrc.match(/Exp P&amp;L[\s\S]{0,400}fmtMoney\(([^)]*)\)/);
+  expect(rowMatch, 'Could not locate the Exp P&L row\'s fmtMoney(...) call').not.toBeNull();
+  expect(rowMatch[1].trim()).toBe('curveAtSpot.expiry_value');
+  // 2026-12-20: the Exp pill's click popup reads the same single-sourced value.
   const expPnlReadoutMatch = opSrc.match(/popRow\('Exp P&L', fmtPillPart\(([^)]*)\)/);
   expect(expPnlReadoutMatch, 'Could not locate the Exp P&L popup readout\'s fmtPillPart(...) call').not.toBeNull();
   expect(

@@ -477,7 +477,7 @@
   // Payoff-stats overlay tooltip triggers — field-as-trigger (the
   // overlay is too tight for a separate chip), hideButton + anchor +
   // bind:open, same mechanism as ChartWorkspace's Greeks strip.
-  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, dayModelPnl: false, dayPill: false, expPill: false, expRow: false, dte: false, iv: false });
+  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, dayModelPnl: false, pnl: false, adj: false, expPnl: false, dayPill: false, expPill: false, dte: false, iv: false });
   /** @type {Record<string, HTMLElement>} */
   let _psHintAnchor = $state({});
   function _psHintKeydown(/** @type {KeyboardEvent} */ e, /** @type {() => void} */ fn) {
@@ -1202,7 +1202,7 @@
   // overlay's fallback rows are their exact negation (2026-12-20).
   const _expPillShown = $derived(curveAtSpot != null && curveAtSpot.expiry_value != null && spot >= sMin && spot <= sMax);
   const _dayPillShown = $derived(dayPnl != null && spot > sMin && spot < sMax);
-  const _dayPillHidden = $derived(!_dayPillShown);
+  const _spotOutOfView = $derived(!(spot >= sMin && spot <= sMax));
   // Pre-adjustment lifetime ("Market P&L") — identical to the pill's expMarketV.
   const _expMarketV = $derived(curveAtSpot?.today_value != null ? curveAtSpot.today_value - realizedPnl : null);
   const _DAY_MARKET_TEXT = "Today's mark-to-market change on enabled basket positions (baseline-diff Day P&amp;L, live-tick-adjusted). Compare to the PositionStrip's P∆ chip — they match exactly when the basket covers every open position.";
@@ -1475,57 +1475,146 @@
           <span class="ps-v ps-flat">{fmtSpot(prevClose)}</span>
         </div>
       {/if}
-      <!-- 2026-12-20: the Day P&L / Day Mdl P&L / Mark P&L / Model P&L /
-           Exp P&L rows moved into the two bottom-of-spot-line pills (click
-           a pill for the labelled popup, see `.payoff-pill-hit` below).
-           These rows now render ONLY as the pan fallback — when the spot
-           is outside the zoomed/panned view the pills hide, but the
-           figures must not vanish while the spot is still inside the
-           curve's data range. Same single-sourced values as the pills. -->
-      {#if dayPnl != null && _dayPillHidden}
+      <!-- 2026-12-20 (operator): these five rows duplicate the two bottom
+           pills, so they render ONLY while the spot is outside the zoomed/
+           panned view (`_spotOutOfView`, the pills' own hide condition);
+           with the spot visible the figures live in the pills' click popups. -->
+      {#if dayPnl != null && _spotOutOfView}
+        <!-- DAY P&L row — sum of today's mark-to-market change across
+             enabled candidates. Reconciles with the PositionStrip's
+             P∆ chip when the basket covers every position in the
+             book. Operator can scan TODAY (lifetime P&L at spot) vs DAY P&L (today's
+             intraday move) at a glance. -->
         <div class="ps-row">
           <span class="ps-k" bind:this={_psHintAnchor.dayPnl} role="button" tabindex="0"
                 aria-expanded={_psHintOpen.dayPnl}
                 onclick={() => { _psHintOpen.dayPnl = !_psHintOpen.dayPnl; }}
                 onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayPnl = !_psHintOpen.dayPnl)}>Day P&amp;L
             <InfoHint popup hideButton id="ps-hint-day-pnl" anchor={_psHintAnchor.dayPnl} bind:open={_psHintOpen.dayPnl}
-              panel title="Day P&amp;L" text={_DAY_MARKET_TEXT} />
+              panel title="Day P&amp;L" text="Today's mark-to-market change on enabled basket positions (baseline-diff Day P&amp;L, live-tick-adjusted). Compare to the PositionStrip's P∆ chip — they match exactly when the basket covers every open position." />
           </span>
           <span class={'ps-v ' + (dayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
             {fmtMoney(dayPnl)}
           </span>
         </div>
       {/if}
-      {#if modelDayPnl != null && _dayPillHidden}
+      {#if modelDayPnl != null && _spotOutOfView}
+        <!-- DAY MODEL P&L row (2026-12 Wave 2 Fix 10(a)) — portfolio-wide
+             frozen-vol Black-Scholes/Black-76 reprice since this
+             morning's baseline, over the SAME enabled-leg basket the
+             DAY P&L row above uses. Matches NavStrip's "Model P&L" pill
+             and the MarketPulse Positions grid's "Model P&L" column
+             exactly for the same legs. Deliberately a DIFFERENT concept
+             from the "Model P&L" stat row further down this overlay
+             (that one is this chart's own theoretical today-curve
+             valuation at current spot) — the "Day" prefix here is what
+             distinguishes the two; they are not interchangeable. -->
         <div class="ps-row">
           <span class="ps-k" bind:this={_psHintAnchor.dayModelPnl} role="button" tabindex="0"
                 aria-expanded={_psHintOpen.dayModelPnl}
                 onclick={() => { _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl; }}
                 onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl)}>Day Mdl P&amp;L
             <InfoHint popup hideButton id="ps-hint-day-model-pnl" anchor={_psHintAnchor.dayModelPnl} bind:open={_psHintOpen.dayModelPnl}
-              panel title="Day Mdl P&amp;L" text={_DAY_MODEL_TEXT} />
+              panel title="Day Mdl P&amp;L" text="Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Pulse Positions &quot;Model P&amp;L&quot; column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this row never does). Hidden when no enabled leg has one. Distinct from the Model P&amp;L row further down." />
           </span>
           <span class={'ps-v ' + (modelDayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
             {fmtMoney(modelDayPnl)}
           </span>
         </div>
       {/if}
-      <!-- Combined "Market / Model / Exp P&L" fallback (P2-B range guard
-           preserved: `_spotInDataRange`, NOT the view window). Shown only
-           while the Exp pill is hidden by the view-window condition. -->
-      {#if curveAtSpot && _spotInDataRange && !_expPillShown}
-        <div class="ps-row" data-testid="payoff-pnl-fallback-row">
-          <span class="ps-k" bind:this={_psHintAnchor.expRow} role="button" tabindex="0"
-                aria-expanded={_psHintOpen.expRow}
-                onclick={() => { _psHintOpen.expRow = !_psHintOpen.expRow; }}
-                onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.expRow = !_psHintOpen.expRow)}>Market / Model / Exp P&amp;L
-            <InfoHint popup hideButton id="ps-hint-exp-row" anchor={_psHintAnchor.expRow} bind:open={_psHintOpen.expRow}
-              panel title="Market / Model / Exp P&amp;L">
-              {@render expPopupBody()}
-            </InfoHint>
+      <!-- P2-B fix (2026-11-29 audit; corrected same day after an
+           operator-caught regression): Mark P&L / Mark Adj / Exp P&L
+           now suppress when `spot` falls outside the curve's own DATA
+           range (`_spotInDataRange`, declared with `curveAtSpot` above)
+           — NOT `sMin`/`sMax` (the dart/pill's VISIBLE zoom/pan window;
+           an earlier version of this fix wrongly reused that condition
+           here too, which hid these off-chart text readouts on a mere
+           drag-pan/zoom even though the data was still in-range). Before
+           this fix, these text readouts had NO range guard at all: when
+           `payoffSpot` falls outside the backend curve's own grid range
+           (e.g. a degenerate/fallback spot the backend anchored the grid
+           around, while the live front-month price is a real but
+           unrelated number), `interpAt()`'s out-of-range behaviour
+           (derivativesMath.js) CLAMPS to the nearest grid edge rather
+           than returning null — so a real-looking ₹ number kept
+           printing here while the dart/pill were already correctly
+           hidden (via their own, legitimately view-window-based guard),
+           visibly disagreeing with them. -->
+      {#if curveAtSpot && _spotInDataRange && _spotOutOfView}
+        {#if curveAtSpot.today_value != null}
+        <!-- 2026-12-04 FIX (double-count bug): `curveAtSpot.today_value` is
+             built from `adjustedPayoff` (see that $derived above), which
+             ALREADY has `realizedPnl` baked in — it is the chart's own
+             TODAY-curve value, the same one the amber dart's Y-position
+             reads. The original "Model P&L = Mark P&L + Mark Adj" edit
+             added `realizedPnl` a SECOND time on top of an already-adjusted
+             figure. Fix: "Mark P&L" now shows the true PRE-adjustment value
+             (subtract the baked-in offset back out, display-only — this
+             does not touch `adjustedPayoff`/the drawn curve), and
+             "Model P&L" shows `curveAtSpot.today_value` directly — the
+             same value the chart's own curve/dart already draws, so the
+             two can never visually disagree again. -->
+        <div class="ps-row">
+          <span class="ps-k" bind:this={_psHintAnchor.pnl} role="button" tabindex="0"
+                aria-expanded={_psHintOpen.pnl}
+                onclick={() => { _psHintOpen.pnl = !_psHintOpen.pnl; }}
+                onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.pnl = !_psHintOpen.pnl)}>Mark P&amp;L
+            <InfoHint popup hideButton id="ps-hint-pnl" anchor={_psHintAnchor.pnl} bind:open={_psHintOpen.pnl}
+              panel title="Mark P&amp;L" text={realizedPnl !== 0
+              ? `Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Model P&amp;L row below shows the adjusted figure that matches the dashboard exactly and the chart's own curve.`
+              : "Position lifetime P&amp;L at the current spot — Black-Scholes value of all open legs minus entry cost. NOT today's intraday move — use the Day P&amp;L row above for that."} />
+          </span>
+          <span class={'ps-v ' + (((curveAtSpot?.today_value ?? 0) - realizedPnl) >= 0 ? 'ps-pos' : 'ps-neg')}>
+            {fmtMoney((curveAtSpot?.today_value ?? 0) - realizedPnl)}
+          </span>
+        </div>
+        {#if realizedPnl !== 0}
+          <!-- "Model P&L" (2026-12-19: renamed back from "Adj P&L" at the operator's request; the day figure is labelled "Day Mdl P&L" so the two stay distinguishable) — the chart's own already-adjusted TODAY-curve
+               value, read directly, never recomputed. Matches the curve
+               and dart by construction (same source), and equals
+               Mark P&L + Mark Adj mathematically (Mark P&L above is
+               derived as today_value - realizedPnl specifically so this
+               identity holds for display, without altering the curve
+               itself). The offset itself has two contributions:
+                 - realised P&L from closed positions (qty=0)
+                 - theoretical-vs-LTP gap on open legs (BS chart
+                   pricing drifts from market LTP for illiquid
+                   contracts) -->
+          <div class="ps-row">
+            <span class="ps-k" bind:this={_psHintAnchor.adj} role="button" tabindex="0"
+                  aria-expanded={_psHintOpen.adj}
+                  onclick={() => { _psHintOpen.adj = !_psHintOpen.adj; }}
+                  onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.adj = !_psHintOpen.adj)}>Model P&amp;L
+              <InfoHint popup hideButton id="ps-hint-adj" anchor={_psHintAnchor.adj} bind:open={_psHintOpen.adj}
+                panel title="Model P&amp;L" text="Mark P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot." />
+            </span>
+            <span class={'ps-v ' + ((curveAtSpot?.today_value ?? 0) >= 0 ? 'ps-pos' : 'ps-neg')}>
+              {fmtMoney(curveAtSpot?.today_value)}
+            </span>
+          </div>
+        {/if}
+        {/if}
+        <!-- Exp P&L readout (C1 invariant, 2026-10-23 fix) — ALWAYS reads
+             curveAtSpot.expiry_value, the identical interpolated backend-
+             curve value that positions the expiry dart below (same
+             `yOf(curveAtSpot.expiry_value)` expression). There is
+             deliberately no second, locally-recomputed Exp P&L figure
+             here any more — a caller-supplied override previously let
+             this number and the dart visually disagree whenever a leg's
+             true backend valuation (MCX multi-month scale_ratio,
+             calendar-spread time value, or a futures leg's own live LTP)
+             differed from a simple per-leg intrinsic-at-spot sum. See
+             docs/reference/frontend-ui.md "Payoff chart Exp P&L basis" for the full history. -->
+        <div class="ps-row">
+          <span class="ps-k" bind:this={_psHintAnchor.expPnl} role="button" tabindex="0"
+                aria-expanded={_psHintOpen.expPnl}
+                onclick={() => { _psHintOpen.expPnl = !_psHintOpen.expPnl; }}
+                onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.expPnl = !_psHintOpen.expPnl)}>Exp P&amp;L
+            <InfoHint popup hideButton id="ps-hint-exp-pnl" anchor={_psHintAnchor.expPnl} bind:open={_psHintOpen.expPnl}
+              panel title="Exp P&amp;L" text="Strategy P&amp;L at expiry for the current spot — the same backend-computed curve value the expiry marker (dart) below is plotted at, plus any locked-in realised P&amp;L from closed/expired legs (ADJ)." />
           </span>
           <span class={'ps-v ' + (curveAtSpot.expiry_value >= 0 ? 'ps-pos' : 'ps-neg')}>
-            {fmtExpPnlPillLabel(curveAtSpot.expiry_value, _expMarketV, curveAtSpot.today_value)}
+            {fmtMoney(curveAtSpot.expiry_value)}
           </span>
         </div>
       {/if}

@@ -23,15 +23,18 @@ async function openPopup(page, hitSel) {
   await hit.click();
 }
 
-/** Open the Exp pill popup and return {market, model, exp} display strings. */
+/** Open the Exp pill popup (or, spot out of view, read the labelled rows) and return {market, model, exp} display strings. */
 export async function expFigures(page) {
   const hit = page.locator(EXP_HIT).first();
   if (await hit.count() === 0) {
-    // Pill hidden (panned away) — fall back to the combined overlay row.
-    const row = page.locator('[data-testid="payoff-pnl-fallback-row"] .ps-v').first();
-    await expect(row).toBeVisible({ timeout: 15_000 });
-    const [market, model, exp] = ((await row.textContent()) || '').split('/').map((x) => x.trim());
-    return { market, model, exp };
+    // Spot out of view: the pill is hidden and the labelled stat rows are back.
+    const val = async (label) => {
+      const r = page.locator('.payoff-stats .ps-row').filter({ has: page.locator('.ps-k', { hasText: label }) }).first();
+      if (!(await r.count())) return null;
+      await expect(r).toBeVisible({ timeout: 15_000 });
+      return ((await r.locator('.ps-v').textContent()) || '').trim();
+    };
+    return { market: await val('Mark P&L'), model: await val(/^Model P&L/), exp: await val('Exp P&L') };
   }
   await openPopup(page, EXP_HIT);
   const pop = (id) => page.locator(`[role="tooltip"] [data-testid="${id}"] .pp-v`).first();

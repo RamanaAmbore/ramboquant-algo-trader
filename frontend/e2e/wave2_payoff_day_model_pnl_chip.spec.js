@@ -138,17 +138,17 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
   test('SOURCE: OptionsPayoff.svelte renders a "Day Model P&L" row immediately after "Day P&L", distinct from the pre-existing "Model P&L" stat row', () => {
     const src = readFileSync(PAYOFF_PATH, 'utf8');
 
-    // 2026-12-20: the Day / Day Mdl rows are now the pan-fallback pair (shown only
-    // when the Day pill is hidden by the view window); the in-view figures live in
-    // the Day pill's click popup. Same ordering + single-sourcing contract.
-    const dayPnlIdx = src.indexOf("{#if dayPnl != null && _dayPillHidden}");
-    expect(dayPnlIdx, '"Day P&L" fallback row block not found').toBeGreaterThan(-1);
-    const dayModelIdx = src.indexOf('{#if modelDayPnl != null && _dayPillHidden}', dayPnlIdx);
-    expect(dayModelIdx, '"Day Model P&L" fallback row block not found').toBeGreaterThan(-1);
-    // The row must sit between the Day P&L block and the combined
-    // "Market / Model / Exp P&L" fallback row further down — never swapped.
-    const markPnlIdx = src.indexOf("Market / Model / Exp P&amp;L", dayModelIdx);
-    expect(markPnlIdx, 'combined "Market / Model / Exp P&L" fallback row not found after the new row').toBeGreaterThan(dayModelIdx);
+    // 2026-12-20: these rows now render only while the spot is out of view
+    // (`_spotOutOfView`); in view the figures are in the Day pill's click popup.
+    const dayPnlIdx = src.indexOf("{#if dayPnl != null && _spotOutOfView}");
+    expect(dayPnlIdx, '"Day P&L" row block not found').toBeGreaterThan(-1);
+    const dayModelIdx = src.indexOf('{#if modelDayPnl != null && _spotOutOfView}', dayPnlIdx);
+    expect(dayModelIdx, '"Day Model P&L" row block not found').toBeGreaterThan(-1);
+    // The new row must sit between the Day P&L block and the Mark P&L /
+    // Model P&L stat-row block further down — never swapped, never
+    // merged into the bottom legend.
+    const markPnlIdx = src.indexOf("Mark P&amp;L", dayModelIdx);
+    expect(markPnlIdx, 'pre-existing "Mark P&L" stat row not found after the new row').toBeGreaterThan(dayModelIdx);
 
     const block = src.slice(dayModelIdx, markPnlIdx);
     expect(block, 'the new row must use the "Day Mdl P&L" label text').toContain('Day Mdl P&amp;L');
@@ -204,15 +204,17 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
 
   test('SOURCE: lifetime today-curve row is labelled "Model P&L" (operator 2026-12-19, was "Adj P&L") with matching tooltip; the day row stays "Day Mdl P&L"', () => {
     const src = readFileSync(PAYOFF_PATH, 'utf8');
-    // 2026-12-20: the lifetime rows moved into the Exp pill popup: Market P&L
-    // (pre-adjustment = today_value - realizedPnl), Model P&L (today_value), Exp P&L.
-    expect(src).toContain("popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value)");
-    expect(src).toContain("popRow('Market P&L', fmtPillPart(_expMarketV)");
-    expect(src).toMatch(/curveAtSpot\.today_value - realizedPnl/);
+    expect(src).toMatch(/_psHintOpen\.adj = !_psHintOpen\.adj\)\}>Model P&amp;L/);
+    expect(src).toContain('panel title="Model P&amp;L"');
     expect(src).not.toContain('>Adj P&amp;L');
     expect(src).toContain("NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L");
     expect(src).not.toContain("NavStrip's Day Model P&amp;L pill");
-    expect(src).toMatch(/realizedPnl !== 0/);
+    // Mark P&L offset: shown pre-adjustment (today_value - realizedPnl); Adj row only when realizedPnl !== 0
+    expect(src).toMatch(/\(curveAtSpot\?\.today_value \?\? 0\) - realizedPnl/);
+    expect(src).toMatch(/\{#if realizedPnl !== 0\}/);
+    // 2026-12-20: the Exp pill popup lists the same figures (single-sourced).
+    expect(src).toContain("popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value)");
+    expect(src).toContain("popRow('Market P&L', fmtPillPart(_expMarketV)");
   });
 });
 

@@ -55,10 +55,9 @@ describe('OptionsPayoff.svelte — stat overlay rows wire InfoHint instead of ti
     // raw offset; the legend's own former "Model P&L" dart was renamed
     // "Today P&L" in the same change to keep one "Model P&L" label in
     // this card (see OptionsPayoff.svelte's legend comment block).
-    // 2026-12-20: Day P&L / Day Mdl P&L / Mark / Model / Exp rows moved into
-    // the bottom pills' click popups; the overlay keeps them only as the pan
-    // fallback ("Day P&L" row + the combined "Market / Model / Exp P&L" row).
-    const labels = ['LTP', 'Chg %', 'Close', 'Day P&amp;L', 'Day Mdl P&amp;L', 'Market / Model / Exp P&amp;L', 'DTE'];
+    // 2026-12-20: Day / Day Mdl / Mark / Model / Exp rows duplicate the bottom
+    // pills, so they render only while the spot is out of view; each keeps its InfoHint.
+    const labels = ['LTP', 'Chg %', 'Close', 'Day P&amp;L', 'Day Mdl P&amp;L', 'Mark P&amp;L', 'Model P&amp;L', 'Exp P&amp;L', 'DTE'];
     for (const label of labels) {
       // In hideButton mode, the .ps-k span has additional attributes (bind:this, role, tabindex, aria-expanded, onclick, onkeydown)
       // spread across multiple lines. Look for class="ps-k" followed by the closing > and label text, then InfoHint hideButton.
@@ -71,10 +70,9 @@ describe('OptionsPayoff.svelte — stat overlay rows wire InfoHint instead of ti
     for (const key of ['dayPill', 'expPill']) {
       expect(markupBlock).toMatch(new RegExp(`bind:this=\\{_psHintAnchor\\.${key}\\}[\\s\\S]{0,900}<InfoHint[^>]*anchor=\\{_psHintAnchor\\.${key}\\}[^>]*hideButton|<InfoHint[^>]*hideButton[^>]*anchor=\\{_psHintAnchor\\.${key}\\}`));
     }
-    // The removed overlay rows must not come back as unconditional rows.
-    for (const gone of ['Mark P&amp;L', 'Mark Adj']) {
-      expect(markupBlock).not.toMatch(new RegExp(`class="ps-k"[\\s\\S]{0,400}>${gone}`));
-    }
+    // The duplicated rows render only when the spot is out of view.
+    expect(markupBlock).toMatch(/\{#if dayPnl != null && _spotOutOfView\}/);
+    expect(markupBlock).toMatch(/\{#if curveAtSpot && _spotInDataRange && _spotOutOfView\}/);
     const ivPattern = /class="ps-k"[\s\S]{0,400}>σ[\s\S]{0,500}<InfoHint[\s\S]{0,300}hideButton/;
     expect(markupBlock).toMatch(ivPattern);
   });
