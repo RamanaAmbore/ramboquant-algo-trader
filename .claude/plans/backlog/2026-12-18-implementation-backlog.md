@@ -58,3 +58,10 @@ Frontend
 - `docs/reference/frontend-ui.md` overstates the shared market-open poll (code now follows it).
 - Spec-sync warnings for changed `nav.js`, broker adapters etc. (NAVSTRIP_SPEC, BROKER_SPEC) not updated this session.
 - Operator-visible changes needing guide updates: margin warnings never block placement, partial-close qty display, closed-position values.
+
+## F. Mechanical reusability convergence (added 2026-12-19, operator request)
+Standing job, no decisions needed: wherever similar frontend code or CSS exists without a single source of truth, converge it onto one shared element/token.
+- Detect (already in the nightly scan, `scripts/hygiene/hyglib/scan.py`): `jscpd` duplicate blocks (min 80 tokens), raw CSS literals in `<style>`, repeated literals that should be tokens, unused/duplicate tokens, local copies of shared helpers (`_fmtInr`, `todayIST`, `fmtMoney`), per-component re-implementations of Pill/Notice/ModalShell/InfoHint.
+- Converge (the missing step, weekly job, one target per week, own branch + gate): take the largest duplicate cluster from the scan, extract one shared component/helper/token, migrate every copy, add a spec that opens the page and asserts the rendered result is unchanged, and shrink the ratchet allow-list.
+- Order of attack: (1) repeated modal/pill/button/tab markup (ModalShell, Pill, `.algo-btn`, AlgoTabs); (2) grid column definitions repeated across Pulse, Performance and derivatives; (3) `.pos/.neg` pair classes and colour literals to tokens; (4) spacing scale `--sp-*` adoption (1,447 literal rules); (5) `title=` tooltips to InfoHint.
+- Done when: the scan's `dup_code` and `css_literals` counts fall every week and never rise (ratchet).
