@@ -163,7 +163,7 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     const propIdx = src.indexOf('modelDayPnl = /** @type {number|null} */ (null)');
     expect(propIdx, 'modelDayPnl prop declaration not found').toBeGreaterThan(-1);
     const propBlock = src.slice(Math.max(0, propIdx - 900), propIdx);
-    expect(propBlock).toMatch(/Distinct from the "Adj P&L"/);
+    expect(propBlock).toMatch(/Distinct from the "Model P&L"/);
     expect(propBlock).toMatch(/modelDayPnlStrict/);
   });
 
@@ -203,11 +203,11 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     await expect(overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day Mdl P&L' }) })).toHaveCount(0);
   });
 
-  test('SOURCE: lifetime today-curve row is labelled "Adj P&L" (not "Model P&L") with matching tooltip; Day Mdl tooltip names the pill "Model P&L"', () => {
+  test('SOURCE: lifetime today-curve row is labelled "Model P&L" (operator 2026-12-19, was "Adj P&L") with matching tooltip; the day row stays "Day Mdl P&L"', () => {
     const src = readFileSync(PAYOFF_PATH, 'utf8');
-    expect(src).toMatch(/_psHintOpen\.adj = !_psHintOpen\.adj\)\}>Adj P&amp;L/);
-    expect(src).toContain('panel title="Adj P&amp;L"');
-    expect(src).not.toMatch(/>Model P&amp;L\s*\n\s*<InfoHint/);
+    expect(src).toMatch(/_psHintOpen\.adj = !_psHintOpen\.adj\)\}>Model P&amp;L/);
+    expect(src).toContain('panel title="Model P&amp;L"');
+    expect(src).not.toContain('>Adj P&amp;L');
     expect(src).toContain("NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L");
     expect(src).not.toContain("NavStrip's Day Model P&amp;L pill");
     // Mark P&L offset: shown pre-adjustment (today_value - realizedPnl); Adj row only when realizedPnl !== 0

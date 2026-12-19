@@ -43,7 +43,7 @@ describe('OptionsPayoff.svelte — stat overlay rows wire InfoHint instead of ti
     }
   });
 
-  it('LTP, Chg %, Close, Day P&L, Mark P&L, Adj P&L, Exp P&L, DTE, and IV rows each have an InfoHint popup (hideButton mode)', () => {
+  it('LTP, Chg %, Close, Day P&L, Mark P&L, Model P&L, Exp P&L, DTE, and IV rows each have an InfoHint popup (hideButton mode)', () => {
     // "P&L" → "Mark P&L" and "Adj" → "Mark Adj" (2026-11-26 rename, operator
     // request) — the amber today-value row and its realised-offset row.
     // Casing normalised to Title Case 2026-12-01 (audit fix) — CHG%/CLOSE/
@@ -55,7 +55,7 @@ describe('OptionsPayoff.svelte — stat overlay rows wire InfoHint instead of ti
     // raw offset; the legend's own former "Model P&L" dart was renamed
     // "Today P&L" in the same change to keep one "Model P&L" label in
     // this card (see OptionsPayoff.svelte's legend comment block).
-    const labels = ['LTP', 'Chg %', 'Close', 'Day P&amp;L', 'Mark P&amp;L', 'Adj P&amp;L', 'Exp P&amp;L', 'DTE'];
+    const labels = ['LTP', 'Chg %', 'Close', 'Day P&amp;L', 'Mark P&amp;L', 'Model P&amp;L', 'Exp P&amp;L', 'DTE'];
     for (const label of labels) {
       // In hideButton mode, the .ps-k span has additional attributes (bind:this, role, tabindex, aria-expanded, onclick, onkeydown)
       // spread across multiple lines. Look for class="ps-k" followed by the closing > and label text, then InfoHint hideButton.

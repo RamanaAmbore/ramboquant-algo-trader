@@ -105,7 +105,7 @@
     // enabled-leg basket `dayPnl` above uses — Σ `modelDayPnlStrict`
     // (nav.js, no actual-Day-P&L fallback, so it can never equal the
     // Day P&L row by construction; the Pulse "Model P&L" column reads the
-    // same raw field). Distinct from the "Adj P&L" stat row further down
+    // same raw field). Distinct from the "Model P&L" stat row further down
     // (this chart's own today-curve value). null → the DAY MDL row hides.
     modelDayPnl = /** @type {number|null} */ (null),
     // Cost-basis denominator for the Exp P&L pill's % companion
@@ -761,7 +761,7 @@
   });
 
   import { untrack, onDestroy } from 'svelte';
-  import { priceFmt, aggFmt, aggCompact, ltpDayClass, fmtPctScaled } from '$lib/format';
+  import { priceFmt, aggFmt, aggCompact, ltpDayClass } from '$lib/format';
   import { moneyFmt } from '$lib/data/moneyFmt';
   import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { interpAt } from '$lib/data/derivativesMath.js';
@@ -985,10 +985,19 @@
   // omitted entirely (never a fabricated "—" or "0%") when the caller
   // has no usable cost-basis denominator — see `expPnlCostBasis`'s own
   // prop doc above.
-  function fmtExpPnlPillLabel(/** @type {number} */ v, /** @type {number|null|undefined} */ pct) {
-    const money = fmtMoney(v);
-    if (pct == null || !isFinite(pct)) return money;
-    return `${money} (${fmtPctScaled(pct, 2, true)})`;
+  // Operator (2026-12-19): the pill reads "Market P&L / Model P&L / Exp P&L"
+  // (the % companion is dropped). Market = the pre-adjustment lifetime
+  // figure (the Mark P&L stat row), Model = the chart's own today-curve value
+  // (the Model P&L stat row), Exp = the expiry value. All three are the same
+  // single-sourced curve values the stat rows already print.
+  function fmtExpPnlPillLabel(
+    /** @type {number} */ expV,
+    /** @type {number|null|undefined} */ marketV,
+    /** @type {number|null|undefined} */ modelV,
+  ) {
+    const part = (/** @type {number|null|undefined} */ n) =>
+      (n == null || !isFinite(n)) ? '—' : fmtMoney(n);
+    return `${part(marketV)} / ${part(modelV)} / ${part(expV)}`;
   }
 
   // After dismiss, suppress hover for a short window so the cursor's
@@ -1459,7 +1468,7 @@
                 onclick={() => { _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl; }}
                 onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl)}>Day Mdl P&amp;L
             <InfoHint popup hideButton id="ps-hint-day-model-pnl" anchor={_psHintAnchor.dayModelPnl} bind:open={_psHintOpen.dayModelPnl}
-              panel title="Day Mdl P&amp;L" text="Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Pulse Positions &quot;Model P&amp;L&quot; column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this row never does). Hidden when no enabled leg has one. Distinct from the Adj P&amp;L row further down." />
+              panel title="Day Mdl P&amp;L" text="Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Pulse Positions &quot;Model P&amp;L&quot; column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this row never does). Hidden when no enabled leg has one. Distinct from the Model P&amp;L row further down." />
           </span>
           <span class={'ps-v ' + (modelDayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
             {fmtMoney(modelDayPnl)}
@@ -1505,7 +1514,7 @@
                 onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.pnl = !_psHintOpen.pnl)}>Mark P&amp;L
             <InfoHint popup hideButton id="ps-hint-pnl" anchor={_psHintAnchor.pnl} bind:open={_psHintOpen.pnl}
               panel title="Mark P&amp;L" text={realizedPnl !== 0
-              ? `Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Adj P&amp;L row below shows the adjusted figure that matches the dashboard exactly and the chart's own curve.`
+              ? `Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Model P&amp;L row below shows the adjusted figure that matches the dashboard exactly and the chart's own curve.`
               : "Position lifetime P&amp;L at the current spot — Black-Scholes value of all open legs minus entry cost. NOT today's intraday move — use the Day P&amp;L row above for that."} />
           </span>
           <span class={'ps-v ' + (((curveAtSpot?.today_value ?? 0) - realizedPnl) >= 0 ? 'ps-pos' : 'ps-neg')}>
@@ -1513,8 +1522,7 @@
           </span>
         </div>
         {#if realizedPnl !== 0}
-          <!-- "Adj P&L" (renamed from "Model P&L" 2026-12-15 — that label collided
-               with NavStrip/Pulse's day "Model P&L") — the chart's own already-adjusted TODAY-curve
+          <!-- "Model P&L" (2026-12-19: renamed back from "Adj P&L" at the operator's request; the day figure is labelled "Day Mdl P&L" so the two stay distinguishable) — the chart's own already-adjusted TODAY-curve
                value, read directly, never recomputed. Matches the curve
                and dart by construction (same source), and equals
                Mark P&L + Mark Adj mathematically (Mark P&L above is
@@ -1529,9 +1537,9 @@
             <span class="ps-k" bind:this={_psHintAnchor.adj} role="button" tabindex="0"
                   aria-expanded={_psHintOpen.adj}
                   onclick={() => { _psHintOpen.adj = !_psHintOpen.adj; }}
-                  onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.adj = !_psHintOpen.adj)}>Adj P&amp;L
+                  onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.adj = !_psHintOpen.adj)}>Model P&amp;L
               <InfoHint popup hideButton id="ps-hint-adj" anchor={_psHintAnchor.adj} bind:open={_psHintOpen.adj}
-                panel title="Adj P&amp;L" text="Mark P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot." />
+                panel title="Model P&amp;L" text="Mark P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot." />
             </span>
             <span class={'ps-v ' + ((curveAtSpot?.today_value ?? 0) >= 0 ? 'ps-pos' : 'ps-neg')}>
               {fmtMoney(curveAtSpot?.today_value)}
@@ -2279,10 +2287,8 @@
            paint straight across this pill. See the spot pill's
            comment above for the full root-cause writeup. -->
       {#if curveAtSpot != null && curveAtSpot.expiry_value != null && spot >= sMin && spot <= sMax}
-        {@const expPnlPct = (expPnlCostBasis != null && Math.abs(expPnlCostBasis) > 0)
-          ? (curveAtSpot.expiry_value / Math.abs(expPnlCostBasis)) * 100
-          : null}
-        {@const expLabel = fmtExpPnlPillLabel(curveAtSpot.expiry_value, expPnlPct)}
+        {@const expMarketV = curveAtSpot.today_value != null ? curveAtSpot.today_value - realizedPnl : null}
+        {@const expLabel = fmtExpPnlPillLabel(curveAtSpot.expiry_value, expMarketV, curveAtSpot.today_value)}
         {@const expChipW = expLabel.length * 8 + 14}
         {@const expChipH = 18}
         {@const expChipY = height - PAD_B - expChipH - 3}
