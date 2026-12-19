@@ -27,6 +27,7 @@ const ROOT = path.dirname(FE);
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', ...opts });
 const argBase = process.argv.indexOf('--base') > 0 ? process.argv[process.argv.indexOf('--base') + 1] : null;
 const WORKERS = process.env.E2E_WORKERS || 3;
+const DEAD_API_PROXY = 'http://127.0.0.1:9';
 
 let base = argBase;
 if (!base) {
@@ -92,7 +93,8 @@ process.on('exit', killAll); process.on('SIGINT', () => { killAll(); process.exi
 async function startVite(fe, tag) {
   const port = await freePort();
   const vite = spawn('npx', ['vite', 'dev', '--port', String(port), '--strictPort'], {
-    cwd: fe, stdio: 'ignore', env: { ...process.env, VITE_CACHE_DIR: path.join(os.tmpdir(), `vite_cache_${tag}_${port}`) },
+    // Dead API proxy by default: an UNMOCKED /api call must fail loudly here, never reach live dev.
+    cwd: fe, stdio: 'ignore', env: { ...process.env, E2E_API_TARGET: process.env.E2E_API_TARGET || DEAD_API_PROXY, VITE_CACHE_DIR: path.join(os.tmpdir(), `vite_cache_${tag}_${port}`) },
   });
   children.add(vite);
   for (let i = 0; i < 90; i++) {

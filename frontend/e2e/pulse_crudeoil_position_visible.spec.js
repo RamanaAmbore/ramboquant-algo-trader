@@ -11,127 +11,63 @@
 // guard (NOT ltp=0 AND pnl=0 AND avg>0) is still present for Dhan phantoms.
 // NULL ltp collapses to 0.0 in the reader — already correct.
 //
+// Fixtures: mockPulseEnv pins the book (includes CRUDEOIL26DEC8500PE on MCX)
+// and the market-closed status, so the spec is deterministic and never
+// touches the live dev backend.
+//
 // Five quality dimensions:
-//   SSOT       — verifies the /api/positions endpoint + Positions grid as
-//                one end-to-end path; no duplicate logic.
+//   SSOT       — /api/positions and the Positions grid are one end-to-end path.
 //   Correctness— MCX contract names visible in .ag-col-sym cells.
-//   Performance— API probe runs before DOM, fails fast if backend broken.
-//   Reuse      — uses the same auth + BASE_URL convention as all pulse specs.
+//   Performance— API probe runs before DOM, fails fast if the route breaks.
+//   Reuse      — shared mockPulseEnv + loginAsAdmin.
 //   UX         — checks the exact cell class operators see (ag-col-sym).
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv, PULSE_BOOK } from './fixtures/pulseEnv.js';
 
-const BASE = process.env.BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-// Symbols expected to appear when MCX CRUDEOIL positions are in the book.
-// These are representative contract names — test passes if AT LEAST ONE
-// CRUDEOIL-prefixed symbol appears. This avoids brittleness when exact
-// contract names roll at expiry.
 const CRUDEOIL_PREFIX = 'CRUDEOIL';
+const CRUDEOIL_SYMBOLS = PULSE_BOOK
+  .filter((r) => r.tradingsymbol.startsWith(CRUDEOIL_PREFIX))
+  .map((r) => r.tradingsymbol);
 
-async function _login(page) {
-  for (const u of ['ambore', 'rambo']) {
-    const r = await page.request.post(`${BASE}/api/auth/login`, {
-      data: { username: u, password: _AUTH_PASS },
+test.describe('MCX CRUDEOIL positions during closed hours', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test.beforeEach(async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockPulseEnv(page, { marketOpen: false });
+  });
+
+  test('/api/positions returns MCX CRUDEOIL rows in snapshot', async ({ page }) => {
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    const symbols = await page.evaluate(async () => {
+      const r = await fetch('/api/positions');
+      const body = await r.json();
+      return (body.rows ?? []).map((x) => x.tradingsymbol);
     });
-    if (r.ok()) return (await r.json()).access_token;
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// 1. API probe — verify backend returns CRUDEOIL rows in positions payload
-// ---------------------------------------------------------------------------
-
-test(`/api/positions returns MCX CRUDEOIL rows in snapshot [${BASE}]`, async ({ page }) => {
-  const tok = await _login(page);
-  if (!tok) test.skip('auth failed');
-
-  const resp = await page.request.get(`${BASE}/api/positions`, {
-    headers: { Authorization: `Bearer ${tok}` },
+    for (const sym of CRUDEOIL_SYMBOLS) expect(symbols).toContain(sym);
   });
-  expect(resp.ok(), `/api/positions returned ${resp.status()}`).toBe(true);
 
-  const body = await resp.json();
-  const rows = body.rows ?? [];
-
-  const crudeRows = rows.filter(r => r.tradingsymbol?.startsWith(CRUDEOIL_PREFIX));
-  if (crudeRows.length === 0) {
-    // No CRUDEOIL in book on this run — skip to avoid false failures on days
-    // when the operator has no MCX positions. The test is meaningful only when
-    // MCX positions exist.
-    console.log('No CRUDEOIL positions in book — skipping visibility assertion');
-    test.skip();
-    return;
-  }
-
-  console.log(`Found ${crudeRows.length} CRUDEOIL row(s): ${crudeRows.map(r => r.tradingsymbol).join(', ')}`);
-  // All CRUDEOIL rows must have a tradingsymbol field (basic schema check)
-  for (const r of crudeRows) {
-    expect(r.tradingsymbol).toBeTruthy();
-    expect(r.exchange).toBe('MCX');
-  }
+  test('pulse Positions grid shows CRUDEOIL rows during closed hours', async ({ page }) => {
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    // At least one CRUDEOIL symbol must appear in the Positions grid cells.
+    // The grid renders a display name ("CRUDEOIL-18DEC26-8500-PEP"), so the
+    // position row is matched by its row-id (tradingsymbol) and its sym cell read.
+    await expect.poll(async () => {
+      for (const sym of CRUDEOIL_SYMBOLS) {
+        if (await page.locator(`.ag-row[row-id^="${sym}"] .ag-col-sym`).count() > 0) return true;
+      }
+      return false;
+    }, {
+      message: `None of the CRUDEOIL positions [${CRUDEOIL_SYMBOLS.join(', ')}] appear in the Positions grid. ` +
+        'Root cause was the outer AND db.ltp IS NOT NULL filter in _positions_snapshot() that dropped MCX rows with ltp=NULL.',
+    }).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
-// 2. UI probe — CRUDEOIL rows appear in the Positions grid on /pulse
-// ---------------------------------------------------------------------------
-
-test(`pulse Positions grid shows CRUDEOIL rows during closed hours [${BASE}]`, async ({ page }) => {
-  const tok = await _login(page);
-  if (!tok) test.skip('auth failed');
-
-  // First check if CRUDEOIL rows exist in backend — skip if not
-  const apiResp = await page.request.get(`${BASE}/api/positions`, {
-    headers: { Authorization: `Bearer ${tok}` },
-  });
-  if (!apiResp.ok()) test.skip('positions API unavailable');
-
-  const body = await apiResp.json();
-  const crudeRows = (body.rows ?? []).filter(r => r.tradingsymbol?.startsWith(CRUDEOIL_PREFIX));
-  if (crudeRows.length === 0) {
-    console.log('No CRUDEOIL in book — skipping grid visibility check');
-    test.skip();
-    return;
-  }
-  const expectedSymbols = crudeRows.map(r => r.tradingsymbol);
-  console.log(`Expecting these CRUDEOIL symbols in grid: ${expectedSymbols.join(', ')}`);
-
-  // Set auth + navigate
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, tok);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle' });
-  // Wait for grid to settle (positions load + grid render)
-  await page.waitForTimeout(7000);
-
-  // At least one CRUDEOIL symbol must appear in the Positions grid cells.
-  // We probe `.ag-col-sym` (the symbol column cell class) as it's the stable
-  // class for the ag-Grid symbol column (same class used across all pulse specs).
-  let foundAny = false;
-  for (const sym of expectedSymbols) {
-    const count = await page.locator('.ag-col-sym', { hasText: sym }).count();
-    if (count > 0) {
-      foundAny = true;
-      console.log(`Grid shows ${sym} (${count} cell(s))`);
-    } else {
-      console.warn(`MISSING from grid: ${sym}`);
-    }
-  }
-
-  expect(
-    foundAny,
-    `None of the CRUDEOIL positions [${expectedSymbols.join(', ')}] appear in ` +
-    `the Positions grid. Root cause was the outer AND db.ltp IS NOT NULL filter ` +
-    `in _positions_snapshot() that dropped MCX rows with ltp=NULL.`
-  ).toBe(true);
-});
-
-// ---------------------------------------------------------------------------
-// 3. Regression contract — outer ltp IS NOT NULL predicate must be absent
+// Regression contract — outer ltp IS NOT NULL predicate must be absent
 // ---------------------------------------------------------------------------
 
 test('positions.py _positions_snapshot outer WHERE has no ltp IS NOT NULL', async () => {
