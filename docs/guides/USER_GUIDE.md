@@ -660,7 +660,9 @@ You see this as a yellow `stale: <source>` chip on the pricing block, and a `·s
 
 ### The Days to Expiry (DTE) slider — "what if time passes?"
 
-Below the payoff chart, the **Days to Expiry (DTE)** slider moves the "today" curve forward in time. Drag it toward 0 to see what your position would be worth if only that many days were left, at today's volatility. The label reads **LIVE · N DTE** at the real value and **WHAT-IF · N DTE** once you have moved it; the reset control puts it back. Two things to know. A what-if curve is never saved, so reloading the page, or switching to another underlying, always brings you back to the real DTE. And while you are in what-if mode, the "Adj P&L" row (which reconciles the chart to your broker's real P&L) is hidden, because that reconciliation has no meaning for a hypothetical date.
+Below the payoff chart, the **Days to Expiry (DTE)** slider moves the "today" curve forward in time. Drag it toward 0 to see what your position would be worth if only that many days were left, at today's volatility. The label reads **LIVE · N DTE** at the real value and **WHAT-IF · N DTE** once you have moved it; the reset control puts it back. Two things to know. A what-if curve is never saved, so reloading the page, or switching to another underlying, always brings you back to the real DTE. And while you are in what-if mode, the "Model P&L" row (which reconciles the chart to your broker's real P&L) is hidden, because that reconciliation has no meaning for a hypothetical date.
+
+The expiry pill at the bottom of the payoff chart reads three figures side by side: **Market P&L / Model P&L / Exp P&L**. Market P&L is the Mark P&L figure before any model adjustment, Model P&L is the chart's own today-curve value, and Exp P&L is the value if the position is held to expiry. All three come from the same numbers the stat rows above the chart already show, so they agree with each other.
 
 ### Closed positions show the lots you actually closed
 
@@ -677,6 +679,8 @@ Saturday, or a Monday holiday), the funds figures do not refresh live. You see t
 figures captured before the close. If none were captured, the funds figures show a dash (`—`)
 rather than zero. The reason is that a live weekend read returns reset margins, which would
 not match the frozen positions and show a false move. Funds update again when a market reopens.
+The last good funds figures are also kept on disk, so a platform restart on a closed day keeps
+showing them instead of dropping the cash figure to zero.
 
 ### Margin estimates are advice, not a block
 

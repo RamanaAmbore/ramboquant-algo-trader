@@ -95,9 +95,15 @@ path is one pure function, `computeSymbolMerge()`, so the decision the tests exe
   and `marketAwareInterval()` ([stores.js:530](../../frontend/src/lib/stores.js#L530)) fires its
   closed-to-open edge from a `marketOpenStore` subscription. Its main cadence is still its own
   `visibleInterval`, which no-ops outside market hours.
-- **Edge latency.** The store recomputes every 30s and at once whenever a `/api/market/status`
-  fetch lands. A market open or close therefore reaches every consumer within one shared tick,
-  at most about 30s, never one timer per consumer.
+- **Edge latency.** The store recomputes on every 30s tick and whenever a `/api/market/status`
+  fetch lands. The tick does not fetch status on every beat. It re-fetches only when the cached
+  copy is older than 2 min or a session boundary has passed since it landed
+  (`refreshMarketStatusIfStale()`, [marketHours.js](../../frontend/src/lib/marketHours.js),
+  20s throttle, single-flight). The separate status poller runs every 5 min
+  (`startMarketStatusPoller()`, [stores.js](../../frontend/src/lib/stores.js)). A session boundary
+  therefore reaches every consumer within about one tick (~30s). A status change with no boundary
+  waits for the next status fetch, at most about 2 min plus one tick. Consumers never run their
+  own timer.
 
 **`baselineGapDayPnlSubstitute` — OPEN RISK, needs an operator decision (2026-11-28)** —
 - `baselineGapDayPnlSubstitute(p)` ([nav.js:119-121](../../frontend/src/lib/data/nav.js#L119)) returns the row's own
@@ -440,7 +446,7 @@ The Payoff chart's `.payoff-dte-shell` slider reprices the "today" curve as if N
 - **Backend.** `StrategyRequest.as_of_days` ([options.py:797](../../backend/api/routes/options.py#L797)) is clamped to `[0, current_dte_days]` by `_strategy_resolve_as_of_elapsed()` ([options.py:2024](../../backend/api/routes/options.py#L2024)) and applied by `_strategy_apply_as_of_days_override()` ([:2046](../../backend/api/routes/options.py#L2046)). A non-null value ALWAYS bypasses the leg-curve cache (no get, no put), so a drag never poisons the cached default curve. The response-cache key includes `as_of_days` whenever set ([options.py:275-281](../../backend/api/routes/options.py#L275)), so one drag value never reads back a sibling's response.
 - **Frontend.** The derivatives page owns `_asOfDays` ([+page.svelte:4935](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L4935>)); `_onPayoffAsOfDaysChange()` calls `loadStrategy({force: true})`. `loadStrategy` calls `_saveCache()` only when `_asOfDays == null` ([:5201](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5201>)), so a what-if curve is never persisted and a reload always shows the real current DTE.
 - **Reset.** `_asOfDays` returns to `null` on every underlying switch ([:2118](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L2118>)).
-- **P&L offset suspended.** While `_asOfDays != null` the page passes `realizedPnl: 0` to the chart instead of `chartPnlOffset` ([:5847](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5847>)): the offset reconciles the real today curve to broker P&L, and applying it to a hypothetical curve would distort the curve and the "Adj P&L" row (hidden when `realizedPnl === 0`).
+- **P&L offset suspended.** While `_asOfDays != null` the page passes `realizedPnl: 0` to the chart instead of `chartPnlOffset` ([:5847](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5847>)): the offset reconciles the real today curve to broker P&L, and applying it to a hypothetical curve would distort the curve and the "Model P&L" row (hidden when `realizedPnl === 0`).
 - Invariant: a what-if response is never cached on either side (backend leg-curve cache bypass, frontend `_saveCache` guard) and never carries over to another underlying or a reload.
   Tests: `backend/tests/test_options_as_of_days_reprice.py`.
 

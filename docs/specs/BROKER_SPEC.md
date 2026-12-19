@@ -98,6 +98,10 @@ All adapters return **Zerodha Kite-normalised shapes**. Callers never branch per
 | `instruments(exchange)` | `list[dict]` with `tradingsymbol`, `instrument_token`, `exchange`, `expiry`, `strike`, `lot_size` |
 | `historical_data(...)` | `list[dict]` with `date`, `open`, `high`, `low`, `close`, `volume` |
 | `holidays(exchange, year)` | `set[str]` ISO date strings |
+| `market_status(exchange)` | `bool \| None` — `True` if any mapped segment reads open, `False` if all read closed, `None` when unsupported or the call fails (optional; Kite has none) |
+| `place_order(..., lot_size=)` | optional advisory kwarg (contracts per lot). Groww applies its commodity lot ceiling only when it is supplied, and sends contracts on the wire (MCX included) |
+
+**Shared Dhan/Groww status probe.** The two `market_status()` probes share their helpers in [`backend/brokers/adapters/_adapter_common.py`](../../backend/brokers/adapters/_adapter_common.py): SDK method discovery (`call_market_status_sdk`), the open-status vocabulary (`OPEN_STATUS_STRINGS`) and the response tail (`market_status_from_response`). Each adapter keeps only its own exchange-to-segment map and response parser.
 
 **Auth invariant**: Adapters handle token refresh transparently. Callers never see `401`. When a fetch raises an auth error, the `@for_all_accounts` decorator's `_per_account` handler (in `backend/shared/helpers/decorators.py`) detects the error via `is_auth_error_str()`, calls `_try_renew(account, connections)` to refresh the token, and retries the function once with fresh handles. If the retry also fails, the exception is re-raised and caught by the circuit breaker.
 
