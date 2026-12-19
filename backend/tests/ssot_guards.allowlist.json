@@ -83,7 +83,7 @@
     "backend/api/routes/positions.py::bare_create_task": 1,
     "backend/api/routes/positions.py::except_pass": 3,
     "backend/api/routes/positions.py::naive_now": 1,
-    "backend/api/routes/positions_helpers.py::except_pass": 2,
+    "backend/api/routes/positions_snapshot_rows.py::except_pass": 2,
     "backend/api/routes/quote.py::except_pass": 3,
     "backend/api/routes/quote.py::naive_now": 1,
     "backend/api/routes/replay.py::detail_str_e": 1,

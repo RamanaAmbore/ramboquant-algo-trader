@@ -768,7 +768,8 @@ class TestClosedHoursRouteReturnsSnapshot:
         (which would silently regress the closed-hours Day P&L pipeline)."""
         # After the cc-reduction refactor, this logic lives in positions_helpers.py
         # (resolve_snapshot_day_pnl / extract_snapshot_extras). Accept either file.
-        combined_src = _src(_POS_SRC) + _src(_POS_HELPERS_SRC)
+        combined_src = (_src(_POS_SRC) + _src(_POS_HELPERS_SRC)
+                        + _src(_POS_HELPERS_SRC.with_name("positions_snapshot_rows.py")))
         # The fallback path must reference snapshot_extras key lookup
         assert "snapshot_extras" in combined_src, (
             "_positions_snapshot must reference snapshot_extras — "
