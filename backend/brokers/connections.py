@@ -63,6 +63,7 @@ from backend.brokers.adapters._adapter_common import flock_poll
 from backend.shared.helpers.backoff import exponential_backoff_seconds
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.decorators import retry_kite_conn
+from backend.brokers.conn_event_shim import _emit_conn_event
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.singleton_base import SingletonBase
 from backend.shared.helpers.utils import generate_totp, secrets, config
@@ -2686,28 +2687,6 @@ class Connections(SingletonBase):
                 f"the YAML rows remain as a recovery backup."
             )
         return n
-
-
-def _emit_conn_event(
-    account: str,
-    broker_id: str,
-    event_type: str,
-    detail: dict | None = None,
-) -> None:
-    """Lazy-import shim that forwards to the conn_events module.
-
-    Lazy import avoids a circular dependency at module load time —
-    conn_events imports from backend.api which in turn imports from
-    backend.brokers.connections.  The try/except swallows any import
-    error so a missing conn_service environment (main API process)
-    never breaks the login flow.
-    """
-    try:
-        # lazy import to avoid circular dependency — conn_events → event_queue → database
-        from backend.brokers.service.conn_events import _emit_conn_event as _fire
-        _fire(account, broker_id, event_type, detail)
-    except Exception:
-        pass
 
 
 def _record_session_ok(account: str) -> None:

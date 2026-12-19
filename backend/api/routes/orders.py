@@ -182,6 +182,9 @@ def _refuse_broker_mutation_on_dev(what: str) -> None:
 # routes, none of which had an equivalent concept before this change.
 
 
+from backend.api.routes.orders_paper_row import _chase_process_paper_row
+
+
 def _chase_snapshot_paper_open_ids() -> Optional[set]:
     """Snapshot paper engine's in-flight AlgoOrder ids, once per request.
     Returns None when the engine can't be reached — callers use that
@@ -220,28 +223,6 @@ async def _chase_snapshot_broker_status_by_id() -> dict[str, dict]:
     except Exception as _oe:
         logger.debug(f"chases/active broker snapshot failed: {_oe}")
     return out
-
-
-def _chase_process_paper_row(r, _paper_open_ids: set, dry_run: bool = False) -> tuple[bool, int]:
-    """Handle one paper-mode row. Returns `(drop, dropped_paper_delta)`.
-    Only counts as `dropped_paper` when this call actually flipped the
-    row from OPEN → UNFILLED (concurrent step() may have raced us to a
-    terminal state — do NOT overcount those).
-
-    `dry_run=True` computes the SAME decision without mutating `r` —
-    used by `list_active_chases`'s unlocked classification pass so it
-    can determine which rows need a row lock without writing to any
-    row that hasn't been locked yet.
-    """
-    if r.id in _paper_open_ids:
-        return False, 0
-    if r.status == "OPEN":
-        if not dry_run:
-            r.status = "UNFILLED"
-            r.detail = ((r.detail or "")[:200]
-                        + " · paper engine no longer tracking")
-        return True, 1
-    return True, 0
 
 
 async def _single_row_locked_update(row_id: int, allowed_statuses: set, mutator) -> bool:

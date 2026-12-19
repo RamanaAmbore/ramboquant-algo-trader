@@ -74,6 +74,7 @@ from typing import Iterable
 # the subscription silently. Chunking guarantees every token lands.
 KITE_TICKER_CHUNK_SIZE = 3000
 
+from backend.brokers.conn_event_shim import _emit_conn_event
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -183,23 +184,6 @@ class BroadcastBus:
                 q.put_nowait(payload)
             except asyncio.QueueFull:
                 pass  # slow consumer — drop this tick, continue the batch
-
-
-def _emit_conn_event(
-    account: str,
-    broker_id: str,
-    event_type: str,
-    detail: dict | None = None,
-) -> None:
-    """Lazy-import shim so kite_ticker.py can emit connection events without
-    a hard import on conn_events (which owns the DB session factory and
-    must only be imported inside the conn_service process)."""
-    try:
-        # lazy import to avoid circular dependency — conn_events → event_queue → database
-        from backend.brokers.service.conn_events import _emit_conn_event as _fire
-        _fire(account, broker_id, event_type, detail)
-    except Exception:
-        pass
 
 
 def _build_stale_list(
