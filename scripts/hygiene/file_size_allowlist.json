@@ -106,7 +106,7 @@
     "backend/brokers/adapters/groww.py": 1945,
     "backend/brokers/adapters/kite.py": 539,
     "backend/brokers/base.py": 476,
-    "backend/brokers/broker_apis.py": 4320,
+    "backend/brokers/broker_apis.py": 3201,
     "backend/brokers/client/remote_broker.py": 452,
     "backend/brokers/connections.py": 2708,
     "backend/brokers/kite_ticker.py": 1510,
