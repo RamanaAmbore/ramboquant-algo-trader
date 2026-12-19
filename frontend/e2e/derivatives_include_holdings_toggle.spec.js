@@ -153,3 +153,30 @@ test.describe('Derivatives — Include-Holdings toggle divergence fix', () => {
     await expect(holdBtnAfterReload).toHaveAttribute('aria-pressed', 'true');
   });
 });
+
+test.describe('Derivatives — Holdings toggle ON/OFF is visibly distinct (2026-12-19)', () => {
+  test('OFF = dashed + transparent fill; ON = solid sky fill; the two states differ in fill, border style and text colour', async ({ page }) => {
+    await loginAsAdmin(page);
+    await seedDivergedState(page, { storeOn: false, cacheOn: false });
+    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    const holdBtn = page.locator(HOLD_BUTTON).first();
+    await holdBtn.waitFor({ state: 'visible', timeout: 30_000 });
+    const read = () => holdBtn.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const dot = getComputedStyle(el, '::before');
+      return { bg: cs.backgroundColor, border: cs.borderTopStyle, color: cs.color, dotBg: dot.backgroundColor };
+    });
+    await expect(holdBtn).toHaveAttribute('aria-pressed', 'false');
+    const off = await read();
+    await holdBtn.click();
+    await expect(holdBtn).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.move(0, 0); // drop :hover so the ON look is the resting one
+    const on = await read();
+    expect(off.border).toBe('dashed');
+    expect(on.border).toBe('solid');
+    expect(off.bg).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    expect(on.bg).not.toBe(off.bg);
+    expect(on.color).not.toBe(off.color);
+    expect(on.dotBg).not.toBe(off.dotBg);
+  });
+});
