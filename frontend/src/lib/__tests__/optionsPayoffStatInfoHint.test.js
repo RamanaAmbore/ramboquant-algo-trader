@@ -55,7 +55,10 @@ describe('OptionsPayoff.svelte — stat overlay rows wire InfoHint instead of ti
     // raw offset; the legend's own former "Model P&L" dart was renamed
     // "Today P&L" in the same change to keep one "Model P&L" label in
     // this card (see OptionsPayoff.svelte's legend comment block).
-    const labels = ['LTP', 'Chg %', 'Close', 'Day P&amp;L', 'Mark P&amp;L', 'Model P&amp;L', 'Exp P&amp;L', 'DTE'];
+    // 2026-12-20: Day P&L / Day Mdl P&L / Mark / Model / Exp rows moved into
+    // the bottom pills' click popups; the overlay keeps them only as the pan
+    // fallback ("Day P&L" row + the combined "Market / Model / Exp P&L" row).
+    const labels = ['LTP', 'Chg %', 'Close', 'Day P&amp;L', 'Day Mdl P&amp;L', 'Market / Model / Exp P&amp;L', 'DTE'];
     for (const label of labels) {
       // In hideButton mode, the .ps-k span has additional attributes (bind:this, role, tabindex, aria-expanded, onclick, onkeydown)
       // spread across multiple lines. Look for class="ps-k" followed by the closing > and label text, then InfoHint hideButton.
@@ -64,6 +67,14 @@ describe('OptionsPayoff.svelte — stat overlay rows wire InfoHint instead of ti
       expect(markupBlock, `label "${label}" not found with hideButton InfoHint pattern`).toMatch(pattern);
     }
     // IV row label is "σ" in a .ps-k span with InfoHint hideButton.
+    // Both pills open the same InfoHint popup (hideButton + external anchor).
+    for (const key of ['dayPill', 'expPill']) {
+      expect(markupBlock).toMatch(new RegExp(`bind:this=\\{_psHintAnchor\\.${key}\\}[\\s\\S]{0,900}<InfoHint[^>]*anchor=\\{_psHintAnchor\\.${key}\\}[^>]*hideButton|<InfoHint[^>]*hideButton[^>]*anchor=\\{_psHintAnchor\\.${key}\\}`));
+    }
+    // The removed overlay rows must not come back as unconditional rows.
+    for (const gone of ['Mark P&amp;L', 'Mark Adj']) {
+      expect(markupBlock).not.toMatch(new RegExp(`class="ps-k"[\\s\\S]{0,400}>${gone}`));
+    }
     const ivPattern = /class="ps-k"[\s\S]{0,400}>σ[\s\S]{0,500}<InfoHint[\s\S]{0,300}hideButton/;
     expect(markupBlock).toMatch(ivPattern);
   });
