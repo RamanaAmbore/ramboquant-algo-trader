@@ -9,7 +9,6 @@ import polars as pl
 from litestar import Controller, Request, get
 from litestar.exceptions import HTTPException
 from backend.api.helpers.http_errors import internal_http_error
-
 from backend.api.auth_guard import auth_or_demo_guard, is_admin_request
 from backend.api.rbac import (
     cap_guard, resolve_role_from_connection, user_scope_for_connection, normalise_role,
@@ -18,6 +17,7 @@ from backend.api.cache import get_or_fetch, invalidate, peek, peek_stale
 from backend.api.helpers.snapshot_gate import (
     closed_hours_or_broker, funds_same_trading_session_as_now, fresh_live_call_allowed,
 )
+from backend.api.helpers.funds_persist import persisting, prime_funds_cache_from_disk
 from backend.api.routes.positions_helpers import _is_broker_outage
 from backend.api.schemas import FundsResponse, FundsRow
 from backend.brokers import broker_apis
@@ -225,11 +225,11 @@ def _fetch() -> FundsResponse:
         for r in df_all.to_dicts()
     ]
     stale_accts = sorted(k for k, v in stale_map.items() if v)
-    return FundsResponse(
+    return persisting(FundsResponse(  # survives a restart on a closed day
         rows=rows,
         refreshed_at=timestamp_display(),
         stale_accounts=stale_accts,
-    )
+    ))
 
 
 def _empty_funds_response() -> FundsResponse:
@@ -486,7 +486,7 @@ class FundsController(Controller):
                     # with the frozen prior-session positions snapshot.
                     if await funds_same_trading_session_as_now():
                         return await get_or_fetch("funds", _fetch, ttl_seconds=_TTL)
-                    stale = peek_stale("funds")
+                    stale = peek_stale("funds") or prime_funds_cache_from_disk()
                     if stale is not None:
                         return stale
                     return _empty_funds_response()

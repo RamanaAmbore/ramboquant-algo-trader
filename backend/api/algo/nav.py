@@ -1549,12 +1549,12 @@ async def _fetch_funds_phase(
     """
     from backend.api.helpers.snapshot_gate import _any_segment_open
     from backend.api.cache import peek as _peek, peek_stale as _peek_stale
+    from backend.api.helpers.funds_persist import prime_funds_cache_from_disk as _prime_funds
 
     mkt_open: bool = await asyncio.to_thread(_any_segment_open)
     if not mkt_open:
-        cached_funds = _peek("funds")
-        if cached_funds is None:
-            cached_funds = _peek_stale("funds")
+        # Cold cache after a closed-day restart: last persisted response, not a 0.0 cash leg.
+        cached_funds = _peek("funds") or _peek_stale("funds") or _prime_funds()
         if cached_funds is not None:
             total = _fetch_funds_from_cache(
                 cached_funds, accounts_in, errors, by_account, expected_accounts,
