@@ -1228,7 +1228,9 @@ async def test_positions_snapshot_sql_excludes_bad_payload_rows():
     """_positions_snapshot SQL query must contain the bad-payload exclusion clause +
     use the latest-batch-per-account anchor.
     """
-    src = _POS_SRC.read_text(encoding="utf-8")
+    src = _POS_SRC.read_text(encoding="utf-8") + "".join(
+        sib.read_text(encoding="utf-8") for sib in sorted(_POS_SRC.parent.glob("positions_*.py"))
+    )
     assert "MAX(captured_at)" in src, (
         "_positions_snapshot SQL must anchor on MAX(captured_at) per account"
     )

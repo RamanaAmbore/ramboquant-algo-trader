@@ -874,7 +874,6 @@ _TTL = 30
 
 # Fields that must remain None when absent rather than being coerced to 0
 # by the general None-guard in the row-building comprehension.
-_NULLABLE_COLS: frozenset[str] = frozenset({'prev_settlement_pnl', 'lots', 'lot_size'})
 
 # Pass-through de-dup anchor (perf fix 2026-10-02 — collapse stacked
 # position caches). The raw per-account frame LIST OBJECT that this
@@ -1382,41 +1381,17 @@ async def _fetch(force_refresh: bool = False) -> PositionsResponse:
     )
 
 
-# Required columns for the decomposed (intraday-aware) day_change_val
-# formula. When all five are present the formula uses overnight_qty ×
-# (LTP − close) + buy/sell decomposition; otherwise falls back to
-# (LTP − close) × qty (naive overnight-only path).
-_INTRADAY_FIELDS = {
-    'overnight_quantity', 'day_buy_quantity', 'day_sell_quantity',
-    'day_buy_value', 'day_sell_value',
-}
+from backend.api.routes.positions_prev_settlement import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
+    _NULLABLE_COLS,
+    _INTRADAY_FIELDS,
+    _backfill_prev_settlement_pnl,
+    _compute_day_change_val,
+    _dict_to_position_row,
+    _rebase_prev_settlement_pnl_from_decomposition,
+)
 
 
-def _compute_day_change_val(raw: pd.DataFrame, sel: pd.Index) -> pd.Series:
-    """Decomposed intraday day_change_val for the rows indexed by `sel`.
 
-    Vectorised pandas wrapper over `pnl_math.decomposed_intraday_pnl`
-    (the scalar canonical formula). Both the polars expression in
-    `broker_apis._enrich_positions` and this pandas path call into the
-    same module so the formula can never drift between routes.
-
-    See `backend/api/algo/pnl_math.py` for the formula definition +
-    rationale. Naive fallback `(LTP − close) × quantity` is used when
-    the intraday columns aren't all present (Dhan / Groww adapters).
-    """
-    _ltp = pd.to_numeric(raw.loc[sel, 'last_price'], errors='coerce').fillna(0)
-    _cls = pd.to_numeric(raw.loc[sel, 'prev_close'], errors='coerce').fillna(0)
-    if _INTRADAY_FIELDS.issubset(raw.columns):
-        _oq = pd.to_numeric(raw.loc[sel, 'overnight_quantity'], errors='coerce').fillna(0)
-        _bq = pd.to_numeric(raw.loc[sel, 'day_buy_quantity'],   errors='coerce').fillna(0)
-        _sq = pd.to_numeric(raw.loc[sel, 'day_sell_quantity'],  errors='coerce').fillna(0)
-        _bv = pd.to_numeric(raw.loc[sel, 'day_buy_value'],      errors='coerce').fillna(0)
-        _sv = pd.to_numeric(raw.loc[sel, 'day_sell_value'],     errors='coerce').fillna(0)
-        # decomposed_intraday_pnl(oq, ltp, cls, bq, bv, sv, sq) on Series — pandas
-        # broadcasts each scalar op across the index, yielding the same Series shape.
-        return decomposed_intraday_pnl(_oq, _ltp, _cls, _bq, _bv, _sv, _sq)
-    _qty = pd.to_numeric(raw.loc[sel, 'quantity'], errors='coerce').fillna(0)
-    return naive_day_pnl(_ltp, _cls, _qty)
 
 
 def _override_stale_ltp_from_ticker(raw: pd.DataFrame) -> None:
@@ -1519,430 +1494,25 @@ def _override_stale_ltp_from_ticker(raw: pd.DataFrame) -> None:
     )
 
 
-def _backfill_prev_settlement_pnl(
-    raw: pd.DataFrame,
-    prev_pnl_map: dict[tuple[str, str], float],
-    prev_pnl_kind_map: "dict[tuple[str, str], str] | None" = None,
-    prev_pnl_qty_map: "dict[tuple[str, str], float] | None" = None,
-) -> None:
-    """Set `prev_settlement_pnl` (and `baseline_stale`) on each row from
-    yesterday's daily_book total_pnl.
-
-    No-ops when `raw` is empty. Rows with no matching key in `prev_pnl_map`
-    (positions opened today) keep `prev_settlement_pnl = None` — the
-    PositionRow default for that optional field.
-
-    When `prev_pnl_kind_map` / `prev_pnl_qty_map` are supplied, routes the
-    raw baseline through `pnl_math`-adjacent
-    `positions_helpers._resolve_prev_settlement_pnl` — a holdings-kind
-    baseline (the "holding sold into a CNC position" case) is only used
-    when today's row is a genuine CNC sale from that holding, pro-rated by
-    the actual sold quantity rather than the holding's full lifetime P&L
-    (audit item #4). Omitting the two maps preserves the old unconditional
-    behaviour (used by callers that haven't threaded the new maps through).
-
-    `baseline_stale` (2026-11 Day P&L audit) — set via
-    `pnl_math.is_baseline_gap(resolved, overnight_quantity)` for every row
-    that has an `overnight_quantity` column: True when `prev_settlement_pnl`
-    ends up None NOT because the position genuinely opened today, but
-    because the broker reports a non-zero overnight carry-over with no
-    daily_book baseline resolved for it — i.e. a snapshot-writer gap, not a
-    confirmed base_pnl=0. Computed for every row regardless of whether its
-    key is present in `prev_pnl_map`, which is why this function no longer
-    early-returns when `prev_pnl_map` is empty (a totally empty map is
-    exactly the case most likely to hide a systemic gap).
-    """
-    if raw.empty:
-        return
-    if 'prev_settlement_pnl' not in raw.columns:
-        raw['prev_settlement_pnl'] = None
-    if 'baseline_stale' not in raw.columns:
-        raw['baseline_stale'] = False
-    from backend.api.algo.pnl_math import is_baseline_gap
-    from backend.api.routes.positions_helpers import _resolve_prev_settlement_pnl
-    _pnl_map = prev_pnl_map or {}
-    _kind_map = prev_pnl_kind_map or {}
-    _qty_map = prev_pnl_qty_map or {}
-    _has_product = 'product' in raw.columns
-    _has_dsq = 'day_sell_quantity' in raw.columns
-    _has_oq = 'overnight_quantity' in raw.columns
-    for idx in raw.index:
-        key = (str(raw.at[idx, 'account']), str(raw.at[idx, 'tradingsymbol']))
-        resolved = None
-        if key in _pnl_map:
-            resolved = _resolve_prev_settlement_pnl(
-                _pnl_map[key],
-                _kind_map.get(key),
-                _qty_map.get(key),
-                product=raw.at[idx, 'product'] if _has_product else None,
-                day_sell_qty=raw.at[idx, 'day_sell_quantity'] if _has_dsq else None,
-            )
-            raw.at[idx, 'prev_settlement_pnl'] = resolved
-        if _has_oq:
-            raw.at[idx, 'baseline_stale'] = is_baseline_gap(
-                resolved, raw.at[idx, 'overnight_quantity']
-            )
 
 
-def _rebase_prev_settlement_pnl_from_decomposition(
-    raw: pd.DataFrame, prev_pnl_kind_map: "dict | None" = None,
-) -> int:
-    """Replace `prev_settlement_pnl` with `pnl - decomposed_day_pnl` for a
-    CARRIED row (overnight qty != 0) that has a resolved baseline, a real
-    prior settlement price and the full intraday decomposition. Returns the
-    number of rows rebased.
-
-    Why (2026-12-16, live-confirmed): `daily_book.total_pnl` (Kite `pnl`,
-    which INCLUDES that day's realised) becomes the next session's base, but
-    Kite's next-day `pnl` restarts as `(ltp - FIFO cost of the carried lots)
-    x qty` and drops the realised. `pnl - prev_settlement_pnl` is then off by
-    exactly yesterday's realised amount (ZJ GOLDM26DEC128000PE: -6,295 vs the
-    true -15,260). The decomposed ledger figure
-    `oq x (ltp - pc) + (bq x ltp - bv) + (sv - sq x ltp)` depends only on the
-    settlement price and today's fills, so the baseline is re-derived from it
-    and every consumer of the baseline-diff SSOT (`baseDayPnlForPosition`,
-    `_model_actual_day_pnl`) inherits the right Day P&L with no frontend
-    change. Untouched: rows without the decomposition / `prev_close`
-    (Dhan/Groww paths that don't ship it, or whose `overnight_quantity` is 0),
-    gap rows (no baseline), and holdings-pro-rated baselines.
-    """
-    need = {'pnl', 'last_price', 'prev_close', 'prev_settlement_pnl', 'account', 'tradingsymbol'}
-    if raw.empty or not need.issubset(raw.columns) or not _INTRADAY_FIELDS.issubset(raw.columns):
-        return 0
-    oq = pd.to_numeric(raw['overnight_quantity'], errors='coerce').fillna(0)
-    pc = pd.to_numeric(raw['prev_close'], errors='coerce').fillna(0)
-    ltp = pd.to_numeric(raw['last_price'], errors='coerce').fillna(0)
-    psp = pd.to_numeric(raw['prev_settlement_pnl'], errors='coerce')
-    mask = (oq != 0) & (pc > 0) & (ltp > 0) & psp.notna()
-    kinds = prev_pnl_kind_map or {}
-    if kinds:
-        is_hold = pd.Series(
-            [kinds.get((str(a), str(t))) == 'holdings'
-             for a, t in zip(raw['account'], raw['tradingsymbol'])],
-            index=raw.index,
-        )
-        mask &= ~is_hold
-    if not mask.any():
-        return 0
-    sel = raw.index[mask]
-    day = _compute_day_change_val(raw, sel)
-    pnl = pd.to_numeric(raw.loc[sel, 'pnl'], errors='coerce')
-    ok = pnl.notna() & day.notna()
-    if not ok.any():
-        return 0
-    raw.loc[sel[ok.values], 'prev_settlement_pnl'] = (pnl - day)[ok]
-    return int(ok.sum())
 
 
-def _dict_to_position_row(r: dict) -> "PositionRow":
-    """Build a PositionRow from a polars `to_dicts()` record.
-
-    Fields in _NULLABLE_COLS are allowed to stay None; all other None
-    values are coerced to 0 to satisfy the non-optional Struct fields.
-    """
-    return PositionRow(**{k: (v if v is not None or k in _NULLABLE_COLS else 0) for k, v in r.items()})
 
 
-# Shared CTE fragment — the batch-anchored base_pnl (yesterday's total_pnl)
-# lookup. Embedded (via string formatting, no f-string interpolation of
-# untrusted data) into the two hot-path combined queries below
-# (`_fetch_snapshot_close_map`, `_positions_snapshot`) so each stays a
-# SINGLE round trip, and reused verbatim by the standalone
-# `_fetch_baseline_pnl_map` helper. See that helper's docstring for the
-# full staleness-fix + kind-precedence rationale.
-#
-# CONTRACT: every caller must define a `latest_batch(account, cutoff_ts,
-# max_at)` CTE before including this fragment.
-#
-#   `cutoff_ts` — the per-account upper bound (exclusive) the baseline
-#     batch must be strictly older than.
-#   `max_at`    — the "display" batch's own `captured_at` (exclusive upper
-#     bound too). Needed IN ADDITION to `cutoff_ts`, not instead of it —
-#     belt-and-suspenders against any future caller whose `cutoff_ts` isn't
-#     strictly derived from `max_at`'s own session boundary.
-#
-#   - `_fetch_baseline_pnl_map` / `_fetch_snapshot_close_map` (live-fetch
-#     callers): "current" isn't sourced from daily_book at all (it's a
-#     live broker fetch), so every account shares one fixed `cutoff_ts`
-#     (today's 08:00 IST boundary) with `max_at` set equal to it (a no-op
-#     bound). This is NOT immune to self-collision in general — it is
-#     safe ONLY while a market segment is genuinely live (a live-fetch
-#     "current" during a real session is never equal to the most recent
-#     daily_book close-reset row, so no collision). Calling these off a
-#     fixed `today_08` cutoff while the market is FULLY CLOSED (weekend/
-#     holiday/overnight) DOES self-collide — "today" isn't a live trading
-#     session, so the most recent close-reset row's `captured_at` is
-#     always < `today_08`, making it both the live-fetch "current" state
-#     (broker returns the same frozen prior-session data) AND the
-#     resolved "baseline" — verified empirically against real prod
-#     `daily_book` data (2026-09 Day P&L audit round 3, item #3
-#     follow-up). Callers off market hours must gate on
-#     `_any_segment_open()` and use a closed-hours snapshot reader
-#     instead — see `backend/api/routes/auth.py:_auth_nav_closed_hours_fallback`.
-#   - `_positions_snapshot` (closed-hours reader): BOTH "current" (the
-#     displayed batch) and "baseline" are daily_book batches, so
-#     `cutoff_ts` must be anchored to the DISPLAYED batch's own trading
-#     SESSION — derived purely from `latest_batch.max_at` (its own
-#     `captured_at`), NEVER from the `date` column. `date` is stamped by
-#     the writer from the wall-clock calendar day at write time, not the
-#     trading session captured — a close_settled write that fires just
-#     after midnight IST (e.g. MCX close 23:30 + a settled-offset that
-#     crosses midnight) gets `date` = the NEXT calendar day, so a
-#     `date`-based cutoff_ts sits a full day later than it should and lets
-#     an EARLIER SAME-SESSION row (e.g. that day's own 16:00 IST NSE
-#     close_settled write) slip through the `captured_at < cutoff_ts`
-#     test and get picked as "baseline" — base_pnl ≈ current total_pnl,
-#     collapsing Day P&L to ~0 (2026-09 Day P&L audit round 3, item #1;
-#     reproduced on real prod data with a fake +307,200 on GOLD and an
-#     exact 0 on a real weekend). The captured_at-derived boundary
-#     (`date_trunc('day', (captured_at AT TIME ZONE 'Asia/Kolkata') -
-#     INTERVAL '8 hours') + INTERVAL '8 hours'`) is immune to whatever the
-#     `date` column says — it always resolves to the 08:00 IST start of
-#     the [08:00, next 08:00) trading-day window `captured_at` itself
-#     falls into, correctly excluding every row from that same window
-#     (however late it was written) and landing on the strictly prior
-#     trading day's close-reset row instead.
-#
-# `pnl_ranked` additionally excludes flat (`qty = 0`) rows — a fully
-# closed historical row is not a "genuine continuation" of a position and
-# must not serve as tomorrow's baseline for an unrelated fresh re-entry
-# (audit item #5). `pnl_final` carries `kind` + `qty` alongside `total_pnl`
-# so callers can detect a holdings-sourced baseline (see
-# `positions_helpers._resolve_prev_settlement_pnl`) and gate/pro-rate it
-# by the actual sold quantity instead of blindly promoting a holding's
-# full lifetime P&L onto an unrelated same-symbol positions row (audit
-# item #4).
-_BASELINE_PNL_CTE_SQL = """
-    latest_pnl_batch AS (
-        SELECT daily_book.account, daily_book.kind,
-               MAX(daily_book.captured_at) AS max_at
-        FROM daily_book
-        JOIN latest_batch ON latest_batch.account = daily_book.account
-        WHERE daily_book.kind IN ('positions', 'holdings')
-          AND daily_book.ltp IS NOT NULL AND daily_book.ltp > 0
-          AND daily_book.captured_at < latest_batch.cutoff_ts
-          AND daily_book.captured_at < latest_batch.max_at
-        GROUP BY daily_book.account, daily_book.kind
-    ),
-    pnl_ranked AS (
-        SELECT daily_book.account, daily_book.symbol, daily_book.kind,
-               daily_book.total_pnl, daily_book.qty,
-               ROW_NUMBER() OVER (
-                   PARTITION BY daily_book.account, daily_book.symbol
-                   ORDER BY CASE daily_book.kind WHEN 'positions' THEN 0 ELSE 1 END
-               ) AS rn
-        FROM daily_book
-        JOIN latest_pnl_batch lpb
-          ON daily_book.account = lpb.account AND daily_book.kind = lpb.kind
-          AND daily_book.captured_at = lpb.max_at
-        WHERE daily_book.kind IN ('positions', 'holdings')
-          AND daily_book.total_pnl IS NOT NULL
-          AND daily_book.qty IS NOT NULL AND daily_book.qty != 0
-    ),
-    pnl_final AS (
-        SELECT account, symbol, total_pnl, kind, qty
-        FROM pnl_ranked
-        WHERE rn = 1
-    )
-"""
+from backend.api.routes.positions_snapshot_close import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
+    _BASELINE_PNL_CTE_SQL,
+    _fetch_baseline_pnl_map,
+    _fetch_snapshot_close_map,
+    _patch_close_from_snapshot_map,
+)
 
 
-async def _fetch_baseline_pnl_map(cutoff) -> dict[tuple[str, str], float]:
-    """Return base_pnl (yesterday's total_pnl) per (account, tradingsymbol),
-    bound to the exact most-recent trading-day batch PER ACCOUNT PER KIND
-    before `cutoff` — never an arbitrarily old stale row.
-
-    Replaces the old unbounded `captured_at < today_08 ORDER BY DESC LIMIT 1`
-    per-symbol lookup (which could walk back through days/weeks of history
-    for a symbol that dropped out of recent batches) and the old 7-day
-    `prev_batch` window in `_positions_snapshot` — both shared this same
-    staleness risk. Symbols absent from the most-recent batch correctly
-    default to base_pnl = 0 (no baseline row → new position) rather than
-    reaching back further.
-
-    kind IN ('positions', 'holdings') with a PER-KIND latest-batch anchor
-    (not a single cross-kind MAX(captured_at)) — verified against
-    production data that positions/holdings snapshots for the same account
-    land milliseconds apart within one daily_snapshot run but are never
-    exactly equal, so a single shared anchor would silently drop one kind's
-    rows. When both kinds have a matching (account, symbol) row (the
-    "holding sold into a CNC position" case — see CLAUDE.md "Holdings sold
-    → P&L splits"), the 'positions' row wins: today's CNC row already
-    contains the correct incremental base, whereas the stale 'holdings' row
-    reflects yesterday's full holding.
-
-    Returns {} on any DB error (safe to call unconditionally).
-    """
-    from backend.api.database import async_session
-    from sqlalchemy import text as _sql_text
-
-    out: dict[tuple[str, str], float] = {}
-    try:
-        async with async_session() as session:
-            result = await session.execute(_sql_text(f"""
-                WITH latest_batch AS (
-                    SELECT DISTINCT account,
-                           CAST(:baseline_cutoff AS timestamptz) AS cutoff_ts,
-                           CAST(:baseline_cutoff AS timestamptz) AS max_at
-                    FROM daily_book
-                    WHERE kind IN ('positions', 'holdings')
-                ),
-                {_BASELINE_PNL_CTE_SQL}
-                SELECT account, symbol, total_pnl
-                FROM pnl_ranked
-                WHERE rn = 1
-            """).bindparams(baseline_cutoff=cutoff))
-            for account, symbol, total_pnl in result.all():
-                key = (str(account), str(symbol))
-                out[key] = float(total_pnl)
-    except Exception as exc:
-        logger.warning(f"_fetch_baseline_pnl_map failed: {exc}")
-        return {}
-    return out
 
 
-async def _fetch_snapshot_close_map(
-    raw: pd.DataFrame,
-    cutoff,
-) -> tuple[dict, dict, dict, dict]:
-    """Query daily_book for the most-recent settlement LTP per (account, symbol).
-
-    Returns the latest entry before today 08:00 IST — the prior-session
-    settlement LTP.  Weekend/holiday startup snapshot writes are skipped by
-    ``_task_daily_snapshot``; trading-day restart snapshots (00:30–08:00 IST)
-    capture the correct MCX settlement LTP from the frozen tick buffer, so
-    the single-query path is always correct.
-
-    Returns ``(snapshot_map, prev_pnl_map, prev_pnl_kind_map, prev_pnl_qty_map)``.
-    ``snapshot_map`` / ``prev_pnl_map`` are ``dict[tuple[str, str], float]``;
-    ``prev_pnl_kind_map`` is ``dict[tuple[str, str], str]`` ('positions' /
-    'holdings' — which kind the baseline came from); ``prev_pnl_qty_map`` is
-    ``dict[tuple[str, str], float]`` (that winning row's `qty`). All keyed by
-    ``(account, tradingsymbol)``. On any DB error logs a warning and returns
-    four empty dicts.
-
-    ``snapshot_map`` (ref_close) sourcing is UNCHANGED — governed by the
-    documented "close_price / ltp invariant — DO NOT CHANGE" rule in
-    CLAUDE.md (unbounded per-symbol DISTINCT ON ... ORDER BY captured_at
-    DESC). ``prev_pnl_map`` (base_pnl) is sourced from the batch-anchored
-    ``_BASELINE_PNL_CTE_SQL`` fragment (same logic as the standalone
-    ``_fetch_baseline_pnl_map`` helper — see its docstring for the full
-    staleness-fix + kind='positions'/'holdings' precedence rationale) so a
-    symbol absent from the most-recent per-account trading-day batch
-    correctly defaults to base_pnl = 0 instead of reaching back to an
-    arbitrarily old row. ``prev_pnl_kind_map`` / ``prev_pnl_qty_map`` let
-    the caller (`_backfill_prev_settlement_pnl`) detect a holdings-sourced
-    baseline and gate/pro-rate it via
-    `positions_helpers._resolve_prev_settlement_pnl` (audit item #4) rather
-    than blindly promoting a holding's full lifetime P&L onto an unrelated
-    same-symbol positions row. Both halves are combined into ONE query (a
-    FULL OUTER JOIN of the two independently-keyed result sets) so this
-    remains a single round trip, same as before this fix.
-    """
-    from datetime import datetime as _dt
-    from sqlalchemy import text as _sql_text
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-
-    # The CALLER's cutoff (`settlement_cutoff_for` — the last PASSED 08:00 IST
-    # boundary) is authoritative. The old code ignored it and rebuilt
-    # `now.replace(hour=8)`, which between 00:00 and 08:00 IST is a FUTURE
-    # 08:00, so the prior session's own EOD batch counted as "before the
-    # cutoff" and Day P&L collapsed to ~0 (2026-12-16 NavStrip audit D1).
-    if isinstance(cutoff, _dt):
-        today_08 = cutoff
-    else:
-        now_ist = timestamp_indian()
-        today_08 = now_ist.replace(hour=8, minute=0, second=0, microsecond=0)
-        if today_08 > now_ist:
-            from datetime import timedelta as _td
-            today_08 -= _td(days=1)
-
-    snapshot_map: dict[tuple[str, str], float] = {}
-    prev_pnl_map: dict[tuple[str, str], float] = {}
-    prev_pnl_kind_map: dict[tuple[str, str], str] = {}
-    prev_pnl_qty_map: dict[tuple[str, str], float] = {}
-    try:
-        from backend.api.database import async_session
-        async with async_session() as session:
-            result = await session.execute(_sql_text(f"""
-                    WITH latest_batch AS (
-                        SELECT DISTINCT account,
-                               CAST(:today_08 AS timestamptz) AS cutoff_ts,
-                               CAST(:today_08 AS timestamptz) AS max_at
-                        FROM daily_book
-                        WHERE kind IN ('positions', 'holdings')
-                    ),
-                    {_BASELINE_PNL_CTE_SQL},
-                    snapshot_close AS (
-                        SELECT DISTINCT ON (account, symbol)
-                               account, symbol, ltp AS ref_close
-                        FROM daily_book
-                        WHERE kind = 'positions'
-                          AND ltp IS NOT NULL AND ltp > 0
-                          AND captured_at < :today_08
-                        ORDER BY account, symbol, captured_at DESC
-                    )
-                    SELECT
-                        COALESCE(sc.account, pf.account) AS account,
-                        COALESCE(sc.symbol, pf.symbol)   AS symbol,
-                        sc.ref_close,
-                        pf.total_pnl,
-                        pf.kind,
-                        pf.qty
-                    FROM snapshot_close sc
-                    FULL OUTER JOIN pnl_final pf
-                      ON pf.account = sc.account AND pf.symbol = sc.symbol
-                """).bindparams(today_08=today_08))
-            for account, symbol, ref_close, total_pnl, pnl_kind, pnl_qty in result.all():
-                key = (str(account), str(symbol))
-                if ref_close is not None:
-                    snapshot_map[key] = float(ref_close)
-                if total_pnl is not None:
-                    prev_pnl_map[key] = float(total_pnl)
-                if pnl_kind is not None:
-                    prev_pnl_kind_map[key] = str(pnl_kind)
-                if pnl_qty is not None:
-                    prev_pnl_qty_map[key] = float(pnl_qty)
-    except Exception as e:
-        logger.warning(f"daily_book close-override query failed: {e}")
-        return {}, {}, {}, {}
-
-    return snapshot_map, prev_pnl_map, prev_pnl_kind_map, prev_pnl_qty_map
 
 
-def _patch_close_from_snapshot_map(
-    raw: pd.DataFrame,
-    snapshot_map: dict,
-) -> list:
-    """Apply snapshot LTP values to ``raw`` row-by-row.
 
-    For every row matched in *snapshot_map*:
-    - Sets ``prev_close`` unconditionally (the frozen prior-session
-      settlement price consumed by the frontend formula).
-    - Replaces ``prev_close`` only when the snapshot LTP diverges from
-      the current value by more than a tiny epsilon (0.005) — protects
-      against rounding noise.
-
-    Returns the list of indices where ``prev_close`` was actually patched.
-    """
-    patched_idx: list = []
-    for idx in raw.index:
-        key = (str(raw.at[idx, 'account']), str(raw.at[idx, 'tradingsymbol']))
-        snap_ltp = snapshot_map.get(key)
-        if snap_ltp is None:
-            continue
-        # Set prev_close for ALL matched rows regardless of epsilon check —
-        # this is the frozen prior-session settlement price consumed by the
-        # frontend's (ltp − prev_close) × qty formula.
-        try:
-            current_close = float(raw.at[idx, 'prev_close']) if pd.notna(raw.at[idx, 'prev_close']) else 0.0
-        except (TypeError, ValueError):
-            current_close = 0.0
-        raw.at[idx, 'prev_close'] = snap_ltp
-        if abs(snap_ltp - current_close) <= 0.005:
-            continue
-        patched_idx.append(idx)
-    return patched_idx
 
 
 async def _apply_second_pass_fallback(raw: pd.DataFrame, cutoff=None) -> list:
@@ -2096,20 +1666,12 @@ def _resolve_pending_open_exchanges(raw: pd.DataFrame) -> set:
     return {e for e in exchanges if is_segment_pending_open(e, now)}
 
 
-def _pending_open_mask(raw: pd.DataFrame, pending_exchanges: set) -> "pd.Series":
-    """Boolean mask shared by `_pin_pending_open_rows` (numeric pin, this
-    module) and `tag_position_rows_price_source` (ctx.position_rows
-    price_source tag, background.py — Sprint 3 of the auto-close-short-
-    option plan) — the ONE predicate for "this row is on a pending-open
-    exchange with a resolved prev_close", so the two call sites can
-    never disagree about which rows were actually numerically pinned.
-    Returns an all-False Series (never raises) on missing columns or an
-    empty frame."""
-    if raw.empty or not pending_exchanges or 'exchange' not in raw.columns \
-            or 'prev_close' not in raw.columns:
-        return pd.Series(False, index=raw.index, dtype=bool)
-    pc = pd.to_numeric(raw['prev_close'], errors='coerce').fillna(0)
-    return raw['exchange'].astype(str).str.upper().isin(pending_exchanges) & (pc > 0)
+from backend.api.routes.positions_pending_open import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
+    _apply_pending_open_tag,
+    _pending_open_mask,
+    tag_position_rows_price_source,
+)
+
 
 
 def _pin_pending_open_rows(raw: pd.DataFrame, pending_exchanges: set) -> None:
@@ -2160,103 +1722,8 @@ def _pin_pending_open_rows(raw: pd.DataFrame, pending_exchanges: set) -> None:
     )
 
 
-def _apply_pending_open_tag(rows: list) -> list:
-    """Final post-overlay pass (Item 1, 2026-10-22): re-tag any row whose
-    exchange segment has not genuinely opened yet as
-    ``price_source='pending_open'``, ``is_animating=False`` — overriding
-    `_overlay_snapshot_for_closed_exchanges`'s "live" tag for broad-window
-    -open rows. Numeric fields (last_price/current_price/pnl/day_change*)
-    were already pinned upstream in `_pin_pending_open_rows`; this step
-    only corrects the two tag fields the overlay sets independently of
-    that pin.
-    """
-    if not rows:
-        return rows
-    import msgspec as _msc
-    from backend.api.helpers.snapshot_gate import is_segment_pending_open
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    now = timestamp_indian()
-    cache: dict = {}
-
-    def _pending(exch: str) -> bool:
-        e = (exch or "").upper()
-        if e not in cache:
-            cache[e] = is_segment_pending_open(e, now)
-        return cache[e]
-
-    out = []
-    for r in rows:
-        pc = getattr(r, "prev_close", 0.0) or 0.0
-        if pc > 0 and _pending(getattr(r, "exchange", "")):
-            out.append(_msc.structs.replace(
-                r, price_source="pending_open", is_animating=False,
-                current_price=float(pc),
-            ))
-        else:
-            out.append(r)
-    return out
 
 
-def tag_position_rows_price_source(
-    position_rows: "list[dict]", raw: "pd.DataFrame", pending_exchanges: set,
-) -> None:
-    """In-place: stamp `price_source` on each dict in *position_rows* — a
-    PLAIN `list[dict]` (e.g. `ctx.position_rows`, built via
-    `raw.to_dict('records')`), NOT a msgspec `PositionRow` (which has its
-    own tagging path via `_apply_pending_open_tag` / the closed-exchange
-    overlay — this function is never applied to that path and must not
-    be).
-
-    Sprint 3 fix (auto-close-short-option plan) — closes the gap in
-    `metric_gain_from_entry_pct`/`metric_short_option_gain_from_entry_
-    pct`'s own degraded-`price_source` guard: the background agent-engine
-    cycle (`background.py:_perf_run_agent_engine`) builds `ctx.
-    position_rows` straight from the raw broker DataFrame, which never
-    carries a `price_source` column at all — only the `/api/positions`
-    HTTP response layer tags one. Without this, a pending-open or
-    already-flat/settled row was silently evaluated by those metrics at
-    a pinned/frozen price with no signal that it was degraded.
-
-    Two cases, in priority order (matching `_process_overlay_row`'s own
-    precedence — a flat row is "settled" regardless of exchange state,
-    checked FIRST):
-      1. `quantity == 0` (flat) -> `'snapshot_settled'`, same predicate as
-         `_row_is_settled_flat`.
-      2. Else, a row selected by `_pending_open_mask` (same predicate
-         `_pin_pending_open_rows` numerically pins) -> `'pending_open'`.
-
-    Deliberately scoped NO FURTHER than this: the third degraded tag,
-    `'snapshot_unsettled'`, is produced by `_overlay_snapshot_for_closed_
-    exchanges`'s daily_book-backed lookup, which has no equivalent call
-    anywhere in the background cycle — reproducing it here would mean
-    duplicating that whole async DB-snapshot pipeline inside the
-    hot agent-engine tick, a materially larger change than "stamp a tag
-    onto rows already in hand". A non-flat position on a currently
-    CLOSED (not merely pending-open) exchange is therefore left
-    untouched by this function (no `price_source` key at all, read as
-    "live" by both metrics' own convention for an absent key) — a known,
-    deliberate limitation, not a silent gap.
-
-    `position_rows` and `raw` MUST align 1:1 by row order (true for any
-    caller using `raw.to_dict('records')` with no intervening reindex/
-    filter — exactly how `_perf_run_agent_engine` builds `position_rows`
-    today).
-    """
-    if not position_rows or raw is None or raw.empty:
-        return
-    pending_mask = _pending_open_mask(raw, pending_exchanges)
-    pending_list = pending_mask.tolist()
-    n = min(len(position_rows), len(pending_list))
-    for i in range(n):
-        row = position_rows[i]
-        try:
-            qty = float(row.get('quantity', 0) or 0)
-        except (TypeError, ValueError):
-            qty = 0.0
-        if qty == 0:
-            row['price_source'] = 'snapshot_settled'
-        elif pending_list[i]:
-            row['price_source'] = 'pending_open'
 
 
 async def _build_paper_positions_response() -> PositionsResponse:
@@ -2386,204 +1853,17 @@ async def _build_paper_positions_response() -> PositionsResponse:
     )
 
 
-async def _build_sim_positions_response() -> PositionsResponse:
-    """Synthesize positions from the running SimDriver's own fabricated
-    book (Sprint 23). Mirrors `_build_paper_positions_response()`'s own
-    structure/discipline above — same "DataFrame → fillna → PositionRow
-    per record → summary/symbol_summary" shape, same account-masking
-    discipline (account is left RAW here; `apply_scope_and_mask` in the
-    route handler masks it exactly once, same as the paper path — never
-    mask inside this builder) — diverging only where sim's own data
-    genuinely differs from paper's:
-
-      - Sim's `_positions_rows` already carry a continuously-recomputed
-        `last_price` / `pnl` / `day_change_val` / `bid` / `ask`
-        (`sim/driver.py:_recompute_position_row()`, run at seed time
-        AND on every scenario tick/move). There is no real KiteTicker
-        tick or `daily_book` settlement snapshot to patch from — sim IS
-        its own mark-to-market authority — so the ticker-LTP-patch and
-        close-snapshot-override steps `_build_paper_positions_response`
-        runs are skipped entirely here.
-      - No `_pin_pending_open_rows` pending-open pin / `_apply_pending_
-        open_tag` call. That pin protects a REAL pre-open LTP from
-        moving before a REAL exchange segment has opened; the sim book
-        is fully fabricated and has no real-exchange pre-open-gap
-        exposure to guard against.
-      - `SimDriver._margins_rows` has no analog built here —
-        `PositionsResponse` carries no margin-shaped field at all
-        (margins live on the separate `/api/funds` route, which is
-        explicitly out of this sprint's `/api/positions`-only scope).
-      - `realised` / `unrealised` are NEVER carried through from a
-        LIVE-seeded row (scenarios.yaml ships no `initial:` blocks today,
-        so `_sd_autoload_or_raise` falls through to the live broker book
-        for nearly every real sim run — these two columns are then the
-        BROKER's own frozen-at-seed-time values).
-        `_recompute_position_row()` only ever rewrites `pnl` /
-        `day_change_val` / `day_change` / `bid` / `ask` on every tick —
-        it never touches `realised`/`unrealised` — so a stale nonzero
-        `unrealised` would otherwise WIN over `pnl` in
-        `positions_helpers.py:_row_baseline_diff_day_pnl`'s SSOT (which
-        only falls back to `pnl` when realised AND unrealised are BOTH
-        exactly 0 — `pnl_math.resolve_realised_unrealised`), freezing
-        every account/symbol Day P&L rollup at its seed-time value while
-        sim keeps ticking `pnl`. Dropped unconditionally so the fallback
-        always engages — paper's own synthesized rows never carry these
-        two fields either, for the identical reason.
-      - `prev_close` / `prev_settlement_pnl` are derived from sim's own
-        `close_price` + `day_change_val` (not left at PositionRow's bare
-        defaults) so the baseline-diff SSOT (`pnl − prev_settlement_pnl`,
-        now that realised/unrealised are dropped so it reduces to
-        exactly that) reproduces sim's OWN `day_change_val` on the nose:
-        a row with a real `close_price` (carried-over / live-seeded —
-        has a genuine baseline) gets `prev_settlement_pnl = pnl −
-        day_change_val`; a row with no `close_price` (fresh/custom, no
-        baseline yet) gets `None`, the same "opened today" convention
-        `_build_paper_positions_response` uses for a same-day paper
-        position.
-
-    Returns a PositionsResponse whose rows all carry mode='sim'. The
-    caller (route handler) is responsible for setting
-    `PositionsResponse.non_live_mode` — this function doesn't set it,
-    matching `_build_paper_positions_response()`'s own division of
-    responsibility (the explicit `?mode=paper`/`?mode=both` route
-    branches call that builder too, and must NOT get `non_live_mode`
-    set).
-    """
-    from backend.api.algo.sim.driver import get_driver
-
-    driver = get_driver()
-    raw_dicts = list(driver._positions_rows)
-    if not raw_dicts:
-        return PositionsResponse(rows=[], summary=[], refreshed_at=timestamp_display())
-
-    raw = pd.DataFrame(raw_dicts)
-
-    # `_apply_legacy_patch()` (sim/driver.py) can append a bare stub row
-    # — `{"account": account}` plus whatever single column the legacy
-    # dotted-key patch touched — straight into `_positions_rows` with no
-    # `tradingsymbol`/`exchange`/`product`/`quantity`/`average_price` at
-    # all. A row missing `tradingsymbol` (PositionRow's required field
-    # with no default) is not a position this response can describe —
-    # drop it rather than constructing a garbage PositionRow (NaN in a
-    # required string field) that would poison JSON serialisation
-    # downstream. A row with a real tradingsymbol always has one here;
-    # every seeding path (`seed_live`, `_sd_parse_custom_row`, a
-    # scripted YAML `initial.positions` entry) sets it.
-    if 'tradingsymbol' not in raw.columns:
-        return PositionsResponse(rows=[], summary=[], refreshed_at=timestamp_display())
-    raw = raw[raw['tradingsymbol'].notna() & (raw['tradingsymbol'].astype(str).str.strip() != '')]
-    if raw.empty:
-        return PositionsResponse(rows=[], summary=[], refreshed_at=timestamp_display())
-
-    # Never trust a live-seeded row's frozen realised/unrealised — see
-    # docstring above. Dropping the columns (rather than zeroing them)
-    # means PositionRow's own 0.0 defaults apply, which is exactly the
-    # (0, 0) pair `resolve_realised_unrealised` needs to trigger its
-    # pnl-fallback branch.
-    raw = raw.drop(columns=[c for c in ('realised', 'unrealised') if c in raw.columns])
-
-    # prev_close / prev_settlement_pnl — derived from sim's own
-    # close_price + day_change_val (see docstring above for the exact
-    # algebra). Computed BEFORE the blanket fillna(0) below so a missing
-    # close_price/day_change_val/pnl reads as 0, matching
-    # _recompute_position_row's own `.get(..., 0)` convention.
-    if 'close_price' in raw.columns:
-        _close = pd.to_numeric(raw['close_price'], errors='coerce').fillna(0)
-        _pnl   = pd.to_numeric(raw.get('pnl', 0.0), errors='coerce').fillna(0)
-        _dcv   = pd.to_numeric(raw.get('day_change_val', 0.0), errors='coerce').fillna(0)
-        raw['prev_close'] = _close
-        _has_baseline = _close > 0
-        raw['prev_settlement_pnl'] = (_pnl - _dcv).where(_has_baseline, other=float('nan'))
-    elif 'prev_settlement_pnl' not in raw.columns:
-        # No daily_book/fill-ledger lineage of its own and no
-        # close_price to derive one from — every row is "opened this
-        # run". Left as NaN so the blanket fillna(0) below (which
-        # explicitly excludes this column, same guard
-        # _build_paper_positions_response uses) converts it to
-        # PositionRow's `None` "no baseline yet" convention rather than
-        # a fabricated 0.
-        raw['prev_settlement_pnl'] = float('nan')
-
-    # prev_settlement_pnl is deliberately excluded from the blanket
-    # numeric fillna(0) below — same reasoning as the paper builder
-    # above: NaN there must reach PositionRow as None, not a coerced 0.
-    numeric = raw.select_dtypes(include='number').columns
-    numeric = numeric.drop('prev_settlement_pnl', errors='ignore')
-    raw[numeric] = raw[numeric].fillna(0)
-
-    rows: list[PositionRow] = []
-    valid = set(PositionRow.__struct_fields__)
-    for r in raw.to_dict(orient='records'):
-        kwargs = {k: (r[k] if r[k] is not None else 0) for k in r}
-        if 'prev_settlement_pnl' in kwargs and pd.isna(kwargs['prev_settlement_pnl']):
-            kwargs['prev_settlement_pnl'] = None
-        kwargs.setdefault('last_price_stale', False)
-        kwargs['mode'] = 'sim'
-        kwargs = {k: v for k, v in kwargs.items() if k in valid}
-        rows.append(PositionRow(**kwargs))
-
-    summary = build_summary_from_rows(rows)
-    symbol_summary = build_symbol_summary_from_rows(rows)
-    return PositionsResponse(
-        rows=rows, summary=summary, refreshed_at=timestamp_display(),
-        symbol_summary=symbol_summary,
-    )
+from backend.api.routes.positions_spots import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
+    _batch_fetch_spots,
+    _build_sim_positions_response,
+    _frozen_spots,
+    _subscribe_mcx_anchor_contracts_nowait,
+)
 
 
-def _frozen_spots(underlying_keys: set[str]) -> dict[str, float]:
-    """Underlying spots for the CLOSED-hours path with NO broker REST call:
-    the ticker's last tick (frozen at the close) then the last-known-good
-    LTP cache. A key neither source knows is simply absent (the option's
-    `underlying_ltp` stays None -> its model value is a marked gap) — never
-    a fresh quote() on a closed poll (closed-window gating invariant,
-    2026-12-16 NavStrip audit R3)."""
-    out: dict[str, float] = {}
-    try:
-        from backend.brokers.kite_ticker import get_ticker
-        ticker = get_ticker()
-    except Exception:
-        ticker = None
-    try:
-        from backend.brokers.broker_apis import get_last_good_ltp
-    except Exception:
-        get_last_good_ltp = None
-    for key in underlying_keys:
-        exch, _, sym = key.partition(":")
-        px = None
-        if ticker is not None:
-            try:
-                px = ticker.get_ltp_by_sym(sym)
-            except Exception:
-                px = None
-        if (px is None or px <= 0) and get_last_good_ltp is not None:
-            try:
-                px = get_last_good_ltp(sym, exchange=exch)
-            except Exception:
-                px = None
-        if px is not None and float(px) > 0:
-            out[key] = float(px)
-    return out
 
 
-def _batch_fetch_spots(underlying_keys: set[str], *, closed_hours: bool = False) -> dict[str, float]:
-    """Fetch last_price for each key in *underlying_keys* via one broker.quote() call.
 
-    Returns a dict mapping each key to its spot price. Returns {} on broker
-    failure so the caller can skip Greek computation gracefully.
-
-    `closed_hours=True` never calls the broker: it reads the frozen ticker /
-    last-known-good cache only (see `_frozen_spots`).
-    """
-    if closed_hours:
-        return _frozen_spots(underlying_keys)
-    from backend.brokers.registry import get_market_data_broker
-    try:
-        broker = get_market_data_broker()
-        spot_data = broker.quote(list(underlying_keys)) or {}
-        return {k: float(v.get("last_price") or 0.0) for k, v in spot_data.items()}
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"Greeks enrich: underlying spot fetch failed: {exc}")
-        return {}
 
 
 def _enrich_position_greeks(rows: list, *, closed_hours: bool = False) -> None:
@@ -2690,49 +1970,6 @@ def _enrich_position_greeks(rows: list, *, closed_hours: bool = False) -> None:
             logger.debug(f"Greeks compute failed for {row.tradingsymbol}", exc_info=True)
 
 
-def _subscribe_mcx_anchor_contracts_nowait(rows: list) -> None:
-    """Fire-and-forget: subscribe each row's resolved
-    `underlying_anchor_contract` to KiteTicker so a live tick exists for
-    the frontend's live-tick-first tier chain, closing the up-to-5-minute
-    gap before `background.py`'s own per-cycle MCX-anchor subscribe
-    (`_add_mcx_spot_anchors`) next runs.
-
-    Only relevant for the bimonthly-cycle MCX roots (GOLD/GOLDM/SILVER/
-    SILVERM) whose real settlement-anchor future can differ from the
-    plain front-month future `_add_mcx_spot_anchors` always subscribes —
-    those roots are exactly the ones where `underlying_anchor_contract`
-    is populated. Live path only (never the closed-hours snapshot path):
-    there is no ticker to feed while the market is shut, and the
-    snapshot read must not acquire this side effect.
-
-    Must be called from an async context (uses `asyncio.create_task`),
-    never from `_enrich_position_greeks` itself — that function runs
-    inside `asyncio.to_thread()`, where there is no running event loop
-    for `create_task` to attach to.
-    """
-    if not rows:
-        return
-    anchor_syms = {
-        r.underlying_anchor_contract
-        for r in rows
-        if getattr(r, "underlying_anchor_contract", None)
-    }
-    if not anchor_syms:
-        return
-    try:
-        import asyncio
-        from backend.brokers.kite_ticker import get_ticker
-        from backend.api.routes.options import _subscribe_anchor_nowait
-        ticker = get_ticker()
-        for anchor_sym in anchor_syms:
-            # has_sym() pre-check so a repeat request (the common case —
-            # most requests see the same already-subscribed anchor) skips
-            # even the cheap day-cached token resolve, not just the
-            # network hop.
-            if not ticker.has_sym(anchor_sym):
-                asyncio.create_task(_subscribe_anchor_nowait(anchor_sym, "MCX"))
-    except Exception as exc:  # noqa: BLE001
-        logger.debug(f"positions: MCX anchor-contract subscribe skipped: {exc}")
 
 from backend.api.routes.positions_model_pnl import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
     _model_actual_day_pnl,
