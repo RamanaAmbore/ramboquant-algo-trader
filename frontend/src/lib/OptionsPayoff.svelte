@@ -3200,13 +3200,33 @@
     color: #cfe3f8;
     border-color: rgba(126, 151, 184, 0.6);
   }
-  .legend-toggle-on {
-    background: rgba(125, 211, 252, 0.16);
-    border-color: rgba(125, 211, 252, 0.65);
-    color: var(--c-sky);
+  /* 2026-12-19 (operator): selected vs deselected must be unmistakable.
+     OFF = dashed, dim outline + hollow dot; ON = SOLID sky fill, dark text +
+     filled dot. The dot is a pseudo-element, so the button gains only ~10px. */
+  .legend-toggle::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 0.3rem;
+    border-radius: 50%;
+    border: 1px solid currentColor;
+    background: transparent;
+    vertical-align: 0.05em;
   }
+  .legend-toggle:not(.legend-toggle-on) {
+    border-style: dashed;
+    opacity: 0.75;
+  }
+  .legend-toggle-on {
+    background: var(--c-sky);
+    border-color: var(--c-sky);
+    color: var(--algo-bg-elev2);
+  }
+  .legend-toggle-on::before { background: currentColor; }
   .legend-toggle-on:hover {
     background: var(--algo-sky-bg-strong);
+    color: var(--c-sky);
   }
   /* Top-right toggle stack (iteration 3 relocation) — mirrors
      `.payoff-stats`'s top-left placement (position:absolute; top:
