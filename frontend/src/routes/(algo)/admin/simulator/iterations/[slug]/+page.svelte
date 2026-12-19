@@ -16,6 +16,7 @@
   import ConfirmModal from '$lib/ConfirmModal.svelte';
   import { fetchSimIteration, replaySimIteration } from '$lib/api';
   import { aggCompact } from '$lib/format';
+  import { iterDuration, iterSummaryPnl, endReasonClass } from '$lib/utils/simIterationFormat';
 
   /** @type {{ask: (opts:any)=>Promise<boolean>}|null} */
   let confirmRef = $state(null);
@@ -63,28 +64,6 @@
     }
   }
 
-  function _duration(start, end) {
-    if (!start || !end) return '—';
-    const ms = new Date(end).getTime() - new Date(start).getTime();
-    if (!isFinite(ms) || ms <= 0) return '—';
-    const s = Math.round(ms / 1000);
-    if (s < 60) return `${s}s`;
-    const m = Math.floor(s / 60);
-    return `${m}m ${s % 60}s`;
-  }
-  function _summaryPnl(s) {
-    if (!s) return '—';
-    const v = Number(s.total_pnl_remaining ?? 0);
-    if (!isFinite(v)) return '—';
-    return aggCompact(v);
-  }
-  function _endReasonClass(reason) {
-    if (!reason) return 'er-pending';
-    if (reason === 'book_empty' || reason === 'scenario_complete') return 'er-ok';
-    if (reason === 'time_limit' || reason === 'stopped')           return 'er-warn';
-    if (reason === 'failed')                                        return 'er-err';
-    return 'er-other';
-  }
 </script>
 
 <svelte:head>
@@ -127,8 +106,8 @@
           <tr><th>Seed</th><td>{iteration.seed ?? '(random)'}</td></tr>
           <tr><th>Started</th><td title={logTime(iteration.started_at)}>{#if iteration.started_at}{@html dualTsHtml(iteration.started_at)}{:else}—{/if}</td></tr>
           <tr><th>Ended</th><td title={logTime(iteration.ended_at)}>{#if iteration.ended_at}{@html dualTsHtml(iteration.ended_at)}{:else}—{/if}</td></tr>
-          <tr><th>Duration</th><td>{_duration(iteration.started_at, iteration.ended_at)}</td></tr>
-          <tr><th>End reason</th><td class={'er ' + _endReasonClass(iteration.end_reason)}>{iteration.end_reason ?? 'pending'}</td></tr>
+          <tr><th>Duration</th><td>{iterDuration(iteration.started_at, iteration.ended_at)}</td></tr>
+          <tr><th>End reason</th><td class={'er ' + endReasonClass(iteration.end_reason)}>{iteration.end_reason ?? 'pending'}</td></tr>
         </tbody>
       </table>
     </div>
@@ -141,7 +120,7 @@
           <tbody>
             <tr><th>Ticks</th><td>{iteration.summary.tick_index ?? '—'}</td></tr>
             <tr><th>Hung positions</th><td>{iteration.summary.hung_positions ?? '—'}</td></tr>
-            <tr><th>P&amp;L (hung)</th><td>{_summaryPnl(iteration.summary)}</td></tr>
+            <tr><th>P&amp;L (hung)</th><td>{iterSummaryPnl(iteration.summary)}</td></tr>
             <tr><th>Regime tag</th><td>{iteration.summary.regime ?? '—'}</td></tr>
             {#if iteration.summary.total_fees != null}
               <tr><th title="Sum of brokerage + STT + GST + ancillary on every sim order in this iteration">Fees (sim)</th><td>₹{aggCompact(iteration.summary.total_fees)}</td></tr>
@@ -245,17 +224,6 @@
   }
   .slug    { color: var(--c-action); font-weight: 700; }
   .regime  { color: var(--algo-violet); font-weight: 700; }
-  .er {
-    text-transform: uppercase;
-    font-size: var(--fs-xs);
-    letter-spacing: 0.04em;
-    font-weight: 700;
-  }
-  .er-ok      { color: var(--c-long); }
-  .er-warn    { color: var(--c-action); }
-  .er-err     { color: var(--c-short); }
-  .er-pending { color: var(--c-sky); }
-  .er-other   { color: var(--text-muted); }
 
   .empty-inline {
     font-family: var(--font-numeric);

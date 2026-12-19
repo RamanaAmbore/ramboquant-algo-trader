@@ -4566,3 +4566,16 @@ button:not(:disabled):active,
   gap: 0.3rem;
   flex-shrink: 0;
 }
+
+/* Simulator iteration end-reason text (list + detail pages). */
+.er {
+  text-transform: uppercase;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  font-weight: 700;
+}
+.er-ok      { color: var(--c-long); }
+.er-warn    { color: var(--c-action); }
+.er-err     { color: var(--c-short); }
+.er-pending { color: var(--c-sky); }
+.er-other   { color: var(--text-muted); }

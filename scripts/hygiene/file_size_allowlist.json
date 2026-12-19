@@ -588,7 +588,7 @@
     "frontend/src/routes/(algo)/admin/metrics/+page.svelte": 703,
     "frontend/src/routes/(algo)/admin/metrics/PerfRuntimeTab.svelte": 970,
     "frontend/src/routes/(algo)/admin/settings/+page.svelte": 1112,
-    "frontend/src/routes/(algo)/admin/simulator/iterations/[slug]/+page.svelte": 304,
+    "frontend/src/routes/(algo)/admin/simulator/iterations/[slug]/+page.svelte": 271,
     "frontend/src/routes/(algo)/admin/statements/+page.svelte": 407,
     "frontend/src/routes/(algo)/admin/tokens/+page.svelte": 493,
     "frontend/src/routes/(algo)/automation/+page.svelte": 2084,

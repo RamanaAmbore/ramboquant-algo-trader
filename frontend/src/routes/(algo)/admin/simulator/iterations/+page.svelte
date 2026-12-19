@@ -13,6 +13,7 @@
   import RefreshButton from '$lib/RefreshButton.svelte';
   import { fetchSimIterations } from '$lib/api';
   import { aggCompact } from '$lib/format';
+  import { iterDuration, iterSummaryPnl, endReasonClass } from '$lib/utils/simIterationFormat';
   import Notice from '$lib/Notice.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
@@ -70,30 +71,6 @@
     return out;
   });
 
-  function _duration(start, end) {
-    if (!start || !end) return '—';
-    const ms = new Date(end).getTime() - new Date(start).getTime();
-    if (!isFinite(ms) || ms <= 0) return '—';
-    const s = Math.round(ms / 1000);
-    if (s < 60) return `${s}s`;
-    const m = Math.floor(s / 60);
-    return `${m}m ${s % 60}s`;
-  }
-  function _summaryPnl(s) {
-    if (!s) return '—';
-    const v = Number(s.total_pnl_remaining ?? 0);
-    if (!isFinite(v)) return '—';
-    return aggCompact(v);
-  }
-  function _endReasonClass(reason) {
-    if (!reason) return 'er-pending';
-    if (reason === 'book_empty')        return 'er-ok';
-    if (reason === 'scenario_complete') return 'er-ok';
-    if (reason === 'time_limit')        return 'er-warn';
-    if (reason === 'stopped')           return 'er-warn';
-    if (reason === 'failed')            return 'er-err';
-    return 'er-other';
-  }
   function _open(slug) { goto(`/admin/simulator/iterations/${slug}`); }
 </script>
 
@@ -164,10 +141,10 @@
               <td title={logTime(it.started_at)}>
                 {#if it.started_at}<span class="log-ts"><span class="log-ts-ist">{logTimeIst(it.started_at)}</span><span class="log-ts-edt">{logTimeEdt(it.started_at)}</span></span>{:else}—{/if}
               </td>
-              <td class="numeric">{_duration(it.started_at, it.ended_at)}</td>
-              <td class={'er ' + _endReasonClass(it.end_reason)}>{it.end_reason ?? 'pending'}</td>
+              <td class="numeric">{iterDuration(it.started_at, it.ended_at)}</td>
+              <td class={'er ' + endReasonClass(it.end_reason)}>{it.end_reason ?? 'pending'}</td>
               <td class="numeric">{it.summary?.total_fees != null ? aggCompact(it.summary.total_fees) : '—'}</td>
-              <td class="numeric">{_summaryPnl(it.summary)}</td>
+              <td class="numeric">{iterSummaryPnl(it.summary)}</td>
               <td class="numeric">{it.summary?.net_pnl_remaining != null ? aggCompact(it.summary.net_pnl_remaining) : '—'}</td>
               <td class="numeric">{it.summary?.hung_positions ?? '—'}</td>
               <td class="numeric" title={(it.summary?.lifespan_exhausted_agents || []).length
@@ -251,15 +228,4 @@
     padding: 0.3rem 0.55rem;
   }
   .slug { color: var(--c-action); }
-  .er {
-    text-transform: uppercase;
-    font-size: var(--fs-xs);
-    letter-spacing: 0.04em;
-    font-weight: 700;
-  }
-  .er-ok      { color: var(--c-long); }
-  .er-warn    { color: var(--c-action); }
-  .er-err     { color: var(--c-short); }
-  .er-pending { color: var(--c-sky); }
-  .er-other   { color: var(--text-muted); }
 </style>
