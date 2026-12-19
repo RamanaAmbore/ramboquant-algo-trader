@@ -280,8 +280,10 @@ export function modelDayPnlIsGap(r) {
  * `baseline_stale` row has no trustworthy actual Day P&L either, so it
  * contributes nothing (still counted as a gap).
  *
- * Equity rows contribute nothing (this pill is F&O-only), preserving the
- * "pure-equity book renders `—`" contract.
+ * Non-F&O (equity) rows contribute their actual Day P&L (2026-12-18
+ * operator decision: P-slots count ALL positions; an equity row has no vol
+ * term, so model == actual, like a future). It is never a gap. The
+ * Model P&L pill is `—` only when the book has no rows at all.
  *
  * @param {any} r
  * @returns {number|null}
@@ -289,7 +291,9 @@ export function modelDayPnlIsGap(r) {
 export function modelDayPnlContribution(r) {
   const v = modelDayPnlStrict(r);
   if (v != null) return v;
-  if (!_isOpenFno(r)) return null;
+  const sym = r?.tradingsymbol || r?.symbol;
+  if (!sym) return null;
+  if (isFOSymbol(sym) && !_isOpenFno(r)) return null;
   if (isBaselineGap(r)) return null;
   return baseDayPnlForPosition(r);
 }
@@ -410,37 +414,6 @@ export function resolveExpPnlTotal(hasGap, rawSum, lastCompleteTotal, wasStale, 
       detail: { before: lastCompleteTotal, after: rawSum, delta },
     } : null,
   };
-}
-
-/**
- * Compute today's day P&L and lifetime P&L for F&O/derivative positions only.
- * Excludes equity (NSE/BSE) positions to avoid double-counting with the H pill.
- *
- * Applies `baseDayPnlForPosition` (the atomic baseline-diff formula:
- * `current_total_profit − base_pnl`) per row, so this total is consistent
- * with the derivatives Snapshot / Legs / Exp Close / Payoff overlay surfaces,
- * which compute their own per-leg Day P&L via the same helper.
- *
- * Classification uses the shared `isFOSymbol` predicate (2026-09 R4 fix),
- * not the `exchange` field — a Groww-sourced F&O row whose adapter passes
- * `exchange` through unchanged (e.g. reporting 'NSE' for an actual NFO
- * contract) would have been silently excluded by the old `FO_EXCHANGES`
- * gate even though every other F&O-classification site in the app (Commit 7)
- * already agreed it's F&O.
- *
- * @param {Array<{exchange?: string, tradingsymbol?: string|null, symbol?: string|null, pnl?: number, realised?: number|null, unrealised?: number|null, prev_settlement_pnl?: number|null}>} positions
- * @returns {{ pnlTotal: number, dayTotal: number }}
- */
-export function positionsPnlFiltered(positions) {
-  let pnlTotal = 0;
-  let dayTotal  = 0;
-  for (const p of (positions ?? [])) {
-    const sym = p?.tradingsymbol || p?.symbol;
-    if (!isFOSymbol(sym)) continue;
-    pnlTotal += Number(p?.pnl || 0);
-    dayTotal  += baseDayPnlForPosition(p);
-  }
-  return { pnlTotal, dayTotal };
 }
 
 /**

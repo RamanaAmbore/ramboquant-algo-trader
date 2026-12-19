@@ -152,10 +152,11 @@ test.describe('Model P&L across lifecycles (NavStrip P:2)', () => {
     await expect(modelPill(page)).toHaveAttribute('data-model-gap', '0');
   });
 
-  test('pure-equity book renders the Model pill as — (contract preserved)', async ({ page }) => {
+  test('pure-equity book: the Model pill counts the equity row at its actual Day P&L (2026-12-18, all positions)', async ({ page }) => {
     await load(page, [{ ...base, exchange: 'NSE', tradingsymbol: 'RELIANCE', quantity: 10, last_price: 100,
-      prev_close: 99, pnl: 10, prev_settlement_pnl: 0, overnight_quantity: 10, model_day_pnl: null }], { expectModel: false });
-    await expect(modelPill(page)).toHaveText('—');
+      prev_close: 99, pnl: 10, prev_settlement_pnl: 0, overnight_quantity: 10, model_day_pnl: null }]);
+    await expect(modelPill(page)).not.toHaveText('—');
+    await expect(modelPill(page)).toHaveAttribute('data-model-gap', '0');
   });
 });
 

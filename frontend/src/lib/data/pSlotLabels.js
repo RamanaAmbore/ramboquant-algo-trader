@@ -23,7 +23,7 @@ export const POPUP_LABELS = Object.freeze({
 });
 
 export const P1_HINT_TEXT = '<b>Day Market P&L:</b> (realised + unrealised) − prior settlement snapshot, all accounts.';
-export const P2_HINT_TEXT = '<b>Day Model P&L:</b> Model-derived (mark-to-model) F&O-only counterpart to Day Market P&L — frozen-vol (Black-Scholes/Black-76) reprice delta since this morning\'s baseline. Blind to equity P&L and to vega (volatility) moves, since the vol input is frozen at this morning\'s value.';
+export const P2_HINT_TEXT = '<b>Day Model P&L:</b> Model-derived (mark-to-model) counterpart to Day Market P&L — frozen-vol (Black-Scholes/Black-76) reprice delta since this morning\'s baseline for F&O legs; equity rows count at their actual Day P&L. Blind to vega (volatility) moves, since the vol input is frozen at this morning\'s value.';
 export const P3_HINT_TEXT = '<b>Lifetime P&L:</b> Cumulative since position opened. Includes realised + unrealised.';
 export const P4_HINT_TEXT = '<b>Expiry P&L:</b> Projected F&O value at expiry — intrinsic value (option payoff at spot, or spot itself for futures) minus cost basis, plus any realised P&L on the position.';
 export const P_GROUP_HINT_TEXT = `${P1_HINT_TEXT}<br><br>${P2_HINT_TEXT}<br><br>${P3_HINT_TEXT}<br><br>${P4_HINT_TEXT}`;

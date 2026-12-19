@@ -146,7 +146,7 @@ sign-coloured (`ps-pos` / `ps-neg` / `ps-flat`) like the other P slots.
   P&L so the total reconciles, but `modelDayPnlHasGap()` (`frontend/src/lib/data/nav.js`) reports
   it and the pill shows the `*` marker with a tooltip, so the figure is never presented as pure
   model. A `baseline_stale` leg contributes nothing and is still counted as a gap. An equity row
-  still contributes nothing, preserving the pure-equity "renders `—`" behaviour below.
+  now contributes its actual Day P&L (2026-12-18 amendment: P-slots count all positions).
 - **Strict reader.** `modelDayPnlStrict(r)` returns the row's own `model_day_pnl` or `null`, with
   no fallback. Surfaces that must keep model distinct from actual Day P&L (the payoff overlay,
   Pulse Model P&L column) use it, so they never show Model P&L equal to Day P&L by accident.
@@ -843,7 +843,7 @@ text itself drops "Day" per the split above):
 | Slot | Popup title | Content |
 |---|---|---|
 | P:1 Market P&L | "Day Market P&L" | Realised + unrealised − prior settlement snapshot, all accounts (`_P1_HINT_TEXT`, PositionStrip.svelte). |
-| P:2 Model P&L | "Day Model P&L" | Model-derived F&O-only counterpart to Day Market P&L: frozen-vol Black-Scholes/Black-76 reprice delta since this morning's baseline. Blind to equity P&L and to vega moves (`_P2_HINT_TEXT`, PositionStrip.svelte). |
+| P:2 Model P&L | "Day Model P&L" | Model-derived counterpart to Day Market P&L: frozen-vol Black-Scholes/Black-76 reprice delta for F&O legs; equity rows count at actual Day P&L (2026-12-18, all positions). Blind to vega moves (`_P2_HINT_TEXT`, PositionStrip.svelte). |
 | P:3 Lifetime P&L | "Lifetime P&L" | Broker `pnl` of the rows held now (realised + unrealised on the lots open since carry; for Kite, a prior session's realised is NOT included — the 2026-12-16 audit found `pnl` restarts at the FIFO cost of the carried lots each morning). |
 | P:4 Expiry P&L | "Expiry P&L" | Projected P&L at expiry using lognormal model. Shows what the F&O portfolio returns if held to expiry at current spot. |
 | M:1 Available Margin | "Available Margin" | Cash deployable right now for new orders. = Total margin − used margin. Updated after every order fill. |
@@ -1016,7 +1016,7 @@ after close (snapshot path). See [DESIGN_GUIDE.md §21.5.5](DESIGN_GUIDE.md) for
 
 - **Slot alignment**: P pill renders slot 1 / slot 2 / slot 3 / slot 4 with correct delimiters; M pill renders three slots (Available / Total / Cash) and no standalone C pill exists
 - **SSOT synchronization**: P:1 matches MarketPulse Positions TOTAL row Day P&L; P:3 matches Positions TOTAL P&L
-- **Model P&L (P:2)**: `.ps-model` class present; shows `—` (null) only when no row makes a contribution (e.g. pure-equity book), never `0`; an OPEN F&O row with no resolved `model_day_pnl` contributes its actual Day P&L and sets the `*` gap marker (`modelDayPnlHasGap`), flat rows carry `basis="realised"` (2026-12-16); `tests/test_model_day_pnl_lifecycle_2026_12_16.py` and `tests/test_pnl_lifecycle_matrix_2026_12_16.py` (backend); same value across NavStrip and any other reader of `portfolioAggregates.modelDayPnl`; the P-pill breakdown popup (`NavBreakdown.svelte`) sums the same per-row `modelDayPnlContribution()` values per account
+- **Model P&L (P:2)**: `.ps-model` class present; shows `—` (null) only when no row makes a contribution (empty book; equity rows count at actual Day P&L since 2026-12-18), never `0`; an OPEN F&O row with no resolved `model_day_pnl` contributes its actual Day P&L and sets the `*` gap marker (`modelDayPnlHasGap`), flat rows carry `basis="realised"` (2026-12-16); `tests/test_model_day_pnl_lifecycle_2026_12_16.py` and `tests/test_pnl_lifecycle_matrix_2026_12_16.py` (backend); same value across NavStrip and any other reader of `portfolioAggregates.modelDayPnl`; the P-pill breakdown popup (`NavBreakdown.svelte`) sums the same per-row `modelDayPnlContribution()` values per account
 - **Holdings slots**: H:1, H:2, H:3 match Holdings grid TOTAL row values
 - **H:1 live recomputation**: When holding LTP available (SSE tick or `h.last_price` fallback), computes `(ltp − close) × qty`; uses `previous_close` as price reference; post-settlement guard skips formula when `|ltp − close| ≤ 0.005` and falls back to snapshot `day_change_val`
 - **H:1 fallback path**: When no live LTP available (cold-cache, unwatched equity), displays snapshot `day_change_val` directly

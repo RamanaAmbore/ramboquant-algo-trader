@@ -101,8 +101,9 @@ describe('NavStrip / NavBreakdown aggregation across lifecycles', () => {
     expect(modelDayPnlContribution(closedNoValue)).toBeNull();
   });
 
-  it('pure-equity book renders null (—)', () => {
-    expect(sumModelDayPnl([{ tradingsymbol: 'RELIANCE', exchange: 'NSE', quantity: 10, model_day_pnl: null }])).toBeNull();
+  it('pure-equity book counts its actual Day P&L; only an empty book renders null (—)', () => {
+    expect(sumModelDayPnl([{ tradingsymbol: 'RELIANCE', exchange: 'NSE', quantity: 10, model_day_pnl: null, unrealised: 700, prev_settlement_pnl: 200 }])).toBe(500);
+    expect(sumModelDayPnl([])).toBeNull();
   });
 });
 

@@ -12,7 +12,6 @@ import {
   modelDayPnlIsGap,
   modelDayPnlHasGap,
   navTotalRow,
-  positionsPnlFiltered,
   dayChangePct,
   combineFirmDayPnlLegs,
   positionPrevMv,
@@ -453,14 +452,15 @@ describe('sumModelDayPnl', () => {
     expect(sumModelDayPnl([stale])).toBeNull();
   });
 
-  it('(b) a non-F&O (equity) row with no model_day_pnl has no fallback and is not a gap', () => {
+  it('(b) a non-F&O (equity) row with no model_day_pnl contributes its actual Day P&L and is not a gap', () => {
     const equityRow = {
       tradingsymbol: 'RELIANCE', exchange: 'NSE', quantity: 10,
       model_day_pnl: null,
       realised: 0, unrealised: 5000, prev_settlement_pnl: 1000,
     };
-    expect(modelDayPnlContribution(equityRow)).toBeNull();
-    expect(sumModelDayPnl([equityRow])).toBeNull();
+    expect(modelDayPnlContribution(equityRow)).toBe(4000);
+    expect(sumModelDayPnl([equityRow])).toBe(4000);
+    expect(sumModelDayPnl([])).toBeNull();
     expect(modelDayPnlIsGap(equityRow)).toBe(false);
   });
 
@@ -482,11 +482,11 @@ describe('sumModelDayPnl', () => {
     const closedRealised = { tradingsymbol: 'CRUDEOIL25DECFUT', quantity: 0, model_day_pnl: -400, model_day_pnl_basis: 'realised', realised: -400, unrealised: 0 };
     const equityRow = { tradingsymbol: 'TCS', exchange: 'NSE', quantity: 5, model_day_pnl: null, realised: 0, unrealised: 9000 };
     const rows = [resolvedFo, openUnresolved, closedRealised, equityRow];
-    expect(sumModelDayPnl(rows)).toBe(480 + 1200 - 400);
+    expect(sumModelDayPnl(rows)).toBe(480 + 1200 - 400 + 9000);
     expect(modelDayPnlHasGap(rows)).toBe(true);
     // without the open unresolved leg the total is a pure model figure — no marker
     expect(modelDayPnlHasGap([resolvedFo, closedRealised, equityRow])).toBe(false);
-    expect(sumModelDayPnl([resolvedFo, closedRealised, equityRow])).toBe(80);
+    expect(sumModelDayPnl([resolvedFo, closedRealised, equityRow])).toBe(80 + 9000);
   });
 });
 
@@ -725,59 +725,6 @@ describe('navTotalRow', () => {
     expect(total.nav).toBeCloseTo(11768560.85 + 56500, 2);
     expect(total.nav_cash + total.nav_positions + total.holdings_mtm)
       .toBeCloseTo(total.nav, 2);
-  });
-});
-
-// ── positionsPnlFiltered ─────────────────────────────────────────────────────
-
-describe('positionsPnlFiltered', () => {
-  it('is exported as a function', () => {
-    expect(typeof positionsPnlFiltered).toBe('function');
-  });
-
-  it('sums pnl + dayTotal for F&O symbols only (option/future shape, any exchange)', () => {
-    const positions = [
-      { tradingsymbol: 'NIFTY25JAN24500CE', exchange: 'NFO', pnl: 3000, prev_settlement_pnl: 1000 }, // dayTotal = 3000 - 1000 = 2000
-      { tradingsymbol: 'CRUDEOIL24SEPFUT',  exchange: 'MCX', pnl: 1500, prev_settlement_pnl: 500 },  // dayTotal = 1500 - 500 = 1000
-      { tradingsymbol: 'RELIANCE', exchange: 'NSE', pnl: 999, prev_settlement_pnl: 0 },              // excluded (equity)
-    ];
-    const { pnlTotal, dayTotal } = positionsPnlFiltered(positions);
-    expect(pnlTotal).toBe(4500);  // 3000 + 1500
-    expect(dayTotal).toBe(3000);  // 2000 + 1000
-  });
-
-  it('excludes equity symbols regardless of exchange field', () => {
-    const positions = [
-      { tradingsymbol: 'RELIANCE', exchange: 'NSE', pnl: 10000, prev_settlement_pnl: 0 },
-      { tradingsymbol: 'TATASTEEL', exchange: 'BSE', pnl: 5000,  prev_settlement_pnl: 0 },
-    ];
-    const { pnlTotal, dayTotal } = positionsPnlFiltered(positions);
-    expect(pnlTotal).toBe(0);
-    expect(dayTotal).toBe(0);
-  });
-
-  // 2026-09 R4 post-ship audit fix: classification switched from the
-  // exchange-set gate FO_EXCHANGES={NFO,MCX,CDS,BFO} to the shared
-  // isFOSymbol predicate — a Groww-sourced F&O row whose adapter passes
-  // `exchange` through unchanged (e.g. reporting 'NSE' for an actual NFO
-  // option contract) must still be included, matching every other
-  // F&O-classification site in the app (Commit 7).
-  it('includes a Groww-sourced F&O row with exchange:"NSE" via the shared symbol predicate', () => {
-    const positions = [
-      { tradingsymbol: 'NIFTY25JAN24500CE', exchange: 'NSE', pnl: 2000, prev_settlement_pnl: 500 },
-    ];
-    const { pnlTotal, dayTotal } = positionsPnlFiltered(positions);
-    expect(pnlTotal).toBe(2000);
-    expect(dayTotal).toBe(1500);
-  });
-
-  it('null / undefined positions → zeros', () => {
-    expect(positionsPnlFiltered(null)).toEqual({ pnlTotal: 0, dayTotal: 0 });
-    expect(positionsPnlFiltered(undefined)).toEqual({ pnlTotal: 0, dayTotal: 0 });
-  });
-
-  it('empty array → zeros', () => {
-    expect(positionsPnlFiltered([])).toEqual({ pnlTotal: 0, dayTotal: 0 });
   });
 });
 
