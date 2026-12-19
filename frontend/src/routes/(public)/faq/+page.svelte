@@ -287,7 +287,7 @@
     gap: 1rem;
     outline: none;
   }
-  .faq-question:focus-visible { outline: 2px solid #d4920c; outline-offset: 2px; }
+  .faq-question:focus-visible { outline: 2px solid var(--cream-accent); outline-offset: 2px; }
   /* B1: raw #d4920c measured ~2.61:1 on the card bg — fails AA at
      0.85rem/600-weight (not "large" text). Token passes 4.5:1. */
   .faq-question:hover { color: var(--card-accent-text, #8f6000); }
@@ -415,7 +415,7 @@
     position: fixed;
     top: 1.5rem;
     right: 1.5rem;
-    z-index: 1001;
+    z-index: var(--z-zoom-close);
     width: 2.75rem;
     height: 2.75rem;
     padding: 0;

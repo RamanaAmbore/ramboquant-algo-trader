@@ -4468,7 +4468,7 @@
   .ot-exit {
     background: rgba(212,146,12,0.12);
     border-color: rgba(212,146,12,0.55);
-    color: #d4920c;
+    color: var(--cream-accent);
   }
   .ot-exit:hover { background: rgba(212,146,12,0.22); border-color: rgba(212,146,12,0.85); }
   /* Stage-into-basket — outlined amber, distinct from the filled

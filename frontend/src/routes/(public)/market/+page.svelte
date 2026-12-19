@@ -355,7 +355,7 @@
     font-weight: 700;
     color: var(--cream-ink);
     margin: 1.25rem 0 0.5rem;
-    border-left: 3px solid #d4920c;
+    border-left: 3px solid var(--cream-accent);
     border-bottom: none;
     padding-left: 0.5rem;
   }
@@ -413,7 +413,7 @@
   .market-tab-active {
     color: var(--cream-ink);
     font-weight: 700;
-    border-bottom-color: #d4920c;
+    border-bottom-color: var(--cream-accent);
     background: rgba(212,146,12,0.13);
   }
   .market-tabs-row + .pub-card {

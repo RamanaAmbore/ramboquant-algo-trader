@@ -487,7 +487,7 @@
     display: block;
   }
   .metrics-area {
-    fill: rgba(34, 211, 238, 0.18);
+    fill: var(--algo-cyan-bg-18);
     stroke: none;
   }
   .metrics-line {
@@ -638,7 +638,7 @@
   }
   .metrics-test-side {
     background: var(--algo-cyan-05);
-    border: 1px solid rgba(34, 211, 238, 0.18);
+    border: 1px solid var(--algo-cyan-bg-18);
     border-radius: 4px;
     padding: 0.4rem 0.5rem;
   }
