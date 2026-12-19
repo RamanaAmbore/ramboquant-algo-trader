@@ -57,6 +57,15 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_funds_persist(tmp_path, monkeypatch):
+    """The last-good funds file (helpers/funds_persist.py) must never leak between
+    tests: a cold-cache test would otherwise be primed by an earlier test's fetch."""
+    from backend.api.helpers import funds_persist
+    monkeypatch.setattr(funds_persist, "FUNDS_STATE_PATH", str(tmp_path / "funds_last_good.json"))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_kite_console_sync_lock(tmp_path, monkeypatch):
     """`scripts.kite_console_pnl_sync.main()` takes a REAL flock on a fixed
     /tmp path and keeps the fd in a module global for the process. Without

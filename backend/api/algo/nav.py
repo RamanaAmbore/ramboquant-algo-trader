@@ -1555,6 +1555,11 @@ async def _fetch_funds_phase(
         cached_funds = _peek("funds")
         if cached_funds is None:
             cached_funds = _peek_stale("funds")
+        if cached_funds is None:
+            # Cold cache after a restart on a closed day: freeze to the last
+            # persisted in-session response rather than a 0.0 cash leg.
+            from backend.api.helpers.funds_persist import prime_funds_cache_from_disk
+            cached_funds = prime_funds_cache_from_disk()
         if cached_funds is not None:
             total = _fetch_funds_from_cache(
                 cached_funds, accounts_in, errors, by_account, expected_accounts,

@@ -18,6 +18,7 @@ from backend.api.cache import get_or_fetch, invalidate, peek, peek_stale
 from backend.api.helpers.snapshot_gate import (
     closed_hours_or_broker, funds_same_trading_session_as_now, fresh_live_call_allowed,
 )
+from backend.api.helpers.funds_persist import persist_funds, prime_funds_cache_from_disk
 from backend.api.routes.positions_helpers import _is_broker_outage
 from backend.api.schemas import FundsResponse, FundsRow
 from backend.brokers import broker_apis
@@ -225,11 +226,14 @@ def _fetch() -> FundsResponse:
         for r in df_all.to_dicts()
     ]
     stale_accts = sorted(k for k, v in stale_map.items() if v)
-    return FundsResponse(
+    resp = FundsResponse(
         rows=rows,
         refreshed_at=timestamp_display(),
         stale_accounts=stale_accts,
     )
+    # Survive a process restart on a closed day (see helpers/funds_persist.py).
+    persist_funds(resp)
+    return resp
 
 
 def _empty_funds_response() -> FundsResponse:
@@ -487,6 +491,8 @@ class FundsController(Controller):
                     if await funds_same_trading_session_as_now():
                         return await get_or_fetch("funds", _fetch, ttl_seconds=_TTL)
                     stale = peek_stale("funds")
+                    if stale is None:
+                        stale = prime_funds_cache_from_disk()
                     if stale is not None:
                         return stale
                     return _empty_funds_response()
