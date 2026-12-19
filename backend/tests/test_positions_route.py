@@ -380,6 +380,8 @@ class TestFetchForceRefreshThreading:
              patch("backend.api.routes.positions.invalidate"), \
              patch("backend.brokers.broker_apis._raw_cache_invalidate"), \
              patch("backend.brokers.broker_apis._use_conn_service", return_value=False), \
+             patch("backend.api.helpers.snapshot_gate.fresh_live_call_allowed",
+                   AsyncMock(return_value=True)), \
              patch("backend.brokers.broker_apis.dhan_next_poll_clear"):
             mock_fetch.return_value = [pd.DataFrame()]
             request = MagicMock()
@@ -529,7 +531,9 @@ class TestStackedPositionCacheCollapse:
         assert calls["n"] == 1
 
         # Explicit ?fresh=1 must bypass BOTH layers regardless.
-        with patch("backend.api.routes.positions._any_segment_open", return_value=True):
+        with patch("backend.api.routes.positions._any_segment_open", return_value=True), \
+             patch("backend.api.helpers.snapshot_gate.fresh_live_call_allowed",
+                   AsyncMock(return_value=True)):
             await _resolve_positions_source(request, fresh=True, skip_ltp=False)
         assert calls["n"] == 2, (
             "force_refresh=True (?fresh=1 / post-fill path) must still "

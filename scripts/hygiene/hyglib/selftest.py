@@ -42,22 +42,26 @@ def run_selftest():
         return {"stage": name, "status": "ok", "duration": 0, "counts": {}, "findings_new": 0}
 
     # 02:30 IST = 21:00 UTC previous day
-    t = dt.datetime(2026, 12, 18, 21, 0, tzinfo=UTC)
+    # Relative to the REAL clock (always in the future): the orchestrator's wall cap
+    # compares against time.time(), so a hard-coded past date started skipping every
+    # stage once the real clock moved >6h beyond it.
+    t = dt.datetime.now(UTC).replace(hour=21, minute=0, second=0, microsecond=0) + dt.timedelta(days=1)
+    day = (t + dt.timedelta(hours=5, minutes=30)).date().isoformat()
     kw = dict(stage_runner=runner, notify=lambda *a: alerts.append(a), loadavg=0.1, cores=4, index_lock=False,
               out=lambda *_: None, sweep_dirs=[])
-    r0 = core.due(cfg, hyg, dt.datetime(2026, 12, 18, 19, 0, tzinfo=UTC))
+    r0 = core.due(cfg, hyg, t - dt.timedelta(hours=2))
     ok("due: before 01:30 IST -> skip", r0[0] == "skip", r0[1])
     try:
         orchestrator.run_pipeline(repo, cfg, hyg, now=t, **kw)
     except RuntimeError:
         pass
-    st = core.read_json(core.state_path(hyg, "2026-12-19"))
+    st = core.read_json(core.state_path(hyg, day))
     ok("crash leaves resumable state", st and st["status"] == "running" and "preflight" in st["stages"])
     ok("resume decision", core.due(cfg, hyg, t)[0] == "resume")
     calls.clear()
     r = orchestrator.run_pipeline(repo, cfg, hyg, now=t, **kw)
     ok("resume skips finished stage", "preflight" not in calls and "scan" in calls, str(calls))
-    ok("run completes + marker written", r.get("status") == "ok" and core.marker_path(hyg, "2026-12-19").exists())
+    ok("run completes + marker written", r.get("status") == "ok" and core.marker_path(hyg, day).exists())
     calls.clear()
     r = orchestrator.run_pipeline(repo, cfg, hyg, now=t, **kw)
     ok("second run same day is a no-op", not r["ran"] and not calls)
@@ -69,7 +73,7 @@ def run_selftest():
     rc, _, _, n = core.run_cmd(["false"], 5, retries=2, backoffs=(0, 0), sleep=lambda s: None)
     ok("retry: 2 retries then give up", rc != 0 and n == 3, f"attempts={n}")
     old = hyg / "2020-01-01"; old.mkdir(parents=True)
-    core.prune_dirs(hyg, 30, "2026-12-19")
+    core.prune_dirs(hyg, 30, day)
     ok("retention prunes old date dirs", not old.exists())
     ok("deadman silent right after success", core.deadman(cfg, hyg, time.time(), None) is None)
     import shutil
