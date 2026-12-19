@@ -146,6 +146,9 @@ _GUARDED_MODULE_STATE = [
     ("backend.api.algo.agent_engine", "_V2_LATCH"),
     ("backend.api.algo.agent_engine", "_V2_LAST_RESET_DATE"),
     ("backend.api.algo.alert_routing", "_WARNED_COMBOS"),
+    # last Gemini failure class: a leaked "quota_exhausted" makes the next
+    # daily-content cycle think today's quota is already spent (1 attempt, no retry)
+    ("backend.shared.helpers.genai_api", "_LAST_FAILURE"),
     # nav account -> broker-id cross-reference, connections module overrides
     ("backend.api.algo.nav", "_DB_BROKER_IDS"),
     ("backend.brokers.connections", "_GROWW_PATCHED"),

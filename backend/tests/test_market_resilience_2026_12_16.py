@@ -608,7 +608,7 @@ class TestCycleGating:
         digest.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_failed_digest_leaves_market_not_done(self, store):
+    async def test_failed_digest_leaves_market_not_done(self, store):  # store: quota marker stays in-memory
         giveup = AsyncMock()
         with ExitStack() as es:
             async def _perform():

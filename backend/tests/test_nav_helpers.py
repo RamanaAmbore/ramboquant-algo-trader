@@ -9,7 +9,8 @@ UX: compute_firm_nav returns dict with nav, equity, cash keys.
 from pathlib import Path
 import inspect
 
-_SRC = Path("backend/api/algo/nav.py").read_text()
+# Anchored to this file, not the cwd: the suite runs from the repo root and from backend/.
+_SRC = (Path(__file__).resolve().parents[1] / "api" / "algo" / "nav.py").read_text()
 
 
 def test_compute_firm_nav_exists_and_is_async():
