@@ -1,0 +1,134 @@
+# Nightly e2e full-suite log
+
+Appended by scripts/nightly_e2e_runner.sh (one entry per IST night).
+
+## 2026-12-19 — commit e955144d84
+
+- passed 8164 / failed 423 / skipped 613 / flaky 0
+- failed delta: n/a (first run)
+- queue size after full run: 122; final queue size after fix phase: 122
+- failing specs:
+  - `e2e/activity-panel.spec.ts` (night 1) — Error: .log-tab-row inside activity card
+  - `e2e/activity_card_b50c2524_verify.spec.js` (night 1) — Error: Agents tab rendered
+  - `e2e/activity_log_modal_canary.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/addtopulse_symbol_search_input.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/agent_cli_dropdown.spec.js` (night 1) — Error: expect(received).toBeGreaterThan(expected)
+  - `e2e/agent_cli_editor_sprint_h.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/agent_dry_run_verify.spec.js` (night 1) — Error: dry-run should return 200 — got 403: Capability 'manage_own_agents' required
+  - `e2e/agent_phase22_tags_blackouts_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/agent_phase22_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/agent_phase23_exchange_gate_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/agent_phase_19_21_consolidation_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/agent_workspace_tabs.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/aggrid_header_font_consistency.spec.js` (night 1) — Error: dashboard: ag-Grid header font-size 10.4px ≠ canonical 9.6px (0.6rem × 16px base)
+  - `e2e/algo_navbar_grouping.spec.js` (night 1) — Error: inline button "Console" should be a direct nav child
+  - `e2e/alignment_overflow_audit.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/backtest_form.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/broker-health-nav.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/broker_breaker_optin.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/broker_priority_chip.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/card-header-scroll.spec.js` (night 1) — Error: expect(received).toContain(expected) // indexOf
+  - `e2e/chain_hedge_draft_mutual_exclusivity.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/chain_mcx_nco_exchange_priority.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/chain_spread_blink_warning.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/chart-range-and-indicators.spec.ts` (night 1) — Error: expect(received).toMatch(expected)
+  - `e2e/chart_axis_visibility.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/charts_consolidation.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/closed_position_row_values.spec.js` (night 1) — Error: pnl_pct rendered blank
+  - `e2e/conn_tab_diag.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/dashboard_buckets_visual.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/dashboard_dedupe_check.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/dashboard_fs_polish.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/dashboard_restructure.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/demo_mode.spec.js` (night 1) — Error: expect(received).toContain(expected) // indexOf
+  - `e2e/derivatives_greeks_ev_guard_zero_dash.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/derivatives_greeks_risk_vertical_centering.spec.js` (night 1) — TimeoutError: page.waitForSelector: Timeout 20000ms exceeded.
+  - `e2e/derivatives_iter1_verify.spec.js` (night 1) — Test timeout of 120000ms exceeded.
+  - `e2e/derivatives_iter2_probe.spec.js` (night 1) — Error: expect(received).toBe(expected) // Object.is equality
+  - `e2e/derivatives_lots_smoke.spec.js` (night 1) — Error: instruments list is empty
+  - `e2e/derivatives_payoff_freeze_cache_clear.spec.js` (night 1) — Error: Timeout 20000ms exceeded while waiting on the predicate
+  - `e2e/derivatives_proxy_hedge_spot_basis.spec.js` (night 1) — Error: PROXY chip text "PROXY β1.00" did not contain a ×-multiplier
+  - `e2e/detailed_check.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/dev_perf_verification.spec.js` (night 1) — Error: expect(received).toBe(expected) // Object.is equality
+  - `e2e/fs_btn_pinned.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/funds_available_cash.spec.js` (night 1) — Error: page.evaluate: SecurityError: Failed to read the 'sessionStorage' property from 'Window': Access is denied for this document.
+  - `e2e/impersonation.spec.js` (night 1) — Error: page.evaluate: SecurityError: Failed to read the 'sessionStorage' property from 'Window': Access is denied for this document.
+  - `e2e/losers_sign_correctness.spec.js` (night 1) — Error: Winners must include a 50.00% row (top winner from mock)
+  - `e2e/modal-market-pulse-option-picker.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/movers_tab_coverage.spec.js` (night 1) — Error: expect(locator).toHaveCount(expected) failed
+  - `e2e/no_snap_chip_regression.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/order-modify-cancel.spec.ts` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/order_entry_tabs.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/order_modal_defaults_reflected.spec.js` (night 1) — Error: expect(received).toBeTruthy()
+  - `e2e/order_modal_depth_populated.spec.js` (night 1) — Error: expect(received).toBeTruthy()
+  - `e2e/order_modal_margin_cash_chip.spec.js` (night 1) — Error: expect(received).toMatch(expected)
+  - `e2e/order_modal_screenshot.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/order_modal_symbol_resolved_to_future.spec.js` (night 1) — Error: login failed
+  - `e2e/order_ticket_chase_bracket_draft_tooltips.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/order_ticket_double_click_no_duplicate.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/order_ticket_margin_preview_naked.spec.js` (night 1) — TimeoutError: page.waitForResponse: Timeout 15000ms exceeded while waiting for event "response"
+  - `e2e/order_ticket_market_badge_and_error_toast.spec.js` (night 1) — Error: expect(locator).toHaveText(expected) failed
+  - `e2e/order_ticket_row_height_and_palette.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/order_ticket_submit_timeout_pending.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/orders_chart_modal.spec.js` (night 1) — Error: login failed
+  - `e2e/orders_options.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/orders_pulse.spec.js` (night 1) — Error: expect(received).toBeGreaterThan(expected)
+  - `e2e/paper_exercise_phase1_2.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/payoff_chart_day_pnl_gold_pill.spec.js` (night 1) — Error: expect(locator).not.toHaveText(expected) failed
+  - `e2e/payoff_chart_exp_pnl_pill_marks_and_legend.spec.js` (night 1) — Error: expect(locator).not.toHaveText(expected) failed
+  - `e2e/per_card_account_check.spec.js` (night 1) — TimeoutError: page.waitForURL: Timeout 15000ms exceeded.
+  - `e2e/per_leg_account_dropdown.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/perf_capture.spec.js` (night 1) — Error: page.evaluate: SecurityError: Failed to read the 'sessionStorage' property from 'Window': Access is denied for this document.
+  - `e2e/perf_visual_recheck.spec.js` (night 1) — TimeoutError: page.waitForURL: Timeout 20000ms exceeded.
+  - `e2e/phase2-smoke.spec.js` (night 1) — Error: expect(received).toBe(expected) // Object.is equality
+  - `e2e/public_nav_button_fontsize.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/pulse_926ad651_grid_regression.spec.js` (night 1) — TimeoutError: page.waitForSelector: Timeout 30000ms exceeded.
+  - `e2e/pulse_account_isolation.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/pulse_account_seed_check.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/pulse_acct_options.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/pulse_all_fields_live.spec.js` (night 1) — Error: instruments cache has rows
+  - `e2e/pulse_chrome_row.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/pulse_close_snapshot.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/pulse_column_order.spec.js` (night 1) — Error: Unique /api path count 32 should be ≤30
+  - `e2e/pulse_crudeoil_position_visible.spec.js` (night 1) — Error: Outer WHERE must NOT contain "db.ltp IS NOT NULL" — that predicate drops MCX positions with ltp=NULL captured at the 15:35 IST NSE-close snapshot. The ltp IS NOT NULL constraint belongs only in the CTE batch anchor, not here.
+  - `e2e/pulse_debug_dump.spec.js` (night 1) — Error: login failed
+  - `e2e/pulse_default_seed_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/pulse_dhan_accounts.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/pulse_diag_now.spec.js` (night 1) — Error: login failed
+  - `e2e/pulse_f6347b4e_verify.spec.js` (night 1) — Error: Winners: missing tab "Underlying"
+  - `e2e/pulse_filter_toggle_diag.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/pulse_filter_visual_check.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/pulse_full_workflow.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/pulse_mobile_fullwidth.spec.js` (night 1) — Error: page.evaluate: SecurityError: Failed to read the 'sessionStorage' property from 'Window': Access is denied for this document.
+  - `e2e/pulse_search_popup.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/pulse_show_filter_verify.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/pulse_underlying_anchor_sort.spec.js` (night 1) — Error: No same-month GOLD CE/PE pair found in live instruments — cannot build fixture
+  - `e2e/pulse_unified_add_verify.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/pulse_winners_losers_verify.spec.js` (night 1) — Error: expect(locator).toHaveCount(expected) failed
+  - `e2e/recent_fixes_verify.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+  - `e2e/refresh_and_nav_changes.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/research_economic_snapshot_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_genai_helpers_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_page_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_phase12_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_phase13_18_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_phase15_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_phase16_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_phase4_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_phase5_verify.spec.js` (night 1) — Error: paper cancel mint: 403
+  - `e2e/research_phase67_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_phase8_verify.spec.js` (night 1) — Error: expect(received).toBe(expected) // Object.is equality
+  - `e2e/research_phase91011_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_place_order_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/research_promote_verify.spec.js` (night 1) — Error: login failed against https://dev.ramboq.com
+  - `e2e/settings_page_access.spec.js` (night 1) — Error: anonymous request must be rejected (401)
+  - `e2e/signin_flow.spec.js` (night 1) — Test timeout of 240000ms exceeded.
+  - `e2e/sim_replay_force_takeover_conflict.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/sparkline_freshness.spec.js` (night 1) — Error: [sparkline dash regression] 2 cell(s) show "—" even though backend returned data: RELIANCE26DECFUT, RELIANCE. The positionsStore.load() + tick() guard in onMount may not be working.
+  - `e2e/swr_derivatives_strategy_spot_reload_survival.spec.js` (night 1) — Error: expect(received).not.toBeNull()
+  - `e2e/tab_text_consistency.spec.js` (night 1) — TimeoutError: page.waitForSelector: Timeout 45000ms exceeded.
+  - `e2e/tv_remote_scroll.spec.js` (night 1) — Error: expect(received).toBeGreaterThan(expected)
+  - `e2e/wl_grid_check.spec.js` (night 1) — Error: expect(locator).toBeVisible() failed
+  - `e2e/wl_row_count_check.spec.js` (night 1) — Test timeout of 90000ms exceeded.
+- **final queue size at 2026-12-19 end of fix phase: 117** — rounds used: 1
+
