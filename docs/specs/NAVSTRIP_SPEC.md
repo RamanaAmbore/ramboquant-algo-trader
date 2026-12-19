@@ -103,7 +103,7 @@ Formula: four slots displaying position profit from four perspectives.
 | Slot | Value | Scope | Formula |
 |---|---|---|---|
 | 1 | Market P&L (actual) | All positions (NSE/BSE/NFO/MCX/CDS) | `positionsDerivedStore.total.day_pnl` (5s cadence) |
-| 2 | Model P&L | F&O positions only | `portfolioAggregates.modelDayPnl` (see below) |
+| 2 | Model P&L | All positions (F&O legs repriced; equity at actual Day P&L) | `portfolioAggregates.modelDayPnl` (see below) |
 | 3 | Lifetime P&L | All positions (NSE/BSE/NFO/MCX/CDS) | `Σ p.pnl` + live-tick delta |
 | 4 | F&O expiry profit | Derivatives only (NFO/MCX/CDS/BFO) | `positionsDerivedStore.total.exp_pnl` (5s cadence) |
 
@@ -150,9 +150,10 @@ sign-coloured (`ps-pos` / `ps-neg` / `ps-flat`) like the other P slots.
 - **Strict reader.** `modelDayPnlStrict(r)` returns the row's own `model_day_pnl` or `null`, with
   no fallback. Surfaces that must keep model distinct from actual Day P&L (the payoff overlay,
   Pulse Model P&L column) use it, so they never show Model P&L equal to Day P&L by accident.
-- **Null, never 0.** A row that makes no contribution at all (a non-F&O row with no resolved model
-  value) is excluded. The aggregate returns `null` only when zero rows made a contribution (for
-  example a pure-equity book). A flat `0` would falsely read as a confirmed flat model book.
+- **Null, never 0.** A row that makes no contribution at all (no symbol, a flat F&O row with no
+  model value, or a `baseline_stale` row) is excluded. The aggregate returns `null` only when zero
+  rows made a contribution (for example an empty book). A flat `0` would falsely read as a
+  confirmed flat model book.
 - **NavBreakdown parity.** The P-pill breakdown popup's per-account/TOTAL "Model P&L" figures
   read each row through the identical `modelDayPnlContribution()` helper (not the raw
   `model_day_pnl` field), so the popup can never silently diverge from the pill's own
@@ -907,9 +908,10 @@ horizontally on narrow screens.
 
 ### No positions or holdings
 
-- P pill shows `0.0 / —  / 0.0 / 0.0` (slot 2 Model P&L is `—` only when no F&O leg makes a
-  contribution at all — an equity-only or empty book. An open F&O leg with no resolved
-  `model_day_pnl` contributes its actual Day P&L with the `*` gap marker; see §1 slot 2)
+- P pill shows `0.0 / —  / 0.0 / 0.0` (slot 2 Model P&L is `—` only when no row makes a
+  contribution at all, i.e. an empty book. An equity-only book shows its actual Day P&L as Model
+  P&L. An open F&O leg with no resolved `model_day_pnl` contributes its actual Day P&L with the `*`
+  gap marker; see §1 slot 2)
 - H pill shows `0.0 / 0.0 / 0.0`
 - M pill reflects margin capacity (typically all available); slot 3 shows broker cash only
 

@@ -870,9 +870,10 @@ handlers on session-boundary crossings.
 2. Rows with `handlers_failed > 0` indicate a handler raised — check `.log/api_log_file` for the matching `market_lifecycle: handler ... raised` line.
 3. The dispatcher swallows handler exceptions so a single failure does NOT block other handlers in the chain.
 
-**Off-hours funds** — there is no scheduled off-hours funds broker call. (The former
-`_task_funds_offhours` task was removed on 2026-12-17; it was a no-op since 2026-10-28.) While every
-segment is closed, funds are served from the retained cache entry. A fund transfer made after hours
+**Off-hours funds** — there is no scheduled off-hours funds broker call. (A former off-hours
+funds task was removed on 2026-12-17; it had been a no-op since 2026-10-28.) While every
+segment is closed, funds are served from the retained cache entry, which is also written to
+`.log/ramboq_funds_last_good.json` so it survives a restart. A fund transfer made after hours
 (e.g. NEFT) shows once a funds read calls the broker again, which happens when a segment reopens
 or while still in the same trading session as the last close (for example Friday evening).
 
@@ -1264,6 +1265,13 @@ Funds are fetched live only when a segment is open, or when the market is closed
 | `?fresh=1` on `/api/funds` on a weekend/holiday | Treated as a normal gated read; no live call, cache not invalidated |
 
 Why: a live weekend call returns weekend-reset margins, which NAV would pair with Friday's frozen positions snapshot and show a false move. Code: `funds_same_trading_session_as_now()` and `fresh_live_call_allowed()` in `backend/api/helpers/snapshot_gate.py`. Known gap: the pre-open hour of a real trading day (about 08:00 IST until the segment opens) counts as the same session, so a live call can still occur there. Test: `backend/tests/test_funds_weekend_session_gate_2026_12_15.py`.
+
+**Last good funds survive a restart (2026-12-19).** Each complete funds response is written to
+`.log/ramboq_funds_last_good.json` (atomic write, mode 0600; partial or `stale` responses are not
+written). On a closed-day boot the funds cache is primed from that file, so a deploy restart no
+longer zeroes the NAV cash leg. A missing or corrupt file is treated as "no value". Code:
+[`funds_persist.py`](../../backend/api/helpers/funds_persist.py). Override the directory with
+`RAMBOQ_STATE_DIR`.
 
 ### Order size limits + close-position intent
 
