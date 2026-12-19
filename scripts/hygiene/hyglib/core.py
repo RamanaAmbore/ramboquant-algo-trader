@@ -132,7 +132,8 @@ def due(cfg, hyg_dir, now=None, force=False):
     if st.get("abandoned"):
         return "skip", "abandoned today (cap/attempts exhausted)"
     cap = cfg["schedule"]["wall_cap_hours"] * 3600
-    if time.time() - st.get("first_start_epoch", time.time()) > cap:
+    ref = n.timestamp()  # same clock as `now` (injected in tests, real time in prod)
+    if ref - st.get("first_start_epoch", ref) > cap:
         return "skip", "wall cap exceeded since first start"
     if st.get("attempts", 0) >= cfg["schedule"]["max_attempts"]:
         return "skip", "max attempts reached"

@@ -137,7 +137,7 @@ def run_pipeline(root, cfg, hyg_dir, *, now=None, force=False, only_stage=None, 
                                                             "counts": {}, "findings_new": 0})
             continue
         ok, dwhy = core.ready_to_run(cfg, name, state)
-        remaining = cap_end - time.time()
+        remaining = cap_end - (now_epoch if now is not None else time.time())  # same clock as the cap start
         if name != "publish" and remaining <= 0:
             state = core.record_stage(hyg_dir, date, name, {"stage": name, "status": "skipped", "reason": "wall cap",
                                                             "duration": 0, "counts": {}, "findings_new": 0})
