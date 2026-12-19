@@ -30,7 +30,7 @@ _DB_PY = pathlib.Path(__file__).parent.parent / "api" / "database.py"
 _MODELS_PY = pathlib.Path(__file__).parent.parent / "api" / "models.py"
 
 _db_src = _DB_PY.read_text()
-_models_src = _MODELS_PY.read_text()
+_models_src = "".join(_MODELS_PY.with_name(n).read_text() for n in ("models.py", "models_algo.py", "models_ops.py", "models_sys.py"))
 
 
 # ── SSOT: new indexes declared in both database.py and models.py ─────────────

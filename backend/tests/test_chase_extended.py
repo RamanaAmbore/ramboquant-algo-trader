@@ -8,7 +8,7 @@ UX: countdown timestamps allow UI to display re-quoting delay.
 """
 from pathlib import Path
 
-_SRC = Path("backend/api/algo/chase.py").read_text()
+_SRC = "".join(Path(f"backend/api/algo/{n}.py").read_text() for n in ("chase", "chase_terminal", "chase_state", "chase_broker", "chase_poll", "chase_errors", "chase_cancel"))
 
 
 def test_chase_uses_cancel_and_place_not_modify():

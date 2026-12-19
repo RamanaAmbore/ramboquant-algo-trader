@@ -221,9 +221,8 @@ async def test_model_registered_in_init_db():
 @pytest.mark.asyncio
 async def test_audit_table_has_indexes():
     """ix_lifecycle_fired_at index declared on MarketLifecycleEvent."""
-    src = (
-        Path(__file__).parent.parent / "api" / "models.py"
-    ).read_text(encoding="utf-8")
+    _api = Path(__file__).parent.parent / "api"
+    src = "".join((_api / n).read_text(encoding="utf-8") for n in ("models.py", "models_algo.py", "models_ops.py", "models_sys.py"))
     assert "ix_lifecycle_fired_at" in src
     assert "ix_lifecycle_exch_type_fired" in src
 
