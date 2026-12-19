@@ -249,7 +249,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // No second, independently-computed ₹ figure — the % label wraps
     // the SAME curveAtSpot.expiry_value this pill (and the Exp P&L
     // stat row, and the expiry dart) already read.
-    expect(block).toMatch(/\{@const expLabel = fmtExpPnlPillLabel\(curveAtSpot\.expiry_value, expPnlPct\)\}/);
+    expect(block).toMatch(/\{@const expLabel = fmtExpPnlPillLabel\(curveAtSpot\.expiry_value, expMarketV, curveAtSpot\.today_value\)\}/);
     // Sign is derived from the SAME value — no second comparison.
     expect(block).toMatch(/\{@const expIsLoss = curveAtSpot\.expiry_value < 0\}/);
     // Same navy-mask technique as the top spot pill (2026-11-28: now
@@ -370,15 +370,15 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // carries a "(±X.XX%)" suffix the stat row doesn't have. A bare
     // equality check would therefore always fail post-fix; this is a
     // startsWith check on the cleaned ₹ prefix instead.
-    const matchFound = pillTexts.some((t) => cleaned(expText) !== '' && cleaned(t).startsWith(cleaned(expText)));
-    expect(matchFound, `expected a chart <text> starting with the Exp P&L stat row's own text (${expText}); saw: ${JSON.stringify(pillTexts)}`).toBe(true);
-
-    // The matched pill text must ALSO carry a real "(±X.XX%)" suffix —
-    // the whole point of this fix. A row that happened to startsWith
-    // but carried no % at all would otherwise pass the assertion above
-    // for the wrong reason (e.g. matching a stale, %-less pill).
-    const matchedText = pillTexts.find((t) => cleaned(expText) !== '' && cleaned(t).startsWith(cleaned(expText)));
-    expect(matchedText, 'matched pill text must carry a (+/-X.XX%) suffix').toMatch(/\([+-]\d+\.\d{2}%\)/);
+    // 2026-12-19 (operator): the pill reads "Market P&L / Model P&L / Exp P&L" —
+    // the Exp ₹ figure is the LAST slash-separated segment and still equals the
+    // stat row's own text (C1 invariant); the % companion is gone.
+    const _segs = (t) => t.split('/').map((x) => x.replace(/[₹,\s]/g, ''));
+    const matchedText = pillTexts.find((t) => {
+      const sg = _segs(t);
+      return cleaned(expText) !== '' && sg.length === 3 && sg[2] === cleaned(expText);
+    });
+    expect(matchedText, `expected a 3-part "Market / Model / Exp" chart <text> ending with the Exp P&L stat row's own text (${expText}); saw: ${JSON.stringify(pillTexts)}`).toBeTruthy();
 
     // 2026-11-28: the bottom Exp P&L pill moved from a 2-rect wash
     // (mask + pill) to the spot pill's own 3-rect construction (mask +
@@ -980,9 +980,9 @@ test.describe('Payoff chart — Model P&L double-count regression (2026-12-04 fi
     // carries extra trailing content from its nested InfoHint. Filtering
     // out any row whose text also contains "Day Model P&L" is robust to
     // both.
-    // Row renamed "Model P&L" -> "Adj P&L" (2026-12-15) to stop colliding
-    // with NavStrip/Pulse's day "Model P&L"; same value (today_value).
-    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Adj P&L' }) });
+    // Row label is "Model P&L" again (operator 2026-12-19; briefly "Adj P&L");
+    // same value (today_value). The day row is "Day Mdl P&L".
+    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Model P&L' }) });
     await expect(modelRow).toBeVisible({ timeout: 10_000 });
     const modelText = await modelRow.locator('.ps-v').textContent();
 
