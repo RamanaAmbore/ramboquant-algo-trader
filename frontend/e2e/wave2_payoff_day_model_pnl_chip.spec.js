@@ -40,6 +40,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { dayFigures } from './fixtures/payoffPills.js';
 
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const PAYOFF_PATH = path.resolve(DIR, '../src/lib/OptionsPayoff.svelte');
@@ -137,19 +138,23 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
   test('SOURCE: OptionsPayoff.svelte renders a "Day Model P&L" row immediately after "Day P&L", distinct from the pre-existing "Model P&L" stat row', () => {
     const src = readFileSync(PAYOFF_PATH, 'utf8');
 
-    const dayPnlIdx = src.indexOf("{#if dayPnl != null}");
-    expect(dayPnlIdx, '"Day P&L" row block not found').toBeGreaterThan(-1);
-    const dayModelIdx = src.indexOf('{#if modelDayPnl != null}', dayPnlIdx);
-    expect(dayModelIdx, '"Day Model P&L" row block not found').toBeGreaterThan(-1);
-    // The new row must sit between the Day P&L block and the Mark P&L /
-    // Model P&L stat-row block further down — never swapped, never
-    // merged into the bottom legend.
-    const markPnlIdx = src.indexOf("Mark P&amp;L", dayModelIdx);
-    expect(markPnlIdx, 'pre-existing "Mark P&L" stat row not found after the new row').toBeGreaterThan(dayModelIdx);
+    // 2026-12-20: the Day / Day Mdl rows are now the pan-fallback pair (shown only
+    // when the Day pill is hidden by the view window); the in-view figures live in
+    // the Day pill's click popup. Same ordering + single-sourcing contract.
+    const dayPnlIdx = src.indexOf("{#if dayPnl != null && _dayPillHidden}");
+    expect(dayPnlIdx, '"Day P&L" fallback row block not found').toBeGreaterThan(-1);
+    const dayModelIdx = src.indexOf('{#if modelDayPnl != null && _dayPillHidden}', dayPnlIdx);
+    expect(dayModelIdx, '"Day Model P&L" fallback row block not found').toBeGreaterThan(-1);
+    // The row must sit between the Day P&L block and the combined
+    // "Market / Model / Exp P&L" fallback row further down — never swapped.
+    const markPnlIdx = src.indexOf("Market / Model / Exp P&amp;L", dayModelIdx);
+    expect(markPnlIdx, 'combined "Market / Model / Exp P&L" fallback row not found after the new row').toBeGreaterThan(dayModelIdx);
 
     const block = src.slice(dayModelIdx, markPnlIdx);
     expect(block, 'the new row must use the "Day Mdl P&L" label text').toContain('Day Mdl P&amp;L');
     expect(block, 'must be fed by the modelDayPnl prop, never a fresh local re-derivation').toMatch(/\{fmtMoney\(modelDayPnl\)\}/);
+    // The pill popup reads the same prop, formatted by the pill's own signer.
+    expect(src).toContain("popRow('Day Model P&L', fmtSignedMoney(modelDayPnl)");
 
     // Must not collide textually with the existing bottom legend chips
     // (Today / Day / Exp P&L / Breakeven / Spot per the 2026-12-06 CLAUDE.md
@@ -171,48 +176,43 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     test.setTimeout(60_000);
     const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 600, spot: 20000, openPnl: OPEN_PNL, modelDayPnl: 77 });
 
-    // Plain substring match is safe here (unlike the "Model P&L" case
-    // elsewhere) — "Day Mdl P&L" does NOT contain "Day P&L" as a
-    // contiguous substring (the word "Mdl" breaks it up).
-    const dayRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day P&L' }) });
-    const dayModelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day Mdl P&L' }) });
-    await expect(dayRow).toBeVisible({ timeout: 15_000 });
-    await expect(dayModelRow).toBeVisible({ timeout: 15_000 });
+    // 2026-12-20: both figures are read from the Day pill's click popup (the stat rows
+    // are now only the pan fallback). Order: Market Day P&L, then Day Model P&L.
+    await page.locator('[data-testid="payoff-day-pill-hit"]').click();
+    const pop = page.locator('[role="tooltip"]').filter({ has: page.locator('[data-testid="pp-day-market"]') });
+    await expect(pop).toBeVisible({ timeout: 15_000 });
+    const keys = (await pop.locator('.pp-k').allTextContents()).map((t) => t.trim());
+    expect(keys, 'Day popup must list Market Day P&L then Day Model P&L').toEqual(['Market Day P&L', 'Day Model P&L']);
+    await page.keyboard.press('Escape');
 
-    // Order: Day Mdl P&L's .ps-k must appear in the DOM AFTER Day P&L's.
-    const rowKeys = await overlay.locator('.ps-row .ps-k').allTextContents();
-    const dayIdx = rowKeys.findIndex((t) => /^Day P&L/.test(t.trim()));
-    const dayModelIdxDom = rowKeys.findIndex((t) => /^Day Mdl P&L/.test(t.trim()));
-    expect(dayIdx, '"Day P&L" row must be present').toBeGreaterThan(-1);
-    expect(dayModelIdxDom, '"Day Mdl P&L" row must be present').toBeGreaterThan(-1);
-    expect(dayModelIdxDom, 'Day Mdl P&L must render immediately after Day P&L').toBe(dayIdx + 1);
-
-    const dayModelText = (await dayModelRow.locator('.ps-v').textContent() ?? '').trim();
-    expect(dayModelText, `Day Mdl P&L must show a real money value, got "${dayModelText}"`).toMatch(/[\d₹]/);
+    const { market: dayText, model: dayModelText } = await dayFigures(page);
+    expect(dayModelText, `Day Model P&L must show a real money value, got "${dayModelText}"`).toMatch(/[\d₹]/);
     expect(dayModelText).not.toBe('—');
     // Distinct from Day P&L: the real model value (77), never a copy of the actual Day P&L.
-    const dayText = (await dayRow.locator('.ps-v').textContent() ?? '').trim();
     expect(dayModelText).toMatch(/77/);
     expect(dayModelText).not.toBe(dayText);
   });
 
   test('LIVE: a leg with no backend model_day_pnl hides "Day Mdl P&L" (no fallback to actual Day P&L)', async ({ page }) => {
     test.setTimeout(60_000);
-    const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 600, spot: 20000, openPnl: OPEN_PNL });
-    await expect(overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day P&L' }) })).toBeVisible({ timeout: 15_000 });
-    await expect(overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Day Mdl P&L' }) })).toHaveCount(0);
+    await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 600, spot: 20000, openPnl: OPEN_PNL });
+    const { market, model } = await dayFigures(page);
+    expect(market, 'Day P&L figure must still show').toBeTruthy();
+    expect(model, 'no model value -> no Day Model P&L row (no fallback to actual Day P&L)').toBeNull();
+    await expect(page.locator('[data-testid="pp-day-model"]')).toHaveCount(0);
   });
 
   test('SOURCE: lifetime today-curve row is labelled "Model P&L" (operator 2026-12-19, was "Adj P&L") with matching tooltip; the day row stays "Day Mdl P&L"', () => {
     const src = readFileSync(PAYOFF_PATH, 'utf8');
-    expect(src).toMatch(/_psHintOpen\.adj = !_psHintOpen\.adj\)\}>Model P&amp;L/);
-    expect(src).toContain('panel title="Model P&amp;L"');
+    // 2026-12-20: the lifetime rows moved into the Exp pill popup: Market P&L
+    // (pre-adjustment = today_value - realizedPnl), Model P&L (today_value), Exp P&L.
+    expect(src).toContain("popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value)");
+    expect(src).toContain("popRow('Market P&L', fmtPillPart(_expMarketV)");
+    expect(src).toMatch(/curveAtSpot\.today_value - realizedPnl/);
     expect(src).not.toContain('>Adj P&amp;L');
     expect(src).toContain("NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L");
     expect(src).not.toContain("NavStrip's Day Model P&amp;L pill");
-    // Mark P&L offset: shown pre-adjustment (today_value - realizedPnl); Adj row only when realizedPnl !== 0
-    expect(src).toMatch(/\(curveAtSpot\?\.today_value \?\? 0\) - realizedPnl/);
-    expect(src).toMatch(/\{#if realizedPnl !== 0\}/);
+    expect(src).toMatch(/realizedPnl !== 0/);
   });
 });
 

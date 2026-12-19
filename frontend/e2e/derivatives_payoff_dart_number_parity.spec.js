@@ -68,6 +68,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { expFigures, dayFigures } from './fixtures/payoffPills.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -96,11 +97,13 @@ test('SSOT: _chartExpPnlAtSpot and legsExpPnlAtSpot are fully removed, not just 
 
   // The printed Exp P&L number must read curveAtSpot.expiry_value directly
   // — the exact expression the dart's own y-position uses.
-  const expPnlReadoutMatch = opSrc.match(/Exp P&amp;L[\s\S]{0,400}fmtMoney\(([^)]*)\)/);
-  expect(expPnlReadoutMatch, 'Could not locate the Exp P&L readout\'s fmtMoney(...) call').not.toBeNull();
+  // 2026-12-20: the readout is now the Exp row of the Exp pill's click popup
+  // (and the combined fallback row) — same single-sourced curve value.
+  const expPnlReadoutMatch = opSrc.match(/popRow\('Exp P&L', fmtPillPart\(([^)]*)\)/);
+  expect(expPnlReadoutMatch, 'Could not locate the Exp P&L popup readout\'s fmtPillPart(...) call').not.toBeNull();
   expect(
-    expPnlReadoutMatch[1].trim(),
-    'Exp P&L readout must render fmtMoney(curveAtSpot.expiry_value) — the same value the dart is drawn at'
+    expPnlReadoutMatch[1].trim().replace('?.', '.'),
+    'Exp P&L readout must render curveAtSpot.expiry_value — the same value the dart is drawn at'
   ).toBe('curveAtSpot.expiry_value');
 
   const dartLines = opSrc.match(/cy=\{yOf\(curveAtSpot\.expiry_value\)\}/g) || [];
@@ -268,9 +271,6 @@ async function mockCommonEndpoints(page, { positionsRows, instrumentItems, strat
 async function readExpPnl(page) {
   const overlay = page.locator('.payoff-stats');
   await expect(overlay).toBeVisible({ timeout: 20_000 });
-  const expRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Exp P&L' }) }).first();
-  await expect(expRow).toBeVisible({ timeout: 15_000 });
-  const valEl = expRow.locator('.ps-v');
   // Give the strategy-analytics round trip + reactive chain a moment —
   // same cadence derivatives_leg_coherence.spec.js budgets. A bare
   // non-empty check isn't enough: the client-side stub curve renders a
@@ -279,7 +279,8 @@ async function readExpPnl(page) {
   // the stub) is active before reading the value.
   const legsChip = page.locator('.payoff-stats').locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
   await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
-  const text = (await valEl.textContent()) || '';
+  // 2026-12-20: the Exp P&L figure is read through the Exp pill's popup.
+  const text = (await expFigures(page)).exp || '';
   const cleaned = text.replace(/[₹,\s]/g, '');
   const n = parseFloat(cleaned);
   return { text, value: n };
@@ -532,10 +533,8 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
     await expect(overlay).toBeVisible({ timeout: 20_000 });
     const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
     await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
-    const dayRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'DAY P&L' }) }).first();
-    await expect(dayRow).toBeVisible({ timeout: 15_000 });
-    const dayText = (await dayRow.locator('.ps-v').textContent()) || '';
-    const dayValue = parseFloat(dayText.replace(/[₹,\s]/g, ''));
+    const dayText = (await dayFigures(page)).market || '';
+    const dayValue = parseFloat(dayText.replace(/[₹,\s+]/g, ''));
     expect(Number.isFinite(dayValue), `DAY P&L text "${dayText}" did not parse to a number`).toBe(true);
     expect(Math.round(dayValue)).toBe(DAY_PNL);
 

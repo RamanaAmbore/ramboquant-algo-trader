@@ -79,6 +79,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { expFigures } from './fixtures/payoffPills.js';
 
 test.setTimeout(60_000);
 
@@ -225,11 +226,12 @@ test.describe('Payoff chart — strategy-wipe-while-cached (P1, 2026-11-29)', ()
     // still does is the Exp P&L VALUE: the stale bundle gives ₹555 (its own flat
     // curve) or ₹1,332 (re-evaluated at the new spot); the correct fallback is the
     // frozen ₹777.
-    const expPnlRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Exp P&L' }) }).first();
-    const readExp = async () => parseFloat(((await expPnlRow.locator('.ps-v').textContent()) || '').replace(/[₹,\s]/g, ''));
+    // 2026-12-20: read through the Exp pill's popup (stat row removed).
+    const readExpText = async () => (await expFigures(page).catch(() => ({ exp: '' }))).exp || '';
+    const readExp = async () => parseFloat((await readExpText()).replace(/[₹,\s]/g, ''));
     await expect.poll(readExp, { timeout: 20_000, message: 'Exp P&L never settled on the frozen value' }).toBe(FROZEN_VALUE);
 
-    const expPnlText = (await expPnlRow.locator('.ps-v').textContent()) || '';
+    const expPnlText = await readExpText();
     const expPnlValue = await readExp();
     expect(Number.isFinite(expPnlValue), `Exp P&L text "${expPnlText}" did not parse to a number`).toBe(true);
     expect(

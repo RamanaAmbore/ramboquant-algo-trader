@@ -32,6 +32,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { expFigures } from './fixtures/payoffPills.js';
 import { readFileSync } from 'fs';
 
 test.setTimeout(90_000);
@@ -158,7 +159,9 @@ test.describe('P&L value surfaces — NavStrip P pill and derivatives Legs (mock
     await checkbox.check();
     await expect(page.getByText(/Legs \(2\)/).first()).toBeVisible({ timeout: TIMEOUT });
     // 1487.5 (open CE, unrealised) + 2000 (exited CE, realised) = 3487.5 → ₹3,488.
-    await expect(page.locator('body')).toContainText(/Exp P&L\s*₹3,488/, { timeout: TIMEOUT });
+    // 2026-12-20: the Exp P&L stat row moved into the Exp pill popup (or the
+    // combined fallback row when the pill is off-view) — same single-sourced value.
+    await expect.poll(async () => (await expFigures(page).catch(() => ({ exp: '' }))).exp, { timeout: TIMEOUT }).toMatch(/₹3,488/);
   });
 
   // ─────────────────────────────────────────────────────────────────

@@ -106,6 +106,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { expFigures } from './fixtures/payoffPills.js';
 
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const PAYOFF_PATH = path.resolve(DIR, '../src/lib/OptionsPayoff.svelte');
@@ -352,8 +353,8 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     const EXP_PNL = 2345;
     const overlay = await gotoNiftyStrategy(page, { expPnl: EXP_PNL, todayPnl: 1500 });
 
-    const expRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Exp P&L' }) }).first();
-    const expText = (await expRow.locator('.ps-v').textContent()) || '';
+    // 2026-12-20: the Exp P&L stat row moved into the Exp pill's click popup.
+    const expText = (await expFigures(page)).exp || '';
 
     // Scoped to .payoff-svg-stack (the wrapper around BOTH svg layers),
     // not .payoff-svg alone — 2026-11-27 same-day follow-up moved both
@@ -897,14 +898,24 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
   test('top-left overlay renames: "Mark P&L" renders; "Day P&L"/"Exp P&L" are present', async ({ page }) => {
     const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 1500 });
 
-    await expect(overlay.locator('.ps-k', { hasText: 'Mark P&L' })).toBeVisible({ timeout: 10_000 });
-    // "Mark P&L" must not ALSO still show a bare "P&L" label anywhere
-    // (the old label is gone, not merely duplicated).
+    // 2026-12-20: the Mark/Day/Exp stat rows moved into the two pills' click
+    // popups. "Mark P&L" is now labelled "Market P&L" (matching the pill) and
+    // is no longer an overlay row; the popups carry the labelled figures.
+    await expect(overlay.locator('.ps-k', { hasText: 'Mark P&L' })).toHaveCount(0);
     const bareLabel = overlay.locator('.ps-k').filter({ hasText: /^P&L$/ });
     expect(await bareLabel.count()).toBe(0);
 
-    await expect(overlay.locator('.ps-k', { hasText: 'DAY P&L' })).toBeVisible();
-    await expect(overlay.locator('.ps-k', { hasText: 'Exp P&L' })).toBeVisible();
+    await page.locator('[data-testid="payoff-exp-pill-hit"]').click();
+    const expPop = page.locator('[role="tooltip"]').filter({ has: page.locator('[data-testid="pp-exp"]') });
+    await expect(expPop.locator('[data-testid="pp-market"] .pp-k')).toHaveText('Market P&L', { timeout: 10_000 });
+    await expect(expPop.locator('[data-testid="pp-model"] .pp-k')).toHaveText('Model P&L');
+    await expect(expPop.locator('[data-testid="pp-exp"] .pp-k')).toHaveText('Exp P&L');
+    await page.keyboard.press('Escape');
+
+    await page.locator('[data-testid="payoff-day-pill-hit"]').click();
+    const dayPop = page.locator('[role="tooltip"]').filter({ has: page.locator('[data-testid="pp-day-market"]') });
+    await expect(dayPop.locator('[data-testid="pp-day-market"] .pp-k')).toHaveText('Market Day P&L', { timeout: 10_000 });
+    await page.keyboard.press('Escape');
   });
 
   test('legend shows three dart-style markers: Today P&L (amber), Market P&L (violet, gated on dayPnl), Exp P&L (sky)', async ({ page }) => {
@@ -969,22 +980,11 @@ test.describe('Payoff chart — Model P&L double-count regression (2026-12-04 fi
   test('Mark P&L shows the pre-adjustment value and Model P&L equals the chart today-curve value (no double-count)', async ({ page }) => {
     const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: T, openPnl: P });
 
-    const markText = await overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Mark P&L' }) }).locator('.ps-v').textContent();
-    // Exclude the NEW "Day Model P&L" row — 2026-12 Wave 2 Fix 10(a) added
-    // it to this same overlay (a different concept — the portfolio-wide
-    // frozen-vol model Day P&L move, not this chart's own theoretical
-    // today-curve valuation). A bare `hasText: 'Model P&L'` substring
-    // match would ALSO match that new row's "Day Model P&L" text, since
-    // "Model P&L" is a contiguous substring of it; an exact `.ps-k` text
-    // anchor doesn't work either, since the element's real textContent
-    // carries extra trailing content from its nested InfoHint. Filtering
-    // out any row whose text also contains "Day Model P&L" is robust to
-    // both.
-    // Row label is "Model P&L" again (operator 2026-12-19; briefly "Adj P&L");
-    // same value (today_value). The day row is "Day Mdl P&L".
-    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Model P&L' }) });
-    await expect(modelRow).toBeVisible({ timeout: 10_000 });
-    const modelText = await modelRow.locator('.ps-v').textContent();
+    // 2026-12-20: Mark P&L is now "Market P&L" and both figures are read from
+    // the Exp pill's click popup (single-sourced; Model row always present).
+    const figs = await expFigures(page);
+    const markText = figs.market;
+    const modelText = figs.model;
 
     expect(parseInr(markText), `Mark P&L (${markText}) must be T - offset + offset = ${EXPECTED_MARK}`).toBe(EXPECTED_MARK);
     expect(parseInr(modelText), `Model P&L (${modelText}) must equal today_value = ${EXPECTED_MODEL}, not the double-count ${BUG_MODEL}`).toBe(EXPECTED_MODEL);

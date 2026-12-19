@@ -145,6 +145,10 @@ test.describe('Payoff chart — off-chart spot suppresses text readouts too (P2-
     const expRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Exp P&L' }) });
     await expect(markRow).toHaveCount(0);
     await expect(expRow).toHaveCount(0);
+    // 2026-12-20: the figures now live in the Exp pill popup / the combined
+    // fallback row — both must be absent for an out-of-data-range spot too.
+    await expect(page.locator('[data-testid="payoff-pnl-fallback-row"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="payoff-exp-pill-hit"]')).toHaveCount(0);
 
     // The dart/pill were ALREADY correctly suppressed pre-fix (same
     // `sMin`/`sMax` guard) — confirm they stay absent too (no visual
@@ -226,8 +230,10 @@ test.describe('Payoff chart — off-chart spot suppresses text readouts too (P2-
     const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
     await expect(legsChip).toHaveText('1', { timeout: 15_000 });
 
-    const markRowBefore = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Mark P&L' }) });
-    await expect(markRowBefore).toHaveCount(1);
+    // 2026-12-20: with the spot in view the figures are in the Exp pill
+    // (its click target exists) and the combined fallback row is absent.
+    await expect(page.locator('[data-testid="payoff-exp-pill-hit"]')).toHaveCount(1);
+    await expect(page.locator('[data-testid="payoff-pnl-fallback-row"]')).toHaveCount(0);
 
     // Zoom in tightly around the chart's RIGHT edge (viewBox x≈650, far
     // from spot=320's own x-position near the left edge) — several wheel
@@ -250,9 +256,18 @@ test.describe('Payoff chart — off-chart spot suppresses text readouts too (P2-
     // Mark P&L / Exp P&L must STILL be present — spot=320 is still
     // inside the curve's DATA range (300-700), even though it's now
     // outside the zoomed-in VIEW window around 650.
-    const markRowAfter = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Mark P&L' }) });
-    const expRowAfter = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Exp P&L' }) });
-    await expect(markRowAfter).toHaveCount(1);
-    await expect(expRowAfter).toHaveCount(1);
+    // 2026-12-20: the pill hides on pan, so the figures survive in the single
+    // combined "Market / Model / Exp P&L" fallback row (same segments as the pill).
+    await expect(page.locator('[data-testid="payoff-exp-pill-hit"]')).toHaveCount(0);
+    const fallback = page.locator('[data-testid="payoff-pnl-fallback-row"]');
+    await expect(fallback).toHaveCount(1);
+    await expect(fallback.locator('.ps-k')).toContainText('Market / Model / Exp P&L');
+    const segs = ((await fallback.locator('.ps-v').textContent()) || '').split('/').map((x) => x.replace(/[₹,\s]/g, ''));
+    expect(segs, 'fallback row must carry Market / Model / Exp').toHaveLength(3);
+    // Market (pre-adjustment) and Exp are the flat 555 curve; Model is the
+    // chart's own adjusted today-curve value — any real figure, never a dash.
+    expect(segs[0]).toBe('555');
+    expect(segs[2]).toBe('555');
+    expect(Number.isFinite(parseFloat(segs[1])), `Model segment "${segs[1]}"`).toBe(true);
   });
 });

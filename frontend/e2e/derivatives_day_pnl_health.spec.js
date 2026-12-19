@@ -68,6 +68,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { dayFigures } from './fixtures/payoffPills.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { mockDerivativesApi, blockLiveTicks, defaultStrategy } from './fixtures/derivMock.js';
@@ -320,9 +321,12 @@ for (const vp of VIEWPORTS) {
       const snapshotTotalDay = (await page.locator('.byund-row-total > span:nth-child(5)').textContent()).trim();
       expect(isFlatText(snapshotTotalDay), `Snapshot TOTAL Day P&L is flat: "${snapshotTotalDay}"`).toBe(false);
 
-      // The overlay's "Day P&L" row (OptionsPayoff.svelte) must render, not hide.
-      const dayRow = page.locator('.payoff-stats .ps-row').filter({ hasText: 'Day P&L' }).first();
-      await expect(dayRow).toBeVisible({ timeout: 20_000 });
+      // The Payoff chart's Day P&L figure (OptionsPayoff.svelte) must render, not
+      // hide. 2026-12-20: it lives in the Day P&L pill's click popup (the overlay
+      // row remains only as the pan fallback).
+      const day = await dayFigures(page);
+      expect(day.market, 'Day P&L pill popup must carry a figure').toBeTruthy();
+      expect(isFlatText(day.market.replace('+', '')), `Payoff Day P&L is flat: "${day.market}"`).toBe(false);
 
       expect(pageErrors.filter((e) => !e.includes('EventSource'))).toHaveLength(0);
     });
