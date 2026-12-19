@@ -87,7 +87,9 @@ test('positions.py _positions_snapshot outer WHERE has no ltp IS NOT NULL', asyn
   // as a batch anchor. Only the OUTER WHERE (post-JOIN) must NOT have it.
   // Strategy: extract the portion after the JOIN and assert the outer WHERE
   // does not repeat the predicate.
-  const joinIdx = src.indexOf('JOIN latest_batch lb');
+  // The OUTER query's join is the LAST one; earlier joins sit inside CTEs
+  // (e.g. pnl_final) where the predicate is legitimate.
+  const joinIdx = src.lastIndexOf('JOIN latest_batch lb');
   expect(joinIdx).toBeGreaterThan(-1);
 
   const afterJoin = src.slice(joinIdx);
