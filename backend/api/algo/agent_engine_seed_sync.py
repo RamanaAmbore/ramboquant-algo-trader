@@ -1,7 +1,14 @@
 """Built-in agent seed-sync helpers (migrations/fail-safes applied when re-seeding), extracted from agent_engine.py."""
-from backend.shared.helpers.ramboq_logger import get_logger
+class _EngineLogger:
+    """Delegates to ``agent_engine.logger`` at call time so tests that
+    monkeypatch ``agent_engine.logger`` still intercept these log calls."""
 
-logger = get_logger(__name__)
+    def __getattr__(self, name):
+        from backend.api.algo import agent_engine
+        return getattr(agent_engine.logger, name)
+
+
+logger = _EngineLogger()
 
 _SEED_SHIPS_INACTIVE_PHRASE = "Ships INACTIVE"
 
