@@ -219,8 +219,9 @@ def test_ssot_nse_url_is_in_one_place():
     sites match.
     """
     import inspect
-    from backend.brokers import broker_apis as ba
-    src = inspect.getsource(ba)
+    from backend.brokers import broker_apis as ba, broker_calendar as bc
+    # NSE fetch primitive moved to broker_calendar (re-exported by broker_apis).
+    src = inspect.getsource(ba) + inspect.getsource(bc)
     # Only count actual HTTP invocations (scheme + host + path).
     n = src.count("https://www.nseindia.com/api/holiday-master")
     assert n == 1, (
