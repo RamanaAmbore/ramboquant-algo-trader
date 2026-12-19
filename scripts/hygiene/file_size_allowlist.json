@@ -603,7 +603,7 @@
     "frontend/src/routes/(public)/about/+page.svelte": 336,
     "frontend/src/routes/(public)/faq/+page.svelte": 457,
     "frontend/src/routes/(public)/market/+page.svelte": 588,
-    "frontend/src/routes/(public)/signin/+page.svelte": 319,
+    "frontend/src/routes/(public)/signin/+page.svelte": 264,
     "frontend/src/routes/investor/[token]/+page.svelte": 569,
     "scripts/capture_metrics.py": 893,
     "scripts/check_stale_snapshots.py": 354,

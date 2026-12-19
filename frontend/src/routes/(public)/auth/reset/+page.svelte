@@ -1,4 +1,5 @@
 <script>
+  import PasswordInput from '$lib/PasswordInput.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { resetPassword } from '$lib/api';
@@ -8,8 +9,6 @@
   let confirm     = $state('');
   let loading     = $state(false);
   let error       = $state('');
-  let showPw      = $state(false);
-  let showConfirm = $state(false);
 
   $effect(() => {
     token = page.url.searchParams.get('token') || '';
@@ -55,27 +54,11 @@
       <div class="space-y-3">
         <div>
           <label class="field-label" for="new-pw">New password</label>
-          <div class="pw-wrap">
-            <input id="new-pw" type={showPw ? 'text' : 'password'} bind:value={pw}
-              class="field-input pw-input"
-              placeholder="Min 8 chars, mixed case + digit + symbol"
-              autocomplete="new-password"
-              onkeydown={(e) => e.key === 'Enter' && submit()} />
-            <button type="button" class="pw-toggle" tabindex="-1"
-              onclick={() => showPw = !showPw}>{showPw ? 'Hide' : 'Show'}</button>
-          </div>
+          <PasswordInput id="new-pw" bind:value={pw} placeholder="Min 8 chars, mixed case + digit + symbol" autocomplete="new-password" onenter={submit} />
         </div>
         <div>
           <label class="field-label" for="confirm-pw">Confirm password</label>
-          <div class="pw-wrap">
-            <input id="confirm-pw" type={showConfirm ? 'text' : 'password'} bind:value={confirm}
-              class="field-input pw-input"
-              placeholder="Repeat password"
-              autocomplete="new-password"
-              onkeydown={(e) => e.key === 'Enter' && submit()} />
-            <button type="button" class="pw-toggle" tabindex="-1"
-              onclick={() => showConfirm = !showConfirm}>{showConfirm ? 'Hide' : 'Show'}</button>
-          </div>
+          <PasswordInput id="confirm-pw" bind:value={confirm} placeholder="Repeat password" autocomplete="new-password" onenter={submit} />
         </div>
         <button onclick={submit} disabled={loading || !token || !pw || !confirm}
           class="btn-primary w-full disabled:opacity-50 mt-1">
@@ -90,16 +73,4 @@
   /* .signin-panel / .signin-header / .signin-header-title / .signin-body
      retired — chrome promoted to the shared .pub-form-panel family in
      app.css so this page stays consistent with /signin and /contact. */
-  .pw-wrap { position: relative; }
-  .pw-input { padding-right: 3.2rem; }
-  .pw-toggle {
-    position: absolute; right: 0.5rem; top: 50%; transform: translateY(-50%);
-    font-size: var(--fs-md); font-weight: 600; letter-spacing: 0.03em;
-    /* P0 contrast fix: #6b7a8c measured 4.39:1 at this small size (just
-       under the 4.5:1 AA floor) — swapped to the cream theme's muted
-       color, matching /signin's identical control. */
-    color: #5a7090; background: transparent; border: none; cursor: pointer;
-    padding: 0.15rem 0.35rem;
-  }
-  .pw-toggle:hover { color: var(--cream-field-ink); }
 </style>

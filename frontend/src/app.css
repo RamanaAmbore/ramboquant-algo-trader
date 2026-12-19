@@ -818,6 +818,7 @@
   --cream-ink:       #1a2744;   /* navy headings */
   --cream-text:      #1a1e35;   /* body text */
   --cream-field-ink: #1e3050;
+  --cream-field-muted: #5a7090;   /* muted text on cream (AA at small size) */
   --cream-field-border: #c0ccdc;
   --cream-placeholder:  #64748b;
   --cream-hint:      #94a3b8;

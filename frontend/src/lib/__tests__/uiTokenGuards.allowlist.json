@@ -547,12 +547,6 @@
       "boxShadow": 1,
       "fontSize": 12
     },
-    "routes/(public)/auth/change-password/+page.svelte": {
-      "hex": 2
-    },
-    "routes/(public)/auth/reset/+page.svelte": {
-      "hex": 2
-    },
     "routes/(public)/contact/+page.svelte": {
       "hex": 10,
       "rgba": 1,
@@ -574,9 +568,6 @@
       "borderRadius": 2,
       "fontSize": 12,
       "fontFamily": 3
-    },
-    "routes/(public)/signin/+page.svelte": {
-      "hex": 2
     },
     "routes/investor/[token]/+page.svelte": {
       "hex": 50,
