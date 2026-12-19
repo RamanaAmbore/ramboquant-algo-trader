@@ -1062,17 +1062,10 @@ class GrowwBroker(Broker):
 
     def _call_market_status_sdk(self, exchange: str) -> Any | None:
         """Discover the SDK method + invoke; returns raw response or None on miss/failure."""
-        sdk = self.groww
-        status_fn = (getattr(sdk, "get_market_status", None)
-                     or getattr(sdk, "market_status", None)
-                     or getattr(sdk, "get_exchange_status", None))
-        if status_fn is None:
-            return None
-        try:
-            return status_fn()
-        except Exception as e:
-            logger.debug(f"GrowwBroker.market_status({exchange}) SDK call failed: {e}")
-            return None
+        return _ac.call_market_status_sdk(
+            self.groww, self.groww,
+            ("get_market_status", "market_status", "get_exchange_status"),
+            logger, f"GrowwBroker.market_status({exchange})")
 
     # ── Order entry ───────────────────────────────────────────────────
 

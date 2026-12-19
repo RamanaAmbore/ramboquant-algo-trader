@@ -70,3 +70,22 @@ def test_discover_sdk_method():
         get_exchange_status = staticmethod(lambda: 1)
     assert ac.discover_sdk_method(S, ("get_market_status", "market_status", "get_exchange_status")) == "get_exchange_status"
     assert ac.discover_sdk_method(S, ("nope",)) is None
+
+
+def test_call_market_status_sdk_helper_shared():
+    """The shared SDK-call helper: discover on one handle, invoke on another,
+    None on miss and on failure (Dhan + Groww adapters both delegate here)."""
+    import logging
+    from types import SimpleNamespace
+    from backend.brokers.adapters import _adapter_common as _ac
+    log = logging.getLogger("t")
+    raw = SimpleNamespace(market_status=lambda: "raw")
+    proxy = SimpleNamespace(market_status=lambda: {"ok": 1})
+    names = ("get_market_status", "market_status", "get_exchange_status")
+    assert _ac.call_market_status_sdk(raw, proxy, names, log, "x") == {"ok": 1}
+    assert _ac.call_market_status_sdk(SimpleNamespace(), proxy, names, log, "x") is None
+
+    def boom():
+        raise RuntimeError("down")
+    bad = SimpleNamespace(get_market_status=boom)
+    assert _ac.call_market_status_sdk(bad, bad, names, log, "x") is None

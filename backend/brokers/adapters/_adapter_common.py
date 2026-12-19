@@ -97,6 +97,22 @@ def discover_sdk_method(sdk: Any, names: tuple[str, ...]) -> str | None:
     return next((n for n in names if getattr(sdk, n, None) is not None), None)
 
 
+def call_market_status_sdk(
+    discover_on: Any, invoke_on: Any, names: tuple[str, ...], log: Any, label: str,
+) -> Any | None:
+    """Shared Dhan/Groww SDK market-status call. Discover the method name on
+    `discover_on` (raw handle), invoke it on `invoke_on` (the same handle, or
+    an auth-retry proxy). Returns the raw response, or None on miss/failure."""
+    name = discover_sdk_method(discover_on, names)
+    if name is None:
+        return None
+    try:
+        return getattr(invoke_on, name)()
+    except Exception as e:
+        log.debug(f"{label} SDK call failed: {e}")
+        return None
+
+
 def market_status_from_response(
     resp: Any,
     exchange: str,

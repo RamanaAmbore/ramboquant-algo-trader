@@ -1454,16 +1454,10 @@ class DhanBroker(Broker):
         """Discover the SDK method by name (raw handle for discovery only)
         and invoke via proxy so the auth-retry path picks up a fresh handle.
         Returns raw response or None on miss/failure."""
-        sdk = self.dhan  # raw handle for method-name discovery only
-        status_method_name = _ac.discover_sdk_method(
-            sdk, ("get_market_status", "market_status", "get_exchange_status"))
-        if status_method_name is None:
-            return None
-        try:
-            return getattr(self._sdk, status_method_name)()
-        except Exception as e:
-            logger.debug(f"DhanBroker.market_status({exchange}) SDK call failed: {e}")
-            return None
+        return _ac.call_market_status_sdk(
+            self.dhan, self._sdk,  # raw handle for discovery only
+            ("get_market_status", "market_status", "get_exchange_status"),
+            logger, f"DhanBroker.market_status({exchange})")
 
     # ── Order entry ───────────────────────────────────────────────────
 
