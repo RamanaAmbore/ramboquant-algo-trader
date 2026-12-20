@@ -10,7 +10,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
@@ -245,9 +245,24 @@ async def test_closed_hours_skip_but_one_sweep_on_open_to_closed_transition(fact
     fetch = AsyncMock(return_value=("kite", [_kite("T1", "O1")]))
     poll = _gates(monkeypatch, open_=False, fetch=fetch, factory=factory)
     assert (await poll.poll_once())["skipped"] is True and fetch.call_count == 0
-    poll._POLL_STATE["was_open"] = True                      # market was open on the previous tick
+    poll._POLL_STATE["tail"] = poll._TAIL_SWEEPS             # market was open on a previous tick
     assert (await poll.poll_once())["inserted"] == 1 and fetch.call_count == 1
-    assert (await poll.poll_once())["skipped"] is True and fetch.call_count == 1
+    assert (await poll.poll_once())["skipped"] is True and fetch.call_count == 1   # nothing held -> stops
+
+
+async def test_grace_held_fill_is_written_by_a_later_closed_sweep_then_polling_stops(factory, monkeypatch):
+    import backend.api.algo.trade_fills as tf
+    clock = [1000.0]
+    monkeypatch.setattr(tf.time, "monotonic", lambda: clock[0])
+    fetch = AsyncMock(return_value=("kite", [_kite("T1", "BROKERAPP")]))   # unknown order id: broker-app fill
+    poll = _gates(monkeypatch, open_=False, fetch=fetch, factory=factory)
+    poll._POLL_STATE["tail"] = poll._TAIL_SWEEPS
+    r1 = await poll.poll_once()
+    assert (r1["held"], r1["inserted"]) == (1, 0)                          # held on the transition sweep
+    clock[0] += 50                                                         # past the 45 s grace
+    r2 = await poll.poll_once()
+    assert r2["inserted"] == 1 and (await _fills(factory))[0].origin == "broker-direct"
+    assert (await poll.poll_once())["skipped"] is True and fetch.call_count == 2
 
 
 async def test_open_market_records_and_repeat_is_idempotent(factory, monkeypatch, no_grace):
@@ -258,15 +273,18 @@ async def test_open_market_records_and_repeat_is_idempotent(factory, monkeypatch
     assert len(await _fills(factory)) == 2
 
 
-async def test_one_account_failure_degrades_only_that_account(factory, monkeypatch, no_grace, caplog):
+async def test_one_account_failure_degrades_only_that_account(factory, monkeypatch, no_grace):
     async def fetch(acct):
         if acct == "ZJ6294":
             raise RuntimeError("boom ZJ6294")
         return "kite", [_kite("T1", "O1")]
     poll = _gates(monkeypatch, accounts=("ZJ6294", RAW), fetch=fetch, factory=factory)
+    log = MagicMock()
+    monkeypatch.setattr(poll, "logger", log)
     res = await poll.poll_once()
     assert (res["failed"], res["inserted"]) == (1, 1)
-    assert "ZJ6294" not in caplog.text
+    logged = " ".join(str(a) for c in log.warning.call_args_list for a in c.args)
+    assert "ZJ####" in logged and "ZJ6294" not in logged and "boom" not in logged
 
 
 async def test_groww_is_not_covered_and_skipped(monkeypatch):
@@ -274,6 +292,17 @@ async def test_groww_is_not_covered_and_skipped(monkeypatch):
     from backend.api.background_tasks.trade_fill_poll import _fetch_account_trades
     monkeypatch.setattr(reg, "_broker_id_for", lambda a: "groww")
     assert await _fetch_account_trades("GR87DF") == ("", [])
+
+
+async def test_account_failure_warning_is_throttled(factory, monkeypatch, no_grace):
+    async def fetch(acct):
+        raise RuntimeError("down")
+    poll = _gates(monkeypatch, fetch=fetch, factory=factory)
+    log = MagicMock()
+    monkeypatch.setattr(poll, "logger", log)
+    for _ in range(3):
+        assert (await poll.poll_once())["failed"] == 1
+    assert log.warning.call_count == 1
 
 
 def test_interval_has_a_floor(monkeypatch):
@@ -295,6 +324,51 @@ def test_no_pnl_or_nav_module_imports_trade_fills():
     assert not bad, f"NAV/P&L modules must not read trade_fills: {bad}"
 
 
-def test_orders_postback_fuzzy_bind_leaves_marker():
-    src = (Path(__file__).resolve().parents[1] / "api" / "routes" / "orders_postback.py").read_text()
-    assert "FUZZY_BIND_MARKER" in src
+
+
+# ── MCX unit, wire shape, postback markers ──────────────────────────────
+
+async def test_kite_mcx_lots_are_stored_as_contracts_and_unknown_lot_is_deferred(factory, no_grace, monkeypatch):
+    import backend.brokers.adapters.kite as kite
+
+    async def lot(exchange, symbol):
+        return 100 if symbol == "CRUDEOIL26DECFUT" else 0
+    monkeypatch.setattr(kite, "get_lot_size", lot)
+    mcx = {**_kite("M1", "O1", qty=3), "exchange": "MCX", "tradingsymbol": "CRUDEOIL26DECFUT"}
+    unk = {**_kite("M2", "O1", qty=2), "exchange": "MCX", "tradingsymbol": "MYSTERY26DECFUT"}
+    nfo = _kite("N1", "O1", qty=75)
+    st = await _record(factory, [mcx, unk, nfo])
+    assert st["held"] == 1
+    got = {f.trade_id: f.quantity for f in await _fills(factory)}
+    assert got == {"M1": 300, "N1": 75}
+
+
+def test_wire_string_timestamps_without_offset_are_ist():
+    """conn-service JSON carries Kite's naive IST datetime as an offset-less ISO string."""
+    from backend.api.algo.trade_fills import normalise_fill
+    row = {**_kite("W1", "O1"), "fill_timestamp": "2026-12-18T10:30:00", "exchange_timestamp": None}
+    f = normalise_fill("kite", row, datetime(2026, 12, 18, 5, 0, 5, tzinfo=timezone.utc))
+    assert f["filled_at"] == datetime(2026, 12, 18, 5, 0, tzinfo=timezone.utc)
+    row["fill_timestamp"] = "2026-12-18T05:00:00Z"
+    assert normalise_fill("kite", row, datetime(2026, 12, 18, 5, 0, 5, tzinfo=timezone.utc))["filled_at"].hour == 5
+
+
+async def test_real_postback_fuzzy_bind_and_orphan_producers_match_the_consumer(factory, no_grace):
+    from backend.api.algo.trade_fills import ORPHAN_DETAIL_PREFIX
+    from backend.api.models import AlgoOrder
+    from backend.api.routes.orders_postback import _create_postback_orphan_row, _pb_fallback_lookup_row
+    pending = await _seed(factory, broker_order_id=None, status="OPEN", symbol="NIFTY26DEC25000CE", quantity=75)
+    async with factory() as s:
+        row = await _pb_fallback_lookup_row(s, order_id="FZ1", tradingsymbol="NIFTY26DEC25000CE",
+                                            txn="BUY", qty=75, account=RAW, broker_id="kite")
+        assert row is not None and row.id == pending
+        await _create_postback_orphan_row(s, broker_id="dhan", order_id="OR1", account=RAW, symbol="X",
+                                          txn="BUY", qty=1, price=None, new_status="OPEN", AlgoOrder_cls=AlgoOrder)
+        await s.commit()
+    await _record(factory, [_kite("T1", "FZ1"), _kite("T2", "OR1")])
+    assert {f.order_id: f.origin for f in await _fills(factory)} == {"FZ1": "unknown", "OR1": "broker-direct"}
+
+
+def test_lab_chat_allow_list_includes_get_trade_fills():
+    from backend.api.algo import lab_chat
+    assert "mcp__ramboq-research__get_trade_fills" in lab_chat.allowed_mcp_tools()

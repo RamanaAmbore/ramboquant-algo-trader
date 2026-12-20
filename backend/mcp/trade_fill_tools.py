@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Awaitable, Callable
 
 MAX_ROWS = 500
+TOOL_NAMES = ("get_trade_fills",)   # read by lab_chat.allowed_mcp_tools (in-app research chat allow-list)
 
 
 def register(app: Any, get: Callable[..., Awaitable[Any]]) -> None:

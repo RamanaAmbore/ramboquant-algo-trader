@@ -155,16 +155,16 @@ SEEDS: list[tuple] = [
      "720+/hr backend hits. Auto-restores to book_live_ms on market open.",
      "ms", {"min": 60000, "max": 7200000, "step": 60000}),
     ("polling", "polling.fast_ms", "int", 5000,
-     "Canonical FAST cadence (ms) for event-adjacent polling — order book, "
-     "fill backstops, merged Derivatives poll. Read via get_int(); backend "
-     "callers that poll in seconds divide by 1000.",
+     "Canonical FAST cadence (ms) for event-adjacent polling — order book, fill backstops, merged Derivatives poll. "
+     "Read via get_int(); backend callers that poll in seconds divide by 1000.",
      "ms", {"min": 1000, "max": 30000, "step": 500}),
     ("polling", "polling.slow_ms", "int", 60000,
-     "Canonical SLOW cadence (ms) for safety-net / backstop polling — open-order "
-     "watchdog and other non-primary refresh paths that are a backstop behind an "
-     "event-driven primary path. Read via get_int(); backend callers that poll "
-     "in seconds divide by 1000.",
+     "Canonical SLOW cadence (ms) for safety-net / backstop polling — open-order watchdog and other non-primary refresh paths "
+     "that are a backstop behind an event-driven primary path. Read via get_int(); backend callers that poll in seconds divide by 1000.",
      "ms", {"min": 10000, "max": 300000, "step": 5000}),
+    ("polling", "polling.trade_fill_poll_seconds", "int", 20,
+     "Cadence (s) of the prod-only broker trades() poll feeding the per-fill trade_fills log.",
+     "s", {"min": 10, "max": 300, "step": 5}),
 
     # ── UI tuning ───────────────────────────────────────────────────────
     ("ui", "ui.ltp_flash_pct", "float", 0.1,
