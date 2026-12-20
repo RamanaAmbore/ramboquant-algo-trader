@@ -30,6 +30,7 @@ EXPECTED_REGISTRY = [
     ("bg-holiday-refresh", "bg-holiday-refresh", "_task_holiday_refresh"),
     ("bg-hedge-proxy-regression", "bg-hedge-proxy-regression", "_task_hedge_proxy_regression"),
     ("bg-trade-fill-poll", "bg-trade-fill-poll", "_task_trade_fill_poll"),
+    ("bg-trade-fill-reconcile", "bg-trade-fill-reconcile", "_task_trade_fill_reconcile"),
     ("bg-open-order-watchdog", "bg-open-order-watchdog", "_task_open_order_watchdog"),
     ("bg-order-poll", "bg-order-poll", "_task_order_poll"),
     ("bg-agent-close-auto-release", "bg-agent-close-auto-release", "_task_agent_close_auto_release"),

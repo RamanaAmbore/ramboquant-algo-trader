@@ -22,6 +22,7 @@ def register(app: Any, get: Callable[..., Awaitable[Any]]) -> None:
         account: str | None = None,
         origin: str | None = None,
         limit: int = 200,
+        include_context: bool = False,
     ) -> dict:
         """Every real broker fill, one row per fill (trade), newest first — whether
         placed by a platform agent, manually in the platform, or directly in the
@@ -36,14 +37,23 @@ def register(app: Any, get: Callable[..., Awaitable[Any]]) -> None:
             origin:    'agent' (any agent), 'agent:<name>', 'manual-platform',
                        'broker-direct' (placed in the broker app) or 'unknown'.
             limit:     Max rows (default 200, hard max 500).
+            include_context: Add each row's cached-only market snapshot (index levels,
+                       VIX, underlying, position before/after, ...). A context with
+                       as_of='capture' was read AFTER the fill (delayed capture), so it is
+                       not the fill-time quote. Null on reconcile rows.
 
         Returns:
             dict with `rows` (broker, masked account, trade_id, order_id, exchange,
             symbol, product, side, quantity, price, filled_at, session_date, origin,
-            quality 'live'|'delayed'|'backfilled', source), `count`, `limit`,
-            `from_date`, `to_date`. Kite and Dhan only; Groww fills are not recorded yet.
+            quality 'live'|'delayed'|'backfilled', source, `derived`), `count`, `limit`,
+            `from_date`, `to_date`, and `reconcile` (counts of the last Console-tradebook
+            reconcile; `inserted` > 0 means the live poll had a gap). A row with
+            source='reconcile' (quality 'backfilled') was inserted by that daily
+            reconcile, not captured live; its origin may be 'unknown'.
         """
         params: dict[str, Any] = {"limit": max(1, min(int(limit or 200), MAX_ROWS))}
+        if include_context:
+            params["include_context"] = "true"
         for k, v in (("from_date", from_date), ("to_date", to_date), ("symbol", symbol),
                      ("account", account), ("origin", origin)):
             if v:
