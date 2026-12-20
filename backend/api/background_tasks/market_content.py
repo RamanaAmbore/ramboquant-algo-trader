@@ -121,6 +121,8 @@ async def _save_market_row(resp) -> bool:
                     generated_by=getattr(resp, "generated_by", None),
                 ))
             await s.commit()
+        from backend.api.helpers.market_history import write_market_history
+        await write_market_history("report", resp)  # best-effort dated history; never raises
         logger.info("Background: market report saved to DB")
         return True
     except Exception as e:
@@ -530,6 +532,8 @@ async def _save_outlook_row(resp) -> None:
                     refreshed_at=resp.refreshed_at, generated_at=now_utc,
                 ))
             await s.commit()
+        from backend.api.helpers.market_history import write_market_history
+        await write_market_history("outlook", resp)  # best-effort dated history; never raises
         logger.info("Background: market outlook saved to DB")
     except Exception as e:
         logger.error(f"Background: outlook DB save failed: {e}")

@@ -28,7 +28,7 @@ EXPECTED_READ_TOOLS = {
     "list_research_threads", "dry_run_agent",
     "get_order_history", "get_trade_history", "get_funds_history",
     "get_realized_pnl_history", "get_historical_tradebook",
-    "get_historical_ledger", "get_pnl_summary", "get_trade_fills",
+    "get_historical_ledger", "get_pnl_summary", "get_trade_fills", "get_market_history",
 }
 FORBIDDEN_TOOLS = {
     "place_order", "cancel_order", "modify_order", "activate_agent",

@@ -336,6 +336,7 @@ class TestSaveOutlookToDb:
             return None
 
         with patch("backend.api.database.async_session", side_effect=lambda: ctx), \
+             patch("backend.api.helpers.market_history.write_market_history", new=AsyncMock()), \
              patch("backend.api.persistence.write_queue.get_main_loop", return_value=None):
             await bg._save_outlook_to_db(resp)
 
@@ -360,6 +361,7 @@ class TestSaveOutlookToDb:
         ctx.__aexit__ = AsyncMock(return_value=False)
 
         with patch("backend.api.database.async_session", side_effect=lambda: ctx), \
+             patch("backend.api.helpers.market_history.write_market_history", new=AsyncMock()), \
              patch("backend.api.persistence.write_queue.get_main_loop", return_value=None):
             await bg._save_outlook_to_db(resp)
 
@@ -374,6 +376,7 @@ class TestSaveOutlookToDb:
         resp = MarketOutlookResponse(content="x", cycle_date="d", refreshed_at="now")
 
         with patch("backend.api.database.async_session", side_effect=RuntimeError("db down")), \
+             patch("backend.api.helpers.market_history.write_market_history", new=AsyncMock()), \
              patch("backend.api.persistence.write_queue.get_main_loop", return_value=None):
             await bg._save_outlook_to_db(resp)  # must not raise
 
