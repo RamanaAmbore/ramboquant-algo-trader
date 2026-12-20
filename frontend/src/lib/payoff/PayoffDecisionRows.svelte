@@ -40,7 +40,7 @@
   .ps-v {
     text-align: right;
     font-weight: 700;
-    font-size: 10px;
+    font-size: var(--fs-sm);
     color: var(--algo-slate);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
