@@ -358,7 +358,8 @@ async def test_session_guard_mcx_snapshot_uses_session_date_not_bare_today():
              patch("backend.api.background._sg_recover_mcx_close"), \
              patch("backend.api.background._snapshot_fire", new_callable=AsyncMock) as m_fire, \
              patch("backend.api.helpers.exchange_clock._is_market_day_today", return_value=True), \
-             patch("backend.api.helpers.exchange_clock._effective_gate_rows", side_effect=_fake_gate_rows):
+             patch("backend.api.helpers.exchange_clock._effective_gate_rows_for_date",
+                   side_effect=lambda gate, d: _fake_gate_rows(gate)):
             await bg._session_guard()
         m_fire.assert_not_awaited(), (
             "SessionGuard must not re-fire an EOD snapshot already settled "
