@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import Switch from '$lib/Switch.svelte';
   import { goto } from '$app/navigation';
   import { authStore } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
@@ -350,8 +351,7 @@
                   placeholder="Use dollar-brace placeholders like timestamp and row_lines"></textarea>
       </div>
       <div class="flex items-center gap-2">
-        <input type="checkbox" bind:checked={form.is_active} id="is_active" />
-        <label for="is_active" class="text-[0.65rem] text-[var(--algo-slate)]">Active</label>
+        <Switch bind:checked={form.is_active} label="Active" />
       </div>
     </div>
 
@@ -461,7 +461,7 @@
                       <pre class="text-[0.55rem] bg-black/30 p-2 rounded whitespace-pre-wrap">{t.template_body}</pre>
                     </div>
                   {/if}
-                  <div class="col-span-2 flex gap-2 mt-1 pt-1 border-t" style="border-top-color: rgba(126,151,184,0.10)">
+                  <div class="col-span-2 flex gap-2 mt-1 pt-1 border-t" style="border-top-color: var(--slate-10)">
                     {#if isDemo}
                       <span class="text-[var(--c-muted)] text-[0.55rem] italic">Read-only in demo.</span>
                     {:else if t.is_system}

@@ -393,8 +393,20 @@
   }
   .info-btn:hover {
     background: var(--c-action-14);
-    border-color: rgba(251,191,36,0.5);
+    border-color: var(--algo-amber-50);
     color: var(--c-action);
+  }
+  /* Cream (public) theme — the chip sits on a light page. */
+  :global(.card-theme-cream) .info-btn {
+    color: var(--cream-placeholder);
+    border-color: var(--cream-field-border);
+    background: transparent;
+  }
+  :global(.card-theme-cream) .info-btn:hover,
+  :global(.card-theme-cream) .info-btn.open {
+    color: var(--cream-gold);
+    border-color: var(--cream-gold);
+    background: var(--cream-gold-18);
   }
   .info-btn.open {
     background: var(--c-action-22);
@@ -462,7 +474,7 @@
     width: max-content;
     min-width: min(12rem, calc(100vw - 1rem));
     max-width: min(20rem, calc(100vw - 1rem));
-    box-shadow: 0 4px 14px rgba(0,0,0,0.45);
+    box-shadow: 0 4px 14px var(--black-45);
   }
   .info-popout-pinned { pointer-events: auto; }
 
@@ -476,7 +488,7 @@
     padding: 0.75rem 1rem;
     background: linear-gradient(180deg, #1c2840 0%, #141e33 100%);
     border: 1px solid var(--algo-amber-border-soft);
-    box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+    box-shadow: 0 8px 32px var(--black-60);
     border-radius: 4px;
     border-left: 3px solid var(--accent-color, var(--algo-amber));
     font-size: var(--fs-sm);
@@ -499,7 +511,7 @@
   :global(.info-popout p)  { margin: 0 0 0.4rem; }
   :global(.info-popout p:last-child) { margin-bottom: 0; }
   :global(.info-popout code),
-  :global(.info-popout .font-mono) { color: #7dd3fc; }
+  :global(.info-popout .font-mono) { color: var(--c-sky); }
   :global(.info-popout b),
   :global(.info-popout strong) { color: var(--c-action); font-weight: 700; }
 
@@ -533,8 +545,8 @@
     line-height: 1.5;
   }
   .info-dd-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-md);
-    color: #7dd3fc;
+    color: var(--c-sky);
   }
 </style>

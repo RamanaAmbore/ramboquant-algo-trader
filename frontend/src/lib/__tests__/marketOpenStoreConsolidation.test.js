@@ -99,14 +99,23 @@ describe('OrderTicket.svelte — own market timer consolidated onto marketOpenSt
     expect(orderTicketSrc).toMatch(/_mktTimer\s*=\s*marketOpenStore\.subscribe\(\(\)\s*=>\s*_recomputeMktOpen\(\)\)/);
     expect(orderTicketSrc).toMatch(/_mktTimer\?\.\(\)/);
   });
-  it('the per-exchange mapping function itself is byte-for-byte untouched (pinned spec precedent)', () => {
-    // Mirrors the live pin in order_ticket_market_badge_and_error_toast.spec.js
-    // — this fix must never touch _mktOpenForExchange's own branches.
+  it('the per-exchange mapping function delegates to the shared registry-backed classifier (2026-12-14; was a byte-for-byte-pinned local branch chain)', () => {
+    // Was: "this fix must never touch _mktOpenForExchange's own
+    // branches" (a hand-copied `exch === 'CODE'` chain, kept duplicated
+    // against marketHours.js's identical chain specifically so this and
+    // the mirrored Playwright pin could regex-match its literal source).
+    // 2026-12-14 registry consolidation: that duplication was removed —
+    // `_mktOpenForExchange` now delegates to marketHours.js's
+    // `segmentOpenForExchange()`, which classifies via the generated
+    // exchange registry (`$lib/generated/exchanges.json`) instead of a
+    // second hand-copied literal chain. See the mirrored update in
+    // `order_ticket_market_badge_and_error_toast.spec.js` for the
+    // equivalent Playwright-side pin on marketHours.js's own branches.
     const fnMatch = orderTicketSrc.match(/function _mktOpenForExchange\([^)]*\)\s*\{[\s\S]*?\n  \}/);
     expect(fnMatch, '_mktOpenForExchange function not found').not.toBeNull();
     const fn = fnMatch[0];
-    expect(fn).toMatch(/if\s*\(([^)]*)\)\s*return isMcxOpen\(\);/);
-    expect(fn).toMatch(/if\s*\(([^)]*)\)\s*return isNseOpen\(\);/);
-    expect(fn).toMatch(/return false;\s*\}$/);
+    expect(fn).toMatch(/return segmentOpenForExchange\(exch\);/);
+    expect(fn).not.toMatch(/exch === '[A-Z]+'/);
+    expect(orderTicketSrc).toMatch(/import\s*\{[^}]*segmentOpenForExchange[^}]*\}\s*from\s*'\$lib\/marketHours'/);
   });
 });

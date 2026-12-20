@@ -1,90 +1,74 @@
 /**
- * order_book_freeze_on_broker_fetch_fail.spec.js
+ * OrderBook freezes to last-known-good rows when the broker fetch fails.
  *
- * Operator report: "OrderBook showing cancelled orders as OPEN again".
- * Root cause: OrderBook.svelte's _loadOrders() merges the broker order
- * book (fetchOrders() — authoritative for CANCELLED/COMPLETE/REJECTED,
- * confirmed at the exchange) with the algo-tracked order book
- * (fetchAlgoOrdersRecent() — can lag a just-confirmed cancel/fill until
- * the postback/reconcile pass catches up). Pre-fix, a transient
- * fetchOrders() failure (Promise.allSettled 'rejected') silently fell
- * through to brokerRows=[], so the ENTIRE merged view came from the
- * algo book alone for that poll — a terminal order could flicker back
- * to OPEN purely because the broker FETCH failed, not because the
- * order itself reopened.
- *
- * Fix: OrderBook.svelte now freezes to the last-known-good merged view
- * whenever the broker fetch rejects, instead of recomputing from
- * partial (algo-only) data.
- *
- * This spec intercepts /api/orders/ to force one poll cycle to fail
- * after a real first load succeeded, and asserts the rendered rows are
- * unchanged (frozen) rather than collapsing or reverting.
- *
- * Run:
- *   cd frontend && PLAYWRIGHT_BASE_URL=http://localhost:5173 \
- *     npx playwright test e2e/order_book_freeze_on_broker_fetch_fail.spec.js \
- *     --project=chromium-desktop
+ * Fully mocked (2026-12-17): the broker order book is served from a fixed
+ * fixture, then flipped to HTTP 500. The OrderBook poller (3 s cadence) is
+ * observed through the failing responses themselves, so the assertion runs
+ * after at least one failed poll has landed, not after a fixed sleep. The
+ * spec used to read the live dev book and sleep 2.5 s / 4 s.
  */
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+const _NOW_ISO = '2026-09-30T04:30:00.000Z';
 
-let _cachedToken = null;
-async function login(page) {
-  if (!_cachedToken) {
-    for (const u of ['rambo', 'ambore', 'admin']) {
-      const r = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
-}
+const _BROKER_ROWS = [
+  { order_id: 'B7001', account: 'T1', exchange: 'NFO', tradingsymbol: 'RBQ-FREEZE-A',
+    transaction_type: 'BUY', quantity: 50, pending_quantity: 50, filled_quantity: 0,
+    price: 100, trigger_price: 0, average_price: 0, status: 'OPEN',
+    order_type: 'LIMIT', product: 'MIS', variety: 'regular',
+    order_timestamp: '2026-09-30 09:00:00' },
+  { order_id: 'B7002', account: 'T1', exchange: 'NFO', tradingsymbol: 'RBQ-FREEZE-B',
+    transaction_type: 'SELL', quantity: 75, pending_quantity: 75, filled_quantity: 0,
+    price: 210, trigger_price: 0, average_price: 0, status: 'OPEN',
+    order_type: 'LIMIT', product: 'MIS', variety: 'regular',
+    order_timestamp: '2026-09-30 09:05:00' },
+];
 
 test('OrderBook freezes to last-known-good rows when the broker fetch fails', async ({ page }) => {
   test.setTimeout(60_000);
-  await login(page);
-  await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(2500);
+  await loginAsAdmin(page);
+  await mockMarketStatus(page);
+  await page.clock.setFixedTime(new Date(_NOW_ISO));
+
+  let brokerFails = false;
+  let failedPolls = 0;
+  await page.route((url) => new URL(url).pathname === '/api/orders/', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    if (brokerFails) {
+      failedPolls += 1;
+      return route.fulfill({ status: 500, contentType: 'text/plain', body: 'simulated broker fetch failure' });
+    }
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: _BROKER_ROWS, refreshed_at: new Date().toISOString() }),
+    });
+  });
+  await page.route('**/api/orders/algo/recent**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }));
+  await page.route('**/api/orders/events/recent**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }));
+  await page.route('**/api/orders/gtts**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ gtts: [], count: 0 }),
+  }));
+
+  await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
   const cards = page.locator('.oc-book-grid .order-card');
-  const before = await cards.count();
-  if (before === 0) {
-    test.skip(true, 'no order rows rendered — nothing to freeze/compare, skip');
-    return;
-  }
-  const beforeIds = await cards.evaluateAll(
-    (els) => els.map((el) => (el.getAttribute('data-status') || '') + '|' + (el.textContent?.slice(0, 60) || ''))
+  await expect(cards).toHaveCount(2, { timeout: 20_000 });
+  const snapshot = () => cards.evaluateAll(
+    (els) => els.map((el) => (el.getAttribute('data-status') || '') + '|' + (el.textContent?.slice(0, 60) || '')),
   );
+  const beforeIds = await snapshot();
 
-  // Force the next broker order-book fetch to fail (simulates a
-  // transient network blip / backend 5xx) while leaving the algo-order
-  // fetch untouched, reproducing the exact partial-failure shape.
-  await page.route('**/api/orders/', (route) => {
-    if (route.request().method() === 'GET') {
-      route.fulfill({ status: 500, body: 'simulated broker fetch failure' });
-    } else {
-      route.continue();
-    }
-  });
+  // Flip the broker fetch to failing, then wait for at least one real failed
+  // poll to land before asserting the rows stayed put.
+  brokerFails = true;
+  await expect.poll(() => failedPolls, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
 
-  // Wait past at least one poll cycle (default pollMs=3000).
-  await page.waitForTimeout(4000);
-
-  const afterCount = await cards.count();
-  const afterIds = await cards.evaluateAll(
-    (els) => els.map((el) => (el.getAttribute('data-status') || '') + '|' + (el.textContent?.slice(0, 60) || ''))
-  );
-
-  expect(afterCount, 'row count must stay frozen across a failed broker-fetch poll').toBe(before);
-  expect(afterIds, 'row identities must stay frozen across a failed broker-fetch poll').toEqual(beforeIds);
-
-  await page.unroute('**/api/orders/');
+  await expect(cards).toHaveCount(2);
+  expect(await snapshot(), 'row identities must stay frozen across a failed broker-fetch poll').toEqual(beforeIds);
 });

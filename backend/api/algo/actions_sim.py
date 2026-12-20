@@ -4,6 +4,7 @@ Simulator (mode-1) and replay (mode-4) paper-trade writers for agent actions.
 Extracted from actions.py.
 """
 
+from backend.shared.exchanges import COMMODITY_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -281,7 +282,9 @@ async def _sim_expiry_close(agent, action_type: str, params: dict) -> None:
     just that one (old single-exchange agent shape, or a test).
     """
     raw_exch = (params.get("exchange") or "").upper()
-    exchanges = [raw_exch] if raw_exch in ("NFO", "MCX") else ["NFO", "MCX"]
+    from backend.api.algo.expiry import EXPIRY_ROUTED_EXCHANGES
+    exchanges = ([raw_exch] if raw_exch in EXPIRY_ROUTED_EXCHANGES
+                 else list(EXPIRY_ROUTED_EXCHANGES))
     all_pos = _sim_positions_in_scope({"scope": "total"})
     any_targets = False
     for exch in exchanges:
@@ -487,7 +490,7 @@ def _replay_candle_volume_for(symbol: str) -> float | None:
 
 
 # MCX/NCO scope exclusion for the volume check (see `_replay_volume_check`'s
-# docstring). CLAUDE.md's "F&O order qty convention" + "Option qty vs
+# docstring). docs/reference/orders-chase.md's "F&O order qty convention" + "Option qty vs
 # lot_size" entries document that Kite/Dhan ship several MCX-scoped fields
 # in LOTS rather than contracts, while this module's own internal `qty`
 # (unconverted — replay never calls `broker.translate_qty`, since it never
@@ -498,7 +501,7 @@ def _replay_candle_volume_for(symbol: str) -> float | None:
 # confirm it). Rather than risk a silent `×lot_size` mis-scaled rejection on
 # every MCX replay order, the check is skipped (logged, never fabricated)
 # for these exchanges until an operator confirms the real unit.
-_REPLAY_VOLUME_CHECK_UNVERIFIED_UNITS_EXCHANGES = frozenset({"MCX", "NCO"})
+_REPLAY_VOLUME_CHECK_UNVERIFIED_UNITS_EXCHANGES = frozenset(COMMODITY_EXCHANGES)
 
 
 def _replay_volume_check(symbol: str, qty: int, exchange: str = "") -> tuple[bool, str]:

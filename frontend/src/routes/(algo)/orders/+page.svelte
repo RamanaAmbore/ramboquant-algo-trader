@@ -1,5 +1,6 @@
 <script>
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
+  import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { selectedStrategyId, strategyOpenSymbols } from '$lib/stores';
@@ -232,7 +233,7 @@
   function _buildModifyProps(/** @type {any} */ o) {
     return {
       symbol:    String(o.tradingsymbol || '').toUpperCase(),
-      exchange:  o.exchange || 'NFO',
+      exchange:  resolveRowExchange(o, String(o.tradingsymbol || '')),
       side:      o.transaction_type,
       action:    'modify',
       orderId:   String(o.order_id || ''),
@@ -260,7 +261,7 @@
       ? 'SELL' : 'BUY';
     orderTicketProps = {
       symbol:         sym,
-      exchange:       draft.exchange || inst?.e || 'NFO',
+      exchange:       draft.exchange || inst?.e || '',
       side,
       action:         'open',
       qty:            absQty || lot,
@@ -383,7 +384,7 @@
       account={_entryAccount}
       accounts={_entryAccounts}
       action="open"
-      onSymbolChange={(sym) => { _entrySymbol = sym; }}
+      onSymbolChange={(sym, exch) => { _entrySymbol = sym; if (exch) _entryExchange = exch; }}
       onSubmit={(payload) => {
         if (payload?.mode === 'draft') return;
         loadOrders();
@@ -679,7 +680,7 @@
     transition: color 0.1s, background 0.1s;
   }
   :global(.oc-sym-btn:hover) {
-    color: #7dd3fc !important;
+    color: var(--c-sky) !important;
     text-decoration: underline;
   }
 

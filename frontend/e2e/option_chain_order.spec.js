@@ -48,7 +48,7 @@ test.describe('OptionChainTab — market-gate removal + loading/error state', ()
     if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
 
     // Extract the _refreshChainQuotes function body
-    const fnIdx = source.indexOf('async function _refreshChainQuotes()');
+    const fnIdx = source.indexOf('function _refreshChainQuotes()');
     expect(fnIdx, '_refreshChainQuotes function must exist').toBeGreaterThan(-1);
 
     // Find the closing brace of the function (next top-level `}` after the opening `{`)
@@ -61,43 +61,47 @@ test.describe('OptionChainTab — market-gate removal + loading/error state', ()
   });
 
   // ── Test 2: _chainQuotesLoading state variable added ────────────────────
-  test('2-SSOT: _refreshChainQuotes sets _chainQuotesLoading', () => {
+  test('2-SSOT: _refreshChainQuotes sets _pricesFetching', () => {
     if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
 
-    const fnIdx = source.indexOf('async function _refreshChainQuotes()');
+    const fnIdx = source.indexOf('function _refreshChainQuotes()');
     expect(fnIdx, '_refreshChainQuotes function must exist').toBeGreaterThan(-1);
 
     const fnSlice = source.slice(fnIdx, fnIdx + 1500);
-    expect(fnSlice, '_refreshChainQuotes must set _chainQuotesLoading').toContain('_chainQuotesLoading');
+    expect(fnSlice, '_refreshChainQuotes must set the _pricesFetching loading flag').toContain('_pricesFetching = true');
     console.log('[option_chain_order] 2-SSOT _chainQuotesLoading found in _refreshChainQuotes');
   });
 
   // ── Test 3: _chainQuotesError state variable added ──────────────────────
-  test('3-UX: _refreshChainQuotes sets _chainQuotesError', () => {
+  test('3-UX: _refreshChainQuotes degrades a failed fetch to last-good + clears loading', () => {
     if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
 
-    const fnIdx = source.indexOf('async function _refreshChainQuotes()');
+    const fnIdx = source.indexOf('function _refreshChainQuotes()');
     expect(fnIdx, '_refreshChainQuotes function must exist').toBeGreaterThan(-1);
 
     const fnSlice = source.slice(fnIdx, fnIdx + 1500);
-    expect(fnSlice, '_refreshChainQuotes must set _chainQuotesError').toContain('_chainQuotesError');
-    console.log('[option_chain_order] 3-UX _chainQuotesError found in _refreshChainQuotes');
+    // No separate error flag any more: a failed/aborted fetch keeps the last-good map, always
+    // clears the loading flag in `finally`, and is bounded by a 10 s abort timeout.
+    expect(fnSlice, 'a failed fetch must be swallowed (keeps last-good map)').toContain('.catch(');
+    expect(fnSlice, 'loading flag must be cleared in finally').toMatch(/finally\([^)]*\)?[\s\S]{0,120}_pricesFetching = false/);
+    expect(fnSlice, 'fetch must be time-bounded via AbortController').toContain('ac.abort()');
+    console.log('[option_chain_order] 3-UX failure handling verified in _refreshChainQuotes');
   });
 
   // ── Test 4: template renders "Fetching quotes…" loading message ──────────
   test('4-UX: template contains "Fetching quotes" loading message', () => {
     if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
 
-    expect(source, 'template must contain Fetching quotes loading message').toContain('Fetching quotes');
+    expect(source, 'template must contain the Fetching live prices loading message').toContain('Fetching live prices');
     console.log('[option_chain_order] 4-UX "Fetching quotes" message found in template');
   });
 
   // ── Test 5: state declarations present at module level ──────────────────
-  test('5-Stale: _chainQuotesLoading and _chainQuotesError declared as $state', () => {
+  test('5-Stale: _pricesFetching and chainQuotesMap declared as $state', () => {
     if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
 
-    expect(source, '_chainQuotesLoading must be declared as $state').toContain('let _chainQuotesLoading = $state(');
-    expect(source, '_chainQuotesError must be declared as $state').toContain("let _chainQuotesError = $state(");
+    expect(source, '_pricesFetching must be declared as $state').toContain('let _pricesFetching = $state(');
+    expect(source, 'chainQuotesMap must be declared as $state').toContain('let chainQuotesMap = $state(');
     console.log('[option_chain_order] 5-Stale $state declarations for loading/error verified');
   });
 });

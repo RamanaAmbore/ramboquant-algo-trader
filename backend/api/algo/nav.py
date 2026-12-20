@@ -290,7 +290,7 @@ visual explanation of `nav` for a Kite row, and that no longer sums
 correctly post-2026-12-03 (the row's real breakdown is `nav_cash +
 nav_positions + holdings_mtm` — see `_nav_account_row()`'s own
 docstring). This was NOT fixed as part of the Kite real-cash NAV fix
-(frontend is out of that fix's domain) — see the dated CLAUDE.md entry
+(frontend is out of that fix's domain) — see the dated docs/reference/nav-pnl.md entry
 for the required frontend-agent follow-up.
 """
 
@@ -364,6 +364,22 @@ def _funds_from_df(df) -> tuple[float, list[str]]:
     return cash_sum, accounts
 
 
+#: account -> broker_accounts.broker_id, refreshed by `_resolve_conn_keys()`
+#: (the DB row is authoritative; the registry default "zerodha_kite" is
+#: indistinguishable from a real Kite id, so a cold registry could route a
+#: Dhan/Groww account onto the Kite NAV formula).
+_DB_BROKER_IDS: dict[str, str] = {}
+
+
+def _broker_kind_from_id(bid: str) -> str:
+    bid = (bid or "").lower()
+    if "dhan" in bid:
+        return "dhan"
+    if "groww" in bid:
+        return "groww"
+    return "kite"
+
+
 def _resolve_broker_kind_for_account(acct: str) -> str:
     """Normalise `backend.brokers.registry._broker_id_for(acct)` (the
     codebase's one canonical, DB-backed broker-identity resolver — see
@@ -388,16 +404,15 @@ def _resolve_broker_kind_for_account(acct: str) -> str:
     mirrors `broker_apis._broker_kind(broker)`'s identical default for
     a `None` broker.
     """
+    db_bid = _DB_BROKER_IDS.get(acct)
+    if db_bid:
+        return _broker_kind_from_id(db_bid)
     try:
         from backend.brokers.registry import _broker_id_for
-        bid = (_broker_id_for(acct) or "").lower()
+        bid = _broker_id_for(acct) or ""
     except Exception:
         return "kite"
-    if "dhan" in bid:
-        return "dhan"
-    if "groww" in bid:
-        return "groww"
-    return "kite"
+    return _broker_kind_from_id(bid)
 
 
 def _funds_kite_cash_from_df(df) -> tuple[float, list[str]]:
@@ -685,7 +700,7 @@ def _kite_nonoption_term(row: dict) -> float:
 
     WORKING ASSUMPTION (2026-12-03, flagged UNVERIFIED — see nav.py
     module docstring's "Kite real-cash NAV fix" section and the dated
-    CLAUDE.md entry for the diagnostic that settles it): NSE/MCX's
+    docs/reference/nav-pnl.md entry for the diagnostic that settles it): NSE/MCX's
     daily cash settlement of futures MTM DOES separately credit/debit
     `avail opening_balance` for a carried position's PRIOR-day move —
     i.e. only TODAY's move is still "unsettled" and safe to add on top
@@ -712,7 +727,7 @@ def _kite_nonoption_term(row: dict) -> float:
     `overnight_quantity == 0` (opened same session), where `pnl == m2m
     == day_change_val` exactly — so this fix's reported before/after is
     unaffected regardless of which branch fires. If the diagnostic
-    check in CLAUDE.md's dated entry shows `opening_balance` does NOT
+    check in docs/reference/nav-pnl.md's dated entry shows `opening_balance` does NOT
     actually absorb a carried future's prior-day move, REVERT this
     function to always use `pnl` (the pre-2026-12-04 shape), since in
     that world today-only M2M would instead UNDER-count an unsettled
@@ -994,7 +1009,7 @@ def _substitute_degraded_frames(dfs: list, kind: str, errors: list[str]) -> list
     last-known-good frame in place of silently letting that account's NAV
     leg contribute a hard zero.
 
-    This closes the exact gap CLAUDE.md's "Staleness indicator freeze
+    This closes the exact gap docs/reference/broker-conn.md's "Staleness indicator freeze
     rule" documents for `positions.py`/`holdings.py`
     (`_is_positions_outage` / `_accounts_flagged_stale`): those routes
     detect the SAME `attrs['fetch_failed']` shape on the SAME per-account
@@ -1165,7 +1180,15 @@ async def _resolve_conn_keys() -> list[str]:
         from backend.api.models import BrokerAccount
         from sqlalchemy import select as _select
         async with shared_async_session() as _sess:
-            rows = (await _sess.execute(_select(BrokerAccount.account))).scalars().all()
+            pairs = (await _sess.execute(
+                _select(BrokerAccount.account, BrokerAccount.broker_id)
+            )).all()
+        rows = [a for a, _b in pairs]
+        # Authoritative broker identity for the NAV formula choice
+        # (`_resolve_broker_kind_for_account`) — see nav-pnl.md.
+        for _a, _b in pairs:
+            if _a and _b:
+                _DB_BROKER_IDS[str(_a)] = str(_b)
         db_keys = [str(a) for a in rows if a]
         merged = list(keys)
         for k in db_keys:
@@ -1437,6 +1460,11 @@ async def _fetch_funds_from_broker(
         return 0.0
 
 
+from backend.api.helpers.snapshot_gate import (  # noqa: E402  shared gate (SSOT)
+    funds_same_trading_session_as_now as _funds_same_trading_session_as_now,
+)
+
+
 async def _fetch_funds_phase(
     accounts_in: list[str], errors: list[str],
     by_account: Optional[dict[str, float]] = None,
@@ -1445,10 +1473,65 @@ async def _fetch_funds_phase(
 ) -> float:
     """Fetch margin data and return cash_total; mutates accounts_in and errors.
 
-    Market-hours gate: when both segments are closed and the funds route has a
-    cached FundsResponse, extract cash_total from that without calling the broker.
-    This keeps the NAV cash term consistent with what the funds route itself returns
-    and avoids stale pre-settlement broker responses during the W3/W4/W5 windows.
+    Market-hours gate (2026-12-13 fix — confirmed live incident, exact
+    numbers in CLAUDE.md's "Fix 4" / weekend-NAV-move writeup): a cold
+    `peek("funds")` alone used to fall straight through to a LIVE broker
+    call unconditionally whenever closed. That cache is NOT the weekend-
+    proof shield it looks like — it carries only a 30s TTL (`routes/
+    funds.py:_TTL`), so it naturally goes cold within seconds of market
+    close every single night regardless of whether anything ever calls
+    `invalidate("funds")` on top of that. The confirmed bug: a Saturday/
+    Sunday/holiday call here paired a FRESH (weekend-reset) opening_
+    balance/option_premium against the STILL-FROZEN prior-session
+    `daily_book` positions batch — moving `nav_daily` on a byte-identical
+    book with zero trades.
+
+    Fix, tried in order once `_any_segment_open()` is False:
+      1. `peek("funds")` — the normal warm 30s-TTL cache (unchanged).
+      2. `peek_stale("funds")` — the SAME key, ignoring its TTL (the
+         established "staleness freeze" convention — see `cache.py`'s
+         own `peek_stale()` docstring). NOTE: `cache.invalidate()` DELETES
+         the entry, so after `invalidate("funds")` (e.g. the 30-min
+         `_task_closed_hours_refresh`) there is NO stale value left.
+         The funds route's closed-hours path never refills the key from
+         the broker across a session boundary (see `funds.py`), so a
+         weekend poll cannot seed this cache with weekend-reset margins. Covers the common case: the
+         cache merely went cold from ordinary TTL expiry (or
+         `_task_closed_hours_refresh`'s 30-min `invalidate("funds")`)
+         within the SAME still-just-closed session, and there is a
+         recent real value to freeze to instead of re-fetching.
+      3. A live broker call — ONLY when `_funds_same_trading_session_
+         as_now()` is True (see that function's own docstring) — this
+         is what keeps the EXISTING, intended weeknight behaviour
+         unchanged: once market closes on a real trading day, the first
+         off-hours funds read still safely does ONE live fetch for
+         TODAY's own session, matching today's own (still fresh)
+         positions. Once the wall clock has moved into a DIFFERENT
+         closed session (the weekend/holiday case, OR a cold `_store`
+         after a process restart with no stale entry either — a
+         restart lands on step 3 exactly the same way a cold-cache
+         weeknight read always has, so this is covered too, not a
+         separate case) this is False, and the broker is never called.
+      4. Otherwise — no cache (warm or stale) and a cross-session closed
+         window: this leg is UNDERSTATED (0.0), the SAME "never call the
+         broker when closed" convention `_fetch_positions_phase()` /
+         `_fetch_holdings_phase()` already enforce unconditionally (see
+         their own docstrings) — `write_nav_snapshot()`'s existing
+         skip-unless-forced guard then protects the persisted row.
+
+    KNOWN RESIDUAL (flagged, not fixed by this change): the pre-open
+    window of a genuine trading day (roughly 08:00 IST until that
+    segment's own open, e.g. NSE 09:15/MCX 09:00) also resolves
+    `_funds_same_trading_session_as_now()` to True — that calendar day
+    IS a real trading day by the pure floor-walk, even though its own
+    EOD `daily_book` positions snapshot does not exist yet (the latest
+    real snapshot is still the PRIOR session's). So step 3 can still
+    fire in that narrow (~1 hour) pre-open window, reproducing a
+    SMALLER version of the same exposure. Closing this fully needs a
+    check anchored to the real positions-snapshot data itself (e.g. via
+    `_positions_snapshot()`'s own resolved batch date), not a pure
+    calendar floor-walk — left for a follow-up, flagged explicitly
+    rather than silently left undocumented.
 
     `by_account`, when passed, is mutated in place with each account's cash
     leg (cash + option_premium) — optional so existing callers/tests that
@@ -1465,11 +1548,13 @@ async def _fetch_funds_phase(
     regardless of which path served this cycle's data.
     """
     from backend.api.helpers.snapshot_gate import _any_segment_open
-    from backend.api.cache import peek as _peek
+    from backend.api.cache import peek as _peek, peek_stale as _peek_stale
 
     mkt_open: bool = await asyncio.to_thread(_any_segment_open)
     if not mkt_open:
         cached_funds = _peek("funds")
+        if cached_funds is None:
+            cached_funds = _peek_stale("funds")
         if cached_funds is not None:
             total = _fetch_funds_from_cache(
                 cached_funds, accounts_in, errors, by_account, expected_accounts,
@@ -1477,6 +1562,17 @@ async def _fetch_funds_phase(
             )
             if total is not None:
                 return total
+        if await _funds_same_trading_session_as_now():
+            return await _fetch_funds_from_broker(
+                accounts_in, errors, by_account, expected_accounts, kite_cash_by_account,
+            )
+        errors.append(
+            f"{_UNDERSTATED_TAG}funds: no cached snapshot available and the "
+            f"market is closed in a DIFFERENT trading session (weekend/"
+            f"holiday) — broker call skipped, matching the closed-hours "
+            f"positions/holdings convention"
+        )
+        return 0.0
 
     return await _fetch_funds_from_broker(
         accounts_in, errors, by_account, expected_accounts, kite_cash_by_account,
@@ -2763,9 +2859,28 @@ async def write_nav_snapshot(
         )
         await s.execute(stmt)
         await s.commit()
+    # 2026-12-13 fix — the log line's cash/pos terms are now the SAME
+    # `nav_cash`/`nav_positions` legs `nav` is actually built from per
+    # account (see `_nav_account_row()`'s own docstring), summed across
+    # `by_account`, so `cash + pos + hold` in this line always equals
+    # `nav` exactly — for EVERY account, Kite or not. Before this fix,
+    # the line used the firm-wide INFORMATIONAL aggregates
+    # (`snap["cash_total"]`/`snap["positions_mtm"]`), which no longer
+    # reconcile to `nav` for a Kite-formula account (confirmed gap
+    # ≈₹47.8L on a real `nav_daily` row — see docs/reference/nav-pnl.md's "Fix 4"
+    # write-up). The PERSISTED `cash_total`/`positions_mtm` columns
+    # above are intentionally UNCHANGED — adding real persisted
+    # `nav_cash`/`nav_positions` columns is a separate, bigger decision
+    # (a migration) left to the operator, not done here.
+    _log_cash_total = sum(
+        row.get("nav_cash", 0.0) for row in (snap.get("by_account") or {}).values()
+    )
+    _log_pos_total = sum(
+        row.get("nav_positions", 0.0) for row in (snap.get("by_account") or {}).values()
+    )
     logger.info(
         f"nav_daily: wrote NAV ₹{snap['nav']:,.0f} for {target.isoformat()} "
-        f"(cash ₹{snap['cash_total']:,.0f} + pos ₹{snap['positions_mtm']:,.0f} "
+        f"(cash ₹{_log_cash_total:,.0f} + pos ₹{_log_pos_total:,.0f} "
         f"+ hold ₹{snap['holdings_mtm']:,.0f}, accts={len(snap['accounts'])}, "
         f"errors={len(snap['errors'])})"
     )

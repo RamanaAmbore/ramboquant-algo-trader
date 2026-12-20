@@ -25,6 +25,7 @@
 -->
 <script>
   import { onMount } from 'svelte';
+  import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
   import { formatDateIST } from '$lib/dateFormat.js';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
@@ -41,6 +42,9 @@
   import Select from '$lib/Select.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import AccountMultiSelect from '$lib/AccountMultiSelect.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { filterAccountsByCountry } from '$lib/data/countryMath.js';
   import { loadAccounts, getAccountsSync } from '$lib/data/accounts.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import {
@@ -162,9 +166,13 @@
   // from the list). Populated once accounts load; re-derived whenever
   // the module-level cache resolves.
   let _accountsList = $state(/** @type {{account_id:string, display:string}[]} */ ([]));
-  const _accountOptions = $derived(
-    _accountsList.map((a) => ({ value: a.account_id, label: a.display || a.account_id }))
-  );
+  const _accountOptions = $derived.by(() => {
+    const keep = new Set(filterAccountsByCountry(
+      _accountsList.map((a) => a.account_id), countryScope.selected, _accountsList));
+    return _accountsList
+      .filter((a) => keep.has(a.account_id))
+      .map((a) => ({ value: a.account_id, label: a.display || a.account_id }));
+  });
 
   /** @type {OrderRow[]} */  let orderRows = $state([]);
   /** @type {TradeRow[]} */  let tradeRows = $state([]);
@@ -489,18 +497,6 @@
     return `/admin/audit?request_id=${encodeURIComponent(r.request_id)}`;
   }
 
-  // Kept local: diverges from aggCompact in three ways — (1) '₹' prefix,
-  // (2) 'Cr' suffix (aggCompact uses 'C'), (3) en-IN grouping for values
-  // below 1L instead of the K-compact form. History grid uses 'Cr' to
-  // match the operator's convention elsewhere on the history surface.
-  function _fmtInr(/** @type {number|null|undefined} */ v) {
-    if (v == null || !isFinite(v)) return '—';
-    const abs = Math.abs(v);
-    const sign = v < 0 ? '-' : '';
-    if (abs >= 1e7) return `${sign}₹${(abs/1e7).toFixed(2)}Cr`;
-    if (abs >= 1e5) return `${sign}₹${(abs/1e5).toFixed(2)}L`;
-    return `${sign}₹${Math.round(abs).toLocaleString('en-IN')}`;
-  }
   function _fmtPrice(/** @type {number|null|undefined} */ v) {
     if (v == null) return '—';
     return Number(v).toFixed(2);
@@ -854,6 +850,8 @@
     hideFullscreen={true}>
     {#snippet middle()}
       <div class="hist-pickers">
+        <span class="hist-picker-lbl">Country</span>
+        <CountrySelect />
         <span class="hist-picker-lbl">Account</span>
         <div class="hist-picker-acct">
           <AccountMultiSelect bind:value={tbAccounts} options={_accountOptions}
@@ -884,6 +882,8 @@
     hideFullscreen={true}>
     {#snippet middle()}
       <div class="hist-pickers">
+        <span class="hist-picker-lbl">Country</span>
+        <CountrySelect />
         <span class="hist-picker-lbl">Account</span>
         <div class="hist-picker-acct">
           <AccountMultiSelect bind:value={lgAccounts} options={_accountOptions}
@@ -947,7 +947,7 @@
     width: 9rem;
     padding: 0.32rem 0.5rem;
     background: rgba(15, 23, 42, 0.65);
-    border: 1px solid rgba(126, 151, 184, 0.30);
+    border: 1px solid var(--slate-30);
     border-radius: 4px;
     color: var(--algo-slate);
     font-family: var(--font-numeric);
@@ -970,15 +970,15 @@
     font-size: var(--fs-sm); font-weight: 700;
     letter-spacing: 0.05em;
     background: rgba(15, 23, 42, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.30);
+    border: 1px solid var(--slate-30);
     color: var(--algo-slate);
   }
-  .hist-pill.st-ok      { background: rgba(74, 222, 128, 0.15);  border-color: rgba(74,222,128,0.5);  color: var(--c-long); }
-  .hist-pill.st-err     { background: rgba(248, 113, 113, 0.15); border-color: rgba(248,113,113,0.5); color: #fca5a5; }
-  .hist-pill.st-warn    { background: rgba(251, 191, 36, 0.15);  border-color: rgba(251,191,36,0.5);  color: var(--c-action); }
+  .hist-pill.st-ok      { background: var(--algo-green-15);  border-color: var(--algo-green-text-dim);  color: var(--c-long); }
+  .hist-pill.st-err     { background: var(--algo-red-15); border-color: var(--algo-red-text-dim); color: var(--algo-red-text-bright); }
+  .hist-pill.st-warn    { background: var(--algo-amber-15);  border-color: var(--algo-amber-50);  color: var(--c-action); }
   .hist-pill.st-pending { background: rgba(34, 211, 238, 0.13);  border-color: rgba(34,211,238,0.45); color: var(--algo-cyan-text); }
   .hist-pill-info       { background: rgba(34, 211, 238, 0.13);  border-color: rgba(34,211,238,0.45); color: var(--algo-cyan-text); }
-  .hist-pill-warn       { background: rgba(251, 191, 36, 0.12);  border-color: rgba(251,191,36,0.4);  color: var(--c-action); }
+  .hist-pill-warn       { background: var(--algo-amber-12);  border-color: var(--algo-amber-40);  color: var(--c-action); }
 
   /* Chrome delegated to .algo-grid-chrome class on each element. */
   .hist-table-wrap {
@@ -1020,8 +1020,8 @@
     text-transform: uppercase;
     font-family: var(--font-numeric);
   }
-  .hist-side-buy  { background: rgba(74, 222, 128, 0.15);  color: var(--c-long); border: 1px solid rgba(74,222,128,0.45); }
-  .hist-side-sell { background: rgba(248, 113, 113, 0.15); color: #fca5a5; border: 1px solid rgba(248,113,113,0.45); }
+  .hist-side-buy  { background: var(--algo-green-15);  color: var(--c-long); border: 1px solid var(--algo-green-45); }
+  .hist-side-sell { background: var(--algo-red-15); color: var(--algo-red-text-bright); border: 1px solid var(--algo-red-45); }
 
   .cell-pos { color: var(--c-long); }
   /* 2026-09-28 audit fix — "History grid uses a different red for
@@ -1056,7 +1056,7 @@
     color: #a5f3fc;
   }
   .hist-audit-none {
-    font-size: var(--fs-sm); color: rgba(126, 151, 184, 0.55);
+    font-size: var(--fs-sm); color: var(--algo-muted-border);
     font-family: var(--font-numeric);
   }
 
@@ -1066,7 +1066,7 @@
     margin-bottom: 0.55rem;
     padding: 0.5rem 0.7rem;
     background: rgba(15, 23, 42, 0.40);
-    border: 1px dashed rgba(126, 151, 184, 0.30);
+    border: 1px dashed var(--slate-30);
     border-radius: 4px;
   }
   .hist-backfill-btn {

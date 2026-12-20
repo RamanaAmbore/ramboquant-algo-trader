@@ -1,67 +1,58 @@
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
+
+// Deterministic: cached auth token + a mocked two-leg NIFTY book (positions, instruments,
+// strategy, sim-status). The live-data version skipped/failed whenever the operator's
+// book was empty, short, or in SIM mode.
+async function loginAsAdmin(page) {
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, {
+    rows: [
+      optionRow({ symbol: 'NIFTY26DEC25000CE', qty: -2, avgCost: 150, ltp: 120 }),
+      optionRow({ symbol: 'NIFTY26DEC24000PE', qty: -1, avgCost: 90, ltp: 60 }),
+    ],
+    items: [
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+      { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 24000 },
+    ],
+  });
+}
+
 
 test.describe('CandidateLegRow — column order and state-cell fallback', () => {
-  test('cand-headrow column order: Lots → LTP → Avg → Day P&L → Close → P&L → Qty → Acct', async ({ page }) => {
+  test('cand-headrow column order: Symbol → Acct → LTP → Chg % → Lots → Day P&L → P&L → Model → Qty → O/N Qty → Avg → P.Close → P&L % → Exp P&L', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
+    await page.goto('/admin/derivatives?u=NIFTY');
     await page.locator('.cand-grid').waitFor({ state: 'visible', timeout: 15000 });
 
     // Collect header span text in DOM order (skip empty spans — checkbox + state columns)
     const headSpans = await page.locator('.cand-headrow > span').allTextContents();
-    const labels = headSpans.map(t => t.trim()).filter(Boolean);
+    // (strip the sort-direction glyph the active sort column carries, e.g. "Symbol▲")
+    const labels = headSpans.map(t => t.replace(/[▲▼↑↓]/g, '').trim()).filter(Boolean);
 
     // First non-empty label must be Symbol
     expect(labels[0]).toBe('Symbol');
 
-    // After Symbol the order must be: Lots, LTP, Avg, Day P&L, Close, P&L, Qty, Acct
-    const lotsIdx   = labels.indexOf('Lots');
-    const ltpIdx    = labels.indexOf('LTP');
-    const avgIdx    = labels.indexOf('Avg');
-    const dayPnlIdx = labels.findIndex(l => l.includes('Day'));
-    const closeIdx  = labels.indexOf('Close');
-    const pnlIdx    = labels.findIndex((l, i) => l.includes('P&L') && i > dayPnlIdx && !l.includes('Exp') && !l.includes('Day'));
-    const qtyIdx    = labels.indexOf('Qty');
-    const acctIdx   = labels.indexOf('Acct');
-    const expPnlIdx = labels.findIndex(l => l.includes('Exp'));
-
-    expect(lotsIdx,   'Lots column not found in headrow').toBeGreaterThan(-1);
-    expect(ltpIdx,    'LTP column not found in headrow').toBeGreaterThan(-1);
-    expect(avgIdx,    'Avg column not found in headrow').toBeGreaterThan(-1);
-    expect(dayPnlIdx, 'Day P&L column not found in headrow').toBeGreaterThan(-1);
-    expect(closeIdx,  'Close column not found in headrow').toBeGreaterThan(-1);
-    expect(qtyIdx,    'Qty column not found in headrow').toBeGreaterThan(-1);
-    expect(acctIdx,   'Acct column not found in headrow').toBeGreaterThan(-1);
-
-    // Verify relative order
-    expect(lotsIdx).toBeLessThan(ltpIdx);
-    expect(ltpIdx).toBeLessThan(avgIdx);
-    expect(avgIdx).toBeLessThan(dayPnlIdx);
-    expect(dayPnlIdx).toBeLessThan(closeIdx);
-    expect(closeIdx).toBeLessThan(pnlIdx);
-    expect(pnlIdx).toBeLessThan(qtyIdx);
-    expect(qtyIdx).toBeLessThan(acctIdx);
-    // Exp P&L comes after Acct
-    if (expPnlIdx > -1) {
-      expect(acctIdx).toBeLessThan(expPnlIdx);
-    }
+    // Current Legs column order (2026-12: Account pinned next to Symbol; the P&L cluster
+    // sits right after Lots; Qty/O-N Qty/Avg/P.Close trail it; Exp P&L cluster after).
+    // The test name keeps its original intent: the columns appear in one fixed order.
+    const expected = ['Symbol', 'Acct', 'LTP', 'Chg %', 'Lots', 'Day P&L', 'P&L', 'Model', 'Qty', 'O/N Qty', 'Avg', 'P.Close', 'P&L %', 'Exp P&L', 'Extrinsic'];
+    expect(labels.slice(0, expected.length)).toEqual(expected);
   });
 
   test('cand-state-cell shows amber tint when row has quantity but no gtt/pair/orphan flag', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
+    await page.goto('/admin/derivatives?u=NIFTY');
     await page.locator('.cand-grid').waitFor({ state: 'visible', timeout: 15000 });
 
     // Find rows with a cand-state-cell that is amber-tinted (background contains 251,191,36)
     // This tests both Fix 1 (pulseColumns) and Fix 2 (CandidateLegRow) amber fallback.
     // If no rows are present the test is vacuously skipped.
-    const stateCells = page.locator('.cand-row .cand-state-cell');
-    const count = await stateCells.count();
-
-    if (count === 0) {
-      test.skip();
-      return;
-    }
+    // (State cells render only on the Paired / Exp Close views; the default 'Legs' view
+    // drops that track entirely — see derivatives_legs_underlying_anchor.spec.js.)
+    await expect(page.locator('.cand-row').first()).toBeVisible({ timeout: 15000 });
 
     // Page must not have crashed rendering state cells
     const grid = page.locator('.cand-grid');
@@ -72,8 +63,8 @@ test.describe('CandidateLegRow — column order and state-cell fallback', () => 
 test.describe('CandidateLegRow component extraction smoke test', () => {
   test('derivatives page loads without error', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Check page is loaded by looking for the main card container
     const mainContent = page.locator('main, [role="main"]');
@@ -82,8 +73,8 @@ test.describe('CandidateLegRow component extraction smoke test', () => {
 
   test('candidate grid renders without errors (with or without rows)', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for cand-grid which contains CandidateLegRow instances
     const candGrid = page.locator('.cand-grid');
@@ -97,8 +88,8 @@ test.describe('CandidateLegRow component extraction smoke test', () => {
 
   test('CandidateLegRow checkbox toggle works', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for cand-grid to load
     await page.locator('.cand-grid').waitFor({ state: 'visible', timeout: 10000 });
@@ -124,8 +115,8 @@ test.describe('CandidateLegRow component extraction smoke test', () => {
 
   test('CandidateLegRow context menu / long-press works', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for cand-grid to load
     await page.locator('.cand-grid').waitFor({ state: 'visible', timeout: 10000 });
@@ -158,8 +149,8 @@ test.describe('CandidateLegRow component extraction smoke test', () => {
     });
 
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for grid to render
     await page.locator('.cand-grid').waitFor({ state: 'visible', timeout: 10000 });
@@ -185,8 +176,8 @@ test.describe('CandidateLegRow component extraction smoke test', () => {
 
   test('grid header is present and visible', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for cand-grid
     const candGrid = page.locator('.cand-grid');
@@ -204,8 +195,8 @@ test.describe('CandidateLegRow component extraction smoke test', () => {
   test('Test 2 — derivatives footnote removed', async ({ page }) => {
     // Verify that /admin/derivatives does NOT contain removed footnote text
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for page to settle
     await page.waitForTimeout(1000);
@@ -221,25 +212,22 @@ test.describe('CandidateLegRow component extraction smoke test', () => {
   test('Test 4 — legs rows alternating shading', async ({ page }) => {
     // Verify that .cand-row elements have alternating background colors
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for cand-row elements to appear
     const candRows = page.locator('.cand-row');
-    const rowCount = await candRows.count();
+    // anchor row + 2 mocked legs + TOTAL
+    await expect.poll(() => candRows.count(), { timeout: 15000 }).toBeGreaterThanOrEqual(3);
 
-    // Skip if fewer than 2 rows
-    if (rowCount < 2) {
-      test.skip();
-    }
-
-    // Collect computed background-color for first few rows
+    // Collect the computed background (opaque base + the odd/even tint layer) for the first
+    // rows — the stripe is a gradient layer over the shared opaque base now, so compare both.
     const colors = await page.evaluate(() => {
-      const rows = document.querySelectorAll('.cand-row');
+      const rows = document.querySelectorAll('.cand-row:not(.cand-row-total)');
       const rowsArray = Array.from(rows);
       return rowsArray.slice(0, 4).map(row => {
         const style = getComputedStyle(row);
-        return style.backgroundColor;
+        return style.backgroundColor + '|' + style.backgroundImage;
       });
     });
 
@@ -258,8 +246,8 @@ test.describe('CandidateLegRow component extraction smoke test', () => {
   test('Test 5 — greek InfoHint buttons present', async ({ page }) => {
     // Verify that .kv-k-greek elements contain button elements (InfoHint chips)
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives?u=NIFTY');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for greeks section to load
     const greeksSection = page.locator('.opt-kv-greeks');

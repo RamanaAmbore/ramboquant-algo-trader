@@ -8608,7 +8608,11 @@ export function lookupAgentCliEntry(name, catalog, clauseKind = null, scopeHint 
 // `bracket: 'bracket'` removed 2026-11 (Track 3, T3.4, Bracket/Template/
 // GTT removal) — bracket(...) is a hard compile error now, so it must
 // not be suggested as a legitimate top-level token kind.
-const _ACTION_TOKEN_KIND = { order: 'order', place_order: 'order', cancel_all_orders: 'cancel_all_orders' };
+// `alert`/`debug` are statement-vocabulary calls the preamble/DO candidate sets
+// inject synthetically (neither is a `catalog.actions` row). Standing alone they
+// compile to an 'agent' (preamble-only) statement, so an order-scoped mount
+// (allowedKinds without 'agent') must not suggest them.
+const _ACTION_TOKEN_KIND = { order: 'order', place_order: 'order', cancel_all_orders: 'cancel_all_orders', alert: 'agent', debug: 'agent' };
 // Sprint [grammar-unify] — GIVEN and ALERT are removed: GIVEN has nothing
 // left to mark (the preamble is self-delimiting by position), and ALERT
 // is an ordinary call (`alert(...)`) now, never a clause-head keyword.

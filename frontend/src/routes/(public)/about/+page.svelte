@@ -1,24 +1,15 @@
+<script>
+  import SeoHead from '$lib/SeoHead.svelte';
+  import { AUTHOR_NAME, AUTHOR_ROLES, credentialsJsonLd, credentialsProse, stripChipsText } from '$lib/data/authorProfile.js';
+  const { dayJob, platform } = AUTHOR_ROLES;
+  const stripCreds = stripChipsText();
+</script>
+
+<SeoHead title="About RamboQuant | RamboQuant Analytics"
+  description="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors."
+  path="/about" />
+
 <svelte:head>
-  <title>About RamboQuant | RamboQuant Analytics</title>
-  <meta name="description" content="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors." />
-
-  <!-- Open Graph -->
-  <meta property="og:title" content="About RamboQuant | RamboQuant Analytics" />
-  <meta property="og:description" content="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors." />
-  <meta property="og:url" content="https://ramboq.com/about" />
-  <meta property="og:type" content="website" />
-  <meta property="og:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta property="og:image:width" content="600" />
-  <meta property="og:image:height" content="600" />
-  <meta property="og:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-  <meta property="og:site_name" content="RamboQuant Analytics" />
-
-  <!-- Twitter -->
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="About RamboQuant | RamboQuant Analytics" />
-  <meta name="twitter:description" content="Learn about RamboQuant Analytics LLP — our investment philosophy, team, and partnership structure for accredited investors." />
-  <meta name="twitter:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta name="twitter:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
 
   <!-- JSON-LD structured data -->
   {@html `<script type="application/ld+json">${JSON.stringify({
@@ -35,17 +26,9 @@
     },
     "employee": {
       "@type": "Person",
-      "name": "Ramana R Ambore",
-      "jobTitle": "Platform Architect & Quantitative Developer",
-      "hasCredential": [
-        "FRM (GARP, 2022)",
-        "CFA Level 3 (candidate)",
-        "PGCBM (XLRI)",
-        "M.S. Computer Science",
-        "Six Sigma Green Belt",
-        "IBM Certified DB2 DBA",
-        "Sun Certified Java Programmer"
-      ]
+      "name": AUTHOR_NAME,
+      "jobTitle": platform.title,
+      "hasCredential": credentialsJsonLd()
     },
     "foundingDate": "2024",
     "areaServed": "IN"
@@ -70,7 +53,7 @@
     </div>
     <div class="stat-divider"></div>
     <div class="stat-item">
-      <div class="stat-creds">FRM · CFA L3 (cand.) · M.S. CS · XLRI PGCBM</div>
+      <div class="stat-creds">{stripCreds}</div>
       <div class="stat-label">Architect's Credentials</div>
     </div>
   </div>
@@ -94,9 +77,9 @@
 
     <div class="prose-section-label" style="margin-top: 1.5rem;">Platform Architect &amp; Quantitative Developer</div>
 
-    <p><strong>Ramana R Ambore</strong> is the technical architect and developer behind RamboQuant's platform — he designed, built, and operates the AI-augmented trading system (built with Claude Code) that runs the firm's strategy end-to-end. He brings 30+ years of financial-services engineering experience to that work, including 19 years as a Principal System Analyst at Fidelity Investments, his primary day-to-day role.</p>
+    <p><strong>{AUTHOR_NAME}</strong> is the technical architect and developer behind RamboQuant's platform — he designed, built, and operates the AI-augmented trading system (built with Claude Code) that runs the firm's strategy end-to-end. He brings 30+ years of financial-services engineering experience to that work, including {dayJob.years} years as a {dayJob.title} at {dayJob.org}, his primary day-to-day role.</p>
 
-    <p>His credentials — FRM (GARP, 2022), CFA Level 3 candidate, PGCBM from XLRI, a Master's in Computer Science, Six Sigma Green Belt, IBM Certified DB2 DBA, and Sun Certified Java Programmer — reflect three decades of hands-on systems engineering. He was recognized with the NTT Innovation Award as a top-40 global innovator. The same engineering discipline used on institutional trading floors runs this platform at one-operator scale, so what partners see in their statements is exactly what happened in the market.</p>
+    <p>His credentials — {credentialsProse()} — reflect three decades of hands-on systems engineering. He was recognized with the NTT Innovation Award as a top-40 global innovator. The same engineering discipline used on institutional trading floors runs this platform at one-operator scale, so what partners see in their statements is exactly what happened in the market.</p>
 
     <a
       href="https://github.com/RamanaAmbore"
@@ -137,9 +120,9 @@
 
   /* ── Card shell — public palette tokens ────────────────────────────────── */
   .about-card {
-    background: #fffdf8;
+    background: var(--cream-card);
     border-radius: 0.5rem;
-    border: 1px solid #ddd8ce;
+    border: 1px solid var(--cream-line);
     box-shadow: 0 1px 4px rgba(0,0,0,0.07);
     overflow: hidden;
     /* Card fills the parent `.pub-card` width (capped at 1280px by the
@@ -154,8 +137,8 @@
   .stat-strip {
     display: flex;
     align-items: stretch;
-    background: #f5f2eb;
-    border-bottom: 1px solid #e7e0cf;
+    background: var(--cream-bg);
+    border-bottom: 1px solid var(--cream-divider);
     padding: 0 1.75rem;
   }
   .stat-item {
@@ -165,13 +148,13 @@
   }
   .stat-divider {
     width: 1px;
-    background: #ddd8ce;
+    background: var(--cream-line);
     margin: 1rem 0;
   }
   .stat-num {
     font-size: 2.5rem;
     font-weight: 900;
-    color: #1a2744;
+    color: var(--cream-ink);
     line-height: 1;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
@@ -191,7 +174,7 @@
        comparable visual weight to the numerics. */
     font-size: 1.35rem;
     font-weight: 800;
-    color: #1a2744;
+    color: var(--cream-ink);
     letter-spacing: 0.03em;
     line-height: 2.5rem;
   }
@@ -223,11 +206,11 @@
        heading instead of a separate top-level block + prose section). ──── */
   .principal-chip {
     display: inline-block;
-    font-size: 0.72rem;
+    font-size: var(--fs-lg);
     font-weight: 700;
     color: #7a5c10;
-    background: #f5f2eb;
-    border: 1px solid #c8a84b;
+    background: var(--cream-bg);
+    border: 1px solid var(--cream-gold);
     border-radius: 9999px;
     padding: 0.2rem 0.75rem;
     text-decoration: none;
@@ -248,7 +231,7 @@
   }
   .about-prose p {
     font-size: 0.9rem;
-    color: #1e3050;
+    color: var(--cream-field-ink);
     line-height: 1.75;
     margin-bottom: 1.1rem;
     /* No max-width override: the card itself is capped at 760px on
@@ -270,7 +253,7 @@
     letter-spacing: 0.1em;
     margin-bottom: 0.75rem;
     padding-bottom: 0.4rem;
-    border-bottom: 1px solid #e7e0cf;
+    border-bottom: 1px solid var(--cream-divider);
   }
 
   /* ── CTA row ───────────────────────────────────────────────────────────── */
@@ -281,11 +264,11 @@
     flex-wrap: wrap;
     gap: 0.75rem;
     padding: 1.1rem 1.5rem;
-    border-top: 1px solid #e7e0cf;
-    background: #f5f2eb;
+    border-top: 1px solid var(--cream-divider);
+    background: var(--cream-bg);
   }
   .cta-lead {
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 600;
     color: #5a7090;
     margin: 0;
@@ -300,7 +283,7 @@
     font-weight: 700;
     padding: 0.35rem 1rem;
     border-radius: 9999px;
-    border: 1px solid #c8a84b;
+    border: 1px solid var(--cream-gold);
     color: #7a5c10;
     background: transparent;
     text-decoration: none;

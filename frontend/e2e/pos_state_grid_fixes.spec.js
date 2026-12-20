@@ -29,34 +29,16 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE  = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const USER  = process.env.ADMIN_USER  || '';
-const PASS  = process.env.ADMIN_PASS  || '';
-const TOKEN = process.env.PLAYWRIGHT_ADMIN_TOKEN || '';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
+// Shared cached-token login (sessionStorage `ramboq_token`). The previous
+// revision needed ADMIN_USER/ADMIN_PASS env vars and wrote a legacy
+// `rambo.auth` localStorage key the app no longer reads, so every test
+// skipped (or ran logged-out).
 async function login(page) {
-  if (TOKEN) {
-    await page.addInitScript((tok) => {
-      localStorage.setItem('rambo.auth', JSON.stringify({ token: tok, user: { role: 'admin' } }));
-    }, TOKEN);
-    return;
-  }
-  if (!USER || !PASS) {
-    test.skip(true, 'no auth — set ADMIN_USER+ADMIN_PASS or PLAYWRIGHT_ADMIN_TOKEN');
-    return;
-  }
-  const res = await page.request.post(`${BASE}/api/auth/login`, {
-    data: { username: USER, password: PASS },
-    headers: { 'Content-Type': 'application/json' },
-  });
-  expect(res.ok(), `login failed: ${res.status()}`).toBe(true);
-  const body = await res.json();
-  const tok  = body.access_token || body.token;
-  expect(tok, 'no token in login response').toBeTruthy();
-  await page.addInitScript((t) => {
-    localStorage.setItem('rambo.auth', JSON.stringify({ token: t, user: { role: 'admin' } }));
-  }, tok);
+  await loginAsAdmin(page);
 }
 
 // ─── Fix 3: PerformancePage pos_state column hidden ──────────────────────────
@@ -197,8 +179,10 @@ test.describe('Fix 5b — derivatives picker position-count sort', () => {
 
   test('5b-Perf: /admin/derivatives page loads and is interactive within 12 s', async ({ page }) => {
     const start = Date.now();
-    await page.goto(`${BASE}/admin/derivatives`);
-    await page.waitForLoadState('networkidle');
+    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
+    // networkidle never settles (SSE/polling) — "interactive" = the legs-view
+    // selector is mounted and visible.
+    await expect(page.locator('#opt-legs-view')).toBeVisible({ timeout: 12_000 });
     const elapsed = Date.now() - start;
     expect(elapsed, `derivatives page took ${elapsed} ms, budget 12 000 ms`).toBeLessThan(12_000);
   });
@@ -245,9 +229,9 @@ test.describe('Fix 1+2 — MarketPulse St column and holdings grid', () => {
       } catch { /* ignore */ }
     });
 
-    await page.goto(`${BASE}/pulse`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(500);
+    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    // networkidle never settles (SSE/polling); give the lazy chunks time to load.
+    await page.waitForTimeout(4_000);
 
     // If we captured the bundle with qty_pos, verify the guard is present.
     if (bundleTexts.length > 0) {

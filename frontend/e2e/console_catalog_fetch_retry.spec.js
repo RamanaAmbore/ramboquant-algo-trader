@@ -10,7 +10,7 @@
  * message on a transient `/api/admin/grammar/tokens` fetch failure (auth-
  * token-not-yet-attached race, a momentary network blip — same bug class
  * as the templates.js "module-level fetch cache stuck on failure"
- * incident CLAUDE.md documents), with no retry affordance. The operator
+ * incident docs/reference/pnl-sync-kite-dhan.md documents), with no retry affordance. The operator
  * could only recover by leaving the tab and coming back, which may or may
  * not re-trigger a successful fetch.
  *

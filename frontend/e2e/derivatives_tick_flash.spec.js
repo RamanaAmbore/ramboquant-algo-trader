@@ -19,6 +19,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -129,23 +130,12 @@ for (const vp of VIEWPORTS) {
       page = p;
       await page.setViewportSize({ width: vp.width, height: vp.height });
 
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next cred set */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — skipping live UI flash checks');
-        return;
-      }
+      // Deterministic: cached auth + mocked one-leg book/strategy (no live login or live data).
+      await loginAsAdmin(page);
+      await blockLiveTicks(page);
+      await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
 
-      await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30000 });
       await page.locator('.opt-byund-card').waitFor({ state: 'attached', timeout: 25000 });
     });
 
@@ -204,7 +194,8 @@ for (const vp of VIEWPORTS) {
         return out;
       });
       const normalized = selectors.map((s) => s.replace(/\s+/g, ' ').trim()).sort();
-      expect(normalized).toEqual(['.fs-card-on .tf-up', '.tf-up'].sort());
+      // `.tf-up-lg` / `.tf-up-sm` are the GLOBAL size variants in app.css (not page-scoped shadows).
+      expect(normalized).toEqual(['.fs-card-on .tf-up', '.tf-up', '.tf-up-lg', '.tf-up-sm'].sort());
     });
 
     test(`Payoff header EV chip has tf-cell class [${vp.name}]`, async ({ page }) => {
@@ -278,11 +269,8 @@ for (const vp of VIEWPORTS) {
     test(`kv-block Greek values carry tf-cell marker [${vp.name}]`, async ({ page }) => {
       // Greeks kv-block is inside .opt-kv-greeks.
       const greeksBlock = page.locator('.opt-kv-greeks');
-      const exists = await greeksBlock.count();
-      if (exists === 0) {
-        test.skip(true, 'No Greeks kv-block (no strategy loaded)');
-        return;
-      }
+      // Rendered once the (mocked) strategy has loaded.
+      await expect(greeksBlock.first()).toBeVisible({ timeout: 20_000 });
 
       const tfCells = greeksBlock.locator('.kv-v.tf-cell');
       const count = await tfCells.count();
@@ -343,6 +331,9 @@ for (const vp of VIEWPORTS) {
       // Confirm the class is NOT already present before injection.
       const classBefore = await tfCell.getAttribute('class');
       expect(classBefore ?? '').not.toMatch(/tf-up|tf-down/);
+      // The TOTAL row paints its own amber stratum, so "decayed" means "back to the
+      // pre-flash background", not literally transparent.
+      const bgBefore = await tfCell.evaluate((el) => getComputedStyle(el).backgroundColor);
 
       // Inject tf-up directly (bypasses flash.update — tests pure CSS decay timing).
       await tfCell.evaluate((el) => el.classList.add('tf-up'));
@@ -362,7 +353,7 @@ for (const vp of VIEWPORTS) {
       // CSS animations leave the element at the to-frame only if fill-mode is 'forwards';
       // our rule uses ease-out without fill-mode so it returns to the base style.
       // We assert the animation has ended (not frozen at peak alpha).
-      expect(bgAfter).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+      expect(bgAfter).toBe(bgBefore);
 
       // Clean up.
       await tfCell.evaluate((el) => el.classList.remove('tf-up'));

@@ -72,12 +72,13 @@ test.describe('LTP flash realtime tickBus wiring', () => {
    * - leg-ltp-up keyframe animation rule still exists (scoped to the component)
    * - Ensures the CSS animation for leg LTP flashes was not accidentally removed
    */
-  test('CandidateLegRow contains scoped leg-ltp-up keyframe', () => {
+  test('CandidateLegRow LTP cell flashes via the shared tick-flash system (tf-cell + flash.classOf)', () => {
     const filePath = path.join(process.cwd(), 'src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte');
     const source = fs.readFileSync(filePath, 'utf-8');
 
-    // Assert the leg-ltp-up keyframe is still defined
-    expect(source).toContain('leg-ltp-up');
+    // The scoped leg-ltp-up keyframe was replaced by the shared createTickFlash()
+    // system: the LTP cell carries .tf-cell and the flash.classOf(<key>:ltp) class.
+    expect(source).toMatch(/tf-cell leg-ltp[^\n]*flash\.classOf\(`\$\{_legFlashKey\}:ltp`\)/);
   });
 
   /**

@@ -65,6 +65,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 test.setTimeout(60_000);
 
@@ -94,7 +95,7 @@ async function blockLiveTicks(page) {
  *  curve render at known positions. */
 async function mockDerivativesChart(page) {
   const row = {
-    tradingsymbol: SYM, symbol: SYM, account: ACCOUNT,
+    tradingsymbol: SYM, symbol: SYM, account: ACCOUNT, exchange: 'MCX',
     quantity: 1, average_price: 100, last_price: 120,
     pnl: 0, realised: 0, unrealised: 777,
     overnight_quantity: 1, day_buy_quantity: 0, day_sell_quantity: 0,
@@ -197,7 +198,9 @@ test.describe('Payoff chart — source: transition CSS declared, scoped and redu
 
     // Values/math untouched — the cy expressions themselves must be
     // byte-identical to before this fix (only a class attribute added).
-    const todayCy = src.match(/cy=\{yOf\(currentPnl\)\}/g) || [];
+    // The today-dart reads the (live-adjusted) currentPnl, falling back to the curve's
+    // own today_value when no live P&L exists yet (Adj P&L work, 2026-12).
+    const todayCy = src.match(/cy=\{yOf\(currentPnl \?\? curveAtSpot\?\.today_value\)\}/g) || [];
     const expiryCy = src.match(/cy=\{yOf\(curveAtSpot\.expiry_value\)\}/g) || [];
     expect(todayCy.length).toBe(4);
     expect(expiryCy.length).toBe(4);
@@ -325,6 +328,22 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
       return;
     }
 
+    // Record (class, computed duration) at every class mutation on the stack,
+    // so the snap window is observed atomically. The 350ms window can close
+    // (or be re-armed by a second domain move) between a class assertion and
+    // a later getComputedStyle read under load; the observer cannot miss it.
+    await page.evaluate(() => {
+      const probe = () => {
+        const el = document.querySelector('.payoff-svg .data-path');
+        return el ? getComputedStyle(el).transitionDuration : null;
+      };
+      const host = document.querySelector('.payoff-svg-stack');
+      window.__snapLog = [];
+      new MutationObserver(() => {
+        window.__snapLog.push({ snap: host.classList.contains('payoff-snap'), td: probe() });
+      }).observe(host, { attributes: true, attributeFilter: ['class'] });
+    });
+
     const svg = page.locator('svg.payoff-svg').first();
     await svg.dispatchEvent('wheel', { deltaY: -500, clientX: 10, clientY: 10 });
 
@@ -333,20 +352,27 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
     // must snap together with the (never-animatable) grid/zero-line
     // during an active zoom, never visibly lag behind it.
     await expect(stack).toHaveClass(/payoff-snap/);
-    const duringZoom = await page.evaluate(() => {
-      const el = document.querySelector('.payoff-svg .data-path');
-      return el ? getComputedStyle(el).transitionDuration : null;
-    });
-    expect(duringZoom, 'expected 0s transition-duration while .payoff-snap is active').toBe('0s');
+    const snapEntries = await page.evaluate(() => window.__snapLog.filter((e) => e.snap).map((e) => e.td));
+    expect(snapEntries.length, 'expected .payoff-snap to be applied at least once').toBeGreaterThan(0);
+    expect(snapEntries, 'expected 0s transition-duration while .payoff-snap is active').toContain('0s');
+    expect(snapEntries.every((td) => td === '0s'), 'every snap-active read must be 0s').toBe(true);
 
     // After the snap window elapses, `.payoff-snap` is released and a
     // routine subsequent value update gets the smooth transition again.
-    await expect(stack).not.toHaveClass(/payoff-snap/, { timeout: 5_000 });
-    const afterZoom = await page.evaluate(() => {
+    // Atomic read of (class, duration) in one evaluate, polled until the snap
+    // has cleared: the release is a 350ms timer, so the duration must be read
+    // in the same frame as the class check, never in a separate round-trip.
+    const readSnapState = () => page.evaluate(() => {
       const el = document.querySelector('.payoff-svg .data-path');
-      return el ? getComputedStyle(el).transitionDuration : null;
+      return {
+        snap: document.querySelector('.payoff-svg-stack').classList.contains('payoff-snap'),
+        td: el ? getComputedStyle(el).transitionDuration : null,
+      };
     });
-    expect(afterZoom, 'expected the smooth transition restored once .payoff-snap clears').not.toBe('0s');
+    await expect.poll(async () => {
+      const r = await readSnapState();
+      return r.snap === false && r.td !== null && r.td !== '0s';
+    }, { timeout: 10_000, message: 'expected the smooth transition restored once .payoff-snap clears' }).toBe(true);
   });
 
   test('a live price update (the live spot moving against a stable curve) actually glides through intermediate frames, not an instant jump', async ({ page }) => {
@@ -391,11 +417,13 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
     // from the initial-load settle and masking every later transition —
     // an artifact of this specific test technique, not a real defect.
     await page.clock.setFixedTime(new Date(PRE_FREEZE_ISO));
+    // Pin the server market status open too — the app prefers it over the pinned browser clock, so a real wall-clock outside market hours would otherwise close the quote gate mid-spec.
+    await mockMarketStatus(page);
     await loginAsAdmin(page);
     await blockLiveTicks(page);
 
     const row = {
-      tradingsymbol: SYM, symbol: SYM, account: ACCOUNT,
+      tradingsymbol: SYM, symbol: SYM, account: ACCOUNT, exchange: 'MCX',
       quantity: 1, average_price: 100, last_price: 120,
       pnl: 0, realised: 0, unrealised: 777,
       overnight_quantity: 1, day_buy_quantity: 0, day_sell_quantity: 0,
@@ -416,6 +444,10 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
     await page.route('**/api/watchlist**', (route) => {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
     });
+    // Pin "no sim running" — a sim started on the shared dev backend flips the page to SIM mode.
+    await page.route('**/api/simulator/status**', (route) => {
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+    });
     // Live spot mock — mutable via a plain closure variable so it can be
     // moved mid-test without unroute/reroute (that previously raced with
     // the page's own bursty initial-load fetch pattern — confirmed via
@@ -426,6 +458,27 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
     // all; it just waits for a NEW distinct cy value to show up,
     // whenever that genuinely happens).
     let liveLtp = SPOT;
+    // The payoff marker now prices off the strategy's ANCHOR contract tick
+    // (`liveSnap(anchor)`), which the page keeps fresh through the SSE tick
+    // stream — a one-shot /api/quote/batch only seeds it once. So the "live
+    // price update" is delivered as a real SSE tick frame for the anchor
+    // symbol (armed after the chart has settled); until armed the stream
+    // only heartbeats.
+    // Armed from the start at the settled SPOT: the page only resolves a full
+    // strategy once the anchor contract has a tick, so the stable baseline needs
+    // one. The test then MOVES that tick's price (the "live price update").
+    let tickArmed = true;
+    await page.route('**/api/quotes/stream', async (route) => {
+      // Heartbeat-only until armed (NOT abort — an aborted stream backs the
+      // client's reconnect off exponentially, so the armed tick could land
+      // far later than the sampling window).
+      if (!tickArmed) {
+        route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'event: heartbeat\ndata: {}\n\n' });
+        return;
+      }
+      const frame = `event: tick\ndata: ${JSON.stringify({ sym: `${UNDERLYING}_TEST_SPOT_ANCHOR`, ltp: liveLtp })}\n\n`;
+      route.fulfill({ status: 200, contentType: 'text/event-stream', body: frame });
+    });
     await page.route('**/api/quote/batch', async (route) => {
       let keys = [];
       try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }

@@ -38,6 +38,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { openOrdersTicket, submitUntilSent, pickSideAndQty } from './fixtures/ticketEnv.js';
 
 test.setTimeout(90_000);
 
@@ -57,44 +58,11 @@ test.describe('D3 — submit timeout renders "still processing", never a false s
     });
 
     await loginAsAdmin(page);
-    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1_500);
-
-    const orderBtn = page.locator('button.pha-order').first();
-    if (await orderBtn.count() === 0) {
-      test.skip(true, 'no .pha-order entry point in this environment');
-      return;
-    }
-    await orderBtn.click({ force: true });
-
-    const modal = page.locator('.oes-modal').first();
-    await expect(modal).toBeVisible({ timeout: 8_000 });
-
-    const symInput = page.locator('.oes-sym-input').first();
-    if (await symInput.count() === 0) {
-      test.skip(true, 'no symbol input in this ticket layout');
-      return;
-    }
-    await symInput.fill('RELIANCE');
-    await page.waitForTimeout(800);
-    await page.keyboard.press('Enter').catch(() => {});
-    await page.waitForTimeout(500);
-
-    // Footer side label is now a static preview (no click handler) —
-    // side is set via OrderTicket's own SideToggle pill in the ticket body.
-    const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-      await page.waitForTimeout(200);
-    }
-
-    const submitBtn = page.locator('.oes-common-submit').first();
-    await expect(submitBtn).toBeVisible({ timeout: 5_000 });
-    if (!(await submitBtn.isEnabled())) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
-    await submitBtn.click();
+    // Deterministic ticket (symbol from URL, mocked account/depth/preflight/mode).
+    const submitBtn = await openOrdersTicket(page);
+    await pickSideAndQty(page, 'BUY');
+    await expect(submitBtn).toBeEnabled({ timeout: 15_000 });
+    await submitUntilSent(page, submitBtn);
 
     // api.js's internal timeout fires at 15s. Poll up to ~20s for the
     // pending banner to appear (bounded, not an indefinite wait).

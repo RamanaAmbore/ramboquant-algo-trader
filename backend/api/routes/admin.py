@@ -27,6 +27,7 @@ from litestar import Controller, Request, delete, get, patch, post, put
 from litestar.datastructures import UploadFile
 from litestar.enums import RequestEncodingType
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Body
 from sqlalchemy import select, text
 
@@ -101,7 +102,7 @@ async def _tail_log_response(log_path: Path, n: int) -> "LogsResponse":
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_http_error(e, context="admin")
 
 
 # ---------------------------------------------------------------------------
@@ -2019,7 +2020,7 @@ class AdminController(Controller):
             result = await snapshot_daily_book(target_date=target, market_open=_market_open)
         except Exception as e:
             logger.error(f"Admin: pnl snapshot failed: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="admin")
 
         logger.info(
             f"Admin: pnl snapshot triggered for {target} — "

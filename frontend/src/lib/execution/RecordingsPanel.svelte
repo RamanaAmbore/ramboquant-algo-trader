@@ -259,7 +259,7 @@
   }
   .rec-refresh {
     margin-left: auto;
-    background: rgba(126,151,184,0.10);
+    background: var(--slate-10);
     border: 1px solid rgba(180,200,230,0.25);
     /* A3 (2026-09 audit) — stale rgba(200,216,240,α); alpha preserved. */
     color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
@@ -268,7 +268,7 @@
     font-size: var(--fs-lg);
     cursor: pointer;
   }
-  .rec-refresh:hover { background: rgba(255,255,255,0.08); }
+  .rec-refresh:hover { background: var(--white-08); }
   .rec-refresh:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .rec-controls {
@@ -316,26 +316,26 @@
     font-family: var(--font-numeric);
     /* A3 (2026-09 audit) — stale rgba(200,216,240,α); alpha preserved. */
     color: color-mix(in srgb, var(--algo-slate) 90%, transparent);
-    background: rgba(126,151,184,0.10);
+    background: var(--slate-10);
     border: 1px solid rgba(180,200,230,0.25);
     border-radius: 4px;
     cursor: pointer;
   }
-  .rec-btn:hover { background: rgba(255,255,255,0.10); }
+  .rec-btn:hover { background: var(--white-10); }
   .rec-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .rec-btn-primary {
-    color: #c084fc;
+    color: var(--algo-violet);
     background: rgba(192,132,252,0.12);
-    border-color: rgba(192,132,252,0.55);
+    border-color: var(--algo-violet-border);
   }
   .rec-btn-primary:hover {
-    background: rgba(192,132,252,0.22);
-    color: #d8b4fe;
+    background: var(--algo-violet-bg-strong);
+    color: var(--algo-violet-text);
   }
   .rec-btn-danger {
     color: var(--c-short);
     background: var(--c-short-10);
-    border-color: rgba(248,113,113,0.45);
+    border-color: var(--algo-red-45);
   }
   .rec-btn-danger:hover {
     background: rgba(248,113,113,0.20);
@@ -363,18 +363,18 @@
   .rec-row {
     display: flex;
     align-items: stretch;
-    background: rgba(255,255,255,0.03);
+    background: var(--white-03);
     border: 1px solid rgba(180,200,230,0.12);
     border-radius: 4px;
     transition: border-color 0.1s, background 0.1s;
   }
-  .rec-row:hover { background: rgba(255,255,255,0.06); }
+  .rec-row:hover { background: var(--white-06); }
   .rec-row-selected {
-    border-color: rgba(192,132,252,0.55);
-    background: rgba(192,132,252,0.08);
+    border-color: var(--algo-violet-border);
+    background: var(--algo-violet-bg-soft);
   }
   .rec-row-playing {
-    border-color: rgba(74,222,128,0.55);
+    border-color: var(--algo-green-border);
     background: rgba(74,222,128,0.08);
   }
   .rec-row-main {
@@ -412,16 +412,19 @@
     font-size: var(--fs-lg);
   }
   .rec-row-del:hover {
-    color: #fca5a5;
+    color: var(--algo-red-text-bright);
     background: var(--c-short-10);
   }
 
   .rec-err {
     font-size: var(--fs-sm);
-    color: #fca5a5;
+    color: var(--algo-red-text-bright);
     padding: 0.3rem 0.5rem;
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.30);
+    border: 1px solid var(--algo-red-border-soft);
     border-radius: 3px;
   }
+
+  /* Sprint 2 B1: numeric surface — digits align in columns (inherited by every value cell) */
+  .rec-card { font-variant-numeric: tabular-nums; }
 </style>

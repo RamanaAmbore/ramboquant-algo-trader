@@ -86,6 +86,10 @@ test.describe('/admin/metrics — metric tooltips', () => {
     // The page renders snapshots or an EmptyState.
     // Either way, headers are rendered, so we only need DOMContentLoaded.
     await page.waitForLoadState('domcontentloaded');
+    // Snapshot table loads async after the shell paints: wait for either the
+    // header labels or the empty state before any test inspects them.
+    await page.locator('.metrics-table th.algo-table-num .metric-label, h2:has-text("No snapshots yet")')
+      .first().waitFor({ state: 'attached', timeout: 30_000 });
   });
 
   // 1. SSOT — table headers carry metric-label anchors (field-as-trigger, hideButton mode)
@@ -111,7 +115,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
     }
 
     // Table is rendered: check all numeric headers carry .metric-label spans (no separate button)
-    const metricLabels = page.locator('.metrics-table th.num .metric-label');
+    const metricLabels = page.locator('.metrics-table th.algo-table-num .metric-label');
     const labelCount = await metricLabels.count();
     // Expect at least 10 metric columns (BE + FE suite)
     expect(labelCount).toBeGreaterThanOrEqual(10);
@@ -133,7 +137,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
       return;
     }
 
-    const firstMetricTh = page.locator('.metrics-table th.num').first();
+    const firstMetricTh = page.locator('.metrics-table th.algo-table-num').first();
     const label = firstMetricTh.locator('.metric-label').first();
     await expect(label).toBeVisible();
 
@@ -175,6 +179,9 @@ test.describe('/admin/metrics — metric tooltips', () => {
     // pinning itself open. Wait out the 350ms post-dismiss suppression
     // window from the click-close above before hovering.
     await page.waitForTimeout(400);
+    // The cursor is still inside the label from the click: leave first so
+    // the next hover fires a fresh pointerenter.
+    await page.mouse.move(5, 5);
     await label.hover();
     await expect(page.locator('[data-testid="metric-popover"]')).toHaveCount(1);
     await page.mouse.move(5, 5);
@@ -191,13 +198,14 @@ test.describe('/admin/metrics — metric tooltips', () => {
       return;
     }
 
-    const firstMetricTh = page.locator('.metrics-table th.num').first();
+    const firstMetricTh = page.locator('.metrics-table th.algo-table-num').first();
     const label = firstMetricTh.locator('.metric-label').first();
     const popover = await openPopoverFor(page, label);
 
     // Must have .info-struct wrapper (the structured grid), not bare text
-    const struct = popover.locator('.info-struct');
-    await expect(struct).toBeVisible();
+    // (data-testid="metric-popover" IS the .info-struct <dl> itself)
+    await expect(popover).toHaveClass(/info-struct/);
+    await expect(popover).toBeVisible();
     await closePopover(page);
   });
 
@@ -231,7 +239,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
       return;
     }
 
-    const firstMetricTh = page.locator('.metrics-table th.num').first();
+    const firstMetricTh = page.locator('.metrics-table th.algo-table-num').first();
     const label = firstMetricTh.locator('.metric-label').first();
     await label.click();
 
@@ -288,11 +296,11 @@ test.describe('/admin/metrics — metric tooltips', () => {
       return;
     }
 
-    // Check first tile has a .metric-label in its label (no separate button in hideButton mode)
+    // Trend tiles use the default chip-mode InfoHint (a visible (i) button
+    // beside the label), unlike the table headers' field-as-trigger anchors.
     const firstTileLabel = tiles.first().locator('.metrics-tile-label');
-    const label = firstTileLabel.locator('.metric-label').first();
+    const label = firstTileLabel.locator('button.info-btn').first();
     await expect(label).toBeVisible();
-    await expect(label.locator('button.info-btn')).toHaveCount(0);
 
     // CLICK: open and verify structure
     const popover = await openPopoverFor(page, label);
@@ -325,6 +333,9 @@ test.describe('/admin/metrics — metric tooltips', () => {
     // a no-op any more. Wait out the 350ms post-dismiss suppression
     // window before hovering.
     await page.waitForTimeout(400);
+    // The cursor is still inside the label from the click: leave first so
+    // the next hover fires a fresh pointerenter.
+    await page.mouse.move(5, 5);
     await label.hover();
     await expect(page.locator('[data-testid="metric-popover"]')).toHaveCount(1);
     await page.mouse.move(5, 5);
@@ -344,7 +355,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
       return;
     }
 
-    const firstMetricTh = page.locator('.metrics-table th.num').first();
+    const firstMetricTh = page.locator('.metrics-table th.algo-table-num').first();
     const label = firstMetricTh.locator('.metric-label').first();
     await label.click();
 
@@ -358,7 +369,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
     }
 
     // Check that adjacent table header (if it exists) is not fully occluded
-    const secondMetricTh = page.locator('.metrics-table th.num').nth(1);
+    const secondMetricTh = page.locator('.metrics-table th.algo-table-num').nth(1);
     const secondCount = await secondMetricTh.count();
     if (secondCount > 0) {
       const secondRect = await secondMetricTh.evaluate((el) => {

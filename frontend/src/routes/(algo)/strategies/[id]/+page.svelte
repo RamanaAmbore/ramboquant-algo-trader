@@ -16,6 +16,7 @@
 -->
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
   import { page } from '$app/state';
   import { marketAwareInterval } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
@@ -87,15 +88,6 @@
   });
   onDestroy(() => { _teardown?.(); });
 
-  // Kept local: aggCompact uses uppercase K/L/C with no '₹' prefix and
-  // 2-decimal L. This surface uses lowercase 'k', 1-decimal 'k', no Cr
-  // band, and a '₹' prefix — intentional compact style for strategy detail.
-  function _fmtInr(/** @type {number|null} */ v) {
-    if (v == null || !isFinite(v)) return '—';
-    if (Math.abs(v) >= 100000) return `₹${(v/100000).toFixed(2)}L`;
-    if (Math.abs(v) >= 1000)   return `₹${(v/1000).toFixed(1)}k`;
-    return `₹${Number(v).toFixed(0)}`;
-  }
   function _fmtPx(/** @type {number|null} */ v) {
     if (v == null || !isFinite(v)) return '—';
     return Number(v).toFixed(2);
@@ -452,7 +444,7 @@
     background: var(--c-short-10);
     border: 1px solid rgba(248, 113, 113, 0.40);
     border-radius: 4px;
-    color: #fca5a5; font-size: var(--fs-lg); margin-bottom: 0.7rem;
+    color: var(--algo-red-text-bright); font-size: var(--fs-lg); margin-bottom: 0.7rem;
   }
 
   .back-link {
@@ -463,7 +455,7 @@
 
   .strat-detail-head {
     background: rgba(15, 23, 42, 0.45);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 6px;
     padding: 0.9rem 1.1rem;
     margin-bottom: 0.9rem;
@@ -488,7 +480,7 @@
   .stat {
     padding: 0.4rem 0.6rem;
     background: rgba(34, 47, 75, 0.50);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
   }
   .stat-lbl {
@@ -522,7 +514,7 @@
     margin: 0;
     font-size: var(--fs-md); font-weight: 700; letter-spacing: 0.04em;
     text-transform: uppercase; color: var(--c-action);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
   }
   .show-closed {
     font-size: var(--fs-md); color: var(--text-muted);
@@ -533,11 +525,11 @@
     overflow-x: auto;
     /* Canonical outer chrome — upgraded from 1px muted border to
        1.5px slate + inset shadow + gradient bg to match .algo-grid-chrome. */
-    border: 1.5px solid rgba(255, 255, 255, 0.10);
+    border: 1.5px solid var(--white-10);
     border-radius: 4px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45),
-                inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
+    box-shadow: 0 2px 8px var(--black-45),
+                inset 0 1px 0 var(--white-08);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
   }
   /* .strat-table width:100% removed — algo-table global provides it. */
   .strat-table th {
@@ -567,14 +559,14 @@
 
   .side-long {
     display: inline-block; padding: 0.05rem 0.4rem; border-radius: 3px;
-    background: rgba(74,222,128,0.18); color: var(--c-long);
+    background: var(--algo-green-18); color: var(--c-long);
     border: 1px solid rgba(74,222,128,0.40);
     font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.06em;
     font-family: var(--font-numeric);
   }
   .side-short {
     display: inline-block; padding: 0.05rem 0.4rem; border-radius: 3px;
-    background: rgba(248,113,113,0.18); color: var(--c-short);
+    background: var(--algo-red-18); color: var(--c-short);
     border: 1px solid rgba(248,113,113,0.40);
     font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.06em;
     font-family: var(--font-numeric);
@@ -591,7 +583,7 @@
                    text-transform: uppercase; font-family: var(--font-numeric); }
   .pill-inactive { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 3px;
                    background: rgba(126,151,184,0.16); color: var(--c-muted);
-                   border: 1px solid rgba(126,151,184,0.40);
+                   border: 1px solid var(--slate-40);
                    font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.04em;
                    text-transform: uppercase; font-family: var(--font-numeric); }
 
@@ -607,7 +599,7 @@
     padding: 1.1rem;
     text-align: center;
     background: rgba(15, 23, 42, 0.30);
-    border: 1px dashed rgba(126, 151, 184, 0.30);
+    border: 1px dashed var(--slate-30);
     border-radius: 6px;
     color: var(--c-muted);
     font-style: italic;
@@ -622,7 +614,7 @@
   .metric {
     padding: 0.45rem 0.6rem;
     background: rgba(34, 47, 75, 0.50);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
   }
   .metric-lbl {
@@ -652,7 +644,7 @@
     padding: 2rem;
     text-align: center;
     background: rgba(15, 23, 42, 0.30);
-    border: 1px dashed rgba(126, 151, 184, 0.30);
+    border: 1px dashed var(--slate-30);
     border-radius: 6px;
     color: var(--c-muted);
     font-style: italic;
@@ -667,7 +659,7 @@
     width: 100%;
     height: 240px;
     background: rgba(15, 23, 42, 0.30);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 6px;
     margin-top: 0.4rem;
   }

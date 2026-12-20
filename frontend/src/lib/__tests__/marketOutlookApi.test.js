@@ -71,6 +71,20 @@ describe('fetchOutlook', () => {
     expect(result).toEqual(payload);
   });
 
+  it.each([
+    [{ status: 'ok', unavailable_days: null }],
+    [{ status: 'pending', unavailable_days: null }],
+    [{ status: 'unavailable', unavailable_days: 3 }],
+    [{ status: 'unavailable', unavailable_days: null }],
+  ])('passes status/unavailable_days through unchanged %j', async (extra) => {
+    const payload = { content: 'x', cycle_date: null, refreshed_at: '', stale: true, source: 'db', ...extra };
+    fetchSpy.mockResolvedValue(makeFetchResponse(payload));
+    const result = await fetchOutlook();
+    expect(result.status).toBe(extra.status);
+    expect(result.unavailable_days).toBe(extra.unavailable_days);
+    expect(result).toEqual(payload);
+  });
+
   it('passes no body on GET', async () => {
     fetchSpy.mockResolvedValue(makeFetchResponse({}));
     await fetchOutlook();
@@ -89,6 +103,16 @@ describe('fetchMarket / fetchNews (sibling SSOT guard)', () => {
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe('/api/market/');
     expect(init.method).toBe('GET');
+  });
+
+  it.each([
+    [{ status: 'stale', age_days: 4, generated_by: 'digest' }],
+    [{ status: 'ok', age_days: null, generated_by: null }],
+    [{ status: 'pending', age_days: null, generated_by: 'ai' }],
+  ])('fetchMarket passes status/age_days/generated_by through unchanged %j', async (extra) => {
+    const payload = { content: 'x', cycle_date: '2026-12-10', refreshed_at: '', stale: true, source: 'db', ...extra };
+    fetchSpy.mockResolvedValue(makeFetchResponse(payload));
+    expect(await fetchMarket()).toEqual(payload);
   });
 
   it('fetchNews calls GET /api/news/', async () => {

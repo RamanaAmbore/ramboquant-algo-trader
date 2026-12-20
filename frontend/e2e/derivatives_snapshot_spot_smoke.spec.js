@@ -21,15 +21,38 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const DERIV_URL = `${BASE}/admin/derivatives`;
+const DERIV_URL = '/admin/derivatives?u=NIFTY';
 
 test.describe('/admin/derivatives — Snapshot card spot price smoke', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    // Deterministic: mocked two-root book + resolved index quotes (the live-book version
+    // silently skipped whenever the operator held no F&O positions).
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, {
+      rows: [
+        optionRow({ symbol: 'NIFTY26DEC25000CE', qty: -2, avgCost: 150, ltp: 120 }),
+        optionRow({ symbol: 'BANKNIFTY26DEC48000PE', qty: -1, avgCost: 200, ltp: 180 }),
+      ],
+      items: [
+        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+        { s: 'BANKNIFTY26DEC48000PE', e: 'NFO', t: 'PE', ls: 15, ts: 0.05, u: 'BANKNIFTY', x: '2026-12-31', k: 48000 },
+      ],
+    });
+    await page.route('**/api/quote/batch', async (route) => {
+      let keys = [];
+      try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+      const items = keys.map((k) => {
+        const [exchange, tradingsymbol] = String(k).split(':');
+        const bank = /BANK/.test(k);
+        return { exchange, tradingsymbol, ltp: bank ? 48100 : 25200, close: bank ? 48000 : 25000 };
+      });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+    });
   });
 
   test('Snapshot card renders and spot cell has non-zero value', async ({ page }) => {
@@ -41,13 +64,8 @@ test.describe('/admin/derivatives — Snapshot card spot price smoke', () => {
 
     // Wait for at least one data row to appear (byund-row)
     const snapshotRows = page.locator('.byund-row:not(.byund-row-total)');
+    await expect(snapshotRows.first()).toBeVisible({ timeout: 20_000 });
     const rowCount = await snapshotRows.count();
-
-    // If no rows exist (no positions), skip gracefully
-    if (rowCount === 0) {
-      test.skip();
-      return;
-    }
 
     // For the first data row, check that the spot (LTP) cell is not empty/dash
     const firstRow = snapshotRows.first();
@@ -55,6 +73,7 @@ test.describe('/admin/derivatives — Snapshot card spot price smoke', () => {
 
     // Wait for cell to be visible and extract text
     await spotCell.waitFor({ state: 'visible', timeout: 10_000 });
+    await expect.poll(async () => ((await spotCell.textContent()) || '').trim(), { timeout: 15_000 }).not.toMatch(/^(—|-|)$/);
     const spotText = (await spotCell.textContent()).trim();
 
     // Spot should not be empty or dash ("—")
@@ -106,18 +125,16 @@ test.describe('/admin/derivatives — Snapshot card spot price smoke', () => {
 
     // Get all data rows (exclude total row)
     const snapshotRows = page.locator('.byund-row:not(.byund-row-total)');
+    await expect(snapshotRows.first()).toBeVisible({ timeout: 20_000 });
     const rowCount = await snapshotRows.count();
 
-    if (rowCount === 0) {
-      test.skip();
-      return;
-    }
-
     // Check spot cells in first N rows (max 5 to keep test fast)
+    expect(rowCount, 'the mocked book has two underlyings').toBeGreaterThanOrEqual(2);
     const checkCount = Math.min(rowCount, 5);
     for (let i = 0; i < checkCount; i++) {
       const row = snapshotRows.nth(i);
       const spotCell = row.locator('.num').first();
+      await expect.poll(async () => ((await spotCell.textContent()) || '').trim(), { timeout: 15_000 }).not.toMatch(/^(—|-|)$/);
       const spotText = (await spotCell.textContent()).trim();
 
       const isDash = spotText === '—' || spotText === '-';
@@ -138,12 +155,8 @@ test.describe('/admin/derivatives — Snapshot card spot price smoke', () => {
 
     // Get all data rows (exclude total row)
     const snapshotRows = page.locator('.byund-row:not(.byund-row-total)');
+    await expect(snapshotRows.first()).toBeVisible({ timeout: 20_000 });
     const rowCount = await snapshotRows.count();
-
-    if (rowCount === 0) {
-      test.skip();
-      return;
-    }
 
     // Check that at least one row has one of the ltp-day-* color classes
     // Valid classes: ltp-day-flat, ltp-day-pos, ltp-day-neg
@@ -196,12 +209,8 @@ test.describe('/admin/derivatives — Snapshot card spot price smoke', () => {
 
     // Get all data rows (exclude total row)
     const snapshotRows = page.locator('.byund-row:not(.byund-row-total)');
+    await expect(snapshotRows.first()).toBeVisible({ timeout: 20_000 });
     const rowCount = await snapshotRows.count();
-
-    if (rowCount === 0) {
-      test.skip();
-      return;
-    }
 
     // Read LTP, P.Close, and Chg% from each row atomically.
     // We rely on the DOM structure: each .byund-row contains .num cells in order.

@@ -28,8 +28,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockDrafts, futSymbol, monthAbbr, yearSuffix } from './fixtures/draftsMock.js';
-import { skipUnlessRendered } from './fixtures/instrumentGate.js';
+import { mockDrafts, futSymbol, monthAbbr, yearSuffix, draftInstrumentItems } from './fixtures/draftsMock.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
 const DERIV = '/admin/derivatives?u=NIFTY';
 // Near-month (+1), never hardcoded — see draftsMock.js's own comment on why
@@ -49,6 +49,8 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
   test('Holdings toggle renders inside .payoff-toggle-stack; .payoff-legend has no .legend-toggle', async ({ page }) => {
     test.setTimeout(120_000);
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems([]) });
     await mockDrafts(page, []);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await waitForShell(page);
@@ -79,13 +81,15 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
   });
 
   test('Draft toggle, once present, renders in .payoff-toggle-stack as the second row — not in the CardHeader', async ({ page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(120_000);
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems(NIFTY_ROWS) });
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const leg = page.locator('.cand-row.cand-draft', { hasText: NIFTY_LEG_LABEL }).first();
-    await skipUnlessRendered(leg, `${NIFTY_LEG_LABEL} draft leg`);
+    await expect(leg).toBeVisible({ timeout: 30_000 });
 
     const card = page.locator('.opt-payoff').first();
     const stack = card.locator('.payoff-toggle-stack');
@@ -138,13 +142,15 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
   });
 
   test('zoomed-in .payoff-reset pill never overlaps the two-row .payoff-toggle-stack (worst case)', async ({ page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(120_000);
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems(NIFTY_ROWS) });
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const leg = page.locator('.cand-row.cand-draft', { hasText: NIFTY_LEG_LABEL }).first();
-    await skipUnlessRendered(leg, `${NIFTY_LEG_LABEL} draft leg`);
+    await expect(leg).toBeVisible({ timeout: 30_000 });
 
     const card = page.locator('.opt-payoff').first();
     const stack = card.locator('.payoff-toggle-stack');

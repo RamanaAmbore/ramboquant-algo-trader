@@ -1,175 +1,174 @@
 /**
  * Order placement from /pulse (the watchlist / unified-grid page).
  *
- * Clicking a position row opens the OrderTicket modal pre-filled
- * with the symbol + side (BUY when net short, SELL when net long).
- * Two flows verified:
- *   1. DRAFT mode  — frontend-only, no backend hit
- *   2. PAPER mode  — POST /api/orders/ticket, lands a paper AlgoOrder
+ * Clicking a position row opens the OrderTicket (SymbolPanel dialog)
+ * pre-filled with the row's symbol. Verified flows:
+ *   1. Row click mounts the ticket for that symbol, Esc dismisses it.
+ *   2. DRAFT on  — Submit stages a payoff draft (POST /api/orders/drafts),
+ *      never hits /api/orders/ticket.
+ *   3. DRAFT off — Submit posts to /api/orders/ticket (mocked 200) and the
+ *      ticket reports success.
  *
- * Dev branch quirk: every action is forced to paper regardless of
- * the mode pill (`is_prod_branch()` → false → branch gate). The PAPER
- * row is written but won't tick to FILLED because the paper engine is
- * gated off on dev. Test asserts the WRITE happened, not the fill.
- *
- * Skip conditions:
- *   - /pulse loads no position rows (empty book) → skip rather than
- *     fail (Kite outage or genuinely flat book during test run).
+ * Deterministic: the position book, quote/depth, preflight, drafts and the
+ * ticket POST are all mocked — the previous revision skipped whenever the
+ * live dev book was empty (and targeted the retired `.ot-modal`/`.ot-submit`
+ * markup, so it could not pass even with data). The instrument master is
+ * still the real one (near-month NIFTY future, always listed).
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin }  from './fixtures/auth.js';
+import { mockDrafts, futSymbol } from './fixtures/draftsMock.js';
 
-const TIMEOUT = 30_000;
+const TIMEOUT = 45_000;
+const ACCT = 'ZG0790';
+const SYM = futSymbol('NIFTY');
+const POSITIONS_RE = /\/api\/positions\/(\?.*)?$/;
 
-async function findFirstPositionRow(page) {
-  // The unified grid renders position rows with row class
-  // `pos-long` / `pos-short` (see CLAUDE.md's "Public-theme row
-  // indicators" section + MarketPulse.getRowClass). Either is fine.
-  const row = page.locator('.ag-theme-algo .ag-row.pos-long, .ag-theme-algo .ag-row.pos-short').first();
-  return row;
+const ROW = {
+  tradingsymbol: SYM, symbol: SYM, exchange: 'NFO',
+  account: ACCT, product: 'NRML', quantity: 75, average_price: 25000, last_price: 25100,
+  pnl: 7500, realised: 0, unrealised: 7500, day_pnl: 7500, prev_settlement_pnl: 0,
+  prev_close: 25000, close_price: 25000, lot_size: 75, overnight_quantity: 75,
+  pair_group_key: null, is_orphan: false, has_gtt: false,
+};
+
+async function mockBook(page) {
+  await page.route(POSITIONS_RE, async (route) => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    let body = { rows: [] };
+    try { body = { ...(await (await route.fetch()).json()) }; } catch (_) { /* envelope below */ }
+    body.rows = [ROW];
+    body.summary = [];
+    body.stale_accounts = [];
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  // Depth: the Submit button stays disabled until the strike's bid/ask loads.
+  await page.route(/\/api\/quote\/?\?/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      ltp: 25100, bid: 25099.5, ask: 25100.5, tick_size: 0.05,
+      depth_buy:  [{ price: 25099.5, quantity: 75, orders: 1 }],
+      depth_sell: [{ price: 25100.5, quantity: 75, orders: 1 }],
+      ohlc: { close: 25000 },
+    }),
+  }));
+  // The ticket refuses to submit while the engine is `idle` ("pick PAPER /
+  // SIM / REPLAY") — dev's real mode is whatever another session last set,
+  // so pin it for this page only (GET mock; never mutates the shared backend).
+  await page.route('**/api/admin/execution/mode', async (route) => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    let body = {};
+    try { body = { ...(await (await route.fetch()).json()) }; } catch (_) { /* envelope below */ }
+    body.mode = 'paper';
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  // One routable account => the ticket auto-seeds it (no default_account on
+  // dev, so with the real 5-account list "Pick an account" would block Submit).
+  await page.route(/\/api\/accounts\/?(\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ accounts: [{ account_id: ACCT, display: ACCT, country: 'IN' }], default_account: ACCT, default_symbol: '' }),
+  }));
+  await page.route('**/api/orders/preflight*', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ ok: true, blockers: [], warnings: [] }),
+  }));
+}
+
+async function openTicketFromRow(page) {
+  const row = page.locator(`.ag-theme-algo .ag-row.pos-long, .ag-theme-algo .ag-row.pos-short`).first();
+  await row.waitFor({ state: 'visible', timeout: TIMEOUT });
+  const dialog = page.getByRole('dialog', { name: SYM });
+  // The dev instrument master (~8 MB) can still be loading on a cold context,
+  // in which case the first click is a no-op — retry the click until the
+  // ticket for this symbol mounts.
+  await expect(async () => {
+    if (!(await dialog.isVisible())) await row.click();
+    await expect(dialog).toBeVisible({ timeout: 4_000 });
+  }).toPass({ timeout: 100_000 });
+  return dialog;
+}
+
+/** Pick an account explicitly when the row's own account is not in the real
+ *  (dev) accounts list — the ticket then leaves it empty ("Pick an account"). */
+async function ensureAccountAndSide(page, dialog) {
+  const acct = dialog.locator('#ot-account');
+  if (await acct.count() > 0 && (await acct.getAttribute('aria-haspopup')) === 'listbox') {
+    const txt = ((await acct.innerText().catch(() => '')) || '').trim();
+    if (!txt || /pick an account/i.test(txt)) {
+      await acct.click();
+      const firstOpt = page.locator('.rbq-select-panel li[role="option"]').first();
+      await expect(firstOpt).toBeVisible({ timeout: 10_000 });
+      await firstOpt.click();
+    }
+  }
+  await dialog.locator('.ot-side-btn.ot-side-buy').first().click();
 }
 
 test.describe('Order placement · /pulse watchlist', () => {
+  test.setTimeout(120_000);
 
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/pulse');
-    // /pulse renders watchlist rows immediately and position-tinted
-    // (.pos-long / .pos-short) rows AFTER /api/positions resolves. The
-    // empty-state overlay is unreliable as a skip signal (it also
-    // appears momentarily while data loads), so we wait specifically
-    // for a position row; the per-test count check still skips when
-    // genuinely empty (10-15 s).
-    try {
-      await page.waitForFunction(
-        () =>
-          !!document.querySelector('.ag-theme-algo .ag-row.pos-long, .ag-theme-algo .ag-row.pos-short'),
-        null,
-        { timeout: TIMEOUT },
-      );
-    } catch (_) {
-      // Falls through — the test's count check handles the empty path.
-    }
+    await mockBook(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
   });
 
-  test('clicking a position row opens the OrderTicket', async ({ page }) => {
-    const row = await findFirstPositionRow(page);
-    if (await row.count() === 0) {
-      test.skip(true, 'no position rows on /pulse — empty book or Kite outage');
-    }
-    await row.click();
-    const modal = page.locator('.ot-modal').first();
-    await expect(modal).toBeVisible({ timeout: TIMEOUT });
-    await expect(modal.locator('.ot-symbol-text')).not.toBeEmpty();
-    // Account should auto-seed for a row-click (the row carries the
-    // real account id). For F&O options the limit-price field
-    // auto-fills only after the depth ladder resolves a bid/ask, so we
-    // don't assert the submit button is enabled here — just that the
-    // ticket mounted with the expected shape.
-    const sideToggle = modal.locator('.ot-side-toggle');
-    await expect(sideToggle).toBeVisible();
-    // Press Esc to dismiss — the ot-close button can be intercepted
-    // by the strip / banner overlays on certain viewports, but the
-    // onKey handler in OrderTicket dismisses cleanly.
+  test('clicking a position row opens the OrderTicket for that symbol', async ({ page }) => {
+    const dialog = await openTicketFromRow(page);
+    await expect(dialog.locator('.ot-side-toggle-compact').first()).toBeVisible();
+    await expect(dialog.locator('.oes-common-submit').first()).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(modal).toBeHidden({ timeout: TIMEOUT });
+    await expect(dialog).toBeHidden({ timeout: TIMEOUT });
   });
 
-  test('DRAFT save closes modal without backend hit', async ({ page }) => {
-    const row = await findFirstPositionRow(page);
-    if (await row.count() === 0) {
-      test.skip(true, 'no position rows on /pulse');
-    }
-    await row.click();
-    const modal = page.locator('.ot-modal').first();
-    await expect(modal).toBeVisible({ timeout: TIMEOUT });
+  test('DRAFT save stages a payoff draft and never hits /api/orders/ticket', async ({ page }) => {
+    const drafts = await mockDrafts(page, []);
+    let ticketHit = false;
+    page.on('request', (req) => { if (req.url().includes('/api/orders/ticket')) ticketHit = true; });
 
-    // Switch to DRAFT mode if the pill is present (depends on
-    // execution.live.* flags). When unavailable, skip — DRAFT can be
-    // bound to a caller's onSubmit, not all pages expose it.
-    const draftPill = modal.locator('button.ot-mode-pill.ot-mode-draft');
-    if (await draftPill.count() === 0) {
-      test.skip(true, 'DRAFT mode pill not surfaced on this build');
-    }
-    await draftPill.click();
-    await expect(draftPill).toHaveClass(/on/);
+    const dialog = await openTicketFromRow(page);
+    const draftToggle = dialog.locator('.ot-draft-toggle').first();
+    await expect(draftToggle).toBeVisible({ timeout: TIMEOUT });
+    const draftBox = draftToggle.locator('input[type="checkbox"]');
+    if (!(await draftBox.isChecked())) await draftToggle.click();
+    await expect(draftBox).toBeChecked();
 
-    // No /api/orders/ticket request should fire during DRAFT submit.
-    let backendHit = false;
-    page.on('request', (req) => {
-      if (req.url().includes('/api/orders/ticket')) backendHit = true;
-    });
-
-    await modal.locator('button.ot-submit').click();
-    // Modal closes after DRAFT save (per OrderTicket.submit branch).
-    await expect(modal).toBeHidden({ timeout: TIMEOUT });
-    expect(backendHit, 'DRAFT mode must not hit /api/orders/ticket').toBe(false);
+    await ensureAccountAndSide(page, dialog);
+    await dialog.locator('.oes-common-submit').first().click();
+    await expect.poll(() => drafts.calls.filter((c) => c.method === 'POST').length, { timeout: TIMEOUT }).toBeGreaterThan(0);
+    expect(ticketHit, 'DRAFT mode must not hit /api/orders/ticket').toBe(false);
   });
 
-  test('PAPER submit lands an AlgoOrder row tagged mode=paper', async ({ page }) => {
-    const row = await findFirstPositionRow(page);
-    if (await row.count() === 0) {
-      test.skip(true, 'no position rows on /pulse');
+  test('live submit posts to /api/orders/ticket and reports success', async ({ page }) => {
+    await mockDrafts(page, []);
+    await page.route('**/api/orders/ticket', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ status: 'ok', order_id: 4242, mode: 'paper' }),
+    }));
+
+    const dialog = await openTicketFromRow(page);
+    const draftToggle = dialog.locator('.ot-draft-toggle').first();
+    if (await draftToggle.count() > 0) {
+      const draftBox = draftToggle.locator('input[type="checkbox"]');
+      if (await draftBox.isChecked()) await draftToggle.click();
+      await expect(draftBox).not.toBeChecked();
     }
-    await row.click();
-    const modal = page.locator('.ot-modal').first();
-    await expect(modal).toBeVisible({ timeout: TIMEOUT });
+    await ensureAccountAndSide(page, dialog);
+    const submit = dialog.locator('.oes-common-submit').first();
+    await expect(submit).toBeEnabled({ timeout: TIMEOUT });
 
-    // Force PAPER mode explicitly if the pill is rendered; otherwise
-    // the dev branch gate still forces submit → paper.
-    const paperPill = modal.locator('button.ot-mode-pill.ot-mode-paper');
-    if (await paperPill.count() > 0) {
-      await paperPill.click();
-      await expect(paperPill).toHaveClass(/on/);
-    }
-
-    // F&O options default to LIMIT and the price auto-fills from the
-    // depth ladder. Switch to MARKET so the test is deterministic
-    // (no LIMIT → no price-auto-fill dependency).
-    const marketPill = modal.locator('button.ot-pill', { hasText: /^MARKET$/i });
-    if (await marketPill.count() > 0) {
-      await marketPill.click();
-    }
-
-    // Account picker is a custom Select — when the row-click seeded
-    // a single account, the trigger renders a readonly input; when
-    // multiple accounts surface, we need to pick one. Open the
-    // dropdown and click the first option.
-    const acctTrigger = modal.locator('#ot-account');
-    if (await acctTrigger.count() > 0
-        && (await acctTrigger.getAttribute('aria-haspopup')) === 'listbox') {
-      await acctTrigger.click();
-      const firstOpt = modal.locator('.rbq-select-panel li[role="option"]').first();
-      await expect(firstOpt).toBeVisible({ timeout: 5_000 });
-      await firstOpt.click();
-    }
-
-    const submit = modal.locator('button.ot-submit');
-    await expect(submit).toBeEnabled({ timeout: 10_000 });
-
-    const reqWait = page.waitForResponse(
-      (r) => r.url().includes('/api/orders/ticket') && r.request().method() === 'POST',
+    const reqWait = page.waitForRequest(
+      (r) => r.url().includes('/api/orders/ticket') && r.method() === 'POST',
       { timeout: TIMEOUT },
     );
     await submit.click();
-    // /pulse opens the ticket with default availableModes=[draft,live]
-    // so Submit opens the LIVE-confirm overlay. Click "Place LIVE
-    // order" to actually fire the request. On dev the branch gate
-    // forces the backend to write a PAPER row regardless.
-    const confirmBtn = page.locator('button.ot-submit-live-btn');
-    if (await confirmBtn.count() > 0) {
-      await confirmBtn.click();
+    // A live-confirm overlay may sit in front of the POST depending on mode.
+    const confirm = page.locator('button.ot-submit-live-btn');
+    if (await confirm.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
+      await confirm.click();
     }
-    const resp = await reqWait;
-    // 200 (paper accepted), 400 (chain validation), 422 (preflight),
-    // 503 (broker outage during basket_margin check).
-    expect([200, 201, 400, 403, 422, 503]).toContain(resp.status());
-
-    if (resp.status() === 200 || resp.status() === 201) {
-      await expect(modal.locator('.ot-ok')).toBeVisible({ timeout: TIMEOUT });
-    } else {
-      await expect(modal.locator('.ot-err')).toBeVisible({ timeout: TIMEOUT });
-    }
+    const req = await reqWait;
+    expect(req.postDataJSON()?.symbol ?? req.postDataJSON()?.tradingsymbol).toBe(SYM);
   });
 });

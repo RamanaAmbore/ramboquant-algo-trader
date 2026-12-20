@@ -13,7 +13,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { parseChainQuoteRow } from '$lib/data/chainQuotes.js';
+import {
+  parseChainQuoteRow,
+  resolveChainQuotesPollMs,
+  CHAIN_QUOTES_POLL_MS_OPEN,
+  CHAIN_QUOTES_POLL_MS_CLOSED,
+  isChainSpotRefreshResponseCurrent,
+} from '$lib/data/chainQuotes.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixture helpers
@@ -420,5 +426,129 @@ describe('_netAgainstBasket netting logic', () => {
     const basket = [{ sym: 'NIFTY25JAN23000CE', side: 'SELL', lots: 1 }];
     const { netted } = netAgainstBasket(basket, 'NIFTY25JAN24000CE', 'BUY');
     expect(netted).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// resolveChainQuotesPollMs (Fix B, 2026-12-14 live incident: "chain strike
+// prices flicker to a stale value for GOLD/GOLDM" — partly a 30s poll
+// cadence visibly "jumping" against a fast-moving book). SSOT: the real
+// exported function OptionChainTab.svelte calls via
+// `_startChainQuotesPoll()`, not a local replication.
+//
+// Five quality dimensions:
+//  1. SSOT   — imports the real exported function, the same one
+//              OptionChainTab.svelte's `_startChainQuotesPoll()` calls
+//  2. Perf   — pure/synchronous; asserts the OPEN cadence is materially
+//              faster (not just "different") than CLOSED, since the whole
+//              point of this fix is real headroom while the backend route
+//              responds in well under a second
+//  3. Stale  — both constants are distinct named exports so a future
+//              change to one can't silently also change the other
+//  4. Reuse  — one function, not a duplicated open/closed ternary at each
+//              call site
+//  5. UX     — the OPEN value matches the backend's own documented 5s
+//              assumption (backend/api/routes/options.py `/chain-quotes`
+//              comments), so the frontend and backend agree on cadence
+// ─────────────────────────────────────────────────────────────────────────────
+describe('resolveChainQuotesPollMs', () => {
+  it('returns the OPEN cadence (10s) when the market is open', () => {
+    expect(resolveChainQuotesPollMs(true)).toBe(CHAIN_QUOTES_POLL_MS_OPEN);
+    expect(resolveChainQuotesPollMs(true)).toBe(10000);
+  });
+
+  it('returns the CLOSED cadence (30s, unchanged) when the market is closed', () => {
+    expect(resolveChainQuotesPollMs(false)).toBe(CHAIN_QUOTES_POLL_MS_CLOSED);
+    expect(resolveChainQuotesPollMs(false)).toBe(30000);
+  });
+
+  it('OPEN cadence is materially faster than CLOSED — not a no-op fix', () => {
+    expect(resolveChainQuotesPollMs(true)).toBeLessThan(resolveChainQuotesPollMs(false));
+  });
+
+  // 2026-12-14 audit correction (same day as Fix B): the original 5000
+  // value was justified by citing /chain-quotes's "the 5s frontend poll
+  // retries naturally" backend comment. That comment is actually about
+  // the one-time post-restart cold-instruments-cache window, not a
+  // steady-state cadence claim — the citation was wrong. Re-examined:
+  // /chain-quotes has NO coalescing/TTL cache while the market is open
+  // (confirmed by reading the route — only the CLOSED-market path is
+  // cached), so load scales directly with (open tabs ÷ interval) with no
+  // backend help. Widened to 10s: still a real 3x reduction in the
+  // "jump" a fast-moving book shows vs. the pre-incident 30s, while
+  // halving the broker-call rate 5000ms would have produced.
+  it('OPEN cadence is 10s, not the backend-coalescing-justified 5s the first fix shipped with', () => {
+    expect(CHAIN_QUOTES_POLL_MS_OPEN).toBe(10000);
+    expect(CHAIN_QUOTES_POLL_MS_OPEN).not.toBe(5000);
+  });
+
+  it('does not hardcode a single interval regardless of market state', () => {
+    const open = resolveChainQuotesPollMs(true);
+    const closed = resolveChainQuotesPollMs(false);
+    expect(open).not.toBe(closed);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// isChainSpotRefreshResponseCurrent (2026-12-14 audit fix) — the host-
+// triggered ("refresh") spot-fetch staleness guard. SSOT: the real
+// exported predicate OptionChainTab.svelte's refreshKey $effect calls in
+// both its .then() and .catch() handlers, not a local replication.
+//
+// Five quality dimensions:
+//  1. SSOT   — imports the real exported predicate the component calls
+//  2. Perf   — pure/synchronous; no I/O
+//  3. Stale  — reproduces the exact confirmed race (GOLD issued, SILVER
+//              becomes current before the GOLD response arrives) so a
+//              future refactor that drops either half of the guard
+//              (refreshKey OR underlying/expiry) is caught
+//  4. Reuse  — one predicate shared by the .then() and .catch() branches,
+//              not two independently-maintained copies
+//  5. UX     — a legitimate, nothing-changed refresh must still apply —
+//              the regression a chainSpotKey-based guard (copied from
+//              the OTHER two spot-fetch sites in this file) would cause,
+//              since this effect clears chainSpotKey='' before fetching
+// ─────────────────────────────────────────────────────────────────────────────
+describe('isChainSpotRefreshResponseCurrent', () => {
+  it('GOLD issued, SILVER becomes current before the response arrives — GOLD response is stale', () => {
+    const issued = { issuedRefreshKey: 3, issuedUnderlying: 'GOLD', issuedExpiry: '2026-12-30' };
+    const current = { currentRefreshKey: 3, currentUnderlying: 'SILVER', currentExpiry: '2026-12-30' };
+    expect(isChainSpotRefreshResponseCurrent(issued, current)).toBe(false);
+  });
+
+  it('a legitimate refresh with nothing changed still applies', () => {
+    const issued = { issuedRefreshKey: 3, issuedUnderlying: 'GOLD', issuedExpiry: '2026-12-30' };
+    const current = { currentRefreshKey: 3, currentUnderlying: 'GOLD', currentExpiry: '2026-12-30' };
+    expect(isChainSpotRefreshResponseCurrent(issued, current)).toBe(true);
+  });
+
+  it('underlying is case-insensitive — same underlying, different case still applies', () => {
+    const issued = { issuedRefreshKey: 1, issuedUnderlying: 'gold', issuedExpiry: null };
+    const current = { currentRefreshKey: 1, currentUnderlying: 'GOLD', currentExpiry: null };
+    expect(isChainSpotRefreshResponseCurrent(issued, current)).toBe(true);
+  });
+
+  it('an expiry-only switch (same underlying) is stale', () => {
+    const issued = { issuedRefreshKey: 2, issuedUnderlying: 'GOLD', issuedExpiry: '2026-12-30' };
+    const current = { currentRefreshKey: 2, currentUnderlying: 'GOLD', currentExpiry: '2027-01-27' };
+    expect(isChainSpotRefreshResponseCurrent(issued, current)).toBe(false);
+  });
+
+  it('a double-tap refresh (refreshKey advanced, underlying unchanged) is stale', () => {
+    const issued = { issuedRefreshKey: 2, issuedUnderlying: 'GOLD', issuedExpiry: '2026-12-30' };
+    const current = { currentRefreshKey: 3, currentUnderlying: 'GOLD', currentExpiry: '2026-12-30' };
+    expect(isChainSpotRefreshResponseCurrent(issued, current)).toBe(false);
+  });
+
+  it('null expiry on both sides still applies (no expiry selected yet)', () => {
+    const issued = { issuedRefreshKey: 1, issuedUnderlying: 'NIFTY', issuedExpiry: null };
+    const current = { currentRefreshKey: 1, currentUnderlying: 'NIFTY', currentExpiry: null };
+    expect(isChainSpotRefreshResponseCurrent(issued, current)).toBe(true);
+  });
+
+  it('both refreshKey AND underlying changing together is still correctly stale', () => {
+    const issued = { issuedRefreshKey: 1, issuedUnderlying: 'GOLD', issuedExpiry: '2026-12-30' };
+    const current = { currentRefreshKey: 2, currentUnderlying: 'SILVER', currentExpiry: '2026-12-30' };
+    expect(isChainSpotRefreshResponseCurrent(issued, current)).toBe(false);
   });
 });

@@ -122,7 +122,7 @@ def test_enrich_position_greeks_uses_default_risk_free():
         captured_r.append(r)
         return {"delta": 0.5, "theta": -10.0}
 
-    def fake_batch_fetch_spots(keys):
+    def fake_batch_fetch_spots(keys, **_kw):
         return {k: 24000.0 for k in keys}
 
     # Patch at the derivatives module level so the local import inside the

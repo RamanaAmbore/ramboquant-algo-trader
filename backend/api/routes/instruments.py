@@ -24,15 +24,17 @@ Field abbreviations keep payload small:
 
 import re as _re
 from datetime import date
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Optional
 
 import msgspec
 from litestar import Controller, get
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.auth_guard import auth_or_demo_guard
 from backend.api.cache import get_or_fetch
-from backend.shared.exchanges import ALL_EXCHANGES
+from backend.shared.exchanges import ALL_EXCHANGES, FO_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -50,6 +52,15 @@ _TTL_SECONDS = 86400  # 24 h — background task re-warms daily at 08:00 IST
 # expiry before the next warm) would pay this cost inline on the first
 # request instead.
 _EXCHANGES   = tuple(ALL_EXCHANGES)
+
+# Option-chain subset ("instruments_chain" cache): NFO + MCX only, exactly as
+# before. Measured 2026-12-15: that is already 53,502 rows (prod log), over
+# the old ~50K budget. Adding BFO (SENSEX/BANKEX) and CDS (USDINR...) would
+# add roughly 20K more rows; deferred on purpose because of the OOM incident
+# note (instrument dumps are heavy) — SENSEX/BANKEX/USDINR chains stay blank
+# until that growth is measured on the server. NCO is excluded permanently
+# (dead contracts shadowed by MCX); BCD is expired/empty.
+CHAIN_EXCHANGES = ("NFO", "MCX")
 
 # MCX commodity lot-size overrides. Kite Connect's `kite.instruments("MCX")`
 # response returns `lot_size=1` for every commodity contract — the actual
@@ -95,6 +106,13 @@ _MCX_LOT_OVERRIDES = {
     'MENTHA OIL': 360,     # space-variant alias
     'COTTON':     185,     # 185 bales (verify per contract)
     'CPO':        10,      # 10 mt
+    # Genuine lot-1 roots (Kite reports 1); listed so preflight's lot-1
+    # allowlist (derived from entries == 1) covers them.
+    'ALUMINI':    1,
+    'ZINCMINI':   1,
+    'GOLDTEN':    1,
+    'SILVER100':  1,
+    'MCXBULLDEX': 1,
 }
 
 
@@ -201,7 +219,7 @@ def _build_expiries_index(items: list) -> "dict[str, list[str]]":
     CE/PE only; instruments with no expiry or a past expiry are skipped so that
     stale persisted instrument data can never return expired contracts to the chain tab.
     """
-    today_iso = date.today().isoformat()
+    today_iso = timestamp_indian().date().isoformat()
     idx: dict[str, set[str]] = {}
     for inst in items:
         if inst.t not in ("CE", "PE") or not inst.x:
@@ -245,9 +263,54 @@ def _fetch_instruments() -> InstrumentsResponse:
         for inst in raw:
             items.append(_build_instrument_row(inst, exch, _mcx_diag_logged))
 
+    # 2026-12-11 fix: drop an NCO row whenever its tradingsymbol collides
+    # with an MCX row (real live incident, confirmed on prod). NCO was
+    # added to `_EXCHANGES` 2026-12-09 (see that commit's own note above)
+    # so NCO contracts become searchable, but a handful of GOLD-family
+    # names exist as TWO DIFFERENT REAL CONTRACTS that happen to share an
+    # identical tradingsymbol string across MCX and NCO (confirmed:
+    # GOLDM26DEC125000CE is MCX-expiry 2026-12-29 vs NCO-expiry
+    # 2026-12-17; GOLDM27JANFUT is MCX-expiry 2027-01-05 vs NCO-expiry
+    # 2027-01-27). Kite's raw NCO lot_size for these also comes back as 1
+    # — the MCX lot-size override table above is MCX-scoped only, so it
+    # never patches the NCO row either.
+    #
+    # Every symbol-keyed lookup over this SAME cache (keyed "instruments"
+    # via get_or_fetch below) is last-write-wins with no exchange
+    # disambiguation — frontend's `getInstrument()` AND backend's
+    # `_instrument_index()` (feeds `_real_expiry_date_for_symbol`, the
+    # expiry pre-close alert and `expiry-day-mcx-itm-auto-close`) alike.
+    # Before this fix, NCO's row silently won in both: the frontend served
+    # the wrong lot_size (producing drastically oversized live orders —
+    # confirmed: a rejected qty=10000 MARGIN_SHORTFALL order on a
+    # lot_size=100 symbol), and the backend resolved the wrong real expiry
+    # date for the SAME symbols, which would have staged (or missed) an
+    # expiry auto-close hold on the wrong calendar day.
+    #
+    # MCX is the primary, actively-traded venue for these names, so the
+    # colliding NCO row is dropped outright rather than letting array
+    # order decide the winner — explicit, not dependent on `_EXCHANGES`'
+    # iteration order (which the country-code backlog, S2-S9, may later
+    # edit). A non-colliding NCO symbol (no MCX row of the same name) is
+    # kept, unaffected.
+    # 2026-12-15 audit: kept deliberately even though `derivatives._instrument_index`
+    # now ranks by `exchange_priority_rank()`. The drop still guards the symbol-keyed
+    # consumers that have no ranking (frontend `_byTradingsymbol` Map, other
+    # symbol-keyed lookups over this cache) and trims the cached payload; it cannot
+    # be shown redundant, so the priority rule is the second line of defence.
+    _mcx_symbols = {it.s for it in items if it.e == "MCX"}
+    _nco_dropped = sum(1 for it in items if it.e == "NCO" and it.s in _mcx_symbols)
+    if _nco_dropped:
+        items = [it for it in items if not (it.e == "NCO" and it.s in _mcx_symbols)]
+        logger.warning(
+            f"[INSTRUMENTS-MCX-NCO-COLLISION] dropped {_nco_dropped} NCO row(s) "
+            f"whose tradingsymbol collided with a real MCX contract of the same "
+            f"name (confirmed real-money incident, 2026-12-11)"
+        )
+
     logger.info(f"Instruments: loaded {len(items)} rows across {len(_EXCHANGES)} exchanges")
     return InstrumentsResponse(
-        cycle_date=date.today().isoformat(),
+        cycle_date=timestamp_indian().date().isoformat(),
         count=len(items),
         items=items,
     )
@@ -271,7 +334,7 @@ def _fetch_chain_instruments() -> "InstrumentsResponse | None":
         logger.warning("Chain-instruments: no Kite account loaded — skipping")
         return None
 
-    _chain_exchanges = ("NFO", "MCX")
+    _chain_exchanges = CHAIN_EXCHANGES
     items: list[Instrument] = []
     for exch in _chain_exchanges:
         raw = _fetch_exchange_raw(exch, kite_accts)
@@ -283,10 +346,10 @@ def _fetch_chain_instruments() -> "InstrumentsResponse | None":
 
     logger.info(
         f"Chain-instruments: loaded {len(items)} rows "
-        f"across {len(_chain_exchanges)} exchanges (NFO+MCX)"
+        f"across {len(_chain_exchanges)} exchanges ({'+'.join(_chain_exchanges)})"
     )
     return InstrumentsResponse(
-        cycle_date=date.today().isoformat(),
+        cycle_date=timestamp_indian().date().isoformat(),
         count=len(items),
         items=items,
     )
@@ -302,4 +365,4 @@ class InstrumentsController(Controller):
             return await get_or_fetch("instruments", _fetch_instruments, ttl_seconds=_TTL_SECONDS)
         except Exception as e:
             logger.error(f"Instruments API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="instruments")

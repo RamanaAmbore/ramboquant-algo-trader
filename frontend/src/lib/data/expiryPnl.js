@@ -1,4 +1,5 @@
 import { decomposeSymbol, guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
+import { closedContractsFor, closedEntryAvg } from './closedQty.js';
 import { baseDayPnlForPosition, currentTotalProfit } from './nav.js';
 import { getInstrument as _getInstrumentDefault, hasFNO as _hasFNODefault } from './instruments.js';
 import { tradingSessionDateIST, isPastExpiryFreezeWindow, lastWeekdayIsoBefore } from '../dateFormat.js';
@@ -140,6 +141,14 @@ export function expiryPnl(c, spot, legAnalyticsBySymbol = {}) {
 }
 
 /**
+ * (2026-12-16 audit note) Live Kite data shows the INTRADAY `average_price` is
+ * the blended VWAP of ALL same-side fills of the day (closed lots included),
+ * and the NEXT-day average is the FIFO cost of the lots still held
+ * (GOLDM26DEC127000PE: 4094.83 -> 3755). So "unchanged entry cost" holds only
+ * within one session for a position with no fills in the closing direction;
+ * the exact Exp P&L algebra below relies on the all-fills VWAP identity, not
+ * on a cross-session cost basis.
+ *
  * Whether `average_price` (after a partial close) is assumed to be
  * cost-basis (unchanged entry cost) rather than breakeven-folded
  * (Kite re-averaging the remaining qty against realised P&L on the
@@ -267,6 +276,15 @@ export function buildPositionRowFromBroker(p, source) {
     // resolve this cycle — same missing-vs-zero convention as every other
     // field in this whitelist.
     model_price: p?.model_price != null ? Number(p.model_price) : null,
+    // model_day_pnl (2026-12-15) — per-row frozen-vol model Day P&L delta
+    // (`PositionRow.model_day_pnl`). Previously dropped by this whitelist,
+    // so every Legs row had no value and the Payoff overlay's "Day Mdl P&L"
+    // silently fell back to actual Day P&L. null (never fabricated) when
+    // the backend could not resolve it.
+    model_day_pnl: (typeof p?.model_day_pnl === 'number' && Number.isFinite(p.model_day_pnl)) ? p.model_day_pnl : null,
+    // model_day_pnl_basis (2026-12-16) — what that value is made of:
+    // "model" | "linear" | "realised" | "settled" (PositionRow docstring).
+    model_day_pnl_basis: p?.model_day_pnl_basis != null ? String(p.model_day_pnl_basis) : null,
     // Poll-time underlying spot, stamped by the backend's option-Greeks
     // enrichment pass (_enrich_position_greeks, positions.py) on BOTH the
     // live-fetch and closed-hours-snapshot paths — 0.0 default when unset
@@ -517,6 +535,49 @@ function _intradayEntryExit(dbq, dsq, dbv, dsv) {
 }
 
 export function splitClosedReopened(p) {
+  return _stampModelOnPieces(p, _splitClosedReopenedRaw(p));
+}
+
+/**
+ * Apportion the row's `model_day_pnl` across its split pieces (2026-12-16).
+ * `splitClosedReopened` spreads `...p` into BOTH pieces, so each used to
+ * carry the WHOLE row's model value — the Legs grid and the Payoff overlay's
+ * Day Mdl P&L then counted every partial-close row twice. Now the pieces sum
+ * to the row: the closed piece carries its own closed Day P&L (final, basis
+ * "realised"), the open piece carries the row's model value minus that
+ * (`null` when the row had no model value, never a guess).
+ *
+ * @param {any} p       the unsplit row
+ * @param {any[]} pieces `_splitClosedReopenedRaw` output
+ * @returns {any[]}
+ */
+function _stampModelOnPieces(p, pieces) {
+  if (pieces.length === 1 && pieces[0] !== p && pieces[0]._splitTag === 'closed') {
+    // Fully closed today: the single closed piece IS the realised day P&L.
+    pieces[0].model_day_pnl = baseDayPnlForPosition(pieces[0]);
+    pieces[0].model_day_pnl_basis = 'realised';
+    return pieces;
+  }
+  if (pieces.length !== 2 || pieces[0] === p) return pieces;
+  const rowModel = (typeof p?.model_day_pnl === 'number' && Number.isFinite(p.model_day_pnl))
+    ? p.model_day_pnl : null;
+  const closedRow = pieces.find(x => x._splitTag === 'closed');
+  const openRow   = pieces.find(x => x._splitTag === 'open');
+  if (!closedRow || !openRow) return pieces;
+  const closedDay = baseDayPnlForPosition(closedRow);
+  closedRow.model_day_pnl = closedDay;
+  closedRow.model_day_pnl_basis = 'realised';
+  openRow.model_day_pnl = rowModel != null ? rowModel - closedDay : null;
+  return pieces;
+}
+
+/** Entry avg of a flat carried row's closed lots (closedQty.js), or null. */
+function _closedAvgOf(p) {
+  const ce = closedEntryAvg({ ...p, quantity: 0, average_price: p.avg_cost });
+  return ce && ce.avg > 0 ? ce.avg : null;
+}
+
+function _splitClosedReopenedRaw(p) {
   const oq  = Number(p.overnight_quantity || 0);
   const dbq = Number(p.day_buy_quantity   || 0);
   const dsq = Number(p.day_sell_quantity  || 0);
@@ -570,6 +631,10 @@ export function splitClosedReopened(p) {
         unrealised: 0,
         day_change_val: wholeDayPnl,
         _splitTag: 'closed',
+        // Actual closed size (PLAN A3 item 14): whole-position matched volume.
+        // Omitted when unknown (Groww hidden-overnight, min(B,S)=0) so the
+        // display falls back to the backend lots.
+        ...(closedContractsFor(p) > 0 ? { _closedQty: closedContractsFor(p) } : {}),
       }, wholeDayPnl)];
     }
     const closedRow = {
@@ -590,6 +655,10 @@ export function splitClosedReopened(p) {
       prev_settlement_pnl: 0,
       day_change_val: closed_lifetime_pnl,
       _splitTag: 'closed',
+      // Same quantity this piece's P&L is sized on (min(dbq,dsq)); oq == 0
+      // so the closed piece carries no overnight quantity of its own.
+      _closedQty: closedQty,
+      overnight_quantity: 0,
     };
 
     const open_dcv_intraday = baseDayPnlForPosition(p) - closed_lifetime_pnl;
@@ -628,7 +697,7 @@ export function splitClosedReopened(p) {
     // round-trip sells into one weighted-average exit price, so multiplying
     // by closed_qty (correctly SIZED via min(oq,dsq), but priced against a
     // blended average) still produces a Day P&L that diverges from the
-    // canonical baseline-diff formula (CLAUDE.md "Frontend Day P&L SSOT").
+    // canonical baseline-diff formula (docs/reference/nav-pnl.md "Frontend Day P&L SSOT").
     // baseDayPnlForPosition(p) computed on the UNSPLIT row is authoritative
     // regardless of any blending, and sidesteps the `prev_close <= 0`
     // sentinel problem entirely since it doesn't reference `close` at all —
@@ -642,6 +711,9 @@ export function splitClosedReopened(p) {
       unrealised: 0,
       day_change_val: wholeDay,
       _splitTag: 'closed',
+      ...(closedContractsFor(p) > 0 ? { _closedQty: closedContractsFor(p) } : {}),
+      // Kite zeroes avg_cost on a flat row — show the closed lots' entry avg.
+      ...(!(Number(p.avg_cost) > 0) && _closedAvgOf(p) != null ? { avg_cost: _closedAvgOf(p) } : {}),
     }, wholeDay)];
   }
 
@@ -660,6 +732,12 @@ export function splitClosedReopened(p) {
     unrealised: 0,
     day_change_val: closed_day_pnl,
     _splitTag: 'closed',
+    // Same quantity the closed piece's P&L is sized on (overnight portion).
+    // The closed piece's own O/N qty is that closed overnight portion; the
+    // open sibling keeps the full oq because positionPrevMv / the baseline
+    // gap logic (nav.js) read it.
+    _closedQty: closed_qty,
+    overnight_quantity: oq > 0 ? closed_qty : -closed_qty,
   }, closed_day_pnl);
 
   const openRow = _forceBaseline({

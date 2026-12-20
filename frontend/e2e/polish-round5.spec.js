@@ -107,32 +107,19 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
     }
   });
 
-  test('Test 3: Collapsed card has collapse button available', async ({ page }) => {
+  test('Test 3: card headers carry NO collapse button (removed app-wide) but keep the fullscreen control', async ({ page }) => {
+    // The per-card Collapse button was removed app-wide (commit 5da7db7d7:
+    // "remove Collapse button app-wide"); this used to assert it exists.
     await page.goto('/pulse');
-
-    // Wait for ag-Grid to load
-    try {
-      await page.waitForSelector('.ag-root', { timeout: TIMEOUT });
-    } catch (e) {
-      test.skip();
-    }
-
-    // Find the Pinned/Watchlist card (first card, has both collapse button and grid)
+    await page.waitForSelector('.ag-root', { timeout: TIMEOUT });
     const firstCardHeader = page.locator('.card-header').first();
-    if (!await firstCardHeader.isVisible({ timeout: 5000 }).catch(() => false)) {
-      test.skip();
-    }
+    await expect(firstCardHeader).toBeVisible({ timeout: 10_000 });
 
-    // Find collapse button on the first card
-    const collapseBtn = firstCardHeader.locator('button[title*="Collapse card"]').first();
-
-    try {
-      await expect(collapseBtn).toBeVisible({ timeout: 3000 });
-      console.log('[PASS] Test 3: Card has collapse button available');
-    } catch (e) {
-      console.log('[FAIL] Test 3: No collapse button found on card header');
-      throw e;
-    }
+    await expect(page.locator('.card-header button[title*="Collapse card"]')).toHaveCount(0);
+    // Fullscreen is the card control that stays (the Pinned/Watchlist card's own
+    // expand button is the one its header exposes).
+    await expect(page.locator('button[aria-label="Expand Pinned/Watchlist to fullscreen"]')).toBeVisible({ timeout: 10_000 });
+    console.log('[PASS] Test 3: no collapse button; fullscreen control present');
   });
 
   test('Test 4: Card header buttons render properly on Gainers card', async ({ page }) => {

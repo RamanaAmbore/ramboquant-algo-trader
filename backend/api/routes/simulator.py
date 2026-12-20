@@ -846,7 +846,7 @@ class SimulatorController(Controller):
             regimes     =regimes,
             seed_mode   =get_string("simulator.default_seed_mode", "live"),
             force_close_on_timeout=get_bool("simulator.default_force_close_on_timeout", True),
-            notify_during_run     =get_bool("simulator.notify_during_run", True),
+            notify_during_run     =get_bool("simulator.notify_during_run", False),
             block_during_market_hours=get_bool("simulator.block_during_market_hours", False),
             iteration_retention_days =get_int("simulator.iteration_retention_days", 30),
             rate_ms     =get_int("simulator.default_rate_ms", 2000),

@@ -98,9 +98,9 @@ test.describe('Part A.1 — .algo-icon-btn shared base (structural)', () => {
     expect(body).not.toMatch(/margin:\s*0;/);
     expect(body).not.toMatch(/border-radius:\s*3px/);
     // Deliberately kept local — NOT a byte-identical duplicate of the shared cyan default.
-    expect(body).toMatch(/background:\s*rgba\(126,\s*151,\s*184,\s*0\.14\)/);
-    expect(body).toMatch(/border:\s*1px solid rgba\(126,\s*151,\s*184,\s*0\.55\)/);
-    expect(body).toMatch(/color:\s*#94a3b8/);
+    expect(body).toMatch(/background:\s*(?:rgba\(126,\s*151,\s*184,\s*0\.14\)|var\(--algo-muted-bg\))/);
+    expect(body).toMatch(/border:\s*1px solid (?:rgba\(126,\s*151,\s*184,\s*0\.55\)|var\(--algo-muted-border\))/);
+    expect(body).toMatch(/color:\s*(?:#94a3b8|var\(--algo-dim\))/);
   });
 
   test('FullscreenButton: class applied, box-model deduped, margin-left:auto kept LOCAL', () => {
@@ -170,8 +170,16 @@ test.describe('Part A.1 — .algo-icon-btn live regression (pixel-identical to p
     // applied bucket); see market_closed_color_consistency.spec.js for a
     // version that mocks the market-status endpoint explicitly.
     await loginAsAdmin(page);
+    // Pin the wall clock to a Sunday (both NSE and MCX closed) and mock the market
+    // status endpoint so `.rf-mkt-closed` applies regardless of when the suite runs
+    // (MCX is open until 23:30 IST on weekdays, which turns the button amber).
+    await page.clock.setFixedTime(new Date('2026-12-13T06:30:00Z'));
+    await page.route('**/api/market/status', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ nse_open: false, mcx_open: false, any_open: false, is_holiday: true, checked_at: new Date().toISOString() }),
+    }));
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    await page.locator('.page-header .rf-btn').first().waitFor({ state: 'visible', timeout: 30000 });
+    await page.locator('.page-header .rf-btn.rf-mkt-closed').first().waitFor({ state: 'visible', timeout: 30000 });
     const s = await page.locator('.page-header .rf-btn').first().evaluate(boxStyle);
     expect(s).toMatchObject(EXPECTED_BOX);
     expect(s.background).toBe('rgba(125, 211, 252, 0.12)');
@@ -257,14 +265,12 @@ test.describe('Part A.2 — .algo-label-decor shared base (structural)', () => {
     expect(body).toMatch(/color:\s*var\(--c-action\)/);
   });
 
-  test('orders/+page.svelte .oc-entry-label: class applied, border-left/padding-left removed, color kept', () => {
-    expect(ORDERS_SRC).toMatch(/<span class="oc-entry-label algo-label-decor">/);
-    const m = /\.oc-entry-label\s*\{([^}]*)\}/.exec(ORDERS_SRC);
-    expect(m).not.toBeNull();
-    const body = m[1];
-    expect(body).not.toMatch(/border-left:\s*3px solid currentColor/);
-    expect(body).not.toMatch(/padding-left:\s*0\.35rem/);
-    expect(body).toMatch(/color:\s*rgba\(251,\s*191,\s*36,\s*0\.7\)/);
+  test('orders/+page.svelte .oc-entry-label: header label removed entirely (2026-10), no element or rule left', () => {
+    // The whole "ORDER ENTRY" CardHeader (and with it .oc-entry-label/.oc-entry-icon)
+    // was removed from /orders; the surviving consumer of the shared decor class for
+    // that label is SymbolPanel's .oes-modal-name (covered below).
+    expect(ORDERS_SRC).not.toMatch(/<span class="oc-entry-label/);
+    expect(ORDERS_SRC).not.toMatch(/\.oc-entry-label\s*\{/);
   });
 
   test('MarketPulse .mp-bucket-label: class applied at all 4 sites, padding split (top/right/bottom only), border-left removed', () => {
@@ -320,21 +326,14 @@ test.describe('Part A.2 — .algo-label-decor live regression (pixel-identical t
     expect(s.paddingLeft).toBe('5.6px');
   });
 
-  test('orders/+page.svelte .oc-entry-label: border-left + padding-left unchanged', async ({ page }) => {
+  test('orders/+page.svelte .oc-entry-label: label no longer rendered on /orders', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
-    const label = page.locator('.oc-entry-label').first();
-    await expect(label).toBeVisible({ timeout: 20000 });
-    const s = await label.evaluate((el) => {
-      const cs = getComputedStyle(el);
-      return { borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftStyle + ' ' + cs.borderLeftColor,
-        paddingLeft: cs.paddingLeft };
-    });
-    expect(s.borderLeft).toBe('3px solid rgba(251, 191, 36, 0.7)');
-    expect(s.paddingLeft).toBe('5.6px');
+    await expect(page.locator('.oes-tabs').first()).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('.oc-entry-label')).toHaveCount(0);
   });
 
-  test('SymbolPanel .oes-modal-name (Order entry modal): border-left + padding-left unchanged', async ({ page }) => {
+  test('SymbolPanel .oes-modal-name (Order entry modal): left bar removed, amber colour kept', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     // The 't' keyboard shortcut proved unreliable in this spec's earlier
@@ -351,8 +350,11 @@ test.describe('Part A.2 — .algo-label-decor live regression (pixel-identical t
       return { borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftStyle + ' ' + cs.borderLeftColor,
         paddingLeft: cs.paddingLeft };
     });
-    expect(s.borderLeft).toBe('3px solid rgb(251, 191, 36)');
-    expect(s.paddingLeft).toBe('5.6px');
+    // 2026-11-03 operator decision: the order modal's label has NO left bar
+    // (`.oes-modal-name.algo-label-decor` overrides border-left/padding-left away);
+    // the amber colour is kept.
+    expect(s.borderLeft).toBe('0px none rgb(251, 191, 36)');
+    expect(s.paddingLeft).toBe('0px');
     await page.keyboard.press('Escape');
   });
 });

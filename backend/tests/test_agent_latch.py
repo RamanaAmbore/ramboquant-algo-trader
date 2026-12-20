@@ -240,6 +240,141 @@ class TestMissingDataNeverUnlatches:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#  2026-12 diagnostic fix — `_v2_apply_recovery` logs once, at INFO, every
+#  time it actually pops a latch, so a future re-fire on the same key can be
+#  diagnosed after the fact (genuine recover-then-re-breach vs a latch bug).
+#  INFO, not DEBUG — `logging.file_log_level` / `log.db_min_level` both
+#  default to INFO, so a DEBUG line here would be silently dropped by every
+#  handler on an unmodified config, defeating the point of the fix. Pure
+#  logging addition — no behavior change to when/whether a latch clears.
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _collect_handler():
+    """Plain in-memory logging handler, attached directly to the named
+    logger rather than relying on `caplog`'s default root-logger capture.
+    `agent_engine.py`'s module logger is built via
+    `ramboq_logger.get_logger(__name__)`, which sets `propagate=False` on
+    it — once anything in the process has imported `agent_engine.py`
+    (true for the full suite), `caplog`'s root capture can no longer see
+    records logged to that name. A handler attached directly to the named
+    logger always fires regardless of its own `propagate` flag — the same
+    pattern already used in `test_alert_utils.py::_make_collect_handler`
+    and `test_positions_partial_outage_guard.py`."""
+    import logging as _logging
+
+    records: list = []
+
+    class _CollectHandler(_logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    return _CollectHandler(), records
+
+
+class TestLatchRecoveryDiagnosticLog:
+    def test_logs_once_when_a_latch_is_actually_cleared(self):
+        import logging as _logging
+
+        target_logger = _logging.getLogger("backend.api.algo.agent_engine")
+        handler, records = _collect_handler()
+        target_logger.addHandler(handler)
+        target_logger.setLevel(_logging.DEBUG)
+        try:
+            agent = _Agent(slug="loss-margin-low")
+            m = _m(metric="avail_margin", account="ZD1234",
+                   op="<", threshold=0, value=-2000)
+            key = _latch_key(agent.slug, m)
+            store = {key: {'ts': _now() - timedelta(minutes=5), 'val': -2000.0}}
+            # Well past the recovery band (zero-threshold leaves always
+            # recover, per _v2_recovered_past_band's own "no magnitude to
+            # band against" rule).
+            obs_recovered = {**m, 'value': 5000, 'fired': False}
+
+            _v2_apply_recovery(agent, observations=[obs_recovered], store=store)
+
+            assert key not in store, "Precondition failed: the latch must have actually cleared"
+            # INFO, not DEBUG — must survive an unmodified prod/dev log
+            # level (see the module-level comment above this class).
+            info_records = [r for r in records if r.levelno == _logging.INFO]
+            assert len(info_records) == 1, (
+                f"Expected exactly 1 INFO log line when a latch clears, got "
+                f"{len(info_records)}: {[r.getMessage() for r in records]}"
+            )
+            msg = info_records[0].getMessage()
+            assert "loss-margin-low" in msg, f"agent slug missing from log line: {msg!r}"
+            assert "avail_margin" in msg, f"metric missing from log line: {msg!r}"
+            assert m['scope'] in msg, f"scope missing from log line: {msg!r}"
+            # The account component is present but MASKED — the same
+            # `_AccountMaskFilter` wired onto every logger's queue handler
+            # (see CLAUDE.md's account-masking campaign) runs ahead of this
+            # test's own collection handler in the chain and mutates the
+            # shared record in place, so a raw "ZD1234" never reaches this
+            # assertion either — exactly the invariant it's supposed to
+            # enforce. "ZD" + "####" together confirm the key component
+            # (not just the agent/metric/scope) made it into the line.
+            assert "ZD" in msg and "####" in msg, (
+                f"account/key component missing from log line: {msg!r}"
+            )
+            assert "5000" in msg, (
+                f"the recovery-triggering value must be in the log line: {msg!r}"
+            )
+        finally:
+            target_logger.removeHandler(handler)
+
+    def test_does_not_log_when_no_latch_existed_for_the_key(self):
+        import logging as _logging
+
+        target_logger = _logging.getLogger("backend.api.algo.agent_engine")
+        handler, records = _collect_handler()
+        target_logger.addHandler(handler)
+        target_logger.setLevel(_logging.DEBUG)
+        try:
+            agent = _Agent(slug="loss-margin-low")
+            m = _m(metric="avail_margin", account="ZD1234",
+                   op="<", threshold=0, value=5000)
+            store: dict = {}  # no existing latch at all for this key
+            obs = {**m, 'fired': False}
+
+            _v2_apply_recovery(agent, observations=[obs], store=store)
+
+            latch_records = [r for r in records if "ALERT-LATCH" in r.getMessage()]
+            assert latch_records == [], (
+                f"Must not log a recovery line when no latch existed for this "
+                f"key, got: {[r.getMessage() for r in latch_records]}"
+            )
+        finally:
+            target_logger.removeHandler(handler)
+
+    def test_does_not_log_when_value_has_not_recovered_past_the_band(self):
+        import logging as _logging
+
+        target_logger = _logging.getLogger("backend.api.algo.agent_engine")
+        handler, records = _collect_handler()
+        target_logger.addHandler(handler)
+        target_logger.setLevel(_logging.DEBUG)
+        try:
+            agent = _Agent(slug="loss-positions-acct")
+            m = _m(metric="day_pct", scope="positions.total", account="TOTAL",
+                   op="<=", threshold=-2.5, value=-2.52)
+            key = _latch_key(agent.slug, m)
+            store = {key: {'ts': _now() - timedelta(minutes=5), 'val': -2.52}}
+            # Barely back over the raw threshold line, NOT past the 80%
+            # hysteresis re-arm band — the latch must stay set.
+            obs_barely_recovered = {**m, 'value': -2.49, 'fired': False}
+
+            _v2_apply_recovery(agent, observations=[obs_barely_recovered], store=store)
+
+            assert key in store, "Precondition failed: the latch must NOT have cleared"
+            latch_records = [r for r in records if "ALERT-LATCH" in r.getMessage()]
+            assert latch_records == [], (
+                f"Must not log a recovery line when the latch did not actually "
+                f"clear, got: {[r.getMessage() for r in latch_records]}"
+            )
+        finally:
+            target_logger.removeHandler(handler)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #  Fix #7 — equal-tier dedup + action-bearing exemption + row merge
 # ═══════════════════════════════════════════════════════════════════════════
 

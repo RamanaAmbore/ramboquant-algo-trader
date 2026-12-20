@@ -547,7 +547,7 @@ def _emit_breach_record(
 
     `tier` (2026-10-24, grammar-unification Design item 0.C) — the REAL
     firing agent's own tier, same field `_v2_send_rich_alert()` already
-    carries for RICH_ALERT_AGENT (see CLAUDE.md's "Rich-alert ntfy
+    carries for RICH_ALERT_AGENT (see docs/reference/alerts.md's "Rich-alert ntfy
     priority must come from the REAL triggering agent's tier" fix).
     `event_agents.py:_rec_tracked_ntfy_priority()` reads
     `extra['tier']` from ANY record, not just RICH_ALERT_AGENT's —

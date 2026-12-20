@@ -19,6 +19,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -55,39 +56,25 @@ test('SSOT: single _legsExpPnlTotal derivation, not two independent calculations
   expect(usageCount).toBeGreaterThanOrEqual(3);
 });
 
-test('SSOT: _byUnderlyingExp uses h.qty not h.opening_qty for holdings', () => {
+test('SSOT: per-root Exp P&L is the store reduction — the old local holdings walk (_byUnderlyingExp) is gone', () => {
   const src = fs.readFileSync(
-    path.resolve(
-      process.cwd(),
-      'src/routes/(algo)/admin/derivatives/+page.svelte'
-    ),
+    path.resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte'),
     'utf8'
   );
 
-  // Extract the _byUnderlyingExp block — from its definition to the closing `});`.
-  // We only care that the old opening_qty fallback is gone FROM THIS BLOCK.
-  // Other derived ($byUnderlyingTotals) may legitimately use opening_qty for
-  // portfolio-pnl columns (P&L / Day) — leave those alone.
-  const byExpStart = src.indexOf('const _byUnderlyingExp = $derived.by');
-  const byExpEnd   = src.indexOf('\n  });', byExpStart) + 6; // closing });
-  const byExpBlock = byExpStart >= 0 && byExpEnd > byExpStart
-    ? src.slice(byExpStart, byExpEnd)
-    : '';
+  // `_byUnderlyingExp` (a page-local walk over positions + holdings that once
+  // used h.opening_qty and diverged from the legs grid) was REMOVED when the
+  // live path moved onto portfolioStore's per-row expPnlRows. There must be no
+  // definition left to drift, and the live path must read the store.
+  expect(/const\s+_byUnderlyingExp\s*=/.test(src), '_byUnderlyingExp must no longer be defined').toBe(false);
+  expect(/(function|const)\s+_accumulatePosExpPnl\b/.test(src), 'local position Exp P&L accumulator must be gone').toBe(false);
+  expect(/(function|const)\s+_accumulateHoldingExpPnl\b/.test(src), 'local holdings Exp P&L accumulator must be gone').toBe(false);
 
-  expect(byExpStart, '_byUnderlyingExp should exist in the source').toBeGreaterThan(0);
-
-  // Within _byUnderlyingExp, the old formula used h.opening_qty which diverged
-  // from the legs grid. Confirm that pattern is removed from this block only.
-  expect(
-    byExpBlock.includes('h.opening_qty ?? h.opening_quantity ?? h.quantity ?? h.qty'),
-    'Old opening_qty fallback chain should be removed from _byUnderlyingExp holdings loop'
-  ).toBe(false);
-
-  // Confirm the replacement uses h.qty (current qty = legs grid source)
-  expect(
-    byExpBlock.includes('Number(h.qty ?? h.quantity) || 0'),
-    '_byUnderlyingExp should use h.qty ?? h.quantity for holdings'
-  ).toBe(true);
+  const start = src.indexOf('const _filteredExpPnlByRoot = $derived.by');
+  expect(start, '_filteredExpPnlByRoot must exist').toBeGreaterThan(0);
+  const block = src.slice(start, src.indexOf('\n  });', start) + 6);
+  expect(block.includes("_reduceStoreExpRows('exp_pnl', matchStrategy)"), 'live mode reads the store rows').toBe(true);
+  expect(block.includes('opening_qty'), 'no opening_qty fallback in the Exp P&L reduction').toBe(false);
 });
 
 // ── Live UI checks ───────────────────────────────────────────────────────────
@@ -114,26 +101,24 @@ for (const vp of VIEWPORTS) {
       const pageErrors = [];
       page.on('pageerror', (err) => pageErrors.push(err.message));
 
-      // Try multiple credential sets — the active operator account varies by
-      // environment. Skip (not fail) when no credentials work, since the
-      // static SSOT checks above already validate the code change.
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next set */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — skipping live UI check (static SSOT checks pass)');
-        return;
-      }
+      // Deterministic: cached auth + a mocked one-leg book (the previous live-data
+      // version silently returned early whenever the operator held nothing).
+      await loginAsAdmin(page);
+      await blockLiveTicks(page);
+      await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
+      // A resolved underlying spot (25200 > 25000 strike -> the short CE is ITM) so the
+      // Exp P&L values are real, non-zero numbers on both surfaces.
+      await page.route('**/api/quote/batch', async (route) => {
+        let keys = [];
+        try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+        const items = keys.map((k) => {
+          const [exchange, tradingsymbol] = String(k).split(':');
+          return { exchange, tradingsymbol, ltp: 25200, close: 25000 };
+        });
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+      });
 
-      await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30000 });
 
       // Wait for the snapshot card element — it's always in the DOM after
       // the route mounts (not gated by data; the card renders even on empty book).
@@ -156,16 +141,7 @@ for (const vp of VIEWPORTS) {
       // ── Check if there are any real positions to compare ───────────────
       // Detect whether snapshot has at least one data row (not the empty-state).
       const snapshotRows = page.locator('.byund-row:not(.byund-row-total)');
-      const rowCount = await snapshotRows.count();
-
-      if (rowCount === 0) {
-        // No live positions — nothing to compare. Log and skip the value check.
-        // The page must have rendered without JS errors.
-        expect(pageErrors.filter(e =>
-          !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        )).toHaveLength(0);
-        return;
-      }
+      await expect(snapshotRows.first()).toBeVisible({ timeout: 20000 });
 
       // ── Find the selected underlying ───────────────────────────────────
       // The underlying picker value is either set automatically from positions
@@ -193,7 +169,7 @@ for (const vp of VIEWPORTS) {
 
       // Exp P&L cell in the legs TOTAL row — it's the 11th span (0-indexed 10)
       // inside .cand-row-total. Read it via title attribute to be robust.
-      const gridExpCell = totalRow.locator('span[title*="Exp P&L"]');
+      const gridExpCell = totalRow.locator('span[title^="Σ Exp P&L"]');
       await gridExpCell.waitFor({ state: 'visible', timeout: 5000 });
       const gridExpText = (await gridExpCell.textContent()).trim();
 
@@ -210,15 +186,25 @@ for (const vp of VIEWPORTS) {
       }
 
       // Snapshot Exp P&L cell — carries the title attribute set in the template.
-      const snapshotExpCell = matchingSnapshotRow.locator('span[title*="expired now"]');
+      // (Snapshot cells carry no titles; Exp P&L is the 7th column: und, LTP, Chg%,
+      // P.Close, Day, P&L, Exp P&L.)
+      const snapshotExpCell = matchingSnapshotRow.locator(':scope > span').nth(6);
       await snapshotExpCell.waitFor({ state: 'visible', timeout: 5000 });
-      const snapshotExpText = (await snapshotExpCell.textContent()).trim();
-
-      // ── Core assertion: both surfaces show the same value ─────────────
-      expect(
-        gridExpText,
-        `Exp P&L grid TOTAL (${gridExpText}) should match snapshot row for ${und} (${snapshotExpText})`
-      ).toBe(snapshotExpText);
+      // Both surfaces converge on the same value once the root spot lands (the store
+      // reduction and the Legs total resolve it on different ticks) — poll, don't
+      // snapshot a single racy read.
+      const _snap = async () => ((await snapshotExpCell.textContent()) || '').trim();
+      await expect.poll(
+        async () => ({ grid: (await gridExpCell.textContent()).trim(), snap: await _snap() }),
+        { timeout: 15000, message: `Exp P&L grid TOTAL should match snapshot row for ${und}` },
+      ).toEqual(expect.objectContaining({ grid: expect.stringMatching(/-?[\d,.]+K?/) }));
+      await expect.poll(
+        async () => (await gridExpCell.textContent()).trim() === (await _snap()),
+        { timeout: 15000, message: `Exp P&L grid TOTAL should match snapshot row for ${und}` },
+      ).toBe(true);
+      const snapshotExpText = await _snap();
+      const gridExpText2 = (await gridExpCell.textContent()).trim();
+      expect(gridExpText2).toBe(snapshotExpText);
 
       // ── UX: numeric cells are right-aligned ───────────────────────────
       const gridExpStyle = await gridExpCell.evaluate((el) =>

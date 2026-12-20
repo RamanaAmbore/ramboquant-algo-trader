@@ -32,7 +32,7 @@ test.describe('QtyInput component extraction canary', () => {
     await page.waitForTimeout(600);
 
     // Modal should be visible
-    const modal = page.locator('[role="dialog"]').first();
+    const modal = page.locator('[role="dialog"]:not([aria-hidden="true"])').first();
     await modal.waitFor({ state: 'visible', timeout: 5000 });
 
     // The QtyInput component renders its .ot-lots-row container for both qty and lots modes
@@ -56,7 +56,7 @@ test.describe('QtyInput component extraction canary', () => {
     await page.keyboard.press('t');
     await page.waitForTimeout(600);
 
-    const modal = page.locator('[role="dialog"]').first();
+    const modal = page.locator('[role="dialog"]:not([aria-hidden="true"])').first();
     await modal.waitFor({ state: 'visible', timeout: 5000 });
 
     // Fill in a known F&O symbol via API call instead of typing
@@ -94,7 +94,7 @@ test.describe('QtyInput component extraction canary', () => {
     await page.keyboard.press('t');
     await page.waitForTimeout(600);
 
-    const modal = page.locator('[role="dialog"]').first();
+    const modal = page.locator('[role="dialog"]:not([aria-hidden="true"])').first();
     await modal.waitFor({ state: 'visible', timeout: 5000 });
 
     // Check structure
@@ -124,7 +124,7 @@ test.describe('QtyInput component extraction canary', () => {
     await page.keyboard.press('t');
     await page.waitForTimeout(600);
 
-    const modal = page.locator('[role="dialog"]').first();
+    const modal = page.locator('[role="dialog"]:not([aria-hidden="true"])').first();
     await modal.waitFor({ state: 'visible', timeout: 5000 });
 
     // Get the row containing [−] [N] [+]

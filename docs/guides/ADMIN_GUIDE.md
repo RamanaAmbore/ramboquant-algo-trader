@@ -870,11 +870,11 @@ handlers on session-boundary crossings.
 2. Rows with `handlers_failed > 0` indicate a handler raised — check `.log/api_log_file` for the matching `market_lifecycle: handler ... raised` line.
 3. The dispatcher swallows handler exceptions so a single failure does NOT block other handlers in the chain.
 
-**Off-hours funds refresh** — `_task_funds_offhours` fires the cheap
-`fetch_margins()` broker call every 30 min while no segment is open.
-Catches operator fund transfers (e.g. NEFT after-hours) so NavCard +
-`/performance` reflect new cash balance without waiting for the next
-session.
+**Off-hours funds** — there is no scheduled off-hours funds broker call. (The former
+`_task_funds_offhours` task was removed on 2026-12-17; it was a no-op since 2026-10-28.) While every
+segment is closed, funds are served from the retained cache entry. A fund transfer made after hours
+(e.g. NEFT) shows once a funds read calls the broker again, which happens when a segment reopens
+or while still in the same trading session as the last close (for example Friday evening).
 
 ---
 
@@ -981,6 +981,8 @@ Returns current mode + active timestamp. Resets to `off` on process restart.
 
 **Flip paper → live** → Navbar dropdown PAPER → watch `/admin/execution?mode=paper` → Navbar dropdown LIVE → next fire hits broker → inspect `/orders` for `mode='live'` row
 
+**Adding an exchange** → add one `ExchangeSpec(...)` row to `_REGISTRY` in `backend/shared/exchanges.py` (code, segment, `is_fo`, `is_commodity`, country, currency, and a `demotion_class` if it shares symbols with a higher-priority exchange; row order is the priority order) → run `python scripts/generate_exchange_artifacts.py` (writes `frontend/src/lib/generated/exchanges.json`, the 3 exchange enums in `backend/config/grammars/agent_grammar.yaml` and the `market_segments` exchange lists in `backend/config/backend_config.yaml`; `--check` is a dry run) → commit the regenerated files → run `backend/tests/test_exchange_artifacts_drift.py` and `backend/tests/test_exchanges_registry.py`; both must pass. No other file keeps an exchange list; if a new test or code path needs one, it should read the registry (see `is_commodity_exchange()`, `segment_for_exchange()`).
+
 ---
 
 ## Pre-activation checklist
@@ -1078,9 +1080,9 @@ opens. On a normal day that is 23:31 IST to 08:00 IST. The times come from the e
 not from fixed constants, so an alternate-hours day (for example a DST-shifted MCX close) moves the
 window with it. Two changes apply from 2026-10-28, and neither needs any configuration.
 
-- **Quieter background loops.** The order-reconciliation sweep and the funds refresh no longer
-  call the broker overnight — each checks the market-status cache first and skips its broker call
-  while every segment is closed. Funds, positions and order books keep showing the last value
+- **Quieter background loops.** The order-reconciliation sweep no longer calls the broker
+  overnight, and funds are no longer polled while closed (see "Off-hours funds" above). Each
+  checks the market-status cache first and skips its broker call while every segment is closed. Funds, positions and order books keep showing the last value
   fetched before 23:31. (The trailing-stop poller and OCO pair watcher named in an earlier version
   of this note were removed entirely as part of the Bracket/Template/GTT removal, 2026-11 — not
   merely quieted overnight.)
@@ -1250,6 +1252,18 @@ Adapter coverage today:
 **Cache**: 60s per exchange in `_PROBE_CACHE`. Clear via `market_probe.invalidate_cache(exchange=None)` from a Python shell if you need an immediate re-evaluation.
 
 **Operator override**: bellwether symbols are configurable via the `market.bellwether_symbols` setting (CSV of `EXCHANGE:SYMBOL` entries). Only matters if the broker market-status path returns `None` for all loaded accounts.
+
+### Closed-hours funds gate (weekend / holiday)
+
+Funds are fetched live only when a segment is open, or when the market is closed but you are still in the same trading session as the last close (for example Friday 20:00 IST). On a weekend or holiday the funds route and the NAV computation do **not** call the broker for margins:
+
+| Situation | What you see |
+|---|---|
+| Weekend/holiday, cached funds present | Last cached funds (stale entry kept) |
+| Weekend/holiday, no cache | Funds route returns `rows: []` with `source: "empty-cross-session"` and `stale: true` (never a live call); NAV marks the funds leg understated (a `funds: ... DIFFERENT trading session` line in the NAV errors) and `write_nav_snapshot()` skips the persisted write unless forced |
+| `?fresh=1` on `/api/funds` on a weekend/holiday | Treated as a normal gated read; no live call, cache not invalidated |
+
+Why: a live weekend call returns weekend-reset margins, which NAV would pair with Friday's frozen positions snapshot and show a false move. Code: `funds_same_trading_session_as_now()` and `fresh_live_call_allowed()` in `backend/api/helpers/snapshot_gate.py`. Known gap: the pre-open hour of a real trading day (about 08:00 IST until the segment opens) counts as the same session, so a live call can still occur there. Test: `backend/tests/test_funds_weekend_session_gate_2026_12_15.py`.
 
 ### Order size limits + close-position intent
 
@@ -1750,6 +1764,25 @@ Renames (Jun 2026):
 - **Monitor resequenced** — Orders moved ahead of analysis surfaces (Derivatives / Charts); Strategies + NAV moved to the end of the group (lower daily frequency for a working trader).
 
 Group rendering: `INLINE_GROUPS` in `(algo)/+layout.svelte` (`monitor`, `analyze`, `explore`) controls which groups render inline; the rest collapse to dropdown triggers. Mobile drawer shows EVERY group with a `GROUP_LABELS` caption.
+
+---
+
+## Margin advisory and the order-margin route (2026-12-16)
+
+A margin estimate no longer blocks placement. Preflight records the would-be shortfall as an
+advisory, and the broker's `place_order` verdict is the only authority.
+
+| Setting / route | Default | Effect |
+|---|---|---|
+| `preflight.margin_blocks_placement` (`/admin/settings`) | `false` | `false`: a MARGIN_SHORTFALL goes to `diagnostics.margin_advisory` and the ticket shows an info notice. `true`: restores the hard MARGIN_SHORTFALL block (422, REJECTED row). |
+| `preflight.enforce_margin_<broker>` | per broker | Dhan and Groww stay log-only until this is set. Unchanged by the flag above. |
+| `GET /api/funds/order-margin` | sign-in required | Demo (anonymous) callers get 403. The `account` must be a loaded real account code, else 400. Was open to anonymous callers before this change. |
+
+Check before relying on the change: confirm no external script called `order-margin` anonymously.
+Code: [`actions_preflight.py`](../../backend/api/algo/actions_preflight.py) (the
+`margin_blocks_placement` branch) and [`funds.py`](../../backend/api/routes/funds.py)
+(`get_order_margin`). Tests: `backend/tests/test_preflight_margin_never_blocks_2026_12_16.py`,
+`backend/tests/test_preflight_margin_wallet_advisory_2026_12_16.py`.
 
 ---
 

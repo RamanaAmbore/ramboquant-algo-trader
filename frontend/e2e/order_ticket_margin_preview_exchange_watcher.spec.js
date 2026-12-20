@@ -60,7 +60,7 @@ test.describe('Order Ticket — margin-preview watcher list includes resolved ex
     // what feeds `previewOrderMargin`.
     const payloadIdx = src.indexOf('await previewOrderMargin(payload)');
     expect(payloadIdx, 'previewOrderMargin call site not found').toBeGreaterThan(-1);
-    const payloadBlock = src.slice(Math.max(0, payloadIdx - 800), payloadIdx);
-    expect(payloadBlock).toMatch(/exchange:\s*_exchange\s*\|\|\s*_resolvedExchange\s*\|\|\s*exchange\s*\|\|\s*'NFO'/);
+    const payloadBlock = src.slice(Math.max(0, payloadIdx - 1600), payloadIdx);
+    expect(payloadBlock).toMatch(/exchange:\s*_effExchange\b/);
   });
 });

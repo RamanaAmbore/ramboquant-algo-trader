@@ -25,8 +25,8 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
-
-test.use({ projects: ['chromium-desktop'] });
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockConsoleCliCatalog } from './fixtures/consoleCliCatalog.js';
 
 const TIMEOUT = 20_000;
 
@@ -66,6 +66,24 @@ async function openCardAndRow(page, cardId, name) {
 }
 
 test.beforeEach(async ({ page }) => {
+  // Pin every shared read the /automation page makes so no load lands on the
+  // live dev backend (its latency is what made these specs time out under a
+  // 2-worker run). The agents list itself is set per test by mockAgentsList.
+  await mockMarketStatus(page);
+  // The stale row's condition references `day_val` and `positions.any_acct`;
+  // the export decompiles against the catalog, so the fixture carries both.
+  await mockConsoleCliCatalog(page, [
+    { grammar_kind: 'condition', token_kind: 'metric', token: 'day_val', value_type: 'number', params_schema: null },
+    { grammar_kind: 'condition', token_kind: 'scope', token: 'positions.any_acct', params_schema: null },
+  ]);
+  await page.route('**/api/quotes/stream', (route) => route.abort());
+  await page.route((url) => new URL(url).pathname === '/api/admin/execution/mode', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode: 'paper', allowed_modes: ['paper', 'sim', 'replay'], branch: 'dev' }),
+    });
+  });
   await loginAsAdmin(page);
 });
 

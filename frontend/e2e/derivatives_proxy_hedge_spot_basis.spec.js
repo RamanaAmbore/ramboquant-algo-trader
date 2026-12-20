@@ -66,6 +66,10 @@ const RATIO = GOLDM_SPOT / GOLDBEES_LTP;
  *  must not perturb the assertions. Mirrors derivatives_underlying_ltp_desync's
  *  blockSse() helper. */
 async function blockLiveTicks(page) {
+  // Pin "no sim running" — a sim on the shared dev backend flips the page into SIM mode.
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
   await page.route('**/api/quotes/stream', (route) => route.abort());
   await page.routeWebSocket('**/ws/performance', (ws) => ws.close());
   await page.routeWebSocket('**/ws/algo', (ws) => ws.close());
@@ -151,26 +155,31 @@ async function mockHedgeProxies(page) {
  *  (overriding any real GOLDM entry the upstream dev backend might also
  *  return) — the deterministic anchor this spec's assertions depend on. */
 async function mockUnderlyingSpot(page) {
+  // Fully deterministic (no upstream fetch): answer every requested key; GOLDM carries the
+  // real spot/close this spec's assertions depend on, GOLDBEES its own (~1211x smaller) LTP.
   await page.route('**/api/quote/batch', async (route) => {
-    let items = [];
-    try {
-      const response = await route.fetch();
-      const json = await response.json();
-      items = Array.isArray(json?.items) ? json.items : [];
-    } catch (_) { /* upstream unreachable — fall through with empty items */ }
-    const filtered = items.filter(it =>
-      String(it?.tradingsymbol || '').toUpperCase() !== 'GOLDM');
-    filtered.push({
-      tradingsymbol: 'GOLDM', exchange: 'MCX',
-      ltp: GOLDM_SPOT, close: GOLDM_PREV_CLOSE,
-      open: 149000, high: 151200, low: 148700,
-      change: GOLDM_SPOT - GOLDM_PREV_CLOSE,
-      change_pct: ((GOLDM_SPOT - GOLDM_PREV_CLOSE) / GOLDM_PREV_CLOSE) * 100,
-      volume: 1000, oi: 500, bid: GOLDM_SPOT - 5, ask: GOLDM_SPOT + 5,
+    let keys = [];
+    try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+    const items = keys.map((k) => {
+      const [exchange, tradingsymbol] = String(k).split(':');
+      if (String(tradingsymbol).toUpperCase() === 'GOLDBEES') {
+        return { exchange, tradingsymbol, ltp: GOLDBEES_LTP, close: GOLDBEES_PREV_CLOSE };
+      }
+      return { exchange, tradingsymbol, ltp: GOLDM_SPOT, close: GOLDM_PREV_CLOSE };
     });
+    if (!items.some((it) => String(it.tradingsymbol).toUpperCase() === 'GOLDM')) {
+      items.push({
+        tradingsymbol: 'GOLDM', exchange: 'MCX',
+        ltp: GOLDM_SPOT, close: GOLDM_PREV_CLOSE,
+        open: 149000, high: 151200, low: 148700,
+        change: GOLDM_SPOT - GOLDM_PREV_CLOSE,
+        change_pct: ((GOLDM_SPOT - GOLDM_PREV_CLOSE) / GOLDM_PREV_CLOSE) * 100,
+        volume: 1000, oi: 500, bid: GOLDM_SPOT - 5, ask: GOLDM_SPOT + 5,
+      });
+    }
     route.fulfill({
       status: 200, contentType: 'application/json',
-      body: JSON.stringify({ items: filtered }),
+      body: JSON.stringify({ items }),
     });
   });
 }
@@ -249,6 +258,9 @@ test.describe('Proxy-hedge Exp P&L / Payoff spot-basis regression (GOLDM/GOLDBEE
     // ── Spot-scale sanity (D1) — the on-page SPOT/LTP readout for the
     // payoff overlay must be in GOLDM's real price space (1,28,000–1,73,000
     // for the ±15% grid), never GOLDBEES's own ~100–150 range.
+    // Poll (the spot lands a poll cycle after the picker resolves) instead of a fixed read.
+    await expect.poll(async () => /1,?5[0-9],?\d{3}|150736/.test(await page.locator('body').innerText()),
+      { timeout: 15_000, message: 'GOLDM-scale price must appear on the page' }).toBe(true);
     const pageText = await page.locator('body').innerText();
     // Look for a 6-digit price figure (1,50,xxx or 150736-style) somewhere
     // on the page as evidence the real spot landed, and confirm the

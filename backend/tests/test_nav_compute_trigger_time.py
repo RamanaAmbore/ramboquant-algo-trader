@@ -11,7 +11,7 @@ time mechanism `exchange_clock._effective_gate_rows("MCX")` +
 **Winter non-agri close_time wrap bug — FOUND AND FIXED (2026-11-21,
 operator-chosen "same-day clamp")**: `_sg_recover_mcx_snapshot`
 (SessionGuard) was found to have the identical bare-time-comparison
-defect and was fixed in an earlier pass (see CLAUDE.md "MCX DST-aware
+defect and was fixed in an earlier pass (see docs/reference/market-hours-calendar.md "MCX DST-aware
 non-agri close time" and `test_session_guard_mcx_winter_snapshot.py`)
 via a session-dated absolute-datetime anchor. `_run_nav_compute_once`
 here had the same underlying defect (`now.time() < target` where

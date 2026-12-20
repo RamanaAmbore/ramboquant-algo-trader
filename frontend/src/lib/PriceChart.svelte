@@ -481,7 +481,7 @@
         <line class="chart-grid-line" x1={PAD_L} x2={W - PAD_R} y1={t.y} y2={t.y}/>
         <text x={PAD_L - 4} y={t.y + 3} text-anchor="end"
               transform="rotate(-45 {PAD_L - 4} {t.y + 3})"
-              fill="#ffffff" font-size="11" font-weight="600" font-family="monospace">
+              fill="var(--c-white)" font-size="11" font-weight="600" font-family="monospace">
           {priceFmt(t.v)}
         </text>
       {/each}
@@ -495,7 +495,7 @@
         {/if}
         <text x={xt.x} y={height - 6}
               text-anchor={i === 0 ? 'start' : (i === xTicks.length - 1 ? 'end' : 'middle')}
-              fill="#ffffff" font-size="11" font-weight="600" font-family="monospace">
+              fill="var(--c-white)" font-size="11" font-weight="600" font-family="monospace">
           {xt.label}
         </text>
       {/each}
@@ -505,7 +505,7 @@
 
       <!-- Bid/ask band -->
       {#if bandPath}
-        <path d={bandPath} fill="rgba(125,211,252,0.10)" stroke="none" class="data-path"/>
+        <path d={bandPath} fill="var(--algo-sky-10)" stroke="none" class="data-path"/>
       {/if}
 
       <!-- Previous close reference line — dashed amber across the chart
@@ -517,11 +517,11 @@
         {@const _pcY = yOf(prevClose)}
         {#if _pcY >= PAD_T && _pcY <= xAxisY}
           <line x1={PAD_L} x2={W - PAD_R} y1={_pcY} y2={_pcY}
-                stroke="rgba(251,191,36,0.55)" stroke-width="1"
+                stroke="var(--algo-amber-border)" stroke-width="1"
                 stroke-dasharray="4 3"/>
           <text x={W - PAD_R - 4} y={_pcY - 3}
                 text-anchor="end" font-size="9"
-                fill="rgba(251,191,36,0.85)" style="font-family: var(--font-numeric)">
+                fill="var(--algo-amber-85)" style="font-family: var(--font-numeric)">
             prev {prevClose.toFixed(2)}
           </text>
         {/if}
@@ -532,7 +532,7 @@
            derived price without the option line getting squashed. -->
       {#if underlyingPath}
         <path d={underlyingPath} fill="none"
-              stroke="#7dd3fc" stroke-width="1" stroke-dasharray="3 3"
+              stroke="var(--c-sky)" stroke-width="1" stroke-dasharray="3 3"
               stroke-opacity="0.7" class="data-path"/>
       {/if}
 
@@ -552,12 +552,12 @@
              onmouseleave={hideHover}
              role="img" aria-label="{ev.kind} {ev.side}">
             <circle cx={cx} cy={cy} r="6"
-                    fill={markerColors[ev.kind] || '#fff'}
+                    fill={markerColors[ev.kind] || 'var(--c-white)'}
                     fill-opacity="0.18"
-                    stroke={markerColors[ev.kind] || '#fff'}
+                    stroke={markerColors[ev.kind] || 'var(--c-white)'}
                     stroke-width="1.5"/>
             <circle cx={cx} cy={cy} r="2.5"
-                    fill={markerColors[ev.kind] || '#fff'}/>
+                    fill={markerColors[ev.kind] || 'var(--c-white)'}/>
           </g>
         {/if}
       {/each}
@@ -585,7 +585,7 @@
         {#if Number.isFinite(_stMs) && _stMs >= tMin && _stMs <= tMax}
           <line x1={xOf(scrubbedTs)} x2={xOf(scrubbedTs)}
                 y1={PAD_T} y2={height - PAD_B}
-                stroke="rgba(251,191,36,0.7)" stroke-width="1.25"
+                stroke="var(--algo-amber-70)" stroke-width="1.25"
                 stroke-dasharray="4 3" />
         {/if}
       {/if}
@@ -647,7 +647,7 @@
   }
   .chart-symbol {
     font-family: monospace;
-    color: #7dd3fc;
+    color: var(--c-sky);
     font-weight: 700;
   }
   .chart-mode {
@@ -659,7 +659,7 @@
     border: 1px solid currentColor;
   }
   .chart-mode-sim   { color: var(--c-action); }
-  .chart-mode-paper { color: #7dd3fc; }
+  .chart-mode-paper { color: var(--c-sky); }
   .chart-mode-live  { color: var(--c-long); }
   /* Kind tag — distinguishes spot vs F&O at a glance, complementary to
      the mode tag. Subtler than the mode pill so it doesn't dominate. */
@@ -673,14 +673,14 @@
     border: 1px solid rgba(255,255,255,0.15);
   }
   .chart-tag-underlying {
-    background: rgba(125,211,252,0.12);
-    color: #7dd3fc;
+    background: var(--algo-sky-bg);
+    color: var(--c-sky);
     border-color: rgba(125,211,252,0.45);
   }
   .chart-tag-deriv {
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
     color: var(--c-action);
-    border-color: rgba(251,191,36,0.35);
+    border-color: var(--algo-amber-35);
   }
   /* Legend for the underlying overlay — tiny dashed sample + the
      underlying name, matching the dashed sky-blue line on the chart. */
@@ -690,7 +690,7 @@
     gap: 0.25rem;
     font-family: monospace;
     font-size: var(--fs-xs);
-    color: #7dd3fc;
+    color: var(--c-sky);
     padding: 1px 4px;
     border-radius: 2px;
     border: 1px solid rgba(125,211,252,0.25);
@@ -699,7 +699,7 @@
   .legend-dash {
     width: 14px;
     height: 0;
-    border-top: 1px dashed #7dd3fc;
+    border-top: 1px dashed var(--c-sky);
     opacity: 0.8;
   }
   .chart-status {
@@ -715,15 +715,15 @@
     letter-spacing: 0.04em;
     padding: 1px 6px;
     border-radius: 2px;
-    border: 1px solid rgba(251,191,36,0.45);
-    background: rgba(251,191,36,0.10);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     cursor: pointer;
     margin-left: 0.3rem;
   }
   .chart-reset:hover {
-    background: rgba(251,191,36,0.20);
-    border-color: rgba(251,191,36,0.65);
+    background: var(--algo-amber-20);
+    border-color: var(--algo-amber-65);
   }
   /* Wheel-zoom + drag-pan affordances. The crosshair cursor signals
      "interactive" before the user notices the wheel works. */
@@ -765,4 +765,7 @@
     }
   }
   :global(.price-chart .ev-marker) { cursor: pointer; }
+
+  /* Sprint 2 B1: numeric surface — digits align in columns (inherited by every value cell) */
+  .price-chart { font-variant-numeric: tabular-nums; }
 </style>

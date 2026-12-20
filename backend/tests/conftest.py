@@ -8,6 +8,7 @@ Provides:
   - Database session isolation
 """
 
+import collections
 import os
 import sys
 import pytest
@@ -19,6 +20,228 @@ from backend.shared.helpers.singleton_base import SingletonBase
 
 # Mark pytest as running so any code that checks can skip DB init
 os.environ['PYTEST_RUNNING'] = '1'
+
+# Cross-process state files (circuit-breaker state, login cool-offs, failover
+# cool-off, token locks) default to /tmp/ramboq_*. Tests must neither read what
+# a previous/concurrent run (or this machine's real services) left there nor
+# leave state for the next run, so point them at a per-session temp dir BEFORE
+# any backend module is imported (several load their file at import time).
+import atexit
+import shutil
+import tempfile
+
+if "RAMBOQ_STATE_DIR" not in os.environ:
+    _STATE_TMP = tempfile.mkdtemp(prefix="ramboq_test_state_")
+    os.environ["RAMBOQ_STATE_DIR"] = _STATE_TMP
+    atexit.register(shutil.rmtree, _STATE_TMP, ignore_errors=True)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Order-independence probe (test infrastructure only).
+
+    `RAMBOQ_TEST_SHUFFLE=<seed>` reorders test MODULES with that seed
+    (tests inside a module keep their relative order, so class/module
+    fixtures stay valid). Unset = collection order, unchanged. Run the full
+    suite under two seeds and compare pass counts to prove independence.
+    """
+    seed = os.environ.get("RAMBOQ_TEST_SHUFFLE")
+    if not seed:
+        return
+    import random
+    by_mod: dict = {}
+    for it in items:
+        by_mod.setdefault(it.module.__name__ if it.module else "", []).append(it)
+    mods = list(by_mod)
+    random.Random(seed).shuffle(mods)
+    items[:] = [it for m in mods for it in by_mod[m]]
+
+
+@pytest.fixture(autouse=True)
+def _isolate_kite_console_sync_lock(tmp_path, monkeypatch):
+    """`scripts.kite_console_pnl_sync.main()` takes a REAL flock on a fixed
+    /tmp path and keeps the fd in a module global for the process. Without
+    isolation, one test's main() call (or a concurrent pytest run / the real
+    nightly job) makes every later main() return EX_TEMPFAIL (75). Point
+    each test at its own lock file and a clean fd slot."""
+    m = sys.modules.get("scripts.kite_console_pnl_sync")
+    if m is None:
+        yield
+        return
+    monkeypatch.setattr(m, "_SINGLE_INSTANCE_LOCK_PATH", str(tmp_path / "console_sync.lock"))
+    monkeypatch.setattr(m, "_single_instance_fd", None)
+    yield
+    fd = getattr(m, "_single_instance_fd", None)
+    if fd is not None:
+        try:
+            fd.close()
+        except Exception:
+            pass
+
+
+# (module, attribute) pairs of process-global mutable state that individual
+# tests are known to mutate without restoring. Restored after EVERY test so
+# the suite is order-independent. Only modules already imported are touched
+# (no import side effects). Add a pair here when a polluter is found.
+_GUARDED_MODULE_STATE = [
+    ("backend.shared.helpers.utils", "_REGISTRY"),                    # account mask registry
+    ("backend.api.background_tasks.session_cycle", "_snapshot_fired_today"),
+    # options route spot / chain caches (spot-resolution + close-db fallback tests)
+    ("backend.api.routes.options", "_LAST_KNOWN_SPOT"),
+    ("backend.api.routes.options", "_MCX_FUT_CACHE"),
+    ("backend.api.routes.options", "_INSTRUMENTS_CACHE"),
+    ("backend.api.routes.options", "_LEG_CURVE_CACHE"),
+    ("backend.api.routes.options", "_STRATEGY_ANALYTICS_CACHE"),
+    ("backend.api.routes.options", "_FIRST_COLD_EMPTY"),
+    ("backend.api.routes.options", "_CHAIN_SYM_CACHE"),
+    ("backend.api.routes.options", "_CHAIN_QUOTES_CLOSED_CACHE"),
+    # quote route token-map / closed-hours warm / log-throttle state
+    ("backend.api.routes.quote", "_TOKEN_MAP_CACHE"),
+    ("backend.api.routes.quote", "_spark_empty_last_log"),
+    ("backend.api.routes.quote", "_spark_db_only_last_log"),
+    ("backend.api.routes.quote", "_closed_hours_warm_signatures"),
+    ("backend.api.routes.quote", "_closed_hours_warm_failed_until"),
+    ("backend.api.routes.quote", "_closed_hours_warm_day"),
+    ("backend.api.routes.quote", "_SINGLE_QUOTE_SUBSCRIBED"),
+    # broker_apis last-good caches / holiday + special-session caches
+    ("backend.brokers.broker_apis", "_LAST_GOOD_QUOTE"),
+    ("backend.brokers.broker_apis", "_LAST_GOOD_LTP"),
+    ("backend.brokers.broker_apis", "_LKG_FRAME_BY_ACCT"),
+    ("backend.brokers.broker_apis", "_HOLIDAY_CACHE"),
+    ("backend.brokers.broker_apis", "_SPECIAL_SESSION_CACHE"),
+    # response / log throttles
+    ("backend.api.helpers.snapshot_gate", "_last_response_by_route"),
+    ("backend.api.helpers.self_heal_log", "_SELF_HEAL_LOG_TS"),
+    ("backend.api.helpers.ltp_patch", "_ltp_gap_last"),
+    ("backend.api.cache", "_store"),
+    # broker registry / chase / broker_apis process-global bookkeeping
+    ("backend.brokers.registry", "_RATE_LIMIT_COOLOFF"),
+    ("backend.brokers.registry", "_REMOTE_BROKER_ID_CACHE"),
+    ("backend.api.algo.chase", "_KILLED_ORDER_IDS"),
+    ("backend.api.algo.chase", "_KILLED_ALGO_ORDER_IDS"),
+    ("backend.api.algo.chase", "_CH_PRE_FILL_NET_QTY"),
+    ("backend.api.algo.chase", "_CHASE_POSITION_LOCKS"),
+    ("backend.api.algo.chase", "_INSTRUMENT_INDEX"),
+    ("backend.api.algo.chase", "_INSTRUMENT_INDEX_FOR"),
+    ("backend.brokers.broker_apis", "_FETCH_HEALTH"),
+    ("backend.brokers.broker_apis", "_breaker_open_history"),
+    ("backend.brokers.broker_apis", "_dhan_next_poll"),
+    ("backend.brokers.broker_apis", "_dhan_poll_priority_cache"),
+    ("backend.brokers.broker_apis", "_breaker_optin_cache"),
+    ("backend.brokers.broker_apis", "_downgrade_cooloff_until"),
+    ("backend.brokers.broker_apis", "_positions_ssot_refresh_at"),
+    ("backend.brokers.broker_apis", "_holdings_ssot_refresh_at"),
+    ("backend.brokers.broker_apis", "_margins_ssot_refresh_at"),
+    ("backend.brokers.broker_apis", "_ACCOUNT_ORDER_CACHE"),
+    ("backend.brokers.broker_apis", "_ACCOUNT_ORDER_CACHE_AT"),
+    ("backend.brokers.broker_apis", "_last_session_ok_event_at"),
+    ("backend.api.algo.agent_engine", "_V2_LATCH"),
+    ("backend.api.algo.agent_engine", "_V2_LAST_RESET_DATE"),
+    ("backend.api.algo.alert_routing", "_WARNED_COMBOS"),
+    # nav account -> broker-id cross-reference, connections module overrides
+    ("backend.api.algo.nav", "_DB_BROKER_IDS"),
+    ("backend.brokers.connections", "_GROWW_PATCHED"),
+    ("backend.brokers.connections", "_TOKEN_CACHE_PATH"),
+    ("backend.brokers.connections", "_IPV6_FAMILY_OVERRIDE"),
+    ("backend.brokers.connections", "_GROWW_SOURCE_IP_OVERRIDE"),
+    ("backend.brokers.connections", "_FALLBACK_TOKEN_CACHE"),
+    ("backend.brokers.connections", "_env_path"),
+]
+
+
+# State that must also START EMPTY for every test: several modules call
+# `register_accounts([...])` at import/collection time, so whether
+# `mask_account("DH3747")` is masked by registry or by scalar fallback would
+# depend on which test ran first. Tests that need a registry set it up in
+# their own fixture (the dhan/console pnl modules already do).
+_RESET_AT_START = {("backend.shared.helpers.utils", "_REGISTRY")}
+
+
+_SSOT_FNS: list = []
+_SSOT_SCAN_AT = [0]
+
+
+def _ssot_wrapped_functions() -> list:
+    """Every `@ssot_fetch`-wrapped callable in the loaded backend modules.
+    Each keeps a process-global `_result_cache` ("sequential fast-path") that
+    survives between tests; rescanned only when new modules were imported."""
+    n = len(sys.modules)
+    if n != _SSOT_SCAN_AT[0]:
+        _SSOT_SCAN_AT[0] = n
+        seen, found = set(), []
+        for name, m in list(sys.modules.items()):
+            if not name.startswith("backend.") or m is None:
+                continue
+            for v in list(vars(m).values()):
+                if callable(v) and isinstance(getattr(v, "_result_cache", None), dict) \
+                        and id(v) not in seen:
+                    seen.add(id(v))
+                    found.append(v)
+        _SSOT_FNS[:] = found
+    return _SSOT_FNS
+
+
+@pytest.fixture(autouse=True)
+def _restore_ssot_result_caches():
+    """Undo any `@ssot_fetch` result cached during a test (e.g. the day's
+    token map or raw broker frames) so it cannot answer a later test."""
+    snaps = {id(f._result_cache): (f._result_cache, dict(f._result_cache))
+             for f in _ssot_wrapped_functions()}
+    yield
+    for cache, snap in snaps.values():
+        cache.clear()
+        cache.update(snap)
+    # Functions first imported DURING the test started with an empty cache.
+    for f in _ssot_wrapped_functions():
+        if id(f._result_cache) not in snaps:
+            f._result_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_market_data_broker_ctx():
+    """`registry._MDB_CTX` is a ContextVar set by `get_market_data_broker()`
+    in whatever context first calls it. Set from a sync test it leaks into
+    every later test's context; clear it before and after each test."""
+    reg = sys.modules.get("backend.brokers.registry")
+    ctx = getattr(reg, "_MDB_CTX", None)
+    if ctx is not None:
+        ctx.set(None)
+    yield
+    if ctx is not None:
+        ctx.set(None)
+
+
+def _snapshot_container(obj):
+    if isinstance(obj, (dict, set)):
+        return obj.copy()
+    if isinstance(obj, (list, collections.deque)):
+        return list(obj)
+    return None
+
+
+def _restore_container(obj, snap) -> None:
+    obj.clear()
+    if isinstance(obj, (dict, set)):
+        obj.update(snap)
+    else:
+        obj.extend(snap)
+
+
+@pytest.fixture(autouse=True)
+def _restore_guarded_module_state():
+    saved = []
+    for mod_name, attr in _GUARDED_MODULE_STATE:
+        m = sys.modules.get(mod_name)
+        if m is None or not hasattr(m, attr):
+            continue
+        obj = getattr(m, attr)
+        saved.append((m, attr, obj, _snapshot_container(obj)))
+        if (mod_name, attr) in _RESET_AT_START:
+            setattr(m, attr, type(obj)())
+    yield
+    for m, attr, obj, snap in saved:
+        setattr(m, attr, obj)            # undo a rebind (identity)
+        if snap is not None:
+            _restore_container(obj, snap)    # undo in-place mutation (contents)
 
 
 @pytest.fixture(autouse=True)
@@ -194,6 +417,22 @@ def _reset_quote_batch_cache():
     _purge()
     yield
     _purge()
+
+
+@pytest.fixture(autouse=True)
+def _reset_kite_known_instruments():
+    """`kite._KNOWN_INSTRUMENTS/_KNOWN_EXCHANGES` back the server-side
+    "unknown instrument" gate (2026-12-15). They are process-global and never
+    shrink in production, so tests that rebuild the lot index would otherwise
+    leak a "loaded" index into unrelated order-route tests that patch only
+    `get_lot_size` (which would then see an unlisted symbol -> 400)."""
+    try:
+        from backend.brokers.adapters import kite as _k
+        _k._KNOWN_INSTRUMENTS.clear()
+        _k._KNOWN_EXCHANGES.clear()
+    except Exception:
+        pass
+    yield
 
 
 @pytest.fixture(autouse=True)

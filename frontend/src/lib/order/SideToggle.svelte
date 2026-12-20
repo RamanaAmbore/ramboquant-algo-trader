@@ -112,7 +112,7 @@
     background: transparent;
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 3px;
-    color: #94a3b8;
+    color: var(--algo-dim);
     font-family: var(--font-numeric);
     font-size: var(--ctl-fs, var(--fs-sm));
     font-weight: 800;
@@ -131,7 +131,7 @@
     transition: background 0.12s, color 0.12s, box-shadow 0.12s, border-color 0.12s;
   }
   .ot-side-toggle-compact .ot-side-btn:hover:not(.on):not([disabled]) {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--white-06);
     /* A3 (2026-09 audit) — was flat hex #cbd5e1; now var(--algo-slate). */
     color: var(--algo-slate);
   }

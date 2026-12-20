@@ -151,7 +151,7 @@ function _strategyAnalyticsBody(body, spot) {
 
 test.describe('Derivatives — Payoff CHG% chip flashes the real tick direction, not the day-sign', () => {
   test('a down-tick on an up day flashes red (down), never green (up)', async ({ page }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     await loginAsAdmin(page);
 
     // Spot starts well above prevClose (24900) — an "up day" throughout
@@ -159,6 +159,26 @@ test.describe('Derivatives — Payoff CHG% chip flashes the real tick direction,
     // paint 'up' regardless of tick direction.
     const state = { spot: 25100, calls: 0, tickLtp: null };
     await _armCommonRoutes(page, state);
+    // Market forced open so the layout's quote stream connects to the mocked
+    // SSE route (the market-gate only starts the stream while open).
+    await page.route('**/api/market/status', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ nse_open: true, mcx_open: true, any_open: true, is_holiday: false }),
+    }));
+    // The underlying's REST quote (POST /api/quote/batch) is the Payoff spot
+    // anchor and would otherwise be the live dev quote racing the mocked
+    // ticks. Answer it from the same tick state (pattern from
+    // payoff_chart_ltp_chg_consistency.spec.js).
+    await page.route('**/api/quote/batch', (route) => {
+      let keys = [];
+      try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+      const ltp = state.tickLtp ?? state.spot;
+      const items = keys.map((k) => {
+        const [exchange, tradingsymbol] = String(k).split(':');
+        return { exchange, tradingsymbol, ltp, close: PREV_CLOSE };
+      });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+    });
     await page.route('**/api/options/strategy-analytics**', async (route) => {
       state.calls++;
       const body = route.request().postDataJSON();
@@ -168,7 +188,7 @@ test.describe('Derivatives — Payoff CHG% chip flashes the real tick direction,
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
     const legsGrid = page.locator('.cand-grid');
     await expect(legsGrid).toBeVisible({ timeout: 15_000 });
-    await expect.poll(() => state.calls, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(() => state.calls, { timeout: 40_000 }).toBeGreaterThan(0);
 
     const chgRow  = page.locator('.payoff-stats .ps-row', { hasText: 'Chg %' });
     const chgChip = chgRow.locator('.ps-v').first();

@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { todayIST } from '$lib/dateFormat.js';
   import { aggCompact, fmtPctScaled } from '$lib/format.js';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
   import { fetchPnlBenchmarks } from '$lib/api.js';
@@ -114,10 +115,6 @@
   let hovX      = $state(/** @type {number|null} */ (null));
 
   // ── Helpers ────────────────────────────────────────────────────────────────
-  function todayIST() {
-    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  }
-
   function pnlClass(v) {
     if (v == null || isNaN(v)) return '';
     return v >= 0 ? 'pos' : 'neg';
@@ -524,7 +521,7 @@
       ]} />
   </div>
   {#if loading}<span class="filter-spinner">Loading…</span>{/if}
-  <button class="algo-btn algo-btn-dim csv-btn"
+  <button class="pa-btn pa-btn-dim csv-btn"
           title="Backfill historical P&L from a Kite Console CSV export"
           onclick={() => csvOpen = true}>
     ↑ Backfill CSV
@@ -575,7 +572,7 @@
       {/if}
     </div>
     <div class="summary-meta">
-      {data.summary.n_dates}d · {data.summary.n_accounts}a · {data.from_date} → {data.to_date}
+      {data.summary?.n_dates ?? '—'}d · {data.summary?.n_accounts ?? '—'}a · {data.from_date ?? '—'} → {data.to_date ?? '—'}
     </div>
   </div>
 
@@ -708,7 +705,9 @@
     />
 
     {#if breakTab === 'segment'}
-      {#if data.by_segment.length === 0}
+      {#if !Array.isArray(data.by_segment)}
+        <p class="empty-hint">Unavailable.</p>
+      {:else if data.by_segment.length === 0}
         <p class="empty-hint">No data in range.</p>
       {:else}
         <div class="tbl-wrap">
@@ -730,7 +729,9 @@
         </div>
       {/if}
     {:else if breakTab === 'account'}
-      {#if data.by_account.length === 0}
+      {#if !Array.isArray(data.by_account)}
+        <p class="empty-hint">Unavailable.</p>
+      {:else if data.by_account.length === 0}
         <p class="empty-hint">No data in range.</p>
       {:else}
         <div class="tbl-wrap">
@@ -819,7 +820,7 @@
 
 <!-- CSV upload modal -->
 <ModalShell open={csvOpen} onClose={() => csvOpen = false}
-            ariaLabel="Backfill Kite P&L CSV" zIndex={300}>
+            ariaLabel="Backfill Kite P&L CSV" zIndex="var(--z-modal)">
   <div class="modal">
     <div class="modal-head">
       <h2 class="modal-title">Backfill Kite P&L CSV</h2>
@@ -861,10 +862,10 @@
     </div>
 
     <div class="upload-actions">
-      <button class="algo-btn" onclick={uploadCsv} disabled={csvLoading}>
+      <button class="pa-btn" onclick={uploadCsv} disabled={csvLoading}>
         {csvLoading ? 'Uploading…' : 'Upload'}
       </button>
-      <button class="algo-btn algo-btn-dim" onclick={() => csvOpen = false}>Close</button>
+      <button class="pa-btn pa-btn-dim" onclick={() => csvOpen = false}>Close</button>
     </div>
 
     {#if csvError}
@@ -940,7 +941,7 @@
   }
   .no-data-banner {
     background: rgba(126,151,184,0.06);
-    border: 1px solid rgba(126,151,184,0.25);
+    border: 1px solid var(--slate-25);
     border-radius: 4px;
     color: var(--algo-slate);
     font-size: var(--fs-md);
@@ -985,8 +986,8 @@
   .csv-btn   { margin-left: auto; }
 
   .err-banner {
-    background: rgba(248,113,113,0.12);
-    border: 1px solid rgba(248,113,113,0.4);
+    background: var(--algo-red-12);
+    border: 1px solid var(--algo-red-40);
     border-radius: 4px;
     color: var(--c-short);
     font-size: var(--fs-md);
@@ -999,10 +1000,10 @@
     background: transparent;
     padding: 0.5rem 0.75rem;
     margin-bottom: 0.55rem;
-    border: 1.5px solid rgba(255, 255, 255, 0.10);
+    border: 1.5px solid var(--white-10);
     border-radius: 4px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45),
-                inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    box-shadow: 0 2px 8px var(--black-45),
+                inset 0 1px 0 var(--white-08);
   }
 
   .section-head {
@@ -1037,7 +1038,7 @@
     gap: 0.05rem;
     padding: 0 0.45rem;
     min-width: 0;
-    border-right: 1px solid rgba(255,255,255,0.08);
+    border-right: 1px solid var(--white-08);
     cursor: help;
   }
   /* The 7th .kv sits before .summary-meta — drop its right border so
@@ -1134,7 +1135,7 @@
     color: var(--algo-muted);
     font-family: var(--font-numeric);
     background: rgba(126,151,184,0.06);
-    border: 1px solid rgba(126,151,184,0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 3px;
     padding: 0.22rem 0.55rem;
     margin-bottom: 0.35rem;
@@ -1219,7 +1220,7 @@
      specificity (0,2,3 vs 0,2,3) — without it this rule drops to (0,2,2)
      and the stripe rule above wins on an odd row regardless of source
      order, silently killing hover feedback on every other row. */
-  .pnl-tbl tbody tr:hover td { background: rgba(255,255,255,0.03); }
+  .pnl-tbl tbody tr:hover td { background: var(--white-03); }
   .pnl-tbl .num  { text-align: right; font-variant-numeric: tabular-nums; }
   .pnl-tbl .mono { font-family: var(--font-numeric); }
   .pnl-tbl .sym  { font-weight: 600; letter-spacing: 0.02em; }
@@ -1243,11 +1244,11 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    background: rgba(125,211,252,0.12);
+    background: var(--algo-sky-bg);
     color: var(--algo-sky);
   }
 
-  .algo-btn {
+  .pa-btn {
     font-size: var(--fs-md);
     font-family: var(--font-numeric);
     font-weight: 700;
@@ -1255,15 +1256,15 @@
     letter-spacing: 0.05em;
     padding: 0.28rem 0.75rem;
     border-radius: 4px;
-    border: 1px solid rgba(251,191,36,0.45);
-    background: rgba(251,191,36,0.1);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     cursor: pointer;
     transition: background 0.12s;
   }
-  .algo-btn:hover:not(:disabled) { background: var(--algo-amber-bg); }
-  .algo-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .algo-btn-dim {
+  .pa-btn:hover:not(:disabled) { background: var(--algo-amber-bg); }
+  .pa-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .pa-btn-dim {
     /* A3 (2026-09 audit) — stale rgba(200,216,240,α); alpha preserved. */
     border-color: color-mix(in srgb, var(--algo-slate) 20%, transparent);
     background: color-mix(in srgb, var(--algo-slate) 5%, transparent);
@@ -1289,14 +1290,14 @@
   .chevron.open { transform: rotate(90deg); }
 
   .modal {
-    background: linear-gradient(180deg, #0a1020 0%, #131c33 100%);
-    border: 1px solid rgba(251,191,36,0.35);
+    background: linear-gradient(180deg, var(--algo-bg-elev1) 0%, #131c33 100%);
+    border: 1px solid var(--algo-amber-35);
     border-radius: 6px;
     padding: 0.85rem 1rem;
     width: min(28rem, 92vw);
     max-height: 90vh;
     overflow-y: auto;
-    box-shadow: 0 8px 28px rgba(0,0,0,0.55);
+    box-shadow: 0 8px 28px var(--black-55);
     /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind
        border decoration, to show the modal") — unified ring, same as
        every other modal in the app. */
@@ -1367,7 +1368,7 @@
     position: relative;
   }
   .drop-zone:hover  { border-color: rgba(125,211,252,0.5); background: rgba(125,211,252,0.04); }
-  .drag-over { border-color: #7dd3fc !important; background: rgba(125,211,252,0.08) !important; }
+  .drag-over { border-color: var(--c-sky) !important; background: var(--algo-sky-bg-soft) !important; }
   .has-file  { border-color: rgba(74,222,128,0.4); color: var(--algo-slate); }
   .drop-prompt  { color: var(--algo-muted); }
   .drop-filename { font-weight: 600; color: var(--algo-slate); }

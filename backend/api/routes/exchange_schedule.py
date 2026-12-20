@@ -19,6 +19,7 @@ refresh on next read) so timing changes propagate within one poll cycle.
 from __future__ import annotations
 
 from datetime import date, time
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Optional
 
 import msgspec
@@ -79,7 +80,7 @@ class ExchangeScheduleWrite(msgspec.Struct):
 # ---------------------------------------------------------------------------
 
 def _to_dto(row: ExchangeSchedule) -> ExchangeScheduleDTO:
-    today = date.today()
+    today = timestamp_indian().date()
     deletable = row.date is not None and row.date >= today
     editable = row.date is None or row.date >= today
     return ExchangeScheduleDTO(
@@ -190,7 +191,7 @@ class ExchangeScheduleController(Controller):
                     status_code=404,
                     detail=f"exchange_schedule id={schedule_id} not found",
                 )
-            if row.date is not None and row.date < date.today():
+            if row.date is not None and row.date < timestamp_indian().date():
                 raise HTTPException(
                     status_code=409,
                     detail="past-date overrides cannot be updated",
@@ -236,7 +237,7 @@ class ExchangeScheduleController(Controller):
                     status_code=409,
                     detail="default gate rows cannot be deleted",
                 )
-            if row.date < date.today():
+            if row.date < timestamp_indian().date():
                 raise HTTPException(
                     status_code=409,
                     detail="past-date overrides cannot be deleted",

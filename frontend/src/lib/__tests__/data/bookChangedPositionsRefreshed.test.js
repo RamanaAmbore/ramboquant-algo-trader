@@ -5,7 +5,7 @@
  * `positions_refreshed` event kind, falling through the final
  * `if (msg.event !== 'book_changed') return;` guard with no effect at
  * all. This is the ONLY backstop refresh signal for Dhan/Groww fills
- * when their postback webhook isn't configured (see CLAUDE.md
+ * when their postback webhook isn't configured (see docs/reference/broker-conn.md
  * "Dhan/Groww order detection" + `_positions_refresh_after_fill` in
  * backend/api/routes/orders.py).
  *

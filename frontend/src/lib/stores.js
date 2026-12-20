@@ -225,7 +225,7 @@ export const authStore = createAuthStore();
 
 export const dataCache = {
   market:        null,   // { content, cycle_date, refreshed_at }
-  marketOutlook: null,   // { content, cycle_date, refreshed_at, stale, source }
+  marketOutlook: null,   // { content, cycle_date, refreshed_at, stale, source, status, unavailable_days }
 };
 
 /**
@@ -528,45 +528,32 @@ export function visibleInterval(fn, ms, mode = 'pause') {
  * @returns {() => void}           teardown
  */
 export function marketAwareInterval(fn, ms, hiddenMs = 0) {
-  // Two timers per consumer:
-  //   1. Main `ms`-cadence interval (the historical behaviour) — fires
-  //      fn while market is open; no-ops outside hours.
-  //   2. 5s edge-detect clock — refreshes the holiday-aware server
-  //      status first, then fires fn ONCE on closed→open transition.
-  //      The status refresh is essential: isMarketOpen() reads the
-  //      cached _serverStatus, which is otherwise polled at 5min
-  //      cadence. At a session boundary (09:15 IST), the cache could
-  //      be 4+ minutes stale → edge would never see the transition.
-  //      Operator: "when it reopens, any relevant data should refresh
-  //      the values."
+  // Per consumer:
+  //   1. Main `ms`-cadence interval — fires fn while market is open; no-ops
+  //      outside hours.
+  //   2. A subscription to the shared `marketOpenStore` that fires fn ONCE on
+  //      a closed→open transition (operator: "when it reopens, any relevant
+  //      data should refresh the values"). The store recomputes every 30s and
+  //      immediately whenever a /api/market/status fetch lands, so the edge is
+  //      seen within one shared tick — no per-consumer status fetching.
   let _prevOpen = isMarketOpen();
-  // Re-entrancy guard. `visibleInterval` fires every 5s via
-  // `setInterval`, which doesn't await async callbacks. On a slow
-  // network where `fetchMarketStatus()` takes >5s, the next interval
-  // would otherwise stack a second concurrent invocation; two
-  // overlapping awaits could mutate `_prevOpen` in non-deterministic
-  // order, missing or duplicating the closed→open fire.
-  let _edgeRunning = false;
   const mainMode = hiddenMs > 0 ? `throttle:${hiddenMs}` : 'pause';
   const mainTeardown = visibleInterval(() => {
     if (!isMarketOpen()) return;
     fn();
   }, ms, mainMode);
-  const edgeTeardown = visibleInterval(async () => {
-    if (_edgeRunning) return;
-    _edgeRunning = true;
-    try {
-      // Refresh _serverStatus first so the edge-check sees ground
-      // truth, not a 5-min-stale poll. fetchMarketStatus silently
-      // no-ops on failure — falls back to whichever value was cached.
-      try { await fetchMarketStatus(); } catch { /* silent */ }
-      const open = isMarketOpen();
-      if (open && !_prevOpen) fn();
-      _prevOpen = open;
-    } finally {
-      _edgeRunning = false;
-    }
-  }, 5000);
+  // Edge detection rides the SHARED marketOpenStore (one 30s poll + an
+  // immediate recompute whenever a /api/market/status fetch lands) instead of
+  // every consumer running its own 5s timer that each re-fetched the status
+  // endpoint. The store's first emission is the current state — it only seeds
+  // `_prevOpen`, it never fires `fn`.
+  let _seeded = false;
+  const edgeTeardown = marketOpenStore.subscribe(() => {
+    const open = isMarketOpen();
+    if (_seeded && open && !_prevOpen) fn();
+    _seeded = true;
+    _prevOpen = open;
+  });
   return () => {
     mainTeardown();
     edgeTeardown();

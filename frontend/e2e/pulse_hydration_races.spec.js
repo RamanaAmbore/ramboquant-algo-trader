@@ -93,30 +93,82 @@ async function moverCounts(page) {
   });
 }
 
+/**
+ * Deterministic backend for the two data feeds this spec guards. The
+ * original version read whatever dev served and test.skip()ed when it
+ * had no sparkline/movers data (off-hours, cold backend cache), which made
+ * the regression guards silently inert. Both endpoints are fulfilled here
+ * so the hydration/merge/keep-stale paths are always exercised.
+ *  - POST /api/quotes/sparkline → a real-looking 5-point curve per symbol
+ *  - GET  /api/watchlist/movers → 4 winners + 4 losers, stable
+ *  - GET  /api/positions/ + /api/holdings/ → empty books. MarketPulse
+ *    awaits both before its first sparkline request, so a slow dev book
+ *    fetch delayed the first sparkline past the 15s cold-cache wait.
+ */
+async function mockPulseFeeds(page) {
+  for (const re of [/\/api\/positions\/(\?.*)?$/, /\/api\/holdings\/(\?.*)?$/]) {
+    await page.route(re, async (route) => {
+      if (route.request().method() !== 'GET') { await route.fallback(); return; }
+      await route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ rows: [], summary: [], refreshed_at: new Date().toISOString() }),
+      });
+    });
+  }
+  await page.route('**/api/quotes/sparkline**', async (route) => {
+    if (route.request().method() !== 'POST') { await route.fallback(); return; }
+    let symbols = [];
+    try { symbols = JSON.parse(route.request().postData() || '{}').symbols || []; } catch { /* empty */ }
+    const data = {};
+    for (const s of symbols) {
+      const ts = String(s?.tradingsymbol ?? s ?? '').toUpperCase();
+      if (ts) data[ts] = [100, 104, 99, 107, 103];
+    }
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data, refreshed_at: new Date().toISOString() }),
+    });
+  });
+  await page.route('**/api/watchlist/movers**', async (route) => {
+    if (route.request().method() !== 'GET') { await route.fallback(); return; }
+    const mk = (sym, pct) => ({
+      tradingsymbol: sym, exchange: 'NSE', last_price: 1000 + pct * 10,
+      change_pct: pct, peak_pct: pct, previous_close: 1000, sticky: false,
+    });
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        movers: [
+          mk('RELIANCE', 3.2), mk('TCS', 2.8), mk('INFY', 2.1), mk('HDFCBANK', 1.7),
+          mk('SBIN', -3.1), mk('ITC', -2.6), mk('LT', -2.0), mk('AXISBANK', -1.5),
+        ],
+        captured_at: null,
+      }),
+    });
+  });
+}
+
 test.describe('Pulse hydration races', () => {
   test.setTimeout(180_000);
 
   test('sparkline never regresses from real curve to flat/dash after second reload', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulseFeeds(page);
 
     // First load — establishes baseline with whatever localStorage has.
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('.ag-row').first().waitFor({ timeout: 30_000 });
-    // Allow the post-mount loadSparklines + 2s retry to settle.
-    await page.waitForTimeout(SETTLE_MS + 2500);
+    // Sparklines are mocked (see mockPulseFeeds) so a real curve MUST
+    // appear; wait for it explicitly instead of a fixed sleep + silent skip.
+    await page.locator('.spark-cell svg polyline').first().waitFor({ timeout: 30_000 });
+    await page.waitForTimeout(SETTLE_MS);
 
     const baseline = await snapshotSparks(page);
-    // baseline may have a mix of real curves + dashes (first-paint).
     // Keep symbols where distinctYs >= 3 — those have proven "real".
     const realSyms = new Set(
       baseline.filter(b => b.distinctYs >= 3 && !b.dashOnly).map(b => b.sym)
     );
-    if (realSyms.size === 0) {
-      // Off-hours / fresh-cache test environment — no historical bars
-      // returned by the broker. Skip rather than false-positive.
-      test.skip(true, 'no real curves on first paint — cannot validate regression');
-      return;
-    }
+    expect(realSyms.size, 'mocked sparkline feed must produce real curves on first paint').toBeGreaterThan(0);
     console.log(`[hydration] ${realSyms.size} symbols have real curves on first paint`);
 
     // Second reload — this is where the flicker historically happened.
@@ -182,18 +234,14 @@ test.describe('Pulse hydration races', () => {
 
   test('movers grid does not transition from non-empty to empty during 60s window', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulseFeeds(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('.ag-row').first().waitFor({ timeout: 30_000 });
     await page.waitForTimeout(SETTLE_MS);
 
     const initial = await moverCounts(page);
-    if (initial.total === 0) {
-      // Movers panel empty at start — could be off-hours / pre-open.
-      // Watch the cache reload from network and assert it eventually
-      // populates rather than spuriously failing.
-      test.skip(true, 'movers panel empty at start — cannot validate non-empty → empty transition');
-      return;
-    }
+    // Movers are mocked (mockPulseFeeds) so the panel must be populated.
+    expect(initial.total, 'mocked movers feed must populate the panel').toBeGreaterThan(0);
     console.log(`[hydration] movers panel start: ${initial.winners}W / ${initial.losers}L`);
 
     // Sample every 3s for 60s. Track the worst dip (min mover total)
@@ -228,6 +276,7 @@ test.describe('Pulse hydration races', () => {
 
   test('cold-cache /pulse shows sparkline SVG within 15s after wiping localStorage', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulseFeeds(page);
     // Wipe both sparkline + movers caches so we exercise the fully cold
     // hydration path. Other caches (positions/holdings/funds) survive
     // so the layout's book poller can paint the rest of the grid normally.
@@ -241,37 +290,12 @@ test.describe('Pulse hydration races', () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator('.ag-row').first().waitFor({ timeout: 30_000 });
 
-    // Off-hours the broker's historical_data endpoint may rate-limit or
-    // return empty for cold-cache symbols (backend's _spark_past_cache
-    // gets rebuilt on segment-open + 00:30 IST cron; between deploys it
-    // may not be warm yet). When the spark column is universally a dash
-    // ("—") the regression we care about (flicker from real curve to
-    // flat) cannot occur. Skip rather than false-positive.
+    // Sparklines are mocked (mockPulseFeeds): a cold cache must still
+    // paint an SVG curve within 15s — no off-hours escape hatch.
     const sparkCells = page.locator('.spark-cell');
-    const cellCount  = await sparkCells.count();
-    if (cellCount === 0) {
-      test.skip(true, 'no spark cells visible — pulse grid did not paint any symbol rows');
-      return;
-    }
+    await expect(sparkCells.first()).toBeVisible({ timeout: 30_000 });
     const firstSvg = page.locator('.spark-cell svg polyline').first();
     const seen = await firstSvg.waitFor({ timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!seen) {
-      // Confirm whether the backend just rejected every spark request
-      // (off-hours / Kite session expired / rate-limited). When every
-      // spark cell still reads "—" after 15 s, the backend never
-      // returned a populated map — that's a backend / market-state
-      // problem, not the hydration race we're guarding. Some renders
-      // pad text with whitespace, so we test by SVG-presence: a cell
-      // with no <svg> child is the "—" fallback regardless of textContent.
-      const dashedCount = await sparkCells.evaluateAll(cells =>
-        cells.filter(c => !c.querySelector('svg')).length
-      );
-      const totalCount = await sparkCells.count();
-      if (dashedCount === totalCount) {
-        test.skip(true, `backend returned no sparkline data (${totalCount} cells all dashed — off-hours / cold backend cache)`);
-        return;
-      }
-    }
     expect(seen, 'cold-cache /pulse must paint a sparkline SVG within 15s').toBe(true);
   });
 });

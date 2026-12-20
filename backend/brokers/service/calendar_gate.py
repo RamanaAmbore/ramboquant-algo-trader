@@ -432,6 +432,77 @@ async def _conn_calendar_verdict_detail(today: date) -> "tuple[str, dict]":
         return CAL_UNKNOWN, detail
 
 
+async def _segment_open_now(seg_cfg: dict, now) -> bool:
+    """One segment's open/closed answer, mirroring
+    ``date_time_utils._segment_is_open`` but with the two calendar inputs
+    (holidays, same-day special sessions) read through this module's
+    direct async DB helpers instead of the sync ``fetch_*`` path (inert
+    inside this process), and MCX's evening close taken from the
+    ``exchange_schedule``-resolved bounds (``resolve_mcx_gate_bounds``).
+    The decision itself is delegated to the shared pure ``is_market_open``,
+    so evening-open-on-holiday and special-session precedence can never
+    drift from the main API's gate."""
+    from datetime import time as dtime
+    from backend.shared.helpers.date_time_utils import is_market_open
+    from backend.brokers.broker_apis import (
+        _read_market_holidays_async, _read_special_sessions_async,
+    )
+
+    today = now.date()
+    exch = str((seg_cfg or {}).get("holiday_exchange", "NSE")).upper().strip()
+    sessions = [dict(w) for w in ((seg_cfg or {}).get("sessions") or [{
+        "start": (seg_cfg or {}).get("hours_start", "09:15"),
+        "end":   (seg_cfg or {}).get("hours_end", "15:30"),
+    }])]
+    if exch == "MCX":
+        _open, close_t = await resolve_mcx_gate_bounds(today)
+        sessions[-1]["end"] = f"{close_t.hour:02d}:{close_t.minute:02d}"
+    holidays = await _read_market_holidays_async(exch)
+    special = await _read_special_sessions_async(exch, today)
+    h_s, m_s = map(int, (seg_cfg or {}).get("hours_start", "09:15").split(":"))
+    h_e, m_e = map(int, (seg_cfg or {}).get("hours_end", "15:30").split(":"))
+    return is_market_open(
+        now, holidays, dtime(h_s, m_s), dtime(h_e, m_e), exchange=exch,
+        sessions=sessions,
+        evening_open_on_holidays=bool((seg_cfg or {}).get("evening_open_on_holidays", False)),
+        special_sessions=special,
+    )
+
+
+async def any_segment_open_now() -> bool:
+    """Async, conn_service-safe equivalent of
+    ``date_time_utils.is_any_segment_open(timestamp_indian())``.
+
+    The sync helper reads holidays/special sessions through
+    ``broker_apis.fetch_holidays`` / ``fetch_special_sessions``, whose
+    Tier-3 DB path depends on the main API's ``run_on_main_loop`` and
+    silently returns an empty set inside this process (so every holiday
+    looked like a trading day). Per-segment errors fail OPEN (segment
+    counted open) and so does an outer failure: the caller uses this to
+    *suppress* the health check, and a wrongly-suppressed check is worse
+    than one extra check on a closed market.
+    """
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+    try:
+        now = timestamp_indian()
+        for name, seg_cfg in _segments_config().items():
+            try:
+                if await _segment_open_now(seg_cfg or {}, now):
+                    return True
+            except Exception as e:
+                logger.warning(
+                    "[CONN-TICKER-CALENDAR] segment %s open-check failed — "
+                    "failing open: %s", name, e,
+                )
+                return True
+        return False
+    except Exception as e:
+        logger.warning(
+            "[CONN-TICKER-CALENDAR] any_segment_open_now failed — failing open: %s", e,
+        )
+        return True
+
+
 async def conn_calendar_verdict(today: date) -> str:
     """Tri-state verdict only. See `_conn_calendar_verdict_detail`'s
     docstring for the full precedence chain — kept there once rather

@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { annotateOptionCandidates, computeExpiryBands, rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
+import { annotateOptionCandidates, computeExpiryBands, rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
 import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -413,6 +413,29 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
   function mockBaseDayPnlForPosition(p) {
     return Number(p.day_change_val ?? p.day_pnl ?? 0);
   }
+
+  it('holdingsDayPnlGet (the holdingsDayPnlStore.get accessor) wins and receives day_change_val as fallback', () => {
+    const calls = [];
+    const holdings = [makeHold('TCS', 100, { day_change_val: 100 })];
+    const result = rollupByUnderlying({
+      positions: [makePos('TCS25SEPFUT', 50)],
+      holdings,
+      wantedSource: 'live',
+      matchAccount: () => true,
+      matchStrategy: () => true,
+      filterQ: '',
+      decomposeSymbol: (sym) => {
+        const m = /^([A-Z&]+?)\d+/.exec(sym);
+        return { root: m ? m[1] : sym };
+      },
+      targetsForProxy: () => [],
+      getOptionUnderlyingLot: (root) => (root === 'TCS' ? 1 : 0),
+      baseDayPnlForPosition: mockBaseDayPnlForPosition,
+      holdingsDayPnlGet: (sym, fb) => { calls.push([sym, fb]); return { day_pnl: 321 }; },
+    });
+    expect(calls).toEqual([['TCS', 100]]);
+    expect(result.find((g) => g.underlying === 'TCS').day_with).toBe(321);
+  });
 
   it('uses holdingsDayPnlByKey[sym] when present, overrides day_change_val', () => {
     // Holdings row with day_change_val: 100, but holdingsDayPnlByKey['TCS']: 250
@@ -941,6 +964,50 @@ describe('isFOSymbol', () => {
 });
 
 // ============================================================================
+// isOptionSymbol — options-only classifier, digit-anchored (2026-12 Wave 2
+// Fix 3). Unlike isFOSymbol, deliberately excludes the FUT branch — a
+// long-option-premium-paid computation must never count a held future's
+// own notional as option premium.
+// ============================================================================
+
+describe('isOptionSymbol', () => {
+  it('matches real option symbols (digit immediately before CE/PE)', () => {
+    expect(isOptionSymbol('NIFTY25SEP24000CE')).toBe(true);
+    expect(isOptionSymbol('NIFTY2592324000PE')).toBe(true);
+    expect(isOptionSymbol('SENSEX2591281000CE')).toBe(true);
+  });
+
+  it('rejects a future, unlike isFOSymbol — this is the whole point of the new classifier', () => {
+    expect(isOptionSymbol('GOLDM24SEPFUT')).toBe(false);
+    expect(isOptionSymbol('CRUDEOIL25OCTFUT')).toBe(false);
+    expect(isFOSymbol('GOLDM24SEPFUT')).toBe(true); // isFOSymbol still matches it
+  });
+
+  it('rejects "PRINCEPIPE" — a confirmed real equity ticker ending in the letters CE, with no digit anchor before it', () => {
+    expect(isOptionSymbol('PRINCEPIPE')).toBe(false);
+  });
+
+  it('rejects "ACE" — a real NSE equity ending in the letters CE', () => {
+    expect(isOptionSymbol('ACE')).toBe(false);
+  });
+
+  it('rejects other plain equity symbols', () => {
+    expect(isOptionSymbol('RELIANCE')).toBe(false);
+    expect(isOptionSymbol('TCS')).toBe(false);
+  });
+
+  it('rejects null/undefined/empty input', () => {
+    expect(isOptionSymbol(null)).toBe(false);
+    expect(isOptionSymbol(undefined)).toBe(false);
+    expect(isOptionSymbol('')).toBe(false);
+  });
+
+  it('is case-insensitive', () => {
+    expect(isOptionSymbol('nifty25sep24000ce')).toBe(true);
+  });
+});
+
+// ============================================================================
 // equityLinearLeg — proxy-hedge basis-consistency fix (2026-09, deferred out
 // of Commit 4, landed alongside Commit 5). The old code baked effQty/effCost
 // at a FIXED strategy.spot regardless of which spot the caller ultimately
@@ -1229,6 +1296,17 @@ describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT
 
   it('an OPEN F&O leg (qty != 0) always returns the real raw qty, regardless of any stray `lots` value', () => {
     expect(legDisplayQty({ kind: 'opt', qty: 75, lots: 999, symbol: 'NIFTY26DEC25000CE' })).toBe(75);
+  });
+
+  it('closed F&O leg shows the ACTUAL closed contracts, not whole-life entry lots (PLAN A3 item 14)', () => {
+    const c = { kind: 'opt', qty: 0, lots: 5, lot_size: 75, symbol: 'NIFTY26DEC25000CE',
+      overnight_quantity: 150, day_sell_quantity: 150 };
+    expect(legDisplayQty(c)).toBe(150);
+  });
+
+  it('closed piece with a stamped _closedQty wins; row.lot_size beats the cold-cache `|| 1` on the lots fallback', () => {
+    expect(legDisplayQty({ kind: 'opt', qty: 0, lots: 2, lot_size: 75, symbol: 'NIFTY26DEC25000CE' })).toBe(150);
+    expect(legDisplayQty({ kind: 'opt', qty: 0, lots: null, _closedQty: 75, symbol: 'NIFTY26DEC25000CE' })).toBe(75);
   });
 
   it('a closed equity leg (sold today) restores opening_qty, the equity-side sibling of the F&O lots restoration', () => {

@@ -204,6 +204,9 @@ class PositionRow(msgspec.Struct):
     # "trust this value," so a real 0 here would wrongly short-circuit
     # its own qty/lot_size derivation for a genuinely-open position.
     lots: Optional[int] = None
+    # Contracts per lot for this instrument (MCX lots x multiplier etc.) as the
+    # broker layer's `_annotate_lot_size` resolved it; None when unknown.
+    lot_size: Optional[int] = None
     # True when last_price was sourced from the last-known-good cache
     # (both PriceBroker.quote and KiteTicker returned 0 or raised).
     # Frontend can surface a small staleness indicator on these rows.
@@ -348,6 +351,16 @@ class PositionRow(msgspec.Struct):
     # (quantity == 0) or non-F&O row, and for any leg this redesign's own
     # pricing helpers can't resolve — never a silently-fabricated 0.
     model_price: Optional[float] = None
+    # What `model_day_pnl` is made of (2026-12-16 Model P&L lifecycle audit):
+    #   "model"    — an option leg re-priced by the frozen-vol model
+    #                (actual Day P&L + a model-vs-market correction on the
+    #                still-open quantity)
+    #   "linear"   — a futures leg: no vol term, model == actual by formula
+    #   "realised" — a flat (closed) F&O leg: its realised day P&L, final
+    #   None       — `model_day_pnl` is None (unresolved), or equity.
+    # Lets every surface label a realised/linear amount as what it is
+    # instead of presenting it as model-derived.
+    model_day_pnl_basis: Optional[str] = None
 
 
 class PositionsSummaryRow(msgspec.Struct):
@@ -386,6 +399,14 @@ class PositionsResponse(msgspec.Struct):
     # frontend can show a staleness hint ("as of <time>") instead of a
     # live label.  Null during market hours (live broker data).
     as_of: Optional[str] = None
+    # Where this response came from — the `closed_hours_or_broker()` source
+    # vocabulary (precedent: MarketResponse.source): "live" | "snapshot"
+    # (normal closed-hours read) | "snapshot-fallback" (broker call FAILED and
+    # the snapshot was served instead) | "stale-live" (a stale cached live
+    # frame). The last two are degraded, not confirmed-fresh data: the
+    # frontend marks them amber and never persists them to its Tier-2 cache
+    # (2026-12-16 NavStrip audit R1).
+    source: str = "live"
     # Accounts whose rows were substituted from the broker_apis last-known-
     # good frame cache because their circuit breaker was OPEN at fetch
     # time. Frontend NavStrip / TOTAL rollups tag aggregates as "stale @
@@ -456,7 +477,7 @@ class PositionsResponse(msgspec.Struct):
 class FundsRow(msgspec.Struct):
     # cash/avail_margin/used_margin/collateral/live_cash/option_premium
     # are `float | None` per the missing-vs-zero convention (see
-    # CLAUDE.md "Alert evaluation and latching" and
+    # docs/reference/alerts.md "Alert evaluation and latching" and
     # backend/tests/broker/test_funds_missing_vs_zero.py): a broker
     # adapter (Dhan/Groww) surfaces `None` — not a coerced 0.0 — when
     # the underlying field is genuinely absent/unmapped, so only a
@@ -497,6 +518,12 @@ class FundsResponse(msgspec.Struct):
     # Accounts whose rows were substituted from the broker_apis last-known-
     # good frame cache. See PositionsResponse.stale_accounts for details.
     stale_accounts: list[str] = []
+    # Provenance of the payload. "empty-cross-session" = closed-hours, a
+    # different trading session than the last close and no cached value, so
+    # `rows` is empty by design (NOT "no funds"); frontends should show a
+    # stale/unavailable state. "" = normal.
+    source: str = ""
+    stale: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -519,6 +546,15 @@ class MarketResponse(msgspec.Struct):
     # the tri-state's middle value ('snapshot') is not reachable here.
     stale: bool = False
     source: str = "live"
+    # Additive (2026-12-16), computed per request by market.compute_market_status
+    # from cycle_date (never cached). status: "ok" (content from today's cycle)
+    # | "pending" (before 08:00 IST, today's cycle may still run) | "stale"
+    # (older than today's cycle after the window). age_days: IST days since
+    # cycle_date (None if unknown). generated_by: "ai" | "digest" (deterministic
+    # non-AI snapshot) | None (legacy row / placeholder).
+    status: str = "ok"
+    age_days: int | None = None
+    generated_by: str | None = None
 
 
 class MarketOutlookResponse(msgspec.Struct):
@@ -534,6 +570,13 @@ class MarketOutlookResponse(msgspec.Struct):
     refreshed_at: str
     stale: bool = False
     source: str = "live"
+    # Additive (2026-12-15), computed per request from cycle_date, never cached.
+    # status: "ok" (generated today) | "pending" (today's 05:30-08:00 IST window
+    # still open) | "unavailable" (today's cycle missed). unavailable_days =
+    # whole IST days missed; None unless status == "unavailable" and a prior
+    # generation exists.
+    status: str = "ok"
+    unavailable_days: "int | None" = None
 
 
 # ---------------------------------------------------------------------------
@@ -682,6 +725,10 @@ class BasketLeg(msgspec.Struct):
     exchange: str
     transaction_type: str           # "BUY" | "SELL"
     quantity: int                   # LOTS for F&O; raw shares for equity
+    # Lot size the client believes applies; mismatch with the server-resolved
+    # value rejects this leg (per-leg error). Optional.
+    expect_lot_size: Optional[int] = None
+    display_symbol: Optional[str] = None   # logged only
     order_type: str = "LIMIT"
     product: str = "NRML"
     price: Optional[float] = None
@@ -862,6 +909,13 @@ class TicketOrderRequest(msgspec.Struct):
     # ignored (None / 0) for non-derivative symbols. Integer — same units
     # as instruments.lot_size (barrels for CRUDEOIL, grams for GOLD, etc.)
     lot_size_hint: Optional[int] = None
+    # Lot size the client believes applies (F&O). When present and the
+    # server-resolved lot size differs the order is rejected (400) — guards
+    # against a stale client instruments cache. Optional; absent = no check.
+    expect_lot_size: Optional[int] = None
+    # Client-side display symbol (e.g. virtual root "CRUDEOIL"); logged only,
+    # never used for routing.
+    display_symbol: Optional[str] = None
     # Intent hint — "open" (new position) vs "close" (reduce existing).
     # The 5-lot fat-finger cap (G2) is BYPASSED when intent == "close"
     # because closing an existing 20-lot position with a single 20-lot
@@ -1101,6 +1155,9 @@ class GttCancelResponse(msgspec.Struct):
 class AccountInfo(msgspec.Struct):
     account_id: str
     display: str
+    # ISO-2 country of the broker account (BrokerAccount.country); "IN" when
+    # unknown/unset so existing consumers see no change.
+    country: str = "IN"
 
 
 class AccountsResponse(msgspec.Struct):

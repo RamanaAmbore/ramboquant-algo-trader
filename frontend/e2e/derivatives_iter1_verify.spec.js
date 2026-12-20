@@ -13,6 +13,25 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
+// Deterministic: cached auth token + a mocked two-root book (positions/instruments/
+// strategy/sim-status). A bare live login rate-limits (429) and the live book may be
+// empty or in SIM mode, which made these "does the page crash" probes flaky.
+async function setupMocked(page) {
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, {
+    rows: [
+      optionRow({ symbol: 'NIFTY26DEC25000CE', qty: -4, avgCost: 150, ltp: 120 }),
+      optionRow({ symbol: 'BANKNIFTY26DEC48000PE', qty: -1, avgCost: 200, ltp: 180 }),
+    ],
+    items: [
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+      { s: 'BANKNIFTY26DEC48000PE', e: 'NFO', t: 'PE', ls: 15, ts: 0.05, u: 'BANKNIFTY', x: '2026-12-31', k: 48000 },
+    ],
+  });
+}
+
 
 const PAGE_PATH = '/admin/derivatives';
 
@@ -29,16 +48,14 @@ test.describe('Iter 1 — derivatives page Select de-dup fix', () => {
       if (msg.type() === 'error') {
         const text = msg.text();
         // Exclude known Cloudflare WS 405 noise
-        if (!text.includes('WebSocket') && !text.includes('405') && !text.includes('wss://')) {
+        if (!text.includes('WebSocket') && !text.includes('405') && !text.includes('wss://') && !text.startsWith('Failed to load resource')) {
           consoleErrors.push(text);
         }
       }
     });
 
     // Auth: try ambore then rambo
-    await loginAsAdmin(page, { user: 'ambore' }).catch(() =>
-      loginAsAdmin(page, { user: 'rambo' })
-    );
+    await setupMocked(page);
 
     const t0 = Date.now();
     await page.goto(PAGE_PATH, { waitUntil: 'domcontentloaded' });
@@ -94,15 +111,13 @@ test.describe('Iter 1 — derivatives page Select de-dup fix', () => {
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text();
-        if (!text.includes('WebSocket') && !text.includes('405') && !text.includes('wss://')) {
+        if (!text.includes('WebSocket') && !text.includes('405') && !text.includes('wss://') && !text.startsWith('Failed to load resource')) {
           consoleErrors.push(text);
         }
       }
     });
 
-    await loginAsAdmin(page, { user: 'ambore' }).catch(() =>
-      loginAsAdmin(page, { user: 'rambo' })
-    );
+    await setupMocked(page);
     await page.goto(PAGE_PATH, { waitUntil: 'domcontentloaded' });
     // Wait for the picker bar to confirm page loaded
     await page.waitForSelector('.opt-picker', { timeout: 15000 });
@@ -175,9 +190,7 @@ test.describe('Iter 1 — derivatives page Select de-dup fix', () => {
   test('hamburger menu at 900px — opens and navigates', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 800 });
 
-    await loginAsAdmin(page, { user: 'ambore' }).catch(() =>
-      loginAsAdmin(page, { user: 'rambo' })
-    );
+    await setupMocked(page);
     await page.goto(PAGE_PATH, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.opt-picker', { timeout: 15000 });
 
@@ -273,9 +286,7 @@ test.describe('Iter 1 — 30s idle request count', () => {
       }
     });
 
-    await loginAsAdmin(page, { user: 'ambore' }).catch(() =>
-      loginAsAdmin(page, { user: 'rambo' })
-    );
+    await setupMocked(page);
 
     await page.goto(PAGE_PATH, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.opt-picker', { timeout: 15000 });

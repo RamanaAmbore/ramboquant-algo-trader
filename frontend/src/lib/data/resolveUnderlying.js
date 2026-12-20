@@ -1,4 +1,7 @@
 import { resolveVirtual } from './rootOf.js';
+import { STALE_READ_MAX_MS } from './persistentCache.js';
+import { anchorQuoteKey } from './anchorQuoteKey.js';
+import { MCX_COMMODITIES, MCX_AGRI_COMMODITIES, CDS_CURRENCIES } from './underlyingRoots.js';
 
 /**
  * Resolve an underlying name to a tradeable tradingsymbol + exchange.
@@ -164,7 +167,7 @@ export function resolveUnderlyingTradingsymbol(root, findNearestFut) {
  * needs to FIND the held row (if any) whose resolved tradingsymbol matches
  * the underlying's OWN front-month resolution, and prefer its already-
  * correct `prev_close` over Kite's `ohlc.close`/`quote.prev_close` (BHAV-
- * copy-sourced, documented stale overnight — see CLAUDE.md's "Kite
+ * copy-sourced, documented stale overnight — see docs/reference/nav-pnl.md's "Kite
  * close_price stale overnight").
  *
  * Scope (operator-confirmed): held-instruments-only. When the underlying
@@ -229,8 +232,6 @@ export function resolveUnderlyingPrevClose(rows, resolvedTs, kiteClose) {
 export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, undLive, underlyingQuotes, findNearestFuture, decomposeSymbol }) {
   const _q = underlyingQuotes?.[underlying];
   const _live = undLive?.[underlying];
-  const ltp = _live ? _live.ltp : (_q ? Number(_q.ltp) : null);
-  const kiteClose = _live ? _live.close : (_q ? Number(_q.prev_close) : null);
   const resolved = resolveUnderlying(underlying, findNearestFuture);
   // 2026-12-01 anchor-consistency fix (operator: "whatever you show in
   // payoff layover for underlying price, show it in position legs of
@@ -247,7 +248,39 @@ export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, u
   const resolvedTs = decomposeSymbol
     ? resolveDisplayUnderlyingTs(underlying, [...(positions || []), ...(holdings || [])], decomposeSymbol, findNearestFuture)
     : (resolved?.tradingsymbol ?? resolveUnderlyingTradingsymbol(underlying, findNearestFuture));
-  const exchange = resolved?.exchange ?? '';
+  // 2026-12-11 fix: `exchange` must describe the SAME contract `resolvedTs`
+  // just resolved to — it was previously always taken from `resolved`, the
+  // independent naive front-month resolution, even when `resolvedTs` itself
+  // took the anchor-contract path a few lines above. The two could disagree
+  // (e.g. the naive resolver failing to find anything while a held row's
+  // real anchor still resolved fine), and derivatives/+page.svelte's
+  // `_anchorIsTradable()` gates its click-to-trade affordance on this exact
+  // `exchange` value — a wrong/empty exchange silently made a genuinely
+  // tradable anchor contract look non-tradable. `pickHeldAnchorContract()`
+  // only ever returns a non-null anchor for an MCX option row (see
+  // positions.py:_enrich_position_greeks — `underlying_anchor_contract` is
+  // MCX-option-only), so the anchor path is unconditionally MCX.
+  const heldAnchor = decomposeSymbol
+    ? pickHeldAnchorContract(underlying, [...(positions || []), ...(holdings || [])], decomposeSymbol)
+    : null;
+  const exchange = heldAnchor ? 'MCX' : (resolved?.exchange ?? '');
+  // 2026-12-14 fix (sibling of the 2026-12-11 `exchange` fix above) —
+  // `underlyingQuotes[underlying]` (`_q`) is ALWAYS a front-month batch
+  // quote, keyed by the bare root. When `heldAnchor` names a real anchor
+  // that DIFFERS from front-month (e.g. GOLD's Feb future anchoring a Dec
+  // option), `_q` is a DIFFERENT CONTRACT's price — falling back to it here
+  // while `resolvedTs`/`exchange` already name the anchor would show one
+  // contract's price under another contract's label (confirmed value/label
+  // mismatch — see this function's own Vitest suite). Only fall back to the
+  // front-month batch quote when there is no anchor to disagree with (an
+  // unheld/browsing-only underlying, where `resolvedTs` IS the front-month
+  // symbol `_q` was quoted for). When `heldAnchor` is set and `_live` (the
+  // caller's own anchor-aware live-tick map, e.g. `_undLive` in
+  // derivatives/+page.svelte) has nothing yet, `ltp`/`kiteClose` stay null —
+  // a genuine "no tick on the real anchor yet" state (loading/unavailable
+  // for the caller to surface), never a silent substitution.
+  const ltp = _live ? _live.ltp : (!heldAnchor && _q ? Number(_q.ltp) : null);
+  const kiteClose = _live ? _live.close : (!heldAnchor && _q ? Number(_q.prev_close) : null);
   const close = resolveUnderlyingPrevClose([...(positions || []), ...(holdings || [])], resolvedTs, kiteClose).value;
   const pct = (ltp != null && close != null && close > 0) ? ((ltp - close) / close) * 100 : null;
   return { ltp, close, pct, resolvedTs, exchange };
@@ -349,6 +382,227 @@ export function resolveAnchorContractSpot(anchorContract, fallbackSpot, getLiveL
 }
 
 /**
+ * Resolve SymbolPanel's Chain-tab header price chip's `{ltpSym, ltp}` pair
+ * (Fix A, 2026-12-14 live incident: "chain strike prices flicker to a stale
+ * value for GOLD/GOLDM").
+ *
+ * The chip previously resolved its live price via
+ * `resolveUnderlyingTradingsymbol(root, findNearestFuture)` alone — a plain
+ * front-month lookup. For a MCX bimonthly-cycle commodity (GOLD/GOLDM/
+ * SILVER/SILVERM, whose real futures trade on a WIDER cycle than their
+ * options) that can resolve a DIFFERENT contract than the backend's own
+ * real anchor/devolvement future (e.g. front-month GOLD26DECFUT vs the real
+ * anchor GOLD26FEBFUT) — the chip then flips between two genuinely
+ * different real prices (~₹2,100 apart on GOLD), which looks exactly like
+ * "flickers to stale" even though each individual tick is correct at the
+ * moment it arrived.
+ *
+ * This resolves through the SAME shared anchor-resolution chain the Payoff
+ * chart / Legs-grid underlying-anchor row / NavStrip / Pulse already use
+ * (see docs/reference/mcx-expiry.md "Real-anchor-contract display consistency", 2026-12-02): a
+ * HELD position/holding's own backend-resolved `underlying_anchor_contract`
+ * (`pickHeldAnchorContract`) overrides the naive front-month guess. An
+ * unheld/browsing-only underlying keeps the EXACT prior front-month
+ * fallback (`resolveUnderlyingTradingsymbol`).
+ *
+ * When a real held anchor IS resolved but has no live tick yet, `ltp` is
+ * `null` rather than falling back to a front-month/bare-root tick — the
+ * same "never substitute a mismatched-contract fallback" rule
+ * `resolveUnderlyingSpotTriple`'s own 2026-12-14 fix already applies
+ * (showing one contract's price under a different contract's label is a
+ * confirmed value/label mismatch, not an acceptable approximation).
+ *
+ * `ltpSym` is the resolver's INTENDED symbol (the held anchor, or the
+ * front-month resolution) — kept for back-compat with existing callers
+ * (SymbolPanel's Chain-tab header chip) that only need "which contract are
+ * we naming". `resolvedSym` (added 2026-12-14, OrderTicket LTP/Chg% parity
+ * fix) is the symbol key `ltp` ACTUALLY RESOLVED FROM — in the unheld
+ * branch this can differ from `ltpSym` when the front-month key had no
+ * live tick yet and the bare-root key did (the backend publishes ticks
+ * under both the front-month contract and the root alias — see
+ * CLAUDE.md's dual-emission entries — but `close`/`day_change_pct` may be
+ * populated only on the key the tick actually arrived under). A caller
+ * that needs a SECOND field (e.g. Chg%) priced consistently with `ltp`
+ * must read it off `resolvedSym`, never `ltpSym` — those two fields must
+ * never be resolved from two independently-derived keys that can disagree.
+ *
+ * @param {string} root
+ * @param {any[]} rows - combined positions + holdings rows
+ * @param {(sym: string) => { root: string|null }} decomposeSym
+ * @param {((u:string) => any) | null | undefined} findNearestFut
+ * @param {(sym: string) => number|null|undefined} getLiveLtp
+ * @returns {{ ltpSym: string, ltp: number|null, resolvedSym: string }}
+ */
+export function resolveChainHeaderChip(root, rows, decomposeSym, findNearestFut, getLiveLtp) {
+  const r = String(root || '').toUpperCase();
+  if (!r) return { ltpSym: r, ltp: null, resolvedSym: r };
+  const heldAnchor = pickHeldAnchorContract(r, rows, decomposeSym);
+  const ltpSym = heldAnchor || resolveUnderlyingTradingsymbol(r, findNearestFut);
+  if (heldAnchor) {
+    // Single tier (the anchor contract itself) — resolvedSym always
+    // matches ltpSym here; there is no second key `ltp` could have come
+    // from. When the anchor hasn't ticked yet (`ltp` resolves null), the
+    // caller's own secondary-field lookup on `resolvedSym` will equally
+    // find nothing under that key — consistent "unavailable", never a
+    // mismatched substitution.
+    return { ltpSym, ltp: resolveAnchorContractSpot(heldAnchor, null, getLiveLtp), resolvedSym: ltpSym };
+  }
+  const viaLtpSym = getLiveLtp?.(ltpSym);
+  const ltp = viaLtpSym ?? getLiveLtp?.(r) ?? null;
+  // resolvedSym tracks whichever key `ltp` actually came from, so a
+  // caller's secondary-field lookup (e.g. day_change_pct) reads the SAME
+  // key — never the front-month key when the value itself came from the
+  // bare-root fallback, or vice versa.
+  const resolvedSym = (viaLtpSym != null) ? ltpSym : r;
+  return { ltpSym, ltp, resolvedSym };
+}
+
+/**
+ * Filter held rows to ONLY those sharing the SAME real contract month as a
+ * specific target symbol, before handing the result to
+ * `pickHeldAnchorContract`/`resolveChainHeaderChip`.
+ *
+ * `pickHeldAnchorContract`'s own docstring accepts "first non-null anchor
+ * wins" (root-only matching, ignoring month) as a deliberate simplification
+ * for a ROOT-LEVEL caller (e.g. SymbolPanel's Chain-tab header chip, which
+ * has no single contract in view — it's browsing a whole root/expiry chain).
+ *
+ * A single-contract caller (e.g. an order ticket, open for ONE specific
+ * symbol) has more context than that and must use it: two different real
+ * expiries of the same root can resolve to two genuinely different real
+ * anchor futures (2026-12-14 live incident — a CRUDEOIL Jun ticket must
+ * never borrow a held CRUDEOIL Jul position's own anchor, and vice versa).
+ * Since the backend's anchor-resolution rule is a pure function of a
+ * contract's own real month, two rows sharing the identical nominal month
+ * always share the identical real anchor — matching on `month` alone (not
+ * the anchor itself, which an unheld/browsing symbol never has) is exact,
+ * not a further approximation.
+ *
+ * @param {any[]} rows - combined positions + holdings rows
+ * @param {(sym: string) => { month: string|null }} decomposeSym
+ * @param {string|null} targetMonth - `decomposeSym(targetSymbol).month`;
+ *   a null/empty value (equity, index, or an unparseable symbol) returns an
+ *   empty array — there's no contract month to scope against, so no held
+ *   row can safely be assumed to share one.
+ * @returns {any[]}
+ */
+export function filterHeldRowsByContractMonth(rows, decomposeSym, targetMonth) {
+  if (!targetMonth) return [];
+  return (rows || []).filter((row) => {
+    const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
+    if (!sym) return false;
+    return decomposeSym(sym)?.month === targetMonth;
+  });
+}
+
+/**
+ * Sibling of `filterHeldRowsByContractMonth()` for a caller that knows its
+ * target as a real ISO expiry date (`YYYY-MM-DD`) rather than a nominal
+ * month token decomposed from one specific contract symbol.
+ *
+ * SymbolPanel's Chain-tab header chip is exactly this caller (2026-12-14
+ * audit follow-up to Fix A): a whole-chain browse has no single contract
+ * symbol of its own to decompose a nominal month from, but
+ * `OptionChainTab`'s own `chainExpiry` `$state` IS a real ISO expiry date
+ * (the instruments cache's own `.x` field) — reported up to the shell via
+ * `onExpiryChange` since that state has no other outlet. ISO-date equality
+ * is exact (every real expiry date is unique), so this is not a further
+ * approximation on top of the month-token version — it's the same "scope
+ * to the SAME real contract month" rule, expressed against a different
+ * shape of target.
+ *
+ * @param {any[]} rows - combined positions + holdings rows
+ * @param {(sym: string) => { x?: string|null } | null | undefined} getInst
+ *   - e.g. `getInstrument` from `$lib/data/instruments.js`
+ * @param {string|null|undefined} targetExpiryIso - a falsy value (no known
+ *   selection yet, or a root mismatch) returns an empty array — same "no
+ *   held row can safely be assumed to share a scope we don't have" rule
+ *   `filterHeldRowsByContractMonth()` already applies.
+ * @returns {any[]}
+ */
+export function filterHeldRowsByExpiryIso(rows, getInst, targetExpiryIso) {
+  if (!targetExpiryIso) return [];
+  return (rows || []).filter((row) => {
+    const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
+    if (!sym) return false;
+    return getInst?.(sym)?.x === targetExpiryIso;
+  });
+}
+
+/**
+ * The real underlying/devolvement future of an MCX option expiring on
+ * `expiryIso`: the EARLIEST listed future of `root` whose own expiry is on or
+ * after it (the backend's `resolve_mcx_option_underlying_future` rule,
+ * derived purely from listed instruments — no hardcoded commodity list).
+ * Returns null when it cannot be computed (cold cache, no future qualifies,
+ * or the root's futures are not MCX).
+ *
+ * @param {string} root
+ * @param {string|null|undefined} expiryIso
+ * @param {(u:string) => any[]} listFuts - e.g. `listFutures`
+ * @returns {string|null}
+ */
+export function mcxUnderlyingFutureForExpiry(root, expiryIso, listFuts) {
+  if (!root || !expiryIso) return null;
+  const futs = (listFuts?.(String(root).toUpperCase()) || [])
+    .filter((f) => f && f.x && String(f.e || '').toUpperCase() === 'MCX');
+  const hit = futs.find((f) => f.x >= expiryIso);
+  return hit ? String(hit.s || hit.sym || hit.tradingsymbol || '').toUpperCase() || null : null;
+}
+
+/**
+ * `resolveMcxOptionUnderlyingFuture(optSym)` — as above, for a specific
+ * option tradingsymbol (reads its root `u` and expiry `x` from instruments).
+ *
+ * @param {string} optSym
+ * @param {(s:string) => any} getInst - e.g. `getInstrument`
+ * @param {(u:string) => any[]} listFuts - e.g. `listFutures`
+ * @returns {string|null}
+ */
+export function resolveMcxOptionUnderlyingFuture(optSym, getInst, listFuts) {
+  const inst = getInst?.(String(optSym || '').toUpperCase());
+  if (!inst || !inst.x || !inst.u) return null;
+  const t = String(inst.t || '').toUpperCase();
+  if (t && t !== 'CE' && t !== 'PE') return null;
+  return mcxUnderlyingFutureForExpiry(inst.u, inst.x, listFuts);
+}
+
+/**
+ * THE header-chip resolver for both SymbolPanel's Chain chip and
+ * OrderTicket's underlying chip (previously two near-copies with different
+ * scoping and suppression). Scope is either `targetMonth` (a ticket's own
+ * contract month) or `targetExpiryIso` (a chain's real expiry); held rows
+ * are filtered to that scope, then `resolveChainHeaderChip` runs.
+ *
+ * Suppression (replaces the hardcoded GOLD/GOLDM/SILVER/SILVERM list): for an
+ * OPTION scope (`optionExpiryIso` set) on an MCX root, with no held anchor,
+ * the front-month fallback is shown only when it IS the option's real
+ * underlying future. Otherwise the chip is blank — never a wrong price.
+ *
+ * @param {{
+ *  root: string, rows: any[], decomposeSym: any, getInst: any,
+ *  findNearestFut: any, getLiveLtp: any, listFuts?: any,
+ *  targetMonth?: string|null, targetExpiryIso?: string|null,
+ *  optionExpiryIso?: string|null,
+ * }} a
+ * @returns {{ltpSym: string|null, ltp: number|null, resolvedSym: string|null}}
+ */
+export function resolveScopedHeaderChip(a) {
+  const root = String(a.root || '').toUpperCase();
+  if (!root) return { ltpSym: null, ltp: null, resolvedSym: null };
+  const rows = a.targetExpiryIso
+    ? filterHeldRowsByExpiryIso(a.rows, a.getInst, a.targetExpiryIso)
+    : filterHeldRowsByContractMonth(a.rows, a.decomposeSym, a.targetMonth ?? null);
+  if (a.optionExpiryIso && !pickHeldAnchorContract(root, rows, a.decomposeSym)) {
+    const need = mcxUnderlyingFutureForExpiry(root, a.optionExpiryIso, a.listFuts);
+    if (need && need !== resolveUnderlyingTradingsymbol(root, a.findNearestFut)) {
+      return { ltpSym: null, ltp: null, resolvedSym: null };
+    }
+  }
+  return resolveChainHeaderChip(root, rows, a.decomposeSym, a.findNearestFut, a.getLiveLtp);
+}
+
+/**
  * Pure tier-order spot-picker — the CLAUDE.md-documented SSOT fallback
  * chain for underlying spot resolution (resolved front-month tradingsymbol
  * tick → bare-root tick → batchQuote cache). Extracted (2026-09, Commit 4)
@@ -364,7 +618,7 @@ export function resolveAnchorContractSpot(anchorContract, fallbackSpot, getLiveL
  * @param {string} root - e.g. "CRUDEOIL", "NIFTY", "GOLD"
  * @param {(root: string, findNearestFut?: any) => string} resolveTs
  * @param {(sym: string) => { ltp?: number } | undefined | null} getSnap
- * @param {Record<string, { ltp?: number }>} quotes
+ * @param {Record<string, { ltp?: number, ltp_at?: number }>} quotes
  * @param {((u:string) => any) | null | undefined} [findNearestFut]
  * @param {string|null} [anchorTs] - 2026-12-01 anchor-consistency fix: when
  *   the caller has already resolved this root's REAL held anchor contract
@@ -382,7 +636,31 @@ export function pickUnderlyingSpot(root, resolveTs, getSnap, quotes, findNearest
     return getSnap(anchorTs)?.ltp || 0;
   }
   const ts = resolveTs(root, findNearestFut);
-  return getSnap(ts)?.ltp || getSnap(root)?.ltp || quotes?.[root]?.ltp || 0;
+  const tierTs = getSnap(ts)?.ltp;
+  if (tierTs) return tierTs;
+  const tierRoot = getSnap(root)?.ltp;
+  if (tierRoot) return tierRoot;
+  // Tier 3 age gate (2026-12-14, Fix A sibling): `quotes` is
+  // underlyingSpotStore's own batchQuote cache (`_quotes`), a SEPARATE
+  // map from the symbolStore snapshots tiers 1/2 just read above — it
+  // carries no staleness enforcement of its own at THIS read site. Fix A
+  // (underlyingQuoteUtils.js:buildUnderlyingQuoteUpdateWithMeta) stops a
+  // MISSING quote key from falsely re-stamping `ltp_at`, but a carried-
+  // forward value that somehow still reaches this tier must not be read
+  // back as current forever. Gated on the SAME 7-day ceiling
+  // persistentCache's own Tier-2 stale-while-revalidate path already
+  // uses (`STALE_READ_MAX_MS`) — never a shorter window, which would
+  // reintroduce the "NavStrip Exp P&L pill goes back to 0 after an
+  // overnight absence" regression that ceiling exists to prevent. An
+  // entry with no `ltp_at` at all (pre-fix cache contents, or a plain
+  // test fixture) is unknown age, not stale — never gated, for
+  // back-compat with every pre-existing caller of this function.
+  const q = quotes?.[root];
+  if (q?.ltp) {
+    const at = Number(q.ltp_at);
+    if (!(at > 0) || (Date.now() - at) <= STALE_READ_MAX_MS) return q.ltp;
+  }
+  return 0;
 }
 
 /**
@@ -417,6 +695,59 @@ export function buildUndLiveFallbackEntry(cachedLtp, cachedClose) {
   return { ltp: cachedLtp, close: (c > 0) ? c : null };
 }
 
+/**
+ * Resolve the Payoff chart's three-state spot display (Fix 1, 2026-12-14).
+ *
+ * `payoffSpot` (derivatives/+page.svelte) silently resolves to `undefined`
+ * whenever the backend's strategy analytics fetch is stale (underlying
+ * switch in flight), has failed, or genuinely has no spot for this
+ * underlying — and `OptionsPayoff.svelte`'s own `{#if spot != null}` guard
+ * then just hides the SPOT row with zero visual indication of WHY, making
+ * "still loading" and "fetch failed" and "genuinely unavailable" all look
+ * identical (a blank pill). This pure function is the single source for
+ * telling those three apart, given only the signals the caller
+ * (derivatives/+page.svelte) already tracks for the strategy fetch.
+ *
+ * Precedence — error outranks loading:
+ *   `spot != null`                        → 'ready'    (nothing to show)
+ *   `stratFails > 0`                      → 'error'    (a real, confirmed
+ *                                             failure — shown even while a
+ *                                             background retry is in
+ *                                             flight; a failed fetch right
+ *                                             after an underlying switch
+ *                                             otherwise leaves `strategyStale`
+ *                                             true forever, which would
+ *                                             show "loading" indefinitely)
+ *   `!hasStrategy || strategyStale`       → 'loading'  (a fetch for THIS
+ *                                             underlying has never
+ *                                             succeeded, or the last
+ *                                             successful one belongs to a
+ *                                             different underlying)
+ *   otherwise                             → 'unavailable' (fetch succeeded,
+ *                                             current for this underlying,
+ *                                             no error recorded — the
+ *                                             backend genuinely has nothing)
+ *
+ * Deliberately NOT keyed off an in-flight counter (e.g.
+ * `_strategyInFlight`) — the routine 5s periodic refetch, or a mocked
+ * always-failing endpoint's own retry, would otherwise flicker the state
+ * between 'loading'/'unavailable' or 'loading'/'error' on every cycle.
+ *
+ * @param {{
+ *   spot: number|null|undefined,
+ *   stratFails?: number,
+ *   hasStrategy: boolean,
+ *   strategyStale: boolean,
+ * }} args
+ * @returns {'ready'|'loading'|'error'|'unavailable'}
+ */
+export function resolvePayoffSpotState({ spot, stratFails, hasStrategy, strategyStale }) {
+  if (spot != null) return 'ready';
+  if ((stratFails ?? 0) > 0) return 'error';
+  if (!hasStrategy || strategyStale) return 'loading';
+  return 'unavailable';
+}
+
 // Mirrors the backend `derivatives.underlying_ltp_key` index map.
 export const INDEX_LTP_KEY = {
   NIFTY:      { tradingsymbol: 'NIFTY 50',         exchange: 'NSE' },
@@ -427,24 +758,9 @@ export const INDEX_LTP_KEY = {
   BANKEX:     { tradingsymbol: 'BANKEX',           exchange: 'BSE' },
 };
 
-export const MCX_COMMODITIES = new Set([
-  'CRUDEOIL', 'CRUDEOILM', 'NATURALGAS', 'NATGASMINI',
-  'GOLD', 'GOLDM', 'GOLDPETAL', 'GOLDGUINEA',
-  'SILVER', 'SILVERM', 'SILVERMIC',
-  'COPPER', 'ZINC', 'LEAD', 'ALUMINIUM', 'NICKEL',
-  'MENTHAOIL', 'COTTON', 'CPO',
-]);
-
-// AGRI subset of MCX_COMMODITIES — trades a single 09:00-17:00 IST
-// session with no evening extension (see mcxCloseTime.js's
-// MCX_AGRI_CLOSE_TIME). Unlike the bullion/energy/base-metal roots in
-// the same MCX_COMMODITIES set, these don't track a global dollar-
-// denominated market, so MCX never extends their session into the
-// evening the way it does for CRUDEOIL/GOLD/SILVER/etc. — and their
-// close time therefore has no US-DST dependency either.
-export const MCX_AGRI_COMMODITIES = new Set(['MENTHAOIL', 'COTTON', 'CPO']);
-
-export const CDS_CURRENCIES = new Set(['USDINR', 'EURINR', 'GBPINR', 'JPYINR']);
+// Root sets live in underlyingRoots.js (one shared registry); re-exported here
+// for the existing importers.
+export { MCX_COMMODITIES, MCX_AGRI_COMMODITIES, CDS_CURRENCIES };
 
 // Kite spot-index quote-keys → tradeable F&O underlying root. The chart
 // + order modals use the same translation so e.g. "NIFTY 50" → "NIFTY"
@@ -504,4 +820,43 @@ export function resolveAnchorToTradeable(anchor, findNearestFut) {
   if (!root) return upper;  // already tradeable (equity or specific contract)
   const fut = findNearestFut?.(root);
   return fut?.s ? String(fut.s) : null;
+}
+
+/**
+ * Shared builder for the `{ root, quoteKey }` list handed to
+ * `loadUnderlyingSpots` / `loadUnderlyingQuotes` — one implementation for
+ * PositionStrip (NavStrip Exp P&L) and the derivatives page so the two can
+ * never disagree on which contracts get subscribed.
+ *
+ *  - every distinct `root` resolves via `resolveUnderlying` (deduped by root);
+ *  - every `anchors` entry (the REAL settlement-cycle future, e.g. GOLD's Feb
+ *    future for a Dec option) is added once as `<ANCHOR>__ANCHOR`, keyed on
+ *    the anchor's OWN best exchange, unless a pair already targets it.
+ *
+ * @param {object} a
+ * @param {Iterable<string>} a.roots
+ * @param {Iterable<{ anchor: string, fallbackExchange?: string }>} [a.anchors]
+ * @param {((u:string) => any) | null | undefined} a.findNearestFuture
+ * @param {(sym:string) => string[]} a.listExchangesForSymbol
+ * @returns {Array<{ root: string, quoteKey: string }>}
+ */
+export function buildUnderlyingSpotPairs({ roots, anchors = [], findNearestFuture, listExchangesForSymbol }) {
+  /** @type {Array<{ root: string, quoteKey: string }>} */
+  const out = [];
+  const seenRoots = new Set();
+  for (const root of roots || []) {
+    if (!root || seenRoots.has(root)) continue;
+    seenRoots.add(root);
+    const r = resolveUnderlying(root, findNearestFuture);
+    if (r?.quoteKey) out.push({ root, quoteKey: r.quoteKey });
+  }
+  for (const a of anchors || []) {
+    const anchor = String(a?.anchor || '').toUpperCase();
+    if (!anchor || out.some((p) => p.quoteKey.endsWith(`:${anchor}`))) continue;
+    out.push({
+      root: `${anchor}__ANCHOR`,
+      quoteKey: anchorQuoteKey(anchor, listExchangesForSymbol(anchor), a?.fallbackExchange || 'MCX'),
+    });
+  }
+  return out;
 }

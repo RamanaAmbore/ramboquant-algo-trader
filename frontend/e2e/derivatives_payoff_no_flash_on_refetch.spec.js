@@ -64,6 +64,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks, mockDerivativesApi, defaultStrategy } from './fixtures/derivMock.js';
 
 const DERIV_URL = '/admin/derivatives';
 
@@ -82,7 +84,7 @@ const NON_NSE_ROOTS = new Set([
 /** Navigate to derivatives page and wait for it to settle. Returns the
  *  underlying dropdown trigger button (#opt-und). */
 async function gotoDerivatives(page) {
-  await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${DERIV_URL}?u=NIFTY`, { waitUntil: 'domcontentloaded' });
   const trigger = page.locator('#opt-und');
   await trigger.waitFor({ state: 'visible', timeout: 25_000 });
   return trigger;
@@ -114,6 +116,9 @@ test.describe('Payoff chart — no full-chart flash on routine refetch (B1)', ()
   test('cp-pulse class fires at most once across 2+ routine refetch cycles with an unchanged basket', async ({ page }) => {
     test.setTimeout(60_000);
     await loginAsAdmin(page);
+    // Deterministic mocked one-leg book/strategy (the live-book version skipped when no strategy rendered).
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page);
     const trigger = await gotoDerivatives(page);
 
     const stack = page.locator('.payoff-svg-stack').first();
@@ -151,10 +156,7 @@ test.describe('Payoff chart — no full-chart flash on routine refetch (B1)', ()
     });
 
     console.log(`[B1] pulse events observed over 12s with no leg change: ${pulseCount}`);
-    if (pulseCount === -1) {
-      test.skip(true, '.payoff-svg-stack not found — no strategy rendered for this account');
-      return;
-    }
+    expect(pulseCount, '.payoff-svg-stack must exist (a strategy is rendered for the mocked book)').not.toBe(-1);
     // Routine refetch cadence is ~5s, so 12s covers ~2 cycles. Allow at
     // most 1 pulse in this window (defensive slack for a genuine
     // leg-signature change firing from an unrelated background write,
@@ -174,18 +176,25 @@ test.describe('Payoff chart — NSE overlay ticks live, not stepped (C2)', () =>
   test('LTP stat-row value updates faster than the 5s refetch cadence for an NSE underlying', async ({ page }) => {
     test.setTimeout(60_000);
     await loginAsAdmin(page);
-    const trigger = await gotoDerivatives(page);
-
-    const optionLabels = await getUnderlyingOptions(page, trigger);
-    const nseLabel = optionLabels.find((l) => {
-      const root = l.split(/[\s(]/)[0].toUpperCase();
-      return !NON_NSE_ROOTS.has(root);
+    // Market-open instant: the app's per-exchange gate only streams while NSE/MCX is open.
+    await page.clock.setFixedTime(new Date('2026-12-16T11:00:00+05:30'));
+    // Pin the server market status open too — the app prefers it over the pinned browser clock, so a real wall-clock outside market hours would otherwise close the quote gate mid-spec.
+    await mockMarketStatus(page);
+    await blockLiveTicks(page);
+    // An NSE index has NO anchor future (the backend leaves spot_anchor_contract empty), so the
+    // overlay takes the Tier-1b live-tick path (_undLive) instead of an anchor-contract tick.
+    await mockDerivativesApi(page, { strategy: { ...defaultStrategy(), spot_anchor_contract: '' } });
+    // Deterministic live ticks for the NSE index: each (re)connect of the SSE stream delivers a
+    // NEW price (25000, 25001, ...). The strategy refetch returns a CONSTANT spot, so any LTP
+    // change faster than the 5s refetch cadence can only come from the live tick path.
+    let tickN = 0;
+    await page.route('**/api/quotes/stream', (route) => {
+      tickN += 1;
+      const frame = `event: tick\ndata: ${JSON.stringify({ sym: 'NIFTY 50', ltp: 25000 + tickN })}\n\n`;
+      route.fulfill({ status: 200, contentType: 'text/event-stream', body: frame });
     });
-    if (!nseLabel) {
-      test.skip(true, 'No NSE (non-commodity) underlying available to test');
-      return;
-    }
-    await selectUnderlyingByLabel(page, trigger, nseLabel);
+    const trigger = await gotoDerivatives(page);
+    await expect(trigger).toBeVisible();
 
     const ltpValue = page.locator('.payoff-stats .ps-row', { hasText: 'LTP' }).locator('.ps-v').first();
     await ltpValue.waitFor({ state: 'visible', timeout: 15_000 });
@@ -206,13 +215,7 @@ test.describe('Payoff chart — NSE overlay ticks live, not stepped (C2)', () =>
     }
 
     console.log(`[C2] LTP value changes observed: ${JSON.stringify(changes)}`);
-    if (changes.length < 2) {
-      // Market too quiet during this run (or outside session hours) to
-      // observe any tick movement — inherently market-data-dependent,
-      // same soft-skip convention as this suite's other live-data specs.
-      test.skip(true, `Fewer than 2 LTP changes observed in 11s (market quiet or closed) — cannot assert tick cadence`);
-      return;
-    }
+    expect(changes.length, 'the live tick stream must move the LTP at least twice in 11s').toBeGreaterThanOrEqual(2);
     const gaps = changes.slice(1).map((c, i) => c.t - changes[i].t);
     const anyFasterThanRefetch = gaps.some((g) => g < 4_500);
     expect(

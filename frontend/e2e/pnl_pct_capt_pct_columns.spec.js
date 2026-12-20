@@ -290,12 +290,11 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     // Direct-child <span> indexing on the default 'legs' tab (no state
     // cell — that track is removed from layout entirely in this mode):
     // 0 checkbox wrapper, 1 symbol, 2 account, 3 ltp, 4 chg%, 5 lots,
-    // 6 model price (2026-12-03, NEW), 7 qty, 8 onqty, 9 avg, 10 pclose,
-    // 11 daypnl, 12 pnl, 13 pnlPct, 14 expPnl, 15 extrinsic, 16 captPct
-    // (extrinsic/captPct swapped 2026-12-03 — see the header-order test
-    // above). Verified empirically against the live rendered DOM, not
-    // hand-counted alone.
-    const pnlCell    = legRow.locator('> span').nth(12);
+    // 6 day P&L, 7 P&L, 8 model price, 9 qty, 10 onqty, 11 avg, 12 pclose,
+    // 13 pnlPct, 14 expPnl, 15 extrinsic, 16 captPct, 17 iv, 18-21 greeks, 22 ev
+    // (headers: Day P&L | P&L | Model | Qty | O/N Qty | Avg | P.Close | P&L % | ...).
+    // Verified empirically against the live rendered DOM (header row dump), not hand-counted.
+    const pnlCell    = legRow.locator('> span').nth(7);
     const pnlPctCell = legRow.locator('> span').nth(13);
     const captPctCell = legRow.locator('> span').nth(16);
 
@@ -310,7 +309,7 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     expect(captText === '—' || /^-?\d[\d,]*\.\d{2}%$/.test(captText), `Capt % cell text "${captText}" must be '—' or a formatted percentage`).toBe(true);
   });
 
-  test('TOTAL row P&L cell shifts to span index 12 after the Model Price insertion (2026-12-03); 23 direct <span> children on the default \'legs\' tab', async ({ page }) => {
+  test('TOTAL row P&L cell sits at span index 7 (Day P&L, P&L, Model now precede Qty); 23 direct <span> children on the default \'legs\' tab', async ({ page }) => {
     await loginAsAdmin(page);
     await _mockEndpoints(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
@@ -327,7 +326,7 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     // text match on '800' alone can't distinguish the two cells —
     // asserting the exact index is the only way this test actually pins
     // the pnl cell rather than accidentally passing against its neighbour.
-    const pnlCell = totalRow.locator('> span').nth(12);
+    const pnlCell = totalRow.locator('> span').nth(7);
     await expect(pnlCell).toContainText('800');
 
     const spanCount = await totalRow.locator('> span').count();

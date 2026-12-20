@@ -13,8 +13,8 @@
  *     active — unblocking the tmpl:#N chip / Re-attach button gated on
  *     that row being reachable in the currently-active status-chip view.
  *
- *  2. `.ob-status-bar`'s 6 status chips (Held-Attn/Chase/Open/Filled/
- *     Rejected-Cancelled/GTT) stay fully READABLE at a 320-375px phone
+ *  2. `.ob-status-bar`'s 5 status chips (Pending-Attn/Chase/Open/Filled/
+ *     Rejected-Cancelled) stay fully READABLE at a 320-375px phone
  *     viewport without forcing horizontal overflow on the PAGE.
  *     2026-10-23 fix (amends the original `repeat(6, minmax(0, 1fr))` +
  *     `.ob-sc-l` ellipsis-truncation design documented here previously):
@@ -34,38 +34,14 @@
  *   cd frontend && npx playwright test \
  *     e2e/order_book_filled_predicate_and_mobile_overflow.spec.js --project=chromium-desktop
  */
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { loginAsAdmin } from './fixtures/auth.js';
 import { test, expect } from '@playwright/test';
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedAuth = null;
-
+/** Shared cached-token auth (no live /api/auth/login from the spec). */
 async function authOnce(page) {
-  if (!_cachedAuth) {
-    const envToken = process.env.PLAYWRIGHT_AUTH_TOKEN;
-    let tok = envToken || null;
-    if (!tok) {
-      for (const delay of [0, 20000, 65000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: _AUTH_USER, password: _AUTH_PASS },
-        });
-        if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-        if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login ${resp.status()}`);
-      }
-    }
-    if (!tok) throw new Error('authOnce: login rate-limited');
-    _cachedAuth = { token: tok, user_id: _AUTH_USER };
-  }
-  const { token, user_id } = _cachedAuth;
-  await page.goto('/');
-  await page.evaluate(({ tok, usr }) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: usr, username: usr, role: 'admin', display_name: usr,
-    }));
-  }, { tok: token, usr: user_id });
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
+  await loginAsAdmin(page);
+  await mockMarketStatus(page);
 }
 
 // Fixed "now" = 2026-09-30 10:00 IST = 2026-09-30T04:30:00Z — keeps every
@@ -130,13 +106,14 @@ test.describe('OrderBook — FILLED predicate + mobile status-bar overflow', () 
 
   test('algo-only FILLED row counts under the "Filled" chip and renders when that chip is active', async ({ page }) => {
     await authOnce(page);
+    await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
     await page.goto('/orders');
     await page.waitForLoadState('domcontentloaded');
     await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
-    await page.waitForTimeout(600);
+    await expect(page.locator('.ob-status-bar .ob-sc')).toHaveCount(5);
 
     // "Filled" count includes BOTH the broker COMPLETE row and the
     // algo-only FILLED row — the fix under test.
@@ -149,9 +126,10 @@ test.describe('OrderBook — FILLED predicate + mobile status-bar overflow', () 
   });
 
   for (const vw of [320, 375]) {
-    // 6, not 5 (audit fix, 2026-10) — the "Held/Attn" chip (HELD /
-    // CANCEL_FAILED) was added to .ob-status-bar; see
-    // order_book_held_attention_chip.spec.js for the chip's own coverage.
+    // 5 chips (Pending/Attn, Chase, Open, Filled, Rejected/Cancelled). The
+    // standalone GTT chip was removed by the operator (2026-11, see the
+    // OrderBook.svelte header), so the 6-chip expectation was stale.
+    // order_book_held_attention_chip.spec.js covers the Pending/Attn chip.
     //
     // 2026-10-23 fix rewrites this test's own assertions: the row is now a
     // horizontally-scrolling flex strip, not a fixed 6-column grid, so
@@ -162,19 +140,20 @@ test.describe('OrderBook — FILLED predicate + mobile status-bar overflow', () 
     // own LABEL text is never ellipsis-clipped (full text, readable), and
     // (b) the PAGE itself never gains horizontal scroll from this row —
     // the row's own `overflow-x: auto` must contain it.
-    test(`status-bar 6 chips stay readable (no ellipsis-clip) and never force page-level overflow at ${vw}px width`, async ({ page }) => {
+    test(`status-bar 5 chips stay readable (no ellipsis-clip) and never force page-level overflow at ${vw}px width`, async ({ page }) => {
       await page.setViewportSize({ width: vw, height: 720 });
       await authOnce(page);
+      await mockMarketStatus(page);
       await page.clock.setFixedTime(new Date(_NOW_ISO));
       await mockOrdersEndpoints(page);
 
       await page.goto('/orders');
       await page.waitForLoadState('domcontentloaded');
       await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
-      await page.waitForTimeout(600);
+      await expect(page.locator('.ob-status-bar .ob-sc')).toHaveCount(5);
 
       const chips = page.locator('.ob-status-bar .ob-sc');
-      await expect(chips).toHaveCount(6);
+      await expect(chips).toHaveCount(5);
 
       // The document must not scroll horizontally past the viewport —
       // the row's own `overflow-x: auto` must absorb the 6 chips'
@@ -196,15 +175,16 @@ test.describe('OrderBook — FILLED predicate + mobile status-bar overflow', () 
       );
       expect(scrollW, 'Rejected/Cancelled label must not be ellipsis-clipped').toBeLessThanOrEqual(clientW);
 
-      // The last chip (GTT) must be reachable by scrolling the row —
+      // The last chip (Rejected/Cancelled) must be reachable by scrolling the row —
       // proves the row is a real scroll container, not merely wide and
       // silently cut off by an ancestor's own overflow:hidden.
       const lastChip = chips.last();
+      await expect(lastChip.locator('.ob-sc-l')).toHaveText('Rejected/Cancelled');
       await lastChip.scrollIntoViewIfNeeded();
       const barBox = await page.locator('.ob-status-bar').boundingBox();
       const lastBox = await lastChip.boundingBox();
-      expect(lastBox.x, 'last chip (GTT) must be scrollable into view').toBeGreaterThanOrEqual(barBox.x - 1);
-      expect(lastBox.x + lastBox.width, 'last chip (GTT) must be scrollable into view').toBeLessThanOrEqual(barBox.x + barBox.width + 1);
+      expect(lastBox.x, 'last chip (Rejected/Cancelled) must be scrollable into view').toBeGreaterThanOrEqual(barBox.x - 1);
+      expect(lastBox.x + lastBox.width, 'last chip (Rejected/Cancelled) must be scrollable into view').toBeLessThanOrEqual(barBox.x + barBox.width + 1);
     });
   }
 });

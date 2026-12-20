@@ -437,7 +437,7 @@
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid var(--algo-red-35);
     border-radius: 3px;
     color: var(--c-short);
     font-size: var(--fs-xl);
@@ -548,14 +548,14 @@
        pill SHAPE (vs. derivatives' square-2px CLOSED/OPEN chips) are
        left alone — open design questions, not addressed here. */
     background: var(--c-short-10);
-    border: 1px solid rgba(248, 113, 113, 0.4);
+    border: 1px solid var(--algo-red-40);
     vertical-align: middle;
     flex-shrink: 0;
   }
   :global(.bh-circuit-half) {
     color: var(--c-action) !important;
-    background: rgba(251, 191, 36, 0.12) !important;
-    border-color: rgba(251, 191, 36, 0.4) !important;
+    background: var(--algo-amber-12) !important;
+    border-color: var(--algo-amber-40) !important;
   }
 
   :global(.bh-col-broker) {
@@ -573,7 +573,7 @@
     text-align: center;
   }
   :global(.bh-row-state-green)    { color: var(--c-long); background: var(--c-long-10); }
-  :global(.bh-row-state-amber)    { color: var(--c-action); background: rgba(251,191,36,0.10); }
+  :global(.bh-row-state-amber)    { color: var(--c-action); background: var(--algo-amber-10); }
   :global(.bh-row-state-red)      { color: var(--c-short); background: var(--c-short-10); }
   :global(.bh-row-state-inactive) { color: var(--text-faint); }
   /* Ticker-idle (2026-10-24) — the "Status" badge reads IDLE (not
@@ -597,7 +597,7 @@
 
   /* ── Panel footer ── */
   .bh-modal-footer {
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-top: 1px solid var(--white-08);
     padding: 0.45rem 0.8rem;
     display: flex;
     flex-direction: column;

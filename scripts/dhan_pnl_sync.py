@@ -64,7 +64,7 @@ name UNVERIFIED against a live response, so several plausible spellings
 are stripped defensively; see `_dhan_scrub_client_id()`). That raw numeric
 id is never allowed into this table's `raw_row` JSONB column unmasked —
 same invariant as every other log/alert/storage surface in this codebase
-(see CLAUDE.md's account-masking campaign entry).
+(see docs/reference/broker-conn.md's account-masking campaign entry).
 
 REPORT TYPES — only `tradebook` and `ledger` are populated here. Dhan has
 no endpoint analogous to Kite Console's separate P&L-statement export
@@ -174,6 +174,7 @@ from backend.api.algo.pnl_history import (  # noqa: E402
     build_sync_row,
     derive_dhan_realized_pnl_from_tradebook,
     ingest_rows,
+    segment_bucket_for_exchange,
     write_dhan_derived_pnl_rows,
 )
 from scripts.kite_console_pnl_sync import (  # noqa: E402
@@ -248,20 +249,17 @@ async def mark_dhan_synced_through(d: date) -> None:
 # vocabulary from this table's own ('equity' / 'derivatives' /
 # 'commodities', matching `broker_pnl_history.segment`'s existing
 # values and `scripts/kite_console_pnl_sync.py:_SEGMENT_FOR_EXCHANGE`).
-_SEGMENT_FOR_DHAN_EXCHANGE: dict[str, str] = {
-    "NSE": "equity", "BSE": "equity",
-    "NFO": "derivatives", "BFO": "derivatives",
-    "CDS": "derivatives", "BCD": "derivatives",
-    "MCX": "commodities",  # NOT "derivatives" — matches the Kite script's
-                            # own _SEGMENT_FOR_EXCHANGE["MCX"] == "commodities"
-}
-
-
+#
+# 2026-12-14 — this used to be its own hand-duplicated dict (missing
+# `NCO`, which silently fell back to `"equity"` — confirmed-live bug
+# shared by all 3 pre-existing copies of this map). Now delegates to
+# `pnl_history.segment_bucket_for_exchange()`, the registry-derived
+# shared implementation — see that function's own docstring.
 def _segment_for_exchange(exchange: "str | None") -> str:
     """Falls back to 'equity' for an unrecognised exchange string — the
     same conservative default `backend/brokers/adapters/dhan.py:
     _dhan_exchange_to_segment()` uses for its own (different) vocabulary."""
-    return _SEGMENT_FOR_DHAN_EXCHANGE.get((exchange or "").strip().upper(), "equity")
+    return segment_bucket_for_exchange(exchange)
 
 
 # Plausible spellings for the account-identifier field Dhan embeds inside
@@ -515,19 +513,47 @@ async def _sync_account_trades(
     and the loop continues with the next chunk (same "one bad chunk never
     aborts the whole account" posture as the Kite script's own
     `_scrape_segment_chunks`), rather than aborting the whole backfill on
-    one transient API hiccup."""
+    one transient API hiccup.
+
+    2026-12-13 diagnostic-only addition (no behaviour change): logs the
+    raw `broker.trade_history()` response shape for EVERY chunk attempt
+    — not just a non-empty result — so a genuinely empty API response
+    (logged at INFO, `result_shape="empty"`) is distinguishable, after
+    the fact, from a chunk that was never attempted at all (no log line)
+    or one whose call RAISED (logged at WARNING before being recorded in
+    `errors`, `result_shape="raised"`). Added after `scripts/dhan_pnl_sync.py`'s
+    own marker advanced daily for months while zero trade/ledger rows
+    were ever ingested, with no way to tell from the logs alone whether
+    the account was genuinely idle or the API call was silently
+    swallowed somewhere above this function — see docs/reference/pnl-sync-kite-dhan.md's "Fix 5"
+    write-up for the full context. `type(broker).__name__` is logged too,
+    since a `RemoteBroker`/base-class no-op (the same bug CLASS as the
+    historical `translate_qty` incident) would show up there."""
     from backend.api.database import async_session
 
     total = 0
     errors: "list[str]" = []
+    broker_cls = type(broker).__name__
     for c_start, c_end in chunk_by_calendar_month(start, end):
         try:
             trades = await asyncio.to_thread(
                 broker.trade_history, c_start.isoformat(), c_end.isoformat(),
             )
         except Exception as e:
+            logger.warning(
+                "[DHAN-PNL-SYNC] %s: trade_history(%s, %s..%s) RAISED "
+                "(broker class=%s): %s",
+                masked_account, c_start, c_end, broker_cls, e,
+            )
             errors.append(f"tradebook {c_start}..{c_end}: {e}")
             continue
+        logger.info(
+            "[DHAN-PNL-SYNC] %s: trade_history(%s, %s..%s) broker class=%s "
+            "response type=%s result_shape=%s len=%s",
+            masked_account, c_start, c_end, broker_cls, type(trades).__name__,
+            "empty" if not trades else "non_empty",
+            len(trades) if trades is not None else "n/a",
+        )
         if not trades:
             continue
         by_segment: "dict[str, list[dict]]" = {}
@@ -557,20 +583,37 @@ async def _sync_account_ledger(
     there, which this function records as a chunk-scoped error rather than
     letting it reach `ingest_ledger_rows()`'s DELETE-then-insert (a
     mis-dated row landing outside the DELETE's own window would never be
-    cleaned up by a later re-pull, silently accumulating)."""
+    cleaned up by a later re-pull, silently accumulating).
+
+    2026-12-13 diagnostic-only addition (no behaviour change) — see
+    `_sync_account_trades()`'s own docstring for the full rationale;
+    this mirrors the identical shape for `ledger_entries_raw()`."""
     from backend.api.database import async_session
     from scripts.kite_console_pnl_sync import ReportValidationError
 
     total = 0
     errors: "list[str]" = []
+    broker_cls = type(broker).__name__
     for c_start, c_end in chunk_by_calendar_month(start, end):
         try:
             entries = await asyncio.to_thread(
                 broker.ledger_entries_raw, c_start.isoformat(), c_end.isoformat(),
             )
         except Exception as e:
+            logger.warning(
+                "[DHAN-PNL-SYNC] %s: ledger_entries_raw(%s, %s..%s) RAISED "
+                "(broker class=%s): %s",
+                masked_account, c_start, c_end, broker_cls, e,
+            )
             errors.append(f"ledger {c_start}..{c_end}: {e}")
             continue
+        logger.info(
+            "[DHAN-PNL-SYNC] %s: ledger_entries_raw(%s, %s..%s) broker "
+            "class=%s response type=%s result_shape=%s len=%s",
+            masked_account, c_start, c_end, broker_cls, type(entries).__name__,
+            "empty" if not entries else "non_empty",
+            len(entries) if entries is not None else "n/a",
+        )
         rows = [dhan_ledger_entry_to_kite_shape(e) for e in (entries or [])]
         try:
             validate_ledger_rows(rows, start=c_start, end=c_end, allow_empty=True)
@@ -1056,6 +1099,23 @@ def _dhan_full_run_succeeded(args, exit_code: int) -> bool:
     return exit_code == 0 and not args.ledger_only and not args.trades_only
 
 
+def _dhan_marker_may_advance(
+    args, exit_code: int, start: date, last_synced: "date | None",
+) -> bool:
+    """Gate for `mark_dhan_synced_through()` (2026-12-16 audit fix). On top
+    of `_dhan_full_run_succeeded()`: a run narrowed with `--account` did not
+    cover every account, and a run whose `start` leaves a gap after the
+    stored marker (an explicit later `--start`) must not certify the days it
+    skipped. Either would let the next unfiltered incremental run start past
+    data that was never pulled."""
+    if not _dhan_full_run_succeeded(args, exit_code):
+        return False
+    if getattr(args, "account", None):
+        return False
+    floor = (last_synced + timedelta(days=1)) if last_synced is not None else _DEFAULT_BACKFILL_START
+    return start <= floor
+
+
 async def main(argv: "list[str] | None" = None) -> int:
     import json
     from backend.brokers.connections import Connections
@@ -1180,8 +1240,11 @@ async def main(argv: "list[str] | None" = None) -> int:
     # count. This applies uniformly to both 'sync' and 'backfill' mode,
     # and to an explicit `--end` in the past (which simply gets marked
     # one day short of itself — safe for the same reason).
-    if _dhan_full_run_succeeded(args, exit_code):
-        await mark_dhan_synced_through(end - timedelta(days=1))
+    if _dhan_marker_may_advance(args, exit_code, start, last_synced):
+        new_marker = end - timedelta(days=1)
+        # never regress an existing marker (explicit --end in the past)
+        if last_synced is None or new_marker > last_synced:
+            await mark_dhan_synced_through(new_marker)
 
     # Best-effort reconciliation summary — mirrors
     # scripts.kite_console_pnl_sync.main()'s own post-backfill gate

@@ -1,231 +1,115 @@
 /**
  * chart_modal_busy_lock.spec.js
  *
- * Verifies the ChartModal busy-lock behavior added in commit 188086ce:
- * while ChartWorkspace's historical-bars fetch is in flight, the modal
- *   - shows the cyan "FETCHING…" badge in the header
- *   - .cm-overlay flips pointer-events to "auto" (catches menu clicks
- *     underneath instead of letting them through)
- *   - .cm-body becomes pointer-events:none (chart hover/zoom inert)
- *   - the × button stays clickable (pointer-events: auto)
+ * ChartModal busy-lock (188086ce, current contract). The overlay is always
+ * pointer-events:auto (a backdrop click closes the modal). While
+ * ChartWorkspace's historical-bars fetch is in flight, the modal:
+ *   - adds .cm-busy to .cm-overlay and .cm-modal (driven by the real
+ *     bind:loading from ChartWorkspace, not an injected class)
+ *   - makes .cm-modal.cm-busy .cm-body pointer-events:none, so the chart
+ *     cannot be hovered, zoomed or re-triggered mid-fetch
+ *   - keeps .cm-close pointer-events:auto and topmost
+ *   - spins the refresh icon (.cm-refresh-icon-loading) and disables Refresh
  *
- * Path: seed NIFTY into rambo's Default watchlist → /pulse → click the
- * row's ⋯ → "Chart →" to open ChartModal. Then stall a SECOND fetch by
- * triggering refresh while page.route() delays /api/options/historical.
+ * The modal is opened from a seeded NIFTY 50 watchlist row on /pulse
+ * (row ⋯ → Chart). Historical bars and quotes are mocked
+ * (fixtures/chartMocks.js); the refresh fetch is held open with a gated
+ * route so the lock state is observed from a real in-flight request.
  *
  * Run:
- *   cd frontend && PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
- *   npx playwright test e2e/chart_modal_busy_lock.spec.js \
- *   --project=chromium-desktop --workers=1
+ *   cd frontend && PLAYWRIGHT_BASE_URL=http://localhost:5174 \
+ *   npx playwright test e2e/chart_modal_busy_lock.spec.js --project=chromium-desktop
  */
-
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis, syntheticBars } from './fixtures/chartMocks.js';
+import { mockWatchlistApi, PINNED_LIST } from './fixtures/watchlistMock.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
-let _cachedToken = null;
-
-async function login(page) {
-  if (!_cachedToken && process.env.PLAYWRIGHT_TOKEN) _cachedToken = process.env.PLAYWRIGHT_TOKEN;
-  if (!_cachedToken) {
-    for (const u of ['ambore', 'rambo', 'admin']) {
-      const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
-}
-
-async function seedDefaultWatchlist(page) {
-  const wl = await page.request.get(`${API_HOST}/api/watchlist/`, {
-    headers: { Authorization: `Bearer ${_cachedToken}` },
-    timeout: 15_000,
-  });
-  if (!wl.ok()) throw new Error(`GET /api/watchlist/ → ${wl.status()}`);
-  const lists = await wl.json();
-  const arr = Array.isArray(lists) ? lists : (lists.watchlists || []);
-  const def = arr.find((w) => w.is_default || w.name === 'Default' || w.name === 'default');
-  if (!def) throw new Error('No Default watchlist found');
-  await page.request.post(`${API_HOST}/api/watchlist/${def.id}/items`, {
-    headers: { Authorization: `Bearer ${_cachedToken}` },
-    data: { tradingsymbol: 'NIFTY 50', exchange: 'NSE' },
-    timeout: 15_000,
-  }).catch(() => null); // 409 if already present — fine
-}
+const OVERLAY = '.cm-overlay';
+const MODAL = '.cm-modal';
 
 test.describe('ChartModal busy-lock (188086ce)', () => {
-  test.setTimeout(120_000);
+  test.setTimeout(90_000);
 
-  test('CSS lock rules ship: .cm-overlay.cm-busy{pointer-events:auto}, .cm-modal.cm-busy .cm-body{pointer-events:none}, .cm-close stays auto', async ({ page }) => {
-    const log = { timeline: [], errors: [] };
-    page.on('pageerror', (e) => log.errors.push(String(e).slice(0, 200)));
+  test.beforeEach(async ({ page }) => {
+    await mockChartApis(page, { days: 400 });
+    await mockWatchlistApi(page, {
+      lists: [{ ...PINNED_LIST, items: [{ tradingsymbol: 'NIFTY 50', exchange: 'NSE' }] }],
+    });
+    await loginAsAdmin(page);
+  });
 
-    await login(page);
-    await seedDefaultWatchlist(page).catch((e) => log.timeline.push(`seed: ${e.message}`));
-
-    // Open ChartModal once cleanly so its CSS module loads + the
-    // modal's host scope is in DOM. Reuse the diag-spec's path.
-    log.timeline.push('navigate /pulse');
+  /** Open the ChartModal for NIFTY 50 from its /pulse watchlist row (row ⋯ → Chart). */
+  async function openChartModal(page) {
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    for (let i = 0; i < 6 && (await page.locator('.ag-row').filter({ hasText: 'NIFTY' }).count()) === 0; i++) {
-      await page.waitForTimeout(2500);
-    }
-    const niftyRow = page.locator('.ag-row').filter({ hasText: 'NIFTY' }).first();
-    if (await niftyRow.count() === 0) {
-      log.timeline.push('skip: pinned row never populated');
-      console.log(JSON.stringify(log, null, 2));
-      return;
-    }
-    await niftyRow.locator('.sym-actions').first().evaluate((el) => {
+    const row = page.locator('.ag-row').filter({ hasText: 'NIFTY' }).first();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await row.locator('.sym-actions').first().evaluate((el) => {
       el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
     });
-    await page.waitForTimeout(500);
-    const chartItem = page.locator('button.ctx-item:has-text("Chart"), [role="menuitem"]:has-text("Chart")').first();
-    if (await chartItem.count() === 0) {
-      log.timeline.push('skip: no Chart context-menu item');
-      console.log(JSON.stringify(log, null, 2));
-      return;
-    }
-    await chartItem.click();
-    await page.waitForTimeout(2500);
+    await page.locator('button.ctx-item:has-text("Chart"), [role="menuitem"]:has-text("Chart")')
+      .first().click();
+    await expect(page.locator(OVERLAY)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(`${MODAL} .cm-body`)).toBeVisible();
+  }
 
-    const modal = page.locator('.cm-overlay').first();
-    const modalCount = await modal.count();
-    log.timeline.push(`ChartModal opened: count=${modalCount}`);
-    if (modalCount === 0) {
-      log.timeline.push('skip: ChartModal did not open');
-      console.log(JSON.stringify(log, null, 2));
-      return;
-    }
+  async function pointerEvents(locator) {
+    return locator.evaluate((el) => getComputedStyle(el).pointerEvents);
+  }
 
-    // Now in resting state — assert baseline pointer-events.
-    const overlayPE_rest = await modal.evaluate((el) => window.getComputedStyle(el).pointerEvents);
-    const bodyPE_rest = await page.locator('.cm-modal .cm-body').first().evaluate(
-      (el) => window.getComputedStyle(el).pointerEvents
-    );
-    const closePE_rest = await page.locator('.cm-close').first().evaluate(
-      (el) => window.getComputedStyle(el).pointerEvents
-    );
-    log.timeline.push(`RESTING — overlay PE=${overlayPE_rest}, body PE=${bodyPE_rest}, close PE=${closePE_rest}`);
-    expect(overlayPE_rest).toBe('none'); // page underneath stays clickable
-    expect(bodyPE_rest).toBe('auto');    // chart hover/zoom works
-    expect(closePE_rest).toBe('auto');   // × always clickable
+  test('resting state: overlay auto (backdrop closes), body auto, close auto', async ({ page }) => {
+    await openChartModal(page);
+    await expect(page.locator(OVERLAY)).not.toHaveClass(/cm-busy/);
 
-    // FORCE the busy state by toggling the cm-busy class via the DOM —
-    // this validates the SHIPPED CSS rules. Re-fetching to trigger a
-    // real loading flash is racy on dev; the lock semantics are purely
-    // CSS-driven from .cm-busy presence.
-    log.timeline.push('--- inject .cm-busy class via DOM and assert lock rules ---');
-    await page.evaluate(() => {
-      const ov = document.querySelector('.cm-overlay');
-      const md = document.querySelector('.cm-modal');
-      ov?.classList.add('cm-busy');
-      md?.classList.add('cm-busy');
+    expect(await pointerEvents(page.locator(OVERLAY))).toBe('auto');
+    expect(await pointerEvents(page.locator(`${MODAL} .cm-body`))).toBe('auto'); // chart hover/zoom works
+    expect(await pointerEvents(page.locator('.cm-close'))).toBe('auto');         // × always clickable
+  });
+
+  test('busy state while a refresh fetch is in flight: body none, overlay and close auto', async ({ page }) => {
+    await openChartModal(page);
+    await expect(page.locator(OVERLAY)).not.toHaveClass(/cm-busy/);
+
+    // Hold the refresh's historical fetch open so ChartWorkspace reports loading.
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const bars = syntheticBars(400);
+    await page.route('**/api/options/historical**', async (route) => {
+      await gate;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ symbol: 'NIFTY 50', instrument_token: 1234, interval: 'day', bars, partial: false }),
+      });
     });
-    await page.waitForTimeout(150);
 
-    const overlayPE_busy = await modal.evaluate((el) => window.getComputedStyle(el).pointerEvents);
-    const bodyPE_busy = await page.locator('.cm-modal .cm-body').first().evaluate(
-      (el) => window.getComputedStyle(el).pointerEvents
-    );
-    const closePE_busy = await page.locator('.cm-close').first().evaluate(
-      (el) => window.getComputedStyle(el).pointerEvents
-    );
-    log.timeline.push(`BUSY — overlay PE=${overlayPE_busy}, body PE=${bodyPE_busy}, close PE=${closePE_busy}`);
+    const refresh = page.locator('.cm-refresh-btn');
+    await expect(refresh).toBeEnabled();
+    await refresh.click();
 
-    // ── Core busy-lock assertions ───────────────────────────────────
-    expect(overlayPE_busy).toBe('auto'); // catches page/menu clicks
-    expect(bodyPE_busy).toBe('none');    // chart inert
-    expect(closePE_busy).toBe('auto');   // × still clickable
+    // Busy: the lock classes are applied by the real loading flag.
+    await expect(page.locator(OVERLAY)).toHaveClass(/cm-busy/, { timeout: 5_000 });
+    await expect(page.locator(MODAL)).toHaveClass(/cm-busy/);
+    await expect(refresh).toBeDisabled();
+    await expect(page.locator('.cm-refresh-icon-loading').first()).toBeVisible();
 
-    // Verify the close button center is the topmost element (header
-    // sits above the body scrim; .cm-close has z-index:2).
-    const closeBox = await page.locator('.cm-close').first().boundingBox();
-    if (closeBox) {
-      const cx = closeBox.x + closeBox.width / 2;
-      const cy = closeBox.y + closeBox.height / 2;
-      const topmost = await page.evaluate(({ x, y }) => {
-        const el = document.elementFromPoint(x, y);
-        return el ? {
-          tag: el.tagName,
-          cls: typeof el.className === 'string' ? el.className.slice(0, 80) : '<svg>',
-        } : null;
-      }, { x: cx, y: cy });
-      log.timeline.push(`elementFromPoint(× center) during busy: ${JSON.stringify(topmost)}`);
-      expect(topmost?.cls || '').toMatch(/cm-close/);
-    }
+    expect(await pointerEvents(page.locator(OVERLAY))).toBe('auto');
+    expect(await pointerEvents(page.locator(`${MODAL} .cm-body`))).toBe('none'); // chart inert
+    expect(await pointerEvents(page.locator('.cm-close'))).toBe('auto');         // × still clickable
 
-    // Verify the scrim ::after pseudo paints. We can't read pseudo-element
-    // bounds directly; just check the parent .cm-body has position:relative
-    // (necessary for the absolute ::after) and class includes cm-busy.
-    const bodyHasRel = await page.locator('.cm-modal .cm-body').first().evaluate(
-      (el) => window.getComputedStyle(el).position
-    );
-    log.timeline.push(`.cm-body position: ${bodyHasRel}`);
-    expect(bodyHasRel).toBe('relative');
-
-    // ── Busy badge rule is shipped (CSS rule presence) ───────────────
-    // Svelte 5 scopes component CSS, so a synthetic node injected via
-    // page.evaluate() inherits parent styles instead of the .cm-busy-badge
-    // rule (no scope-hash class on the injected node). Probe the rule
-    // directly in document.styleSheets to confirm the shipped color +
-    // border + monospace declaration.
-    const badgeRule = await page.evaluate(() => {
-      const want = /\.cm-busy-badge(?:\.[A-Za-z0-9_-]+)?(?:\s*\{)/;
-      for (const sheet of Array.from(document.styleSheets)) {
-        let rules;
-        try { rules = sheet.cssRules || sheet.rules; } catch { continue; }
-        if (!rules) continue;
-        for (const rule of Array.from(rules)) {
-          const sel = /** @type {any} */ (rule).selectorText || '';
-          const text = rule.cssText || '';
-          if (want.test(sel) || (sel.includes('cm-busy-badge') && !sel.includes('icon'))) {
-            return {
-              found: true,
-              selector: sel,
-              cssText: text.slice(0, 400),
-            };
-          }
-        }
-      }
-      return { found: false };
+    // The × is the topmost element at its own centre, not the scrim.
+    const topmostIsClose = await page.locator('.cm-close').first().evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!top && (top === el || el.contains(top));
     });
-    log.timeline.push(`.cm-busy-badge rule: ${JSON.stringify(badgeRule).slice(0, 360)}`);
-    expect(badgeRule.found).toBe(true);
-    // Shipped declaration: chart-icon cyan-400 (#22d3ee = rgb(34,211,238))
-    // and inline-flex container for the rotating arc-spinner icon.
-    expect((badgeRule.cssText || '').toLowerCase()).toMatch(/#22d3ee|rgb\(34,\s*211,\s*238\)/);
-    expect((badgeRule.cssText || '').toLowerCase()).toMatch(/inline-flex/);
+    expect(topmostIsClose).toBe(true);
 
-    // ── Clear busy → lock semantics revert ──────────────────────────
-    log.timeline.push('--- remove .cm-busy and re-check restored state ---');
-    await page.evaluate(() => {
-      document.querySelector('.cm-overlay')?.classList.remove('cm-busy');
-      document.querySelector('.cm-modal')?.classList.remove('cm-busy');
-    });
-    await page.waitForTimeout(150);
-
-    const overlayPE_clear = await modal.evaluate((el) => window.getComputedStyle(el).pointerEvents);
-    const bodyPE_clear = await page.locator('.cm-modal .cm-body').first().evaluate(
-      (el) => window.getComputedStyle(el).pointerEvents
-    );
-    log.timeline.push(`CLEAR — overlay PE=${overlayPE_clear}, body PE=${bodyPE_clear}`);
-    expect(overlayPE_clear).toBe('none');
-    expect(bodyPE_clear).toBe('auto');
-
-    // Close modal cleanly
-    await page.locator('.cm-close').first().click({ force: true }).catch(() => {});
-    await page.waitForTimeout(500);
-
-    console.log('\n=== busy-lock log ===');
-    console.log(JSON.stringify(log, null, 2));
+    // Release the fetch: the lock clears and the chart is interactive again.
+    release();
+    await expect(page.locator(OVERLAY)).not.toHaveClass(/cm-busy/, { timeout: 10_000 });
+    expect(await pointerEvents(page.locator(`${MODAL} .cm-body`))).toBe('auto');
   });
 });

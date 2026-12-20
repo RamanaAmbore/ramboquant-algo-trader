@@ -23,6 +23,7 @@ D. kite_postback_handler (orders_postback.py):
    kick_performance() called on COMPLETE, not on CANCELLED/REJECTED.
 """
 
+from backend.tests.bg_source import BG_SOURCE
 import asyncio
 import inspect
 from datetime import date, datetime, time as dtime, timedelta
@@ -246,7 +247,7 @@ class TestPerfRunCloseCheckRemoved:
 
     def test_helper_deleted(self):
         """_perf_run_close_check must no longer exist in background.py."""
-        src = Path("backend/api/background.py").read_text()
+        src = BG_SOURCE.read_text()
         assert "_perf_run_close_check" not in src, (
             "_perf_run_close_check is dead code and must stay deleted — the "
             "market-closure report is now sent exclusively by _run_close_once"
@@ -258,7 +259,7 @@ class TestPerfRunCloseCheckRemoved:
         Uses a word-boundary check: `_task_close(` (open paren) to avoid
         matching `_task_closed_hours_refresh` or other prefixed names.
         """
-        src = Path("backend/api/background.py").read_text()
+        src = BG_SOURCE.read_text()
         assert "async def _task_close(" not in src, (
             "_task_close is dead code and must be deleted from background.py — "
             "found 'async def _task_close(' which means the old function still exists"
@@ -266,7 +267,7 @@ class TestPerfRunCloseCheckRemoved:
 
     def test_module_docstring_no_task_close(self):
         """Module docstring must not reference _task_close."""
-        src = Path("backend/api/background.py").read_text()
+        src = BG_SOURCE.read_text()
         # The docstring ends at the first triple-quote close after the opening
         docstring_end = src.index('"""', 3) + 3
         docstring = src[:docstring_end]
@@ -279,7 +280,7 @@ class TestPerfRunCloseCheckRemoved:
         longer reference `send_summary` / `_perf_fetch_all_broker_data` for a
         close report — it must be a plain no-op `continue`. The ONLY sender
         of the market-closure report is `_run_close_once`."""
-        src = Path("backend/api/background.py").read_text()
+        src = BG_SOURCE.read_text()
         func_start = src.index("async def _task_performance")
         try:
             func_end = src.index("\nasync def ", func_start + 1)

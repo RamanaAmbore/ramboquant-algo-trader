@@ -61,6 +61,7 @@ Code, tests, and documentation must stay in sync with this file.
 16.2 [Deploy Notification Receipt Tracking](#162-deploy-notification-receipt-tracking)
 16.3 [Alert Routing Restoration](#163-alert-routing-restoration)
 17. [Closed-Hours Cache Refresh Pattern](#17-closed-hours-cache-refresh-pattern)
+18. [Adapter and Connection Changes (2026-12-16/18)](#18-adapter-and-connection-changes-2026-12-1618)
 
 ---
 
@@ -3646,11 +3647,15 @@ designed.
 
 ## 17. Closed-Hours Cache Refresh Pattern
 
-**File**: `backend/api/background.py` — `_task_closed_hours_refresh()` (deprecated pattern)
+**File**: `backend/api/background_tasks/lifecycle.py` — `_task_closed_hours_refresh()`
 
 Prior implementation: `_task_closed_hours_refresh()` ran every 30 minutes during closed hours,
-calling `snapshot_daily_book()` to write fresh snapshots. This pattern has been **consolidated
-into `_task_daily_snapshot()`**.
+calling `snapshot_daily_book()` to write fresh snapshots. The snapshot write has been **consolidated
+into `_task_daily_snapshot()`**. The task now only busts caches. It does not write `daily_book`.
+
+Current behaviour: while every segment is closed, it busts the raw broker caches for `positions`,
+`holdings` and `margins`, and the API `positions` and `holdings` entries. The `funds` entry is never
+invalidated, so the last funds value is retained across the close (`funds` has no DB snapshot).
 
 ### New pattern (Aug 2026 consolidation)
 
@@ -3673,6 +3678,81 @@ daily book snapshot writes (which only happen at settlement). Cache busting allo
 broker to prefetch during the quiet window without polluting snapshots.
 
 ---
+
+## 18. Adapter and Connection Changes (2026-12-16/18)
+
+**Typed errors** ([`backend/brokers/errors.py`](../../backend/brokers/errors.py)):
+- `BrokerLoginError` subclasses `BrokerAuthError` and `RuntimeError`. A login or session failure
+  classifies as auth (chase treats it as non-recoverable, the breaker as auth) while existing
+  `except RuntimeError` sites still catch it. Raised by the Dhan login path
+  ([`adapters/dhan.py`](../../backend/brokers/adapters/dhan.py)).
+- `AbsurdQtyError` subclasses `BrokerInputError` and `ValueError`. It is raised by
+  `check_qty_ceiling()` and is never recoverable in chase.
+- `RemoteBroker` maps `AbsurdQtyError` back across the conn-service wire
+  ([`client/remote_broker.py`](../../backend/brokers/client/remote_broker.py)).
+
+**Shared quantity ceiling** — `check_qty_ceiling()` ([`base.py`](../../backend/brokers/base.py)) is
+the last-line absurd-qty guard for every adapter. Commodity exchanges are capped at 50 lots
+(`qty_unit="lots"`, Kite and Dhan) or converted from contracts by lot size (`qty_unit="contracts"`,
+Groww; skipped when the lot size is unknown). Contract-denominated F&O is capped at 50 000
+contracts. A `close` intent bypasses both ceilings.
+
+**Kite token pre-warm** — `_task_prewarm_tokens()` ([`service/app.py`](../../backend/brokers/service/app.py))
+runs the Kite check only in the 06:00–06:14 IST window, because tokens expire at 06:00. A token
+minted before 06:00 is cleared by `_prewarm_force_stale_kite_token()` so the next
+`get_kite_conn(test_conn=True)` really re-mints. The clear is self-limiting: after a successful
+re-mint, later ticks in the window clear nothing.
+
+**Failover cool-off** — `KiteTicker` persists `_failover_cooloff` to a JSON file on every failover
+swap (`_persist_failover_cooloff()`) and reloads it once (`_load_failover_cooloff_once()`), so a
+restart does not re-select a just-failed account. Path: `/tmp/ramboq_kite_failover_cooloff.json`,
+overridable with `RAMBOQ_FAILOVER_COOLOFF_PATH`
+([`kite_ticker.py`](../../backend/brokers/kite_ticker.py)).
+
+**Registry rate-limit cool-off** — `_mark_rate_limited()` ([`registry.py`](../../backend/brokers/registry.py))
+blocks a broker for `_RATE_LIMIT_COOLOFF_SECONDS` (60 s) when a call raises `BrokerRateLimitError`
+or a "too many requests" message. `PriceBroker` then falls through to the next broker instead of
+retrying the limited one.
+
+**Price-broker instruments** — `PriceBroker.instruments()` treats a stripped-schema response (Dhan and
+Groww rows without `instrument_type`, `name` or `expiry`) as non-authoritative and falls through, so
+the instruments cache is never populated with the wrong shape.
+
+**Tick buffer schema** — `SCHEMA_VERSION` in [`tick_buffer.py`](../../backend/brokers/tick_buffer.py)
+is written into the header. A reader whose schema or slot count disagrees raises a mismatch and the
+buffer is recreated on boot, so a layout change never reads the wrong slot.
+
+**Async subscribe** — `subscribe_with_sym_async()` exists on both
+[`kite_ticker.py`](../../backend/brokers/kite_ticker.py) and
+[`mmap_ticker.py`](../../backend/brokers/mmap_ticker.py). Callers on the event loop should use it
+rather than the sync variant. Remaining sync callers are tracked in the implementation backlog.
+
+**Dhan real position keys** — `_normalise_position_row()`
+([`adapters/dhan.py`](../../backend/brokers/adapters/dhan.py)) reads the keys Dhan actually sends,
+per the fixture docstring in
+[`test_dhan_position_real_payload.py`](../../backend/tests/broker/test_dhan_position_real_payload.py):
+`carryForwardBuyQty` / `carryForwardSellQty`, `realizedProfit`, `unrealizedProfit`, `dayBuyValue` and
+`daySellValue`. These are absolute rupees, including MCX, where quantity is in lots. Dhan's
+`securityId` is the instrument key, and the F&O `tradingSymbol` maps to the Kite-style canonical
+form (`_dhan_to_kite_symbol`).
+
+**Market-data forward timeouts** — the UDS forwards in
+[`mmap_ticker.py`](../../backend/brokers/mmap_ticker.py) (lines 62–69) are called through the sync
+API from coroutines. They use a 2.0 s request timeout and a 0.5 s connect timeout, not the 30 s
+default, with a 5 s back-off after a failure. A dead conn-service costs at most about one 2 s stall
+per window. `subscribe_with_sym_async()` avoids the stall on the event loop; the remaining sync callers
+are in the implementation backlog.
+
+**Rate-limiter reservation** — `TokenBucketLimiter.throttle()`
+([`rate_limiter.py`](../../backend/brokers/rate_limiter.py)) reserves its token under the lock before
+sleeping. A concurrent waiter therefore sees the deficit already created and gets a later slot, so
+two waiters never both wake at the same instant and exceed the group's limit.
+
+Tests: `backend/tests/broker/` (adapter and conn-service suites); `backend/tests/broker/test_audit_p2_adapters.py`.
+
+*Not verified in code for this section:* a Groww boot-time retry. No such retry was found in
+`connections.py` or the Groww adapter, and the backlog lists it as an open item (A14, first mornings
+after the broker changes). It is not documented as shipped here.
 
 ## Change log
 
@@ -3728,3 +3808,4 @@ broker to prefetch during the quiet window without polluting snapshots.
 | 2026-10-07 | v1.32 Active-chase registry prevents false "untracked order" aborts (commits cc353596, c5322d53): Added §8.5 subsection "Active-chase registry prevents false untracked order aborts" documenting in-process registry pattern. Module-level `_ACTIVE_CHASE_REFCOUNT` dict (`backend/api/algo/chase.py` line 648) tracks in-flight chases; `chase_order()` calls `mark_chase_active(algo_order_id)` at entry (line 660, increments refcount) and `unmark_chase_active()` at exit in try/finally (lines 672–676). Kite postback, Dhan/Groww postback, and `_chase_process_live_row()` reconcile finalizer (`orders.py` line 225) check `is_chase_active()` before writing non-FILLED terminal status — if active, withhold write (log + continue), allowing active chase to finish naturally. FILLED always applies. **Causal chain**: (1) Chase places order (T0). (2) Seconds later, postback arrives REJECTED. (3) Old code: `_sync_algo_order_id()` (line 1064) correctly refused update on FINAL row but loop still aborted with false "untracked" alert (saw final row, had no way to know postback caused it vs another race). (4) Registry: postback checks `is_chase_active(row.id)` — if active, skips status write. (5) Chase loop's `_emit_chase_terminal()` completes naturally, reads genuinely-REJECTED order, terminates correctly (not false "untracked" abort). Root cause fix for cc353596's original guard. Files: `backend/api/algo/chase.py` (functions `mark_chase_active`, `unmark_chase_active`, `is_chase_active`, `_sync_algo_order_id`); `backend/api/routes/orders_postback.py` (Kite/Dhan/Groww postback handlers); `backend/api/routes/orders.py` (`_chase_process_live_row`). |
 | 2026-10-23 | v1.34 Chase robustness overhaul + order-poll consolidation (commits `06c4ee45`, `8c0d5180`). **HTTP CONTRACT CHANGES** on `POST /api/orders/algo/reconcile` (`missing` now means "broker unavailable, row untouched", not "gone, marked UNFILLED") and `POST /api/orders/{broker_order_id}/reconcile` (502 on broker fetch failure replaced by 200 with `truth.available=false`). Added §8.5.1 canonical `get_broker_order_truth` / `apply_order_truth` accessor, superseding the four divergent reconcile implementations (SUPERSEDED table kept). Added §8.5.2 chase robustness (30 s per-call ceiling, ambiguous-abort path, stuck detector, `CANCEL_FAILED` as the unknown-fate abort marker, binary ntfy gate, `superseded_broker_order_ids_json`). Added §8.7 `order_poll.py` (shared wrapper, chase-active no-op gate, `bg-order-poll` sweep, 5 s postback follow-up verify, prior-day OPEN tradeoff, `order_correction` alert). §8.4.1 "does NOT get this guard" sentence AMENDED: admin reconcile now receives the final-status guard. §9.1 standing-task note. I33, I34 invariants. Test map rows added. |
 | 2026-11-09 | v1.35 Doc-sync for Bracket/Template/GTT removal (T3.1–T3.6, 2026-11; no code change, spec-only). The codebase removal predates this entry by several days — this is the overdue doc catch-up. Marked §8.3 "GTT Template Attachment System Enhancements", §8.3.1 "GTT Pre-flight Lot-Size Validation" and §8.2 "GTT Exchange Validation & MCX Broker Restrictions" with `REMOVED` banners (historical record only, content kept, not deleted); annotated their TOC entries `(historical/removed)`. Added inline historical notes to the live §8.1/§8 adapter bullets that referenced `place_gtt`/`modify_gtt` (Kite, Dhan GTT-rate-limit bucket, Dhan `NotImplementedError`, the "/GTT calls" phrase in §8.1 item 3). Clarified §8.4 "Fill-Status Mapping": its stated purpose ("gate template-attach fan-out") is moot, but `_broker_is_fill_status()`/`_BROKER_STATUS_MAP` remain live for the general FILLED-status transition — NOT banner-removed. §8.4's "Postback Authentication" subsection is unrelated to Bracket and untouched. Invariants I15, I16, I18, I19, I20, I21, I22 marked RETIRED (fully moot); I2 and I17 marked partially moot (GTT/template-attach half retired, `translate_qty`/RemoteBroker half and `_broker_is_fill_status()` half respectively remain live). `validate_gtt_exchange()` noted as a surviving but now-callerless method on the Broker base class and the Dhan/Groww adapters. No invariant number was renumbered or deleted — zero cross-references to I15–I22 were found elsewhere in this file's own invariants list (I2's new note explicitly forward-references I13, which is live and unaffected). |
+| 2026-12-18 | v1.36 Adapter and connection changes (2026-12-16/18 audit; see §18). Typed `BrokerLoginError` and `AbsurdQtyError` added to `backend/brokers/errors.py`; the shared `check_qty_ceiling()` in `base.py` is called by Kite, Dhan and Groww. Kite token pre-warm window is 06:00–06:14 IST with a stale-token clear. Failover cool-off is persisted by `KiteTicker`. Registry rate-limit cool-off on `BrokerRateLimitError`. Tick-buffer `SCHEMA_VERSION` check. `PriceBroker.instruments()` falls through on stripped-schema responses. |

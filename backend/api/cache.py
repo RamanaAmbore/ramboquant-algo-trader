@@ -29,6 +29,47 @@ _generation: dict[str, int] = {}
 _global_gen: int = 0
 
 
+# 2026-12-17 audit — `_store`/`_locks` were unbounded: per-symbol keys such as
+# `quote_single:<EXCH>:<SYM>` accumulate for the life of the process. Once the
+# store passes `_MAX_ENTRIES` a sweep drops EXPIRED entries (and idle locks),
+# then, if still over, the soonest-to-expire ephemeral ones. Keys whose
+# STALE value is deliberately served after TTL expiry (`peek_stale` — the
+# closed-hours "freeze" convention) are never evicted.
+_MAX_ENTRIES = 4000
+_STALE_FROZEN_KEYS = frozenset({
+    "instruments", "funds", "orders", "gtts", "positions", "holdings",
+})
+
+
+def _sweep(force: bool = False) -> int:
+    """Evict expired, non-frozen entries when over `_MAX_ENTRIES` (or when
+    `force`). Returns the number of store entries removed."""
+    if not force and len(_store) <= _MAX_ENTRIES and len(_locks) <= _MAX_ENTRIES:
+        return 0
+    now = time.monotonic()
+    removed = 0
+    if force or len(_store) > _MAX_ENTRIES:
+        for k in [k for k, (exp, _v) in _store.items()
+                  if exp <= now and k not in _STALE_FROZEN_KEYS]:
+            _store.pop(k, None)
+            removed += 1
+        over = len(_store) - _MAX_ENTRIES
+        if over > 0:
+            victims = sorted(
+                (k for k in _store if k not in _STALE_FROZEN_KEYS),
+                key=lambda k: _store[k][0],
+            )[:over]
+            for k in victims:
+                _store.pop(k, None)
+                removed += 1
+    # Idle locks (no entry, nobody holding/waiting) are safe to drop.
+    if force or len(_locks) > _MAX_ENTRIES:
+        for k in [k for k, lk in _locks.items()
+                  if k not in _store and not lk.locked()]:
+            _locks.pop(k, None)
+    return removed
+
+
 def _gen_snapshot(key: str) -> tuple[int, int]:
     return (_generation.get(key, 0), _global_gen)
 
@@ -93,6 +134,7 @@ async def get_or_fetch(key: str, fetcher, ttl_seconds: int = 30,
         # the wait for a contended lock) actually took.
         if _gen_snapshot(key) == gen_before:
             _store[key] = (time.monotonic() + ttl_seconds, value)
+            _sweep()
         return value
 
 
@@ -138,6 +180,7 @@ def put(key: str, value: Any, ttl_seconds: int) -> None:
     market's DB-first _db_or_gemini — wrong when it isn't, e.g. news's
     RSS pull, which has no DB-first branch)."""
     _store[key] = (time.monotonic() + ttl_seconds, value)
+    _sweep()
 
 
 def invalidate(key: str) -> None:

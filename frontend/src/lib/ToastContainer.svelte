@@ -100,7 +100,7 @@
     display: none;
   }
 
-  @media (max-width: 600px) {
+  @media (max-width: 640px) {
     .rbq-toast-container {
       top: 3.8rem;
       right: 0.5rem;
@@ -128,7 +128,7 @@
       padding: 0.35rem 0.5rem;
       border-radius: 4px;
       border: 1px solid var(--c-action);
-      background: rgba(251, 191, 36, 0.12);
+      background: var(--algo-amber-12);
       color: var(--c-action);
       font-size: var(--fs-sm);
       font-weight: 600;

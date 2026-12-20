@@ -20,6 +20,7 @@ Quality dimensions:
 
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import inspect
 from pathlib import Path
 from unittest.mock import patch, AsyncMock
@@ -31,7 +32,7 @@ import pytest
 # Source-level checks (dimension 4)
 # ---------------------------------------------------------------------------
 
-_SRC = Path("backend/api/background.py").read_text()
+_SRC = BG_SOURCE.read_text()
 
 
 def test_session_guard_imports_exchange_clock_functions():
@@ -134,7 +135,7 @@ async def test_session_guard_non_trading_day_early_return():
 async def test_session_guard_called_at_startup():
     """_session_guard is registered as an on_startup handler."""
     from pathlib import Path
-    src = Path("backend/api/background.py").read_text()
+    src = BG_SOURCE.read_text()
 
     # Check that _session_guard is referenced in startup context
     assert "await _session_guard()" in src or "_session_guard" in src, (

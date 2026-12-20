@@ -60,7 +60,7 @@
   .imp-banner {
     position: sticky;
     top: 0;
-    z-index: 250;  /* above the navbar (z-50/100) so it never gets covered */
+    z-index: var(--z-banner);  /* above the navbar (z-50/100) so it never gets covered */
     width: 100%;
     background: #fef3c7;            /* amber-100 */
     border-bottom: 2px solid var(--c-action); /* amber-400 — canonical algo palette */
@@ -86,14 +86,14 @@
     font-weight: 800;
   }
   .imp-banner-error {
-    color: #b91c1c;
+    color: var(--cream-red);
     font-weight: 700;
     font-size: var(--fs-lg);
   }
   .imp-banner-end {
     flex-shrink: 0;
     background: #d97706;            /* amber-600 */
-    color: #fff;
+    color: var(--c-white);
     border: none;
     border-radius: 0.25rem;
     padding: 0.3rem 0.8rem;
@@ -104,13 +104,13 @@
     transition: background-color 0.1s;
   }
   .imp-banner-end:hover:not(:disabled) {
-    background: #b45309;
+    background: var(--cream-amber);
   }
   .imp-banner-end:disabled {
     opacity: 0.55;
     cursor: not-allowed;
   }
-  @media (max-width: 600px) {
+  @media (max-width: 640px) {
     .imp-banner {
       flex-wrap: wrap;
       font-size: var(--fs-lg);

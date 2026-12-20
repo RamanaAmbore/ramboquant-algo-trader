@@ -24,7 +24,7 @@
  * of the existing `STALE@HH:MM` badge convention: explicit, short,
  * consistent — not a literal match, since there's no timestamp here.)
  *
- * MVP migration scope only (see CLAUDE.md "Navbar currency selector
+ * MVP migration scope only (see docs/reference/frontend-ui.md "Navbar currency selector
  * with exchange-rate conversion"): `PositionStrip.svelte`'s `fmtMoney`,
  * `pulseColumns.js`'s money columns (via the `aggFmtGrid`-aliasing swap
  * in `MarketPulse.svelte`/`PerformancePage.svelte`), and
@@ -67,13 +67,19 @@ export function moneyFmt(v, { signed = false } = {}) {
  * internal branches never embed a second sign (same technique
  * `format.js`'s own `inrCompact` uses, for the same reason).
  * @param {number|null|undefined} v
- * @param {{ signed?: boolean, spaced?: boolean }} [opts]
+ * @param {{ signed?: boolean, spaced?: boolean, bare?: boolean }} [opts] `bare` omits the currency symbol (still converts).
  * @returns {string}
  */
-export function moneyCompact(v, { signed = false, spaced = false } = {}) {
+export function moneyCompact(v, { signed = false, spaced = false, bare = false } = {}) {
   if (v == null || !isFinite(v)) return '—';
   const n = Number(v);
   const converted = currencyStore.convertFromInr(n);
+  if (bare) {
+    // Symbol-free (column/chip context already says "money"): same K/L/C
+    // compacting as `aggCompact`, but on the CONVERTED magnitude. A missing
+    // rate shows the raw INR figure with the `*` marker.
+    return converted == null ? `${aggCompact(n)}*` : aggCompact(converted);
+  }
   if (converted == null) {
     const sign = n < 0 ? '-' : (signed && n > 0 ? '+' : '');
     const abs = Math.abs(n);

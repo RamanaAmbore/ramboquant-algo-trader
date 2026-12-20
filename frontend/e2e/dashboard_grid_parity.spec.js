@@ -31,6 +31,21 @@ const TIMEOUT = 60_000;
 /** Navigate to /dashboard and wait for the tabbed equity card. */
 async function openDashboard(page) {
   await loginAsAdmin(page);
+  // Deterministic book: every NavBreakdown grid has real rows + a TOTAL row.
+  const json = (body) => (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  const now = new Date().toISOString();
+  await page.route('**/api/admin/brokers**', json([{ account: 'ZG0790', loaded: true }]));
+  await page.route('**/api/funds**', json({ rows: [{
+    account: 'ZG0790', cash: 500000, avail_margin: 300000, used_margin: 200000, collateral: 100000,
+    live_cash: 450000, option_premium: 0, available_funds: 300000, available_cash: 500000 }],
+    refreshed_at: now, stale_accounts: [] }));
+  await page.route('**/api/positions**', json({ rows: [{
+    tradingsymbol: 'NIFTY26DECFUT', symbol: 'NIFTY26DECFUT', exchange: 'NFO', product: 'NRML', account: 'ZG0790',
+    quantity: 50, average_price: 100, last_price: 110, pnl: 12250, realised: 0, unrealised: 12250,
+    prev_settlement_pnl: 10000, overnight_quantity: 50, day_buy_quantity: 0, day_sell_quantity: 0,
+    day_buy_value: 0, day_sell_value: 0 }], summary: [], refreshed_at: now, source: 'live', as_of: null }));
+  await page.route('**/api/holdings**', json({ rows: [], summary: [], refreshed_at: now, source: 'live', as_of: null }));
   await page.goto('/dashboard', { waitUntil: 'load', timeout: TIMEOUT });
   // Wait for the tabbed P&L/Capital/Equity card to be present.
   await page.locator('.cap-eq-tabbed').waitFor({ state: 'attached', timeout: TIMEOUT });
@@ -44,79 +59,67 @@ async function clickCapEqTab(page, label) {
   await page.waitForTimeout(120);
 }
 
-// ── 1. P&L tab: NavBreakdown HTML table row height matches ag-Grid (26px) ───
+// ── 1. P&L tab: NavBreakdown ag-Grid row height matches Capital/Equity grids ──
+
+/** Height of the first body row of the visible NavBreakdown grid. */
+async function firstRowHeight(page) {
+  const row = page.locator('.cap-eq-tabbed .nav-bd-ag:visible .ag-center-cols-container .ag-row').first();
+  await row.waitFor({ state: 'visible', timeout: 20_000 });
+  return row.evaluate(el => el.getBoundingClientRect().height);
+}
 
 test('dashboard grid parity: P&L tab row height matches Capital/Equity grids', async ({ page }) => {
   await openDashboard(page);
 
-  // Ensure we're on the P&L tab (default).
   await clickCapEqTab(page, 'P&L');
+  const pnlH = await firstRowHeight(page);
+  await clickCapEqTab(page, 'Capital');
+  const capH = await firstRowHeight(page);
+  await clickCapEqTab(page, 'Equity');
+  // Equity tab's grids hold no rows for this mocked book (no holdings) — its
+  // Positions P&L grid has the position row.
+  const eqH = await firstRowHeight(page);
 
-  // Wait for the NavBreakdown table to render (may need data).
-  const table = page.locator('.nav-bd-table');
-  const hasTable = await table.count();
-  if (hasTable === 0) {
-    // No broker data in test environment — check at least the CSS class structure.
-    // The nav-bd-wrap wrapper must be present even in empty state.
-    const wrap = page.locator('.nav-bd-wrap, .nav-bd-empty');
-    await expect(wrap.first(), 'P&L panel should render a wrapper').toBeAttached();
-    return;
-  }
-
-  // Get the computed height of the first tbody row.
-  const firstRow = table.locator('tbody tr').first();
-  await firstRow.waitFor({ state: 'visible', timeout: 20_000 });
-  const rowHeight = await firstRow.evaluate(el => el.getBoundingClientRect().height);
-
-  // ag-Grid Capital/Equity grids use rowHeight: 26. Allow ±2px for sub-pixel
-  // rounding and mobile-scaled viewports. The SSOT is the _baseGridOpts
-  // declaration in dashboard/+page.svelte.
-  expect(rowHeight,
-    'P&L tbody row height should match ag-Grid rowHeight: 26 (±2px)'
-  ).toBeGreaterThanOrEqual(24);
-  expect(rowHeight,
-    'P&L tbody row height should not exceed ag-Grid rowHeight: 26 (±2px)'
-  ).toBeLessThanOrEqual(28);
+  // The SSOT is the shared ag-Grid rowHeight (mkBaseGridOpts), so all three
+  // panels agree (±1px for sub-pixel rounding).
+  expect(Math.abs(pnlH - capH), `P&L (${pnlH}) vs Capital (${capH}) row height`).toBeLessThanOrEqual(1);
+  expect(Math.abs(pnlH - eqH), `P&L (${pnlH}) vs Equity (${eqH}) row height`).toBeLessThanOrEqual(1);
+  expect(pnlH).toBeGreaterThanOrEqual(24);
+  expect(pnlH).toBeLessThanOrEqual(36); // mobile uses taller touch rows
 });
 
-// ── 2. P&L tab: header matches updated ag-theme-algo (muted slate text) ────────
+// ── 2. P&L tab: header matches ag-theme-algo (dark bg, muted slate text) ─────
 
 test('dashboard grid parity: P&L tab header background + text color', async ({ page }) => {
   await openDashboard(page);
   await clickCapEqTab(page, 'P&L');
 
-  const table = page.locator('.nav-bd-table');
-  const hasTable = await table.count();
-  if (hasTable === 0) return; // No data — structure-only environment.
+  const hdr = page.locator('.cap-eq-tabbed .nav-bd-ag:visible .ag-header-cell').first();
+  await hdr.waitFor({ state: 'visible', timeout: 20_000 });
 
-  await table.locator('thead th').first().waitFor({ state: 'visible', timeout: 20_000 });
+  // Header background: deep dark (R<=40, G<=50, B<=70) — transparent header
+  // cells inherit the .ag-header row's own bg, so read the header row.
+  const headerBg = await page.locator('.cap-eq-tabbed .nav-bd-ag:visible .ag-header').first()
+    .evaluate(el => getComputedStyle(el).backgroundColor);
+  const bgM = headerBg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  expect(bgM, `P&L header bg parseable (${headerBg})`).not.toBeNull();
+  expect(+bgM[1]).toBeLessThanOrEqual(40);
+  expect(+bgM[2]).toBeLessThanOrEqual(50);
+  expect(+bgM[3]).toBeLessThanOrEqual(70);
 
-  // Header background: deep dark rgba(15,23,42,0.65) — Chromium blends with parent.
-  // Accept any very-dark bg (R≤40, G≤50, B≤70).
-  const headerBg = await table.locator('thead th').first().evaluate(el => {
-    return getComputedStyle(el).backgroundColor;
-  });
-  const bgM = headerBg.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-  if (bgM) {
-    expect(+bgM[1], 'NavBreakdown header bg R should be deep dark (≤40)').toBeLessThanOrEqual(40);
-    expect(+bgM[2], 'NavBreakdown header bg G should be deep dark (≤50)').toBeLessThanOrEqual(50);
-    expect(+bgM[3], 'NavBreakdown header bg B should be deep dark (≤70)').toBeLessThanOrEqual(70);
-  }
+  // Header text: muted slate #7e97b8 -> rgb(126, 151, 184), same family as the
+  // Capital grid's header (parity is the point — compare, don't hard-code only).
+  const color = await hdr.evaluate(el => getComputedStyle(el.querySelector('.ag-header-cell-text') || el).color);
+  const colM = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  expect(colM, `P&L header color parseable (${color})`).not.toBeNull();
+  // Blue-ish muted text: B clearly above R, and not near-white.
+  expect(+colM[3]).toBeGreaterThan(+colM[1]);
+  expect(+colM[1]).toBeLessThan(230);
 
-  // Header text: muted slate #7e97b8 → rgb(126, 151, 184).
-  const headerColor = await table.locator('thead th').first().evaluate(el => {
-    return getComputedStyle(el).color;
-  });
-  const colM = headerColor.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-  if (colM) {
-    // #7e97b8 = rgb(126, 151, 184). Allow ±8.
-    expect(+colM[1], 'NavBreakdown header text R should be ~126 (muted slate)').toBeGreaterThanOrEqual(118);
-    expect(+colM[1], 'NavBreakdown header text R should be ~126 (muted slate)').toBeLessThanOrEqual(134);
-    expect(+colM[2], 'NavBreakdown header text G should be ~151 (muted slate)').toBeGreaterThanOrEqual(143);
-    expect(+colM[2], 'NavBreakdown header text G should be ~151 (muted slate)').toBeLessThanOrEqual(159);
-    expect(+colM[3], 'NavBreakdown header text B should be ~184 (muted slate)').toBeGreaterThanOrEqual(176);
-    expect(+colM[3], 'NavBreakdown header text B should be ~184 (muted slate)').toBeLessThanOrEqual(192);
-  }
+  await clickCapEqTab(page, 'Capital');
+  const capColor = await page.locator('.cap-eq-tabbed .nav-bd-ag:visible .ag-header-cell').first()
+    .evaluate(el => getComputedStyle(el.querySelector('.ag-header-cell-text') || el).color);
+  expect(capColor, 'P&L and Capital headers share one header text color').toBe(color);
 });
 
 // ── 3. Capital tab: ag-Grid uses ag-theme-algo ───────────────────────────────
@@ -126,6 +129,8 @@ test('dashboard grid parity: Capital tab grids have ag-theme-algo class', async 
   await clickCapEqTab(page, 'Capital');
 
   const grids = page.locator('.cap-eq-tabbed .ag-theme-algo');
+  // ag-Grid mounts a tick after the tab switch — wait, don't sample once.
+  await grids.first().waitFor({ state: 'attached', timeout: 10_000 });
   const count = await grids.count();
   expect(count, 'Capital panel should have ag-theme-algo grids').toBeGreaterThan(0);
 
@@ -142,6 +147,8 @@ test('dashboard grid parity: Equity tab grids have ag-theme-algo class', async (
   await clickCapEqTab(page, 'Equity');
 
   const grids = page.locator('.cap-eq-tabbed .ag-theme-algo');
+  // ag-Grid mounts a tick after the tab switch — wait, don't sample once.
+  await grids.first().waitFor({ state: 'attached', timeout: 10_000 });
   const count = await grids.count();
   expect(count, 'Equity panel should have ag-theme-algo grids').toBeGreaterThan(0);
 });
@@ -156,8 +163,10 @@ test('dashboard grid parity: perf — tab switches complete < 100ms', async ({ p
   await page.waitForTimeout(200);
 
   // Time Capital tab click-to-panel-visible.
+  // Click directly (clickCapEqTab's fixed 120 ms settle sleep would
+  // otherwise count against the 100 ms budget).
   const t0 = Date.now();
-  await clickCapEqTab(page, 'Capital');
+  await page.locator('.cap-eq-tabbed').locator('button', { hasText: 'Capital' }).first().click();
   // The Capital panel div should become non-hidden within the budget.
   // We detect it by the panel's `hidden` attribute being removed.
   await page.locator('.cap-eq-tabbed .card-body[hidden="false"], .cap-eq-tabbed .card-body:not([hidden])').first()
@@ -171,27 +180,29 @@ test('dashboard grid parity: perf — tab switches complete < 100ms', async ({ p
 test('dashboard grid parity: TOTAL row amber tint appears on all panels', async ({ page }) => {
   await openDashboard(page);
 
-  // P&L panel total row.
+  // P&L panel total row — ag-Grid pinned TOTAL, amber tint like every panel.
+  // The tint is a linear-gradient layer (background-image) over an opaque
+  // #1d2a44 base colour (app.css .ag-theme-algo .ag-row.totals-row), so the
+  // amber lives in backgroundImage, not backgroundColor.
   await clickCapEqTab(page, 'P&L');
-  const table = page.locator('.nav-bd-table');
-  const hasTable = await table.count();
-  if (hasTable > 0) {
-    const totalRow = table.locator('tr.nav-bd-total');
-    const hasTotalRow = await totalRow.count();
-    if (hasTotalRow > 0) {
-      const bg = await totalRow.locator('td').first().evaluate(el => getComputedStyle(el).backgroundColor);
-      // rgba(251, 191, 36, 0.22) — Chromium rounds to some form of rgba
-      expect(bg, 'P&L TOTAL row should have amber bg').toMatch(/rgba?\(251[, ]+191/);
-    }
-  }
+  const pnlTotals = page.locator('.cap-eq-tabbed .ag-theme-algo .ag-row.totals-row:visible');
+  await expect(pnlTotals.first()).toBeVisible({ timeout: 20_000 });
+  await expect.poll(
+    () => pnlTotals.first().evaluate(el => getComputedStyle(el).backgroundImage),
+    { message: 'P&L TOTAL row should carry the amber tint layer', timeout: 5_000 },
+  ).toMatch(/rgba?\(251,\s*191,\s*36/);
 
   // Capital panel — ag-Grid totals-row.
   await clickCapEqTab(page, 'Capital');
-  await page.waitForTimeout(100);
-  const capitalTotals = page.locator('.cap-eq-tabbed .ag-theme-algo .ag-row.totals-row');
-  const capTotalCount = await capitalTotals.count();
-  if (capTotalCount > 0) {
-    const bg = await capitalTotals.first().evaluate(el => getComputedStyle(el).backgroundColor);
-    expect(bg, 'Capital TOTAL row should have amber bg').toMatch(/rgba?\(251[, ]+191/);
+  // Only the VISIBLE Capital panel's totals rows (the P&L/Equity panels'
+  // grids are mounted-but-hidden), and poll: the amber tint lands a frame or
+  // two after the tab switch / grid mount (and ag-Grid animates row bg).
+  const capitalTotals = page.locator('.cap-eq-tabbed .ag-theme-algo .ag-row.totals-row:visible');
+  await expect(capitalTotals.first()).toBeVisible({ timeout: 20_000 });
+  {
+    await expect.poll(
+      () => capitalTotals.first().evaluate(el => getComputedStyle(el).backgroundImage),
+      { message: 'Capital TOTAL row should carry the amber tint layer', timeout: 5_000 },
+    ).toMatch(/rgba?\(251,\s*191,\s*36/);
   }
 });

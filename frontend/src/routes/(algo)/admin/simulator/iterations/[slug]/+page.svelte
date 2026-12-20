@@ -12,9 +12,11 @@
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import RefreshButton from '$lib/RefreshButton.svelte';
+  import Notice from '$lib/Notice.svelte';
   import ConfirmModal from '$lib/ConfirmModal.svelte';
   import { fetchSimIteration, replaySimIteration } from '$lib/api';
   import { aggCompact } from '$lib/format';
+  import { iterDuration, iterSummaryPnl, endReasonClass } from '$lib/utils/simIterationFormat';
 
   /** @type {{ask: (opts:any)=>Promise<boolean>}|null} */
   let confirmRef = $state(null);
@@ -62,28 +64,6 @@
     }
   }
 
-  function _duration(start, end) {
-    if (!start || !end) return '—';
-    const ms = new Date(end).getTime() - new Date(start).getTime();
-    if (!isFinite(ms) || ms <= 0) return '—';
-    const s = Math.round(ms / 1000);
-    if (s < 60) return `${s}s`;
-    const m = Math.floor(s / 60);
-    return `${m}m ${s % 60}s`;
-  }
-  function _summaryPnl(s) {
-    if (!s) return '—';
-    const v = Number(s.total_pnl_remaining ?? 0);
-    if (!isFinite(v)) return '—';
-    return aggCompact(v);
-  }
-  function _endReasonClass(reason) {
-    if (!reason) return 'er-pending';
-    if (reason === 'book_empty' || reason === 'scenario_complete') return 'er-ok';
-    if (reason === 'time_limit' || reason === 'stopped')           return 'er-warn';
-    if (reason === 'failed')                                        return 'er-err';
-    return 'er-other';
-  }
 </script>
 
 <svelte:head>
@@ -105,7 +85,7 @@
   </span>
 </div>
 
-{#if error}<div class="err-banner">{error}</div>{/if}
+{#if error}<Notice tone="error">{error}</Notice>{/if}
 
 {#if loading}
   <div class="loading">Loading iteration…</div>
@@ -126,8 +106,8 @@
           <tr><th>Seed</th><td>{iteration.seed ?? '(random)'}</td></tr>
           <tr><th>Started</th><td title={logTime(iteration.started_at)}>{#if iteration.started_at}{@html dualTsHtml(iteration.started_at)}{:else}—{/if}</td></tr>
           <tr><th>Ended</th><td title={logTime(iteration.ended_at)}>{#if iteration.ended_at}{@html dualTsHtml(iteration.ended_at)}{:else}—{/if}</td></tr>
-          <tr><th>Duration</th><td>{_duration(iteration.started_at, iteration.ended_at)}</td></tr>
-          <tr><th>End reason</th><td class={'er ' + _endReasonClass(iteration.end_reason)}>{iteration.end_reason ?? 'pending'}</td></tr>
+          <tr><th>Duration</th><td>{iterDuration(iteration.started_at, iteration.ended_at)}</td></tr>
+          <tr><th>End reason</th><td class={'er ' + endReasonClass(iteration.end_reason)}>{iteration.end_reason ?? 'pending'}</td></tr>
         </tbody>
       </table>
     </div>
@@ -140,7 +120,7 @@
           <tbody>
             <tr><th>Ticks</th><td>{iteration.summary.tick_index ?? '—'}</td></tr>
             <tr><th>Hung positions</th><td>{iteration.summary.hung_positions ?? '—'}</td></tr>
-            <tr><th>P&amp;L (hung)</th><td>{_summaryPnl(iteration.summary)}</td></tr>
+            <tr><th>P&amp;L (hung)</th><td>{iterSummaryPnl(iteration.summary)}</td></tr>
             <tr><th>Regime tag</th><td>{iteration.summary.regime ?? '—'}</td></tr>
             {#if iteration.summary.total_fees != null}
               <tr><th title="Sum of brokerage + STT + GST + ancillary on every sim order in this iteration">Fees (sim)</th><td>₹{aggCompact(iteration.summary.total_fees)}</td></tr>
@@ -179,8 +159,8 @@
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     color: var(--c-action);
-    background: rgba(251,191,36,0.10);
-    border: 1px solid rgba(251,191,36,0.35);
+    background: var(--algo-amber-10);
+    border: 1px solid var(--algo-amber-35);
     padding: 0.15rem 0.45rem;
     border-radius: 3px;
     letter-spacing: 0.04em;
@@ -188,21 +168,11 @@
   .back-link {
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
-    color: #7dd3fc;
+    color: var(--c-sky);
     text-decoration: none;
     margin-left: 0.75rem;
   }
   .back-link:hover { color: var(--c-action); }
-  .err-banner {
-    background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.35);
-    color: var(--c-short);
-    padding: 0.4rem 0.65rem;
-    border-radius: 4px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    margin-bottom: 0.5rem;
-  }
   .loading, .empty {
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
@@ -218,7 +188,7 @@
   }
   .card {
     background: linear-gradient(180deg, rgba(20,30,55,0.65) 0%, rgba(13,21,38,0.65) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--white-08);
     border-radius: 4px;
     padding: 0.65rem 0.75rem;
   }
@@ -253,18 +223,7 @@
     font-variant-numeric: tabular-nums;
   }
   .slug    { color: var(--c-action); font-weight: 700; }
-  .regime  { color: #c084fc; font-weight: 700; }
-  .er {
-    text-transform: uppercase;
-    font-size: var(--fs-xs);
-    letter-spacing: 0.04em;
-    font-weight: 700;
-  }
-  .er-ok      { color: var(--c-long); }
-  .er-warn    { color: var(--c-action); }
-  .er-err     { color: var(--c-short); }
-  .er-pending { color: #7dd3fc; }
-  .er-other   { color: var(--text-muted); }
+  .regime  { color: var(--algo-violet); font-weight: 700; }
 
   .empty-inline {
     font-family: var(--font-numeric);
@@ -277,8 +236,8 @@
     margin-top: 0.75rem;
     width: 100%;
     padding: 0.45rem 0.65rem;
-    background: rgba(251,191,36,0.18);
-    border: 1px solid rgba(251,191,36,0.55);
+    background: var(--algo-amber-18);
+    border: 1px solid var(--algo-amber-border);
     color: var(--c-action);
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
@@ -290,7 +249,7 @@
   }
   .replay-btn:hover:not(:disabled) {
     background: rgba(251,191,36,0.28);
-    border-color: rgba(251,191,36,0.85);
+    border-color: var(--algo-amber-85);
   }
   .replay-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .hint {
@@ -304,7 +263,7 @@
     color: var(--c-short);
     font-weight: 700;
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.35);
+    border: 1px solid var(--algo-red-35);
     padding: 0 0.3rem;
     border-radius: 2px;
     font-size: var(--fs-xs);

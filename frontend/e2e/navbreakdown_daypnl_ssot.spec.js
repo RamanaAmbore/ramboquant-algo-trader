@@ -243,7 +243,13 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
     const csvStart = source.indexOf("if (activeSlot === 'P') {", source.indexOf('_downloadCsv'));
     const csvEnd = source.indexOf("} else if (activeSlot === 'M')", csvStart);
     const csvBlock = source.slice(csvStart, csvEnd);
-    const headerOrder = [...csvBlock.matchAll(/header:\s*'([^']+)'/g)].map((m) => m[1]);
+    // Headers read the shared POPUP_LABELS SSOT (pSlotLabels.js), so the
+    // CSV, grid and caption cannot drift. Resolve each to its literal.
+    const labels = readFileSync(NAV_BREAKDOWN_PATH.replace('NavBreakdown.svelte', 'data/pSlotLabels.js'), 'utf-8');
+    const pop = labels.slice(labels.indexOf('export const POPUP_LABELS'));
+    const lit = (k) => pop.match(new RegExp(k + ":\\s*'([^']+)'"))[1];
+    const headerOrder = [...csvBlock.matchAll(/header:\s*(?:'([^']+)'|POPUP_LABELS\.(\w+))/g)]
+      .map((m) => m[1] ?? lit(m[2]));
     expect(headerOrder).toEqual(['Account', 'Day Market P&L', 'Day Model P&L', 'P&L', 'Expiry P&L']);
   });
 
@@ -256,7 +262,10 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
   test('_pByAcct computes modelDayPnl per account via the shared helpers (no raw-field re-derivation)', () => {
     const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
     expect(source).toMatch(/function _sumResolved\(values\)/);
-    expect(source).toMatch(/import \{ modelDayPnlContribution \} from '\$lib\/data\/nav\.js';/);
+    // 2026-12-14 fix: this import line also gained `resolveExpiryPnlForAccount`
+    // (the Expiry P&L fallback-marker helper) alongside modelDayPnlContribution —
+    // match the combined import rather than the exact pre-2026-12-14 single-name form.
+    expect(source).toMatch(/import \{ modelDayPnlContribution, modelDayPnlHasGap, resolveExpiryPnlForAccount \} from '\$lib\/data\/nav\.js';/);
     const pByAcctStart = source.indexOf('const _pByAcct');
     const pByAcctEnd = source.indexOf('});', pByAcctStart);
     const pByAcctBlock = source.slice(pByAcctStart, pByAcctEnd);
@@ -308,15 +317,22 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
     const csvBlock = source.slice(csvStart, csvEnd);
     expect(csvBlock, 'CSV rows must carry modelDayPnl on TOTAL').toMatch(/modelDayPnl:\s*_pTotal\.modelDayPnl/);
     expect(csvBlock, 'CSV column headers must include Day Model P&L').toMatch(
-      /header:\s*'Day Model P&L',\s*key:\s*'modelDayPnl'/
+      /header:\s*POPUP_LABELS\.model,\s*key:\s*'modelDayPnl'/
     );
   });
 
   test('the stale "no per-account breakdown available" framing is gone from the P-slot caption', () => {
     const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
     expect(source).not.toMatch(/no per-account breakdown available/);
-    expect(source).not.toMatch(/portfolioAggregates\.modelDayPnl/);
-    // The now-unused import must be gone too (would otherwise be dead code).
-    expect(source).not.toMatch(/import\s*\{\s*portfolioAggregates\s*\}/);
+    // The P-slot caption must never read the FIRM-WIDE-only
+    // portfolioAggregates.modelDayPnl scalar directly — model_day_pnl is
+    // now a per-row field, summed via modelDayPnlContribution per the
+    // tests above. This stays true even though `portfolioAggregates`
+    // IS imported again as of 2026-12 Wave 2 Fix 4/5 (for the
+    // liveHoldingsValueByAccount / liveHoldingsTotalByAccount per-account
+    // maps, a genuinely different, legitimate use — see
+    // navstrip_breakdown_cross_surface_ssot.spec.js) — that reimport does
+    // not reopen THIS specific stale-caption regression.
+    expect(source).not.toMatch(/portfolioAggregates\.modelDayPnl\b/);
   });
 });

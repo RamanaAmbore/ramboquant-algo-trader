@@ -27,6 +27,7 @@ from typing import Any
 import msgspec
 from litestar import Controller, Request, delete, get, patch, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from sqlalchemy import select, delete as sa_delete
 
 from backend.api.rbac import cap_guard
@@ -992,7 +993,7 @@ async def _res_cancel_live(
     except Exception as e:
         await audit_fn("error", f"unexpected: {e}")
         logger.exception("MCP cancel_order: underlying handler raised")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_http_error(e, context="lab")
 
     await audit_fn("ok", f"order_id={res.order_id}")
     logger.info(f"MCP cancel_order (live) OK: user={user_id} order_id={res.order_id} acct={acct}")
@@ -1038,7 +1039,7 @@ async def _res_cancel_paper(
     except Exception as e:
         await audit_fn("error", f"paper engine raised: {e}")
         logger.exception("MCP paper cancel raised")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_http_error(e, context="lab")
     if not ok:
         await audit_fn("error", f"no OPEN paper order with id={algo_order_id}")
         raise HTTPException(status_code=404,
@@ -1282,7 +1283,7 @@ async def _mcp_modify_paper(
     except Exception as e:
         await audit_fn("error", f"paper engine raised: {e}")
         logger.exception("MCP paper modify raised")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_http_error(e, context="lab")
     if not ok:
         await audit_fn("error", f"no OPEN paper order matching id={algo_order_id} or no fields changed")
         raise HTTPException(status_code=404,
@@ -1336,7 +1337,7 @@ async def _mcp_modify_live(
     except Exception as e:
         await audit_fn("error", f"unexpected: {e}")
         logger.exception("MCP modify_order: underlying handler raised")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise internal_http_error(e, context="lab")
 
     await audit_fn("ok", f"order_id={res.order_id}")
     logger.info(f"MCP modify_order (live) OK: user={user_id} order_id={res.order_id} acct={acct}")
@@ -1731,7 +1732,7 @@ class McpController(Controller):
         except Exception as e:
             await _audit("error", f"unexpected: {e}")
             logger.exception("MCP place_order: ticket pipeline raised")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="lab")
 
         await _audit(
             "ok",
@@ -1884,7 +1885,7 @@ class McpController(Controller):
         except Exception as e:
             await _audit("error", f"unexpected: {e}")
             logger.exception(f"MCP {action}_agent: status flip failed")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="lab")
 
         await _audit("ok", f"agent={slug} → {new_status}")
         logger.info(
@@ -1978,7 +1979,7 @@ class McpController(Controller):
         except Exception as e:
             await _audit("error", f"unexpected: {e}")
             logger.exception("MCP update_agent: write failed")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="lab")
 
         changed_list = ", ".join(sorted(filtered.keys()))
         await _audit("ok", f"agent={slug} fields={changed_list}")

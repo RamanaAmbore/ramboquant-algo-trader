@@ -33,7 +33,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   mergePositionRows, mergeHoldingRows, makeRowFactory, mergeUnderlyingAnchors,
-  totalsRowFor, finalizeRows, mergeDraftRows, sortDraftsLast,
+  totalsRowFor, finalizeRows, mergeDraftRows, sortDraftsLast, mergeMoverRows,
 } from '../../data/pulseUnified.js';
 import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav.js';
 import { directional } from '$lib/format.js';
@@ -260,10 +260,14 @@ describe('mergeHoldingRows — holdClose guard', () => {
     expect(result.day_pnl).toBe(600);
   });
 
-  it('holdClose = holdAvg: uses dcv (Guard 2 — lifetime vs day P&L)', () => {
+  it('holdClose = holdAvg is NOT special-cased (2026-12 Wave 2 Fix 2) — uses the real (ltp-close)×qty formula', () => {
     const byKey = {};
-    // average_price: 2500, prev_close: 2500 (same)
-    // Guard 2 fires → uses dcv, not lifetime formula
+    // average_price: 2500, prev_close: 2500 (coincidental equality) —
+    // must NOT trigger a "this is lifetime P&L, fall back to dcv"
+    // special case. The former "Guard 2" is REMOVED: `holdingDayPnl()`
+    // (nav.js), the canonical formula shared with portfolioStore's
+    // `_holdTier2` (the real NavStrip H:1 SSOT), never had this guard —
+    // pulseUnified's own copy was the divergent one.
     const holdingRow = makeHoldingRow({
       average_price: 2500,
       prev_close: 2500,
@@ -277,8 +281,8 @@ describe('mergeHoldingRows — holdClose guard', () => {
 
     const result = byKey['TCS__hold'];
     expect(result).toBeDefined();
-    // holdClose = 2500 = holdAvg → Guard 2 fires → uses dcv = 450
-    expect(result.day_pnl).toBe(450);
+    // (2700 - 2500) * 100 = 20000 — the formula fires despite close===avg.
+    expect(result.day_pnl).toBe(20000);
   });
 
   it('quantity = 0 (closed holding): day_pnl still uses proper formula', () => {
@@ -548,6 +552,26 @@ describe('mergePositionRows — ctx.nonLiveMode suppresses the live-tick overlay
 
     const result = byKey['NIFTY25AUG24000CE::__pos'];
     expect(result.pnl).toBe((999 - 120) * 50 + 0);
+  });
+
+  it('live lifetime P&L keeps the broker-booked closed-lot P&L (Kite folds it into pnl, realised=0)', () => {
+    const byKey = {};
+    // Short 300 @ avg 4658.125, broker last_price 2590: open-lot model gives
+    // (2590-4658.125)*-300 = 620,437.5, but broker pnl is 819,700 (extra
+    // 199,262.5 booked from a same-day closed lot).
+    const row = makeOvernightPositionRow({ pnl: 819700, average_price: 4658.125, quantity: -300, last_price: 2590, realised: 0 });
+    const ctx = makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 2590 } }, null);
+
+    mergePositionRows(byKey, [row], true, {}, ctx);
+
+    const result = byKey['NIFTY25AUG24000CE::__pos'];
+    // live == last_price → exactly the broker pnl (matches the NavStrip P pill).
+    expect(result.pnl).toBeCloseTo(819700, 3);
+
+    const byKey2 = {};
+    mergePositionRows(byKey2, [row], true, {}, makeNonLiveCtx({ NIFTY25AUG24000CE: { ltp: 2580 } }, null));
+    // live moved −10 on a short 300 → +3000 on top of the broker pnl.
+    expect(byKey2['NIFTY25AUG24000CE::__pos'].pnl).toBeCloseTo(822700, 3);
   });
 
   it('no nonLiveMode key at all in ctx (defensive default) — behaves exactly like null', () => {
@@ -1148,7 +1172,7 @@ describe("D4/D5 — tonight's two distinct backend data states both render non-b
 // ============================================================================
 // D4 (2026-10-20, operator-requested follow-up) — the literal real-world
 // shape from tonight's investigation: the SAME option symbol held in two
-// different accounts. Per CLAUDE.md's "Positions grid is per-account"
+// different accounts. Per docs/reference/frontend-ui.md's "Positions grid is per-account"
 // invariant (2026-10 Part A), this must produce two SEPARATE rows, each
 // independently accumulating its own prev_close/qty — never merged or
 // cross-contaminated.
@@ -1405,5 +1429,127 @@ describe('sortDraftsLast', () => {
   it('handles an empty or null input without throwing', () => {
     expect(sortDraftsLast([])).toEqual([]);
     expect(sortDraftsLast(/** @type {any} */ (null))).toEqual([]);
+  });
+});
+
+// ============================================================================
+// mergeMoverRows — 2026-12-14 fix: a bare-root MCX mover row (tradingsymbol
+// = "CRUDEOIL") must resolve its display fields (ltp/change_pct/change)
+// against the SAME contract key (m.quote_symbol = "CRUDEOIL25AUGFUT") that
+// the LTP cell's own mkResolveCellLtp/_ltpCellClass (pulseColumns.js) and
+// the sparkline tail (MarketPulse.svelte:sparkRenderer) already prefer for
+// SSE live ticks. Before the fix, `snapOf` here was called with the bare
+// root only, so a live SSE tick landing on the contract key (via
+// quote_symbol) never reached this row's ltp/change_pct/change — those
+// stayed pinned to the ~30s raw mover-poll fields even while the LTP cell
+// itself (reading the live snap directly) showed a genuinely live price —
+// a visible value/label mismatch of the exact class this audit targets.
+//
+// Five quality dimensions:
+//  1. SSOT   — ltp/change_pct/change all resolve from the SAME snap entry
+//              (quote_symbol-keyed when present) the LTP cell itself reads;
+//              day_change_pct/change prefer the symbolStore-recomputed
+//              value over the raw backend field, matching the single
+//              arbitrated source invariant (symbolStoreArbitration.js).
+//  2. Perf   — pure unit test, no DOM / network.
+//  3. Stale  — pins the quote_symbol-first lookup so a future edit can't
+//              silently regress to the bare-root-only lookup.
+//  4. Reuse  — uses the exported mergeMoverRows directly, no copied logic.
+//  5. UX     — a mover row's LTP cell and its Chg%/sparkline tail can no
+//              longer visibly disagree for a bare-root MCX commodity.
+// ============================================================================
+
+describe('mergeMoverRows — MCX bare-root mover resolves via quote_symbol snap (2026-12-14 fix)', () => {
+  /** @param {Record<string, any>} snapMap */
+  function moverCtx(snapMap = {}) {
+    return { snapOf: (/** @type {string} */ sym) => snapMap[sym] ?? null };
+  }
+
+  it('prefers the quote_symbol-keyed snap (live contract) over the bare-root-keyed snap (stale poll) for ltp/close/change_pct', () => {
+    const byKey = {};
+    const mover = {
+      tradingsymbol: 'CRUDEOIL', exchange: 'MCX', quote_symbol: 'CRUDEOIL25AUGFUT',
+      last_price: 6000, previous_close: 5950, change_pct: 0.84, sticky: false,
+    };
+    // Bare-root snap: stale, only the mover poll itself ever refreshes it.
+    // quote_symbol snap: live, fed by a genuine SSE tick.
+    const snapMap = {
+      'CRUDEOIL':         { ltp: 6000, close: 5950, day_change: 50,  day_change_pct: 0.84 },
+      'CRUDEOIL25AUGFUT': { ltp: 6120, close: 5950, day_change: 170, day_change_pct: 2.86 },
+    };
+    mergeMoverRows(byKey, [mover], true, false, false, false, moverCtx(snapMap));
+    const row = byKey['CRUDEOIL__mov'];
+    expect(row).toBeDefined();
+    // Resolved against the LIVE quote_symbol snap, not the stale bare-root one.
+    expect(row.ltp).toBe(6120);
+    expect(row.change_pct).toBeCloseTo(2.86, 5);
+    expect(row.change).toBeCloseTo(170, 5);
+    expect(row.close).toBe(5950);
+  });
+
+  it('falls back to the bare-root snap when no quote_symbol is present (plain equity mover)', () => {
+    const byKey = {};
+    const mover = {
+      tradingsymbol: 'RELIANCE', exchange: 'NSE',
+      last_price: 2500, previous_close: 2480, change_pct: 0.5, sticky: false,
+    };
+    const snapMap = {
+      'RELIANCE': { ltp: 2505, close: 2480, day_change: 25, day_change_pct: 1.008 },
+    };
+    mergeMoverRows(byKey, [mover], true, false, false, false, moverCtx(snapMap));
+    const row = byKey['RELIANCE__mov'];
+    expect(row.ltp).toBe(2505);
+    expect(row.change_pct).toBeCloseTo(1.008, 5);
+    expect(row.change).toBeCloseTo(25, 5);
+  });
+
+  it('falls back to the raw backend fields when no symbolStore snap exists at all (cold start)', () => {
+    const byKey = {};
+    const mover = {
+      tradingsymbol: 'NIFTY BANK', exchange: 'NSE',
+      last_price: 51000, previous_close: 50800, change_pct: 0.39, sticky: false,
+    };
+    mergeMoverRows(byKey, [mover], true, false, false, false, moverCtx({}));
+    const row = byKey['NIFTY BANK__mov'];
+    expect(row.ltp).toBe(51000);
+    expect(row.change_pct).toBeCloseTo(0.39, 5);
+    // No snap.day_change available — falls back to the local ltp-minus-close
+    // recompute using the raw previous_close.
+    expect(row.change).toBeCloseTo(200, 5);
+  });
+
+  it('quote_symbol-keyed snap with no day_change falls back to the local recompute, not a crash', () => {
+    const byKey = {};
+    const mover = {
+      tradingsymbol: 'CRUDEOIL', exchange: 'MCX', quote_symbol: 'CRUDEOIL25AUGFUT',
+      last_price: 6000, previous_close: 5950, change_pct: 0.84, sticky: false,
+    };
+    // quote_symbol snap has ltp but no close/day_change (e.g. a live tick
+    // arrived before any close was ever established for this contract).
+    const snapMap = { 'CRUDEOIL25AUGFUT': { ltp: 6120 } };
+    mergeMoverRows(byKey, [mover], true, false, false, false, moverCtx(snapMap));
+    const row = byKey['CRUDEOIL__mov'];
+    expect(row.ltp).toBe(6120);
+    // No snap.day_change_pct/day_change — falls back to the raw backend
+    // change_pct and a local recompute off previous_close.
+    expect(row.change_pct).toBeCloseTo(0.84, 5);
+    expect(row.change).toBeCloseTo(6120 - 5950, 5);
+  });
+
+  it('badges an existing (e.g. watchlist) row for the same symbol with the SAME resolved change_pct the movers row itself gets', () => {
+    const byKey = {};
+    const get = makeRowFactory(byKey);
+    const existing = get('CRUDEOIL', 'watchlist');
+    existing.tradingsymbol = 'CRUDEOIL';
+    const mover = {
+      tradingsymbol: 'CRUDEOIL', exchange: 'MCX', quote_symbol: 'CRUDEOIL25AUGFUT',
+      last_price: 6000, previous_close: 5950, change_pct: 0.84, sticky: false,
+    };
+    const snapMap = {
+      'CRUDEOIL25AUGFUT': { ltp: 6120, close: 5950, day_change: 170, day_change_pct: 2.86 },
+    };
+    mergeMoverRows(byKey, [mover], true, false, false, true, moverCtx(snapMap));
+    expect(existing._mover_change_pct).toBeCloseTo(2.86, 5);
+    expect(byKey['CRUDEOIL__mov']._mover_change_pct).toBeCloseTo(2.86, 5);
   });
 });

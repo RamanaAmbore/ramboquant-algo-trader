@@ -17,32 +17,14 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, defaultStrategy, optionRow } from './fixtures/derivMock.js';
+import { chainInstrumentItems, fixtureOption } from './fixtures/chainInstruments.js';
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
+// Auth: cached globalSetup token via the shared fixture (no per-test login
+// round-trip, which the dev backend rate-limits).
 async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post('/api/auth/login', {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-      if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login returned ${resp.status()}`);
-    }
-    if (!tok) { test.skip(true, 'rate-limited'); return; }
-    _cachedToken = tok;
-  }
-  await page.context().addInitScript((token) => {
-    sessionStorage.setItem('ramboq_token', token);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+  await loginAsAdmin(page);
 }
 
 async function pickFirstAccount(page) {
@@ -83,11 +65,46 @@ async function openChainFromRow(page) {
   throw new Error('openChainFromRow: no candidate row exposes an enabled Chain tab');
 }
 
+
+/**
+ * Deterministic /admin/derivatives book (the original spec depended on live
+ * dev positions, two live broker accounts and live chain quotes — flaky and
+ * mobile-timing sensitive). One held NIFTY CE leg, two broker accounts, a
+ * small instrument master and a mocked chain-quotes ladder.
+ */
+async function mockDerivativesBook(page) {
+  const held = fixtureOption('NIFTY', 0, 24000, 'CE');
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, {
+    rows: [optionRow({ symbol: held.s, account: 'ZG0790', qty: 50, avgCost: 150, ltp: 170 })],
+    items: chainInstrumentItems(),
+    strategy: defaultStrategy(held.s, 24000),
+  });
+  const json = (body) => (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/api/accounts**', json({ accounts: [
+    { account_id: 'ZG0790', broker_id: 'zerodha_kite', country: 'IN' },
+    { account_id: 'ZJ6294', broker_id: 'zerodha_kite', country: 'IN' },
+  ] }));
+  await page.route('**/api/options/chain-quotes**', json({
+    underlying: 'NIFTY', expiry: held.x, exchange: 'NFO',
+    rows: Array.from({ length: 161 }, (_, i) => 20000 + i * 50).map((k) => ({
+      k: String(k),
+      ce_sym: `NIFTY-MOCK${k}CE`, ce_ls: 75, ce_bid: 120.5, ce_ask: 121, ce_depth_available: true,
+      pe_sym: `NIFTY-MOCK${k}PE`, pe_ls: 75, pe_bid: 85, pe_ask: 85.5, pe_depth_available: true,
+    })),
+  }));
+}
+
 test.describe('Shell basket pills', () => {
+
+test.beforeEach(async ({ page }) => {
+  await mockDerivativesBook(page);
+});
 
 test('basket pills render in the shell bottom bar', async ({ page }) => {
   await authOnce(page);
-  await page.goto('/admin/derivatives');
+  await page.goto('/admin/derivatives?u=NIFTY');
   await page.waitForLoadState('domcontentloaded');
   // Wait until the account list has actually loaded (placeholder text
   // flips away from "No accounts loaded"). Without this, the test
@@ -105,7 +122,6 @@ test('basket pills render in the shell bottom bar', async ({ page }) => {
   // "+" button inside a strike row OR on the futures pill — either
   // is a valid add-to-basket affordance. The chain-tab markup uses
   // `.chain-strike-add` (button) or `.chain-fut-add`.
-  await page.waitForTimeout(1500);  // let chain quotes settle
   const addButton = page.locator('.oct-root button')
     .filter({ hasText: /^\+$/ })
     .first();
@@ -128,7 +144,7 @@ test('basket pills render in the shell bottom bar', async ({ page }) => {
 
 test('command line + chain legs both surface as pills', async ({ page }) => {
   await authOnce(page);
-  await page.goto('/admin/derivatives');
+  await page.goto('/admin/derivatives?u=NIFTY');
   await page.waitForLoadState('domcontentloaded');
   // Wait until the account list has actually loaded (placeholder text
   // flips away from "No accounts loaded"). Without this, the test
@@ -140,7 +156,6 @@ test('command line + chain legs both surface as pills', async ({ page }) => {
   await pickFirstAccount(page);
 
   await openChainFromRow(page);
-  await page.waitForTimeout(1500);
 
   // 1. Add from chain via first "+" button.
   const chainAdd = page.locator('.oct-root button')
@@ -190,7 +205,7 @@ test('command line + chain legs both surface as pills', async ({ page }) => {
  */
 test('switching the shared account mid-build tags each leg with its own account (Issue 1)', async ({ page }) => {
   await authOnce(page);
-  await page.goto('/admin/derivatives');
+  await page.goto('/admin/derivatives?u=NIFTY');
   await page.waitForLoadState('domcontentloaded');
   await expect(page.locator('button#opt-acct')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('button#opt-acct')).not.toContainText(
@@ -198,7 +213,6 @@ test('switching the shared account mid-build tags each leg with its own account 
   await pickFirstAccount(page);
 
   await openChainFromRow(page);
-  await page.waitForTimeout(1500);  // let chain quotes settle
 
   // Shared account picker inside the modal — drives `_sharedAccount` in
   // SymbolPanel.svelte, which feeds the `account` prop into both the

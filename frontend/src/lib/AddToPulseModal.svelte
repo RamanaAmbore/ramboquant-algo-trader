@@ -3,6 +3,9 @@
   import Select from '$lib/Select.svelte';
   import ModalShell from '$lib/ModalShell.svelte';
   import SymbolSearchInput from '$lib/SymbolSearchInput.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { exchangesForCountry, COUNTRY_ALL } from '$lib/data/countryMath.js';
   import { getInstrument } from '$lib/data/instruments.js';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
 
@@ -47,7 +50,7 @@
     // stacking (e.g. "var(--z-modal-nested)" when opened from inside a
     // full-screen card). Default matches ModalShell's own default so
     // every other caller is unaffected.
-    zIndex = /** @type {number | string} */ (200),
+    zIndex = /** @type {number | string} */ ('var(--z-overlay)'),
   } = $props();
 
   /** @type {HTMLDivElement | null} */
@@ -313,8 +316,10 @@
                 ariaLabel="Symbol search — stocks, futures, options"
                 pins={_NSE_INDEX_PINS}
                 resolvePin={(label) => label}
+                exchangeFilter={countryScope.selected === COUNTRY_ALL ? 'ALL' : exchangesForCountry(countryScope.selected)}
                 onPick={_handleSymbolPick} />
             </div>
+            <div class="w-[3.6rem]"><CountrySelect /></div>
             <div class="w-16">
               <Select ariaLabel="Type" bind:value={typeInput}
                 options={[

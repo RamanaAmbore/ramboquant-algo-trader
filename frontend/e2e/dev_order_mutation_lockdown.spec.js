@@ -4,7 +4,7 @@
  * Sprint 2 — Dev cannot modify/cancel/kill a live broker order.
  *
  * Dev and prod share the SAME real broker session via conn_service
- * (CLAUDE.md's broker-isolation note). Before this fix, an admin on
+ * (docs/reference/orders-chase.md's broker-isolation note). Before this fix, an admin on
  * dev.ramboq.com holding a real broker order id could modify, cancel,
  * or kill a genuinely live order on prod's real account — `orders.py`'s
  * `modify_order`/`cancel_order`/`cancel_all_orders` and `kill_chase`'s

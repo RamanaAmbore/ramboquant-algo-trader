@@ -1,0 +1,4 @@
+#!/bin/sh
+# Installed as core.hooksPath inside hygiene worktrees: unattended claude sessions must never push.
+echo "hygiene sandbox: git push is blocked (HYGIENE_NO_PUSH=1)" >&2
+exit 1

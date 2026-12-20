@@ -41,10 +41,18 @@ test('SSOT: MarketPulse positionsSummaryData reads day_pnl from positionsDayPnlS
   const blockEnd = src.indexOf('\n  });', blockStart) + 6;
   const blockBody = src.slice(blockStart, blockEnd);
 
-  // Must read from positionsDayPnlStore.byAccount with uppercase key
+  // Must read from positionsDayPnlStore.byAccount with an uppercased
+  // account key. 2026-12 Wave 2 Fix 6 extracted `const acctKey =
+  // String(r.account).toUpperCase();` as a shared local (reused for the
+  // day_prev_val lookup below too), so the literal inline expression no
+  // longer appears verbatim — check the extraction + both lookup sites.
   expect(
-    blockBody.includes('positionsDayPnlStore.byAccount[String(r.account).toUpperCase()]'),
-    'positionsSummaryData must source day_pnl from positionsDayPnlStore.byAccount[...toUpperCase()]'
+    blockBody.includes("const acctKey = String(r.account).toUpperCase();"),
+    'positionsSummaryData must extract an uppercased acctKey local'
+  ).toBe(true);
+  expect(
+    blockBody.includes('positionsDayPnlStore.byAccount[acctKey]'),
+    'positionsSummaryData must source day_pnl from positionsDayPnlStore.byAccount[acctKey]'
   ).toBe(true);
 
   // Must use dayChangePct to recompute percentage
@@ -52,6 +60,22 @@ test('SSOT: MarketPulse positionsSummaryData reads day_pnl from positionsDayPnlS
     blockBody.includes('dayChangePct(day_pnl, day_prev_val)'),
     'day_change_percentage must be computed via dayChangePct(day_pnl, day_prev_val)'
   ).toBe(true);
+
+  // 2026-12 Wave 2 Fix 6: day_prev_val is now sourced from
+  // portfolioAggregates.prevMvByAccount (portfolioStore.svelte.js's own
+  // positionPrevMv() formula) — the SAME denominator-defining store the
+  // day_pnl numerator above already comes from — not the backend's own
+  // `r.day_prev_val` pass-through, which could disagree with the
+  // store's own prev_mv convention on an edge case (e.g. a brand-new
+  // intraday position).
+  expect(
+    blockBody.includes('portfolioAggregates.prevMvByAccount?.[acctKey]'),
+    'positionsSummaryData must source day_prev_val from portfolioAggregates.prevMvByAccount[acctKey]'
+  ).toBe(true);
+  expect(
+    blockBody.includes('Number(r.day_prev_val)'),
+    'positionsSummaryData must NOT read day_prev_val from the backend r.day_prev_val pass-through any more'
+  ).toBe(false);
 
   // Must NOT use backend day_change_val directly for day_pnl
   const hasBkndDayVal = blockBody.includes('r.day_change_val');

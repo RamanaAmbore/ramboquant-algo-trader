@@ -83,6 +83,57 @@ class TestIsSegmentPendingOpen:
         with p1, p2:
             assert is_segment_pending_open("NFO", now) is True
 
+    @pytest.mark.parametrize("exchange", ["BFO", "BCD"])
+    def test_bfo_bcd_match_equity_segment_2026_12_14_fix(self, exchange):
+        """2026-12-14 fix: `market_segments.equity.exchanges` was missing
+        BFO/BCD (confirmed stale relative to `backend.shared.exchanges`),
+        so these used to silently fall through the post-loop fail-open
+        `return False` — never pinned, regardless of real time. They must
+        now match the equity segment exactly like NSE/NFO do."""
+        from backend.api.helpers.snapshot_gate import is_segment_pending_open
+        now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
+        p1, p2 = _patch_calendar()
+        with p1, p2:
+            assert is_segment_pending_open(exchange, now) is True
+            now_open = datetime(2026, 10, 19, 9, 15, tzinfo=IST)
+        with _patch_calendar()[0], _patch_calendar()[1]:
+            assert is_segment_pending_open(exchange, now_open) is False
+
+    def test_nco_matches_commodity_segment_2026_12_14_fix(self):
+        """2026-12-14 fix: `market_segments.commodity.exchanges` was
+        missing NCO — every other NCO/MCX call site in the app treats
+        NCO identically to MCX, but this pending-open pin did not."""
+        from backend.api.helpers.snapshot_gate import is_segment_pending_open
+        now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
+        p1, p2 = _patch_calendar()
+        with p1, p2:
+            assert is_segment_pending_open("NCO", now) is True
+        now_open = datetime(2026, 10, 19, 9, 0, tzinfo=IST)
+        with _patch_calendar()[0], _patch_calendar()[1]:
+            assert is_segment_pending_open("NCO", now_open) is False
+
+    def test_unknown_exchange_warns_once_never_error(self):
+        """2026-12-14 fix: an exchange matching no configured segment at
+        all used to fail open (`return False`) with no log signal — a
+        typo or a newly-registered exchange the YAML hasn't caught up to
+        yet was indistinguishable from a deliberately-excluded one.
+        Must now log one WARNING (never ERROR — this must never reach
+        the ERROR_AGENT catch-all), deduped per exchange per process."""
+        import backend.api.helpers.snapshot_gate as sg
+
+        sg._clear_unmatched_segment_exchange_warnings()
+        now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
+        p1, p2 = _patch_calendar()
+        with p1, p2, patch.object(sg, "logger") as mock_logger:
+            assert sg.is_segment_pending_open("ZZZ_NOT_REAL", now) is False
+            assert mock_logger.warning.call_count == 1
+            assert mock_logger.error.call_count == 0
+            # Second call for the SAME exchange within the same process
+            # must not log again.
+            assert sg.is_segment_pending_open("ZZZ_NOT_REAL", now) is False
+            assert mock_logger.warning.call_count == 1
+        sg._clear_unmatched_segment_exchange_warnings()
+
     def test_well_into_session_not_pending(self):
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 11, 0, tzinfo=IST)
@@ -417,7 +468,7 @@ class TestIsSegmentPendingOpenAfterClose:
     def test_mcx_not_pending_right_after_winter_close(self):
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         # Friday 2026-11-27, winter DST window — real MCX close is 23:55,
-        # not the summer-DST 23:30 (see CLAUDE.md "MCX DST-aware non-agri
+        # not the summer-DST 23:30 (see docs/reference/market-hours-calendar.md "MCX DST-aware non-agri
         # close time"). 23:56 is the operator's own reported screenshot
         # time, 1 minute after close.
         now = datetime(2026, 11, 27, 23, 56, tzinfo=IST)

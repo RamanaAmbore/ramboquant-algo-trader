@@ -28,6 +28,10 @@
 
 import { browser } from '$app/environment';
 import { mcxNonAgriCloseMinuteOfDay } from './data/mcxCloseTime.js';
+import { segmentForExchange } from './data/exchangeSegment.js';
+import exchangeRegistry from '$lib/generated/exchanges.json';
+
+const _CURRENCY_HOURS = new Set(exchangeRegistry.currency_hours_exchanges || ['CDS', 'BCD']);
 
 // Minute-of-day boundaries (IST).
 const NSE_OPEN_MIN  = 9 * 60 + 15;   // 09:15
@@ -56,8 +60,76 @@ const _WD_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 // Last server-side market status (holiday-aware). Null until the first
 // poll completes. Once set, isNseOpen/isMcxOpen prefer this over the
 // time-of-day calculation.
-/** @type {{ nse_open: boolean, mcx_open: boolean, any_open: boolean, is_holiday: boolean, _at: number } | null} */
+/** @type {{ nse_open: boolean, mcx_open: boolean, any_open: boolean, is_holiday: boolean, cds_open?: boolean, _at: number } | null} */
 let _serverStatus = null;
+
+// Freshness policy (2026-12-16 audit 2C). The backend caches status ~60s and
+// the poller runs every 5 min, so a status older than REFETCH_MS is re-fetched
+// by the shared 30s tick, and one older than FALLBACK_MS (poll failing) is
+// ignored in favour of the IST clock rather than trusted forever.
+export const MARKET_STATUS_REFETCH_MS = 2 * 60 * 1000;
+export const MARKET_STATUS_FALLBACK_MS = 6 * 60 * 1000;
+const _MIN_REFETCH_GAP_MS = 20 * 1000;
+let _lastFetchAttempt = 0;
+let _fetchInFlight = false;
+
+/** The cached status only while it is fresh enough to trust; else null. */
+function _liveStatus() {
+  if (!_serverStatus) return null;
+  return (Date.now() - _serverStatus._at) <= MARKET_STATUS_FALLBACK_MS ? _serverStatus : null;
+}
+
+/** Age of the cached server status in ms (Infinity when none landed yet). */
+export function marketStatusAgeMs() {
+  return _serverStatus ? Date.now() - _serverStatus._at : Infinity;
+}
+
+/** Test hook: forget the cached status + fetch throttles. */
+export function _resetMarketStatusForTests() {
+  _serverStatus = null; _lastFetchAttempt = 0; _fetchInFlight = false;
+}
+
+const _IST_OFFSET_MS = 330 * 60 * 1000;
+
+/**
+ * True when a session boundary (09:00 MCX open, 09:15 NSE open, 15:30 NSE
+ * close, 17:00 CDS close, MCX DST-aware close) fell between `sinceMs` and
+ * `nowMs` on a weekday — the cached status predates it and may be wrong.
+ */
+export function sessionBoundaryCrossedSince(sinceMs, nowMs = Date.now()) {
+  if (!(sinceMs > 0) || nowMs <= sinceMs) return false;
+  const dayMs = 86400000;
+  for (let d = Math.floor((sinceMs + _IST_OFFSET_MS) / dayMs); d <= Math.floor((nowMs + _IST_OFFSET_MS) / dayMs); d++) {
+    const midnight = d * dayMs - _IST_OFFSET_MS;
+    const parts = _istNow(new Date(midnight + 12 * 3600000));
+    if (parts.weekday === 0 || parts.weekday === 6) continue;
+    const mins = [MCX_OPEN_MIN, NSE_OPEN_MIN, NSE_CLOSE_MIN, 17 * 60, _mcxCloseMinFor(parts) + 1];
+    for (const m of mins) {
+      const t = midnight + m * 60000;
+      if (t > sinceMs && t <= nowMs) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Re-fetch /api/market/status when the cached copy is older than 2 min or a
+ * session boundary was crossed since it landed. Throttled (20s) and
+ * single-flight so a failing backend is not hammered by the 30s tick.
+ * @returns {Promise<boolean>} whether a fetch was started
+ */
+export async function refreshMarketStatusIfStale(nowMs = Date.now()) {
+  if (_fetchInFlight || nowMs - _lastFetchAttempt < _MIN_REFETCH_GAP_MS) return false;
+  const at = _serverStatus ? _serverStatus._at : 0;
+  const stale = !_serverStatus
+    || nowMs - at > MARKET_STATUS_REFETCH_MS
+    || sessionBoundaryCrossedSince(at, nowMs);
+  if (!stale) return false;
+  _lastFetchAttempt = nowMs;
+  _fetchInFlight = true;
+  try { await fetchMarketStatus(); } finally { _fetchInFlight = false; }
+  return true;
+}
 
 /**
  * Resolve current IST weekday + minute-of-day + calendar-date parts
@@ -127,7 +199,7 @@ export function onMarketStatusChange(cb) {
 
 /** Any market segment open. Holiday-aware when the server poll has landed. */
 export function isMarketOpen(/** @type {Date} */ now = new Date()) {
-  if (_serverStatus) return _serverStatus.any_open;
+  { const st = _liveStatus(); if (st) return st.any_open; }
   const parts = _istNow(now);
   const { weekday, minute } = parts;
   if (weekday === 0 || weekday === 6) return false;
@@ -138,7 +210,7 @@ export function isMarketOpen(/** @type {Date} */ now = new Date()) {
 
 /** NSE equity window. Holiday-aware when the server poll has landed. */
 export function isNseOpen(/** @type {Date} */ now = new Date()) {
-  if (_serverStatus) return _serverStatus.nse_open;
+  { const st = _liveStatus(); if (st) return st.nse_open; }
   const { weekday, minute } = _istNow(now);
   if (weekday === 0 || weekday === 6) return false;
   return minute >= NSE_OPEN_MIN && minute <= NSE_CLOSE_MIN;
@@ -148,7 +220,7 @@ export function isNseOpen(/** @type {Date} */ now = new Date()) {
  *  Close time is DST-aware (23:30 in-DST, 23:55 winter) — see
  *  `_mcxCloseMinFor()` / `./data/mcxCloseTime.js`. */
 export function isMcxOpen(/** @type {Date} */ now = new Date()) {
-  if (_serverStatus) return _serverStatus.mcx_open;
+  { const st = _liveStatus(); if (st) return st.mcx_open; }
   const parts = _istNow(now);
   const { weekday, minute } = parts;
   if (weekday === 0 || weekday === 6) return false;
@@ -159,7 +231,8 @@ export function isMcxOpen(/** @type {Date} */ now = new Date()) {
  *  the first poll lands (so callers fall back to "not flagged" rather than
  *  blocking on the network). */
 export function isMarketHoliday() {
-  return !!(_serverStatus && _serverStatus.is_holiday);
+  const st = _liveStatus();
+  return !!(st && st.is_holiday);
 }
 
 // ── Book-poller snapshot grace windows ──────────────────────────────────
@@ -246,28 +319,50 @@ export function isBookSnapshotGraceWindow(/** @type {Date} */ now = new Date()) 
 }
 
 /**
- * Per-exchange open/closed resolution — Chain-tab counterpart to
- * OrderTicket.svelte's own `_mktOpenForExchange()`. Deliberately a
- * SEPARATE, duplicated function rather than OrderTicket delegating to
- * this one (or vice versa): `e2e/order_ticket_market_badge_and_error_toast.spec.js`
- * asserts against the exact literal source text of OrderTicket's own
- * `_mktOpenForExchange` (its branches, its imports) — refactoring that
- * function to call out to this module would change the source text the
- * spec regex-matches against for no behavioural benefit. Keep the two
- * mapping tables in sync by hand if the backend's
- * `_EXCHANGE_TO_SEGMENT` table (agent_engine.py) ever changes.
+ * NSE/BSE currency derivatives (CDS/BCD) trade 09:00-17:00. The backend sends
+ * `cds_open` on /api/market/status; use it when present. With no fresh status
+ * fall back to the IST clock window. A fresh status WITHOUT the field (older
+ * backend) returns null so the caller keeps the equity-window behaviour.
+ * @param {string} exch
+ * @returns {boolean | null}
+ */
+function _currencyHoursOpen(exch) {
+  if (!_CURRENCY_HOURS.has(exch)) return null;
+  const st = _liveStatus();
+  if (st) return typeof st.cds_open === 'boolean' ? st.cds_open : null;
+  const { weekday, minute } = _istNow(new Date());
+  return weekday !== 0 && weekday !== 6 && minute >= MCX_OPEN_MIN && minute <= 17 * 60;
+}
+
+/**
+ * Per-exchange open/closed resolution — Chain-tab counterpart to, and
+ * (2026-12-14) the sole implementation behind, OrderTicket.svelte's own
+ * `_mktOpenForExchange()`, which now delegates here rather than carrying
+ * its own duplicate branch chain. Classification itself (which segment a
+ * code belongs to) is read from the generated exchange registry via
+ * `segmentForExchange()` (`./data/exchangeSegment.js`) — the single
+ * source of truth both this function and OrderTicket used to hand-copy
+ * independently. This function only owns the open/closed TRANSLATION
+ * (commodity segment → isMcxOpen(), equity segment → isNseOpen(),
+ * unknown → false), since that part is specific to "is this exchange's
+ * market open right now", not to exchange classification in general.
  *
- * Mapping: MCX/NCO → isMcxOpen() (commodity segment); NFO/NSE/BSE/BFO/
- * CDS/BCD → isNseOpen() (equity segment); any other/unrecognized
- * exchange code → false (fail-closed, matching the backend's
- * "unknown segment → never wrongly allow" convention).
+ * Mapping (via the registry): MCX/NCO → isMcxOpen() (commodity segment);
+ * NFO/NSE/BSE/BFO/CDS/BCD → isNseOpen() (equity segment); any other/
+ * unrecognized exchange code → false (fail-closed, matching the
+ * backend's "unknown segment → never wrongly allow" convention — a code
+ * absent from the registry resolves to `null` from `segmentForExchange()`
+ * and is never treated as equity by default).
  *
  * @param {string} exch — already-uppercased exchange code
  * @returns {boolean}
  */
 export function segmentOpenForExchange(exch) {
-  if (exch === 'MCX' || exch === 'NCO') return isMcxOpen();
-  if (exch === 'NFO' || exch === 'NSE' || exch === 'BSE' || exch === 'BFO' || exch === 'CDS' || exch === 'BCD') return isNseOpen();
+  const segment = segmentForExchange(exch);
+  if (segment === 'commodity') return isMcxOpen();
+  const cur = _currencyHoursOpen(exch);
+  if (cur !== null) return cur;
+  if (segment === 'equity') return isNseOpen();
   return false;
 }
 
@@ -286,6 +381,7 @@ export function segmentOpenForExchange(exch) {
  * @property {(handle: any) => void} [clearIntervalFn]
  * @property {number} [intervalMs]
  * @property {(cb: () => void) => () => void} [onStatusChange]
+ * @property {() => any} [refreshIfStale]  re-fetch hook; defaults to refreshMarketStatusIfStale
  */
 
 /**
@@ -318,6 +414,7 @@ export function createMarketOpenPoll(deps = {}) {
   const _clearInterval = deps.clearIntervalFn ?? clearInterval;
   const intervalMs = deps.intervalMs ?? 30_000;
   const _onStatusChange = deps.onStatusChange ?? onMarketStatusChange;
+  const _refreshIfStale = deps.refreshIfStale ?? (() => refreshMarketStatusIfStale());
 
   function read() {
     return { nseOpen: isNseOpen(), mcxOpen: isMcxOpen() };
@@ -334,7 +431,12 @@ export function createMarketOpenPoll(deps = {}) {
    */
   function start(onChange) {
     onChange(read());
-    const id = _setInterval(() => onChange(read()), intervalMs);
+    const id = _setInterval(() => {
+      // Stale-status re-fetch (audit 2C); a landed fetch re-notifies via
+      // onStatusChange. Never let a refresh failure break the tick.
+      try { Promise.resolve(_refreshIfStale()).catch(() => {}); } catch { /* ignore */ }
+      onChange(read());
+    }, intervalMs);
     const unsubStatus = _onStatusChange(() => onChange(read()));
     return () => {
       _clearInterval(id);

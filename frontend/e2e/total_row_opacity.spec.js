@@ -114,18 +114,17 @@ test.describe('TOTAL row opacity — no scroll bleed', () => {
   test('canonical files contain the opaque layered background pattern', () => {
     // Positive assertion: each canonical TOTAL-row file must contain the
     // linear-gradient(rgba(251,191,36,0.22), rgba(251,191,36,0.22)), #1d2a44 pattern.
-    const canonicalFiles = [
-      resolve(SRC_ROOT, 'app.css'),
-      resolve(SRC_ROOT, 'lib/MarketPulse.svelte'),
-      resolve(SRC_ROOT, 'lib/NavBreakdown.svelte'),
-      resolve(SRC_ROOT, 'routes/(algo)/admin/derivatives/+page.svelte'),
-    ];
-    for (const filePath of canonicalFiles) {
-      const src = readFileSync(filePath, 'utf8');
-      expect(
-        src,
-        `Expected opaque layered gradient pattern in ${filePath}`
-      ).toContain('linear-gradient(rgba(251,191,36,0.22), rgba(251,191,36,0.22))');
+    // Literal pattern: the shared .totals-row rule (app.css) and MarketPulse.
+    for (const f of ['app.css', 'lib/MarketPulse.svelte']) {
+      const src = readFileSync(resolve(SRC_ROOT, f), 'utf8');
+      expect(src, `Expected opaque layered gradient pattern in ${f}`)
+        .toMatch(/linear-gradient\((?:rgba\(251,191,36,0\.22\)|var\(--algo-amber-bg-strong\)), (?:rgba\(251,191,36,0\.22\)|var\(--algo-amber-bg-strong\))\)/);
     }
+    // Derivatives: same layered pattern, via the --algo-amber-22 token.
+    const deriv = readFileSync(resolve(SRC_ROOT, 'routes/(algo)/admin/derivatives/+page.svelte'), 'utf8');
+    expect(deriv).toContain('linear-gradient(var(--algo-amber-22), var(--algo-amber-22))');
+    // NavBreakdown: reuses the shared .totals-row class (no private copy).
+    const nb = readFileSync(resolve(SRC_ROOT, 'lib/NavBreakdown.svelte'), 'utf8');
+    expect(nb).toContain("'totals-row'");
   });
 });

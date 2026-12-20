@@ -1132,16 +1132,20 @@ class TestBuildLedgerSyncRow:
 class TestIngestLedgerRowsSqlShape:
     @pytest.mark.asyncio
     async def test_always_deletes_the_chunk_range_even_with_zero_rows(self):
-        """Confirms the REPLACE half of the contract runs even when the
-        fresh pull is empty — a genuinely no-activity month must clear
-        any stale rows a prior (buggy or since-corrected) pull left
-        behind, not leave them in place forever."""
+        """Confirms the REPLACE half of the contract runs when the fresh
+        pull is empty AND nothing is stored for the window (2026-12-16:
+        an empty pull over stored rows is refused instead -- see
+        test_pnl_sync_incremental_audit_2026_12_16.py)."""
+        from unittest.mock import MagicMock
         session = AsyncMock()
+        count_result = MagicMock()
+        count_result.scalar.return_value = 0
+        session.execute.side_effect = [count_result, MagicMock()]
         n = await mod.ingest_ledger_rows(
             session, "Z1####", [], pull_start=date(2026, 11, 1), pull_end=date(2026, 11, 30),
         )
         assert n == 0
-        session.execute.assert_awaited_once()  # delete only, no insert
+        assert session.execute.await_count == 2  # existence check, then delete (no insert)
         session.commit.assert_awaited_once()
         stmt = session.execute.call_args[0][0]
         from sqlalchemy.dialects import postgresql
@@ -2011,6 +2015,90 @@ class TestSyncAccountTradebookDropOutOfRangeWiring:
         # skipped because the stale chunk raised uncaught.
         ingest_mock.assert_awaited_once()
         assert outcome.rows_ingested == 1
+
+
+class TestConfirmedEmptyPnlDedupKeySegmentFix:
+    """2026-12-13 fix: `_ingest_confirmed_empty_pnl_row()`'s synthesized
+    marker row now carries `segment` in its own `"expiry"` field (the
+    only other field `build_dedup_key()`'s "pnl" branch reads), so two
+    segments' own confirmed-empty markers for the SAME account/date
+    range no longer collide on the identical dedup_key. Uses
+    `recon_session_factory` (real `broker_pnl_history` table + its real
+    UNIQUE constraint on `(account, report_type, dedup_key)`), the same
+    fixture `TestConfirmedEmptyPnlFallback` above uses, so the
+    `ON CONFLICT (...) DO UPDATE` collision this fix closes is exercised
+    for real, not mocked away."""
+
+    @pytest.mark.asyncio
+    async def test_two_segments_same_account_and_range_both_persist(
+        self, recon_session_factory,
+    ):
+        start, end = date(2026, 12, 1), date(2026, 12, 11)
+        n1 = await mod._ingest_confirmed_empty_pnl_row("ZTESTACCT", "equity", start, end)
+        n2 = await mod._ingest_confirmed_empty_pnl_row("ZTESTACCT", "derivatives", start, end)
+        assert n1 == 1
+        assert n2 == 1
+
+        from sqlalchemy import select
+        from backend.api.models import BrokerPnlHistory as T
+        async with recon_session_factory() as session:
+            rows = (await session.execute(
+                select(T.segment, T.dedup_key).where(
+                    T.account == "ZTESTACCT", T.report_type == "pnl",
+                    T.symbol == mod._CONFIRMED_EMPTY_PNL_SYMBOL,
+                )
+            )).all()
+        segments = {r[0] for r in rows}
+        dedup_keys = {r[1] for r in rows}
+        # Both segments' own rows survived -- neither was silently
+        # discarded/overwritten by the other's upsert.
+        assert segments == {"equity", "derivatives"}
+        # And they are genuinely two DIFFERENT rows, not one row that
+        # happens to report two segment values.
+        assert len(rows) == 2
+        assert len(dedup_keys) == 2
+
+    @pytest.mark.asyncio
+    async def test_same_segment_duplicate_still_dedupes(self, recon_session_factory):
+        """The existing same-segment idempotency must be unchanged: a
+        genuine re-run for the IDENTICAL (account, segment, range) still
+        collapses to one row."""
+        start, end = date(2026, 12, 1), date(2026, 12, 11)
+        await mod._ingest_confirmed_empty_pnl_row("ZTESTACCT2", "commodities", start, end)
+        await mod._ingest_confirmed_empty_pnl_row("ZTESTACCT2", "commodities", start, end)
+
+        from sqlalchemy import select
+        from backend.api.models import BrokerPnlHistory as T
+        async with recon_session_factory() as session:
+            rows = (await session.execute(
+                select(T.id).where(
+                    T.account == "ZTESTACCT2", T.report_type == "pnl",
+                    T.symbol == mod._CONFIRMED_EMPTY_PNL_SYMBOL,
+                )
+            )).all()
+        assert len(rows) == 1
+
+    def test_real_pnl_row_dedup_key_is_byte_identical(self):
+        """Regression guard for the deliberately-NOT-changed general
+        "pnl" formula in `build_dedup_key()` — a real row's key (which
+        never carries a `"segment"` key in its own dict) must be exactly
+        what it was before this fix, so an already-synced real pnl row's
+        next re-sync still UPDATEs in place rather than duplicating."""
+        from backend.api.algo.pnl_history import build_dedup_key
+        row = {"symbol": "GOLDM26DECFUT", "expiry": date(2026, 12, 31)}
+        key = build_dedup_key(
+            "pnl", row=row,
+            pull_start=date(2026, 3, 1), pull_end=date(2026, 6, 1),
+        )
+        assert key == "GOLDM26DECFUT:2026-12-31:2026-03-01:2026-06-01"
+
+    def test_confirmed_empty_marker_symbol_unchanged(self):
+        """The sentinel's own `symbol` field is untouched by this fix —
+        still the bare constant, never segment-qualified — so every
+        existing "find a synthesized row via its exact symbol" grep/test
+        convention (see `_CONFIRMED_EMPTY_PNL_SYMBOL`'s own docstring)
+        keeps working unchanged."""
+        assert mod._CONFIRMED_EMPTY_PNL_SYMBOL == "__NO_ACTIVITY__"
 
 
 class TestConfirmedEmptyViaLandmarkWiring:
@@ -3383,6 +3471,41 @@ class TestComputeTriggerMap:
         assert await mod.compute_trigger_dates(pairs) == {
             date(2026, 10, 21), date(2026, 11, 21),
         }
+
+    @pytest.mark.asyncio
+    async def test_exchange_not_in_holiday_exchange_warns_once_never_error(self, monkeypatch):
+        """2026-12-14 fix: an exchange absent from `_HOLIDAY_EXCHANGE`
+        (e.g. BCD/NCO — never reached from either real caller today, but
+        this is a plain public function) silently fell back to the NSE
+        calendar with no signal. Must now log one WARNING (never ERROR),
+        deduped per exchange per process."""
+        monkeypatch.setattr(
+            "backend.api.algo.expiry_freeze.next_market_open_ist",
+            _fake_next_open_plus_one_day,
+        )
+        mod._UNMAPPED_HOLIDAY_EXCHANGES_WARNED.clear()
+        pairs = {("BCD", date(2026, 11, 20))}
+        with patch.object(mod, "logger") as mock_logger:
+            trigger_map = await mod.compute_trigger_map(pairs)
+            assert trigger_map == {("BCD", date(2026, 11, 20)): date(2026, 11, 21)}
+            assert mock_logger.warning.call_count == 1
+            assert mock_logger.error.call_count == 0
+            # A second pair for the SAME unmapped exchange must not log again.
+            await mod.compute_trigger_map({("BCD", date(2026, 12, 20))})
+            assert mock_logger.warning.call_count == 1
+        mod._UNMAPPED_HOLIDAY_EXCHANGES_WARNED.clear()
+
+    @pytest.mark.asyncio
+    async def test_mapped_exchange_never_warns(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.api.algo.expiry_freeze.next_market_open_ist",
+            _fake_next_open_plus_one_day,
+        )
+        mod._UNMAPPED_HOLIDAY_EXCHANGES_WARNED.clear()
+        pairs = {("MCX", date(2026, 10, 20)), ("NFO", date(2026, 11, 20))}
+        with patch.object(mod, "logger") as mock_logger:
+            await mod.compute_trigger_map(pairs)
+            assert mock_logger.warning.call_count == 0
 
 
 class TestResolveSyncPlan:

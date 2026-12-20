@@ -528,7 +528,7 @@ class TestDayBoundaryContinuity:
         )
 
     def test_old_cash_total_recorded_a_2x_premium_swing_on_2026_11_20_to_21(self):
-        # Real recorded nav_daily values (CLAUDE.md, "Day-boundary..."
+        # Real recorded nav_daily values (docs/reference/nav-pnl.md, "Day-boundary..."
         # entry): cash_total 10.40L -> 30.97L, holdings/positions_mtm
         # unchanged, nav jumped +20.6L — exactly 2x that day's ~10.3L
         # credit. Pinned here as a historical fact this redesign is
@@ -587,3 +587,38 @@ class TestDhanGrowwUnchanged:
         # (unrealised(3000, qty!=0) + realised(500, ungated)) + holdings(0).
         assert dh["cash"] == pytest.approx(89200.0)
         assert dh["nav"] == pytest.approx(89200.0 + 3500.0)
+
+
+class TestBrokerKindFromDbBrokerAccounts:
+    """2026-12-17: broker_accounts.broker_id is authoritative over the registry."""
+
+    def test_db_broker_id_beats_registry_default(self, monkeypatch):
+        import backend.api.algo.nav as nav
+        monkeypatch.setattr(nav, "_DB_BROKER_IDS", {"DH6847": "dhan"})
+        with patch("backend.brokers.registry._broker_id_for", return_value="zerodha_kite"):
+            assert nav._resolve_broker_kind_for_account("DH6847") == "dhan"
+            assert nav._resolve_broker_kind_for_account("ZG0790") == "kite"
+
+    @pytest.mark.asyncio
+    async def test_resolve_conn_keys_populates_db_broker_ids(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+        import backend.api.algo.nav as nav
+        monkeypatch.setattr(nav, "_DB_BROKER_IDS", {})
+
+        result = MagicMock()
+        result.all.return_value = [("DH6847", "dhan"), ("GR87DF", "groww"), ("ZG0790", "zerodha_kite")]
+        sess = MagicMock()
+        sess.execute = AsyncMock(return_value=result)
+        cm = MagicMock()
+        cm.__aenter__ = AsyncMock(return_value=sess)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        fake_conns = MagicMock()
+        fake_conns.return_value.conn = {}
+        with patch("backend.api.database.shared_async_session", return_value=cm), \
+             patch("backend.brokers.connections.Connections", fake_conns), \
+             patch("backend.brokers.client.is_cutover_on", return_value=False):
+            keys = await nav._resolve_conn_keys()
+        assert set(keys) == {"DH6847", "GR87DF", "ZG0790"}
+        assert nav._DB_BROKER_IDS["DH6847"] == "dhan"
+        with patch("backend.brokers.registry._broker_id_for", return_value="zerodha_kite"):
+            assert nav._resolve_broker_kind_for_account("GR87DF") == "groww"

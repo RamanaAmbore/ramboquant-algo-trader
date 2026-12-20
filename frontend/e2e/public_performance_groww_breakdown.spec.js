@@ -32,31 +32,22 @@
 //     non-empty holdings + NAV rows.
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || process.env.BASE_URL || 'http://localhost:5174';
 
 async function _login(page) {
-  let tok = null;
-  for (const u of ['ambore', 'rambo']) {
-    const r = await page.request.post(`${BASE}/api/auth/login`, {
-      data: { username: u, password: _AUTH_PASS },
-    });
-    if (r.ok()) { tok = (await r.json()).access_token; break; }
-  }
-  if (!tok) throw new Error(`login failed against ${BASE}`);
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, tok);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
-  return tok;
+  // Cached-token fast path (a fresh /api/auth/login per test trips the 5/min
+  // rate limit once several specs run together).
+  const { token } = await loginAsAdmin(page);
+  return token;
 }
 
 test.describe('Groww breakdown — public /performance (regression)', () => {
   test(`admin mode — GR87DF present in holdings + NAV grids [${BASE}]`, async ({ page }) => {
     await _login(page);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' }  /* SSE/polling keeps the network busy: networkidle never fires */);
     // Broker warmup allowance — Groww token mint on first request
     // can take ~10s post service restart.
     await page.waitForTimeout(15000);
@@ -84,7 +75,7 @@ test.describe('Groww breakdown — public /performance (regression)', () => {
   test(`demo mode — Groww masked account visible in holdings + NAV [${BASE}]`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     // No login — anonymous demo visitor.
-    await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' }  /* SSE/polling keeps the network busy: networkidle never fires */);
     await page.waitForTimeout(10000);
 
     // Public /api/holdings endpoint (no auth) — masked accounts.
@@ -115,7 +106,7 @@ test.describe('Account dropdown audit — 5 accounts across surfaces', () => {
     test(`${route} — all 5 accounts present (admin) [${BASE}]`, async ({ page }) => {
       await _login(page);
       await page.setViewportSize({ width: 1440, height: 1000 });
-      await page.goto(`${BASE}${route}`, { waitUntil: 'networkidle' });
+      await page.goto(`${BASE}${route}`, { waitUntil: 'domcontentloaded' }  /* SSE/polling keeps the network busy: networkidle never fires */);
       await page.waitForTimeout(15000);
 
       // Every account surface reads /api/holdings + /api/positions +

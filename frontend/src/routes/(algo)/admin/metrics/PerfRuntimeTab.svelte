@@ -27,6 +27,7 @@
 -->
 <script>
   import { onMount, untrack } from 'svelte';
+  import { fmtNum } from './fmtNum.js';
   import {
     fetchPerfLatest,
     fetchPerfHistory,
@@ -236,13 +237,6 @@
   }
 
   // ── Formatting helpers ────────────────────────────────────────────────
-  function fmtNum(/** @type {number|null|undefined} */ n) {
-    if (n === null || n === undefined) return '—';
-    if (!Number.isFinite(n)) return '—';
-    if (Number.isInteger(n)) return n.toLocaleString('en-IN');
-    return n.toFixed(2);
-  }
-
   function fmtTs(/** @type {string} */ iso) {
     if (!iso) return '';
     try {
@@ -377,12 +371,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('fe', card, 'loc')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'loc')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'loc')] ?? false}
                         onclick={() => { const k = _perfHintKey('fe', card, 'loc'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('fe', card, 'loc'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>LOC
                     <InfoHint content={METRIC_META.loc} popup={true} hideButton id={'perf-hint-' + _perfHintKey('fe', card, 'loc')}
                       anchor={_perfHintAnchor[_perfHintKey('fe', card, 'loc')]}
-                      bind:open={_perfHintOpen[_perfHintKey('fe', card, 'loc')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('fe', card, 'loc')] ?? false, (v) => { _perfHintOpen[_perfHintKey('fe', card, 'loc')] = v; }}
                       panel title="LOC" maxWidth="26rem" />
                   </span>
                 </span>
@@ -393,12 +387,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('fe', card, 'cc_max')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'cc_max')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'cc_max')] ?? false}
                         onclick={() => { const k = _perfHintKey('fe', card, 'cc_max'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('fe', card, 'cc_max'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>cc max
                     <InfoHint content={METRIC_META.cc_max} popup={true} hideButton id={'perf-hint-' + _perfHintKey('fe', card, 'cc_max')}
                       anchor={_perfHintAnchor[_perfHintKey('fe', card, 'cc_max')]}
-                      bind:open={_perfHintOpen[_perfHintKey('fe', card, 'cc_max')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('fe', card, 'cc_max')] ?? false, (v) => { _perfHintOpen[_perfHintKey('fe', card, 'cc_max')] = v; }}
                       panel title="cc max" maxWidth="26rem" />
                   </span>
                 </span>
@@ -409,12 +403,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('fe', card, 'cc_avg')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'cc_avg')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'cc_avg')] ?? false}
                         onclick={() => { const k = _perfHintKey('fe', card, 'cc_avg'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('fe', card, 'cc_avg'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>cc avg
                     <InfoHint content={METRIC_META.cc_avg} popup={true} hideButton id={'perf-hint-' + _perfHintKey('fe', card, 'cc_avg')}
                       anchor={_perfHintAnchor[_perfHintKey('fe', card, 'cc_avg')]}
-                      bind:open={_perfHintOpen[_perfHintKey('fe', card, 'cc_avg')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('fe', card, 'cc_avg')] ?? false, (v) => { _perfHintOpen[_perfHintKey('fe', card, 'cc_avg')] = v; }}
                       panel title="cc avg" maxWidth="26rem" />
                   </span>
                 </span>
@@ -426,12 +420,12 @@
                     <span class="metric-label" style="cursor:pointer"
                           bind:this={_perfHintAnchor[_perfHintKey('fe', card, 'lcp_ms')]}
                           role="button" tabindex="0"
-                          aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')]}
+                          aria-expanded={_perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')] ?? false}
                           onclick={() => { const k = _perfHintKey('fe', card, 'lcp_ms'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                           onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('fe', card, 'lcp_ms'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>LCP
                       <InfoHint content={METRIC_META.lcp_ms} popup={true} hideButton id={'perf-hint-' + _perfHintKey('fe', card, 'lcp_ms')}
                         anchor={_perfHintAnchor[_perfHintKey('fe', card, 'lcp_ms')]}
-                        bind:open={_perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')]}
+                        bind:open={() => _perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')] ?? false, (v) => { _perfHintOpen[_perfHintKey('fe', card, 'lcp_ms')] = v; }}
                         panel title="LCP" maxWidth="26rem" />
                     </span>
                   </span>
@@ -529,12 +523,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('be', card, 'loc')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'loc')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'loc')] ?? false}
                         onclick={() => { const k = _perfHintKey('be', card, 'loc'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('be', card, 'loc'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>LOC
                     <InfoHint content={METRIC_META.loc} popup={true} hideButton id={'perf-hint-' + _perfHintKey('be', card, 'loc')}
                       anchor={_perfHintAnchor[_perfHintKey('be', card, 'loc')]}
-                      bind:open={_perfHintOpen[_perfHintKey('be', card, 'loc')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('be', card, 'loc')] ?? false, (v) => { _perfHintOpen[_perfHintKey('be', card, 'loc')] = v; }}
                       panel title="LOC" maxWidth="26rem" />
                   </span>
                 </span>
@@ -545,12 +539,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('be', card, 'cc_max')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'cc_max')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'cc_max')] ?? false}
                         onclick={() => { const k = _perfHintKey('be', card, 'cc_max'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('be', card, 'cc_max'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>cc max
                     <InfoHint content={METRIC_META.cc_max} popup={true} hideButton id={'perf-hint-' + _perfHintKey('be', card, 'cc_max')}
                       anchor={_perfHintAnchor[_perfHintKey('be', card, 'cc_max')]}
-                      bind:open={_perfHintOpen[_perfHintKey('be', card, 'cc_max')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('be', card, 'cc_max')] ?? false, (v) => { _perfHintOpen[_perfHintKey('be', card, 'cc_max')] = v; }}
                       panel title="cc max" maxWidth="26rem" />
                   </span>
                 </span>
@@ -561,12 +555,12 @@
                   <span class="metric-label" style="cursor:pointer"
                         bind:this={_perfHintAnchor[_perfHintKey('be', card, 'cc_avg')]}
                         role="button" tabindex="0"
-                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'cc_avg')]}
+                        aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'cc_avg')] ?? false}
                         onclick={() => { const k = _perfHintKey('be', card, 'cc_avg'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                         onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('be', card, 'cc_avg'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>cc avg
                     <InfoHint content={METRIC_META.cc_avg} popup={true} hideButton id={'perf-hint-' + _perfHintKey('be', card, 'cc_avg')}
                       anchor={_perfHintAnchor[_perfHintKey('be', card, 'cc_avg')]}
-                      bind:open={_perfHintOpen[_perfHintKey('be', card, 'cc_avg')]}
+                      bind:open={() => _perfHintOpen[_perfHintKey('be', card, 'cc_avg')] ?? false, (v) => { _perfHintOpen[_perfHintKey('be', card, 'cc_avg')] = v; }}
                       panel title="cc avg" maxWidth="26rem" />
                   </span>
                 </span>
@@ -578,12 +572,12 @@
                     <span class="metric-label" style="cursor:pointer"
                           bind:this={_perfHintAnchor[_perfHintKey('be', card, 'p95')]}
                           role="button" tabindex="0"
-                          aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'p95')]}
+                          aria-expanded={_perfHintOpen[_perfHintKey('be', card, 'p95')] ?? false}
                           onclick={() => { const k = _perfHintKey('be', card, 'p95'); _perfHintOpen[k] = !_perfHintOpen[k]; }}
                           onkeydown={(e) => _perfHintKeydown(e, () => { const k = _perfHintKey('be', card, 'p95'); _perfHintOpen[k] = !_perfHintOpen[k]; })}>p95
                       <InfoHint content={METRIC_META.route_p95_ms} popup={true} hideButton id={'perf-hint-' + _perfHintKey('be', card, 'p95')}
                         anchor={_perfHintAnchor[_perfHintKey('be', card, 'p95')]}
-                        bind:open={_perfHintOpen[_perfHintKey('be', card, 'p95')]}
+                        bind:open={() => _perfHintOpen[_perfHintKey('be', card, 'p95')] ?? false, (v) => { _perfHintOpen[_perfHintKey('be', card, 'p95')] = v; }}
                         panel title="p95" maxWidth="26rem" />
                     </span>
                   </span>
@@ -692,13 +686,13 @@
     text-transform: uppercase;
     margin: 0 0 0.5rem;
     color: var(--c-action);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
   }
 
   /* ── Regression list ──────────────────────────────────────────────── */
   .perf-no-regressions {
     font-size: var(--fs-lg);
-    color: var(--algo-muted, #94a3b8);
+    color: var(--algo-muted, var(--algo-dim));
     font-style: italic;
     margin: 0;
   }
@@ -726,13 +720,13 @@
     flex-shrink: 0;
   }
   .perf-reg-badge--amber {
-    background: rgba(251, 191, 36, 0.14);
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: var(--algo-amber-bg);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
   }
   .perf-reg-badge--red {
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: var(--algo-red-bg-mid);
+    border: 1px solid var(--algo-red-45);
     color: var(--c-short);
   }
   .perf-reg-page {
@@ -743,12 +737,12 @@
        case. Fallback replaced with var(--algo-slate); the var(--text, …)
        wrapper itself is kept in case a future --text token is added. */
     color: var(--text, var(--algo-slate));
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-lg);
   }
   .perf-reg-metric {
     color: var(--text-sub, #c4d0e0);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-md);
   }
   .perf-reg-nums {
@@ -771,8 +765,8 @@
     }
   }
   .perf-card {
-    background: rgba(34, 211, 238, 0.05);
-    border: 1px solid rgba(34, 211, 238, 0.22);
+    background: var(--algo-cyan-05);
+    border: 1px solid var(--algo-cyan-bg-strong);
     border-radius: 6px;
     padding: 0.5rem 0.6rem 0.4rem;
     display: flex;
@@ -780,7 +774,7 @@
     gap: 0.3rem;
   }
   .perf-card--regressed {
-    border-color: rgba(251, 191, 36, 0.35);
+    border-color: var(--algo-amber-35);
     background: rgba(251, 191, 36, 0.04);
   }
 
@@ -795,7 +789,7 @@
     font-size: var(--fs-lg);
     font-weight: 600;
     color: var(--text, var(--algo-slate));
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -811,13 +805,13 @@
     cursor: default;
   }
   .perf-card-badge--amber {
-    background: rgba(251, 191, 36, 0.14);
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: var(--algo-amber-bg);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
   }
   .perf-card-badge--red {
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: var(--algo-red-bg-mid);
+    border: 1px solid var(--algo-red-45);
     color: var(--c-short);
   }
 
@@ -879,7 +873,7 @@
 
   /* Shared SVG class for action/amber cc_max */
   :global(.perf-area-action) {
-    fill: rgba(251, 191, 36, 0.14);
+    fill: var(--algo-amber-bg);
     stroke: none;
   }
   :global(.perf-line-action) {
@@ -897,9 +891,9 @@
   }
   .perf-hotspot-chip {
     font-size: var(--fs-xs);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    color: var(--text-soft, #94a3b8);
-    background: rgba(148, 163, 184, 0.08);
+    font-family: var(--font-numeric);
+    color: var(--text-soft, var(--algo-dim));
+    background: var(--algo-dim-bg);
     border: 1px solid rgba(148, 163, 184, 0.15);
     border-radius: 3px;
     padding: 0.05rem 0.32rem;
@@ -939,11 +933,11 @@
     text-align: right;
   }
   .perf-hotspot-table th {
-    color: var(--text-soft, #94a3b8);
+    color: var(--text-soft, var(--algo-dim));
     font-weight: 500;
   }
   .perf-fn-name {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     color: var(--text, var(--algo-slate));
     white-space: nowrap;
     max-width: 18rem;
@@ -952,7 +946,7 @@
   }
   .perf-fn-page {
     color: var(--text-sub, #c4d0e0);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-lg);
     white-space: nowrap;
     overflow: hidden;

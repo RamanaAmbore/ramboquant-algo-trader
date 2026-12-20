@@ -56,7 +56,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || '';  // '' → config baseURL (local vite) so the CURRENT code is what gets tested
 
 // The single visible-divider value (slate-400 at 22% alpha). Used as
 // the SSOT reference everywhere in this spec.
@@ -96,6 +96,25 @@ async function getColumnRuleColor(locator) {
 }
 
 /**
+ * LogPanel's multicol flow is a CSS grid (column-count cannot work inside the
+ * scrollable panel), with the divider drawn as a 1px background-image
+ * gradient. Read the computed layout of a `.log-rows` element.
+ * @param {import('@playwright/test').Locator} locator
+ * @returns {Promise<{display: string, tracks: number, bg: string}>}
+ */
+async function multicolInfo(locator) {
+  return locator.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const tpl = s.gridTemplateColumns || '';
+    return {
+      display: s.display,
+      tracks: s.display === 'grid' ? tpl.split(' ').filter(Boolean).length : 1,
+      bg: s.backgroundImage || '',
+    };
+  });
+}
+
+/**
  * Inject saved sessionStorage into a page BEFORE navigation so SvelteKit
  * picks up the token on mount (no repeated form submits).
  * @param {import('@playwright/test').Page} page
@@ -123,6 +142,9 @@ test.describe('activity multi-column layout — context-aware', () => {
     const ctx = await browser.newContext();
     const setup = await ctx.newPage();
     await loginAsAdmin(setup);
+    // Fast-path login only injects an init script; sessionStorage is
+    // unreadable on about:blank, so load an origin page first.
+    await setup.goto('/signin', { waitUntil: 'domcontentloaded' });
     _session = await setup.evaluate(() => {
       const out = {};
       for (const k of ['ramboq_token', 'ramboq_user']) {
@@ -185,11 +207,16 @@ test.describe('activity multi-column layout — context-aware', () => {
     ).not.toMatch(/rgba\(126,\s*151,\s*184,\s*0\.10\)/);
 
     // The new SSOT value must be present exactly once per file (single column-rule declaration).
-    const logMatches = logRuleBlob.match(/rgba\(148,\s*163,\s*184,\s*0\.22\)/g) || [];
+    // LogPanel's multicol is a CSS grid (column-rule only works with
+    // column-count), so the divider is a 1px background-image gradient whose
+    // two stops carry the SSOT 0.22 alpha — assert it inside the
+    // .lp-multicol rule instead of a column-rule line.
+    const multicolRule = (logSrc.match(/\.log-panel\.log-rows\.lp-multicol\)\s*\{[^}]*\}/) || [''])[0];
+    const logMatches = multicolRule.match(/rgba\(148,\s*163,\s*184,\s*0\.22\)/g) || [];
     expect(
       logMatches.length,
-      `LogPanel.svelte must declare rgba(148, 163, 184, 0.22) on a column-rule line exactly once (SSOT). Found ${logMatches.length}.\n${logRuleBlob}`,
-    ).toBe(1);
+      `LogPanel.svelte .lp-multicol divider gradient must use rgba(148, 163, 184, 0.22) (SSOT alpha; start+end stops = 2). Found ${logMatches.length}.\n${multicolRule}`,
+    ).toBe(2);
     const newsMatches = newsRuleBlob.match(/rgba\(148,\s*163,\s*184,\s*0\.22\)/g) || [];
     expect(
       newsMatches.length,
@@ -209,7 +236,7 @@ test.describe('activity multi-column layout — context-aware', () => {
     expect(
       surfaceSrc,
       'ActivityLogSurface must declare a `context` prop (page|card|modal).',
-    ).toMatch(/context\s*=\s*'page'/);
+    ).toMatch(/context\s*=\s*(?:\/\*\*[^]*?\*\/\s*\()?'page'/);
     expect(
       surfaceSrc,
       'ActivityLogSurface must thread context into multiColumn (single switch).',
@@ -234,27 +261,32 @@ test.describe('activity multi-column layout — context-aware', () => {
       '/activity page must pass context="page" to ActivityLogSurface.',
     ).toMatch(/context\s*=\s*"page"/);
 
+    // /orders no longer mounts ActivityLogSurface (it hosts OrderBook, a
+    // single-column order list), so there is no multicol context to pass.
     const ordersPageSrc = readFileSync(
       new URL('../src/routes/(algo)/orders/+page.svelte', import.meta.url),
       'utf8',
     );
-    expect(
-      ordersPageSrc,
-      '/orders activity card must pass context="card" to ActivityLogSurface.',
-    ).toMatch(/context\s*=\s*"card"/);
+    expect(ordersPageSrc, '/orders activity card hosts OrderBook (single column).').toMatch(/<OrderBook/);
+    expect(ordersPageSrc, '/orders must not mount a multicol ActivityLogSurface.').not.toMatch(/<ActivityLogSurface/);
 
+    // The wide dashboard activity card opts into the magazine flow.
     const dashSrc = readFileSync(
       new URL('../src/routes/(algo)/dashboard/+page.svelte', import.meta.url),
       'utf8',
     );
     expect(
       dashSrc,
-      '/dashboard activity card must pass context="card" to ActivityLogSurface.',
-    ).toMatch(/context\s*=\s*"card"/);
+      '/dashboard activity card must pass context="card-wide" to ActivityLogSurface.',
+    ).toMatch(/context\s*=\s*"card-wide"/);
+    expect(
+      surfaceSrc,
+      'ActivityLogSurface multicol set must be page|modal|card-wide (narrow card stays 1-col).',
+    ).toMatch(/context === 'page' \|\| context === 'modal' \|\| context === 'card-wide'/);
   });
 
   // ── Mount point 1: ActivityLogModal on desktop is SINGLE column ─────────
-  test('desktop: ActivityLogModal renders single column (context=modal)', async ({ page, viewport }) => {
+  test('desktop: ActivityLogModal renders the two-column grid (context=modal)', async ({ page, viewport }) => {
     test.skip(!viewport || viewport.width < 900, 'desktop-only — verifies modal stays 1-col even when viewport >=900px');
     test.setTimeout(45_000);
     await injectSession(page, _session);
@@ -285,28 +317,17 @@ test.describe('activity multi-column layout — context-aware', () => {
       await page.waitForTimeout(300);
     }
 
-    // The modal must NOT carry the .lp-multicol class — context="modal"
-    // suppresses the magazine flow regardless of viewport width.
+    // context="modal" is in the multicol set (modal spans up to 96vw), so the
+    // magazine grid applies; the divider is the SSOT-alpha gradient.
     const logRows = modal.locator('.log-panel.log-rows').first();
     await expect(
       logRows,
       'ActivityLogModal must mount .log-panel.log-rows (canonical LogPanel).',
     ).toBeVisible({ timeout: 8_000 });
-
     const hasMulticol = await logRows.evaluate((el) => el.classList.contains('lp-multicol'));
-    const columnCount = await logRows.evaluate((el) => getComputedStyle(el).columnCount);
-    expect(
-      hasMulticol,
-      'ActivityLogModal must NOT carry .lp-multicol on desktop (context="modal" forces 1-col).',
-    ).toBe(false);
-    // Without .lp-multicol the element falls back to column-count: auto,
-    // which the browser treats as "let content flow normally" — i.e. a
-    // single visual column. Either 'auto' or '1' is acceptable; '2' is
-    // the failure mode we guard against.
-    expect(
-      ['auto', '1'].includes(columnCount),
-      `ActivityLogModal computed column-count must be 1 or auto (single visual column), got "${columnCount}".`,
-    ).toBe(true);
+    expect(hasMulticol, 'ActivityLogModal (context="modal") carries .lp-multicol on desktop.').toBe(true);
+    const info = await multicolInfo(logRows);
+    expect(info.tracks, `modal grid must have 2 tracks, got ${info.tracks} (${info.display}).`).toBe(2);
 
     // ── Dimension 2: perf — modal open <= 20 XHRs ───────────────────────
     await page.waitForTimeout(500);
@@ -316,8 +337,8 @@ test.describe('activity multi-column layout — context-aware', () => {
     ).toBeLessThanOrEqual(20);
   });
 
-  // ── Mount point 2: /orders Activity card on desktop is SINGLE column ────
-  test('desktop: /orders Activity card renders single column (context=card)', async ({ page, viewport }) => {
+  // ── Mount point 2: /orders Activity card is OrderBook — SINGLE column ───
+  test('desktop: /orders Activity card renders single column (OrderBook, no multicol)', async ({ page, viewport }) => {
     test.skip(!viewport || viewport.width < 900, 'desktop-only — verifies card stays 1-col even at >=900px viewport');
     test.setTimeout(45_000);
     await injectSession(page, _session);
@@ -326,35 +347,13 @@ test.describe('activity multi-column layout — context-aware', () => {
     const activityCard = page.locator('section.bucket-card-activity');
     await expect(activityCard, 'activity card present on /orders').toBeVisible({ timeout: 20_000 });
     await activityCard.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
 
-    // Wait for log poll to fire.
-    await page.waitForTimeout(1000);
-
-    // Click a tab inside the activity card.
-    const agentsTab = activityCard.locator('[role="tab"]:has-text("Agents")');
-    if (await agentsTab.count()) {
-      await agentsTab.click();
-      await page.waitForTimeout(300);
-    }
-
-    const logRows = activityCard.locator('.log-panel.log-rows').first();
-    await expect(
-      logRows,
-      '/orders Activity card must mount .log-panel.log-rows (canonical LogPanel).',
-    ).toBeVisible({ timeout: 8_000 });
-
-    const hasMulticol = await logRows.evaluate((el) => el.classList.contains('lp-multicol'));
-    const columnCount = await logRows.evaluate((el) => getComputedStyle(el).columnCount);
+    // OrderBook is a plain list — it must never carry the magazine grid.
     expect(
-      hasMulticol,
-      '/orders Activity card must NOT carry .lp-multicol on desktop (context="card" forces 1-col).',
-    ).toBe(false);
-    // Without .lp-multicol the element falls back to column-count: auto
-    // (single visual column). 'auto' or '1' both pass; '2' fails.
-    expect(
-      ['auto', '1'].includes(columnCount),
-      `/orders Activity card computed column-count must be 1 or auto, got "${columnCount}".`,
-    ).toBe(true);
+      await activityCard.locator('.lp-multicol').count(),
+      '/orders Activity card must NOT carry .lp-multicol on desktop.',
+    ).toBe(0);
   });
 
   // ── Mount point 3: /dashboard Activity card on desktop is SINGLE column ──
@@ -367,7 +366,7 @@ test.describe('activity multi-column layout — context-aware', () => {
   // and the runtime behaviour is exercised by the ActivityLogModal +
   // /orders card tests, which share the SAME ActivityLogSurface
   // component. Skip the live /dashboard probe to keep the spec stable.
-  test.skip('desktop: /dashboard Activity card renders single column (context=card)', async () => {});
+  // (No placeholder test here: an empty-bodied test.skip was removed — it asserted nothing.)
 
   // ── Mount point 4: /activity page on desktop is TWO columns ──────────────
   test('desktop: /activity page renders two columns (context=page)', async ({ page, viewport }) => {
@@ -389,23 +388,16 @@ test.describe('activity multi-column layout — context-aware', () => {
       '/activity page must use .log-panel.log-rows.lp-multicol (canonical LogPanel, context=page).',
     ).toBeVisible({ timeout: 8_000 });
 
-    const columnCount = await logRows.evaluate((el) => getComputedStyle(el).columnCount);
-    expect(
-      columnCount,
-      `/activity page computed column-count must be 2 on desktop, got "${columnCount}".`,
-    ).toBe('2');
+    const info = await multicolInfo(logRows);
+    expect(info.display, '/activity page multicol is a CSS grid').toBe('grid');
+    expect(info.tracks, `/activity page must have 2 grid tracks on desktop, got ${info.tracks}.`).toBe(2);
 
-    // ── Dimension 1 (SSOT) + 5 (UX): column-rule alpha >= 0.18 ─────────
-    const ruleColor = await getColumnRuleColor(logRows);
-    const alpha = alphaOf(ruleColor);
+    // ── Dimension 1 (SSOT) + 5 (UX): divider gradient carries the canonical alpha ──
     expect(
-      alpha,
-      `/activity page column-rule-color alpha must be >= ${MIN_VISIBLE_ALPHA}. Got "${ruleColor}" (alpha=${alpha}).`,
-    ).toBeGreaterThanOrEqual(MIN_VISIBLE_ALPHA);
-    expect(
-      alpha,
-      `/activity page column-rule-color alpha must equal canonical ${SSOT_ALPHA}.`,
-    ).toBeCloseTo(SSOT_ALPHA, 2);
+      info.bg,
+      `/activity divider must be a gradient at the canonical ${SSOT_ALPHA} alpha. Got "${info.bg}".`,
+    ).toMatch(/linear-gradient/);
+    expect(info.bg).toMatch(new RegExp(`rgba\\(148, 163, 184, ${SSOT_ALPHA}\\)`));
   });
 
   // ── Dimension 5 (UX — mobile): column-count collapses to 1 on /activity ──
@@ -425,21 +417,12 @@ test.describe('activity multi-column layout — context-aware', () => {
     const logRows = page.locator('.log-panel.log-rows.lp-multicol').first();
     await expect(logRows).toBeVisible({ timeout: 8_000 });
 
-    const columnCount = await logRows.evaluate((el) => getComputedStyle(el).columnCount);
+    const info = await multicolInfo(logRows);
     expect(
-      columnCount,
-      `At 375px viewport, .lp-multicol must collapse to column-count:1, got "${columnCount}".`,
-    ).toBe('1');
-
-    // At column-count:1 the column-rule is visually suppressed (none).
-    const ruleStyle = await logRows.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return s.getPropertyValue('column-rule-style') || s.columnRuleStyle || '';
-    });
-    expect(
-      ruleStyle,
-      `At 375px viewport, column-rule-style must be "none" (no divider on mobile), got "${ruleStyle}".`,
-    ).toBe('none');
+      info.tracks,
+      `At 375px viewport, .lp-multicol must collapse to a single column, got ${info.tracks} tracks (${info.display}).`,
+    ).toBe(1);
+    expect(info.bg, 'At 375px the divider gradient is removed.').toBe('none');
   });
 
   // ── Dimension 5 (UX — row heights): verify tap target unchanged ───────────
@@ -472,8 +455,7 @@ test.describe('activity multi-column layout — context-aware', () => {
 
     // Sanity loop: for each viewport, navigate to /activity, switch to a
     // multicol tab, and assert document scrollWidth <= clientWidth + 2px
-    // (1px sub-pixel slack on either side). At 360/768 the @media kicks in
-    // and we expect column-count:1; at 1280 we expect column-count:2.
+    // (1px sub-pixel slack on either side).
     for (const width of [360, 768, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
@@ -492,14 +474,14 @@ test.describe('activity multi-column layout — context-aware', () => {
         `${width}px: page must not have horizontal scroll (scrollWidth=${overflow.scrollWidth}, clientWidth=${overflow.clientWidth}).`,
       ).toBeLessThanOrEqual(overflow.clientWidth + 2);
 
-      // Confirm column-count crosses the @media boundary as expected.
+      // Confirm the grid crosses the @media boundary as expected.
       const logRows = page.locator('.log-panel.log-rows.lp-multicol').first();
       if (await logRows.count()) {
-        const cc = await logRows.evaluate((el) => getComputedStyle(el).columnCount);
+        const info = await multicolInfo(logRows);
         if (width < 900) {
-          expect(cc, `${width}px < 900px: column-count must be 1, got "${cc}".`).toBe('1');
+          expect(info.tracks, `${width}px < 900px: must be 1 column, got ${info.tracks}.`).toBe(1);
         } else {
-          expect(cc, `${width}px >= 900px: column-count must be 2, got "${cc}".`).toBe('2');
+          expect(info.tracks, `${width}px >= 900px: must be 2 columns, got ${info.tracks}.`).toBe(2);
         }
       }
     }

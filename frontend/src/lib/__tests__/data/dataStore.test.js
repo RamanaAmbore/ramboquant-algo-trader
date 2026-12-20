@@ -69,7 +69,7 @@ describe('isEmptyValue', () => {
 describe('extractStaleMeta', () => {
   it('returns degraded=false when no metaFn is supplied (default, non-book stores)', () => {
     const meta = extractStaleMeta({ rows: [], stale_accounts: ['ZG0790'] }, undefined);
-    expect(meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null });
+    expect(meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null, source: null });
   });
 
   it('returns degraded=false when metaFn reports an empty stale_accounts list', () => {
@@ -114,7 +114,7 @@ describe('extractStaleMeta', () => {
   it('defensively handles metaFn returning null/undefined', () => {
     const metaFn = () => null;
     const meta = extractStaleMeta({}, metaFn);
-    expect(meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null });
+    expect(meta).toEqual({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null, source: null });
   });
 
   it('always sets fetchFailed=false — only markFetchFailedMeta sets it true', () => {
@@ -427,5 +427,34 @@ describe('shouldWriteTier2 — the Tier-2 cache-write guard (Sprint 23 proof #2:
     expect(shouldWriteTier2(undefined)).toBe(true);
     expect(shouldWriteTier2(null)).toBe(true);
     expect(shouldWriteTier2({})).toBe(true);
+  });
+});
+
+// ── R1 (2026-12-16): PositionsResponse.source drives the degraded state ──
+import { extractStaleMeta as _extractR1, shouldWriteTier2 as _writeR1, DEGRADED_SOURCES as _DEG } from '../../data/dataStore.svelte.js';
+
+describe('extractStaleMeta — response source (R1)', () => {
+  const metaFn = (r) => ({ staleAccounts: r?.stale_accounts ?? [], asOf: r?.as_of ?? null, source: r?.source ?? null });
+
+  it('snapshot-fallback and stale-live are degraded and are never persisted', () => {
+    for (const source of ['snapshot-fallback', 'stale-live']) {
+      const m = _extractR1({ source, stale_accounts: [] }, metaFn);
+      expect(m.degraded).toBe(true);
+      expect(m.source).toBe(source);
+      expect(_writeR1(m)).toBe(false);
+    }
+    expect([..._DEG].sort()).toEqual(['snapshot-fallback', 'stale-live']);
+  });
+
+  it('a normal snapshot and a live read are not degraded and are persisted', () => {
+    for (const source of ['snapshot', 'live', null, undefined]) {
+      const m = _extractR1({ source, stale_accounts: [] }, metaFn);
+      expect(m.degraded).toBe(false);
+      expect(_writeR1(m)).toBe(true);
+    }
+  });
+
+  it('stale_accounts still degrades regardless of source', () => {
+    expect(_extractR1({ source: 'live', stale_accounts: ['ZG####'] }, metaFn).degraded).toBe(true);
   });
 });

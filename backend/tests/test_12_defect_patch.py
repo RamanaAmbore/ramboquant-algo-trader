@@ -39,14 +39,13 @@ def test_cds_bcd_segment_is_currency():
     These are currency derivatives and belong in the currency segment.
     The segment resolution occurs in run_preflight around line ~652.
     """
+    # 2026-12-17: literals replaced by the exchange registry (single source).
+    from backend.shared.exchanges import FO_EXCHANGES, hours_group_for_exchange
+    for code in ("CDS", "BCD"):
+        assert code in FO_EXCHANGES
+        assert hours_group_for_exchange(code) == "currency"
     src = Path("/Users/ramanambore/projects/ramboq/backend/api/algo/actions_preflight.py").read_text()
-    # Both CDS and BCD must appear in the segment resolution
-    assert ('"CDS"' in src or "'CDS'" in src), "CDS exchange must be handled in segment resolution"
-    assert ('"BCD"' in src or "'BCD'" in src), "BCD exchange must be handled in segment resolution"
-    # Both must map to currency segment
-    assert ('"currency"' in src or "'currency'" in src), (
-        "currency segment must appear in segment resolution for CDS/BCD"
-    )
+    assert "FO_EXCHANGES" in src
 
 
 def test_funds_cache_invalidated_after_fill():

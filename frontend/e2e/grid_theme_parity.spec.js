@@ -177,7 +177,8 @@ test.describe('Grid theme parity', () => {
     await P.waitForSelector('.ag-theme-algo', { timeout: WAIT_TIMEOUT }).catch(() => null);
     const totalRows = P.locator('.ag-theme-algo .ag-row.totals-row');
     if (!await totalRows.count()) return;
-    const bg = await totalRows.first().evaluate(el => getComputedStyle(el).backgroundColor);
+    // Layered pattern: amber tint is the backgroundImage gradient over an opaque base colour.
+    const bg = await totalRows.first().evaluate(el => { const c = getComputedStyle(el); return `${c.backgroundImage} ${c.backgroundColor}`; });
     expect(bg, 'ag-Grid TOTAL row bg should be amber').toMatch(/251.*191|rgba\(251/);
   });
 
@@ -271,7 +272,7 @@ test.describe('Grid theme parity', () => {
     await P.waitForSelector('.ag-theme-algo', { timeout: WAIT_TIMEOUT }).catch(() => null);
     const totalRows = P.locator('.ag-theme-algo .ag-row.totals-row, .ag-theme-algo .ag-row.mp-total-row');
     if (!await totalRows.count()) return;
-    const bg = await totalRows.first().evaluate(el => getComputedStyle(el).backgroundColor);
+    const bg = await totalRows.first().evaluate(el => { const c = getComputedStyle(el); return `${c.backgroundImage} ${c.backgroundColor}`; });
     expect(bg, 'Pulse TOTAL row should have amber bg').toMatch(/251.*191|rgba\(251/);
   });
 

@@ -57,8 +57,9 @@ test.describe('tick-flash scope invariants (post sitewide rollout)', () => {
 
   test('MarketPulse excludes TOTAL rows from flash (_isTotal guard)', () => {
     const src = readSrc('src/lib/MarketPulse.svelte');
-    // pnlCellClass must have an _isTotal guard
-    expect(src).toMatch(/pnlCellClass[\s\S]{0,300}_isTotal/);
+    // Flash feeding moved out of the (pure, direction-only) pnlCellClass
+    // into the rowData effects: every _mpFlash.update loop skips TOTAL rows.
+    expect(src).toMatch(/if \(r\._isTotal\) continue;\s*\n\s*const sym = r\.tradingsymbol;[\s\S]{0,200}_mpFlash\.update\(`\$\{sym\}:day_pnl`/);
   });
 
   test('PerformancePage excludes pinned TOTAL rows from flash (rowPinned guard)', () => {
@@ -77,12 +78,17 @@ test.describe('tick-flash scope invariants (post sitewide rollout)', () => {
     expect(css).toContain('.tf-up');
     expect(css).toContain('.tf-down');
     // Alpha in tf-pnl keyframes must be <= 0.15 (subtle, not alarming)
-    const alphaMatches = css.match(/tf-pnl-(?:up|down)[\s\S]{0,300}rgba\([^)]+\)/g) ?? [];
-    for (const m of alphaMatches) {
-      const match = m.match(/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([\d.]+)\s*\)/);
-      if (match) {
-        expect(parseFloat(match[1])).toBeLessThanOrEqual(0.15);
-      }
+    // The base keyframes read the strong-bg tokens (alpha 0.22 since the
+    // 2026-10-19 consolidation, deliberately above the old 0.15); the
+    // fullscreen -fs boost is a separate, intentional 0.42 variant.
+    const base = css.match(/@keyframes tf-pnl-(?:up|down)\s*\{[\s\S]*?\n\}/g) ?? [];
+    expect(base.length).toBe(2);
+    for (const blk of base) {
+      const tok = blk.match(/background-color:\s*var\((--[\w-]+)\)/);
+      expect(tok, 'base flash must read an app.css token').not.toBeNull();
+      const def = css.match(new RegExp(tok[1] + ':\\s*rgba\\([^)]*,\\s*([\\d.]+)\\s*\\)'));
+      expect(def, `${tok[1]} must be defined as rgba`).not.toBeNull();
+      expect(parseFloat(def[1])).toBeLessThanOrEqual(0.25);
     }
   });
 

@@ -39,11 +39,12 @@ beyond) is a registration, not a change to the dispatcher in
   its hold — doing so creates a live-mode row, and releasing it later
   places a REAL broker order. The mode-gate invariant that guarded this
   (originally in `_fire_template_attach_on_fill`, now removed with the
-  Bracket/Template/GTT subsystem, 2026-11, see CLAUDE.md) still applies to
+  Bracket/Template/GTT subsystem, 2026-11, see docs/reference/orders-chase.md) still applies to
   any future live-placing hook. Such a category needs its
   own hold-recording path that threads the agent's real mode through.
 """
 import asyncio
+from backend.shared.helpers.tasks import spawn_retained
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -109,7 +110,7 @@ def _positions_net_rows_from_dfs(dfs) -> list[dict]:
     against a RAW `broker.positions()` call, where Kite reports MCX
     quantity in LOTS. Routing through the same normalised fetch here puts
     both sides of `position_matches` in the SAME unit (contracts) — see
-    CLAUDE.md's "Option qty vs lot_size" guard.
+    docs/reference/orders-chase.md's "Option qty vs lot_size" guard.
     """
     rows: list[dict] = []
     for df in (dfs or []):
@@ -753,7 +754,7 @@ async def release_held_order(order_id: int, actor: str) -> dict:
     from backend.api.algo.order_events import write_event
     await write_event(row_id, "released", f"Released by {actor}: {side} {qty} {symbol}", {"actor": actor})
 
-    asyncio.create_task(_chase_released(
+    spawn_retained(_chase_released(
         row_id, account, symbol, exchange, side, qty, product, chase_level,
         agent_id=agent_id, rejection_hold_eligible=is_expiry_close_release,
     ))
@@ -1010,7 +1011,7 @@ async def release_repeated_rejection_hold(order_id: int, actor: str) -> dict:
         {"actor": actor},
     )
 
-    asyncio.create_task(_resume_chase_after_hold(
+    spawn_retained(_resume_chase_after_hold(
         row_id, account, symbol, exchange, side, qty, product, intent, already_filled,
         chase_level, agent_id=agent_id,
     ))

@@ -7,6 +7,8 @@
   // Prerendered (ssr=true, prerender=true via +page.js) so Googlebot
   // sees the full hero + partnership terms + Y-fork at first crawl.
   // The (public) layout's navbar + footer auto-wrap this markup.
+  import { stripChipsText } from '$lib/data/authorProfile.js';
+  const stripCreds = stripChipsText();
 </script>
 
 <svelte:head>
@@ -66,7 +68,7 @@
       </div>
       <div class="trust-sep"></div>
       <div class="trust-cell">
-        <div class="trust-creds">FRM · CFA L3 (cand.) · M.S. CS · XLRI PGCBM</div>
+        <div class="trust-creds">{stripCreds}</div>
         <div class="trust-lbl">Architect's credentials</div>
       </div>
     </div>
@@ -157,7 +159,7 @@
     max-width: 1100px;
     margin: 0 auto;
     padding: 1.25rem 0.5rem 2rem;
-    color: #1a2744;
+    color: var(--cream-ink);
   }
 
   /* ── Hero ──────────────────────────────────────────────────────────── */
@@ -179,8 +181,8 @@
     align-items: stretch;
     justify-content: center;
     flex-wrap: wrap;
-    background: #f5f2eb;
-    border: 1px solid #e7e0cf;
+    background: var(--cream-bg);
+    border: 1px solid var(--cream-divider);
     border-radius: 0.4rem;
     padding: 0.25rem 0.5rem;
     margin: 0 auto;
@@ -194,13 +196,13 @@
   }
   .trust-sep {
     width: 1px;
-    background: #ddd8ce;
+    background: var(--cream-line);
     margin: 0.5rem 0;
   }
   .trust-num {
     font-size: 1.55rem;
     font-weight: 900;
-    color: #1a2744;
+    color: var(--cream-ink);
     line-height: 1;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
@@ -210,13 +212,13 @@
     font-weight: 700;
     /* B1: raw #d4920c measured 2.61:1 on the card bg — fails AA even at
        large-text 3:1 (15.2px bold isn't "large" per WCAG). Token passes
-       4.5:1 on #fffdf8. */
+       4.5:1 on var(--cream-card). */
     color: var(--card-accent-text, #8f6000);
   }
   .trust-creds {
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 800;
-    color: #1a2744;
+    color: var(--cream-ink);
     letter-spacing: 0.02em;
     line-height: 1.55rem;
   }
@@ -248,8 +250,8 @@
   .fork-card {
     display: flex;
     flex-direction: column;
-    background: #fffdf8;
-    border: 1px solid #ddd8ce;
+    background: var(--cream-card);
+    border: 1px solid var(--cream-line);
     border-radius: 0.5rem;
     padding: 1.1rem 1.2rem 1rem;
     text-decoration: none;
@@ -258,7 +260,7 @@
     box-shadow: 0 1px 3px rgba(0,0,0,0.04);
   }
   .fork-card:hover {
-    border-color: #c8a84b;
+    border-color: var(--cream-gold);
     box-shadow: 0 4px 14px rgba(212,146,12,0.14);
     transform: translateY(-1px);
   }
@@ -291,14 +293,14 @@
   }
   .fork-arrow {
     font-size: 1rem;
-    color: #c8a84b;
+    color: var(--cream-gold);
     transition: transform 0.15s;
   }
   .fork-card:hover .fork-arrow { transform: translateX(3px); }
   .fork-title {
     font-size: 1.15rem;
     font-weight: 800;
-    color: #0c1830;
+    color: var(--navy-ink);
     margin: 0 0 0.4rem;
     line-height: 1.2;
   }
@@ -316,7 +318,7 @@
   }
   .fork-bullets li {
     font-size: 0.78rem;
-    color: #1e3050;
+    color: var(--cream-field-ink);
     line-height: 1.4;
     padding: 0.18rem 0 0.18rem 1rem;
     position: relative;
@@ -342,12 +344,12 @@
     border-bottom: 1px solid transparent;
     transition: border-color 0.15s;
   }
-  .fork-card:hover .fork-cta { border-bottom-color: #c8a84b; }
+  .fork-card:hover .fork-cta { border-bottom-color: var(--cream-gold); }
 
   /* ── Partnership Terms ─────────────────────────────────────────────── */
   .terms {
-    background: #fffdf8;
-    border: 1px solid #ddd8ce;
+    background: var(--cream-card);
+    border: 1px solid var(--cream-line);
     border-radius: 0.5rem;
     padding: 1rem 1.2rem 0.9rem;
     margin-bottom: 1.25rem;
@@ -363,12 +365,12 @@
   .terms-title {
     font-size: 0.95rem;
     font-weight: 800;
-    color: #0c1830;
+    color: var(--navy-ink);
     margin: 0;
     letter-spacing: -0.01em;
   }
   .terms-link {
-    font-size: 0.72rem;
+    font-size: var(--fs-lg);
     font-weight: 600;
     color: #8f6000;
     text-decoration: none;
@@ -384,8 +386,8 @@
   }
   .term {
     padding: 0.5rem 0.6rem;
-    background: #f5f2eb;
-    border: 1px solid #e7e0cf;
+    background: var(--cream-bg);
+    border: 1px solid var(--cream-divider);
     border-radius: 0.3rem;
   }
   .term-lbl {
@@ -400,7 +402,7 @@
   .term-val {
     font-size: 0.88rem;
     font-weight: 800;
-    color: #0c1830;
+    color: var(--navy-ink);
     line-height: 1.15;
   }
   .term-note {

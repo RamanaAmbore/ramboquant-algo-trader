@@ -27,6 +27,7 @@ from backend.api.database import async_session
 from backend.api.models import Agent
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config as app_config
+import backend.shared.exchanges as _shared_exchanges
 
 logger = get_logger(__name__)
 
@@ -236,7 +237,28 @@ def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) 
     being non-empty (unlike `_v2_apply_escalation_gate` below).
 
     `store` defaults to the module-level `_V2_LATCH`; sim runs pass an
-    isolated per-run dict instead (see `_v2_apply_escalation_gate`)."""
+    isolated per-run dict instead (see `_v2_apply_escalation_gate`).
+
+    2026-12 diagnostic fix: logs an INFO line (never `_DISPATCH_LOGGER` —
+    this must never itself become alert-shaped, per this module's own
+    invariant that a delivery/state trace is never alert-shaped) every
+    time a latch is actually popped here, so a future re-fire on the
+    same key can be diagnosed after the fact as either a genuine
+    recover-then-re-breach or a latch bug, rather than being unprovable
+    either way. INFO, not DEBUG, because `logging.file_log_level` /
+    `logging.console_log_level` default to INFO and `log.db_min_level`
+    (log_store.py, feeds `log_events`) also defaults to INFO — a DEBUG
+    line here would be silently dropped by every handler on an
+    unmodified prod/dev config, defeating the whole point of this fix
+    (being able to diagnose a re-fire after the fact without first
+    having had to lower the log level before the incident happened).
+    This matches this module's own existing precedent for a routine,
+    non-alert-worthy per-process state change (e.g. the latch-hydration
+    line just above, `_v2_hydrate_latch`) — a latch recovery clearing is
+    comparatively rare (only once a breach has already fired and then
+    resolved), so this does not carry the per-tick volume concern a
+    truly high-frequency trace would. Pure logging addition — no change
+    to when or whether a latch actually clears."""
     if store is None:
         store = _V2_LATCH
     agent_slug = agent.slug
@@ -246,6 +268,11 @@ def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) 
         key = _latch_key(agent_slug, obs)
         if key in store and _v2_recovered_past_band(obs):
             store.pop(key, None)
+            logger.info(
+                "[ALERT-LATCH] recovery cleared: agent=%s metric=%s scope=%s "
+                "key=%s value=%s",
+                agent_slug, key[1], key[2], key[3], obs.get('value'),
+            )
 
 
 def _v2_apply_escalation_gate(agent, matches: list, now,
@@ -1263,24 +1290,24 @@ def is_grammar_tree(cond) -> bool:
 # rejected as "market closed", regardless of actual time. Fixed by
 # adding the entry; this flips NCO from always-blocked to
 # correctly-gated, a real-money-path behaviour change.
-_EXCHANGE_TO_SEGMENT = {
-    "NSE":  "equity",
-    "BSE":  "equity",
-    "NFO":  "equity",
-    "BFO":  "equity",
-    "CDS":  "equity",
-    "BCD":  "equity",
-    "MCX":  "commodity",
-    "NCO":  "commodity",
-}
+#
+# 2026-12-14 — derived from `backend.shared.exchanges` (the canonical
+# registry this dict's own correctness was independently cross-checked
+# against by `test_exchanges_registry.py:TestSegmentAgreement`) rather
+# than a fifth hand-maintained copy. Kept as a plain module-level dict
+# (not a property/function call) so every existing caller that reads
+# `_EXCHANGE_TO_SEGMENT` directly — including that same test — needs no
+# change; the registry is now the one place a new exchange gets added.
+_EXCHANGE_TO_SEGMENT = {spec.code: spec.segment for spec in _shared_exchanges.EXCHANGES.values()}
 
 
 def _segment_for_exchange(exchange: str) -> str | None:
     """Return the market-segment name an exchange belongs to, or None
-    when the code is unknown / unset."""
-    if not exchange:
-        return None
-    return _EXCHANGE_TO_SEGMENT.get(str(exchange).upper().strip())
+    when the code is unknown / unset. Delegates to the canonical
+    registry's own `segment_for_exchange()` — kept as a thin wrapper
+    (not a bare re-export) so every existing caller of this exact name
+    is unaffected."""
+    return _shared_exchanges.segment_for_exchange(exchange)
 
 
 def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:
@@ -1316,6 +1343,12 @@ def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:
     if not isinstance(ctx, dict):
         return False
     key = "nse_open" if seg_name == "equity" else "mcx_open"
+    # CDS/BCD trade 09:00-17:00 (hours_group "currency"), not equity hours.
+    # A ctx without `cds_open` (hand-built / pre-2026-12-16) falls back to
+    # the equity flag — the previous behaviour — never to a quiet False.
+    if (_shared_exchanges.hours_group_for_exchange(exchange) == "currency"
+            and "cds_open" in ctx):
+        key = "cds_open"
     if key not in ctx:
         logger.critical(
             f"[EXCHANGE-GATE-MISSING-KEY] _symbol_exchange_open({exchange!r}): "
@@ -3418,7 +3451,7 @@ _LOSS_AGENTS = [
     # to the new signed `underlying_loss_divergence_signed` (market minus
     # theoretical; negative = underperforming = adverse). Slug kept —
     # editing an existing builtin's spec in place preserves its alert
-    # history (CLAUDE.md precedent: prefer in-place edit over a fresh slug
+    # history (docs/reference/mcx-expiry.md precedent: prefer in-place edit over a fresh slug
     # whenever one row's history is worth keeping).
     #
     # Accepted tradeoff (confirmed with the architect reviewer): this
@@ -4469,7 +4502,7 @@ BUILTIN_AGENTS.extend(_EXPIRY_DAY_AWARENESS_AGENTS)
 # (`_resolve_mode`'s mode resolution, consulted one level up by `_al_
 # dispatch_by_mode`); a paper-mode close never reaches it at all. Dev
 # (non-main branch) still forces paper regardless of this field — see
-# "Execution Modes" in CLAUDE.md's branch-gate note — so the hold path
+# "Execution Modes" in docs/reference/execution-modes.md's branch-gate note — so the hold path
 # only ever engages on a prod/main deploy.
 #
 # `require_release: True` + `release_timeout_minutes: 5` route every
@@ -5971,7 +6004,7 @@ def _ae_minutes_until(is_open: bool, had_session_today: bool, now,
     return mins_until_open, mins_until_close
 
 
-def _ae_segment_flags(seg_name: str, seg_cfg: dict, now) -> dict:
+def _ae_segment_flags(seg_name: str, seg_cfg: dict, now, prefix: "str | None" = None) -> dict:
     """Compute open/closed/holiday/minutes_since flags for one market segment.
 
     Routed through the canonical ``is_market_open()`` — the same
@@ -6006,7 +6039,7 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now) -> dict:
     from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
     from backend.shared.helpers.date_time_utils import is_market_open, resolve_dst_aware_sessions
 
-    prefix = "nse" if seg_name == "equity" else "mcx"
+    prefix = prefix or ("nse" if seg_name == "equity" else "mcx")
     holiday_exchange = seg_cfg.get("holiday_exchange", "NSE")
     # DST-aware (2026-11-21 fix) — resolves MCX's real non-agri close
     # time (23:30 in-DST, 23:55 winter) instead of the static YAML
@@ -6014,7 +6047,7 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now) -> dict:
     # chase/template-attach order placement, per the "Order-path gate
     # status" note elsewhere in this file — agrees with the
     # exchange_schedule DB row every other reader already does. See
-    # CLAUDE.md "MCX DST-aware non-agri close time".
+    # docs/reference/market-hours-calendar.md "MCX DST-aware non-agri close time".
     sessions = resolve_dst_aware_sessions(seg_cfg, now.date())
     evening_open = bool(seg_cfg.get("evening_open_on_holidays", False))
 
@@ -6146,6 +6179,16 @@ def _build_context(now, sim_overrides: dict | None = None) -> dict:
     segments = app_config.get("market_segments", {})
     for seg_name, seg_cfg in segments.items():
         ctx.update(_ae_segment_flags(seg_name, seg_cfg, now))
+
+    # Currency-derivatives (CDS/BCD) order-hours group, 09:00-17:00 IST —
+    # separate from `market_segments` (see backend_config.yaml
+    # `currency_hours`). Adds cds_open/cds_closed/... keys only.
+    cds_cfg = app_config.get("currency_hours", None)
+    if cds_cfg:
+        try:
+            ctx.update(_ae_segment_flags("currency", cds_cfg, now, prefix="cds"))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"_build_context: cds flags failed ({e}); CDS gate falls back to equity hours")
 
     # Sim-mode overrides — a scenario's `market_state` block wins over the
     # computed values above. Only keys present in the override dict are

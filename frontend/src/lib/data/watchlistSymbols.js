@@ -109,13 +109,20 @@ export async function loadWatchlistSymbols() {
       ?? pinnedLists.find(l => !l?.is_global)?.id
       ?? null;
 
-    _cache = { syms, pinnedSyms, regularSyms, lists, loadedAt: now, membership, defaultListId };
+    const result = { syms, pinnedSyms, regularSyms, lists, loadedAt: now, membership, defaultListId };
+    // A per-list detail fetch that failed (null) makes this a PARTIAL answer:
+    // return it for this call but never pin it for the TTL as if complete.
+    if (details.some(d => d == null)) return result;
+    _cache = result;
     return _cache;
   } catch (_) {
-    _cache = {
-      syms: [], pinnedSyms: [], regularSyms: [], lists: [], loadedAt: now,
+    // A failed fetch is NOT "the operator has no watchlists" — never cache it
+    // as an empty success. Serve the last good snapshot (stale) when one
+    // exists; otherwise an uncached empty result so the next call retries.
+    if (_cache) return _cache;
+    return {
+      syms: [], pinnedSyms: [], regularSyms: [], lists: [], loadedAt: 0,
       membership: new Map(), defaultListId: null,
     };
-    return _cache;
   }
 }

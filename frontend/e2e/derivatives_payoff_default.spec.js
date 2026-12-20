@@ -30,37 +30,38 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow, defaultStrategy } from './fixtures/derivMock.js';
 
-const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const DERIV_URL = `${BASE}/admin/derivatives`;
+const DERIV_URL = '/admin/derivatives';
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
+// Deterministic: cached auth token + mocked book/instruments/strategy. (This
+// spec used to log in against the live dev API, mocked positions with a
+// stale `positions:` response key the page ignores, and `test.skip()`ped
+// whenever the live book was empty or login was rate-limited.)
 async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-      if (resp.status() !== 429 && resp.status() !== 502) {
-        throw new Error(`authOnce: login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) { test.skip(true, 'rate-limited'); return; }
-    _cachedToken = tok;
-  }
-  await page.context().addInitScript((token) => {
-    sessionStorage.setItem('ramboq_token', token);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+}
+
+/** Mock a single-option book for `underlying` (e.g. NIFTY / BANKNIFTY). */
+async function mockBook(page, underlying, strike = 25000) {
+  const sym = `${underlying}26DEC${strike}CE`;
+  await mockDerivativesApi(page, {
+    rows: [optionRow({ symbol: sym, qty: -1, avgCost: 120, ltp: 135 })],
+    items: [{ s: sym, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: underlying, x: '2026-12-31', k: strike }],
+    strategy: { ...defaultStrategy(sym), underlying },
+  });
+}
+
+/** Seed the page's own SWR cache (the real key, same shape `_saveCache` writes). */
+async function seedStaleUnderlying(page, underlying) {
+  await page.context().addInitScript((u) => {
+    sessionStorage.setItem('rbq.cache.ramboq:options-state', JSON.stringify({
+      ts: Date.now(), strategy: null, drafts: [],
+      selectedAccounts: [], selectedUnderlying: u, selectedExpiries: [],
     }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+  }, underlying);
 }
 
 const PLACEHOLDERS = new Set([
@@ -100,20 +101,20 @@ test.describe('Source audit — stale-cache reset branch', () => {
 
     // The stale-cache guard must check !curInOpts.
     expect(src, 'Missing !curInOpts stale-cache guard').toContain(
-      'if (!curInOpts && opts[0]?.value)',
+      'if (!curInOpts && opts[0]?.value && _positionsLoaded)',
     );
 
     // The promote case must now read curInOpts?.hint, not re-find.
     expect(src, 'Missing curInOpts?.hint === popular in promote case').toContain(
-      "curInOpts?.hint === 'popular'",
+      "const curIsPopular = curInOpts?.hint === 'popular'",
     );
   });
 
   test('stale-cache reset branch appears before the promote case', () => {
     const src = readSrc();
 
-    const staleCacheIdx = src.indexOf('if (!curInOpts && opts[0]?.value)');
-    const promoteIdx    = src.indexOf("curInOpts?.hint === 'popular'");
+    const staleCacheIdx = src.indexOf('if (!curInOpts && opts[0]?.value && _positionsLoaded)');
+    const promoteIdx    = src.indexOf("const curIsPopular = curInOpts?.hint === 'popular'");
 
     expect(staleCacheIdx, 'Stale-cache reset branch not found in source').toBeGreaterThan(-1);
     expect(promoteIdx, 'Promote case (curInOpts?.hint) not found in source').toBeGreaterThan(-1);
@@ -128,7 +129,7 @@ test.describe('Source audit — stale-cache reset branch', () => {
 
     // After the stale-cache reset, there must be a return statement before
     // the promote case runs. Extract the block between the two guards.
-    const staleCacheStart = src.indexOf('if (!curInOpts && opts[0]?.value)');
+    const staleCacheStart = src.indexOf('if (!curInOpts && opts[0]?.value && _positionsLoaded)');
     const promoteStart    = src.indexOf("const curIsPopular = curInOpts?.hint");
 
     expect(staleCacheStart).toBeGreaterThan(-1);
@@ -158,20 +159,12 @@ test.describe('CASE 1 — No selection: first option auto-selected on fresh load
 
   test('dropdown shows a non-placeholder value within 20s', async ({ page }) => {
     await authOnce(page);
-
-    // Clear any persisted underlying so we hit the CASE-1 branch.
-    await page.context().addInitScript(() => {
-      sessionStorage.removeItem('ramboq:options-state');
-    });
+    await mockBook(page, 'NIFTY');
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
     const selected = await waitForUnderlying(page);
-
-    if (!selected) {
-      test.skip(true, 'No underlying loaded within 20s — pre-market or broker down; skip');
-      return;
-    }
+    expect(selected, 'dropdown must auto-select within 20s').toBeTruthy();
 
     // Dropdown must show a real symbol, not a placeholder.
     expect(
@@ -191,63 +184,19 @@ test.describe('CASE 3 — Stale cache: previously-selected underlying absent fro
 
   test('dropdown resets to first option when cached underlying is not in options', async ({ page }) => {
     await authOnce(page);
-
-    // Inject a stale cached underlying (COPPER) that the mocked positions
-    // endpoint will NOT include. The mocked options list will only contain NIFTY.
-    await page.context().addInitScript(() => {
-      // Simulate what sessionStorage.setItem writes for the saved underlying.
-      // The page reads: sessionStorage.getItem('opt.underlying') or similar key.
-      // We write both plausible keys so we cover the actual implementation.
-      sessionStorage.setItem('opt.underlying', 'COPPER');
-      sessionStorage.setItem('ramboq:opt-underlying', 'COPPER');
-    });
-
-    // Mock positions to return a NIFTY option position only (no COPPER).
-    await page.route('**/api/positions/**', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          positions: [
-            {
-              tradingsymbol: 'NIFTY2591024900CE',
-              symbol: 'NIFTY',
-              underlying: 'NIFTY',
-              exchange: 'NFO',
-              quantity: 50,
-              opening_quantity: 50,
-              average_price: 120,
-              last_price: 135,
-              pnl: 750,
-              day_change: 5,
-              close_price: 128,
-              kind: 'opt',
-            },
-          ],
-          holdings: [],
-          source: 'live',
-          as_of: null,
-        }),
-      });
-    });
-
-    // Mock holdings — empty (no COPPER holdings).
-    await page.route('**/api/holdings/**', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ holdings: [], source: 'live', as_of: null }),
-      });
-    });
+    // Stale cached pick (COPPER) that the mocked book does NOT contain; the
+    // only option is NIFTY. Seed the page's real SWR cache key.
+    await seedStaleUnderlying(page, 'COPPER');
+    await mockBook(page, 'NIFTY');
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
-    const selected = await waitForUnderlying(page, 25_000);
-
-    if (!selected) {
-      test.skip(true, 'No underlying loaded within 25s — skip');
-      return;
-    }
+    // Auto-select resets the stale pick once positions have loaded.
+    await expect.poll(
+      async () => ((await page.locator('button#opt-und .rbq-select-label').textContent()) || '').trim().toUpperCase(),
+      { timeout: 25_000 },
+    ).toBe('NIFTY');
+    const selected = await waitForUnderlying(page, 5_000);
 
     // The stale COPPER value must NOT persist in the dropdown.
     expect(
@@ -267,57 +216,16 @@ test.describe('CASE 3 — Stale cache: previously-selected underlying absent fro
     // appear when only equity/NSE positions are returned. Auto-select
     // must still fire and produce a valid selection.
     await authOnce(page);
-
-    await page.context().addInitScript(() => {
-      sessionStorage.setItem('opt.underlying', 'CRUDEOIL');
-      sessionStorage.setItem('ramboq:opt-underlying', 'CRUDEOIL');
-    });
-
-    // Mock positions — BANKNIFTY option only, no CRUDEOIL.
-    await page.route('**/api/positions/**', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          positions: [
-            {
-              tradingsymbol: 'BANKNIFTY2591048000PE',
-              symbol: 'BANKNIFTY',
-              underlying: 'BANKNIFTY',
-              exchange: 'NFO',
-              quantity: 25,
-              opening_quantity: 25,
-              average_price: 200,
-              last_price: 180,
-              pnl: -500,
-              day_change: -8,
-              close_price: 195,
-              kind: 'opt',
-            },
-          ],
-          holdings: [],
-          source: 'live',
-          as_of: null,
-        }),
-      });
-    });
-
-    await page.route('**/api/holdings/**', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ holdings: [], source: 'live', as_of: null }),
-      });
-    });
+    await seedStaleUnderlying(page, 'CRUDEOIL');
+    await mockBook(page, 'BANKNIFTY', 48000);
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
-    const selected = await waitForUnderlying(page, 25_000);
-
-    if (!selected) {
-      test.skip(true, 'No underlying loaded within 25s — skip');
-      return;
-    }
+    await expect.poll(
+      async () => ((await page.locator('button#opt-und .rbq-select-label').textContent()) || '').trim().toUpperCase(),
+      { timeout: 25_000 },
+    ).toBe('BANKNIFTY');
+    const selected = await waitForUnderlying(page, 5_000);
 
     // Stale CRUDEOIL must not persist.
     expect(
@@ -349,8 +257,8 @@ test.describe('CASE 2 — Promote: popular seed gives way to positions-tier entr
     // The promote overwrite must still be present.
     expect(
       src,
-      'Missing promote overwrite: selectedUnderlying = opts[0].value in promote case',
-    ).toMatch(/if \(curIsPopular && opts\[0\]\?\.hint !== 'popular'\)/);
+      'Missing promote overwrite: selectedUnderlying = firstActive.value in promote case',
+    ).toMatch(/if \(curIsPopular && firstActive\?\.hint !== 'popular'\)/);
   });
 });
 
@@ -363,49 +271,18 @@ test.describe('Performance — stale-cache reset completes within perf budget', 
 
   test('auto-select resolves within 20s even with stale sessionStorage', async ({ page }) => {
     await authOnce(page);
-
-    await page.context().addInitScript(() => {
-      sessionStorage.setItem('opt.underlying', 'SILVERMIC');
-      sessionStorage.setItem('ramboq:opt-underlying', 'SILVERMIC');
-    });
-
-    // Intercept positions with a minimal NIFTY-only response.
-    await page.route('**/api/positions/**', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          positions: [
-            {
-              tradingsymbol: 'NIFTY2591025000CE',
-              symbol: 'NIFTY', underlying: 'NIFTY', exchange: 'NFO',
-              quantity: 50, opening_quantity: 50,
-              average_price: 100, last_price: 110,
-              pnl: 500, day_change: 3, close_price: 107, kind: 'opt',
-            },
-          ],
-          holdings: [], source: 'live', as_of: null,
-        }),
-      });
-    });
-
-    await page.route('**/api/holdings/**', (route) => {
-      route.fulfill({
-        status: 200, contentType: 'application/json',
-        body: JSON.stringify({ holdings: [], source: 'live', as_of: null }),
-      });
-    });
+    await seedStaleUnderlying(page, 'SILVERMIC');
+    await mockBook(page, 'NIFTY');
 
     const start = Date.now();
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
-    const selected = await waitForUnderlying(page, 20_000);
+    await expect.poll(
+      async () => ((await page.locator('button#opt-und .rbq-select-label').textContent()) || '').trim().toUpperCase(),
+      { timeout: 20_000 },
+    ).toBe('NIFTY');
+    const selected = await waitForUnderlying(page, 5_000);
     const elapsed  = Date.now() - start;
-
-    if (!selected) {
-      test.skip(true, 'No underlying loaded within 20s — skip');
-      return;
-    }
 
     expect(
       elapsed,

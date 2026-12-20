@@ -29,6 +29,7 @@ import asyncio
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable, Optional
 
 # ---------------------------------------------------------------------------
@@ -47,6 +48,7 @@ _known_absent_tokens: set[int] = set()
 from backend.brokers.tick_buffer import (
     DEFAULT_PATH,
     TickBufferReader,
+    TickBufferSchemaMismatch,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,6 +59,28 @@ from backend.brokers.kite_ticker import BroadcastBus  # noqa: E402
 
 _POLL_INTERVAL_S = 0.05  # 50ms — well under one tick cycle
 
+# The UDS forward calls below are made from coroutines (routes/quote.py,
+# background.py, options.py, watchlist.py) through this SYNC API, so they
+# must never use the 30 s default of the shared sync client: a dead
+# conn-service would freeze the whole event loop. Short per-request timeout
+# + a failure back-off keep the worst case to ~one 2 s stall per window.
+_FORWARD_TIMEOUT_S = 2.0
+_FORWARD_CONNECT_TIMEOUT_S = 0.5
+_FORWARD_BACKOFF_S = 5.0
+
+_FORWARD_POOL: "ThreadPoolExecutor | None" = None
+_FORWARD_POOL_LOCK = threading.Lock()
+
+
+def _forward_pool() -> "ThreadPoolExecutor":
+    """Lazily-built single-worker pool for coroutine-originated forwards."""
+    global _FORWARD_POOL
+    with _FORWARD_POOL_LOCK:
+        if _FORWARD_POOL is None:
+            _FORWARD_POOL = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="mmap-subscribe-forward")
+        return _FORWARD_POOL
+
 
 class MmapTickReader:
     """Local-process tick reader backed by /dev/shm/ramboq_ticks.
@@ -64,18 +88,30 @@ class MmapTickReader:
     Singleton-friendly (instantiated once at app startup); all methods
     are safe to call from any thread or coroutine."""
 
+    # Class-level default so instances built without __init__ (tests) still work.
+    _forward_fail_until: float = 0.0
+
     def __init__(self, path: str = DEFAULT_PATH):
         self._path = path
         self._reader: Optional[TickBufferReader] = None
         self._reader_lock = threading.Lock()
         self._bus = BroadcastBus()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        # monotonic time until which UDS forwards are skipped (conn-service down)
+        self._forward_fail_until: float = 0.0
 
         # Local token↔sym caches — populated by subscribe_with_sym so
         # has_sym() and SSE payloads can resolve sym → token without
         # an extra UDS hop. These mirror what TickerManager keeps.
         self._token_to_sym: dict[int, str] = {}
         self._sym_to_token: dict[str, int] = {}
+
+        # Virtual-root aliases — token → root sym (e.g. 58312711 →
+        # "CRUDEOIL"), mirroring TickerManager._virtual_root_aliases
+        # (kite_ticker.py). Kept SEPARATE from _token_to_sym so a
+        # token's real tradingsymbol is never lost — see
+        # set_virtual_root_alias()'s docstring for the bug this fixes.
+        self._virtual_root_aliases: dict[int, str] = {}
 
         # Poller state — last seen version + last seen LTP per token
         # so we can diff and only emit changes.
@@ -109,6 +145,10 @@ class MmapTickReader:
             try:
                 self._reader = TickBufferReader(self._path)
             except FileNotFoundError:
+                return None
+            except TickBufferSchemaMismatch:
+                # Already logged (once per attempt) by the reader itself; the
+                # poll loop retries every 250 ms, so don't add a traceback each time.
                 return None
             except Exception:
                 logger.exception("MmapTickReader: failed to open %s", self._path)
@@ -224,14 +264,31 @@ class MmapTickReader:
 
     def snapshot(self) -> dict[int, dict]:
         """Return {token: {ltp, sym}} for every slot that currently
-        carries a tick. Used by SSE initial-snapshot event."""
+        carries a tick, PLUS a "vr_{token}" entry for every token that
+        has a virtual-root alias registered (set_virtual_root_alias).
+        Used by SSE initial-snapshot event.
+
+        Mirrors TickerManager.snapshot()'s own vr_{tok} convention
+        (kite_ticker.py) so a freshly-connected SSE client is primed
+        with the alias (e.g. "CRUDEOIL") immediately, instead of
+        waiting for the next LTP change to flow through _poll_loop's
+        diff-and-publish — _poll_loop only re-emits on a changed LTP,
+        so a quiet/off-hours contract could otherwise leave a new
+        client's getSnapshot(root) empty indefinitely.
+        """
         r = self._open_reader()
         if r is None:
             return {}
-        return {
+        ltp_by_tok = {tok: lp for tok, lp, _pc, _av, _ts in r.iter_active()}
+        result: dict[int | str, dict] = {
             tok: {"ltp": lp, "sym": self._token_to_sym.get(tok, "")}
-            for tok, lp, _pc, _av, _ts in r.iter_active()
+            for tok, lp in ltp_by_tok.items()
         }
+        for tok, vr in self._virtual_root_aliases.items():
+            lp = ltp_by_tok.get(tok)
+            if isinstance(lp, (int, float)) and lp > 0:
+                result[f"vr_{tok}"] = {"ltp": lp, "sym": vr}
+        return result
 
     # ── subscribe (UDS forward) ────────────────────────────────────────
 
@@ -252,38 +309,103 @@ class MmapTickReader:
                 self._sym_to_token[sym.upper()] = tok
         # Fire-and-forget — failures here surface in the next tick
         # blackout and are visible via /internal/ticker/status.
+        body = {"pairs": [[t, s] for t, s in pairs]}
         try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self._forward_subscribe(body)  # plain thread: block (briefly) inline
+        else:
+            # Called from a coroutine: never block the event loop on the UDS.
+            # One shared worker (bounded threads, FIFO order preserved).
+            _forward_pool().submit(self._forward_subscribe, body)
+
+    def _forward_subscribe(self, body: dict) -> None:
+        now = time.monotonic()
+        if now < self._forward_fail_until:
+            return  # conn-service recently unreachable — don't stall again
+        try:
+            import httpx
             from backend.brokers.client.sync import _get_client
             _get_client().post(
-                "/internal/ticker/subscribe",
-                json={"pairs": [[t, s] for t, s in pairs]},
+                "/internal/ticker/subscribe", json=body,
+                timeout=httpx.Timeout(_FORWARD_TIMEOUT_S,
+                                      connect=_FORWARD_CONNECT_TIMEOUT_S),
             )
         except Exception as e:
+            self._forward_fail_until = time.monotonic() + _FORWARD_BACKOFF_S
             logger.warning("MmapTickReader: subscribe forward failed: %s", e)
+
+    async def subscribe_with_sym_async(
+        self, token_sym_pairs: Iterable[tuple[int, str]],
+    ) -> None:
+        """Async twin of `subscribe_with_sym` for callers already in a
+        coroutine: uses the shared async UDS client, never blocks the loop."""
+        pairs = [(int(t), str(s or "")) for t, s in token_sym_pairs]
+        if not pairs:
+            return
+        for tok, sym in pairs:
+            if sym:
+                self._token_to_sym[tok] = sym
+                self._sym_to_token[sym.upper()] = tok
+        try:
+            from backend.brokers.client.transport import get_client
+            await get_client().post(
+                "/internal/ticker/subscribe",
+                json={"pairs": [[t, s] for t, s in pairs]},
+                timeout=_FORWARD_TIMEOUT_S,
+            )
+        except Exception as e:
+            logger.warning("MmapTickReader: async subscribe forward failed: %s", e)
 
     def get_token_for_sym(self, sym: str) -> int | None:
         """Return the token for a tradingsymbol, or None if not registered."""
         return self._sym_to_token.get(str(sym or "").upper())
 
     def set_virtual_root_alias(self, tok: int, root: str) -> None:
-        """Override _token_to_sym so _poll_loop emits root sym (e.g. "CRUDEOIL")
-        instead of the actual futures sym. _sym_to_token retains the original
-        tradingsymbol→token mapping so has_sym() still works; root lookup also works."""
+        """Register a virtual-root alias: when `tok` ticks, _poll_loop
+        emits BOTH the real tradingsymbol's own tick AND the alias
+        (e.g. "CRUDEOIL") — mirroring TickerManager._on_ticks's
+        dual-emission exactly (kite_ticker.py:1360-1362).
+
+        CONFIRMED BUG, FIXED (2026-12): this used to OVERWRITE
+        `_token_to_sym[tok]` with the bare root, so the real contract
+        (e.g. "CRUDEOIL26DECFUT") never got its own live tick under
+        conn-service mode — only the alias did. Any consumer reading
+        the real contract symbol directly silently fell back to slow
+        REST polling. Fixed by keeping the alias in a SEPARATE dict,
+        `_virtual_root_aliases` (token → root sym), exactly like
+        TickerManager does — `_token_to_sym` now always keeps the real
+        tradingsymbol for `tok`.
+
+        `_sym_to_token` still also maps root.upper() → tok (unlike
+        TickerManager, which only ever exposes the alias via the
+        vr_{tok} snapshot() keys) so has_sym()/get_ltp_by_sym()/
+        get_token_for_sym() keep resolving the root symbol too — this
+        reader's own pre-existing, documented behavior, unchanged by
+        this fix.
+        """
         if root:
-            self._token_to_sym[tok] = root
+            tok = int(tok)
+            self._virtual_root_aliases[tok] = root
             self._sym_to_token[root.upper()] = tok
 
     # ── status / diagnostics (UDS forward) ─────────────────────────────
 
     def status(self, stale_threshold_sec: int = 60, stale_top_n: int = 20) -> dict:
-        try:
-            from backend.brokers.client.sync import _get_client
-            resp = _get_client().get("/internal/ticker/status")
-            body = resp.json() or {}
-            if body.get("ok"):
-                return body.get("status") or {}
-        except Exception:
-            pass
+        if time.monotonic() >= self._forward_fail_until:
+            try:
+                import httpx
+                from backend.brokers.client.sync import _get_client
+                resp = _get_client().get(
+                    "/internal/ticker/status",
+                    timeout=httpx.Timeout(_FORWARD_TIMEOUT_S,
+                                          connect=_FORWARD_CONNECT_TIMEOUT_S),
+                )
+                body = resp.json() or {}
+                if body.get("ok"):
+                    return body.get("status") or {}
+            except Exception:
+                self._forward_fail_until = time.monotonic() + _FORWARD_BACKOFF_S
         # Fallback when conn_service is unreachable — surface what we
         # can see locally from the buffer header.
         r = self._open_reader()
@@ -341,8 +463,9 @@ class MmapTickReader:
         Filter here (belt + suspenders with the ``kite_ticker._on_ticks``
         writer-side guard).
 
-        Empty-sym skip — when ``_token_to_sym`` has no entry for a token
-        (registration gap between ticker start and
+        Empty-sym skip — when neither ``_token_to_sym`` nor
+        ``_virtual_root_aliases`` has an entry for a token (registration
+        gap between ticker start and
         ``_task_sparkline_warm._register_universe_with_ticker`` landing),
         the previous code shipped ``sym: ""`` to the local BroadcastBus.
         ``quoteStream.js`` drops falsy-sym ticks anyway, so the cell fell
@@ -358,6 +481,20 @@ class MmapTickReader:
         the publish (otherwise the first tick after registration would
         be diffed against the value we would have suppressed, silently
         skipping it).
+
+        Virtual-root dual-emission (fixed 2026-12) — a token with a
+        virtual-root alias (``set_virtual_root_alias``) now emits TWO
+        payloads per changed tick: the real tradingsymbol's own tick
+        (from ``_token_to_sym``) AND the alias's tick (e.g.
+        "CRUDEOIL", from ``_virtual_root_aliases``), both carrying the
+        same tok/ltp/ts — mirroring ``TickerManager._on_ticks``'s
+        existing dual-emission exactly (kite_ticker.py:1360-1362).
+        Previously ``_token_to_sym[tok]`` was overwritten with the bare
+        root (see ``set_virtual_root_alias``'s old docstring), so only
+        ONE payload — keyed by the root — was ever emitted and the real
+        contract's own tradingsymbol never ticked locally under
+        conn-service mode. A token with no alias still emits exactly
+        one payload, unchanged.
         """
         while True:
             try:
@@ -387,7 +524,8 @@ class MmapTickReader:
                         if prev == lp:
                             continue
                         sym_str = self._token_to_sym.get(tok, "")
-                        if not sym_str:
+                        vr_str = self._virtual_root_aliases.get(tok, "")
+                        if not sym_str and not vr_str:
                             # Log exactly once per token per process lifetime
                             # to avoid the 100k+/week log spam from tokens
                             # that never get registered (e.g. prior-session
@@ -405,12 +543,30 @@ class MmapTickReader:
                             # fires as a fresh delta.
                             continue
                         self._last_ltp[tok] = lp
-                        batch.append({
-                            "tok": tok,
-                            "sym": sym_str,
-                            "ltp": lp,
-                            "ts":  ts,
-                        })
+                        # Real tradingsymbol's own payload — may be
+                        # legitimately absent (vr_str-only) if this
+                        # token was ever registered solely via the
+                        # symbol-less subscribe() path before an alias
+                        # was set; emitting the alias alone there
+                        # preserves the old (pre-fix) at-least-one-
+                        # payload behaviour for that edge case.
+                        if sym_str:
+                            batch.append({
+                                "tok": tok,
+                                "sym": sym_str,
+                                "ltp": lp,
+                                "ts":  ts,
+                            })
+                        # Virtual-root alias payload — dual-emission
+                        # fix, see _poll_loop's and
+                        # set_virtual_root_alias's docstrings.
+                        if vr_str:
+                            batch.append({
+                                "tok": tok,
+                                "sym": vr_str,
+                                "ltp": lp,
+                                "ts":  ts,
+                            })
                     if batch:
                         self._bus.publish_many(batch)
                 await asyncio.sleep(_POLL_INTERVAL_S)

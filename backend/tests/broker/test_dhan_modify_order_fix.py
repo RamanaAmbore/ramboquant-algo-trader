@@ -29,6 +29,7 @@ from unittest.mock import MagicMock
 from dhanhq import dhanhq as _dhanhq_class
 
 from backend.brokers.adapters.dhan import DhanBroker
+from backend.brokers.errors import BrokerOrderError
 
 
 class _RealSignatureDhanSDK:
@@ -70,24 +71,24 @@ class TestDhanModifyOrderRealSignature:
     def test_modify_order_does_not_raise_typeerror(self, broker):
         """Pre-fix this raised TypeError on every call — no exception at
         all is the primary regression guard."""
-        result = broker.modify_order("ORD1", quantity=10, price=105.5)
+        result = broker.modify_order("ORD1", quantity=10, price=105.5, order_type="LIMIT")
         assert result == "ORD1"
 
     def test_modify_order_defaults_leg_name_entry_leg(self, broker):
-        broker.modify_order("ORD1", quantity=10, price=105.5)
+        broker.modify_order("ORD1", quantity=10, price=105.5, order_type="LIMIT")
         assert broker._test_sdk.last_call["leg_name"] == "ENTRY_LEG"
 
     def test_modify_order_defaults_disclosed_quantity_zero(self, broker):
-        broker.modify_order("ORD1", quantity=10, price=105.5)
+        broker.modify_order("ORD1", quantity=10, price=105.5, order_type="LIMIT")
         assert broker._test_sdk.last_call["disclosed_quantity"] == 0
 
     def test_modify_order_defaults_validity_day(self, broker):
-        broker.modify_order("ORD1", quantity=10, price=105.5)
+        broker.modify_order("ORD1", quantity=10, price=105.5, order_type="LIMIT")
         assert broker._test_sdk.last_call["validity"] == "DAY"
 
     def test_modify_order_honours_explicit_overrides(self, broker):
         broker.modify_order(
-            "ORD1", quantity=10, price=105.5,
+            "ORD1", quantity=10, price=105.5, order_type="LIMIT",
             leg_name="TARGET_LEG", disclosed_quantity=5, validity="IOC",
         )
         last = broker._test_sdk.last_call
@@ -102,5 +103,5 @@ class TestDhanModifyOrderRealSignature:
             return {"status": "failed", "remarks": "price out of range"}
 
         broker._test_sdk.modify_order = fake_modify_order
-        with pytest.raises(RuntimeError, match="rejected"):
-            broker.modify_order("ORD1", quantity=10, price=105.5)
+        with pytest.raises(BrokerOrderError, match="rejected"):
+            broker.modify_order("ORD1", quantity=10, price=105.5, order_type="LIMIT")

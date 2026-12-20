@@ -1,0 +1,91 @@
+<!--
+  /ui-primitives — dev showcase for the shared UI primitives (Pill, Switch,
+  Notice, ModalShell sizes, icons, .algo-btn, tokens). NOT linked from any
+  nav; exists so each primitive has one browser-testable mount point
+  (frontend/e2e/ui_primitives.spec.js) on both the dark and cream themes.
+  Sits outside the (algo) and (public) groups on purpose: no auth, no API.
+-->
+<script>
+  import Pill from '$lib/Pill.svelte';
+  import Switch from '$lib/Switch.svelte';
+  import Notice from '$lib/Notice.svelte';
+  import ModalShell from '$lib/ModalShell.svelte';
+  import TrendIcon from '$lib/icons/TrendIcon.svelte';
+  import CloseIcon from '$lib/icons/CloseIcon.svelte';
+  import ExpandIcon from '$lib/icons/ExpandIcon.svelte';
+  import { PILL_TONES, NOTICE_TONES, MODAL_SIZES } from '$lib/utils/uiPrimitives.js';
+
+  let on = $state(false);
+  let off = $state(true);
+  /** @type {string} */
+  let modalSize = $state('');
+</script>
+
+{#snippet demo()}
+  <div class="up-row" data-testid="pills">
+    {#each PILL_TONES as t (t)}
+      <Pill tone={t}>{t}</Pill>
+    {/each}
+    <Pill tone="info" size="md" title="Pill with hint">md + hint</Pill>
+  </div>
+  <div class="up-row" data-testid="switches">
+    <Switch bind:checked={on} label="Alpha" />
+    <Switch bind:checked={off} label="Beta" />
+    <Switch checked={true} disabled ariaLabel="Disabled switch" />
+  </div>
+  <div class="up-col" data-testid="notices">
+    {#each NOTICE_TONES as t (t)}
+      <Notice tone={t}>{t} notice</Notice>
+    {/each}
+  </div>
+  <div class="up-row" data-testid="icons">
+    <TrendIcon /> <CloseIcon /> <CloseIcon size="sm" /> <ExpandIcon />
+  </div>
+  <div class="up-row" data-testid="buttons">
+    {#each ['', 'primary', 'action', 'amber', 'danger', 'ghost', 'sky'] as tone (tone)}
+      <button type="button" class="algo-btn {tone ? `algo-btn-${tone}` : ''}">{tone || 'default'}</button>
+    {/each}
+  </div>
+  <div class="up-row">
+    <span class="tabular" data-testid="tabular">1,234.50</span>
+    <span class="pos" data-testid="pos">+12.5</span>
+    <span class="neg" data-testid="neg">-7.0</span>
+  </div>
+{/snippet}
+
+<main class="up-page">
+  <h1 class="up-h">UI primitives</h1>
+
+  <section class="up-dark card-theme-dark" data-testid="dark">
+    <h2 class="up-h2">Dark</h2>
+    {@render demo()}
+    <div class="up-row" data-testid="modal-triggers">
+      {#each MODAL_SIZES as s (s)}
+        <button type="button" class="algo-btn" data-testid={`open-${s}`} onclick={() => (modalSize = s)}>{s}</button>
+      {/each}
+    </div>
+  </section>
+
+  <section class="up-cream card-theme-cream" data-testid="cream">
+    <h2 class="up-h2">Cream</h2>
+    {@render demo()}
+  </section>
+</main>
+
+<ModalShell open={!!modalSize} size={modalSize} onClose={() => (modalSize = '')} ariaLabel="Size demo">
+  <div class="up-panel algo-modal" data-testid="modal-panel">
+    <p>{modalSize} modal</p>
+    <button type="button" class="algo-btn" onclick={() => (modalSize = '')}>Close</button>
+  </div>
+</ModalShell>
+
+<style>
+  .up-page { padding: var(--sp-5); max-width: 60rem; margin: 0 auto; }
+  .up-h { font-size: 1.1rem; font-weight: 700; color: var(--cream-ink); margin-bottom: var(--sp-4); }
+  .up-h2 { font-size: var(--fs-xl); font-weight: 700; margin-bottom: var(--sp-3); }
+  .up-dark { background: var(--card-bg-gradient); color: var(--algo-slate); padding: var(--sp-5); border-radius: 4px; margin-bottom: var(--sp-5); }
+  .up-cream { background: var(--cream-card); color: var(--cream-text); border: 1px solid var(--cream-line); padding: var(--sp-5); border-radius: 4px; }
+  .up-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-4); }
+  .up-col { display: flex; flex-direction: column; margin-bottom: var(--sp-4); }
+  .up-panel { padding: var(--sp-5); color: var(--algo-slate); }
+</style>

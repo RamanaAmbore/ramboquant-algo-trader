@@ -24,6 +24,7 @@ Dimensions covered per the five-dimension test convention:
     degrade to None so the pure decision function's "missing HEAD" branch
     is reachable in practice, not just in theory.
 """
+from backend.tests.bg_source import BG_SOURCE
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import inspect
@@ -37,7 +38,7 @@ from backend.api.background import (
     _DEPLOY_SYNC_GRACE_SECONDS,
 )
 
-_SRC = Path("backend/api/background.py").read_text()
+_SRC = BG_SOURCE.read_text()
 
 NOW = datetime(2026, 9, 27, 12, 0, 0, tzinfo=timezone.utc)
 

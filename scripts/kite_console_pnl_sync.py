@@ -243,6 +243,7 @@ from backend.api.algo.pnl_history import (  # noqa: E402
     get_accumulated_pnl,
     build_pnl_summary_sync_row,
     ingest_pnl_summary_row,
+    segment_bucket_for_exchange,
 )
 
 _DIAGNOSTICS_DIR = _REPO_ROOT / ".log" / "kite_console_diagnostics"
@@ -281,7 +282,29 @@ _SEGMENT_CONSOLE_VALUE = {
 # F&O exchange -> which holiday calendar governs its "next market open"
 # (mirrors the convention already used elsewhere in this codebase, e.g.
 # derivatives.py's own exchange->holiday_exchange mapping for NFO/BFO/CDS).
+#
+# Scoped to exactly `_EXPIRY_TRIGGER_EXCHANGES` today (every real caller
+# restricts `exchange` to that set before it ever reaches
+# `compute_trigger_map()`), but this is a plain public function with no
+# such restriction of its own — a future caller, or a test, could pass
+# something else. `_warn_once_unmapped_holiday_exchange()` logs a
+# deduped WARNING (never ERROR) on that fallback, since a wrong holiday
+# calendar here silently mis-dates this script's own sync trigger.
 _HOLIDAY_EXCHANGE = {"NFO": "NSE", "BFO": "NSE", "CDS": "NSE", "MCX": "MCX"}
+
+_UNMAPPED_HOLIDAY_EXCHANGES_WARNED: "set[str]" = set()
+
+
+def _warn_once_unmapped_holiday_exchange(exchange: str) -> None:
+    key = str(exchange or "").upper().strip()
+    if key in _UNMAPPED_HOLIDAY_EXCHANGES_WARNED:
+        return
+    _UNMAPPED_HOLIDAY_EXCHANGES_WARNED.add(key)
+    logger.warning(
+        f"compute_trigger_map: exchange={key!r} has no entry in "
+        "_HOLIDAY_EXCHANGE -- falling back to the NSE calendar, which may "
+        "be the wrong calendar for this exchange's real expiry trigger."
+    )
 
 # Confirmed live, 2026-11-26, against a real Tradebook CSV export (see
 # parse_tradebook_csv's own docstring for the full real header).
@@ -1215,7 +1238,7 @@ class KiteConsoleConnection:
             # console.zerodha.com is unreachable (confirmed via `curl -6`
             # timing out while `curl -4` succeeds — same class of egress
             # quirk already documented for httpx/urllib3 callers in
-            # CLAUDE.md's "Network egress quirks" entry, but Chromium's own
+            # docs/reference/pnl-sync-kite-dhan.md's "Network egress quirks" entry, but Chromium's own
             # network stack doesn't go through that Python-level IPv4-
             # forcing patch at all). Without this flag Chromium's own
             # happy-eyeballs resolution raced and lost, surfacing as a bare
@@ -1298,21 +1321,15 @@ def shutdown_console_browser(conn) -> None:
 async def load_active_kite_accounts(account_filter: "list[str] | None" = None) -> list:
     """Active Kite/zerodha_kite `BrokerAccount` rows from the shared DB —
     the authoritative source for an EXISTING account's credentials, per
-    this project's own ZJ6294-incident CLAUDE.md entry. `secrets.yaml` is
+    this project's own ZJ6294-incident docs/reference/pnl-sync-kite-dhan.md entry. `secrets.yaml` is
     deliberately NOT read here except for the two non-account config
     values (`kite_login_url`/`kite_twofa_url`) `build_console_secrets_blob`
     pulls, which are not broker credentials."""
     from backend.api.database import shared_async_session
-    from backend.api.models import BrokerAccount
-    from sqlalchemy import select
+    from backend.api.helpers.kite_accounts import active_kite_select
 
     async with shared_async_session() as s:
-        rows = (await s.execute(
-            select(BrokerAccount).where(
-                BrokerAccount.is_active.is_(True),
-                BrokerAccount.broker_id.in_(("zerodha_kite", "kite")),
-            )
-        )).scalars().all()
+        rows = (await s.execute(active_kite_select())).scalars().all()
     if account_filter:
         wanted = set(account_filter)
         rows = [r for r in rows if r.account in wanted]
@@ -1370,7 +1387,7 @@ async def alert_critical(title: str, masked_account: str, *, detail: str = "",
                           source_name: str = "Kite Console P&L sync",
                           alert_event: str = "kite_console_sync_failed") -> None:
     """Logs one CRITICAL, tagged record (the SSOT alert-authoring
-    convention this codebase uses everywhere — see CLAUDE.md's "Alert
+    convention this codebase uses everywhere — see docs/reference/alerts.md's "Alert
     identity SSOT" / "Alert-agent audit" entries) and then runs the real
     flush+dispatch pipeline once so it's actually delivered before this
     script exits. No dedicated seeded agent is needed — a CRITICAL record
@@ -2025,7 +2042,33 @@ async def ingest_ledger_rows(session, masked_account: str, rows: "list[dict]", *
     silently dropped by `build_ledger_sync_row()` returning `None` for
     them; they were never meant to become rows in this table."""
     from sqlalchemy import delete as sa_delete
+    from sqlalchemy import func as sa_func
+    from sqlalchemy import select as sa_select
     from backend.api.models import BrokerPnlHistory
+
+    if not rows:
+        # 2026-12-16 audit fix -- a pull with ZERO parsed rows (not even
+        # the Opening/Closing Balance sentinels every real Console ledger
+        # export carries, and never a swallowed-empty Dhan response) is a
+        # blank/failed render far more often than a real empty month.
+        # Delete-then-insert would wipe the month's stored rows with
+        # nothing; refuse to delete real data on an empty pull.
+        existing = (await session.execute(
+            sa_select(sa_func.count()).select_from(BrokerPnlHistory).where(
+                BrokerPnlHistory.account == masked_account,
+                BrokerPnlHistory.broker == broker,
+                BrokerPnlHistory.report_type == "ledger",
+                BrokerPnlHistory.trade_date >= pull_start,
+                BrokerPnlHistory.trade_date <= pull_end,
+            )
+        )).scalar() or 0
+        if existing:
+            logger.warning(
+                "[KITE-CONSOLE-SYNC] %s ledger %s..%s: empty pull but %d stored "
+                "row(s) exist -- keeping them (never delete on an empty pull)",
+                masked_account, pull_start, pull_end, existing,
+            )
+            return 0
 
     await session.execute(sa_delete(BrokerPnlHistory).where(
         BrokerPnlHistory.account == masked_account,
@@ -2054,6 +2097,18 @@ async def ingest_ledger_rows(session, masked_account: str, rows: "list[dict]", *
 # Trigger logic — "first market-open day on/after an MCX/NFO expiry"
 # ---------------------------------------------------------------------------
 
+# The exact exchange set this script's expiry-triggered Console sync
+# covers — deliberately NOT every F&O exchange the canonical registry
+# (`backend.shared.exchanges`) knows about. BCD and NCO are excluded on
+# purpose: neither has an expiry-triggered Console pull today (both
+# still get the always-on daily MTD plan below, which is NOT expiry-
+# gated). `collect_recent_fo_expiry_dates()`'s own `.in_(...)` clause
+# and `_SEGMENT_FOR_EXCHANGE` (defined further below) both read this
+# SAME tuple, so the two can never drift apart from each other — widen
+# this one tuple to widen both, never edit either site independently.
+_EXPIRY_TRIGGER_EXCHANGES: "tuple[str, ...]" = ("NFO", "BFO", "MCX", "CDS")
+
+
 async def collect_recent_fo_expiry_dates(session, *, lookback_days: int = _EXPIRY_LOOKBACK_DAYS,
                                           as_of: "date | None" = None) -> "set[tuple[str, date]]":
     """Returns {(exchange, expiry_date), ...} derived from recently held
@@ -2075,7 +2130,7 @@ async def collect_recent_fo_expiry_dates(session, *, lookback_days: int = _EXPIR
         select(DailyBook.exchange, DailyBook.symbol).where(
             DailyBook.kind == "positions",
             DailyBook.date >= cutoff,
-            DailyBook.exchange.in_(("NFO", "BFO", "MCX", "CDS")),
+            DailyBook.exchange.in_(_EXPIRY_TRIGGER_EXCHANGES),
         ).distinct()
     )).all()
     out: "set[tuple[str, date]]" = set()
@@ -2104,6 +2159,8 @@ async def compute_trigger_map(
 
     out: "dict[tuple[str, date], date]" = {}
     for exchange, expiry in expiry_pairs:
+        if exchange not in _HOLIDAY_EXCHANGE:
+            _warn_once_unmapped_holiday_exchange(exchange)
         holiday_exchange = _HOLIDAY_EXCHANGE.get(exchange, "NSE")
         dt = await next_market_open_ist(expiry, exchange=holiday_exchange)
         out[(exchange, expiry)] = dt.date()
@@ -2223,13 +2280,18 @@ def backfill_plan(today: date) -> "dict[str, tuple[date, date]]":
     }
 
 
-# Exchange -> this script's own Console segment bucket. BFO/CDS share
-# the 'derivatives' (equity F&O) segment with NFO for the purposes of
-# this script's Console pull — there is no dedicated currency-
-# derivatives segment modelled here.
+# Exchange -> this script's own Console segment bucket, for exactly
+# `_EXPIRY_TRIGGER_EXCHANGES` (defined above `collect_recent_fo_expiry_
+# dates()`, which queries the SAME tuple). BFO/CDS share the
+# 'derivatives' (equity F&O) segment with NFO for the purposes of this
+# script's Console pull — there is no dedicated currency-derivatives
+# segment modelled here. Values are derived from `pnl_history.segment_
+# bucket_for_exchange()` (the registry-backed shared implementation),
+# not a fourth hand-copied dict — see that function's own docstring for
+# the NCO-fallback bug this closes for the two OTHER copies of this map
+# (this dict's own keyset was already correct; it just never needs NCO).
 _SEGMENT_FOR_EXCHANGE: "dict[str, str]" = {
-    "NFO": "derivatives", "BFO": "derivatives", "CDS": "derivatives",
-    "MCX": "commodities",
+    exch: segment_bucket_for_exchange(exch) for exch in _EXPIRY_TRIGGER_EXCHANGES
 }
 
 
@@ -2384,6 +2446,28 @@ def build_mtd_plan(end: date, last_mtd_synced: "date | None") -> "dict[str, tupl
     if last_mtd_synced is not None and end <= last_mtd_synced:
         return {}
     start = end.replace(day=1)
+    # 2026-12-16 audit fix -- month-boundary catch-up. When the previous
+    # successful run's marker sits in an EARLIER calendar month than
+    # `end` (every attempt failed across a month turn), `end`'s own month
+    # start would skip the marker's tail (e.g. marker Nov 27, end Dec 1
+    # pulled Dec 1..Dec 1 only, so Nov 28-30 were never fetched, and the
+    # success then certified them as synced). Re-anchor to the marker's
+    # month so the tail is re-pulled; `chunk_by_calendar_month()` splits
+    # the multi-month range. Bounded by `_SYNC_RANGE_LOOKBACK_DAYS` so a
+    # very stale marker never turns the daily run into a full backfill.
+    if last_mtd_synced is not None:
+        resume_day = last_mtd_synced + timedelta(days=1)
+        if resume_day < start:
+            anchored = resume_day.replace(day=1)
+            floor = (end - timedelta(days=_SYNC_RANGE_LOOKBACK_DAYS)).replace(day=1)
+            if anchored < floor:
+                logger.warning(
+                    "[KITE-CONSOLE-SYNC] MTD marker %s is more than %d days behind %s; "
+                    "catch-up clipped to %s -- run --mode backfill --since for the rest",
+                    last_mtd_synced, _SYNC_RANGE_LOOKBACK_DAYS, end, floor,
+                )
+                anchored = floor
+            start = anchored
     return {segment: (start, end) for segment in _MTD_SEGMENTS}
 
 
@@ -2628,7 +2712,7 @@ _CHUNK_SCRAPE_MAX_ATTEMPTS = 3
 # reasoned, evidence-informed estimate, not independently confirmed
 # against Kite Console's own undocumented CSV-regeneration latency --
 # the next real 05:30 IST run is the actual confirmation (see this
-# change's own commit message / CLAUDE.md entry for what to watch).
+# change's own commit message / docs/reference/pnl-sync-kite-dhan.md entry for what to watch).
 _CSV_EXPORT_STALENESS_WAIT_BASE_S = 5.0
 _CSV_EXPORT_STALENESS_WAIT_CAP_S = 20.0
 
@@ -3422,13 +3506,46 @@ async def _ingest_confirmed_empty_pnl_row(
     confirmed to never contribute to any real total
     (`get_accumulated_pnl()` sums `0.0`) and to be excluded outright by
     every duplicate detector's own all-zero-signature rule
-    (`_pnl_content_signature()`'s own docstring)."""
+    (`_pnl_content_signature()`'s own docstring).
+
+    `dedup_key` segment fix (2026-12-13, confirmed live): `build_dedup_key()`'s
+    "pnl" branch is `f"{symbol}:{expiry}:{pull_start}:{pull_end}"` — no
+    segment. For a REAL pnl row that's harmless (a real tradingsymbol
+    already differs across segments), but this synthesized row's
+    `symbol` is the FIXED sentinel `_CONFIRMED_EMPTY_PNL_SYMBOL` and it
+    never carries an `expiry`, so an equity and a derivatives
+    confirmed-empty marker for the SAME account/date-range collided on
+    the identical key (`__NO_ACTIVITY__:None:<start>:<end>`) and the
+    second segment's `ON CONFLICT (account, report_type, dedup_key) DO
+    UPDATE` (`ingest_rows()`) silently overwrote the first's row in
+    place — confirmed live: both ZG0790/ZJ6294's equity and derivatives
+    markers for 2026-12-01..2026-12-11 collapsed onto one row, and
+    derivatives' own `/realize-pnl` coverage stuck at a stale date.
+    Deliberately NOT fixed by changing `build_dedup_key()`'s shared
+    "pnl" formula itself — that would re-key EVERY already-synced REAL
+    pnl row's dedup_key on its next re-sync (no `row.get('segment')`
+    on a real row today, so adding it would still change the string for
+    every one of them), inserting a duplicate instead of updating in
+    place. Fixed here only, by stuffing `segment` into THIS row's own
+    `"expiry"` field — the ONLY other field `build_dedup_key()`'s "pnl"
+    branch reads, and the ONE place in the whole ingestion pipeline that
+    reads the RAW input row's own `"expiry"` key at all (the PERSISTED
+    `expiry` DB column is independently derived from `symbol` via
+    `_derive_expiry_from_symbol()` in `build_sync_row()`, never from
+    this key — so this has zero effect on the stored `expiry` column,
+    which stays `None` for this sentinel exactly as before). `"segment"`
+    is also stored for forensic clarity in `raw_row`, though it is not
+    itself read by the dedup-key formula."""
     from backend.api.database import async_session
 
     synthetic_row = {
         "symbol": _CONFIRMED_EMPTY_PNL_SYMBOL,
         "realized_pnl": 0.0,
         "synthesized": True,
+        "segment": segment,
+        # Functional, not just forensic -- see the dedup-key fix note
+        # above. Never a real date for this sentinel row.
+        "expiry": segment,
         "reason": (
             "pnl scrape exhausted retries (Kite Console repeatedly served "
             "a stale, non-matching month); tradebook for this exact "
@@ -3909,7 +4026,7 @@ async def reconcile_against_daily_book(
 # Part 3 — surface a genuine reconciliation "disagree" finding through
 # the standard log-then-dispatch alert pipeline. Never a direct send —
 # see this module's own "Alert delivery" docstring section and
-# CLAUDE.md's "Alert identity SSOT"/"Alert-agent audit" entries. A
+# docs/reference/alerts.md's "Alert identity SSOT"/"Alert-agent audit" entries. A
 # "missing"/"match" group is never alert-worthy on its own; this fires
 # AT MOST once per reconciliation run (one summary record covering
 # every disagreeing group from that run, not one alert per group).
@@ -4119,11 +4236,72 @@ def _build_arg_parser() -> argparse.ArgumentParser:
              " the ledger its own dedicated, lighter invocation instead.",
     )
     p.add_argument(
+        "--since", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+        help="backfill mode only: clamp every segment's start to this date "
+             "(never earlier than the global backfill start). Heals a known "
+             "month-level hole without re-pulling the whole history. A run "
+             "with --since never advances the sync markers.",
+    )
+    p.add_argument(
         "--dry-run", action="store_true",
         help="Resolve accounts/segments/date ranges and print the plan "
              "without logging in or scraping anything.",
     )
     return p
+
+
+def _apply_since(
+    plan: "dict[str, tuple[date, date]]", since: "date | None",
+) -> "dict[str, tuple[date, date]]":
+    """Pure: clamps each segment's start to `since` (backfill's hole-heal
+    option). A segment whose clamped start passes its end is dropped."""
+    if since is None:
+        return plan
+    out: "dict[str, tuple[date, date]]" = {}
+    for seg, (start, end) in plan.items():
+        new_start = max(start, since)
+        if new_start <= end:
+            out[seg] = (new_start, end)
+    return out
+
+
+def _run_is_partial(args) -> bool:
+    """True when the operator narrowed the run (--account/--segment/
+    --ledger-only/--since). A narrowed run did not cover every account x
+    segment x report type, so it must never advance the global 'synced
+    through' markers or the next unfiltered run would skip what this one
+    left out (2026-12-16 audit fix)."""
+    return bool(
+        getattr(args, "account", None) or getattr(args, "segment", None)
+        or getattr(args, "ledger_only", False) or getattr(args, "since", None)
+    )
+
+
+_SINGLE_INSTANCE_LOCK_PATH = "/tmp/ramboq_kite_console_sync.lock"
+_single_instance_fd = None
+
+
+def _acquire_single_instance_lock(path: "str | None" = None) -> bool:
+    """Non-blocking exclusive flock so an operator's manual run can never
+    overlap the daily cycle (two Playwright sessions on the same account
+    would race on Console login, the cooloff file and the same dedup keys).
+    The lock dies with the process, so a killed/crashed run never wedges it.
+    Returns False when another run holds it."""
+    global _single_instance_fd
+    import fcntl
+    if _single_instance_fd is not None:
+        return True  # already held by THIS process (e.g. main() called twice)
+    fd = open(path or _SINGLE_INSTANCE_LOCK_PATH, "a+")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fd.close()
+        return False
+    _single_instance_fd = fd
+    return True
+
+
+_EXIT_ALREADY_RUNNING = 75  # EX_TEMPFAIL -> the cycle's retry loop treats it as a failure
 
 
 def _filter_plan_to_segments(
@@ -4248,7 +4426,7 @@ async def main(argv: "list[str] | None" = None) -> int:
     combined: "dict | None" = None
 
     if args.mode == "backfill":
-        plan = backfill_plan(today)
+        plan = _apply_since(backfill_plan(today), args.since)
     else:
         # 2026-12-03 operator instruction: the CURRENT (in-progress)
         # month's realized P&L is now refreshed every 05:30 IST wake-up,
@@ -4285,6 +4463,14 @@ async def main(argv: "list[str] | None" = None) -> int:
         logger.warning("[KITE-CONSOLE-SYNC] no active Kite accounts to sync")
         return 0
 
+    if not _acquire_single_instance_lock():
+        logger.critical(
+            "[KITE-CONSOLE-SYNC] another Kite Console sync is already running "
+            "(single-instance lock held) -- exiting without touching Console"
+        )
+        return _EXIT_ALREADY_RUNNING
+
+    partial = _run_is_partial(args)
     exit_code = 0
     # 2026-12-05 fix — tracks whether EVERY account's tradebook+ledger
     # chunks came in clean, independent of `exit_code` (which also trips
@@ -4306,10 +4492,15 @@ async def main(argv: "list[str] | None" = None) -> int:
         if not outcome.ok_tradebook_ledger:
             mtd_marker_blocked = True
 
-    if args.mode == "sync":
+    if partial:
+        logger.info(
+            "[KITE-CONSOLE-SYNC] narrowed run (--account/--segment/--ledger-only/"
+            "--since): sync markers and reconciliation left untouched"
+        )
+    elif args.mode == "sync":
         await _advance_sync_mode_markers(combined, exit_code, mtd_marker_blocked, today)
 
-    if args.mode == "backfill" and exit_code == 0:
+    if args.mode == "backfill" and exit_code == 0 and not partial:
         # 2026-11-26 — also mark the sync-through marker on a successful
         # backfill (mirroring the sync branch above). This is an
         # EFFICIENCY fix, not a correctness one: without it, the FIRST

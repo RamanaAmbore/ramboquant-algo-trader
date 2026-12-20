@@ -1878,6 +1878,7 @@ class TestTaskExpiryCheckRetiresEngineRun:
                 f for f in consumer_result.stdout.splitlines()
                 if f.strip()
                 and f != "backend/api/background.py"
+                and not f.startswith("backend/api/background_tasks/")
                 and f != "backend/tests/test_expiry_close_release_part_c.py"
             ]
             assert consumer_files == [], (

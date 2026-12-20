@@ -30,12 +30,15 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 test.use({ viewport: { width: 1400, height: 900 } });
 
 /** Navigate to /pulse and wait until the page header (and a RefreshButton within it) is visible. */
 async function gotoAndWaitForRefreshBtn(page) {
   await loginAsAdmin(page);
+  // Tick pulses only run while a market is open: pin it (wall-clock independent).
+  await mockMarketStatus(page);
   // Use domcontentloaded — /pulse keeps SSE connections alive, so networkidle never fires.
   await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
   // Wait for the page header which always contains a RefreshButton.
@@ -60,11 +63,11 @@ test.describe('RefreshButton tick-pulse animation', () => {
       const origClass = btn.className;
 
       // Remove any existing tick class, add rf-tick-a, read animation-name.
-      btn.className = origClass.replace(/\brf-tick-[ab]\b/g, '').trim() + ' rf-tick-a';
+      btn.className = origClass.replace(/\brf-(tick|poll)-[ab]\b/g, '').trim() + ' rf-tick-a';
       const animA = window.getComputedStyle(btn).animationName;
 
       // Swap to rf-tick-b, read again.
-      btn.className = origClass.replace(/\brf-tick-[ab]\b/g, '').trim() + ' rf-tick-b';
+      btn.className = origClass.replace(/\brf-(tick|poll)-[ab]\b/g, '').trim() + ' rf-tick-b';
       const animB = window.getComputedStyle(btn).animationName;
 
       // Restore original state.
@@ -108,9 +111,13 @@ test.describe('RefreshButton tick-pulse animation', () => {
       const btn = document.querySelector('.page-header .rf-btn');
       if (!btn) return [];
       const classes = [];
+      // Record only genuine tick-class changes (poll-halo / other class
+      // mutations fire the observer too and must not be counted as ticks).
+      let last = btn.classList.contains('rf-tick-a') ? 'a' : btn.classList.contains('rf-tick-b') ? 'b' : '';
       const observer = new MutationObserver(() => {
-        if (btn.classList.contains('rf-tick-a')) classes.push('a');
-        else if (btn.classList.contains('rf-tick-b')) classes.push('b');
+        const cur = btn.classList.contains('rf-tick-a') ? 'a' : btn.classList.contains('rf-tick-b') ? 'b' : '';
+        if (cur && cur !== last) classes.push(cur);
+        last = cur || last;
       });
       observer.observe(btn, { attributes: true, attributeFilter: ['class'] });
       for (let i = 0; i < 10; i++) {
@@ -138,7 +145,8 @@ test.describe('RefreshButton tick-pulse animation', () => {
       const btn = document.querySelector('.page-header .rf-btn');
       if (!btn) return null;
       const orig = btn.className;
-      const base = orig.replace(/\brf-tick-[ab]\b/g, '').trim();
+      // (strip the independent poll-halo classes too: they own `animation` when present alone)
+      const base = orig.replace(/\brf-(tick|poll)-[ab]\b/g, '').trim();
       const read = () => window.getComputedStyle(btn).animationName;
 
       // State 0: no tick class
@@ -191,26 +199,53 @@ test.describe('RefreshButton tick-pulse animation', () => {
       return;
     }
 
-    const result = await page.evaluate(async () => {
-      const btn = Array.from(document.querySelectorAll('.page-header .rf-btn')).find(b => !b.disabled);
-      if (!btn) return { found: false };
-      const orig = btn.className;
-      btn.classList.add('rf-spinning');
-      btn.setAttribute('disabled', '');
-      for (let i = 0; i < 3; i++) {
-        window.__stores.symbolTickCount.update(v => v + 1);
-        await new Promise(r => setTimeout(r, 350));
-      }
-      const hasPulse = btn.classList.contains('rf-tick-a') || btn.classList.contains('rf-tick-b');
-      btn.classList.remove('rf-spinning');
-      btn.removeAttribute('disabled');
-      btn.className = orig;
-      return { found: true, hasPulse };
+    // Drive the REAL loading state: delay every API call, click Refresh, and
+    // bump ticks while the spinner is on. (The previous version only added
+    // `rf-spinning` to the DOM by hand, which never changes component state and
+    // passed vacuously whenever the markets happened to be closed.)
+    await page.route('**/api/**', async (route) => {
+      await new Promise((r) => setTimeout(r, 4000));
+      await route.continue().catch(() => {});
     });
+    const btn = page.locator('.page-header .rf-btn').first();
+    await btn.click();
+    await expect(btn).toHaveClass(/rf-spinning/, { timeout: 5000 });
+    const hadPulse = await page.evaluate(async () => {
+      const b = document.querySelector('.page-header .rf-btn');
+      let pulse = false;
+      for (let i = 0; i < 3; i++) {
+        window.__stores.symbolTickCount.update((v) => v + 1);
+        await new Promise((r) => setTimeout(r, 350));
+        if (b.classList.contains('rf-tick-a') || b.classList.contains('rf-tick-b')) pulse = true;
+      }
+      return pulse;
+    });
+    expect(hadPulse, 'no rf-tick class while the spinner is active').toBe(false);
+  });
 
-    if (result.found) {
-      expect(result.hasPulse).toBe(false);
-    }
+  // ── 4b. Tick pulse must survive a lingering poll-halo class ─────────────────
+  test('4b. Stale: tick pulse composes with the poll halo (poll class must not replace it)', async ({ page }) => {
+    test.setTimeout(60000);
+    await gotoAndWaitForRefreshBtn(page);
+    const names = await page.evaluate(() => {
+      const btn = document.querySelector('.page-header .rf-btn');
+      if (!btn) return null;
+      const orig = btn.className;
+      const base = orig.replace(/\brf-(tick|poll)-[ab]\b/g, '').trim();
+      const read = (c) => { btn.className = base + ' ' + c; return window.getComputedStyle(btn).animationName; };
+      const out = {
+        pollOnly: read('rf-poll-a'),
+        ab: read('rf-tick-a rf-poll-a'),
+        bb: read('rf-tick-b rf-poll-a'),
+      };
+      btn.className = orig;
+      return out;
+    });
+    expect(names).not.toBeNull();
+    expect(names.ab, 'tick-a + poll-a must include the tick keyframes').toMatch(/rf-tick-pulse-a/);
+    expect(names.bb, 'tick-b + poll-a must include the tick keyframes').toMatch(/rf-tick-pulse-b/);
+    expect(names.ab, 'the poll halo must still run alongside').toMatch(/rf-poll-pulse-a/);
+    expect(names.ab).not.toBe(names.bb);
   });
 
   // ── 5. UX — prefers-reduced-motion disables animation on rf-tick-a ──────────

@@ -25,9 +25,11 @@ from typing import Optional
 import msgspec
 from litestar import Controller, Request, delete, get, patch, post, put
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Parameter
 from litestar.status_codes import HTTP_200_OK
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.api.auth_guard import jwt_guard, auth_or_demo_guard, admin_guard, is_admin_request
 from backend.api.rbac import cap_guard
 from backend.api.cache import get_or_fetch, invalidate
@@ -180,6 +182,9 @@ def _refuse_broker_mutation_on_dev(what: str) -> None:
 # routes, none of which had an equivalent concept before this change.
 
 
+from backend.api.routes.orders_paper_row import _chase_process_paper_row
+
+
 def _chase_snapshot_paper_open_ids() -> Optional[set]:
     """Snapshot paper engine's in-flight AlgoOrder ids, once per request.
     Returns None when the engine can't be reached — callers use that
@@ -218,28 +223,6 @@ async def _chase_snapshot_broker_status_by_id() -> dict[str, dict]:
     except Exception as _oe:
         logger.debug(f"chases/active broker snapshot failed: {_oe}")
     return out
-
-
-def _chase_process_paper_row(r, _paper_open_ids: set, dry_run: bool = False) -> tuple[bool, int]:
-    """Handle one paper-mode row. Returns `(drop, dropped_paper_delta)`.
-    Only counts as `dropped_paper` when this call actually flipped the
-    row from OPEN → UNFILLED (concurrent step() may have raced us to a
-    terminal state — do NOT overcount those).
-
-    `dry_run=True` computes the SAME decision without mutating `r` —
-    used by `list_active_chases`'s unlocked classification pass so it
-    can determine which rows need a row lock without writing to any
-    row that hasn't been locked yet.
-    """
-    if r.id in _paper_open_ids:
-        return False, 0
-    if r.status == "OPEN":
-        if not dry_run:
-            r.status = "UNFILLED"
-            r.detail = ((r.detail or "")[:200]
-                        + " · paper engine no longer tracking")
-        return True, 1
-    return True, 0
 
 
 async def _single_row_locked_update(row_id: int, allowed_statuses: set, mutator) -> bool:
@@ -531,7 +514,7 @@ def _mcx_postback_qty_to_contracts(exchange: str, symbol: str, qty, broker: str)
     used for the enriched positions DataFrame in
     `backend/brokers/broker_apis.py:_annotate_lot_size` — Kite/Dhan ship
     MCX order/postback quantity in lots, same as their intraday position
-    fields (CLAUDE.md "Option qty vs lot_size"); NFO/CDS/BFO/equity qty is
+    fields (docs/reference/orders-chase.md "Option qty vs lot_size"); NFO/CDS/BFO/equity qty is
     already in contracts and passes through unchanged.
 
     `broker` gates the conversion — INVERTED allow-list design (fixed
@@ -558,7 +541,7 @@ def _mcx_postback_qty_to_contracts(exchange: str, symbol: str, qty, broker: str)
         _qty_int = int(qty or 0)
     except (TypeError, ValueError):
         return 0
-    if exchange not in ("MCX", "NCO"):
+    if not is_commodity_exchange(exchange):
         return _qty_int
     if str(broker or "").lower() not in _MCX_LOTS_CONVENTION_BROKERS:
         return _qty_int
@@ -1629,7 +1612,7 @@ async def _subscribe_filled_pairs(pairs: "list[tuple[str, str]]") -> None:
             if tok:
                 batch.append((int(tok), sym_u))
         if batch:
-            _ticker.subscribe_with_sym(batch)
+            await _ticker.subscribe_with_sym_async(batch)
             logger.info(
                 f"post-fill resubscribe: {[s for _, s in batch]}"
             )
@@ -1675,7 +1658,7 @@ class OrdersController(Controller):
             return resp
         except Exception as e:
             logger.error(f"Orders API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="orders")
 
     @get("/algo/recent")
     async def list_algo_orders(self, request: Request, n: int = 100, mode: str = "all") -> list[AlgoOrderInfo]:
@@ -2130,7 +2113,10 @@ class OrdersController(Controller):
         try:
             get_broker(acct)
         except Exception as e:
-            raise HTTPException(status_code=404, detail=f"account {acct} not loaded ({e})")
+            raise internal_http_error(
+                e, status_code=404, detail=f"account {acct} not loaded",
+                context="reconcile account lookup",
+            )
 
         invalidate("orders")
         broker_status_by_id = await _broker_order_snapshot()
@@ -2320,6 +2306,13 @@ class OrdersController(Controller):
          paired_legs) = _rco_parse_preflight_body(body)
 
         _rco_validate_preflight_params(account, tradingsymbol, quantity, exchange, side)
+
+        from backend.api.routes.orders_helpers import log_order_request as _log_req
+        _log_req("preflight", request, account=account, symbol=tradingsymbol,
+                 exchange=exchange, side=side, qty=quantity,
+                 order_type=order_type, product=product, price=price,
+                 expect_lot_size=body.get("expect_lot_size"),
+                 display_symbol=body.get("display_symbol"))
 
         result = await run_preflight(account, {
             "exchange":         exchange,
@@ -2865,6 +2858,24 @@ class OrdersController(Controller):
             role=data.role, user=data.user,
         )
 
+async def _account_country_map() -> dict[str, str]:
+    """account code -> ISO-2 country from the shared broker_accounts table.
+    Best-effort: any failure returns {} so callers default every account to
+    "IN" (today's behaviour)."""
+    try:
+        from sqlalchemy import select
+        from backend.api.database import shared_async_session
+        from backend.api.models import BrokerAccount
+        async with shared_async_session() as s:
+            rows = (await s.execute(
+                select(BrokerAccount.account, BrokerAccount.country)
+            )).all()
+        return {a: (c or "IN") for a, c in rows}
+    except Exception as e:  # noqa: BLE001
+        logger.debug(f"accounts: country map unavailable ({e}); defaulting to IN")
+        return {}
+
+
 class AccountsController(Controller):
     path = "/api/accounts"
     guards = [auth_or_demo_guard]
@@ -2892,8 +2903,10 @@ class AccountsController(Controller):
                     r["account"] for r in list_remote_accounts() if r.get("account")
                 ]
         do_mask = not is_admin_request(request)
+        country_map = await _account_country_map()
         accounts = [
             AccountInfo(
+                country=country_map.get(account, "IN"),
                 # Non-admin (demo / partner) callers get masked codes in BOTH
                 # fields so the raw broker ID never surfaces in JS memory.
                 # account_id == display for masked callers; downstream order-

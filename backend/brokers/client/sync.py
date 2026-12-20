@@ -74,10 +74,19 @@ def _fetch_per_account(path: str) -> list[pd.DataFrame]:
         logger.warning("conn_client.sync: %s failed: %s", path, e)
         return _failed_sentinel()
 
+    return frames_from_payload(path, payload, "conn_client.sync")
+
+
+def frames_from_payload(path: str, payload, tag: str) -> list[pd.DataFrame]:
+    """Rebuild `list[DataFrame]` from a decoded per-account envelope.
+
+    Shared by the sync facade here and the async facade in `api.py` so the
+    two can never drift apart on degraded-response detection or on the
+    `.attrs` contract (`fetch_failed` / `stale` / `stale_since` / `account`)."""
     if payload.errors:
         logger.warning(
-            "conn_client.sync: %s returned degraded response: %s",
-            path, "; ".join(payload.errors)[:300],
+            "%s: %s returned degraded response: %s",
+            tag, path, "; ".join(payload.errors)[:300],
         )
         return _failed_sentinel()
 

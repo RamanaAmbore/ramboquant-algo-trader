@@ -76,7 +76,7 @@ def _common_patches(market_open: bool = False, bars=None, intraday=None):
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),
@@ -119,7 +119,7 @@ async def test_nse_closed_ohlcv_store_hit():
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),
@@ -179,7 +179,7 @@ async def test_nse_closed_ohlcv_cold_daily_book_fallback():
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),
@@ -331,7 +331,7 @@ async def test_mcx_open_nse_closed_global_db_only_flag():
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),
@@ -381,7 +381,7 @@ async def test_both_closed_broker_cooloff_tier4_fires():
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),
@@ -483,7 +483,7 @@ async def test_empty_daily_book_graceful_empty_series():
         patch("backend.api.routes.quote._get_today_token_map", return_value={}),
         patch("backend.brokers.kite_ticker.get_ticker", return_value=MagicMock(
             get_ltp=MagicMock(return_value=None),
-            subscribe_with_sym=MagicMock(),
+            subscribe_with_sym_async=AsyncMock(),
             snapshot=MagicMock(return_value={}),
         )),
         patch("backend.brokers.registry.get_sparkline_broker", return_value=MagicMock()),

@@ -23,6 +23,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
 const USER = process.env.PLAYWRIGHT_USER || 'rambo';
 const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
@@ -113,22 +114,14 @@ test('Stale: no inline virtual resolution in symRenderer outside resolveVirtual 
 // Runtime DOM checks
 // ---------------------------------------------------------------------------
 
+// Cached-token auth (no /signin form: the form login is rate-limited and flaky under load).
 async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15_000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  await loginAsAdmin(page);
 }
 
 test.describe('Pulse virtual-root symbol cells', () => {
   test.setTimeout(60_000);
-  // `waitUntil: 'networkidle'` reliably hits the 60s timeout on /pulse —
+  // Waiting for network-idle reliably hits the 60s timeout on /pulse —
   // the page opens a persistent SSE connection (/api/quotes/stream) plus
   // ongoing poll cycles, so the network never genuinely goes idle (2026-12-03
   // fix, found while verifying an unrelated change to this same file). Each

@@ -56,6 +56,33 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+
+/** Two fixed alert events — the Alerts tab renders these rows deterministically. */
+export const ALERT_ROWS = [
+  {
+    id: 1, agent_id: 101, agent_name: 'Nifty breakout guard', event_type: 'breach',
+    conditions_summary: 'NIFTY > 25000', channels_sent: ['ntfy'], detail: {},
+    mode: 'live', timestamp: '2026-12-17T09:30:00+05:30', sim_mode: false,
+  },
+  {
+    id: 2, agent_id: 102, agent_name: 'Crude expiry watch', event_type: 'breach',
+    conditions_summary: 'CRUDEOIL expiry today', channels_sent: ['telegram'], detail: {},
+    mode: 'live', timestamp: '2026-12-17T10:05:00+05:30', sim_mode: false,
+  },
+];
+
+/**
+ * Mock the live surfaces the LogPanel reads (market status, book, instruments)
+ * and the alerts history feed, so every Alerts-tab assertion is deterministic.
+ * @param {import('@playwright/test').Page} page
+ */
+async function mockAlertsEnv(page) {
+  await mockPulseEnv(page);
+  await page.route('**/api/admin/alerts/history**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ events: ALERT_ROWS, total: ALERT_ROWS.length }),
+  }));
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname  = path.dirname(__filename);
@@ -64,7 +91,9 @@ test.describe('LogPanel Alerts tab on /automation', () => {
   test.setTimeout(60_000);
 
   test('authorized (view_audit) operator sees the Alerts tab and it renders rows or an empty state', async ({ page }) => {
-    await loginAsAdmin(page); // rambo — admin role, holds view_audit per rbac.py CAPS
+    await loginAsAdmin(page);
+
+    await mockAlertsEnv(page); // rambo — admin role, holds view_audit per rbac.py CAPS
     await page.goto('/automation', { waitUntil: 'domcontentloaded' });
 
     // Bottom-attached strip renders regardless of which AutomationTabs
@@ -110,14 +139,17 @@ test.describe('LogPanel Alerts tab on /automation', () => {
     });
 
     await loginAsAdmin(page);
+
+
+    await mockAlertsEnv(page);
+    const whoamiDone = page.waitForResponse((r) => r.url().includes('/api/auth/whoami'));
     await page.goto('/automation', { waitUntil: 'domcontentloaded' });
+    await whoamiDone;
 
     const strip = page.locator('.lp-header-wrap').first();
     await expect(strip).toBeVisible({ timeout: 15_000 });
 
-    // Give the tab strip a moment to settle (poll-driven caps bridge),
-    // then assert Alerts never appears.
-    await page.waitForTimeout(1500);
+    // Caps resolved from the stripped whoami; Alerts must never appear.
     await expect(page.getByRole('tab', { name: 'Alerts', exact: true }), 'Alerts tab must stay hidden without view_audit').toHaveCount(0);
 
     // The rest of the strip must still work normally — Agents tab is
@@ -131,8 +163,10 @@ test.describe('LogPanel Alerts tab on /automation', () => {
 
   test('visiting the deleted /admin/alerts route no longer renders the old Alerts page', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
     await page.goto('/admin/alerts', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1000);
+    await expect(page.locator('body')).toBeVisible();
 
     // The old page's own title chip must be gone — whatever SvelteKit's
     // default not-found behaviour renders instead, it is NOT the
@@ -181,7 +215,7 @@ test.describe('[STALE] source-scan — /admin/alerts route fully removed', () =>
     // shared $userCaps/$userRole stores through an intermediate
     // $state+$effect pair that started at the wrong initial value
     // ([] / 'partner') and only corrected one render tick later — the
-    // exact anti-pattern CLAUDE.md's "Reactive safety" section warns
+    // exact anti-pattern docs/reference/frontend-ui.md's "Reactive safety" section warns
     // against for any $derived touching a legacy store. This is a
     // source-level guard (not a DOM/behavioral one) because the one-tick
     // gap itself is not reliably observable via black-box Playwright once
@@ -243,18 +277,24 @@ test.describe('Tab-set consistency — every embedding site shows the full tab s
 
   test('/activity page shows all tabs including "Alerts"', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
     await page.goto('/activity', { waitUntil: 'domcontentloaded' });
     await assertFullTabSet(page.locator('.activity-page-body'), '/activity');
   });
 
   test('/dashboard card shows all tabs including "Alerts"', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await assertFullTabSet(page.locator('section.dash-activity'), '/dashboard');
   });
 
   test('/automation bottom strip shows all tabs including "Alerts" (not "Alert Log")', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
     await page.goto('/automation', { waitUntil: 'domcontentloaded' });
     await assertFullTabSet(page.locator('body'), '/automation');
     // Explicit negative check — the interim Sprint C label must be gone.
@@ -263,6 +303,8 @@ test.describe('Tab-set consistency — every embedding site shows the full tab s
 
   test('ActivityLogModal opened from /orders bell icon shows all tabs including "Alerts"', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Open Activity' }).click();
     const modal = page.locator('[role="dialog"][aria-label="Activity log"]');
@@ -272,6 +314,8 @@ test.describe('Tab-set consistency — every embedding site shows the full tab s
 
   test('ActivityLogModal opened from /admin/derivatives bell icon shows all tabs including "Alerts"', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
     await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Open Activity' }).click();
     const modal = page.locator('[role="dialog"][aria-label="Activity log"]');
@@ -298,6 +342,8 @@ test.describe('Contextual default-active tab — modal opened from different lau
     const ordersCtx = await browser.newContext();
     const ordersPage = await ordersCtx.newPage();
     await loginAsAdmin(ordersPage);
+
+    await mockAlertsEnv(ordersPage);
     await ordersPage.goto('/orders', { waitUntil: 'domcontentloaded' });
     await ordersPage.getByRole('button', { name: 'Open Activity' }).click();
     const ordersModal = ordersPage.locator('[role="dialog"][aria-label="Activity log"]');
@@ -311,6 +357,8 @@ test.describe('Contextual default-active tab — modal opened from different lau
     const derivCtx = await browser.newContext();
     const derivPage = await derivCtx.newPage();
     await loginAsAdmin(derivPage);
+
+    await mockAlertsEnv(derivPage);
     await derivPage.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     await derivPage.getByRole('button', { name: 'Open Activity' }).click();
     const derivModal = derivPage.locator('[role="dialog"][aria-label="Activity log"]');
@@ -340,6 +388,8 @@ test.describe('Contextual default-active tab — modal opened from different lau
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('body').click({ position: { x: 400, y: 100 } });
     await page.keyboard.press('h');
@@ -353,6 +403,8 @@ test.describe('Contextual default-active tab — modal opened from different lau
 
   test('generic open (keyboard `h`, no launch-site hint) preserves the remembered tab instead of resetting', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Open via the generic keyboard shortcut, switch to a non-default
@@ -381,7 +433,7 @@ test.describe('Contextual default-active tab — modal opened from different lau
 // `_canViewAlerts` (LogPanel.svelte) used to bridge the shared
 // $userCaps/$userRole stores through an intermediate $state+$effect pair
 // that started at the wrong initial value ([] / 'partner') and only
-// corrected one render tick later — the exact anti-pattern CLAUDE.md's
+// corrected one render tick later — the exact anti-pattern docs/reference/frontend-ui.md's
 // "Reactive safety" section warns against for any $derived touching a
 // legacy store. Fixed by reading $userCaps/$userRole directly inside the
 // $derived (no intermediate $state) — see LogPanel.svelte's own comment
@@ -402,7 +454,9 @@ test.describe('Fresh-mount remount guard — Alerts tab stays present and select
   test.setTimeout(90_000);
 
   test('reopening a FRESH ActivityLogModal with Alerts as the remembered tab keeps Alerts selected, every time, 3 reopens in a row', async ({ page }) => {
-    await loginAsAdmin(page); // rambo — admin role, holds view_audit
+    await loginAsAdmin(page);
+
+    await mockAlertsEnv(page); // rambo — admin role, holds view_audit
     // /pulse's PageHeaderActions carries no `logTabHint` override (unlike
     // /orders → "order", which forces the Orders tab on EVERY open by
     // design — see PageHeaderActions.svelte / stores.js:openActivityModal
@@ -470,6 +524,8 @@ test.describe('Width consistency — strip vs modal LogPanel content', () => {
   test('/automation strip and ActivityLogModal render the same .lp-header-wrap content width', async ({ page }) => {
     await loginAsAdmin(page);
 
+    await mockAlertsEnv(page);
+
     await page.goto('/automation', { waitUntil: 'domcontentloaded' });
     const stripWrap = page.locator('.lp-header-wrap').first();
     await expect(stripWrap).toBeVisible({ timeout: 15_000 });
@@ -508,6 +564,8 @@ test.describe('Alerts tab mode filter — `mode` query param on the real request
 
   test('defaults to mode=live, and switching to Replay re-fetches with mode=replay', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
 
     /** @type {string[]} */
     const modesRequested = [];
@@ -552,6 +610,8 @@ test.describe('Alerts tab mode filter — `mode` query param on the real request
 
   test('every mode chip (Live/Paper/Shadow/Sim/Replay/Halt/All) sends its own lowercase `mode` value', async ({ page }) => {
     await loginAsAdmin(page);
+
+    await mockAlertsEnv(page);
 
     /** @type {string[]} */
     const modesRequested = [];

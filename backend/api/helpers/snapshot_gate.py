@@ -212,6 +212,40 @@ def _segment_today_open_time(seg_cfg: dict, now):
     return min(w[0] for w in windows) if windows else None
 
 
+# 2026-12-14 — module-level, process-lifetime dedup for the "exchange
+# matched no configured market_segments entry at all" WARNING below.
+# `is_segment_pending_open()` is called from the live positions/holdings
+# hot path (every poll, every row), so an un-deduped per-call log would
+# flood the log at the exact same rate the bug itself would recur —
+# never ERROR (that would reach the ERROR_AGENT catch-all and page the
+# operator for what is, structurally, a config-coverage gap, not an
+# outage), and never through a dispatch-tagged logger.
+_UNMATCHED_SEGMENT_EXCHANGES_WARNED: "set[str]" = set()
+
+
+def _clear_unmatched_segment_exchange_warnings() -> None:
+    """Test-only reset hook — mirrors this codebase's existing convention
+    for a process-global dedup set with no natural TTL (see `date_time_
+    utils.clear_close_time_cache()`), so one test asserting the warning
+    fires cannot be polluted by an earlier test's own call for the same
+    exchange code within the same test process."""
+    _UNMATCHED_SEGMENT_EXCHANGES_WARNED.clear()
+
+
+def _warn_once_no_segment_match(exch_upper: str) -> None:
+    if exch_upper in _UNMATCHED_SEGMENT_EXCHANGES_WARNED:
+        return
+    _UNMATCHED_SEGMENT_EXCHANGES_WARNED.add(exch_upper)
+    logger.warning(
+        f"is_segment_pending_open: exchange={exch_upper!r} matches no "
+        "configured market_segments entry (exchanges list / "
+        "holiday_exchange) — this row will never be pending-open pinned. "
+        "Add it to backend_config.yaml's market_segments.*.exchanges "
+        "(regenerate via `python -m scripts.generate_exchange_artifacts` "
+        "if it is a newly-registered exchange in backend/shared/exchanges.py)."
+    )
+
+
 def is_segment_pending_open(exchange: str, now=None) -> bool:
     """Return True when *exchange*'s configured `market_segments` session
     has not genuinely opened yet TODAY, even though the broader broker-
@@ -286,6 +320,7 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
                 if open_t is None:
                     return False
                 return now.time() < open_t
+        _warn_once_no_segment_match(exch_upper)
         return False
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"is_segment_pending_open({exchange!r}) failed: {exc}")
@@ -373,13 +408,9 @@ async def latest_snapshot_ltp_map(kind: str) -> dict[tuple[str, str], tuple[floa
     out: dict[tuple[str, str], tuple[float, float | None]] = {}
     try:
         async with async_session() as session:
-            result = await session.execute(_sql_text("""
-                WITH latest_batch AS (
-                    SELECT account, MAX(captured_at) AS max_at
-                    FROM daily_book
-                    WHERE kind = :kind AND ltp IS NOT NULL AND ltp > 0
-                    GROUP BY account
-                )
+            from backend.api.helpers.snapshot_sql import latest_batch_cte
+            result = await session.execute(_sql_text(f"""
+                WITH {latest_batch_cte(kind_sql="= :kind")}
                 SELECT db.account, db.symbol, db.ltp, db.day_pnl
                 FROM daily_book db
                 JOIN latest_batch lb
@@ -550,3 +581,49 @@ async def closed_hours_or_broker(
         )
         data = await snapshot_fn()
         return data, "snapshot-fallback"
+
+
+async def funds_same_trading_session_as_now() -> bool:
+    """True iff "now" is still inside the SAME real trading session whose
+    close (if any) just happened — i.e. `session_date_of(now)` (the pure
+    clock-based `[08:00 IST, next 08:00 IST)` boundary) equals the most
+    recent REAL trading day, `_last_completed_trading_session_date(now)`
+    (a calendar-aware floor-walk that skips weekends/holidays — see that
+    function's own docstring in `routes/brokers.py`).
+
+    This is the discriminator `_fetch_funds_phase()` uses to decide
+    whether a live broker call is safe while closed — see that
+    function's own docstring for the full incident writeup and for the
+    ONE documented residual gap this check does not close (the pre-open
+    window of a genuine trading day).
+
+    - Weekday evening, right after close (e.g. Friday 20:00 IST):
+      `session_date_of(now)` = Friday; the last completed session is
+      ALSO Friday (Friday genuinely was a trading day) → True. Matches
+      the existing, intended behaviour: today's own closing cash figure
+      is still safe to fetch live, paired with today's own (still
+      fresh, not yet frozen into a settlement snapshot) positions.
+    - Saturday/Sunday/a holiday: `session_date_of(now)` is THAT day, but
+      the last completed session floor-walks back to Friday (or
+      whichever real trading day precedes it) → mismatch → False. This
+      is the confirmed live incident this function exists to close: a
+      live call here would pair a freshly-reset opening_balance/
+      option_premium against the STILL-frozen prior-session positions
+      snapshot.
+    """
+    from backend.api.algo.expiry_freeze import session_date_of
+    from backend.api.routes.brokers import _last_completed_trading_session_date
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+
+    now = timestamp_indian()
+    last_session = await _last_completed_trading_session_date(now)
+    return session_date_of(now) == last_session
+
+
+async def fresh_live_call_allowed() -> bool:
+    """`?fresh=1` on the funds route may hit the broker when any segment is
+    open, or when closed but still in the same trading session as the last
+    close (see `funds_same_trading_session_as_now`)."""
+    if await asyncio.to_thread(_any_segment_open):
+        return True
+    return await funds_same_trading_session_as_now()

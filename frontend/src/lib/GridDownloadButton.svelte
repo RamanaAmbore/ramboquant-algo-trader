@@ -141,7 +141,7 @@
     color: #67e8f9;
   }
   .grid-download-btn:focus-visible {
-    outline: 2px solid rgba(34, 211, 238, 0.65);
+    outline: 2px solid var(--algo-cyan-65);
     outline-offset: 1px;
   }
   /* Auth/capability-gated inert state — reuses the app-wide

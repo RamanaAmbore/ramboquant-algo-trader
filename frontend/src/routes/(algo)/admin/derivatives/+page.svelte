@@ -6,6 +6,9 @@
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { moneyCompact } from '$lib/data/moneyFmt';
+  import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
+  import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { SvelteMap } from 'svelte/reactivity';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -35,6 +38,12 @@
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import Select        from '$lib/Select.svelte';
   import MultiSelect   from '$lib/MultiSelect.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { accountsListStore } from '$lib/data/accounts.js';
+  import { countryForExchange, filterAccountsByCountry, COUNTRY_ALL, DEFAULT_COUNTRY } from '$lib/data/countryMath.js';
+  import { listFutures, listOptions, listExchangesForSymbol } from '$lib/data/instruments';
+  import { anchorQuoteKey } from '$lib/data/anchorQuoteKey.js';
   import InfoHint      from '$lib/InfoHint.svelte';
   import CardControls from '$lib/CardControls.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -45,17 +54,18 @@
     findNearestFuture, hasFNO,
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
-  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract } from '$lib/data/resolveUnderlying';
+  import { resolveUnderlying, buildUnderlyingSpotPairs, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState } from '$lib/data/resolveUnderlying';
+  import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { expiryPnl, expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
-  import { decomposeSymbol, formatSymbol } from '$lib/data/decomposeSymbol';
-  import { rootOfLabel, formatPositionSymbol, isVirtualRootShape } from '$lib/data/rootOf.js';
+  import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol';
+  import { rootOfLabel, formatPositionSymbol, isVirtualRootShape, resolveVirtual } from '$lib/data/rootOf.js';
   import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { priceFmt, pctFmt, aggCompact, fmtPctFraction, ltpDayClass } from '$lib/format';
   import { todayIST, isCurrentTradingSession } from '$lib/dateFormat.js';
   import { lotsForRow, fmtLots, legLotsValue } from '$lib/data/lotsForRow';
-  import { legIsClosed, legLiveLtp, legChgPct, legDisplayQty, legCost, legPnlDisplay, legPnlPct, legCaptPct } from '$lib/data/derivativesMath.js';
+  import { legLiveLtp, legChgPct, legDisplayQty, legCost, legPnlDisplay, legPnlPct, legCaptPct } from '$lib/data/derivativesMath.js';
   import { curveBreakevens } from '$lib/data/payoffBreakevens.js';
   import { createColumnSort } from '$lib/data/columnSort.svelte.js';
   import { composeDisplayedCandidates } from '$lib/data/candidateRowComposition.js';
@@ -63,8 +73,16 @@
   import {
     loadHedgeProxies, proxiesForTarget, targetsForProxy, getProxyRow,
   } from '$lib/data/hedgeProxies';
-  import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
+  import { baseDayPnlForPosition, dayChangePct, modelDayPnlStrict } from '$lib/data/nav';
+  import {
+    summarizeEnabledCandidates,
+    sumEnabledDayPnl,
+    sumEnabledDayPnlPct,
+    sumEnabledModelDayPnl,
+    sumEnabledCostBasis,
+  } from '$lib/data/candidateMetricsSummary.js';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
+  import { resolveCloseSeed } from '$lib/order/lotQty.js';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { RISK_FREE_R as _RISK_FREE_R, normCdf as _normCdf, probAbove as _probAbove, expectedValueOnCurve as _expectedValueOnCurve, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
   import ChartModal from '$lib/ChartModal.svelte';
@@ -75,7 +93,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
-  import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap } from '$lib/data/accountSort.js';
+  import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
     annotateOptionCandidates, computeExpiryBands,
@@ -167,12 +185,14 @@
   // is in flight" state — the three RefreshButton instances on this
   // page bind to this instead.
   let _refreshing   = $state(false);
-  async function _refreshAll() {
+  /** @param {{ skipLtp?: boolean }} [opts] RefreshButton passes `{ skipLtp: true }` when every
+   *  market is closed — positions then route with `?skip_ltp=1` (snapshot path, no broker LTP fetch). */
+  async function _refreshAll({ skipLtp = false } = {}) {
     if (_refreshing) return;
     _refreshing = true;
     try {
       await Promise.allSettled([
-        loadPositions({ fresh: true }),
+        loadPositions({ fresh: true, skipLtp }),
         loadSimStatus(),
         loadStrategy({ force: true }),
       ]);
@@ -421,6 +441,17 @@
   let _seenAccts = new Set();
   /** @type {string} Underlying name (e.g. NIFTY); '' = pick required */
   let selectedUnderlying = $state('');
+  // Auto-select bookkeeping: every programmatic pick goes through _autoPick so
+  // a value that differs from the last auto pick is an operator pick (dropdown),
+  // which must disable the one-time promote below (else the next positions
+  // refresh bounces a manual pick of an inactive underlying back).
+  let _autoPicked = '';
+  let _manualPick = false;
+  function _autoPick(v) { _autoPicked = v; selectedUnderlying = v; }
+  $effect(() => {
+    const s = selectedUnderlying;
+    untrack(() => { if (s && s !== _autoPicked) { _manualPick = true; _autoSelectDone = true; } });
+  });
   /** @type {string[]} Expiry filter (YYYY-MM-DD[]); empty = all expiries.
    *  Multi-select — operator can view candidates from multiple expiries
    *  simultaneously. The strategy endpoint now accepts cross-expiry baskets. */
@@ -446,7 +477,8 @@
       const sp = new URLSearchParams(window.location.search);
       const u = (sp.get('u') || '').toUpperCase().trim();
       if (u) {
-        selectedUnderlying = u;
+        selectedUnderlying = u; _autoPicked = u;
+        _manualPick = true; // a ?u= bookmark is explicit — never promoted away
         // Same reasoning as the cache-restore branch below: a `?u=` seed
         // (bookmark, shared link, browser Back to a URL that still has the
         // query) is just as much an explicit pick as a dropdown click —
@@ -463,7 +495,7 @@
         // comment (near `_loadCache`) for the full root-cause writeup.
         const cached = _readCachedUnderlying();
         if (cached) {
-          selectedUnderlying = cached;
+          selectedUnderlying = cached; _autoPicked = cached;
           // Treat a restored pick the same as an explicit operator pick —
           // otherwise the auto-select effect's one-time promote (fires once
           // positions load, if this pick's qtySum is 0) could still bounce
@@ -1101,7 +1133,7 @@
       filterQ: _filterByund,
       decomposeSymbol, targetsForProxy, getOptionUnderlyingLot,
       baseDayPnlForPosition,
-      holdingsDayPnlByKey: holdingsDayPnlStore.byKey,
+      holdingsDayPnlGet: (s, f) => holdingsDayPnlStore.get(s, f),
     });
   });
 
@@ -1380,50 +1412,24 @@
    *  everything else lands on NSE:<root>. */
   const _underlyingQuoteKeys = $derived.by(() => {
     void instrumentsReady; // re-derive after instruments load so findNearestFuture resolves MCX contracts
-    /** @type {Array<{ root: string, quoteKey: string }>} */
-    const out = [];
-    const seen = new Set();
-    for (const g of _byUnderlyingTotals) {
-      const r = resolveUnderlying(g.underlying, findNearestFuture);
-      if (r?.quoteKey) { out.push({ root: g.underlying, quoteKey: r.quoteKey }); seen.add(g.underlying); }
-    }
+    const roots = _byUnderlyingTotals.map((g) => g.underlying);
     // Include selectedUnderlying when not already covered by portfolio positions so
     // freshly-selected MCX virtual roots (e.g. GOLDM with no open positions) get
     // their front-month futures subscribed to KiteTicker via loadUnderlyingQuotes.
-    if (selectedUnderlying && !seen.has(selectedUnderlying)) {
-      const r = resolveUnderlying(selectedUnderlying, findNearestFuture);
-      if (r?.quoteKey) out.push({ root: selectedUnderlying, quoteKey: r.quoteKey });
-    }
-    // Anchor contract subscription (§5): strategy.spot_anchor_contract can be
-    // a DIFFERENT contract than the front-month resolution above (e.g. a
-    // far-month MCX option chain whose pricing anchor isn't the front-month
-    // future). Without a dedicated subscription entry here, liveSpot/
-    // payoffSpot's Tier-1 anchor read (liveSnap(anchor)?.ltp) never gets a
-    // batch-quote refresh or ticker subscription and can silently serve a
-    // days-old localStorage-cached price. Reuses the underlying's own
-    // resolved exchange (MCX/CDS anchors always share the underlying's
-    // exchange) since the strategy response carries no exchange field.
-    const _stratUnd = String(strategy?.underlying || '').toUpperCase();
-    const _anchor    = String(strategy?.spot_anchor_contract || '').toUpperCase();
-    if (_anchor && !out.some(p => p.quoteKey.endsWith(`:${_anchor}`))) {
-      const r = resolveUnderlying(_stratUnd || selectedUnderlying, findNearestFuture);
-      const exch = r?.exchange || 'MCX';
-      out.push({ root: `${_anchor}__ANCHOR`, quoteKey: `${exch}:${_anchor}` });
-    }
-    // Held-position anchor subscription (2026-12-01 consistency fix): the
-    // strategy-anchor entry above only covers the currently-SELECTED
-    // underlying's loaded strategy. Every OTHER held underlying in the
-    // Snapshot grid needs its own real anchor contract (from the backend's
-    // `underlying_anchor_contract` on its position rows) subscribed too,
-    // or its row keeps serving front-month forever regardless of this
-    // fix — mirrors the strategy-anchor entry's own `__ANCHOR` suffix
-    // convention to avoid colliding with that root's front-month entry.
+    if (selectedUnderlying) roots.push(selectedUnderlying);
+    // Anchor contracts (§5): strategy.spot_anchor_contract can be a DIFFERENT
+    // contract than the front-month resolution (a far-month MCX option chain
+    // whose pricing anchor isn't the front-month future), and every OTHER held
+    // underlying needs its own real anchor (`underlying_anchor_contract`) too —
+    // see buildUnderlyingSpotPairs (shared with PositionStrip).
+    const anchors = [];
+    const _anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
+    if (_anchor) anchors.push({ anchor: _anchor, fallbackExchange: 'MCX' });
     for (const g of _byUnderlyingTotals) {
-      const anchor = pickHeldAnchorContract(g.underlying, [...positions, ...holdings], decomposeSymbol);
-      if (!anchor || out.some(p => p.quoteKey.endsWith(`:${anchor}`))) continue;
-      const r = resolveUnderlying(g.underlying, findNearestFuture);
-      out.push({ root: `${anchor}__ANCHOR`, quoteKey: `${r?.exchange || 'MCX'}:${anchor}` });
+      const held = pickHeldAnchorContract(g.underlying, [...positions, ...holdings], decomposeSymbol);
+      if (held) anchors.push({ anchor: held, fallbackExchange: 'MCX' });
     }
+    const out = buildUnderlyingSpotPairs({ roots, anchors, findNearestFuture, listExchangesForSymbol });
     return out;
   });
 
@@ -1690,8 +1696,8 @@
     const allow = _accountAllow;
     for (const p of positions) {
       if (allow && !allow.has(String(p.account || ''))) continue;
-      if (!/(CE|PE)$/i.test(p.symbol)) continue;
-      const u = p.symbol.replace(/\d.*$/, '');
+      if (!isOptionSymbol(p.symbol)) continue;
+      const u = symbolRoot(p.symbol);
       if (u) set.add(u);
     }
     return set;
@@ -1701,8 +1707,8 @@
     const allow = _accountAllow;
     for (const p of positions) {
       if (allow && !allow.has(String(p.account || ''))) continue;
-      if (!/FUT$/i.test(p.symbol)) continue;
-      const u = p.symbol.replace(/\d.*$/, '');
+      if (!isFutureSymbol(p.symbol)) continue;
+      const u = symbolRoot(p.symbol);
       if (u && !_rootsWithOptions.has(u)) set.add(u);
     }
     return set;
@@ -1824,7 +1830,7 @@
     const _allow = _accountAllow;
     for (const p of positions) {
       if (_allow && !_allow.has(String(p.account || ''))) continue;
-      const r = p.symbol.replace(/\d.*$/, '');
+      const r = symbolRoot(p.symbol);
       if (r) _rootQtySum.set(r, (_rootQtySum.get(r) || 0) + Math.abs(Number(p.qty || 0)));
     }
     // Tier 1 — Options positions on this root. Cyan-highlighted label
@@ -1917,7 +1923,17 @@
         out.push({ value: pending, label: pending, hint: 'pending', qtySum: 0 });
       }
     }
-    return out;
+    // Country scope: keep only underlyings whose exchange belongs to the
+    // selected country (exchange read from the instruments cache; an
+    // unresolved root is treated as DEFAULT_COUNTRY, so IN is unchanged).
+    const _sel = countryScope.selected;
+    if (_sel === COUNTRY_ALL) return out;
+    // Track the instruments cache so the filter re-runs once it loads.
+    void $instrumentsCacheVersion;
+    return out.filter((o) => {
+      const it = listFutures(o.value)[0] ?? listOptions(o.value, 'CE')[0];
+      return (it?.e ? countryForExchange(it.e) : DEFAULT_COUNTRY) === _sel;
+    });
   });
 
   // Auto-select the best underlying when the page lands without a
@@ -1950,7 +1966,7 @@
     // Standard case: nothing selected yet — pick first active (skip popular if positions exist).
     if (!cur) {
       const first = (firstActive ?? opts[0])?.value;
-      if (first) untrack(() => { selectedUnderlying = first; });
+      if (first) untrack(() => { _autoPick(first); });
       return;
     }
 
@@ -1968,7 +1984,7 @@
     // derivatives-payoff-default.
     if (!curInOpts && opts[0]?.value && _positionsLoaded) {
       untrack(() => {
-        selectedUnderlying = opts[0].value;
+        _autoPick(opts[0].value);
         // The pick this flag was protecting just got discarded as stale —
         // clear it so a later genuine promote (branch below / a
         // subsequent late-arriving account's position) isn't blocked.
@@ -1982,8 +1998,10 @@
     const bestHasActiveQty = (firstActive?.qtySum || 0) > 0;
 
     // Promote: popular provisional → any position tier (existing logic, unchanged).
+    // A dropdown pick of a popular root is explicit, not provisional (_manualPick).
     if (curIsPopular && firstActive?.hint !== 'popular') {
-      untrack(() => { selectedUnderlying = firstActive.value; });
+      if (untrack(() => _manualPick)) return;
+      untrack(() => { _autoPick(firstActive.value); });
       return;
     }
 
@@ -1995,7 +2013,7 @@
     if (!untrack(() => _autoSelectDone) && _positionsLoaded && !curIsPopular && !curHasActiveQty && bestHasActiveQty) {
       untrack(() => {
         _autoSelectDone = true;
-        selectedUnderlying = firstActive.value;
+        _autoPick(firstActive.value);
       });
     }
   });
@@ -2844,27 +2862,48 @@
   // overlay stayed pinned at the last poll's value while ticks were
   // flowing — operator: "I see P∆ constant while P is changing." Mirrors
   // the per-row delta pattern PositionStrip uses (BH2).
+  //
+  // 2026-12 perf consolidation: `candidatesDayPnl`, `candidatesDayPnlPct`,
+  // `candidatesModelDayPnl` and `candidatesExpCostBasis` (below) each
+  // independently walked `candidatePositions` with the IDENTICAL per-leg
+  // inclusion filter (`_isLegEnabled(c)` and the `_includeHoldings`/
+  // `kind==='eq'` gate) at the same 4Hz `_throttledTick` cadence —
+  // `candidatesDayPnl` and `candidatesDayPnlPct` additionally both called
+  // `_candDayPnl(c)` independently for the SAME leg. `summarizeEnabledCandidates()`
+  // (candidateMetricsSummary.js — a plain, testable module; see its header)
+  // computes every per-leg value ONCE per tick; the four `sumEnabled*`
+  // reducers below just aggregate over this single pre-filtered array
+  // instead of re-walking `candidatePositions` and re-deriving per-leg
+  // values.
+  //
+  // `_netStrategyCost` (further below) is NOT folded in here — it uses a
+  // genuinely different filter (`kind === 'opt'` only, no `_includeHoldings`
+  // gate) and has no `_throttledTick` dependency, so it stays its own
+  // derived. `_legsDayPnlTotal` (further below) reads `_legsTotalsBase`
+  // (the selected-underlying subset), a different source array entirely —
+  // also left as its own derived.
+  const _enabledCandidateMetrics = $derived.by(() => {
+    void _throttledTick;
+    // 2026-10 simplification (.claude/PLAN.md "Simplify draft positions to
+    // 'a real position, with 3 exceptions'") — the showDraftInPayoff gate
+    // (provisional/draft_store/draft source exclusion) is removed. The
+    // `_isLegEnabled` checkbox passed below is now the ONLY per-leg
+    // inclusion control, same for a draft as for a real leg.
+    return summarizeEnabledCandidates(candidatePositions, {
+      isLegEnabled: _isLegEnabled,
+      includeHoldings: _includeHoldings,
+      dayPnlFor: _candDayPnl,
+      // STRICT (2026-12-15): the overlay's "Day Mdl P&L" must never fall back
+      // to actual Day P&L (that made it equal to "Day P&L"). A leg with no
+      // backend model_day_pnl contributes null; all-null hides the row.
+      modelDayPnlFor: modelDayPnlStrict,
+    });
+  });
+
   let _lastCandidatesDayPnl = /** @type {number|null} */ (null);
   const candidatesDayPnl = $derived.by(() => {
-    void _throttledTick;
-    let s = 0;
-    let hasLegs = false;
-    for (const c of candidatePositions) {
-      if (!_isLegEnabled(c)) continue;
-      if (!_includeHoldings && c.kind === 'eq') continue;
-      // 2026-10 simplification (.claude/PLAN.md "Simplify draft positions
-      // to 'a real position, with 3 exceptions'") — the showDraftInPayoff
-      // gate (provisional/draft_store/draft source exclusion) is removed.
-      // The existing per-row `_isLegEnabled` checkbox above is now the
-      // ONLY per-leg inclusion control, same for a draft as for a real leg.
-      hasLegs = true;
-      s += _candDayPnl(c);
-    }
-    if (hasLegs) {
-      _lastCandidatesDayPnl = s;
-      return s;
-    }
     // candidatePositions briefly empty during 5s poll refresh — return stale value
+    _lastCandidatesDayPnl = sumEnabledDayPnl(_enabledCandidateMetrics, _lastCandidatesDayPnl);
     return _lastCandidatesDayPnl;
   });
 
@@ -2889,24 +2928,24 @@
   // candidatePositions is briefly empty.
   let _lastCandidatesDayPnlPct = /** @type {number|null} */ (null);
   const candidatesDayPnlPct = $derived.by(() => {
-    void _throttledTick;
-    let daySum = 0, mvSum = 0;
-    let hasLegs = false;
-    for (const c of candidatePositions) {
-      if (!_isLegEnabled(c)) continue;
-      if (!_includeHoldings && c.kind === 'eq') continue;
-      hasLegs = true;
-      daySum += _candDayPnl(c);
-      const prevClose = Number(c?.prev_close) || 0;
-      const qty        = Number(c?.qty) || 0;
-      mvSum += Math.abs(prevClose * qty);
-    }
-    if (hasLegs) {
-      const pct = dayChangePct(daySum, mvSum);
-      _lastCandidatesDayPnlPct = pct;
-      return pct;
-    }
+    _lastCandidatesDayPnlPct = sumEnabledDayPnlPct(_enabledCandidateMetrics, dayChangePct, _lastCandidatesDayPnlPct);
     return _lastCandidatesDayPnlPct;
+  });
+
+  // Portfolio-wide model Day P&L move (2026-12 Wave 2 Fix 10(a)) over the
+  // SAME enabled-leg basket `candidatesDayPnl` above uses — Σ
+  // `modelDayPnlStrict(c)` (nav.js) — the raw per-row `model_day_pnl` the
+  // MarketPulse Positions grid's "Model P&L" column shows. NavStrip's
+  // pill uses the F&O fallback variant; this overlay deliberately does not. Feeds OptionsPayoff's new "Day Model P&L"
+  // chip. Null (not 0) when no enabled leg makes a contribution (e.g. a
+  // pure-equity basket) — same missing-vs-zero convention
+  // `modelDayPnlContribution`/`sumModelDayPnl` already use — and the same
+  // sticky-last-value fallback as `candidatesDayPnl` for the brief
+  // window `candidatePositions` is empty during a 5s poll refresh.
+  let _lastCandidatesModelDayPnl = /** @type {number|null} */ (null);
+  const candidatesModelDayPnl = $derived.by(() => {
+    _lastCandidatesModelDayPnl = sumEnabledModelDayPnl(_enabledCandidateMetrics, _lastCandidatesModelDayPnl);
+    return _lastCandidatesModelDayPnl;
   });
 
   // Cost-basis denominator for the Exp P&L pill's % companion
@@ -2922,7 +2961,7 @@
   // divided into, or the resulting % would be inflated relative to
   // what it's actually measuring.
   // This is ONLY the denominator — never a second, independently-
-  // computed Exp P&L ₹ figure (the C1 invariant: see CLAUDE.md "Payoff
+  // computed Exp P&L ₹ figure (the C1 invariant: see docs/reference/frontend-ui.md "Payoff
   // chart Exp P&L basis" and the 2026-10-23 dart-vs-number fix). The
   // ratio itself (₹ ÷ this) is computed inside OptionsPayoff.svelte,
   // where the real `curveAtSpot.expiry_value` already lives — mirrors
@@ -2933,21 +2972,7 @@
   // fabricated 0 basis, which would read as a nonsensical ±∞ or 0%).
   let _lastCandidatesExpCostBasis = /** @type {number|null} */ (null);
   const candidatesExpCostBasis = $derived.by(() => {
-    void _throttledTick;
-    let basisSum = 0;
-    let hasLegs = false;
-    for (const c of candidatePositions) {
-      if (!_isLegEnabled(c)) continue;
-      if (!_includeHoldings && c.kind === 'eq') continue;
-      hasLegs = true;
-      const avgCost = Number(c?.avg_cost) || 0;
-      const qty     = Number(c?.qty) || 0;
-      basisSum += Math.abs(avgCost * qty);
-    }
-    if (hasLegs) {
-      _lastCandidatesExpCostBasis = basisSum;
-      return basisSum;
-    }
+    _lastCandidatesExpCostBasis = sumEnabledCostBasis(_enabledCandidateMetrics, _lastCandidatesExpCostBasis);
     return _lastCandidatesExpCostBasis;
   });
 
@@ -2963,7 +2988,11 @@
     for (const c of candidatePositions) {
       if (!_isLegEnabled(c)) continue;
       if (c.kind !== 'opt') continue;
-      const cost = Number(c.avg_cost ?? 0);
+      // Same per-leg cost accessor the Legs grid / Pulse P&L% use (row avg_cost,
+      // else the strategy-analytics leg's) — no private `avg_cost ?? 0` copy.
+      // SIGNED on purpose (net debit +, net credit −), so the abs-valued
+      // `sumEnabledCostBasis` denominator is not applicable here.
+      const cost = Number(legCost(c, legAnalyticsBySymbol[c.symbol]) ?? 0);
       const qty  = Number(c.qty ?? 0);
       if (!qty) continue;
       total += cost * qty;
@@ -3153,7 +3182,7 @@
       type: 'number',
       accessor: (c) => legLotsValue(c, strategy, c.proxy_for ? getProxyRow(c.symbol, c.proxy_for) : null),
     },
-    qty: { type: 'number', accessor: (c) => (legIsClosed(c) ? 0 : legDisplayQty(c)) },
+    qty: { type: 'number', accessor: (c) => legDisplayQty(c) },
     onQty: { type: 'number', accessor: (c) => (c.overnight_quantity || c.opening_qty || 0) || null },
     avg: { type: 'number', accessor: (c) => legCost(c, legAnalyticsBySymbol[c.symbol]) },
     pclose: { type: 'number', accessor: (c) => (c.prev_close != null ? Number(c.prev_close) : null) },
@@ -3168,7 +3197,7 @@
         const lg = legAnalyticsBySymbol[c.symbol];
         const ltp = _candSortLtp(c);
         const cost = legCost(c, lg);
-        const qty = legIsClosed(c) ? 0 : legDisplayQty(c);
+        const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
         return legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
       },
@@ -3183,7 +3212,7 @@
         const lg = legAnalyticsBySymbol[c.symbol];
         const ltp = _candSortLtp(c);
         const cost = legCost(c, lg);
-        const qty = legIsClosed(c) ? 0 : legDisplayQty(c);
+        const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
         const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
         return legPnlPct(pnl, cost, qty);
@@ -3196,7 +3225,7 @@
         const lg = legAnalyticsBySymbol[c.symbol];
         const ltp = _candSortLtp(c);
         const cost = legCost(c, lg);
-        const qty = legIsClosed(c) ? 0 : legDisplayQty(c);
+        const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
         const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
         return legCaptPct(pnl, _legExpPnlLive(c));
@@ -3264,7 +3293,7 @@
    *  `scale_ratio`, a calendar/diagonal spread's far-leg Black-Scholes
    *  time value, and a futures leg's own live LTP vs. the backend's
    *  scaled-spot valuation — visibly breaking the "chart value = marker
-   *  position" invariant (CLAUDE.md "Payoff chart Exp P&L basis").
+   *  position" invariant (docs/reference/frontend-ui.md "Payoff chart Exp P&L basis").
    *  Fix: the chart now reads `curveAtSpot.expiry_value` directly inside
    *  OptionsPayoff.svelte (interpolated from the SAME backend curve +
    *  `expiryPnlOffset` the dart uses) instead of a locally-summed
@@ -4150,7 +4179,7 @@
     };
     push(selectedUnderlying);
     for (const p of positions) {
-      push(String(p.symbol || '').replace(/\d.*$/, ''));
+      push(symbolRoot(p.symbol));
     }
     for (const u of _staticUnderlyingChoices) push(u);
     return out;
@@ -4176,9 +4205,6 @@
    *  form that non-admin sessions see on positions/holdings. The
    *  OrderTicket needs the real account_id to route correctly, so
    *  we filter masked entries out of any default-pick logic. */
-  function _isRealAccount(/** @type {string|null|undefined} */ a) {
-    return !!(a && !String(a).includes('#'));
-  }
   function _ticketAccountDefault() {
     // Filter is a leg filter, not an order-routing hint. Only seed when
     // the choice is unambiguous: exactly one real account is on the
@@ -4213,9 +4239,16 @@
     // Close tab's netting pass, `_residualQty` carries the un-netted
     // remainder — that's what actually needs closing, not the gross
     // position. Falls back to c.qty for ordinary Legs-tab rows.
+    // A plain Legs row may merge product legs of one account; seed the close
+    // from exactly one account+product leg of the live book, never the merged
+    // total. A Close-tab residual (`_residualQty`) is already the exact piece.
+    const _seed = c._residualQty == null && c.account
+      ? resolveCloseSeed({ symbol: String(c.symbol || ''), account: String(c.account), product: c.product,
+          signedQty: Number(c.qty || 0), positionRows: portfolioStore.positions.rows })
+      : null;
     const effectiveSignedQty = c._residualQty != null
       ? Number(c._residualQty)
-      : Number(c.qty || 0);
+      : (_seed && _seed.currentQty ? _seed.currentQty : Number(c.qty || 0));
     const qty = Math.abs(effectiveSignedQty);
     if (!qty) return;       // already closed (or fully netted)
     // D2 fix (2026-09): loadInstruments() is memoized (see
@@ -4225,11 +4258,40 @@
     // falls back to a bogus 1, and OrderTicket sends the raw contract
     // count as if it were lots (a many-times oversize CLOSE order).
     await loadInstruments().catch(() => {});
-    const inst = getInstrument(String(c.symbol).toUpperCase());
+    // 2026-12-11 fix (operator: "clicking on virtual root in derivative
+    // page... should take me to orders by resolving into symbol like
+    // clicking on any other symbols"). A candidate row's own `symbol` can
+    // be a bare virtual root (e.g. "GOLD" standing in for whichever MCX
+    // contract is currently front-month) rather than a real tradingsymbol
+    // — Pulse's `_openTicketFromRow`/`_resolveRowTicketSymbol`
+    // (MarketPulse.svelte) already resolves this via `resolveVirtual()`
+    // before opening a ticket; this path never did, so a virtual-root row
+    // here opened with the unresolved root string, a hardcoded 'NFO'
+    // exchange fallback (wrong for MCX) and lot=0 (treated as equity).
+    const rawSym = String(c.symbol || '').toUpperCase();
+    const rowExch = String(c.exchange || '').toUpperCase();
+    const resolvedSym = String(resolveVirtual(rawSym, rowExch) || '').toUpperCase() || rawSym;
+    const inst = getInstrument(resolvedSym);
     const lot  = Number(inst?.ls) || 0;
+    // 2026-12-11 fix (operator: "if an existing gold option there, if i
+    // want to close it, does it go to different exchange or same
+    // exchange" — a real, confirmed risk, not hypothetical). `rowExch`
+    // (c.exchange) is GROUND TRUTH from the broker's own position data —
+    // it always wins. `inst?.e` is only a fallback for the rare case
+    // c.exchange is genuinely empty (e.g. a not-yet-fully-hydrated row).
+    // The OLD order (`inst?.e || rowExch`) was backwards and dangerous: for
+    // a symbol that collides across exchanges (the exact MCX/NCO GOLD-
+    // family case this session's other fix addresses), the instruments
+    // cache now holds only ONE of the two real contracts for that
+    // tradingsymbol string (MCX wins the collision) — so a position
+    // actually HELD on the dropped exchange would get its CLOSE order
+    // silently routed to the wrong one, never touching the real position.
+    // MarketPulse.svelte's own `_openTicketFromRow` already gets this
+    // right (`r.exchange || inst?.e || ...`); this brings closePosition()
+    // in line with that established, correct convention.
     openTicket({
-      symbol:   c.symbol,
-      exchange: inst?.e || 'NFO',
+      symbol:   resolvedSym,
+      exchange: rowExch || inst?.e || 'NFO',
       side:     effectiveSignedQty < 0 ? 'BUY' : 'SELL',   // opposite of held
       action:   'close',
       qty,
@@ -4246,7 +4308,7 @@
       // position is actually held in. `c.product` comes from
       // `buildPositionRowFromBroker`; `undefined` falls back to
       // OrderTicket's own default when genuinely unknown.
-      product:  c.product || undefined,
+      product:  c.product || _seed?.product || undefined,
     });
   }
 
@@ -4293,7 +4355,7 @@
     // trusting this hint, but resolve it here too so the hint is never
     // actively wrong when the cache IS warm for the contract's root
     // future even though the option row itself missed.
-    const _draftRoot = sym.match(/^([A-Z]+)/)?.[1] || '';
+    const _draftRoot = symbolRoot(sym);
     const _draftRootFut = _draftRoot ? findNearestFuture(_draftRoot) : null;
     openTicket({
       symbol:    sym,
@@ -4343,7 +4405,7 @@
   function _anchorIsTradable(/** @type {any} */ anchor) {
     if (!anchor?.resolvedTs) return false;
     const exch = String(anchor.exchange || '').toUpperCase();
-    if (exch !== 'MCX' && exch !== 'CDS') return false;
+    if (!usesVirtualRoot(exch)) return false;
     return !isVirtualRootShape(anchor.resolvedTs, exch);
   }
 
@@ -4727,13 +4789,13 @@
   // splitClosedReopened — imported from $lib/derivatives/pageLoad.js
   // (moved for cc reduction; see pageLoad.js for the full implementation + docs)
 
-  async function loadPositions({ fresh = false } = {}) {
+  async function loadPositions({ fresh = false, skipLtp = false } = {}) {
     // Live broker positions — route through positionsStore so NavStrip and
     // this page share one SSOT fetch. Independent fetchPositions() calls
     // caused symbolStore to be written twice per poll (once by positionsStore
     // parse, once by publishPulseQuotes here), which oscillated liveLtp for
     // MCX futures that appear as both a position and an underlying anchor.
-    await positionsStore.load({ fresh });
+    await positionsStore.load({ fresh, skipLtp });
     // Stale-while-error: always process portfolioStore.positions.rows even
     // when an error is set — portfolioStore's own SWR/degraded guard
     // already retains the last-good broker snapshot (see
@@ -5352,7 +5414,7 @@
       // (see below) specifically to win the race against the auto-select
       // $effect (declared ~line 1525, which runs between onMount #1 and this
       // onMount #2). This assignment is kept as a harmless defensive fallback.
-      if (typeof d.selectedUnderlying === 'string' && !selectedUnderlying) selectedUnderlying = d.selectedUnderlying;
+      if (typeof d.selectedUnderlying === 'string' && !selectedUnderlying) { selectedUnderlying = d.selectedUnderlying; _autoPicked = d.selectedUnderlying; }
       if (Array.isArray(d.selectedExpiries))          selectedExpiries  = d.selectedExpiries;
       if (d.enabledSymbols && typeof d.enabledSymbols === 'object') {
         enabledSymbols = d.enabledSymbols;
@@ -5495,7 +5557,7 @@
     // correct fallback — same end-state, no flash.
     if (!selectedUnderlying && !(positionsStore.value?.length) && !(pulsePositionsStore.value?.length)
         && !_pinnedWatchlistRoots.length && !_regularWatchlistRoots.length) {
-      selectedUnderlying = POPULAR_UNDERLYINGS[0]; // 'NIFTY' provisional
+      _autoPick(POPULAR_UNDERLYINGS[0]); // 'NIFTY' provisional
     }
     // Load the instruments cache so the option-chain picker has data.
     // Already cached in IndexedDB after the first /console autocomplete
@@ -5683,13 +5745,13 @@
    */
   function fmtMoney(/** @type {number|null|undefined} */ v, /** @type {boolean} */ _signed = true) {
     if (v == null) return '—';
-    return aggCompact(v);
+    return moneyCompact(v, { bare: true });
   }
   /** Max-profit / max-loss formatter — null reads as '∞' because the
    *  backend nulls those fields on unbounded payoff legs. */
   function fmtUnbounded(/** @type {number|null|undefined} */ v, /** @type {boolean} */ _signed = true) {
     if (v == null) return '∞';
-    return aggCompact(v);
+    return moneyCompact(v, { bare: true });
   }
 
   /** Risk-of-ruin ratio (|max_loss| / |net_cost|). Hoisted out of an
@@ -5827,6 +5889,70 @@
     return _payoffSnapshotByRoot[selectedUnderlying] ?? null;
   });
 
+  // Fix 1 (2026-12-14) — the Payoff chart's three-state spot display.
+  // `payoffSpot` silently resolves to `undefined` whenever the strategy
+  // fetch for THIS underlying is stale/never-succeeded or has genuinely
+  // failed, and OptionsPayoff.svelte used to just hide the SPOT row with
+  // no indication of which of those it was. `resolvePayoffSpotState()`
+  // (resolveUnderlying.js) is the pure resolver; this page only supplies
+  // the signals it already tracks for `loadStrategy()`. See that
+  // function's own docstring for the error-outranks-loading precedence
+  // and why `_strategyInFlight` is deliberately NOT one of the inputs
+  // (it would flicker the state on every routine 5s refetch).
+  const _payoffSpotState = $derived(resolvePayoffSpotState({
+    spot: payoffSpot,
+    stratFails: _stratFails,
+    hasStrategy: !!strategy,
+    strategyStale: _strategyStale,
+  }));
+
+  // Fix 3 (2026-12-14) — the per-symbol live tick currently backing
+  // `payoffSpot`'s value, for the chart's own stale-tick indicator. Only
+  // the page knows which tier produced `payoffSpot` (the anchor contract,
+  // or the underlying's own resolved display symbol) — OptionsPayoff.svelte
+  // only renders the resulting boolean. Mirrors `payoffSpot`'s own
+  // anchor-first resolution order so the watched symbol always matches
+  // whichever tick the displayed value actually came from; it does NOT
+  // need to handle the `strategy.spot`-fallback case (a plain number with
+  // no tick behind it) specially — that symbol's own `ltp_ts` is simply
+  // whatever (possibly stale, possibly absent) tick last touched it, and
+  // `isTimestampStale()` below treats an absent/zero timestamp as "not
+  // stale" (nothing to judge), which is the correct "no claim to make"
+  // outcome for that case.
+  const _payoffSpotWatchSymbol = $derived.by(() => {
+    const stratUnd = String(strategy?.underlying || '').toUpperCase();
+    if (stratUnd && stratUnd === selectedUnderlying) {
+      const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
+      if (anchor) return anchor;
+    }
+    return resolveDisplayUnderlyingTs(selectedUnderlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture);
+  });
+
+  // 5s wall-clock poll (mirrors tickStaleness.svelte.js's own cadence) —
+  // `liveSnap()`'s reactive trigger (`snapTick`) only advances on a NEW
+  // tick, so a genuinely dead feed would otherwise freeze this derived's
+  // computed "age" at whatever it was when the last tick arrived instead
+  // of letting it keep growing. A plain wall-clock re-check is the only
+  // way to detect "nothing has arrived in a while."
+  let _staleCheckNow = $state(Date.now());
+  /** @type {(() => void) | null} */
+  let _staleCheckTeardown = null;
+  onMount(() => {
+    _staleCheckTeardown = visibleInterval(() => { _staleCheckNow = Date.now(); }, 5_000);
+  });
+  onDestroy(() => { _staleCheckTeardown?.(); });
+
+  const _payoffSpotStale = $derived.by(() => {
+    if (payoffSpot == null) return false; // Fix 1's states own this case
+    // Same "hide while closed" gate tickStaleness.svelte.js uses — a
+    // genuinely idle overnight/weekend feed is not a staleness DEFECT,
+    // and badging it as one every night would be a real UX regression.
+    if (!(isNseOpen() || isMcxOpen())) return false;
+    void _staleCheckNow; // tracked dependency — see the poll above
+    const ts = liveSnap(_payoffSpotWatchSymbol)?.ltp_ts;
+    return isTimestampStale(ts, _staleCheckNow);
+  });
+
   /** P2-A fix (2026-11-29 audit): a short, explicit marker whenever the
    *  Payoff chart's Mark/Exp P&L numbers are NOT priced off a fresh live
    *  fetch for the CURRENT root — mirrors this app's own "last-known-good
@@ -5916,6 +6042,10 @@
      controls rather than as content inside a panel. Both Account
      and Expiry are filters on the Candidates panel; empty = all. -->
 <div class="opt-picker mb-3">
+  <div class="opt-field">
+    <span class="field-label">Country</span>
+    <CountrySelect />
+  </div>
   <div class="opt-field opt-field-grow">
     <label class="field-label" for="opt-acct" title="Filter the Candidates / Legs panel and the Snapshot rollup to positions held in these accounts. Empty = all accounts.">Account</label>
     <!-- Plain MultiSelect (not AccountMultiSelect, which forces
@@ -5923,7 +6053,7 @@
          multi account select like expiry." -->
     <MultiSelect id="opt-acct"
       bind:value={selectedAccounts}
-      options={accountChoices.map(a => ({ value: a, label: a }))}
+      options={filterAccountsByCountry(accountChoices, countryScope.selected, $accountsListStore).map(a => ({ value: a, label: a }))}
       placeholder={accountChoices.length ? 'All accounts' : 'No accounts loaded'} />
   </div>
   <div class="opt-field opt-field-grow">
@@ -6224,6 +6354,16 @@
       separate, operator-visible marker for a degraded `spot_source`.
     -->
     <div class="card-body">
+      <!-- Fix 1 follow-up (2026-12-14), re: the `legCount` prop just
+           below: the cold-start fallback used to be `_equityLegs.length`
+           alone, dropping every F&O leg (`legs`) from the count. A root
+           with only F&O legs selected and no cached/current strategy
+           therefore read legCount===0 and hit the "Pick legs to see
+           payoff." empty-state — the wrong message when legs genuinely
+           ARE selected and it's only the SPOT that hasn't resolved yet
+           (see `spotState` below). Mirrors the shape `_payoffSnapshot.
+           legCount` already uses once payoffDisplay IS current:
+           `(strategy?.legs?.length ?? 0) + _equityLegs.length`. -->
       <OptionsPayoff
         payoff={payoffDisplay ? payoffDisplay.payoff : (_clientPayoffStub ?? [])}
         spot={payoffSpot}
@@ -6234,12 +6374,13 @@
         spanPct={payoffDisplay?.spanPct}
         dte={payoffDisplay?.dte}
         ivProxy={payoffDisplay?.ivProxy}
-        legCount={payoffDisplay ? payoffDisplay.legCount : _equityLegs.length}
+        legCount={payoffDisplay ? payoffDisplay.legCount : (legs.length + _equityLegs.length)}
         multiExpiry={payoffDisplay?.multiExpiry ?? false}
         realizedPnl={payoffDisplay?.realizedPnl ?? 0}
         expiryPnlOffset={payoffDisplay?.expiryPnlOffset ?? 0}
         dayPnl={candidatesDayPnl}
         dayPnlPct={candidatesDayPnlPct}
+        modelDayPnl={candidatesModelDayPnl}
         expPnlCostBasis={candidatesExpCostBasis}
         legSymbols={payoffDisplay?.legSymbols ?? []}
         spotAnchor={payoffDisplay?.spotAnchor ?? null}
@@ -6258,6 +6399,8 @@
         legSignature={_legSignature}
         asOfDays={_asOfDays}
         onAsOfDaysChange={_onPayoffAsOfDaysChange}
+        spotState={_payoffSpotState}
+        spotStale={_payoffSpotStale}
         height={320} />
     </div>
   </div>
@@ -6304,6 +6447,12 @@
           { header: 'Qty',       key: 'qty' },
           { header: 'Avg',       key: 'avg_cost',        format: (v) => v == null ? '' : String(v) },
           { header: 'LTP',       key: 'ltp',             format: (v) => v == null ? '' : String(v) },
+          // 2026-12 Wave 2 Fix 10(b) audit: investigated, left as "Day P&L"
+          // on purpose. `displayedCandidates` mixes F&O rows (baseline-diff
+          // via `_candDayPnl`/`baseDayPnlForPosition`) with equity/holdings
+          // rows (`_storeDayPnl`, a DIFFERENT formula) when `_includeHoldings`
+          // is on — same mixed-source reason MarketPulse's Holdings grid
+          // keeps its own "Day P&L" header rather than "Market P&L".
           { header: 'Day P&L',   key: 'day_change_val',  format: (v) => v == null ? '' : String(v) },
           { header: 'P&L',       key: 'pnl',             format: (v) => v == null ? '' : String(v) },
           // Source column (2026-10, leakage audit) — this export previously
@@ -6701,7 +6850,16 @@
                   <span class="cand-state-badge-btn" data-pos-state={_anchorBadge.state} title={_anchorBadge.tooltip}>{_anchorBadge.glyph}</span>
                 </span>
               {/if}
-              <span class="cand-anchor-label grid-pin-sticky grid-pin-bg">{formatPositionSymbol(legsUnderlyingAnchor.resolvedTs || legsUnderlyingAnchor.underlying, legsUnderlyingAnchor.exchange)}</span>
+              <!-- 2026-12-11 fix (operator: "I want to see it as virtual
+                   like before... rows with actual future positions can
+                   show them resolved, that is not any issue") — this row
+                   IS the virtual-root underlying summary (a real future
+                   POSITION gets its own ordinary leg row below, which
+                   always shows resolved and is unaffected). The label
+                   always shows the bare root; `resolvedTs` is still used
+                   for click-to-trade (`openAnchorTicket`) and the hover
+                   title below, never for this text. -->
+              <span class="cand-anchor-label grid-pin-sticky grid-pin-bg">{formatPositionSymbol(legsUnderlyingAnchor.underlying, legsUnderlyingAnchor.exchange)}</span>
               <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider"></span><!-- account — not a held position, blank -->
               <span class="num tf-cell {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.ltp != null ? priceFmt(legsUnderlyingAnchor.ltp) : '—'}</span>
               <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>
@@ -6990,7 +7148,7 @@
         // Legs anchor row and the Payoff overlay for the same underlying.
         const _resolvedUndTs = resolveDisplayUnderlyingTs(g.underlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture);
         const _close = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedUndTs, _kiteClose).value;
-        const _pct   = (_ltp != null && _close != null && _close > 0) ? ((_ltp - _close) / _close) * 100 : null;
+        const _pct   = recomputeDayChange(_ltp, _close)?.day_change_pct ?? null;
         // Day P&L / lifetime P&L already filtered by matchAccount/matchStrategy
         // on the _byUnderlyingTotals row; Exp P&L via _rowExpPnlFor — the
         // SAME function the on-screen row calls, so the export can never
@@ -7052,8 +7210,8 @@
           <span class="num" title="Underlying day-change %, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">Chg %</span>
           <span class="num" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
           <span class="num" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
-          <span class="num" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 2 only when no account/strategy/search filter is active.">P&amp;L</span>
-          <span class="num" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 3 only when no account/strategy/search filter is active.">Exp P&amp;L</span>
+          <span class="num" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
+          <span class="num" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 4 (Expiry P&L) only when no account/strategy/search filter is active.">Exp P&amp;L</span>
           <span class="num" title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive when premium captured exceeds current mark-to-market.">Extrinsic</span>
           <span class="num">Legs</span>
           <span class="num" title="Sum of contract-qty across option + future legs.">F&amp;O qty</span>
@@ -7102,7 +7260,7 @@
                never disagree with any of them for the same underlying. -->
           {@const _resolvedUndTs = resolveDisplayUnderlyingTs(g.underlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture)}
           {@const _close = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedUndTs, _kiteClose).value}
-          {@const _pct   = (_ltp != null && _close != null && _close > 0) ? ((_ltp - _close) / _close) * 100 : null}
+          {@const _pct   = recomputeDayChange(_ltp, _close)?.day_change_pct ?? null}
           <!-- Filter consistency (§5, tightened item-3 round 4): Day P&L /
                lifetime P&L come from THIS row's own g.day_without /
                g.pnl_without — already filtered by the same
@@ -7411,8 +7569,8 @@
         basketError = '';
         return;
       }
-      const cellKey = /(CE|PE)$/.test(sym)
-        ? _quickKeyOpt(0, /CE$/.test(sym) ? 'CE' : 'PE') + ':' + sym
+      const cellKey = isOptionSymbol(sym)
+        ? _quickKeyOpt(0, sym.endsWith('CE') ? 'CE' : 'PE') + ':' + sym
         : _quickKeyFut(sym);
       chainBasket = [...chainBasket, {
         key:      `${sideTag}|${cellKey}|${Date.now()}`,
@@ -7489,7 +7647,7 @@
       }
       // Draft-only actions are intercepted here — they don't map to
       // the generic `_ctxAction` modal-open pattern below (2026-10-22
-      // unification; _ctxMenu.candidate carries the full row, needed
+      // unification; _ctxMenu?.candidate carries the full row, needed
       // for both).
       const candidate = _ctxMenu?.candidate;
       if (action === 'select-draft') {
@@ -7725,6 +7883,9 @@
   .opt-field-grow { flex: 0 0 auto; }
   @media (max-width: 899px) {
     .opt-field { flex: 1 1 0; }
+    /* Country is a fixed 3.6rem control: it must not claim an equal share of
+       the row, so Account / Underlying / Expiry reuse the space it frees. */
+    .opt-picker > .opt-field:first-child { flex: 0 0 auto; }
   }
   @media (min-width: 900px) {
     /* All fields content-sized so the row reads as one tight
@@ -7795,15 +7956,15 @@
      — the Legs card (its only remaining user) now renders its control
      cluster via CardHeader's own built-in CardControls, which needs
      no outer no-wrap wrapper span. */
-  .tag-deriv  { color: var(--algo-sky); background: rgba(125,211,252,0.10); }
+  .tag-deriv  { color: var(--algo-sky); background: var(--algo-sky-10); }
   .tag-long   { color: var(--c-long); background: var(--algo-green-bg); }
   .tag-short  { color: var(--c-short); background: var(--algo-red-bg); }
   /* Greek chips in the payoff header — distinct cyan tint so they
      read as a different category from the amber net-cost / max-PnL
      chips. Theta + Vega flip to a red variant when negative (short
      premium / long volatility carry the inverse sign convention). */
-  .tag-greek      { color: #c084fc; background: rgba(192,132,252,0.10); }
-  .tag-greek-neg  { color: #fda4af; background: rgba(253,164,175,0.10); }
+  .tag-greek      { color: var(--algo-violet); background: rgba(192,132,252,0.10); }
+  .tag-greek-neg  { color: var(--algo-rose-text); background: rgba(253,164,175,0.10); }
   /* Greek chip value — the click trigger for its InfoHint popover (no
      separate visible (i) chip). Styled as plain text matching the
      surrounding chip, with only `cursor: pointer` + a hover underline
@@ -8155,7 +8316,7 @@
        margin, unlike the header cells above), so a plain `-1px` offset
        paints exactly at the grid track's own right edge — the same
        x-position the header's own compensated offset lands at.
-       `var(--sep-color)` (rgba(126,151,184,0.10)) is the SAME subtle
+       `var(--sep-color)` (var(--slate-10)) is the SAME subtle
        whisper-hairline token `.byund-row > span`/`.cand-row > span` use
        for their own ordinary per-cell dividers (see those rules'
        comments) — the stronger 0.40 literal this used before is
@@ -8627,7 +8788,7 @@
     height: 1.4rem;
     border-radius: 3px;
     border: 1px solid rgba(248,113,113,0.4);
-    background: rgba(248,113,113,0.08);
+    background: var(--algo-red-pnl-bg);
     color: var(--c-short);
     font-size: var(--fs-xl);
     line-height: 1;
@@ -8635,7 +8796,7 @@
     transition: background 0.12s, border-color 0.12s;
   }
   .leg-del:hover {
-    background: rgba(248,113,113,0.18);
+    background: var(--algo-red-18);
     border-color: rgba(248,113,113,0.65);
   }
 
@@ -8656,8 +8817,8 @@
     font-weight: 600;
     letter-spacing: 0.02em;
     color: var(--text-muted);
-    background: rgba(126,151,184,0.10);
-    border: 1px solid rgba(126,151,184,0.30);
+    background: var(--slate-10);
+    border: 1px solid var(--slate-30);
     border-radius: 3px;
     cursor: help;
   }
@@ -8725,8 +8886,8 @@
     white-space: nowrap;
     flex-shrink: 0;
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.12);
-    border: 1px solid rgba(251, 191, 36, 0.4);
+    background: var(--algo-amber-12);
+    border: 1px solid var(--algo-amber-40);
     cursor: default;
   }
 
@@ -8744,13 +8905,13 @@
     line-height: 1.5;
   }
   .cand-open-chip {
-    background: rgba(74, 222, 128, 0.15);
+    background: var(--algo-green-15);
     border: 1px solid rgba(74, 222, 128, 0.4);
     color: var(--c-long);
   }
   .cand-closed-chip {
     background: rgba(126, 151, 184, 0.12);
-    border: 1px solid rgba(126, 151, 184, 0.3);
+    border: 1px solid var(--slate-30);
     color: var(--c-muted);
   }
 
@@ -9024,7 +9185,7 @@
   .byund-headrow { --row-bg: var(--grid-header-bg); }
   .byund-row { --row-bg: transparent; }
   .byund-row:nth-of-type(odd) { --row-bg: var(--ag-odd-row-background-color, var(--grid-row-alt-bg)); }
-  .byund-row:hover { --row-bg: rgba(34, 211, 238, 0.05); }
+  .byund-row:hover { --row-bg: var(--algo-cyan-05); }
   /* Header row — deep-dark bg + muted-slate text + amber bottom border,
      matching .hist-table (History page) canonical header treatment.
      Standardized (2026-10 CardHeader/grid consistency pass, Part B) on
@@ -9149,7 +9310,7 @@
   /* Row hover — cyan tint, matching History hover rgba(34,211,238,0.05).
      `.byund-und` excluded — same reason as the odd-stripe rule above. */
   .byund-row:hover > span:not(.byund-und) {
-    background-color: rgba(34,211,238,0.05) !important;
+    background-color: var(--algo-cyan-05) !important;
   }
   /* Flat neutral tint (2026-09-30 consistency pass) — was
      `acctColor(underlying) + '1a'`, running a SYMBOL string through
@@ -9174,7 +9335,7 @@
     /* Opaque, row-tint-aware composite (2026-11-28 original fix;
        REWRITTEN 2026-11-29, audit finding #4) — the original fix
        composited this cell's own 10%-slate identity tint against a
-       flat `#1d2a44` via `color-mix`, which made ODD-stripe and HOVER
+       flat `var(--card-stop-mid)` via `color-mix`, which made ODD-stripe and HOVER
        states need their OWN separate, hand-duplicated override rules
        (now deleted) to stay opaque — exactly the "retyping its own
        literals instead of sharing the mechanism" the Legs grid's
@@ -9187,9 +9348,9 @@
        `!important` amber background wins regardless of what this rule
        resolves to. */
     background:
-      linear-gradient(rgba(126, 151, 184, 0.10), rgba(126, 151, 184, 0.10)),
+      linear-gradient(var(--slate-10), var(--slate-10)),
       linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
     /* Right-edge divider now comes from the shared `.grid-pin-divider`
        utility class (app.css, `--grid-pin-divider`) applied in markup —
        2026-11-28, pinned-identity-column fix — replacing this cell's
@@ -9552,11 +9713,11 @@
   :global(.cand-row.row-tint-odd):not(:global(.cand-row-total)) {
     background:
       linear-gradient(var(--row-tint-odd-bg), var(--row-tint-odd-bg)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
     --row-bg: var(--row-tint-odd-bg);
   }
   :global(.cand-row.row-tint-even):not(:global(.cand-row-total)) {
-    background: var(--grid-pin-bg-base, #1d2a44);
+    background: var(--grid-pin-bg-base, var(--card-stop-mid));
     --row-bg: transparent;
   }
 
@@ -9819,7 +9980,7 @@
        divider reserved for the genuinely LAST pinned column (Account,
        immediately below); Symbol sits one column before it and needs
        its own, visually distinct boundary. */
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
   .cand-headrow > .cand-acct-cell,
   .cand-row-underlying-anchor > .cand-acct-cell,
@@ -9849,7 +10010,7 @@
   .byund-row-total > span {
     background:
       linear-gradient(var(--algo-amber-22), var(--algo-amber-22)),
-      var(--grid-pin-bg-base, #1d2a44) !important;
+      var(--grid-pin-bg-base, var(--card-stop-mid)) !important;
     /* Read by every pinned TOTAL-row identity cell below so its own
        background composite matches the REAL (already two-layer-opaque)
        amber stratum here, instead of a flat `var(--algo-amber-22)` on
@@ -9986,7 +10147,7 @@
     grid-column: 1 / -1;
     background:
       linear-gradient(var(--c-underlying-bg), var(--c-underlying-bg)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
     --row-bg: var(--c-underlying-bg);
     border-bottom: 1px solid var(--sep-color);
     cursor: default;
@@ -10151,7 +10312,7 @@
      block. 2026-10-18 follow-up, operator: "in legs, after chg% there
      is a vertical bar for other rows. do the same for gold." */
   .cand-anchor-chg-sep {
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
   /* cand-split-tag, cand-eq-tag, cand-proxy-tag, cand-row.cand-eq, and
      all cand-row variant styles moved to CandidateLegRow.svelte. */
@@ -10239,7 +10400,7 @@
     z-index: 2;
     background:
       linear-gradient(var(--grid-header-bg), var(--grid-header-bg)),
-      var(--grid-pin-bg-base, #1d2a44);
+      var(--grid-pin-bg-base, var(--card-stop-mid));
     /* Read by every pinned header cell below (checkbox/St/Symbol/
        Account) so their own background composite matches THIS row's
        real background instead of a hardcoded flat navy (2026-11-28,
@@ -10359,7 +10520,7 @@
   .cand-sort-glyph {
     display: inline-block;
     margin-left: 2px;
-    font-size: 9px;
+    font-size: var(--fs-xs);
     color: var(--text-muted);
     line-height: 1;
   }
@@ -10399,7 +10560,7 @@
   /* "Clear" button styled subtly red so the destructive action stands
      out from "+ Add row" / "Analyze" without being scary. */
   :global(.opt-clear) {
-    border-color: rgba(248,113,113,0.45) !important;
+    border-color: var(--algo-red-45) !important;
     color: var(--c-short) !important;
   }
   :global(.opt-clear:hover) {
@@ -10423,7 +10584,7 @@
   }
   .src-stale {
     color: var(--c-action);
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
   }
   .src-tag {
     margin-left: 0.3rem;
@@ -10452,489 +10613,11 @@
     border: 1px solid currentColor;
     font-weight: 700;
   }
-  .leg-src-fresh { color: var(--algo-sky); background: rgba(125,211,252,0.10); }
-  .leg-src-stale { color: var(--c-action); background: rgba(251,191,36,0.10); }
-
-  /* Option-chain picker — three-column controls (Underlying / Expiry /
-     Side) above a CE-strike-PE table. Each row shows one strike with
-     Add-leg buttons on either side. Capped height so the page doesn't
-     scroll into oblivion when an underlying has 100+ strikes. */
-  .chain-controls {
-    display: grid;
-    /* Underlying gets the most room (long names like CRUDEOIL),
-       Expiry mid, Kind compact (2-option multi-select). All three
-       on a single row on every viewport — operator wanted them
-       squeezed onto one line on mobile rather than wrapping. */
-    grid-template-columns:
-      minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr);
-    gap: 0.4rem 0.5rem;
-    margin-bottom: 0.5rem;
-    align-items: end;
-  }
-  @media (max-width: 600px) {
-    /* Mobile: still all three on one line — squeeze gap + drop the
-       Underlying weighting so equal thirds maximise width per cell. */
-    .chain-controls {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
-      gap: 0.25rem 0.3rem;
-    }
-    .chain-controls .field-label {
-      font-size: var(--fs-xs);
-    }
-    .chain-controls :global(.rbq-select-trigger),
-    .chain-controls :global(.rbq-multi-trigger) {
-      font-size: var(--fs-sm);
-      padding-left: 0.4rem;
-      padding-right: 0.4rem;
-    }
-  }
-  .chain-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-  /* Futures section above the strike grid. One row per future,
-     same `+ − i` button cluster as the strike grid. Sky-blue
-     accent on the panel border so the section reads as the
-     futures-specific block without competing with the green/red
-     option buttons inside. */
-  .chain-futures {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    margin-bottom: 0.4rem;
-    padding: 0.35rem 0.5rem;
-    background: rgba(125,211,252,0.04);
-    border: 1px solid rgba(125,211,252,0.20);
-    border-radius: 3px;
-  }
-  .chain-fut-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 1px 0;
-    font-family: monospace;
-    font-size: var(--fs-md);
-  }
-  .chain-fut-sym {
-    color: var(--algo-slate);
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    white-space: nowrap;
-  }
-  .chain-fut-meta {
-    margin-left: 0.4rem;
-    font-weight: 400;
-    font-size: var(--fs-xs);
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .chain-grid-wrap {
-    max-height: 18rem;
-    overflow-y: auto;
-    border: 1px solid rgba(251,191,36,0.18);
-    border-radius: 3px;
-    background: rgba(0,0,0,0.10);
-  }
-  .chain-grid {
-    width: 100%;
-    border-collapse: collapse;
-    font-family: monospace;
-    font-size: var(--fs-md);
-    /* Fixed layout + explicit colgroup widths so the CE and PE
-       columns are the SAME width on every row. Without this, the
-       inner edges (where bid-ask quotes sit) drift across rows
-       depending on per-row content width. */
-    table-layout: fixed;
-  }
-  .chain-th-ce     { text-align: left; color: var(--c-long); }
-  .chain-th-pe     { text-align: right; color: var(--c-short); }
-  .chain-th-strike { text-align: center; color: var(--algo-slate); }
-  /* CE / PE cells host an inner flex wrapper (chain-cell-row) so
-     the cells themselves stay regular table-cells (which keeps the
-     colgroup widths reliable). The wrapper distributes action +
-     bid-ask quote across the cell width: action on the OUTER edge
-     of the table, bid-ask on the INNER edge next to the strike. */
-  .chain-td-ce      { text-align: left; }
-  .chain-td-pe      { text-align: right; }
-  .chain-cell-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.4rem;
-    width: 100%;
-  }
-  .chain-td-strike  { text-align: center; color: var(--algo-slate); font-weight: 700; }
-  /* ATM strike — bold amber numeral substitutes for the dropped
-     "ATM" pill; the row's amber background + borders carry the rest
-     of the highlight, so this stays compact (no extra width). */
-  .chain-td-strike-atm {
-    color: var(--c-action);
-    font-weight: 800;
-    letter-spacing: 0.04em;
-  }
-  /* Per-side bid / ask cell — top-of-book inline next to the strike
-     column. Bid (green) - ask (red) reads "what I can hit if I'm
-     selling - what I'd pay to buy" at a glance. Single-line layout
-     keeps the row height tight; a muted hyphen separates the two
-     numbers without crowding them. */
-  .chain-cell-quote {
-    display: inline-flex;
-    flex-direction: row;
-    align-items: baseline;
-    min-width: 3.4rem;
-    font-family: monospace;
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    white-space: nowrap;
-    text-align: center;
-  }
-  .chain-cell-bid { color: var(--c-long); }   /* same green as CE header */
-  .chain-cell-ask { color: var(--c-short); }   /* same red as PE header */
-  .chain-cell-sep {
-    color: var(--c-muted);
-    opacity: 0.7;
-    margin: 0 0.18rem;
-  }
-  .chain-side-action {
-    display: inline-flex;
-    align-items: center;
-  }
-
-  /* Chain row tinting — strikes BELOW spot are ITM-call (the call is
-     in-the-money); strikes ABOVE spot are ITM-put. Subtle background
-     bands so the operator sees the moneyness boundary at a glance.
-     ATM row (closest to spot) gets a warm amber highlight + amber
-     borders top/bottom — paired with the bolder amber strike numeral
-     it identifies the row without taking extra horizontal space. */
-  .chain-row-atm {
-    background: rgba(251,191,36,0.18);
-    border-top:    1px solid var(--algo-amber-border);
-    border-bottom: 1px solid var(--algo-amber-border);
-  }
-
-  /* Chain header SPOT pill — sits next to the "Option chain" title
-     when chainSpot resolves. Same amber palette as the ATM tag so
-     the visual link "this number drives that highlighted row" reads
-     instantly. */
-  .chain-spot-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    font-family: monospace;
-    font-size: var(--fs-md);
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    padding: 1px 6px;
-    border-radius: 2px;
-    border: 1px solid var(--algo-amber-border);
-    background: rgba(251,191,36,0.10);
-    color: var(--c-action);
-  }
-  .chain-btn {
-    font-family: monospace;
-    font-size: var(--fs-md);
-    font-weight: 700;
-    padding: 1px 6px;
-    border-radius: 2px;
-    border: 1px solid currentColor;
-    background: transparent;
-    cursor: pointer;
-    letter-spacing: 0.04em;
-    transition: background 0.12s;
-  }
-  /* Side-by-side BUY (+) / SELL (−) pair per CE/PE cell. */
-  .chain-btn-pair {
-    display: inline-flex;
-    gap: 3px;
-  }
-  /* BUY (+) — green, SELL (−) — red. Same palette as the outer
-     +/− toggle so the operator's eye reads the side without
-     parsing the glyph. */
-  .chain-btn-buy  { color: var(--c-long); }
-  .chain-btn-sell { color: var(--c-short); }
-  .chain-btn-buy:hover  { background: var(--algo-green-bg); }
-  .chain-btn-sell:hover { background: var(--algo-red-bg); }
-  /* Info button — sky-blue, neutral. Opens the full OrderTicket
-     pre-filled (advanced path, when the operator wants to edit
-     qty / limit price / chase / mode before placing). */
-  .chain-btn-info {
-    color: var(--algo-sky);
-    font-style: italic;
-    padding: 1px 5px;
-  }
-  .chain-btn-info:hover { background: rgba(125,211,252,0.10); }
-  /* Watchlist button — amber, sits next to the "i" info button.
-     One click adds the contract to the user's default watchlist. */
-  .chain-btn-watch {
-    color: var(--c-action);
-    padding: 1px 5px;
-    font-weight: 700;
-  }
-  .chain-btn-watch:hover { background: rgba(251,191,36,0.10); }
-  /* Brief "✓ added" toast that flashes alongside a strike row's
-     button cluster (or a futures pill) the moment the operator's
-     click landed in the basket. Auto-fades. */
-  .chain-quick-toast {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 2px;
-    background: rgba(74,222,128,0.18);
-    color: var(--c-long);
-    font-family: monospace;
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    margin-left: 0.3rem;
-    animation: chain-quick-fade 0.9s ease-out forwards;
-  }
-  /* Basket bar — pinned below the chain table. Compact; one row of
-     leg pills + a Clear / Place pair on the right. Pills wrap on a
-     second line if the operator stages more than fits on one row. */
-  .chain-basket {
-    margin-top: 0.6rem;
-    padding: 0.45rem 0.55rem;
-    border: 1px solid rgba(251,191,36,0.32);
-    border-radius: 3px;
-    background: rgba(251,191,36,0.06);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem 0.6rem;
-  }
-  .chain-basket-legs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    flex: 1 1 60%;
-    min-width: 0;
-  }
-  /* Each chip is the leg's full action surface — click anywhere on
-     the chip (except the inline lot stepper) to remove the leg from
-     the basket. The chip is colour-coded by SIDE on the OUTLINE
-     (BUY=green / SELL=red, matching the strike-row +/- buttons and
-     the OrderTicket's Add/Close pills) and by OPTION TYPE via a
-     subtle inner left-border accent (CE green / PE red / FUT sky)
-     so the operator reads "what side am I taking?" + "is this a
-     call / put / future?" at a glance without a separate text tag. */
-  .chain-basket-leg {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    padding: 1px 6px 1px 4px;
-    border-radius: 3px;
-    border: 1px solid currentColor;
-    border-left-width: 4px;
-    font-family: monospace;
-    font-size: var(--fs-sm);
-    line-height: 1.5;
-    cursor: pointer;
-    user-select: none;
-    transition: background 0.12s, transform 0.05s;
-  }
-  .chain-basket-leg:focus-visible {
-    outline: 2px solid var(--c-action);
-    outline-offset: 1px;
-  }
-  .chain-basket-leg:hover:not(.is-disabled) {
-    background: var(--algo-red-bg);
-    transform: translateY(-1px);
-  }
-  .chain-basket-leg:hover:not(.is-disabled) .chain-basket-sym::after {
-    content: ' ✕';
-    color: var(--c-short);
-    margin-left: 0.15rem;
-    font-weight: 700;
-  }
-  .chain-basket-leg.is-disabled {
-    cursor: progress;
-    opacity: 0.55;
-  }
-  /* Outline + side text colour by SIDE (chain-btn-buy / -sell green /
-     red, same as the strike-row buttons). */
-  .chain-basket-leg-buy  { color: var(--c-long); background: var(--algo-green-bg-soft); }
-  .chain-basket-leg-sell { color: var(--c-short); background: var(--algo-red-bg-soft); }
-  /* Left-border accent by TYPE (CE green / PE red / FUT sky-blue,
-     matching the strike header palette + OrderTicket option-type
-     pills). */
-  .chain-basket-leg-type-ce  { border-left-color: var(--c-long); }
-  .chain-basket-leg-type-pe  { border-left-color: var(--c-short); }
-  .chain-basket-leg-type-fut { border-left-color: var(--algo-sky); }
-  .chain-basket-side {
-    font-weight: 800;
-    letter-spacing: 0.04em;
-  }
-  .chain-basket-sym {
-    color: var(--algo-slate);
-    font-weight: 600;
-  }
-  .chain-basket-qty {
-    color: var(--text-muted);
-    font-size: var(--fs-xs);
-    opacity: 0.85;
-    font-variant-numeric: tabular-nums;
-  }
-  /* In-pill lot stepper. Same family as `.chain-btn` but slightly
-     smaller (basket-pill is itself compact). Coloured with the
-     pill's own side-tinted text colour so it reads as part of the
-     pill, not a foreign control. */
-  .chain-basket-step {
-    width: 1.05rem;
-    height: 1.05rem;
-    padding: 0;
-    border-radius: 2px;
-    border: 1px solid currentColor;
-    background: transparent;
-    color: currentColor;
-    cursor: pointer;
-    font-family: monospace;
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    line-height: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .chain-basket-step:hover:not(:disabled) {
-    background: rgba(126,151,184,0.10);
-  }
-  .chain-basket-step:disabled { opacity: 0.4; cursor: not-allowed; }
-  .chain-basket-lots {
-    min-width: 1.1rem;
-    text-align: center;
-    color: var(--c-action);
-    font-family: monospace;
-    font-weight: 700;
-    font-size: var(--fs-sm);
-    font-variant-numeric: tabular-nums;
-  }
-  /* Algo-selected limit price — static, not editable. Auto-seeded
-     from chain bid/ask at add-time; shows "@MKT" when no quote was
-     available so the operator knows that leg routes as MARKET. */
-  .chain-basket-limit-static {
-    color: var(--c-action);
-    font-family: monospace;
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: 0.02em;
-  }
-  /* Per-leg chase aggressiveness pill cluster — `C[L|M|H]` lives
-     INSIDE each basket leg pill so every leg carries its own
-     aggressiveness. Quick-adds default to L; the operator can flip
-     individual legs to M/H without touching siblings. Mirrors the
-     OrderTicket / chase L/M/H palette (sky / amber / green). */
-  .chain-basket-chase {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.15rem;
-    margin-left: 0.15rem;
-  }
-  .chain-basket-chase-label {
-    color: var(--text-muted);
-    font-family: monospace;
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    letter-spacing: 0.04em;
-  }
-  .chain-basket-chase-pill {
-    width: 1rem;
-    height: 1rem;
-    padding: 0;
-    border: 1px solid rgba(126,151,184,0.35);
-    border-radius: 2px;
-    background: transparent;
-    color: var(--text-muted);
-    font-family: monospace;
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    line-height: 1;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .chain-basket-chase-pill:hover:not(:disabled):not(.on) {
-    background: rgba(126,151,184,0.10);
-  }
-  .chain-basket-chase-pill:disabled { opacity: 0.4; cursor: not-allowed; }
-  .chain-basket-chase-pill-low.on  { background: rgba(125,211,252,0.20); color: var(--algo-sky); border-color: var(--algo-sky-border); }
-  .chain-basket-chase-pill-med.on  { background: rgba(251,191,36,0.20); color: var(--c-action); border-color: var(--algo-amber-border); }
-  .chain-basket-chase-pill-high.on { background: rgba(74,222,128,0.20); color: var(--c-long); border-color: var(--algo-green-border); }
-  .chain-basket-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    margin-left: auto;
-    flex-wrap: wrap;
-  }
-  .chain-basket-clear,
-  .chain-basket-place {
-    height: 1.5rem;
-    padding: 0 0.7rem;
-    border-radius: 2px;
-    border: 1px solid currentColor;
-    background: transparent;
-    cursor: pointer;
-    font-family: monospace;
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    letter-spacing: 0.04em;
-  }
-  .chain-basket-clear { color: var(--text-muted); }
-  .chain-basket-clear:hover { background: rgba(163,185,208,0.08); }
-  .chain-basket-place { color: var(--c-action); background: rgba(251,191,36,0.10); }
-  .chain-basket-place:hover    { background: rgba(251,191,36,0.20); }
-  .chain-basket-place:disabled,
-  .chain-basket-clear:disabled { opacity: 0.55; cursor: progress; }
-  .chain-basket-err {
-    flex: 1 1 100%;
-    color: var(--c-short);
-    font-family: monospace;
-    font-size: var(--fs-sm);
-    margin-top: 0.2rem;
-  }
-  .chain-basket-toast {
-    margin-top: 0.5rem;
-    padding: 0.3rem 0.5rem;
-    border-radius: 2px;
-    background: rgba(74,222,128,0.14);
-    color: var(--c-long);
-    font-family: monospace;
-    font-size: var(--fs-md);
-    font-weight: 700;
-    animation: chain-quick-fade 2.2s ease-out forwards;
-  }
-
-  @keyframes chain-quick-fade {
-    0%   { opacity: 1; }
-    70%  { opacity: 1; }
-    100% { opacity: 0; }
-  }
-  /* Lots input — match Select trigger height + border so the
-     control bar reads as one consistent row. */
-  .chain-lots-input {
-    width: 100%;
-    min-height: 1.55rem;
-    padding: 0 6px;
-    border-radius: 3px;
-    border: 1px solid rgba(126,151,184,0.35);
-    background: rgba(13,21,38,0.6);
-    color: var(--algo-slate);
-    font-family: monospace;
-    font-size: var(--fs-md);
-    box-sizing: border-box;
-  }
-  .chain-lots-input:focus {
-    outline: none;
-    border-color: var(--algo-amber-border);
-    background: rgba(13,21,38,0.8);
-  }
+  .leg-src-fresh { color: var(--algo-sky); background: var(--algo-sky-10); }
+  .leg-src-stale { color: var(--c-action); background: var(--algo-amber-10); }
   /* "chain" source pill on legs added via the chain picker — sky-blue
      to distinguish from manual / live / sim. */
-  .leg-source-chain { color: #c084fc; }
+  .leg-source-chain { color: var(--algo-violet); }
 
   /* ── Order-completion toast stack ─────────────────────────────────
      Fixed top-right, pointer-events: none on the wrapper so the
@@ -10952,7 +10635,7 @@
     pointer-events: none;
     max-width: 22rem;
   }
-  @media (max-width: 720px) {
+  @media (max-width: 640px) {
     .order-toast-stack {
       top: 4rem;
       right: 0.5rem;
@@ -10964,10 +10647,10 @@
     pointer-events: auto;
     background: rgba(13,21,38,0.96);
     border: 1px solid rgba(167,139,250,0.55);
-    border-left: 3px solid #a78bfa;
+    border-left: 3px solid var(--algo-ai);
     border-radius: 0.35rem;
     padding: 0.45rem 0.65rem 0.4rem;
-    box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    box-shadow: 0 6px 18px var(--black-45);
     font-family: var(--font-numeric);
     color: var(--text-hi);
     animation: order-toast-in 180ms ease-out;
@@ -10997,16 +10680,16 @@
     border-radius: 0.2rem;
     font-weight: 700;
     background: rgba(167,139,250,0.14);
-    color: #a78bfa;
+    color: var(--algo-ai);
     border: 1px solid rgba(167,139,250,0.55);
   }
   .order-toast-mode-paper { background: var(--algo-sky-bg);  color: var(--algo-sky); border-color: var(--algo-sky-border); }
-  .order-toast-mode-live  { background: rgba(248,113,113,0.18); color: #fca5a5; border-color: rgba(248,113,113,0.5); }
+  .order-toast-mode-live  { background: var(--algo-red-18); color: var(--algo-red-text-bright); border-color: var(--algo-red-text-dim); }
   /* FILL toast — emerald, fired when a position_filled ws event lands.
      Either replaces an in-flight placement toast (updates its status to
      FILLED in place) or pushes fresh when the fill came from an algo
      path the operator didn't manually place. */
-  .order-toast-mode-fill  { background: rgba(74,222,128,0.18);  color: var(--c-long); border-color: rgba(74,222,128,0.5); }
+  .order-toast-mode-fill  { background: var(--algo-green-18);  color: var(--c-long); border-color: var(--algo-green-text-dim); }
   .order-toast-status { font-weight: 600; }
   .order-toast-close {
     margin-left: auto;
@@ -11021,7 +10704,7 @@
     border-radius: 0.2rem;
     padding: 0;
   }
-  .order-toast-close:hover { color: #fff; background: rgba(255,255,255,0.08); }
+  .order-toast-close:hover { color: #fff; background: var(--white-08); }
 
   .order-toast-body {
     display: flex; align-items: baseline; gap: 0.4rem;
@@ -11043,8 +10726,6 @@
   }
   .order-toast-oid { font-family: var(--font-numeric); }
   @media (prefers-reduced-motion: reduce) {
-    .chain-quick-toast { animation: none; }
-    .chain-basket-toast { animation: none; }
     .order-toast { animation: none; }
   }
 
@@ -11058,7 +10739,7 @@
 
   /* 1. Outer border — matches .canonical-modal-panel border exactly. */
   :global(.opt-payoff.fs-card-on) {
-    border: 1px solid rgba(251, 191, 36, 0.40) !important;
+    border: 1px solid var(--algo-amber-40) !important;
   }
 
   /* 2. Header accent — scoped to payoff fullscreen only.
@@ -11068,14 +10749,14 @@
     background: linear-gradient(180deg,
                   rgba(34, 211, 238, 0.18) 0%,
                   rgba(34, 211, 238, 0.06) 100%);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
     border-bottom-color: rgba(34, 211, 238, 0.40);
   }
   .byund-chg-sep {
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
   .cand-chg-sep-hdr {
-    box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
+    box-shadow: inset -1px 0 0 0 var(--slate-40);
   }
   /* Vertical header hairline (2026-10, operator: "legs grid header...
      does not have vertical cell borders. that needs to be changed") —

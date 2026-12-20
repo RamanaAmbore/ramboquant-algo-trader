@@ -93,7 +93,7 @@
     min-height: 0;
     margin-bottom: 0.5rem;
     background: rgba(0, 0, 0, 0.18);
-    border: 1px solid rgba(126,151,184,0.10);
+    border: 1px solid var(--slate-10);
     border-radius: 4px;
     padding: 0.5rem;
   }

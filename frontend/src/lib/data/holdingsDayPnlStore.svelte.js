@@ -35,14 +35,15 @@ export const holdingsDayPnlStore = {
   /**
    * Get holdings day P&L by symbol.
    * @param {string} sym
-   * @param {number|null} [fallback=null] value used when field is absent/null
+   * @param {number|null} [fallback=null] day_pnl value used when the symbol is absent (chg_pct falls back to null)
    * @returns {{ day_pnl: number|null, chg_pct: number|null }}
    */
   get(sym, fallback = null) {
     const sym_upper = String(sym || '').toUpperCase();
     return {
       day_pnl: this.byKey[sym_upper] ?? fallback,
-      chg_pct: this.chgPctByKey[sym_upper] ?? fallback,
+      // The fallback is a RUPEE day-P&L fallback — never leaked into the percent.
+      chg_pct: this.chgPctByKey[sym_upper] ?? null,
     };
   },
 

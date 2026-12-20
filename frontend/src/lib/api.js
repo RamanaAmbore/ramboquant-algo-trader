@@ -354,12 +354,33 @@ function _bookQs(fresh, skipLtp) {
   if (skipLtp) q.push('skip_ltp=1');
   return q.length ? `?${q.join('&')}` : '';
 }
+// Concurrent identical book GETs (several stores mounting on one page each
+// call fetchPositions() within the same tick) share ONE network request.
+// Each caller gets its own structuredClone so a consumer mutating rows can
+// never leak into another store. Settled requests are dropped immediately,
+// so the next poll always hits the network; `fresh=1` is never shared.
+/** @type {Map<string, Promise<any>>} */
+const _bookInflight = new Map();
+/** @param {string} path @param {boolean} fresh */
+function _getBookShared(path, fresh) {
+  const opts = { auth: _hasToken() };
+  if (fresh) return _get(path, opts);
+  const key = `${path}|${opts.auth}`;
+  let p = _bookInflight.get(key);
+  if (!p) {
+    p = _get(path, opts);
+    _bookInflight.set(key, p);
+    const drop = () => { if (_bookInflight.get(key) === p) _bookInflight.delete(key); };
+    p.then(drop, drop);
+  }
+  return p.then((r) => (r && typeof r === 'object' && typeof structuredClone === 'function' ? structuredClone(r) : r));
+}
 export const fetchHoldings  = ({ fresh = false, skipLtp = false } = {}) =>
-  _get(`/holdings/${_bookQs(fresh, skipLtp)}`, { auth: _hasToken() });
+  _getBookShared(`/holdings/${_bookQs(fresh, skipLtp)}`, fresh);
 export const fetchPositions = ({ fresh = false, skipLtp = false } = {}) =>
-  _get(`/positions/${_bookQs(fresh, skipLtp)}`, { auth: _hasToken() });
+  _getBookShared(`/positions/${_bookQs(fresh, skipLtp)}`, fresh);
 export const fetchFunds     = ({ fresh = false, skipLtp = false } = {}) =>
-  _get(`/funds/${_bookQs(fresh, skipLtp)}`, { auth: _hasToken() });
+  _getBookShared(`/funds/${_bookQs(fresh, skipLtp)}`, fresh);
 
 // ── Protected endpoints (require JWT — order mutations) ───────────────────────
 export const fetchOrders    = () => _get('/orders/',    { auth: true });
@@ -935,8 +956,23 @@ export const renameWatchlistItem  = (wlId, itemId, alias) =>
   _patch(`/watchlist/${wlId}/items/${itemId}`, { alias }, { auth: true });
 export const fetchWatchlistQuotes = (id)    => _get(`/watchlist/${id}/quotes`, { auth: true });
 export const fetchMovers          = ()      => _get('/watchlist/movers', { auth: true });
-/** POST /api/quote/batch — fetch LTP/bid/ask/day-change for arbitrary keys. */
-export const batchQuote           = (keys)  => _post('/quote/batch', { keys }, { auth: _hasToken() });
+/** In-flight batch-quote requests keyed by their sorted key set. Two consumers
+ *  that ask for the same keys while the first request is still out (e.g.
+ *  PositionStrip's cold-start underlying-spot load fired from three effects)
+ *  share one POST and one response, instead of each hitting /quote/batch. */
+const _batchQuoteInflight = new Map();
+
+/** POST /api/quote/batch — fetch LTP/bid/ask/day-change for arbitrary keys.
+ *  Concurrent calls with an identical key set share one in-flight request. */
+export const batchQuote = (keys) => {
+  const sig = [...keys].sort().join(',');
+  const pending = _batchQuoteInflight.get(sig);
+  if (pending) return pending;
+  const req = _post('/quote/batch', { keys }, { auth: _hasToken() })
+    .finally(() => _batchQuoteInflight.delete(sig));
+  _batchQuoteInflight.set(sig, req);
+  return req;
+};
 
 /** POST /api/quotes/sparkline
  *  symbols: [{tradingsymbol, exchange}, …]
@@ -1281,7 +1317,7 @@ export async function fetchStrategyAnalytics(legs, opts = {}) {
       // caller) is a byte-identical no-op; the backend bypasses its own
       // leg-curve cache whenever this is non-null so a what-if request
       // never poisons the cached "today" curve for the next default
-      // request. See CLAUDE.md "Payoff chart what-if DTE slider".
+      // request. See docs/reference/frontend-ui.md "Payoff chart what-if DTE slider".
       as_of_days:  opts.as_of_days  ?? null,
     },
     { auth: true });

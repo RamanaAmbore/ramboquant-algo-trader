@@ -35,9 +35,36 @@ test('chart-ranges: options.py self-heal threshold is 0.60 not 0.70', () => {
 });
 
 // ── Dimensions 1/2/4/5 — range button smoke (data-independent) ───────────────
+/**
+ * Fixed historical bars, so the 1D assertions never depend on whether the
+ * live market has traded today (a pre-open call returns a single bar).
+ * `days=1` returns one trading session of 5-minute bars on one calendar date;
+ * wider ranges return one daily bar per date.
+ */
+function historicalBody(url) {
+  const days = Number(new URL(url).searchParams.get('days') || 1);
+  if (days <= 1) {
+    const bars = ['09:15', '09:20', '09:25', '09:30', '09:35', '09:40'].map((hm, i) => ({
+      ts: `2026-12-16T${hm}:00+05:30`, open: 100 + i, high: 101 + i, low: 99 + i, close: 100.5 + i, volume: 1000 + i,
+    }));
+    return { symbol: '', interval: '5minute', bars };
+  }
+  const bars = Array.from({ length: 5 }, (_, i) => ({
+    ts: `2026-12-${String(10 + i).padStart(2, '0')}T00:00:00+05:30`, open: 100, high: 102, low: 99, close: 101, volume: 5000,
+  }));
+  return { symbol: '', interval: 'day', bars };
+}
+
 test.describe('chart-ranges: range button smoke', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await page.route((url) => new URL(url).pathname === '/api/options/historical', (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify(historicalBody(route.request().url())),
+      });
+    });
   });
 
   test('3M/6M/1Y buttons visible and enabled after initial chart load', async ({ page }) => {

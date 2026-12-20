@@ -1,7 +1,12 @@
 import { writable } from 'svelte/store';
-import { _setExpiryLookup } from './decomposeSymbol.js';
+import { _setExpiryLookup, symbolRoot } from './decomposeSymbol.js';
 import { seedRootMapFromInstruments, getVirtualRoots } from './rootOf.js';
-import { isMcxFutureStillCurrent } from '../dateFormat.js';
+import { isMcxFutureStillCurrent, todayIST } from '../dateFormat.js';
+
+// Default-exchange priority (lower wins) — mirrors backend EXCHANGE_PRIORITY,
+// which is the registry's own all_exchanges order. Unknown exchanges rank last.
+import { exchangeRank as _exchRank } from '$lib/data/exchangeSegment.js';
+const _DERIV_TYPES = new Set(['CE', 'PE', 'FUT']);
 
 /**
  * Reactive signal bumped once each time `_buildIndexes` finishes — i.e.
@@ -58,6 +63,20 @@ let _exchangesBySymbol = null; // Map<string, string[]> — multi-listing index 
 let _underlyings      = null;  // Set<string>
 let _underlyingsSorted = null; // sorted array for prefix scan
 let _tradingsymbolsSorted = null; // sorted array of all tradingsymbols for prefix scan
+// _tradingsymbolsByArrival[i] / _symOrder — 2026-12 perf fix (searchByPrefix):
+// _tradingsymbolsByArrival is `Array.from(byTradingsymbol.keys())` — one
+// entry per unique (first-write-wins deduped) tradingsymbol, in Map
+// INSERTION/ARRIVAL order (= original `items` array order). _symOrder is a
+// same-length Int32Array permutation of indices into that array, sorted so
+// `_tradingsymbolsByArrival[_symOrder[j]]` is alphabetically ascending —
+// i.e. `_tradingsymbolsSorted[j] === _tradingsymbolsByArrival[_symOrder[j]]`.
+// Lets `searchByPrefix` binary-search for the (small) set of symbols
+// matching a prefix, then reconstruct ORIGINAL arrival order for just that
+// subset — instead of linearly scanning the full ~133k+-row Map on every
+// keystroke while still returning the exact same subset in the exact same
+// order the old linear scan did.
+let _tradingsymbolsByArrival = null;
+let _symOrder = null;
 let _byUnderlyingType = null;  // Map<`${u}|${t}`, Instrument[]>
 let _loadPromise      = null;
 
@@ -107,19 +126,51 @@ function _derivedUnderlying(it) {
   //   CRUDEOIL25APRFUT          → CRUDEOIL   (commodity future)
   //   BANKNIFTY26APR51500CE     → BANKNIFTY
   //   RELIANCE                   → RELIANCE   (equity)
-  const m = it.s.match(/^([A-Z]+)/);
-  return m ? m[1] : it.s;
+  return symbolRoot(it.s) || it.s;
 }
 
-function _buildIndexes(items) {
+// Exported solely for direct Vitest coverage of the exchange-collision
+// dedup rule below (first-write-wins) — it mutates the same module-level
+// state `getInstrument()`/`loadInstruments()` use, so a test calling this
+// then reading `getInstrument()` exercises the real, shipped code path,
+// never a hand-copied mirror of it.
+export function _buildIndexes(items) {
   const byTradingsymbol  = new Map();
   const exchangesBySymbol = new Map();
   const underlyings      = new Set();
   const byUnderlyingType = new Map();
+  const famRank          = new Map(); // `${u}|${t}` -> best exchange rank
 
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    byTradingsymbol.set(it.s, it);
+    // Best-exchange-wins, NOT last-write-wins (2026-12-11 fix, originally first-write-wins; real-money
+    // incident). `_EXCHANGES` in backend/api/routes/instruments.py was
+    // widened 2026-12-09 to include every registry exchange, which added
+    // NCO after MCX in iteration order (backend/shared/exchanges.py's
+    // `_REGISTRY` order). A handful of MCX commodity tradingsymbols
+    // (confirmed: GOLD/GOLDM-family) collide verbatim with a DIFFERENT
+    // real NCO contract of the same name but a different expiry — and
+    // NCO's lot_size comes back raw from Kite as 1 for these (the same
+    // defect `_mcx_lot_size()`'s override table exists to patch, but that
+    // override is MCX-scoped only, never applied to NCO). An unconditional
+    // `.set()` here let the later NCO row silently overwrite the correct
+    // MCX row for every shared-name symbol, so `getInstrument()` served
+    // `ls=1` instead of the real lot size (10/100) for ordinary MCX
+    // options. OrderTicket.svelte's `isFO = lotSize > 1` then read false,
+    // so the ticket silently fell back to raw-qty submission while still
+    // showing "Lots" mode (QtyInput's own gate is `lotSize > 0`) — the
+    // backend's OWN lot_size resolution is unaffected and correctly
+    // multiplies the (wrongly raw) submitted number by the real lot size,
+    // producing drastically oversized live orders (confirmed: a rejected
+    // qty=10000 MARGIN_SHORTFALL order for a symbol whose real lot_size is
+    // 100). MCX is listed before NCO in the registry, so keeping the FIRST
+    // entry per tradingsymbol restores MCX's priority — the one real,
+    // actively-traded venue for these names — without removing NCO's own,
+    // non-colliding contracts from the cache.
+    // Feed-order independent (2026-12-15): replace when the incoming row's
+    // exchange outranks the stored one, so NCO-before-MCX feeds still end on MCX.
+    const _cur = byTradingsymbol.get(it.s);
+    if (!_cur || _exchRank(it.e) < _exchRank(_cur.e)) byTradingsymbol.set(it.s, it);
     if (it.e) {
       const list = exchangesBySymbol.get(it.s);
       if (list) {
@@ -132,6 +183,20 @@ function _buildIndexes(items) {
     if (underlying) {
       underlyings.add(underlying);
       const key = `${underlying}|${it.t}`;
+      if (_DERIV_TYPES.has(it.t) && it.e) {
+        // One exchange per underlying|type family (2026-12-15 fix): MCX and
+        // NCO share GOLD/GOLDM roots; mixing them surfaced NCO-only expiries
+        // and strikes (no chain data, raw lot size 1) to chain/order
+        // pickers. The best-priority exchange wins regardless of feed order.
+        const rank = _exchRank(it.e);
+        const cur = famRank.get(key);
+        if (cur === undefined || rank < cur) {
+          famRank.set(key, rank);
+          byUnderlyingType.set(key, [it]);
+          continue;
+        }
+        if (rank > cur) continue;
+      }
       if (!byUnderlyingType.has(key)) byUnderlyingType.set(key, []);
       byUnderlyingType.get(key).push(it);
     }
@@ -144,7 +209,21 @@ function _buildIndexes(items) {
   _underlyings       = underlyings;
   _byUnderlyingType  = byUnderlyingType;
   _underlyingsSorted = Array.from(underlyings).sort();
-  _tradingsymbolsSorted = Array.from(byTradingsymbol.keys()).sort();
+  const tsByArrival = Array.from(byTradingsymbol.keys());
+  const symOrder = new Int32Array(tsByArrival.length);
+  for (let i = 0; i < tsByArrival.length; i++) symOrder[i] = i;
+  // Plain `<`/`>` comparator — matches `_prefixMatch`'s own string compares
+  // and the default `Array.prototype.sort()` this line previously used
+  // (both are UTF-16 code-unit lexicographic order for ASCII tradingsymbol
+  // strings), so `_tradingsymbolsSorted` built from this permutation below
+  // is byte-identical to the old `Array.from(...).sort()` result.
+  symOrder.sort((a, b) => {
+    const ka = tsByArrival[a], kb = tsByArrival[b];
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+  _tradingsymbolsByArrival = tsByArrival;
+  _symOrder = symOrder;
+  _tradingsymbolsSorted = Array.from(symOrder, (idx) => tsByArrival[idx]);
   _setExpiryLookup((sym) => {
     const inst = _byTradingsymbol?.get(String(sym || '').toUpperCase());
     return inst?.x || null;
@@ -153,13 +232,8 @@ function _buildIndexes(items) {
   instrumentsCacheVersion.update((n) => n + 1);
 }
 
-function _todayIST() {
-  // Match the API's cycle_date (date in Asia/Kolkata).
-  const s = new Date().toLocaleString('en-CA', {
-    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-  });
-  return s.replaceAll('/', '-'); // "2026-04-05"
-}
+// Match the API's cycle_date (date in Asia/Kolkata) — one SSOT in dateFormat.js.
+const _todayIST = todayIST;
 
 async function _fetchAndCache() {
   const { fetchInstruments } = await import('$lib/api');
@@ -204,21 +278,54 @@ export async function loadInstruments({ forceRefresh = false } = {}) {
 // Search helpers
 // ---------------------------------------------------------------------------
 
+/** Binary search `sortedArr` for the index of its first element >= `needle`
+ *  (both already uppercase). Shared by `_prefixMatch` and
+ *  `_matchingArrivalIndices` so the two never drift on comparison rules. */
+function _lowerBound(sortedArr, needle) {
+  let lo = 0, hi = sortedArr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sortedArr[mid] < needle) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
 function _prefixMatch(sortedArr, prefix, limit = 20) {
   if (!prefix) return sortedArr.slice(0, limit);
   const p = prefix.toUpperCase();
   const out = [];
-  // Binary search for the first element ≥ prefix
-  let lo = 0, hi = sortedArr.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (sortedArr[mid] < p) lo = mid + 1; else hi = mid;
-  }
+  let lo = _lowerBound(sortedArr, p);
   while (lo < sortedArr.length && sortedArr[lo].startsWith(p) && out.length < limit) {
     out.push(sortedArr[lo]);
     lo++;
   }
   return out;
+}
+
+/**
+ * All ARRIVAL indices (into `_tradingsymbolsByArrival`) of tradingsymbols
+ * matching uppercase prefix `p`, restored to ORIGINAL Map insertion order —
+ * i.e. exactly the set+order a linear scan of `_byTradingsymbol` filtering
+ * on `sym.startsWith(p)` would visit, computed via a binary-search range
+ * over `_tradingsymbolsSorted`/`_symOrder` instead of a full ~133k+-row scan.
+ * No `limit` here — `searchByPrefix` applies its own `cap` while walking
+ * the result in arrival order, matching the old early-break semantics
+ * exactly (a `limit` applied HERE, pre-sort, would cap the alphabetically-
+ * first matches rather than the arrival-order-first ones).
+ *
+ * @param {string} p  already-uppercase prefix
+ * @returns {number[]}
+ */
+function _matchingArrivalIndices(p) {
+  if (!_tradingsymbolsSorted || !_symOrder) return [];
+  let lo = _lowerBound(_tradingsymbolsSorted, p);
+  const arrivalIdx = [];
+  while (lo < _tradingsymbolsSorted.length && _tradingsymbolsSorted[lo].startsWith(p)) {
+    arrivalIdx.push(_symOrder[lo]);
+    lo++;
+  }
+  arrivalIdx.sort((a, b) => a - b); // restore original Map/arrival order
+  return arrivalIdx;
 }
 
 /** Suggest underlying names matching the given prefix (case-insensitive). */
@@ -361,10 +468,22 @@ export async function searchByPrefix(prefix, limit = 12) {
 
   const buckets = { eq: [], fut: [], ct: [] };
   const cap = limit * 3;
-  for (const [sym, inst] of _byTradingsymbol) {
-    if (!sym.startsWith(p)) continue;
+  // 2026-12 perf fix: binary search `_tradingsymbolsSorted`/`_symOrder` for
+  // the (small) set of symbols matching the prefix — `_matchingArrivalIndices`
+  // — instead of a linear O(n) `.startsWith()` scan of the full instrument
+  // Map (~133k+ rows post the BFO/BCD/NCO exchange-registry widening) on
+  // every keystroke. The result is restored to original Map ARRIVAL order
+  // before bucketing, so the early-break below visits candidates in the
+  // EXACT SAME order the old linear scan did, producing the identical
+  // subset+order for every prefix, cap-overflow included.
+  const arrivalIdx = _matchingArrivalIndices(p);
+  let total = 0;
+  for (const idx of arrivalIdx) {
+    if (total >= cap) break;
+    const sym = _tradingsymbolsByArrival[idx];
+    const inst = _byTradingsymbol.get(sym);
     buckets[_searchBucket(inst)].push(inst);
-    if (buckets.eq.length + buckets.fut.length + buckets.ct.length >= cap) break;
+    total++;
   }
   // Sort real futures by expiry ascending (nearest-month first) so the
   // front-month contract appears at the top of each family group.

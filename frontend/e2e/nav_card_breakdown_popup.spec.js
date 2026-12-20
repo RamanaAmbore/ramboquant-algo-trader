@@ -54,6 +54,17 @@ import { test, expect } from '@playwright/test';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
+/** Open /performance and wait for the NavCard's book fetches (instead of `networkidle`, which
+ *  SSE/polling never reaches): positions and holdings both answered. */
+async function gotoPerformance(page, url = `${BASE}/performance`) {
+  const answered = Promise.all([
+    page.waitForResponse(/\/api\/positions\//),
+    page.waitForResponse(/\/api\/holdings\//),
+  ]);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await answered;
+}
+
 // Same SWR-cache-leak guard as nav_card_realized_unrealized_split.spec.js
 // — clears the shared md.* localStorage keys before every test so one
 // test's mocked fixture can never leak into the next test's first paint.
@@ -181,7 +192,7 @@ const breakdownPanel = (page) => page.locator('.ncb-panel');
 test('Day P&L value is clickable and opens a breakdown popup whose total matches the card figure', async ({ page }) => {
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   const dayPnl = dayPnlValue(page);
   await expect(dayPnl).toBeVisible({ timeout: 15_000 });
@@ -209,7 +220,7 @@ test('Day P&L value is clickable and opens a breakdown popup whose total matches
 test('Realized value opens a breakdown popup whose total matches the card figure, built from net_account_totals', async ({ page }) => {
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   const realized = realizedValue(page);
   await expect(realized).toBeVisible({ timeout: 15_000 });
@@ -235,7 +246,7 @@ test('Realized value opens a breakdown popup whose total matches the card figure
 test('Unrealized value opens a breakdown popup whose total matches the card figure', async ({ page }) => {
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   const unrealized = unrealizedValue(page);
   await expect(unrealized).toBeVisible({ timeout: 15_000 });
@@ -257,7 +268,7 @@ test('Unrealized value opens a breakdown popup whose total matches the card figu
 test('Escape closes the popup via the shared layerStack coordinator', async ({ page }) => {
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   await dayPnlValue(page).click();
   const panel = breakdownPanel(page);
@@ -270,7 +281,7 @@ test('Escape closes the popup via the shared layerStack coordinator', async ({ p
 test('clicking a different value while one popup is open swaps to the new kind', async ({ page }) => {
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   await dayPnlValue(page).click();
   const panel = breakdownPanel(page);
@@ -287,7 +298,7 @@ test('clicking a different value while one popup is open swaps to the new kind',
 test('backdrop click closes the popup', async ({ page }) => {
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   await dayPnlValue(page).click();
   const panel = breakdownPanel(page);
@@ -310,7 +321,7 @@ test('a confirmed-flat (zero) book is still clickable and shows a real, empty-ro
   await page.route('**/api/holdings**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rows: [], summary: [] }) }));
 
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
   const dayPnl = dayPnlValue(page);
   await expect(dayPnl).toBeVisible({ timeout: 15_000 });
   await expect(dayPnl).toContainText('Day P&L: ₹0.00');
@@ -333,7 +344,7 @@ test('a confirmed-flat (zero) book is still clickable and shows a real, empty-ro
 test('the popup grid survives a live data reload in place — never destroyed/recreated (advisor-reviewed fix)', async ({ page }) => {
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   await dayPnlValue(page).click();
   const panel = breakdownPanel(page);
@@ -360,14 +371,20 @@ test('the popup grid survives a live data reload in place — never destroyed/re
         summary: [],
       }),
     }));
-  await page.evaluate(async () => {
+  // Re-issue the forced load until the new fixture lands: a poll already in
+  // flight (slower on the mobile project) can swallow a single load() call.
+  const _forceReload = () => page.evaluate(async () => {
     // @ts-ignore
     const m = await import('/src/lib/data/marketDataStores.svelte.js');
-    m.positionsStore.load({ fresh: true });
+    await m.positionsStore.load({ fresh: true });
   });
+  await _forceReload();
 
   const newExpected = await _aggCompactStr(page, 9000 + HOLD_DAY_PNL_TOTAL); // 10000 -> "10K"
-  await expect(panel).toContainText(newExpected, { timeout: 10_000 });
+  await expect.poll(async () => {
+    if (!((await panel.textContent()) || '').includes(newExpected)) await _forceReload();
+    return ((await panel.textContent()) || '').includes(newExpected);
+  }, { timeout: 30_000, intervals: [500] }).toBe(true);
 
   const survived = await page.evaluate(() =>
     document.querySelector('.ncb-panel .ag-root-wrapper')?.getAttribute('data-survive-probe'));
@@ -393,7 +410,7 @@ test('after a close + reopen of the SAME kind, the popup still live-updates on a
   // fresh open.
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   await dayPnlValue(page).click();
   const panel = breakdownPanel(page);
@@ -425,17 +442,23 @@ test('after a close + reopen of the SAME kind, the popup still live-updates on a
         summary: [],
       }),
     }));
-  await page.evaluate(async () => {
+  // Re-issue the forced load until the new fixture lands: a poll already in
+  // flight (slower on the mobile project) can swallow a single load() call.
+  const _forceReload = () => page.evaluate(async () => {
     // @ts-ignore
     const m = await import('/src/lib/data/marketDataStores.svelte.js');
-    m.positionsStore.load({ fresh: true });
+    await m.positionsStore.load({ fresh: true });
   });
+  await _forceReload();
 
   // Pre-fix: the row-data-update effect is dead after the close above,
   // so the panel stays frozen at the value from the moment it was
   // reopened, forever — this assertion would time out and fail.
   const newExpected = await _aggCompactStr(page, 9000 + HOLD_DAY_PNL_TOTAL); // 10000 -> "10K"
-  await expect(panel).toContainText(newExpected, { timeout: 10_000 });
+  await expect.poll(async () => {
+    if (!((await panel.textContent()) || '').includes(newExpected)) await _forceReload();
+    return ((await panel.textContent()) || '').includes(newExpected);
+  }, { timeout: 30_000, intervals: [500] }).toBe(true);
 });
 
 test('Unrealized popup never shows a spurious "Unattributed" row after a live LTP tick lands mid-session (advisor-reviewed fix)', async ({ page }) => {
@@ -454,7 +477,9 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
       }),
     }));
 
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
+  // App booted + NavCard painted before the in-page dynamic import of the store module below.
+  await expect(dayPnlValue(page)).toBeVisible({ timeout: 15_000 });
 
   // Inject a live LTP tick for TCS, then force the SAME reload both
   // `_liveHoldingsTotal` (the card's own scalar) and
@@ -473,7 +498,17 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
   // live leg: (150-100)*10 = 500. unrealizedTotal = positions(5000-2000=3000) + 500 = 3500.
   const expectedStr = await _aggCompactStr(page, 3500);
   const unrealized = unrealizedValue(page);
-  await expect(unrealized).toContainText(expectedStr, { timeout: 10_000 });
+  // Re-issue the forced load until it lands (an in-flight poll can swallow one call).
+  await expect.poll(async () => {
+    if (!((await unrealized.textContent()) || '').includes(expectedStr)) {
+      await page.evaluate(async () => {
+        // @ts-ignore
+        const md = await import('/src/lib/data/marketDataStores.svelte.js');
+        await md.pulseHoldingsStore.load({ fresh: true });
+      });
+    }
+    return ((await unrealized.textContent()) || '').includes(expectedStr);
+  }, { timeout: 30_000, intervals: [500] }).toBe(true);
 
   await unrealized.click();
   const panel = breakdownPanel(page);
@@ -489,7 +524,7 @@ test('anonymous visitor sees the FIRM NAV figures but cannot open any breakdown 
   // should be gated for authenticated users" — the breakdown is an
   // operator-traceability tool, not a public disclosure surface.
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   // The figures themselves are still shown — FIRM NAV is intentionally
   // public (NavCard.svelte's `showFirm` comment).
@@ -525,7 +560,7 @@ test('popup on the public /performance page uses the cream palette, not the dark
   // never `.card-theme-dark`.
   await injectAuth(page);
   await mockAll(page);
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await gotoPerformance(page);
 
   await dayPnlValue(page).click();
   const panel = breakdownPanel(page);

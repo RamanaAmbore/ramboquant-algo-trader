@@ -1,4 +1,5 @@
 <script>
+  import TrendIcon from '$lib/icons/TrendIcon.svelte';
   // SymbolPanel — unified symbol-keyed modal. Replaces three older
   // surfaces: OrderEntryShell (tabbed order entry), SymbolChartModal
   // (standalone chart popup), and SymbolActions (the ⋯ row-menu).
@@ -36,6 +37,7 @@
   import ChartModal from '$lib/ChartModal.svelte';
   import ChartWorkspace from '$lib/ChartWorkspace.svelte';
   import { executionMode, marketOpenStore } from '$lib/stores';
+  import { buildModalNotice, resolveCashAvailable } from '$lib/order/modalNotice.js';
   import { priceFmt, aggFmt as aggFmtMargin, qtyFmt } from '$lib/format';
   import OrderTicket      from '$lib/order/OrderTicket.svelte';
   import OptionChainTab   from '$lib/order/OptionChainTab.svelte';
@@ -46,10 +48,12 @@
   import SymbolSearchInput from '$lib/SymbolSearchInput.svelte';
   import LegLabel from '$lib/LegLabel.svelte';
   import Select            from '$lib/Select.svelte';
-  import exchangeRegistry  from '$lib/generated/exchanges.json';
+  import CountrySelect     from '$lib/CountrySelect.svelte';
+  import { countryScope }  from '$lib/data/countryScope.svelte.js';
+  import { exchangesForCountry, filterAccountsByCountry, isCashExchange, COUNTRY_ALL } from '$lib/data/countryMath.js';
   // resolveUnderlying / findNearestFuture / resolveAnchorToTradeable
   // dynamically imported inside effects only — no static imports needed.
-  import { loadAccounts, getDefaultAccount, recentSymbolStore, setRecentSymbol, setRecentAccount } from '$lib/data/accounts';
+  import { loadAccounts, getAccountsSync, getDefaultAccount, recentSymbolStore, setRecentSymbol, setRecentAccount } from '$lib/data/accounts';
   import { segmentOpenForExchange } from '$lib/marketHours';
   import AlgoTabs from '$lib/AlgoTabs.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -57,8 +61,12 @@
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
-  import { resolveUnderlying, resolveUnderlyingTradingsymbol } from '$lib/data/resolveUnderlying.js';
-  import { findNearestFuture, instrumentsCacheVersion, getInstrument } from '$lib/data/instruments.js';
+  import { resolveLegRequestQty } from '$lib/order/lotQty.js';
+  import { resolveVirtual } from '$lib/data/rootOf.js';
+  import { ticketHostContext, resolvePickedSymbol, resolveTicketScope, nextExplicitPick, applyContractPick, swapTab } from '$lib/order/ticketSymbolScope.js';
+  import { resolveUnderlying, resolveUnderlyingTradingsymbol, resolveScopedHeaderChip } from '$lib/data/resolveUnderlying.js';
+  import { decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { findNearestFuture, instrumentsCacheVersion, getInstrument, listFutures } from '$lib/data/instruments.js';
   import { rootOf } from '$lib/data/rootOf.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
 
@@ -107,7 +115,7 @@
    *   onAddToWatchlist?: ((sym: string, exch?: string) => void | Promise<void>) | null,
    *   inline?:         boolean,
    *   headerless?:     boolean,
-   *   onSymbolChange?: ((sym: string) => void) | null,
+   *   onSymbolChange?: ((sym: string, exchange?: string) => void) | null,
    *   tabsExternal?:   boolean,
    *   activeTab?:      'ticket' | 'chain' | 'chart' | 'cli',
    *   allowedTabs?:    Array<'ticket'|'chain'|'chart'|'cli'> | null,
@@ -177,7 +185,7 @@
     // tab-level picks). Hosts that pass `headerless` typically wire
     // this to their own state so a chain-tab pick still lands in the
     // header chip.
-    onSymbolChange = /** @type {((sym: string) => void) | null} */ (null),
+    onSymbolChange = /** @type {((sym: string, exchange?: string) => void) | null} */ (null),
     // When true the shell omits its own tab strip. The host page is
     // expected to render the strip itself (typically in a parent
     // bucket-card header) and two-way bind `activeTab` so picks land
@@ -281,6 +289,9 @@
   $effect(() => {
     const next = String(symbol || '').toUpperCase();
     if (!next || next === untrack(() => _localSymbol)) return;
+    untrack(() => _notePick(next));
+    // New host symbol supersedes any earlier in-panel exchange pick.
+    untrack(() => { _pickedExchange = ''; _pickedExchangeSym = ''; _pickedVirtualUnresolved = false; });
     // Operator: "chain always should show root". When the parent pushes
     // a contract (row click, basket leg) and Chain is the active tab,
     // remember the contract as the context and display its root in the
@@ -294,47 +305,14 @@
     }
   });
 
-  // Symbol search dropdown state.
-  let _symbolQuery = $state('');
-  let _symbolSuggestions = $state(/** @type {any[]} */ ([]));
-  let _symbolOpen = $state(false);
-  let _symbolDebounce;
   // HIGH 3: track the exchange of the last symbol the operator picked
   // from the search dropdown. Used by _isEquityExch to gate the Chain
   // tab when the panel opens without an `instrument` or `exchange` prop
   // (e.g. PageHeaderActions passes neither).
   let _pickedExchange = $state('');
-  function _onSymbolInput(/** @type {string} */ v) {
-    _symbolQuery = v;
-    _symbolOpen = true;
-    if (_symbolDebounce) clearTimeout(_symbolDebounce);
-    _symbolDebounce = setTimeout(async () => {
-      try {
-        const { searchByPrefix } = await import('$lib/data/instruments');
-        _symbolSuggestions = await searchByPrefix(v, 12);
-      } catch (_) { _symbolSuggestions = []; }
-    }, 150);
-  }
-  function _pickSymbol(/** @type {any} */ inst) {
-    const picked = String(inst?.s ?? inst?.sym ?? inst?.tradingsymbol ?? _symbolQuery).toUpperCase();
-    // Operator: "chain always should show root". Picking a contract while
-    // the Chain tab is active stores the contract as the remembered
-    // context (so a later flip back to Ticket can restore it) but the
-    // picker itself displays the root. Picking on the Ticket tab keeps
-    // the full contract because Ticket is a place-the-order surface.
-    if (/\d/.test(picked)) _contextSymbol = picked;
-    if (_activeTab === 'chain') {
-      _localSymbol = _parseRoot(picked);
-    } else {
-      _localSymbol = picked;
-    }
-    _pickedExchange = String(inst?.e || inst?.exchange || '').toUpperCase();
-    _symbolQuery = '';
-    _symbolOpen = false;
-    _symbolSuggestions = [];
-    onSymbolChange?.(_localSymbol);
-  }
-
+  // True when a picked MCX/CDS virtual root could not be resolved to a real
+  // contract — the ticket blocks Submit instead of ordering an equity row.
+  let _pickedVirtualUnresolved = $state(false);
   // Determine whether Chain tab applies.
   // Equity = no FUT/CE/PE suffix AND (kind=equity OR exchange is cash-equity).
   const _sym = $derived(_localSymbol);
@@ -351,7 +329,7 @@
       // disabled when the operator picks a cash-equity (NSE/BSE) via
       // the header search input and no instrument/exchange prop is set
       // (the PageHeaderActions case).
-      (['NSE', 'BSE'].includes(
+      (isCashExchange(
         String(instrument?.exchange || exchange || _pickedExchange || '').toUpperCase()
       ) && !_isDerivative)
     )
@@ -382,7 +360,7 @@
         const ruMod = await import('$lib/data/resolveUnderlying');
         await mod.loadInstruments?.();
         const mapped = ruMod.KITE_INDEX_QUOTE_KEY_TO_ROOT[upper] || upper;
-        const root = mapped.replace(/\d.*$/, '') || mapped;
+        const root = symbolRoot(mapped) || mapped;
         _hasFNOForSymbol = !!mod.hasFNO?.(root);
       } catch (_) {
         _hasFNOForSymbol = false;
@@ -447,36 +425,50 @@
   // via parseRoot() so we never have to round-trip through the parent.
   // svelte-ignore state_referenced_locally
   let _contextSymbol = $state(String($state.snapshot(symbol) || '').toUpperCase());
+  // INDEPENDENT submit-guard expectation: the operator's last EXPLICIT pick
+  // (search pick, host-pushed symbol). Never derived from _tkScope, so the
+  // ticket's submit guard compares two separate sources.
+  // svelte-ignore state_referenced_locally
+  let _lastExplicitPick = $state(String($state.snapshot(symbol) || '').toUpperCase());
+  function _notePick(/** @type {string} */ s) {
+    _lastExplicitPick = nextExplicitPick(_lastExplicitPick, s, _activeTab === 'chain', _parseRoot);
+  }
+
+  // Chain tab's own currently-selected underlying + expiry, reported up
+  // via OptionChainTab's `onExpiryChange` callback (see the Chain-tab
+  // mount below and `_chainChip`'s own docstring) — `chainUnderlying`/
+  // `chainExpiry` are private `$state` inside OptionChainTab with no
+  // other outlet. Reset to empty whenever we're not on the Chain tab (see
+  // `_setActiveTab`) so a fresh Chain mount never reads a prior
+  // underlying/expiry's selection for even one tick.
+  let _chainSel = $state(/** @type {{root: string, expiry: string}} */ ({ root: '', expiry: '' }));
+
   function _parseRoot(/** @type {string} */ s) {
     if (!s) return '';
     const up = String(s).toUpperCase();
     // Match the same shapes parse_tradingsymbol() handles backend-side:
     // monthly options + futures + weekly options. The root is the
     // alpha prefix before the date/strike token.
-    const m = up.match(/^([A-Z&]+)\d/);
-    return m ? m[1] : up;
+    return derivativeRoot(up) ?? up.match(/^([A-Z&]+)\d/)?.[1] ?? up;
   }
 
   function _setActiveTab(/** @type {'ticket'|'chain'|'chart'|'cli'} */ id) {
     _activeTabInternal = id;
     activeTab = id;
+    // Leaving Chain drops its reported selection immediately — see
+    // `_chainSel`'s own declaration comment. A later Chain remount's own
+    // `onExpiryChange` effect reports a fresh selection right away; this
+    // just guarantees nothing stale is read in between.
+    if (id !== 'chain') _chainSel = { root: '', expiry: '' };
     // Tab swap drives the picker's displayed value per the rule above.
     // We don't push this back to the host via onSymbolChange — it's a
     // pure within-modal display swap. The Chain tab's internal root +
     // expiry state still derives from this _localSymbol.
-    if (id === 'chain') {
-      _localSymbol = _parseRoot(_contextSymbol || _localSymbol);
-    } else if (id === 'ticket') {
-      // Restore the context contract if we still have one; otherwise
-      // leave _localSymbol alone (operator may have picked a different
-      // contract via Chain → +CE).
-      if (_contextSymbol) _localSymbol = _contextSymbol;
-    } else if (id === 'chart') {
-      // Restore the context contract so chart shows the option/future
-      // the operator opened the panel with, not the root symbol that
-      // the Chain tab strips down to.
-      if (_contextSymbol) _localSymbol = _contextSymbol;
-    }
+    // Pure swap (ticketSymbolScope.swapTab): chain shows the ROOT, ticket and
+    // chart restore the context contract.
+    _localSymbol = swapTab(
+      { local: _localSymbol, context: _contextSymbol, explicit: _lastExplicitPick },
+      id, _parseRoot).local;
   }
   // Keep _contextSymbol in sync when the parent passes a new contract
   // (row click, chain pick, etc.). Only treat it as a "context" change
@@ -485,7 +477,10 @@
   // overwrite the previously-remembered contract.
   $effect(() => {
     const s = String(symbol || '').toUpperCase();
-    if (s && /\d/.test(s)) _contextSymbol = s;
+    if (s && /\d/.test(s)) {
+      _contextSymbol = s;
+      untrack(() => { _lastExplicitPick = s; });
+    }
   });
 
   // Live LTP for the current symbol — pulled from the shared symbolStore
@@ -510,19 +505,57 @@
   // `findNearestFuture` reads a non-reactive module-level cache, so
   // without it a cold-cache resolution (bare root, wrong) never
   // re-resolves once instruments finish loading.
-  const _ltpSym = $derived.by(() => {
+  // 2026-12-14 Fix A (live incident: "chain strike prices flicker to a
+  // stale value for GOLD/GOLDM") — resolve through the shared
+  // `resolveChainHeaderChip` so a HELD GOLD/GOLDM/SILVER/SILVERM
+  // position's real anchor/devolvement future (not plain front-month)
+  // prices this chip, matching the Payoff chart / Legs-grid underlying-
+  // anchor row / NavStrip / Pulse (see that function's own docstring and
+  // CLAUDE.md "Real-anchor-contract display consistency"). An unheld/
+  // browsing-only underlying keeps the exact prior front-month fallback.
+  //
+  // 2026-12-14 audit follow-up — Fix A above still picked the held anchor
+  // by ROOT ONLY (`pickHeldAnchorContract`'s own documented "first
+  // non-null anchor wins" simplification), never scoped to the Chain
+  // tab's own currently-selected EXPIRY. A held CRUDEOIL Jul position's
+  // anchor then priced the chip while the operator browsed the Chain
+  // tab's CRUDEOIL Jun expiry — wrong, the exact same "two different real
+  // contracts, one chip" bug class Fix A closed for front-month vs.
+  // anchor-month disagreement. Same fix shape as OrderTicket's own
+  // `filterHeldRowsByContractMonth()` scoping (see that component's
+  // `_chainChip`) — but a whole-chain browse has no single contract
+  // symbol to decompose a nominal month from, so the scope comes from
+  // `_chainSel` (OptionChainTab's own `chainUnderlying`/`chainExpiry`
+  // `$state`, which has no other outlet — reported up via the
+  // `onExpiryChange` callback) and the rows are filtered on real ISO
+  // expiry equality (`filterHeldRowsByExpiryIso`) rather than a nominal
+  // month token. The filter is applied only when `_chainSel` names the
+  // SAME root this chip is currently pricing — a stale selection left
+  // over from a different underlying (or no selection reported yet) must
+  // never be assumed to share a scope it doesn't have, so it degrades to
+  // the exact prior "no filter known yet" fallback (front-month, via
+  // `resolveChainHeaderChip`'s own unheld branch) rather than a guess.
+  const _chainChip = $derived.by(() => {
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
-    if (_activeTab !== 'chain') return _localSymbol;
+    if (_activeTab !== 'chain') return { ltpSym: _localSymbol, ltp: null };
     const root = _parseRoot(_localSymbol) || _localSymbol;
-    if (!root) return _localSymbol;
-    return resolveUnderlyingTradingsymbol(root, findNearestFuture) || root;
+    if (!root) return { ltpSym: _localSymbol, ltp: liveSnap(_localSymbol)?.ltp ?? null };
+    const allRows = [...(portfolioStore.positions.rows || []), ...(portfolioStore.holdings.rows || [])];
+    const chainTargetIso = (_chainSel.root && _chainSel.root.toUpperCase() === root.toUpperCase())
+      ? _chainSel.expiry
+      : null;
+    // Same resolver as OrderTicket's underlying chip. A chain always browses
+    // OPTIONS, so a known expiry also enables the "front-month is not this
+    // expiry's real underlying future" blank (no wrong price).
+    return resolveScopedHeaderChip({
+      root, rows: allRows, decomposeSym: decomposeSymbol, getInst: getInstrument,
+      findNearestFut: findNearestFuture, getLiveLtp: (s) => liveSnap(s)?.ltp,
+      listFuts: listFutures, targetExpiryIso: chainTargetIso, optionExpiryIso: chainTargetIso,
+    });
   });
-  const _ltp = $derived(
-    liveSnap(_ltpSym)?.ltp
-    ?? (_activeTab === 'chain' ? liveSnap(_parseRoot(_localSymbol) || _localSymbol)?.ltp : null)
-    ?? null
-  );
+  const _ltpSym = $derived(_activeTab === 'chain' ? _chainChip.ltpSym : _localSymbol);
+  const _ltp = $derived(_activeTab === 'chain' ? _chainChip.ltp : (liveSnap(_ltpSym)?.ltp ?? null));
   // Flash parity with Pulse's LTP (operator: "even ltp which is a common
   // element flashes while refresh" — this header chip, shared by both the
   // Chain and Ticket tabs, had none). Standard `createTickFlash` usage
@@ -620,8 +653,6 @@
   // mount harness; no corresponding Vitest test file exists for this component.
   onDestroy(() => {
     _ltpFlash.dispose();
-    // Prevent dangling debounce from firing a symbol search after unmount.
-    if (_symbolDebounce) clearTimeout(_symbolDebounce);
     // Prevent sticky result clear-timer from accessing destroyed state.
     if (_stickyResultTimer) clearTimeout(_stickyResultTimer);
   });
@@ -720,7 +751,7 @@
             ? Math.max(1, Number(leg.lots) || 1)
             : Math.max(1, (Number(leg.lots) || 1) * (Number(leg.lotSize) || 1));
           // 2026-11 real-money audit fix — preview must match
-          // enforcement (see CLAUDE.md's "Preview matches enforcement"
+          // enforcement (see docs/reference/orders-chase.md's "Preview matches enforcement"
           // invariant): resolve the same real held-position product
           // `submitBasket()` will actually send, so this margin preview
           // never shows a NRML-basis figure for a leg that will really
@@ -834,9 +865,24 @@
       untrack(() => { _modalAccounts = accounts; });
     }
   });
+  // Country scope (shared store). Account + exchange pickers narrow to it.
+  let _acctObjs = $state(/** @type {any[]} */ ([]));
+  const _scopedAccounts = $derived(
+    filterAccountsByCountry(_modalAccounts, countryScope.selected, _acctObjs));
+  const _scopedExchanges = $derived(exchangesForCountry(countryScope.selected));
+  $effect(() => {
+    const list = _scopedExchanges;
+    untrack(() => { if (_exchFilter !== 'ALL' && !list.includes(_exchFilter)) _exchFilter = 'ALL'; });
+  });
+  // Search limit: a single picked exchange, else the country's exchange set
+  // ('ALL' stays 'ALL' only when the country scope itself is ALL).
+  const _searchExchangeFilter = $derived(
+    _exchFilter !== 'ALL' ? _exchFilter
+      : (countryScope.selected === COUNTRY_ALL ? 'ALL' : _scopedExchanges));
   onMount(async () => {
     try {
       const list = await loadAccounts();
+      _acctObjs = Array.isArray(list) ? list : getAccountsSync();
       if (!_modalAccounts.length) {
         _modalAccounts = (list || []).map(a => String(a?.account_id || a?.account || a || '')).filter(Boolean);
       }
@@ -866,6 +912,8 @@
         try { _recent = String(_storeGet(recentSymbolStore) || '').toUpperCase(); } catch { /* empty */ }
         if (_recent) {
           _localSymbol = _recent;
+          _contextSymbol = /\d/.test(_recent) ? _recent : _contextSymbol;
+          _lastExplicitPick = _recent;
           onSymbolChange?.(_localSymbol);
         }
       }
@@ -924,6 +972,8 @@
   // the side IS deterministic and shouldn't require a manual pick first.
   $effect(() => {
     if (_modalSide !== null) return;
+    // Diverged from the host's symbol: its action/currentQty no longer apply.
+    if (_tkScope.diverged) return;
     const cq = Number($state.snapshot(currentQty)) || 0;
     if (action === 'close') {
       // Long → SELL closes; short → BUY closes.
@@ -1075,12 +1125,12 @@
   // showsWing/isUsingNone) this payload used to carry are gone —
   // T3.3, bracket-removal.
   let _ticketState = $state(
-    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, resolvedSymbol: string|null, currentQty: number|null}} */
+    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, resolvedSymbol: string|null, currentQty: number|null, summary?: string}} */
     ({ side: null, qty: 0, submitting: false, pending: false, depthPending: false,
-       mktOpen: false, mktExch: '', showDraftToggle: false, resolvedSymbol: '', currentQty: null })
+       mktOpen: false, mktExch: '', showDraftToggle: false, resolvedSymbol: '', currentQty: null, summary: '' })
   );
   // Effective currentQty for the Ticket tab's OWN (non-leg) ADD/CLOSE
-  // labelling (2026-11 audit fix — see CLAUDE.md's "currentQty defaults
+  // labelling (2026-11 audit fix — see docs/reference/orders-chase.md's "currentQty defaults
   // to 0 on non-position-row ticket openers" entry). Prefers OrderTicket's
   // own resolved `_effCurrentQty`, mirrored up via `onTicketStateChange`
   // — this is the value that's correctly populated regardless of which
@@ -1219,7 +1269,7 @@
     // the chip + colour bands work the same way.
     const isCashMode = cashFlowKind === 'cash_cost' || cashFlowKind === 'cash_released';
     const available = isCashMode
-      ? (typeof _chipMeta?.cash === 'number' ? _chipMeta.cash : null)
+      ? resolveCashAvailable(_chipMeta)
       : d.available_margin;
     // closeExemptionNote (2026-11 "show both" fix, operator-confirmed)
     // — Dhan/Groww price every order independently of the account's
@@ -1284,63 +1334,22 @@
   //   4. info notices       (info — reserved for future use)
   // Returns null when the row should fall through to cash / margin info.
   const _modalNotice = $derived.by(() => {
-    // Live market clock — re-derive every minute via _modalMarginLoading
-    // alongside the normal _modalMargin dependency so the chip
-    // refreshes naturally when other state changes. For a pure clock
-    // tick, the funds/margin re-poll inherits the same cadence.
+    // Re-derive on the margin-loading flip so the live clock state refreshes
+    // alongside the normal _modalMargin dependency.
     void _modalMarginLoading;
-    if (_modalMargin?.error) {
-      return { level: 'err',  text: '⚠ ' + String(_modalMargin.error).slice(0, 60), detail: '' };
-    }
-    if (Array.isArray(_modalMargin?.blocked) && _modalMargin.blocked.length > 0) {
-      const b = _modalMargin.blocked[0] ?? null;
-      return { level: 'err',  text: '⚠ ' + String(b?.reason || 'preview blocked').slice(0, 60), detail: String(b?.fix || '') };
-    }
-    // Market-hours check — operator: "when exchange is resolved
-    // showing the message is appropriate". So the warning only fires
-    // when we KNOW which segment the order is going to.
-    //
-    // Fixed 2026-10-22 (live incident: MCX order showed "Market closed
-    // — order will queue" while MCX was genuinely open) — this used to
-    // re-derive its OWN exchange resolution from `_pickedExchange ||
-    // exchange` (the raw, unresolved prop/picker hint) plus a narrow
-    // tradingsymbol-pattern regex as a fallback for bare MCX roots.
-    // Both are weaker than the resolution OrderTicket already does:
-    // PageHeaderActions (and several other callers) pass a generic
-    // 'NSE' exchange HINT for a blank/bare-underlying ticket — see
-    // OrderTicket.svelte's `_resolvedExchange` comment, which exists
-    // specifically to correct that wrong hint by looking the resolved
-    // symbol up in the instruments cache first. A bare commodity root
-    // ("GOLD", "CRUDEOIL" with no FUT/CE/PE suffix — the normal shape
-    // on the Chain tab, and for any ticket opened before the operator
-    // picks a specific contract) also never matched the old regex,
-    // which required a suffix tail. The badge above (`_mktBadgeOpen`/
-    // `_mktBadgeExchShell`) already resolves correctly for both tabs —
-    // Ticket mirrors OrderTicket's own `_resolvedExchange`-based belief,
-    // Chain resolves per-leg via the focused leg/instrument cache — so
-    // this now reads the SAME single source instead of guessing again
-    // with a weaker signal. `_mktBadgeExchShell` falls back to the
-    // literal 'Market' placeholder when nothing has resolved yet (no
-    // symbol at all); treat that placeholder as unresolved and suppress
-    // the notice, matching the old "don't guess" behavior.
-    // A draft never reaches the broker at all — it never "queues" and
-    // is never "deferred", so this notice (which only makes sense for a
-    // real order) would be actively misleading while Draft is on
-    // (operator: a draft order "does not need market to be open").
-    if (_sharedDraftMode) return null;
+    // A draft never reaches the broker (never "closed"), and the closed
+    // notice only fires for a KNOWN exchange (`_mktBadgeExchShell` is the
+    // single resolved source; '' / 'Market' = unresolved). Wording and
+    // blocker labelling live in order/modalNotice.js (unit-tested).
     try {
-      const exch = _mktBadgeExchShell;
-      if (!exch || exch === 'Market') return null;  // exchange not known — no warning
-      const isMcx = exch === 'MCX' || exch === 'NCO';
-      if (!_mktBadgeOpen) {
-        return {
-          level: 'warn',
-          text:  isMcx ? 'MCX closed — order will queue' : 'Market closed — order will queue',
-          detail: 'Outside live session hours; PAPER orders still execute. LIVE orders are deferred.',
-        };
-      }
-    } catch (_) { /* swallow */ }
-    return null;
+      return buildModalNotice({
+        margin: _modalMargin,
+        mktExch: _mktBadgeExchShell,
+        mktOpen: _mktBadgeOpen,
+        draft: !!_sharedDraftMode,
+        mode: String($executionMode || ''),
+      });
+    } catch (_) { return null; }
   });
 
   // Margin pill color flavor — single source for the .oes-margin-pill-*
@@ -1553,6 +1562,10 @@
     return mode;
   }
 
+  /** @param {any} leg */
+  function _legRequestQty(leg) {
+    return resolveLegRequestQty(leg, getInstrument);
+  }
   async function submitBasket() {
     if (basketSubmitting || !basketLegs.length) return;
     basketSubmitting = true; basketResultMsg = '';
@@ -1668,6 +1681,20 @@
       return;
     }
 
+    // P1-1 (2026-12-15): F&O lots come ONLY from the instruments row. A leg
+    // whose lot size is unresolved BLOCKS the whole basket — contracts are
+    // never sent in a field the server reads as lots.
+    for (const leg of basketLegs) {
+      const rq = _legRequestQty(leg);
+      if (!rq.ok) {
+        const msg = `${leg.side} ${leg.sym}: ${rq.error}`;
+        basketResultMsg = msg;
+        toast.error(msg.slice(0, 80), { timeoutMs: 6000 });
+        basketSubmitting = false;
+        return;
+      }
+    }
+
     // Build groups: one group per distinct account.
     /** @type {Map<string, {legIndex: number, leg: any}[]>} */
     const byAcct = new Map();
@@ -1703,9 +1730,9 @@
         // v2 API (2026-07-08): send LOTS for F&O (lotSize > 1),
         // raw shares for equity. Backend multiplies lots × lot_size
         // to derive contracts internally.
-        quantity:         Number(leg.lotSize || 1) > 1
-                            ? Math.max(1, Number(leg.lots) || 1)
-                            : Math.max(1, (Number(leg.lots) || 1) * (Number(leg.lotSize) || 1)),
+        quantity:         /** @type {any} */ (_legRequestQty(leg)).quantity,
+        expect_lot_size:  /** @type {any} */ (_legRequestQty(leg)).isFO
+                            ? /** @type {any} */ (_legRequestQty(leg)).lotSize : null,
         product:          _pi.product,
         intent:           _pi.intent,
         order_type:       'LIMIT',
@@ -1826,6 +1853,8 @@
       _basketMarginRows = [];
       // Reset the symbol picker so the next session starts clean.
       _localSymbol = '';
+      _contextSymbol = '';
+      _lastExplicitPick = '';
       _stickyResultMsg = msg;
       _stickyResultLevel = 'ok';
       if (_stickyResultTimer) clearTimeout(_stickyResultTimer);
@@ -1868,10 +1897,6 @@
       _stickyResultTimer = setTimeout(() => { _stickyResultMsg = ''; _stickyResultLevel = ''; }, 8000);
       toast.error(`Basket failed — ${fails[0]}`.slice(0, 80), { timeoutMs: 5000 });
     }
-  }
-
-  function handleParsedOrder(/** @type {any} */ _props) {
-    _setActiveTab('ticket');
   }
 
   // Focus-trap anchor — bound to .oes-modal so Tab cycles stay inside.
@@ -2024,11 +2049,34 @@
   });
 
   // Effective OrderTicket props — shell-level props forwarded to the ticket.
-  // When the picker row's quick-qty / quick-price fields have a value, they
   const _ticketProps = $derived({
     symbol, exchange, side, action, qty, product, orderType, variety,
     price, trigger, lotSize, accounts, account, orderId,
     currentQty, avgCost, unrealizedPnl, onAddToBasket, initialDraftId,
+  });
+  // SSOT for the symbol/exchange the ticket shows AND orders (2026-12-15
+  // live incident: the host's original symbol used to win over the
+  // operator's in-panel pick). `diverged` => host position context is
+  // dropped so it can't be applied to a different instrument.
+  let _pickedExchangeSym = $state('');
+  const _tkScope = $derived(resolveTicketScope({
+    hostSymbol: symbol, hostExchange: exchange,
+    localSymbol: _localSymbol, contextSymbol: _contextSymbol,
+    activeTab: _activeTab, pickedExchange: _pickedExchange,
+    pickedSymbol: _pickedExchangeSym,
+  }));
+
+  // P1-4 (2026-12-15): leaving the host's symbol drops the host's SIDE too —
+  // a close ticket (SELL) repointed at another symbol must not become a naked
+  // SELL. Back to the neutral "no side picked" state; operator must choose.
+  const _hostCtx = $derived(ticketHostContext(_tkScope.diverged, {
+    side, qty, product, price, trigger,
+  }));
+  let _wasDiverged = false;
+  $effect(() => {
+    const d = _tkScope.diverged;
+    if (d && !_wasDiverged) untrack(() => { _modalSide = null; });
+    _wasDiverged = d;
   });
 
   // ── Shared CHASE/DRAFT row (2026-10-21 consolidation; BRACKET
@@ -2117,7 +2165,14 @@
   const _chainMktExch = $derived.by(() => {
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
-    if (_focusedLeg?.exchange) return String(_focusedLeg.exchange).toUpperCase();
+    // Scope to the root actually on screen (audit 2E): a leg staged earlier
+    // for ANOTHER root (an NFO leg while the chain now shows MCX GOLD) must
+    // not decide this chain's market-open notice.
+    const _curRoot = _parseRoot(_localSymbol) || _localSymbol;
+    const _legRoot = _focusedLeg?.sym ? (_parseRoot(_focusedLeg.sym) || '') : '';
+    if (_focusedLeg?.exchange && (!_curRoot || _legRoot === _curRoot)) {
+      return String(_focusedLeg.exchange).toUpperCase();
+    }
     const inst = getInstrument(_ltpSym);
     if (inst?.e) return String(inst.e).toUpperCase();
     // Bare-root rescue (2026-10-29 live incident: "MCX closed" shown
@@ -2149,9 +2204,13 @@
     // rather than inventing a false NFO/NSE answer.
     if (!root) return '';
     const resolved = resolveUnderlying(root, findNearestFuture);
-    return String(resolved?.exchange || 'NFO').toUpperCase();
+    // Unresolved stays '' (never guessed as NFO) — `_modalNotice` shows no
+    // closed warning for an unknown exchange.
+    return String(resolved?.exchange || '').toUpperCase();
   });
-  let _chainMktOpen = $state(false);
+  // Seeded from a synchronous compute so the first paint never flashes
+  // "closed" before the effect below runs.
+  let _chainMktOpen = $state(untrack(() => segmentOpenForExchange(_chainMktExch)));
   function _recomputeChainMktOpen() {
     _chainMktOpen = segmentOpenForExchange(_chainMktExch);
   }
@@ -2331,10 +2390,7 @@
             {#if !inline && _localSymbol}
               <button type="button" class="oes-chart-btn" title="Chart — {_localSymbol}"
                       onclick={() => _chartModalOpen = true}>
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M2 13h12M3 11l3-4 3 2 4-6" stroke="currentColor" stroke-width="1.9"
-                        stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
+                <TrendIcon size={13} />
               </button>
             {/if}
             <span class="oes-header-cluster">
@@ -2361,7 +2417,7 @@
          (tabsExternal). Operator clicks still flow back via the
          two-way bound `activeTab` either way. -->
     {#if !tabsExternal}
-    <div class="oes-tabs" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+    <div class="oes-tabs" style="border-bottom: 1px solid var(--white-08);">
       <!-- Wrapper div (2026-09-30, alignment fix) — Svelte scoped styles
            can't reach AlgoTabs' own component root from here, so
            `flex-shrink: 0` is applied to this wrapper instead; keeps the
@@ -2448,11 +2504,12 @@
              always visible.
              Fall back to a static label when the prop carries an
              account but the list is still loading. -->
-        {#if _modalAccounts.length >= 1}
+        <div class="oes-country-pick"><CountrySelect /></div>
+        {#if _scopedAccounts.length >= 1}
           <div class="oes-account-pick">
             <Select
-              options={_modalAccounts.map(a => ({ value: a, label: a }))}
-              value={_sharedAccount || _modalAccounts[0] || ''}
+              options={_scopedAccounts.map(a => ({ value: a, label: a }))}
+              value={_scopedAccounts.includes(_sharedAccount) ? _sharedAccount : (_scopedAccounts[0] || '')}
               onValueChange={(v) => _onAccountChange(String(v))}
               placeholder="Account"
               ariaLabel="Trading account" />
@@ -2464,7 +2521,7 @@
           <Select
             options={[
               { value: 'ALL', label: 'All'  },
-              ...exchangeRegistry.all_exchanges.map((ex) => ({ value: ex, label: ex })),
+              ..._scopedExchanges.map((ex) => ({ value: ex, label: ex })),
             ]}
             value={_exchFilter}
             onValueChange={(v) => { _exchFilter = String(v); }}
@@ -2483,14 +2540,27 @@
           <SymbolSearchInput
             value={_localSymbol}
             type={_symType}
-            exchangeFilter={_exchFilter}
+            exchangeFilter={_searchExchangeFilter}
             placeholder="Symbol — pick or type 3+"
             onPick={(sym, meta) => {
               // No hardcoded pin list — every picked symbol is already
               // a real tradingsymbol (from watchlist auto-load or search).
-              _localSymbol = sym;
-              if (meta?.exchange) _pickedExchange = meta.exchange;
-              onSymbolChange?.(sym);
+              // Any contract pick becomes the ticket context unconditionally
+              // (a Chain→Ticket tab swap must restore THIS pick, never the old
+              // contract) and the independent submit-guard expectation.
+              // Virtual root (MCX/CDS SILVER/GOLD/...) -> its real front-month
+              // contract; never a same-named NSE equity/ETF row.
+              const _vp = resolvePickedSymbol(String(sym || ''), { virtual: meta?.virtual, exchange: meta?.exchange }, resolveVirtual);
+              _pickedVirtualUnresolved = _vp.unresolved;
+              const _r = applyContractPick(
+                { local: _localSymbol, context: _contextSymbol, explicit: _lastExplicitPick },
+                _vp.symbol, _activeTab, _parseRoot);
+              _localSymbol = _r.local;
+              _contextSymbol = _r.context;
+              _lastExplicitPick = _r.explicit;
+              _pickedExchange = _vp.exchange;
+              _pickedExchangeSym = _vp.symbol;
+              onSymbolChange?.(_vp.symbol, _vp.exchange);
             }}
             ariaLabel="Symbol — pinned or search" />
         </div>
@@ -2645,25 +2715,28 @@
            style:display={_activeTab === 'ticket' ? null : 'none'}>
           <OrderTicket
             suspended={_activeTab !== 'ticket'}
-            symbol={_ticketProps.symbol || _localSymbol}
-            exchange={_ticketProps.exchange ?? _pickedExchange ?? exchange}
-            side={showCommonActions ? _modalSide : (_ticketProps.side ?? side)}
-            action={_ticketProps.action ?? action}
-            qty={_ticketProps.qty ?? qty}
-            product={_ticketProps.product ?? product}
+            symbol={_tkScope.symbol}
+            expectSymbol={_lastExplicitPick}
+            pickerSymbol={_activeTab === 'ticket' ? _localSymbol : ''}
+            virtualRoot={_pickedVirtualUnresolved}
+            exchange={_tkScope.exchange}
+            side={showCommonActions ? _modalSide : _hostCtx.side}
+            action={_tkScope.diverged ? 'open' : (_ticketProps.action ?? action)}
+            qty={_hostCtx.qty}
+            product={_hostCtx.product}
             bind:orderType={_ticketOrderType}
             variety={_ticketProps.variety ?? variety}
-            price={_ticketProps.price ?? price}
-            trigger={_ticketProps.trigger ?? trigger}
-            lotSize={_ticketProps.lotSize ?? lotSize}
+            price={_hostCtx.price}
+            trigger={_hostCtx.trigger}
+            lotSize={_tkScope.diverged ? 0 : (_ticketProps.lotSize ?? lotSize)}
             accounts={_ticketProps.accounts ?? accounts}
             account={_sharedAccount || _ticketProps.account || account}
             onAccountChange={_onAccountChange}
             onSideChange={(s) => { _modalSide = s; }}
-            orderId={_ticketProps.orderId ?? orderId}
-            currentQty={_ticketProps.currentQty ?? currentQty}
-            avgCost={_ticketProps.avgCost ?? avgCost}
-            unrealizedPnl={_ticketProps.unrealizedPnl ?? unrealizedPnl}
+            orderId={_tkScope.diverged ? '' : (_ticketProps.orderId ?? orderId)}
+            currentQty={_tkScope.diverged ? 0 : (_ticketProps.currentQty ?? currentQty)}
+            avgCost={_tkScope.diverged ? null : (_ticketProps.avgCost ?? avgCost)}
+            unrealizedPnl={_tkScope.diverged ? null : (_ticketProps.unrealizedPnl ?? unrealizedPnl)}
             onAddToBasket={addToBasket}
             basketMode={basketMode}
             accountHidden={true}
@@ -2686,7 +2759,7 @@
             onMarginUpdate={showCommonActions ? _onMarginUpdate : null}
             onValidationChange={(err) => { _ticketValidationErr = err; }}
             onTicketStateChange={(s) => { _ticketState = s; }}
-            initialDraftId={_ticketProps.initialDraftId ?? null}
+            initialDraftId={_tkScope.diverged ? null : (_ticketProps.initialDraftId ?? null)}
             {onSubmit}
             {onClose} />
       </div>
@@ -2726,6 +2799,7 @@
           onDraftToggleChange={_onSharedDraftToggleChange}
           chaseAgg={_sharedChaseAgg}
           onChaseAggChange={_setSharedChaseAgg}
+          onExpiryChange={(/** @type {{root: string, expiry: string}} */ sel) => { _chainSel = sel; }}
           {accounts}
           refreshKey={_chainBump}
           basketLegs={basketLegs}
@@ -2737,7 +2811,6 @@
           onUpdateLeg={updateLegByKey}
           onSubmitBasket={submitBasket}
           onClearBasket={clearBasket}
-          onPlaceLeg={handleParsedOrder}
           onBasketPlace={({ ok, fail }) => {
             if (ok > 0 && fail === 0) {
               // Notify the host (e.g. /admin/derivatives) about the
@@ -2816,7 +2889,7 @@
                  `_chainMktExch`'s per-leg market-open badge). Keyboard
                  handler is already attached; the listitem role is
                  intentional for AT. -->
-            <span class="oes-basket-pill oes-basket-pill-{leg.side === 'BUY' ? 'buy' : 'sell'} oes-basket-pill-type-{/CE$/.test(leg.sym) ? 'ce' : /PE$/.test(leg.sym) ? 'pe' : /FUT$/.test(leg.sym) ? 'fut' : 'eq'}"
+            <span data-sym={leg.sym} class="oes-basket-pill oes-basket-pill-{leg.side === 'BUY' ? 'buy' : 'sell'} oes-basket-pill-type-{isOptionSymbol(leg.sym) ? (/PE$/i.test(leg.sym) ? 'pe' : 'ce') : isFutureSymbol(leg.sym) ? 'fut' : 'eq'}"
                   class:is-disabled={basketSubmitting}
                   class:is-focused={_isFocused}
                   role="listitem"
@@ -2891,7 +2964,7 @@
                    surfaces). Same updateLegByKey reassignment pattern
                    so the each-block iteration variable picks up the
                    new value through basketLegs replacement. -->
-              {#if _modalAccounts.length > 1}
+              {#if _scopedAccounts.length > 1}
                 <span class="oes-basket-pill-acct-wrap"
                       title="Route this leg through this broker account">
                   <Select
@@ -2900,7 +2973,7 @@
                       const _v = String(v || '');
                       updateLegByKey(leg.key, b => ({ ...b, account: _v }));
                     }}
-                    options={_modalAccounts.map(a => ({ value: a, label: a }))}
+                    options={_scopedAccounts.map(a => ({ value: a, label: a }))}
                     ariaLabel="Leg account" />
                 </span>
               {:else if _legAcct}
@@ -3110,6 +3183,10 @@
                rendered regardless of actionsHidden — see OrderTicket.svelte's
                ot-row-knobs); nothing functional was lost, only the
                redundant preview text. -->
+          {#if _activeTab === 'ticket' && basketLegs.length === 0 && _ticketState.summary}
+            <span class="oes-submit-summary" data-testid="submit-summary"
+                  title="Exactly what Submit will place">{_ticketState.summary}</span>
+          {/if}
           <button type="button" class="oes-common-submit"
             class:oes-common-submit-buy={_submitFlavor === 'buy'}
             class:oes-common-submit-sell={_submitFlavor === 'sell'}
@@ -3325,7 +3402,7 @@
      — operator (2026-07-01): "Order entry vs Greeks — many examples
      like that. GREEKS is good. Make them consistent and uniform." */
   .oes-modal-name {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     color: var(--c-action);
     font-weight: 700;
@@ -3375,13 +3452,11 @@
     position: relative;
     display: inline-flex;
     align-items: center;
-    /* Takes remaining row space (largest slot) but capped — was
-       unbounded flex-grow, stretching across the full header width on
-       wide viewports (2026-09-30, operator: "don't expand the width of
-       the symbol to the full width. limit the max width"). */
-    flex: 1 1 0;
+    /* Largest slot; uncapped (2026-12-16 operator: the space freed by the
+       narrow country picker must be reused by the row's other controls,
+       no unused gap). Account / Exchange grow too, at a smaller ratio. */
+    flex: 3 1 0;
     min-width: 0;
-    max-width: 20rem;
   }
   .oes-sym-pick :global(.ssi-wrap) { width: 100%; }
   .oes-sym-pick :global(.ssi-input) { width: 100%; min-width: 0; }
@@ -3416,7 +3491,7 @@
     align-items: center;
     gap: 0.35rem;
     padding: 0.4rem 0.4rem;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.10);
+    border-bottom: 1px solid var(--algo-amber-10);
     flex-wrap: nowrap;
     flex-shrink: 0;
     min-width: 0;
@@ -3451,16 +3526,48 @@
   /* Account picker — narrower so the picker row fits Account +
      Symbol on a single line at common viewport widths. 10 chars of
      account code fit at 5.5rem in monospace. */
+  .oes-country-pick { flex-shrink: 0; width: 3.6rem; }
+  /* One row height + vertical centre for Country / Account / Exchange /
+     Symbol: the Select triggers floor at --ctl-h, so the symbol input
+     (natural height from font-size + padding, ~0.2px off) gets the same
+     floor with border-box sizing. min-width keeps it from collapsing and
+     text-overflow clips a long contract instead of overflowing the row. */
+  .oes-picker :global(.rbq-select-trigger),
+  .oes-picker .oes-account-single {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--ctl-h, 1.7rem);
+  }
+  .oes-sym-pick :global(.ssi-input) {
+    box-sizing: border-box;
+    height: var(--ctl-h, 1.7rem);
+    min-height: var(--ctl-h, 1.7rem);
+    padding-top: 0;
+    padding-bottom: 0;
+    text-overflow: ellipsis;
+  }
+  .oes-sym-pick { min-width: 5rem; }
+  .oes-picker .oes-account-single { flex: 1 1 auto; }
+  @media (max-width: 480px) {
+    /* Phones: give the symbol the room — narrower account/exchange, tighter gap. */
+    .oes-picker { gap: 0.25rem; }
+    .oes-account-pick { flex-basis: 4.9rem; }
+    .oes-exch-filter { flex-basis: 4.2rem; }
+    .oes-sym-pick :global(.ssi-input) { font-size: var(--fs-md); letter-spacing: 0; }
+  }
   .oes-account-pick {
-    flex-shrink: 0;
-    width: 5.5rem;
+    /* Reuses the width freed by the narrow country picker: grows from its
+       5.5rem floor-ish basis instead of leaving a gap. */
+    flex: 1 1 5.5rem;
+    min-width: 4.4rem;
   }
   .oes-account-pick :global(.rbq-select-trigger) { width: 100%; }
   /* Exchange filter dropdown — sits before the symbol input, replaces
      the old static chip. Narrow (5rem) so it doesn't crowd the row. */
   .oes-exch-filter {
-    flex-shrink: 0;
-    width: 5rem;
+    flex: 1 1 5rem;
+    min-width: 3.9rem;
   }
   .oes-exch-filter :global(.rbq-select-trigger) { width: 100%; }
   .oes-account-single {
@@ -3469,14 +3576,14 @@
     font-weight: 700;
     color: var(--algo-slate);
     padding: 0.18rem 0.45rem;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.10);
+    background: var(--white-04);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     flex-shrink: 0;
   }
   .oes-sym-input {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: var(--white-04);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     padding: 0.18rem 0.45rem;
     color: var(--c-action);
@@ -3497,22 +3604,22 @@
     background: rgba(251, 191, 36, 0.06);
   }
   .oes-sym-input::placeholder {
-    color: rgba(251, 191, 36, 0.40);
+    color: var(--algo-amber-40);
     font-weight: 600;
   }
   .oes-sym-drop {
     position: absolute;
     top: 100%;
     left: 0;
-    z-index: 60;
+    z-index: var(--z-popover);
     margin-top: 2px;
     min-width: 14rem;
     max-height: 14rem;
     overflow-y: auto;
     background: #1b2540;
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    border: 1px solid var(--algo-amber-35);
     border-radius: 4px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 4px 12px var(--black-55);
     display: flex;
     flex-direction: column;
   }
@@ -3531,7 +3638,7 @@
     width: 100%;
   }
   .oes-sym-row:hover {
-    background: rgba(251, 191, 36, 0.12);
+    background: var(--algo-amber-12);
     color: var(--c-action);
   }
   .oes-sym-row-sym {
@@ -3556,7 +3663,7 @@
   .oes-wl-add {
     margin-left: auto;
     background: transparent;
-    border: 1px solid rgba(251,191,36,0.45);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
     padding: 0.18rem 0.55rem;
     border-radius: 3px;
@@ -3568,8 +3675,8 @@
     line-height: 1;
   }
   .oes-wl-add:hover:not(:disabled) {
-    background: rgba(251,191,36,0.10);
-    border-color: rgba(251,191,36,0.7);
+    background: var(--algo-amber-10);
+    border-color: var(--algo-amber-70);
   }
   .oes-wl-add:disabled { opacity: 0.55; cursor: wait; }
   /* When +W is rendered, the close button no longer needs to push
@@ -3598,7 +3705,7 @@
     width: 1.4rem;
     height: 1.4rem;
     background: rgba(34, 211, 238, 0.08);
-    border: 1px solid rgba(34, 211, 238, 0.30);
+    border: 1px solid var(--algo-cyan-border-soft);
     border-radius: 3px;
     color: var(--c-info);
     cursor: pointer;
@@ -3624,7 +3731,7 @@
        refresh + close buttons; glyph 0.95rem is proportional to the
        0.72rem header title text. */
     background: var(--close-btn-danger-bg);
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid var(--algo-red-35);
     color: var(--c-short);
     width: 1.4rem;
     height: 1.4rem;
@@ -3685,7 +3792,7 @@
     /* Themed amber tint (2026-09-30) — was plain white/gray, out of
        step with this surface's amber accent family (e.g. TemplateBar's
        border tones). */
-    background: rgba(251, 191, 36, 0.18);
+    background: var(--algo-amber-bg-hover);
     flex-shrink: 0;
   }
   .oes-tab-ltp {
@@ -3751,7 +3858,7 @@
     flex-wrap: wrap;
     gap: 0.3rem 0.6rem;
     padding-bottom: 0.4rem;
-    border-bottom: 1px solid rgba(74,222,128,0.18);
+    border-bottom: 1px solid var(--algo-green-18);
     margin-bottom: 0.2rem;
   }
   .bms-row {
@@ -3765,9 +3872,9 @@
     border: 1px solid;
   }
   .bms-row-ok    { border-color: rgba(74,222,128,0.35); background: rgba(74,222,128,0.08); color: var(--c-long); }
-  .bms-row-warn  { border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); color: var(--c-action); }
-  .bms-row-short { border-color: rgba(248,113,113,0.45); background: var(--c-short-10); color: var(--c-short); }
-  .bms-row-err   { border-color: rgba(248,113,113,0.35); background: rgba(248,113,113,0.08); color: var(--c-short); }
+  .bms-row-warn  { border-color: var(--algo-amber-35); background: var(--algo-amber-bg-soft); color: var(--c-action); }
+  .bms-row-short { border-color: var(--algo-red-45); background: var(--c-short-10); color: var(--c-short); }
+  .bms-row-err   { border-color: var(--algo-red-35); background: rgba(248,113,113,0.08); color: var(--c-short); }
   .bms-acct { font-weight: 700; margin-right: 0.15rem; }
   .bms-kv   { display: inline-flex; gap: 0.15rem; }
   .bms-k    { opacity: 0.65; }
@@ -3784,7 +3891,7 @@
     gap: 0.4rem 0.7rem;
     padding: 0.55rem 1rem;
     border-top: 2px solid var(--c-long);
-    background: rgba(74,222,128,0.18);
+    background: var(--algo-green-18);
     box-shadow: inset 0 4px 12px rgba(0,0,0,0.25);
     flex-shrink: 0;
     z-index: 2;
@@ -3875,7 +3982,7 @@
   }
   .oes-basket-pill-sell {
     color:        var(--c-short);
-    border-color: rgba(248,113,113,0.55);
+    border-color: var(--algo-red-border);
     background:   var(--c-short-22);
   }
   .oes-basket-pill-side {
@@ -3886,11 +3993,11 @@
   }
   .oes-basket-pill-sym {
     font-weight: 800;
-    color: var(--algo-blue-tint, #f1f7ff);
+    color: var(--algo-blue-tint);
   }
-  .oes-basket-pill-sym :global(.leg-root)   { color: var(--algo-blue-tint, #f1f7ff); font-weight: 700; }
+  .oes-basket-pill-sym :global(.leg-root)   { color: var(--algo-blue-tint); font-weight: 700; }
   .oes-basket-pill-sym :global(.leg-month)  { color: rgba(148,163,184,0.70); font-weight: 400; }
-  .oes-basket-pill-sym :global(.leg-strike) { color: var(--algo-blue-tint, #f1f7ff); }
+  .oes-basket-pill-sym :global(.leg-strike) { color: var(--algo-blue-tint); }
   .oes-basket-pill-sym :global(.leg-sep)    { opacity: 0.35; }
   /* Same amber-chip treatment as QtyInput.svelte's `.ot-lots-step`
      (the ticket form's own lot stepper) — reused, not reinvented, so
@@ -3906,8 +4013,8 @@
     align-items: center;
     justify-content: center;
     border-radius: 3px;
-    border: 1px solid rgba(251, 191, 36, 0.45);
-    background: rgba(251, 191, 36, 0.10);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     font-weight: 800;
     font-family: monospace;
@@ -3921,7 +4028,7 @@
     user-select: none;
   }
   .oes-basket-pill-step:hover:not(:disabled) {
-    background: var(--c-action-22, rgba(251, 191, 36, 0.22));
+    background: var(--c-action-22, var(--algo-amber-bg-strong));
     border-color: rgba(251, 191, 36, 0.75);
   }
   .oes-basket-pill-step:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -3929,7 +4036,7 @@
     min-width: 1rem;
     text-align: center;
     font-weight: 800;
-    color: var(--algo-blue-tint, #f1f7ff);
+    color: var(--algo-blue-tint);
   }
   .oes-basket-pill-qty {
     font-size: var(--fs-2xs);
@@ -3948,7 +4055,7 @@
   .oes-basket-pill-acct-wrap :global(.algo-select-btn) {
     height: 1.2rem;
     padding: 0 0.25rem;
-    background: rgba(255,255,255,0.06);
+    background: var(--white-06);
     color: var(--algo-slate);
     border: 1px solid rgba(125,211,252,0.32);
     border-radius: 2px;
@@ -4009,7 +4116,7 @@
   .oes-basket-pill-limit {
     width: 5em;
     background: rgba(15,25,45,0.7);
-    border: 1px solid rgba(125,211,252,0.3);
+    border: 1px solid var(--algo-sky-border-soft);
     border-radius: 3px;
     color: var(--algo-slate);
     font-family: 'Roboto Mono', monospace;
@@ -4276,7 +4383,7 @@
   /* Order cards */
   .oes-order-card {
     background: rgba(15,23,42,0.6);
-    border: 1px solid rgba(255,255,255,0.08);
+    border: 1px solid var(--white-08);
     border-radius: 3px;
     padding: 0.35rem 0.55rem;
     margin-bottom: 0.3rem;
@@ -4296,7 +4403,7 @@
   .oes-card-chase {
     font-size: var(--fs-xs);
     color: var(--c-action);
-    border: 1px solid rgba(251,191,36,0.4);
+    border: 1px solid var(--algo-amber-40);
     padding: 0 0.3rem;
     border-radius: 2px;
   }
@@ -4313,11 +4420,11 @@
   .oes-status-open,
   .oes-status-pending,
   .oes-status-trigger-pending,
-  .oes-status-validation-pending  { background: rgba(251,191,36,0.15); color: var(--c-action); border: 1px solid rgba(251,191,36,0.4); }
+  .oes-status-validation-pending  { background: var(--algo-amber-15); color: var(--c-action); border: 1px solid var(--algo-amber-40); }
   .oes-status-complete,
   .oes-status-filled              { background: rgba(74,222,128,0.12);  color: var(--c-long); border: 1px solid rgba(74,222,128,0.4); }
   .oes-status-unfilled,
-  .oes-status-rejected            { background: rgba(248,113,113,0.12);  color: var(--c-short); border: 1px solid rgba(248,113,113,0.4); }
+  .oes-status-rejected            { background: var(--algo-red-12);  color: var(--c-short); border: 1px solid var(--algo-red-40); }
   .oes-status-cancelled           { background: rgba(148,163,184,0.1); color: var(--algo-dim); border: 1px solid rgba(148,163,184,0.3); }
   /* LOCAL chip — marks algo_order rows that never reached Kite (preflight blocks). */
   .oes-local-chip {
@@ -4327,9 +4434,9 @@
     text-transform: uppercase;
     padding: 0.1rem 0.3rem;
     border-radius: 2px;
-    background: rgba(251,191,36,0.12);
+    background: var(--algo-amber-12);
     color: var(--c-action);
-    border: 1px solid rgba(251,191,36,0.35);
+    border: 1px solid var(--algo-amber-35);
   }
 
   /* Side pills */
@@ -4342,7 +4449,7 @@
     border-radius: 2px;
   }
   .oes-side-buy  { background: rgba(74,222,128,0.12); color: var(--c-long); border: 1px solid rgba(74,222,128,0.35); }
-  .oes-side-sell { background: rgba(248,113,113,0.12); color: var(--c-short); border: 1px solid rgba(248,113,113,0.35); }
+  .oes-side-sell { background: var(--algo-red-12); color: var(--c-short); border: 1px solid var(--algo-red-35); }
 
   /* ── Common action footer (modal-mode only) ─────────────────────── */
   /* Two-row stack: buttons on top, margin row below. */
@@ -4353,7 +4460,7 @@
     gap: 0.3rem;
     padding: 0.5rem 0.4rem;
     background: rgba(15, 23, 42, 0.55);
-    border-top: 1px solid rgba(251, 191, 36, 0.18);
+    border-top: 1px solid var(--algo-amber-bg-hover);
     flex-shrink: 0;
   }
   .oes-common-row {
@@ -4518,13 +4625,13 @@
     letter-spacing: 0.05em;
     padding: 0.15rem 0.4rem;
     border-radius: 3px;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     color: var(--text-muted);
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
   }
   .ot-draft-label.on {
     background: rgba(192,132,252,0.18);
-    border-color: rgba(192,132,252,0.55);
+    border-color: var(--algo-violet-border);
     color: var(--algo-violet);
   }
 
@@ -4551,8 +4658,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .oes-notice-err  { background: rgba(248,113,113,0.18); border-color: rgba(248,113,113,0.55); color: var(--c-short); }
-  .oes-notice-warn { background: rgba(251,191,36,0.16); border-color: rgba(251,191,36,0.50); color: var(--c-action); }
+  .oes-notice-err  { background: var(--algo-red-18); border-color: var(--algo-red-border); color: var(--c-short); }
+  .oes-notice-warn { background: rgba(251,191,36,0.16); border-color: var(--algo-amber-50); color: var(--c-action); }
   .oes-notice-info { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.50); color: #38bdf8; }
 
   /* Sticky result line — same shape as notice; replaces the
@@ -4574,21 +4681,21 @@
     text-overflow: ellipsis;
   }
   .oes-sticky-result-ok {
-    background: rgba(74,222,128,0.18);
-    border-color: rgba(74,222,128,0.55);
+    background: var(--algo-green-18);
+    border-color: var(--algo-green-border);
     color: var(--c-long);
   }
   /* Audit fix — basket partial-failure warn level. Amber palette so
      the operator sees "some succeeded, some failed" as distinct from
      full-success (green) and full-failure (red). */
   .oes-sticky-result-warn {
-    background: rgba(251,191,36,0.18);
-    border-color: rgba(251,191,36,0.55);
+    background: var(--algo-amber-bg-hover);
+    border-color: var(--algo-amber-border);
     color: var(--c-action);
   }
   .oes-sticky-result-err {
-    background: rgba(248,113,113,0.18);
-    border-color: rgba(248,113,113,0.55);
+    background: var(--algo-red-18);
+    border-color: var(--algo-red-border);
     color: var(--c-short);
   }
 
@@ -4636,7 +4743,7 @@
     font-size: var(--fs-sm);
     font-weight: 600;
     border: 1px solid transparent;
-    background: rgba(126, 151, 184, 0.10);
+    background: var(--slate-10);
     color: var(--algo-slate);
     white-space: nowrap;
     /* Alignment fix (2026-09-30) — at 320px width the Req/Avail text had
@@ -4697,8 +4804,8 @@
     opacity: 0.5;
   }
   .oes-margin-pill-ok {
-    background: rgba(74, 222, 128, 0.14);
-    border-color: rgba(74, 222, 128, 0.45);
+    background: var(--algo-green-bg-mid);
+    border-color: var(--algo-green-45);
     /* Token consolidation (item 11) — was a hardcoded #86efac literal;
        the established "long/ok" token elsewhere in the app is
        var(--c-long) (#4ade80). */
@@ -4706,11 +4813,11 @@
   }
   .oes-margin-pill-warn {
     background: rgba(251, 191, 36, 0.16);
-    border-color: rgba(251, 191, 36, 0.50);
+    border-color: var(--algo-amber-50);
     color: var(--c-action);
   }
   .oes-margin-pill-err {
-    background: rgba(248, 113, 113, 0.18);
+    background: var(--algo-red-18);
     border-color: var(--algo-red-border);
     color: var(--c-short);
   }
@@ -4721,6 +4828,12 @@
   }
   .oes-common-basket,
   .oes-common-side,
+  .oes-submit-summary {
+    font-size: var(--fs-lg); font-variant-numeric: tabular-nums;
+    color: var(--algo-muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: 100%; align-self: center;
+  }
   .oes-common-submit {
     /* Operator: "all buttons should be of same height." Submit + side
        single button + basket icon all pinned to the shared --ctl-h. */
@@ -4752,7 +4865,7 @@
     padding: 0.2rem 0.5rem;
     font-size: var(--fs-xs);
     border-radius: 3px;
-    border: 1px solid rgba(248, 113, 113, 0.40);
+    border: 1px solid var(--algo-red-40);
     background: transparent;
     color: rgba(248, 113, 113, 0.85);
     cursor: pointer;
@@ -4772,14 +4885,14 @@
   .oes-common-side-buy  { border-color: var(--algo-green-border); color: var(--c-long); }
   .oes-common-side-sell { border-color: var(--algo-red-border); color: var(--c-short); }
   .oes-common-side-buy:hover  { background: rgba(74, 222, 128, 0.12); }
-  .oes-common-side-sell:hover { background: rgba(248, 113, 113, 0.12); }
+  .oes-common-side-sell:hover { background: var(--algo-red-12); }
   .oes-common-submit-buy {
-    background: rgba(74, 222, 128, 0.18);
+    background: var(--algo-green-18);
     border-color: rgba(74, 222, 128, 0.65);
     color: var(--c-long);
   }
   .oes-common-submit-sell {
-    background: rgba(248, 113, 113, 0.18);
+    background: var(--algo-red-18);
     border-color: rgba(248, 113, 113, 0.65);
     color: var(--c-short);
   }
@@ -4808,7 +4921,7 @@
      specificity than the single-class -buy/-sell/-basket rules, so it
      wins regardless of which of those also matches. */
   .oes-common-submit.oes-common-submit-draft {
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
     border-color: rgba(126, 151, 184, 0.65);
     border-style: dashed;
     color: var(--algo-muted);

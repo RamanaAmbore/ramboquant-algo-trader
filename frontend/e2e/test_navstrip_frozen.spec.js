@@ -33,6 +33,28 @@ async function injectSession(page, items) {
   await page.addInitScript((data) => {
     for (const [k, v] of Object.entries(data)) sessionStorage.setItem(k, v);
   }, items);
+  // Deterministic books: the strip's first slots render '—' when dev has no live book (e.g. a
+  // sim/idle session or an empty account), which is not what this spec guards.
+  const json = (body) => (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/api/positions**', json({
+    rows: [{ account: 'ZG0790', tradingsymbol: 'NIFTY25JAN24000CE', exchange: 'NFO', product: 'NRML',
+      quantity: 50, average_price: 120.5, last_price: 130, prev_close: 118, close_price: 118, overnight_quantity: 0,
+      pnl: 475, realised: 0, unrealised: 475, day_change_val: 475, day_change_percentage: 3.2 }],
+    summary: [{ account: 'TOTAL', pnl: 475, day_change_val: 475, day_change_percentage: 3.2, day_prev_val: 15000 }],
+    refreshed_at: 'mock', as_of: null, stale_accounts: [],
+  }));
+  await page.route('**/api/holdings**', json({
+    rows: [{ account: 'ZG0790', tradingsymbol: 'RELIANCE', exchange: 'NSE', product: 'CNC', quantity: 10,
+      average_price: 2800, last_price: 2900, prev_close: 2850, close_price: 2850, pnl: 1000, day_change_val: 500,
+      day_change_percentage: 1.75, cur_val: 29000, inv_val: 28000 }],
+    summary: [{ account: 'TOTAL', pnl: 1000, day_change_val: 500, day_change_percentage: 1.75, cur_val: 29000, inv_val: 28000 }],
+    refreshed_at: 'mock', as_of: null, stale_accounts: [],
+  }));
+  await page.route('**/api/funds**', json({
+    rows: [{ account: 'ZG0790', avail_margin: 100000, used_margin: 20000, cash: 90000, live_cash: 85000, collateral: 0 },
+      { account: 'TOTAL', avail_margin: 100000, used_margin: 20000, cash: 90000, live_cash: 85000, collateral: 0 }],
+    refreshed_at: 'mock', as_of: null, stale_accounts: [],
+  }));
   if (items.ramboq_token) {
     await page.context().setExtraHTTPHeaders({
       Authorization: `Bearer ${items.ramboq_token}`,
@@ -52,15 +74,8 @@ test.describe('NavStrip data completeness', () => {
     test.setTimeout(60_000);
     const ctx = await browser.newContext();
     const setup = await ctx.newPage();
-    await loginAsAdmin(setup);
-    _session = await setup.evaluate(() => {
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
+    const { token } = await loginAsAdmin(setup);
+    _session = { ramboq_token: token };
     await setup.close();
     await ctx.close();
   });
@@ -290,14 +305,12 @@ test.describe('NavStrip data completeness', () => {
       boxes.push(box);
     }
 
-    // Gap before M (box[1].x - end of box[0]) and gap before H (box[2].x -
-    // end of box[1]) must both clear 14px — well above the pre-fix 0.6rem
-    // (~9.6px at the default 16px root), proving the gap actually grew,
-    // while staying loose enough to tolerate sub-pixel/font rendering
-    // variance across CI runners.
+    // `.ps-strip-scroll` gap was tightened by successive operator requests (1rem -> 0.75 ->
+    // 0.5 -> 0.25rem on 2026-12-11) and is shared by desktop and mobile. It must stay a real,
+    // non-zero separation (>= 3px ~ 0.25rem less sub-pixel variance), never collapse to 0.
     const gapBeforeM = boxes[1].x - (boxes[0].x + boxes[0].width);
     const gapBeforeH = boxes[2].x - (boxes[1].x + boxes[1].width);
-    expect(gapBeforeM, 'gap before M pill is too tight').toBeGreaterThanOrEqual(14);
-    expect(gapBeforeH, 'gap before H pill is too tight').toBeGreaterThanOrEqual(14);
+    expect(gapBeforeM, 'gap before M pill is too tight').toBeGreaterThanOrEqual(3);
+    expect(gapBeforeH, 'gap before H pill is too tight').toBeGreaterThanOrEqual(3);
   });
 });

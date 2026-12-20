@@ -20,19 +20,33 @@
 export const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 // Monthly options:  NIFTY25APR22000CE, RELIANCE25APR2800CE
-const _OPT_MONTHLY = /^([A-Z]+?)(\d{2})([A-Z]{3})(\d+(?:\.\d+)?)(CE|PE)$/;
+const _OPT_MONTHLY = /^([A-Z&]+?)(\d{2})([A-Z]{3})(\d+(?:\.\d+)?)(CE|PE)$/;
 
 // Weekly options — Kite: NIFTY YY M DD STRIKE CE/PE  (M single-digit / O/N/D)
-const _OPT_WEEKLY = /^([A-Z]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/;
+const _OPT_WEEKLY = /^([A-Z&]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/;
 
 // Monthly futures: CRUDEOIL25JUNFUT
-const _FUT_MONTHLY = /^([A-Z]+?)(\d{2})([A-Z]{3})FUT$/;
+const _FUT_MONTHLY = /^([A-Z&]+?)(\d{2})([A-Z]{3})FUT$/;
 
-// Known index roots that should be classified 'idx' rather than 'eq'
-const _IDX_ROOTS = new Set([
-  'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX',
-  'BANKEX', 'NIFTYIT', 'NIFTYMIDCAP', 'INDIAVIX',
-]);
+// Known index roots (classified 'idx' rather than 'eq') come from the one
+// shared root registry.
+import { INDEX_ROOTS } from '$lib/data/underlyingRoots.js';
+export { INDEX_ROOTS };
+const _IDX_ROOTS = INDEX_ROOTS;
+
+// Digit-anchored F&O / option classifiers (moved here from
+// derivativesMath.js, which re-exports them, so pure data modules such as
+// pulseUnified.js can use them without pulling in the instruments cache).
+// A digit must sit immediately before CE/PE so an equity ticker that merely
+// ends in the letters CE/PE (RELIANCE, PRINCEPIPE, ACE) is never an option.
+const _FO_SYMBOL_RE = /(\d(?:CE|PE)|\d{2}[A-Z]{3}FUT)$/i;
+const _OPTION_SYMBOL_RE = /\d(?:CE|PE)$/i;
+/** @param {string|null|undefined} sym */
+export function isFOSymbol(sym) { return _FO_SYMBOL_RE.test(String(sym || '')); }
+/** @param {string|null|undefined} sym */
+export function isOptionSymbol(sym) { return _OPTION_SYMBOL_RE.test(String(sym || '')); }
+/** True for a real futures contract (`…26JUNFUT`), never an equity ending in FUT. */
+export function isFutureSymbol(sym) { return /\d{2}[A-Z]{3}FUT$/i.test(String(sym || '')); }
 
 // Short month codes for weekly format (single char + 2-digit day)
 const _SHORT_MONTH = {
@@ -307,4 +321,33 @@ export function formatSymbol(sym) {
 let _lookupExpiry = (_sym) => null;
 export function _setExpiryLookup(fn) {
   if (typeof fn === 'function') _lookupExpiry = fn;
+}
+
+
+/**
+ * Root (underlying) of an option/future tradingsymbol, or `null` for anything
+ * else. Handles `&` roots (M&M, M&MFIN) — the single shared extraction every
+ * "root of this contract" site routes through instead of an ad-hoc
+ * `/^([A-Z]+)/` or `.replace(/\d.*$/, '')`.
+ * @param {string|null|undefined} sym
+ * @returns {string|null}
+ */
+export function derivativeRoot(sym) {
+  const s = String(sym || '').toUpperCase().trim();
+  if (!s) return null;
+  const d = decomposeSymbol(s);
+  return (d.kind === 'opt' || d.kind === 'fut') ? d.root : null;
+}
+
+/**
+ * Root of any symbol: the derivative root when it parses as a contract,
+ * otherwise the symbol with a trailing digit-onward run stripped (never an
+ * empty string — a ticker that starts with a digit returns itself).
+ * @param {string|null|undefined} sym
+ * @returns {string}
+ */
+export function symbolRoot(sym) {
+  const s = String(sym || '').toUpperCase().trim();
+  if (!s) return '';
+  return derivativeRoot(s) || s.replace(/\d.*$/, '').trim() || s;
 }

@@ -23,6 +23,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import exchangeRegistry from '$lib/generated/exchanges.json';
 
+  import Switch from '$lib/Switch.svelte';
   // Pinned-watchlist symbols feed the orders.default_symbol dropdown
   // (operator request: "When you update in settings it should show the
   // drop down from pinned symbols"). Loaded lazily on mount; falls back
@@ -687,7 +688,7 @@
               ].filter(Boolean).join('<br>')} />
 
               <div class="flex items-baseline gap-2 flex-wrap">
-                <span class="font-mono text-[#7dd3fc] break-all">{s.key}</span>
+                <span class="font-mono text-[var(--c-sky)] break-all">{s.key}</span>
                 {#if isModified(s)}
                   <span class="px-1 rounded bg-[var(--c-action-14)] text-[var(--c-action)] border border-[var(--algo-amber-border-soft)] text-[length:var(--fs-xs)] shrink-0">mod</span>
                 {/if}
@@ -824,7 +825,7 @@
                     class:text-red-400={!!p.regression_error}>
                   {_shortDate(p.regression_at)}{p.regression_error ? ' ⚠' : ''}
                 </td>
-                <td class="p-1"><input type="checkbox" bind:checked={p.is_active} /></td>
+                <td class="p-1"><Switch bind:checked={p.is_active} ariaLabel="Proxy active" /></td>
                 <td class="p-1 flex gap-1">
                   <button class="btn-primary text-[length:var(--fs-sm)] py-0.5 px-2"
                           disabled={!!computingProxy[p.id]}
@@ -1106,5 +1107,5 @@
     border-bottom: 1px solid var(--sep-color);
   }
   .settings-row:last-child { border-bottom: 0; }
-  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, #fbbf24); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid rgba(255,255,255,0.10); }
+  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, var(--algo-amber)); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--white-10); }
 </style>

@@ -12,6 +12,7 @@ Usage:
 """
 
 import asyncio
+from backend.shared.helpers.tasks import spawn_retained
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ from typing import Callable
 
 from sqlalchemy import select as _sql_select
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.api.cache import _store as _cache_store
 from backend.api.database import async_session as _async_session
 from backend.api.models import AlgoOrder as _AlgoOrder
@@ -324,7 +326,7 @@ def _ch_maybe_fire_auto_tp(snap: dict, final_price: float) -> None:
     # product (was silently defaulting to NRML — snap["product"] is already
     # captured by _chase_snapshot_algo_row) and the actual filled quantity
     # (chase can take partials — snap["filled_quantity"]).
-    asyncio.create_task(_arm_take_profit(
+    spawn_retained(_arm_take_profit(
         parent_row_id=snap["id"],
         parent_account=snap["account"],
         parent_symbol=snap["symbol"],
@@ -1037,7 +1039,7 @@ def _instrument_specs(exchange: str, symbol: str) -> tuple[int, float]:
         translation is applied in to_kite_qty for non-MCX symbols, so
         lot_size=1 is a safe no-op there.
     """
-    _mcx = exchange in ("MCX", "NCO")
+    _mcx = is_commodity_exchange(exchange)
     _miss = (0 if _mcx else 1, 0.05)
     try:
         entry = _cache_store.get("instruments")
@@ -1153,6 +1155,7 @@ def _place_order(account: str, symbol: str, transaction_type: str,
         price=price,
         validity=cfg.validity,
         intent=cfg.intent,
+        lot_size=lot_size,
     )
     return str(order_id)
 
@@ -1526,7 +1529,7 @@ def _ch_reverse_translate_mcx_filled(
     Non-MCX/NCO exchanges and non-lots-convention brokers pass through
     unchanged.
     """
-    if cfg.exchange not in ("MCX", "NCO") or raw_filled <= 0:
+    if not is_commodity_exchange(cfg.exchange) or raw_filled <= 0:
         return raw_filled
     if not _ch_mcx_lots_broker(account):
         return raw_filled
@@ -1565,7 +1568,7 @@ async def _ch_poll_handle_complete(
     if cumulative_filled > 0:
         await _record_partial_fill(algo_order_id, quantity, avg_price, quantity)
     import asyncio as _asyncio
-    _asyncio.create_task(_emit_chase_terminal(
+    spawn_retained(_emit_chase_terminal(
         current_order_id, "chase_fill",
         symbol, transaction_type, quantity,
         final_price=avg_price, attempts=attempt,
@@ -1615,7 +1618,7 @@ def _ch_poll_handle_rejected(
     except Exception:
         pass
     import asyncio as _asyncio
-    _asyncio.create_task(_emit_chase_terminal(
+    spawn_retained(_emit_chase_terminal(
         current_order_id, "chase_failed",
         symbol, transaction_type, quantity,
         attempts=attempt, error=abort_msg, algo_order_id=algo_order_id,

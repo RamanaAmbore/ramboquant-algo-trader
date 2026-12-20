@@ -36,7 +36,6 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
 const MP_SRC = path.resolve(
   process.cwd(),
@@ -141,8 +140,12 @@ test('SSOT: nav.js defines baseDayPnlForPosition as the atomic baseline-diff for
   ).toBe(true);
 
   // The old Case-branch override must be gone — no more day_change_val reads.
+  // (Scoped to the function body: nav.js elsewhere legitimately mentions
+  // day_change_val for holdings / the TOTAL row.)
+  const fnStart = src.indexOf('export function baseDayPnlForPosition(');
+  const fnBody = src.slice(fnStart, src.indexOf('\n}\n', fnStart) + 3);
   expect(
-    src.includes('day_change_val'),
+    fnBody.includes('day_change_val'),
     'baseDayPnlForPosition must NOT read day_change_val — the old Case-branch logic was removed'
   ).toBe(false);
 });
@@ -195,7 +198,27 @@ test('REUSE: same baseDayPnlForPosition import path in MarketPulse and derivativ
   ).toBe(true);
 });
 
-// ── Live UI checks ───────────────────────────────────────────────────────────
+// ── Live UI checks (deterministic: positions/holdings/funds mocked) ──────────
+//
+// Day P&L is the baseline-diff SSOT: (realised + unrealised) - prev_settlement_pnl.
+// The mocked book makes it exactly 12250 - 10000 = 2250.
+
+const NOW = () => new Date().toISOString();
+const MOCK_POSITION = {
+  tradingsymbol: 'NIFTY26DECFUT', symbol: 'NIFTY26DECFUT', exchange: 'NFO', product: 'NRML', account: 'ZG0790',
+  quantity: 50, average_price: 22800, last_price: 23045, close_price: 23045,
+  pnl: 12250, realised: 0, unrealised: 12250, prev_settlement_pnl: 10000,
+  overnight_quantity: 50, day_buy_quantity: 0, day_sell_quantity: 0, day_buy_value: 0, day_sell_value: 0,
+};
+const POS_ROW_ID = 'NIFTY26DECFUT::ZG0790__pos';
+
+async function mockBook(page) {
+  const json = (body) => (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/api/positions**', json({ rows: [MOCK_POSITION], summary: [], refreshed_at: NOW(), source: 'live', as_of: null }));
+  await page.route('**/api/holdings**', json({ rows: [], summary: [], refreshed_at: NOW(), source: 'live', as_of: null }));
+  await page.route('**/api/funds**', json({ rows: [], refreshed_at: NOW(), stale_accounts: [] }));
+}
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
@@ -204,192 +227,43 @@ const VIEWPORTS = [
 
 for (const vp of VIEWPORTS) {
   test.describe(`/pulse — Day P&L SSOT [${vp.name}]`, () => {
-    test.setTimeout(120_000);
+    test.setTimeout(60_000);
 
-    test(`Position card Day P&L column is non-zero when positions exist [${vp.name}]`, async ({ page }) => {
+    test(`Position row Day P&L is the baseline-diff value, non-zero [${vp.name}]`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-
       const pageErrors = [];
       page.on('pageerror', (err) => pageErrors.push(err.message));
+      await loginAsAdmin(page);
+      await mockBook(page);
+      await page.goto("/pulse", { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-      const xhrUrls = [];
-      page.on('request', (req) => {
-        if (req.resourceType() === 'fetch' || req.resourceType() === 'xhr') {
-          xhrUrls.push(req.url());
-        }
-      });
+      const cell = page.locator(`.ag-row[row-id="${POS_ROW_ID}"] [col-id="day_pnl"]`).first();
+      await expect(cell).toBeAttached({ timeout: 25_000 });
+      // 12250 - 10000 = 2250 -> compact "₹2K". Raw lifetime pnl (₹12K) here would
+      // mean the grid bypassed baseDayPnlForPosition.
+      await expect(cell).toHaveText('₹2K');
 
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks above cover the fix');
-        return;
-      }
-
-      await page.goto(`${BASE}/pulse`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      // Pulse grid always mounts
-      await page.locator('.mp-grid').first().waitFor({ state: 'attached', timeout: 25_000 });
-
-      // ── Perf budget ────────────────────────────────────────────────────
-      const apiReqs = xhrUrls.filter(u => u.includes('/api/'));
-      expect(
-        apiReqs.length,
-        `Cold-load XHR budget exceeded: ${apiReqs.length} /api/ requests`
-      ).toBeLessThan(80);
-
-      // ── Check for position rows ────────────────────────────────────────
-      // Position rows carry the "P" badge / row-pos class. If none exist,
-      // skip the value assertion (empty book).
-      const positionRows = page.locator('.row-pos');
-      const rowCount = await positionRows.count();
-
-      if (rowCount === 0) {
-        // No live positions — verify no JS errors.
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors, 'No unexpected JS errors on empty pulse').toHaveLength(0);
-        return;
-      }
-
-      // ── Day P&L cells for positions ───────────────────────────────────
-      // Each position row has a Day P&L cell with class "ag-col-day" or
-      // the column header "Day P&L". Read cell values from the Day P&L column.
-      // ag-Grid renders column cells in divs with role="gridcell" and
-      // col-id matching the colDef field. The field for Day P&L is "day_pnl".
-      const dayPnlCells = page.locator('[col-id="day_pnl"]');
-      const cellCount = await dayPnlCells.count();
-
-      if (cellCount === 0) {
-        // Column hidden or not present — static checks cover the fix
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      const cellTexts = await Promise.all(
-        Array.from({ length: cellCount }, (_, i) =>
-          dayPnlCells.nth(i).textContent().then(t => (t ?? '').trim())
-        )
-      );
-
-      // Filter to non-header, non-total rows (TOTAL row has empty or bold text)
-      const isZeroText = (t) =>
-        t === '' || t === '0' || t === '₹0' || t === '0.00' || t === '₹0.00' || t === '—';
-      const zeroCells    = cellTexts.filter(isZeroText).length;
-      const nonZeroCells = cellTexts.filter(t => !isZeroText(t)).length;
-
-      // If all cells are zero/dash and we have ≥2 position rows, that's
-      // suspicious — but only flag if rowCount >= 2 (one flat row is ok).
-      if (rowCount >= 2 && nonZeroCells === 0 && zeroCells > 0) {
-        // Log for info; don't hard-fail because market closed → flat day is valid
-        // The static checks above are the hard guard for the code pattern.
-        console.warn(
-          `[day_pnl_ssot] All ${cellCount} Day P&L cells are zero/dash on /pulse ` +
-          `(${rowCount} position rows). This may be a closed-market snapshot. ` +
-          'Static source checks confirmed baseDayPnlForPosition is in use.'
-        );
-      }
-
-      // ── No JS errors ──────────────────────────────────────────────────
       const realErrors = pageErrors.filter(
         e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
       );
       expect(realErrors, 'No unexpected JS errors on /pulse').toHaveLength(0);
     });
 
-    test(`NavStrip P slot 1 and /pulse position TOTAL row are consistent [${vp.name}]`, async ({ page }) => {
+    test(`NavStrip P slot 1 and /pulse positions TOTAL Day P&L agree [${vp.name}]`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
+      await loginAsAdmin(page);
+      await mockBook(page);
+      await page.goto("/pulse", { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
+      const total = page.locator('.ag-row[row-id="__total_positions"] [col-id="day_pnl"]').first();
+      await expect(total).toBeAttached({ timeout: 25_000 });
+      await expect(total).toHaveText('₹2K');
 
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
-
-      await page.goto(`${BASE}/pulse`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      await page.locator('.mp-grid').first().waitFor({ state: 'attached', timeout: 25_000 });
-
-      // NavStrip P pill — identifies itself via .ps-pill-p or contains 'P' label
-      // with a day-value span. Read the first value in the P pill.
-      const navPPill = page.locator('.ps-pill').filter({ hasText: /^P/ }).first();
-      const pillExists = await navPPill.count().catch(() => 0);
-
-      if (pillExists === 0) {
-        // NavStrip not visible or no positions — skip
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // NavStrip P day value is the first .ps-v span inside the P pill
-      const navPDayText = (await navPPill.locator('.ps-v').first().textContent().catch(() => '')).trim();
-
-      // TOTAL row in the positions section (row-total class or ag-row-pinned bottom)
-      const totalRow = page.locator('[row-id="TOTAL"]').first();
-      const totalExists = await totalRow.count().catch(() => 0);
-
-      if (totalExists === 0) {
-        // No TOTAL row — no positions or only one row (grid may not pin TOTAL)
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      const totalDayPnl = (await totalRow.locator('[col-id="day_pnl"]').textContent().catch(() => '')).trim();
-
-      const isZero = (t) => t === '' || t === '0' || t === '₹0' || t === '—';
-
-      // When TOTAL row has a non-zero Day P&L, NavStrip P slot must also be non-zero
-      if (!isZero(totalDayPnl) && isZero(navPDayText)) {
-        throw new Error(
-          `NavStrip P day = "${navPDayText}" but pulse TOTAL Day P&L = "${totalDayPnl}". ` +
-          'The _broker_day_pnl mirror in MarketPulse buildUnified positions loop must use ' +
-          'baseDayPnlForPosition — check the SSOT fix.'
-        );
-      }
-
-      // No JS errors
-      const realErrors = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors, 'No unexpected JS errors').toHaveLength(0);
+      // NavStrip P group, slot 1 (Market P&L) — same SSOT, same row.
+      const navP = page.locator('.ps-agg').first().locator('.ps-agg-v').first();
+      await expect(navP).toBeAttached({ timeout: 25_000 });
+      await expect.poll(async () => (await navP.textContent())?.trim() ?? '', { timeout: 15_000 })
+        .toMatch(/2(\.\d+)?K|2,?250/);
     });
   });
 }

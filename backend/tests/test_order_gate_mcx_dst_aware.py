@@ -10,7 +10,7 @@ the quote gate, and the watchlist movers gate) and `_ae_segment_flags()`
 (`backend/api/algo/agent_engine.py`, the REAL gate behind
 `_symbol_exchange_open()` — in turn the gate behind ticket/basket/chase/
 template-attach order placement, per this file's own "Order-path gate
-status" CLAUDE.md note) both read `seg_cfg.get("sessions")` DIRECTLY from
+status" docs/reference/market-hours-calendar.md note) both read `seg_cfg.get("sessions")` DIRECTLY from
 the static YAML `market_segments.commodity` config
 (`backend_config.yaml`), which hardcodes `end: "23:30"` year-round — a
 COMPLETELY SEPARATE mechanism from the `exchange_schedule` DB table

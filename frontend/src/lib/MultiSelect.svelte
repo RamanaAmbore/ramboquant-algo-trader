@@ -128,7 +128,7 @@
   onDestroy(() => { document.removeEventListener('mousedown', onDocClick); });
 </script>
 
-<div class="rbq-multi rbq-multi-{theme} {open ? 'rbq-multi-open' : ''}">
+<div class="rbq-multi rbq-multi-{theme} {theme === 'light' ? 'rbq-field-light' : ''} {open ? 'rbq-multi-open' : ''}">
   <!-- Trigger wrap keeps the clear button as a sibling (not nested inside)
        the trigger button, avoiding an invalid button-in-button DOM structure. -->
   <div class="rbq-multi-trigger-wrap" bind:this={wrapEl}>
@@ -195,8 +195,8 @@
     gap: 0.4rem;
     min-height: 1.55rem;
     padding: 0.25rem 0.5rem 0.25rem 0.4rem;
-    background-image: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    background-color: #1d2a44;
+    background-image: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    background-color: var(--card-stop-mid);
     border: 1px solid rgba(251,191,36,0.25);
     border-radius: 3px;
     color: var(--algo-slate);
@@ -220,7 +220,7 @@
     margin: 0;
     background: transparent;
     border: none;
-    color: rgba(251,191,36,0.7);
+    color: var(--algo-amber-70);
     font-size: var(--fs-xl);
     line-height: 1;
     cursor: pointer;
@@ -257,10 +257,10 @@
     margin: 0;
     padding: 0.2rem 0;
     list-style: none;
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1.5px solid rgba(251,191,36,0.35);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1.5px solid var(--algo-amber-35);
     border-radius: 4px;
-    box-shadow: 0 10px 28px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06);
+    box-shadow: 0 10px 28px var(--black-55), inset 0 1px 0 var(--white-06);
     max-height: 14rem;
     overflow-y: auto;
     font-size: var(--fs-sm);
@@ -277,7 +277,7 @@
     border-left: 2px solid transparent;
   }
   .rbq-multi-option:hover {
-    background: rgba(251,191,36,0.15);
+    background: var(--algo-amber-15);
     color: var(--c-action);
     border-left-color: var(--c-action);
   }
@@ -295,40 +295,9 @@
     color: rgba(180,200,230,0.55);
   }
 
-  /* ── Light theme (public palette — cream body + champagne gold) ─────── */
-  .rbq-multi-light { color: #1a1e35; }
-  .rbq-multi-light .rbq-multi-trigger {
-    background-image: none;
-    background-color: #ffffff;
-    border: 1px solid #c0ccdc;
-    color: #1e3050;
-  }
-  .rbq-multi-light .rbq-multi-trigger:hover:not(:disabled) { border-color: #c8a84b; }
-  .rbq-multi-light .rbq-multi-trigger:focus { border-color: #c8a84b; }
-  .rbq-multi-light.rbq-multi-open .rbq-multi-trigger      { border-color: #c8a84b; }
-  .rbq-multi-light .rbq-multi-placeholder { color: #64748b; }
-  .rbq-multi-light .rbq-multi-clear       { color: rgba(200,168,75,0.8); }
-  .rbq-multi-light .rbq-multi-clear:hover { color: #c8a84b; }
-  .rbq-multi-light .rbq-multi-caret       { color: #c8a84b; }
-
-  .rbq-multi-light .rbq-multi-panel {
-    background: #ffffff;
-    border: 1.5px solid #c8a84b;
-    box-shadow: 0 10px 24px rgba(12,24,48,0.18);
-    color: #1a1e35;
-  }
-  .rbq-multi-light .rbq-multi-option {
-    border-left-color: transparent;
-  }
-  .rbq-multi-light .rbq-multi-option:hover {
-    background: rgba(200,168,75,0.18);
-    color: #0c1830;
-    border-left-color: #c8a84b;
-  }
-  .rbq-multi-light .rbq-multi-option-selected {
-    color: #0c1830;
-    font-weight: 700;
-  }
-  .rbq-multi-light .rbq-multi-check { color: #15803d; }
-  .rbq-multi-light .rbq-multi-option-hint { color: #64748b; }
+  /* ── Light theme — shared cream block lives in app.css (.rbq-field-light);
+     only MultiSelect-specific light rules remain here. */
+  .rbq-multi-light .rbq-multi-clear       { color: var(--cream-gold-80); }
+  .rbq-multi-light .rbq-multi-clear:hover { color: var(--cream-gold); }
+  .rbq-multi-light .rbq-multi-check { color: var(--cream-green); }
 </style>

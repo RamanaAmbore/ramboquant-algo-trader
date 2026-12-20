@@ -21,6 +21,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
 const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
 const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
@@ -89,56 +90,73 @@ test.describe('Order placement from /pulse', () => {
     console.log('[order_placement_from_pulse] /pulse grid mounted');
   });
 
-  test('2: POST /api/orders/ticket mode=paper → AlgoOrder(mode=paper) row', async ({ page }) => {
+  // The previous version POSTed a real paper order to the shared dev backend
+  // as the logged-in admin. RBAC (backend/api/rbac.py CAPS['place_order'] =
+  // {designated, trader}) deliberately keeps `admin` OUT of order placement,
+  // so that chain can only run with a designated/trader login that this suite
+  // does not (and should not) hold. It is split into two deterministic checks.
+
+  test('2a: the ticket opened from /pulse submits a paper-mode BUY with the right payload (ticket endpoint mocked)', async ({ page }) => {
+    await loginAsAdmin(page);
+    /** @type {any[]} */
+    const bodies = [];
+    await page.route('**/api/orders/ticket', async (route) => {
+      bodies.push(route.request().postDataJSON());
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'ok', order_id: 1, mode: 'paper' }) });
+    });
+    await page.route('**/api/admin/execution/mode*', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode: 'paper', paper_trading_mode: true, dev_active: true, allowed_modes: ['paper'] }),
+    }));
+    await page.route('**/api/quote/?*', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        ltp: 100, bid: 99.9, ask: 100.1,
+        depth_buy: [{ price: 99.9, quantity: 10, orders: 1 }],
+        depth_sell: [{ price: 100.1, quantity: 10, orders: 1 }],
+        ohlc: { close: 99 },
+      }),
+    }));
+    // The ticket refuses to submit until the instrument row (lot size) resolves
+    // ("Lot size unresolved"): serve a minimal instrument master so this never
+    // races the real ~8 MB download.
+    await page.route('**/api/instruments**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        cycle_date: '2026-12-15', count: 1,
+        items: [{ s: 'RELIANCE', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05, u: 'RELIANCE', x: null }],
+      }),
+    }));
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.ag-theme-algo').first()).toBeVisible({ timeout: 20_000 });
+    await page.waitForFunction(() => !!window.__stores?.openOrderTicketModal, null, { timeout: 30_000 });
+    await page.evaluate(() => window.__stores.openOrderTicketModal({ symbol: 'RELIANCE', exchange: 'NSE', side: 'BUY', qty: 1 }));
+
+    const submit = page.locator('.oes-common-submit').first();
+    await expect(submit).toBeEnabled({ timeout: 20_000 });
+    // ready = depth landed (title flips off "Waiting for market depth") and the
+    // LIMIT price was auto-filled from it.
+    await expect(submit).toHaveAttribute('title', 'Place the order', { timeout: 20_000 });
+    await submit.click();
+    await expect.poll(() => bodies.length, { timeout: 15_000 }).toBe(1);
+    const b = bodies[0];
+    expect(b.mode).toBe('paper');
+    expect(b.side).toBe('BUY');
+    expect(b.tradingsymbol).toBe('RELIANCE');
+    expect(b.exchange).toBe('NSE');
+    expect(b.quantity).toBe(1);
+  });
+
+  test('2b: an admin session is refused by the real backend with the place_order capability error (no order is created)', async ({ page }) => {
     await authOnce(page);
-
-    const opt = await pickNiftyOption(page);
-    if (!opt) {
-      test.skip(true, 'no NIFTY options in instruments — cache cold');
-      return;
-    }
-
-    const brR = await page.request.get('/api/admin/brokers');
-    if (!brR.ok()) { test.skip(true, `brokers endpoint ${brR.status()}`); return; }
-    const brokers = await brR.json();
-    const acct = (Array.isArray(brokers) ? brokers : (brokers.rows || []))
-      .find((b) => b.loaded)?.account;
-    if (!acct) { test.skip(true, 'no loaded broker account'); return; }
-
-    const beforeR = await page.request.get('/api/orders/algo/recent?mode=paper&limit=200');
-    const before = beforeR.ok() ? await beforeR.json() : [];
-    const beforeIds = new Set((before || []).map((o) => o.id));
-
-    // Submit BUY 1 lot at a far-below-market LIMIT — won't fill,
-    // won't reject, just registers with the prod paper engine.
-    // v2 API (2026-07-08): qty is LOTS for F&O.
-    const payload = {
-      mode: 'paper', side: 'BUY',
-      tradingsymbol: opt.tradingsymbol, exchange: opt.exchange,
-      product: 'NRML', order_type: 'LIMIT', variety: 'regular',
-      quantity: 1, lot_size_hint: opt.lot_size,
-      price: 1.0, trigger_price: null,
-      account: acct,
-    };
-    const placeR = await page.request.post('/api/orders/ticket', { data: payload });
-    const placeBody = placeR.ok() ? await placeR.json() : await placeR.text();
-    console.log(`[order_placement_from_pulse] place status=${placeR.status()} body=${JSON.stringify(placeBody).slice(0, 200)}`);
-    expect([200, 201].includes(placeR.status())).toBe(true);
-
-    let newRow = null;
-    for (let i = 0; i < 10; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
-      const r2 = await page.request.get('/api/orders/algo/recent?mode=paper&limit=20');
-      if (!r2.ok()) continue;
-      const rows = await r2.json();
-      newRow = (rows || []).find((o) => !beforeIds.has(o.id) && o.symbol === opt.tradingsymbol);
-      if (newRow) break;
-    }
-    expect(newRow, `no new paper AlgoOrder for ${opt.tradingsymbol}`).toBeTruthy();
-    expect(newRow.mode).toBe('paper');
-    expect(['OPEN', 'FILLED', 'REJECTED', 'UNFILLED']).toContain(newRow.status);
-    expect(newRow.symbol).toBe(opt.tradingsymbol);
-    expect(newRow.transaction_type).toBe('BUY');
-    console.log(`[order_placement_from_pulse] new row id=${newRow.id} status=${newRow.status}`);
+    const r = await page.request.post('/api/orders/ticket', {
+      data: {
+        mode: 'paper', side: 'BUY', tradingsymbol: 'RELIANCE', exchange: 'NSE',
+        product: 'CNC', order_type: 'LIMIT', variety: 'regular',
+        quantity: 1, price: 1.0, trigger_price: null, account: 'ZG0790',
+      },
+    });
+    expect(r.status()).toBe(403);
+    expect(await r.text()).toContain("Capability 'place_order' required");
   });
 });

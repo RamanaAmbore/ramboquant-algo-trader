@@ -86,6 +86,23 @@ SEEDS: list[tuple] = [
     ("alerts", "alerts.fire_at_window_sec", "int", 360,
      "Time window in seconds for agent fire-at scheduling.",
      "s", {"min": 0, "max": 3600, "step": 30}),
+    # 2026-12 fix — a live incident showed a single genuine threshold
+    # breach on a `critical`-tier agent (ntfy priority "urgent") sending
+    # 3 back-to-back ntfy pushes, because `send_ntfy_alert()`'s resend
+    # loop hardcoded 3 repeats for "urgent" priority. ntfy's own client
+    # already re-alerts for urgent priority on its own, independently of
+    # how many times the server pushes it, so the felt "continuous
+    # alerting" was compounded by the server-side 3x resend on top of
+    # that client behavior. Default dropped to 1 (one push per real
+    # breach); raise it again only if a future incident shows ntfy
+    # delivery itself (not the client's own re-alerting) is unreliable
+    # enough to need redundant pushes.
+    ("alerts", "alerts.urgent_repeat_count", "int", 1,
+     "How many times an 'urgent' ntfy-priority alert (critical-tier "
+     "agents) is resent back-to-back. A non-urgent alert always sends "
+     "exactly once, unaffected by this setting. Read live on every "
+     "alert — no restart needed to change it.",
+     None, {"min": 1, "max": 5, "step": 1}),
 
     # ── Market calendar overrides ───────────────────────────────────────
     # Comma-separated YYYY-MM-DD dates the operator pre-populates for
@@ -472,6 +489,23 @@ SEEDS: list[tuple] = [
      "Cap on Gemini's internal-thinking tokens so the visible response "
      "doesn't get truncated mid-sentence.", "tokens",
      {"min": 0, "max": 8192, "step": 64}),
+    ("genai",       "genai.fallback_model",         "string", "gemini-2.5-flash-lite",
+     "Backup Gemini model for the market update and outlook. Tried once when "
+     "the primary model (genai_model) is quota-exhausted or overloaded; "
+     "free-tier quotas are per model. Blank = no fallback.", None, None),
+    ("genai",       "genai.backup_provider_enabled", "bool", False,
+     "Enable the OPTIONAL second AI provider (OpenAI-compatible chat "
+     "completions) tried after Gemini and its fallback model fail, for the "
+     "market update only. It receives a portfolio-free prompt (market + "
+     "news only). API key: secrets.yaml `genai_backup_api_key`.", None, None),
+    ("genai",       "genai.backup_base_url",        "string", "",
+     "Base URL of the backup provider's OpenAI-compatible API, e.g. "
+     "https://api.openai.com/v1 (must be https). `/chat/completions` is appended.", None, None),
+    ("genai",       "genai.backup_model",           "string", "",
+     "Model name sent to the backup provider.", None, None),
+    ("genai",       "genai.backup_timeout_s",       "int", 40,
+     "Total request timeout for one backup-provider call.", "seconds",
+     {"min": 5, "max": 120, "step": 5}),
 
     # ── Auth ─────────────────────────────────────────────────────────────
     ("auth",        "auth.enforce_password_standard", "bool", False,

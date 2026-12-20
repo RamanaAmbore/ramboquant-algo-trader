@@ -27,7 +27,7 @@
   import { fmtTsIST } from '$lib/dateFormat.js';
   import { fetchModeSessions, replayModeSession } from '$lib/api';
   import { toast } from '$lib/data/toastStore.svelte.js';
-  import { aggFmt } from '$lib/format';
+  import { moneyFmt } from '$lib/data/moneyFmt';
 
   // `null` = never loaded yet (distinct from "loaded, zero rows") so a
   // failed/404 first fetch never renders as a confirmed-empty list —
@@ -186,12 +186,10 @@
     expandedId = expandedId === id ? null : id;
   }
 
-  /** Same '₹' + aggFmt(v) convention PnlPanel.svelte already uses —
-   *  aggFmt itself renders the leading "-" for a negative value and no
-   *  "+" for a positive one (format.js's own documented rule; color
-   *  coding carries direction instead). */
+  /** Routed through moneyFmt so the navbar currency selector applies
+   *  (symbol-prefixed, minus before the symbol, no "+"; colour carries direction). */
   function _fmtMoney(v) {
-    return '₹' + aggFmt(Number(v) || 0);
+    return moneyFmt(Number(v) || 0);
   }
 
   /** `max_drawdown` (`mode_session_summary.py:_compute_max_drawdown()`)
@@ -367,7 +365,7 @@
 <style>
   .sl-card {
     background: linear-gradient(180deg, rgba(20,30,55,0.55) 0%, rgba(12,18,38,0.55) 100%);
-    border: 1px solid rgba(180,200,230,0.12);
+    border: 1px solid color-mix(in srgb, var(--text-med) 12%, transparent);
     border-radius: 6px;
     padding: 0.7rem 0.85rem;
     margin: 0.7rem 0;
@@ -377,28 +375,28 @@
   }
   .sl-count {
     font-size: var(--fs-sm);
-    color: rgba(180,200,230,0.65);
+    color: color-mix(in srgb, var(--text-med) 65%, transparent);
     font-family: var(--font-numeric);
   }
   .sl-refresh {
     margin-left: auto;
-    background: rgba(126,151,184,0.10);
-    border: 1px solid rgba(180,200,230,0.25);
+    background: var(--slate-10);
+    border: 1px solid color-mix(in srgb, var(--text-med) 25%, transparent);
     color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
     border-radius: 4px;
     padding: 0.18rem 0.5rem;
     font-size: var(--fs-lg);
     cursor: pointer;
   }
-  .sl-refresh:hover { background: rgba(255,255,255,0.08); }
+  .sl-refresh:hover { background: var(--white-08); }
   .sl-refresh:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .sl-err {
     font-size: var(--fs-sm);
-    color: #fca5a5;
+    color: var(--algo-red-text-bright);
     padding: 0.3rem 0.5rem;
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.30);
+    border: 1px solid var(--algo-red-border-soft);
     border-radius: 3px;
   }
 
@@ -427,18 +425,18 @@
     align-items: center;
     gap: 0.4rem;
     padding: 0.35rem 0.5rem;
-    border: 1px solid rgba(180,200,230,0.12);
+    border: 1px solid color-mix(in srgb, var(--text-med) 12%, transparent);
     border-radius: 4px;
-    background: rgba(255,255,255,0.03);
+    background: var(--white-03);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
-    color: rgba(200,216,240,0.85);
+    color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
   }
   .sl-row-head {
     background: transparent;
     border: none;
     padding: 0 0.5rem;
-    color: rgba(180,200,230,0.55);
+    color: color-mix(in srgb, var(--text-med) 55%, transparent);
     font-size: var(--fs-xs);
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -446,7 +444,7 @@
   }
   .sl-row-active {
     border-color: rgba(74,222,128,0.40);
-    background: rgba(74,222,128,0.06);
+    background: var(--algo-green-bg-soft);
   }
   .sl-col-mode { overflow: hidden; }
   .sl-col-owner, .sl-col-started, .sl-col-ended {
@@ -477,7 +475,7 @@
     height: 0.4rem;
     border-radius: 50%;
     background: var(--c-long);
-    box-shadow: 0 0 0 2px rgba(74,222,128,0.18);
+    box-shadow: 0 0 0 2px var(--algo-green-18);
     animation: sl-pulse 1.6s ease-in-out infinite;
   }
   @keyframes sl-pulse {
@@ -489,25 +487,25 @@
     font-size: var(--fs-xs);
     padding: 0.12rem 0.45rem;
     border-radius: 3px;
-    background: rgba(126,151,184,0.08);
-    border: 1px dashed rgba(180,200,230,0.25);
-    color: rgba(180,200,230,0.45);
+    background: var(--algo-muted-bg-soft);
+    border: 1px dashed color-mix(in srgb, var(--text-med) 25%, transparent);
+    color: color-mix(in srgb, var(--text-med) 45%, transparent);
     cursor: not-allowed;
   }
   /* Sprint 22b — enabled state (a replayable row): solid border, brighter
      text, pointer cursor. The `:disabled` rule above stays the fallback
      for a non-replayable row (paper/shadow, running, or no start_params). */
   .sl-replay-btn:not(:disabled) {
-    background: rgba(126,151,184,0.14);
-    border: 1px solid rgba(180,200,230,0.35);
+    background: var(--algo-muted-bg);
+    border: 1px solid color-mix(in srgb, var(--text-med) 35%, transparent);
     color: color-mix(in srgb, var(--algo-slate) 85%, transparent);
     cursor: pointer;
   }
-  .sl-replay-btn:not(:disabled):hover { background: rgba(255,255,255,0.08); }
+  .sl-replay-btn:not(:disabled):hover { background: var(--white-08); }
 
   .sl-reason {
     font-size: var(--fs-xs);
-    color: rgba(180,200,230,0.5);
+    color: color-mix(in srgb, var(--text-med) 50%, transparent);
     font-style: italic;
     padding: 0 0.6rem 0.2rem 0.6rem;
     margin-top: -0.15rem;
@@ -519,7 +517,7 @@
     font-size: var(--fs-sm);
     color: var(--c-short);
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.40);
+    border: 1px solid var(--algo-red-40);
     border-radius: 3px;
     padding: 0.3rem 0.5rem;
     margin-top: -0.1rem;
@@ -549,7 +547,7 @@
   .sl-expand-btn {
     background: transparent;
     border: none;
-    color: rgba(180,200,230,0.55);
+    color: color-mix(in srgb, var(--text-med) 55%, transparent);
     cursor: pointer;
     padding: 0.1rem 0.2rem;
     line-height: 1;
@@ -563,7 +561,7 @@
   /* No summary recorded — a muted, non-interactive placeholder, never a
      clickable control that would open onto a broken/empty chart. */
   .sl-expand-none {
-    color: rgba(180,200,230,0.25);
+    color: color-mix(in srgb, var(--text-med) 25%, transparent);
     cursor: default;
   }
 
@@ -578,7 +576,7 @@
     padding: 0.5rem 0.6rem 0.65rem 0.6rem;
     margin-top: -0.15rem;
     background: rgba(255,255,255,0.025);
-    border: 1px solid rgba(180,200,230,0.12);
+    border: 1px solid color-mix(in srgb, var(--text-med) 12%, transparent);
     border-top: none;
     border-radius: 0 0 4px 4px;
   }
@@ -594,7 +592,7 @@
   }
   .sl-stat-label {
     font-size: var(--fs-xs);
-    color: rgba(180,200,230,0.55);
+    color: color-mix(in srgb, var(--text-med) 55%, transparent);
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
@@ -602,7 +600,7 @@
     font-size: var(--fs-sm);
     font-family: var(--font-numeric);
     font-variant-numeric: tabular-nums;
-    color: rgba(200,216,240,0.9);
+    color: color-mix(in srgb, var(--algo-slate) 90%, transparent);
   }
   .sl-stat-up   { color: var(--c-long); }
   .sl-stat-down { color: var(--c-short); }

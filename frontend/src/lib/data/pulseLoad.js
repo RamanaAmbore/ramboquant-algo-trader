@@ -15,6 +15,8 @@
 //   6. planAccountSeeding      — compute two-stage account seeding state (pure)
 
 import { resolveUnderlying, MCX_COMMODITIES } from './resolveUnderlying.js';
+import { anchorQuoteKey } from './anchorQuoteKey.js';
+import { listExchangesForSymbol } from './instruments.js';
 
 // ── 1. parseDerivSymbol ──────────────────────────────────────────────────────
 
@@ -39,13 +41,13 @@ const _MONTH_MAP = {
 export function parseDerivSymbol(sym) {
   const s = String(sym || '').toUpperCase();
   // Monthly opt:  PREFIX + YYMMM + STRIKE + CE|PE
-  let m = s.match(/^([A-Z]+)(\d{2})([A-Z]{3})\d+(CE|PE)$/);
+  let m = s.match(/^([A-Z&]+?)(\d{2})([A-Z]{3})\d+(CE|PE)$/);
   if (m) return { underlying: m[1], expiry: `20${m[2]}-${_MONTH_MAP[m[3]] || '01'}-01`, kind: m[4] };
   // Weekly opt: PREFIX + YY + MM + DD + STRIKE + CE|PE
-  m = s.match(/^([A-Z]+)(\d{2})(\d{1,2})(\d{1,2})\d+(CE|PE)$/);
+  m = s.match(/^([A-Z&]+?)(\d{2})(\d{1,2})(\d{1,2})\d+(CE|PE)$/);
   if (m) return { underlying: m[1], expiry: `20${m[2]}-${String(m[3]).padStart(2,'0')}-${String(m[4]).padStart(2,'0')}`, kind: m[5] };
   // Monthly fut:  PREFIX + YYMMM + FUT
-  m = s.match(/^([A-Z]+)(\d{2})([A-Z]{3})FUT$/);
+  m = s.match(/^([A-Z&]+?)(\d{2})([A-Z]{3})FUT$/);
   if (m) return { underlying: m[1], expiry: `20${m[2]}-${_MONTH_MAP[m[3]] || '01'}-01`, kind: 'FUT' };
   return null;
 }
@@ -178,7 +180,7 @@ export function collectUnderlyings({ pRows, hRows, activeLists, findNearestFut, 
       ? String(row.underlying_anchor_contract).toUpperCase()
       : '';
     if (info && realAnchor && realAnchor !== info.tradingsymbol) {
-      info = { ...info, tradingsymbol: realAnchor, quoteKey: `${info.exchange}:${realAnchor}` };
+      info = { ...info, tradingsymbol: realAnchor, quoteKey: anchorQuoteKey(realAnchor, listExchangesForSymbol(realAnchor), info.exchange) };
     }
     if (info && !underlyingInfos.has(info.underlying_group)) {
       underlyingInfos.set(info.underlying_group, { ...info, _major: triggerMajor });

@@ -26,7 +26,7 @@
     /* Single sky-300 palette across every controller-style icon
        (RefreshButton, FullscreenButton, DisclosureChevron, agent
        notify icons). Reads as one consistent affordance family. */
-    color: #7dd3fc;
+    color: var(--c-sky);
     font-size: var(--fs-xl);
     line-height: 1;
     flex-shrink: 0;
@@ -38,7 +38,7 @@
     opacity: 0.85;
   }
   .disclosure-chevron:hover {
-    color: #bae6fd;
+    color: var(--algo-sky-text);
     opacity: 1;
   }
 </style>

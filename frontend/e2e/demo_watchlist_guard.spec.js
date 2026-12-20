@@ -99,8 +99,8 @@ test.describe('MarketPulse watchlist guard — anonymous demo visitor', () => {
     await page.keyboard.press('/');
     await page.waitForTimeout(300);
 
-    // 5. UX — search-overlay must NOT appear
-    const overlay = page.locator('.search-overlay');
+    // 5. UX — the Manage-watchlists modal (.search-modal inside ModalShell) must NOT appear
+    const overlay = page.locator('.search-modal');
     await expect(overlay).toHaveCount(0);
   });
 
@@ -286,7 +286,8 @@ test.describe('MarketPulse watchlist guard — authenticated admin', () => {
     await page.waitForTimeout(400);
 
     // 5. UX — search-overlay must appear on click
-    const overlay = page.locator('.search-overlay').first();
+    // ModalShell now owns the overlay; the Manage-watchlists panel is .search-modal.
+    const overlay = page.locator('.search-modal').first();
     await expect(overlay).toBeVisible({ timeout: TIMEOUT });
 
     // Clean up
@@ -294,17 +295,28 @@ test.describe('MarketPulse watchlist guard — authenticated admin', () => {
   });
 
   test('at least one per-row × remove button exists in pinned/watchlist grids for admin', async ({ page }) => {
-    // The grid may be empty in some environments; guard against that.
-    // We only assert count > 0 when there are actual watchlist rows.
-    const rows = page.locator('.ag-row');
-    const rowCount = await rows.count();
-    if (rowCount === 0) {
-      test.skip(true, 'No ag-Grid rows rendered — watchlist may be empty in this environment');
-    }
+    // Deterministic fixture: the real dev "Pinned" list is GLOBAL, and the
+    // renderer deliberately hides × on global rows for non-designated users
+    // (the backend would 403) — so what this guard needs is a user-owned
+    // (non-global) list with one item. Mock the three watchlist reads the
+    // Pulse grid uses, instead of depending on whatever the account holds.
+    const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    const now = '2026-12-15T10:00:00+00:00';
+    await page.route(/\/api\/watchlist\/?$/, (route) => route.fulfill(json([
+      { id: 9001, name: 'E2E list', sort_order: 0, is_default: true, is_pinned: false, item_count: 1, created_at: now, updated_at: now, is_global: false },
+    ])));
+    await page.route(/\/api\/watchlist\/9001$/, (route) => route.fulfill(json({
+      id: 9001, name: 'E2E list', sort_order: 0, is_default: true, is_pinned: false, created_at: now, updated_at: now,
+      items: [{ id: 5001, watchlist_id: 9001, tradingsymbol: 'RELIANCE', exchange: 'NSE', sort_order: 0, added_at: now, alias: null }],
+    })));
+    await page.route(/\/api\/watchlist\/9001\/quotes$/, (route) => route.fulfill(json({
+      watchlist_id: 9001, refreshed_at: now,
+      items: [{ item_id: 5001, tradingsymbol: 'RELIANCE', quote_symbol: 'RELIANCE', exchange: 'NSE', ltp: 2950, bid: null, ask: null, open: 2900, high: 2960, low: 2890, close: 2930, change: 20, change_pct: 0.68, volume: 1000, stale: false }],
+    })));
+    await page.goto(PULSE_PATH, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
 
-    // 5. UX — at least one remove button expected when rows exist
-    const removeButtons = page.locator('.sym-remove');
-    const count = await removeButtons.count();
-    expect(count).toBeGreaterThan(0);
+    // 5. UX — the user-owned list's row carries a × remove button
+    await expect(page.locator('.sym-remove').first()).toBeAttached({ timeout: TIMEOUT });
+    expect(await page.locator('.sym-remove').count()).toBeGreaterThan(0);
   });
 });

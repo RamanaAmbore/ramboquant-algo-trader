@@ -71,6 +71,8 @@
  */
 
 import { startOfTodayIST } from '$lib/dateFormat.js';
+import exchangeRegistry from '$lib/generated/exchanges.json';
+import { exchangeRank } from '$lib/data/exchangeSegment.js';
 
 /**
  * Day-memoized session boundary (epoch-ms of 00:00 IST "today"). Cheap to
@@ -152,6 +154,35 @@ export const NUMERIC_FIELDS = new Set([
  * dedicated design pass, per the plan's own fallback guidance ("if it
  * needs its own design discussion, leave it").
  */
+// ── Cross-exchange write guard (2026-12-15) ────────────────────────────────
+// NCO shares tradingsymbols with MCX (GOLD27FEBFUT) but its quotes are dead.
+// symbolStore is keyed by bare tradingsymbol, so an NCO REST write could
+// stale-reclaim an MCX tick and the two exchanges flipped the price back and
+// forth. Rule: an incoming write whose `exchange` is LOWER priority (registry
+// order) than the stored entry's exchange, WITHIN THE SAME SEGMENT CLASS, is
+// dropped ENTIRELY by computeSymbolMerge (no field, no stamp changes).
+// Segment classes (backend/shared/exchanges.py): commodity {MCX,NCO},
+// {NFO,BFO}, {CDS,BCD}. Writes across classes (e.g. NSE vs MCX, which collide
+// on virtual-root names like SILVER/GOLD) and NSE/BSE cash dual-listings are
+// never demoted — they behave exactly as before the guard existed.
+// Classes come from the generated registry (`demotion_classes`), never a
+// hand-kept list. Unknown exchanges are in no class, so they are never demoted.
+const _GUARD_CLASSES = exchangeRegistry.demotion_classes.map((c) => new Set(c));
+
+/**
+ * @param {string | null | undefined} incoming
+ * @param {string | null | undefined} stored
+ * @returns {boolean} true when `incoming` is a lower-priority different exchange of the same segment class as `stored`
+ */
+export function isDemotedExchangeWrite(incoming, stored) {
+  if (!incoming || !stored) return false;
+  const a = String(incoming).toUpperCase();
+  const b = String(stored).toUpperCase();
+  if (a === b) return false;
+  if (!_GUARD_CLASSES.some((c) => c.has(a) && c.has(b))) return false; // cross-class / NSE-BSE: never block
+  return exchangeRank(a) > exchangeRank(b);
+}
+
 export const META_FIELDS = new Set(['exchange']);
 
 /**
@@ -166,6 +197,43 @@ export const META_FIELDS = new Set(['exchange']);
  * pins both literals to the same value so they can't silently drift apart.
  */
 export const STALE_THRESHOLD_MS = 75_000;
+
+/**
+ * Defect 4 (Fix B, 2026-12-14 live incident) — `touched_at` is
+ * `max(ltp_ts, snapshot_ts)`, so a symbol whose OTHER fields (close,
+ * volume, OI, bid, ask, open, high, low, exchange) keep legitimately
+ * changing while its `ltp` itself arrives null/0/non-finite (so the
+ * price-zero guard rejects writing it every time, never touching the
+ * `ltp` key at all) kept looking "fresh" — `touched_at` kept advancing
+ * off the OTHER fields, with nothing bounding how long the STALE `ltp`
+ * specifically could survive riding on that unrelated churn.
+ *
+ * `ltp_written_at` (new per-entry field) is stamped on every ACCEPTED
+ * `ltp` observation — including a value-identical one (an illiquid
+ * contract re-confirming the same last_price on every poll is still a
+ * genuine, current observation; only stamping on VALUE CHANGE would
+ * itself wrongly make that legitimate case look "unwritten" and get
+ * blanked by this very threshold). `computeSymbolMerge` blanks a stored
+ * `ltp` whose own `ltp_written_at` has aged past this threshold,
+ * independent of whether other fields on the same entry are still
+ * actively refreshing `touched_at`.
+ *
+ * Deliberately the SAME 7-day value as symbolStore.svelte.js's own
+ * `_PRUNE_AGE_MS` whole-entry prune age (pinned equal by a source-grep
+ * test, same convention as the STALE_THRESHOLD_MS/TICK_STALE_MS pin
+ * above) rather than a short, session-boundary-aware window:
+ *   - Consistency: one mental model for "how old can symbolStore data
+ *     get before it's worthless" across the whole module, instead of two
+ *     independently-tuned thresholds for the same kind of judgment call.
+ *   - A short (same-session) window risks a false-positive blank for a
+ *     genuinely illiquid contract whose real LAST TRADE simply hasn't
+ *     been overtaken by a newer one for several hours mid-session — that
+ *     stale-but-real last price is still meaningful intraday data, not
+ *     the "survives FOREVER" defect this constant exists to bound.
+ *   - 7 days still fully closes the "indefinitely" defect: the value is
+ *     now provably bounded, just not aggressively so.
+ */
+export const LTP_FIELD_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * True when a stored timestamp is old enough (relative to `now`) that a
@@ -187,14 +255,10 @@ export function isTimestampStale(storedTs, now, staleMs = STALE_THRESHOLD_MS) {
 
 /**
  * Priority tiers for `close` writes, highest wins. An unspecified source
- * (no tag passed — true of every current real publisher call site; the
- * five publishers in marketDataStores.svelte.js don't pass `closeSource`
- * yet) resolves to the LOWEST tier, but since every one of today's real
- * writers is equally untagged, they compare EQUAL to each other — so the
- * pre-existing last-write-wins-by-recency behavior is preserved exactly
- * until a future pass tags the real call sites. A tagged write (position/
- * holding highest, pulse/watch middle, mover lowest-but-still-tagged)
- * only changes behavior once something actually passes a tag.
+ * (no tag passed) resolves to the LOWEST tier. All five publishers in
+ * marketDataStores.svelte.js now pass `closeSource` (position/holding 3,
+ * pulse/watch 2, mover 1); an untagged write only arises from a caller
+ * outside those publishers and compares lowest.
  */
 export const CLOSE_SOURCE_PRIORITY = Object.freeze({
   position: 3,
@@ -276,6 +340,10 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
   /** @type {Record<string, any>} */
   const next = prev ? { ...prev } : { ltp_ts: 0, snapshot_ts: 0, touched_at: 0 };
   let changed = false;
+  // Cross-exchange guard: a demoted write is dropped whole — no field, no stamp.
+  if (prev && isDemotedExchangeWrite(fields?.exchange, prev.exchange)) {
+    return { next, changed: false };
+  }
 
   for (const [k, raw] of Object.entries(fields || {})) {
     if (raw == null) continue;
@@ -309,11 +377,36 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
       continue; // Defect 2 fix: lower-priority source, stored close still fresh — reject
     }
 
-    if (next[k] === v) continue;  // no-op
+    if (isLtp) {
+      // Defect 4 fix (Fix B, 2026-12-14): stamp `ltp_written_at` on EVERY
+      // accepted observation that passes the price-zero guard — even a
+      // value-identical one — not only a value CHANGE. See
+      // LTP_FIELD_STALE_MS's docstring for why: an illiquid contract
+      // re-confirming the same last_price on every poll must not look
+      // "unwritten" to the staleness gate below.
+      if (!(v > 0)) continue; // price-zero guard
+      const valueChanged = next.ltp !== v;
+      const stampAge = now - (Number(next.ltp_written_at) || 0);
+      if (!valueChanged && !(stampAge > STALE_THRESHOLD_MS)) {
+        // True no-op: identical value, and the stamp is still fresh
+        // enough that re-stamping it now wouldn't change any staleness
+        // decision. Skipping `changed` here avoids re-triggering a
+        // SvelteMap write + persist-schedule on every poll cycle for an
+        // unchanging price — the same saturation class the BH6 fix
+        // already closed once for a different cause.
+        continue;
+      }
+      next.ltp = v;
+      next.ltp_written_at = now;
+      changed = true;
+      continue; // ltp fully handled — skip the generic numeric tail below
+    }
+
+    if (next[k] === v) continue;  // no-op (non-ltp numeric fields)
 
     // Price-zero guard (unchanged from the pre-extraction implementation —
     // see symbolStore.svelte.js's own historical comment on this rule).
-    if ((k === 'ltp' || k === 'close') && !(v > 0)) continue;
+    if (k === 'close' && !(v > 0)) continue;
 
     next[k] = v;
     if (k === 'close') {
@@ -337,6 +430,26 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
     next.snapshot_ts = Math.max(next.snapshot_ts, snapshot_ts);
   }
   next.touched_at = Math.max(next.ltp_ts, next.snapshot_ts);
+
+  // Defect 4 fix (Fix B, 2026-12-14): this call already wrote SOMETHING
+  // (`changed` is true, from the field loop above) — proving the symbol
+  // is genuinely still being tracked/refreshed. If the STORED `ltp` has
+  // its own `ltp_written_at` older than LTP_FIELD_STALE_MS, blank it —
+  // it has been carried forward, unconfirmed, for far too long while
+  // other fields kept this entry looking "fresh" via `touched_at`. An
+  // entry that receives NO writes at all (a genuinely closed/frozen
+  // symbol) never reaches this function, so this never touches the
+  // ordinary overnight/weekend freeze the whole-entry 7-day prune
+  // already protects. An `ltp_written_at` of 0/absent (unknown age —
+  // e.g. a pre-Fix-B cached entry) is never treated as stale here.
+  if (next.ltp != null) {
+    const writtenAt = Number(next.ltp_written_at) || 0;
+    if (writtenAt > 0 && (now - writtenAt) > LTP_FIELD_STALE_MS) {
+      delete next.ltp;
+      next.ltp_ts = 0;
+      delete next.ltp_written_at;
+    }
+  }
 
   // Defect 3 fix: the exposed day_change/day_change_pct are ALWAYS
   // recomputed from whichever ltp/close pair this write just settled on —

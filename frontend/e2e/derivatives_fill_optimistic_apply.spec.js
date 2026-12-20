@@ -118,6 +118,12 @@ async function _mockCommonEndpoints(page, state) {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
 
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
+
   await page.route('**/api/options/strategy-analytics**', (route) => {
     const body = route.request().postDataJSON();
     const qty = Number(body?.legs?.[0]?.qty ?? 0);

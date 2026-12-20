@@ -18,6 +18,7 @@ logger = get_logger(__name__)
 
 
 from backend.brokers.conn_event_shim import _emit_conn_event
+from backend.brokers.lkg_keys import _lkg_key, _lkg_lookup
 
 
 def _broker_id_safe(account: str) -> str:
@@ -41,7 +42,7 @@ def _broker_id_safe(account: str) -> str:
 # this cache allows the route to return a recent real value instead of
 # propagating a zero to the frontend.
 #
-# Shape: {symbol: (unix_ts, ltp)}
+# Shape: {"EXCH:SYMBOL": (unix_ts, ltp)} (bare symbol only when no exchange is known)
 # Thread-safe via _LAST_GOOD_LTP_LOCK.
 # TTL: entries older than 1 hour are treated as absent so overnight stale
 # values don't bleed into the next session.  Process restart clears the
@@ -51,7 +52,34 @@ _LAST_GOOD_LTP_LOCK = threading.Lock()
 _LAST_GOOD_LTP_TTL_S: float = 3600.0  # 1 hour
 
 
-def record_good_ltp(symbol: str, ltp: float) -> None:
+
+def is_dead_quote(
+    ltp, close, volume, bid, ask,
+) -> bool:
+    """True for a quote that carries no market evidence: ltp equals the
+    previous close, nothing has traded today and there is no bid or ask.
+
+    The conjunction is deliberately narrow. Genuinely illiquid live
+    options routinely show volume 0 (and often one-sided depth), but they
+    either have a bid/ask or an ltp that moved off close. Only the
+    all-absent combination (the NCO shadow-contract shape: ltp==close,
+    volume 0, empty depth) is treated as dead. Callers: the live /api/quote
+    batch path applies it only while the segment is open (a closed segment
+    keeps today's behaviour), while quote.py's LKG warm path applies it
+    regardless of open state so a dead quote is never persisted as LKG.
+    """
+    try:
+        l = float(ltp or 0)
+        c = float(close or 0)
+        v = float(volume or 0)
+    except (TypeError, ValueError):
+        return False
+    if not (l > 0 and c > 0 and abs(l - c) < 1e-9 and v == 0):
+        return False
+    return not (bid or 0) and not (ask or 0)
+
+
+def record_good_ltp(symbol: str, ltp: float, exchange: "str | None" = None) -> None:
     """Record `ltp` as the last-known-good price for `symbol`.
 
     Only writes when ltp > 0.  Thread-safe."""
@@ -59,10 +87,12 @@ def record_good_ltp(symbol: str, ltp: float) -> None:
         return
     now = _time.time()
     with _LAST_GOOD_LTP_LOCK:
-        _LAST_GOOD_LTP[symbol] = (now, float(ltp))
+        _LAST_GOOD_LTP[_lkg_key(symbol, exchange)] = (now, float(ltp))
 
 
-def get_last_good_ltp(symbol: str, max_age_s: float = _LAST_GOOD_LTP_TTL_S) -> float | None:
+def get_last_good_ltp(
+    symbol: str, max_age_s: float = _LAST_GOOD_LTP_TTL_S, exchange: "str | None" = None
+) -> float | None:
     """Return the cached last-known-good LTP for `symbol` if it was
     recorded within the last `max_age_s` seconds, else None.
 
@@ -71,7 +101,7 @@ def get_last_good_ltp(symbol: str, max_age_s: float = _LAST_GOOD_LTP_TTL_S) -> f
         return None
     now = _time.time()
     with _LAST_GOOD_LTP_LOCK:
-        entry = _LAST_GOOD_LTP.get(symbol)
+        entry = _lkg_lookup(_LAST_GOOD_LTP, symbol, exchange)
     if entry is None:
         return None
     ts, ltp = entry
@@ -81,7 +111,7 @@ def get_last_good_ltp(symbol: str, max_age_s: float = _LAST_GOOD_LTP_TTL_S) -> f
 
 
 def get_last_good_ltp_with_ts(
-    symbol: str, max_age_s: float = _LAST_GOOD_LTP_TTL_S
+    symbol: str, max_age_s: float = _LAST_GOOD_LTP_TTL_S, exchange: "str | None" = None
 ) -> "tuple[float, float] | None":
     """Like `get_last_good_ltp`, but also returns the real unix timestamp
     the value was captured at (`record_good_ltp`'s own `now`), so callers
@@ -96,7 +126,7 @@ def get_last_good_ltp_with_ts(
         return None
     now = _time.time()
     with _LAST_GOOD_LTP_LOCK:
-        entry = _LAST_GOOD_LTP.get(symbol)
+        entry = _lkg_lookup(_LAST_GOOD_LTP, symbol, exchange)
     if entry is None:
         return None
     ts, ltp = entry
@@ -114,7 +144,7 @@ def get_last_good_ltp_with_ts(
 # can serve real values during closed hours instead of dropping every
 # non-LTP field to null.
 #
-# Shape: {symbol: (unix_ts, {open, close, volume, oi, change, change_pct, bid, ask})}
+# Shape: {"EXCH:SYMBOL": (unix_ts, {open, close, volume, oi, change, change_pct, bid, ask})}
 # Populated by batch_quote's live path (successful broker.quote() response).
 # Read by batch_quote's closed-hours path (skip broker call).
 # TTL: 24h — same window used by the closed-hours LTP fallback so both
@@ -126,7 +156,7 @@ _LAST_GOOD_QUOTE_LOCK = threading.Lock()
 _LAST_GOOD_QUOTE_TTL_S: float = 86400.0  # 24 hours
 
 
-def record_good_quote(symbol: str, fields: dict) -> None:
+def record_good_quote(symbol: str, fields: dict, exchange: "str | None" = None) -> None:
     """Record `fields` as the last-known-good non-LTP snapshot for `symbol`.
 
     Only writes when at least one meaningful field (open, close, volume, oi)
@@ -148,10 +178,12 @@ def record_good_quote(symbol: str, fields: dict) -> None:
         for k in ("open", "close", "volume", "oi", "change", "change_pct", "bid", "ask")
     }
     with _LAST_GOOD_QUOTE_LOCK:
-        _LAST_GOOD_QUOTE[symbol] = (now, _clean)
+        _LAST_GOOD_QUOTE[_lkg_key(symbol, exchange)] = (now, _clean)
 
 
-def get_last_good_quote(symbol: str, max_age_s: float = _LAST_GOOD_QUOTE_TTL_S) -> dict | None:
+def get_last_good_quote(
+    symbol: str, max_age_s: float = _LAST_GOOD_QUOTE_TTL_S, exchange: "str | None" = None
+) -> dict | None:
     """Return the cached last-known-good non-LTP snapshot for `symbol` if it
     was recorded within `max_age_s`, else None.
 
@@ -160,7 +192,7 @@ def get_last_good_quote(symbol: str, max_age_s: float = _LAST_GOOD_QUOTE_TTL_S) 
         return None
     now = _time.time()
     with _LAST_GOOD_QUOTE_LOCK:
-        entry = _LAST_GOOD_QUOTE.get(symbol)
+        entry = _lkg_lookup(_LAST_GOOD_QUOTE, symbol, exchange)
     if entry is None:
         return None
     ts, payload = entry
@@ -170,7 +202,7 @@ def get_last_good_quote(symbol: str, max_age_s: float = _LAST_GOOD_QUOTE_TTL_S) 
 
 
 def get_last_good_quote_with_ts(
-    symbol: str, max_age_s: float = _LAST_GOOD_QUOTE_TTL_S
+    symbol: str, max_age_s: float = _LAST_GOOD_QUOTE_TTL_S, exchange: "str | None" = None
 ) -> "tuple[dict, float] | None":
     """Like `get_last_good_quote`, but also returns the real unix timestamp
     the snapshot was captured at, for the same reason as
@@ -183,7 +215,7 @@ def get_last_good_quote_with_ts(
         return None
     now = _time.time()
     with _LAST_GOOD_QUOTE_LOCK:
-        entry = _LAST_GOOD_QUOTE.get(symbol)
+        entry = _lkg_lookup(_LAST_GOOD_QUOTE, symbol, exchange)
     if entry is None:
         return None
     ts, payload = entry
@@ -286,7 +318,11 @@ _BREAKER_LOCK = threading.Lock()
 # Separate lock for CB-state file I/O — never held at the same time as
 # _BREAKER_LOCK to avoid lock-order deadlocks.
 _CB_PERSIST_LOCK = threading.Lock()
-_CB_STATE_PATH = "/tmp/ramboq_cb_state.json"
+# Directory for cross-process state files (circuit breaker, login cool-offs, locks).
+# Production leaves it at /tmp; the test suite points it at a per-session temp dir
+# so test runs never read or pollute the real files.
+_STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR", "/tmp")
+_CB_STATE_PATH = os.path.join(_STATE_DIR, "ramboq_cb_state.json")
 
 # Circuit-breaker thresholds.
 _CB_FAIL_THRESHOLD: int = 3          # consecutive fails to open the breaker
@@ -367,7 +403,7 @@ _dhan_next_poll: dict[str, float] = {}  # account → next allowed poll epoch
 # see _is_dhan_interval_due() which reads without acquiring this lock.
 _dhan_next_poll_lock = threading.Lock()
 
-_COOLOFF_PATH = "/tmp/ramboq_dhan_cooloff.json"
+_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_dhan_cooloff.json")
 
 # Load persisted cooloff entries that haven't expired yet (survives restarts).
 try:
@@ -2931,18 +2967,35 @@ def _bmd_fetch_quotes(unique_keys: list[str]) -> dict:
             for _k in unique_keys:
                 # key shape is "EXCHANGE:SYMBOL" — strip exchange prefix.
                 _sym_fb = _k.split(":", 1)[-1] if ":" in _k else _k
+                _ex_fb = _k.split(":", 1)[0] if ":" in _k else None
                 _ltp_fb = _ticker_fb.get_ltp_by_sym(_sym_fb)
                 if _ltp_fb and _ltp_fb > 0:
                     # Synthesise a minimal quote-like entry so the
                     # extraction loop below can populate _ltp_lookup.
                     _q[_k] = {"last_price": _ltp_fb}
-                    record_good_ltp(_sym_fb, _ltp_fb)
+                    record_good_ltp(_sym_fb, _ltp_fb, exchange=_ex_fb)
         except Exception as _te:
             logger.debug(f"PriceBroker backfill: ticker fallback also failed: {_te}")
             # Both PriceBroker and KiteTicker are unavailable.
             # last-good-ltp fallback happens below in the patch loop.
             pass
         return _q
+
+
+def _is_dead_raw_quote(q: dict) -> bool:
+    """Dead-quote test on a raw broker quote dict (see `is_dead_quote`)."""
+    try:
+        depth = q.get('depth') or {}
+        def _top(side):
+            rows = depth.get(side) or []
+            return (rows[0].get('price') if rows and isinstance(rows[0], dict) else 0) or 0
+        ohlc = q.get('ohlc') if isinstance(q.get('ohlc'), dict) else {}
+        return is_dead_quote(
+            q.get('last_price'), ohlc.get('close'), q.get('volume'),
+            _top('buy'), _top('sell'),
+        )
+    except Exception:
+        return False
 
 
 def _bmd_extract_lookups(quote_resp: dict) -> tuple[dict[str, float], dict[str, float]]:
@@ -2968,16 +3021,20 @@ def _bmd_extract_lookups(quote_resp: dict) -> tuple[dict[str, float], dict[str, 
             _close_lookup[_k] = _f_cls
 
         _ltp_val = _v.get('last_price')
+        _dead = _is_dead_raw_quote(_v)
         try:
             _f_ltp = float(_ltp_val) if _ltp_val is not None else 0.0
         except (TypeError, ValueError):
             _f_ltp = 0.0
         if _f_ltp > 0:
             _ltp_lookup[_k] = _f_ltp
-            # Record for last-known-good cache; strip exchange prefix for
-            # the canonical symbol-only key used by get_last_good_ltp().
+            # Record for last-known-good cache. The key is EXCH:SYM
+            # (see _lkg_key); the exchange is split out of the quote key
+            # and passed explicitly so NCO and MCX never share an entry.
             _sym_only = _k.split(":", 1)[-1] if ":" in _k else _k
-            record_good_ltp(_sym_only, _f_ltp)
+            _ex_only = _k.split(":", 1)[0] if ":" in _k else None
+            if not _dead:
+                record_good_ltp(_sym_only, _f_ltp, exchange=_ex_only)
     return _close_lookup, _ltp_lookup
 
 
@@ -3021,7 +3078,8 @@ def _bmd_patch_one_row(
             # successful fetch).  Mark the row as stale so
             # callers can surface a staleness indicator.
             sym_only = k.split(":", 1)[-1] if ":" in k else k
-            cached_ltp = get_last_good_ltp(sym_only)
+            ex_only = k.split(":", 1)[0] if ":" in k else None
+            cached_ltp = get_last_good_ltp(sym_only, exchange=ex_only)
             if cached_ltp is not None:
                 df.at[idx, 'last_price'] = cached_ltp
                 from_stale = True

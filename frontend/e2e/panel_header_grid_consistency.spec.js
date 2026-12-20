@@ -485,13 +485,13 @@ test.describe('Part E: CLI dropdown layout-shift fix (description overlays, not 
     // in ConsoleTab.svelte) doesn't reliably render, and `compiled`/the
     // preview area are similarly unsettled — confirmed by direct probe
     // (neither element existed in the DOM after typing "G", on EITHER
-    // desktop or mobile). "GIVEN " is a complete, agent-only clause-head
-    // keyword — it classifies unambiguously as an agent statement and is
+    // desktop or mobile). "WHEN " (GIVEN was removed from the grammar 2026-10-23) is a complete,
+    // agent-only clause-head keyword — it classifies unambiguously as an agent statement and is
     // deliberately incomplete (no binding yet), so it reliably produces
     // both a compile error (for the position-stability measurement below)
     // and a dropdown candidate ("debug", GIVEN's own item-head suggestion)
     // to hover.
-    await textarea.fill('GIVEN ');
+    await textarea.fill('WHEN ');
 
     // Poll for the dropdown rather than a fixed sleep — a blind
     // `waitForTimeout` raced against the suggestion computation under
@@ -505,7 +505,7 @@ test.describe('Part E: CLI dropdown layout-shift fix (description overlays, not 
     const count = await suggestions.count();
 
     if (count === 0) {
-      throw new Error('CLI dropdown suggestions should be visible after typing "GIVEN " with loaded catalog');
+      throw new Error('CLI dropdown suggestions should be visible after typing "WHEN " with loaded catalog');
     }
 
     // Measure position of content below BEFORE hover — poll for it

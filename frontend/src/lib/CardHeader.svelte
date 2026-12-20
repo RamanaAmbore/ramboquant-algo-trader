@@ -187,7 +187,7 @@
     font-family: var(--ch-title-font-family, inherit);
     font-size: var(--ch-title-size, var(--fs-sm, 0.6rem));
     font-weight: var(--ch-title-weight, 700);
-    color: var(--ch-title-color, var(--algo-slate, #ffffff));
+    color: var(--ch-title-color, var(--algo-slate, var(--c-white)));
     letter-spacing: var(--ch-title-letter-spacing, 0.04em);
     text-transform: var(--ch-title-transform, uppercase);
     white-space: nowrap;
@@ -217,7 +217,7 @@
   }
   .ch-ts {
     font-size: var(--ch-ts-size, var(--fs-md, 0.65rem));
-    color: var(--ch-ts-color, var(--c-muted, #7e97b8));
+    color: var(--ch-ts-color, var(--c-muted, var(--algo-muted)));
     white-space: nowrap;
   }
   .ch-sep {
@@ -282,7 +282,7 @@
     opacity: 1;
   }
   .ch-spin {
-    color: var(--c-action, #fbbf24);
+    color: var(--c-action, var(--algo-amber));
     flex-shrink: 0;
   }
   /* Animation lives on the .on state only — a CardHeader sitting at

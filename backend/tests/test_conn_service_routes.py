@@ -636,7 +636,7 @@ def test_pick_kite_account_returns_first_live_account():
 
         mock_list.return_value = ["ZG0790", "ZG0791"]
 
-        def resolve_side_effect(acct):
+        def resolve_side_effect(acct, **_kw):
             if acct == "ZG0790":
                 return None, None
             else:
@@ -1773,8 +1773,8 @@ async def test_ticker_watchdog_started_records_once_per_day_across_ticks():
     fixed_now = datetime(2026, 10, 24, 10, 0, 0)
 
     with patch('backend.brokers.kite_ticker.get_ticker', return_value=ticker), \
-         patch('backend.shared.helpers.date_time_utils.is_any_segment_open',
-               return_value=False), \
+         patch('backend.brokers.service.calendar_gate.any_segment_open_now',
+               new_callable=AsyncMock, return_value=False), \
          patch('backend.shared.helpers.date_time_utils.timestamp_indian',
                return_value=fixed_now), \
          patch('backend.brokers.service.calendar_gate._conn_calendar_verdict_detail',
@@ -1829,8 +1829,8 @@ async def test_ticker_watchdog_started_records_new_row_when_date_advances():
         raise asyncio.CancelledError()  # stop after exactly 2 ticks
 
     with patch('backend.brokers.kite_ticker.get_ticker', return_value=ticker), \
-         patch('backend.shared.helpers.date_time_utils.is_any_segment_open',
-               return_value=False), \
+         patch('backend.brokers.service.calendar_gate.any_segment_open_now',
+               new_callable=AsyncMock, return_value=False), \
          patch('backend.shared.helpers.date_time_utils.timestamp_indian',
                side_effect=_fake_timestamp_indian), \
          patch('backend.brokers.service.calendar_gate._conn_calendar_verdict_detail',
@@ -1862,8 +1862,8 @@ async def test_ticker_watchdog_started_persist_failure_does_not_block_health_che
     fixed_now = datetime(2026, 10, 24, 10, 0, 0)
 
     with patch('backend.brokers.kite_ticker.get_ticker', return_value=ticker), \
-         patch('backend.shared.helpers.date_time_utils.is_any_segment_open',
-               return_value=False) as mock_segment_open, \
+         patch('backend.brokers.service.calendar_gate.any_segment_open_now',
+               new_callable=AsyncMock, return_value=False) as mock_segment_open, \
          patch('backend.shared.helpers.date_time_utils.timestamp_indian',
                return_value=fixed_now), \
          patch('backend.brokers.service.calendar_gate._conn_calendar_verdict_detail',
@@ -1907,8 +1907,8 @@ async def test_ticker_watchdog_boot_then_connected_records_exactly_one_row():
     fixed_now = datetime(2026, 10, 24, 10, 0, 0)
 
     with patch('backend.brokers.kite_ticker.get_ticker', return_value=ticker), \
-         patch('backend.shared.helpers.date_time_utils.is_any_segment_open',
-               return_value=False), \
+         patch('backend.brokers.service.calendar_gate.any_segment_open_now',
+               new_callable=AsyncMock, return_value=False), \
          patch('backend.shared.helpers.date_time_utils.timestamp_indian',
                return_value=fixed_now), \
          patch('backend.brokers.service.calendar_gate._conn_calendar_verdict_detail',

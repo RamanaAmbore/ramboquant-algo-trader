@@ -16,7 +16,17 @@ const __dir = dirname(fileURLToPath(import.meta.url));
 const SRC = readFileSync(join(__dir, '../src/lib/LogPanel.svelte'), 'utf8');
 
 test('order log message text does not override the row level colour', () => {
-  const rule = SRC.match(/\.lp-order-scroll \.log-row-msg \{([\s\S]*?)\}/);
-  expect(rule, '.log-row-msg rule present').not.toBeNull();
-  expect(rule[1]).not.toMatch(/\bcolor\s*:/);
+  // The per-level colour lives on the row (.lp-order-scroll .log-row-<level>).
+  // Any rule that targets the message span under the Order tab and sets its
+  // own colour would override that level colour, so none may exist.
+  const CSS = SRC.replace(/<script[\s\S]*?<\/script>/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const msgRules = [...CSS.matchAll(/([^{};`]*log-row-msg[^{};`]*)\{([^}]*)\}/g)]
+    .filter((m) => /\.lp-order-scroll\b/.test(m[1]));
+  for (const [, selector, body] of msgRules) {
+    expect(body, `rule "${selector.trim()}" must not set colour`).not.toMatch(/(^|[;\s])color\s*:/);
+  }
+  // Level colour rules must still exist on the row, so the level stays visible.
+  for (const level of ['ok', 'info', 'warn', 'error', 'debug']) {
+    expect(SRC).toMatch(new RegExp(`\\.lp-order-scroll \\.log-row-${level}\\s*\\{\\s*color\\s*:`));
+  }
 });

@@ -33,11 +33,35 @@ BASE_SECRETS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _isolate_urgent_repeat_count_setting():
+    """Module-wide isolation for `alerts.urgent_repeat_count` in
+    `settings._CACHE` (shared across the whole pytest process). This
+    file's "default" assertions (no explicit `urgent_repeat_count=`
+    kwarg passed) rely on the setting never having been explicitly
+    written — this fixture guarantees that regardless of test order or
+    what another test file (e.g. test_alert_utils.py's dedicated setting
+    tests) leaves behind."""
+    from backend.shared.helpers import settings
+    key = "alerts.urgent_repeat_count"
+    had_key = key in settings._CACHE
+    prior = settings._CACHE.get(key)
+    settings._CACHE.pop(key, None)
+    yield
+    settings._CACHE.pop(key, None)
+    if had_key:
+        settings._CACHE[key] = prior
+
+
 class TestNtfyPriority:
     """Priority assignment based on ET time."""
 
     def test_ntfy_urgent_late_night(self):
-        """ET hour=23 → priority='urgent' (after night_start=22) → 3 sends."""
+        """ET hour=23 → priority='urgent' (after night_start=22) → 1 send
+        (2026-12 fix: the default `urgent_repeat_count` dropped from the
+        old hardcoded 3 to 1, resolved live from the `alerts.
+        urgent_repeat_count` DB setting — see TestNtfyUrgentRepeatCountParameter
+        below for the setting-driven behavior itself)."""
         # Mock datetime.now to return ET 23:30
         dt = datetime(2026, 7, 14, 23, 30, 0, tzinfo=ZoneInfo("America/New_York"))
 
@@ -51,15 +75,16 @@ class TestNtfyPriority:
             from backend.shared.helpers.alert_utils import send_ntfy_alert
             send_ntfy_alert("Test Alert", "Late night message")
 
-            assert mock_urlopen.call_count == 3, \
-                f"Expected 3 calls for urgent priority, got {mock_urlopen.call_count}"
+            assert mock_urlopen.call_count == 1, \
+                f"Expected 1 call for urgent priority (new default), got {mock_urlopen.call_count}"
             call_args = mock_urlopen.call_args
             req = call_args[0][0] if call_args[0] else None
             assert req is not None and req.headers.get("Priority") == "urgent", \
                 f"Expected priority='urgent' at hour=23, got {req.headers.get('Priority') if req else 'None'}"
 
     def test_ntfy_urgent_past_midnight(self):
-        """ET hour=3 → priority='urgent' (before night_end=7) → 3 sends."""
+        """ET hour=3 → priority='urgent' (before night_end=7) → 1 send
+        (2026-12 fix: new default of 1, down from the old hardcoded 3)."""
         dt = datetime(2026, 7, 15, 3, 15, 0, tzinfo=ZoneInfo("America/New_York"))
 
         with patch("backend.shared.helpers.alert_utils.secrets", BASE_SECRETS), \
@@ -72,8 +97,8 @@ class TestNtfyPriority:
             from backend.shared.helpers.alert_utils import send_ntfy_alert
             send_ntfy_alert("Midnight Alert", "Early morning message")
 
-            assert mock_urlopen.call_count == 3, \
-                f"Expected 3 calls for urgent priority, got {mock_urlopen.call_count}"
+            assert mock_urlopen.call_count == 1, \
+                f"Expected 1 call for urgent priority (new default), got {mock_urlopen.call_count}"
             call_args = mock_urlopen.call_args
             req = call_args[0][0] if call_args[0] else None
             assert req is not None and req.headers.get("Priority") == "urgent", \
@@ -100,7 +125,8 @@ class TestNtfyPriority:
                 f"Expected priority='high' at hour=14, got {req.headers.get('Priority') if req else 'None'}"
 
     def test_ntfy_night_start_boundary(self):
-        """ET hour=22 exactly (night_start) → priority='urgent' → 3 sends."""
+        """ET hour=22 exactly (night_start) → priority='urgent' → 1 send
+        (2026-12 fix: new default of 1, down from the old hardcoded 3)."""
         dt = datetime(2026, 7, 14, 22, 0, 0, tzinfo=ZoneInfo("America/New_York"))
 
         with patch("backend.shared.helpers.alert_utils.secrets", BASE_SECRETS), \
@@ -113,8 +139,8 @@ class TestNtfyPriority:
             from backend.shared.helpers.alert_utils import send_ntfy_alert
             send_ntfy_alert("Boundary Alert", "At night_start")
 
-            assert mock_urlopen.call_count == 3, \
-                f"Expected 3 calls for urgent priority, got {mock_urlopen.call_count}"
+            assert mock_urlopen.call_count == 1, \
+                f"Expected 1 call for urgent priority (new default), got {mock_urlopen.call_count}"
             call_args = mock_urlopen.call_args
             req = call_args[0][0] if call_args[0] else None
             assert req is not None and req.headers.get("Priority") == "urgent", \
@@ -422,11 +448,20 @@ class TestNtfyWrappingMidnight:
 
 
 class TestNtfyUrgentRepeatCountParameter:
-    """`urgent_repeat_count` is a new, purely additive kwarg (default=3) exposing
-    the previously-hardcoded `send_count = 3 if priority == "urgent" else 1`
-    literal as a tunable parameter. These tests prove:
-      (a) the default (no explicit arg passed) is byte-identical to the old
-          hardcoded behavior — urgent still sends 3x, non-urgent still sends 1x;
+    """`urgent_repeat_count` is a purely additive kwarg exposing the
+    resend-count for an "urgent" ntfy priority as a tunable parameter.
+
+    2026-12 fix: a live incident showed a single genuine `critical`-tier
+    breach producing 3 back-to-back ntfy pushes (the then-hardcoded
+    `urgent_repeat_count=3`). The default is now resolved LIVE, on every
+    call, from the operator-tunable `alerts.urgent_repeat_count` DB
+    setting (`backend.shared.helpers.settings.get_int`), defaulting to 1
+    when that setting has never been explicitly seeded/written — see
+    `TestSendNtfyAlertUrgentRepeatCountSetting` in test_alert_utils.py for
+    the dedicated setting-wiring tests (live-read-not-cached, non-urgent
+    unaffected, explicit-kwarg-still-wins). These tests prove:
+      (a) the default (no explicit arg passed, no setting written) is now
+          1 — urgent sends once, non-urgent still sends once;
       (b) passing an explicit value genuinely changes the urgent send count,
           proving the parameter is wired through, not just present in the
           signature;
@@ -434,10 +469,12 @@ class TestNtfyUrgentRepeatCountParameter:
           (non-urgent always sends exactly once, regardless of the value passed).
     """
 
-    # --- (a) default-unchanged: no urgent_repeat_count passed at all ---
+    # --- (a) default (no urgent_repeat_count passed, no setting written) ---
 
-    def test_default_urgent_still_sends_three_times(self):
-        """No urgent_repeat_count passed, priority=urgent (night) → still 3 sends."""
+    def test_default_urgent_sends_once(self):
+        """No urgent_repeat_count passed, priority=urgent (night), no
+        `alerts.urgent_repeat_count` setting written → 1 send (the new
+        default, down from the old hardcoded 3)."""
         dt = datetime(2026, 7, 14, 23, 30, 0, tzinfo=ZoneInfo("America/New_York"))
 
         with patch("backend.shared.helpers.alert_utils.secrets", BASE_SECRETS), \
@@ -450,14 +487,15 @@ class TestNtfyUrgentRepeatCountParameter:
             from backend.shared.helpers.alert_utils import send_ntfy_alert
             send_ntfy_alert("Test Alert", "Default urgent behavior")
 
-            assert mock_urlopen.call_count == 3, (
-                f"Default (no urgent_repeat_count passed) must preserve the "
-                f"pre-existing hardcoded 3x-send for urgent priority, got "
-                f"{mock_urlopen.call_count}"
+            assert mock_urlopen.call_count == 1, (
+                f"Default (no urgent_repeat_count passed, no setting "
+                f"written) must send exactly once for urgent priority "
+                f"(new default), got {mock_urlopen.call_count}"
             )
 
-    def test_default_explicit_urgent_priority_still_sends_three_times(self):
-        """No urgent_repeat_count passed, explicit priority='urgent' → still 3 sends."""
+    def test_default_explicit_urgent_priority_sends_once(self):
+        """No urgent_repeat_count passed, explicit priority='urgent', no
+        setting written → still 1 send (new default)."""
         dt = datetime(2026, 7, 14, 14, 0, 0, tzinfo=ZoneInfo("America/New_York"))  # daytime, high by clock
 
         with patch("backend.shared.helpers.alert_utils.secrets", BASE_SECRETS), \
@@ -470,10 +508,10 @@ class TestNtfyUrgentRepeatCountParameter:
             from backend.shared.helpers.alert_utils import send_ntfy_alert
             send_ntfy_alert("Test Alert", "Explicit urgent override", priority="urgent")
 
-            assert mock_urlopen.call_count == 3, (
-                f"Default urgent_repeat_count must still be 3 even when priority "
-                f"is explicitly forced to 'urgent' by the caller, got "
-                f"{mock_urlopen.call_count}"
+            assert mock_urlopen.call_count == 1, (
+                f"Default urgent_repeat_count must be 1 (new default) even "
+                f"when priority is explicitly forced to 'urgent' by the "
+                f"caller, got {mock_urlopen.call_count}"
             )
 
     def test_default_non_urgent_still_sends_once(self):

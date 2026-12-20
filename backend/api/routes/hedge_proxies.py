@@ -21,12 +21,14 @@ from typing import Optional
 import msgspec
 from litestar import Controller, delete, get, patch, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from sqlalchemy import select, text
 
 from backend.api.rbac import cap_guard
 from backend.api.database import async_session, engine
 from backend.api.models import HedgeProxy
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.api.routes.hedge_proxy_math import _beta_r2_sigmas_from_returns
 
 logger = get_logger(__name__)
 
@@ -173,39 +175,6 @@ def _close_map_from_bars(bars: list) -> dict[str, float]:
     return out
 
 
-def _beta_r2_sigmas_from_returns(
-    p_ret, t_ret, proxy_symbol: str, target_root: str,
-) -> tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
-    """Compute (beta, r2, sigma_t, sigma_p) from aligned daily log-return arrays.
-
-    Returns (None, None, None, None) when variance is too low or β is implausible.
-    Caller already validated len(p_ret) >= min_returns.
-    """
-    import numpy as np
-    if float(np.var(t_ret)) <= 0:
-        return None, None, None, None
-    cov   = float(np.cov(p_ret, t_ret, ddof=1)[0][1])
-    var_t = float(np.var(t_ret, ddof=1))
-    beta  = cov / var_t if var_t > 0 else None
-    # Annualised vol — daily σ × √252 (252 trading days/yr is the
-    # convention every options platform uses).
-    sqrt252 = float(np.sqrt(252.0))
-    sigma_t = float(np.std(t_ret, ddof=1)) * sqrt252
-    sigma_p = float(np.std(p_ret, ddof=1)) * sqrt252
-    # Reject pathological β values (|β| > 5): split-day outlier or bad tick.
-    if beta is not None and abs(beta) > 5.0:
-        logger.warning(
-            f"hedge-proxy regression: rejecting implausible β={beta:.3f} for "
-            f"{proxy_symbol}→{target_root} (n={len(p_ret)}). Likely a bad "
-            f"bar in the input series."
-        )
-        return None, None, None, None
-    r  = (float(np.corrcoef(p_ret, t_ret)[0][1])
-          if np.std(p_ret) > 0 and np.std(t_ret) > 0 else 0.0)
-    r2 = max(0.0, min(1.0, r * r))
-    return beta, r2, sigma_t, sigma_p
-
-
 def _fetch_bar_closes(
     broker, p_token: str, t_token: str, days: int,
 ) -> tuple[list[float], list[float], int] | None:
@@ -301,6 +270,9 @@ class HedgeProxyInfo(msgspec.Struct):
     proxy_sigma:       Optional[float] = None
     created_at:        str             = ""
     updated_at:        str             = ""
+
+
+_CONFLICT_DETAIL = "Conflict: the change collides with an existing record."
 
 
 class HedgeProxyCreate(msgspec.Struct):
@@ -504,7 +476,10 @@ class HedgeProxiesController(Controller):
                 await sess.commit()
             except Exception as exc:
                 await sess.rollback()
-                raise HTTPException(status_code=409, detail=f"Conflict: {exc}") from exc
+                raise internal_http_error(
+                    exc, status_code=409, detail=_CONFLICT_DETAIL,
+                    context="hedge proxy",
+                ) from exc
             await sess.refresh(row)
             return _to_info(row)
 
@@ -528,7 +503,10 @@ class HedgeProxiesController(Controller):
                 await sess.commit()
             except Exception as exc:
                 await sess.rollback()
-                raise HTTPException(status_code=409, detail=f"Conflict: {exc}") from exc
+                raise internal_http_error(
+                    exc, status_code=409, detail=_CONFLICT_DETAIL,
+                    context="hedge proxy",
+                ) from exc
             await sess.refresh(row)
             return _to_info(row)
 
@@ -546,7 +524,7 @@ class HedgeProxiesController(Controller):
                 from backend.brokers.registry import get_historical_brokers
                 broker = get_historical_brokers()[0]
             except Exception as exc:
-                raise HTTPException(status_code=503, detail=f"No broker available: {exc}") from exc
+                raise internal_http_error(exc, status_code=503, detail="No broker available", context="hedge_proxies") from exc
             beta, r2, n, sigma_t, sigma_p = await asyncio.to_thread(
                 _compute_regression, broker, row.proxy_symbol, row.target_root, 60,
             )

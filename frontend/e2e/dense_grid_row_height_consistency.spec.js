@@ -68,7 +68,9 @@ test.describe('Static source checks — admin/perf/+page.svelte hotspot table', 
   const content = readFile('src/routes/(algo)/admin/metrics/PerfRuntimeTab.svelte');
 
   test('cc/line header cells carry .algo-table-num (right-aligned numeric columns)', () => {
-    expect(content).toMatch(/<th class="algo-table-num"><span class="metric-label">cc/);
+    // The cc header is a clickable metric-label (hint anchor + InfoHint), so the
+    // span carries extra attributes; match the opening tag, not its exact text.
+    expect(content).toMatch(/<th class="algo-table-num"><span class="metric-label"[\s\S]*?>cc<InfoHint/);
     expect(content).toMatch(/<th class="algo-table-num">line<\/th>/);
   });
 
@@ -175,7 +177,9 @@ test.describe('Static source checks — SimulatorPanel.svelte (.sim-summary-grid
     await page.goto('/admin/execution', { waitUntil: 'domcontentloaded' }).catch(() => {});
     await page.waitForTimeout(2500);
 
-    const table = page.locator('.sim-summary-grid').first();
+    // The page also renders the Past-simulations table (same class, Fees / Net P&L headers) —
+    // scope to the positions/holdings summary, the one with the Day P&L column.
+    const table = page.locator('.sim-summary-grid').filter({ hasText: 'Day P&L' }).first();
     const visible = await table.isVisible({ timeout: 5000 }).catch(() => false);
     if (!visible) {
       test.info().annotations.push({ type: 'skip', description: 'no simulator summary rendered (sim not seeded)' });

@@ -269,10 +269,8 @@ _MEM_CACHE: "OrderedDict[_MemKey, _Entry]" = _intraday_store._mem_cache  # type:
 
 def _find_intraday_token(token_map: dict, symbol: str, exchange: str) -> "int | None":
     """Look up instrument token, trying exchange first then standard fallback order."""
-    exch_order = [exchange] + [
-        e for e in ("NSE", "NFO", "BSE", "BFO", "MCX", "CDS") if e != exchange
-    ]
-    for ex in exch_order:
+    from backend.shared.exchanges import token_lookup_order
+    for ex in token_lookup_order(exchange):
         tok = token_map.get((symbol, ex))
         if tok is not None:
             return tok

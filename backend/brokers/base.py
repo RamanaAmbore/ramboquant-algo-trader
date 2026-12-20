@@ -18,7 +18,10 @@ from backend.brokers.capabilities import (
     BrokerCapabilities,
     capabilities_for_broker_id,
 )
-from backend.shared.exchanges import COMMODITY_EXCHANGES
+from backend.brokers.errors import AbsurdQtyError
+from backend.shared.exchanges import (
+    COMMODITY_EXCHANGES, FO_EXCHANGES, is_commodity_exchange,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -30,6 +33,76 @@ _logger = logging.getLogger(__name__)
 # (same convention as `backend/shared/helpers/backoff.py`), so this import is
 # safe for both `ramboq_conn` and `ramboq_api`, which both load this module.
 _MCX_EXCHANGES = frozenset(COMMODITY_EXCHANGES)
+
+
+# Absurd-quantity ceilings (last line of defence at the adapter layer).
+_QTY_CEILING_COMMODITY_LOTS = 50
+_QTY_CEILING_FO_CONTRACTS = 50000
+# Non-commodity F&O exchanges (contract-denominated), derived from the
+# registry so a newly registered exchange is covered automatically.
+_CONTRACT_FO_EXCHANGES = frozenset(
+    c for c in FO_EXCHANGES if c not in COMMODITY_EXCHANGES
+)
+
+
+def check_qty_ceiling(
+    exchange: str,
+    qty: int,
+    symbol: str,
+    is_close: bool,
+    *,
+    lot_size: int = 0,
+    qty_unit: str = "lots",
+    label: str = "ADAPTER",
+) -> None:
+    """Last-line-of-defence absurd-qty ceiling for `place_order`, shared by
+    every adapter.
+
+    Commodity (MCX/NCO): ceiling is 50 LOTS. `qty_unit="lots"` (Kite, Dhan)
+    compares `qty` directly; `qty_unit="contracts"` (Groww, which sends raw
+    contracts) divides by `lot_size` and SKIPS the check when the lot size
+    is unknown (<=1) rather than comparing contracts to a lots ceiling.
+    Contract-denominated F&O (every registry F&O exchange that is not a
+    commodity exchange): ceiling is 50 000 contracts.
+
+    `intent="close"` orders (`is_close=True`) bypass both ceilings so a full
+    position unwind of any size can go through.
+    """
+    exch = (exchange or "").upper()
+    if is_commodity_exchange(exch):
+        if qty_unit == "contracts":
+            lots = (qty // lot_size) if lot_size > 1 else None
+        else:
+            lots = qty
+        if lots is None:
+            return
+        if lots > _QTY_CEILING_COMMODITY_LOTS:
+            if is_close:
+                _logger.info(
+                    "[%s-QTY-CEILING] close-intent bypass: %s %s qty=%s lots "
+                    "(ceiling skipped for position unwind).",
+                    label, exch, symbol, lots,
+                )
+                return
+            _logger.error(
+                "[%s-QTY-CEILING] REFUSING %s %s: qty=%s (MCX/NCO lots) "
+                "> 50-lot absurd-value ceiling.", label, exch, symbol, lots,
+            )
+            raise AbsurdQtyError(
+                f"[{label}-QTY-CEILING] {exch} qty={lots} exceeds 50-lot "
+                f"absurd-value ceiling for {symbol}. Refusing at adapter layer."
+            )
+        return
+    if (not is_close and exch in _CONTRACT_FO_EXCHANGES
+            and qty > _QTY_CEILING_FO_CONTRACTS):
+        _logger.error(
+            "[%s-QTY-CEILING] REFUSING %s %s: qty=%s > 50000-contract "
+            "absurd-value ceiling.", label, exch, symbol, qty,
+        )
+        raise AbsurdQtyError(
+            f"[{label}-QTY-CEILING] {exch} qty={qty} exceeds 50000-"
+            f"contract absurd-value ceiling for {symbol}. Refusing at adapter layer."
+        )
 
 
 class InstrumentsCacheMissError(ValueError):
@@ -328,6 +401,11 @@ class Broker(ABC):
         may exceed the ceiling that guards against typo-driven new opens.
         The kwarg is consumed by the adapter and never forwarded to the
         broker SDK.
+
+        `lot_size` (optional kwarg, contracts per lot) is advisory: callers
+        that know it pass it so a contract-denominated adapter (Groww) can
+        apply the 50-lot commodity ceiling in LOTS; adapters whose wire unit
+        is already lots (Kite, Dhan) ignore it and never forward it.
         """
 
     @abstractmethod

@@ -53,6 +53,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 
 const TIMEOUT = 45_000;
 
@@ -129,6 +130,11 @@ function buildDriftedBatchQuotes(drift) {
  * @param {number} drift  Drift to apply to quote/batch response.
  */
 async function installMocksWithDrift(page, drift) {
+  // Live SSE and websockets blocked: every number on the page comes from these mocks.
+  await blockLiveTicks(page);
+  await page.route('**/api/simulator/status**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }),
+  }));
   // Broad watchlist catch-all — lowest priority.
   await page.route('**/api/watchlist/**', (route) =>
     route.fulfill({
@@ -244,27 +250,26 @@ async function waitForLosersGrid(page) {
  * @returns {Promise<string[]>}
  */
 async function getMoverRowOrder(page, direction) {
+  // The symbol cell's text is rendered by a cellRenderer that can paint after
+  // the row mounts (and carries no plain text in some states), so read the
+  // order from ag-Grid's own row identity instead: row-id is
+  // "<tradingsymbol>__mov" and row-index is the displayed (sorted) position.
+  await page.waitForFunction(
+    (dir) => {
+      const c = document.querySelector(`.mp-bucket-${dir}`);
+      return !!c && c.querySelectorAll('.ag-center-cols-container .ag-row[row-id]').length > 0;
+    },
+    direction,
+    { timeout: 20_000 },
+  );
   return page.evaluate((dir) => {
     const card = document.querySelector(`.mp-bucket-${dir}`);
-    const rowSelector = '.ag-center-cols-container .ag-row';
-    const rows = Array.from(
-      card ? card.querySelectorAll(rowSelector) : document.querySelectorAll(rowSelector)
-    );
+    const rows = Array.from(card ? card.querySelectorAll('.ag-center-cols-container .ag-row[row-id]') : []);
     return rows
-      .map(row => {
-        const cells = Array.from(row.querySelectorAll('.ag-cell'));
-        for (const cell of cells) {
-          const t = (cell.textContent || '').trim();
-          // Symbol cells may contain inline badge text such as "BANKNIFTY M↑"
-          // or "NIFTY 50 W". Extract only the leading uppercase run (the
-          // tradingsymbol) rather than matching the whole cell text, which
-          // would reject the ↑/↓ arrow characters.
-          const m = t.match(/^([A-Z][A-Z0-9 .]{2,25}?)(?:\s+[A-Z↑↓M*]|$)/);
-          if (m && m[1].trim().length >= 3) return m[1].trim();
-        }
-        return '';
-      })
-      .filter(Boolean);
+      .map((row) => ({ idx: Number(row.getAttribute('row-index')), id: String(row.getAttribute('row-id') || '') }))
+      .filter((r) => r.id && !r.id.startsWith('__') && !r.id.toUpperCase().includes('TOTAL'))
+      .sort((a, b) => a.idx - b.idx)
+      .map((r) => r.id.split('__')[0]);
   }, direction);
 }
 
@@ -370,7 +375,7 @@ test.describe('Movers stable order — publisher-drift regression', () => {
       await installMocksWithDrift(page, drifts[i]);
       await waitForWinnersGrid(page);
       const order = await getMoverRowOrder(page, 'winners');
-      if (order.length === 0) continue;  // Skip if grid empty on this load
+      expect(order.length, `Load ${i}: Winners grid must have rows`).toBeGreaterThan(0);
 
       if (referenceOrder === null) {
         referenceOrder = order;
@@ -378,7 +383,6 @@ test.describe('Movers stable order — publisher-drift regression', () => {
         expect(order, `Winners shuffled on load ${i} (drift=${drifts[i]})`).toEqual(referenceOrder);
       }
     }
-    // At least one load must have captured a reference.
-    expect(referenceOrder, 'At least one load must render Winners rows').not.toBeNull();
+    expect(referenceOrder, 'Winners must render on the first load').not.toBeNull();
   });
 });

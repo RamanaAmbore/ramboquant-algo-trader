@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ramboq.nightly-e2e</string>
+
+    <!-- Fires every 15 minutes; the script itself self-gates to run its
+         real work only once, inside the 03:00-03:14 IST window, once per
+         IST calendar day (marker file). See scripts/nightly_e2e_runner.sh
+         for why this is IST-tracking rather than a fixed local clock time. -->
+    <!-- Install (operator, not auto-loaded):
+         cp scripts/com.ramboq.nightly-e2e.plist ~/Library/LaunchAgents/
+         launchctl load ~/Library/LaunchAgents/com.ramboq.nightly-e2e.plist -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/zsh</string>
+        <string>-lc</string>
+        <string>$HOME/projects/ramboq/scripts/nightly_e2e_runner.sh</string>
+    </array>
+
+    <key>StartInterval</key>
+    <integer>900</integer>
+
+    <key>RunAtLoad</key>
+    <false/>
+    <key>KeepAlive</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/com.ramboq.nightly-e2e.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/com.ramboq.nightly-e2e.err.log</string>
+</dict>
+</plist>

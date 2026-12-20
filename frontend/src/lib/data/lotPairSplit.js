@@ -104,6 +104,9 @@ import { decomposeSymbol } from './decomposeSymbol.js';
 const _PRORATE_FIELDS = [
   'pnl', 'realised', 'unrealised', 'day_change_val', 'day_pnl',
   'prev_settlement_pnl', 'overnight_quantity', 'lots',
+  // 2026-12-16: an amount — without this every lot piece carried the WHOLE
+  // row's model Day P&L, so the Legs grid / Payoff overlay summed it N times.
+  'model_day_pnl',
 ];
 
 /** @param {any} row @returns {string} */

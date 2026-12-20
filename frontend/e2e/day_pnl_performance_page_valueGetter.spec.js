@@ -21,7 +21,6 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
 const PERF_SRC = path.resolve(
   process.cwd(),
@@ -57,8 +56,15 @@ test('SSOT: PerformancePage day_change_val column has valueGetter calling baseDa
 
   // valueGetter must call baseDayPnlForPosition for non-TOTAL rows
   expect(
-    colBody.includes('baseDayPnlForPosition(p.data)'),
-    'valueGetter must call baseDayPnlForPosition(p.data) for regular rows'
+    /baseDayPnlForPosition\((p\.data|d)\)/.test(colBody),
+    'valueGetter must call baseDayPnlForPosition for regular rows'
+  ).toBe(true);
+
+  // A baseline-gap row renders "—" (null), never the lifetime-P&L substitute
+  // (2026-11 Day P&L audit; MarketPulse's Day P&L column follows the same rule).
+  expect(
+    colBody.includes('isBaselineGap('),
+    'valueGetter must return null for baseline-gap rows via isBaselineGap'
   ).toBe(true);
 
   // Must detect TOTAL row via _isTotal or tradingsymbol === 'TOTAL'
@@ -70,122 +76,79 @@ test('SSOT: PerformancePage day_change_val column has valueGetter calling baseDa
 
   // TOTAL row must pass through its precomputed value
   expect(
-    colBody.includes('p.data.day_change_val'),
+    /(p\.data|d)\.day_change_val/.test(colBody),
     'TOTAL row must pass through its own precomputed day_change_val'
   ).toBe(true);
 });
 
-// ── Live UI checks ────────────────────────────────────────────────────────────
+// ── Live UI checks (deterministic: positions/holdings/funds mocked) ───────────
 
-const VIEWPORTS = [
-  { name: 'desktop', width: 1440, height: 900 },
-];
+const NOW = () => new Date().toISOString();
 
-for (const vp of VIEWPORTS) {
-  test.describe(`/admin/performance — Positions Day P&L column sum [${vp.name}]`, () => {
-    test.setTimeout(120_000);
-
-    test(`Individual position rows sum to TOTAL row [${vp.name}]`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
-
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
-
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
-
-      await page.goto(`${BASE}/admin/performance`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      // Wait for the positions grid to mount
-      await page.locator('.ag-root').first().waitFor({ state: 'attached', timeout: 25_000 }).catch(() => {});
-
-      // Extract day_change_val values from the ag-Grid positions grid.
-      // Atomically read all values to avoid straddle issues across 4Hz ticks.
-      const gridValues = await page.evaluate(() => {
-        // ag-Grid rows
-        const rows = [];
-
-        // Find all ag-row elements (includes regular rows + pinned TOTAL)
-        const rowEls = document.querySelectorAll('.ag-row[role="row"]');
-        for (const rowEl of rowEls) {
-          // Find cells with col-id matching day_change_val
-          const dayCell = rowEl.querySelector('[col-id="day_change_val"]');
-          if (!dayCell) continue;
-
-          const dayText = (dayCell.textContent || '').trim();
-
-          // Check if this is a TOTAL row (ag-row-pinned-bottom or similar)
-          const isTotal = rowEl.classList.contains('ag-row-pinned-bottom') ||
-                          rowEl.getAttribute('row-id') === 'TOTAL' ||
-                          dayText.includes('TOTAL'); // fallback
-
-          rows.push({ isTotal, dayText });
-        }
-
-        return rows.length > 0 ? rows : null;
-      }).catch(() => null);
-
-      if (!gridValues || gridValues.length < 2) {
-        // No position rows or only one row
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Parse numeric values
-      const parseNum = (t) => {
-        if (!t || t === '—' || t === '-') return 0;
-        const clean = String(t).replace(/₹|,/g, '').trim();
-        const num = Number(clean);
-        return isFinite(num) ? num : 0;
-      };
-
-      const regularRows = gridValues.filter(r => !r.isTotal);
-      const totalRow = gridValues.find(r => r.isTotal);
-
-      if (!totalRow || regularRows.length === 0) {
-        // No TOTAL row or no regular rows
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Sum regular row day_change_val
-      const sumRegular = regularRows.reduce((s, r) => s + parseNum(r.dayText), 0);
-      const totalValue = parseNum(totalRow.dayText);
-
-      // Allow ±1 tolerance for rounding per row
-      const tolerance = regularRows.length * 0.5;
-      expect(
-        Math.abs(sumRegular - totalValue),
-        `Regular rows day_pnl (Σ${sumRegular.toFixed(0)}) must match TOTAL (${totalValue.toFixed(0)}) ± ${tolerance.toFixed(1)}`
-      ).toBeLessThanOrEqual(tolerance);
-
-      // No JS errors
-      const realErrors = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors, 'No unexpected JS errors').toHaveLength(0);
-    });
-  });
+/** Position whose Day P&L (baseline-diff) is exactly `dayPnl`. */
+function mkPos(sym, dayPnl) {
+  const base = 10000;
+  return {
+    tradingsymbol: sym, symbol: sym, exchange: 'NFO', product: 'NRML', account: 'ZG0790',
+    quantity: 50, average_price: 100, last_price: 110,
+    pnl: base + dayPnl, realised: 0, unrealised: base + dayPnl, prev_settlement_pnl: base,
+    overnight_quantity: 50, day_buy_quantity: 0, day_sell_quantity: 0, day_buy_value: 0, day_sell_value: 0,
+  };
 }
+
+/** "₹12K" / "-₹5K" / "₹1.5L" / "₹800" -> number. */
+function parseCompact(t) {
+  const m = String(t).replace(/,/g, '').match(/(-?)\s*₹?\s*(-?)([\d.]+)\s*(K|L|Cr|C)?/i);
+  if (!m) return NaN;
+  const mult = { K: 1e3, L: 1e5, CR: 1e7, C: 1e7 }[(m[4] || '').toUpperCase()] || 1;
+  return (m[1] || m[2] ? -1 : 1) * parseFloat(m[3]) * mult;
+}
+
+test.describe('/performance — Positions Day P&L column sums to TOTAL [desktop]', () => {
+  test.setTimeout(60_000);
+
+  test('Individual position rows sum to the TOTAL row', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await loginAsAdmin(page);
+    const json = (body) => (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    const rows = [mkPos('NIFTY26DECFUT', 12000), mkPos('BANKNIFTY26DECFUT', 8000), mkPos('FINNIFTY26DECFUT', -5000)];
+    await page.route('**/api/positions**', json({ rows, summary: [], refreshed_at: NOW(), source: 'live', as_of: null }));
+    await page.route('**/api/holdings**', json({ rows: [], summary: [], refreshed_at: NOW(), source: 'live', as_of: null }));
+    await page.route('**/api/funds**', json({ rows: [], refreshed_at: NOW(), stale_accounts: [] }));
+
+    await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+
+    // The position rows' Market P&L cells (col-id day_change_val) — the TOTAL
+    // row is a pinned-bottom row carrying its own precomputed total.
+    const cells = page.locator('.ag-row[row-id] [col-id="day_change_val"]');
+    await expect.poll(async () => await cells.count(), { timeout: 25_000 }).toBeGreaterThanOrEqual(4);
+
+    const data = await page.evaluate(() => {
+      const out = [];
+      for (const rowEl of document.querySelectorAll('.ag-row[row-id]')) {
+        const cell = rowEl.querySelector('[col-id="day_change_val"]');
+        if (!cell) continue;
+        const id = rowEl.getAttribute('row-id') || '';
+        const pinned = rowEl.classList.contains('ag-row-pinned-bottom') || rowEl.closest('.ag-floating-bottom') != null;
+        out.push({ id, pinned, text: (cell.textContent || '').trim() });
+      }
+      return out;
+    });
+    const real = data.filter(r => !r.pinned && !/TOTAL/i.test(r.id) && /FUT/.test(r.id));
+    const total = data.find(r => r.pinned || /TOTAL/i.test(r.id));
+    expect(real.length, 'three mocked position rows render').toBe(3);
+    expect(total, 'a TOTAL row renders').toBeTruthy();
+
+    const sum = real.reduce((s, r) => s + parseCompact(r.text), 0);
+    // 12000 + 8000 - 5000 = 15000
+    expect(sum).toBeCloseTo(15000, -2);
+    expect(parseCompact(total.text)).toBeCloseTo(sum, -2);
+
+    const realErrors = pageErrors.filter(e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource'));
+    expect(realErrors, 'No unexpected JS errors').toHaveLength(0);
+  });
+});

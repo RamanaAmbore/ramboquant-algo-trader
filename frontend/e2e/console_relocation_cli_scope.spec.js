@@ -58,6 +58,43 @@ async function mockPost(/** @type {import('@playwright/test').Page} */ page, /**
   });
 }
 
+/** Pins the execution mode (the dev branch's real mode is 'idle' and live
+ *  data can change it) by mocking the endpoint the mode store polls — never
+ *  by mutating a real backend setting. */
+async function forceMode(/** @type {import('@playwright/test').Page} */ page, /** @type {string} */ mode) {
+  await page.route('**/api/admin/execution/mode', async (route) => {
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode, allowed_modes: ['paper', 'live', 'shadow', 'sim', 'replay'], branch: 'main' }),
+    });
+  });
+}
+
+
+/** A pinned InfoHint popout (e.g. "Chase active") can end up open over the
+ *  modal on touch viewports (a tap lands on it after the tab row reflows) and
+ *  then intercepts clicks on the submit button. InfoHint closes on an outside
+ *  click, so click a neutral spot (the modal's own top-left padding). Never
+ *  Esc — that also closes the modal. */
+async function dismissPinnedHints(/** @type {import('@playwright/test').Page} */ page) {
+  for (let i = 0; i < 3; i++) {
+    if (!(await page.locator('.info-popout-pinned:visible').count())) return;
+    await page.locator('.oes-modal').first().click({ position: { x: 4, y: 4 } });
+    await page.waitForTimeout(150);
+  }
+}
+
+/** The editor compiles/suggests only once its catalog prop has arrived (async
+ *  fetch on mount). Wait for the first preview-or-error (proof of catalog),
+ *  bounded, so a `.fill()` right after mount never races it. */
+async function waitForCatalogReady(/** @type {import('@playwright/test').Page} */ page) {
+  await Promise.race([
+    page.locator('pre.agent-cli-preview-json').waitFor({ timeout: 6000 }).catch(() => {}),
+    page.locator('.agent-cli-errors').waitFor({ timeout: 6000 }).catch(() => {}),
+    page.waitForTimeout(6000),
+  ]);
+}
+
 test.describe('Automation Console tab — full statement scope (Sprint B)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
@@ -65,10 +102,13 @@ test.describe('Automation Console tab — full statement scope (Sprint B)', () =
 
   test('order(...) statement compiles and submits via POST /api/orders/ticket', async ({ page }) => {
     const captured = { body: null };
+    await forceMode(page, 'paper');
     await mockPost(page, '**/api/orders/ticket', captured, { status: 'ok', order_id: 'ZZZ-E2E-1' });
 
     await page.goto('/automation?tab=console');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
+    await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: TIMEOUT });
+    await waitForCatalogReady(page);
 
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
@@ -94,7 +134,9 @@ test.describe('Automation Console tab — full statement scope (Sprint B)', () =
   // exists at all, and the textarea shows the removal error.
   test('bracket(...) statement is rejected with the removal message — no Save bracket affordance exists', async ({ page }) => {
     await page.goto('/automation?tab=console');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
+    await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: TIMEOUT });
+    await waitForCatalogReady(page);
 
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
@@ -106,18 +148,20 @@ test.describe('Automation Console tab — full statement scope (Sprint B)', () =
     await expect(page.locator('.console-agent-cli-btn', { hasText: 'Save bracket' })).toHaveCount(0);
   });
 
-  test('WHEN...ALERT...DO... agent statement compiles and submits via POST /api/agents/', async ({ page }) => {
+  test('WHEN...DO... agent statement compiles and submits via POST /api/agents/', async ({ page }) => {
     const captured = { body: null };
     await mockPost(page, '**/api/agents/', captured, { slug: 'zzz-e2e-agent', ok: true });
 
     await page.goto('/automation?tab=console');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
+    await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: TIMEOUT });
+    await waitForCatalogReady(page);
 
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
     await cli.fill(
-      'WHEN pnl_pct@positions.total <= -5 ALERT telegram ' +
-      'DO order(account="ZG0790", symbol="RELIANCE", exchange="NSE", side="SELL", qty=1) #name="ZZZ E2E Agent"'
+      'WHEN pnl_pct@positions.total <= -5 ' +
+      'DO alert(telegram); order(account="ZG0790", symbol="RELIANCE", exchange="NSE", side="SELL", qty=1) #name="ZZZ E2E Agent"'
     );
 
     const createBtn = page.locator('.console-agent-cli-btn', { hasText: 'Create agent' });
@@ -138,14 +182,20 @@ test.describe('Orders CLI tab — order-only scope (Sprint B)', () => {
 
   test('order(...) statement submits (PAPER) via the same /api/orders/ticket path', async ({ page }) => {
     const captured = { body: null };
+    await forceMode(page, 'paper');
     await mockPost(page, '**/api/orders/ticket', captured, { status: 'ok', order_id: 'ZZZ-E2E-2' });
 
     await page.goto('/orders');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
 
     const cliTab = page.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
-    await cliTab.click();
+    // The tab can be clicked before hydration attaches its handler — retry.
+    await expect(async () => {
+      await cliTab.click();
+      await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    await waitForCatalogReady(page);
 
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
@@ -175,23 +225,23 @@ test.describe('Orders CLI tab — order-only scope (Sprint B)', () => {
   test('order(...) statement in LIVE mode submits through the existing live-order confirm modal', async ({ page }) => {
     // Force LIVE mode by mocking the status endpoint the navbar/mode
     // store polls — never by mutating a real backend setting.
-    await page.route('**/api/admin/execution/mode', async (route) => {
-      await route.fulfill({
-        status: 200, contentType: 'application/json',
-        body: JSON.stringify({ mode: 'live', allowed_modes: ['paper', 'live', 'shadow', 'sim', 'replay'], branch: 'main' }),
-      });
-    });
+    await forceMode(page, 'live');
     const captured = { body: null };
     await mockPost(page, '**/api/orders/ticket', captured, { status: 'ok', order_id: 'ZZZ-E2E-3' });
 
     await page.goto('/orders');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
     // Give the mode poll a moment to land before switching tabs.
     await page.waitForTimeout(1000);
 
     const cliTab = page.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
-    await cliTab.click();
+    // The tab can be clicked before hydration attaches its handler — retry.
+    await expect(async () => {
+      await cliTab.click();
+      await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    await waitForCatalogReady(page);
 
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
@@ -219,11 +269,16 @@ test.describe('Orders CLI tab — order-only scope (Sprint B)', () => {
   // still no affordance exists to act on it.
   test('bracket(...) statement is rejected with the removal message, visibly, not a silent no-op', async ({ page }) => {
     await page.goto('/orders');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
 
     const cliTab = page.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
-    await cliTab.click();
+    // The tab can be clicked before hydration attaches its handler — retry.
+    await expect(async () => {
+      await cliTab.click();
+      await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    await waitForCatalogReady(page);
 
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
@@ -239,18 +294,23 @@ test.describe('Orders CLI tab — order-only scope (Sprint B)', () => {
     await expect(page.locator('.console-agent-cli-btn')).toHaveCount(0);
   });
 
-  test('WHEN...ALERT...DO... statement is rejected with the scope error, visibly, not a silent no-op', async ({ page }) => {
+  test('WHEN...DO... statement is rejected with the scope error, visibly, not a silent no-op', async ({ page }) => {
     await page.goto('/orders');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
 
     const cliTab = page.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
-    await cliTab.click();
+    // The tab can be clicked before hydration attaches its handler — retry.
+    await expect(async () => {
+      await cliTab.click();
+      await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    await waitForCatalogReady(page);
 
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
     await cli.fill(
-      'WHEN pnl_pct@positions.total <= -5 ALERT telegram ' +
+      'WHEN pnl_pct@positions.total <= -5 ' +
       'DO order(account="ZG0790", symbol="NIFTY25JULFUT", side="SELL", lots=1)'
     );
 
@@ -269,11 +329,16 @@ test.describe('Orders CLI tab — order-only scope (Sprint B)', () => {
   // options that were guaranteed to fail if picked.
   test('bare-start dropdown only ever offers order/cancel_all_orders — never agent/bracket tokens that the compiler would reject anyway', async ({ page }) => {
     await page.goto('/orders');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
 
     const cliTab = page.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
-    await cliTab.click();
+    // The tab can be clicked before hydration attaches its handler — retry.
+    await expect(async () => {
+      await cliTab.click();
+      await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    await waitForCatalogReady(page);
 
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
@@ -283,8 +348,7 @@ test.describe('Orders CLI tab — order-only scope (Sprint B)', () => {
     const rows = await page.locator('.agent-cli-dropdown-row').allTextContents();
     expect(rows.sort()).toEqual(['cancel_all_orders', 'order', 'place_order']);
     expect(rows).not.toContain('WHEN');
-    expect(rows).not.toContain('GIVEN');
-    expect(rows).not.toContain('modify_order');
+        expect(rows).not.toContain('modify_order');
     expect(rows).not.toContain('bracket');
   });
 });
@@ -296,21 +360,28 @@ test.describe('SymbolPanel order-ticket modal — restored CLI tab (Sprint B)', 
 
   test('order(...) statement submits inside the modal context', async ({ page }) => {
     const captured = { body: null };
+    await forceMode(page, 'paper');
     await mockPost(page, '**/api/orders/ticket', captured, { status: 'ok', order_id: 'ZZZ-E2E-4' });
 
     await page.goto('/dashboard');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
 
     const orderBtn = page.locator('button.pha-order').first();
     await expect(orderBtn).toBeVisible({ timeout: TIMEOUT });
-    await orderBtn.click();
-
     const modal = page.locator('.oes-modal').first();
-    await expect(modal).toBeVisible({ timeout: TIMEOUT });
+    // Clicks made before hydration attaches handlers are silently dropped — retry.
+    await expect(async () => {
+      if (!(await modal.isVisible())) await orderBtn.click();
+      await expect(modal).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
 
     const cliTab = modal.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
-    await cliTab.click();
+    await expect(async () => {
+      await dismissPinnedHints(page);
+      await cliTab.click();
+      await expect(modal.locator('.agent-cli-textarea')).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
 
     const cli = modal.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
@@ -319,10 +390,16 @@ test.describe('SymbolPanel order-ticket modal — restored CLI tab (Sprint B)', 
     // matching comment on the /orders-page test above.
     await expect(modal.locator('a.oes-cli-guide-link')).toContainText('Trader Guide');
 
-    await cli.fill('order(account="ZG0790", symbol="RELIANCE", exchange="NSE", side="SELL", qty=1, price=100)');
-
     const placeBtn = modal.locator('.agent-cli-place-order');
-    await expect(placeBtn).toBeVisible({ timeout: TIMEOUT });
+    // Re-fill until the catalog has landed (nothing compiles before it does).
+    let _try = 0;
+    await expect(async () => {
+      // Alternate a trailing space so each retry is a real input change (never
+      // fill('') — an emptied editor inside the modal closes it).
+      await cli.fill('order(account="ZG0790", symbol="RELIANCE", exchange="NSE", side="SELL", qty=1, price=100)' + ' '.repeat(_try++ % 2));
+      await expect(placeBtn).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    await dismissPinnedHints(page);
     await placeBtn.click();
 
     await expect.poll(() => captured.body, { timeout: TIMEOUT }).not.toBeNull();
@@ -332,25 +409,35 @@ test.describe('SymbolPanel order-ticket modal — restored CLI tab (Sprint B)', 
   // Same removal-message precedence as the /orders CLI tab test above.
   test('bracket(...) statement is rejected with the removal message inside the modal context too', async ({ page }) => {
     await page.goto('/dashboard');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded'); // never 'networkidle' — SSE/polling keeps it busy forever
 
     const orderBtn = page.locator('button.pha-order').first();
     await expect(orderBtn).toBeVisible({ timeout: TIMEOUT });
-    await orderBtn.click();
-
     const modal = page.locator('.oes-modal').first();
-    await expect(modal).toBeVisible({ timeout: TIMEOUT });
+    // Clicks made before hydration attaches handlers are silently dropped — retry.
+    await expect(async () => {
+      if (!(await modal.isVisible())) await orderBtn.click();
+      await expect(modal).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
 
     const cliTab = modal.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
-    await cliTab.click();
+    await expect(async () => {
+      await dismissPinnedHints(page);
+      await cliTab.click();
+      await expect(modal.locator('.agent-cli-textarea')).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
 
     const cli = modal.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
-    await cli.fill('bracket(applies_to=buy_any, tp_pct=30, sl_pct=-20) #name="Should Not Save"');
-
     const errors = modal.locator('.agent-cli-errors');
-    await expect(errors).toBeVisible({ timeout: TIMEOUT });
+    let _try = 0;
+    await expect(async () => {
+      // Alternate a trailing space so each retry is a real input change (never
+      // fill('') — an emptied editor inside the modal closes it).
+      await cli.fill('bracket(applies_to=buy_any, tp_pct=30, sl_pct=-20) #name="Should Not Save"' + ' '.repeat(_try++ % 2));
+      await expect(errors).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
     await expect(errors).toContainText(/bracket\(\) was removed/i);
   });
 });

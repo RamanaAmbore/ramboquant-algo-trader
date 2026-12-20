@@ -1,4 +1,5 @@
 <script>
+  import SeoHead from '$lib/SeoHead.svelte';
   import { submitContact } from '$lib/api';
 
   let form = { name: '', email: '', message: '' };
@@ -22,28 +23,9 @@
   }
 </script>
 
-<svelte:head>
-  <title>Contact Us | RamboQuant Analytics</title>
-  <meta name="description" content="Get in touch with RamboQuant Analytics LLP — for partnership inquiries, support, or general questions." />
-
-  <!-- Open Graph -->
-  <meta property="og:title" content="Contact Us | RamboQuant Analytics" />
-  <meta property="og:description" content="Get in touch with RamboQuant Analytics LLP — for partnership inquiries, support, or general questions." />
-  <meta property="og:url" content="https://ramboq.com/contact" />
-  <meta property="og:type" content="website" />
-  <meta property="og:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta property="og:image:width" content="600" />
-  <meta property="og:image:height" content="600" />
-  <meta property="og:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-  <meta property="og:site_name" content="RamboQuant Analytics" />
-
-  <!-- Twitter -->
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="Contact Us | RamboQuant Analytics" />
-  <meta name="twitter:description" content="Get in touch with RamboQuant Analytics LLP — for partnership inquiries, support, or general questions." />
-  <meta name="twitter:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta name="twitter:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-</svelte:head>
+<SeoHead title="Contact Us | RamboQuant Analytics"
+  description="Get in touch with RamboQuant Analytics LLP — for partnership inquiries, support, or general questions."
+  path="/contact" />
 
 <!-- Operator: "I like sign in page layout. can you use for contact.
      make them consistent." /contact now uses the shared

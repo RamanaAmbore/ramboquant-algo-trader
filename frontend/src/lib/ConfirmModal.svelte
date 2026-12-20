@@ -34,7 +34,7 @@
    *  envelope) — only call sites that must win every stacking fight
    *  (e.g. the LIVE-mode-switch confirm) should override this. */
   /** @type {{ zIndex?: number | string }} */
-  let { zIndex = 400 } = $props();
+  let { zIndex = 'var(--z-confirm)' } = $props();
   let _open    = $state(false);
   let _title   = $state('Confirm');
   let _message = $state('');
@@ -178,7 +178,7 @@
          TOP of already-dark surfaces so we lift them one notch.
        - border: soft amber to distinguish confirm from content-rich
          canonical modals which use the full amber-halo border. */
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
     border: 1px solid var(--algo-amber-border-soft);
     padding: 0.85rem 1rem;
     width: min(22rem, calc(100vw - 2rem));

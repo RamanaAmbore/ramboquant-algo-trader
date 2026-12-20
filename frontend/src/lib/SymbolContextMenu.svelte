@@ -284,9 +284,9 @@
     z-index: var(--z-tooltip);
     min-width: 10rem;
     background: rgba(10,22,40,0.97);
-    border: 1px solid rgba(251,191,36,0.55);
+    border: 1px solid var(--algo-amber-border);
     border-radius: 6px;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.55);
+    box-shadow: 0 4px 20px var(--black-55);
     padding: 0.25rem 0;
     font-size: var(--fs-md);
     max-height: 80vh;
@@ -306,7 +306,7 @@
     transition: background 0.1s, color 0.1s;
   }
   :global(.ctx-item:hover) {
-    background: rgba(251,191,36,0.1);
+    background: var(--algo-amber-10);
     color: var(--c-action);
   }
   :global(.ctx-item-danger) { color: var(--c-short); }

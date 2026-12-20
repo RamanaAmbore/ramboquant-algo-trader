@@ -592,6 +592,28 @@ async def _migrate_algo_orders_base(conn) -> None:
         await conn.execute(text(stmt))
 
 
+async def _migrate_fo_entry_baselines_columns(conn) -> None:
+    """Idempotent: `trade_id` / `reconcile_key` (entry_baseline_reconcile, 2026-12) and a
+    nullable `algo_order_id` on fo_entry_baselines. `create_all` never alters an existing
+    table, so a DB created before those columns (dev, 2026-12-16) failed every
+    `fetch_entry_baseline_rows` with UndefinedColumn and every opened-today model P&L
+    degraded to a gap. Prod already has them; `IF NOT EXISTS` makes this a no-op there."""
+    from sqlalchemy import text
+    await conn.execute(text(
+        "ALTER TABLE fo_entry_baselines ADD COLUMN IF NOT EXISTS trade_id VARCHAR(64)"
+    ))
+    await conn.execute(text(
+        "ALTER TABLE fo_entry_baselines ADD COLUMN IF NOT EXISTS reconcile_key VARCHAR(160)"
+    ))
+    await conn.execute(text(
+        "ALTER TABLE fo_entry_baselines ALTER COLUMN algo_order_id DROP NOT NULL"
+    ))
+    await conn.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_fo_entry_baselines_reconcile_key "
+        "ON fo_entry_baselines (reconcile_key)"
+    ))
+
+
 async def _migrate_agent_events_rename(conn) -> None:
     """One-shot rename of agent_events.test_mode → sim_mode (idempotent)."""
     from sqlalchemy import text
@@ -609,6 +631,16 @@ async def _migrate_agent_events_rename(conn) -> None:
           END IF;
         END$$;
     """))
+
+
+async def _migrate_market_report_generated_by(conn) -> None:
+    """Additive nullable `market_report.generated_by` ('ai' | 'digest').
+    Idempotent (`ADD COLUMN IF NOT EXISTS`). Existing rows stay NULL
+    (= legacy / AI); no backfill."""
+    from sqlalchemy import text
+    await conn.execute(text(
+        "ALTER TABLE market_report ADD COLUMN IF NOT EXISTS generated_by VARCHAR(16)"
+    ))
 
 
 async def _migrate_agent_events_mode(conn) -> None:
@@ -2151,8 +2183,10 @@ async def init_db() -> None:
         await _migrate_rename_kite_console_pnl_sync_to_broker_pnl_history(conn)
         await _migrate_create_tables(conn)
         await _migrate_algo_orders_base(conn)
+        await _migrate_fo_entry_baselines_columns(conn)
         await _migrate_agent_events_rename(conn)
         await _migrate_agent_events_mode(conn)
+        await _migrate_market_report_generated_by(conn)
         await _migrate_agents_columns(conn)
         await _migrate_users_columns(conn)
         await _migrate_audit_and_request(conn)
@@ -2475,6 +2509,23 @@ async def _seed_display_order() -> None:
         )
 
 
+async def _migrate_broker_accounts_country(conn) -> None:
+    """Additive, idempotent migration — `broker_accounts.country`
+    (ISO-2, default 'IN'; country/currency backlog Sprint 3). Postgres
+    applies the DEFAULT to every pre-existing row at ADD COLUMN time, so
+    existing accounts read 'IN'; the UPDATE is belt-and-suspenders for a
+    column that somehow landed nullable."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE broker_accounts ADD COLUMN IF NOT EXISTS "
+        "country VARCHAR(2) NOT NULL DEFAULT 'IN'"
+    ))
+    await conn.execute(text(
+        "UPDATE broker_accounts SET country = 'IN' WHERE country IS NULL"
+    ))
+
+
 async def _ensure_shared_broker_schema() -> None:
     """Create + migrate broker_accounts on the shared engine (ramboq DB).
 
@@ -2519,6 +2570,7 @@ async def _ensure_shared_broker_schema() -> None:
             "display_order INTEGER NOT NULL DEFAULT 500",
         ):
             await conn.execute(text(stmt))
+        await _migrate_broker_accounts_country(conn)
 
     # broker_connection_events lives in the shared DB (ramboq) — same as broker_accounts
     try:

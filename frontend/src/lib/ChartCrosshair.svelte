@@ -49,11 +49,11 @@
 <g class="chart-crosshair" aria-hidden="true">
   {#if (mode === 'vertical' || mode === 'both') && x != null}
     <line x1={x} x2={x} y1={bounds.top} y2={bounds.bottom}
-          stroke="rgba(251,191,36,0.5)" stroke-width="1" stroke-dasharray="3 2"/>
+          stroke="var(--algo-amber-50)" stroke-width="1" stroke-dasharray="3 2"/>
   {/if}
   {#if (mode === 'horizontal' || mode === 'both') && y != null}
     <line x1={bounds.left} x2={bounds.right} y1={y} y2={y}
-          stroke="rgba(251,191,36,0.5)" stroke-width="1" stroke-dasharray="3 2"/>
+          stroke="var(--algo-amber-50)" stroke-width="1" stroke-dasharray="3 2"/>
   {/if}
   {#if showDot && x != null && y != null}
     <circle cx={x} cy={y} r="3" fill={dotColor} stroke={dotStroke} stroke-width="1"/>

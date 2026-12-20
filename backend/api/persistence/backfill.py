@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import date, timedelta
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Any
 
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -158,7 +159,7 @@ async def backfill_ohlcv_daily(
     """
     from backend.api.persistence.ohlcv_store import get_or_fetch_daily
 
-    today    = date.today()
+    today    = timestamp_indian().date()
     from_d   = today - timedelta(days=target_days)
     to_d     = today - timedelta(days=1)   # yesterday — today's bar is unsettled
 
@@ -264,7 +265,7 @@ async def backfill_intraday_today(
     """
     from backend.api.persistence.intraday_store import get_or_fetch_intraday
 
-    today   = date.today()
+    today   = timestamp_indian().date()
     sem     = asyncio.Semaphore(max_concurrent)
     filled  = 0
     skipped = 0

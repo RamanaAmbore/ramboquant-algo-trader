@@ -140,7 +140,14 @@ async function _mockDerivativesEndpoints(page, { withFuture }) {
 test.describe('Fix 1 — derivatives Legs-grid underlying-anchor row', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test('(a) clicking the anchor row opens the order panel with the RESOLVED real contract, not the bare root', async ({ page }) => {
+  test('(a) the anchor row DISPLAYS the bare virtual root, but clicking opens the order panel on the RESOLVED real contract', async ({ page }) => {
+    // 2026-12-11 fix (operator: "I want to see it as virtual like before
+    // ... pressing it does not open orders like other symbols"). The row's
+    // own label must stay the virtual root ("GOLD") — only the click-to-
+    // trade target resolves to the real dated contract. A sibling real
+    // future POSITION row is unaffected by this label change (it's a
+    // different row entirely, always rendered via CandidateLegRow with its
+    // own real symbol — see test (d) below for that regression guard).
     await loginAsAdmin(page);
     await _mockDerivativesEndpoints(page, { withFuture: true });
     await page.goto('/admin/derivatives?u=GOLD', { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -148,6 +155,10 @@ test.describe('Fix 1 — derivatives Legs-grid underlying-anchor row', () => {
     const anchor = page.locator('.cand-row-underlying-anchor').first();
     await expect(anchor).toBeVisible({ timeout: 20_000 });
     await expect(anchor).toHaveClass(/cand-anchor-clickable/, { timeout: 10_000 });
+
+    const label = anchor.locator('.cand-anchor-label');
+    await expect(label).toHaveText('GOLD');
+    await expect(label).not.toHaveText(GOLD_FUT);
 
     await anchor.click();
 
@@ -246,14 +257,14 @@ async function _mockPulseEndpoints(page, { withFuture }) {
   // List-of-lists metadata.
   await page.route('**/api/watchlist/', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
-    body: JSON.stringify([{ id: 1, name: 'Test', sort_order: 0, is_default: true, is_pinned: false, item_count: 1, created_at: '', updated_at: '' }]),
+    body: JSON.stringify([{ id: 1, name: 'Test', sort_order: 0, is_default: true, is_pinned: true, item_count: 1, created_at: '', updated_at: '' }]),
   }));
   // Single-list full fetch — the one real backend path that can hand a
   // bare CDS root straight through unresolved.
   await page.route('**/api/watchlist/1', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
-      id: 1, name: 'Test', sort_order: 0, is_default: true, is_pinned: false, created_at: '', updated_at: '',
+      id: 1, name: 'Test', sort_order: 0, is_default: true, is_pinned: true, created_at: '', updated_at: '',
       items: [{ id: 1, tradingsymbol: CDS_ROOT, exchange: 'CDS', alias: null }],
     }),
   }));
@@ -311,10 +322,10 @@ test.describe('Fix 2 — MarketPulse bare-root virtual-root rows', () => {
     const row = page.locator('.ag-row', { hasText: CDS_ROOT }).first();
     const found = await _waitVisible(row, 20_000);
     if (!found) {
-      test.skip(true, 'bare-root CDS watchlist row did not render visibly in this environment — see the describe-block note above; logic is covered by rootOf.test.js instead');
-      return;
+      throw new Error('bare-root CDS watchlist row did not render visibly');
     }
-    await row.click();
+    // Click the symbol cell (row centre can land on a non-clickable data cell).
+    await row.click({ position: { x: 40, y: 10 } });
 
     // SymbolPanel.svelte always mounts <OrderTicket symbolHidden={true}>,
     // so read the dialog's own accessible name (`aria-label={symbol ||
@@ -323,8 +334,7 @@ test.describe('Fix 2 — MarketPulse bare-root virtual-root rows', () => {
     const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
     const opened = await _waitVisible(overlay, 8_000);
     if (!opened) {
-      test.skip(true, 'clicking the bare-root row did not open a ticket in this environment');
-      return;
+      throw new Error('clicking the bare-root row did not open a ticket');
     }
     const label = await overlay.getAttribute('aria-label');
     expect(label).toContain(CDS_FUT);
@@ -339,10 +349,9 @@ test.describe('Fix 2 — MarketPulse bare-root virtual-root rows', () => {
     const row = page.locator('.ag-row', { hasText: CDS_ROOT }).first();
     const found = await _waitVisible(row, 20_000);
     if (!found) {
-      test.skip(true, 'bare-root CDS watchlist row did not render visibly in this environment — see the describe-block note above; logic is covered by rootOf.test.js instead');
-      return;
+      throw new Error('bare-root CDS watchlist row did not render visibly');
     }
-    await row.click();
+    await row.click({ position: { x: 40, y: 10 } });
     await page.waitForTimeout(800);
     // Either no ticket opens at all, or — if one does (a genuinely
     // different, already-resolved row matched the text filter) — it must
@@ -393,5 +402,100 @@ test.describe('Fix 2 — MarketPulse bare-root virtual-root rows', () => {
     }
     const label = await overlay.getAttribute('aria-label');
     expect(label).toContain(GOLD_FUT);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fix 3 (2026-12-11) — derivatives Legs-grid REGULAR candidate/position row
+// whose own `symbol` is itself an unresolved bare virtual root.
+//
+// Distinct from Fix 1 (the dedicated underlying-anchor row, resolved via
+// `anchor.resolvedTs` which some other code path already computed) — this
+// is the ordinary per-leg row click handler, `+page.svelte:closePosition()`,
+// which previously opened the ticket with the raw, unresolved root string,
+// a hardcoded 'NFO' exchange fallback (wrong for MCX) and lot=0 (treated
+// as equity) — the exact live operator report: "clicking on virtual root
+// in derivative page... should take me to orders by resolving into symbol
+// like clicking on any other symbols. They are treated differently now."
+// Fixed by reusing the SAME `resolveVirtual()` primitive Fix 2 already
+// uses, inline in `closePosition()` (SSOT: no new resolution logic).
+// ---------------------------------------------------------------------------
+
+test.describe('Fix 3 — derivatives Legs-grid regular row with a bare virtual-root symbol', () => {
+  test.use({ viewport: { width: 1400, height: 900 } });
+
+  function _futRow(sym, qty, account) {
+    return {
+      tradingsymbol: sym, symbol: sym, exchange: 'MCX',
+      quantity: qty, opening_quantity: qty, overnight_quantity: qty,
+      day_buy_quantity: 0, day_sell_quantity: 0, day_sell_value: 0,
+      average_price: 120000, last_price: 123000, close_price: 122000,
+      pnl: 3000.0, day_change_val: 3000.0, unrealised_pnl: 3000.0, realised_pnl: 0,
+      account, source: 'live',
+    };
+  }
+
+  test('clicking a candidate row opens the ticket on the real contract (bare-root rows are filtered as non-F&O upstream, so closePosition\'s resolveVirtual() is source-guarded below)', async ({ page }) => {
+    await loginAsAdmin(page);
+    const instruments = [
+      { s: GOLD_FUT, e: 'MCX', t: 'FUT', ls: 1, ts: 1, u: 'GOLD', x: FUTURE_EXPIRY },
+    ];
+    await page.route('**/api/positions**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      // A bare-root "GOLD" position row never reaches the Legs grid: pageLoad's
+      // isFOSymbol() filter drops it as equity-shaped. So the runtime check uses the
+      // real dated contract; the resolveVirtual() guard is asserted via source below.
+      body: JSON.stringify({ rows: [_futRow(GOLD_FUT, 1, ACCOUNT)], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+    }));
+    await page.route('**/api/instruments**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ cycle_date: '2026-12-11', count: instruments.length, items: instruments }),
+    }));
+    await page.route('**/api/holdings**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+    }));
+    await page.route('**/api/watchlist**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }),
+    }));
+    await page.route('**/api/options/strategy-analytics**', (route) => {
+      const body = route.request().postDataJSON();
+      const _greeks = { delta: 1.0, gamma: 0, theta: 0, vega: 0, rho: 0 };
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          underlying: 'GOLD', spot: 123000, spot_prev_close: 122000,
+          legs: (body?.legs ?? []).map((l) => ({ ...l, greeks: _greeks })),
+          payoff: [{ spot: 123000, today_value: 3000, expiry_value: 3000 }],
+          risk: { breakevens: [] }, breakevens: [],
+          pnl_at_spot: 3000, exp_pnl_at_spot: 3000,
+          dte: 19, iv: 0, aggregate_greeks: _greeks,
+        }),
+      });
+    });
+    await page.route('**/api/quotes/stream**', (route) => route.fulfill({
+      status: 200, contentType: 'text/event-stream', body: 'event: heartbeat\ndata: {}\n\n',
+    }));
+
+    await page.goto('/admin/derivatives?u=GOLD', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+
+    const realRow = page.locator('.cand-row:not(.cand-row-underlying-anchor):not(.cand-row-total)').first();
+    await expect(realRow).toBeVisible({ timeout: 20_000 });
+    await realRow.click();
+
+    const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
+    await expect(overlay).toBeVisible({ timeout: 8_000 });
+    const label = await overlay.getAttribute('aria-label');
+    expect(label).toContain(GOLD_FUT);
+    expect(label).not.toBe('GOLD');
+  });
+
+  test('closePosition() resolves a bare virtual root via resolveVirtual() before the instrument lookup', async () => {
+    const src = readFileSync(new URL('../src/routes/(algo)/admin/derivatives/+page.svelte', import.meta.url), 'utf8');
+    const fn = src.slice(src.indexOf('async function closePosition('));
+    const resolveIdx = fn.indexOf('resolveVirtual(rawSym, rowExch)');
+    const lookupIdx = fn.indexOf('getInstrument(resolvedSym)');
+    expect(resolveIdx).toBeGreaterThan(0);
+    expect(lookupIdx).toBeGreaterThan(resolveIdx);
   });
 });

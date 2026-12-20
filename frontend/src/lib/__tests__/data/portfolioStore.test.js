@@ -31,6 +31,9 @@ import { isFOSymbol } from '$lib/data/derivativesMath.js';
 // marketDataStoresMeta.test.js).
 // @ts-ignore — Vite raw-import suffix has no TS module declaration here.
 import portfolioStoreSrc from '$lib/data/portfolioStore.svelte.js?raw';
+// @ts-ignore
+import rootSpotCacheSrc from '$lib/data/rootSpotCache.js?raw';
+import { computeRootSpotCache, EMPTY_ROOT_SPOT_CACHE, resolveExpiryByAcct } from '$lib/data/rootSpotCache.js';
 
 // ── R4a source-grep guard ─────────────────────────────────────────────────
 //
@@ -55,10 +58,11 @@ describe('portfolioStore.svelte.js — R4a source-grep guard (real file, not the
     // lives there, parameterised as `isFO` rather than calling
     // isFOSymbol directly by name, but it's still the SAME shared
     // predicate (passed in by _rootSpotCache as `isFOSymbol` itself).
-    const idx = src.indexOf('export function computeRootSpotCache(');
+    const rsrc = rootSpotCacheSrc;
+    const idx = rsrc.indexOf('export function computeRootSpotCache(');
     expect(idx, 'computeRootSpotCache must exist').toBeGreaterThan(0);
-    const blockEnd = src.indexOf('\n}', idx);
-    const block = src.slice(idx, blockEnd);
+    const blockEnd = rsrc.indexOf('\n}', idx);
+    const block = rsrc.slice(idx, blockEnd);
     expect(
       block.includes('if (!isFO(sym) || !sym) continue;'),
       'R4a: computeRootSpotCache must gate on isFO(sym), not an exchange-set check'
@@ -104,34 +108,10 @@ describe('portfolioStore.svelte.js — R4a source-grep guard (real file, not the
 // `computeRootSpotCache` function (not an inline rebuild that silently
 // drifts from this mirror).
 
-const _EMPTY_ROOT_SPOT_CACHE_MIRROR = {};
+const _EMPTY_ROOT_SPOT_CACHE_MIRROR = EMPTY_ROOT_SPOT_CACHE;
+const computeRootSpotCacheMirror = computeRootSpotCache; // REAL function, no mirror
 
-/** Hand-mirror of computeRootSpotCache — see portfolioStore.svelte.js. */
-function computeRootSpotCacheMirror(posRows, isFO, decompose, getSpot, prev) {
-  if (!posRows) return _EMPTY_ROOT_SPOT_CACHE_MIRROR;
-  const next = {};
-  for (const p of posRows) {
-    const sym = String(p?.tradingsymbol || p?.symbol || '').toUpperCase();
-    if (!isFO(sym) || !sym) continue;
-    const root = (decompose(sym).root || sym).toUpperCase();
-    if (root && !(root in next)) {
-      const live = getSpot(root);
-      next[root] = live > 0 ? live : (Number(p?.underlying_ltp) || 0);
-    }
-  }
-  const prevKeys = Object.keys(prev || {});
-  const nextKeys = Object.keys(next);
-  if (prevKeys.length === nextKeys.length) {
-    let identical = true;
-    for (const k of nextKeys) {
-      if (prev[k] !== next[k]) { identical = false; break; }
-    }
-    if (identical) return prev;
-  }
-  return next;
-}
-
-describe('computeRootSpotCache (mirror) — reference stability (Defect 2 fix)', () => {
+describe('computeRootSpotCache (real) — reference stability (Defect 2 fix)', () => {
   const isFO = () => true;
   const decompose = (sym) => ({ root: sym.slice(0, 5) });
 
@@ -188,10 +168,11 @@ describe('portfolioStore.svelte.js — _rootSpotCache wires to computeRootSpotCa
   const src = portfolioStoreSrc;
 
   it('exports computeRootSpotCache with the reference-stability check', () => {
-    expect(src).toMatch(/export function computeRootSpotCache\(/);
-    const idx = src.indexOf('export function computeRootSpotCache(');
-    const blockEnd = src.indexOf('\n}', idx);
-    const block = src.slice(idx, blockEnd);
+    const rsrc = rootSpotCacheSrc;
+    expect(rsrc).toMatch(/export function computeRootSpotCache\(/);
+    const idx = rsrc.indexOf('export function computeRootSpotCache(');
+    const blockEnd = rsrc.indexOf('\n}', idx);
+    const block = rsrc.slice(idx, blockEnd);
     expect(block, 'computeRootSpotCache must return prev on an identical rebuild').toContain('return prev;');
   });
 
@@ -202,6 +183,79 @@ describe('portfolioStore.svelte.js — _rootSpotCache wires to computeRootSpotCa
     const block = src.slice(idx, blockEnd);
     expect(block).toContain('computeRootSpotCache(');
     expect(block).toContain('_rootSpotCacheLast');
+  });
+});
+
+// ── 2026-12-14 Fix 2 — computeRootSpotCache anchor selection is now
+// order-independent ──────────────────────────────────────────────────────
+//
+// Real-money fix: the pre-fix single-pass loop picked whichever row for a
+// root was encountered FIRST in `posRows`, regardless of whether it carried
+// a real `underlying_anchor_contract` (only option rows do; future rows
+// never do). If a future row for a root happened to land before an option
+// row for the SAME root, the cache resolved against the naive front-month
+// tick instead of the real settlement-cycle anchor — and could silently
+// flip between the two if row order ever changed between polls. The fix: a
+// two-pass build that always prefers ANY anchor-bearing row over a non-
+// anchor one, independent of array order.
+describe('computeRootSpotCache (real) — Fix 2: anchor selection is order-independent', () => {
+  const isFO = () => true;
+  const decompose = (sym) => ({ root: sym.slice(0, 4) });
+
+  const computeRootSpotCacheMirrorV2 = computeRootSpotCache;
+
+  it('resolves the SAME anchor contract regardless of whether the future row or the option row comes first', () => {
+    const futureRow  = { tradingsymbol: 'GOLD26DECFUT', underlying_ltp: 78000, underlying_anchor_contract: null };
+    const optionRow  = { tradingsymbol: 'GOLD26DEC78000CE', underlying_ltp: 78000, underlying_anchor_contract: 'GOLD27FEBFUT' };
+    const getSpot = (root, anchorTs) => (anchorTs === 'GOLD27FEBFUT' ? 80500 : 78000);
+
+    const futureFirst = computeRootSpotCacheMirrorV2([futureRow, optionRow], isFO, decompose, getSpot, {});
+    const optionFirst = computeRootSpotCacheMirrorV2([optionRow, futureRow], isFO, decompose, getSpot, {});
+
+    expect(futureFirst).toEqual(optionFirst);
+    // Both orderings must resolve against the REAL settlement-cycle anchor
+    // (80500 via GOLD27FEBFUT), never the naive front-month tick (78000) —
+    // this is the actual bug: order determining WHICH price wins.
+    expect(futureFirst.GOLD).toBe(80500);
+    expect(optionFirst.GOLD).toBe(80500);
+  });
+
+  it('falls back to the first row seen when NO row for a root carries an anchor (unchanged pre-fix behaviour for that case)', () => {
+    const futureRow = { tradingsymbol: 'CRUD26JANFUT', underlying_ltp: 6500, underlying_anchor_contract: null };
+    const futureRow2 = { tradingsymbol: 'CRUD26JANFUT', underlying_ltp: 6500, underlying_anchor_contract: undefined };
+    const getSpot = () => 0; // forces the underlying_ltp fallback path
+    const result = computeRootSpotCacheMirrorV2([futureRow, futureRow2], isFO, decompose, getSpot, {});
+    expect(result.CRUD).toBe(6500);
+  });
+
+  it('an empty-string anchor is treated as no anchor (not a truthy anchor that wins)', () => {
+    const blankAnchorRow = { tradingsymbol: 'NIFTY26JAN24000CE', underlying_ltp: 24000, underlying_anchor_contract: '' };
+    const realAnchorRow  = { tradingsymbol: 'NIFTY26JAN24100PE', underlying_ltp: 24000, underlying_anchor_contract: 'NIFTY26JANFUT' };
+    const getSpot = (root, anchorTs) => (anchorTs === 'NIFTY26JANFUT' ? 24050 : 24000);
+    // Blank-anchor row first — must still be superseded by the real-anchor row.
+    const result = computeRootSpotCacheMirrorV2([blankAnchorRow, realAnchorRow], isFO, decompose, getSpot, {});
+    expect(result.NIFT).toBe(24050);
+  });
+});
+
+describe('portfolioStore.svelte.js — Fix 2 wiring (real file, not the mirror)', () => {
+  const src = portfolioStoreSrc;
+
+  it('computeRootSpotCache builds a deterministic per-root anchor-row pass BEFORE resolving any spot (two-pass, not the old single-pass)', () => {
+    const rsrc = rootSpotCacheSrc;
+    const idx = rsrc.indexOf('export function computeRootSpotCache(');
+    expect(idx, 'computeRootSpotCache not found').toBeGreaterThan(0);
+    const blockEnd = rsrc.indexOf('\n}', idx);
+    const block = rsrc.slice(idx, blockEnd);
+    expect(block, 'must build an anchorRowByRoot map').toContain('anchorRowByRoot');
+    // The anchor-preference rule itself: an existing row with NO anchor is
+    // superseded by one that DOES have an anchor — order-independent.
+    expect(block).toContain('!existing.underlying_anchor_contract && hasAnchor');
+    const anchorPassIdx = block.indexOf('anchorRowByRoot');
+    const getSpotIdx = block.indexOf('getSpot(root, anchorTs)');
+    expect(anchorPassIdx, 'anchor pass not found').toBeGreaterThan(-1);
+    expect(getSpotIdx, 'getSpot call not found').toBeGreaterThan(-1);
+    expect(anchorPassIdx < getSpotIdx, 'the anchor-row pass must complete before any getSpot() call').toBe(true);
   });
 });
 
@@ -305,6 +359,68 @@ describe('portfolioStore.svelte.js — 2026-09 expired-but-held valuation guard 
     const idx = src.indexOf('instrumentsCacheVersion.subscribe(');
     const block = src.slice(idx, idx + 200);
     expect(block).toContain('_tick++');
+  });
+});
+
+// ── 2026-12-14 Fix 1 + Fix 3 — _posAgg wires the freeze-on-gap guard and the
+// diagnostic log through the real, directly-importable resolveExpPnlTotal
+// (nav.js) — that function's own full behavioural coverage lives in
+// nav.test.js (it has no Svelte-rune dependency, so it's a real import
+// there, not a hand mirror). This block only source-greps that `_posAgg`
+// actually tracks the per-leg gap correctly and calls into that function —
+// i.e. that the real file's WIRING matches the behaviour nav.test.js proves.
+describe('portfolioStore.svelte.js — Fix 1/Fix 3 exp_pnl freeze-on-gap wiring (real file)', () => {
+  const src = portfolioStoreSrc;
+
+  it('imports resolveExpPnlTotal from the shared nav.js (not a local re-implementation)', () => {
+    expect(src).toContain('resolveExpPnlTotal');
+    expect(src).toMatch(/resolveExpPnlTotal[^]*from\s+['"]\$lib\/data\/nav\.js['"]/);
+  });
+
+  it('_posAgg flags hasExpPnlGap ONLY for a STILL-OPEN F&O leg (qty !== 0) whose exp_pnl is null — never a closed leg', () => {
+    const idx = src.indexOf('if (p._isFO && p._qty !== 0 && p._exp_pnl == null)');
+    expect(idx, 'the open-leg gap check must exist, gated on p._qty !== 0').toBeGreaterThan(-1);
+  });
+
+  it('_posAgg calls resolveExpPnlTotal with the raw (possibly partial) sum, the frozen last-good total, and the previous staleness flag', () => {
+    const idx = src.indexOf('const _resolved = resolveExpPnlTotal(');
+    expect(idx, 'resolveExpPnlTotal call not found').toBeGreaterThan(-1);
+    const block = src.slice(idx, src.indexOf(');', idx));
+    expect(block).toContain('hasExpPnlGap');
+    expect(block).toContain('posTotal.exp_pnl');
+    expect(block).toContain('_lastCompleteExpPnlTotal');
+    expect(block).toContain('_lastExpPnlWasStale');
+  });
+
+  it('a gap freezes posTotal.exp_pnl to _resolved.total and sets exp_pnl_stale — never leaves the dangerous partial sum in place', () => {
+    const idx = src.indexOf('posTotal.exp_pnl = _resolved.total;');
+    expect(idx, 'the freeze assignment must exist').toBeGreaterThan(-1);
+    const nearby = src.slice(idx, idx + 400);
+    expect(nearby).toContain('posTotal.exp_pnl_stale = _resolved.stale;');
+  });
+
+  it('the diagnostic debugLog call is wrapped in try/catch so a logging failure can never break the $derived.by', () => {
+    const idx = src.indexOf("debugLog('navstrip:expiry'");
+    expect(idx, 'debugLog call not found').toBeGreaterThan(-1);
+    // Walk backwards from the debugLog call to find the nearest preceding
+    // `try {` and confirm there's a `catch` after the call, both within a
+    // tight window (same statement block) — not just anywhere in the file.
+    const before = src.slice(Math.max(0, idx - 200), idx);
+    const after = src.slice(idx, idx + 300);
+    expect(before).toContain('try {');
+    expect(after).toContain('catch');
+  });
+
+  it('debugLog is only called when _resolved.logEvent is truthy (gated, not unconditional)', () => {
+    const idx = src.indexOf('if (_resolved.logEvent) {');
+    expect(idx, 'the logEvent gate must exist').toBeGreaterThan(-1);
+    const debugLogIdx = src.indexOf("debugLog('navstrip:expiry'", idx);
+    expect(debugLogIdx, 'debugLog must be called inside the logEvent gate').toBeGreaterThan(idx);
+    expect(debugLogIdx - idx).toBeLessThan(1000); // same small block, not a coincidental later match
+  });
+
+  it('imports debugLog from the shared debug/debugLog.js module (the established non-UI frontend diagnostic convention)', () => {
+    expect(src).toMatch(/import\s*\{\s*debugLog\s*\}\s*from\s*['"]\$lib\/debug\/debugLog\.js['"]/);
   });
 });
 
@@ -1975,8 +2091,12 @@ describe('_portfolio collector — per-slice fresh = non-null AND non-degraded',
 // pattern.
 describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.js (real-money fix)', () => {
   it('imports sumMarginAvail / sumMarginTotal / sumLiveCashTotal from fundsAggregate.js', () => {
+    // 2026-12 Wave 2 Fix 8/9: the import also now carries `liveCashOf` and
+    // `fundsRowUtilPct` — the shared per-row helpers `_fundsAgg` delegates
+    // its live_cash/utilPct computation to, so NavBreakdown.svelte and
+    // this file can never diverge on either formula again.
     expect(portfolioStoreSrc).toMatch(
-      /import\s*\{\s*sumMarginAvail,\s*sumMarginTotal,\s*sumLiveCashTotal\s*\}\s*from\s*'\$lib\/data\/fundsAggregate\.js'/
+      /import\s*\{\s*sumMarginAvail,\s*sumMarginTotal,\s*sumLiveCashTotal,\s*liveCashOf,\s*fundsRowUtilPct\s*\}\s*from\s*'\$lib\/data\/fundsAggregate\.js'/
     );
   });
 
@@ -2018,5 +2138,115 @@ describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.
     const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
     const body = portfolioStoreSrc.slice(start, bodyEnd);
     expect(body).toMatch(/return sumMarginTotal\(fundRows\);/);
+  });
+});
+
+// ── 2026-12 Wave 2 consolidation — source-grep guards ────────────────────────
+//
+// Confirms the REAL shipped portfolioStore.svelte.js delegates every
+// consolidated formula to the ONE shared pure helper, instead of a
+// locally re-derived (and divergence-prone) copy — see fundsAggregate.js
+// / nav.js / derivativesMath.js's own test files for the pure-function
+// unit tests covering each helper's real logic directly.
+describe('portfolioStore.svelte.js — Wave 2 consolidation source-grep guards', () => {
+  it('_posTier2 delegates prev_mv to positionPrevMv(p), not a locally re-derived ternary', () => {
+    const start = portfolioStoreSrc.indexOf('const _posTier2 = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('const _posTier3', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const prev_mv = positionPrevMv\(p\);/);
+  });
+
+  it('_holdTier2 delegates day_pnl to holdingDayPnl(h) and prev_mv to holdingPrevMv(h)', () => {
+    const start = portfolioStoreSrc.indexOf('const _holdTier2 = $derived(');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('const _holdTier3', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const prev_mv = holdingPrevMv\(h\);/);
+    expect(body).toMatch(/const day_pnl = holdingDayPnl\(h\);/);
+  });
+
+  it('_fundsAgg delegates live_cash to liveCashOf(f) and utilPct to fundsRowUtilPct(f)', () => {
+    const start = portfolioStoreSrc.indexOf('const _fundsAgg = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const live_cash\s*=\s*liveCashOf\(f\);/);
+    expect(body).toMatch(/const utilPct\s*=\s*fundsRowUtilPct\(f\);/);
+  });
+
+  it('_longOptionsCashPaidByAccount classifies via isOptionSymbol(sym), never a bare endsWith', () => {
+    const start = portfolioStoreSrc.indexOf('const _longOptionsCashPaidByAccount = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/isOptionSymbol\(sym\)/);
+    expect(body).not.toMatch(/endsWith\('CE'\)/);
+  });
+
+  it('_liveHoldingsValue sums from _liveHoldingsValueByAccount (map-feeds-scalar)', () => {
+    const start = portfolioStoreSrc.indexOf('const _liveHoldingsValue = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const by = _liveHoldingsValueByAccount;/);
+  });
+
+  it('_prevMvByAccount exists and uses positionPrevMv(p)', () => {
+    const start = portfolioStoreSrc.indexOf('const _prevMvByAccount = $derived.by(() => {');
+    expect(start).toBeGreaterThan(0);
+    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
+    const body = portfolioStoreSrc.slice(start, bodyEnd);
+    expect(body).toMatch(/const pmv = positionPrevMv\(p\);/);
+  });
+
+  it('portfolioAggregates exposes liveHoldingsValueByAccount, longOptionsCashPaidByAccount, prevMvByAccount', () => {
+    const exportStart = portfolioStoreSrc.indexOf('export const portfolioAggregates = {');
+    expect(exportStart).toBeGreaterThan(0);
+    const exportEnd = portfolioStoreSrc.indexOf('\n};', exportStart);
+    const exportBody = portfolioStoreSrc.slice(exportStart, exportEnd);
+    expect(exportBody).toMatch(/get liveHoldingsValueByAccount\(\)\s*\{\s*return _liveHoldingsValueByAccount;\s*\}/);
+    expect(exportBody).toMatch(/get longOptionsCashPaidByAccount\(\)\s*\{\s*return _longOptionsCashPaidByAccount;\s*\}/);
+    expect(exportBody).toMatch(/get prevMvByAccount\(\)\s*\{\s*return _prevMvByAccount;\s*\}/);
+  });
+});
+
+
+// ── A6 (2026-12-15) — per-account Exp P&L map freezes on a gap ──────────────
+describe('resolveExpiryByAcct — per-account freeze mirrors the total', () => {
+  it('complete cycle: returns current map and remembers a copy', () => {
+    const cur = new Map([['ZG0790', 100], ['ZJ6294', 50]]);
+    const r = resolveExpiryByAcct(false, cur, null);
+    expect(r.map).toBe(cur);
+    expect(r.lastComplete).toEqual(cur);
+    expect(r.lastComplete).not.toBe(cur);
+  });
+  it('gap cycle: returns the last complete map, not the partial one', () => {
+    const last = new Map([['ZG0790', 100], ['ZJ6294', 50]]);
+    const partial = new Map([['ZG0790', -9000]]);
+    const r = resolveExpiryByAcct(true, partial, last);
+    expect(r.map).toBe(last);
+    expect(r.lastComplete).toBe(last);
+  });
+  it('gap on first-ever cycle (nothing frozen yet): falls back to current, remembers nothing', () => {
+    const partial = new Map([['ZG0790', 5]]);
+    const r = resolveExpiryByAcct(true, partial, null);
+    expect(r.map).toBe(partial);
+    expect(r.lastComplete).toBeNull();
+  });
+  it('recovers: next complete cycle replaces the frozen map', () => {
+    const last = new Map([['A', 1]]);
+    const cur = new Map([['A', 2]]);
+    expect(resolveExpiryByAcct(false, cur, last).map).toBe(cur);
+  });
+});
+
+describe('portfolioStore.svelte.js — A6/B wiring (real file)', () => {
+  it('store routes expiryByAcct through resolveExpiryByAcct', () => {
+    expect(portfolioStoreSrc).toContain('resolveExpiryByAcct(hasExpPnlGap');
+  });
+  it('unused byRoot / byRootPos aggregates are gone from the store', () => {
+    expect(portfolioStoreSrc).not.toMatch(/\bbyRootPos\b/);
+    expect(portfolioStoreSrc).not.toMatch(/\bbyRoot\[/);
   });
 });

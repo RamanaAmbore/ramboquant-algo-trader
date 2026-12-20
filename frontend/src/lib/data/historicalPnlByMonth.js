@@ -11,7 +11,7 @@
  * Kept as a plain .js file with NO import of api.js and NO import of any
  * .svelte.js rune file — this project's Vitest setup has no Svelte
  * compiler plugin, so a transitive rune import breaks every test that
- * imports this module (see CLAUDE.md "Frontend SWR extension" invariant
+ * imports this module (see docs/reference/frontend-ui.md "Frontend SWR extension" invariant
  * and realizedPnlHistory.js's own header for the same rule applied
  * elsewhere).
  *

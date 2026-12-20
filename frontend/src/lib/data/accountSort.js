@@ -112,3 +112,7 @@ export async function loadAccountOrder() {
   })();
   return _loadingPromise;
 }
+
+// isRealAcct lives in the pure `$lib/account.js` (Vitest-loadable); re-exported
+// here so callers that already import accountSort get it from one place.
+export { isRealAcct } from '$lib/account';

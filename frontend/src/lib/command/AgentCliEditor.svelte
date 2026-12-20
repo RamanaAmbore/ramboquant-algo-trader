@@ -375,11 +375,20 @@
   // mean anything else.
   async function _autoCorrectCase() {
     const { suggestions, replaceRange } = suggestResult;
-    if (!replaceRange || suggestions.length !== 1) return;
+    if (!replaceRange || suggestions.length < 1) return;
     const [start, end] = replaceRange;
     if (end <= start || end > value.length) return;
     const typed = value.slice(start, end);
-    const canonical = suggestions[0];
+    // Unambiguous = the sole survivor, OR exactly one candidate equals the
+    // typed word case-insensitively AND is an upper-case reserved keyword
+    // (WHEN/DO): after a WHEN condition the fresh-name slot also carries the
+    // metric list, so a fuzzy co-match (e.g. "max_drawdown_pnl" for "do")
+    // is expected and can never be what a bare "do" means.
+    const exact = suggestions.filter((sg) => String(sg).toLowerCase() === typed.toLowerCase());
+    const canonical = suggestions.length === 1
+      ? suggestions[0]
+      : (exact.length === 1 && exact[0] === exact[0].toUpperCase() ? exact[0] : null);
+    if (!canonical) return;
     if (typed === canonical) return; // already correctly cased
     if (typed.toLowerCase() !== canonical.toLowerCase()) return; // not a full match yet
     value = value.slice(0, start) + canonical + value.slice(end);
@@ -502,9 +511,21 @@
   // way it was extended for `symbol=`'s ~90k-row list.
   const _LARGE_LIST_THRESHOLD = 10;
   const _MIN_CHARS_FOR_LARGE_LIST = 3;
+  // Bug fix (2026-12, WHEN/DO unification) — a fully-typed word that EXACTLY
+  // matches a suggestion (case-insensitively; e.g. "do"/"Do"/"DO" completing
+  // the clause-head keyword) is a finished token, not noise: the size gate
+  // must not hide it just because the same fresh-name slot also carries the
+  // ~90-entry metric list (post-condition position now shares one bucket).
+  const _hasExactMatch = $derived.by(() => {
+    if (_partialLen === 0) return false;
+    const start = suggestResult.replaceRange ? suggestResult.replaceRange[0] : cursorPos;
+    const typed = value.slice(start, start + _partialLen).toLowerCase();
+    return suggestResult.suggestions.some((sg) => String(sg).toLowerCase() === typed);
+  });
   const _gatedBySize = $derived.by(() =>
     suggestResult.kind !== 'param'
     && !(suggestResult.kind === 'token' && _partialLen === 0)
+    && !_hasExactMatch
     && suggestResult.suggestions.length > _LARGE_LIST_THRESHOLD && _partialLen < _MIN_CHARS_FOR_LARGE_LIST);
 
   // Escape dismissal is scoped to the EXACT (cursor, text) pair recorded
@@ -676,11 +697,15 @@
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       _activeIndex = Math.min(_activeIndex + 1, list.length - 1);
+      // Keyboard users never focus a row (the textarea's blur unmounts the
+      // dropdown), so the arrow-active row is what drives the description.
+      _hoverLabel = list[_activeIndex] ?? null;
       return;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       _activeIndex = Math.max(_activeIndex - 1, 0);
+      _hoverLabel = list[_activeIndex] ?? null;
       return;
     }
     // Tab auto-selects the top (best-match) suggestion when nothing has
@@ -1125,10 +1150,10 @@
     right: 0;
     margin-top: 0.2rem;
     z-index: var(--z-dropdown);
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1.5px solid rgba(251,191,36,0.35);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1.5px solid var(--algo-amber-35);
     border-radius: 4px;
-    box-shadow: 0 10px 28px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06);
+    box-shadow: 0 10px 28px var(--black-55), inset 0 1px 0 var(--white-06);
     /* overflow: hidden (not scrolling itself — see .agent-cli-dropdown-list
        below) so the rounded corners stay clean; the panel's own height is
        now driven by its content (list + optional description footer),
@@ -1163,7 +1188,7 @@
   }
   .agent-cli-dropdown-row:hover,
   .agent-cli-dropdown-row.is-active {
-    background: rgba(251,191,36,0.15);
+    background: var(--algo-amber-15);
     color: var(--c-action);
     border-left-color: var(--c-action);
   }
@@ -1175,7 +1200,7 @@
        top border + background separate it visually from the row list
        above it, matching the dropdown's own amber-accent border family. */
     padding: 0.35rem 0.55rem;
-    border-top: 1px solid rgba(251,191,36,0.20);
+    border-top: 1px solid var(--algo-amber-20);
     background: rgba(15,23,42,0.35);
     /* Sprint 15 — a param's description can carry a generated
        required_if/mutually-exclusive line appended on its own newline
@@ -1203,7 +1228,7 @@
     border-radius: 4px;
     background: rgba(15,23,42,0.95);
     border: 1.5px solid var(--algo-sky-border-soft, rgba(125,211,252,0.35));
-    box-shadow: 0 10px 28px rgba(0,0,0,0.55);
+    box-shadow: 0 10px 28px var(--black-55);
   }
   /* Inline variant (Generated-statement preview) — normal document flow,
      NOT position:absolute, so it structurally pushes the JSON preview +
@@ -1239,7 +1264,7 @@
   .agent-cli-canonical-token:hover,
   .agent-cli-canonical-token:focus-visible {
     color: var(--algo-sky);
-    background: rgba(125,211,252,0.12);
+    background: var(--algo-sky-bg);
   }
   .agent-cli-errors {
     padding: 0.4rem 0.6rem; border-radius: 0.3rem;
@@ -1290,7 +1315,7 @@
     padding: 0.35rem 0.6rem; border-radius: 0.3rem;
     background: var(--algo-green-bg);
     border: 1px solid var(--algo-green-border-soft);
-    color: var(--c-long, #4ade80);
+    color: var(--c-long, var(--algo-green));
     font-size: var(--fs-sm);
     font-weight: 600;
   }

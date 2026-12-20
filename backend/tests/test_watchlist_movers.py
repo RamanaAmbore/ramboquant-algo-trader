@@ -584,3 +584,108 @@ async def test_movers_exchange_tradingsymbol_present(async_client, monkeypatch):
             assert row["tradingsymbol"]  # Not empty
             assert "exchange" in row
             assert row["exchange"] in ["NSE", "MCX"]
+
+
+# ---------------------------------------------------------------------------
+# 6. Cache key must reflect the actual symbol set, not just its count
+#    (2026-12-14 audit fix — two equal-length but different-membership
+#    universes polled inside the same 30s TTL window must not collide)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_movers_quote_cache_key_differs_for_same_length_different_membership(
+    monkeypatch,
+):
+    """Two symbol universes of IDENTICAL length but DIFFERENT membership,
+    fetched within the same cache TTL window, must not share a cache
+    entry — the second call must be a genuine cache MISS (a fresh
+    broker.quote() call), never a stale hit from the first universe."""
+    from backend.api.routes import watchlist
+    from backend.api import cache as cache_mod
+
+    # Isolate from any cache state left by other tests.
+    monkeypatch.setattr(cache_mod, "_store", {})
+    monkeypatch.setattr(cache_mod, "_locks", {})
+    monkeypatch.setattr(cache_mod, "_generation", {})
+    monkeypatch.setattr(cache_mod, "_global_gen", 0)
+    # Pin the wall clock so both calls land in the SAME 30s TTL bucket
+    # regardless of real-time boundary crossings during the test run —
+    # the whole point of this test is to prove the fix works WITHIN one
+    # TTL window, not across one.
+    monkeypatch.setattr("time.time", lambda: 1_700_000_015.0)
+
+    universe_a = {
+        "NSE:AAA": {"underlying": "AAA", "exchange": "NSE"},
+        "NSE:BBB": {"underlying": "BBB", "exchange": "NSE"},
+    }
+    universe_b = {
+        "NSE:CCC": {"underlying": "CCC", "exchange": "NSE"},
+        "NSE:DDD": {"underlying": "DDD", "exchange": "NSE"},
+    }
+    assert len(universe_a) == len(universe_b)
+    assert set(universe_a.keys()).isdisjoint(universe_b.keys())
+
+    quote_responses = [
+        {"NSE:AAA": {"last_price": 100.0}, "NSE:BBB": {"last_price": 200.0}},
+        {"NSE:CCC": {"last_price": 300.0}, "NSE:DDD": {"last_price": 400.0}},
+    ]
+    mock_broker = MagicMock()
+    mock_broker.quote = MagicMock(side_effect=quote_responses)
+
+    with patch(
+        "backend.brokers.registry.get_market_data_broker",
+        return_value=mock_broker,
+    ):
+        result_a = await watchlist._movers_fetch_quotes_cached(universe_a)
+        result_b = await watchlist._movers_fetch_quotes_cached(universe_b)
+
+    # Both universes must have triggered a real broker fetch — a stale
+    # cache hit from universe_a's entry would mean the second call never
+    # reached broker.quote() at all (call_count would stay at 1).
+    assert mock_broker.quote.call_count == 2
+
+    # Each universe gets back its OWN quotes, never the other's.
+    assert result_a == quote_responses[0]
+    assert result_b == quote_responses[1]
+    assert result_a != result_b
+
+
+@pytest.mark.asyncio
+async def test_movers_quote_cache_key_hits_for_identical_universe(monkeypatch):
+    """Sanity check for the fix above: the SAME universe polled twice
+    inside the TTL window must still hit the cache (only one broker
+    call) — the fix must not have turned caching off altogether."""
+    from backend.api.routes import watchlist
+    from backend.api import cache as cache_mod
+
+    monkeypatch.setattr(cache_mod, "_store", {})
+    monkeypatch.setattr(cache_mod, "_locks", {})
+    monkeypatch.setattr(cache_mod, "_generation", {})
+    monkeypatch.setattr(cache_mod, "_global_gen", 0)
+    # Pin the wall clock so both calls land in the same 30s TTL bucket —
+    # without this, a real boundary crossing between the two awaits would
+    # make this test flaky (two different time-window segments => two
+    # different keys => call_count == 2, failing a correct cache).
+    monkeypatch.setattr("time.time", lambda: 1_700_000_015.0)
+
+    universe = {
+        "NSE:AAA": {"underlying": "AAA", "exchange": "NSE"},
+        "NSE:BBB": {"underlying": "BBB", "exchange": "NSE"},
+    }
+    mock_broker = MagicMock()
+    mock_broker.quote = MagicMock(
+        return_value={"NSE:AAA": {"last_price": 100.0}, "NSE:BBB": {"last_price": 200.0}}
+    )
+
+    with patch(
+        "backend.brokers.registry.get_market_data_broker",
+        return_value=mock_broker,
+    ):
+        result_1 = await watchlist._movers_fetch_quotes_cached(universe)
+        # A fresh dict with the identical keys/values — same universe,
+        # different object identity — must still key identically.
+        result_2 = await watchlist._movers_fetch_quotes_cached(dict(universe))
+
+    assert mock_broker.quote.call_count == 1
+    assert result_1 == result_2

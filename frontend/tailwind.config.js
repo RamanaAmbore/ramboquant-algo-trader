@@ -1,6 +1,9 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./src/**/*.{html,js,svelte,ts}'],
+  // .algo-btn tone modifiers live in @layer components and are often composed dynamically
+  // (`algo-btn-${tone}`); Tailwind would purge them as unused without this.
+  safelist: [{ pattern: /^algo-btn/ }],
   theme: {
     extend: {
       colors: {

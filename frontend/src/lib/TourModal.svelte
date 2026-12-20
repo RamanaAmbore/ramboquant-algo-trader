@@ -46,13 +46,13 @@
     {
       tag:   'Sim infra',
       title: 'Production-grade simulator',
-      body:  'Stress-test scenarios, market-state presets, σ-driven option re-pricing, per-agent test synthesis. Same engine code runs sim → paper → shadow → live — five execution modes with one tick loop, mode resolved per agent at dispatch time.',
+      body:  'Stress-test scenarios, market-state presets, σ-driven option re-pricing, per-agent test synthesis. The same engine and tick loop run sim, replay, paper, shadow and live; production is LIVE or HALT only, so a test mode can never reach a real broker.',
       link:  { label: 'Try the simulator', href: '/admin/execution?mode=sim' },
     },
     {
       tag:   'AI workflow',
       title: 'MCP server + research page',
-      body:  'Claude Code talks to live broker state through a 26-tool MCP server. Confirm-token gate on every mutating call. Every tool invocation logs to a tamper-evident audit table — same one a SEBI auditor would query.',
+      body:  'Claude Code talks to live broker state through a 26-tool MCP server. Confirm-token gate on every mutating call. Tool invocations are logged to an audit table.',
       link:  { label: 'See the MCP page', href: '/admin/mcp' },
     },
   ];
@@ -122,7 +122,7 @@
   // No JS RAF loop needed.
 </script>
 
-<ModalShell open={true} {onClose} zIndex={110} clickOutside={true} ariaLabel="Product tour">
+<ModalShell open={true} {onClose} zIndex="var(--z-tour)" clickOutside={true} ariaLabel="Product tour">
   <div class="tour-modal algo-modal" role="dialog" aria-modal="true" aria-labelledby="tour-title" tabindex="-1"
        onclick={(e) => e.stopPropagation()}
        onkeydown={(e) => e.stopPropagation()}>
@@ -191,11 +191,11 @@
   .tour-progress {
     position: absolute; left: 0; right: 0; top: 0;
     height: 3px;
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
   }
   .tour-progress-bar {
     height: 100%;
-    background: linear-gradient(90deg, #fbbf24 0%, #fcd34d 100%);
+    background: linear-gradient(90deg, var(--algo-amber) 0%, #fcd34d 100%);
     width: 0%;
     animation: tour-fill var(--ms) linear forwards;
   }
@@ -217,7 +217,7 @@
     width: 1.4rem; height: 1.4rem;
     display: inline-flex; align-items: center; justify-content: center;
     background: var(--close-btn-danger-bg);
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid var(--algo-red-35);
     border-radius: 3px;
     color: var(--c-short); font-size: var(--fs-xl); cursor: pointer; line-height: 1;
     transition: background 0.1s;
@@ -283,11 +283,11 @@
   .tour-controls {
     display: flex; gap: 0.4rem; flex-wrap: wrap;
     padding-top: 0.8rem;
-    border-top: 1px solid rgba(126, 151, 184, 0.18);
+    border-top: 1px solid var(--slate-18);
   }
   .tour-ctrl-btn {
     padding: 0.3rem 0.65rem;
-    background: rgba(126, 151, 184, 0.10);
+    background: var(--slate-10);
     border: 1px solid rgba(126, 151, 184, 0.35);
     border-radius: 3px;
     color: var(--algo-slate);
@@ -299,7 +299,7 @@
     font-family: inherit;
   }
   .tour-ctrl-btn:hover:not(:disabled) {
-    background: rgba(126, 151, 184, 0.22);
+    background: var(--algo-muted-bg-strong);
     color: var(--algo-amber);
     border-color: var(--algo-amber-border-soft);
   }
@@ -313,7 +313,7 @@
   }
   .tour-ctrl-next:hover:not(:disabled) {
     background: var(--algo-amber-bg-strong);
-    border-color: rgba(251, 191, 36, 0.85);
+    border-color: var(--algo-amber-85);
     color: var(--algo-amber-text);
   }
 

@@ -6,13 +6,14 @@ Stale: _task_daily_snapshot delegates to daily_snapshot module (not reimplements
 Reuse: _fetch_holdings_direct and _fetch_positions_direct shared by multiple tasks.
 UX: _task_perf_snapshot captures CC + runtime metrics for the admin perf dashboard.
 """
+from backend.tests.bg_source import BG_SOURCE
 from pathlib import Path
 import inspect
 from unittest.mock import patch, AsyncMock
 
 import pytest
 
-_SRC = Path("backend/api/background.py").read_text()
+_SRC = BG_SOURCE.read_text()
 
 
 def test_fetch_positions_direct_exists():
@@ -216,9 +217,9 @@ def test_closed_hours_refresh_still_invalidates_api_cache():
     assert 'invalidate("holdings")' in src, (
         "_task_closed_hours_refresh must invalidate the API cache for holdings"
     )
-    assert 'invalidate("funds")' in src, (
-        "_task_closed_hours_refresh must invalidate the API cache for funds"
-    )
+    # funds is deliberately NOT busted (stale entry is the only frozen source
+    # on weekends/holidays) -- 2026-12-17.
+    assert 'invalidate("funds")' not in src
 
 
 def test_closed_hours_refresh_does_not_import_snapshot_daily_book():

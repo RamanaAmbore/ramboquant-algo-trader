@@ -98,6 +98,14 @@ test.describe('Order placement from /orders', () => {
       price: 1.0, trigger_price: null, account: acct,
     };
     const placeR = await page.request.post('/api/orders/ticket', { data: payload });
+    // Dev's execution mode is shared mutable state. In `idle` the ticket route refuses every
+    // order (403) — that refusal IS the contract there, so assert it instead of assuming paper.
+    const modeR = await page.request.get('/api/admin/execution/mode');
+    const execMode = modeR.ok() ? (await modeR.json()).mode : null;
+    if (execMode === 'idle') {
+      expect(placeR.status(), 'idle mode must refuse manual tickets').toBe(403);
+      return;
+    }
     expect([200, 201].includes(placeR.status()),
       `ticket route returned ${placeR.status()}`).toBe(true);
 

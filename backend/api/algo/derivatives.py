@@ -27,6 +27,8 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+from backend.shared.exchanges import exchange_priority_rank
+
 # F&O contracts are Indian instruments — Kite expiry dates are calendar
 # days in IST. Computing DTE against the server's local clock (which is
 # UTC on most VPS hosts) drops a day across the IST→UTC offset and gives
@@ -657,7 +659,23 @@ _INSTRUMENT_INDEX_BY_ID: dict[int, tuple] = {}
 
 def _instrument_index(items) -> dict:
     """Lazy-build a `{symbol_upper → Instrument}` dict for the given
-    items list. Returns an empty dict when items is falsy."""
+    items list. Returns an empty dict when items is falsy.
+
+    2026-12-11 fix (operator: "if you don't pick up exchange for
+    commodities, mcx should win... there should be priority if the same
+    symbol is listed in multiple exchanges"). A bare `{s: inst for inst in
+    items}` dict comprehension is LAST-write-wins over `items`' own
+    iteration order — an implementation accident, not a deliberate
+    priority. It only ever "looked" correct for the one real collision this
+    codebase has hit (MCX vs NCO GOLD-family symbols) because
+    `instruments.py:_fetch_instruments()` already drops the colliding NCO
+    row before `items` ever reaches here — this function's own logic was
+    never actually fixed. Now explicit: for a symbol listed on more than one
+    exchange, the LOWER `exchange_priority_rank()` (higher real-world
+    liquidity, see that function's own doc) wins, independent of `items`'
+    iteration order — so a future NFO/BFO or CDS/BCD collision resolves
+    correctly too, not just the one pair that happened to get an upstream
+    drop."""
     if not items:
         return {}
     key = id(items)
@@ -668,7 +686,12 @@ def _instrument_index(items) -> dict:
     # ever-growing dicts. Two entries is enough — current + previous.
     if len(_INSTRUMENT_INDEX_BY_ID) >= 2:
         _INSTRUMENT_INDEX_BY_ID.clear()
-    index = {(inst.s or "").upper(): inst for inst in items}
+    index: dict = {}
+    for inst in items:
+        sym = (inst.s or "").upper()
+        existing = index.get(sym)
+        if existing is None or exchange_priority_rank(inst.e) < exchange_priority_rank(existing.e):
+            index[sym] = inst
     _INSTRUMENT_INDEX_BY_ID[key] = (items, index)
     return index
 
@@ -1090,16 +1113,39 @@ async def lookup_mcx_future_for_expiry(underlying: str,
     return candidates[-1].s
 
 
-def option_quote_key(symbol: str) -> str | None:
+def _listed_fo_exchange(symbol: str) -> str | None:
+    """Exchange an F&O contract is actually listed on, from the instruments
+    cache (non-blocking peek). Collisions resolve by EXCHANGE_PRIORITY via
+    `_instrument_index`. None on cold cache / unlisted / non-F&O exchange."""
+    try:
+        from backend.api import cache as _cache
+        from backend.shared.exchanges import FO_EXCHANGES
+        cached = _cache.peek_stale("instruments")
+        if cached is None:
+            return None
+        inst = _instrument_index(cached.items).get(symbol.upper())
+        if inst is not None and inst.e in FO_EXCHANGES:
+            return inst.e
+    except Exception:
+        return None
+    return None
+
+
+def option_quote_key(symbol: str, exchange: str | None = None) -> str | None:
     """Kite quote/ltp key for an F&O contract ITSELF (not its
-    underlying). Routes commodity contracts to MCX, everything else
-    to NFO. Returns None for unparseable input.
+    underlying). Returns None for unparseable input.
+
+    Exchange resolution order:
+      1. the caller-supplied `exchange` (e.g. the chain row's own `e`);
+      2. the instruments cache's listing for the symbol (BFO SENSEX,
+         CDS USDINR, MCXBULLDEX, NCO, ... resolved by EXCHANGE_PRIORITY);
+      3. legacy name heuristic — MCX for known commodity roots, else NFO
+         (cold-cache fallback; behaviour unchanged for NFO/MCX).
 
     Examples:
       NIFTY26APR22000CE   → NFO:NIFTY26APR22000CE
-      RELIANCE26APR2800CE → NFO:RELIANCE26APR2800CE
       CRUDEOIL26JUN9500CE → MCX:CRUDEOIL26JUN9500CE
-      CRUDEOIL26JUNFUT    → MCX:CRUDEOIL26JUNFUT
+      SENSEX26DEC85000CE  → BFO:SENSEX26DEC85000CE (when listed on BFO)
 
     Counterpart of `option_underlying_quote_key` — that one quotes
     the underlying SPOT for charting; this one quotes the OPTION
@@ -1107,9 +1153,15 @@ def option_quote_key(symbol: str) -> str | None:
     """
     if not symbol:
         return None
+    if exchange:
+        # The caller already knows the instrument's own exchange (chain row).
+        return f"{str(exchange).upper().strip()}:{symbol}"
     parsed = parse_tradingsymbol(symbol)
     if not parsed:
         return None
+    listed = _listed_fo_exchange(symbol)
+    if listed:
+        return f"{listed}:{symbol}"
     name = parsed.get("root") or ""
     if is_mcx_underlying(name):
         return f"MCX:{symbol}"
@@ -1201,7 +1253,7 @@ def _mcx_nearest_future_symbol(underlying: str, expiry: date,
     approximate expiry is 2026-12-25, but the real Dec future expires
     2026-12-18 — applying the rule to the approximation alone would
     wrongly roll CRUDEOIL to the January future). See the 2026-11-28
-    CLAUDE.md entry for the full writeup.
+    docs/reference/mcx-expiry.md entry for the full writeup.
 
     Sync peek of the already-warm instruments cache (no network call).
     Performance: `_instrument_index()` (exact-symbol lookup) and

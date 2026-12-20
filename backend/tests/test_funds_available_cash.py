@@ -230,3 +230,19 @@ class TestReusable:
         assert expected_fields <= actual_fields, (
             f"Missing fields: {expected_fields - actual_fields}"
         )
+
+
+def test_available_cash_single_definition_scalar_and_expr():
+    import polars as pl
+    from backend.api.routes import funds as f
+    assert f._available_cash(100.0, 30.0) == 70.0
+    assert f._available_cash(None, 5.0) == -5.0
+    assert f._available_cash(10.0, None) == 10.0
+    df = pl.DataFrame({"cash": [100.0, None], "option_premium": [30.0, 5.0]})
+    out = df.select(f._available_cash(pl.col("cash"), pl.col("option_premium")).alias("a"))["a"].to_list()
+    assert out == [70.0, -5.0]
+
+
+def test_total_sum_fields_derive_from_sum_cols():
+    from backend.api.routes import funds as f
+    assert f._FUNDS_TOTAL_SUM_FIELDS == tuple(f._SUM_COLS)

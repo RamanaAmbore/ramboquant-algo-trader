@@ -20,7 +20,7 @@ test('order log tag uses the shared tag style, not a local override', () => {
 
 test('unified log time uses the reference cyan at the small size', () => {
   const rules = [...UL.matchAll(/\.ul-time \{([\s\S]*?)\}/g)].map((m) => m[1]);
-  const base = rules.find((body) => /color:\s*#7dd3fc/.test(body));
+  const base = rules.find((body) => /color:\s*(?:#7dd3fc|var\(--c-sky\))/.test(body));
   expect(base, '.ul-time base rule with the reference cyan').toBeDefined();
   expect(base).toMatch(/font-size:\s*var\(--fs-sm\)/);
 });

@@ -480,7 +480,7 @@
     letter-spacing: 0.09em;
     margin-bottom: 0.45rem;
     padding-bottom: 0.3rem;
-    border-bottom: 1px solid rgba(251,191,36,0.2);
+    border-bottom: 1px solid var(--algo-amber-20);
   }
 
   /* KV rows */
@@ -532,7 +532,7 @@
   .broker-ip {
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
-    color: #7dd3fc;
+    color: var(--c-sky);
     flex: 2 1 auto;
     text-align: right;
   }
@@ -549,9 +549,9 @@
     white-space: nowrap;
     flex: 0 0 auto;
   }
-  .status-loaded   { background: rgba(74,222,128,0.16); color: var(--c-long); border: 1px solid rgba(74,222,128,0.45); }
-  .status-pending  { background: rgba(251,191,36,0.16); color: var(--c-action); border: 1px solid rgba(251,191,36,0.45); }
-  .status-disabled { background: rgba(148,163,184,0.12); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }
+  .status-loaded   { background: rgba(74,222,128,0.16); color: var(--c-long); border: 1px solid var(--algo-green-45); }
+  .status-pending  { background: rgba(251,191,36,0.16); color: var(--c-action); border: 1px solid var(--algo-amber-45); }
+  .status-disabled { background: rgba(148,163,184,0.12); color: var(--algo-dim); border: 1px solid rgba(148,163,184,0.3); }
 
   /* Cache keys */
   .cache-keys {
@@ -565,9 +565,9 @@
     font-size: var(--fs-xs);
     padding: 0.08rem 0.35rem;
     border-radius: 2px;
-    background: rgba(125,211,252,0.08);
-    color: #7dd3fc;
-    border: 1px solid rgba(125,211,252,0.22);
+    background: var(--c-sky-08);
+    color: var(--c-sky);
+    border: 1px solid var(--algo-sky-bg-strong);
   }
 
   /* IPv6 rows */
@@ -584,7 +584,7 @@
   .ip-addr {
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
-    color: #7dd3fc;
+    color: var(--c-sky);
   }
 
   /* Ticker card — staleness list + warn-tint on the stale_count cell */
@@ -599,13 +599,13 @@
     max-height: 12rem;
     overflow-y: auto;
     scrollbar-width: thin;
-    scrollbar-color: rgba(126, 151, 184, 0.4) transparent;
+    scrollbar-color: var(--slate-40) transparent;
   }
   .ticker-stale-label {
     font-size: var(--fs-xs);
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #94a3b8;
+    color: var(--algo-dim);
     margin-bottom: 0.3rem;
   }
   .ticker-stale-row {
@@ -630,10 +630,10 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    background: rgba(148, 163, 184, 0.08);
+    background: var(--algo-dim-bg);
     border: 1px solid rgba(148, 163, 184, 0.25);
     border-radius: 3px;
-    color: #94a3b8;
+    color: var(--algo-dim);
     cursor: pointer;
     transition: background 120ms, color 120ms, border-color 120ms;
   }
@@ -645,9 +645,9 @@
   /* Selected state — each mode adopts its own palette so the operator
      can scan "what mode am I in" at a glance even without reading the
      pill above. */
-  .pm-btn.pm-on.pm-off   { background: rgba(74, 222, 128, 0.18); color: var(--c-long); border-color: rgba(74, 222, 128, 0.55); }
-  .pm-btn.pm-on.pm-soft  { background: rgba(251, 191, 36, 0.18); color: var(--c-action); border-color: rgba(251, 191, 36, 0.55); }
-  .pm-btn.pm-on.pm-hard  { background: rgba(248, 113, 113, 0.20); color: var(--c-short); border-color: rgba(248, 113, 113, 0.55); }
+  .pm-btn.pm-on.pm-off   { background: var(--algo-green-18); color: var(--c-long); border-color: var(--algo-green-border); }
+  .pm-btn.pm-on.pm-soft  { background: var(--algo-amber-18); color: var(--c-action); border-color: var(--algo-amber-border); }
+  .pm-btn.pm-on.pm-hard  { background: rgba(248, 113, 113, 0.20); color: var(--c-short); border-color: var(--algo-red-border); }
   .pm-err {
     color: var(--c-short);
     font-size: var(--fs-sm);
@@ -674,7 +674,7 @@
     background: rgba(56, 189, 248, 0.10);
     border: 1px solid rgba(56, 189, 248, 0.35);
     border-radius: 2px;
-    color: #7dd3fc;
+    color: var(--c-sky);
     cursor: pointer;
   }
   .pm-inval-btn:hover:not(:disabled) {
@@ -691,14 +691,14 @@
     min-width: 3.2rem;
     text-align: right;
     font-weight: 700;
-    color: #94a3b8;
+    color: var(--algo-dim);
   }
   .kv-tier-pct.cell-pos   { color: var(--c-long); }     /* ≥ 80% hit rate */
   .kv-tier-pct.cell-amber { color: var(--c-action); }     /* 50-79% */
   .kv-tier-pct.cell-neg   { color: var(--c-short); }     /* < 50% — broker-heavy */
   .kv-tier-counts {
     margin-left: 0.4rem;
-    color: #94a3b8;
+    color: var(--algo-dim);
     font-size: var(--fs-sm);
   }
   .pm-inval-all:hover:not(:disabled) {

@@ -131,21 +131,15 @@ async function _mockCommonEndpoints(page, state) {
   // COMPLETE", so pin the cadence to 5000 ms by rewriting ONLY that row of
   // the real settings response. Every other setting passes through
   // untouched. The layout re-arms its interval once this response lands.
-  await page.route('**/api/admin/settings**', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const resp = await route.fetch();
-    const json = await resp.json();
-    const isWrapped = !Array.isArray(json);
-    const rows = isWrapped ? (json.settings || []) : json;
-    const patched = rows.map((r) => (r?.key === 'polling.slow_ms'
-      ? { ...r, value: 5000, default_value: 5000 }
-      : r));
-    if (!patched.some((r) => r?.key === 'polling.slow_ms')) {
-      patched.push({ key: 'polling.slow_ms', value: 5000, default_value: 5000 });
-    }
-    const body = isWrapped ? { ...json, settings: patched } : patched;
+  // Fixture settings: only the cadence row matters here, so the response is a
+  // fixed one-row list instead of a fetch of the live settings book.
+  await page.route('**/api/admin/settings**', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
     state.settingsServed = true;
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([{ key: 'polling.slow_ms', value: 5000, default_value: 5000 }]),
+    });
   });
 
   await page.route('**/api/instruments**', (route) => {
@@ -170,6 +164,12 @@ async function _mockCommonEndpoints(page, state) {
       status: 200, contentType: 'application/json',
       body: JSON.stringify({ watchlists: [], symbols: [] }),
     });
+  });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
   });
 
   await page.route('**/api/options/strategy-analytics**', (route) => {
@@ -227,6 +227,9 @@ test.describe('Derivatives page with NO OrderBook/LogPanel mounted anywhere', ()
     // Connect the WS route but NEVER send anything over it — proves the
     // refresh below is not secretly WS-driven.
     await page.routeWebSocket('**/ws/performance', () => {});
+    // Fake clock: the layout poller's cadence and the "let time pass" windows
+    // are driven by runFor() instead of wall-clock sleeps.
+    await page.clock.install();
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
@@ -243,7 +246,7 @@ test.describe('Derivatives page with NO OrderBook/LogPanel mounted anywhere', ()
 
     // Let a few seconds pass while the order is still OPEN — this is the
     // detector's seeding pass; it must not fire anything.
-    await page.waitForTimeout(3_000);
+    await page.clock.runFor(3_000);
     await expect(page.getByText('Order Book', { exact: false })).toHaveCount(0);
     const callsBeforeFill = state.strategyCalls.length;
 
@@ -291,6 +294,7 @@ test.describe('Derivatives page with NO OrderBook/LogPanel mounted anywhere', ()
     await _mockCommonEndpoints(page, state);
 
     await page.routeWebSocket('**/ws/performance', () => {});
+    await page.clock.install();
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
@@ -302,7 +306,7 @@ test.describe('Derivatives page with NO OrderBook/LogPanel mounted anywhere', ()
     // Let several poller ticks pass with the order staying COMPLETE
     // throughout (steady state, no transition) — no fresh=1 call, and
     // therefore no qty=10 strategy-analytics POST, should ever appear.
-    await page.waitForTimeout(12_000);
+    await page.clock.runFor(12_000);
 
     const sawFreshQty = state.strategyCalls.some(c => c.qty === 10);
     expect(sawFreshQty).toBe(false);

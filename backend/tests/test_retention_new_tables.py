@@ -26,6 +26,7 @@ Note on database dialect:
   builds a single DELETE with the correct shape.
 """
 
+from backend.tests.bg_source import BG_SOURCE
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -93,7 +94,7 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
 # Source references (loaded once)
 # ---------------------------------------------------------------------------
 
-BG_SRC      = Path(__file__).parent.parent / "api" / "background.py"
+BG_SRC      = BG_SOURCE
 SETTINGS_SRC = Path(__file__).parent.parent / "shared" / "helpers" / "settings.py"
 
 

@@ -1275,6 +1275,11 @@ class TestFundsClosedHoursGate:
                 "backend.api.routes.funds.peek",
                 return_value=None,  # cache COLD
             ),
+            # Wall-clock independence: a weekend run is a DIFFERENT closed
+            # session, which (correctly) skips the live call. This test pins
+            # the same-session behaviour, so pin the session check too.
+            patch("backend.api.routes.funds.funds_same_trading_session_as_now",
+                  AsyncMock(return_value=True)),
             patch(
                 "backend.api.routes.funds.get_or_fetch",
                 side_effect=_mock_get_or_fetch,
@@ -1336,6 +1341,8 @@ class TestFundsClosedHoursGate:
                 "backend.api.routes.funds.get_or_fetch",
                 side_effect=_mock_get_or_fetch,
             ),
+            patch("backend.api.routes.funds.fresh_live_call_allowed",
+                  AsyncMock(return_value=True)),  # same-session pin (clock-independent)
             patch("backend.api.routes.funds.invalidate"),
             patch("backend.api.auth_guard.is_admin_request", return_value=True),
             patch("backend.api.rbac.resolve_role_from_connection", return_value="admin"),

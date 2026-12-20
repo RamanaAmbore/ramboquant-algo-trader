@@ -15,7 +15,7 @@
 
 import { batchQuote } from '$lib/api.js';
 import { publishPulseQuotes } from '$lib/data/marketDataStores.svelte.js';
-import { applyUnderlyingTickLtp, buildUnderlyingQuoteUpdate } from '$lib/data/underlyingQuoteUtils.js';
+import { applyUnderlyingTickLtp, buildUnderlyingQuoteUpdateWithMeta } from '$lib/data/underlyingQuoteUtils.js';
 import { getSnapshot } from '$lib/data/symbolStore.svelte.js';
 import { resolveUnderlyingTradingsymbol, pickUnderlyingSpot } from '$lib/data/resolveUnderlying.js';
 import { findNearestFuture } from '$lib/data/instruments.js';
@@ -47,8 +47,21 @@ let _quotes = $state({});
  * already covers a degraded positions/holdings/funds read. Same
  * shared-mechanism rule as `createDataStore`'s `meta.hydratedStale`: the
  * value is served (never blanked), and the staleness is marked.
+ *
+ * Partial-clear fix (2026-12-14, Fix A sibling): this boolean used to
+ * clear UNCONDITIONALLY the instant ANY batchQuote response landed, even
+ * if that response only genuinely refreshed SOME of the stale-hydrated
+ * roots — or none of them at all (e.g. a response whose quote key came
+ * back missing for every stale-hydrated root, the exact bug this pass
+ * fixes). `_staleHydratedRoots` tracks WHICH roots are still showing a
+ * stale-hydrated value; `_hydratedStale` is just `_staleHydratedRoots.size
+ * > 0`, recomputed whenever the set changes. A PLAIN (non-reactive) Set,
+ * not `$state` — Svelte 5 doesn't proxy in-place Set mutation the way it
+ * does a plain object/array, so the reactive signal stays the boolean.
  */
 let _hydratedStale = $state(false);
+/** @type {Set<string>} */
+let _staleHydratedRoots = new Set();
 
 // ── Tier-2 persistence ───────────────────────────────────────────────────
 // This store previously had ZERO persistence — a reload wiped `_quotes`
@@ -68,7 +81,7 @@ let _hydratedStale = $state(false);
 // DEPENDENCY TRACKING, it does NOT make a `$state` WRITE safe during a
 // derived's evaluation). Mutating `_quotes` there would throw Svelte 5's
 // `state_unsafe_mutation` the first time a reload hits a Tier-2 cache hit
-// — exactly the CLAUDE.md "Reactive safety" hazard class. Hydration
+// — exactly the docs/reference/frontend-ui.md "Reactive safety" hazard class. Hydration
 // instead happens inside `loadUnderlyingSpots()` itself, which is always
 // invoked from an `onMount`/`$effect` context (see PositionStrip.svelte,
 // the sole caller) — mutating reactive `$state` from an effect is the
@@ -159,16 +172,19 @@ export async function loadUnderlyingSpots(pairs) {
         if (!_didHydrate) _hydrated = { ..._quotes };
         _hydrated[p.root] = v;
         _didHydrate = true;
-        if (cached.stale) _anyStale = true;
+        if (cached.stale) {
+          _anyStale = true;
+          _staleHydratedRoots.add(p.root);
+        }
       }
     } catch { /* localStorage unavailable (SSR / private mode) */ }
   }
   if (_didHydrate) _quotes = _hydrated;
   if (_anyStale && !_hydratedStale) _hydratedStale = true;
 
-  // Captured before the await so buildUnderlyingQuoteUpdate can detect a
-  // live tick that landed for this root WHILE the request was in flight
-  // (race guard — see underlyingQuoteUtils.js).
+  // Captured before the await so buildUnderlyingQuoteUpdateWithMeta can
+  // detect a live tick that landed for this root WHILE the request was
+  // in flight (race guard — see underlyingQuoteUtils.js).
   const reqStartedAt = Date.now();
   const keys = pairs.map(p => p.quoteKey);
   const res = await batchQuote(keys);
@@ -178,17 +194,33 @@ export async function loadUnderlyingSpots(pairs) {
   // latest anchors without a separate batchQuote call.
   publishPulseQuotes(items);
 
-  _quotes = buildUnderlyingQuoteUpdate(pairs, items, _quotes, _lastTickAt, reqStartedAt);
-  // A response actually landed (even an empty one is a real answer) — the
-  // stale-hydrated marker no longer describes what is on screen. A thrown
-  // batchQuote never reaches this line, so the flag correctly survives a
-  // failed refetch (mirrors markFetchFailedMeta's carry-over rule).
-  if (_hydratedStale) _hydratedStale = false;
+  // Fix A (2026-12-14): `refreshed` names only the roots whose quote key
+  // was genuinely present in THIS response (and not a zero-value kept
+  // fallback) — a root missing entirely from `items` carries forward
+  // unchanged and is excluded, closing the "re-stamped as fresh even
+  // when the underlying quote did NOT actually update" defect.
+  const { quotes: mergedQuotes, refreshed } = buildUnderlyingQuoteUpdateWithMeta(pairs, items, _quotes, _lastTickAt, reqStartedAt);
+  _quotes = mergedQuotes;
 
-  // Tier-2 persist — one entry per root just fetched, not the whole
-  // map, matching the per-root key scheme `getUnderlyingSpot` hydrates
-  // from. A root this call didn't touch keeps whatever it already had.
+  // Partial-clear: a root leaves the stale-hydrated set only once IT
+  // SPECIFICALLY gets a genuine refresh this cycle — never the whole set
+  // at once just because SOME response landed. A thrown batchQuote never
+  // reaches this line, so the set correctly survives a failed refetch
+  // (mirrors markFetchFailedMeta's carry-over rule).
   for (const p of pairs) {
+    if (refreshed.has(p.root)) _staleHydratedRoots.delete(p.root);
+  }
+  if (_hydratedStale !== (_staleHydratedRoots.size > 0)) {
+    _hydratedStale = _staleHydratedRoots.size > 0;
+  }
+
+  // Tier-2 persist — one entry per root GENUINELY REFRESHED this cycle,
+  // not every pair this call merely tracks. Re-stamping a carried-
+  // forward (unrefreshed) root's freshness timestamp is exactly the bug
+  // this fix closes — it let a stale value survive indefinitely as long
+  // as its quote key kept "missing" from responses.
+  for (const p of pairs) {
+    if (!refreshed.has(p.root)) continue;
     const v = _quotes[p.root];
     if (v !== undefined) {
       try { cachedWrite(_uspotCacheKey(p.root), v, TTL.short); } catch { /* ignore */ }
@@ -211,9 +243,11 @@ export function pruneUnderlyingSpotRoots(roots) {
   if (!roots || roots.length === 0) return;
   let changed = false;
   const next = { ..._quotes };
+  let _staleChanged = false;
   for (const r of roots) {
     if (r in next) { delete next[r]; changed = true; }
     delete _lastTickAt[r];
+    if (_staleHydratedRoots.delete(r)) _staleChanged = true;
     // Tier-2 cleanup — a pruned root's stale cached quote must not
     // get lazily re-hydrated by `getUnderlyingSpot` after some OTHER page
     // stops tracking it too and it ages past `TTL.short` anyway; deleting
@@ -221,6 +255,9 @@ export function pruneUnderlyingSpotRoots(roots) {
     try { cachedDelete(_uspotCacheKey(r)); } catch { /* ignore */ }
   }
   if (changed) _quotes = next;
+  if (_staleChanged && _hydratedStale !== (_staleHydratedRoots.size > 0)) {
+    _hydratedStale = _staleHydratedRoots.size > 0;
+  }
 }
 
 /**

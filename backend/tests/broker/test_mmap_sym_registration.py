@@ -399,11 +399,8 @@ class TestPollLoopSsot:
 
     def test_background_contains_register_universe(self):
         """Verify that _register_universe_with_ticker is defined in background.py."""
-        src = (
-            Path(__file__).resolve().parent.parent.parent
-            / "api"
-            / "background.py"
-        ).read_text(encoding="utf-8")
+        from backend.tests.bg_source import bg_source
+        src = bg_source()
         assert "_register_universe_with_ticker" in src, (
             "background.py must contain _register_universe_with_ticker "
             "for startup sym→token registration"
@@ -427,14 +424,193 @@ def test_get_token_for_sym_returns_token_after_subscribe():
     assert reader.get_token_for_sym("CRUDEOIL26SEPFUT") == 144870151
 
 
-def test_set_virtual_root_alias_overrides_poll_sym():
-    reader = MmapTickReader.__new__(MmapTickReader)
-    reader._token_to_sym = {}
-    reader._sym_to_token = {}
-    with patch("backend.brokers.client.sync._get_client") as mc:
-        mc.return_value.post.return_value = MagicMock(status_code=200)
-        reader.subscribe_with_sym([(144870151, "CRUDEOIL26SEPFUT")])
-    reader.set_virtual_root_alias(144870151, "CRUDEOIL")
-    assert reader._token_to_sym[144870151] == "CRUDEOIL"
-    assert reader.has_sym("CRUDEOIL") is True
-    assert reader.has_sym("CRUDEOIL26SEPFUT") is True
+# ---------------------------------------------------------------------------
+# 6. Virtual-root alias — DUAL emission (confirmed-bug fix, 2026-12)
+# ---------------------------------------------------------------------------
+#
+# CONFIRMED BUG (pre-fix): set_virtual_root_alias() overwrote
+# _token_to_sym[tok] with the bare root, so _poll_loop published only
+# ONE payload per token — keyed by the root — and the real contract's
+# own tradingsymbol (e.g. "CRUDEOIL26DECFUT") never received its own
+# live tick under conn-service mode. This directly contradicts
+# TickerManager._on_ticks (kite_ticker.py:1360-1362), which has always
+# emitted BOTH the real sym's tick and the alias's tick for the same
+# token. test_set_virtual_root_alias_overrides_poll_sym (removed) PINNED
+# the broken single-emission behaviour; the tests below assert the
+# CORRECT dual-emission behaviour instead.
+
+class TestVirtualRootAliasDualEmission:
+    """set_virtual_root_alias no longer overwrites _token_to_sym — the
+    real tradingsymbol and the virtual-root alias are both preserved
+    and both published by _poll_loop on every changed tick."""
+
+    def test_set_virtual_root_alias_preserves_real_sym(self, tmp_buffer_path):
+        """_token_to_sym must still hold the REAL tradingsymbol after
+        set_virtual_root_alias — the alias lives in a separate dict."""
+        reader = _make_reader(tmp_buffer_path)
+        with patch("backend.brokers.client.sync._get_client") as mc:
+            mc.return_value.post.return_value = MagicMock(status_code=200)
+            reader.subscribe_with_sym([(144870151, "CRUDEOIL26SEPFUT")])
+        reader.set_virtual_root_alias(144870151, "CRUDEOIL")
+
+        assert reader._token_to_sym[144870151] == "CRUDEOIL26SEPFUT", (
+            "Real tradingsymbol must survive set_virtual_root_alias; "
+            f"got {reader._token_to_sym[144870151]!r}"
+        )
+        assert reader._virtual_root_aliases[144870151] == "CRUDEOIL"
+        assert reader.has_sym("CRUDEOIL") is True
+        assert reader.has_sym("CRUDEOIL26SEPFUT") is True
+
+    @pytest.mark.asyncio
+    async def test_poll_loop_emits_both_real_sym_and_alias_for_aliased_token(
+        self, tmp_buffer_path
+    ):
+        """A token with a virtual-root alias produces TWO published
+        payloads per changed tick: one keyed by the real tradingsymbol,
+        one keyed by the alias — both carrying the identical tick data
+        (same tok/ltp). This is the core regression test for the
+        confirmed bug: pre-fix, only the alias-keyed payload existed."""
+        from backend.brokers.tick_buffer import TickBufferWriter, DEFAULT_MAX_SLOTS
+
+        writer = TickBufferWriter(path=tmp_buffer_path, max_slots=DEFAULT_MAX_SLOTS)
+        writer.upsert(144870151, 5820.5)
+        writer.close()
+
+        reader = _make_reader(tmp_buffer_path)
+        reader._token_to_sym[144870151] = "CRUDEOIL26SEPFUT"
+        reader._sym_to_token["CRUDEOIL26SEPFUT"] = 144870151
+        reader.set_virtual_root_alias(144870151, "CRUDEOIL")
+
+        published: list[dict] = []
+        reader._bus = MagicMock()
+        reader._bus.publish_many = lambda batch: published.extend(batch)
+
+        loop = asyncio.get_event_loop()
+        reader.set_loop(loop)
+
+        task = loop.create_task(reader._poll_loop())
+        await asyncio.sleep(0.15)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+        assert len(published) == 2, (
+            f"Expected exactly 2 payloads (real sym + alias) for one "
+            f"aliased token; got {len(published)}: {published}"
+        )
+        by_sym = {p["sym"]: p for p in published}
+        assert "CRUDEOIL26SEPFUT" in by_sym, (
+            f"Expected the real tradingsymbol's own payload; got syms: "
+            f"{list(by_sym.keys())}"
+        )
+        assert "CRUDEOIL" in by_sym, (
+            f"Expected the virtual-root alias payload; got syms: "
+            f"{list(by_sym.keys())}"
+        )
+        # Both payloads carry the identical tick data — same tok/ltp.
+        assert by_sym["CRUDEOIL26SEPFUT"]["tok"] == 144870151
+        assert by_sym["CRUDEOIL"]["tok"] == 144870151
+        assert by_sym["CRUDEOIL26SEPFUT"]["ltp"] == 5820.5
+        assert by_sym["CRUDEOIL"]["ltp"] == 5820.5
+
+    @pytest.mark.asyncio
+    async def test_poll_loop_emits_exactly_one_payload_for_non_aliased_token(
+        self, tmp_buffer_path
+    ):
+        """Regression guard: a token with NO virtual-root alias set
+        still produces exactly ONE payload per changed tick — the dual
+        -emission fix must not fan out every tick, only aliased ones."""
+        from backend.brokers.tick_buffer import TickBufferWriter, DEFAULT_MAX_SLOTS
+
+        writer = TickBufferWriter(path=tmp_buffer_path, max_slots=DEFAULT_MAX_SLOTS)
+        writer.upsert(408065, 2900.0)
+        writer.close()
+
+        reader = _make_reader(tmp_buffer_path)
+        reader._token_to_sym[408065] = "RELIANCE-EQ"
+        reader._sym_to_token["RELIANCE-EQ"] = 408065
+        # Deliberately no set_virtual_root_alias call for this token.
+
+        published: list[dict] = []
+        reader._bus = MagicMock()
+        reader._bus.publish_many = lambda batch: published.extend(batch)
+
+        loop = asyncio.get_event_loop()
+        reader.set_loop(loop)
+
+        task = loop.create_task(reader._poll_loop())
+        await asyncio.sleep(0.15)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+        assert len(published) == 1, (
+            f"Expected exactly 1 payload for a non-aliased token (no "
+            f"regression from the dual-emission fix); got "
+            f"{len(published)}: {published}"
+        )
+        assert published[0]["sym"] == "RELIANCE-EQ"
+        assert published[0]["tok"] == 408065
+        assert published[0]["ltp"] == 2900.0
+
+    @pytest.mark.asyncio
+    async def test_real_sym_and_alias_are_independently_consumable(
+        self, tmp_buffer_path
+    ):
+        """Two different SSE-style subscribers — one filtering on the
+        real tradingsymbol, one on the virtual-root alias — both
+        receive fresh data from the SAME underlying tick, via the real
+        BroadcastBus (not a mocked publish_many)."""
+        from backend.brokers.tick_buffer import TickBufferWriter, DEFAULT_MAX_SLOTS
+        from backend.brokers.kite_ticker import BroadcastBus
+
+        writer = TickBufferWriter(path=tmp_buffer_path, max_slots=DEFAULT_MAX_SLOTS)
+        writer.upsert(144870151, 5820.5)
+        writer.close()
+
+        reader = _make_reader(tmp_buffer_path)
+        reader._token_to_sym[144870151] = "CRUDEOIL26SEPFUT"
+        reader._sym_to_token["CRUDEOIL26SEPFUT"] = 144870151
+        reader.set_virtual_root_alias(144870151, "CRUDEOIL")
+
+        real_bus = BroadcastBus()
+        real_queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+        alias_queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+        real_bus.register(real_queue)
+        real_bus.register(alias_queue)
+        reader._bus = real_bus
+
+        loop = asyncio.get_event_loop()
+        reader.set_loop(loop)
+        real_bus.set_loop(loop)
+
+        task = loop.create_task(reader._poll_loop())
+        await asyncio.sleep(0.2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+        # Both queues are fed by the same BroadcastBus — each subscriber
+        # filters by sym itself (mirroring quoteStream.js consumption).
+        real_payloads, alias_payloads = [], []
+        for q, bucket in ((real_queue, real_payloads), (alias_queue, alias_payloads)):
+            while not q.empty():
+                bucket.append(q.get_nowait())
+
+        real_match = [p for p in real_payloads if p.get("sym") == "CRUDEOIL26SEPFUT"]
+        alias_match = [p for p in alias_payloads if p.get("sym") == "CRUDEOIL"]
+        assert real_match, (
+            f"Real-sym subscriber never saw a CRUDEOIL26SEPFUT payload; "
+            f"got {real_payloads}"
+        )
+        assert alias_match, (
+            f"Alias subscriber never saw a CRUDEOIL payload; got {alias_payloads}"
+        )
+        assert real_match[0]["ltp"] == 5820.5
+        assert alias_match[0]["ltp"] == 5820.5

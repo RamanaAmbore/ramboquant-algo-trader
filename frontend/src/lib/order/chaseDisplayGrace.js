@@ -60,7 +60,7 @@ const _GHOST_STATUS_INFO = {
   REJECTED:  { label: 'Rejected',  cls: 'rejected' },
   CANCELLED: { label: 'Cancelled', cls: 'cancelled' },
   UNFILLED:  { label: 'Unfilled',  cls: 'rejected' },
-  // "Pending" per CLAUDE.md's hold-label invariant — operator-facing hold
+  // "Pending" per docs/reference/orders-chase.md's hold-label invariant — operator-facing hold
   // text always reads "Pending", never "Held" (see OrderCard.svelte's own
   // HELD badge and order_hold_gate.py's `record_held_order` prefix).
   HELD:      { label: 'Pending',   cls: 'pending' },
@@ -141,6 +141,8 @@ export function buildGhosts(disappeared, algoRows, nowMs, durationMs = GHOST_DIS
       account: row.account,
       transaction_type: row.transaction_type,
       quantity: row.quantity,
+      filled_quantity: match.filled_quantity ?? row.filled_quantity ?? null,
+      status: match.status,
       symbol: row.symbol,
       label: info.label,
       cls: info.cls,

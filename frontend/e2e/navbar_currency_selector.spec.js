@@ -36,6 +36,8 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockSimApi } from './fixtures/simApi.js';
 
 test.setTimeout(60_000);
 
@@ -43,6 +45,10 @@ test.setTimeout(60_000);
 // not the real one, chosen so the expected compacted strings below are
 // hand-traceable against aggCompact's exact branch logic).
 const FX_RATE_USD = 0.012;
+// AED rate for the dedicated 5-currency/placeholder-symbol test below —
+// no exact grid-conversion math is asserted for it, so the value only
+// needs to be a finite, resolvable rate.
+const FX_RATE_AED = 0.044;
 
 // day_pnl=1000 -> aggCompact: 1000 is NOT < 1_000, IS < 100_000 ->
 //   `${Math.round(1000/1000)}K` = "1K"                         -> "₹1K"
@@ -60,6 +66,10 @@ const EXPECT_PNL_INR = '₹50K';
 const EXPECT_PNL_USD = '$600';
 
 async function mockPulseAndFxEndpoints(page) {
+  // Sim status/banner pinned to "no run" and the market/book baseline, so the
+  // navbar never shows a live sim banner from another operator's run.
+  await mockPulseEnv(page);
+  await mockSimApi(page);
   await page.route('**/api/market/status', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ nse_open: true, mcx_open: true, any_open: true, is_holiday: false }),
@@ -68,7 +78,7 @@ async function mockPulseAndFxEndpoints(page) {
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
       base: 'INR',
-      rates: { USD: FX_RATE_USD },
+      rates: { USD: FX_RATE_USD, AED: FX_RATE_AED },
       as_of: new Date().toISOString(),
     }),
   }));
@@ -124,7 +134,7 @@ async function pickCurrency(page, countryCode) {
 }
 
 test.describe('Navbar currency selector', () => {
-  test('defaults to INR / ₹', async ({ page }) => {
+  test('defaults to INR / ₹', async ({ page }, testInfo) => {
     await loginAsAdmin(page);
     await mockPulseAndFxEndpoints(page);
     await page.goto('/pulse', { timeout: 40_000 });
@@ -132,10 +142,19 @@ test.describe('Navbar currency selector', () => {
     const trigger = visibleCurrencyTrigger(page);
     await expect(trigger).toBeVisible({ timeout: 20_000 });
     await expect(trigger).toContainText('₹');
-    await expect(trigger).toContainText('INR');
+    // Desktop shows "symbol CODE" ("₹ INR") — enough menu-bar room.
+    // Mobile shows the bare symbol only (operator: "not enough space in
+    // menu bar to show three letter words for text... on mobile just
+    // show currency symbol") — the code text must be ABSENT, not just
+    // optional.
+    if (testInfo.project.name === 'chromium-desktop') {
+      await expect(trigger).toContainText('INR');
+    } else {
+      await expect(trigger).not.toContainText('INR');
+    }
   });
 
-  test('switching to USD converts NavStrip pills and Positions grid money columns; switching back restores INR exactly', async ({ page }) => {
+  test('switching to USD converts NavStrip pills and Positions grid money columns; switching back restores INR exactly', async ({ page }, testInfo) => {
     await loginAsAdmin(page);
     await mockPulseAndFxEndpoints(page);
     await page.goto('/pulse', { timeout: 40_000 });
@@ -165,8 +184,12 @@ test.describe('Navbar currency selector', () => {
     // ── Switch to USD ────────────────────────────────────────────────
     await pickCurrency(page, 'USD');
     const trigger = visibleCurrencyTrigger(page);
-    await expect(trigger).toContainText('USD');
     await expect(trigger).toContainText('$');
+    if (testInfo.project.name === 'chromium-desktop') {
+      await expect(trigger).toContainText('USD');
+    } else {
+      await expect(trigger).not.toContainText('USD');
+    }
 
     const dayPnlUsd = await readCellText(page, 'day_pnl', 'RELIANCE');
     const pnlUsd    = await readCellText(page, 'pnl', 'RELIANCE');
@@ -184,8 +207,12 @@ test.describe('Navbar currency selector', () => {
 
     // ── Switch back to INR — exact round-trip ───────────────────────
     await pickCurrency(page, 'INR');
-    await expect(trigger).toContainText('INR');
     await expect(trigger).toContainText('₹');
+    if (testInfo.project.name === 'chromium-desktop') {
+      await expect(trigger).toContainText('INR');
+    } else {
+      await expect(trigger).not.toContainText('INR');
+    }
 
     const dayPnlBack = await readCellText(page, 'day_pnl', 'RELIANCE');
     const pnlBack    = await readCellText(page, 'pnl', 'RELIANCE');
@@ -197,6 +224,44 @@ test.describe('Navbar currency selector', () => {
 
     const navBack = await pVal.textContent().catch(() => null);
     if (navBack != null && navBefore != null) expect(navBack).toBe(navBefore);
+  });
+
+  // 2026-12 — operator: "presently, let it have only [5] symbols. rupee,
+  // dollar, pounds, euro, uae dirham" + "not enough space in menu bar...
+  // on desktop symbol + 3-digit code, on mobile just symbol". Covers the
+  // 3 newly-added currencies. AED has no distinct symbol at all (plain
+  // "AED" text, symbol === code) — a circled-letter placeholder ("Ⓓ")
+  // was tried and REVERTED (2026-12-11) after a real mobile device
+  // substituted a different, color-fixed font for that Enclosed-
+  // Alphanumerics glyph than desktop did. The assertion that matters now
+  // is the dedup guard: AED must render as plain "AED" everywhere, never
+  // duplicated as "AED AED".
+  test('offers GBP/EUR/AED in the dropdown; AED never duplicates as "AED AED"', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockPulseAndFxEndpoints(page);
+    await page.goto('/pulse', { timeout: 40_000 });
+
+    const trigger = visibleCurrencyTrigger(page);
+    await expect(trigger).toBeVisible({ timeout: 20_000 });
+    await trigger.click();
+
+    const items = page.locator('.currency-combo-item');
+    await expect(items).toHaveCount(5);
+    for (const code of ['INR', 'USD', 'GBP', 'EUR', 'AED']) {
+      await expect(page.locator('.currency-combo-item', { hasText: code })).toBeVisible();
+    }
+    // The AED row's own text must be exactly "AED" — the dedup guard
+    // (symbol === code) must suppress the would-be-duplicated code.
+    const aedItem = page.locator('.currency-combo-item', { hasText: 'AED' });
+    await expect(aedItem).toHaveText('AED');
+    await aedItem.click();
+
+    // Both desktop and mobile show plain "AED" — there is no shorter
+    // "symbol-only" form for this currency than the code itself, so the
+    // usual desktop-vs-mobile distinction collapses to the same text on
+    // both, by construction (not a gap in the mobile-symbol-only rule).
+    await expect(trigger).toContainText('AED');
+    await expect(trigger).not.toContainText('AED AED');
   });
 });
 
@@ -225,5 +290,20 @@ test.describe('Source-level guard — Volume/OI and percentage columns stay unco
     const src = readFileSync('src/lib/PerformancePage.svelte', 'utf8');
     expect(src).toMatch(/import\s*\{\s*moneyFmtGrid\s+as\s+aggFmtGrid\s*\}\s*from\s*['"]\$lib\/data\/moneyFmt['"]/);
     expect(src).toMatch(/import\s*\{[^}]*\bpctFmtGrid\b[^}]*\}\s*from\s*['"]\$lib\/format['"]/);
+  });
+
+  // 2026-12 — operator: "the popup dropdown for currency should have
+  // similar color decoration like others with background selected
+  // focussed items". `.currency-combo-item` had `:hover` only; a
+  // keyboard-focused (Tab/arrow) row got no background at all, unlike
+  // Select.svelte's `.rbq-select-option-hl`/`:hover` pair, which this
+  // app's other dropdowns already follow. A real-browser `:focus-visible`
+  // check is skipped — Chromium's own keyboard-vs-mouse-focus heuristic
+  // varies by version/invocation method and isn't worth the flake risk
+  // for a one-line CSS addition; this source-level check is a direct,
+  // deterministic regression guard instead.
+  test('NavCombobox.svelte: .nav-combo-item (shared by the currency list) gets the same background on :focus-visible as on :hover', () => {
+    const src = readFileSync('src/lib/NavCombobox.svelte', 'utf8');
+    expect(src).toMatch(/\.nav-combo-item:hover,\s*\n\s*\.nav-combo-item:focus-visible\s*\{/);
   });
 });

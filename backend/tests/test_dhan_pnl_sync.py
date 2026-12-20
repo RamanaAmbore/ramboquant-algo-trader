@@ -383,7 +383,7 @@ class TestRegisterAllActiveDhanMasks:
     def test_real_registry_produces_ordinal_masks_for_colliding_prefix(self):
         """End-to-end against the REAL register_accounts()/mask_account()
         — confirms this script's registration call produces the same
-        D1####/D2#### shape documented in CLAUDE.md, not a mocked
+        D1####/D2#### shape documented in docs/reference/pnl-sync-kite-dhan.md, not a mocked
         assumption about it."""
         from backend.shared.helpers.utils import mask_account
         from scripts.dhan_pnl_sync import _register_all_active_dhan_masks
@@ -532,6 +532,43 @@ class TestSyncAccountTrades:
         assert total == 0
         assert errors == []
 
+    @pytest.mark.asyncio
+    async def test_empty_response_is_logged_distinguishably_from_a_raise(self, monkeypatch):
+        """2026-12-13 diagnostic fix: a genuinely empty API response
+        must log at INFO with `result_shape=empty`, never silently —
+        so "the account was idle this month" is distinguishable, after
+        the fact, from "this chunk was never attempted" (no log line)
+        or "the call raised" (logged at WARNING, before the error is
+        recorded)."""
+        from scripts.dhan_pnl_sync import _sync_account_trades
+        import scripts.dhan_pnl_sync as mod
+
+        monkeypatch.setattr("backend.api.database.async_session", _FakeSessionCtx())
+        broker = MagicMock()
+        broker.trade_history.return_value = []
+        with patch.object(mod.logger, "info") as mock_info:
+            await _sync_account_trades(broker, "D1####", date(2026, 4, 1), date(2026, 4, 30))
+        mock_info.assert_called_once()
+        assert "result_shape=%s" in mock_info.call_args.args[0]
+        assert "empty" in mock_info.call_args.args
+
+    @pytest.mark.asyncio
+    async def test_raised_exception_is_logged_at_warning_before_being_recorded(self, monkeypatch):
+        from scripts.dhan_pnl_sync import _sync_account_trades
+        import scripts.dhan_pnl_sync as mod
+
+        monkeypatch.setattr("backend.api.database.async_session", _FakeSessionCtx())
+        broker = MagicMock()
+        broker.trade_history.side_effect = RuntimeError("boom")
+        with patch.object(mod.logger, "warning") as mock_warn:
+            total, errors = await _sync_account_trades(
+                broker, "D1####", date(2026, 4, 1), date(2026, 4, 30),
+            )
+        assert total == 0
+        assert len(errors) == 1
+        mock_warn.assert_called_once()
+        assert "RAISED" in mock_warn.call_args.args[0]
+
 
 class TestSyncAccountLedger:
     @pytest.mark.asyncio
@@ -586,6 +623,39 @@ class TestSyncAccountLedger:
         )
         assert total == 0
         assert "api down" in errors[0]
+
+    @pytest.mark.asyncio
+    async def test_empty_response_is_logged_distinguishably_from_a_raise(self, monkeypatch):
+        """2026-12-13 diagnostic fix — mirrors the identical trades-side
+        guard above, for `ledger_entries_raw()`."""
+        from scripts.dhan_pnl_sync import _sync_account_ledger
+        import scripts.dhan_pnl_sync as mod
+
+        monkeypatch.setattr("backend.api.database.async_session", _FakeSessionCtx())
+        broker = MagicMock()
+        broker.ledger_entries_raw.return_value = []
+        with patch.object(mod.logger, "info") as mock_info:
+            await _sync_account_ledger(broker, "D1####", date(2026, 7, 1), date(2026, 7, 31))
+        mock_info.assert_called_once()
+        assert "result_shape=%s" in mock_info.call_args.args[0]
+        assert "empty" in mock_info.call_args.args
+
+    @pytest.mark.asyncio
+    async def test_raised_exception_is_logged_at_warning_before_being_recorded(self, monkeypatch):
+        from scripts.dhan_pnl_sync import _sync_account_ledger
+        import scripts.dhan_pnl_sync as mod
+
+        monkeypatch.setattr("backend.api.database.async_session", _FakeSessionCtx())
+        broker = MagicMock()
+        broker.ledger_entries_raw.side_effect = RuntimeError("api down")
+        with patch.object(mod.logger, "warning") as mock_warn:
+            total, errors = await _sync_account_ledger(
+                broker, "D1####", date(2026, 7, 1), date(2026, 7, 31),
+            )
+        assert total == 0
+        assert len(errors) == 1
+        mock_warn.assert_called_once()
+        assert "RAISED" in mock_warn.call_args.args[0]
 
 
 # ---------------------------------------------------------------------------

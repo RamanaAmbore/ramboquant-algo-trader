@@ -1,4 +1,5 @@
 <script>
+  import { AUTHOR_NAME } from '$lib/data/authorProfile.js';
   import { onMount } from 'svelte';
   import { goto, onNavigate, afterNavigate, preloadCode } from '$app/navigation';
   import { page } from '$app/state';
@@ -95,7 +96,7 @@
     <header class="pub-navbar">
       <div class="pub-nav-inner hidden lg:flex items-center gap-1 h-14">
         <a href="/" class="pub-brand shrink-0 mr-5">
-          <img src={bullSrc} alt="" width="42" height="38" loading="eager" style="height:2.6rem;width:auto;display:block;flex-shrink:0;pointer-events:none;filter:drop-shadow(0 0 3px rgba(200,168,75,0.75)) drop-shadow(0 0 6px rgba(200,168,75,0.45));" />
+          <img src={bullSrc} alt="" width="42" height="38" loading="eager" style="height:2.6rem;width:auto;display:block;flex-shrink:0;pointer-events:none;filter:drop-shadow(0 0 3px rgba(200,168,75,0.75)) drop-shadow(0 0 6px var(--cream-gold-45));" />
           <div class="pub-brand-text">
             <span class="pub-brand-name">RAMBO QUANT</span>
             <span class="pub-brand-sub">ANALYTICS LLP</span>
@@ -146,7 +147,7 @@
       <!-- Mobile bar -->
       <div class="pub-nav-inner lg:hidden flex items-center justify-between h-16 py-2">
         <a href="/" class="pub-brand pub-brand-mobile">
-          <img src={bullSrc} alt="" width="42" height="38" loading="eager" style="height:2.2rem;width:auto;display:block;flex-shrink:0;pointer-events:none;filter:drop-shadow(0 0 3px rgba(200,168,75,0.75)) drop-shadow(0 0 6px rgba(200,168,75,0.45));" />
+          <img src={bullSrc} alt="" width="42" height="38" loading="eager" style="height:2.2rem;width:auto;display:block;flex-shrink:0;pointer-events:none;filter:drop-shadow(0 0 3px rgba(200,168,75,0.75)) drop-shadow(0 0 6px var(--cream-gold-45));" />
           <div class="pub-brand-text">
             <span class="pub-brand-name">RAMBO QUANT</span>
             <span class="pub-brand-sub">ANALYTICS LLP</span>
@@ -229,12 +230,12 @@
         <span class="pub-sep">|</span>
         Disclaimer: Investment in markets is subject to risk. Past performance is not indicative of future results.
         <span class="pub-sep">|</span>
-        Built by <a class="pub-footer-link" href="https://ramanaambore.me" target="_blank" rel="noopener">Ramana R. Ambore</a> &amp; <span class="pub-footer-link">Gopi Podicheti</span>
+        Built by <a class="pub-footer-link" href="https://ramanaambore.me" target="_blank" rel="noopener">{AUTHOR_NAME}</a> &amp; <span class="pub-footer-link">Gopi Podicheti</span>
       </p>
       <p class="md:hidden text-center leading-none pub-footer-text">
         RamboQuant
         <span class="pub-sep">|</span>
-        Built by <a class="pub-footer-link" href="https://ramanaambore.me" target="_blank" rel="noopener">Ramana R. Ambore</a> &amp; <span class="pub-footer-link">Gopi Podicheti</span>
+        Built by <a class="pub-footer-link" href="https://ramanaambore.me" target="_blank" rel="noopener">{AUTHOR_NAME}</a> &amp; <span class="pub-footer-link">Gopi Podicheti</span>
       </p>
     </footer>
   </div>
@@ -261,7 +262,7 @@
        gutters don't read as a cool-grey frame around a champagne card.
        The diagonal stripe overlay (rgba below) is now a subtle warm
        hatch instead of a cool-on-cool wash. */
-    background-color: #f0ece3;
+    background-color: var(--cream-body);
     background-image: repeating-linear-gradient(
       135deg,
       transparent,
@@ -328,10 +329,10 @@
         ),
         radial-gradient(
           ellipse 1950px 100% at center,
-          #f0ece3 0%,
-          #f0ece3 38%,
+          var(--cream-body) 0%,
+          var(--cream-body) 38%,
           #e6dbc3 62%,
-          #f0ece3 88%
+          var(--cream-body) 88%
         );
     }
     .pub-viewport::before,
@@ -341,7 +342,7 @@
       top: 0;
       bottom: 0;
       width: 1px;
-      background: var(--b8-hairline-color, rgba(200,168,75,0.45));
+      background: var(--b8-hairline-color, var(--cream-gold-45));
       pointer-events: none;
       z-index: 0;
     }
@@ -361,14 +362,14 @@
        instead of scrolling with the diagonal-hatch body bg behind. */
     position: fixed;
     height: 4px;
-    z-index: 200;
+    z-index: var(--z-overlay);
     width: 100%;
     left: 0;
     right: 0;
-    background-color: #f0ece3;
+    background-color: var(--cream-body);
     background-image: linear-gradient(
       90deg,
-      #0c1830 0%, #c8a84b 30%, #f0d878 50%, #c8a84b 70%, #0c1830 100%
+      var(--navy-ink) 0%, var(--cream-gold) 30%, #f0d878 50%, var(--cream-gold) 70%, var(--navy-ink) 100%
     );
     background-size: min(1280px, 100%) 100%;
     background-position: center;
@@ -387,7 +388,7 @@
     min-height: 100dvh;   /* dvh fixes mobile-rotation whitespace at bottom */
     display: flex;
     flex-direction: column;
-    background-color: #fffdf8;
+    background-color: var(--cream-card);
     border-left:  none;
     border-right: none;
     margin-top: 4px;
@@ -400,15 +401,15 @@
   .pub-navbar {
     position: sticky;
     top: 4px;
-    z-index: 50;
-    background-color: #0c1830;
+    z-index: var(--z-nav);
+    background-color: var(--navy-ink);
     background-image:
       linear-gradient(rgba(8,14,30,0.78), rgba(8,14,30,0.78)),
       url('/nav_image.webp');
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
-    border-bottom: 2px solid #c8a84b;
+    border-bottom: 2px solid var(--cream-gold);
     overflow: visible;
   }
 
@@ -496,7 +497,7 @@
      the outlined brand look the operator wants (vs. dropping the
      stroke entirely) while reading crisp. */
   .pub-brand-mobile .pub-brand-name    { font-size: 0.66rem; -webkit-text-stroke: 0.4px rgba(200,140,20,0.9); }
-  .pub-brand-mobile .pub-brand-sub     { font-size: 0.5rem; -webkit-text-stroke: 0.4px rgba(200,140,20,0.9); }
+  .pub-brand-mobile .pub-brand-sub     { font-size: var(--fs-2xs); -webkit-text-stroke: 0.4px rgba(200,140,20,0.9); }
   /* Operator (2026-09): shrunk from B2's 0.7rem floor specifically on
      this mobile brand lockup, to balance the tagline's visual height
      against the compact header logo's icon height at this one narrow
@@ -545,25 +546,25 @@
     white-space: nowrap;
     outline: none;
     -webkit-tap-highlight-color: transparent;
-    text-shadow: 0 1px 3px rgba(0,0,0,0.55);
+    text-shadow: 0 1px 3px var(--black-55);
     text-decoration: none;
     display: inline-flex;
     align-items: center;
   }
   :global(.pub-nav-btn:focus-visible) {
-    outline: 2px solid #c8a84b;
+    outline: 2px solid var(--cream-gold);
     outline-offset: 2px;
   }
   :global(.pub-nav-btn:hover) {
     background: rgba(255,255,255,0.09);
     color: #fff;
-    border-bottom-color: #c8a84b;
+    border-bottom-color: var(--cream-gold);
   }
   :global(.pub-nav-btn-active) {
     background: rgba(200,168,75,0.25);
     color: #f0d070;
     font-weight: 600;
-    border-bottom-color: #c8a84b;
+    border-bottom-color: var(--cream-gold);
   }
 
   /* Algo Site cross-link — gold-pill emphasis. Operators landing on
@@ -619,7 +620,7 @@
     padding: 0.22rem 0.65rem;
     border-radius: 999px;
     background: rgba(255,255,255,0.07);
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     margin-right: 0.2rem;
     white-space: nowrap;
   }
@@ -653,7 +654,7 @@
        gives way instead (see .pub-mobile-right-group / .pub-user-pill-mobile). */
     flex-shrink: 0;
   }
-  .pub-hamburger:hover { background: rgba(255,255,255,0.10); }
+  .pub-hamburger:hover { background: var(--white-10); }
 
   /* B9: right-side mobile-bar group (user pill + hamburger). min-width:0
      overrides the flex default (min-width:auto) so this group — and the
@@ -690,7 +691,7 @@
     top: 100%;
     left: 0;
     right: 0;
-    z-index: 49;
+    z-index: var(--z-strip);
     /* Cap to the visible viewport below the 4rem bar, minus the 4px fixed
        bottom accent strip (z-index 200). Short landscape viewports (800x360)
        otherwise push the last items (Sign Out) under that strip, unreachable.
@@ -699,10 +700,10 @@
     max-height: calc(100dvh - 4rem - 4px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    background: linear-gradient(160deg, #1a2e4a 0%, #0f1f38 50%, #0c1830 100%);
+    background: linear-gradient(160deg, #1a2e4a 0%, #0f1f38 50%, var(--navy-ink) 100%);
     border-top: 2px solid rgba(200,168,75,0.55);
     border-bottom: 1px solid rgba(200,168,75,0.2);
-    box-shadow: 0 12px 32px rgba(0,0,0,0.55), inset 0 1px 0 rgba(200,168,75,0.08);
+    box-shadow: 0 12px 32px var(--black-55), inset 0 1px 0 rgba(200,168,75,0.08);
   }
   .pub-mobile-item {
     display: block;
@@ -711,12 +712,12 @@
     padding: 0.8rem 1.4rem;
     /* Matches the desktop nav font-size reduction for visual
        parity between hamburger items and the inline nav links. */
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 500;
     color: rgba(220,232,255,0.8);
     background: transparent;
     border: none;
-    border-bottom: 1px solid rgba(126,151,184,0.10);
+    border-bottom: 1px solid var(--slate-10);
     cursor: pointer;
     letter-spacing: 0.01em;
     transition: background-color 0.06s, color 0.06s, border-left-color 0.06s;
@@ -758,8 +759,8 @@
   .pub-footer {
     position: sticky;
     bottom: 4px;
-    z-index: 40;
-    background-color: #0c1830;
+    z-index: var(--z-footer);
+    background-color: var(--navy-ink);
     background-image:
       linear-gradient(rgba(8,14,30,0.78), rgba(8,14,30,0.78)),
       url('/nav_image.webp');
@@ -771,8 +772,8 @@
        Without the matching border-bottom, the footer's bottom edge
        fades straight into the accent-bottom strip, leaving the footer
        visually unanchored on its lower side. */
-    border-top:    1px solid rgba(200,168,75,0.45);
-    border-bottom: 1px solid rgba(200,168,75,0.45);
+    border-top:    1px solid var(--cream-gold-45);
+    border-bottom: 1px solid var(--cream-gold-45);
     min-height: 2rem;
     display: flex;
     align-items: center;
@@ -781,7 +782,7 @@
   }
   .pub-footer p { width: 100%; }
   .pub-footer-text { color: rgba(210,225,255,0.75); font-size: 0.7rem; line-height: 1.3; }
-  .pub-sep { color: #c8a84b; font-weight: bold; margin: 0 0.35rem; }
+  .pub-sep { color: var(--cream-gold); font-weight: bold; margin: 0 0.35rem; }
   /* B1 palette conformance: per this file's own palette comment above
      (line ~226), #c8a84b is the ACCENT/border shade (kept on .pub-sep,
      a punctuation glyph, not prose) and #e8c86a is the designated
@@ -792,7 +793,7 @@
   .pub-footer-link {
     color: #e8c86a;
     text-decoration: none;
-    border-bottom: 1px dotted rgba(200,168,75,0.45);
+    border-bottom: 1px dotted var(--cream-gold-45);
   }
   .pub-footer-link:hover { color: #e9c870; border-bottom-color: #e9c870; }
 
@@ -816,21 +817,21 @@
      header's true left edge on every public-page card, with nothing
      before it. */
   .pub-viewport {
-    --ch-bg: #f5f2eb;
-    --ch-border-bottom: 1px solid #ddd8ce;
+    --ch-bg: var(--cream-bg);
+    --ch-border-bottom: 1px solid var(--cream-line);
     --ch-padding: 0.35rem 1rem 0.35rem 0;
     --ch-gap: 0.4rem;
     --ch-title-font-family: inherit;
     --ch-title-size: 0.78rem;
     --ch-title-weight: 700;
-    --ch-title-color: #1a2744;
+    --ch-title-color: var(--cream-ink);
     --ch-title-letter-spacing: 0.01em;
     --ch-title-transform: none;
     --ch-ts-size: 0.65rem;
     --ch-ts-color: rgba(26, 39, 68, 0.55);
     /* CardControls icon tokens — champagne gold replaces the algo-dark
-       cyan (#22d3ee) which is visually jarring against the cream background. */
-    --c-info: #c8a84b;
+       cyan (var(--algo-cyan)) which is visually jarring against the cream background. */
+    --c-info: var(--cream-gold);
     --algo-cyan-bg: rgba(200, 168, 75, 0.14);
     --algo-cyan-border: rgba(200, 168, 75, 0.55);
     --algo-cyan-bg-soft: rgba(200, 168, 75, 0.08);

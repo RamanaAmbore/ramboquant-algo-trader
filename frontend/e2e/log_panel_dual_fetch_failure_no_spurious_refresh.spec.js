@@ -117,7 +117,7 @@ test.describe('LogPanel _loadOrders — broker-fetch-failure guard on the fill d
     await _mockOrderEndpoints(page, state);
 
     await page.goto('/activity', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('text=/Order/i').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.lp-header-wrap').first()).toBeVisible({ timeout: 15_000 }); // LogPanel mounted (navbar 'Orders' text is hidden on mobile)
 
     // Poll #1 (immediate, on mount) — seeds the shared detector with
     // order_id=LP-9001 already COMPLETE. Seeding never bumps the bus.
@@ -151,7 +151,7 @@ test.describe('LogPanel _loadOrders — broker-fetch-failure guard on the fill d
     await _mockOrderEndpoints(page, state);
 
     await page.goto('/activity', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('text=/Order/i').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.lp-header-wrap').first()).toBeVisible({ timeout: 15_000 }); // LogPanel mounted (navbar 'Orders' text is hidden on mobile)
 
     await page.waitForTimeout(500); // seed — OPEN, no fire
     const beforeFill = await _bookChangedCount(page);

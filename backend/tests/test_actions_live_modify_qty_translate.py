@@ -6,7 +6,7 @@ claiming this was deliberate ("supply Kite qty"), with NO
 `order_fields.yaml` documents the `qty` field as lots × lot_size
 (contracts) — an agent author following that documentation on MCX/NCO
 would have their contracts value read as LOTS by Kite/Dhan, causing an
-N× oversize modify. Exact same trap as CLAUDE.md's "Option qty vs
+N× oversize modify. Exact same trap as docs/reference/orders-chase.md's "Option qty vs
 lot_size" math guard.
 
 Fix: `backend/api/algo/actions_live.py`

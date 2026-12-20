@@ -36,6 +36,8 @@ from backend.brokers.capabilities import (
 from backend.brokers.errors import (
     BrokerAuthError,
     BrokerCapabilityError,
+    BrokerLoginError,
+    AbsurdQtyError,
     BrokerInputError,
     BrokerNetworkError,
     BrokerOrderError,
@@ -174,6 +176,8 @@ class RemoteBroker(Broker):
                 "BrokerOrderError":      BrokerOrderError,
                 "BrokerInputError":      BrokerInputError,
                 "BrokerCapabilityError": BrokerCapabilityError,
+                "BrokerLoginError":      BrokerLoginError,
+                "AbsurdQtyError":        AbsurdQtyError,
                 "BrokerError":           BrokerError,
             }
             _exc_cls = _ERROR_TYPE_MAP.get(_error_type, BrokerError)
@@ -323,16 +327,42 @@ class RemoteBroker(Broker):
 
     # ── Order entry ───────────────────────────────────────────────────
 
+    def _with_real_expiry(self, fields: dict) -> dict:
+        """Dhan only: stamp the contract's real expiry ("YYYY-MM-DD") onto an
+        order/margin dict BEFORE it crosses the wire. Dhan weekly/monthly
+        options share one Kite-form symbol; the adapter in ramboq_conn has no
+        warm instruments cache, so it can only disambiguate from an expiry
+        resolved here (API side). No-op for non-Dhan brokers, an explicit
+        `expiry`, or when the real expiry is unavailable (the adapter then
+        refuses a truly ambiguous symbol with AMBIGUOUS_CONTRACT)."""
+        if self._broker_id != "dhan" or fields.get("expiry"):
+            return fields
+        sym = fields.get("tradingsymbol")
+        if not sym:
+            return fields
+        try:
+            from backend.api.algo.grammar import _real_expiry_date_for_symbol
+            exp = _real_expiry_date_for_symbol(str(sym))
+        except Exception:
+            exp = None
+        if exp is None:
+            return fields
+        return {**fields, "expiry": exp.isoformat()}
+
     def basket_order_margins(self, orders: list[dict]) -> list[dict]:
-        return self._call("basket_order_margins", list(orders))
+        return self._call(
+            "basket_order_margins",
+            [self._with_real_expiry(dict(o)) for o in orders])
 
     def place_order(self, *, intent: str | None = None, **kwargs: Any) -> str:
         # `intent` is forwarded to conn_service so the real adapter receives
         # it and can bypass adapter-layer ceilings for close orders.
-        return self._call("place_order", intent=intent, **kwargs)
+        return self._call("place_order", intent=intent,
+                          **self._with_real_expiry(kwargs))
 
     def modify_order(self, order_id: str, **kwargs: Any) -> str:
-        return self._call("modify_order", order_id, **kwargs)
+        return self._call("modify_order", order_id,
+                          **self._with_real_expiry(kwargs))
 
     def cancel_order(self, order_id: str, **kwargs: Any) -> str:
         return self._call("cancel_order", order_id, **kwargs)

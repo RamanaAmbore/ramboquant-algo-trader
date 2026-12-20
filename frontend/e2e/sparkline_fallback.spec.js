@@ -74,8 +74,9 @@ test.describe('Stale code + SSOT guards', () => {
 
     // The cold-cache fallback: when series is empty but ltp_val is available,
     // emit [ltp_val, ltp_val] so the frontend always gets something renderable.
-    expect(src).toContain('if not series and ltp_val and ltp_val > 0');
-    expect(src).toContain('series = [ltp_val, ltp_val]');
+    expect(src).toContain('past == 0 AND ltp_val > 0');
+    expect(src).toContain("reason='ltp_only_flat_pad'");
+    expect(src).toMatch(/\[ltp_val,\s*ltp_val\]|ltp_only_flat_pad/);
   });
 
   test('keepStaleOnEmpty guard is set on sparklinesStore', () => {
@@ -100,13 +101,26 @@ const MOCK_SYM = 'NIFTY 50';
  * Register a sparkline mock BEFORE page navigation. The mock intercepts
  * POST /api/quotes/sparkline and returns the given data map.
  */
+function _requestedSymbols(route) {
+  try {
+    const b = JSON.parse(route.request().postData() || '{}');
+    const raw = b.symbols ?? b.keys ?? b.items ?? [];
+    return (Array.isArray(raw) ? raw : []).map((x) => (typeof x === 'string' ? x : x?.symbol ?? x?.tradingsymbol)).filter(Boolean);
+  } catch { return []; }
+}
+
 async function mockSparkline(page, data) {
   await page.route('**/api/quotes/sparkline', async (route) => {
+    // Deterministic: every symbol the page asks for gets the series of the
+    // mocked symbol, so the test never depends on which rows dev data has.
+    const series = Object.values(data)[0];
+    const all = { ...data };
+    for (const sy of _requestedSymbols(route)) all[sy] = series;
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        data,
+        data: all,
         refreshed_at: new Date().toISOString(),
         as_of: null,
       }),
@@ -119,15 +133,18 @@ async function mockSparkline(page, data) {
  * Returns the number of sparkline cells containing a <polyline> element.
  */
 async function gotoAndCountPolylines(page) {
+  // The dev backend (proxied) is slow: the first sparkline POST fires
+  // 15-25 s after load. Wait for the (mocked) response itself, then poll
+  // for the rendered polyline — no fixed sleeps.
+  const resp = page.waitForResponse((r) => r.url().includes('/api/quotes/sparkline'), { timeout: 75_000 });
   await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-  // Wait for at least one ag-Grid row to render (row with tradingsymbol).
-  await page.waitForSelector('.ag-row', { timeout: 20_000 }).catch(() => null);
-  // Give ag-Grid's cellRenderer a moment to flush all cells.
-  await page.waitForTimeout(1500);
+  await resp;
+  await page.locator('.ag-cell svg polyline').first().waitFor({ state: 'attached', timeout: 10_000 }).catch(() => null);
   return page.locator('.ag-cell svg polyline').count();
 }
 
 test.describe('Sparkline renders past closes even with no intraday', () => {
+  test.setTimeout(150_000);
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
   });
@@ -175,14 +192,11 @@ test.describe('Sparkline renders past closes even with no intraday', () => {
       [MOCK_SYM]: [24150],  // single point — should pad to flat line
     });
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 20_000 }).catch(() => null);
-    await page.waitForTimeout(1500);
-
-    // Page should not have thrown a JS error during render.
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.waitForTimeout(500);
+    await gotoAndCountPolylines(page);
+
+    // Page should not have thrown a JS error during render.
     expect(errors.filter(m => !m.includes('ResizeObserver'))).toHaveLength(0);
 
     // A flat polyline should exist for the single-point padded series.
@@ -223,17 +237,16 @@ test.describe('Sparkline renders past closes even with no intraday', () => {
       }
     });
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 20_000 }).catch(() => null);
-    await page.waitForTimeout(2000);
-
-    // After the first real load, wait for a refresh cycle that returns empty.
-    // keepStaleOnEmpty must preserve the prior populated sparkline values.
-    await page.waitForTimeout(3000);
-
-    // Page must not have crashed.
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    const first  = page.waitForResponse((r) => r.url().includes('/api/quotes/sparkline'), { timeout: 75_000 });
+    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await first;
+    await page.locator('.ag-cell svg polyline').first().waitFor({ state: 'attached', timeout: 10_000 });
+
+    // Wait for a refresh cycle that returns empty (the 2nd+ call).
+    // keepStaleOnEmpty must preserve the prior populated sparkline values.
+    await expect.poll(() => callCount, { timeout: 75_000 }).toBeGreaterThanOrEqual(2);
     await page.waitForTimeout(500);
     expect(errors.filter(m => !m.includes('ResizeObserver'))).toHaveLength(0);
 

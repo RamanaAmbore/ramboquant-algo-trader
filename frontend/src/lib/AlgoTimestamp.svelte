@@ -254,7 +254,7 @@
     font-size: inherit;
   }
   .ats-refresh {
-    color: var(--algo-amber, #fbbf24);
+    color: var(--algo-amber);
     font-size: inherit;
   }
   .ats-sep {

@@ -101,7 +101,7 @@ test.describe('Automation Console (CLI editor) → LogPanel Console tab cmdHisto
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
     await cli.fill(
-      'WHEN pnl_pct@positions.total <= -5 ALERT telegram ' +
+      'WHEN pnl_pct@positions.total <= -5 ' +
       'DO order(account="ZG0790", symbol="RELIANCE", exchange="NSE", side="SELL", qty=1) #name="ZZZ E2E CmdHistory Agent"'
     );
 
@@ -130,7 +130,7 @@ test.describe('Automation Console (CLI editor) → LogPanel Console tab cmdHisto
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
     await cli.fill(
-      'WHEN pnl_pct@positions.total <= -5 ALERT telegram ' +
+      'WHEN pnl_pct@positions.total <= -5 ' +
       'DO order(account="ZG0790", symbol="RELIANCE", exchange="NSE", side="SELL", qty=1) #name="ZZZ E2E CmdHistory Fail"'
     );
 

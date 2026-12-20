@@ -123,17 +123,25 @@ def _safe_fetch(label: str, fn: _Callable[..., _Any], *args: _Any, default: _Any
 # ---------------------------------------------------------------------------
 
 def kite_seg_from_exchange(exchange: str) -> str:
-    """Map a Kite exchange string to our segment vocabulary."""
-    _MAP = {
-        "NSE": "equity",
-        "BSE": "equity",
-        "NFO": "derivatives",
-        "BFO": "derivatives",
-        "MCX": "commodity",
-        "CDS": "currency",
-        "MF":  "equity",
-    }
-    return _MAP.get((exchange or "").upper(), "equity")
+    """Map an exchange string to the `daily_book.segment` vocabulary
+    (equity / derivatives / commodity / currency), derived from the exchange
+    registry. Unknown codes and MF fall back to "equity".
+
+    NCO now resolves to "commodity" and BCD to "currency" (previously both
+    fell through to "equity")."""
+    from backend.shared.exchanges import EXCHANGES, segment_for_exchange
+
+    code = (exchange or "").upper().strip()
+    spec = EXCHANGES.get(code)
+    if spec is None:
+        return "equity"
+    if segment_for_exchange(code) == "commodity":
+        return "commodity"
+    if spec.demotion_class == "cds_bcd":
+        return "currency"
+    if spec.is_fo:
+        return "derivatives"
+    return "equity"
 
 
 # ---------------------------------------------------------------------------
@@ -2081,7 +2089,7 @@ async def run_expiry_devolve_backfill(target_date: "date | None" = None) -> dict
         # ERROR level (not WARNING) so this reaches ERROR_AGENT's existing
         # catch-all (`tags_for()` tags every ERROR-level record "error",
         # matching `conditions: {"log": {"tag": "error", "min_level":
-        # "ERROR"}}` — see CLAUDE.md "Alert evaluation" / event_agents.py)
+        # "ERROR"}}` — see docs/reference/alerts.md "Alert evaluation" / event_agents.py)
         # with no new seeded agent or SEED_VERSION bump required. This is
         # action-required: the operator should verify the backfilled
         # Day P&L baseline for these symbols looks right.
@@ -2207,7 +2215,7 @@ async def snapshot_sparkline(*, settled: bool = False) -> dict:
         rows.append({
             "date":         target_date,
             "account":      "__firm__",
-            "segment":      "equity" if exch in ("NSE", "BSE") else "derivatives",
+            "segment":      kite_seg_from_exchange(exch),
             "kind":         "sparkline",
             "symbol":       sym,
             "exchange":     exch,

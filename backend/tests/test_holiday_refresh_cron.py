@@ -25,6 +25,7 @@ Five quality dimensions asserted (per test-dimension rule):
 
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import asyncio
 import pathlib
 import re
@@ -40,7 +41,7 @@ IST = ZoneInfo("Asia/Kolkata")
 # Absolute paths — safe regardless of cwd in pytest.
 # __file__ = backend/tests/test_holiday_refresh_cron.py
 # parents[0] = backend/tests/   parents[1] = backend/   parents[2] = ramboq/
-_BG_PATH  = pathlib.Path(__file__).parents[1] / "api" / "background.py"
+_BG_PATH  = BG_SOURCE
 _CFG_PATH = pathlib.Path(__file__).parents[1] / "config" / "backend_config.yaml"
 
 

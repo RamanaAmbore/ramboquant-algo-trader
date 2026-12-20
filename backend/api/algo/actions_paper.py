@@ -251,7 +251,9 @@ async def _paper_expiry_close(
     test) still restricts to just that one.
     """
     raw_exch = (params.get("exchange") or "").upper()
-    exchanges = [raw_exch] if raw_exch in ("NFO", "MCX") else ["NFO", "MCX"]
+    from backend.api.algo.expiry import EXPIRY_ROUTED_EXCHANGES
+    exchanges = ([raw_exch] if raw_exch in EXPIRY_ROUTED_EXCHANGES
+                 else list(EXPIRY_ROUTED_EXCHANGES))
     all_positions = _live_positions_in_scope(context, {"scope": "total"})
     any_targets = False
     for exch in exchanges:

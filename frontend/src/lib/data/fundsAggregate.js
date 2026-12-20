@@ -82,6 +82,31 @@ export function sumMarginTotal(fundRows) {
 }
 
 /**
+ * Live cash for a SINGLE funds row — live_cash, falling back to `cash`
+ * only when live_cash is exactly 0/unset. Mirrors Kite's `avail.cash`
+ * (direct funds only, NOT `avail.live_balance` which also includes
+ * collateral).
+ *
+ * This is the one canonical per-row rule `sumLiveCashTotal` below sums
+ * across every account (2026-12 Wave 2 Fix 8 consolidation) — exported
+ * separately so a PER-ACCOUNT consumer (NavBreakdown's M/C slot
+ * breakdown, portfolioStore.svelte.js's `_fundsAgg.byAccount`) reads the
+ * identical rule instead of each hand-copying it. Before this fix,
+ * `portfolioStore.svelte.js` independently used `live_cash ?? cash ?? 0`
+ * (a DIFFERENT rule — a genuine `0` live_cash never fell back to `cash`
+ * under `??`, unlike this `!== 0` rule), while NavBreakdown.svelte had
+ * its own third, textually-identical-but-separately-maintained copy of
+ * this exact `!== 0` rule.
+ *
+ * @param {any} f
+ * @returns {number}
+ */
+export function liveCashOf(f) {
+  const lc = Number(f?.live_cash ?? 0);
+  return lc !== 0 ? lc : Number(f?.cash || 0);
+}
+
+/**
  * Σ live_cash (falling back to `cash` when live_cash is 0/unset) across
  * every non-TOTAL row. Mirrors Kite's `avail.cash` (direct funds only,
  * NOT `avail.live_balance` which also includes collateral).
@@ -93,8 +118,40 @@ export function sumLiveCashTotal(fundRows) {
   let s = 0;
   for (const f of fundRows) {
     if (_isTotalRow(f)) continue;
-    const lc = Number(f?.live_cash ?? 0);
-    s += lc !== 0 ? lc : Number(f?.cash || 0);
+    s += liveCashOf(f);
   }
   return s;
+}
+
+/**
+ * Margin utilisation percentage (0-100 SCALE, NOT a 0-1 fraction) for a
+ * single funds row — `used_margin / (used_margin + avail_margin) × 100`.
+ * Accepts either a real funds row or a synthetic `{avail_margin,
+ * used_margin}` aggregate (e.g. a TOTAL row's own pre-summed legs), so
+ * one function covers both the per-account and the cross-account total
+ * case — callers just pass the already-summed legs for the total.
+ *
+ * Returns `0` (not null) when total margin capacity is non-positive — a
+ * confirmed-zero-capacity account has a confirmed 0% utilisation; this
+ * matches the existing convention already shipped in
+ * `portfolioStore.svelte.js`'s `_fundsAgg`.
+ *
+ * 2026-12 Wave 2 Fix 9 consolidation: before this, `NavBreakdown.svelte`
+ * and `dashboard/+page.svelte` each independently computed a 0-1
+ * FRACTION under the identical field name `utilPct`/`util_pct`, neither
+ * reading `portfolioStore.svelte.js`'s own `_fundsAgg.utilPct`, which is
+ * ×100. NavBreakdown's grid column rendered that 0-1 fraction through
+ * `agPctFmt`/`pctFmt` — which does no internal ×100 scaling of its own —
+ * so a genuine 42% utilisation rendered as the literal text "0.42%" on
+ * screen. Switching every caller to this one ×100 helper fixes that
+ * display bug as a side effect of the consolidation.
+ *
+ * @param {{avail_margin?: number|null, used_margin?: number|null}} f
+ * @returns {number}
+ */
+export function fundsRowUtilPct(f) {
+  const avail = Number(f?.avail_margin || 0);
+  const used  = Number(f?.used_margin  || 0);
+  const total = used + avail;
+  return total > 0 ? (used / total) * 100 : 0;
 }

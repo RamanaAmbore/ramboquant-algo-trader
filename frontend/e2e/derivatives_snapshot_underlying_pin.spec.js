@@ -111,6 +111,12 @@ async function _mockCommonEndpoints(page, rows, instruments) {
   await page.route('**/api/watchlist**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
   await page.route('**/api/options/strategy-analytics**', (route) => {
     const body = route.request().postDataJSON();
     const _greeks = { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 };
@@ -189,7 +195,7 @@ test.describe('Derivatives Snapshot grid — Underlying column pinned (shared pr
       '.byund-und background must read the shared --row-bg custom property, composited ' +
         'over the shared opaque floor token — not a flat color-mix literal that cannot ' +
         'vary by row state'
-    ).toMatch(/var\(--row-bg, transparent\), var\(--row-bg, transparent\)\)[\s\S]*var\(--grid-pin-bg-base, #1d2a44\)/);
+    ).toMatch(/var\(--row-bg, transparent\), var\(--row-bg, transparent\)\)[\s\S]*var\(--grid-pin-bg-base, (?:#1d2a44|var\(--card-stop-mid\))\)/);
   });
 
   test('live: Underlying cells are sticky-positioned, and the generic divider token is the shared one', async ({ page }) => {
@@ -292,7 +298,7 @@ test.describe('Derivatives Snapshot grid — Underlying column pinned (shared pr
     expect(src).toMatch(/\.byund-headrow\s*\{\s*--row-bg:\s*var\(--grid-header-bg\);\s*\}/);
     expect(src).toMatch(/\.byund-row\s*\{\s*--row-bg:\s*transparent;\s*\}/);
     expect(src).toMatch(/\.byund-row:nth-of-type\(odd\)\s*\{\s*--row-bg:\s*var\(--ag-odd-row-background-color, var\(--grid-row-alt-bg\)\);\s*\}/);
-    expect(src).toMatch(/\.byund-row:hover\s*\{\s*--row-bg:\s*rgba\(34, 211, 238, 0\.05\);\s*\}/);
+    expect(src).toMatch(/\.byund-row:hover\s*\{\s*--row-bg:\s*(?:rgba\(34, 211, 238, 0\.05\)|var\(--algo-cyan-05\));\s*\}/);
   });
 
   test('live: Underlying column stays visually fixed on further horizontal scroll; a numeric cell does not', async ({ page }) => {

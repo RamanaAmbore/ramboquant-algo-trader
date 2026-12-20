@@ -447,3 +447,23 @@ def test_positions_snapshot_does_not_use_old_previous_close_column():
         "_positions_snapshot must not use db.previous_close — "
         "the daily_book column was renamed to prev_close"
     )
+
+
+class TestSecondPassCutoff:
+    @pytest.mark.asyncio
+    async def test_second_pass_binds_cutoff_in_sql(self):
+        from datetime import datetime
+        from backend.api.routes.positions import _apply_second_pass_fallback
+        raw = pd.DataFrame([{'account': 'A', 'tradingsymbol': 'S', 'prev_close': 0.0}])
+        mock_result = MagicMock()
+        mock_result.all.return_value = []
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=False)
+        cutoff = datetime(2026, 12, 16, 8, 0)
+        with patch('backend.api.database.async_session', return_value=mock_session):
+            await _apply_second_pass_fallback(raw, cutoff)
+        sql, params = mock_session.execute.call_args.args
+        assert "captured_at < :cutoff" in str(sql)
+        assert params["cutoff"] == cutoff

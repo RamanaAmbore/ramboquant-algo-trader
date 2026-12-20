@@ -74,7 +74,7 @@ const MARKET_OPEN = {
 
 // Two accounts: one "v5" (Kite — real ZG0790 figures from the 2026-12-03
 // live prod probe, see backend/tests/test_nav_kite_real_cash_fix_2026_12_03.py
-// and CLAUDE.md's "Kite real-cash NAV fix" entry), one "v4_fallback"
+// and docs/reference/nav-pnl.md's "Kite real-cash NAV fix" entry), one "v4_fallback"
 // (Dhan-shaped, with a non-zero same-day realised leg so nav_positions
 // != pos_m2m even for a non-Kite row — see nav.py's own docstring: "held
 // only approximately... with a partial exit this session"). Exercises
@@ -252,9 +252,9 @@ test.describe('PerformancePage NAV grid — column correctness (2026-11-30 audit
     // regression that re-reads the old field from one that reads the
     // new one correctly. DH6847 (v4_fallback) has nav_cash === cash
     // (50000.0 -> "50K"), since that branch's formula is unchanged.
-    await expect(row1.locator('[col-id="nav_cash"]')).toHaveText('65.98L');
-    await expect(row1.locator('[col-id="nav_cash"]')).not.toHaveText('50.24L');
-    await expect(row2.locator('[col-id="nav_cash"]')).toHaveText('50K');
+    await expect(row1.locator('[col-id="nav_cash"]')).toHaveText('₹65.98L');
+    await expect(row1.locator('[col-id="nav_cash"]')).not.toHaveText('₹50.24L');
+    await expect(row2.locator('[col-id="nav_cash"]')).toHaveText('₹50K');
   });
 
   test('Positions column reads nav_positions (NOT the old, unrealised-only pos_m2m field)', async ({ page }) => {
@@ -267,21 +267,21 @@ test.describe('PerformancePage NAV grid — column correctness (2026-11-30 audit
     // ZG0790: nav_positions (-4316230.0 -> "-43.16L") is DELIBERATELY
     // DIFFERENT from the old pos_m2m (-813000.0 -> "-8.13L") — a Kite
     // row's nav_positions is option MARKET VALUE, not unrealised P&L.
-    await expect(row1.locator('[col-id="nav_positions"]')).toHaveText('-43.16L');
-    await expect(row1.locator('[col-id="nav_positions"]')).not.toHaveText('-8.13L');
+    await expect(row1.locator('[col-id="nav_positions"]')).toHaveText('-₹43.16L');
+    await expect(row1.locator('[col-id="nav_positions"]')).not.toHaveText('-₹8.13L');
 
     // DH6847 (v4_fallback, same-day-closed leg): nav_positions (3500.0
     // -> "4K") includes the 1500.0 realised leg pos_m2m (2000.0 -> "2K")
     // omits — the pre-existing-but-now-fixed partial-exit case.
-    await expect(row2.locator('[col-id="nav_positions"]')).toHaveText('4K');
-    await expect(row2.locator('[col-id="nav_positions"]')).not.toHaveText('2K');
+    await expect(row2.locator('[col-id="nav_positions"]')).toHaveText('₹4K');
+    await expect(row2.locator('[col-id="nav_positions"]')).not.toHaveText('₹2K');
   });
 
   test('Positions column header is "Positions", not the stale "Pos M2M"', async ({ page }) => {
     await navigateAndWaitForNavGrid(page);
     const grid = navGridContainer(page);
 
-    await expect(grid.getByRole('columnheader', { name: 'Positions' })).toBeVisible();
+    await expect(grid.getByRole('columnheader', { name: 'Open options MV' })).toBeVisible();
     await expect(grid.getByRole('columnheader', { name: 'Pos M2M' })).toHaveCount(0);
   });
 
@@ -303,7 +303,7 @@ test.describe('PerformancePage NAV grid — column correctness (2026-11-30 audit
     const cell = grid.locator('.ag-center-cols-container .ag-row[row-id="ZG0790"]').locator('[col-id="cumulative_realized_pnl"]');
     // 500.0 -> aggCompact's < 1000 branch -> _decFmt(500) -> "500"
     // (en-IN Intl grouping has no effect below 1,000).
-    await expect(cell).toHaveText('500');
+    await expect(cell).toHaveText('₹500');
   });
 
   test('TOTAL row shows "mixed" formula when summed accounts disagree', async ({ page }) => {
@@ -331,10 +331,10 @@ test.describe('PerformancePage NAV grid — column correctness (2026-11-30 audit
     // -4312730.0 -> "-43.13L"), not the old cash/pos_m2m totals
     // (5073834.6 -> "50.74L", -811000.0 -> "-8.11L").
     const totalRow = grid.locator('.ag-floating-bottom-container .ag-row[row-id="TOTAL"]');
-    await expect(totalRow.locator('[col-id="nav_cash"]')).toHaveText('66.48L');
-    await expect(totalRow.locator('[col-id="nav_cash"]')).not.toHaveText('50.74L');
-    await expect(totalRow.locator('[col-id="nav_positions"]')).toHaveText('-43.13L');
-    await expect(totalRow.locator('[col-id="nav_positions"]')).not.toHaveText('-8.11L');
+    await expect(totalRow.locator('[col-id="nav_cash"]')).toHaveText('₹66.48L');
+    await expect(totalRow.locator('[col-id="nav_cash"]')).not.toHaveText('₹50.74L');
+    await expect(totalRow.locator('[col-id="nav_positions"]')).toHaveText('-₹43.13L');
+    await expect(totalRow.locator('[col-id="nav_positions"]')).not.toHaveText('-₹8.11L');
   });
 
   test('Holdings column is labeled "Holdings Value", not the stale "Holdings MTM"', async ({ page }) => {
@@ -380,12 +380,12 @@ test.describe('PerformancePage Funds grid — field/header correctness (2026-11-
     //   available_funds=50000.5 -> "50K"  (= avail_margin, schemas.py)
     //   available_cash=100000.0 -> "1.00L" (= cash, schemas.py)
     //   collateral=0.0         -> "0.00"  (< 1,000 branch, _decFmt)
-    await expect(row.locator('[col-id="avail_margin"]')).toHaveText('50K');
-    await expect(row.locator('[col-id="used_margin"]')).toHaveText('25K');
-    await expect(row.locator('[col-id="cash"]')).toHaveText('1.00L');
-    await expect(row.locator('[col-id="available_funds"]')).toHaveText('50K');
-    await expect(row.locator('[col-id="available_cash"]')).toHaveText('1.00L');
-    await expect(row.locator('[col-id="collateral"]')).toHaveText('0.00');
+    await expect(row.locator('[col-id="avail_margin"]')).toHaveText('₹50K');
+    await expect(row.locator('[col-id="used_margin"]')).toHaveText('₹25K');
+    await expect(row.locator('[col-id="cash"]')).toHaveText('₹1.00L');
+    await expect(row.locator('[col-id="available_funds"]')).toHaveText('₹50K');
+    await expect(row.locator('[col-id="available_cash"]')).toHaveText('₹1.00L');
+    await expect(row.locator('[col-id="collateral"]')).toHaveText('₹0.00');
   });
 });
 

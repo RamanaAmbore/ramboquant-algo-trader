@@ -743,7 +743,7 @@ describe('mergePositionRows — model_day_pnl summation (2026-12)', () => {
     expect(row.model_day_pnl).toBe(350);
   });
 
-  it('a leg with no model_day_pnl at all does not poison the sum — only the finite legs contribute', () => {
+  it('an OPEN F&O leg with no model_day_pnl leaves the merged row undefined (never a partial sum shown as the whole)', () => {
     const byKey = {};
     const ctx = _ctx();
     const legA = {
@@ -761,10 +761,10 @@ describe('mergePositionRows — model_day_pnl summation (2026-12)', () => {
     };
     mergePositionRows(byKey, [legA, legB], true, {}, ctx);
     const row = Object.values(byKey)[0];
-    expect(row.model_day_pnl).toBe(100);
+    expect(row.model_day_pnl).toBeUndefined();
   });
 
-  it('a non-finite model_day_pnl on one leg (NaN, Infinity, or a non-number type) is skipped and never poisons the other legs\' sum', () => {
+  it('a non-finite model_day_pnl on an open leg (NaN, Infinity, or a non-number type) makes the merged row undefined — never poisons the sum', () => {
     const byKey = {};
     const ctx = _ctx();
     const legA = {
@@ -792,7 +792,24 @@ describe('mergePositionRows — model_day_pnl summation (2026-12)', () => {
     // Only legA's finite 100 should have contributed — NaN, the string
     // '200', and Infinity are each individually non-finite-number-typed
     // and must be excluded from the running sum, not added or coerced.
-    expect(row.model_day_pnl).toBe(100);
+    expect(row.model_day_pnl).toBeUndefined();
+  });
+
+  it('a FLAT leg without a value does not block the open leg\'s model value (closed legs carry their own realised value)', () => {
+    const byKey = {};
+    const ctx = _ctx();
+    const open = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 25, average_price: 100,
+      product: 'NRML', model_day_pnl: 100, model_day_pnl_basis: 'model',
+    };
+    const closed = {
+      symbol: 'NIFTY26DEC25000CE', tradingsymbol: 'NIFTY26DEC25000CE',
+      exchange: 'NFO', account: 'ZG0790', quantity: 0, average_price: 0,
+      product: 'MIS', model_day_pnl: 40, model_day_pnl_basis: 'realised',
+    };
+    mergePositionRows(byKey, [open, closed], true, {}, ctx);
+    expect(Object.values(byKey)[0].model_day_pnl).toBe(140);
   });
 
   it('stays undefined (never a fabricated 0) when no contributing leg resolves a finite model_day_pnl', () => {
@@ -2005,7 +2022,7 @@ describe('mkNavBreakdownCols — reads nav_positions, not the stale pos_m2m fiel
 
   it('the "Positions" column field is nav_positions, not pos_m2m', () => {
     const cols = mkNavBreakdownCols(opts);
-    const positionsCol = cols.find(c => c.headerName === 'Positions');
+    const positionsCol = cols.find(c => c.headerName === 'Open options MV');
     expect(positionsCol).toBeDefined();
     expect(positionsCol.field).toBe('nav_positions');
     expect(cols.some(c => c.field === 'pos_m2m')).toBe(false);
@@ -2026,5 +2043,25 @@ describe('mkNavBreakdownCols — reads nav_positions, not the stale pos_m2m fiel
       nav: 11768560.85,
     };
     expect(row.nav_cash + row.nav_positions + row.holdings_mtm).toBeCloseTo(row.nav, 2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P-slot grid headers are sourced from pSlotLabels.js (PILL_LABELS), the same
+// object NavStrip uses — a relabel there must move every Pulse header with it.
+// ---------------------------------------------------------------------------
+import { PILL_LABELS } from '../../data/pSlotLabels.js';
+describe('Pulse P&L headers come from PILL_LABELS', () => {
+  it('mkRightColDefs market / model / lifetime headers', () => {
+    const cols = mkRightColDefs(makeOpts());
+    const h = (id) => cols.find((c) => c.field === id || c.colId === id)?.headerName;
+    expect(h('day_pnl')).toBe(PILL_LABELS.market);
+    expect(h('model_day_pnl')).toBe(PILL_LABELS.model);
+    expect(h('pnl')).toBe(PILL_LABELS.lifetime);
+  });
+  it('mkPosSummaryCols market / lifetime headers', () => {
+    const cols = mkPosSummaryCols({ numericHdr: '', pnlCellClass: () => '', dirCellClass: () => '', aggFmtGrid: () => '', pctFmtGrid: () => '' });
+    expect(cols.find((c) => c.field === 'day_pnl').headerName).toBe(PILL_LABELS.market);
+    expect(cols.find((c) => c.field === 'pnl').headerName).toBe(PILL_LABELS.lifetime);
   });
 });

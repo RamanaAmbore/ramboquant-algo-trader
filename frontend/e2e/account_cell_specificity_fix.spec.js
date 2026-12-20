@@ -53,8 +53,43 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { positionsBody, optionRow } from './fixtures/derivMock.js';
 
 const TIMEOUT = 25_000;
+
+/** Adds the Pulse grid's own field names (`avg_pos`, `qty_pos`, `close`, ...)
+ *  on top of the generic option row, so Pulse renders the same book. */
+function pulseRow(row) {
+  return {
+    ...row,
+    ltp: row.last_price, close: row.last_price, avg_pos: row.average_price,
+    qty_pos: row.quantity, avg_combined: row.average_price,
+    day_pnl: 0, price_source: 'live', is_animating: false,
+  };
+}
+
+/**
+ * Deterministic book for the live-named tests: two real-account option legs
+ * (ZG0790 + DH6847) so NavBreakdown's P-slot and the Pulse right grid always
+ * render account cells, with no dependency on the operator's live book.
+ */
+async function mockBook(page) {
+  await page.route('**/api/market/status', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ nse_open: true, mcx_open: true, any_open: true, is_holiday: false }),
+  }));
+  await page.route('**/api/positions/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify(positionsBody([
+      pulseRow(optionRow({ account: 'ZG0790' })),
+      pulseRow(optionRow({ symbol: 'NIFTY26DEC24000PE', account: 'DH6847', qty: -1, avgCost: 90, ltp: 80 })),
+    ])),
+  }));
+  await page.route('**/api/holdings/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ rows: [], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+  }));
+}
 
 // rgb() forms of $lib/account.js's ACCT_PALETTE (7 hues) — used to
 // recognise a real per-account colour landed on --acct-color.
@@ -69,6 +104,20 @@ const PALETTE_RGB = new Set([
 ]);
 
 const REAL_ACCOUNT_RE = /^(Z[A-Z]\d{4}|DH\d{4}|GR[0-9A-Z]{4})$/;
+
+// Mocked broker roster + health for the BrokerHealthBadge live test. Account
+// codes match REAL_ACCOUNT_RE; both rows are loaded/green so the modal grid
+// renders non-empty ag-col-acct cells.
+const BH_MOCK_BROKERS = [
+  { id: 1, account: 'DH6847', broker_id: 'dhan', is_active: true, loaded: true, poll_priority: 'hot', has_api_secret: true, has_password: true, has_totp_token: true, has_access_token: false, extra_config: {}, priority: 100 },
+  { id: 2, account: 'ZG0790', broker_id: 'zerodha_kite', is_active: true, loaded: true, poll_priority: 'hot', has_api_secret: true, has_password: true, has_totp_token: true, has_access_token: false, extra_config: {}, priority: 100 },
+];
+const BH_MOCK_HEALTH = {
+  accounts: [
+    { account: 'DH6847', broker: 'dhan', state: 'green', reason: 'healthy', last_good_at: null, last_check_at: null, is_active_ticker: false, circuit_state: 'closed', consecutive_fail_count: 0, circuit_open_until: null, poll_priority: 'hot', auto_downgrade_enabled: false, auto_downgraded_at: null, auto_downgrade_reason: null },
+    { account: 'ZG0790', broker: 'kite', state: 'green', reason: 'healthy', last_good_at: null, last_check_at: null, is_active_ticker: true, circuit_state: 'closed', consecutive_fail_count: 0, circuit_open_until: null, poll_priority: 'hot', auto_downgrade_enabled: false, auto_downgraded_at: null, auto_downgrade_reason: null },
+  ],
+};
 
 /**
  * Parse an alpha channel out of either `rgba(r, g, b, a)` or the
@@ -178,17 +227,14 @@ test.describe('Account-cell background specificity fix', () => {
     expect(result.headerBoth, 'header must not pick up the sky account tint').not.toBe(result.both);
   });
 
-  test('live: NavBreakdown P-slot account cell shows account tint, not flat amber (skips if book empty)', async ({ page }) => {
+  test('live: NavBreakdown P-slot account cell shows account tint, not flat amber', async ({ page }) => {
+    await mockBook(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
 
     // Default NAV tab renders NavBreakdown's P slot without needing any
     // tab click (dashboard/+page.svelte mounts it unconditionally).
     const cell = page.locator('.ag-row .ag-cell.ag-col-fill.ag-col-acct').first();
-    try {
-      await cell.waitFor({ state: 'attached', timeout: TIMEOUT });
-    } catch (_) {
-      test.skip(true, 'no NavBreakdown P-slot rows rendered — book empty?');
-    }
+    await cell.waitFor({ state: 'attached', timeout: TIMEOUT });
 
     const cells = await page.evaluate(() => {
       const out = [];
@@ -200,9 +246,7 @@ test.describe('Account-cell background specificity fix', () => {
     });
 
     const real = cells.filter(c => REAL_ACCOUNT_RE.test(c.text));
-    if (!real.length) {
-      test.skip(true, `no real-account P-slot rows — likely TOTAL-only or empty; cells=${JSON.stringify(cells.slice(0, 5))}`);
-    }
+    expect(real.length, `cells=${JSON.stringify(cells.slice(0, 5))}`).toBeGreaterThan(0);
 
     for (const c of real) {
       const alpha = _alphaOf(c.bg);
@@ -213,18 +257,19 @@ test.describe('Account-cell background specificity fix', () => {
   });
 
   test('live: BrokerHealthBadge account cell rendering is unchanged', async ({ page }) => {
+    // Mocked broker roster + health so the modal always has real account rows.
+    await page.route('**/api/admin/brokers', (route) => route.fulfill({ json: BH_MOCK_BROKERS }));
+    await page.route('**/api/admin/broker-health', (route) => route.fulfill({ json: BH_MOCK_HEALTH }));
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
-    const chip = page.locator('.broker-chip').first();
+    // The desktop chip is display:none below the mobile breakpoint; the
+    // visible one is the mobile mirror, so target the visible chip.
+    const chip = page.locator('.broker-chip:visible').first();
     await expect(chip).toBeVisible({ timeout: TIMEOUT });
     await chip.click();
     await expect(page.locator('.bh-modal')).toBeVisible({ timeout: 5_000 });
 
     const cell = page.locator('.bh-modal .ag-row .ag-cell.ag-col-acct').first();
-    try {
-      await cell.waitFor({ state: 'attached', timeout: 10_000 });
-    } catch (_) {
-      test.skip(true, 'no broker-health account rows rendered');
-    }
+    await cell.waitFor({ state: 'attached', timeout: 10_000 });
 
     const cells = await page.evaluate(() => {
       const out = [];
@@ -235,9 +280,7 @@ test.describe('Account-cell background specificity fix', () => {
       return out;
     });
     const real = cells.filter(c => REAL_ACCOUNT_RE.test(c.text));
-    if (!real.length) {
-      test.skip(true, `no real-account rows — cells=${JSON.stringify(cells.slice(0, 5))}`);
-    }
+    expect(real.length, `cells=${JSON.stringify(cells.slice(0, 5))}`).toBeGreaterThan(0);
     for (const c of real) {
       expect(c.bw).toBe('3px');
       const alpha = _alphaOf(c.bg);
@@ -254,15 +297,25 @@ test.describe('MarketPulse account-cell font-weight (700 -> 600 consistency fix)
     await loginAsAdmin(page);
   });
 
-  test('right-grid .mp-acct-cell renders at font-weight 600 (skips if book empty)', async ({ page }) => {
+  test('right-grid .mp-acct-cell renders at font-weight 600', async ({ page }) => {
+    await mockBook(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
 
+    // The trailing Account column sits at the right end of the Positions /
+    // Holdings grids, and ag-Grid only mounts columns inside the viewport.
+    // Scroll each grid's centre viewport to its far right so the column is
+    // rendered, then assert on it.
     const cell = page.locator('.ag-theme-algo .mp-acct-cell').first();
-    try {
-      await cell.waitFor({ state: 'attached', timeout: TIMEOUT });
-    } catch (_) {
-      test.skip(true, 'no mp-acct-cell rows rendered — positions/holdings empty?');
-    }
+    await page.waitForSelector('.ag-theme-algo .ag-center-cols-viewport', { state: 'attached', timeout: TIMEOUT });
+    await expect.poll(async () => {
+      await page.evaluate(() => {
+        for (const vp of document.querySelectorAll('.ag-theme-algo .ag-center-cols-viewport')) {
+          vp.scrollLeft = vp.scrollWidth;
+        }
+      });
+      return cell.count();
+    }, { timeout: TIMEOUT }).toBeGreaterThan(0);
+    await cell.waitFor({ state: 'attached', timeout: TIMEOUT });
 
     const fw = await cell.evaluate((el) => getComputedStyle(el).fontWeight);
     expect(fw).toBe('600');

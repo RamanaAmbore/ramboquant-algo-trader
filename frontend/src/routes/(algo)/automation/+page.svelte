@@ -1297,7 +1297,7 @@
         </div>
 
         {#if isOpen}
-          <div class="px-2 pb-2 border-t" style="border-top-color: rgba(126,151,184,0.10)">
+          <div class="px-2 pb-2 border-t" style="border-top-color: var(--slate-10)">
             <!-- 2026-10-13 (operator: declutter the collapsed row) — the
                  notify-channel icons, trade-mode L/P toggle, and ON/OFF
                  toggle are action/detail controls, not identity, so they
@@ -1723,7 +1723,7 @@
   }
   .ai-meta-why { color: var(--algo-slate-muted); flex: 1 1 8rem; min-width: 0; }
   .ai-meta-prompt { font-size: var(--fs-sm); color: var(--algo-muted); }
-  .ai-meta-prompt summary { cursor: pointer; color: #a78bfa; }
+  .ai-meta-prompt summary { cursor: pointer; color: var(--algo-ai); }
   .ai-meta-prompt summary:hover { color: #c4b5fd; }
   .ai-meta-prompt span {
     display: block;
@@ -1731,7 +1731,7 @@
     color: var(--algo-slate-muted);
     background: rgba(167,139,250,0.06);
     padding: 0.3rem 0.5rem;
-    border-left: 2px solid #a78bfa;
+    border-left: 2px solid var(--algo-ai);
     border-radius: 2px;
   }
   .ai-meta-rest { color: var(--algo-slate-muted); font-style: italic; flex-basis: 100%; }
@@ -1740,7 +1740,7 @@
   .agent-preview {
     font-size: var(--fs-md);
     color: var(--algo-slate);
-    border-left: 1px dashed rgba(255,255,255,0.08);
+    border-left: 1px dashed var(--white-08);
     padding-left: 0.75rem;
   }
   .preview-heading {
@@ -1761,14 +1761,14 @@
     text-transform: uppercase;
     color: var(--c-action);
     margin: 0.65rem 0 0.3rem;
-    border-bottom: 1px solid rgba(251,191,36,0.15);
+    border-bottom: 1px solid var(--algo-amber-15);
     padding-bottom: 0.1rem;
   }
   .preview-muted { color: var(--algo-muted); font-style: italic; }
   .preview-error {
     color: var(--c-short);
     background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.35);
+    border: 1px solid var(--algo-red-35);
     padding: 0.3rem 0.5rem;
     border-radius: 4px;
     font-family: var(--font-numeric);
@@ -1776,7 +1776,7 @@
   }
   /* Nested node pattern — indent on the left, operator badge at top, children below */
   :global(.tree-node) {
-    border-left: 2px solid rgba(255,255,255,0.12);
+    border-left: 2px solid var(--white-12);
     padding: 0.15rem 0 0.15rem 0.5rem;
     margin: 0.15rem 0;
   }
@@ -1797,7 +1797,7 @@
   :global(.tree-children) { padding-left: 0.25rem; }
   :global(.tree-leaf) {
     font-size: var(--fs-sm);
-    background: rgba(125,211,252,0.08);
+    background: var(--c-sky-08);
     border: 1px solid rgba(125,211,252,0.2);
     color: var(--algo-slate);
     padding: 0.15rem 0.4rem;
@@ -1815,11 +1815,11 @@
     border: 1px solid;
     font-family: var(--font-numeric);
   }
-  .chip-on  { background: rgba(74,222,128,0.15);  color: var(--c-long); border-color: rgba(74,222,128,0.4); }
+  .chip-on  { background: var(--algo-green-15);  color: var(--c-long); border-color: rgba(74,222,128,0.4); }
   .chip-off { background: rgba(180,200,230,0.08); color: var(--algo-muted); border-color: rgba(180,200,230,0.2); }
   .preview-action {
     background: rgba(251,191,36,0.06);
-    border: 1px solid rgba(251,191,36,0.2);
+    border: 1px solid var(--algo-amber-20);
     border-radius: 3px;
     padding: 0.3rem 0.4rem;
   }
@@ -1833,7 +1833,7 @@
   }
   .preview-action-type:hover,
   .preview-action-type:focus-visible {
-    background: rgba(125,211,252,0.12);
+    background: var(--c-sky-14);
   }
 
   /* Lifespan chip — shows next to row meta when an agent is non-
@@ -1866,10 +1866,10 @@
     letter-spacing: 0.04em;
     cursor: help;
   }
-  .lifespan-chip-sky   { color: #7dd3fc; border-color: rgba(125,211,252,0.45); background: rgba(125,211,252,0.10); }
-  .lifespan-chip-amber { color: var(--c-action); border-color: rgba(251,191,36,0.55);  background: rgba(251,191,36,0.10); }
-  .lifespan-chip-red   { color: var(--c-short); border-color: rgba(248,113,113,0.55); background: rgba(248,113,113,0.12); }
-  .lifespan-chip-grey  { color: #94a3b8; border-color: rgba(148,163,184,0.40); background: rgba(148,163,184,0.10); }
+  .lifespan-chip-sky   { color: var(--c-sky); border-color: rgba(125,211,252,0.45); background: var(--algo-sky-10); }
+  .lifespan-chip-amber { color: var(--c-action); border-color: var(--algo-amber-border);  background: var(--algo-amber-10); }
+  .lifespan-chip-red   { color: var(--c-short); border-color: var(--algo-red-border); background: var(--algo-red-12); }
+  .lifespan-chip-grey  { color: var(--algo-dim); border-color: rgba(148,163,184,0.40); background: rgba(148,163,184,0.10); }
   .preview-action-params {
     font-size: var(--fs-xs);
     background: rgba(0,0,0,0.25);
@@ -1895,12 +1895,12 @@
   .preview-action-param-key:hover,
   .preview-action-param-key:focus-visible {
     color: var(--algo-sky);
-    background: rgba(125,211,252,0.12);
+    background: var(--c-sky-14);
   }
   .preview-action-desc {
     font-size: var(--fs-xs);
     background: rgba(15,23,42,0.5);
-    border: 1px solid var(--algo-sky-border-soft, rgba(125,211,252,0.3));
+    border: 1px solid var(--algo-sky-border-soft, var(--algo-sky-border-soft));
     border-radius: 3px;
     padding: 0.3rem 0.45rem;
     margin-top: 0.3rem;
@@ -1930,9 +1930,9 @@
     border: 1px solid;
     text-transform: lowercase;
   }
-  .tier-badge-critical { background: rgba(248,113,113,0.15); color: var(--c-short); border-color: rgba(248,113,113,0.55); }
-  .tier-badge-high     { background: rgba(251,191,36,0.15);  color: var(--c-action); border-color: rgba(251,191,36,0.55); }
-  .tier-badge-low      { background: rgba(125,211,252,0.15); color: #7dd3fc; border-color: rgba(125,211,252,0.55); }
+  .tier-badge-critical { background: var(--algo-red-15); color: var(--c-short); border-color: var(--algo-red-border); }
+  .tier-badge-high     { background: var(--algo-amber-15);  color: var(--c-action); border-color: var(--algo-amber-border); }
+  .tier-badge-low      { background: rgba(125,211,252,0.15); color: var(--c-sky); border-color: var(--algo-sky-border); }
 
   /* Topic badge — secondary identifier shown alongside the tier so the
      operator can see grouped agents at a glance ("these three fires are
@@ -1942,9 +1942,9 @@
     font-family: var(--font-numeric);
     padding: 0.05rem 0.35rem;
     border-radius: 3px;
-    background: rgba(126,151,184,0.10);
+    background: var(--slate-10);
     color: var(--algo-slate-muted);
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
   }
 
   /* ── Export CLI source modal (Sprint 21) — `.algo-modal` + canonical
@@ -1972,13 +1972,19 @@
     background: none;
     border: none;
     color: var(--c-muted);
-    font-size: 1.1rem;
+    font-size: var(--fs-xl);
     line-height: 1;
     cursor: pointer;
     padding: 0 0.2rem;
     flex-shrink: 0;
   }
   .aw-export-close:hover { color: var(--text-primary); }
+
+  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
+  @media (hover: none) {
+    .aw-export-close { position: relative; }
+    .aw-export-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  }
   .aw-export-body {
     flex: 1;
     min-height: 0;
@@ -1990,9 +1996,9 @@
   }
   .aw-export-warn {
     font-size: var(--fs-sm);
-    color: var(--algo-amber, #fbbf24);
-    background: var(--algo-amber-18, rgba(251,191,36,0.18));
-    border: 1px solid rgba(251,191,36,0.4);
+    color: var(--algo-amber, var(--algo-amber));
+    background: var(--algo-amber-18, var(--algo-amber-18));
+    border: 1px solid var(--algo-amber-40);
     border-radius: 4px;
     padding: 0.4rem 0.6rem;
     margin: 0;
@@ -2029,7 +2035,7 @@
     font-size: var(--fs-sm);
     background: rgba(8,12,20,0.35);
     color: var(--text-primary);
-    border: 1px solid rgba(126,151,184,0.25);
+    border: 1px solid var(--slate-25);
     border-radius: 4px;
     padding: 0.5rem;
     box-sizing: border-box;
@@ -2051,14 +2057,14 @@
   .aw-export-copy-btn {
     background: var(--c-action-14);
     color: var(--c-action);
-    border: 1px solid rgba(251,191,36,0.4);
+    border: 1px solid var(--algo-amber-40);
   }
   .aw-export-close-btn {
     background: transparent;
     color: var(--c-muted);
-    border: 1px solid rgba(126,151,184,0.25);
+    border: 1px solid var(--slate-25);
   }
-  @media (max-width: 600px) {
+  @media (max-width: 640px) {
     .aw-export-modal { width: 94vw; max-height: 90vh; }
   }
 

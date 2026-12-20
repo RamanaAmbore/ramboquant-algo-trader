@@ -113,3 +113,14 @@ def test_chase_row_to_info_superseded_ids_tolerates_non_list_json():
     row = _make_row(superseded_broker_order_ids_json='{"not": "a list"}')
     info = _chase_row_to_info(row, _identity_mask, {})
     assert info.superseded_broker_order_ids == []
+
+
+def test_partial_close_payload_keeps_total_and_filled_in_contracts():
+    """Partial close (2026-12-16): the status payload carries the ORIGINAL
+    contracts total plus the running filled contracts, so every surface can
+    render filled/total; quantity is never shrunk to the residual."""
+    row = _make_row(quantity=20, filled_quantity=10, transaction_type="SELL", exchange="MCX")
+    info = _chase_row_to_info(row, _identity_mask, {})
+    assert (info.quantity, info.filled_quantity) == (20, 10)
+    fresh = _chase_row_to_info(_make_row(quantity=20, filled_quantity=None), _identity_mask, {})
+    assert fresh.filled_quantity is None

@@ -33,7 +33,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { sumMarginAvail, sumMarginTotal, sumLiveCashTotal } from '$lib/data/fundsAggregate.js';
+import { sumMarginAvail, sumMarginTotal, sumLiveCashTotal, liveCashOf, fundsRowUtilPct } from '$lib/data/fundsAggregate.js';
 
 describe('sumMarginAvail', () => {
   it('returns null when fundRows is null (no poll has ever landed — genuinely unknown, not 0)', () => {
@@ -209,5 +209,64 @@ describe('sumLiveCashTotal', () => {
       { account: 'TOTAL',  live_cash: 20_000 },
     ];
     expect(sumLiveCashTotal(rows)).toBe(20_000);
+  });
+});
+
+// ── liveCashOf — the per-row primitive sumLiveCashTotal sums (2026-12 Wave 2 Fix 8) ──
+//
+// portfolioStore.svelte.js's `_fundsAgg.byAccount` used to compute this
+// as `live_cash ?? cash ?? 0` — a DIFFERENT rule than this one (a genuine
+// `0` live_cash never fell back to `cash` under `??`, unlike this `!== 0`
+// rule). NavBreakdown.svelte independently hand-copied this exact `!== 0`
+// rule a THIRD time. All three now call this one function.
+describe('liveCashOf', () => {
+  it('uses live_cash when it is non-zero', () => {
+    expect(liveCashOf({ live_cash: 8_000, cash: 1_000 })).toBe(8_000);
+  });
+
+  it('falls back to cash when live_cash is exactly 0', () => {
+    expect(liveCashOf({ live_cash: 0, cash: 4_500 })).toBe(4_500);
+  });
+
+  it('falls back to cash when live_cash is unset', () => {
+    expect(liveCashOf({ cash: 2_200 })).toBe(2_200);
+  });
+
+  it('a negative live_cash is used as-is (non-zero, not a missing-data signal)', () => {
+    expect(liveCashOf({ live_cash: -500, cash: 1_000 })).toBe(-500);
+  });
+
+  it('handles a null/undefined row safely, returning 0', () => {
+    expect(liveCashOf(null)).toBe(0);
+    expect(liveCashOf(undefined)).toBe(0);
+  });
+});
+
+// ── fundsRowUtilPct — the ×100 SCALE, never a 0-1 fraction (2026-12 Wave 2 Fix 9) ──
+//
+// NavBreakdown.svelte and dashboard/+page.svelte each independently
+// computed a 0-1 fraction under the field name `utilPct`/`util_pct`,
+// neither reading portfolioStore.svelte.js's own ×100 `_fundsAgg.utilPct`.
+// NavBreakdown's grid rendered that 0-1 fraction through `agPctFmt`
+// (no internal ×100 scaling), so a genuine 42% utilisation literally
+// rendered as the text "0.42%" on screen — a real display bug this
+// consolidation also fixes.
+describe('fundsRowUtilPct', () => {
+  it('returns a ×100 percentage, not a 0-1 fraction', () => {
+    expect(fundsRowUtilPct({ avail_margin: 58_000, used_margin: 42_000 })).toBe(42);
+  });
+
+  it('returns 0 when total margin capacity is non-positive (confirmed-zero, not null)', () => {
+    expect(fundsRowUtilPct({ avail_margin: 0, used_margin: 0 })).toBe(0);
+  });
+
+  it('accepts a synthetic aggregate row (TOTAL row use-case) identically to a real funds row', () => {
+    const total = fundsRowUtilPct({ avail_margin: 116_000, used_margin: 84_000 });
+    expect(total).toBe(42);
+  });
+
+  it('handles a null/undefined row safely, returning 0', () => {
+    expect(fundsRowUtilPct(null)).toBe(0);
+    expect(fundsRowUtilPct(undefined)).toBe(0);
   });
 });

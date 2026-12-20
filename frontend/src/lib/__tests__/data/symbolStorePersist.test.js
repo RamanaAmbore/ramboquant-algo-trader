@@ -28,8 +28,11 @@
  *  1. SSOT   — source-scan reads the real shipped file, not a stale copy.
  *  2. Perf   — this IS the perf fix under test: write-cadence + payload-
  *              size (eviction) are both directly asserted.
- *  3. Stale  — regression-guards the exact "touched===0 never pruned"
- *              defensive convention shared with the hydration-time prune.
+ *  3. Stale  — regression-guards the (2026-12-14-corrected) "touched===0
+ *              is immediately prunable" predicate shared with the
+ *              hydration-time prune — touched_at===0 means an entry never
+ *              got a genuine accepted write, not "never touched, keep
+ *              forever" (the prior, backwards convention this used to pin).
  *  4. Reuse  — mirrors the identical rule already used by symbolStore's
  *              own `_hydrate()` function (not duplicated ad hoc).
  *  5. UX     — closing-value survival across Fri→Mon / holiday clusters
@@ -47,7 +50,7 @@ function buildPersistPayloadMirror(entries, now, pruneAgeMs) {
   const out = {};
   for (const [sym, snap] of entries) {
     const touched = Number(snap?.touched_at) || 0;
-    if (touched && now - touched > pruneAgeMs) continue;
+    if (!touched || now - touched > pruneAgeMs) continue;
     out[sym] = snap;
   }
   return out;
@@ -81,11 +84,16 @@ describe('buildPersistPayload (mirror) — per-write eviction', () => {
     expect(out).toEqual({ NIFTY: { ltp: 24000, touched_at: now - PRUNE_AGE_MS } });
   });
 
-  it('never prunes an entry with touched_at === 0 (unstamped, defensive convention)', () => {
+  it('prunes an entry with touched_at === 0 (Defect 4 sibling fix, 2026-12-14: unstamped is immediately stale, never kept forever)', () => {
+    // A real, genuinely-written entry always ends up with a non-zero
+    // `touched_at` (every accepted write in computeSymbolMerge bumps it) —
+    // a stored 0 means the entry never got a real accepted write at all,
+    // so it is treated as immediately prunable, the opposite of the old
+    // "defensive, never touch it" convention this test used to pin.
     const now = 1_000_000_000_000;
     const entries = [['NIFTY', { ltp: 24000, touched_at: 0 }]];
     const out = buildPersistPayloadMirror(entries, now, PRUNE_AGE_MS);
-    expect(out).toEqual({ NIFTY: { ltp: 24000, touched_at: 0 } });
+    expect(out).toEqual({});
   });
 
   it('handles an empty entries iterable', () => {
@@ -106,9 +114,9 @@ describe('buildPersistPayload (mirror) — per-write eviction', () => {
 describe('symbolStore.svelte.js — persist throttle + eviction wiring (real file)', () => {
   const src = symbolStoreSrc;
 
-  it('exports buildPersistPayload with the exact eviction predicate', () => {
+  it('exports buildPersistPayload with the exact eviction predicate (Defect 4 sibling fix: touched_at===0 is now immediately prunable)', () => {
     expect(src).toMatch(/export function buildPersistPayload\(/);
-    expect(src).toContain('if (touched && now - touched > pruneAgeMs) continue;');
+    expect(src).toContain('if (!touched || now - touched > pruneAgeMs) continue;');
   });
 
   it('debounce constant is 5000ms, not the old 500ms', () => {

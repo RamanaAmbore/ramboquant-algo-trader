@@ -44,6 +44,11 @@ import { loginAsAdmin } from './fixtures/auth.js';
 
 const MOBILE_VIEWPORT = { width: 390, height: 780 };
 
+/** IST wall-clock string (YYYY-MM-DDTHH:MM:SS, no offset) — the backend's shape. */
+function istWallClock(epochMs) {
+  return new Date(epochMs + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 19);
+}
+
 function bigOrders(n) {
   const rows = [];
   for (let i = 0; i < n; i++) {
@@ -54,7 +59,11 @@ function bigOrders(n) {
       transaction_type: i % 2 === 0 ? 'BUY' : 'SELL',
       quantity: 50,
       status: 'COMPLETE',
-      order_timestamp: new Date(Date.now() - i * 60_000).toISOString(),
+      // Backend order_timestamp is IST wall-clock with no offset (LogPanel's
+      // _applyDateFilter reads its first 10 chars as the IST date). A UTC ISO
+      // string would put the row on yesterday's date between 00:00 and 05:30
+      // IST, and the "today" filter would drop every terminal row.
+      order_timestamp: istWallClock(Date.now() - i * 1_000),
       average_price: 210.25,
       // LogPanel gates order rows on executionMode when gateByMode is
       // active. Boot mode on localhost defaults to 'idle' until the
@@ -83,6 +92,10 @@ async function mockExecutionMode(page) {
 }
 
 async function mockOrdersFeed(page) {
+  // Catch-all FIRST (lowest priority): every API this spec does not mock resolves to an empty
+  // 200 so no live backend traffic re-lays out the dashboard cards mid-gesture.
+  await page.route('**/api/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ rows: [], items: [], summary: [] }) }));
   await mockExecutionMode(page);
   await page.route('**/api/orders/', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rows: bigOrders(120) }) })
@@ -99,15 +112,38 @@ async function mockOrdersFeed(page) {
  *  scrollTop of the list AND window.scrollY, so a test can assert BOTH
  *  that the list moved and that the page never did. */
 async function touchSwipeOrderList(page, { yDistance = -300 } = {}) {
-  const box = await page.locator('.lp-order-scroll').boundingBox();
+  // Wait for the mocked rows to paint before measuring, so the list has
+  // real overflow to scroll and the start position is settled.
+  await expect(page.locator('.lp-order-scroll .log-row').first()).toBeVisible();
+  // The dashboard card re-lays out while sibling cards load, so the gesture target can move
+  // between measuring the box and sending the swipe ("Position out of bounds" / no scroll).
+  // Measure until the box is unchanged across two animation frames.
+  // On the dashboard the card sits below the fold at phone height; bring it on screen first so
+  // the gesture's target point is inside the viewport.
+  await page.locator('.lp-order-scroll').scrollIntoViewIfNeeded();
+  const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+  let box = await page.locator('.lp-order-scroll').boundingBox();
+  let stableReads = 0;
+  let lastScrollY = -1;
+  for (let i = 0; i < 60 && stableReads < 3; i += 1) {
+    await frames();
+    const next = await page.locator('.lp-order-scroll').boundingBox();
+    const sy = await page.evaluate(() => window.scrollY);
+    const same = !!box && !!next && box.x === next.x && box.y === next.y && box.width === next.width && box.height === next.height && sy === lastScrollY;
+    stableReads = same ? stableReads + 1 : 0;
+    box = next;
+    lastScrollY = sy;
+  }
+  const vp = page.viewportSize() ?? { width: 390, height: 844 };
   const cdp = await page.context().newCDPSession(page);
   const before = await page.evaluate(() => ({
     listTop: document.querySelector('.lp-order-scroll')?.scrollTop ?? null,
     pageY: window.scrollY,
   }));
   await cdp.send('Input.synthesizeScrollGesture', {
+    // Centre of the part of the list that is actually on screen.
     x: box.x + box.width / 2,
-    y: box.y + box.height / 2,
+    y: (Math.max(box.y, 0) + Math.min(box.y + box.height, vp.height)) / 2,
     xDistance: 0,
     yDistance,
     gestureSourceType: 'touch',
@@ -179,6 +215,9 @@ test.describe('LogPanel Order tab — scrolls on real touch input, not the page'
     await page.locator('body').click();
     await page.keyboard.press('h');
     await expect(page.locator('.canonical-modal-panel.alm-panel')).toBeVisible();
+    // `h` opens the modal on the last-used tab (activityStore.activeTab), not
+    // necessarily Orders — select the Orders tab explicitly.
+    await page.locator('.canonical-modal-panel.alm-panel').getByRole('tab', { name: /^orders$/i }).click();
     await expect(page.locator('.lp-order-scroll')).toBeVisible();
 
     const { before, after } = await touchSwipeOrderList(page);

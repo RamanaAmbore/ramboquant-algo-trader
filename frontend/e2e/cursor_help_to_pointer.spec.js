@@ -40,11 +40,14 @@ test.describe('Static source checks — InfoHint trigger sites use cursor:pointe
     expect(src).toMatch(/:global\(\.signal-marker\)\s*\{[^}]*cursor:\s*help;/);
   });
 
-  test('admin/derivatives +page.svelte — greeksNote/riskNote headers + .kv-k rule use cursor:pointer', () => {
+  test('admin/derivatives +page.svelte — Greeks/Risk label triggers + .kv-k rule use cursor:pointer', () => {
     const src = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
-    expect(src).toMatch(/class="opt-block-h" style="cursor:pointer" bind:this=\{_sumHintAnchor\.greeksNote\}/);
-    expect(src).toMatch(/class="opt-block-h" style="cursor:pointer" bind:this=\{_sumHintAnchor\.riskNote\}/);
+    // The hand-rolled `.opt-block-h` headers were replaced by CardHeader; the
+    // InfoHint triggers are now the per-label `.kv-k-greek` buttons.
+    expect(src).toMatch(/<span class="kv-k kv-k-greek" bind:this=\{_sumHintAnchor\.delta\} role="button"/);
+    expect(src).toMatch(/<span class="kv-k kv-k-greek" bind:this=\{_sumHintAnchor\.rr\} role="button"/);
     expect(src).toMatch(/\.kv-k\s*\{[^}]*cursor:\s*pointer;/);
+    expect(src).not.toMatch(/\.kv-k\s*\{[^}]*cursor:\s*help;/);
   });
 
   test('admin/derivatives +page.svelte — unrelated .cand-hidden-hint (native title) keeps cursor:help', () => {

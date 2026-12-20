@@ -12,7 +12,7 @@ import { loginAsAdmin } from './fixtures/auth.js';
  *
  * Key behaviour:
  * 1. Modal opens with role="dialog" aria-modal="true" aria-label="Chart —"
- * 2. Overlay (.canonical-modal-overlay) is pointer-events:none
+ * 2. Overlay (.canonical-modal-overlay) is pointer-events:auto (backdrop click closes)
  * 3. Panel (.canonical-modal-panel) is visible and interactive
  * 4. Esc closes the modal
  * 5. Close button (×) closes the modal
@@ -30,10 +30,13 @@ test.describe('ChartModal (own-portal overlay)', () => {
   async function openChartModal(page) {
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('.page-header').first().waitFor({ state: 'visible', timeout: 15000 });
-    await page.locator('main').first().click();
+    // Click a neutral spot (the page header) to blur any input without hitting a
+    // grid row — clicking <main> can land on a position row and open the order
+    // ticket modal instead, which also uses .canonical-modal-overlay.
+    await page.locator('.page-header').first().click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('k');
-    // ChartModal uses .canonical-modal-overlay with role="dialog"
-    await expect(page.locator('.canonical-modal-overlay[role="dialog"]')).toBeVisible({ timeout: 20000 });
+    // ChartModal uses .canonical-modal-overlay with role="dialog" and an aria-label "Chart — ..."
+    await expect(page.locator('.canonical-modal-overlay[role="dialog"][aria-label^="Chart"]')).toBeVisible({ timeout: 20000 });
   }
 
   // ─── Desktop (1400×900) ──────────────────────────────────────────
@@ -49,14 +52,16 @@ test.describe('ChartModal (own-portal overlay)', () => {
     expect(ariaLabel).toMatch(/^Chart —/);
   });
 
-  test('desktop: overlay has pointer-events: none (passthrough)', async ({ page }) => {
+  test('desktop: overlay has pointer-events: auto (backdrop click closes)', async ({ page }) => {
     await openChartModal(page);
 
     const overlay = page.locator('.canonical-modal-overlay');
     await expect(overlay).toBeVisible();
 
     const pointerEvents = await overlay.evaluate(el => getComputedStyle(el).pointerEvents);
-    expect(pointerEvents).toBe('none');
+    // ChartModal .cm-overlay sets pointer-events:auto so a backdrop click closes the modal
+    // (changed from the original passthrough design; .cm-modal restores auto on the panel).
+    expect(pointerEvents).toBe('auto');
   });
 
   test('desktop: panel inside overlay is visible', async ({ page }) => {
@@ -104,14 +109,16 @@ test.describe('ChartModal (own-portal overlay)', () => {
     expect(ariaLabel).toMatch(/^Chart —/);
   });
 
-  test('mobile-portrait: overlay has pointer-events: none', async ({ page }) => {
+  test('mobile-portrait: overlay has pointer-events: auto (backdrop click closes)', async ({ page }) => {
     await openChartModal(page);
 
     const overlay = page.locator('.canonical-modal-overlay');
     await expect(overlay).toBeVisible();
 
     const pointerEvents = await overlay.evaluate(el => getComputedStyle(el).pointerEvents);
-    expect(pointerEvents).toBe('none');
+    // ChartModal .cm-overlay sets pointer-events:auto so a backdrop click closes the modal
+    // (changed from the original passthrough design; .cm-modal restores auto on the panel).
+    expect(pointerEvents).toBe('auto');
   });
 
   test('mobile-portrait: panel stays within viewport', async ({ page }) => {
@@ -164,10 +171,13 @@ test.describe('ChartModal (own-portal overlay)', () => {
 
   test('mobile-portrait: keyboard shortcut "k" opens chart modal', async ({ page }) => {
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    await page.locator('main').first().click();
+    await page.locator('.page-header').first().waitFor({ state: 'visible', timeout: 15000 });
+    // Neutral click target (page header) — clicking <main> can hit a grid row
+    // and open the order ticket modal, which shares .canonical-modal-overlay.
+    await page.locator('.page-header').first().click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('k');
 
-    const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
+    const overlay = page.locator('.canonical-modal-overlay[role="dialog"][aria-label^="Chart"]');
     await expect(overlay).toBeVisible({ timeout: 10000 });
   });
 });

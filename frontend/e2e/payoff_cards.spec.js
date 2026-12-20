@@ -103,6 +103,10 @@ async function waitForStatus(request, predicate, timeoutMs = 60_000) {
 // ── spec ───────────────────────────────────────────────────────────────────────
 
 test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
+  // Each test starts/stops THE one shared simulator session on the backend
+  // ("Sim is already running — stop it first." otherwise), so they must not
+  // run in parallel even under fullyParallel.
+  test.describe.configure({ mode: 'serial' });
   test.setTimeout(120_000);
 
   test('payoff cards replace position pills after extreme-crash sim', async ({ page }) => {
@@ -178,7 +182,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
 
     // Confirm the Scenario tab is active (tab label is "Scenario", not "Simulator").
     await expect(
-      page.locator('.exec-tab-active', { hasText: /scenario/i }),
+      page.locator('.algo-tab[aria-selected="true"]', { hasText: /scenario/i }),
     ).toBeVisible({ timeout: 10_000 });
 
     // ── Step 8: wait for payoff cards (or skip on empty F&O book) ────────
@@ -351,7 +355,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
 
     // Confirm the Scenario tab is active (tab label is "Scenario", not "Simulator").
     await expect(
-      page.locator('.exec-tab-active', { hasText: /scenario/i }),
+      page.locator('.algo-tab[aria-selected="true"]', { hasText: /scenario/i }),
     ).toBeVisible({ timeout: 10_000 });
 
     // Wait for at least one payoff card.
@@ -549,7 +553,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     await page.waitForLoadState('domcontentloaded');
 
     await expect(
-      page.locator('.exec-tab-active', { hasText: /scenario/i }),
+      page.locator('.algo-tab[aria-selected="true"]', { hasText: /scenario/i }),
     ).toBeVisible({ timeout: 10_000 });
 
     // Wait for at least one payoff card.
@@ -600,14 +604,14 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
       'must include "Leg premiums · scenario history"',
     ).toContain('Leg premiums · scenario history');
 
-    // ── Assert c: .sim-leg-chart-row count >= 1 ───────────────────────────
-    const legChartRows = firstCard.locator('.sim-leg-chart-row');
-    const legChartRowCount = await legChartRows.count();
-    console.log(`[payoff_cards/leg-charts] .sim-leg-chart-row count=${legChartRowCount}`);
-    expect(
-      legChartRowCount,
-      'at least one .sim-leg-chart-row must exist inside the first card',
-    ).toBeGreaterThanOrEqual(1);
+    // ── Assert c: ONE multi-line leg-premium chart (MultiPriceChart) ───────
+    // The earlier per-leg `.sim-leg-chart-row` stack was replaced by a single
+    // multi-line chart (one coloured line per leg, y = % change from each leg's
+    // first tick). It sits directly under the "Leg premiums" label.
+    const legChart = firstCard.locator('.sim-payoff-history-label', { hasText: 'Leg premiums' })
+      .locator('xpath=following-sibling::*[1]');
+    await expect(legChart, 'a multi-leg premium chart (or its empty message) must follow the Leg premiums label')
+      .toBeVisible({ timeout: 20_000 });
 
     // ── Assert d: total svg.chart-svg count > 1 ───────────────────────────
     // After batch data arrives the underlying chart + at least one leg chart
@@ -617,7 +621,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     let chartSvgCount = 0;
     const svgDeadline = Date.now() + 20_000;
     while (Date.now() < svgDeadline) {
-      chartSvgCount = await firstCard.locator('svg.chart-svg').count();
+      chartSvgCount = await firstCard.locator('svg.chart-svg, svg.mpc-svg').count();
       if (chartSvgCount > 1) break;
       await new Promise((r) => setTimeout(r, 800));
     }

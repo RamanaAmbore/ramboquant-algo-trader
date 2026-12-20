@@ -298,12 +298,12 @@
      noise texture, repeating pattern/watermark, full-bleed imagery. */
   :global(body) {
     color: #2a2418;
-    background: #fdfaf2 radial-gradient(
+    background: var(--cream-paper) radial-gradient(
       ellipse 1400px 100% at center,
-      #fdfaf2 0%,
-      #fdfaf2 38%,
+      var(--cream-paper) 0%,
+      var(--cream-paper) 38%,
       #f3e9d2 62%,
-      #fdfaf2 88%
+      var(--cream-paper) 88%
     );
   }
 
@@ -341,7 +341,7 @@
       top: 0;
       bottom: 0;
       width: 1px;
-      background: var(--b8-hairline-color, rgba(200,168,75,0.45));
+      background: var(--b8-hairline-color, var(--cream-gold-45));
       pointer-events: none;
       z-index: 0;
     }
@@ -356,7 +356,7 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    border-bottom: 1px solid #e7e0cf;
+    border-bottom: 1px solid var(--cream-divider);
     padding-bottom: 0.9rem;
     margin-bottom: 1.6rem;
   }
@@ -384,7 +384,7 @@
     text-align: center;
     padding: 4rem 1rem;
     color: var(--card-as-of-text, #7a6650);
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
   }
 
   .ip-error {
@@ -401,7 +401,7 @@
     font-size: 1.6rem; color: var(--card-accent-text-large, #b87a0a); margin-bottom: 0.3rem;
   }
   .ip-error-msg { font-weight: 700; color: #2a2418; margin-bottom: 0.4rem; }
-  .ip-error-hint { font-size: 0.72rem; color: var(--card-as-of-text, #7a6650); }
+  .ip-error-hint { font-size: var(--fs-lg); color: var(--card-as-of-text, #7a6650); }
 
   .ip-greeting {
     font-size: 1.05rem;
@@ -412,7 +412,7 @@
 
   .ip-hero {
     background: #ffffff;
-    border: 1px solid #e7e0cf;
+    border: 1px solid var(--cream-divider);
     border-radius: 8px;
     padding: 1.3rem 1.6rem;
     margin-bottom: 1rem;
@@ -462,7 +462,7 @@
   }
   .ip-tile {
     background: #ffffff;
-    border: 1px solid #e7e0cf;
+    border: 1px solid var(--cream-divider);
     border-radius: 6px;
     padding: 0.7rem 0.9rem;
   }
@@ -484,7 +484,7 @@
 
   .ip-chart {
     background: #ffffff;
-    border: 1px solid #e7e0cf;
+    border: 1px solid var(--cream-divider);
     border-radius: 8px;
     padding: 1.1rem 1.3rem;
     margin-bottom: 1.5rem;
@@ -507,14 +507,14 @@
   .ip-svg {
     width: 100%;
     height: 240px;
-    background: #fdfaf2;
+    background: var(--cream-paper);
     border: 1px solid #f0e6cf;
     border-radius: 6px;
   }
 
   .ip-statement {
     background: #ffffff;
-    border: 1px solid #e7e0cf;
+    border: 1px solid var(--cream-divider);
     border-radius: 8px;
     padding: 1.1rem 1.3rem;
     margin-bottom: 1.5rem;
@@ -547,7 +547,7 @@
   }
   .ip-statement-btn:hover { background: #5a4010; }
   .ip-statement-btn.disabled {
-    background: #e7e0cf; color: var(--card-as-of-text, #7a6650); pointer-events: none;
+    background: var(--cream-divider); color: var(--card-as-of-text, #7a6650); pointer-events: none;
   }
   .ip-statement-hint {
     /* B2: 0.65rem (~10.4px) bumped to the 0.7rem floor. */
@@ -557,7 +557,7 @@
   .ip-footer {
     margin-top: 2rem;
     padding-top: 1.2rem;
-    border-top: 1px solid #e7e0cf;
+    border-top: 1px solid var(--cream-divider);
     font-size: 0.7rem;
     color: var(--card-as-of-text, #7a6650);
   }

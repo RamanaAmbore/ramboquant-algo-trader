@@ -92,8 +92,10 @@ test.describe('admin/settings — Global Switches panel', () => {
     // --algo-green / --algo-red tokens like the rest of the page.
     expect(section).not.toMatch(/bg-emerald-500\/15 text-emerald-300/);
     expect(section).not.toMatch(/bg-red-500\/20 text-red-300/);
-    expect(section).toMatch(/bg-\[var\(--algo-green\)\]\/15 text-\[var\(--algo-green\)\]/);
-    expect(section).toMatch(/bg-\[var\(--algo-red\)\]\/20 text-\[var\(--algo-red\)\]/);
+    // Status pills use the pre-mixed bg tokens (Tailwind opacity-suffix on
+    // var() is unreliable — admin_tailwind_opacity_bug.spec.js P0 #3).
+    expect(section).toMatch(/bg-\[var\(--algo-green-bg-mid\)\] text-\[var\(--algo-green\)\]/);
+    expect(section).toMatch(/bg-\[var\(--algo-red-bg-strong\)\] text-\[var\(--algo-red\)\]/);
   });
 
   test('paper_trading_mode flip is gated behind ConfirmModal with danger:true', () => {
@@ -131,13 +133,15 @@ test.describe('admin/settings — Global Switches panel', () => {
   test('expiry_close_hold_enabled row has an operator-facing label, a Held/Auto pill, and a flip button', () => {
     expect(pageSrc).toMatch(/<span>Hold expiry-close orders for review<\/span>/);
     expect(pageSrc).toMatch(/font-mono text-\[length:var\(--fs-2xs\)\] opacity-50">expiry_close_hold_enabled</);
-    expect(pageSrc).toMatch(/globalSwitches\?\.expiry_close_hold_enabled \? 'HELD' : 'AUTO'/);
+    expect(pageSrc).toMatch(/globalSwitches\.expiry_close_hold_enabled \? 'HELD' : 'AUTO'/);
     expect(pageSrc).toMatch(/onclick=\{toggleExpiryCloseHold\}/);
   });
 
   test('template_exit_hold_enabled row no longer exists (2026-11 T3.4 — Bracket removed)', () => {
+    // The removed key may still be named in a removal comment; what must be
+    // gone is every UI/state reference to it.
     expect(pageSrc).not.toMatch(/Hold template exit GTTs after fill/);
-    expect(pageSrc).not.toMatch(/template_exit_hold_enabled/);
+    expect(pageSrc).not.toMatch(/globalSwitches\??\.template_exit_hold_enabled/);
     expect(pageSrc).not.toMatch(/toggleTemplateExitHold/);
   });
 
@@ -192,21 +196,29 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
     // audit finding #17) — the backend no longer returns these fields.
   };
 
-  /** Skips the test if the logged-in user lacks manage_settings — the page
-   *  renders an access-denied EmptyState instead of the panel for anyone
-   *  else, same conditional guard settings_page_access.spec.js uses.
-   *  Passes the Authorization header explicitly — page.request does not
-   *  automatically inherit context.setExtraHTTPHeaders() (that header
-   *  injection targets browser-page network traffic, not the Node-side
-   *  APIRequestContext), same reasoning settings_page_access.spec.js's
-   *  own explicit-header calls document. */
-  async function skipUnlessCanManageSettings(page, token) {
-    const res = await page.request.get('/api/auth/whoami', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok()) { test.skip(true, 'whoami failed — cannot verify manage_settings cap'); return; }
-    const caps = (await res.json())?.caps || [];
-    test.skip(!caps.includes('manage_settings'), 'test user lacks manage_settings — page shows access-denied');
+  /** Navigates to the settings page and waits until the mocked GET
+   *  /admin/global-switches has resolved. The page fetches global switches
+   *  only AFTER the (unmocked) settings list resolves, so without this wait
+   *  the flip buttons sit disabled on "…" until that slower call lands. */
+  async function gotoSettings(page) {
+    const switchesLoaded = page.waitForResponse((res) =>
+      res.url().includes('/api/admin/global-switches') && res.request().method() === 'GET');
+    await page.goto('/admin/settings', { waitUntil: 'domcontentloaded' });
+    await switchesLoaded;
+  }
+
+  /** Grants manage_settings via a mocked whoami so the panel renders for any
+   *  real test account (the shared dev account may lack the cap). Mirrors
+   *  admin_mcp_author_token_draft.spec.js's mockWhoamiWithAuthorCap. */
+  async function mockWhoamiWithSettingsCap(page) {
+    await page.route('**/api/auth/whoami', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        username: 'rambo', role: 'admin', display_name: 'Test Operator',
+        caps: ['manage_settings'],
+      }),
+    }));
   }
 
   /** Mocks GET (always GET_BODY merged with any override) and PATCH
@@ -236,14 +248,14 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
       dangerMsg: '⚠ Expiry closes will fire automatically with no review.' },
   ]) {
     test(`flipping "${row.flipLabel}" OFF opens the danger confirm modal before any PATCH fires; Cancel sends none, Confirm sends one`, async ({ page }) => {
-      const { token } = await loginAsAdmin(page);
-      await skipUnlessCanManageSettings(page, token);
+      await loginAsAdmin(page);
+      await mockWhoamiWithSettingsCap(page);
 
       /** @type {any[]} */
       const patches = [];
       await mockGlobalSwitches(page, patches);
 
-      await page.goto('/admin/settings');
+      await gotoSettings(page);
       const label = page.locator('.settings-row', { hasText: row.flipLabel });
       await label.waitFor({ state: 'visible', timeout: 15000 });
       const flipBtn = label.getByRole('button', { name: /Flip to AUTO/ });
@@ -270,14 +282,14 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
   }
 
   test('turning a hold back ON needs no confirm and PATCHes immediately', async ({ page }) => {
-    const { token } = await loginAsAdmin(page);
-    await skipUnlessCanManageSettings(page, token);
+    await loginAsAdmin(page);
+    await mockWhoamiWithSettingsCap(page);
 
     /** @type {any[]} */
     const patches = [];
     await mockGlobalSwitches(page, patches, { expiry_close_hold_enabled: false });
 
-    await page.goto('/admin/settings');
+    await gotoSettings(page);
     const label = page.locator('.settings-row', { hasText: 'Hold expiry-close orders for review' });
     await label.waitFor({ state: 'visible', timeout: 15000 });
     const flipBtn = label.getByRole('button', { name: /Flip to HELD/ });
@@ -306,15 +318,15 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
   }
 
   test('on prod (branch=main) the paper_trading_mode button is disabled and shows the dev-only copy', async ({ page }) => {
-    const { token } = await loginAsAdmin(page);
-    await skipUnlessCanManageSettings(page, token);
+    await loginAsAdmin(page);
+    await mockWhoamiWithSettingsCap(page);
 
     const patches = [];
     await mockGlobalSwitches(page, patches);
     await mockPaperStatusBranch(page, 'main');
 
-    await page.goto('/admin/settings');
-    const row = page.locator('.settings-row', { hasText: 'paper_trading_mode' });
+    await gotoSettings(page);
+    const row = page.locator('.settings-row', { has: page.getByText('paper_trading_mode', { exact: true }) });
     await row.waitFor({ state: 'visible', timeout: 15000 });
 
     await expect(row.getByText('Dev-only — prod uses the HALT toggle in the navbar instead.')).toBeVisible();
@@ -328,15 +340,15 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
   });
 
   test('on dev (branch=dev) the paper_trading_mode button stays enabled and PATCHes as before', async ({ page }) => {
-    const { token } = await loginAsAdmin(page);
-    await skipUnlessCanManageSettings(page, token);
+    await loginAsAdmin(page);
+    await mockWhoamiWithSettingsCap(page);
 
     const patches = [];
     await mockGlobalSwitches(page, patches);
     await mockPaperStatusBranch(page, 'dev');
 
-    await page.goto('/admin/settings');
-    const row = page.locator('.settings-row', { hasText: 'paper_trading_mode' });
+    await gotoSettings(page);
+    const row = page.locator('.settings-row', { has: page.getByText('paper_trading_mode', { exact: true }) });
     await row.waitFor({ state: 'visible', timeout: 15000 });
 
     const flipBtn = row.getByRole('button', { name: /Flip to/ });
@@ -350,11 +362,11 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
   });
 
   test('MCX/NFO expiry-close lead-time inputs are gone from the live page', async ({ page }) => {
-    const { token } = await loginAsAdmin(page);
-    await skipUnlessCanManageSettings(page, token);
+    await loginAsAdmin(page);
+    await mockWhoamiWithSettingsCap(page);
 
     await mockGlobalSwitches(page, []);
-    await page.goto('/admin/settings');
+    await gotoSettings(page);
     await page.locator('.settings-row', { hasText: 'Hold expiry-close orders for review' })
       .waitFor({ state: 'visible', timeout: 15000 });
 

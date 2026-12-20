@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import segment_for_exchange as _registry_segment_for_exchange
 
 logger = get_logger(__name__)
 
@@ -246,20 +247,18 @@ def resolve_dst_aware_sessions(seg_cfg: dict, today) -> "list | None":
     return resolved
 
 
-# Mirrors `agent_engine.py`'s `_EXCHANGE_TO_SEGMENT` (physical exchange→
-# market_segments-key grouping, not calendar data — this almost never
-# changes, unlike a close time). Kept here, not imported from
-# agent_engine.py, since that module is the higher algo layer and this one
-# is a low-level shared helper with no reverse dependency on it anywhere
-# else — duplicating this one small static grouping avoids a backwards
-# import direction. Any caller needing segment-level open/closed flags
-# (not a raw close time) should still go through `_ae_segment_flags()` /
-# `_symbol_exchange_open()` in agent_engine.py, not re-derive them here.
-_CLOSE_TIME_EXCHANGE_TO_SEGMENT = {
-    "NSE": "equity", "BSE": "equity", "NFO": "equity", "BFO": "equity",
-    "CDS": "equity", "BCD": "equity",
-    "MCX": "commodity", "NCO": "commodity",
-}
+# 2026-12-14 — this used to be its own hand-duplicated physical
+# exchange -> market_segments-key grouping (mirroring `agent_engine.py`
+# `_EXCHANGE_TO_SEGMENT`, kept apart only to avoid a backwards import
+# from this low-level shared helper up into the higher algo layer). Now
+# delegates to `backend.shared.exchanges.segment_for_exchange()` (the
+# canonical registry, imported as `_registry_segment_for_exchange` at
+# module top) — that module is a zero-import leaf, so importing it here
+# creates no cycle and no backwards-import problem; it is the lower
+# layer both `agent_engine.py` and this module now sit above. Any
+# caller needing segment-level open/closed flags (not a raw close time)
+# should still go through `_ae_segment_flags()` / `_symbol_exchange_
+# open()` in agent_engine.py, not re-derive them here.
 
 
 # P3-4 (2026-11-27) — module-level memoization for `close_time_for_
@@ -367,7 +366,7 @@ def close_time_for_exchange(exchange: str, today: "date") -> "tuple[int, int] | 
     resolved `(hour, minute)` is memoized, keyed on `(EXCHANGE, today)`.
     """
     exch_upper = (exchange or "").upper().strip()
-    seg_name = _CLOSE_TIME_EXCHANGE_TO_SEGMENT.get(exch_upper)
+    seg_name = _registry_segment_for_exchange(exch_upper)
     if not seg_name:
         return None
     today = _coerce_close_time_today(exchange, today)
@@ -520,7 +519,7 @@ def _segment_is_open(seg_cfg: dict, now) -> bool:
     raw from `seg_cfg`) so MCX's evening close reflects the real
     US-DST-tracking non-agri close time (23:30 in-DST, 23:55 winter)
     rather than the static YAML value — see that function's own
-    docstring and CLAUDE.md "MCX DST-aware non-agri close time".
+    docstring and docs/reference/market-hours-calendar.md "MCX DST-aware non-agri close time".
     """
     from backend.brokers.broker_apis import fetch_holidays
     sessions = resolve_dst_aware_sessions(seg_cfg, now.date())
@@ -590,7 +589,7 @@ if __name__ == "__main__":
 
     logger.info(f"Today's Date in EST: {today_est()}")
     logger.info(f"Today's Date in IST: {today_indian()}")
-    logger.info(f"Current Time in IST: {today_local()}")
+    logger.info(f"Current Time in IST: {timestamp_indian().date()}")
 
     logger.info(f"Current Time in IST: {current_time_indian()}")
     logger.info(f"Current Time in EST: {current_time_local()}")

@@ -24,20 +24,20 @@ retry the script and do not treat the denial itself as a failure to report.
 Then call `EnterPlanMode`. This restore step is also best-effort — if denied for the
 same reason, proceed to `EnterPlanMode` anyway.
 
-Read `.claude/PLAN.md` (written during plan mode), dispatch implementation agents,
+Read `.claude/plans/active.md` (written during plan mode), dispatch implementation agents,
 run tests until green, commit, and report ready for `/ddev`.
 
 ---
 
 ## Step 0 — Guard
 
-Check `.claude/PLAN.md` exists. If missing, auto-discover from the Claude plans folder:
+Check `.claude/plans/active.md` exists. If missing, auto-discover from the Claude plans folder:
 ```bash
 ls -t ~/.claude/plans/*.md 2>/dev/null | head -1
 ```
 If a plan file is found there, copy it **and delete the source** so it cannot be re-selected on a future run:
 ```bash
-_src=$(ls -t ~/.claude/plans/*.md | head -1) && cp "$_src" .claude/PLAN.md && rm "$_src"
+_src=$(ls -t ~/.claude/plans/*.md | head -1) && cp "$_src" .claude/plans/active.md && rm "$_src"
 ```
 Then proceed. If no plan file exists anywhere:
 ```
@@ -50,10 +50,10 @@ Stop.
 
 ## Step 1 — Read plan
 
-Read `.claude/PLAN.md` in full. Extract:
+Read `.claude/plans/active.md` in full. Extract:
 - **Title** — from the `# Plan:` heading
 - **Agent tasks** — each non-"skip" line under `## Agents`
-- **Test strategy** — `pytest`, `svelte-check`, `playwright` flags under `## Tests`
+- **Test strategy** — `pytest`, `svelte-check`, `playwright` flags under `## Tests` (a missing/absent flag never disables a surface: frontend source changes always run Playwright, backend changes always run pytest)
 - **Commit message** — line under `## Commit message`
 - **Done criteria** — text under `## Done when`
 
@@ -74,14 +74,14 @@ For each non-"skip" agent listed under `## Agents`, dispatch the matching subage
 
 **Parallel rule**: dispatch all independent agents in one message (single tool call with multiple Agent blocks). If a backend agent must finish before a frontend agent can start (e.g. API shape changes), sequence them.
 
-Pass each agent its task text verbatim from PLAN.md, plus the project context it needs (working directory, relevant file paths from the plan).
+Pass each agent its task text verbatim from active.md, plus the project context it needs (working directory, relevant file paths from the plan).
 
 **Test requirement (standing rule — non-negotiable)**: Every agent brief MUST include the following instruction verbatim:
 > "For every file you change or create, you MUST write or update at least one test that covers the changed behaviour. This is mandatory — not optional.
 > - `backend/brokers/` change → add/update a pytest test in `backend/tests/broker/` covering the changed lines
 > - `backend/api/` change → add/update a pytest test in `backend/tests/` covering the changed lines
 > - `frontend/src/lib/data/` change → add/update a Vitest test in `frontend/src/lib/__tests__/` covering the changed logic
-> - `frontend/src/` UI change → add/update a Playwright spec in `frontend/tests/` covering the changed flow
+> - `frontend/src/` UI change → add/update a browser-driven Playwright spec in `frontend/e2e/*.spec.js` covering the changed flow (open the page, mock the APIs, assert the rendered result; no `networkidle`, no hardcoded dev URL/password)
 > No change ships without a corresponding test update. If you add a helper function, test it. If you fix a branch, test that branch. The test must exercise the exact lines you changed."
 
 Wait for all agents to complete before proceeding.
@@ -115,7 +115,11 @@ cd /Users/ramanambore/projects/ramboq/frontend && npx vitest run 2>&1
 ```
 Use Monitor to collect output when it completes. Capture: passed/failed counts.
 
-**Playwright** (`playwright: yes`): dispatch `playwright` subagent with the spec path(s) from the plan.
+**Playwright (browser) — ALWAYS when any `frontend/src/**/*.svelte` or `frontend/src/lib/**/*.js` changed, whatever the plan's `## Tests` flags say** (a plan that omits the Tests section does NOT waive this):
+1. Compute the affected specs: for each changed frontend source basename, `grep -lF <basename> frontend/e2e/*.spec.js`, plus every spec the plan names, plus `npm run test:e2e:smoke`.
+2. Run `cd frontend && npm run test:e2e:affected` (deterministic: computes steps 1 itself, own vite port, writes the run record the pre-push hook checks). Equivalent manual form: run them with the local server (never `PLAYWRIGHT_SKIP_WEBSERVER`): `cd frontend && npx playwright test <specs> --project=chromium-desktop --project=mobile-portrait --workers=2 --reporter=list` (the local vite server proxies `/api` to dev).
+3. Every NEW failure (passes at the base commit, fails on your change; or any red in a strict spec: order|pnl|nav|position|chase|margin, or a spec you added) is fixed before the commit; a failure that also fails at base is pre-existing, reported, and left to the nightly queue: stale spec → update to the new behaviour so it still guards something real; real defect → fix the code; live-data dependency → mock with `page.route`. Never skip, xfail or delete without an equivalent replacement. Dispatch the `playwright` (or `frontend`) subagent for fixes.
+4. New or changed UI behaviour needs a spec that OPENS the page and asserts the rendered result (mocked APIs, explicit element waits). A spec that only reads the `.svelte` source text does not count as browser coverage. Banned in new specs: `waitForLoadState('networkidle')` (SSE/polling never idles — use `domcontentloaded` + an element wait), hardcoded `https://dev.ramboq.com` baseURL or password literals (use the default config + cached-token `loginAsAdmin`), and silent `test.skip` on missing data.
 
 Launch all surfaces simultaneously (parallel Bash `run_in_background` calls + Agent dispatch in one message). Wait for all to complete via Monitor notifications before evaluating results.
 
@@ -172,15 +176,15 @@ If audit finds a defect, dispatch one more targeted fix, re-run affected tests, 
 
 First, archive the plan (so the rename is included in the same commit):
 ```
-mv .claude/PLAN.md .claude/PLAN.done.md
+mv .claude/plans/active.md ".claude/plans/done/$(date +%F)-<short-slug>.md"
 ```
 
 **Commit message verification (before git commit):**
 1. Run `git diff --name-only --cached` — list every staged file.
-2. For each claim in the PLAN.md `## Commit message` draft, grep the staged diff:
+2. For each claim in the active.md `## Commit message` draft, grep the staged diff:
    `git diff --cached | grep -n "<key changed line or function name>"`
    If not found, the claim is wrong — rewrite that part of the message.
-3. The PLAN.md `## Commit message` is a DRAFT only. Derive the final message from the actual diff — what files changed, what the key code change was, not what was planned.
+3. The active.md `## Commit message` is a DRAFT only. Derive the final message from the actual diff — what files changed, what the key code change was, not what was planned.
 4. Every claim in the commit message must map to a verifiable line in `git diff --cached`.
 
 Then stage implementation files AND all `.claude/` changes (archived plan, any new command/skill files):
@@ -217,7 +221,7 @@ After committing, identify which documentation surfaces are affected and update 
 | `frontend/src/lib/data/nav.js` | `docs/specs/NAVSTRIP_SPEC.md` |
 | `frontend/src/lib/data/expiryPnl.js` | `docs/specs/PULSE_SPEC.md` |
 | `frontend/src/routes/(algo)/admin/derivatives/` | `docs/specs/PULSE_SPEC.md` |
-| `backend/api/routes/` or `backend/api/background.py` | `docs/specs/BROKER_SPEC.md` or `docs/specs/PULSE_SPEC.md` |
+| `backend/api/routes/` or `backend/api/background.py` or `backend/api/background_tasks/` | `docs/specs/BROKER_SPEC.md` or `docs/specs/PULSE_SPEC.md` |
 | `backend/brokers/` | `docs/specs/BROKER_SPEC.md` |
 | Any operator-visible behaviour change | `docs/guides/USER_GUIDE.md` |
 
@@ -273,6 +277,6 @@ Call `EnterPlanMode` to return to plan mode after completion.
 
 - Never push — `/impl` only commits. `/ddev` pushes.
 - Never modify `secrets.yaml` or any file listed in `.gitignore`.
-- If PLAN.md has `playwright: no` and `svelte-check: no` and `pytest: no`, still run svelte-check as a baseline sanity check (background).
+- If active.md has `playwright: no` and `svelte-check: no` and `pytest: no`, still run svelte-check as a baseline sanity check (background).
 - The plan's `## Done when` is informational — tests passing is the machine-checkable gate.
 - **Standing rule (hard gate)**: Every code change must ship with a new or updated test. This is enforced in Step 2 (agent brief) and Step 4 (self-audit). No commit without tests.

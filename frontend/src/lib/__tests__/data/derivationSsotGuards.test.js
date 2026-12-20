@@ -1,0 +1,161 @@
+/**
+ * Source guards for the 2026-12 derivation/SSOT audit fixes whose behaviour is
+ * only observable inside a mounted component. Each asserts the shipped
+ * source reads the shared helper/signal rather than a hand-rolled copy.
+ */
+import { describe, it, expect } from 'vitest';
+// @ts-ignore
+import mpSrc from '../../MarketPulse.svelte?raw';
+// @ts-ignore
+import ocSrc from '../../order/OrderCard.svelte?raw';
+// @ts-ignore
+import dashSrc from '../../../routes/(algo)/dashboard/+page.svelte?raw';
+
+describe('instruments-cache reads in $derived track $instrumentsCacheVersion', () => {
+  it('MarketPulse _underlyingsWithActivePositions', () => {
+    const i = mpSrc.indexOf('const _underlyingsWithActivePositions = $derived.by');
+    expect(i).toBeGreaterThan(0);
+    expect(mpSrc.slice(i, i + 700)).toContain('$instrumentsCacheVersion');
+  });
+  it('OrderCard _qv', () => {
+    const i = ocSrc.indexOf('const _qv = $derived.by');
+    expect(i).toBeGreaterThan(0);
+    expect(ocSrc.slice(i, i + 500)).toContain('$instrumentsCacheVersion');
+  });
+});
+
+describe('dashboard day-change % comes from symbolStore, never a raw ohlc.close', () => {
+  it('no ohlc.close recompute remains; reads liveSnap/getSnapshot day_change_pct', () => {
+    expect(dashSrc).not.toMatch(/q\.ohlc|\.ohlc\?\.close|\(ltp - close\) \/ close/);
+    expect(dashSrc).toContain('day_change_pct');
+    expect(dashSrc).toContain('publishPulseQuotes');
+    expect(dashSrc).toContain('liveSnap(');
+  });
+});
+
+// @ts-ignore
+import plSrc from '../../derivatives/pageLoad.js?raw';
+// @ts-ignore
+import spSrc from '../../SymbolPanel.svelte?raw';
+// @ts-ignore
+import cwSrc from '../../ChartWorkspace.svelte?raw';
+// @ts-ignore
+import derivSrc from '../../../routes/(algo)/admin/derivatives/+page.svelte?raw';
+import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+
+const stripComments = (/** @type {string} */ s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+describe('no bare CE/PE/FUT suffix regex classifies a symbol', () => {
+  for (const [name, src] of [['pageLoad.js', plSrc], ['SymbolPanel', spSrc], ['ChartWorkspace', cwSrc], ['derivatives page', derivSrc], ['MarketPulse', mpSrc]]) {
+    it(name, () => {
+      const code = stripComments(src);
+      expect(code).not.toMatch(/\/\(CE\|PE\)\$\/|\/FUT\$\/|\/CE\$\/|\/PE\$\/\.test|endsWith\('FUT'\)/);
+    });
+  }
+  it('classifier semantics', () => {
+    expect(isOptionSymbol('RELIANCE')).toBe(false);
+    expect(isFutureSymbol('NIFTY26DECFUT')).toBe(true);
+  });
+});
+
+// @ts-ignore
+import otSrc from '../../order/OrderTicket.svelte?raw';
+// @ts-ignore
+import ncSrc from '../../NavCard.svelte?raw';
+// @ts-ignore
+import nbSrc from '../../NavBreakdown.svelte?raw';
+
+describe('2026-12 derivation audit — remaining source guards', () => {
+  it('OrderTicket DTE uses the exchange-aware close, not a flat 15:30', () => {
+    const i = otSrc.indexOf('const _dte = $derived.by');
+    const blk = otSrc.slice(i, i + 1800);
+    expect(blk).toContain('resolveExpiryCloseDateTime(');
+    expect(blk).not.toContain("T15:30:00+05:30");
+  });
+  it('NavCard day-change % is null (never 0) without a NAV basis', () => {
+    expect(ncSrc).toMatch(/shareDayPct = \$derived\(shareNav > 0 \? \(shareDayPnl \/ shareNav \* 100\) : null\)/);
+    expect(ncSrc).toContain('function pctLabel');
+    expect(ncSrc).not.toContain('Math.abs(firmDayPct ?? 0)');
+  });
+  it('NavBreakdown holdings Value has no local market-value re-derivation', () => {
+    const i = nbSrc.indexOf('const _hByAcct = $derived.by');
+    const blk = nbSrc.slice(i, i + 1500);
+    expect(blk).toContain('liveHoldingsValueByAccount?.[key] ?? null');
+    expect(blk).not.toContain('liveSnap(');
+    expect(blk).not.toContain('last_price');
+  });
+  it('derivatives _netStrategyCost reads legCost, not a private avg_cost ?? 0', () => {
+    const i = derivSrc.indexOf('const _netStrategyCost = $derived.by');
+    const blk = derivSrc.slice(i, i + 900);
+    expect(blk).toContain('legCost(c, legAnalyticsBySymbol[c.symbol])');
+    expect(blk).not.toContain('Number(c.avg_cost ?? 0)');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Hygiene ratchet (2026-12-19): SSOT-pattern counts per file across ALL of frontend/src, shrink-only.
+// New offenders fail the push; existing ones are allow-listed at their current counts. Regenerate (lowers only):
+//   UPDATE_SSOT_ALLOWLIST=1 npx vitest run src/lib/__tests__/data/derivationSsotGuards.test.js
+// ---------------------------------------------------------------------------------------------------------------
+// @ts-ignore
+import { writeFileSync } from 'node:fs';
+// @ts-ignore
+import { fileURLToPath } from 'node:url';
+import ssotAllow from './ssotPatterns.allowlist.json';
+
+const ALL_SRC = import.meta.glob(
+  ['../../../**/*.svelte', '../../../**/*.js', '!../../../**/__tests__/**', '!../../../lib/generated/**'],
+  { query: '?raw', import: 'default', eager: true },
+);
+
+export const SSOT_RULES = {
+  // symbol-kind classification belongs to decomposeSymbol.js (isOptionSymbol / isFutureSymbol)
+  bareCePe: /\/\(CE\|PE\)\$\/|\/CE\$\/|\/PE\$\/|endsWith\(['"](?:CE|PE)['"]\)/g,
+  // money/date helpers have one home each
+  localHelperCopy: /\b(?:function|const)\s+(?:_fmtInr|todayIST|isRealAcct|fmtMoney)\b/g,
+};
+
+/** @param {string} src @returns {Record<string, number>} */
+export function ssotCounts(src) {
+  const code = stripComments(src);
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const [k, re] of Object.entries(SSOT_RULES)) out[k] = (code.match(re) ?? []).length;
+  return out;
+}
+
+const ssotCurrent = /** @type {Record<string, Record<string, number>>} */ ({});
+for (const [p, src] of Object.entries(ALL_SRC)) {
+  const c = ssotCounts(/** @type {string} */ (src));
+  if (Object.values(c).some((n) => n > 0)) ssotCurrent[p.replace(/^(\.\.\/)+/, '')] = c;
+}
+
+if (/** @type {any} */ (process.env).UPDATE_SSOT_ALLOWLIST === '1') {
+  /** @type {Record<string, Record<string, number>>} */
+  const next = {};
+  for (const [f, c] of Object.entries(ssotCurrent)) {
+    for (const [rule, n] of Object.entries(c)) {
+      const before = /** @type {any} */ (ssotAllow).files?.[f]?.[rule];
+      if (n > (before ?? 0) && Object.keys(/** @type {any} */ (ssotAllow).files ?? {}).length) throw new Error(`refusing to raise ${rule} for ${f}: ${before ?? 0} -> ${n}`);
+      if (n > 0) (next[f] ??= {})[rule] = n;
+    }
+  }
+  writeFileSync(fileURLToPath(new URL('./ssotPatterns.allowlist.json', import.meta.url)), JSON.stringify({ files: next }, null, 2) + '\n');
+}
+
+describe('SSOT pattern ratchet (counts may only go down)', () => {
+  for (const rule of Object.keys(SSOT_RULES)) {
+    it(`no file exceeds its allow-listed ${rule} count`, () => {
+      const over = [];
+      for (const [f, c] of Object.entries(ssotCurrent)) {
+        const allowed = /** @type {any} */ (ssotAllow).files?.[f]?.[rule] ?? 0;
+        if (c[rule] > allowed) over.push(`${f}: ${c[rule]} > ${allowed}`);
+      }
+      expect(over, `new ${rule} offender — use the shared SSOT helper (decomposeSymbol / format) instead`).toEqual([]);
+    });
+  }
+  it('the counter detects the patterns it guards (sanity)', () => {
+    expect(ssotCounts("const x = /(CE|PE)$/.test(s); s.endsWith('PE'); function fmtMoney(v){}")).toEqual({ bareCePe: 2, localHelperCopy: 1 });
+    expect(ssotCounts('// /CE$/ in a comment\nconst ok = 1')).toEqual({ bareCePe: 0, localHelperCopy: 0 });
+  });
+});

@@ -1424,7 +1424,7 @@ class TestGrowwTokenExpiry:
         import time as _time
         from backend.brokers.connections import GrowwConnection
 
-        conn = self._make_groww_conn(conn_created_at=_time.time() - 3600)
+        conn = self._make_groww_conn(conn_created_at=_time.time() - 3600, groww_obj=object())
         assert not conn._is_token_expired(), "Token minted 1h ago must not be expired"
 
     def test_is_token_expired_returns_true_when_old(self):
@@ -1432,14 +1432,14 @@ class TestGrowwTokenExpiry:
         import time as _time
         from backend.brokers.connections import GrowwConnection
 
-        conn = self._make_groww_conn(conn_created_at=_time.time() - 24 * 3600)
+        conn = self._make_groww_conn(conn_created_at=_time.time() - 24 * 3600, groww_obj=object())
         assert conn._is_token_expired(), "Token minted 24h ago must be expired"
 
     def test_is_token_expired_returns_false_when_not_set(self):
         """_conn_created_at=0.0 (never built) must NOT report as expired."""
         from backend.brokers.connections import GrowwConnection
 
-        conn = self._make_groww_conn(conn_created_at=0.0)
+        conn = self._make_groww_conn(conn_created_at=0.0, groww_obj=object())
         assert not conn._is_token_expired(), (
             "_conn_created_at=0.0 must not trigger expired "
             "(import-error accounts must not be pre-warmed)"

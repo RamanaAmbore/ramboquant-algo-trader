@@ -5,10 +5,14 @@
   immediately shows the data that matches the NavStrip pill value the
   operator just clicked:
 
-    P — Day Market P&L (positionsDayPnlStore.total — matches NavStrip P:1) + Lifetime P&L (Σ pnl) + Expiry P&L (lognormal projection)
+    P — Day Market P&L (positionsDayPnlStore.total — matches NavStrip P:1) + Lifetime P&L (Σ pnl,
+        2026-12-14: sourced from portfolioAggregates.livePositionsPnlByAccount, the SAME map the
+        firm-wide P pill slot 2 total sums — no longer a locally re-derived reduce()) + Expiry P&L
+        (lognormal projection; a trailing `*` on a row marks an account where this value is a raw-pnl
+        fallback, not the real projection — see resolveExpiryPnlForAccount in nav.js)
         + Day Model P&L (PositionStrip's P pill slot 2, renamed 2026-12-02 from "Adjusted Market Change", then relabeled
         2026-12-03 from "Theoretical Day P&L", then from "Day Model P&L" 2026-12; per-account breakdown added 2026-12-03
-        once the backend redesign made `model_day_pnl` a real per-row field — see CLAUDE.md's "Theoretical Day P&L
+        once the backend redesign made `model_day_pnl` a real per-row field — see docs/reference/nav-pnl.md's "Theoretical Day P&L
         redesigned" entry — summed per account, skipping unresolved rows, never zero-filled). This popup keeps the
         "Day" prefix (2026-12-08 operator decision) even though the compact NavStrip pill text dropped it.
     M — Available Margin + Total Margin (used + avail) + Available Cash (live_cash ?? cash —
@@ -31,6 +35,7 @@
 -->
 <script>
   import { onDestroy, untrack } from 'svelte';
+  import { moneyCompact } from '$lib/data/moneyFmt';
   import { aggCompact } from '$lib/format';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt } from '$lib/data/algoGridUtils.js';
@@ -38,12 +43,16 @@
   import { fundsStore, holdingsStore, positionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
   import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
   import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
-  import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { acctStyleVars } from '$lib/account';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { connStatus } from '$lib/stores';
-  import { modelDayPnlContribution } from '$lib/data/nav.js';
+  import { POPUP_LABELS, P_CAPTION_BASE } from '$lib/data/pSlotLabels.js';
+  import { modelDayPnlContribution, modelDayPnlHasGap, resolveExpiryPnlForAccount } from '$lib/data/nav.js';
+  import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
+  import { isOptionSymbol } from '$lib/data/derivativesMath.js';
+  import { isFOExchange } from '$lib/data/exchangeSegment.js';
+  import { liveCashOf, fundsRowUtilPct } from '$lib/data/fundsAggregate.js';
 
   /** @type {{
    *   accountFilter?: string[],
@@ -210,12 +219,11 @@
   // Fallback: sum p.pnl for derivative positions per account — covers the case
   // where lognormal spot price resolution hasn't fired yet (open positions with
   // no symbolStore snapshot at popup-open time).
-  const _DERIV_EXCHS = new Set(['NFO', 'MCX', 'CDS', 'BFO']);
   const _expiryFallback = $derived.by(() => {
     /** @type {Map<string, number>} */
     const m = new Map();
     for (const p of _positions) {
-      if (!_DERIV_EXCHS.has(String(p?.exchange || '').toUpperCase())) continue;
+      if (!isFOExchange(p?.exchange)) continue;
       const acct = String(p?.account || '');
       if (!acct) continue;
       m.set(acct, (m.get(acct) ?? 0) + Number(p?.pnl ?? 0));
@@ -238,15 +246,32 @@
 
   const _pByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
+      const acctKey     = acct.toUpperCase();
       const rows        = _positions.filter(p => String(p.account) === acct);
-      const dayPnl      = positionsDayPnlStore.byAccount[acct.toUpperCase()] ?? 0;
-      const lifetimePnl = rows.reduce((s, p) => s + Number(p.pnl ?? 0), 0);
-      const expiryPnl   = expiryByAcct.get(acct) ?? _expiryFallback.get(acct) ?? null;
+      const dayPnl      = positionsDayPnlStore.byAccount[acctKey] ?? 0;
+      // 2026-12-14 consolidation: was `rows.reduce((s, p) => s + Number(p.pnl
+      // ?? 0), 0)` — an independent re-derivation from this popup's own
+      // filtered row subset. Now reads `portfolioAggregates.
+      // livePositionsPnlByAccount` — the SAME map `dayPnl` above already
+      // reads a sibling of (`positionsDayPnlStore.byAccount`) — so this
+      // figure can never silently drift from the firm-wide P pill slot 2
+      // total (`portfolioAggregates.livePositionsPnl`), which sums from the
+      // identical map.
+      const lifetimePnl = portfolioAggregates.livePositionsPnlByAccount?.[acctKey] ?? 0;
+      // Expiry P&L — authoritative lognormal projection (`expiryByAcct`
+      // prop) with a raw-pnl fallback (`_expiryFallback`) for an account
+      // where the projection hasn't resolved yet. `isFallback` drives the
+      // trailing `*` marker in the grid below (2026-12-14 fix) — this
+      // value is the SAME real-money-substitution risk class already
+      // flagged for `baselineGapDayPnlSubstitute`, so a viewer must be
+      // able to tell it's an estimate, not the real projection.
+      const { value: expiryPnl, isFallback: expiryIsFallback } =
+        resolveExpiryPnlForAccount(acct, expiryByAcct, _expiryFallback);
       // Day Model P&L per account (2026-12-03, operator: "the
       // position group popup window does not show 2nd slot breakup in
       // the grid") — `model_day_pnl` is now a PER-ROW field
       // (backend/api/schemas.py:PositionRow, computed fresh per request
-      // from the durable daily_book baseline — see CLAUDE.md's
+      // from the durable daily_book baseline — see docs/reference/nav-pnl.md's
       // "Theoretical Day P&L redesigned" entry), so a real per-account
       // breakdown is now possible.
       //
@@ -257,7 +282,8 @@
       // resolved model baseline yet. Reading that field directly here
       // would silently diverge the popup from the pill it's meant to explain.
       const modelDayPnl = _sumResolved(rows.map(p => modelDayPnlContribution(p)));
-      return { account: acct, dayPnl, lifetimePnl, expiryPnl, modelDayPnl };
+      const modelDayPnlGap = modelDayPnlHasGap(rows);
+      return { account: acct, dayPnl, lifetimePnl, expiryPnl, expiryIsFallback, modelDayPnl, modelDayPnlGap };
     });
   });
 
@@ -274,7 +300,13 @@
     dayPnl:      positionsDayPnlStore.total,
     lifetimePnl: _pByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
     expiryPnl:   _pByAcct.reduce((s, r) => s + (r.expiryPnl ?? 0), 0),
+    // True when ANY contributing account's Expiry P&L used the raw-pnl
+    // fallback — the TOTAL figure is then partially an estimate, so the
+    // grid's trailing `*` marker applies to the TOTAL row too.
+    expiryIsFallback: _pByAcct.some(r => r.expiryIsFallback),
     modelDayPnl: _sumResolved(_pByAcct.map(r => r.modelDayPnl)),
+    // 2026-12-16: any open unresolved F&O leg stood in at its actual Day P&L.
+    modelDayPnlGap: _pByAcct.some(r => r.modelDayPnlGap),
   }));
 
   // ── M slot — per-account Avail Margin + Used Margin + Total Margin +
@@ -282,15 +314,23 @@
   //    NavStrip C pill — "limits for buying options"). `liveCash` here
   //    reuses the EXACT same live_cash-with-cash-fallback rule as the C
   //    slot's own `_cByAcct` below, so the two can never silently diverge. ──
+  //
+  // 2026-12 Wave 2 Fix 8/9: `liveCash` and `utilPct` now call the shared
+  // fundsAggregate.js helpers (`liveCashOf`/`fundsRowUtilPct`) instead of
+  // each hand-copying the formula locally. `utilPct` is now the ×100
+  // SCALE (was a 0-1 fraction) — see `fundsRowUtilPct`'s own doc for why
+  // this is also a real display-bug fix: the grid column below renders
+  // this value through `agPctFmt`, which does no internal ×100 scaling,
+  // so the old 0-1 fraction rendered as the literal text "0.42%" on
+  // screen for a genuine 42% utilisation.
   const _mByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const f = _funds.find(x => String(x.account) === acct);
       const availMargin = Number(f?.avail_margin ?? 0);
       const usedMargin  = Number(f?.used_margin  ?? 0);
       const totalMargin = availMargin + usedMargin;
-      const utilPct     = totalMargin > 0 ? usedMargin / totalMargin : 0;
-      const _lc = Number(f?.live_cash ?? 0);
-      const liveCash    = _lc !== 0 ? _lc : Number(f?.cash ?? 0);
+      const utilPct     = fundsRowUtilPct(f);
+      const liveCash    = liveCashOf(f);
       return { account: acct, availMargin, usedMargin, totalMargin, utilPct, liveCash };
     });
   });
@@ -299,29 +339,41 @@
     const availMargin = _mByAcct.reduce((s, r) => s + r.availMargin, 0);
     const usedMargin  = _mByAcct.reduce((s, r) => s + r.usedMargin, 0);
     const totalMargin = availMargin + usedMargin;
-    const utilPct     = totalMargin > 0 ? usedMargin / totalMargin : 0;
+    const utilPct     = fundsRowUtilPct({ avail_margin: availMargin, used_margin: usedMargin });
     const liveCash    = _mByAcct.reduce((s, r) => s + r.liveCash, 0);
     return { availMargin, usedMargin, totalMargin, utilPct, liveCash };
   });
 
   // ── C slot — per-account Live Cash + Collateral + Total Cash ─────────
   // Total Cash = live_cash + long-option premium paid
-  // Long-option premium = Σ avg_price × qty for CE/PE with qty > 0
   // Collateral = broker-reported pledged-stock collateral from funds row
+  //
+  // 2026-12 Wave 2 Fix 3/8: `liveCash` reads the shared `liveCashOf`
+  // (fundsAggregate.js) helper, same as the M slot above. `optPremium`
+  // reads `portfolioAggregates.longOptionsCashPaidByAccount`
+  // (portfolioStore.svelte.js) instead of a local filter/reduce — the
+  // local version used a bare `endsWith('CE')||endsWith('PE')` check
+  // with no digit anchor, so a plain equity ticker ending in those
+  // letters (confirmed real example: PRINCEPIPE) was miscounted as
+  // option premium. The store's version uses the shared, digit-anchored
+  // `isOptionSymbol` classifier (imported above, no longer used directly
+  // here — kept imported for the fallback branch below only).
   const _cByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const f = _funds.find(x => String(x.account) === acct);
-      const _lc = Number(f?.live_cash ?? 0);
-      const liveCash   = _lc !== 0 ? _lc : Number(f?.cash ?? 0);
+      const liveCash   = liveCashOf(f);
       const collateral = Number(f?.collateral ?? 0);
-      const optPremium = _positions
-        .filter(p =>
-          String(p.account) === acct &&
-          Number(p.quantity ?? 0) > 0 &&
-          (String(p.tradingsymbol ?? '').endsWith('CE') ||
-           String(p.tradingsymbol ?? '').endsWith('PE'))
-        )
-        .reduce((s, p) => s + Number(p.average_price ?? 0) * Number(p.quantity ?? 0), 0);
+      const optPremium = portfolioAggregates.longOptionsCashPaidByAccount?.[acct.toUpperCase()]
+        // Fallback for a pre-load/degraded window where the store map
+        // hasn't resolved yet — mirrors the store's own exact formula so
+        // the two never disagree once the map does land.
+        ?? _positions
+          .filter(p =>
+            String(p.account) === acct &&
+            Number(p.quantity ?? 0) > 0 &&
+            isOptionSymbol(p.tradingsymbol)
+          )
+          .reduce((s, p) => s + Number(p.average_price ?? 0) * Number(p.quantity ?? 0), 0);
       const totalCash = liveCash + optPremium;
       return { account: acct, liveCash, collateral, totalCash };
     });
@@ -336,22 +388,30 @@
   // ── H slot — per-account Today MTM + Value + Lifetime from holdings ──
   // todayMtm: holdingsDayPnlStore.byAccount — SSOT matching NavStrip H:1 (pulseHoldingsStore
   //   rows, live ltp×close formula, pulse-overridable by MarketPulse).
-  // value:    live ltp×qty from symbolStore snapshot (matching PositionStrip _liveHoldingsValue),
-  //   fallback to h.cur_val when ltp unavailable.
-  // lifetimePnl: Σ h.pnl from pulseHoldingsStore rows.
+  // value: portfolioAggregates.liveHoldingsValueByAccount (portfolioStore.svelte.js)
+  //   — the SAME three-tier fallback chain (ltp×qty -> last_price×qty ->
+  //   cur_val) PositionStrip's own `_liveHoldingsValue` uses.
+  // lifetimePnl: portfolioAggregates.liveHoldingsTotalByAccount — the SAME
+  //   live-tick (liveHold−avg)×qty figure feeding the NavStrip H pill
+  //   itself, not a raw re-sum of `h.pnl`.
+  //
+  // 2026-12 Wave 2 Fix 4/5: before this, `value` was a local two-tier
+  // chain (ltp×qty -> cur_val, SKIPPING the last_price middle tier —
+  // reopening the documented "cur_val=inv_val trap"), and `lifetimePnl`
+  // summed raw, un-ticked `h.pnl` — so this popup could show a DIFFERENT
+  // number than the NavStrip pill it exists to explain, between polls.
+  // `value` now has NO local fallback at all: store value, else null.
   const _hByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const key  = acct.toUpperCase();
       const rows = _pulseHoldings.filter(h => String(h.account) === acct);
       const todayMtm = holdingsDayPnlStore.byAccount[key] ?? 0;
-      let value = 0;
-      for (const h of rows) {
-        const sym = String(h?.tradingsymbol || '').toUpperCase();
-        const ltp = liveSnap(sym)?.ltp;
-        const qty = Number(h?.quantity || 0);
-        value += (ltp != null && ltp > 0 && qty !== 0) ? ltp * qty : Number(h?.cur_val || 0);
-      }
-      const lifetimePnl = rows.reduce((s, h) => s + Number(h.pnl ?? 0), 0);
+      // The store's per-account value is the ONLY source — no local
+      // ltp x qty / cur_val re-derivation. Unresolved (degraded / pre-load)
+      // is null -> rendered as an em-dash, never a locally invented figure.
+      const value = portfolioAggregates.liveHoldingsValueByAccount?.[key] ?? null;
+      const lifetimePnl = portfolioAggregates.liveHoldingsTotalByAccount?.[key]
+        ?? rows.reduce((s, h) => s + Number(h.pnl ?? 0), 0);
       return { account: acct, todayMtm, value, lifetimePnl };
     });
   });
@@ -359,7 +419,7 @@
   const _hTotal = $derived.by(() => ({
     // TOTAL todayMtm from SSOT — matches NavStrip dispHoldingsToday exactly.
     todayMtm:    holdingsDayPnlStore.byAccount['TOTAL'] ?? _hByAcct.reduce((s, r) => s + r.todayMtm, 0),
-    value:       _hByAcct.reduce((s, r) => s + r.value, 0),
+    value:       _sumResolved(_hByAcct.map(r => r.value)),
     lifetimePnl: _hByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
   }));
 
@@ -380,7 +440,7 @@
   }
   function _fmt(v) {
     if (v == null || !Number.isFinite(v)) return '—';
-    return aggCompact(v);
+    return moneyCompact(v, { bare: true });
   }
 
   // ── Account colour helper ────────────────────────────────────────────
@@ -424,6 +484,11 @@
   let _cEl = $state(null);
   /** @type {HTMLElement|null} */
   let _hEl = $state(null);
+  // Bumped after any lazy grid creation. The grid instances below are plain
+  // (non-reactive) lets, so without this the row-data effects would not re-run
+  // once a grid is created AFTER the data last changed (static data => the
+  // grid stayed on "No Rows To Show" until the next poll changed a value).
+  let _gridTick = $state(0);
   /** @type {import('ag-grid-community').GridApi|null} */
   let _pGrid = null;
   /** @type {import('ag-grid-community').GridApi|null} */
@@ -449,18 +514,35 @@
   const _pCols = [
     { field: 'account',  headerName: 'Account',   width: 90, minWidth: 70, maxWidth: 110,
       cellClass: 'ag-col-fill ag-col-acct', cellStyle: _acctCellStyle },
-    { field: 'day_pnl',  headerName: 'Day Market P&L',   minWidth: 64, flex: 1,
+    { field: 'day_pnl',  headerName: POPUP_LABELS.market,   minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
-    { field: 'model', headerName: 'Day Model P&L', minWidth: 72, flex: 1,
+    { field: 'model', headerName: POPUP_LABELS.model, minWidth: 72, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
-      cellClass: _pnlLossRed, valueFormatter: agAggFmt },
+      cellClass: _pnlLossRed,
+      valueFormatter: (p) => {
+        const txt = agAggFmt(p);
+        return (txt !== '—' && p.data?.modelGap) ? `${txt}*` : txt;
+      },
+      headerTooltip: 'Model P&L — F&O only. Closed legs count at their realised P&L. A trailing * marks an account with an open leg that has no model value yet (its actual Day P&L is included instead).' },
     { field: 'lifetime', headerName: 'P&L',         minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
-    { field: 'expiry',   headerName: 'Expiry P&L', minWidth: 64, flex: 1,
+    // 2026-12-14 fix: a trailing `*` (same substituted-value convention as
+    // moneyFmt.js's "rate unavailable" marker) is appended to the formatted
+    // text — never into `p.value` itself, so `agDirCellText`'s sign-based
+    // colouring (which reads `p.value`, not the formatted text) is
+    // unaffected — whenever this row's Expiry P&L is the raw-pnl fallback
+    // rather than the real lognormal projection (`expiryIsFallback`, set
+    // in `_pByAcct`/`_pTotal` via `resolveExpiryPnlForAccount`, nav.js).
+    { field: 'expiry',   headerName: POPUP_LABELS.expiry, minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
-      cellClass: agDirCellText, valueFormatter: agAggFmt },
+      cellClass: agDirCellText,
+      valueFormatter: (p) => {
+        const txt = agAggFmt(p);
+        return (txt !== '—' && p.data?.expiryIsFallback) ? `${txt}*` : txt;
+      },
+      headerTooltip: 'Expiry P&L — lognormal projection. A trailing * marks an account where the projection hasn\'t resolved yet; the value shown is that account\'s raw lifetime P&L instead.' },
   ];
 
   const _mCols = [
@@ -528,37 +610,43 @@
     if (activeSlot !== 'P' || !_pEl || _pGrid) return;
     _pGrid = createGrid(_pEl, { ...mkBaseGridOpts(), columnDefs: _pCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
     syncGridRowHeightVar(_pEl);
+    untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'M' || !_mEl || _mGrid) return;
     _mGrid = createGrid(_mEl, { ...mkBaseGridOpts(), columnDefs: _mCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
     syncGridRowHeightVar(_mEl);
+    untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'C' || !_cEl || _cGrid) return;
     _cGrid = createGrid(_cEl, { ...mkBaseGridOpts(), columnDefs: _cCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
     syncGridRowHeightVar(_cEl);
+    untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'H' || !_hEl || _hGrid) return;
     _hGrid = createGrid(_hEl, { ...mkBaseGridOpts(), columnDefs: _hCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
     syncGridRowHeightVar(_hEl);
+    untrack(() => { _gridTick++; });
   });
 
   // Row-data updates.
   $effect(() => {
+    void _gridTick;
     if (!_pGrid) return;
     _pGrid.setGridOption('rowData', _pByAcct.map(r => ({
       account: r.account, day_pnl: r.dayPnl, lifetime: r.lifetimePnl, expiry: r.expiryPnl,
-      model: r.modelDayPnl,
+      model: r.modelDayPnl, modelGap: r.modelDayPnlGap, expiryIsFallback: r.expiryIsFallback,
     })));
     _pGrid.setGridOption('pinnedBottomRowData', [{
       account: 'TOTAL', day_pnl: _pTotal.dayPnl,
       lifetime: _pTotal.lifetimePnl, expiry: _pTotal.expiryPnl,
-      model: _pTotal.modelDayPnl,
+      model: _pTotal.modelDayPnl, modelGap: _pTotal.modelDayPnlGap, expiryIsFallback: _pTotal.expiryIsFallback,
     }]);
   });
   $effect(() => {
+    void _gridTick;
     if (!_mGrid) return;
     _mGrid.setGridOption('rowData', _mByAcct.map(r => ({
       account: r.account, usedMargin: r.usedMargin, availMargin: r.availMargin,
@@ -570,6 +658,7 @@
     }]);
   });
   $effect(() => {
+    void _gridTick;
     if (!_cGrid) return;
     _cGrid.setGridOption('rowData', _cByAcct.map(r => ({
       account: r.account, liveCash: r.liveCash, collateral: r.collateral, totalCash: r.totalCash,
@@ -580,6 +669,7 @@
     }]);
   });
   $effect(() => {
+    void _gridTick;
     if (!_hGrid) return;
     _hGrid.setGridOption('rowData', _hByAcct.map(r => ({
       account: r.account, todayMtm: r.todayMtm, value: r.value, lifetime: r.lifetimePnl,
@@ -610,7 +700,18 @@
       // previously this caption listed Model P&L last, disagreeing with
       // both. Operator decision (2026-12-08): the popup keeps the
       // explicit "Day" prefix the compact NavStrip pill dropped.
-      return 'Day Market P&L | Day Model P&L (F&O, frozen-vol reprice since this morning\'s baseline) | P&L (Σ pnl) | Expiry P&L (lognormal projection)';
+      // 2026-12-14 fix: on mobile, hover tooltips (the grid column's own
+      // headerTooltip) don't work on touch, so the `*` marker's meaning
+      // is also spelled out here — visible without hovering — but only
+      // when the marker is actually showing on-screen for THIS render
+      // (`_pTotal.expiryIsFallback`), so the caption doesn't reference a
+      // symbol that isn't present when every account's Expiry P&L is the
+      // real projection.
+      const base = P_CAPTION_BASE;
+      const notes = [];
+      if (_pTotal.expiryIsFallback) notes.push('* = projection unresolved for that account; raw lifetime P&L shown instead');
+      if (_pTotal.modelDayPnlGap) notes.push('Model P&L * = an open leg has no model value yet; its actual Day P&L is included');
+      return notes.length ? `${base} — ${notes.join('; ')}` : base;
     }
     if (activeSlot === 'M') return 'Available = Total − used margin | Total = used + available | Cash = live deployable cash (buying power)';
     if (activeSlot === 'C') return 'Cash Avail (CA) = live deployable cash | Total = CA + long option premiums';
@@ -633,10 +734,10 @@
       // compact NavStrip pill stays short, this popup stays explicit).
       exportRowsToCsv(rows, [
         { header: 'Account',      key: 'account' },
-        { header: 'Day Market P&L', key: 'dayPnl',      format: (v) => v == null ? '' : String(v) },
-        { header: 'Day Model P&L', key: 'modelDayPnl', format: (v) => v == null ? '' : String(v) },
+        { header: POPUP_LABELS.market, key: 'dayPnl',      format: (v) => v == null ? '' : String(v) },
+        { header: POPUP_LABELS.model, key: 'modelDayPnl', format: (v) => v == null ? '' : String(v) },
         { header: 'P&L',          key: 'lifetimePnl', format: (v) => v == null ? '' : String(v) },
-        { header: 'Expiry P&L',   key: 'expiryPnl',   format: (v) => v == null ? '' : String(v) },
+        { header: POPUP_LABELS.expiry, key: 'expiryPnl',   format: (v) => v == null ? '' : String(v) },
       ], 'nav-p-breakdown.csv');
     } else if (activeSlot === 'M') {
       const rows = [
@@ -648,7 +749,11 @@
         { header: 'Avail Margin', key: 'availMargin', format: (v) => v == null ? '' : String(v) },
         { header: 'Used Margin',  key: 'usedMargin',  format: (v) => v == null ? '' : String(v) },
         { header: 'Total Margin', key: 'totalMargin', format: (v) => v == null ? '' : String(v) },
-        { header: 'Util %',       key: 'utilPct',     format: (v) => v == null ? '' : `${Math.round(v * 100)}%` },
+        // 2026-12 Wave 2 Fix 9: `utilPct` is now ×100 already (fundsRowUtilPct),
+        // so this no longer multiplies by 100 a second time — the old
+        // `Math.round(v * 100)` would have rendered a genuine 42% row as
+        // "4200%" in the CSV once the grid-side scale was fixed.
+        { header: 'Util %',       key: 'utilPct',     format: (v) => v == null ? '' : `${Math.round(v)}%` },
         { header: 'Available Cash', key: 'liveCash',  format: (v) => v == null ? '' : String(v) },
       ], 'nav-m-breakdown.csv');
     } else if (activeSlot === 'C') {
@@ -740,7 +845,7 @@
     overflow: hidden;
     border: 1.5px solid var(--algo-card-border);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35),
-                inset 0 1px 0 rgba(255, 255, 255, 0.06);
+                inset 0 1px 0 var(--white-06);
     /* Defensive background seal — prevents parent bleed if wrapper
        ever gains padding or a gap between child rows. Uses the
        elevated token so it matches algo-grid-chrome / ag-root-wrapper
@@ -810,7 +915,7 @@
        established var(--card-bg-gradient) convention — see the matching
        comment in PositionStrip.svelte's .ps-breakdown-panel. */
     background: var(--card-bg-gradient);
-    border-top: 1px solid rgba(126,151,184,0.10);
+    border-top: 1px solid var(--slate-10);
   }
   .nav-bd-caption span {
     flex: 1;
@@ -890,4 +995,7 @@
     color: #67e8f9;
   }
 
+
+  /* Sprint 2 B1: numeric surface — digits align in columns (inherited by every value cell) */
+  .nav-bd-wrap { font-variant-numeric: tabular-nums; }
 </style>

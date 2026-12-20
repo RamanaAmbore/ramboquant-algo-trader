@@ -112,6 +112,9 @@ class HealthResponse(msgspec.Struct):
     ticker: TickerStatus
     ipv6: list[str]     # source_ip values configured across all accounts
     persistence: dict   # write_queue health surface (disk + db workers)
+    # Additive (2026-12-16): freshness of the public Market report / Outlook
+    # ({"market": {cycle_date, age_days, generated_by, status}, "outlook": {...}}).
+    content: dict = {}
 
 
 class BrokerConnectionEventItem(msgspec.Struct):
@@ -331,6 +334,33 @@ def _paper_status() -> PaperStatus:
 # Controller
 # ---------------------------------------------------------------------------
 
+async def _content_freshness() -> dict:
+    """Best-effort market/outlook freshness for the health surface. Never raises."""
+    out: dict = {}
+    try:
+        from backend.api.background import _load_market_from_db, _load_outlook_from_db
+        from backend.api.routes.market import compute_market_status, compute_outlook_status
+        m = await _load_market_from_db()
+        if m is not None:
+            m = compute_market_status(m)
+            out["market"] = {"cycle_date": m.cycle_date, "age_days": m.age_days,
+                             "generated_by": m.generated_by, "status": m.status}
+        o = await _load_outlook_from_db()
+        if o is not None:
+            o = compute_outlook_status(o)
+            try:
+                from datetime import date as _d
+                from backend.shared.helpers.date_time_utils import timestamp_indian
+                o_age = max((timestamp_indian().date() - _d.fromisoformat(o.cycle_date)).days, 0)
+            except Exception:
+                o_age = None
+            out["outlook"] = {"cycle_date": o.cycle_date, "age_days": o_age,
+                              "generated_by": "ai", "status": o.status}
+    except Exception as exc:
+        logger.warning(f"health: content freshness unavailable: {exc}")
+    return out
+
+
 class HealthController(Controller):
     path = "/api/admin/health"
     guards = [admin_guard]
@@ -351,7 +381,7 @@ class HealthController(Controller):
             sim = _sim_status()
             paper = _paper_status()
             sparkline_warm = _sparkline_warm_status()
-            ticker = _ticker_status()
+            ticker = await asyncio.to_thread(_ticker_status)
             git_hash = await asyncio.to_thread(_git_hash)
             git_subject = await asyncio.to_thread(_git_subject)
             branch = str(config.get("deploy_branch") or "?")
@@ -417,6 +447,7 @@ class HealthController(Controller):
                 ticker=ticker,
                 ipv6=ipv6_list,
                 persistence=persistence,
+                content=await _content_freshness(),
             )
         except HTTPException:
             raise

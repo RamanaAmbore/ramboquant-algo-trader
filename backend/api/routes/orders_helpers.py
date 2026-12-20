@@ -20,6 +20,7 @@ from typing import Optional
 import msgspec
 from litestar.exceptions import HTTPException
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.api.schemas import OrderRow, OrdersResponse
 from backend.shared.exchanges import ALL_EXCHANGES
 from backend.shared.helpers.date_time_utils import timestamp_display
@@ -27,6 +28,38 @@ from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.recovery import dedup_log_error
 
 logger = get_logger(__name__)
+
+
+def _request_id_of(request) -> str:
+    """Best-effort request id (set by AuditMiddleware); '' when absent."""
+    try:
+        return str((request.scope.get("state") or {}).get("request_id") or "")
+    except Exception:
+        return ""
+
+
+def log_order_request(endpoint: str, request, *, account, symbol, exchange,
+                      side, qty, order_type=None, product=None, price=None,
+                      expect_lot_size=None, display_symbol=None,
+                      extra: str = "") -> None:
+    """One INFO line per order-path POST for incident reconstruction.
+
+    The account is masked here, once, via the central `mask_account` (the
+    log filter is a second net, never a reason to log a raw code). Never
+    raises and never logs tokens/secrets.
+    """
+    try:
+        from backend.shared.helpers.utils import mask_account
+        logger.info(
+            "[ORDER-REQ] %s req_id=%s acct=%s exch=%s sym=%s display=%s side=%s "
+            "qty=%s otype=%s product=%s price=%s expect_lot=%s%s",
+            endpoint, _request_id_of(request),
+            mask_account(str(account or "")), exchange, symbol,
+            display_symbol, side, qty, order_type, product, price,
+            expect_lot_size, (" " + extra) if extra else "",
+        )
+    except Exception:  # logging must never break an order path
+        pass
 
 # ── Validation constants ──────────────────────────────────────────────────────
 _VARIETIES   = {"regular", "amo", "co"}
@@ -533,7 +566,7 @@ def _mcx_row_qty_to_contracts(exchange: str, symbol: str, broker_id: str, qty) -
         _qty_int = int(qty or 0)
     except (TypeError, ValueError):
         return 0
-    if (exchange or "").upper() not in ("MCX", "NCO"):
+    if not is_commodity_exchange((exchange or "").upper()):
         return _qty_int
     if str(broker_id or "").lower() not in _MCX_LOTS_CONVENTION_BROKER_IDS:
         return _qty_int
@@ -558,7 +591,7 @@ def _mcx_qty_unverified(exchange: str, symbol: str, broker_id: str, qty) -> bool
             return False
     except (TypeError, ValueError):
         return False
-    if (exchange or "").upper() not in ("MCX", "NCO"):
+    if not is_commodity_exchange((exchange or "").upper()):
         return False
     if str(broker_id or "").lower() not in _MCX_LOTS_CONVENTION_BROKER_IDS:
         return False

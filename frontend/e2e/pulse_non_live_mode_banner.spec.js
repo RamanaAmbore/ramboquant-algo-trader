@@ -11,11 +11,9 @@
  * Pulse-grid-specific banner; SessionOwnershipBanner itself is untouched
  * by this sprint and has its own existing coverage elsewhere.
  *
- * Fixture pattern: fetch the REAL /api/positions/ envelope via
- * `route.fetch()` and override only `rows` + `non_live_mode` — same
- * precedent as pulse_underlying_anchor_sort.spec.js / position_lot_pair_
- * split.spec.js, so every other field (summary, refreshed_at, etc.) stays
- * real-shaped.
+ * Fixture pattern: a self-contained /api/positions/ envelope
+ * (rows + non_live_mode + summary/refreshed_at), fulfilled without
+ * touching the backend so the spec never depends on dev latency.
  *
  * Run:
  *   npx playwright test e2e/pulse_non_live_mode_banner.spec.js --project=chromium-desktop
@@ -55,13 +53,9 @@ const SIM_ROW = {
 async function mockPositions(page, mode) {
   await page.route(POSITIONS_RE, async (route) => {
     if (route.request().method() !== 'GET') { await route.continue(); return; }
+    // Deterministic: no real round-trip to the shared dev backend (a slow
+    // /api/positions there pushed the banner past its 15s wait under load).
     let body = { rows: [], summary: [], refreshed_at: new Date().toISOString() };
-    try {
-      const real = await route.fetch();
-      body = { ...(await real.json()) };
-    } catch (_) {
-      // backend unreachable — minimal envelope above
-    }
     if (mode) {
       body.rows = [SIM_ROW];
       body.non_live_mode = mode;

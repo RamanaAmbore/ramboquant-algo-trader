@@ -144,6 +144,12 @@ async function mockCommonEndpoints(page) {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
 
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
+
   // Real backend curve for the live (not-yet-expired) leg — a FLAT curve
   // so the assertion is immune to exactly which spot the chart resolves.
   await page.route('**/api/options/strategy-analytics**', (route) => {
@@ -188,7 +194,20 @@ test.describe('Payoff chart — strategy-wipe-while-cached (P1, 2026-11-29)', ()
     // thousands of interval ticks to get there.
     await page.clock.setFixedTime(new Date(POST_FREEZE_ISO));
     const refreshBtn = page.locator('button[aria-label*="derivatives"]').first();
-    await refreshBtn.click();
+    // The Refresh click fires positions + strategy loads concurrently, so the strategy
+    // load of the FIRST click still sees the PRE-jump `_positionsRefreshedAt` (the wipe is
+    // gated on a positions read < 30s old — `_positionsFresh`). The positions read that
+    // click lands refreshes the stamp, so a second click (what the next poll tick does
+    // for a real open tab) performs the wipe. (Fake timers never tick on their own here.)
+    const firstPositions = page.waitForResponse((r) => r.url().includes('/api/positions'), { timeout: 15_000 });
+    // force: the Refresh button's poll-pulse animation is driven by the fake
+    // clock, so Playwright's "stable" actionability check can never settle
+    // under load. The click target is unchanged; only that wait is skipped.
+    await refreshBtn.click({ force: true });
+    await firstPositions;
+    // Let the (fake-timer-driven) refresh spinner/debounce settle so the button is clickable again.
+    await page.clock.runFor(3_000);
+    await refreshBtn.click({ force: true });
 
     // ── Step 3: the stale pre-freeze bundle must NOT reappear ───────────
     // Pre-fix, `payoffDisplay` would still return the cached snapshot
@@ -199,11 +218,19 @@ test.describe('Payoff chart — strategy-wipe-while-cached (P1, 2026-11-29)', ()
     // FROZEN_VALUE. Post-fix, `payoffDisplay` is null (cache entry
     // deleted at the same wipe site) and the template's null-fallback
     // renders the real frozen value via `_clientPayoffStub`.
-    await expect(legsChip).toHaveText('0', { timeout: 20_000 });
-
+    // (Was: LEGS must read 0.) Since the 2026-12-14 cold-start follow-up the
+    // fallback `legCount` is `legs.length + _equityLegs.length` — the frozen leg is
+    // still a genuinely selected F&O leg, so LEGS legitimately reads 1 and can no
+    // longer tell the stale snapshot from the fallback. The discriminator that
+    // still does is the Exp P&L VALUE: the stale bundle gives ₹555 (its own flat
+    // curve) or ₹1,332 (re-evaluated at the new spot); the correct fallback is the
+    // frozen ₹777.
     const expPnlRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Exp P&L' }) }).first();
+    const readExp = async () => parseFloat(((await expPnlRow.locator('.ps-v').textContent()) || '').replace(/[₹,\s]/g, ''));
+    await expect.poll(readExp, { timeout: 20_000, message: 'Exp P&L never settled on the frozen value' }).toBe(FROZEN_VALUE);
+
     const expPnlText = (await expPnlRow.locator('.ps-v').textContent()) || '';
-    const expPnlValue = parseFloat(expPnlText.replace(/[₹,\s]/g, ''));
+    const expPnlValue = await readExp();
     expect(Number.isFinite(expPnlValue), `Exp P&L text "${expPnlText}" did not parse to a number`).toBe(true);
     expect(
       Math.round(expPnlValue),

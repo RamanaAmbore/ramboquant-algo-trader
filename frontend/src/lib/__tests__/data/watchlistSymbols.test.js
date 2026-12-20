@@ -372,3 +372,35 @@ describe('loadWatchlistSymbols — cache', () => {
     expect(fetchWatchlists).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('failure is never cached as an empty success', () => {
+  it('a failed fetch returns empty but does not poison the cache — the next call retries', async () => {
+    fetchWatchlists.mockRejectedValueOnce(new Error('boom'));
+    const first = await loadWatchlistSymbols();
+    expect(first.syms).toEqual([]);
+    fetchWatchlists.mockResolvedValueOnce([makeList(1, { is_pinned: true })]);
+    fetchWatchlist.mockResolvedValueOnce(makeDetail(['NIFTY']));
+    const second = await loadWatchlistSymbols();
+    expect(second.syms).toEqual(['NIFTY']);
+  });
+  it('a failed refresh serves the last good snapshot', async () => {
+    fetchWatchlists.mockResolvedValueOnce([makeList(1, { is_pinned: true })]);
+    fetchWatchlist.mockResolvedValueOnce(makeDetail(['TCS']));
+    await loadWatchlistSymbols();
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+    fetchWatchlists.mockRejectedValueOnce(new Error('boom'));
+    const again = await loadWatchlistSymbols();
+    spy.mockRestore();
+    expect(again.syms).toEqual(['TCS']);
+  });
+  it('a partial answer (one list detail failed) is returned but not cached', async () => {
+    fetchWatchlists.mockResolvedValueOnce([makeList(1, { is_pinned: true }), makeList(2)]);
+    fetchWatchlist.mockResolvedValueOnce(makeDetail(['A'])).mockRejectedValueOnce(new Error('x'));
+    const partial = await loadWatchlistSymbols();
+    expect(partial.syms).toEqual(['A']);
+    fetchWatchlists.mockResolvedValueOnce([makeList(1, { is_pinned: true }), makeList(2)]);
+    fetchWatchlist.mockResolvedValueOnce(makeDetail(['A'])).mockResolvedValueOnce(makeDetail(['B']));
+    const full = await loadWatchlistSymbols();
+    expect(full.syms).toEqual(['A', 'B']);
+  });
+});

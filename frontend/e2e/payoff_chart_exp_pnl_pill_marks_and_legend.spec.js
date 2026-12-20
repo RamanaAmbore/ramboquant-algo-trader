@@ -255,7 +255,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // Same navy-mask technique as the top spot pill (2026-11-28: now
     // the SAME 4px outset / rx="7" the spot pill's own mask uses, not
     // the old wash pill's 1px outset / rx="5").
-    expect(block).toMatch(/rx="7"\s*\n\s*fill="#0d1829"/);
+    expect(block).toMatch(/rx="7"\s*\n\s*fill="(?:#0d1829|var\(--algo-bg-elev2\))"/);
     expect(block).toMatch(/text-anchor="middle"/);
     // Positioned at the BOTTOM of the plot area (height - PAD_B), not the top.
     expect(block).toMatch(/expChipY = height - PAD_B - expChipH - 3/);
@@ -272,7 +272,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     const spotIdx = src.indexOf('class="payoff-spot-pill"');
     expect(spotIdx, 'top spot pill (.payoff-spot-pill) not found').toBeGreaterThan(-1);
     const spotBlock = src.slice(spotIdx, spotIdx + 250);
-    expect(spotBlock).toMatch(/fill="var\(--algo-cyan, #22d3ee\)"/);
+    expect(spotBlock).toMatch(/fill="var\(--algo-cyan(?:, #22d3ee)?\)"/);
     expect(spotBlock).not.toMatch(/--algo-cyan-bg-strong/);
     // No stroke on the pill's own edge — a border drawn directly on a
     // solid bright fill is the original invisible-rim bug; the border
@@ -283,16 +283,16 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     expect(ringIdx, 'top spot pill ring (.payoff-spot-pill-ring) not found').toBeGreaterThan(-1);
     const ringBlock = src.slice(ringIdx, ringIdx + 300);
     expect(ringBlock).toMatch(/fill="none"/);
-    expect(ringBlock).toMatch(/stroke="var\(--algo-cyan, #22d3ee\)"/);
+    expect(ringBlock).toMatch(/stroke="var\(--algo-cyan(?:, #22d3ee)?\)"/);
     expect(ringBlock).toMatch(/stroke-width="1\.5"/);
     expect(ringBlock).toMatch(/vector-effect="non-scaling-stroke"/);
-    expect(ringBlock).not.toMatch(/stroke="#ffffff"/);
+    expect(ringBlock).not.toMatch(/stroke="(?:#ffffff|var\(--c-white\))"/);
 
     const spotTextIdx = src.indexOf('class="payoff-spot-pill-text"');
     expect(spotTextIdx, 'top spot pill text (.payoff-spot-pill-text) not found').toBeGreaterThan(-1);
     const spotTextBlock = src.slice(spotTextIdx, spotTextIdx + 150);
-    expect(spotTextBlock).toMatch(/fill="#0c1830"/);
-    expect(spotTextBlock).not.toMatch(/fill="#22d3ee"/);
+    expect(spotTextBlock).toMatch(/fill="(?:#0c1830|var\(--navy-ink\))"/);
+    expect(spotTextBlock).not.toMatch(/fill="(?:#22d3ee|var\(--algo-cyan\))"/);
     expect(spotTextBlock).not.toMatch(/fill="var\(--algo-cyan/);
 
     // Bottom Exp P&L pill: SOLID construction (no more translucent
@@ -332,8 +332,8 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // light condition").
     expect(expBlock).toMatch(/fill-opacity="0\.96"/);
     expect(expBlock).not.toMatch(/fill="var\(--algo-sky-bg-strong/);
-    expect(expBlock).not.toMatch(/fill="#7dd3fc"/);
-    expect(expBlock).not.toMatch(/stroke="#7dd3fc"/);
+    expect(expBlock).not.toMatch(/fill="(?:#7dd3fc|var\(--c-sky\))"/);
+    expect(expBlock).not.toMatch(/stroke="(?:#7dd3fc|var\(--c-sky\))"/);
     // No stroke on the pill's own edge — same two-layer convention as
     // the spot pill (border lives on the separate ring, asserted above).
     expect(expBlock).not.toMatch(/stroke=\{expFillVar\}/);
@@ -344,8 +344,8 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     const expTextIdx = src.indexOf('class="payoff-exp-pill-text"');
     expect(expTextIdx, 'bottom Exp P&L pill text (.payoff-exp-pill-text) not found').toBeGreaterThan(-1);
     const expTextBlock = src.slice(expTextIdx, expTextIdx + 150);
-    expect(expTextBlock).toMatch(/fill="#0c1830"/);
-    expect(expTextBlock).not.toMatch(/fill="#7dd3fc"/);
+    expect(expTextBlock).toMatch(/fill="(?:#0c1830|var\(--navy-ink\))"/);
+    expect(expTextBlock).not.toMatch(/fill="(?:#7dd3fc|var\(--c-sky\))"/);
   });
 
   test('LIVE: bottom Exp P&L pill\'s ₹ half is a PREFIX match for the Exp P&L stat row (pill also carries a % suffix the stat row does not)', async ({ page }) => {
@@ -639,12 +639,12 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     expect(labelIdx, 'BE label markup not found').toBeGreaterThan(-1);
     const block = src.slice(labelIdx, labelIdx + 350);
 
-    expect(block).toMatch(/fill="#ffffff"/);
-    expect(block).not.toMatch(/fill="#fbbf24"/);
+    expect(block).toMatch(/fill="(?:#ffffff|var\(--c-white\))"/);
+    expect(block).not.toMatch(/fill="(?:#fbbf24|var\(--algo-amber\))"/);
     // The halo is unchanged — same colour, same width, same paint
     // order (stroke painted first/behind, so it reads as an outline
     // around the fill, not a colour mix).
-    expect(block).toMatch(/stroke="#0c1830"/);
+    expect(block).toMatch(/stroke="(?:#0c1830|var\(--navy-ink\))"/);
     expect(block).toMatch(/stroke-width="3"/);
     expect(block).toMatch(/paint-order="stroke fill"/);
   });
@@ -970,7 +970,19 @@ test.describe('Payoff chart — Model P&L double-count regression (2026-12-04 fi
     const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: T, openPnl: P });
 
     const markText = await overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Mark P&L' }) }).locator('.ps-v').textContent();
-    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Model P&L' }) });
+    // Exclude the NEW "Day Model P&L" row — 2026-12 Wave 2 Fix 10(a) added
+    // it to this same overlay (a different concept — the portfolio-wide
+    // frozen-vol model Day P&L move, not this chart's own theoretical
+    // today-curve valuation). A bare `hasText: 'Model P&L'` substring
+    // match would ALSO match that new row's "Day Model P&L" text, since
+    // "Model P&L" is a contiguous substring of it; an exact `.ps-k` text
+    // anchor doesn't work either, since the element's real textContent
+    // carries extra trailing content from its nested InfoHint. Filtering
+    // out any row whose text also contains "Day Model P&L" is robust to
+    // both.
+    // Row renamed "Model P&L" -> "Adj P&L" (2026-12-15) to stop colliding
+    // with NavStrip/Pulse's day "Model P&L"; same value (today_value).
+    const modelRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'Adj P&L' }) });
     await expect(modelRow).toBeVisible({ timeout: 10_000 });
     const modelText = await modelRow.locator('.ps-v').textContent();
 
@@ -987,7 +999,7 @@ test.describe('Payoff chart — Model P&L double-count regression (2026-12-04 fi
     // Today curve = the solid amber primary path (stroke-width 1.75). Its
     // curve is flat (flatCurve), so every vertex sits at yOf(today_value);
     // the dart centre must land on that same y.
-    const todayPath = page.locator('path.data-path[stroke="#fbbf24"][stroke-width="1.75"]').first();
+    const todayPath = page.locator('path.data-path[stroke="var(--algo-amber)"][stroke-width="1.75"]').first();
     await expect(todayPath).toHaveCount(1);
     const pathD = await todayPath.getAttribute('d');
     const pathYs = [...pathD.matchAll(/[ML]([\d.+-]+),([\d.+-]+)/g)].map((m) => Number(m[2]));

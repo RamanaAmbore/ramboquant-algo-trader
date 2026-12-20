@@ -7,6 +7,31 @@
 @tailwind utilities;
 
 /* ─────────────────────────────────────────────────────────────────────────────
+   UI primitives index (2026-12 Sprint 2 phase A) — where each shared token /
+   class lives. Prefer these over raw literals; frontend/src/lib/__tests__/
+   uiTokenGuards.test.js ratchets raw hex/rgba, z-index literals and
+   text-[hex] counts so they can only go DOWN.
+
+   BREAKPOINT: 640px is the ONE canonical phone cut (`@media (max-width:
+   640px)`). Legacy 600px/720px queries still exist at call sites and are
+   migrated opportunistically — do not introduce new ones. (720px stays only
+   where it must mirror algoGridUtils.js `_isMobile`.)
+
+   INFO COLOURS: `--c-sky` (#7dd3fc, sky) is the project "info" colour for
+   text, pills and notices. `--c-info` is CYAN (#22d3ee), the interactive-
+   affordance colour — they are different on purpose.
+
+   Tokens:  --c-*  semantic colours · --algo-<colour>-<NN> alpha scale ·
+            --white-NN / --slate-NN / --black-NN neutral alphas ·
+            --overlay-backdrop · --z-* ladder · --sp-1..6 spacing ·
+            --card-stop-* gradient stops · --cream-* public-theme palette
+   Classes: .tabular .pos .neg .cell-pos .cell-neg .algo-btn(+tone)
+            .rbq-field-light (shared cream Select/MultiSelect block)
+   Keyframes: rbq-spin rbq-pulse rbq-fade rbq-flash
+   Svelte:  Pill Switch Notice ModalShell(size) icons/*
+   ───────────────────────────────────────────────────────────────────────── */
+
+/* ─────────────────────────────────────────────────────────────────────────────
    Canonical algo palette — CSS custom properties
    All rgba() literals in component <style> blocks that match these palette
    colors at the listed alpha levels SHOULD use the var() below so drift is
@@ -103,6 +128,12 @@
   --algo-amber-70: rgba(251, 191, 36, 0.70);
   --algo-amber-85: rgba(251, 191, 36, 0.85);
   --algo-amber-90: rgba(251, 191, 36, 0.90);
+  /* Sprint 2 phase B1: repeated >=10x in lib components with identical value */
+  --algo-amber-40: rgba(251, 191, 36, 0.40);
+  --algo-amber-50: rgba(251, 191, 36, 0.50);
+  --algo-amber-65: rgba(251, 191, 36, 0.65);   /* focus rings / active borders (>=10 repeats) */
+  --algo-red-40: rgba(248, 113, 113, 0.40);
+  --c-white: #ffffff;   /* literal white (>=10 repeats); --algo-slate is the white TEXT-on-dark role */
 
   /* ── Modal frame ring (2026-10-31) ─────────────────────────────────────
      Operator: "add some kind border decoration, to show the modal. some
@@ -371,6 +402,25 @@
   --z-agent-alert:      20500;
   --z-confirm-over-drawer: 20050;
 
+  /* Sprint 2 phase A (2026-12) — named tokens for the bare z-index literals
+     that already exist in the tree. Values are IDENTICAL to those literals
+     so adopting them never changes stacking order. Call sites migrate in
+     phase B; new code must use these (the ratchet test blocks new literals). */
+  --z-footer:             40;    /* algo/public footer */
+  --z-page-header:        45;    /* .page-header strip, sits above the footer */
+  --z-subnav:             48;    /* algo layout sub-chrome */
+  --z-strip:              49;    /* PositionStrip / public nav */
+  --z-popover:            60;    /* SymbolPanel inline popovers */
+  --z-popover-top:        61;    /* algo layout popover above --z-popover */
+  --z-chart-overlay:      80;    /* ChartWorkspace in-chart overlays */
+  --z-overlay:            200;   /* legacy bare ModalShell tier (public layout nav) */
+  --z-banner-under:       249;   /* SessionOwnershipBanner — just under the banner */
+  --z-banner:             250;   /* ImpersonationBanner — above navbar */
+  --z-card-fullscreen:    9998;  /* .fs-backdrop — full-screen card scrim */
+  --z-card-fullscreen-top:9999;  /* .fs-card-on — the full-screen card itself */
+  --z-tour:               110;   /* TourModal */
+  --z-confirm:            400;   /* ConfirmModal default (callers override with a --z-* token) */
+
   /* Vertical-bar separator — shared by CardHeader (.ch-sep),
      MarketPulse (.mp-head-sep), and PositionStrip (.ps-agg-sep).
      Single source of truth for the hairline divider color + spacing.
@@ -503,11 +553,8 @@
   --text-muted:   var(--algo-muted);     /* #7e97b8 — labels, captions, secondary text */
   --text-faint:   var(--algo-dim);       /* #94a3b8 — tertiary / disabled */
   --text-sub:     #c4d0e0;               /* secondary readable text — above dim, below primary */
-  --text-accent:  var(--algo-amber);     /* #fbbf24 — card titles, key labels */
   --text-pos:     var(--algo-green);     /* #4ade80 — P&L positive */
   --text-neg:     var(--algo-red);       /* #f87171 — P&L negative */
-  --text-cash:    var(--algo-sky);       /* #7dd3fc — cash / info accents */
-  --text-violet:  #c084fc;               /* AI / strategy accents */
 
   /* WCAG-guaranteed text tier — contrast-checked against --card-bg-elevated
      (#273552 → #1d2a44). Use these on any surface where 4.5:1 is mandatory.
@@ -581,7 +628,7 @@
      .bucket-card, and chart-wrapper surface that uses the dark navy
      gradient look. The 15 inline `linear-gradient(180deg, #1d2a44 …)`
      declarations across lib/ + routes/ all resolve to this. */
-  --card-bg-gradient: linear-gradient(180deg, #1d2a44 0%, #152033 100%);
+  --card-bg-gradient: linear-gradient(180deg, var(--card-stop-mid) 0%, var(--card-stop-base) 100%);
 
   /* --chain-depth-bg and --chain-header-bg REMOVED (2026-09-30). Both
      were amber-wash-over-navy tokens (0.04 / 0.07 alpha respectively)
@@ -604,7 +651,7 @@
      that reads as the same visual family as ag-theme-algo. One level
      brighter than --card-bg-gradient to distinguish interactive card
      surfaces from inset / nested backgrounds. */
-  --card-bg-elevated: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
+  --card-bg-elevated: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
 
   /* ── Phase 1 semantic aliases — `--c-*` layer (2026-07-02) ──────────────
      Thin semantic aliases over the existing `--algo-*` palette. The
@@ -681,6 +728,216 @@
      naming convention already used elsewhere in this file. */
   --grid-row-alt-bg-strong: rgba(13, 22, 42, 0.55);
   --row-tint-odd-bg: var(--grid-row-alt-bg);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Sprint 2 phase A (2026-12) — shared UI primitives tokens
+   ───────────────────────────────────────────────────────────────────────── */
+:root {
+  /* Info colour. --c-sky is sky (#7dd3fc); --c-info above is CYAN. */
+  --c-sky:        var(--algo-sky);
+  --c-sky-text:   var(--algo-sky-text);
+  --c-sky-08:     var(--algo-sky-bg-soft);
+  --c-sky-14:     var(--algo-sky-bg);
+
+  /* Modal / overlay backdrop — exact values ModalShell used before. */
+  --overlay-backdrop:       rgba(8, 12, 20, 0.72);
+  --overlay-backdrop-blur:  blur(2px);
+
+  /* Modal widths (ModalShell size prop). min(…, 100vw − gutter) keeps every
+     size inside a 320px phone viewport. */
+  --modal-w-sm:   min(22rem, calc(100vw - 1.5rem));
+  --modal-w-md:   min(32rem, calc(100vw - 1.5rem));
+  --modal-w-lg:   min(48rem, calc(100vw - 1.5rem));
+  --modal-w-full: calc(100vw - 1.5rem);
+
+  /* Spacing scale (rem). Matches the most-used literals (0.3/0.4/0.5rem). */
+  --sp-1: 0.2rem;
+  --sp-2: 0.3rem;
+  --sp-3: 0.4rem;
+  --sp-4: 0.5rem;
+  --sp-5: 0.75rem;
+  --sp-6: 1rem;
+
+  /* Alpha scale — named by alpha percentage, extends --algo-amber-NN.
+     Only the most-repeated literals in the tree. */
+  --algo-amber-10: rgba(251, 191, 36, 0.10);
+  --algo-amber-12: rgba(251, 191, 36, 0.12);
+  --algo-amber-15: rgba(251, 191, 36, 0.15);
+  --algo-amber-20: rgba(251, 191, 36, 0.20);
+  --algo-amber-35: rgba(251, 191, 36, 0.35);
+  --algo-amber-45: rgba(251, 191, 36, 0.45);
+  --algo-red-12:   rgba(248, 113, 113, 0.12);
+  --algo-red-15:   rgba(248, 113, 113, 0.15);
+  --algo-red-18:   rgba(248, 113, 113, 0.18);
+  --algo-red-35:   rgba(248, 113, 113, 0.35);
+  --algo-red-45:   rgba(248, 113, 113, 0.45);
+  --algo-green-15: rgba(74, 222, 128, 0.15);
+  --algo-green-18: rgba(74, 222, 128, 0.18);
+  --algo-green-45: rgba(74, 222, 128, 0.45);
+  --algo-cyan-05:  rgba(34, 211, 238, 0.05);
+  --algo-cyan-65:  rgba(34, 211, 238, 0.65);
+  --algo-sky-10:   rgba(125, 211, 252, 0.10);
+
+  /* Neutral alphas — white-on-dark hairlines, slate (= --algo-muted rgb)
+     borders, black shadows. */
+  --white-03: rgba(255, 255, 255, 0.03);
+  --white-04: rgba(255, 255, 255, 0.04);
+  --white-06: rgba(255, 255, 255, 0.06);
+  --white-08: rgba(255, 255, 255, 0.08);
+  --white-10: rgba(255, 255, 255, 0.10);
+  --white-12: rgba(255, 255, 255, 0.12);
+  --slate-10: rgba(126, 151, 184, 0.10);
+  --slate-18: rgba(126, 151, 184, 0.18);
+  --slate-25: rgba(126, 151, 184, 0.25);
+  --slate-30: rgba(126, 151, 184, 0.30);
+  --slate-40: rgba(126, 151, 184, 0.40);
+  --black-45: rgba(0, 0, 0, 0.45);
+  --black-55: rgba(0, 0, 0, 0.55);
+  --black-60: rgba(0, 0, 0, 0.60);
+
+  /* Solid card-gradient stops (--card-bg-gradient / --card-bg-elevated). */
+  --card-stop-base: #152033;
+  --card-stop-mid:  #1d2a44;
+  --card-stop-hi:   #273552;
+  --navy-ink:       #0c1830;   /* dark text on filled buttons / pills */
+  --navy-ink-deep:  #0a1628;   /* dark text on action-amber chips */
+
+  /* Cream (public / light) theme palette. */
+  --cream-body:      #f0ece3;   /* page background */
+  --cream-bg:        #f5f2eb;
+  --cream-paper:     #fdfaf2;
+  --cream-card:      #fffdf8;
+  --cream-line:      #ddd8ce;
+  --cream-divider:   #e7e0cf;
+  --cream-field-alt: #faf7f0;
+  --cream-gold:      #c8a84b;   /* champagne gold accent */
+  --cream-gold-18:   rgba(200, 168, 75, 0.18);
+  --cream-gold-45:   rgba(200, 168, 75, 0.45);
+  --cream-gold-80:   rgba(200, 168, 75, 0.80);
+  --cream-ink:       #1a2744;   /* navy headings */
+  --cream-text:      #1a1e35;   /* body text */
+  --cream-field-ink: #1e3050;
+  --cream-field-muted: #5a7090;   /* muted text on cream (AA at small size) */
+  --cream-field-border: #c0ccdc;
+  --cream-placeholder:  #64748b;
+  --cream-hint:      #94a3b8;
+  --cream-green:     #15803d;
+  --cream-red:       #b91c1c;
+  --cream-amber:     #b45309;
+  --cream-blue:      #1d4ed8;
+  --cream-shadow:    rgba(12, 24, 48, 0.18);
+
+  /* Notice / pill tones on cream (light) surfaces. */
+  --cream-green-bg: rgba(21, 128, 61, 0.10);
+  --cream-red-bg:   rgba(185, 28, 28, 0.08);
+  --cream-amber-bg: rgba(180, 83, 9, 0.10);
+  --cream-blue-bg:  rgba(29, 78, 216, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --btn-transition: none; }
+}
+
+/* ── Shared keyframes (once — component-local copies migrate in phase B) ── */
+@keyframes rbq-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes rbq-fade  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rbq-flash { 0% { background-color: var(--algo-amber-35); } 100% { background-color: transparent; } }
+
+/* ── Utility classes ─────────────────────────────────────────────────────── */
+.tabular { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
+.pos { color: var(--text-pos); }
+.neg { color: var(--text-neg); }
+.spin { animation: rbq-spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* Generic algo button. Default = neutral slate outline. Tone modifiers:
+   -primary (filled amber) · -action/-amber (outlined amber) · -danger (red)
+   · -sky · -buy · -ghost. Built on the --btn-* tokens. In @layer components
+   so a component's own scoped rules can still override. */
+@layer components {
+  .algo-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2);
+    font-size: var(--fs-md);
+    font-family: var(--font-numeric);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.28rem 0.75rem;
+    border-radius: var(--btn-radius);
+    border: 1px solid var(--slate-40);
+    background: var(--slate-10);
+    color: var(--algo-dim);
+    cursor: pointer;
+    transition: var(--btn-transition);
+  }
+  .algo-btn:hover:not(:disabled) { background: var(--slate-25); color: var(--algo-slate); }
+  .algo-btn:disabled { opacity: var(--btn-disabled-opacity); cursor: not-allowed; }
+  .algo-btn-action, .algo-btn-amber {
+    color: var(--btn-amber); background: var(--btn-amber-bg); border-color: var(--btn-amber-border);
+  }
+  .algo-btn-action:hover:not(:disabled), .algo-btn-amber:hover:not(:disabled) {
+    background: var(--btn-amber-bg-hi); color: var(--btn-amber);
+  }
+  .algo-btn-primary {
+    color: var(--btn-amber-on-fg); background: var(--btn-amber); border-color: var(--btn-amber);
+  }
+  .algo-btn-primary:hover:not(:disabled) { background: var(--algo-amber-text); color: var(--btn-amber-on-fg); }
+  .algo-btn-danger {
+    color: var(--btn-sell); background: var(--btn-sell-bg); border-color: var(--btn-sell-border);
+  }
+  .algo-btn-danger:hover:not(:disabled) { background: var(--btn-sell-bg-hi); color: var(--btn-sell); }
+  .algo-btn-buy {
+    color: var(--btn-buy); background: var(--btn-buy-bg); border-color: var(--btn-buy-border);
+  }
+  .algo-btn-buy:hover:not(:disabled) { background: var(--btn-buy-bg-hi); color: var(--btn-buy); }
+  .algo-btn-sky {
+    color: var(--btn-sky); background: var(--btn-sky-bg); border-color: var(--btn-sky-border);
+  }
+  .algo-btn-sky:hover:not(:disabled) { background: var(--btn-sky-bg-hi); color: var(--btn-sky); }
+  .algo-btn-ghost { background: transparent; border-color: transparent; color: var(--algo-muted); }
+  .algo-btn-ghost:hover:not(:disabled) { background: var(--slate-10); color: var(--algo-slate); }
+}
+
+/* ── Shared cream (light) field block — Select + MultiSelect ──────────────
+   One block replaces the two near-identical per-component light blocks.
+   Components add `rbq-field-light` next to their own `*-light` class; the
+   doubled class bumps specificity above the scoped dark rules. */
+.rbq-field-light.rbq-field-light { color: var(--cream-text); }
+.rbq-field-light.rbq-field-light :is(.rbq-select-trigger, .rbq-multi-trigger) {
+  background-image: none;
+  background-color: #ffffff;
+  border: 1px solid var(--cream-field-border);
+  color: var(--cream-field-ink);
+}
+.rbq-field-light.rbq-field-light :is(.rbq-select-trigger, .rbq-multi-trigger):hover:not(:disabled),
+.rbq-field-light.rbq-field-light :is(.rbq-select-trigger, .rbq-multi-trigger):focus,
+.rbq-field-light.rbq-field-light:is(.rbq-select-open, .rbq-multi-open) :is(.rbq-select-trigger, .rbq-multi-trigger) {
+  border-color: var(--cream-gold);
+}
+.rbq-field-light.rbq-field-light :is(.rbq-select-placeholder, .rbq-multi-placeholder,
+                                     .rbq-select-empty, .rbq-select-option-hint, .rbq-multi-option-hint) {
+  color: var(--cream-placeholder);
+}
+.rbq-field-light.rbq-field-light :is(.rbq-select-caret, .rbq-multi-caret) { color: var(--cream-gold); }
+.rbq-field-light.rbq-field-light :is(.rbq-select-panel, .rbq-multi-panel) {
+  background: #ffffff;
+  border: 1.5px solid var(--cream-gold);
+  box-shadow: 0 10px 24px var(--cream-shadow);
+  color: var(--cream-text);
+}
+.rbq-field-light.rbq-field-light :is(.rbq-select-option, .rbq-multi-option) { border-left-color: transparent; }
+.rbq-field-light.rbq-field-light :is(.rbq-select-option-hl, .rbq-select-option:hover, .rbq-multi-option:hover) {
+  background: var(--cream-gold-18);
+  color: var(--navy-ink);
+  border-left-color: var(--cream-gold);
+}
+.rbq-field-light.rbq-field-light :is(.rbq-select-option-selected, .rbq-multi-option-selected) {
+  color: var(--navy-ink);
+  font-weight: 700;
 }
 
 /* ── Canonical .algo-modal recipe ─────────────────────────────────────────
@@ -2225,6 +2482,39 @@
   border-radius: 3px;
 }
 
+/* ── Touch tap targets (Sprint 2 B1 step 6) ───────────────────────────────
+   Icon buttons are 1.4rem (~22px) — below the 44px touch guideline. On touch
+   devices ONLY ((hover: none) and (pointer: coarse)) a transparent ::after
+   grows the HIT area without changing the visible box, layout or any desktop
+   behaviour. Covers .algo-icon-btn (card controls: fullscreen, default-size,
+   search, download, refresh) and the direct buttons of a .canonical-modal-header
+   (close / download).
+   Dense rows: neighbouring icon buttons sit only ~27px apart, so a 44px-wide
+   zone would swallow the facing edge of the next button (later sibling paints
+   on top). Buttons in a row therefore get >= 44px of HEIGHT and just +4px of
+   width (inside the ~4.8px gap), never touching a neighbour's visible box;
+   a LONE icon button (no icon-button sibling) gets the full 44x44. */
+@media (hover: none) and (pointer: coarse) {
+  .algo-icon-btn,
+  .canonical-modal-header > button {
+    position: relative;
+  }
+  .algo-icon-btn::after,
+  .canonical-modal-header > button::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: calc(100% + 4px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+  .algo-icon-btn:not(.algo-icon-btn + .algo-icon-btn):not(:has(+ .algo-icon-btn))::after,
+  .canonical-modal-header > button:only-of-type::after {
+    width: max(100%, 44px);
+  }
+}
+
 /* ── Canonical header-label decoration — shared by CardHeader's
    `.ch-title`, MarketPulse's `.mp-bucket-label`, and SymbolPanel's
    `.oes-modal-name` (2026-10-13, frontend reusability sweep Part A;
@@ -2608,7 +2898,7 @@
  *
  * Plus two structural tokens:
  *   --btn-radius     : border-radius for every algo button (3px)
- *   --btn-transition : transition timing (matches platform feel)
+ *   --btn-transition : transition timing (matches platform feel; consumed by .algo-btn)
  *
  * Refactor pattern: components keep their existing class names + sizes,
  * but resolve all colors through these properties. Adding a new button
@@ -3008,7 +3298,7 @@
   background: rgba(8, 12, 20, 0.42);
   position: fixed;
   inset: 0;
-  z-index: 9998;
+  z-index: var(--z-card-fullscreen);
   pointer-events: none;
 }
 
@@ -3017,7 +3307,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 9998;
+  z-index: var(--z-card-fullscreen);
   pointer-events: auto;
 }
 
@@ -3036,7 +3326,7 @@
      so the static fallback still governs the (effectively unused,
      element isn't rendered when not fullscreen) non-fullscreen case. */
   inset: var(--fs-card-top, var(--modal-sheet-top, calc(3rem + 1.8rem))) 0 0 0 !important;
-  z-index: 9999 !important;
+  z-index: var(--z-card-fullscreen-top) !important;
   max-width: none !important;
   max-height: none !important;
   width: auto !important;
@@ -4276,3 +4566,16 @@ button:not(:disabled):active,
   gap: 0.3rem;
   flex-shrink: 0;
 }
+
+/* Simulator iteration end-reason text (list + detail pages). */
+.er {
+  text-transform: uppercase;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  font-weight: 700;
+}
+.er-ok      { color: var(--c-long); }
+.er-warn    { color: var(--c-action); }
+.er-err     { color: var(--c-short); }
+.er-pending { color: var(--c-sky); }
+.er-other   { color: var(--text-muted); }

@@ -28,8 +28,22 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockDrafts } from './fixtures/draftsMock.js';
-import { skipUnlessRendered } from './fixtures/instrumentGate.js';
+import { mockDrafts, futSymbol, DRAFT_ROWS, draftInstrumentItems } from './fixtures/draftsMock.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+
+// Contract months are computed relative to today (a hardcoded month expires off the instrument master).
+const NIFTY_SYM = futSymbol('NIFTY');
+const CRUDE_SYM = futSymbol('CRUDEOIL');
+
+/**
+ * Deterministic /pulse env: market pinned open, an empty real book (the
+ * drafts are the only positions under test), and an instrument master that
+ * resolves both draft futures so their rows render.
+ */
+async function mockPulsePage(page) {
+  await mockPulseEnv(page, { rows: [], marketOpen: true, instruments: draftInstrumentItems(DRAFT_ROWS) });
+}
 
 async function gotoPulse(page) {
   await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -71,26 +85,28 @@ async function selectDraftViaMenu(page, cell) {
 test.describe('MarketPulse Positions — draft rows', () => {
   test('B: draft rows render tagged row-draft and show their symbols', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulsePage(page);
     await mockDrafts(page);
     await gotoPulse(page);
 
-    await skipUnlessRendered(draftSymbolCell(page, 'NIFTY26OCTFUT', 9001), 'MarketPulse draft rows');
+    await expect(draftSymbolCell(page, NIFTY_SYM, 9001)).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => draftRows(page).ids(), { timeout: 20_000 })
-      .toEqual(['CRUDEOIL26NOVFUT::draft::9002', 'NIFTY26OCTFUT::draft::9001']);
+      .toEqual([`${CRUDE_SYM}::draft::9002`, `${NIFTY_SYM}::draft::9001`]);
     // Grid shows the display form of the symbol (e.g. NIFTY-OCT26-FUT), so
     // match the root only.
-    await expect(draftSymbolCell(page, 'NIFTY26OCTFUT', 9001)).toContainText('NIFTY');
-    await expect(draftSymbolCell(page, 'CRUDEOIL26NOVFUT', 9002)).toContainText('CRUDEOIL');
+    await expect(draftSymbolCell(page, NIFTY_SYM, 9001)).toContainText('NIFTY');
+    await expect(draftSymbolCell(page, CRUDE_SYM, 9002)).toContainText('CRUDEOIL');
   });
 });
 
 test.describe('MarketPulse Positions — select and clear drafts', () => {
   test('C: right-click opens the unified menu; Select for clear enters selection, header button counts only selected drafts and removes exactly those', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulsePage(page);
     const state = await mockDrafts(page);
     await gotoPulse(page);
 
-    await skipUnlessRendered(draftSymbolCell(page, 'NIFTY26OCTFUT', 9001), 'MarketPulse draft rows');
+    await expect(draftSymbolCell(page, NIFTY_SYM, 9001)).toBeVisible({ timeout: 30_000 });
     const clearBtn = page.locator('.mp-clear-drafts-btn');
     const cancelBtn = page.locator('.mp-draft-cancel-btn');
 
@@ -101,7 +117,7 @@ test.describe('MarketPulse Positions — select and clear drafts', () => {
     await expect(page.locator('.draft-select-cb')).toHaveCount(0);
 
     // Right-click alone (no menu-item click yet) selects nothing.
-    const cell = draftSymbolCell(page, 'NIFTY26OCTFUT', 9001);
+    const cell = draftSymbolCell(page, NIFTY_SYM, 9001);
     await cell.click({ button: 'right' });
     const menu = page.locator('.scm-menu');
     await expect(menu).toBeVisible({ timeout: 10_000 });
@@ -124,7 +140,7 @@ test.describe('MarketPulse Positions — select and clear drafts', () => {
     await expect.poll(() => state.calls.filter((c) => c.method === 'DELETE').map((c) => c.id))
       .toEqual([9001]);
     // The unselected draft survives in the grid.
-    await expect.poll(() => draftRows(page).ids()).toEqual(['CRUDEOIL26NOVFUT::draft::9002']);
+    await expect.poll(() => draftRows(page).ids()).toEqual([`${CRUDE_SYM}::draft::9002`]);
     // Selection cleared with the delete: both controls gone again.
     await expect(clearBtn).toHaveCount(0);
     await expect(cancelBtn).toHaveCount(0);
@@ -132,15 +148,16 @@ test.describe('MarketPulse Positions — select and clear drafts', () => {
 
   test('C2: Cancel (✕) empties the selection without issuing any DELETE', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulsePage(page);
     const state = await mockDrafts(page);
     await gotoPulse(page);
 
-    await skipUnlessRendered(draftSymbolCell(page, 'NIFTY26OCTFUT', 9001), 'MarketPulse draft rows');
+    await expect(draftSymbolCell(page, NIFTY_SYM, 9001)).toBeVisible({ timeout: 30_000 });
     const clearBtn = page.locator('.mp-clear-drafts-btn');
     const cancelBtn = page.locator('.mp-draft-cancel-btn');
 
-    await selectDraftViaMenu(page, draftSymbolCell(page, 'NIFTY26OCTFUT', 9001));
-    await selectDraftViaMenu(page, draftSymbolCell(page, 'CRUDEOIL26NOVFUT', 9002));
+    await selectDraftViaMenu(page, draftSymbolCell(page, NIFTY_SYM, 9001));
+    await selectDraftViaMenu(page, draftSymbolCell(page, CRUDE_SYM, 9002));
     await expect(clearBtn).toHaveText(/Clear Selected Drafts \(2\)/);
 
     await cancelBtn.click();
@@ -150,12 +167,13 @@ test.describe('MarketPulse Positions — select and clear drafts', () => {
     await expect(page.locator('.ag-row.row-draft.draft-row-selected')).toHaveCount(0);
     // Both drafts still rendered, and crucially no DELETE went out.
     await expect.poll(() => draftRows(page).ids())
-      .toEqual(['CRUDEOIL26NOVFUT::draft::9002', 'NIFTY26OCTFUT::draft::9001']);
+      .toEqual([`${CRUDE_SYM}::draft::9002`, `${NIFTY_SYM}::draft::9001`]);
     expect(state.calls.filter((c) => c.method === 'DELETE')).toHaveLength(0);
   });
 
   test('C3: once selecting, a plain click on another draft toggles it instead of opening the ticket', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulsePage(page);
     await mockDrafts(page);
     const ticketCalls = [];
     await page.route('**/api/orders/ticket', async (route) => {
@@ -164,31 +182,29 @@ test.describe('MarketPulse Positions — select and clear drafts', () => {
     });
     await gotoPulse(page);
 
-    await skipUnlessRendered(draftSymbolCell(page, 'NIFTY26OCTFUT', 9001), 'MarketPulse draft rows');
+    await expect(draftSymbolCell(page, NIFTY_SYM, 9001)).toBeVisible({ timeout: 30_000 });
     const clearBtn = page.locator('.mp-clear-drafts-btn');
-    await selectDraftViaMenu(page, draftSymbolCell(page, 'NIFTY26OCTFUT', 9001));
+    await selectDraftViaMenu(page, draftSymbolCell(page, NIFTY_SYM, 9001));
     await expect(clearBtn).toHaveText(/Clear Selected Drafts \(1\)/);
 
     // Plain click on the OTHER draft adds it to the selection.
-    await draftSymbolCell(page, 'CRUDEOIL26NOVFUT', 9002).click();
+    await draftSymbolCell(page, CRUDE_SYM, 9002).click();
     await expect(clearBtn).toHaveText(/Clear Selected Drafts \(2\)/);
     // And it did not open the promote ticket or hit /ticket.
     expect(ticketCalls).toHaveLength(0);
     await expect(page.locator('.oes-modal')).toHaveCount(0);
 
     // Plain click on an already-selected draft deselects it.
-    await draftSymbolCell(page, 'CRUDEOIL26NOVFUT', 9002).click();
+    await draftSymbolCell(page, CRUDE_SYM, 9002).click();
     await expect(clearBtn).toHaveText(/Clear Selected Drafts \(1\)/);
   });
 });
 
 test.describe('MarketPulse Positions — click-to-promote a draft', () => {
   test('D: draft row click opens Ticket+Chart only, submits nothing by itself, removes the draft on a confirmed Submit', async ({ page }) => {
-    // handleRowClick -> _openTicketFromDraftRow awaits _instrumentsReady, which
-    // on dev waits for the full instrument master (minutes on a cold context),
-    // so the modal opens late. Give this one test the headroom.
-    test.setTimeout(240_000);
     await loginAsAdmin(page);
+    await mockPulsePage(page);
+    await mockTicketEnv(page);
     const state = await mockDrafts(page);
     const ticketCalls = [];
     await page.route('**/api/orders/ticket', async (route) => {
@@ -210,13 +226,13 @@ test.describe('MarketPulse Positions — click-to-promote a draft', () => {
     });
     await gotoPulse(page);
 
-    const cell = draftSymbolCell(page, 'NIFTY26OCTFUT', 9001);
-    await skipUnlessRendered(cell, 'MarketPulse draft symbol cell');
+    const cell = draftSymbolCell(page, NIFTY_SYM, 9001);
+    await expect(cell).toBeVisible({ timeout: 30_000 });
     // Click the symbol text, not the checkbox.
     await cell.click();
 
     const modal = page.locator('.oes-modal').first();
-    await expect(modal).toBeVisible({ timeout: 200_000 });
+    await expect(modal).toBeVisible({ timeout: 30_000 });
 
     // Only Ticket and Chart in the tab strip — no Chain, no CLI.
     const tabNames = await page.getByRole('tab').allTextContents();
@@ -232,7 +248,7 @@ test.describe('MarketPulse Positions — click-to-promote a draft', () => {
     const submit = modal.locator('.oes-common-submit').first();
     await expect(submit).toBeVisible({ timeout: 10_000 });
     // Depth quote must land before Submit enables (_ticketDepthPending gate).
-    await expect(submit).toBeEnabled({ timeout: 90_000 });
+    await expect(submit).toBeEnabled({ timeout: 30_000 });
     await submit.click();
 
     await expect.poll(() => ticketCalls.length, { timeout: 15_000 }).toBe(1);
@@ -248,7 +264,7 @@ test.describe('MarketPulse Positions — click-to-promote a draft', () => {
     // fires, and MarketPulse's `onSubmit` handler's own
     // `payoffDrafts.remove(ticketProps._draftId)` is the real, necessary
     // cleanup — not a harmless-no-op fallback.
-    await expect.poll(() => draftRows(page).ids(), { timeout: 15_000 }).not.toContain('NIFTY26OCTFUT::draft::9001');
+    await expect.poll(() => draftRows(page).ids(), { timeout: 15_000 }).not.toContain(`${NIFTY_SYM}::draft::9001`);
     const deletes = state.calls.filter((c) => c.method === 'DELETE');
     expect(deletes).toHaveLength(1);
     expect(deletes[0].id).toBe(9001);
@@ -262,8 +278,9 @@ test.describe('MarketPulse Positions — click-to-promote a draft', () => {
   // `initialDraftId` (see the comment on the previous test for why), so
   // there is no mechanism that WOULD thread draft_id into this payload.
   test('D: promote does not send draft_id on the /ticket payload — cleanup is frontend-only', async ({ page }) => {
-    test.setTimeout(240_000);
     await loginAsAdmin(page);
+    await mockPulsePage(page);
+    await mockTicketEnv(page);
     await mockDrafts(page);
     const ticketCalls = [];
     await page.route('**/api/orders/ticket', async (route) => {
@@ -277,9 +294,9 @@ test.describe('MarketPulse Positions — click-to-promote a draft', () => {
       });
     });
     await gotoPulse(page);
-    await draftSymbolCell(page, 'NIFTY26OCTFUT', 9001).click();
+    await draftSymbolCell(page, NIFTY_SYM, 9001).click();
     const submit = page.locator('.oes-modal .oes-common-submit').first();
-    await expect(submit).toBeEnabled({ timeout: 90_000 });
+    await expect(submit).toBeEnabled({ timeout: 30_000 });
     await submit.click();
     await expect.poll(() => ticketCalls.length, { timeout: 15_000 }).toBe(1);
     expect(ticketCalls[0].draft_id).toBeFalsy();

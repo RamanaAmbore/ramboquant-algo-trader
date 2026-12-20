@@ -60,12 +60,9 @@ const ROWS = [
 async function mockPositions(page) {
   await page.route(POSITIONS_RE, async (route) => {
     if (route.request().method() !== 'GET') { await route.continue(); return; }
-    let body = { rows: [] };
-    try {
-      const real = await route.fetch();
-      body = { ...(await real.json()) };
-    } catch (_) { /* backend unreachable — minimal envelope below */ }
-    body.rows = ROWS;
+    // Fully mocked: no live dev round-trip (slow/variable, and the real
+    // envelope's own data must not influence the picker's underlying).
+    const body = { rows: ROWS, summary: [], refreshed_at: new Date().toISOString() };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
 }

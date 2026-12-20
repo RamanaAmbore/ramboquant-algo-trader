@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 test.describe('AddToPulseModal extraction smoke test', () => {
-  test.use({ baseURL: 'https://dev.ramboq.com' });
+  // Runs against the configured baseURL (local vite dev server) so it guards the working-tree code.
 
   test('MarketPulse page loads without JS errors', async ({ page, context }) => {
     // Pre-auth with fixture
@@ -10,7 +10,9 @@ test.describe('AddToPulseModal extraction smoke test', () => {
 
     // Navigate to pulse
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Verify no JS errors in console
     const errors = [];
@@ -34,40 +36,31 @@ test.describe('AddToPulseModal extraction smoke test', () => {
   test('Grid renders on /pulse', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Check that ag-Grid is present
     const gridContainer = page.locator('.ag-root').first();
-    await expect(gridContainer).toBeVisible({ timeout: 5000 });
+    await expect(gridContainer).toBeVisible({ timeout: 10000 });
   });
 
   test('Add-to-watchlist modal opens via header button', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
-    // Look for the add-to-watchlist button (usually a "+" or "Add" button in watchlist header)
-    // Try multiple selectors for robustness
-    let addButton = page.locator('button:has-text("Add to watchlist")');
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('button:has-text("+")').first();
-    }
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('[aria-label*="Add"]').first();
-    }
-
-    // If still not found, look for any button in the watchlist card header
-    if (!(await addButton.isVisible())) {
-      const watchlistCard = page.locator('text=Watchlist').first();
-      const parent = watchlistCard.locator('xpath=ancestor::div[@class*="card"]');
-      addButton = parent.locator('button').first();
-    }
+    // Real trigger: the "+" header button (class mp-add-btn, aria-label "Add to watchlist").
+    const addButton = page.locator('button.mp-add-btn, [aria-label="Add to watchlist"]').first();
+    await expect(addButton).toBeVisible({ timeout: 20_000 });
 
     expect(addButton).toBeDefined();
     await addButton.click();
 
     // Modal should now be open — look for the modal dialog
-    const modal = page.locator('[role="dialog"]');
+    const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
     await expect(modal).toBeVisible({ timeout: 3000 });
 
     // Verify modal title
@@ -77,24 +70,17 @@ test.describe('AddToPulseModal extraction smoke test', () => {
   test('Symbol search typeahead works', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Open modal
-    let addButton = page.locator('button:has-text("Add to watchlist")');
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('button:has-text("+")').first();
-    }
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('[aria-label*="Add"]').first();
-    }
-    if (!(await addButton.isVisible())) {
-      const watchlistCard = page.locator('text=Watchlist').first();
-      const parent = watchlistCard.locator('xpath=ancestor::div[@class*="card"]');
-      addButton = parent.locator('button').first();
-    }
+    // Real trigger: the "+" header button (class mp-add-btn, aria-label "Add to watchlist").
+    const addButton = page.locator('button.mp-add-btn, [aria-label="Add to watchlist"]').first();
+    await expect(addButton).toBeVisible({ timeout: 20_000 });
 
     await addButton.click();
-    const modal = page.locator('[role="dialog"]');
+    const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
     await expect(modal).toBeVisible();
 
     // Type into the symbol input
@@ -117,24 +103,17 @@ test.describe('AddToPulseModal extraction smoke test', () => {
   test('Watchlist selector dropdown is functional', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Open modal
-    let addButton = page.locator('button:has-text("Add to watchlist")');
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('button:has-text("+")').first();
-    }
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('[aria-label*="Add"]').first();
-    }
-    if (!(await addButton.isVisible())) {
-      const watchlistCard = page.locator('text=Watchlist').first();
-      const parent = watchlistCard.locator('xpath=ancestor::div[@class*="card"]');
-      addButton = parent.locator('button').first();
-    }
+    // Real trigger: the "+" header button (class mp-add-btn, aria-label "Add to watchlist").
+    const addButton = page.locator('button.mp-add-btn, [aria-label="Add to watchlist"]').first();
+    await expect(addButton).toBeVisible({ timeout: 20_000 });
 
     await addButton.click();
-    const modal = page.locator('[role="dialog"]');
+    const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
     await expect(modal).toBeVisible();
 
     // Find the watchlist selector
@@ -152,24 +131,17 @@ test.describe('AddToPulseModal extraction smoke test', () => {
   test('Modal closes on Escape key', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Open modal
-    let addButton = page.locator('button:has-text("Add to watchlist")');
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('button:has-text("+")').first();
-    }
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('[aria-label*="Add"]').first();
-    }
-    if (!(await addButton.isVisible())) {
-      const watchlistCard = page.locator('text=Watchlist').first();
-      const parent = watchlistCard.locator('xpath=ancestor::div[@class*="card"]');
-      addButton = parent.locator('button').first();
-    }
+    // Real trigger: the "+" header button (class mp-add-btn, aria-label "Add to watchlist").
+    const addButton = page.locator('button.mp-add-btn, [aria-label="Add to watchlist"]').first();
+    await expect(addButton).toBeVisible({ timeout: 20_000 });
 
     await addButton.click();
-    const modal = page.locator('[role="dialog"]');
+    const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
     await expect(modal).toBeVisible({ timeout: 3000 });
 
     // Press Escape. The symbol input auto-focuses on open, which opens
@@ -190,24 +162,17 @@ test.describe('AddToPulseModal extraction smoke test', () => {
   test('Modal closes on close button click', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Open modal
-    let addButton = page.locator('button:has-text("Add to watchlist")');
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('button:has-text("+")').first();
-    }
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('[aria-label*="Add"]').first();
-    }
-    if (!(await addButton.isVisible())) {
-      const watchlistCard = page.locator('text=Watchlist').first();
-      const parent = watchlistCard.locator('xpath=ancestor::div[@class*="card"]');
-      addButton = parent.locator('button').first();
-    }
+    // Real trigger: the "+" header button (class mp-add-btn, aria-label "Add to watchlist").
+    const addButton = page.locator('button.mp-add-btn, [aria-label="Add to watchlist"]').first();
+    await expect(addButton).toBeVisible({ timeout: 20_000 });
 
     await addButton.click();
-    const modal = page.locator('[role="dialog"]');
+    const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
     await expect(modal).toBeVisible({ timeout: 3000 });
 
     // Click the close button (× in the header)
@@ -222,36 +187,24 @@ test.describe('AddToPulseModal extraction smoke test', () => {
   test('Modal closes on overlay click (outside modal)', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Open modal
-    let addButton = page.locator('button:has-text("Add to watchlist")');
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('button:has-text("+")').first();
-    }
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('[aria-label*="Add"]').first();
-    }
-    if (!(await addButton.isVisible())) {
-      const watchlistCard = page.locator('text=Watchlist').first();
-      const parent = watchlistCard.locator('xpath=ancestor::div[@class*="card"]');
-      addButton = parent.locator('button').first();
-    }
+    // Real trigger: the "+" header button (class mp-add-btn, aria-label "Add to watchlist").
+    const addButton = page.locator('button.mp-add-btn, [aria-label="Add to watchlist"]').first();
+    await expect(addButton).toBeVisible({ timeout: 20_000 });
 
     await addButton.click();
-    const modal = page.locator('[role="dialog"]');
+    const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
     await expect(modal).toBeVisible({ timeout: 3000 });
 
-    // Get modal bounds and click outside (on the overlay)
+    // The dialog element IS the ModalShell backdrop; the content (.search-modal)
+    // sits inside it. Click the backdrop's top-left corner, outside the content.
     const modalBox = await modal.locator('.search-modal').boundingBox();
-    const overlay = modal.locator('.search-overlay');
-
-    // Click on the overlay (outside the modal content)
-    if (modalBox) {
-      await overlay.click({
-        position: { x: 10, y: 10 }, // Click far left-top to ensure outside modal
-      });
-    }
+    expect(modalBox).not.toBeNull();
+    await modal.click({ position: { x: 5, y: 5 } });
 
     await page.waitForTimeout(300);
 
@@ -262,7 +215,9 @@ test.describe('AddToPulseModal extraction smoke test', () => {
   test('No console errors during modal lifecycle', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse');
-    await page.waitForLoadState('networkidle');
+    // networkidle never fires (SSE/polling keep the network busy) — wait for the grid itself
+    await page.waitForLoadState('domcontentloaded');
+    await page.locator('.ag-root').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -271,21 +226,12 @@ test.describe('AddToPulseModal extraction smoke test', () => {
     });
 
     // Open modal
-    let addButton = page.locator('button:has-text("Add to watchlist")');
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('button:has-text("+")').first();
-    }
-    if (!(await addButton.isVisible())) {
-      addButton = page.locator('[aria-label*="Add"]').first();
-    }
-    if (!(await addButton.isVisible())) {
-      const watchlistCard = page.locator('text=Watchlist').first();
-      const parent = watchlistCard.locator('xpath=ancestor::div[@class*="card"]');
-      addButton = parent.locator('button').first();
-    }
+    // Real trigger: the "+" header button (class mp-add-btn, aria-label "Add to watchlist").
+    const addButton = page.locator('button.mp-add-btn, [aria-label="Add to watchlist"]').first();
+    await expect(addButton).toBeVisible({ timeout: 20_000 });
 
     await addButton.click();
-    const modal = page.locator('[role="dialog"]');
+    const modal = page.locator('[role="dialog"][aria-label="Add to Pulse"]');
     await expect(modal).toBeVisible({ timeout: 3000 });
 
     // Interact with modal

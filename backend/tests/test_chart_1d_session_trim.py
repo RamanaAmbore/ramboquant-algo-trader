@@ -129,16 +129,14 @@ async def test_days_1_request_trims_two_day_sweep_to_one():
         return []
 
     import datetime as _dt
-
-    class _FixedDate(_dt.date):
-        @classmethod
-        def today(cls):
-            return _dt.date(2026, 10, 30)
+    from zoneinfo import ZoneInfo
+    _fixed_now = _dt.datetime(2026, 10, 30, 11, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 
     with patch(
         "backend.api.persistence.intraday_store.get_or_fetch_intraday",
         new=AsyncMock(side_effect=_fake_fetch),
-    ), patch("datetime.date", _FixedDate):
+    ), patch("backend.api.routes.options_helpers.timestamp_indian",
+             return_value=_fixed_now):
         hist_cache_put = lambda *a, **k: None
         self_heal_log_once = lambda *a, **k: None
 

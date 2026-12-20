@@ -34,7 +34,7 @@ Run `git log main..dev --oneline`. If nothing ahead, report "already up to date"
 - `backend/api/routes/` or `backend/api/algo/` → check `docs/specs/` relevance
 - `frontend/src/routes/` → check `docs/guides/USER_GUIDE.md`
 - `backend/brokers/` → check `docs/guides/ADMIN_GUIDE.md`
-- `backend/api/background.py` or core architecture → `docs/DESIGN_GUIDE.md`
+- `backend/api/background.py` or `backend/api/background_tasks/` or core architecture → `docs/DESIGN_GUIDE.md`
 
 ### 2. Update affected docs (background doc agents dispatched in parallel)
 Only update docs where the commit log shows a behaviour change visible to that doc's audience. Skip if changes are internal refactors with no operator-visible effect. Dispatch all `doc` subagents in one message (parallel). Wait for all to complete.
@@ -70,12 +70,18 @@ cd /Users/ramanambore/projects/ramboq && \
   venv/bin/coverage report --include="backend/api/*" --fail-under=45
 ```
 
+**Playwright affected + smoke** (gate on NEW failures only; desktop + mobile-portrait, mocked, local vite server):
+```
+cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:affected 2>&1
+```
+(Pre-existing failures — also red at the base commit — are recorded as `preexisting_failures` and do not block; strict specs matching order|pnl|nav|position|chase|margin block on any red. They are cleared by the nightly `/e2efix` queue, never by skipping.)
+
 **Frontend Vite unit tests**:
 ```
 cd /Users/ramanambore/projects/ramboq/frontend && npx vitest run 2>&1
 ```
 
-Use Monitor to collect all four results.
+Use Monitor to collect all five results.
 - Any D/E/F CC grade → **block prod deploy**. Report hotspots and point the operator at
   `/refact` as the fix path (batch complexity-gate pass → re-run `/dprod`). Do NOT
   auto-invoke `/refact` from inside this pipeline — a mid-deploy refactor is a
@@ -85,6 +91,7 @@ Use Monitor to collect all four results.
 - API coverage < 45% → **block prod deploy**. Report coverage %. Point the operator at
   `/tprep`. Stop.
 - Any Vite test failure → **block prod deploy**. Stop.
+- Any NEW Playwright failure (`new_failures` non-empty in `.claude/last_e2e_run.json`) → **block prod deploy**. Fix the spec or the app (never skip), then re-run `/dprod`. Stop. Pre-existing failures (also red at base) do NOT block; list them in the report.
 - All green → proceed.
 
 Step 3 (PDF) can run in parallel with these gate checks.

@@ -34,6 +34,11 @@
  * dev server and are best-effort in a sandbox with no server available.
  */
 
+import { futSymbol } from './fixtures/draftsMock.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
+import { mockTicketEnv, submitUntilSent } from './fixtures/ticketEnv.js';
+
+const NIFTY_SYM = futSymbol('NIFTY');
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
@@ -59,7 +64,9 @@ test.describe('SymbolPanel.svelte — exchange filter sourced from exchanges.jso
   test.beforeAll(() => { panelSrc = readFileSync(SYMBOL_PANEL_PATH, 'utf-8'); });
 
   test('imports the generated registry and no longer hardcodes the stale 5-exchange list', () => {
-    expect(panelSrc).toMatch(/import\s+exchangeRegistry\s+from\s+'\$lib\/generated\/exchanges\.json'/);
+    // Country-scope rework: the registry is read via countryMath.js
+    // (which imports exchanges.json), not imported in SymbolPanel directly.
+    expect(panelSrc).toMatch(/exchangesForCountry[\s\S]{0,80}\$lib\/data\/countryMath\.js/);
     // The old literal options block (All, NSE, BSE, NFO, MCX, NCO — no
     // BFO/CDS/BCD) must be gone.
     expect(panelSrc).not.toMatch(/\{\s*value:\s*'NSE',\s*label:\s*'NSE'\s*\}[\s\S]{0,40}\{\s*value:\s*'BSE'/);
@@ -70,7 +77,7 @@ test.describe('SymbolPanel.svelte — exchange filter sourced from exchanges.jso
     expect(idx, '.oes-exch-filter not found').toBeGreaterThan(-1);
     const block = panelSrc.slice(idx, idx + 600);
     expect(block).toMatch(/value:\s*'ALL'/);
-    expect(block).toMatch(/exchangeRegistry\.all_exchanges\.map/);
+    expect(block).toMatch(/_scopedExchanges\.map/);
   });
 
   test('live: exchange filter dropdown shows "All" plus all 8 registered exchanges', async ({ page }) => {
@@ -175,7 +182,11 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     expect(ticketSrc).toMatch(/const exchangeOptions = \$derived\.by\(/);
     // Submission payload still resolves exchange via the same fallback
     // chain this fix's own comment documents.
-    expect(ticketSrc).toMatch(/exchange:\s*_exchange \|\| _resolvedExchange \|\| exchange \|\| 'NFO'/);
+    // 2026-12: the chain is ONE derived `_effExchange` expression that
+    // yields '' when unresolved (no silent NFO default) and blocks submit.
+    expect(ticketSrc).toMatch(/const _effExchange = \$derived\(String\(_exchange \|\| _resolvedExchange \|\| exchange \|\| ''\)\.toUpperCase\(\)\)/);
+    expect(ticketSrc).toMatch(/exchange:\s*_effExchange,/);
+    expect(ticketSrc).not.toMatch(/exchange:\s*_exchange \|\| _resolvedExchange \|\| exchange \|\| 'NFO'/);
   });
 
   test('live: a real NIFTY order submits with the correct exchange+product in the POST body after the OrderKnobsRow cleanup', async ({ page }) => {
@@ -212,14 +223,16 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     });
 
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    const symInput = page.locator('.ssi-input').first();
-    await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('NIFTY');
-    const sugg = page.locator('.ssi-drop .ssi-row').filter({ hasText: 'NIFTY26DECFUT' }).first();
-    await expect(sugg).toBeVisible({ timeout: 10_000 });
-    await sugg.click({ force: true });
-    await page.waitForTimeout(800);
+    // Deterministic instrument master + depth/account env (the real master is slow on a shared dev box).
+    await mockChainInstruments(page);
+    await mockTicketEnv(page);
+    // Pre-resolve the real near-month NIFTY future through the URL (the /orders
+    // supported prefill) instead of the typeahead, which depends on the cold
+    // instrument master; the cleanup under test is the knobs row, not search.
+    await page.goto(`${BASE}/orders?symbol=${NIFTY_SYM}&exchange=NFO`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    const ticketTab = page.locator('[role="tab"]').filter({ hasText: /ticket/i }).first();
+    await page.locator('.bucket-card-entry').first().waitFor({ state: 'visible', timeout: 45_000 });
+    if (await ticketTab.isVisible({ timeout: 1_500 }).catch(() => false)) await ticketTab.click();
 
     // Proves OrderKnobsRow still renders and functions correctly with
     // the dead exchange props removed — this is the real consumer of
@@ -235,25 +248,26 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     await typeTrigger.click();
     const marketOpt = page.locator('.rbq-select-option-label').filter({ hasText: /^MARKET$/ }).first();
     await marketOpt.click();
-    await page.waitForTimeout(300);
+    await expect(typeTrigger).toContainText('MARKET', { timeout: 5_000 });
 
     const buyPill = page.locator('button.ot-side-buy').first();
     if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
       await buyPill.click();
-      await page.waitForTimeout(200);
     }
 
+    // The submit control must be live once the ticket is complete. A disabled
+    // submit is a real failure of the ticket under test, never a silent skip.
     const submitBtn = page.locator('.oes-common-submit, .ot-submit').first();
     await expect(submitBtn).toBeVisible({ timeout: 8_000 });
-    if (!(await submitBtn.isEnabled())) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
-    await submitBtn.click();
-    await page.waitForTimeout(1500);
+    await expect(submitBtn, 'submit enabled once the MARKET NIFTY ticket is complete').toBeEnabled({ timeout: 10_000 });
+    // Submit runs an async preflight, may hit the cold lot-size guard, and may
+    // open the LIVE-confirm overlay (Exchange closed → paper) — submitUntilSent
+    // drives all three to the ticket POST.
+    await submitUntilSent(page, submitBtn);
+    await expect.poll(() => capturedBody, { timeout: 15_000 }).not.toBeNull();
 
     expect(capturedBody, 'order POST was never intercepted — submit did not fire').not.toBeNull();
-    expect(capturedBody.tradingsymbol).toBe('NIFTY26DECFUT');
+    expect(capturedBody.tradingsymbol).toBe(NIFTY_SYM);
     expect(capturedBody.exchange).toBe('NFO');
     expect(capturedBody.product).toBe('NRML');
     expect(consoleErrors).toEqual([]);

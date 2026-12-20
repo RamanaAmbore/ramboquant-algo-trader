@@ -27,6 +27,38 @@ export function todayIST() {
 }
 
 /**
+ * IST calendar date (YYYY-MM-DD) of an instant.
+ * @param {Date|number} d
+ * @returns {string}
+ */
+export function ymdIST(d) {
+  return _IST_YMD_FMT.format(d instanceof Date ? d : new Date(d));
+}
+
+/**
+ * Parse a broker/log timestamp into a Date, or `null` when unparseable.
+ * One SSOT for the repo's mixed formats: a `Date` passes through; an
+ * ISO-ish string carrying `Z` / `±hh:mm` is parsed as-is; a NAIVE string
+ * (`YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`, Safari-hostile when
+ * space-separated) is read in `naiveAs` — IST by default (broker/log
+ * stamps), or UTC for DB `created_at`. Never uses the browser's zone.
+ *
+ * @param {string|Date|null|undefined} input
+ * @param {{ naiveAs?: 'ist'|'utc' }} [opts]
+ * @returns {Date|null}
+ */
+export function parseBrokerTs(input, { naiveAs = 'ist' } = {}) {
+  if (input instanceof Date) return isNaN(input.getTime()) ? null : input;
+  if (typeof input !== 'string') return null;
+  const s = input.trim();
+  if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return null;
+  const hasZone = /(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(s);
+  const iso = s.replace(' ', 'T');
+  const d = new Date(hasZone ? iso : `${iso}${naiveAs === 'utc' ? 'Z' : '+05:30'}`);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/**
  * Epoch-ms of today's session boundary — 00:00 IST (Asia/Kolkata has no DST,
  * so this is a fixed UTC+05:30 offset). Reuses `todayIST()` as the SSOT for
  * "what date is it right now in IST".

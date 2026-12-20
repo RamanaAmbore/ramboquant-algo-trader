@@ -218,9 +218,12 @@ test.describe('Chase countdown display', () => {
     await page.goto('/pulse');
     await page.waitForLoadState('domcontentloaded');
 
-    const chip = page.locator('.chase-chip:visible').first();
-    await expect(chip).toBeVisible({ timeout: 15_000 });
-    await chip.click({ force: true });
+    // The standalone header `.chase-chip` was removed (2026-10-23 relocation):
+    // the chase drawer now opens via right-click / long-press on the page's
+    // own Order button (PageHeaderActions `.pha-order`, oncontextmenu handler).
+    const orderBtn = page.locator('.pha-order:visible').first();
+    await expect(orderBtn).toBeVisible({ timeout: 15_000 });
+    await orderBtn.click({ button: 'right' });
 
     const row = page.locator('.chd-drawer .cc-row', { hasText: 'RBQ-COUNTDOWN6' });
     await expect(row).toBeVisible({ timeout: 10_000 });

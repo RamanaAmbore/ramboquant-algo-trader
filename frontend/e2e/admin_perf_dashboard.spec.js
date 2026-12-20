@@ -17,6 +17,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -87,7 +89,26 @@ const FIXTURE_LATEST_EMPTY = { rows: [] };
 
 // ── Helper: mock all three perf endpoints ─────────────────────────────────
 
+/** Admin identity for /api/auth/whoami — the caps the admin role holds in rbac.js. */
+const ADMIN_WHOAMI = {
+  username: 'rambo', role: 'admin', display_name: 'Test Operator',
+  caps: ['view_aggregate', 'view_all_books', 'view_settings_readonly', 'view_audit',
+    'view_brokers', 'view_pulse', 'view_charts', 'view_market_summary', 'view_strategies',
+    'manage_brokers', 'test_broker_connection', 'run_simulator', 'export_reports',
+    'view_nav', 'trigger_nav_compute'],
+};
+
+/** Market-status, live-tick, and identity mocks every perf-page test shares. */
+async function mockSharedEnv(page) {
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+  await page.route('**/api/auth/whoami', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(ADMIN_WHOAMI),
+  }));
+}
+
 async function mockPerfEndpoints(page, { empty = false } = {}) {
+  await mockSharedEnv(page);
   await page.route('**/api/admin/perf/latest', (route) => {
     route.fulfill({
       status: 200,
@@ -117,19 +138,29 @@ async function mockPerfEndpoints(page, { empty = false } = {}) {
   });
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────
+/**
+ * Navigate to the perf page and settle on the latest-snapshot response. The
+ * page never goes network-idle (polling + SSE), so the settle point is the
+ * data response the page renders from, not `networkidle`.
+ */
+async function gotoPerf(page) {
+  const latest = page.waitForResponse((r) => r.url().includes('/api/admin/perf/latest'));
+  await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' });
+  await latest;
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────
 
 test.describe('/admin/perf — Perf Dashboard', () => {
 
   test.beforeEach(async ({ page }) => {
-    await page.goto(`${BASE}/signin`, { waitUntil: 'networkidle' });
     await loginAsAdmin(page);
   });
 
   // ── 1. Card grid + regression banner ────────────────────────────────────
   test('card grid renders FE + BE cards with correct page names', async ({ page }) => {
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     // FE cards present
     const feCards = page.locator('.perf-card-grid').first().locator('.perf-card');
@@ -147,7 +178,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   // ── 2. SSOT — regression count matches fixture ──────────────────────────
   test('regression list count matches fixture (SSOT)', async ({ page }) => {
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     const rows = page.locator('.perf-regression-row');
     await expect(rows).toHaveCount(FIXTURE_REGRESSIONS.regressions.length, { timeout: 6000 });
@@ -164,7 +195,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   // ── 3. Empty state ────────────────────────────────────────────────────────
   test('shows empty state when no snapshots exist', async ({ page }) => {
     await mockPerfEndpoints(page, { empty: true });
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     await expect(page.getByText('No perf snapshots yet')).toBeVisible({ timeout: 6000 });
     await expect(page.locator('.perf-card-grid')).toHaveCount(0);
@@ -173,7 +204,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   // ── 4. Charts render SVG paths ───────────────────────────────────────────
   test('SVG sparklines render path elements for cc_max and LCP', async ({ page }) => {
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     // Wait for history to load (the $effect fires after latest rows populate)
     await page.waitForFunction(
@@ -193,7 +224,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   // ── 5. Palette — correct CSS colors present ──────────────────────────────
   test('palette colors: --c-info / --c-action / --c-long / --c-short present', async ({ page }) => {
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     await page.waitForSelector('.perf-card', { timeout: 6000 });
 
@@ -208,7 +239,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   // ── 6. Regression badge on card ──────────────────────────────────────────
   test('card shows WATCH badge when regression detected for that page', async ({ page }) => {
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     // /dashboard has 72.2% regression → REGRESSED badge
     const regressedBadges = page.locator('.perf-card-badge--red');
@@ -222,7 +253,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   // ── 7. No regressions empty state ────────────────────────────────────────
   test('shows "No regressions detected" when regressions empty', async ({ page }) => {
     await mockPerfEndpoints(page, { empty: true });
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     // Empty state renders "No perf snapshots yet" — regression section not visible
     await expect(page.getByText('No regressions detected')).not.toBeVisible();
@@ -267,7 +298,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   test('reduced-motion: SVG paths render with prefers-reduced-motion', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     await page.waitForFunction(
       () => document.querySelectorAll('svg.perf-chart-svg').length > 0,
@@ -281,7 +312,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   test('mobile viewport: card grid stacks to single column', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
 
     await page.waitForSelector('.perf-card', { timeout: 6000 });
 
@@ -295,19 +326,29 @@ test.describe('/admin/perf — Perf Dashboard', () => {
   // ── 12. Navbar entry present ──────────────────────────────────────────────
   test('navbar config group trigger is active on /admin/perf (Perf entry wired)', async ({ page }) => {
     await mockPerfEndpoints(page);
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' });
 
-    // Navbar config group items render as <button role="menuitem"> (not <a>).
-    // Verify the Config group trigger is active (lit) because we are on /admin/perf,
-    // which confirms the route is registered in the config group.
-    const configTrigger = page.locator('nav button.algo-group-trigger').filter({ hasText: 'Config' });
-    await expect(configTrigger).toBeVisible({ timeout: 4000 });
-    // The trigger carries algo-nav-btn-active when currentPage is in config group.
-    await expect(configTrigger).toHaveClass(/algo-nav-btn-active/, { timeout: 4000 });
+    // Desktop: the inline Config disclosure trigger is lit while the operator
+    // is on a page inside that group. The inline nav is `hidden lg:flex`
+    // (Tailwind lg = 1024px); below that the same group lives in the
+    // hamburger drawer, so the drawer item for the current page carries
+    // algo-mobile-active instead.
+    const width = page.viewportSize()?.width ?? 1400;
+    if (width < 1024) {
+      await page.locator('.algo-hamburger').first().click();
+      const activeItem = page.locator('nav.algo-mobile-dropdown .algo-mobile-item.algo-mobile-active');
+      await expect(activeItem).toHaveText(/Metrics/, { timeout: 4000 });
+    } else {
+      const configTrigger = page.locator('nav button.algo-group-trigger').filter({ hasText: 'Config' });
+      await expect(configTrigger).toBeVisible({ timeout: 4000 });
+      // The trigger carries algo-nav-btn-active when currentPage is in config group.
+      await expect(configTrigger).toHaveClass(/algo-nav-btn-active/, { timeout: 4000 });
+    }
   });
 
   // ── 13. RefreshButton triggers re-fetch ──────────────────────────────────
   test('refresh button triggers re-fetch of latest and regressions', async ({ page }) => {
+    await mockSharedEnv(page);
     let latestCallCount = 0;
     await page.route('**/api/admin/perf/latest', (route) => {
       latestCallCount++;
@@ -329,18 +370,16 @@ test.describe('/admin/perf — Perf Dashboard', () => {
       });
     });
 
-    await page.goto(PAGE_URL, { waitUntil: 'networkidle' });
+    await gotoPerf(page);
     await page.waitForSelector('.perf-card', { timeout: 6000 });
 
     const countBefore = latestCallCount;
 
     // Click refresh button.
-    const refreshBtn = page.locator('button[aria-label*="Refresh"], button.refresh-btn, button[title*="Refresh"]');
-    if (await refreshBtn.count() > 0) {
-      await refreshBtn.first().click();
-      await page.waitForTimeout(500);
-      expect(latestCallCount).toBeGreaterThan(countBefore);
-    }
+    const refreshBtn = page.getByRole('button', { name: 'Refresh code metrics' });
+    await expect(refreshBtn).toBeVisible();
+    await refreshBtn.click();
+    await expect.poll(() => latestCallCount).toBeGreaterThan(countBefore);
   });
 
 });

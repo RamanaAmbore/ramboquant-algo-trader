@@ -24,6 +24,7 @@ from backend.brokers.adapters.dhan import DhanBroker
 from backend.brokers.adapters.groww import GrowwBroker
 from backend.brokers.adapters.kite import KiteBroker
 from backend.brokers.connections import Connections
+from backend.brokers.errors import BrokerRateLimitError
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -314,6 +315,10 @@ def _instruments_has_kite_shape(result: Any) -> bool:
     return "instrument_type" in first
 
 
+# Broker ids whose instruments() carries the full Kite schema.
+_KITE_INSTRUMENT_BROKER_IDS = frozenset({"zerodha_kite"})
+
+
 class PriceBroker(Broker):
     """
     Auto-failover wrapper for shared market-data fetches.
@@ -364,6 +369,7 @@ class PriceBroker(Broker):
 
     def _try(self, method_name: str, *args: Any,
              _result_ok: Optional[Callable[[Any], bool]] = None,
+             _only_broker_ids: "frozenset[str] | None" = None,
              **kwargs: Any) -> Any:
         """Walk every underlying broker in preference order; return the
         first non-exception result. If every broker fails, re-raise the
@@ -382,7 +388,14 @@ class PriceBroker(Broker):
         """
         last_exc: Exception | None = None
         last_empty: Any = None
-        for broker in self._brokers:
+        chain = self._brokers
+        if _only_broker_ids:
+            # Restrict to adapters that can actually answer (e.g. only Kite
+            # ships the full instruments schema). Never narrows to an empty
+            # chain: when none match, walk everything as before.
+            filtered = [b for b in chain if b.broker_id in _only_broker_ids]
+            chain = filtered or chain
+        for broker in chain:
             broker_key = f"{broker.broker_id}/{broker.account}"
             if _is_rate_limited(broker_key):
                 # Skip immediately — no network call, no log spam.
@@ -434,7 +447,8 @@ class PriceBroker(Broker):
                 return result
             except Exception as e:
                 last_exc = e
-                if "too many requests" in str(e).lower():
+                if (isinstance(e, BrokerRateLimitError)
+                        or "too many requests" in str(e).lower()):
                     _mark_rate_limited(broker_key)
                     logger.warning(
                         f"PriceBroker: {broker_key} rate-limited, "
@@ -491,8 +505,13 @@ class PriceBroker(Broker):
         # cache with 156K rows of Dhan-shape data, which silently breaks
         # every downstream `t == "FUT" and u == root` filter — including
         # MCX / CDS virtual-root resolution.
+        #
+        # Also restricted to Kite adapters up front: Dhan/Groww can never
+        # return the Kite schema, and calling Dhan's instruments() downloads
+        # its whole scrip-master CSV just to be discarded by the guard.
         return self._try("instruments", exchange,
-                         _result_ok=_instruments_has_kite_shape)
+                         _result_ok=_instruments_has_kite_shape,
+                         _only_broker_ids=_KITE_INSTRUMENT_BROKER_IDS)
 
     def holidays(self, exchange: str) -> set[str]:
         return self._try("holidays", exchange)

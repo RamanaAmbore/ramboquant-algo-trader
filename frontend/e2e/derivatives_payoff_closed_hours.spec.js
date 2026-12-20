@@ -58,8 +58,10 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = '';
 const DERIV_URL = `${BASE}/admin/derivatives`;
 
 const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
@@ -67,28 +69,11 @@ const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
 
 async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-      if (resp.status() !== 429 && resp.status() !== 502) {
-        throw new Error(`authOnce: login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) { test.skip(true, 'rate-limited'); return; }
-    _cachedToken = tok;
-  }
-  await page.context().addInitScript((token) => {
-    sessionStorage.setItem('ramboq_token', token);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+  // Deterministic: cached auth token + mocked one-leg book/strategy (no live login, which
+  // rate-limits with 429, and no dependency on the live book / a sim run on the shared dev backend).
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page);
 }
 
 async function checkMarketOpen(page) {
@@ -148,7 +133,7 @@ test.describe('Derivatives payoff — closed-hours regression', () => {
     expect(spinningButtonCount).toBe(0);
 
     // Verify OptionsPayoff SVG renders
-    const payoffSvg = page.locator('[class*="payoff"] svg').first();
+    const payoffSvg = page.locator('svg.payoff-svg').first();
     await expect(payoffSvg).toBeVisible({ timeout: 10_000 });
   });
 

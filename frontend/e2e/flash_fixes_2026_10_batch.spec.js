@@ -54,7 +54,10 @@
 import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 
 const ACCT = 'ZG0790';
 const SYM = 'FLASHTEST01'; // synthetic — doesn't collide with any real holding
@@ -78,13 +81,12 @@ const ROW = {
 async function mockPositions(page, state = { dayPnl: ROW.day_pnl }) {
   await page.route(POSITIONS_RE, async (route) => {
     if (route.request().method() !== 'GET') { await route.continue(); return; }
-    let body = { rows: [] };
-    try {
-      const real = await route.fetch();
-      body = { ...(await real.json()) };
-    } catch (_) { /* backend unreachable — minimal envelope below */ }
+    const body = { rows: [], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null };
     const dayPnl = Number(state.dayPnl);
-    body.rows = [{ ...ROW, day_pnl: dayPnl }];
+    // Day P&L is the baseline-diff of realised+unrealised (nav.js
+    // baseDayPnlForPosition), not the raw `day_pnl` field — drive all three so
+    // a simulated poll-cycle change really moves the displayed value.
+    body.rows = [{ ...ROW, day_pnl: dayPnl, pnl: dayPnl, unrealised: dayPnl }];
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
 }
@@ -139,21 +141,34 @@ async function writeUntilClassMatches(page, locator, sym, startLtp, classRe, max
   let val = startLtp;
   while (Date.now() - start < maxMs) {
     await writeLtp(page, sym, val);
-    // Check while the flash is still active (classes clear ~300ms after
-    // a registered tick — see MarketPulse.svelte's _ltpFlashTimers), but
-    // wait a little first so the debounced refreshCells (~50ms window)
-    // has run.
-    await page.waitForTimeout(150);
-    const matched = await locator.evaluate(
-      (el, re) => new RegExp(re).test(el.className),
-      classRe.source,
-    ).catch(() => false);
+    // Poll for the flash while it is active (classes clear ~300ms after a
+    // registered tick — see MarketPulse.svelte's _ltpFlashTimers). Polling
+    // at 25 ms catches the window without a fixed sleep.
+    const matched = await expect.poll(
+      () => locator.evaluate((el, re) => new RegExp(re).test(el.className), classRe.source)
+        .catch(() => false),
+      { timeout: 400, intervals: [25] },
+    ).toBe(true).then(() => true, () => false);
     if (matched) return true;
-    // Space out the next attempt past the bus's 250ms per-sym throttle.
-    await page.waitForTimeout(150);
     val = val * 1.05;
   }
   return false;
+}
+
+/**
+ * Step past the tickBus per-symbol throttle (250 ms) before the next write.
+ * The throttle is measured on the page clock, so the wait runs in-page.
+ */
+function passBusThrottle(page) {
+  return page.evaluate(() => new Promise((r) => setTimeout(r, 260)));
+}
+
+/** Common env: fixture book (one row, = ROW), market open, live SSE aborted. */
+async function mockEnv(page, state) {
+  await loginAsAdmin(page);
+  await mockPulseEnv(page, { rows: [{ ...ROW, day_pnl: state.dayPnl }] });
+  await blockLiveTicks(page);
+  await mockPositions(page, state);
 }
 
 test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () => {
@@ -170,8 +185,8 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
   test.setTimeout(120_000);
 
   test('item 9 (superseded): a small tick that used to be sub-threshold now flashes too, just like a large tick', async ({ page }) => {
-    await loginAsAdmin(page);
-    await mockPositions(page);
+    const state = { dayPnl: ROW.day_pnl };
+    await mockEnv(page, state);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // ag-Grid renders pinned-left columns (pos_state/tradingsymbol) and
@@ -189,7 +204,7 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
     expect(warmedUp, 'MarketPulse tickBus subscription never came up — real backend round-trip too slow in this environment').toBe(true);
     // Let the flash fully clear (300ms clear timer) before the real check.
     await expect(ltpCell).not.toHaveClass(/tf-up/, { timeout: 2_000 });
-    await page.waitForTimeout(300);
+    await passBusThrottle(page);
 
     // Read back the real baseline MarketPulse just locked in (the warm-up
     // flash's own value) so the percentage math below is exact regardless
@@ -206,7 +221,7 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
     // A much larger move also flashes, same as before — confirms removing
     // the gate didn't break the large-move case.
     await expect(ltpCell).not.toHaveClass(/tf-up/, { timeout: 2_000 });
-    await page.waitForTimeout(300); // past the bus's 250ms per-sym throttle
+    await passBusThrottle(page);
     const baseline2 = await readLtp(page, SYM);
     await writeLtp(page, SYM, baseline2 * 1.05);
     await expect(ltpCell).toHaveClass(/tf-up/, { timeout: 2_000 });
@@ -216,9 +231,8 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
     // PULSE_SPEC.md §16 was reversed on 2026-10-19 (operator: "ltp and
     // chg% should flash everywhere") — Chg% now flashes, but strictly off
     // its OWN poll-diff value, never off the LTP tick-bus alone.
-    await loginAsAdmin(page);
     const state = { dayPnl: ROW.day_pnl };
-    await mockPositions(page, state);
+    await mockEnv(page, state);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     const row = page.locator(`[row-id="${SYM}::${ACCT}__pos"]`)
@@ -236,9 +250,15 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
     const pnlCell    = row.locator('[col-id="pnl"]');
     const ltpFlashed = await writeUntilClassMatches(page, ltpCell, SYM, ROW.last_price, /tf-up/, 60_000);
     expect(ltpFlashed, 'MarketPulse tickBus subscription never came up — real backend round-trip too slow in this environment').toBe(true);
-    await expect(chgCell).not.toHaveClass(/tf-up|tf-down/);
-    await expect(dayPnlCell).not.toHaveClass(/tf-up|tf-down/);
-    await expect(pnlCell).not.toHaveClass(/tf-up|tf-down/);
+    // ag-Grid column-virtualises cells outside a narrow (mobile) viewport, so a
+    // poll-only column may not be in the DOM at all — nothing can flash then.
+    // Every poll-only cell that is rendered at this viewport must stay unflashed.
+    // ag-Grid virtualises columns, so a cell absent from the DOM cannot flash.
+    for (const cell of [chgCell, dayPnlCell, pnlCell]) {
+      const rendered = await cell.count();
+      expect(rendered, 'a rendered poll-only cell is checked, never skipped').toBeLessThanOrEqual(1);
+      if (rendered) await expect(cell).not.toHaveClass(/tf-up|tf-down/);
+    }
     await expect(ltpCell).not.toHaveClass(/tf-up/, { timeout: 2_000 }); // let the LTP flash clear
 
     // Positive check: change the POLLED day_pnl (which day_pnl_pct is
@@ -247,19 +267,22 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
     // the same mechanism a real 5s poll cycle uses.
     state.dayPnl = ROW.day_pnl * 3; // 50 -> 150: a real, large value change
     await page.locator('.page-header .rf-btn').first().click();
-    await expect(chgCell).toHaveClass(/tf-up/, { timeout: 20_000 });
+    // The flash lasts ~300 ms, shorter than expect()'s own polling gaps
+    // (100/250/500 ms), so observe on animation frames inside the page.
+    await page.waitForFunction(
+      ([rid]) => [...document.querySelectorAll(`[row-id="${rid}"] [col-id="day_pnl_pct"]`)]
+        .some((c) => /\btf-up\b/.test(c.className)),
+      [`${SYM}::${ACCT}__pos`],
+      { timeout: 20_000, polling: 'raf' },
+    );
   });
 });
 
 test.describe('Part B — Derivatives Legs flash architecture (source-scan regression guards)', () => {
-  const pagePath = path.join(
-    process.cwd(),
-    'src/routes/(algo)/admin/derivatives/+page.svelte',
-  );
-  const legRowPath = path.join(
-    process.cwd(),
-    'src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte',
-  );
+  // Resolved from this spec's own location, not the working directory.
+  const srcRoot = fileURLToPath(new URL('../src/', import.meta.url));
+  const pagePath = path.join(srcRoot, 'routes/(algo)/admin/derivatives/+page.svelte');
+  const legRowPath = path.join(srcRoot, 'routes/(algo)/admin/derivatives/CandidateLegRow.svelte');
   const pageSrc = fs.readFileSync(pagePath, 'utf-8');
   const legRowSrc = fs.readFileSync(legRowPath, 'utf-8');
   // Naive line-comment stripper for "must NOT contain" assertions below —

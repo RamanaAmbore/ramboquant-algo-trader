@@ -131,6 +131,27 @@ async function placeViaSearch(page, { urlExchange = '', searchTerm }) {
     });
   });
   await mockPaperMode(page);
+  // One routable account so Submit is enabled and the ticket POST fires.
+  await page.route('**/api/accounts**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ accounts: [{ account_id: 'MOCK01', display: 'MOCK01', country: 'IN' }],
+      default_account: 'MOCK01', default_symbol: 'RELIANCE' }),
+  }));
+  // Submit runs a preflight first; unmocked it fell through to the proxied backend and the POST never fired.
+  await page.route('**/api/orders/preflight', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, blocked: [] }),
+  }));
+  // Deterministic instrument master: the search/exchange resolution reads
+  // /api/instruments, which is empty/unavailable in a bare local run.
+  const _exp = new Date(Date.now() + 25 * 86_400_000).toISOString().slice(0, 10);
+  const _items = [
+    { s: 'NIFTY26OCTFUT', e: 'NFO', t: 'FUT', ls: 75, ts: 0.05, u: 'NIFTY', x: _exp, k: 0 },
+    { s: 'CRUDEOIL26NOVFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: _exp, k: 0 },
+  ];
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: new Date().toISOString().slice(0, 10), count: _items.length, items: _items }),
+  }));
   await loginAsAdmin(page);
 
   const url = urlExchange ? `${BASE}/orders?exchange=${urlExchange}` : `${BASE}/orders`;
@@ -142,29 +163,25 @@ async function placeViaSearch(page, { urlExchange = '', searchTerm }) {
   const sugg = page.locator('.ssi-drop .ssi-row').first();
   await expect(sugg).toBeVisible({ timeout: 10_000 });
   await sugg.click({ force: true });
-  await page.waitForTimeout(800);
+  await expect(page.locator('.ssi-drop .ssi-row')).toHaveCount(0);
 
   // MARKET type avoids the "limit price required" validation gate.
   const typeTrigger = page.locator('[aria-label="Order type"]').first();
   await typeTrigger.click();
   const marketOpt = page.locator('.rbq-select-option-label').filter({ hasText: /^MARKET$/ }).first();
   await marketOpt.click();
-  await page.waitForTimeout(300);
+  await expect(typeTrigger).toContainText('MARKET');
 
   const buyPill = page.locator('button.ot-side-buy').first();
   if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
     await buyPill.click();
-    await page.waitForTimeout(200);
   }
 
   const submitBtn = page.locator('.oes-common-submit, .ot-submit').first();
   await expect(submitBtn).toBeVisible({ timeout: 8_000 });
-  if (!(await submitBtn.isEnabled())) {
-    test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-    return null;
-  }
+  await expect(submitBtn, 'ticket form complete (instruments + mode are mocked)').toBeEnabled({ timeout: 8_000 });
   await submitBtn.click();
-  await page.waitForTimeout(1500);
+  await expect.poll(() => capturedBody, { timeout: 10_000 }).not.toBeNull();
   return capturedBody;
 }
 
@@ -177,19 +194,17 @@ test.describe('Order Ticket — submit payload exchange field', () => {
     // Old buggy line (bare prop, no fallback) must be gone from this block.
     expect(block).not.toMatch(/\n\s*exchange,\s*\n/);
     // New line matches the established pattern used elsewhere in the file.
-    expect(block).toMatch(/exchange:\s*_exchange\s*\|\|\s*_resolvedExchange\s*\|\|\s*exchange\s*\|\|\s*'NFO'/);
+    expect(block).toMatch(/exchange:\s*_effExchange\b/);
   });
 
   test('live: default NFO future symbol (NIFTY) submits with exchange=NFO', async ({ page }) => {
     const body = await placeViaSearch(page, { searchTerm: 'NIFTY26OCTFUT' });
-    if (!body) return;
     expect(body.tradingsymbol).toBe('NIFTY26OCTFUT');
     expect(body.exchange).toBe('NFO');
   });
 
   test('live: default MCX future symbol (CRUDEOIL) submits with exchange=MCX', async ({ page }) => {
     const body = await placeViaSearch(page, { searchTerm: 'CRUDEOIL26NOVFUT' });
-    if (!body) return;
     expect(body.tradingsymbol).toBe('CRUDEOIL26NOVFUT');
     expect(body.exchange).toBe('MCX');
   });
@@ -199,7 +214,6 @@ test.describe('Order Ticket — submit payload exchange field', () => {
     // body carried exchange:"NSE" (the stale bookmarked query param);
     // post-fix it carries the instruments-cache-resolved "MCX".
     const body = await placeViaSearch(page, { urlExchange: 'NSE', searchTerm: 'CRUDEOIL26NOVFUT' });
-    if (!body) return;
     expect(body.tradingsymbol).toBe('CRUDEOIL26NOVFUT');
     expect(body.exchange, 'stale ?exchange=NSE leaked into the real order payload').toBe('MCX');
   });
@@ -207,7 +221,6 @@ test.describe('Order Ticket — submit payload exchange field', () => {
   test('live: REGRESSION — stale ?exchange=MCX URL param does not override a freshly-picked NFO contract', async ({ page }) => {
     // Mirror direction of the above — same class of bug, opposite segments.
     const body = await placeViaSearch(page, { urlExchange: 'MCX', searchTerm: 'NIFTY26OCTFUT' });
-    if (!body) return;
     expect(body.tradingsymbol).toBe('NIFTY26OCTFUT');
     expect(body.exchange, 'stale ?exchange=MCX leaked into the real order payload').toBe('NFO');
   });

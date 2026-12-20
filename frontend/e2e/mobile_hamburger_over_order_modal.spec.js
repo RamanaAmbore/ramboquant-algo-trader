@@ -43,49 +43,49 @@
  * the drawer is actually interactable (not intercepted by the modal) by
  * clicking a nav item and confirming real navigation happens.
  *
- * Run:
- *   cd frontend && PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
- *   npx playwright test e2e/mobile_hamburger_over_order_modal.spec.js \
- *   --project=chromium-desktop --workers=1
+ * Every /api call is mocked (ticket envelope, whoami as admin, market status
+ * pinned open, live ticks blocked), so the spec does not depend on the dev
+ * backend's execution mode, broker state or the clock.
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || process.env.BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
+/** Admin identity for /api/auth/whoami (the caps the admin role holds in rbac.js). */
+const ADMIN_WHOAMI = {
+  username: 'rambo', role: 'admin', display_name: 'Test Operator',
+  caps: ['view_aggregate', 'view_all_books', 'view_settings_readonly', 'view_audit',
+    'view_brokers', 'view_pulse', 'view_charts', 'view_market_summary', 'view_strategies',
+    'manage_brokers', 'test_broker_connection', 'run_simulator', 'export_reports',
+    'view_nav', 'trigger_nav_compute'],
+};
 
-let _cachedToken = null;
-async function login(page) {
-  if (!_cachedToken && process.env.PLAYWRIGHT_TOKEN) _cachedToken = process.env.PLAYWRIGHT_TOKEN;
-  if (!_cachedToken) {
-    for (const u of ['rambo', 'ambore', 'admin']) {
-      const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+/** Mock every API the dashboard + order modal touch; nothing reaches the dev backend. */
+async function mockShell(page) {
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.route('**/api/auth/whoami', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ADMIN_WHOAMI) }));
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+  await mockTicketEnv(page);
 }
 
 test.describe('mobile hamburger drawer over order modal (390x844)', () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test.setTimeout(60_000);
 
-  test(`hamburger drawer renders ON TOP of an open order modal [${BASE}]`, async ({ page }) => {
-    await login(page);
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2000);
+  test('hamburger drawer renders ON TOP of an open order modal', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockShell(page);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     const orderBtn = page.locator('button.pha-order').first();
     await expect(orderBtn, '.pha-order button must be present on mobile /dashboard').toBeVisible({ timeout: 10_000 });
-    await orderBtn.click({ force: true });
-    await page.waitForTimeout(1200);
+    await orderBtn.click();
 
     const overlay = page.locator('.canonical-modal-overlay').first();
     await expect(overlay, 'order modal overlay should be open').toBeVisible({ timeout: 10_000 });

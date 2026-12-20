@@ -106,18 +106,28 @@ export function isEmptyValue(v) {
  * different (non-degraded) reason a response must never be persisted.
  *
  * @param {any} raw
- * @param {((raw: any) => { staleAccounts?: string[], asOf?: string|null, nonLiveMode?: string|null }) | undefined} metaFn
- * @returns {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null }}
+ * @param {((raw: any) => { staleAccounts?: string[], asOf?: string|null, nonLiveMode?: string|null, source?: string|null }) | undefined} metaFn
+ * @returns {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null, source?: string|null }}
  */
 export function extractStaleMeta(raw, metaFn) {
   const m = typeof metaFn === 'function' ? (metaFn(raw) || {}) : null;
   const staleAccounts = Array.isArray(m?.staleAccounts) ? m.staleAccounts : [];
   const asOf = m?.asOf ?? null;
   const nonLiveMode = m?.nonLiveMode ?? null;
+  const source = m?.source ?? null;
   // hydratedStale is always false here — a response that actually arrived
   // replaces whatever Tier-2 snapshot the store cold-started from.
-  return { degraded: staleAccounts.length > 0, staleAccounts, asOf, fetchFailed: false, hydratedStale: false, nonLiveMode };
+  // R1 (2026-12-16): a response the backend tagged `snapshot-fallback` (the
+  // broker call failed, the snapshot was served instead) or `stale-live` (a
+  // stale cached frame) is a masked failure — degraded exactly like a
+  // `stale_accounts` substitution: amber in the UI, never written to Tier 2.
+  // A plain `snapshot` (the normal closed-hours read) is NOT degraded.
+  const degraded = staleAccounts.length > 0 || (typeof source === 'string' && DEGRADED_SOURCES.has(source));
+  return { degraded, staleAccounts, asOf, fetchFailed: false, hydratedStale: false, nonLiveMode, source };
 }
+
+/** Backend `source` tags that mean "not confirmed-fresh data" (see `PositionsResponse.source`). */
+export const DEGRADED_SOURCES = new Set(['snapshot-fallback', 'stale-live']);
 
 /**
  * Tier-2 (localStorage) cache-write guard — hoisted to module scope as a

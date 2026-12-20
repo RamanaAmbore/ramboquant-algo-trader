@@ -159,13 +159,23 @@
        let page content show through the nearly-transparent card). */
     background-color: rgba(29,42,68,0.98);
     background-image: linear-gradient(var(--toast-tint, transparent), var(--toast-tint, transparent));
-    box-shadow: 0 6px 24px rgba(0,0,0,0.60);
+    box-shadow: 0 6px 24px var(--black-60);
     animation: rbq-toast-in 0.20s ease-out both;
   }
 
   .rbq-toast-dismissing {
     animation: rbq-toast-out 0.15s ease-in both;
   }
+
+  /* Cream (public) theme — light card, navy text. */
+  :global(.card-theme-cream) .rbq-toast {
+    background-color: var(--cream-card);
+    border-color: var(--cream-line);
+    box-shadow: 0 6px 24px var(--cream-shadow);
+  }
+  :global(.card-theme-cream) .rbq-toast-msg { color: var(--cream-text); }
+  :global(.card-theme-cream) .rbq-toast-action { color: var(--cream-blue); }
+  :global(.card-theme-cream) .rbq-toast-x { color: var(--cream-placeholder); }
 
   /* Icon column */
   .rbq-toast-icon {

@@ -240,7 +240,7 @@
     }
   }
   .ul-time {
-    color: #7dd3fc;
+    color: var(--c-sky);
     font-variant-numeric: tabular-nums;
     font-size: var(--fs-sm);
     letter-spacing: 0.02em;
@@ -270,10 +270,10 @@
   .ul-kind-fill            { color: var(--c-long); }
   .ul-kind-unfill          { color: var(--c-short); }
   .ul-kind-reject          { color: var(--c-short); }
-  .ul-kind-preflight_ok    { color: #94a3b8; }
+  .ul-kind-preflight_ok    { color: var(--algo-dim); }
   .ul-kind-preflight_block { color: var(--c-short); }
-  .ul-kind-cancel          { color: #94a3b8; }
-  .ul-kind-postback        { color: #c084fc; }
+  .ul-kind-cancel          { color: var(--algo-dim); }
+  .ul-kind-postback        { color: var(--algo-violet); }
   .ul-kind-error           { color: var(--c-short); }
 
   /* ── Agent-event kind chips — violet/fuchsia/pink so rule fires
@@ -282,17 +282,17 @@
   .ul-kind-agent_match            { color: #d946ef; }
   .ul-kind-agent_action_success   { color: #a855f7; }
   .ul-kind-agent_action_error     { color: #f472b6; }
-  .ul-kind-agent_skipped          { color: #94a3b8; }
+  .ul-kind-agent_skipped          { color: var(--algo-dim); }
   .ul-kind-agent_paused           { color: var(--algo-muted); }
 
   /* Fallback for any unknown kind */
-  .ul-kind:not([class*="ul-kind-"]) { color: #7dd3fc; }
+  .ul-kind:not([class*="ul-kind-"]) { color: var(--c-sky); }
 
   /* SIM chip — fabricated-data marker so a sim fire never gets
      mistaken for a real one. Same rose-red palette as the navbar
      SIMULATOR banner so the eye recognises it instantly. */
   .ul-sim {
-    color: #fda4af;
+    color: var(--algo-rose-text);
     background: rgba(251, 113, 133, 0.15);
     border: 1px solid rgba(251, 113, 133, 0.45);
     padding: 0 0.25rem;
@@ -315,7 +315,7 @@
   }
   .ul-card {
     background: rgba(15, 25, 45, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-left: 2px solid rgba(125, 211, 252, 0.45);
     border-radius: 3px;
     padding: 0.32rem 0.5rem;
@@ -338,9 +338,9 @@
     flex-shrink: 0;
   }
   .ul-card-sim {
-    color: #c084fc;
+    color: var(--algo-violet);
     background: rgba(192, 132, 252, 0.10);
-    border: 1px solid rgba(192, 132, 252, 0.55);
+    border: 1px solid var(--algo-violet-border);
     padding: 0 0.3rem;
     border-radius: 2px;
     font-size: var(--fs-2xs);
@@ -350,8 +350,8 @@
   }
   .ul-card-ref {
     color: var(--algo-slate);
-    background: rgba(126, 151, 184, 0.10);
-    border: 1px solid rgba(126, 151, 184, 0.25);
+    background: var(--slate-10);
+    border: 1px solid var(--slate-25);
     padding: 0 0.35rem;
     border-radius: 2px;
     font-size: var(--fs-xs);

@@ -24,7 +24,7 @@ from backend.shared.helpers.ssot_fetch import ssot_fetch
 
 logger = get_logger(__name__)
 
-_SPARKLINE_EXCHANGES = ("NSE", "NFO", "BSE", "BFO", "MCX", "CDS")
+from backend.shared.exchanges import SPARKLINE_EXCHANGES as _SPARKLINE_EXCHANGES
 
 _MemKey = tuple[str, str]   # (date_str, exchange)
 

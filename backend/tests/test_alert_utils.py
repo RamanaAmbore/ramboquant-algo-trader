@@ -336,6 +336,115 @@ class TestSendNtfyAlertGuard:
 
 
 # ---------------------------------------------------------------------------
+# send_ntfy_alert — alerts.urgent_repeat_count (2026-12 fix)
+#
+# A live incident showed a single genuine `critical`-tier breach (ntfy
+# priority "urgent") producing 3 back-to-back ntfy pushes from the
+# then-hardcoded `urgent_repeat_count=3`. This is now an operator-tunable
+# DB setting, read LIVE on every call (never cached at import/module-def
+# time), defaulting to 1. These tests patch the real `urllib.request.
+# urlopen` transport and call the real guarded `send_ntfy_alert` — never a
+# mock of `send_ntfy_alert` itself — same convention as
+# `TestSendNtfyAlertGuard` above.
+# ---------------------------------------------------------------------------
+
+class TestSendNtfyAlertUrgentRepeatCountSetting:
+    @pytest.fixture(autouse=True)
+    def _clean_urgent_repeat_count_setting(self):
+        """Isolate `alerts.urgent_repeat_count` in `settings._CACHE` so this
+        class's own mid-test mutations never leak into another test in the
+        same process (the module-level `_CACHE` dict is shared across the
+        whole pytest run)."""
+        from backend.shared.helpers import settings
+        key = "alerts.urgent_repeat_count"
+        had_key = key in settings._CACHE
+        prior = settings._CACHE.get(key)
+        settings._CACHE.pop(key, None)
+        yield
+        settings._CACHE.pop(key, None)
+        if had_key:
+            settings._CACHE[key] = prior
+
+    @pytest.mark.alert_transport
+    def test_default_is_one_when_setting_never_explicitly_set(self):
+        """No row ever seeded/written for this key ⇒ `get_int` falls through
+        to its in-code default of 1 — the new, reduced-volume default,
+        down from the old hardcoded 3."""
+        with patch("backend.shared.helpers.alert_utils.secrets", _FAKE_NTFY_SECRETS), \
+             patch("urllib.request.urlopen") as mock_urlopen:
+            from backend.shared.helpers.alert_utils import send_ntfy_alert
+            send_ntfy_alert("title", "body", priority="urgent")
+
+            assert mock_urlopen.call_count == 1, (
+                f"Expected exactly 1 push with the setting never explicitly "
+                f"set (new default), got {mock_urlopen.call_count}"
+            )
+
+    @pytest.mark.alert_transport
+    def test_live_setting_value_respected_not_cached_at_import(self):
+        """Changing the setting value BETWEEN two calls changes the very
+        next dispatch's repeat count — proves `send_ntfy_alert` re-reads
+        `alerts.urgent_repeat_count` on every call rather than capturing it
+        once (e.g. as a `def ...(urgent_repeat_count: int = 3)` default
+        evaluated at import time, or any other one-shot cache)."""
+        from backend.shared.helpers import settings
+        with patch("backend.shared.helpers.alert_utils.secrets", _FAKE_NTFY_SECRETS), \
+             patch("urllib.request.urlopen") as mock_urlopen:
+            from backend.shared.helpers.alert_utils import send_ntfy_alert
+
+            settings._CACHE["alerts.urgent_repeat_count"] = "2"
+            send_ntfy_alert("title", "body", priority="urgent")
+            assert mock_urlopen.call_count == 2, (
+                f"Expected 2 pushes for alerts.urgent_repeat_count=2, got "
+                f"{mock_urlopen.call_count}"
+            )
+
+            mock_urlopen.reset_mock()
+            settings._CACHE["alerts.urgent_repeat_count"] = "4"
+            send_ntfy_alert("title", "body", priority="urgent")
+            assert mock_urlopen.call_count == 4, (
+                f"Expected 4 pushes after changing the setting mid-test to "
+                f"4, got {mock_urlopen.call_count} — the value was not read "
+                f"live on this second call"
+            )
+
+    @pytest.mark.alert_transport
+    def test_non_urgent_priority_dispatch_count_never_affected(self):
+        """A non-urgent priority alert always sends exactly once, no matter
+        how high the setting is — this setting must only ever govern the
+        urgent-repeat behavior."""
+        from backend.shared.helpers import settings
+        with patch("backend.shared.helpers.alert_utils.secrets", _FAKE_NTFY_SECRETS), \
+             patch("urllib.request.urlopen") as mock_urlopen:
+            from backend.shared.helpers.alert_utils import send_ntfy_alert
+
+            settings._CACHE["alerts.urgent_repeat_count"] = "5"
+            send_ntfy_alert("title", "body", priority="high")
+            assert mock_urlopen.call_count == 1, (
+                f"A non-urgent priority alert must always send exactly "
+                f"once regardless of alerts.urgent_repeat_count, got "
+                f"{mock_urlopen.call_count}"
+            )
+
+    @pytest.mark.alert_transport
+    def test_explicit_caller_kwarg_still_overrides_the_setting(self):
+        """An explicit `urgent_repeat_count=` kwarg (if a future caller ever
+        passes one) still wins over the live setting — the setting is only
+        ever the fallback for an unset (`None`) kwarg."""
+        from backend.shared.helpers import settings
+        with patch("backend.shared.helpers.alert_utils.secrets", _FAKE_NTFY_SECRETS), \
+             patch("urllib.request.urlopen") as mock_urlopen:
+            from backend.shared.helpers.alert_utils import send_ntfy_alert
+
+            settings._CACHE["alerts.urgent_repeat_count"] = "5"
+            send_ntfy_alert("title", "body", priority="urgent", urgent_repeat_count=1)
+            assert mock_urlopen.call_count == 1, (
+                f"An explicit urgent_repeat_count kwarg must override the "
+                f"setting, got {mock_urlopen.call_count}"
+            )
+
+
+# ---------------------------------------------------------------------------
 # send_email (mail_utils.py) — the leaf email sender used by
 # _dispatch_email / _send_order_failure_messages / send_summary. Called
 # DIRECTLY by _fire_wing_unprotected_alert's sibling paths and every

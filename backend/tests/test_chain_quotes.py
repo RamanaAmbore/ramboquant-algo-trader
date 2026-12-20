@@ -17,13 +17,17 @@ from __future__ import annotations
 import pytest
 import asyncio
 from unittest.mock import patch, MagicMock, AsyncMock
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 from backend.api.routes.instruments import Instrument, InstrumentsResponse
 from backend.api.routes.options import (
     _chain_quotes_build_sym_map,
     _chain_quotes_batch_quote,
     _chain_quotes_bid_ask_from_q,
+    _chain_quotes_last_trade_is_fresh,
+    _chain_quotes_snapshot_fallback,
+    _chain_quotes_resolve_exchanges,
+    _CHAIN_QUOTES_LAST_PRICE_STALE_MIN,
     _chain_sym_cache_clear,
     _chain_quotes_closed_cache_clear,
     ChainQuoteRow,
@@ -33,6 +37,7 @@ from backend.api.routes.options import (
     _CHAIN_QUOTES_CLOSED_CACHE,
     _CHAIN_QUOTES_CLOSED_TTL,
 )
+from backend.shared.helpers.date_time_utils import timestamp_indian
 
 
 @pytest.fixture
@@ -717,8 +722,10 @@ class TestChainQuotesBidAskDepthAvailable:
         assert ask == 102.0
         assert depth_available is True
 
-    def test_missing_buy_side_returns_false(self):
-        """Empty buy depth → bid falls back to last_price → depth_available=False."""
+    def test_missing_buy_side_never_fabricates_from_last_price(self):
+        """Empty buy depth, real sell depth → bid stays None (NEVER fabricated
+        from last_price). A one-sided substitution would produce a nonsensical
+        spread — confirmed live-incident fix."""
         q = {
             "depth": {
                 "buy": [],
@@ -727,12 +734,13 @@ class TestChainQuotesBidAskDepthAvailable:
             "last_price": 101.0,
         }
         bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
-        assert bid == 101.0  # fell back to last_price
+        assert bid is None  # never fabricated — the real ask stands alone
         assert ask == 102.0
         assert depth_available is False
 
-    def test_missing_sell_side_returns_false(self):
-        """Empty sell depth → ask falls back to last_price → depth_available=False."""
+    def test_missing_sell_side_never_fabricates_from_last_price(self):
+        """Empty sell depth, real buy depth → ask stays None (NEVER fabricated
+        from last_price)."""
         q = {
             "depth": {
                 "buy": [{"price": 100.0, "quantity": 50}],
@@ -742,11 +750,47 @@ class TestChainQuotesBidAskDepthAvailable:
         }
         bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
         assert bid == 100.0
-        assert ask == 101.0  # fell back to last_price
+        assert ask is None  # never fabricated
         assert depth_available is False
 
-    def test_both_sides_missing_with_last_price_returns_false(self):
-        """Both depth sides empty, last_price present → fallback for both → depth_available=False."""
+    def test_both_sides_missing_with_fresh_last_trade_time_falls_back(self):
+        """Both depth sides empty, last_price present, last_trade_time fresh
+        (within the 15-min staleness threshold) → fallback for both sides →
+        depth_available=False."""
+        q = {
+            "depth": {
+                "buy": [],
+                "sell": [],
+            },
+            "last_price": 55.0,
+            "last_trade_time": timestamp_indian() - timedelta(minutes=1),
+        }
+        bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
+        assert bid == 55.0
+        assert ask == 55.0
+        assert depth_available is False
+
+    def test_both_sides_missing_with_stale_last_trade_time_returns_none(self):
+        """Both depth sides empty, last_price present, but last_trade_time is
+        stale (beyond the 15-min threshold) → NEVER fabricate a stale price;
+        both sides return None."""
+        q = {
+            "depth": {
+                "buy": [],
+                "sell": [],
+            },
+            "last_price": 55.0,
+            "last_trade_time": timestamp_indian() - timedelta(minutes=16),
+        }
+        bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
+        assert bid is None
+        assert ask is None
+        assert depth_available is False
+
+    def test_both_sides_missing_with_no_last_trade_time_returns_none(self):
+        """Both depth sides empty, last_price present, but last_trade_time is
+        ENTIRELY ABSENT → fail closed, never fabricate (missing timestamp is
+        treated as not-fresh, not as "trust it")."""
         q = {
             "depth": {
                 "buy": [],
@@ -755,8 +799,8 @@ class TestChainQuotesBidAskDepthAvailable:
             "last_price": 55.0,
         }
         bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
-        assert bid == 55.0
-        assert ask == 55.0
+        assert bid is None
+        assert ask is None
         assert depth_available is False
 
     def test_no_depth_key_no_last_price_returns_none_none_false(self):
@@ -767,19 +811,58 @@ class TestChainQuotesBidAskDepthAvailable:
         assert ask is None
         assert depth_available is False
 
-    def test_depth_with_zero_price_falls_back(self):
-        """Zero-priced depth entries are ignored by _best_depth_price; fallback fires."""
+    def test_depth_with_zero_price_falls_back_when_fresh(self):
+        """Zero-priced depth entries are ignored by _best_depth_price; both
+        sides are treated as empty, so the fresh-last_trade_time fallback
+        applies."""
         q = {
             "depth": {
                 "buy": [{"price": 0.0, "quantity": 10}],
                 "sell": [{"price": 0.0, "quantity": 10}],
             },
             "last_price": 80.0,
+            "last_trade_time": timestamp_indian() - timedelta(minutes=1),
         }
         bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
         # Both sides have zero-priced entries → _best_depth_price returns None → fallback
         assert bid == 80.0
         assert ask == 80.0
+        assert depth_available is False
+
+    def test_live_incident_stale_deep_itm_gold_never_substitutes(self):
+        """Regression for the confirmed live incident: a deep-ITM GOLD/GOLDM
+        strike with REAL two-sided depth populated on one side plus a stale
+        `last_price` must never surface the stale value. This reproduces the
+        `121000CE` shape: last_price=6466 from a ~11h-old last_trade_time,
+        against a real live book of 5799/6586 on at least one side present.
+        A one-sided-depth + stale-last_price combination must still refuse
+        to fabricate the missing side."""
+        q = {
+            "depth": {
+                "buy": [{"price": 5799.0, "quantity": 25}],
+                "sell": [],  # real ask side unavailable right now
+            },
+            "last_price": 6466.0,  # ~11h stale, 600-1000 pts off the real book
+            "last_trade_time": timestamp_indian() - timedelta(hours=11),
+        }
+        bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
+        assert bid == 5799.0  # the one real side is preserved
+        assert ask is None   # NEVER fabricated from the stale last_price
+        assert depth_available is False
+
+    def test_live_incident_both_sides_empty_and_stale_never_substitutes(self):
+        """Regression for the `123000CE` shape: both depth sides genuinely
+        empty, last_price=5614.5 from an ~11h-stale last_trade_time, real
+        live book was 4481/4758. Must return (None, None, False), never the
+        stale last_price."""
+        q = {
+            "depth": {"buy": [], "sell": []},
+            "last_price": 5614.5,
+            "last_trade_time": timestamp_indian() - timedelta(hours=11, minutes=15),
+        }
+        bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
+        assert bid is None
+        assert ask is None
         assert depth_available is False
 
 
@@ -855,7 +938,14 @@ class TestChainQuotesOffMarketGate:
     async def test_closed_market_stale_cache_no_broker_call(
         self, async_client, nifty_instruments_fixture
     ):
-        """When market is closed and cache entry is expired, broker is NOT called (safe-fail)."""
+        """When market is closed and the closed-cache entry is expired, broker
+        is NOT called (safe-fail). Confirmed live bug, now fixed: this used to
+        assert `rows == []` unconditionally — a blanket empty chain whenever the
+        in-process closed-cache missed, violating this codebase's "never show
+        blank when closed, freeze to the last real snapshot" invariant. With no
+        `daily_book` row for either strike (mocked DB returns empty), the route
+        now falls back to the per-strike skeleton with bid/ask left None (the
+        allowed "genuinely no snapshot exists" case) instead of an empty list."""
         import time
 
         client = async_client
@@ -874,6 +964,13 @@ class TestChainQuotesOffMarketGate:
             ChainQuotesResponse(underlying="NIFTY", expiry="2027-08-14", rows=[]),
         )
 
+        mock_result = MagicMock()
+        mock_result.all.return_value = []  # no daily_book rows for either strike
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+
         with (
             patch("backend.api.cache.peek") as mock_cache,
             patch(
@@ -884,6 +981,7 @@ class TestChainQuotesOffMarketGate:
                 "backend.api.routes.options._chain_quotes_batch_quote",
                 side_effect=mock_batch_quote,
             ),
+            patch("backend.api.database.async_session", return_value=mock_session),
         ):
             mock_cache.return_value = nifty_instruments_fixture
 
@@ -894,12 +992,104 @@ class TestChainQuotesOffMarketGate:
 
             assert response.status_code == 200
             # When cache is stale (TTL expired) and market is closed, the off-market
-            # gate returns empty rows without calling broker to avoid stale/hung data
+            # gate returns the daily_book snapshot fallback without calling broker.
             assert broker_call_count == 0, (
                 "Broker must NOT be called when stale cache + closed market (safe-fail)"
             )
             data = response.json()
-            assert data["rows"] == [], "Stale closed-market cache should return empty rows"
+            assert data["stale"] is True
+            # Not a blanket empty chain: both strikes are present (sym/ls/exchange
+            # populated from the instruments map); bid/ask are None only because
+            # the mocked DB genuinely has no snapshot for either symbol.
+            assert len(data["rows"]) == 2
+            for row in data["rows"]:
+                assert row["ce_bid"] is None and row["ce_ask"] is None
+                assert row["pe_bid"] is None and row["pe_ask"] is None
+                assert row["ce_sym"] and row["pe_sym"]
+            # Nothing resolved from daily_book — the message stays the
+            # original, honest "no data" text, never the "showing last
+            # known prices" wording (which would be a lie here).
+            assert data["message"] == "No chain data until next market open"
+
+    async def test_closed_market_cache_miss_serves_daily_book_snapshot(
+        self, async_client, nifty_instruments_fixture
+    ):
+        """Confirmed live bug fix: market closed + in-process closed-cache
+        genuinely empty (e.g. right after a restart) must serve the frozen
+        `daily_book.ltp` snapshot for strikes that have one — never a blanket
+        empty grid — while a strike with no row stays legitimately absent
+        (bid/ask None, not fabricated)."""
+        client = async_client
+        broker_call_count = 0
+
+        async def mock_batch_quote(sym_by_strike, und, exp):
+            nonlocal broker_call_count
+            broker_call_count += 1
+            return {}, {}
+
+        # Only the 24000 strike (both legs) has a real daily_book row; the
+        # 24500 strike has never been held by any account.
+        db_rows = [
+            ("NIFTY24AUG24000CE", 101.5),
+            ("NIFTY24AUG24000PE", 42.25),
+        ]
+        mock_rows = []
+        for sym, ltp in db_rows:
+            r = MagicMock()
+            r.__getitem__ = lambda self, i, _sym=sym, _ltp=ltp: {0: _sym, 1: _ltp}[i]
+            mock_rows.append(r)
+        mock_result = MagicMock()
+        mock_result.all.return_value = mock_rows
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+
+        with (
+            patch("backend.api.cache.peek") as mock_cache,
+            patch(
+                "backend.api.routes.options._any_segment_open",
+                return_value=False,  # market closed
+            ),
+            patch(
+                "backend.api.routes.options._chain_quotes_batch_quote",
+                side_effect=mock_batch_quote,
+            ),
+            patch("backend.api.database.async_session", return_value=mock_session),
+        ):
+            mock_cache.return_value = nifty_instruments_fixture
+            _chain_quotes_closed_cache_clear()  # ensure genuine cache miss
+
+            response = await client.get(
+                "/api/options/chain-quotes",
+                params={"underlying": "NIFTY", "expiry": "2027-08-14", "prices": "true"},
+            )
+
+        assert response.status_code == 200
+        assert broker_call_count == 0, "Closed market must never call the broker"
+        data = response.json()
+        assert data["stale"] is True
+        # At least one leg resolved from daily_book — message reflects that
+        # real (frozen) data is being shown, never the "no data" wording.
+        assert data["message"] == "Market closed — showing last known prices"
+        by_strike = {row["k"]: row for row in data["rows"]}
+        assert set(by_strike.keys()) == {24000.0, 24500.0}, (
+            "Every strike in the chain must be present — not a blanket empty chain"
+        )
+        # Strike with a real daily_book snapshot: bid == ask == frozen ltp.
+        assert by_strike[24000.0]["ce_bid"] == 101.5
+        assert by_strike[24000.0]["ce_ask"] == 101.5
+        assert by_strike[24000.0]["pe_bid"] == 42.25
+        assert by_strike[24000.0]["pe_ask"] == 42.25
+        assert by_strike[24000.0]["ce_depth_available"] is False, (
+            "A frozen snapshot price is never a real two-sided depth quote"
+        )
+        # Strike never held by any account: genuinely no data, stays None —
+        # the one allowed "empty" case, not fabricated.
+        assert by_strike[24500.0]["ce_bid"] is None
+        assert by_strike[24500.0]["ce_ask"] is None
+        assert by_strike[24500.0]["pe_bid"] is None
+        assert by_strike[24500.0]["pe_ask"] is None
 
     async def test_open_market_always_calls_broker(
         self, async_client, nifty_instruments_fixture
@@ -1045,6 +1235,200 @@ class TestChainQuotesOffMarketGate:
 
 
 @pytest.mark.asyncio
+class TestChainQuotesSnapshotFallback:
+    """Direct unit tests for `_chain_quotes_snapshot_fallback` — the closed-hours
+    `daily_book` read that fixes the confirmed live bug (blanket `rows: []`
+    whenever the market was closed and the in-process closed-cache missed).
+
+    This is REAL reuse, not a copy: `_chain_quotes_snapshot_fallback`
+    delegates to `_strategy_snapshot_quote_fallback` (passing `{sym: sym}`
+    as its `need_quote` dict) rather than running a second, independently
+    written copy of that SQL. `test_delegates_to_strategy_snapshot_fallback`
+    below pins that call.
+    """
+
+    @staticmethod
+    def _sym_by_strike():
+        return {
+            24000.0: {
+                "CE": {"sym": "NIFTY24AUG24000CE", "ls": 25, "e": "NFO"},
+                "PE": {"sym": "NIFTY24AUG24000PE", "ls": 25, "e": "NFO"},
+            },
+            24500.0: {
+                "CE": {"sym": "NIFTY24AUG24500CE", "ls": 25, "e": "NFO"},
+                "PE": {"sym": "NIFTY24AUG24500PE", "ls": 25, "e": "NFO"},
+            },
+        }
+
+    async def test_empty_sym_by_strike_returns_empty_dict(self):
+        result = await _chain_quotes_snapshot_fallback({})
+        assert result == {}
+
+    async def test_delegates_to_strategy_snapshot_fallback(self):
+        """Pins the REAL reuse: `_chain_quotes_snapshot_fallback` must call
+        `_strategy_snapshot_quote_fallback` — the existing daily_book
+        DISTINCT-ON reader every other closed-hours caller in this file
+        already uses — rather than running an independent copy of that SQL."""
+        sym_by_strike = self._sym_by_strike()
+        call_count = 0
+        received_need_quote = None
+
+        async def spy(need_quote):
+            nonlocal call_count, received_need_quote
+            call_count += 1
+            received_need_quote = need_quote
+            return {}
+
+        with patch(
+            "backend.api.routes.options._strategy_snapshot_quote_fallback",
+            side_effect=spy,
+        ):
+            await _chain_quotes_snapshot_fallback(sym_by_strike)
+
+        assert call_count == 1
+        # need_quote must cover every CE/PE symbol in the chain.
+        assert received_need_quote is not None
+        assert set(received_need_quote.values()) == {
+            "NIFTY24AUG24000CE", "NIFTY24AUG24000PE",
+            "NIFTY24AUG24500CE", "NIFTY24AUG24500PE",
+        }
+
+    async def test_populates_bid_ask_from_frozen_ltp_when_db_has_rows(self):
+        """A strike with a real daily_book row gets bid == ask == frozen ltp —
+        the same last-price-for-both-sides convention this file already uses
+        (see `_chain_quotes_bid_ask_from_q`'s BOTH-sides-empty branch) —
+        and depth_available stays False (never a real two-sided quote)."""
+        sym_by_strike = self._sym_by_strike()
+
+        mock_rows = []
+        for sym, ltp in [("NIFTY24AUG24000CE", 101.5), ("NIFTY24AUG24000PE", 42.25)]:
+            r = MagicMock()
+            r.__getitem__ = lambda self, i, _sym=sym, _ltp=ltp: {0: _sym, 1: _ltp}[i]
+            mock_rows.append(r)
+        mock_result = MagicMock()
+        mock_result.all.return_value = mock_rows
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.api.database.async_session", return_value=mock_session):
+            book = await _chain_quotes_snapshot_fallback(sym_by_strike)
+
+        assert book[24000.0]["CE"]["bid"] == 101.5
+        assert book[24000.0]["CE"]["ask"] == 101.5
+        assert book[24000.0]["CE"]["depth_available"] is False
+        assert book[24000.0]["PE"]["bid"] == 42.25
+        assert book[24000.0]["PE"]["ask"] == 42.25
+
+    async def test_strike_with_no_daily_book_row_stays_none_not_fabricated(self):
+        """A strike no account has ever held has no daily_book row at all —
+        it must stay bid=ask=None, never a fabricated value. This is the one
+        allowed "empty" case the task carved out, distinct from the blanket
+        bug this fix addresses."""
+        sym_by_strike = self._sym_by_strike()
+
+        # Only the 24000 strike has any daily_book coverage.
+        r = MagicMock()
+        r.__getitem__ = lambda self, i: {0: "NIFTY24AUG24000CE", 1: 101.5}[i]
+        mock_result = MagicMock()
+        mock_result.all.return_value = [r]
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.api.database.async_session", return_value=mock_session):
+            book = await _chain_quotes_snapshot_fallback(sym_by_strike)
+
+        assert book[24000.0]["CE"]["bid"] == 101.5
+        # 24000 PE and the entire 24500 strike genuinely have no snapshot.
+        assert book[24000.0]["PE"]["bid"] is None
+        assert book[24000.0]["PE"]["ask"] is None
+        assert book[24500.0]["CE"]["bid"] is None
+        assert book[24500.0]["PE"]["bid"] is None
+
+    async def test_db_error_degrades_to_skeleton_not_raise(self):
+        """A DB failure must degrade gracefully to the per-strike skeleton
+        (every leg's bid/ask None) rather than raising and taking down the
+        whole chain-quotes response."""
+        sym_by_strike = self._sym_by_strike()
+        with patch("backend.api.database.async_session", side_effect=RuntimeError("db down")):
+            book = await _chain_quotes_snapshot_fallback(sym_by_strike)
+
+        assert set(book.keys()) == {24000.0, 24500.0}
+        for sides in book.values():
+            for side in sides.values():
+                assert side["bid"] is None
+                assert side["ask"] is None
+                assert side["depth_available"] is False
+
+    async def test_preserves_sym_ls_exchange_from_input(self):
+        """sym/ls/e metadata must survive untouched regardless of DB result —
+        the frontend needs these to render the Buy/Sell buttons even when no
+        price data resolved."""
+        sym_by_strike = self._sym_by_strike()
+        mock_result = MagicMock()
+        mock_result.all.return_value = []
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("backend.api.database.async_session", return_value=mock_session):
+            book = await _chain_quotes_snapshot_fallback(sym_by_strike)
+
+        assert book[24000.0]["CE"]["sym"] == "NIFTY24AUG24000CE"
+        assert book[24000.0]["CE"]["ls"] == 25
+        assert book[24000.0]["CE"]["e"] == "NFO"
+
+    async def test_open_market_never_invokes_snapshot_fallback(
+        self, async_client, nifty_instruments_fixture
+    ):
+        """Confirms the OPEN-market behavior is completely unchanged: the
+        live-quote branch must never call the new snapshot fallback — it is
+        reached only from the closed-market, cache-miss branch."""
+        fallback_call_count = 0
+
+        async def mock_snapshot_fallback(sym_by_strike):
+            nonlocal fallback_call_count
+            fallback_call_count += 1
+            return {}
+
+        async def mock_batch_quote(sym_by_strike, und, exp):
+            return {}, {}
+
+        with (
+            patch("backend.api.cache.peek") as mock_cache,
+            patch(
+                "backend.api.routes.options._any_segment_open",
+                return_value=True,  # market OPEN
+            ),
+            patch(
+                "backend.api.routes.options._chain_quotes_batch_quote",
+                side_effect=mock_batch_quote,
+            ),
+            patch(
+                "backend.api.routes.options._chain_quotes_snapshot_fallback",
+                side_effect=mock_snapshot_fallback,
+            ),
+        ):
+            mock_cache.return_value = nifty_instruments_fixture
+
+            response = await async_client.get(
+                "/api/options/chain-quotes",
+                params={"underlying": "NIFTY", "expiry": "2027-08-14", "prices": "true"},
+            )
+
+            assert response.status_code == 200
+            assert fallback_call_count == 0, (
+                "Open-market path must never call the closed-hours snapshot fallback"
+            )
+            data = response.json()
+            assert data["stale"] is False
+
+
+@pytest.mark.asyncio
 class TestChainQuotesBrokerTimeout:
     """Test timeout handling in _chain_quotes_batch_quote.
 
@@ -1149,7 +1533,9 @@ class TestChainQuotesOffMarketGateEnhanced:
     """Additional off-market gate tests focusing on edge cases and performance."""
 
     async def test_off_market_cold_cache_no_broker_call(self, async_client, nifty_instruments_fixture):
-        """When market is closed AND cache is cold/empty, return empty rows without broker call."""
+        """When market is closed AND the in-process closed-cache is cold/empty,
+        the route must serve the `daily_book` snapshot fallback (bug fix) rather
+        than a blanket empty chain — it must still never call the broker."""
         import time
 
         client = async_client
@@ -1170,6 +1556,13 @@ class TestChainQuotesOffMarketGateEnhanced:
         _chain_quotes_closed_cache_clear()
         assert len(_CHAIN_QUOTES_CLOSED_CACHE) == 0, "Cache should start empty"
 
+        mock_result = MagicMock()
+        mock_result.all.return_value = []  # no daily_book rows
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+
         with (
             patch("backend.api.cache.peek") as mock_cache,
             patch(
@@ -1180,6 +1573,7 @@ class TestChainQuotesOffMarketGateEnhanced:
                 "backend.api.routes.options._chain_quotes_batch_quote",
                 side_effect=mock_batch_quote,
             ),
+            patch("backend.api.database.async_session", return_value=mock_session),
         ):
             mock_cache.return_value = nifty_instruments_fixture
 
@@ -1190,16 +1584,24 @@ class TestChainQuotesOffMarketGateEnhanced:
 
             assert response.status_code == 200
             data = response.json()
-            # When cache is cold and market closed, the off-market gate returns empty rows
-            # WITHOUT calling broker.quote() to avoid stale data or hangs
+            # When cache is cold and market closed, the off-market gate serves the
+            # daily_book snapshot fallback WITHOUT calling broker.quote().
             assert broker_call_count == 0, (
-                "Off-market gate should NOT call broker when cache is empty (returns empty rows instead)"
+                "Off-market gate should NOT call broker when cache is empty (serves snapshot instead)"
             )
-            # Response should have empty rows
-            assert data["rows"] == [], "Off-market cold cache should return empty rows"
+            # The chain's own strikes are still present (sym map is never discarded);
+            # bid/ask are None only because the mocked DB has no snapshot for them.
+            assert len(data["rows"]) == 2, (
+                "Cold closed-cache must not collapse to a blanket empty chain"
+            )
+            assert data["stale"] is True
+            # Nothing resolved from the mocked empty daily_book — the honest
+            # "no data" message, never the "showing last known prices" one.
+            assert data["message"] == "No chain data until next market open"
 
-    async def test_off_market_gate_returns_empty_on_stale_cache(self, async_client, nifty_instruments_fixture):
-        """Verify off-market gate returns empty rows when cache is stale (beyond TTL)."""
+    async def test_off_market_gate_serves_snapshot_on_stale_cache(self, async_client, nifty_instruments_fixture):
+        """Verify off-market gate serves the daily_book snapshot fallback when
+        the closed-cache entry is stale (beyond TTL) — not a blanket empty chain."""
         import time
 
         client = async_client
@@ -1217,6 +1619,13 @@ class TestChainQuotesOffMarketGateEnhanced:
             ChainQuotesResponse(underlying="NIFTY", expiry="2027-08-14", rows=[]),
         )
 
+        mock_result = MagicMock()
+        mock_result.all.return_value = []  # no daily_book rows
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+
         with (
             patch("backend.api.cache.peek") as mock_cache,
             patch(
@@ -1227,6 +1636,7 @@ class TestChainQuotesOffMarketGateEnhanced:
                 "backend.api.routes.options._chain_quotes_batch_quote",
                 side_effect=mock_batch_quote,
             ),
+            patch("backend.api.database.async_session", return_value=mock_session),
         ):
             mock_cache.return_value = nifty_instruments_fixture
 
@@ -1236,13 +1646,17 @@ class TestChainQuotesOffMarketGateEnhanced:
             )
 
             assert response.status_code == 200
-            # When cache entry is stale (beyond TTL), off-market gate returns empty rows
-            # without calling broker (safe-fail behavior during closed hours)
+            # When cache entry is stale (beyond TTL), off-market gate serves the
+            # snapshot fallback without calling broker (safe-fail behavior).
             assert broker_call_count == 0, (
-                "Stale cache entry (beyond TTL) should NOT trigger broker call (returns empty)"
+                "Stale cache entry (beyond TTL) should NOT trigger broker call"
             )
             data = response.json()
-            assert data["rows"] == [], "Stale cache should return empty rows during off-market"
+            assert len(data["rows"]) == 2, (
+                "Stale closed-cache must not collapse to a blanket empty chain"
+            )
+            assert data["stale"] is True
+            assert data["message"] == "No chain data until next market open"
 
 
 @pytest.mark.asyncio
@@ -1569,11 +1983,11 @@ class TestFetchChainInstruments:
             result = _fetch_chain_instruments()
 
         assert set(fetched_exchanges) == {"NFO", "MCX"}, (
-            f"Must fetch exactly NFO+MCX, got {fetched_exchanges}"
+            f"Must fetch exactly the CHAIN_EXCHANGES subset, got {fetched_exchanges}"
         )
+        assert "NCO" not in fetched_exchanges and "BCD" not in fetched_exchanges
         assert "NSE" not in fetched_exchanges, "NSE must not be fetched by chain instruments"
         assert "BSE" not in fetched_exchanges, "BSE must not be fetched by chain instruments"
-        assert "CDS" not in fetched_exchanges, "CDS must not be fetched by chain instruments"
 
     def test_fetch_chain_instruments_returns_instrument_response(self):
         """_fetch_chain_instruments returns InstrumentsResponse with correct shape."""
@@ -1786,7 +2200,7 @@ class TestChainQuotesNoneKeyGuard:
             }
         }
 
-        def _mock_oqk(sym: str) -> str | None:
+        def _mock_oqk(sym: str, *_a) -> str | None:
             if sym == "MALFORMED_SYM":
                 return None  # simulate bad symbol
             return real_oqk(sym)
@@ -1836,26 +2250,26 @@ class TestChainQuotesTimeout30s:
     """Fix 3: broker.quote timeout reduced from 30s to 12s."""
 
     def test_timeout_value_is_12s(self):
-        """The timeout constant in _chain_quotes_batch_quote must be 12.0 seconds
+        """The timeout constant in _chain_quotes_quote_chunk must be 12.0 seconds
         (reduced from 30.0 per Fix 3)."""
         import inspect
-        from backend.api.routes.options import _chain_quotes_batch_quote
+        from backend.api.routes.options import _chain_quotes_quote_chunk
 
-        src = inspect.getsource(_chain_quotes_batch_quote)
+        src = inspect.getsource(_chain_quotes_quote_chunk)
         assert "timeout=12.0" in src, (
-            "broker.quote timeout must be 12.0s in _chain_quotes_batch_quote "
+            "broker.quote timeout must be 12.0s in _chain_quotes_quote_chunk "
             "(reduced from 30.0 per Fix 3)"
         )
         assert "timeout=30.0" not in src, (
-            "Old 30s timeout must be removed from _chain_quotes_batch_quote"
+            "Old 30s timeout must be removed from _chain_quotes_quote_chunk"
         )
 
     def test_timeout_warning_message_says_12s(self):
         """Warning log message must say '12s' not '30s'."""
         import inspect
-        from backend.api.routes.options import _chain_quotes_batch_quote
+        from backend.api.routes.options import _chain_quotes_quote_chunk
 
-        src = inspect.getsource(_chain_quotes_batch_quote)
+        src = inspect.getsource(_chain_quotes_quote_chunk)
         assert "12s" in src, "Warning message must reference '12s'"
         assert "30s" not in src, "Old '30s' reference must be removed from warning"
 
@@ -2422,3 +2836,361 @@ class TestChainQuotesExpiriesIndexFastPath:
             assert data["expiry"] == ""
             # Scan must NOT have been called — O(1) path only
             mock_scan.assert_not_called()
+
+
+# ===========================================================================
+# Per-exchange off-market gate — confirmed live regression fix
+#
+# Before this fix, `chain_quotes()` gated its off-market branch on bare
+# `_any_segment_open()` — "is ANY configured segment open right now" — not
+# "is THIS chain's own exchange open". An NFO/BFO/CDS chain requested any
+# evening after NFO's own 15:30 IST close (MCX stays open until 23:30 IST),
+# or again 09:00-09:15 IST (MCX open, NSE/NFO not yet open), was wrongly
+# routed down the LIVE broker-quote branch. NFO's own depth book is empty
+# by then and its `last_trade_time` fails the 15-minute freshness check, so
+# every strike resolved to (None, None, False) — a blank chain, daily, for
+# hours — the opposite of the "never blank when closed" fix shipped the
+# same day. The fix scopes the gate to the chain's own resolved exchange(s)
+# via `_chain_quotes_resolve_exchanges()`.
+# ===========================================================================
+
+
+class TestChainQuotesResolveExchanges:
+    """Unit tests for `_chain_quotes_resolve_exchanges` — the helper that
+    scopes the off-market gate to the chain's own exchange(s)."""
+
+    @pytest.fixture(autouse=True)
+    def _seed_exchange_clock_cache(self):
+        """Seed `exchange_clock._CACHE` with the real production seed shape
+        (NON-MCX gate covering NSE/BSE/NFO/BFO/CDS, MCX gate covering MCX
+        only) so `_exchange_to_gate()` resolves exactly as it does in prod.
+        Restored after each test so this doesn't leak into unrelated tests
+        that share the same module-level cache."""
+        from backend.api.helpers import exchange_clock as ec
+
+        def _row(gate, exchanges):
+            r = MagicMock()
+            r.gate = gate
+            r.exchanges = exchanges
+            r.date = None
+            return r
+
+        original = ec._CACHE
+        ec._CACHE = [
+            _row("NON-MCX", ["NSE", "BSE", "NFO", "BFO", "CDS"]),
+            _row("MCX", ["MCX"]),
+        ]
+        yield
+        ec._CACHE = original
+
+    def test_resolves_known_exchange_from_sym_by_strike(self, nifty_instruments_fixture):
+        """An NFO chain (exchange_clock knows NFO via the NON-MCX gate)
+        resolves to ['NFO'], not None — this is what lets the gate scope
+        down instead of falling back to the unscoped "check everything"."""
+        sym_by_strike, _ = _chain_quotes_build_sym_map(
+            nifty_instruments_fixture, "NIFTY", "2027-08-14"
+        )
+        assert _chain_quotes_resolve_exchanges(sym_by_strike) == ["NFO"]
+
+    def test_falls_back_to_none_for_exchange_unknown_to_schedule(self):
+        """BCD/NCO are absent from `exchange_clock._SEED_ROWS` (confirmed:
+        only NSE/BSE/NFO/BFO/CDS and MCX are modelled). Passing ['BCD'] to
+        `is_any_segment_open()` would make it return False unconditionally
+        (empty intersection on every row) — a NEW regression, worse than
+        today's unscoped bug, for exactly the exchanges the schedule
+        doesn't model. The helper must fall back to None (the old, unscoped
+        behaviour) rather than ever passing an all-unknown exchange list."""
+        sym_by_strike = {
+            100.0: {
+                "CE": {"sym": "USDINR27DECCE", "ls": 1, "e": "BCD"},
+                "PE": {"sym": "USDINR27DECPE", "ls": 1, "e": "BCD"},
+            }
+        }
+        assert _chain_quotes_resolve_exchanges(sym_by_strike) is None
+
+    def test_returns_none_when_no_exchange_resolvable(self):
+        """Defensive: a strike whose legs both have a blank 'e' (shouldn't
+        happen once sym_by_strike is non-empty, but guarded anyway) falls
+        back to None rather than passing an empty exchange list."""
+        sym_by_strike = {
+            100.0: {"CE": {"sym": "", "ls": 1, "e": ""}, "PE": {"sym": "", "ls": 1, "e": ""}}
+        }
+        assert _chain_quotes_resolve_exchanges(sym_by_strike) is None
+
+    def test_mcx_chain_resolves_to_mcx(self):
+        """An MCX option chain resolves to ['MCX'], distinct from NFO's
+        ['NFO'] — the two must never collapse into the same gate check."""
+        sym_by_strike = {
+            5000.0: {
+                "CE": {"sym": "CRUDEOIL27JANCE", "ls": 100, "e": "MCX"},
+                "PE": {"sym": "CRUDEOIL27JANPE", "ls": 100, "e": "MCX"},
+            }
+        }
+        assert _chain_quotes_resolve_exchanges(sym_by_strike) == ["MCX"]
+
+
+class TestChainQuotesPerExchangeGateMechanism:
+    """Exercises the REAL `exchange_clock.is_any_segment_open()` scoping
+    mechanism (not a mocked boolean) to prove the actual bug: an unscoped
+    call returns True purely because MCX is open, while the scoped call
+    correctly returns False for an already-closed NFO segment."""
+
+    @pytest.fixture(autouse=True)
+    def _seed_exchange_clock_cache(self):
+        from backend.api.helpers import exchange_clock as ec
+        from datetime import time as _time
+
+        def _row(gate, exchanges, open_t, close_t):
+            r = MagicMock()
+            r.gate = gate
+            r.exchanges = exchanges
+            r.date = None
+            r.weekdays = [0, 1, 2, 3, 4]
+            r.open_time = open_t
+            r.close_time = close_t
+            return r
+
+        original = ec._CACHE
+        # NON-MCX (NFO's gate) closed for the day (08:00-15:30); MCX open
+        # until 23:30 — the real shape of the 15:30-23:30 IST window this
+        # defect occurs in every weekday evening.
+        ec._CACHE = [
+            _row("NON-MCX", ["NSE", "BSE", "NFO", "BFO", "CDS"], _time(8, 0), _time(15, 30)),
+            _row("MCX", ["MCX"], _time(8, 0), _time(23, 30)),
+        ]
+        yield
+        ec._CACHE = original
+
+    def test_unscoped_check_wrongly_reports_open_during_mcx_only_window(self):
+        """Reproduces the pre-fix bug directly against the real mechanism:
+        at a time when only MCX is open, the UNSCOPED check (no exchanges
+        filter — what the route used to call) returns True, which is
+        exactly what sent an already-closed NFO chain down the live
+        branch."""
+        from backend.api.helpers import exchange_clock as ec
+        from datetime import time as _time
+        from unittest.mock import patch as _patch
+
+        with _patch.object(ec, "_now_ist") as mock_now:
+            fake_now = MagicMock()
+            fake_now.time.return_value = _time(20, 0)  # 20:00 IST — NFO closed, MCX open
+            fake_now.date.return_value = date(2027, 8, 11)  # a Wednesday
+            mock_now.return_value = fake_now
+            assert ec.is_any_segment_open() is True, (
+                "Unscoped check must still report 'open' at 20:00 IST — this "
+                "is the exact mechanism that caused the pre-fix bug"
+            )
+
+    def test_scoped_check_correctly_reports_nfo_closed_during_mcx_only_window(self):
+        """The SAME moment in time, but scoped to NFO's own exchange, must
+        report closed — this is what the fix now asks for via
+        `_chain_quotes_resolve_exchanges()` + the scoped `_any_segment_open`
+        call in `chain_quotes()`."""
+        from backend.api.helpers import exchange_clock as ec
+        from datetime import time as _time
+        from unittest.mock import patch as _patch
+
+        with _patch.object(ec, "_now_ist") as mock_now:
+            fake_now = MagicMock()
+            fake_now.time.return_value = _time(20, 0)
+            fake_now.date.return_value = date(2027, 8, 11)
+            mock_now.return_value = fake_now
+            assert ec.is_any_segment_open(["NFO"]) is False
+            # MCX itself, scoped, correctly still reports open at the same moment.
+            assert ec.is_any_segment_open(["MCX"]) is True
+
+
+@pytest.mark.asyncio
+class TestChainQuotesRouteTakesSnapshotWhenOwnExchangeClosed:
+    """End-to-end route test: an NFO chain must take the snapshot-fallback
+    path (never call the broker) when NFO's own segment is closed, even
+    though some OTHER segment (MCX) is still open — the exact scenario
+    every pre-fix test in this file failed to cover, because they all
+    toggled `_any_segment_open` for every segment at once."""
+
+    async def test_nfo_chain_snapshot_path_when_nfo_closed_mcx_open(
+        self, async_client, nifty_instruments_fixture
+    ):
+        client = async_client
+        broker_call_count = 0
+
+        async def mock_batch_quote(sym_by_strike, und, exp):
+            nonlocal broker_call_count
+            broker_call_count += 1
+            return {}, {}
+
+        def fake_any_segment_open(exchanges=None):
+            # Simulates the real post-fix gate call shape: unscoped (None,
+            # the pre-fix behaviour) reports open because MCX alone keeps
+            # it open; scoped to NFO it correctly reports closed.
+            if exchanges is None:
+                return True
+            return "MCX" in exchanges
+
+        mock_result = MagicMock()
+        mock_result.all.return_value = []
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+
+        with (
+            patch("backend.api.cache.peek") as mock_cache,
+            patch(
+                "backend.api.routes.options._any_segment_open",
+                side_effect=fake_any_segment_open,
+            ),
+            patch(
+                "backend.api.routes.options._chain_quotes_resolve_exchanges",
+                return_value=["NFO"],
+            ),
+            patch(
+                "backend.api.routes.options._chain_quotes_batch_quote",
+                side_effect=mock_batch_quote,
+            ),
+            patch("backend.api.database.async_session", return_value=mock_session),
+        ):
+            mock_cache.return_value = nifty_instruments_fixture
+            _chain_quotes_closed_cache_clear()
+
+            response = await client.get(
+                "/api/options/chain-quotes",
+                params={"underlying": "NIFTY", "expiry": "2027-08-14", "prices": "true"},
+            )
+
+            assert response.status_code == 200
+            # This is the crux of the fix: the broker must NOT be called
+            # for an NFO chain while NFO's own segment is closed, even
+            # though MCX is still open. Before the fix, the route called
+            # `_any_segment_open()` with no args, which under this
+            # fake_any_segment_open would have returned True and routed to
+            # the live branch — calling the broker and (per the companion
+            # 15-minute-freshness fix shipped the same day) returning a
+            # blank chain.
+            assert broker_call_count == 0, (
+                "NFO chain must take the snapshot path when NFO's own "
+                "segment is closed, even though MCX is still open — "
+                "this is the exact bug the per-exchange gate scoping fixes"
+            )
+            data = response.json()
+            assert data["stale"] is True
+
+    async def test_mcx_chain_still_takes_live_path_when_mcx_open(
+        self, async_client
+    ):
+        """Control case: an MCX chain, scoped to ['MCX'], still correctly
+        takes the LIVE branch when MCX is open — the fix narrows the gate,
+        it does not make every chain fall back to snapshot."""
+        client = async_client
+        broker_call_count = 0
+
+        crude_items = [
+            Instrument(s="CRUDEOIL27JANFUT5000CE", e="MCX", t="CE", ls=100,
+                       ts=1.0, u="CRUDEOIL", x="2027-01-19", k=5000.0),
+            Instrument(s="CRUDEOIL27JANFUT5000PE", e="MCX", t="PE", ls=100,
+                       ts=1.0, u="CRUDEOIL", x="2027-01-19", k=5000.0),
+        ]
+        crude_instruments = InstrumentsResponse(
+            cycle_date="2027-01-01", count=len(crude_items), items=crude_items
+        )
+
+        async def mock_batch_quote(sym_by_strike, und, exp):
+            nonlocal broker_call_count
+            broker_call_count += 1
+            return {}, {}
+
+        def fake_any_segment_open(exchanges=None):
+            if exchanges is None:
+                return True
+            return "MCX" in exchanges
+
+        with (
+            patch("backend.api.cache.peek") as mock_cache,
+            patch(
+                "backend.api.routes.options._any_segment_open",
+                side_effect=fake_any_segment_open,
+            ),
+            patch(
+                "backend.api.routes.options._chain_quotes_resolve_exchanges",
+                return_value=["MCX"],
+            ),
+            patch(
+                "backend.api.routes.options._chain_quotes_batch_quote",
+                side_effect=mock_batch_quote,
+            ),
+        ):
+            mock_cache.return_value = crude_instruments
+            _chain_quotes_closed_cache_clear()
+
+            response = await client.get(
+                "/api/options/chain-quotes",
+                params={"underlying": "CRUDEOIL", "expiry": "2027-01-19", "prices": "true"},
+            )
+
+            assert response.status_code == 200, response.text
+            assert broker_call_count == 1, (
+                "MCX chain must still take the live broker path when MCX "
+                "is open — the per-exchange gate must not over-narrow"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Chunked quote() — Kite 500-instrument-per-call limit
+# ---------------------------------------------------------------------------
+
+def _mk_sym_by_strike(n_strikes: int) -> dict:
+    return {
+        float(1000 + i): {
+            "CE": {"sym": f"SILVER26DEC{1000 + i}CE", "ls": 30, "e": "MCX"},
+            "PE": {"sym": f"SILVER26DEC{1000 + i}PE", "ls": 30, "e": "MCX"},
+        }
+        for i in range(n_strikes)
+    }
+
+
+class _ChunkBroker:
+    def __init__(self, fail_call=None):
+        self.calls: list[list[str]] = []
+        self.fail_call = fail_call
+
+    def quote(self, keys):
+        self.calls.append(list(keys))
+        if self.fail_call is not None and len(self.calls) - 1 == self.fail_call:
+            raise RuntimeError("boom")
+        return {k: {"last_price": 1.0} for k in keys}
+
+
+@pytest.mark.asyncio
+async def test_chain_quotes_batch_quote_chunks_large_key_sets():
+    from unittest.mock import patch
+    from backend.api.routes.options import _chain_quotes_batch_quote
+    b = _ChunkBroker()
+    with patch("backend.brokers.registry.get_market_data_broker", return_value=b):
+        resp, meta = await _chain_quotes_batch_quote(_mk_sym_by_strike(500), "SILVER", "x")
+    assert len(meta) == 1000
+    assert len(b.calls) == 3
+    assert all(len(c) <= 450 for c in b.calls)
+    assert set(resp) == set(meta)
+
+
+@pytest.mark.asyncio
+async def test_chain_quotes_batch_quote_failed_chunk_degrades_only_itself():
+    from unittest.mock import patch
+    from backend.api.routes.options import _chain_quotes_batch_quote
+    b = _ChunkBroker(fail_call=1)
+    with patch("backend.brokers.registry.get_market_data_broker", return_value=b):
+        resp, meta = await _chain_quotes_batch_quote(_mk_sym_by_strike(500), "SILVER", "x")
+    assert len(b.calls) == 3
+    assert len(resp) == 1000 - len(b.calls[1])
+    assert not (set(resp) & set(b.calls[1]))
+
+
+@pytest.mark.asyncio
+async def test_chain_quotes_batch_quote_small_set_single_call():
+    from unittest.mock import patch
+    from backend.api.routes.options import _chain_quotes_batch_quote
+    b = _ChunkBroker()
+    with patch("backend.brokers.registry.get_market_data_broker", return_value=b):
+        resp, meta = await _chain_quotes_batch_quote(_mk_sym_by_strike(225), "GOLD", "x")
+    assert len(b.calls) == 1 and len(b.calls[0]) == 450
+    assert len(resp) == 450

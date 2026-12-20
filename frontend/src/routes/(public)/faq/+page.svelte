@@ -1,4 +1,5 @@
 <script>
+  import SeoHead from '$lib/SeoHead.svelte';
   import { onMount, onDestroy } from 'svelte';
   import { browser } from '$app/environment';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -163,27 +164,11 @@
   });
 </script>
 
+<SeoHead title="Frequently Asked Questions | RamboQuant Analytics"
+  description="Answers to common questions about RamboQuant's investment strategies, partnership terms, fees, and operations."
+  path="/faq" />
+
 <svelte:head>
-  <title>Frequently Asked Questions | RamboQuant Analytics</title>
-  <meta name="description" content="Answers to common questions about RamboQuant's investment strategies, partnership terms, fees, and operations." />
-
-  <!-- Open Graph -->
-  <meta property="og:title" content="Frequently Asked Questions | RamboQuant Analytics" />
-  <meta property="og:description" content="Answers to common questions about RamboQuant's investment strategies, partnership terms, fees, and operations." />
-  <meta property="og:url" content="https://ramboq.com/faq" />
-  <meta property="og:type" content="website" />
-  <meta property="og:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta property="og:image:width" content="600" />
-  <meta property="og:image:height" content="600" />
-  <meta property="og:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-  <meta property="og:site_name" content="RamboQuant Analytics" />
-
-  <!-- Twitter -->
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="Frequently Asked Questions | RamboQuant Analytics" />
-  <meta name="twitter:description" content="Answers to common questions about RamboQuant's investment strategies, partnership terms, fees, and operations." />
-  <meta name="twitter:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta name="twitter:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
 
   <!-- FAQPage structured data — generated from the faqs array above -->
   {@html `<script type="application/ld+json">${JSON.stringify({
@@ -272,7 +257,7 @@
   .section-heading {
     font-size: 1rem;
     font-weight: 700;
-    color: #0c1830;
+    color: var(--navy-ink);
     letter-spacing: -0.005em;
     text-transform: none;
     margin: 1.5rem 0 0.75rem;
@@ -285,7 +270,7 @@
      .faq-item already carries its own border-bottom, so dividers
      between items still render; the first item just no longer has
      a stray line above it. */
-  .faq-item { border-bottom: 1px solid #ddd8ce; }
+  .faq-item { border-bottom: 1px solid var(--cream-line); }
   .faq-question {
     width: 100%;
     text-align: left;
@@ -293,9 +278,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 600;
-    color: #1a2744;
+    color: var(--cream-ink);
     background: transparent;
     border: none;
     cursor: pointer;
@@ -318,13 +303,13 @@
   .faq-answer {
     padding: 0 0 1rem;
     font-size: 0.83rem;
-    color: #1e3050;
+    color: var(--cream-field-ink);
     line-height: 1.7;
   }
 
   /* Flow diagrams */
   .flow-card {
-    border: 1px solid #ddd8ce;
+    border: 1px solid var(--cream-line);
     border-radius: 4px;
     overflow: hidden;
   }
@@ -393,7 +378,7 @@
        existing card-chrome convention (`.pub-form-panel`, app.css) rather
        than the dark-side amber token, which has no presence anywhere on
        this cream-themed page. */
-    border: 1px solid var(--card-surface-border, #ddd8ce);
+    border: 1px solid var(--card-surface-border, var(--cream-line));
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
   }
   /* Wrap = the actual flex centering container. `min-width:

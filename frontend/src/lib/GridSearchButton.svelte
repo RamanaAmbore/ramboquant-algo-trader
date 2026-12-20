@@ -113,7 +113,7 @@
     color: #67e8f9;
   }
   .grid-search-btn:focus-visible {
-    outline: 2px solid rgba(34, 211, 238, 0.65);
+    outline: 2px solid var(--algo-cyan-65);
     outline-offset: 1px;
   }
 

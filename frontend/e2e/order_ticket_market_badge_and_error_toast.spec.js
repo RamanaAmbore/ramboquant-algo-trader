@@ -88,16 +88,33 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTicketEnv, pickSideAndQty, submitUntilSent } from './fixtures/ticketEnv.js';
 import { readFileSync } from 'fs';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const ROOT = '/Users/ramanambore/projects/ramboq/frontend/src/lib';
 
+// Deterministic instrument master: the contracts these tests used to type (NIFTY26OCTFUT,
+// CRUDEOIL26NOVFUT) expire, after which the picker has nothing to suggest.
+async function _mockInstruments(page) {
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      cycle_date: '2026-12-15', count: 2,
+      items: [
+        { s: 'NIFTY27JANFUT', e: 'NFO', t: 'FUT', ls: 75, ts: 0.05, u: 'NIFTY', x: '2027-01-26' },
+        { s: 'CRUDEOIL27JANFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: '2027-01-19' },
+      ],
+    }),
+  }));
+}
+
 async function _seedNiftyOnTicket(page) {
+  await _mockInstruments(page);
   await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const symInput = page.locator('.ssi-input').first();
   await expect(symInput).toBeVisible({ timeout: 15_000 });
-  await symInput.fill('NIFTY26OCTFUT');
+  await symInput.fill('NIFTY27JANFUT');
   const sugg = page.locator('.ssi-drop .ssi-row').first();
   await expect(sugg).toBeVisible({ timeout: 45_000 });
   await sugg.click({ force: true });
@@ -105,16 +122,19 @@ async function _seedNiftyOnTicket(page) {
 }
 
 test.describe('OrderTicket market-state badge', () => {
-  test('source: badge reads the existing _isOpen (no new market-hours math), reuses isNseOpen/isMcxOpen', () => {
+  test('source: badge reads the existing _isOpen (no new market-hours math), delegates to the shared segmentOpenForExchange()', () => {
     const orderTicket = readFileSync(`${ROOT}/order/OrderTicket.svelte`, 'utf-8');
-    // Still imports the same two functions RefreshButton.svelte uses —
-    // no bespoke re-implementation of market-hours logic. isMarketOpen
-    // was dropped from the import (2026-10-20, 2nd pass) along with the
-    // permissive any-segment-open fallback for an unrecognized exchange.
-    expect(orderTicket).toContain("import { isNseOpen, isMcxOpen } from '$lib/marketHours'");
+    // 2026-12-14 registry consolidation: no longer imports isNseOpen/
+    // isMcxOpen directly (those calls now live only inside
+    // marketHours.js's own segmentOpenForExchange() — see that file's
+    // pinned test in order_ticket_market_badge_and_error_toast.spec.js's
+    // other "source:" test above). OrderTicket still has no bespoke
+    // re-implementation of market-hours logic; isMarketOpen remains
+    // dropped (2026-10-20, 2nd pass) along with the permissive
+    // any-segment-open fallback for an unrecognized exchange.
+    expect(orderTicket).toContain("import { segmentOpenForExchange } from '$lib/marketHours'");
     expect(orderTicket).not.toMatch(/import\s*\{[^}]*isMarketOpen[^}]*\}\s*from\s*'\$lib\/marketHours'/);
-    expect(orderTicket).toMatch(/return isMcxOpen\(\);/);
-    expect(orderTicket).toMatch(/return isNseOpen\(\);/);
+    expect(orderTicket).toMatch(/return segmentOpenForExchange\(exch\);/);
     // 2026-10-21 shared-row re-wire: the badge MARKUP moved to
     // SymbolPanel.svelte (renders for both Ticket and Chain tabs). The
     // computation stays here — OrderTicket publishes it via _ticketState.
@@ -136,42 +156,63 @@ test.describe('OrderTicket market-state badge', () => {
     expect(symbolPanel).toMatch(/const _mktBadgeExchShell = \$derived/);
   });
 
-  test('source: badge per-exchange mapping mirrors the backend _EXCHANGE_TO_SEGMENT table exactly (2026-10-20 fix)', () => {
+  test('source: badge per-exchange mapping delegates to the shared registry-backed classifier, not a hand-copied branch chain (2026-10-20 fix; 2026-12-14 registry consolidation)', () => {
     // Backend table (agent_engine.py): NSE/BSE/NFO/BFO/CDS/BCD -> equity
-    // (isNseOpen), MCX/NCO -> commodity (isMcxOpen). Before this fix,
-    // CDS was wrongly routed through isMcxOpen() and NCO fell through
-    // to the generic isMarketOpen() instead of isMcxOpen() -- the point
-    // of the badge is matching that segment table, so a mismatch here
-    // is the exact "two different numbers for the same fact" class of
-    // defect the badge exists to prevent.
+    // (isNseOpen), MCX/NCO -> commodity (isMcxOpen). Before the 2026-10-20
+    // fix, CDS was wrongly routed through isMcxOpen() and NCO fell
+    // through to the generic isMarketOpen() instead of isMcxOpen() --
+    // the point of the badge is matching that segment table, so a
+    // mismatch here is the exact "two different numbers for the same
+    // fact" class of defect the badge exists to prevent.
+    //
+    // 2026-12-14: `_mktOpenForExchange` no longer hand-copies its own
+    // branch chain (that was the actual duplication a later audit
+    // flagged, with this very test as the documented reason the
+    // duplication was kept — see the superseded comment this replaces).
+    // It now delegates to marketHours.js's `segmentOpenForExchange()`,
+    // which itself classifies via the generated exchange registry
+    // (`$lib/generated/exchanges.json`, mirrored from the backend's
+    // canonical `backend/shared/exchanges.py`) instead of a second
+    // hardcoded literal chain. This test now pins the DELEGATION, plus
+    // the registry's own membership (so a registry drift that silently
+    // dropped/misclassified an exchange would still fail this test),
+    // rather than a literal `exch === 'CODE'` branch chain.
     const orderTicket = readFileSync(`${ROOT}/order/OrderTicket.svelte`, 'utf-8');
     const fnMatch = orderTicket.match(/function _mktOpenForExchange\([^)]*\)\s*\{[\s\S]*?\n  \}/);
     expect(fnMatch, '_mktOpenForExchange function not found').not.toBeNull();
     const fn = fnMatch[0];
 
-    // MCX/NCO branch must route through isMcxOpen().
-    const mcxBranch = fn.match(/if\s*\(([^)]*)\)\s*return isMcxOpen\(\);/);
-    expect(mcxBranch, 'MCX/NCO branch (isMcxOpen) not found').not.toBeNull();
-    expect(mcxBranch[1]).toMatch(/exch === 'MCX'/);
-    expect(mcxBranch[1]).toMatch(/exch === 'NCO'/);
-    expect(mcxBranch[1]).not.toMatch(/exch === 'CDS'/);
+    // Delegates — no independent branch chain of its own anymore.
+    expect(fn).toMatch(/return segmentOpenForExchange\(exch\);/);
+    expect(fn).not.toMatch(/exch === '[A-Z]+'/);
+    expect(orderTicket).toMatch(/import\s*\{[^}]*segmentOpenForExchange[^}]*\}\s*from\s*'\$lib\/marketHours'/);
 
-    // Equity branch must route through isNseOpen() and include CDS/BCD.
-    const equityBranch = fn.match(/if\s*\(([^)]*)\)\s*return isNseOpen\(\);/);
-    expect(equityBranch, 'equity branch (isNseOpen) not found').not.toBeNull();
-    for (const exch of ['NFO', 'NSE', 'BSE', 'BFO', 'CDS', 'BCD']) {
-      expect(equityBranch[1], `equity branch should include ${exch}`).toMatch(
-        new RegExp(`exch === '${exch}'`)
-      );
-    }
-    expect(equityBranch[1]).not.toMatch(/exch === 'NCO'/);
-
+    // The real classification logic now lives in marketHours.js +
+    // exchangeSegment.js — assert it there instead.
+    const marketHours = readFileSync(`${ROOT}/marketHours.js`, 'utf-8');
+    expect(marketHours).toMatch(/import\s*\{\s*segmentForExchange\s*\}\s*from\s*'\.\/data\/exchangeSegment\.js'/);
+    const segFnMatch = marketHours.match(/export function segmentOpenForExchange\([^)]*\)\s*\{[\s\S]*?\n\}/);
+    expect(segFnMatch, 'segmentOpenForExchange function not found in marketHours.js').not.toBeNull();
+    const segFn = segFnMatch[0];
+    expect(segFn).toMatch(/segment === 'commodity'[\s\S]{0,40}isMcxOpen\(\)/);
+    expect(segFn).toMatch(/segment === 'equity'[\s\S]{0,40}isNseOpen\(\)/);
     // Unrecognized-exchange fallback must be fail-closed (false), not
     // the old permissive isMarketOpen() any-segment-open check — matches
     // the backend's _segment_for_exchange -> None -> "never wrongly
     // allow" convention (2026-10-20, 2nd pass).
-    expect(fn).toMatch(/return false;\s*\}$/);
-    expect(fn).not.toMatch(/isMarketOpen/);
+    expect(segFn).toMatch(/return false;\s*\}$/);
+    expect(segFn).not.toMatch(/isMarketOpen/);
+
+    // Registry membership itself — the actual facts the old literal
+    // chain encoded, now sourced from the generated artifact.
+    const exchangesJson = JSON.parse(
+      readFileSync(`${ROOT}/generated/exchanges.json`, 'utf-8')
+    );
+    expect(new Set(exchangesJson.commodity_exchanges)).toEqual(new Set(['MCX', 'NCO']));
+    const equitySet = exchangesJson.all_exchanges.filter(
+      (ex) => !exchangesJson.commodity_exchanges.includes(ex)
+    );
+    expect(new Set(equitySet)).toEqual(new Set(['NFO', 'NSE', 'BSE', 'BFO', 'CDS', 'BCD']));
   });
 
   test('source: badge re-checks via the shared marketOpenStore subscription (not just on depth-quote ticks) — 2026-11 consolidation, was its own bare 30s visibleInterval', () => {
@@ -377,35 +418,34 @@ test.describe('OrderTicket submit-error toast truncation', () => {
     });
 
     await loginAsAdmin(page);
+    // Deterministic account + depth + preflight envelope (a routable default
+    // account, so the submit is not refused with "Pick an account").
+    await mockTicketEnv(page);
+    await _mockInstruments(page);
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
-    await symInput.fill('CRUDEOIL26NOVFUT');
+    await symInput.fill('CRUDEOIL27JANFUT');
     const sugg = page.locator('.ssi-drop .ssi-row').first();
     await expect(sugg).toBeVisible({ timeout: 45_000 });
     await sugg.click({ force: true });
-    await page.waitForTimeout(500);
 
     // MARKET avoids the "limit price required" validation gate.
     const typeTrigger = page.locator('[aria-label="Order type"]').first();
     await typeTrigger.click();
     const marketOpt = page.locator('.rbq-select-option-label').filter({ hasText: /^MARKET$/ }).first();
     await marketOpt.click();
-    await page.waitForTimeout(300);
+    await expect(typeTrigger).toContainText('MARKET', { timeout: 5_000 });
 
-    const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-      await page.waitForTimeout(200);
-    }
-
+    // A real BUY with a real quantity; a disabled submit is a failure of the
+    // ticket under test, never a silent skip.
+    await pickSideAndQty(page, 'BUY');
     const submitBtn = page.locator('.oes-common-submit, .ot-submit').first();
     await expect(submitBtn).toBeVisible({ timeout: 8_000 });
-    if (!(await submitBtn.isEnabled())) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
-    await submitBtn.click();
+    await expect(submitBtn, 'submit enabled once the MARKET BUY ticket is complete').toBeEnabled({ timeout: 10_000 });
+    // Re-clicks while the cold lot-size guard resolves, and clicks through the
+    // LIVE-confirm overlay a closed exchange raises — both before the POST.
+    await submitUntilSent(page, submitBtn);
 
     const toastMsg = page.locator('.rbq-toast-msg').first();
     await expect(toastMsg).toBeVisible({ timeout: 5_000 });

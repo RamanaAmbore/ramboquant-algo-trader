@@ -37,7 +37,7 @@ const BASE  = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 const PULSE = `${BASE}/pulse`;
 
 async function openAddSymbol(page) {
-  const btn = page.locator('[title*="Manage watchlist"]').first();
+  const btn = page.locator('button[aria-label="Add to watchlist"]').first();
   await btn.waitFor({ state: 'visible', timeout: 15000 });
   await btn.click();
   // Wait for the modal to be visible
@@ -67,11 +67,43 @@ async function typeaheadItems(page) {
   return out;
 }
 
+// Deterministic instruments fixture: the real /api/instruments dump is
+// 130k+ rows and its download on dev routinely outlasts the 5s dropdown
+// waits ("Searching…" forever), so the picker is exercised against a small
+// payload with the same row shape (s/e/t/u/x/k/ls/ts).
+function _fut(s, e, u, x, ls) { return { s, e, t: 'FUT', u, x, k: null, ls, ts: 1 }; }
+const INSTRUMENTS_FIXTURE = [
+  _fut('GOLD27FEBFUT', 'MCX', 'GOLD', '2027-02-05', 100),
+  _fut('GOLD27APRFUT', 'MCX', 'GOLD', '2027-04-05', 100),
+  _fut('GOLD27JUNFUT', 'MCX', 'GOLD', '2027-06-04', 100),
+  _fut('GOLDM27JANFUT', 'MCX', 'GOLDM', '2027-01-05', 100),
+  _fut('CRUDEOIL27JANFUT', 'MCX', 'CRUDEOIL', '2027-01-19', 100),
+  _fut('CRUDEOIL27FEBFUT', 'MCX', 'CRUDEOIL', '2027-02-18', 100),
+  _fut('USDINR27JANFUT', 'CDS', 'USDINR', '2027-01-27', 1000),
+  _fut('USDINR27FEBFUT', 'CDS', 'USDINR', '2027-02-24', 1000),
+  _fut('NIFTY27JANFUT', 'NFO', 'NIFTY', '2027-01-28', 75),
+  { s: 'RELIANCE', e: 'NSE', t: 'EQ', u: 'RELIANCE', x: null, k: null, ls: 1, ts: 0.05 },
+];
+async function mockInstruments(page) {
+  await page.route('**/api/instruments/**', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        cycle_date: new Date().toLocaleString('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }),
+        count: INSTRUMENTS_FIXTURE.length,
+        items: INSTRUMENTS_FIXTURE,
+      }),
+    });
+  });
+}
+
 async function gotoAndLogin(page) {
   await loginAsAdmin(page);
+  await mockInstruments(page);
   await page.goto(PULSE, { waitUntil: 'domcontentloaded' });
-  // Wait for the Manage-watchlists button to confirm the page is interactive
-  await page.waitForSelector('[title*="Manage watchlist"]', { timeout: 20000 });
+  // Wait for the Add-to-watchlist (+) button to confirm the page is interactive
+  await page.waitForSelector('button[aria-label="Add to watchlist"]', { timeout: 20000 });
 }
 
 test.describe('pulse symbol picker — virtual roots', () => {

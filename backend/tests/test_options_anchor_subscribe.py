@@ -39,7 +39,7 @@ async def test_subscribe_anchor_nowait_resolves_token_and_subscribes():
 
     # Mock the ticker
     ticker_mock = MagicMock()
-    ticker_mock.subscribe_with_sym = MagicMock()
+    ticker_mock.subscribe_with_sym_async = AsyncMock()
 
     with patch(
         "backend.api.routes.quote._resolve_token_for_sym",
@@ -55,8 +55,8 @@ async def test_subscribe_anchor_nowait_resolves_token_and_subscribes():
         mock_resolve_token.assert_called_once_with("GOLD26OCTFUT", "MCX")
 
         # Verify subscribe was called with the correct arguments
-        ticker_mock.subscribe_with_sym.assert_called_once()
-        call_args = ticker_mock.subscribe_with_sym.call_args[0][0]
+        ticker_mock.subscribe_with_sym_async.assert_called_once()
+        call_args = ticker_mock.subscribe_with_sym_async.call_args[0][0]
         assert call_args == [(token, "GOLD26OCTFUT")], f"Expected [(12345, 'GOLD26OCTFUT')], got {call_args}"
 
 
@@ -106,7 +106,7 @@ async def test_subscribe_anchor_nowait_handles_null_token():
     ):
         # Mock the ticker (should NOT be called)
         ticker_mock = MagicMock()
-        ticker_mock.subscribe_with_sym = MagicMock()
+        ticker_mock.subscribe_with_sym_async = AsyncMock()
 
         with patch(
             "backend.brokers.kite_ticker.get_ticker",
@@ -116,7 +116,7 @@ async def test_subscribe_anchor_nowait_handles_null_token():
             await _subscribe_anchor_nowait("GOLD26OCTFUT", "MCX")
 
             # Verify subscribe was NOT called (because token was None)
-            ticker_mock.subscribe_with_sym.assert_not_called()
+            ticker_mock.subscribe_with_sym_async.assert_not_called()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -136,7 +136,7 @@ async def test_subscribe_anchor_nowait_catches_subscribe_exception():
 
     # Mock the ticker to raise on subscribe
     ticker_mock = MagicMock()
-    ticker_mock.subscribe_with_sym = MagicMock(side_effect=RuntimeError("Ticker error"))
+    ticker_mock.subscribe_with_sym_async = AsyncMock(side_effect=RuntimeError("Ticker error"))
 
     with patch(
         "backend.api.routes.quote._resolve_token_for_sym",

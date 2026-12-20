@@ -171,11 +171,11 @@ class TestServeClosedHoursBatch:
         from backend.brokers.broker_apis import record_good_ltp, record_good_quote
         from backend.api.routes.quote import _serve_closed_hours_batch
 
-        record_good_ltp("RELIANCE", 2900.0)
+        record_good_ltp("RELIANCE", 2900.0, exchange="NSE")
         record_good_quote("RELIANCE", {
             "open": 2870.0, "close": 2850.0, "volume": 500_000, "oi": 0,
             "change": 50.0, "change_pct": 1.75, "bid": 2899.0, "ask": 2901.0,
-        })
+        }, exchange="NSE")
 
         km = MagicMock()
         km.input_to_broker = {"NSE:RELIANCE": "NSE:RELIANCE"}
@@ -216,7 +216,7 @@ class TestServeClosedHoursBatch:
         from backend.api.routes.quote import _serve_closed_hours_batch
 
         # Record LKG under the resolved contract name (not the bare root).
-        record_good_ltp("CRUDEOILM26JULFUT", 6100.0)
+        record_good_ltp("CRUDEOILM26JULFUT", 6100.0, exchange="MCX")
 
         km = MagicMock()
         km.input_to_broker = {"MCX:CRUDEOIL": "MCX:CRUDEOILM26JULFUT"}
@@ -259,15 +259,15 @@ class TestServeClosedHoursBatchAsOfRealCaptureTime:
         from backend.brokers.broker_apis import record_good_ltp
         from backend.api.routes.quote import _serve_closed_hours_batch
 
-        record_good_ltp("RELIANCE", 2900.0)
+        record_good_ltp("RELIANCE", 2900.0, exchange="NSE")
 
         # Rewrite the stored timestamp to a known historical instant —
         # same direct-dict-manipulation convention as test_last_good_ltp.py
         # (avoids monkey-patching time.time() globally).
         historical_ts = _time_mod.time() - 7200.0  # 2 hours ago
         with broker_apis._LAST_GOOD_LTP_LOCK:
-            _, ltp = broker_apis._LAST_GOOD_LTP["RELIANCE"]
-            broker_apis._LAST_GOOD_LTP["RELIANCE"] = (historical_ts, ltp)
+            _, ltp = broker_apis._LAST_GOOD_LTP["NSE:RELIANCE"]
+            broker_apis._LAST_GOOD_LTP["NSE:RELIANCE"] = (historical_ts, ltp)
 
         km = MagicMock()
         km.input_to_broker = {"NSE:RELIANCE": "NSE:RELIANCE"}
@@ -304,17 +304,17 @@ class TestServeClosedHoursBatchAsOfRealCaptureTime:
         from backend.brokers.broker_apis import record_good_ltp
         from backend.api.routes.quote import _serve_closed_hours_batch
 
-        record_good_ltp("RELIANCE", 2900.0)
-        record_good_ltp("INFY", 1500.0)
+        record_good_ltp("RELIANCE", 2900.0, exchange="NSE")
+        record_good_ltp("INFY", 1500.0, exchange="NSE")
 
         now_ts = _time_mod.time()
         older_ts = now_ts - 5000.0   # older symbol
         newer_ts = now_ts - 100.0    # newer symbol
         with broker_apis._LAST_GOOD_LTP_LOCK:
-            _, reliance_ltp = broker_apis._LAST_GOOD_LTP["RELIANCE"]
-            _, infy_ltp = broker_apis._LAST_GOOD_LTP["INFY"]
-            broker_apis._LAST_GOOD_LTP["RELIANCE"] = (older_ts, reliance_ltp)
-            broker_apis._LAST_GOOD_LTP["INFY"] = (newer_ts, infy_ltp)
+            _, reliance_ltp = broker_apis._LAST_GOOD_LTP["NSE:RELIANCE"]
+            _, infy_ltp = broker_apis._LAST_GOOD_LTP["NSE:INFY"]
+            broker_apis._LAST_GOOD_LTP["NSE:RELIANCE"] = (older_ts, reliance_ltp)
+            broker_apis._LAST_GOOD_LTP["NSE:INFY"] = (newer_ts, infy_ltp)
 
         km = MagicMock()
         km.input_to_broker = {"NSE:RELIANCE": "NSE:RELIANCE", "NSE:INFY": "NSE:INFY"}
@@ -364,11 +364,11 @@ class TestServeClosedHoursBatchAsOfRealCaptureTime:
         from backend.brokers.broker_apis import record_good_ltp
         from backend.api.routes.quote import _serve_closed_hours_batch
 
-        record_good_ltp("RELIANCE", 2900.0)
+        record_good_ltp("RELIANCE", 2900.0, exchange="NSE")
         historical_ts = _time_mod.time() - 3000.0
         with broker_apis._LAST_GOOD_LTP_LOCK:
-            _, ltp = broker_apis._LAST_GOOD_LTP["RELIANCE"]
-            broker_apis._LAST_GOOD_LTP["RELIANCE"] = (historical_ts, ltp)
+            _, ltp = broker_apis._LAST_GOOD_LTP["NSE:RELIANCE"]
+            broker_apis._LAST_GOOD_LTP["NSE:RELIANCE"] = (historical_ts, ltp)
 
         km = MagicMock()
         km.input_to_broker = {

@@ -97,8 +97,10 @@ test.describe('P0 #3 — opacity-suffix-on-var() Tailwind bug, static source sca
     const content = readFile('src/routes/(algo)/admin/settings/+page.svelte');
     const greenMatches = content.match(/bg-\[var\(--algo-green-bg-mid\)\]/g) || [];
     const redMatches = content.match(/bg-\[var\(--algo-red-bg-strong\)\]/g) || [];
-    expect(greenMatches.length).toBeGreaterThanOrEqual(3);
-    expect(redMatches.length).toBeGreaterThanOrEqual(3);
+    // One pill per boolean global switch: paper_trading_mode and
+    // expiry_close_hold_enabled (default_agent_trade_mode is a Select, not a pill).
+    expect(greenMatches.length).toBeGreaterThanOrEqual(2);
+    expect(redMatches.length).toBeGreaterThanOrEqual(2);
   });
 });
 

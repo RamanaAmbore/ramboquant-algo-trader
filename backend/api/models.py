@@ -1866,6 +1866,10 @@ class MarketReport(Base):
         DateTime(timezone=True), nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
+    # 'ai' | 'digest' (deterministic non-AI snapshot). NULL = legacy row
+    # written before 2026-12-16 (treated as AI). Migration:
+    # database._migrate_market_report_generated_by.
+    generated_by: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class MarketOutlook(Base):
@@ -2228,6 +2232,13 @@ class BrokerAccount(Base):
     #   Default 500 so new/unknown accounts land in the middle, not last.
     display_order: Mapped[int] = mapped_column(
         Integer, nullable=False, default=500, server_default="500"
+    )
+    # ISO-3166 alpha-2 country this account trades in (country/currency
+    # backlog Sprint 3). Existing rows read "IN" via the additive migration
+    # `_migrate_broker_accounts_country`. Validated against the exchange
+    # registry's COUNTRIES in routes/brokers.py.
+    country: Mapped[str] = mapped_column(
+        String(2), nullable=False, default="IN", server_default="IN"
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False,

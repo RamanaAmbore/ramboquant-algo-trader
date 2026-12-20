@@ -11,6 +11,7 @@ Checks five quality dimensions (SSOT, perf, stale-code grep, reuse, UX):
 """
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import os
 import re
 import sys
@@ -27,7 +28,7 @@ REPO = Path(__file__).resolve().parents[2]  # /Users/.../ramboq
 POSITIONS_PY  = REPO / "backend/api/routes/positions.py"
 HOLDINGS_PY   = REPO / "backend/api/routes/holdings.py"
 FUNDS_PY      = REPO / "backend/api/routes/funds.py"
-BACKGROUND_PY = REPO / "backend/api/background.py"
+BACKGROUND_PY = BG_SOURCE
 NAV_PY        = REPO / "backend/api/algo/nav.py"
 DATABASE_PY   = REPO / "backend/api/database.py"
 HISTORY_PY    = REPO / "backend/api/routes/history.py"

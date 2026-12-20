@@ -24,215 +24,117 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
-const SRC_PATH = path.resolve(
-  process.cwd(),
-  'src/routes/(algo)/admin/derivatives/+page.svelte'
-);
+const DERIV_DIR = path.resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives');
+const SRC_PATH = path.join(DERIV_DIR, '+page.svelte');
+// Row-level CSS moved into the extracted row component; the page keeps the
+// TOTAL row + grid chrome. Static CSS guards read both files.
+const ROW_PATH = path.join(DERIV_DIR, 'CandidateLegRow.svelte');
+const rowSrc  = () => fs.readFileSync(ROW_PATH, 'utf8');
+const pageSrc = () => fs.readFileSync(SRC_PATH, 'utf8');
+const bothSrc = () => rowSrc() + '\n' + pageSrc();
+
+function ruleBody(src, selector) {
+  const idx = src.indexOf(selector);
+  if (idx < 0) return null;
+  return src.slice(idx, src.indexOf('}', idx) + 1).replace(/\/\*[\s\S]*?\*\//g, '');
+}
 
 // ── Static source assertions (no server required) ──────────────────────────
 
-test('SSOT: cand-row-long/short have transparent background-color', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
+test('SSOT: cand-row-long/short carry no background-color tint of their own', () => {
+  const src = bothSrc();
 
   // The old rgba tints must be gone.
-  expect(
-    src.includes('rgba(56,189,248,0.08)'),
-    'cand-row-long old tint rgba(56,189,248,0.08) must be removed'
-  ).toBe(false);
+  expect(src.includes('rgba(56,189,248,0.08)'), 'old long tint removed').toBe(false);
+  expect(src.includes('rgba(251,146,60,0.08)'), 'old short tint removed').toBe(false);
 
-  expect(
-    src.includes('rgba(251,146,60,0.08)'),
-    'cand-row-short old tint rgba(251,146,60,0.08) must be removed'
-  ).toBe(false);
-
-  // New rule must be transparent.
-  expect(
-    src.includes('.cand-row-long  { background-color: transparent; }'),
-    'cand-row-long must be background-color: transparent'
-  ).toBe(true);
-
-  expect(
-    src.includes('.cand-row-short { background-color: transparent; }'),
-    'cand-row-short must be background-color: transparent'
-  ).toBe(true);
+  // Direction is encoded solely by the .cand-sym-acct::after bar; the only
+  // plain `.cand-row-long`/`-short` rules left are the neutral :hover ones.
+  const plain = /(^|\n)\s*\.cand-row-(long|short)\s*\{[^}]*\}/g;
+  expect(src.match(plain) || [], 'no standalone .cand-row-long/short fill rule remains').toHaveLength(0);
+  expect(src).toMatch(/\.cand-row-long:hover\s*\{\s*background:\s*(rgba\(34,211,238,0\.05\)|var\(--algo-cyan-05\))/);
+  expect(src).toMatch(/\.cand-row-short:hover\s*\{\s*background:\s*(rgba\(34,211,238,0\.05\)|var\(--algo-cyan-05\))/);
 });
 
 test('SSOT: cand-row-long/short hover uses neutral cyan, not direction tint', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // Old direction-tinted hovers must not exist.
-  expect(
-    src.includes('rgba(56,189,248,0.16)'),
-    'cand-row-long:hover old tint rgba(56,189,248,0.16) must be removed'
-  ).toBe(false);
-
-  expect(
-    src.includes('rgba(251,146,60,0.16)'),
-    'cand-row-short:hover old tint rgba(251,146,60,0.16) must be removed'
-  ).toBe(false);
+  const src = bothSrc();
+  expect(src.includes('rgba(56,189,248,0.16)'), 'old long hover tint removed').toBe(false);
+  expect(src.includes('rgba(251,146,60,0.16)'), 'old short hover tint removed').toBe(false);
 });
 
 test('SSOT: expiry-band-netted base has no background-color fill', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // Locate the base netted rule.
-  const ruleIdx = src.indexOf('.cand-row.expiry-band-netted {');
-  expect(ruleIdx, 'expiry-band-netted base rule must exist').toBeGreaterThan(0);
-
-  // Grab the rule block.
-  const ruleEnd = src.indexOf('}', ruleIdx);
-  const rule = src.slice(ruleIdx, ruleEnd + 1);
-
-  expect(
-    rule.includes('background-color: transparent'),
-    'expiry-band-netted base must have background-color: transparent'
-  ).toBe(true);
-
-  // Old slate-blue fill must be gone from the base rule.
-  expect(
-    rule.includes('rgba(125, 145, 184, 0.08)'),
-    'expiry-band-netted old fill rgba(125,145,184,0.08) must be removed from base rule'
-  ).toBe(false);
+  const rule = ruleBody(rowSrc(), '.cand-row.expiry-band-netted {');
+  expect(rule, 'expiry-band-netted base rule must exist').not.toBeNull();
+  // The odd-row stripe shows through, so the rule sets no background at all.
+  expect(/background(-color)?\s*:/.test(rule), 'expiry-band-netted base must not fill').toBe(false);
+  expect(rule.includes('rgba(125, 145, 184, 0.08)'), 'old slate-blue fill must be gone').toBe(false);
 });
 
-test('SSOT: all expiry-band-netted pair-tint selectors have transparent backgrounds', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // Each [data-pair-tint="N"] rule must not have a background-color other than transparent.
+test('SSOT: all expiry-band-netted pair-tint selectors are left bars with no fill', () => {
+  const src = rowSrc();
   for (let i = 0; i <= 4; i++) {
-    const selector = `[data-pair-tint="${i}"]`;
-    const idx = src.indexOf(selector);
-    expect(idx, `data-pair-tint="${i}" selector must exist`).toBeGreaterThan(0);
-
-    const blockEnd = src.indexOf('}', idx);
-    const block = src.slice(idx, blockEnd + 1);
-
-    expect(
-      block.includes('background-color: transparent'),
-      `pair-tint ${i} must have background-color: transparent`
-    ).toBe(true);
+    const block = ruleBody(src, `[data-pair-tint="${i}"]`);
+    expect(block, `data-pair-tint="${i}" selector must exist`).not.toBeNull();
+    expect(/background(-color)?\s*:/.test(block), `pair-tint ${i} must not fill the row`).toBe(false);
+    expect(block.includes('inset 2px 0 0'), `pair-tint ${i} is a left inset bar`).toBe(true);
   }
 });
 
-test('SSOT: cand-pnl cell-pos/neg alpha capped at 0.08', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // Locate the cand-pnl global block.
-  const posIdx = src.indexOf(':global(.cand-pnl.cell-pos)');
-  expect(posIdx, 'cand-pnl.cell-pos rule must exist').toBeGreaterThan(0);
-
-  const negIdx = src.indexOf(':global(.cand-pnl.cell-neg)');
-  expect(negIdx, 'cand-pnl.cell-neg rule must exist').toBeGreaterThan(0);
-
-  // Capture single lines.
-  const posLine = src.slice(posIdx, src.indexOf('\n', posIdx));
-  const negLine = src.slice(negIdx, src.indexOf('\n', negIdx));
-
-  // Old 0.10 must be gone from these lines.
-  expect(
-    posLine.includes('0.10'),
-    'cand-pnl.cell-pos must not have alpha 0.10'
-  ).toBe(false);
-
-  expect(
-    negLine.includes('0.10'),
-    'cand-pnl.cell-neg must not have alpha 0.10'
-  ).toBe(false);
-
-  // New 0.08 must be present.
-  expect(
-    posLine.includes('0.08'),
-    'cand-pnl.cell-pos must use alpha 0.08'
-  ).toBe(true);
-
-  expect(
-    negLine.includes('0.08'),
-    'cand-pnl.cell-neg must use alpha 0.08'
-  ).toBe(true);
+test('SSOT: cand-pnl carries no background tint (sign is text colour only)', () => {
+  const src = rowSrc();
+  const rule = ruleBody(src, '.cand-pnl {');
+  expect(rule, '.cand-pnl rule must exist').not.toBeNull();
+  expect(/background(-color)?\s*:/.test(rule), 'cand-pnl must not tint its background').toBe(false);
+  // No leftover scoped global tints with an alpha on cell-pos/neg.
+  expect(/:global\(\.cand-pnl\.cell-(pos|neg)\)/.test(src + pageSrc())).toBe(false);
 });
 
 test('SSOT: direction cue still present via cand-sym-acct right border', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // The right-edge direction bar must exist — this is the SOLE direction cue.
-  expect(
-    src.includes('.cand-row.cand-row-long  .cand-sym-acct::after'),
-    'cand-row-long right border still present'
-  ).toBe(true);
-
-  expect(
-    src.includes('.cand-row.cand-row-short .cand-sym-acct::after'),
-    'cand-row-short right border still present'
-  ).toBe(true);
-
-  // Green and red bar colours.
-  expect(
-    src.includes('rgba(74, 222, 128, 0.85)'),
-    'long right-border green colour present'
-  ).toBe(true);
-
-  expect(
-    src.includes('rgba(248, 113, 113, 0.85)'),
-    'short right-border red colour present'
-  ).toBe(true);
+  const src = rowSrc();
+  expect(src.includes('.cand-row.cand-row-long  .cand-sym-acct::after'), 'long cue present').toBe(true);
+  expect(src.includes('.cand-row.cand-row-short .cand-sym-acct::after'), 'short cue present').toBe(true);
+  expect(src.includes('rgba(74, 222, 128, 0.85)'), 'long right-border green').toBe(true);
+  expect(src.includes('rgba(248, 113, 113, 0.85)'), 'short right-border red').toBe(true);
 });
 
-test('Stale: no double-inset box-shadow on cand-row-long/short standalone rules', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // Find the standalone cand-row-long rule (not inside expiry-band combos).
-  const longIdx = src.indexOf('.cand-row-long  { background-color: transparent; }');
-  expect(longIdx, 'simplified cand-row-long rule must exist').toBeGreaterThan(0);
-
-  // The old double-inset bar must not appear in the vicinity.
-  const vicinity = src.slice(longIdx, longIdx + 200);
-  expect(
-    vicinity.includes('inset -3px'),
-    'no double inset -3px bar on cand-row-long'
-  ).toBe(false);
+test('Stale: no double-inset box-shadow on cand-row-long/short', () => {
+  const src = rowSrc();
+  expect(src.includes('inset -3px'), 'no double inset -3px bar anywhere in the row component').toBe(false);
+  // The combined band selectors keep the single left bar only.
+  const comb = ruleBody(src, '.cand-row.expiry-band-close.cand-row-long,');
+  expect(comb, 'combined close rule').not.toBeNull();
+  expect(comb.includes('inset -'), 'no right inset bar').toBe(false);
 });
 
 test('SSOT: TOTAL row amber bg preserved (canonical rollup anchor)', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // TOTAL row amber must not be touched.
-  expect(
-    src.includes('rgba(251,191,36,0.22)'),
-    'cand-row-total amber bg rgba(251,191,36,0.22) preserved'
-  ).toBe(true);
+  const src = pageSrc();
+  // Amber 22% is now the shared token (alias of the exact prior literal).
+  const idx = src.indexOf('.cand-row.cand-row-total > span');
+  const totalBlock = src.slice(src.indexOf('--algo-amber-22'), src.indexOf('--algo-amber-22') + 1200);
+  expect(src.includes('linear-gradient(var(--algo-amber-22), var(--algo-amber-22))'), 'TOTAL row amber token preserved').toBe(true);
+  expect(src.includes('--row-bg: var(--algo-amber-22);'), 'TOTAL row --row-bg amber').toBe(true);
+  void idx; void totalBlock;
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'src/app.css'), 'utf8');
+  expect(css).toMatch(/--algo-amber-22:\s*var\(--algo-amber-bg-strong\)/);
 });
 
 test('SSOT: legacy equity-close / commodity-close aliases have transparent background', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // The legacy rules were overriding expiry-band-close amber. They must now
-  // have transparent background so expiry-band-close wins the cascade.
-  const eqIdx = src.indexOf('.cand-row.cand-row-equity-close {');
-  expect(eqIdx, 'cand-row-equity-close rule must exist').toBeGreaterThan(0);
-  const eqEnd = src.indexOf('}', eqIdx);
-  const eqBlock = src.slice(eqIdx, eqEnd + 1);
-  expect(
-    eqBlock.includes('background-color: transparent'),
-    'cand-row-equity-close must have background-color: transparent'
-  ).toBe(true);
-
-  const comIdx = src.indexOf('.cand-row.cand-row-commodity-close {');
-  expect(comIdx, 'cand-row-commodity-close rule must exist').toBeGreaterThan(0);
-  const comEnd = src.indexOf('}', comIdx);
-  const comBlock = src.slice(comIdx, comEnd + 1);
-  expect(
-    comBlock.includes('background-color: transparent'),
-    'cand-row-commodity-close must have background-color: transparent'
-  ).toBe(true);
+  const src = rowSrc();
+  const eq = ruleBody(src, '.cand-row.cand-row-equity-close {');
+  expect(eq, 'cand-row-equity-close rule must exist').not.toBeNull();
+  expect(eq.includes('background-color: transparent')).toBe(true);
+  const com = ruleBody(src, '.cand-row.cand-row-commodity-close {');
+  expect(com, 'cand-row-commodity-close rule must exist').not.toBeNull();
+  expect(com.includes('background-color: transparent')).toBe(true);
 });
 
 // ── Browser-level contrast assertions ──────────────────────────────────────
 // These run against dev.ramboq.com and require a logged-in session.
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 800 },
@@ -240,45 +142,51 @@ const VIEWPORTS = [
 ];
 
 for (const vp of VIEWPORTS) {
-  test(`UX [${vp.name}]: cand-row background alpha ≤ 0.10 on any single cell`, async ({ page }) => {
+  test(`UX [${vp.name}]: cand-row background stays a dark opaque base (no bright wash over text)`, async ({ page }) => {
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
 
     // If no rows rendered (no positions), skip gracefully.
-    const rowCount = await page.locator('.cand-row').count();
-    if (rowCount === 0) {
-      test.skip();
-      return;
-    }
+    await expect(page.locator('.cand-row:not(.cand-row-total)').first()).toBeVisible({ timeout: 20_000 });
 
     // Check the first visible non-total row.
     const firstRow = page.locator('.cand-row:not(.cand-row-total)').first();
 
-    const bg = await firstRow.evaluate(el => getComputedStyle(el).backgroundColor);
-
-    // Parse rgba(r,g,b,a). Accept transparent (alpha 0) and alpha ≤ 0.10.
-    if (bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') return;
-
-    const match = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-    if (!match) return;  // non-rgba (unlikely) — don't fail
-
-    const alpha = match[4] !== undefined ? parseFloat(match[4]) : 1;
-    expect(alpha, `cand-row bg alpha must be ≤ 0.10 — got ${alpha} for bg: ${bg}`).toBeLessThanOrEqual(0.10);
+    // Since the pinned-column opacity fix, a row paints an OPAQUE dark base
+    // (--grid-pin-bg-base) plus tint layers. The invariant that still guards
+    // "text not clearly visible": the base stays dark and any tint layer
+    // brighter than a faint 0.10 wash must itself be a dark colour.
+    const { bg, img } = await firstRow.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { bg: cs.backgroundColor, img: cs.backgroundImage };
+    });
+    const luma = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+    const base = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    expect(base, `parsable row bg: ${bg}`).toBeTruthy();
+    expect(luma(+base[1], +base[2], +base[3]), `row base must stay dark: ${bg}`).toBeLessThanOrEqual(80);
+    for (const m of img.matchAll(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/g)) {
+      const a = parseFloat(m[4]);
+      if (a > 0.10 && !(a === 0.22 /* TOTAL amber is its own canonical rollup anchor */)) {
+        expect(luma(+m[1], +m[2], +m[3]), `tint layer ${m[0]} above 0.10 alpha must be dark`).toBeLessThanOrEqual(60);
+      }
+    }
   });
 
   test(`UX [${vp.name}]: cand-pnl cell-pos/neg computed alpha ≤ 0.10`, async ({ page }) => {
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
 
     // If no P&L cells with positive/negative colour, skip gracefully.
+    await expect(page.locator('.cand-row:not(.cand-row-total)').first()).toBeVisible({ timeout: 20_000 });
     const posCells = await page.locator('.cand-pnl.cell-pos').count();
     const negCells = await page.locator('.cand-pnl.cell-neg').count();
-    if (posCells === 0 && negCells === 0) {
-      test.skip();
-      return;
-    }
+    expect(posCells + negCells, 'mocked leg has a signed P&L cell').toBeGreaterThan(0);
 
     const selector = posCells > 0 ? '.cand-pnl.cell-pos' : '.cand-pnl.cell-neg';
     const cell = page.locator(selector).first();
@@ -298,14 +206,12 @@ for (const vp of VIEWPORTS) {
     // #f87171 luma≈155 — both above 150 but not 200. Using 200 would
     // reject intentional directional colours from the canonical palette.
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
 
-    const symCells = await page.locator('.cand-sym').count();
-    if (symCells === 0) {
-      test.skip();
-      return;
-    }
+    await expect(page.locator('.cand-sym').first()).toBeVisible({ timeout: 20_000 });
 
     const color = await page.locator('.cand-sym').first().evaluate(el => getComputedStyle(el).color);
     const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);

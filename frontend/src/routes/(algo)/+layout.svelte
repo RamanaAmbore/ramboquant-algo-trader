@@ -1,5 +1,6 @@
 <script>
   import { goto, onNavigate, afterNavigate, preloadCode } from '$app/navigation';
+  import CloseIcon from '$lib/icons/CloseIcon.svelte';
   import { page } from '$app/state';
   import { onMount, onDestroy, setContext } from 'svelte';
   import { get } from 'svelte/store';
@@ -11,7 +12,6 @@
     fetchSimStatus, fetchPaperStatus,
     fetchReplayStatus,
     fetchExecutionMode, setExecutionMode,
-    fetchOrderEvents,
     fetchPersistenceMode, setPersistenceMode,
     fetchSettings,
   } from '$lib/api';
@@ -19,6 +19,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import ChaseCard from '$lib/order/ChaseCard.svelte';
   import { portal } from '$lib/portal';
+  import NavCombobox from '$lib/NavCombobox.svelte';
   import PositionStrip from '$lib/PositionStrip.svelte';
   import ImpersonationBanner from '$lib/ImpersonationBanner.svelte';
   import AgentToast from '$lib/AgentToast.svelte';
@@ -30,14 +31,15 @@
   import { startBookPollers, setBookPollerLiveMs, setBookPollerClosedMs, getFillWatchIntervalMs, setFillWatchIntervalMs, positionsStore } from '$lib/data/marketDataStores.svelte.js';
   import { loadAccountOrder } from '$lib/data/accountSort.js';
   import { startMarketGatedQuoteStream, stopMarketGatedQuoteStream, lastLiveTickAt, stopQuoteStream } from '$lib/data/quoteStream';
-  import { tickBus, mergeSymbolUpdate, getSnapshot } from '$lib/data/symbolStore.svelte.js';
+  import { tickBus, mergeSymbolUpdate, getSnapshot, symbolTickCount } from '$lib/data/symbolStore.svelte.js';
   import NavigationIndicator from '$lib/NavigationIndicator.svelte';
   import BrokerHealthBadge from '$lib/BrokerHealthBadge.svelte';
   import { pollOpenOrders } from '$lib/data/openOrdersStore.svelte.js';
   import { pollOrderFillWatch } from '$lib/data/orderFillPoller.js';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
   import { brokerChipState } from '$lib/data/brokerHealthState.js';
-  import { currencyStore, COUNTRY_CURRENCY } from '$lib/data/currencyStore.svelte.js';
+  import { currencyStore, CURRENCY_REGIONS } from '$lib/data/currencyStore.svelte.js';
+  import { AUTHOR_NAME } from '$lib/data/authorProfile.js';
 
   const { children } = $props();
 
@@ -66,6 +68,12 @@
     _navIndicator?.start();
 
     if (!document.startViewTransition) return;
+    // Same-page query/hash updates (e.g. the Derivatives page's replaceState
+    // URL sync for ?u=&e=) are not page changes. A cross-fade there blanks
+    // the whole page to hit-testing for ~240ms, so a click (or a just-opened
+    // dropdown probe) landing in that window reaches nothing. Only a real
+    // pathname change gets the route cross-fade.
+    if (navigation.from && navigation.to && navigation.from.url.pathname === navigation.to.url.pathname) return;
     return new Promise((resolve) => {
       document.startViewTransition(async () => {
         resolve();
@@ -475,7 +483,7 @@
   let _navHeaderEl = $state(null);
   // Computed position for the mobile hamburger dropdown — recalculated
   // from the navbar's own getBoundingClientRect() each time it opens,
-  // same pattern as openModeDropdown() below. The dropdown is portalled
+  // same pattern as NavCombobox. The dropdown is portalled
   // to document.body (see .algo-mobile-dropdown CSS comment) so it can
   // no longer rely on `top: 100%` relative to its old position:absolute
   // ancestor — this supplies the equivalent fixed-position top offset.
@@ -553,7 +561,6 @@
   let brokerHealthOpen  = $state(false);
 
   // ── Execution-mode combobox ────────────────────────────────────────
-  let modeOpen          = $state(false);
   let modeError         = $state('');
   let allowedModes      = $state(/** @type {string[]} */ ([]));
   let modeBranch        = $state('');
@@ -574,97 +581,42 @@
   let canToggleLiveLock  = $state(false);
   /** @type {{ ask: (opts: any) => Promise<boolean> } | null} */
   let _liveConfirmRef   = $state(null);
-  // Computed position for the mode dropdown — recalculated from the
-  // trigger's getBoundingClientRect() each time the dropdown opens so
-  // the dropdown renders via position:fixed above any stacking context
-  // (including the order-modal overlay at z-index 10500).
-  /** @type {{ top: number, right: number } | null} */
-  let modeDropdownPos   = $state(null);
-  /** @type {HTMLButtonElement | null} */
-  let _modeTriggerEl    = $state(null);
-  /** @type {HTMLButtonElement | null} */
-  let _modeTriggerElMobile = $state(null);
+  // The mode + currency dropdowns (open state, position, Escape layer,
+  // portalled list) live in NavCombobox.svelte; each trigger below passes
+  // its own `toggle` through the `trigger` snippet.
 
-  // Escape-stack coordinator (layerStack.js) — the mode dropdown is its
-  // own dismissible layer. Previously had no Escape handling at all
-  // (only overlay-click closed it); now Escape closes it when it's the
-  // topmost registered layer, same as every other migrated overlay.
-  /** @type {string | null} */
-  let _modeLayerId = null;
-  $effect(() => {
-    if (modeOpen) {
-      _modeLayerId = pushLayer(() => { modeOpen = false; });
-    } else if (_modeLayerId) {
-      popLayer(_modeLayerId);
-      _modeLayerId = null;
-    }
-  });
+  // ── Currency selector ──────────────────────────────────────────────
+  // Sibling of the execution-mode combobox; both render through
+  // NavCombobox.svelte (one shared trigger/listbox mechanism).
 
-  /** Open the mode dropdown and compute its fixed position from the trigger rect. */
-  function openModeDropdown(/** @type {HTMLButtonElement | null} */ triggerEl) {
-    modeError = '';
-    if (modeOpen) { modeOpen = false; return; }
-    if (triggerEl) {
-      const r = triggerEl.getBoundingClientRect();
-      modeDropdownPos = {
-        top: r.bottom + 4,
-        // anchor right edge to trigger right edge (same as absolute right:0)
-        right: window.innerWidth - r.right,
-      };
-    }
-    modeOpen = true;
+  /** The ISO-2 currency-region codes offered in the dropdown, in display order.
+   *  Renamed 2026-12-14 (was `_selectableCountries`) — see
+   *  currencyMath.js's doc comment for why. */
+  function _selectableCurrencyRegions() {
+    return Object.keys(CURRENCY_REGIONS);
   }
 
-  // ── Currency selector combobox ───────────────────────────────────────
-  // Sibling control mirroring the execution-mode combobox above exactly
-  // (trigger pill + caret, use:portal-ed listbox, position from
-  // getBoundingClientRect(), Escape via the shared layerStack
-  // coordinator, one consolidated dropdown render shared by the
-  // desktop/mobile triggers) — see that block's own comments for the
-  // rationale (CLAUDE.md documents a historical duplicate-portal bug
-  // from rendering this kind of dropdown twice; don't reintroduce it).
-  /** @type {boolean} */
-  let currencyOpen        = $state(false);
-  /** @type {{ top: number, right: number } | null} */
-  let currencyDropdownPos = $state(null);
-  /** @type {HTMLButtonElement | null} */
-  let _currencyTriggerEl       = $state(null);
-  /** @type {HTMLButtonElement | null} */
-  let _currencyTriggerElMobile = $state(null);
+  // Desktop trigger text — "symbol CODE" (e.g. "₹ INR", "$ USD"), except
+  // when the two are identical — AED has no distinct symbol of its own
+  // (plain "AED" text, after reverting a circled-letter placeholder that
+  // a real mobile device rendered in a font-substituted color — see
+  // currencyMath.js's own history on `CURRENCY_REGIONS.AE`), so this
+  // guard skips appending the code again and AED shows once, not
+  // "AED AED". Mobile shows the bare symbol only (menu-bar space;
+  // operator: "not enough space in menu bar to show three letter words
+  // for text... on mobile just show currency symbol") — for AED
+  // specifically this collapses to the same "AED" text on both desktop
+  // and mobile, which is correct: there is no shorter form available.
+  const _currencyTriggerTextDesktop = $derived(
+    currencyStore.symbol === currencyStore.currency
+      ? currencyStore.symbol
+      : `${currencyStore.symbol} ${currencyStore.currency}`
+  );
 
-  /** @type {string | null} */
-  let _currencyLayerId = null;
-  $effect(() => {
-    if (currencyOpen) {
-      _currencyLayerId = pushLayer(() => { currencyOpen = false; });
-    } else if (_currencyLayerId) {
-      popLayer(_currencyLayerId);
-      _currencyLayerId = null;
-    }
-  });
-
-  /** Open the currency dropdown and compute its fixed position from the trigger rect. */
-  function openCurrencyDropdown(/** @type {HTMLButtonElement | null} */ triggerEl) {
-    if (currencyOpen) { currencyOpen = false; return; }
-    if (triggerEl) {
-      const r = triggerEl.getBoundingClientRect();
-      currencyDropdownPos = {
-        top: r.bottom + 4,
-        right: window.innerWidth - r.right,
-      };
-    }
-    currencyOpen = true;
-  }
-
-  /** The ISO-2 country codes offered in the dropdown, in display order. */
-  function _selectableCountries() {
-    return Object.keys(COUNTRY_CURRENCY);
-  }
-
-  /** Pick a country from the dropdown and close it. */
-  function pickCountry(/** @type {string} */ country) {
-    currencyStore.setCountry(country);
-    currencyOpen = false;
+  /** Pick a currency-region from the dropdown and close it. Renamed
+   *  2026-12-14 (was `pickCountry`) — see currencyMath.js's doc comment. */
+  function pickCurrencyRegion(/** @type {string} */ region) {
+    currencyStore.setRegion(region);
   }
 
   // Mode colors — keep aligned with the .mode-pill-* CSS in
@@ -775,13 +727,13 @@
   // old dropdown's 'live' entry each used on their own, now both
   // directions on one pill. Otherwise, falls back to the original
   // dropdown-open-or-no-op behaviour untouched.
-  function _onModeTriggerClick(/** @type {HTMLButtonElement | null} */ triggerEl) {
+  function _onModeTriggerClick(/** @type {() => void} */ toggle) {
     const m = get(executionMode);
     if (_isDirectLockToggle(m)) {
       pickMode(m === 'live' ? 'halt' : 'live');
       return;
     }
-    if (_selectableDropdownModes().length > 0) openModeDropdown(triggerEl);
+    if (_selectableDropdownModes().length > 0) toggle();
   }
   // Iteration 3 — mode-pill/connectivity visual link. The mode badge and
   // the broker connectivity chip are deliberately NOT merged (independent
@@ -884,7 +836,6 @@
   }
 
   async function pickMode(/** @type {string} */ mode) {
-    modeOpen  = false;
     modeError = '';
     // IDLE — dev-only kill-switch. Backend sets execution.dev_active=False
     // + stops the KiteTicker; the chip flips immediately so the operator
@@ -1033,7 +984,7 @@
     }
   });
 
-  // Every row returned by fetchOrderEvents(50, 'open') belongs to an order
+  // Every row returned by the shared open-orders feed (pollOpenOrders) belongs to an order
   // the backend already filtered to AlgoOrder.status === 'OPEN' (see
   // orders.py:recent_order_events) — no per-event status field exists to
   // re-check here. Drives only the adaptive poll cadence below (fast
@@ -1047,12 +998,10 @@
   });
 
   async function pollChase() {
-    try {
-      const res = await fetchOrderEvents(50, 'open');
-      // Accept { events: [...] } or bare array.
-      const raw = Array.isArray(res) ? res : (res?.events ?? res?.orders ?? []);
-      chaseOrders = raw;
-    } catch (_) { /* treat as no open orders */ }
+    // Shared open-orders feed (openOrdersStore): one request serves this
+    // cadence AND the derivatives qty map. Null = fetch failed, keep stale.
+    const raw = await pollOpenOrders();
+    if (raw) chaseOrders = raw;
   }
 
   // ── Polling pipeline ───────────────────────────────────────────────
@@ -1241,6 +1190,10 @@
       // just wrote via mergeSymbolUpdate, for deterministic percentage math
       // regardless of how many warm-up retries were needed.
       /** @type {any} */ (window).__stores.getSnapshot = getSnapshot;
+      // Also exposes `symbolTickCount` (2026-12) — the writable RefreshButton's
+      // tick-pulse subscribes to — so specs can drive that animation with a
+      // synthetic tick (tickBus alone does not move it).
+      /** @type {any} */ (window).__stores.symbolTickCount = symbolTickCount;
       // Also exposes `openOrderTicketModal` (2026-11 real-money audit fix
       // specs) so a Playwright spec can open the order ticket with an
       // EXACT prefill (symbol/side/currentQty/product/account) — the
@@ -1290,11 +1243,10 @@
     // live chase progress), 60 s otherwise. Without this it ran at 10 s
     // on every algo page including Tokens / Settings / Brokers / Users
     // where chase is irrelevant — 6 wasted req/min per idle tab.
-    // pollOpenOrders runs alongside pollChase to keep the shared
-    // openOrderQtyBySymbol store current for derivatives + other consumers.
+    // pollChase is the single open-orders poller: it also publishes the
+    // shared openOrderQtyBySymbol store (derivatives + other consumers).
     pollChase();
-    pollOpenOrders();
-    chaseTeardown = _adaptiveInterval(async () => { await pollChase(); pollOpenOrders(); },
+    chaseTeardown = _adaptiveInterval(pollChase,
       () => openOrderIds.size > 0, 5000, 60000);
     // Mount-independent fill-detection backstop (2026-10-01) — see
     // orderFillPoller.js header. Runs regardless of which page is
@@ -1481,26 +1433,32 @@
           {@const _selectable = _selectableDropdownModes()}
           {@const _directToggle = _isDirectLockToggle($executionMode)}
           <div class="mode-combo-wrap">
-            <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
-                    bind:this={_modeTriggerEl}
-                    data-mode={$executionMode ?? 'live'}
-                    data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
-                    onclick={() => _onModeTriggerClick(_modeTriggerEl)}
-                    aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
-                    aria-expanded={!_directToggle && _selectable.length > 0 ? modeOpen : undefined}
-                    title={_directToggle
-                      ? ($executionMode === 'halt'
-                          ? 'Live trading is locked — click to switch to LIVE.'
-                          : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
-                      : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
-              {displayModeLabel($executionMode ?? 'live')}
-              {#if !_directToggle && _selectable.length > 0}
-                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                        stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              {/if}
-            </button>
+            <NavCombobox prefix="mode" minWidth="7rem"
+                         items={_selectable.map(m => ({ value: m, label: m.toUpperCase(), color: MODE_COLOR[m] ?? '#94a3b8', active: $executionMode === m }))}
+                         onopen={() => { modeError = ''; }}
+                         onpick={pickMode}>
+              {#snippet trigger({ toggle, open })}
+                <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
+                        data-mode={$executionMode ?? 'live'}
+                        data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
+                        onclick={() => _onModeTriggerClick(toggle)}
+                        aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
+                        aria-expanded={!_directToggle && _selectable.length > 0 ? open : undefined}
+                        title={_directToggle
+                          ? ($executionMode === 'halt'
+                              ? 'Live trading is locked — click to switch to LIVE.'
+                              : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
+                          : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
+                  {displayModeLabel($executionMode ?? 'live')}
+                  {#if !_directToggle && _selectable.length > 0}
+                    <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                      <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                            stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  {/if}
+                </button>
+              {/snippet}
+            </NavCombobox>
             <!-- Dropdown itself renders ONCE, consolidated below (outside
                  the responsive lg:/mobile split) — see the comment at its
                  render site for why there used to be two copies. -->
@@ -1519,18 +1477,23 @@
              No cap gate — available to every session, including
              anonymous/demo. -->
         <div class="currency-combo-wrap">
-          <button class="currency-trigger"
-                  bind:this={_currencyTriggerEl}
-                  onclick={() => openCurrencyDropdown(_currencyTriggerEl)}
-                  aria-haspopup="listbox"
-                  aria-expanded={currencyOpen}
-                  title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
-            {currencyStore.symbol} {currencyStore.currency}
-            <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-              <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                    stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
+          <NavCombobox prefix="currency" minWidth="6rem"
+                       items={_selectableCurrencyRegions().map(c => ({ value: c, label: `${CURRENCY_REGIONS[c].symbol}${CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}`, active: currencyStore.region === c }))}
+                       onpick={pickCurrencyRegion}>
+            {#snippet trigger({ toggle, open })}
+              <button class="currency-trigger"
+                      onclick={toggle}
+                      aria-haspopup="listbox"
+                      aria-expanded={open}
+                      title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
+                {_currencyTriggerTextDesktop}
+                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                        stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            {/snippet}
+          </NavCombobox>
           <!-- Dropdown itself renders ONCE, consolidated below — same
                rationale as the mode dropdown's own comment. -->
         </div>
@@ -1646,26 +1609,32 @@
           {@const _selectable = _selectableDropdownModes()}
           {@const _directToggle = _isDirectLockToggle($executionMode)}
           <div class="mode-combo-wrap">
-            <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
-                    bind:this={_modeTriggerElMobile}
-                    data-mode={$executionMode ?? 'live'}
-                    data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
-                    onclick={() => _onModeTriggerClick(_modeTriggerElMobile)}
-                    aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
-                    aria-expanded={!_directToggle && _selectable.length > 0 ? modeOpen : undefined}
-                    title={_directToggle
-                      ? ($executionMode === 'halt'
-                          ? 'Live trading is locked — click to switch to LIVE.'
-                          : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
-                      : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
-              {displayModeLabel($executionMode ?? 'live')}
-              {#if !_directToggle && _selectable.length > 0}
-                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                        stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              {/if}
-            </button>
+            <NavCombobox prefix="mode" minWidth="7rem"
+                         items={_selectable.map(m => ({ value: m, label: m.toUpperCase(), color: MODE_COLOR[m] ?? '#94a3b8', active: $executionMode === m }))}
+                         onopen={() => { modeError = ''; }}
+                         onpick={pickMode}>
+              {#snippet trigger({ toggle, open })}
+                <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
+                        data-mode={$executionMode ?? 'live'}
+                        data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
+                        onclick={() => _onModeTriggerClick(toggle)}
+                        aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
+                        aria-expanded={!_directToggle && _selectable.length > 0 ? open : undefined}
+                        title={_directToggle
+                          ? ($executionMode === 'halt'
+                              ? 'Live trading is locked — click to switch to LIVE.'
+                              : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
+                          : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
+                  {displayModeLabel($executionMode ?? 'live')}
+                  {#if !_directToggle && _selectable.length > 0}
+                    <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                      <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                            stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  {/if}
+                </button>
+              {/snippet}
+            </NavCombobox>
             <!-- Dropdown itself renders ONCE, consolidated below. -->
             {#if modeError}<span class="mode-combo-error">{modeError}</span>{/if}
           </div>
@@ -1674,95 +1643,25 @@
         <!-- Mobile currency chip — same chip-as-combobox pattern as desktop
              (see the comment at the desktop render site above). -->
         <div class="currency-combo-wrap">
-          <button class="currency-trigger"
-                  bind:this={_currencyTriggerElMobile}
-                  onclick={() => openCurrencyDropdown(_currencyTriggerElMobile)}
-                  aria-haspopup="listbox"
-                  aria-expanded={currencyOpen}
-                  title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
-            {currencyStore.symbol} {currencyStore.currency}
-            <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-              <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                    stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
+          <NavCombobox prefix="currency" minWidth="6rem"
+                       items={_selectableCurrencyRegions().map(c => ({ value: c, label: `${CURRENCY_REGIONS[c].symbol}${CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}`, active: currencyStore.region === c }))}
+                       onpick={pickCurrencyRegion}>
+            {#snippet trigger({ toggle, open })}
+              <button class="currency-trigger"
+                      onclick={toggle}
+                      aria-haspopup="listbox"
+                      aria-expanded={open}
+                      title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
+                {currencyStore.symbol}
+                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
+                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
+                        stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            {/snippet}
+          </NavCombobox>
           <!-- Dropdown itself renders ONCE, consolidated below. -->
         </div>
-
-        <!-- ── Mode dropdown — single consolidated render path ───────
-             Both the desktop and mobile trigger buttons above call the
-             SAME openModeDropdown(), writing the SAME modeOpen /
-             modeDropdownPos state — there is only ever one logical
-             picker. Previously this block was duplicated verbatim
-             inside BOTH the desktop and mobile responsive sections
-             (an artifact of an earlier responsive split that predated
-             the shared portal+position logic both triggers now use),
-             so opening the picker from either trigger mounted TWO
-             `.mode-combo-overlay` / `.mode-combo-dropdown` portals at
-             identical coordinates — confirmed live (2026-09-30
-             stacking-defect audit, Wave A). Rendering it once here
-             (its `use:portal` already re-parents it to document.body,
-             so its position in the template doesn't matter) fixes the
-             duplicate while keeping both triggers working identically.
-             Escape now closes it via the layerStack coordinator
-             (pushLayer/popLayer below) instead of not being handled at
-             all — previously only overlay-click closed the dropdown. -->
-        {#if modeOpen && modeDropdownPos}
-          <!-- Portalled to document.body so the dropdown escapes
-               EVERY ancestor stacking context — z-index alone was
-               insufficient (operator 2026-07-01: "mode dropdown is
-               not showing over modals. double check"). -->
-          <div class="mode-combo-overlay" use:portal role="presentation"
-               onclick={() => { modeOpen = false; }}></div>
-          <ul class="mode-combo-dropdown" use:portal role="listbox"
-              style="top:{modeDropdownPos.top}px; right:{modeDropdownPos.right}px">
-            <!-- 'halt' AND 'live' are both deliberately excluded here
-                 (pill-merge fix, 2026-12) — the merged `.mode-trigger`
-                 pill now owns both of them directly: a designated
-                 operator toggles LIVE<->HALT with one click on the
-                 badge itself (`_onModeTriggerClick()`), bypassing this
-                 dropdown entirely, and a non-designated prod viewer was
-                 never offered either as a dropdown entry. Dev's mode
-                 list never includes 'live'/'halt' as a selectable dev
-                 mode, so this filter is a no-op there.
-                 `_selectableDropdownModes()` is the SAME function the
-                 badge's own caret-visibility check above uses — one
-                 source of truth for "is there anything to pick". -->
-            {#each _selectableDropdownModes() as m}
-              <li>
-                <button class="mode-combo-item {$executionMode === m ? 'mode-combo-item-active' : ''}"
-                        style="--mc: {MODE_COLOR[m] ?? '#94a3b8'}"
-                        role="option" aria-selected={$executionMode === m}
-                        onclick={() => pickMode(m)}>
-                  {m.toUpperCase()}
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-
-        <!-- ── Currency dropdown — single consolidated render path ───
-             Same rationale as the mode dropdown immediately above: both
-             the desktop and mobile trigger buttons call the SAME
-             openCurrencyDropdown(), writing the SAME currencyOpen /
-             currencyDropdownPos state, so it renders once here rather
-             than duplicated inside both responsive sections. -->
-        {#if currencyOpen && currencyDropdownPos}
-          <div class="currency-combo-overlay" use:portal role="presentation"
-               onclick={() => { currencyOpen = false; }}></div>
-          <ul class="currency-combo-dropdown" use:portal role="listbox"
-              style="top:{currencyDropdownPos.top}px; right:{currencyDropdownPos.right}px">
-            {#each _selectableCountries() as c}
-              <li>
-                <button class="currency-combo-item {currencyStore.country === c ? 'currency-combo-item-active' : ''}"
-                        role="option" aria-selected={currencyStore.country === c}
-                        onclick={() => pickCountry(c)}>
-                  {COUNTRY_CURRENCY[c].symbol} {COUNTRY_CURRENCY[c].code}
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
 
         <!-- Broker connectivity chip (mobile mirror of the desktop block above). -->
         {#if $authStore.user && $connStatus.total > 0}
@@ -1809,9 +1708,7 @@
           aria-expanded={menuOpen}
         >
           {#if menuOpen}
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
-            </svg>
+            <CloseIcon class="w-5 h-5" />
           {:else}
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
@@ -1878,7 +1775,7 @@
          only, not on `$chaseDrawerOpen`) so its `activeCount`/`loadError`
          bindables stay live for the Order button's indicator dot even
          while the drawer is closed — same mounted-but-hidden convention
-         as OrderTicket's Chain-tab pairing (CLAUDE.md "Order Ticket /
+         as OrderTicket's Chain-tab pairing (docs/reference/orders-chase.md "Order Ticket /
          Bracket-template re-wire"). Visibility toggles via the
          `chd-drawer-open` CSS class (opacity/visibility/transform), never
          `{#if}` — so this ChaseCard instance never remounts/re-polls when
@@ -1903,10 +1800,7 @@
         <div class="chd-header">
           <span class="chd-title">Active Chases</span>
           <button class="chd-close" onclick={() => { chaseDrawerOpen.set(false); }} aria-label="Close">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-              <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" stroke-width="1.8"
-                    stroke-linecap="round"/>
-            </svg>
+            <CloseIcon size="sm" px={14} strokeWidth={1.8} />
           </button>
         </div>
         <div class="chd-body">
@@ -1980,7 +1874,7 @@
       <span class="algo-footer-text">
         Built by
         <a class="algo-footer-link"
-           href="https://ramanaambore.me" target="_blank" rel="noopener">Ramana R. Ambore</a>
+           href="https://ramanaambore.me" target="_blank" rel="noopener">{AUTHOR_NAME}</a>
         &amp; <span class="algo-footer-link">Gopi Podicheti</span>
       </span>
     </footer>
@@ -2060,8 +1954,8 @@
     right: 0;
     z-index: var(--z-nav);
     background: var(--algo-bg-elev1);
-    /* Was border-bottom: 1px solid #fbbf24 (alpha 1.0) — ~2.5× heavier
-       than the footer's rgba(251,191,36,0.2) and page-header's 0.30
+    /* Was border-bottom: 1px solid var(--algo-amber) (alpha 1.0) — ~2.5× heavier
+       than the footer's var(--algo-amber-20) and page-header's 0.30
        border. Slice AT audit fix: matched to canonical
        --algo-amber-border (0.55) for a uniform hairline across all
        chrome bands. */
@@ -2111,7 +2005,7 @@
     width: auto;
     display: block;
     filter: drop-shadow(0 0 3px rgba(251,191,36,0.75))
-            drop-shadow(0 0 6px rgba(251,191,36,0.45));
+            drop-shadow(0 0 6px var(--algo-amber-45));
   }
   .algo-brand-bull-sm { height: 1.05rem; }
 
@@ -2129,7 +2023,7 @@
     letter-spacing: 0.18em;
     /* Faint amber — reads as a quiet section stamp against the navbar,
        not a label competing with the brand. */
-    color: rgba(251,191,36,0.4);
+    color: var(--algo-amber-40);
     text-transform: uppercase;
     line-height: 1;
     /* Container padding is 0.5rem (8px); -3px leaves a 5px gap between
@@ -2182,7 +2076,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   :global(.algo-nav-btn:hover) {
-    background: rgba(251,191,36,0.1);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     border-left-color: var(--c-action);
   }
@@ -2198,7 +2092,7 @@
     border-left-color: transparent;
   }
   :global(.algo-nav-btn-active) {
-    background: rgba(251,191,36,0.15);
+    background: var(--algo-amber-15);
     color: var(--c-action);
     font-weight: 700;
     border-left-color: var(--c-action);
@@ -2244,7 +2138,7 @@
   /* LIVE gets a halo so it reads as the urgent / pay-attention pill
      even at a glance — matches the live-banner-pulse rhythm. */
   .algo-mode-badge[data-mode='live'] {
-    box-shadow: 0 0 8px rgba(248, 113, 113, 0.45);
+    box-shadow: 0 0 8px var(--algo-red-45);
   }
   .algo-mode-badge::before {
     content: '';
@@ -2269,7 +2163,7 @@
     font-size: var(--fs-md);
     font-weight: 500;
     border-radius: 0.25rem;
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     border: 1px solid rgba(251,191,36,0.32);
     cursor: pointer;
@@ -2281,8 +2175,8 @@
     white-space: nowrap;
   }
   .algo-pub-link:hover {
-    background: rgba(251,191,36,0.20);
-    border-color: rgba(251,191,36,0.5);
+    background: var(--algo-amber-20);
+    border-color: var(--algo-amber-50);
     color: var(--c-action);
   }
 
@@ -2296,8 +2190,8 @@
     color: var(--algo-slate);
     padding: 0.18rem 0.5rem;
     border-radius: 3px;
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1px solid rgba(255,255,255,0.1);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1px solid var(--white-10);
     margin-right: 0.25rem;
     white-space: nowrap;
     font-family: var(--font-numeric);
@@ -2310,7 +2204,7 @@
     text-transform: uppercase;
   }
   /* Designated tier — violet, matches the DESIGNATED badge in /admin. */
-  .algo-user-role.algo-user-role-designated { color: #c084fc; }
+  .algo-user-role.algo-user-role-designated { color: var(--algo-violet); }
   /* Admin tier — amber-400, canonical config/ops colour. */
   .algo-user-role.algo-user-role-admin { color: var(--c-action); }
   /* Trader — green-400 (BUY/long convention, active-trading role). */
@@ -2382,11 +2276,11 @@
     transition: background-color 0.06s, color 0.06s;
   }
   .algo-group-item:hover {
-    background: rgba(251,191,36,0.12);
+    background: var(--algo-amber-12);
     color: var(--c-action);
   }
   .algo-group-item-active {
-    background: rgba(251,191,36,0.18);
+    background: var(--algo-amber-18);
     color: var(--c-action);
     font-weight: 700;
   }
@@ -2404,7 +2298,7 @@
     transition: background-color 0.06s;
     outline: none;
   }
-  .algo-hamburger:hover { background: rgba(251,191,36,0.12); }
+  .algo-hamburger:hover { background: var(--algo-amber-12); }
 
   /* Mobile dropdown — position:fixed + portalled to document.body so it
      escapes the navbar's own stacking context (navbar is position:fixed;
@@ -2449,15 +2343,15 @@
     color: rgba(180,200,230,0.8);
     background: transparent;
     border: none;
-    border-bottom: 1px solid rgba(126,151,184,0.10);
+    border-bottom: 1px solid var(--slate-10);
     cursor: pointer;
     font-family: var(--font-numeric);
     transition: background-color 0.05s;
     outline: none;
   }
   .algo-mobile-item:last-child { border-bottom: none; }
-  .algo-mobile-item:hover { background: rgba(251,191,36,0.1); color: var(--c-action); }
-  .algo-mobile-active { color: var(--c-action); background: rgba(251,191,36,0.1); }
+  .algo-mobile-item:hover { background: var(--algo-amber-10); color: var(--c-action); }
+  .algo-mobile-active { color: var(--c-action); background: var(--algo-amber-10); }
 
   /* Group caption inside the mobile drawer — small all-caps label that
      marks each section (Monitor / Analyze / Modes / Build / Config).
@@ -2465,12 +2359,12 @@
   .algo-mobile-group-label {
     font-size: var(--fs-xs);
     font-weight: 700;
-    color: rgba(251,191,36,0.55);
+    color: var(--algo-amber-border);
     letter-spacing: 0.18em;
     text-transform: uppercase;
     padding: 0.55rem 1.25rem 0.2rem;
     background: rgba(0,0,0,0.18);
-    border-top: 1px solid rgba(255,255,255,0.04);
+    border-top: 1px solid var(--white-04);
   }
   .algo-mobile-group-label + .algo-mobile-item { border-top: none; }
   .algo-mobile-dropdown > .algo-mobile-group-label:first-child {
@@ -2485,7 +2379,7 @@
     color: var(--c-action);
     font-size: var(--fs-lg);
     font-weight: 500;
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
     border-top: 1px solid rgba(251,191,36,0.32);
     margin-top: 0.3rem;
     padding-top: 0.55rem;
@@ -2557,9 +2451,9 @@
     bottom: 0;
     left: 0;
     right: 0;
-    z-index: 40;
+    z-index: var(--z-footer);
     background: var(--algo-bg-elev1);
-    /* Slice AT audit fix: was rgba(251,191,36,0.2), now matches the
+    /* Slice AT audit fix: was var(--algo-amber-20), now matches the
        navbar's --algo-amber-border so all three chrome bands share
        the same hairline weight. */
     border-top: 1px solid var(--algo-amber-border);
@@ -2615,9 +2509,9 @@
   .algo-footer > .algo-footer-text:last-child { margin-right: auto; }
   .algo-footer-sep  { font-size: var(--fs-sm); color: rgba(251,191,36,0.6); margin: 0 0.4rem; flex-shrink: 0; }
   .algo-footer-link {
-    color: rgba(251,191,36,0.85);
+    color: var(--algo-amber-85);
     text-decoration: none;
-    border-bottom: 1px dotted rgba(251,191,36,0.45);
+    border-bottom: 1px dotted var(--algo-amber-45);
     white-space: nowrap;
   }
   .algo-footer-link:hover { color: var(--c-action); border-bottom-color: var(--c-action); }
@@ -2738,7 +2632,7 @@
     top: 3rem;
     left: 0;
     right: 0;
-    z-index: 45;
+    z-index: var(--z-page-header);
     background: var(--algo-bg-elev1);
     /* Symmetric tight padding — operator: "header row is getting
        more space at the bottom of the row within the row".
@@ -2778,7 +2672,7 @@
     align-self: stretch;
     flex-shrink: 0;
     white-space: nowrap;
-    border-right: 1px solid rgba(255,255,255,0.10);
+    border-right: 1px solid var(--white-10);
     padding-right: 0.35rem;
     margin-right: 0.1rem;
   }
@@ -2842,13 +2736,13 @@
      own row. */
   :global(.algo-ts) {
     font-size: var(--fs-sm);
-    color: #7dd3fc;
+    color: var(--c-sky);
     font-family: var(--font-numeric);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
   .algo-brand-short { display: none; }
-  @media (max-width: 639px) {
+  @media (max-width: 640px) {
     .algo-footer-brand { display: inline; }
     .algo-brand-full  { display: none; }
     .algo-brand-short { display: inline; }
@@ -2956,11 +2850,11 @@
   :global(.algo-content .text-muted) { color: var(--algo-muted); }
   :global(.algo-content .field-label) { color: var(--algo-muted); }
   :global(.algo-content .field-input) {
-    background: #152033;
-    border-color: rgba(255,255,255,0.12);
+    background: var(--card-stop-base);
+    border-color: var(--white-12);
     color: var(--algo-slate);
     color-scheme: dark;
-    accent-color: #fbbf24;
+    accent-color: var(--algo-amber);
   }
   :global(.algo-content .field-input:focus) { border-color: var(--c-action) !important; }
 
@@ -2997,28 +2891,28 @@
      so the dropdown reads as a continuation of the OrderPopup instead
      of a foreign OS widget. */
   :global(.algo-content select.field-input) {
-    background-image: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    background-color: #1d2a44;
+    background-image: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    background-color: var(--card-stop-mid);
     border-color: rgba(251,191,36,0.25);
   }
   :global(.algo-content select.field-input:hover) {
-    border-color: rgba(251,191,36,0.5);
+    border-color: var(--algo-amber-50);
   }
   :global(.algo-content select.field-input option),
   :global(.algo-content select option) {
-    background-color: #1d2a44;
+    background-color: var(--card-stop-mid);
     color: var(--algo-slate);
     padding: 0.35rem 0.5rem;
   }
   :global(.algo-content select.field-input option:checked),
   :global(.algo-content select option:checked) {
-    background-color: #273552;
+    background-color: var(--card-stop-hi);
     color: var(--c-action);
     font-weight: 700;
   }
   :global(.algo-content select.field-input option:hover),
   :global(.algo-content select option:hover) {
-    background-color: rgba(251,191,36,0.15);
+    background-color: var(--algo-amber-15);
     color: var(--c-action);
   }
   /* section-heading in algo context: align to canonical .algo-card-title
@@ -3027,7 +2921,7 @@
      color is not consistent. GREEKS is good — make them uniform." */
   :global(.algo-content .section-heading) {
     color: var(--c-action);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     letter-spacing: 0.04em;
   }
   :global(.algo-content .page-title-chip) {
@@ -3048,13 +2942,13 @@
     background: transparent;
   }
   :global(.algo-content .btn-secondary:hover:not(:disabled)) {
-    background: rgba(251,191,36,0.1);
-    border-color: rgba(251,191,36,0.5);
+    background: var(--algo-amber-10);
+    border-color: var(--algo-amber-50);
     color: var(--c-action);
   }
   :global(.algo-content .btn-tertiary) { color: var(--algo-slate); }
-  :global(.algo-content .btn-tertiary:hover) { background: rgba(251,191,36,0.1); color: var(--c-action); }
-  :global(.algo-content .btn-tertiary.active) { color: var(--c-action); background: rgba(251,191,36,0.15); }
+  :global(.algo-content .btn-tertiary:hover) { background: var(--algo-amber-10); color: var(--c-action); }
+  :global(.algo-content .btn-tertiary.active) { color: var(--c-action); background: var(--algo-amber-15); }
 
   /* ── Execution-mode combobox ─────────────────────────────────────────── */
   .mode-combo-wrap {
@@ -3094,12 +2988,12 @@
   }
   /* Per-mode colour override via data-mode attribute so the trigger
      matches the colour scheme previously applied via inline style. */
-  .algo-mode-badge[data-mode='idle']   { color:#94a3b8; background:rgba(148,163,184,0.10);  border-color:rgba(148,163,184,0.45); }
-  .algo-mode-badge[data-mode='paper']  { color:#7dd3fc; background:rgba(125,211,252,0.10);  border-color:#7dd3fc; }
+  .algo-mode-badge[data-mode='idle']   { color:var(--algo-dim); background:rgba(148,163,184,0.10);  border-color:rgba(148,163,184,0.45); }
+  .algo-mode-badge[data-mode='paper']  { color:var(--c-sky); background:var(--algo-sky-10);  border-color:var(--c-sky); }
   /* LIVE: red palette — see MODE_COLOR comment. Heavier fill alpha
      than the safer modes so the pill reads as ALARMED on a glance. */
   .algo-mode-badge[data-mode='live']   { color:var(--c-short); background:var(--c-short-22); border-color:var(--c-short); }
-  .algo-mode-badge[data-mode='shadow'] { color:#fb923c; background:rgba(251,146,60,0.10);  border-color:#fb923c; }
+  .algo-mode-badge[data-mode='shadow'] { color:var(--algo-orange); background:rgba(251,146,60,0.10);  border-color:var(--algo-orange); }
   /* SIM uses green — matches REPLAY and CLAUDE.md spec: "SIM/REPLAY green". */
   .algo-mode-badge[data-mode='sim']    { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
   .algo-mode-badge[data-mode='replay'] { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
@@ -3110,7 +3004,7 @@
      whenever `$executionMode === 'halt'` — the standalone toggle button
      that used to also read this rule was removed in the pill-merge fix
      (2026-12). */
-  .algo-mode-badge[data-mode='halt']   { color:#e2e8f0; background:#1e293b; border-color:var(--c-short); }
+  .algo-mode-badge[data-mode='halt']   { color:var(--algo-slate); background:#1e293b; border-color:var(--c-short); }
 
   /* Mode-pill/connectivity visual link (iteration 3) — the mode badge
      and the broker connectivity chip stay separate (independent failure
@@ -3136,93 +3030,20 @@
      `.mode-trigger`/`.algo-mode-badge[data-mode='halt']` rules, so no
      replacement CSS is needed here. */
 
-  /* Full-viewport invisible overlay so clicking outside closes the dropdown.
-     Must sit just below the dropdown itself, but above the order modal
-     (var(--z-command)=10500) so clicks on the overlay close the dropdown without
-     accidentally hitting the modal underneath. */
-  .mode-combo-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: calc(var(--z-command) + 100);
-  }
-  /* Dropdown rendered via position:fixed so it escapes the navbar's own
-     stacking context (navbar is position:fixed; var(--z-nav)=50 — any child
-     positioned absolutely is trapped inside that context and can never
-     paint above the order-modal overlay at var(--z-command)=10500).
-     Coordinates (top / right) are injected as inline styles computed
-     from the trigger's getBoundingClientRect() when the dropdown opens. */
-  .mode-combo-dropdown {
-    position: fixed;
-    z-index: calc(var(--z-command) + 101);
-    background: var(--algo-bg-elev1);
-    border: 1px solid rgba(251, 191, 36, 0.25);
-    border-radius: 6px;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
-    list-style: none;
-    margin: 0;
-    padding: 0.2rem 0;
-    min-width: 7rem;
-  }
-  .mode-combo-item {
-    display: block;
-    width: 100%;
-    text-align: left;
-    padding: 0.28rem 0.65rem;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    letter-spacing: 0.07em;
-    color: var(--mc, #94a3b8);
-    background: transparent;
-    border: none;
-    /* Reserve the hover left-edge marker's width up front (transparent
-       at rest) — same convention as Select.svelte's
-       `.rbq-select-option`, so hover never shifts the row's content. */
-    border-left: 2px solid transparent;
-    box-sizing: border-box;
-    cursor: pointer;
-    transition: background-color 0.06s, border-color 0.06s;
-    outline: none;
-  }
-  /* Dropdown-consistency fix (2026-11-30) — same amber hover affordance
-     every other dropdown in the app uses (Select.svelte's
-     `.rbq-select-option:hover`: 0.15-alpha amber tint + amber
-     left-edge marker), replacing the plain white tint this picker used
-     before. Per-mode TEXT colour (`--mc`) is deliberately left alone —
-     LIVE's red / SIM's green / etc. is a safety signal (see the
-     `.algo-mode-badge[data-mode=...]` block above) and must never dim
-     to amber on hover. */
-  .mode-combo-item:hover {
-    background: rgba(251,191,36,0.15);
-    border-left-color: var(--c-action);
-  }
-  /* Selected-mode marker — same ✓ treatment as Select.svelte's
-     `.rbq-select-option-selected::before` (green check, prepended to
-     the label), replacing the old flat background tint. The per-mode
-     text colour + extra-bold weight already mark the active row; the
-     background is dropped entirely to match Select's own selected
-     state, which carries no background of its own either. */
-  .mode-combo-item-active {
-    font-weight: 800;
-  }
-  .mode-combo-item-active::before {
-    content: '✓';
-    color: var(--c-long);
-    margin-right: 0.3rem;
-  }
+  /* Dropdown overlay/list/item styles live in NavCombobox.svelte. */
   .mode-combo-error {
     position: absolute;
     top: calc(100% + 4px);
     right: 0;
-    background: rgba(248,113,113,0.12);
-    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: var(--algo-red-12);
+    border: 1px solid var(--algo-red-45);
     color: var(--c-short);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     padding: 0.2rem 0.5rem;
     border-radius: 4px;
     white-space: nowrap;
-    z-index: 61;
+    z-index: var(--z-popover-top);
   }
 
   /* ── Currency selector combobox ───────────────────────────────────────
@@ -3253,7 +3074,7 @@
     font-weight: 700;
     letter-spacing: 0.04em;
     color: var(--c-info);
-    background: rgba(125, 211, 252, 0.10);
+    background: var(--btn-sky-bg);
     border: 1.5px solid var(--c-info);
     cursor: pointer;
     white-space: nowrap;
@@ -3262,53 +3083,6 @@
   }
   .currency-trigger:hover  { filter: brightness(1.2); }
   .currency-trigger:active { filter: brightness(0.85); }
-  .currency-combo-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: calc(var(--z-command) + 100);
-  }
-  .currency-combo-dropdown {
-    position: fixed;
-    z-index: calc(var(--z-command) + 101);
-    background: var(--algo-bg-elev1);
-    border: 1px solid rgba(251, 191, 36, 0.25);
-    border-radius: 6px;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
-    list-style: none;
-    margin: 0;
-    padding: 0.2rem 0;
-    min-width: 6rem;
-  }
-  .currency-combo-item {
-    display: block;
-    width: 100%;
-    text-align: left;
-    padding: 0.28rem 0.65rem;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--c-info);
-    background: transparent;
-    border: none;
-    border-left: 2px solid transparent;
-    box-sizing: border-box;
-    cursor: pointer;
-    transition: background-color 0.06s, border-color 0.06s;
-    outline: none;
-  }
-  .currency-combo-item:hover {
-    background: rgba(251,191,36,0.15);
-    border-left-color: var(--c-action);
-  }
-  .currency-combo-item-active {
-    font-weight: 800;
-  }
-  .currency-combo-item-active::before {
-    content: '✓';
-    color: var(--c-long);
-    margin-right: 0.3rem;
-  }
 
   /* ── Broker connectivity chip (slice AX) ─────────────────────────
      Ambient navbar chip showing N/M brokers loaded. Green = all
@@ -3342,12 +3116,12 @@
   .broker-chip-ok {
     color: var(--c-long);
     background: rgba(74, 222, 128, 0.12);
-    border: 1px solid rgba(74, 222, 128, 0.5);
+    border: 1px solid var(--algo-green-text-dim);
   }
   .broker-chip-partial {
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.12);
-    border: 1px solid rgba(251, 191, 36, 0.5);
+    background: var(--algo-amber-12);
+    border: 1px solid var(--algo-amber-50);
   }
   /* Ticker idle (2026-10-24) — market calendar confirms closed, so the
      KiteTicker WebSocket was never attempted today, by design. Distinct
@@ -3365,12 +3139,12 @@
   }
   .broker-chip-down {
     color: var(--c-short);
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.55);
+    background: var(--algo-red-bg-mid);
+    border: 1px solid var(--algo-red-border);
     animation: algo-mode-dot 2s ease-in-out infinite;
   }
   .broker-chip-unknown {
-    color: #94a3b8;
+    color: var(--algo-dim);
     background: rgba(148, 163, 184, 0.10);
     border: 1px solid rgba(148, 163, 184, 0.40);
   }
@@ -3433,7 +3207,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 0.6rem 0.85rem;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.2);
+    border-bottom: 1px solid var(--algo-amber-20);
     background: var(--algo-bg-elev1);
     flex-shrink: 0;
   }
@@ -3458,12 +3232,18 @@
     outline: none;
   }
   .chd-close:hover { color: var(--c-short); background: var(--close-btn-neutral-bg-hover); }
+
+  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
+  @media (hover: none) {
+    .chd-close { position: relative; }
+    .chd-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  }
   .chd-body {
     flex: 1;
     overflow-y: auto;
     padding: 0.5rem;
     scrollbar-width: thin;
-    scrollbar-color: rgba(251, 191, 36, 0.35) transparent;
+    scrollbar-color: var(--algo-amber-35) transparent;
   }
   /* Shell owns the empty/error state explicitly — ChaseCard itself stays
      silent (renders nothing) when it has zero chases/pending/draft rows,
@@ -3510,13 +3290,13 @@
   .persist-chip:hover { filter: brightness(1.15); }
   .persist-chip-soft {
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.12);
-    border: 1px solid rgba(251, 191, 36, 0.5);
+    background: var(--algo-amber-12);
+    border: 1px solid var(--algo-amber-50);
   }
   .persist-chip-hard {
     color: var(--c-short);
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.55);
+    background: var(--algo-red-bg-mid);
+    border: 1px solid var(--algo-red-border);
   }
 
   /* ── Status-driven surface card — used across algo pages ───────────────────
@@ -3531,11 +3311,11 @@
      (`.opt-trade-surface`, `.brokers-h`, …) inherit a single
      visual rhythm. */
   :global(.algo-status-card) {
-    background: linear-gradient(180deg, #273552 0%, #1d2a44 100%);
-    border: 1.5px solid rgba(255,255,255,0.1);
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1.5px solid var(--white-10);
     border-radius: 6px;
     padding: 0.75rem;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08);
+    box-shadow: 0 2px 8px var(--black-45), inset 0 1px 0 var(--white-08);
     color: var(--algo-slate);
     transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
   }
@@ -3551,18 +3331,18 @@
     opacity: 0.82;
   }
   :global(.algo-status-card[data-status="running"]) {
-    border-color: rgba(251,191,36,0.65);
+    border-color: var(--algo-amber-65);
     border-left-color: var(--c-action);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45), 0 0 0 1px rgba(251,191,36,0.18);
+    box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px var(--algo-amber-18);
   }
   :global(.algo-status-card[data-status="cooldown"]) {
-    border-color: rgba(251,191,36,0.4);
+    border-color: var(--algo-amber-40);
     border-left-color: rgba(251,191,36,0.75);
   }
   :global(.algo-status-card[data-status="error"]) {
     border-color: rgba(248,113,113,0.85);
     border-left-color: var(--c-short);
-    box-shadow: 0 2px 8px rgba(0,0,0,0.45), 0 0 0 1px rgba(248,113,113,0.28);
+    box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px rgba(248,113,113,0.28);
   }
 
   /* ── View-transition cross-fade (slice AY, item 23) ─────────────────
@@ -3629,7 +3409,7 @@
     --ch-border-bottom: 1px solid var(--card-divider);
     --ch-padding: 0;
     --ch-gap: 0.4rem;
-    --ch-title-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --ch-title-font-family: var(--font-numeric);
     --ch-title-size: 0.6rem;
     --ch-title-weight: 700;
     /* 2026-10-13 (CardHeader sweep round 3, Part A) — was var(--c-action)
@@ -3658,7 +3438,7 @@
     top: 3rem;
     left: 0;
     right: 0;
-    z-index: 48;
+    z-index: var(--z-subnav);
     height: 2rem;
     box-sizing: border-box;
     display: flex;
@@ -3667,7 +3447,7 @@
     gap: 0.75rem;
     padding: 0 0.75rem;
     background: rgba(15, 23, 42, 0.97);
-    border-bottom: 1px solid rgba(126, 151, 184, 0.30);
+    border-bottom: 1px solid var(--slate-30);
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
   }
@@ -3685,6 +3465,13 @@
     transition: color 0.1s;
   }
   .demo-banner-close:hover { color: rgba(148, 163, 184, 0.90); }
+
+  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
+  @media (hover: none) {
+    .demo-banner-close { position: relative; }
+    /* 44px wide, but only as tall as the 2rem banner so the hit area never spills onto the page header below. */
+    .demo-banner-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 2rem; transform: translate(-50%, -50%); }
+  }
 
   /* Demo banner — shift below ps-strip when active */
   :global(.algo-viewport:has(.ps-strip)) .demo-banner {

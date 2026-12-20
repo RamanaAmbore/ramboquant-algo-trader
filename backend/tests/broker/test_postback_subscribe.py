@@ -80,7 +80,7 @@ class TestKitePostbackSubscribe:
         mock_request.json = AsyncMock(return_value=body)
 
         mock_ticker = MagicMock()
-        mock_ticker.subscribe_with_sym = MagicMock()
+        mock_ticker.subscribe_with_sym_async = AsyncMock()
 
         with patch(
             "backend.api.routes.orders_postback._pb_verify_signature",
@@ -100,7 +100,7 @@ class TestKitePostbackSubscribe:
             result = await kite_postback_handler(mock_request)
 
         assert result == {"status": "ok"}
-        mock_ticker.subscribe_with_sym.assert_called_once_with(
+        mock_ticker.subscribe_with_sym_async.assert_called_once_with(
             [(738561, "RELIANCE")]
         )
 
@@ -125,7 +125,7 @@ class TestKitePostbackSubscribe:
         mock_request.json = AsyncMock(return_value=body)
 
         mock_ticker = MagicMock()
-        mock_ticker.subscribe_with_sym = MagicMock()
+        mock_ticker.subscribe_with_sym_async = AsyncMock()
 
         with patch(
             "backend.api.routes.orders_postback._pb_verify_signature",
@@ -145,7 +145,7 @@ class TestKitePostbackSubscribe:
             result = await kite_postback_handler(mock_request)
 
         assert result == {"status": "ok"}
-        mock_ticker.subscribe_with_sym.assert_not_called()
+        mock_ticker.subscribe_with_sym_async.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_complete_without_token_does_not_call_subscribe(self):
@@ -168,7 +168,7 @@ class TestKitePostbackSubscribe:
         mock_request.json = AsyncMock(return_value=body)
 
         mock_ticker = MagicMock()
-        mock_ticker.subscribe_with_sym = MagicMock()
+        mock_ticker.subscribe_with_sym_async = AsyncMock()
 
         with patch(
             "backend.api.routes.orders_postback._pb_verify_signature",
@@ -188,7 +188,7 @@ class TestKitePostbackSubscribe:
             result = await kite_postback_handler(mock_request)
 
         assert result == {"status": "ok"}
-        mock_ticker.subscribe_with_sym.assert_not_called()
+        mock_ticker.subscribe_with_sym_async.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

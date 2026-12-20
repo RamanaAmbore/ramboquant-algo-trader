@@ -19,6 +19,7 @@
 -->
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import { moneyFmt as _fmtInr } from '$lib/data/moneyFmt';
   import { fetchNavHistory } from '$lib/api';
   import { marketAwareInterval } from '$lib/stores';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
@@ -167,12 +168,6 @@
     if (_ac) { _ac.abort(); _ac = null; }
   });
 
-  function _fmtInr(/** @type {number} */ n) {
-    if (n == null || !isFinite(n)) return '—';
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency', currency: 'INR', maximumFractionDigits: 0,
-    }).format(n);
-  }
   function _fmtChipInr(/** @type {number|null|undefined} */ v) {
     if (v == null || !isFinite(v)) return '—';
     if (Math.abs(v) >= 10000000) return `${(v/10000000).toFixed(2)}Cr`;
@@ -249,9 +244,9 @@
               transform="rotate(-45 {_pad.l - 8} {y + 3})"
               style="font-family: var(--font-numeric)">{_fmtChipInr(v)}</text>
       {/each}
-      <path d={path} fill="none" stroke="#fbbf24" stroke-width="2" class="data-path"/>
+      <path d={path} fill="none" stroke="var(--algo-amber)" stroke-width="2" class="data-path"/>
       <circle cx={xOf(history.length - 1)} cy={yOf(_navs[_navs.length - 1])}
-              r="3" fill="#fbbf24" stroke="#0a1020" stroke-width="1" />
+              r="3" fill="var(--algo-amber)" stroke="var(--algo-bg-elev1)" stroke-width="1" />
       {#if _hovX != null}
         <!-- showDot={false}: the last-point circle above is the data marker;
              the hovered point is read off the vertical line alone. -->
@@ -484,7 +479,7 @@
   .nav-chip-overlay.nav-chip-pos .nav-chip-delta { color: var(--c-long); }
   .nav-chip-overlay.nav-chip-neg {
     background: var(--c-short-10);
-    border-color: rgba(248, 113, 113, 0.40);
+    border-color: var(--algo-red-40);
   }
   .nav-chip-overlay.nav-chip-neg .nav-chip-val,
   .nav-chip-overlay.nav-chip-neg .nav-chip-delta { color: var(--c-short); }
@@ -499,12 +494,12 @@
     margin-left: 0.1rem;
     padding: 0.05rem 0.35rem;
     border-radius: 3px;
-    font-size: 0.6rem;
+    font-size: var(--fs-sm);
     font-weight: 700;
     letter-spacing: 0.05em;
     color: var(--c-action);
-    background: rgba(251, 191, 36, 0.14);
-    border: 1px solid rgba(251, 191, 36, 0.40);
+    background: var(--algo-amber-bg);
+    border: 1px solid var(--algo-amber-40);
     cursor: default;
     pointer-events: auto;
   }

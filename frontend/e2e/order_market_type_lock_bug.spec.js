@@ -28,6 +28,13 @@ async function authOnce(page) {
     const envToken = process.env.PLAYWRIGHT_AUTH_TOKEN;
     let tok = envToken || null;
     if (!tok) {
+      // Prefer the token globalSetup cached (no extra login → no 429).
+      try {
+        const saved = JSON.parse((await import('fs')).readFileSync('e2e/.auth/state.json', 'utf-8'));
+        if (saved?.token && saved?.user === _AUTH_USER) tok = saved.token;
+      } catch (_) { /* fall through to login */ }
+    }
+    if (!tok) {
       for (const delay of [0, 20000, 65000]) {
         if (delay) await new Promise((r) => setTimeout(r, delay));
         const resp = await page.request.post('/api/auth/login', {
@@ -93,7 +100,9 @@ test.setTimeout(90_000);
 test.describe('OrderTicket — MARKET type locking bug (commit 30379583)', () => {
   test('1: /orders page mounts with Order Entry card', async ({ page }) => {
     await authOnce(page);
-    await page.goto('/orders');
+    // pre-fill via URL (supported by /orders) so the knobs are enabled without a typeahead that
+    // depends on the cold instrument master
+    await page.goto('/orders?symbol=RELIANCE&exchange=NSE');
     await page.waitForLoadState('domcontentloaded');
     const entryCard = page.locator('.bucket-card-entry').first();
     await expect(entryCard).toBeVisible({ timeout: 12_000 });
@@ -112,7 +121,9 @@ test.describe('OrderTicket — MARKET type locking bug (commit 30379583)', () =>
     // guarding — now on the side-preview label, the row's other
     // first-child candidate.
     await authOnce(page);
-    await page.goto('/orders');
+    // pre-fill via URL (supported by /orders) so the knobs are enabled without a typeahead that
+    // depends on the cold instrument master
+    await page.goto('/orders?symbol=RELIANCE&exchange=NSE');
     await page.waitForLoadState('domcontentloaded');
     await page.locator('.bucket-card-entry').first().waitFor({ timeout: 12_000 });
 
@@ -171,9 +182,11 @@ test.describe('OrderTicket — MARKET type locking bug (commit 30379583)', () =>
     ).toBe('0');
   });
 
-  test('3: footer BUY/SELL buttons must be hittable after MARKET selection', async ({ page }) => {
+  test('3: footer Submit button must be hittable after MARKET selection (the BUY/SELL footer buttons were merged into it)', async ({ page }) => {
     await authOnce(page);
-    await page.goto('/orders');
+    // pre-fill via URL (supported by /orders) so the knobs are enabled without a typeahead that
+    // depends on the cold instrument master
+    await page.goto('/orders?symbol=RELIANCE&exchange=NSE');
     await page.waitForLoadState('domcontentloaded');
     await page.locator('.bucket-card-entry').first().waitFor({ timeout: 12_000 });
 
@@ -181,14 +194,16 @@ test.describe('OrderTicket — MARKET type locking bug (commit 30379583)', () =>
     await pickOrderType(page, 'MARKET');
     await page.waitForTimeout(400);
 
-    // The footer BUY button must be clickable (not intercepted by basket label)
-    const footerBuy = page.locator('.oes-footer-side-btn-buy').first();
+    // The footer's side-labelled Submit ("BUY ..."/"SELL ...") must be clickable
+    // (not intercepted by the basket label). The separate footer BUY/SELL
+    // buttons were folded into it; SideToggle in the ticket owns the side.
+    const footerBuy = page.locator('.oes-common-submit').first();
     await expect(footerBuy).toBeVisible({ timeout: 5_000 });
 
     // Get element at center of the BUY button — if basket label is expanded,
     // elementFromPoint will return the label or one of its children, not the button.
     const hitResult = await page.evaluate(() => {
-      const btn = document.querySelector('.oes-footer-side-btn-buy');
+      const btn = document.querySelector('.oes-common-submit');
       if (!btn) return { found: false };
       const rect = btn.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
@@ -219,7 +234,9 @@ test.describe('OrderTicket — MARKET type locking bug (commit 30379583)', () =>
 
   test('4: form elements inside order ticket are NOT locked after picking MARKET', async ({ page }) => {
     await authOnce(page);
-    await page.goto('/orders');
+    // pre-fill via URL (supported by /orders) so the knobs are enabled without a typeahead that
+    // depends on the cold instrument master
+    await page.goto('/orders?symbol=RELIANCE&exchange=NSE');
     await page.waitForLoadState('domcontentloaded');
     await page.locator('.bucket-card-entry').first().waitFor({ timeout: 12_000 });
 
@@ -266,7 +283,9 @@ test.describe('OrderTicket — MARKET type locking bug (commit 30379583)', () =>
 
   test('5: screenshot — MARKET state for visual confirmation', async ({ page }) => {
     await authOnce(page);
-    await page.goto('/orders');
+    // pre-fill via URL (supported by /orders) so the knobs are enabled without a typeahead that
+    // depends on the cold instrument master
+    await page.goto('/orders?symbol=RELIANCE&exchange=NSE');
     await page.waitForLoadState('domcontentloaded');
     await page.locator('.bucket-card-entry').first().waitFor({ timeout: 12_000 });
 

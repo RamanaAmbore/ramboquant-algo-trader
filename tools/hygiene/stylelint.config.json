@@ -1,0 +1,11 @@
+{
+  "customSyntax": "postcss-html",
+  "rules": {
+    "declaration-property-value-disallowed-list": {
+      "/^(color|background(-color)?|border(-color)?|fill|stroke)$/": ["/^#/", "/^rgba?\\(/"],
+      "z-index": ["/^\\d+$/"],
+      "border-radius": ["/^\\d/"],
+      "box-shadow": ["/rgba?\\(/", "/#/"]
+    }
+  }
+}

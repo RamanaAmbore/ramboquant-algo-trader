@@ -19,7 +19,10 @@
 // instantly.
 
 import { getInstrument, getOptionUnderlyingLot } from '$lib/data/instruments';
-import { legDisplayQty } from '$lib/data/derivativesMath.js';
+import { legDisplayQty, legIsClosed } from '$lib/data/derivativesMath.js';
+import { closedContractsFor, closedLotsFor, closedDisplayContracts, closedEntryAvg } from '$lib/data/closedQty.js';
+
+export { closedContractsFor, closedLotsFor };
 
 /**
  * Normalize raw row quantities into {qPos, qHold} unsigned values.
@@ -72,8 +75,18 @@ function _normalizeQtys(row, itype) {
  * @returns {number}
  */
 function _computeLots(sym, itype, qPos, qHold, inst, row) {
-  const isDerivative = itype === 'CE' || itype === 'PE' || itype === 'FUT';
+  // `row.lots` is set by the backend ONLY for an F&O row, so it also marks a
+  // derivative when the instruments cache is cold (itype unresolved).
+  const isDerivative = itype === 'CE' || itype === 'PE' || itype === 'FUT' || row?.lots != null;
   if (isDerivative) {
+    // Flat (closed) F&O row: show the ACTUAL closed lots (matched day /
+    // overnight volume ÷ lot size), not the whole-life entry lots the
+    // backend restores on `row.lots` (PLAN A3 item 14). Falls back to that
+    // backend value inside closedLotsFor when no closed volume is known.
+    if (qPos === 0) {
+      const cl = closedLotsFor(row, inst);
+      if (cl != null) return cl;
+    }
     // Fast path: backend-supplied lot count (available when API returns
     // the new `lots` field — avoids division and instruments-cache miss).
     if (row?.lots != null) return Number(row.lots) || 0;
@@ -123,9 +136,31 @@ function _computeLots(sym, itype, qPos, qHold, inst, row) {
  */
 export function pulseDisplayQty(row, inst) {
   const raw = (Number(row?.qty_pos) || 0) + (Number(row?.qty_hold) || 0);
-  if (raw !== 0 || row?.lots == null) return raw;
-  const lot = Number(inst?.ls) || 0;
+  if (raw !== 0) return raw;
+  // Flat row: the ACTUAL closed contracts (PLAN A3 item 14) — matched
+  // buy/sell volume, which is only > 0 when the row really traded both sides
+  // (an F&O leg, or an equity MIS round trip: 2026-12-16 closed-row audit —
+  // the equity row used to show a blank Qty while F&O showed its size).
+  const closed = closedDisplayContracts(row);
+  if (closed > 0) return closed;
+  if (row?.lots == null) return raw;
+  const lot = Number(row?.lot_size) || Number(inst?.ls) || 0;
   return lot > 0 ? Number(row.lots) * lot : raw;
+}
+
+/**
+ * Display quantity for a RAW API position row (PerformancePage's `quantity`
+ * column): the live quantity when open; for a flat F&O row, the closed
+ * contracts — so Qty and Lots agree (Lots = this ÷ lot size). See
+ * `pulseDisplayQty`.
+ * @param {any} row
+ * @returns {number}
+ */
+export function positionDisplayQty(row) {
+  const q = Number(row?.quantity) || 0;
+  if (q !== 0 || !row || row._isTotal) return q;
+  const sym = String(row.tradingsymbol || '').toUpperCase();
+  return pulseDisplayQty(row, sym ? getInstrument(sym) : null);
 }
 
 /**
@@ -180,18 +215,53 @@ export function lotsForRow(row) {
  * @returns {number | null}
  */
 export function legLotsValue(c, strategy, proxyRow) {
-  const displayQty = legDisplayQty(c);
   if (c.proxy_for) {
-    const targetSpot = Number(strategy?.spot) || 0;
-    const proxyLtp = Number(c.ltp) || 0;
-    const beta = proxyRow?.beta != null ? Number(proxyRow.beta) : 1.0;
+    const effQty = proxyEffQty(c, strategy, proxyRow);
     const targetLot = getOptionUnderlyingLot(c.proxy_for);
-    const effQty = (targetSpot > 0 && proxyLtp > 0)
-      ? (beta * Math.abs(displayQty) * proxyLtp) / targetSpot : 0;
     const targetLots = targetLot > 0 ? effQty / targetLot : 0;
     return targetLots > 0 ? targetLots : null;
   }
+  // Closed F&O leg: the actual closed lots (PLAN A3 item 14). Same rounding
+  // as lotsForRow. Open legs and eq legs take the unchanged path below.
+  if (c.kind !== 'eq' && legIsClosed(c)) {
+    const sym = String(c.symbol || '').toUpperCase();
+    const cl = closedLotsFor(c, sym ? getInstrument(sym) : null);
+    if (cl != null) return Math.round(cl * 10) / 10;
+  }
+  const displayQty = legDisplayQty(c);
   return lotsForRow({ tradingsymbol: c.symbol, quantity: displayQty, lots: c.lots ?? null });
+}
+
+/**
+ * Beta-scaled effective quantity (in TARGET-root units) for a proxy ETF
+ * leg — e.g. 1500 GOLDBEES β-scaled against GOLD's own spot/lot. This is
+ * the exact intermediate `legLotsValue()` divides by `targetLot` to get a
+ * displayed lot count; extracted (2026-12) so a presentational surface
+ * that wants to describe the SAME number in a tooltip (the Candidates
+ * grid's PROXY badge) calls this one pure function instead of
+ * re-deriving its own copy, which had silently drifted onto a different
+ * raw-qty source (`c.qty`/`c.opening_qty` instead of `legDisplayQty(c)`)
+ * and could disagree with the Lots column for a closed/partial leg.
+ *
+ * Deliberately distinct from `derivativesMath.js:equityLinearLeg()` —
+ * that function ALSO requires a finite `avg_cost` (it returns an
+ * effective {qty,cost} pair for payoff/Greeks pricing) and returns
+ * `null` without one. This helper has no cost dependency: it is a pure
+ * qty/price/beta ratio, used only for display (lot count, PROXY badge
+ * text), never for pricing.
+ *
+ * @param {any} c - candidate leg row (proxy ETF leg, `c.proxy_for` set)
+ * @param {any} strategy - current strategy object (for proxy spot math)
+ * @param {any} [proxyRow] - caller's `getProxyRow(c.symbol, c.proxy_for)`
+ * @returns {number} 0 when the proxy LTP or target spot isn't available yet
+ */
+export function proxyEffQty(c, strategy, proxyRow) {
+  const displayQty = legDisplayQty(c);
+  const targetSpot = Number(strategy?.spot) || 0;
+  const proxyLtp = Number(c.ltp) || 0;
+  const beta = proxyRow?.beta != null ? Number(proxyRow.beta) : 1.0;
+  return (targetSpot > 0 && proxyLtp > 0)
+    ? (beta * Math.abs(displayQty) * proxyLtp) / targetSpot : 0;
 }
 
 /**
@@ -206,4 +276,19 @@ export function fmtLots(value) {
   if (value == null) return '';
   if (value === 0) return '0';
   return value % 1 === 0 ? String(value) : value.toFixed(1);
+}
+
+/**
+ * Display Avg for a RAW API position row: the broker avg when present, the
+ * derived closed-lot entry avg for a flat row Kite zeroed (closedEntryAvg),
+ * else null (blank, never a fabricated 0 on a flat row).
+ * @param {any} row
+ * @returns {number|null}
+ */
+export function positionDisplayAvg(row) {
+  const avg = Number(row?.average_price);
+  if (row?._isTotal) return row?.average_price ?? null;
+  if (Number(row?.quantity) !== 0) return row?.average_price ?? null;
+  if (avg > 0) return avg;
+  return closedEntryAvg(row)?.avg ?? null;
 }

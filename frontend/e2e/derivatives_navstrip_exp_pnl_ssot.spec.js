@@ -60,6 +60,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 
 const BASE    = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const TIMEOUT = 25_000;
@@ -79,7 +80,9 @@ test.describe('Code-level SSOT guards', () => {
 
   test('pageLoad.js re-exports (does not redefine) splitClosedReopened/buildPositionRowFromBroker', () => {
     const src = readFileSync('src/lib/derivatives/pageLoad.js', 'utf8');
-    expect(src).toContain("export { buildPositionRowFromBroker, splitClosedReopened } from '$lib/data/expiryPnl.js';");
+    expect(src).toContain("import { buildPositionRowFromBroker, splitClosedReopened,");
+    expect(src).toContain("from '$lib/data/expiryPnl.js';");
+    expect(src).toContain('export { buildPositionRowFromBroker, splitClosedReopened };');
     // The old inline definitions must be gone — only ONE function named
     // splitClosedReopened/buildPositionRowFromBroker may exist in this repo
     // (in expiryPnl.js), not a second copy here.
@@ -120,7 +123,7 @@ test.describe('Code-level SSOT guards', () => {
 //    Kite-style partial-close position (no account/strategy/search filter) ──
 
 /**
- * Futures partial-close fixture — overnight short 500 NIFTY25SEPFUT @24000,
+ * Futures partial-close fixture — overnight short 500 NIFTY28DECFUT @24000,
  * 250 bought back today @23900 (realising 25,000 on the closed portion),
  * spot (own last_price, no live tick) 23800 → open portion unrealised
  * (23800-24000)*(-250) = 50,000. Split-aware total = 25,000 + 50,000 =
@@ -131,7 +134,7 @@ test.describe('Code-level SSOT guards', () => {
  */
 function futuresFixtureRow() {
   return {
-    tradingsymbol: 'NIFTY25SEPFUT',
+    tradingsymbol: 'NIFTY28DECFUT',
     exchange: 'NFO',
     account: 'ACC1',
     quantity: -250,
@@ -151,6 +154,19 @@ function futuresFixtureRow() {
 }
 
 async function mockDerivativesData(page) {
+  // Deterministic: no live ticks, no live batch quote, a pinned instrument master and no
+  // running simulator — otherwise the Exp P&L pill briefly (and under CI load, durably)
+  // shows the pre-instruments fallback ("10K") because it is waiting on the live dev backend.
+  await blockLiveTicks(page);
+  await page.route('**/api/quote/batch**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }) }));
+  await page.route('**/api/simulator/status**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) }));
+  const _exp = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: new Date().toISOString().slice(0, 10), count: 1,
+      items: [{ s: 'NIFTY28DECFUT', e: 'NFO', t: 'FUT', ls: 75, ts: 0.05, u: 'NIFTY', x: _exp, k: 0 }] }) }));
   await page.route('**/api/market/status**', async (route) => {
     await route.fulfill({
       status: 200,

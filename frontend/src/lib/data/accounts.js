@@ -4,6 +4,7 @@
 
 import { fetchAccounts } from '$lib/api';
 import { writable } from 'svelte/store';
+import { BARE_UNDERLYINGS } from '$lib/data/underlyingRoots.js';
 
 let _accounts = null;
 let _defaultAccount = '';
@@ -17,6 +18,19 @@ let _loadPromise = null;
 export const defaultSymbolStore  = writable('');
 export const defaultAccountStore = writable('');
 export const accountsReadyStore  = writable(false);
+// Accounts-with-country list in the shape countryMath.accountCountry /
+// rowInCountry / filterAccountsByCountry expect: [{account_id, display, country}].
+// `country` defaults to "IN" when the API omits it.
+export const accountsListStore   = writable(/** @type {any[]} */ ([]));
+
+function _withCountry(/** @type {any[]} */ list) {
+  return (list || []).map((a) => ({
+    ...a,
+    account_id: String(a?.account_id ?? a?.account ?? a ?? ''),
+    display: a?.display ?? a?.account_id ?? '',
+    country: String(a?.country || 'IN').toUpperCase(),
+  }));
+}
 
 // ── Recently-used symbol + account ─────────────────────────────────
 // Operator: "let orders page and chart page use default symbol if
@@ -50,18 +64,7 @@ function _lsWrite(/** @type {string} */ key, /** @type {string} */ value) {
 // placed and surfaces no valid quote. Operator: "order entry is
 // showing crudeoil for symbol which is not a valid symbol. it
 // should be corrected everywhere".
-export const _BARE_UNDERLYINGS = new Set([
-  // Index underlyings (NSE)
-  'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50',
-  'SENSEX', 'BANKEX',
-  // MCX commodities
-  'CRUDEOIL', 'CRUDEOILM', 'GOLD', 'GOLDM', 'GOLDPETAL', 'GOLDGUINEA',
-  'SILVER', 'SILVERM', 'SILVERMIC',
-  'COPPER', 'NATURALGAS', 'NATGASMINI', 'ZINC', 'LEAD', 'LEADMINI',
-  'ALUMINIUM', 'ALUMINI', 'NICKEL', 'MENTHA', 'COTTON', 'CARDAMOM',
-  // CDS / currency underlyings
-  'USDINR', 'EURINR', 'GBPINR', 'JPYINR',
-]);
+export const _BARE_UNDERLYINGS = BARE_UNDERLYINGS;
 
 function _isTradableSymbol(/** @type {string} */ s) {
   const v = String(s || '').trim().toUpperCase();
@@ -150,6 +153,7 @@ export async function loadAccounts() {
     }
     defaultAccountStore.set(_defaultAccount);
     defaultSymbolStore.set(_defaultSymbol);
+    accountsListStore.set(_withCountry(_accounts ?? []));
     accountsReadyStore.set(true);
     return _accounts ?? [];
   })();
@@ -180,6 +184,11 @@ export function getDefaultAccount() {
  *  symbol. Synchronous reader. */
 export function getDefaultSymbol() {
   return _defaultSymbol;
+}
+
+/** Synchronous accounts-with-country list (see accountsListStore). */
+export function getAccountsWithCountry() {
+  return _withCountry(_accounts || []);
 }
 
 export function getAccountsSync() {

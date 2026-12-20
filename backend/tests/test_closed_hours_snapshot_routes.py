@@ -467,7 +467,7 @@ async def test_batch_quote_closed_returns_lkg_no_broker():
     with patch("backend.api.routes.quote._all_exchanges_closed", return_value=True), \
          patch(
              "backend.brokers.broker_apis.get_last_good_ltp_with_ts",
-             side_effect=lambda sym, max_age_s=3600.0: (1234.5, 1_700_000_000.0) if sym == "RELIANCE" else None,
+             side_effect=lambda sym, max_age_s=3600.0: (1234.5, 1_700_000_000.0) if sym in ("RELIANCE", "NSE:RELIANCE") else None,
          ), \
          patch(
              "backend.brokers.broker_apis.get_last_good_quote_with_ts",
@@ -663,7 +663,7 @@ async def test_batch_quote_open_calls_broker():
         mock_registry.return_value = mock_broker
         _mock_sp.return_value = MagicMock()
         _mock_tk.return_value = MagicMock()
-        _mock_tk.return_value.subscribe_with_sym = MagicMock()
+        _mock_tk.return_value.subscribe_with_sym_async = AsyncMock()
 
         import asyncio
 
@@ -715,7 +715,7 @@ async def test_sparkline_closed_skips_broker_ltp():
         _mock_sp_reg.return_value.ltp = mock_ltp_call
         ticker_mock = MagicMock()
         ticker_mock.get_ltp = MagicMock(return_value=None)
-        ticker_mock.subscribe_with_sym = MagicMock()
+        ticker_mock.subscribe_with_sym_async = AsyncMock()
         _mock_tk.return_value = ticker_mock
 
         import asyncio as _asyncio
@@ -773,7 +773,7 @@ async def test_sparkline_open_calls_broker_ltp():
         _mock_sp_reg.return_value = sp_mock
         ticker_mock = MagicMock()
         ticker_mock.get_ltp = MagicMock(return_value=None)  # force broker.ltp() path
-        ticker_mock.subscribe_with_sym = MagicMock()
+        ticker_mock.subscribe_with_sym_async = AsyncMock()
         _mock_tk.return_value = ticker_mock
 
         async def _fake_to_thread(fn, *args):
@@ -1199,7 +1199,9 @@ async def test_holdings_snapshot_sql_excludes_bad_payload_rows():
     guard is present AND the query joins on MAX(captured_at) per account so stale
     rows from past sessions never carry into today's sum.
     """
-    src = _HOL_SRC.read_text(encoding="utf-8")
+    # The CTE now comes from the shared snapshot_sql builder (2026-12-17).
+    from backend.api.routes.holdings import _HOLDINGS_SNAPSHOT_SQL
+    src = _HOL_SRC.read_text(encoding="utf-8") + _HOLDINGS_SNAPSHOT_SQL
     assert "MAX(captured_at)" in src, (
         "_holdings_snapshot SQL must anchor on MAX(captured_at) per account "
         "(latest-batch pattern) so closed-out symbols from past months don't "

@@ -42,6 +42,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis } from './fixtures/chartMocks.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -179,16 +180,22 @@ test.describe('Stale-code: ChartWorkspace loading/empty state guards', () => {
     // already have non-empty _bars on screen, the code must early-return
     // without overwriting. Otherwise a successful first response is
     // wiped by a later empty response (operator-caught flicker).
+    // Current implementation: _loadHistorical snapshots prevBars and hands the
+    // empty response to _handleEmptyBars, which returns true (keep last-good
+    // bars) whenever prevBars is non-empty.
     expect(
-      src.includes('_nextBars.length === 0 && _bars.length > 0'),
-      'ChartWorkspace must guard against empty-overwriting a non-empty ' +
-      '_bars value. Expected: an early-return branch like ' +
-      '`if (_nextBars.length === 0 && _bars.length > 0) return;` ' +
-      'in _loadHistorical after the fetch resolves.',
+      src.includes('const prevBars = _bars;') &&
+        src.includes('if (_handleEmptyBars(hist, retryKey, prevBars)) return;'),
+      'ChartWorkspace must snapshot prevBars before an empty response and early-return ' +
+      'through _handleEmptyBars without clearing _bars.',
+    ).toBe(true);
+    expect(
+      /function _handleEmptyBars\(hist, retryKey, prevBars\) \{\s*\/\/ Guard: keep last-good bars[\s\S]*?if \(prevBars\.length > 0\) \{[\s\S]*?return true;/.test(src),
+      '_handleEmptyBars must keep last-good bars when prevBars is non-empty.',
     ).toBe(true);
   });
 
-  test('BEL race: empty first-cold response retries once after a brief delay', () => {
+  test('BEL race: empty first-cold response is retried on a bounded back-off', () => {
     let src;
     try {
       src = readFileSync(_CW_SRC, 'utf-8');
@@ -197,14 +204,15 @@ test.describe('Stale-code: ChartWorkspace loading/empty state guards', () => {
     }
 
     // The first-cold-empty path: rather than immediately showing "No
-    // data available", schedule a single delayed retry (just past the
-    // backend's _HIST_CACHE_TTL_EMPTY of 2 s). The latch
-    // `_emptyRetryFired` guards against an infinite loop for symbols
-    // that genuinely have no listing.
+    // data available", a PARTIAL empty response schedules a delayed retry
+    // from _RETRY_DELAYS_MS (first delay past the backend's
+    // _HIST_CACHE_TTL_EMPTY). `_emptyRetryCount` is the per-key counter
+    // that bounds the retries so a symbol with genuinely no listing cannot
+    // loop forever.
     expect(
-      src.includes('_emptyRetryFired'),
-      'ChartWorkspace must use _emptyRetryFired set to track per-key ' +
-      'empty-retry attempts.',
+      src.includes('_emptyRetryCount') && src.includes('_RETRY_DELAYS_MS'),
+      'ChartWorkspace must track per-key empty-retry attempts in ' +
+      '_emptyRetryCount, bounded by _RETRY_DELAYS_MS.',
     ).toBe(true);
     expect(
       src.includes('_emptyRetryTimer'),
@@ -433,21 +441,21 @@ test.describe('Stale-code: ChartWorkspace loading/empty state guards', () => {
 // ── Live browser tests — require auth against dev.ramboq.com ─────────────────
 
 test.describe('/charts?symbol=BEL — loading vs no-data states', () => {
+  // Deterministic chart feeds; per-test routes below still override the bars feed.
+  test.beforeEach(async ({ page }) => {
+    await mockChartApis(page);
+  });
+
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(90_000);
     // Pass baseURL so loginAsAdmin's page.goto('/signin') resolves correctly.
     // browser.newContext() does NOT inherit the config's baseURL automatically.
     const ctx  = await browser.newContext({ baseURL: BASE });
     const page = await ctx.newPage();
-    await loginAsAdmin(page);
-    _session = await page.evaluate(() => {
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
+    // loginAsAdmin's fast path does not navigate, so sessionStorage is not
+    // readable on about:blank. The returned token is all injectSession needs.
+    const { token } = await loginAsAdmin(page);
+    _session = { ramboq_token: token };
     await page.close();
     await ctx.close();
   });
@@ -863,7 +871,6 @@ test.describe('/charts?symbol=BEL — loading vs no-data states', () => {
   test('BEL race: partial=false empty response shows error after 3-second gate (no retry)', async ({ page }) => {
     test.setTimeout(60_000);
     await injectSession(page);
-    await page.setViewportSize({ width: 1400, height: 900 });
 
     let histCallCount = 0;
     await page.route('**/api/options/historical**', async (route) => {
@@ -999,24 +1006,25 @@ test.describe('/charts?symbol=BEL — loading vs no-data states', () => {
 //         bars at t=2.0 s → chart renders at ~2.0 s; "No data" never shown.
 
 test.describe('3-second gate: never-show-empty window — desktop + mobile', () => {
+  // Deterministic chart feeds; per-test routes below still override the bars feed.
+  test.beforeEach(async ({ page }) => {
+    await mockChartApis(page);
+  });
+
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(90_000);
     const ctx  = await browser.newContext({ baseURL: BASE });
     const page = await ctx.newPage();
-    await loginAsAdmin(page);
-    _session = await page.evaluate(() => {
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
+    // loginAsAdmin's fast path does not navigate, so sessionStorage is not
+    // readable on about:blank. The returned token is all injectSession needs.
+    const { token } = await loginAsAdmin(page);
+    _session = { ramboq_token: token };
     await page.close();
     await ctx.close();
   });
 
-  /** Helper: immediately returns empty+partial on every call (bars stay empty) */
+  /** Helper: immediately returns a confirmed-empty (partial:false) response on every call.
+   *  partial:true would route through the retry back-off, which is a different path. */
   async function routeAlwaysEmpty(page) {
     await page.route('**/api/options/historical**', async (route) => {
       const url = route.request().url();
@@ -1026,7 +1034,7 @@ test.describe('3-second gate: never-show-empty window — desktop + mobile', () 
         contentType: 'application/json',
         body: JSON.stringify({
           symbol: 'BEL', instrument_token: null,
-          interval: 'day', bars: [], partial: true,
+          interval: 'day', bars: [], partial: false,
         }),
       });
     });

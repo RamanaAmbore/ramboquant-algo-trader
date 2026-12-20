@@ -75,7 +75,7 @@ import { writable } from 'svelte/store';
 import { untrack } from 'svelte';
 import { cachedRead, cachedWrite, TTL } from './persistentCache.js';
 import { createTickBus } from './tickFlash.svelte.js';
-import { sessionBoundaryMs, computeSymbolMerge, recomputeDayChange } from './symbolStoreArbitration.js';
+import { sessionBoundaryMs, computeSymbolMerge, recomputeDayChange, LTP_FIELD_STALE_MS } from './symbolStoreArbitration.js';
 
 const _STORE_KEY = 'md.symbolStore';
 // 7 days so closing values for actively-traded symbols survive Friday
@@ -200,7 +200,44 @@ export function getResetGen() {
     for (const [sym, snap] of Object.entries(cached.value)) {
       if (!snap || typeof snap !== 'object') continue;
       const touched = Number(/** @type {any} */ (snap).touched_at) || 0;
-      if (touched && now - touched > _PRUNE_AGE_MS) continue;
+      // Defect 4 sibling fix (2026-12-14): `touched_at === 0` used to be
+      // treated as "never touched, keep forever" — a defensive guess that
+      // was actually backwards. A real, written entry always ends up with
+      // a non-zero `touched_at` (every accepted write bumps it); a 0 means
+      // the entry never got a genuine accepted write at all, which is
+      // itself "immediately prunable/stale", not something to protect.
+      if (!touched || now - touched > _PRUNE_AGE_MS) continue;
+      // Defect 4 fix (Fix B, 2026-12-14): a stored `ltp` can look fresh
+      // via `touched_at` (bumped by OTHER fields) while `ltp` itself has
+      // gone stale for far longer — mirrors the same blank computeSymbolMerge
+      // applies on write; applied here too so a value that went stale
+      // WHILE the tab was closed isn't served as fresh on the next load.
+      const _ltpWrittenAt = Number(/** @type {any} */ (snap).ltp_written_at) || 0;
+      if (_ltpWrittenAt > 0 && now - _ltpWrittenAt > LTP_FIELD_STALE_MS) {
+        delete (/** @type {any} */ (snap).ltp);
+        /** @type {any} */ (snap).ltp_ts = 0;
+        delete (/** @type {any} */ (snap).ltp_written_at);
+      } else if (_ltpWrittenAt === 0) {
+        // Defect 4 back-compat gap (2026-12-14, real live incident: a
+        // months-old GOLD futures `ltp` served from localStorage during a
+        // closed weekend). Fix B's blanking above only fires when
+        // `ltp_written_at` exists — but every entry cached BEFORE Fix B
+        // shipped has no such field at all, so that path can never reach
+        // a pre-fix stale `ltp`; it would otherwise ride forever on
+        // `touched_at` bumped by other fields (the exact defect Fix B
+        // closes for post-fix entries, left open here for pre-fix ones).
+        // Back-compat-safe fallback: blank only when the stored `ltp_ts`
+        // itself predates the CURRENT trading session's own boundary. A
+        // value from TODAY's session (e.g. loaded minutes before this fix
+        // shipped, genuinely current) must never be blanked merely for
+        // lacking the new field; a value from a PRIOR session is
+        // unambiguously stale regardless of field provenance.
+        const _ltpTs = Number(/** @type {any} */ (snap).ltp_ts) || 0;
+        if (_ltpTs > 0 && _ltpTs < sessionBoundaryMs()) {
+          delete (/** @type {any} */ (snap).ltp);
+          /** @type {any} */ (snap).ltp_ts = 0;
+        }
+      }
       // Defect 3 fix (point 3, PLAN.md): a cached entry may have been
       // written by a pre-fix session and carry a publisher-supplied
       // day_change/day_change_pct computed against a DIFFERENT ltp/close
@@ -251,8 +288,12 @@ const _PERSIST_DEBOUNCE_MS = 5000;
  * any entry whose `touched_at` is older than `pruneAgeMs` — same rule as
  * the one-time hydration-time prune above, now also applied on every
  * write so the localStorage blob can't grow across a session between
- * cold reloads. `touched === 0` (never properly stamped) is NEVER pruned,
- * matching the hydration prune's own defensive convention.
+ * cold reloads. `touched === 0` (never properly stamped — Defect 4
+ * sibling fix, 2026-12-14) is now treated as IMMEDIATELY prunable, not
+ * kept forever: a real written entry always ends up with a non-zero
+ * `touched_at` (every accepted write bumps it), so a 0 means the entry
+ * never got a genuine accepted write at all — nothing worth persisting.
+ * Matches the hydration prune's own (now-corrected) convention.
  *
  * Exported (pure, entries-in/object-out) so Vitest can test the eviction
  * rule directly — see symbolStorePersist.test.js's mirror + source-grep
@@ -268,7 +309,7 @@ export function buildPersistPayload(entries, now, pruneAgeMs) {
   const out = {};
   for (const [sym, snap] of entries) {
     const touched = Number(/** @type {any} */ (snap)?.touched_at) || 0;
-    if (touched && now - touched > pruneAgeMs) continue;
+    if (!touched || now - touched > pruneAgeMs) continue;
     out[sym] = snap;
   }
   return out;
@@ -310,7 +351,7 @@ function _schedulePersist() {
  *   closeSource: optional priority tag for the `close` field — one of
  *                'position'/'holding' (highest), 'pulse'/'watch', 'mover'
  *                (lowest); omitted = lowest tier (see symbolStoreArbitration.js
- *                CLOSE_SOURCE_PRIORITY). No current publisher passes this yet.
+ *                CLOSE_SOURCE_PRIORITY). All five publishers in marketDataStores.svelte.js pass it.
  *
  * @returns {boolean} true if any field was written; false if all were
  *                    stale-rejected by ts-arbitration or value-identical.

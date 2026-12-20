@@ -1077,8 +1077,24 @@ test.describe('PerformancePage — public-page Account/Symbol column-width consi
     await navigateToPerformanceViaShortcut(page);
 
     const posTrailingAcct = referenceBreakdownGrid(page).locator('.ag-header-cell[col-id="account"]');
+    // Narrow (phone) viewports column-virtualize: the trailing Account column
+    // only renders once the grid is scrolled to its right edge.
+    const narrow = (page.viewportSize()?.width ?? 1400) < 900;
+    if (narrow) {
+      await referenceBreakdownGrid(page).locator('.ag-center-cols-viewport, .ag-body-horizontal-scroll-viewport').first()
+        .evaluate((el) => {
+          const root = el.closest('.ag-root-wrapper') || document;
+          for (const v of root.querySelectorAll('.ag-center-cols-viewport, .ag-body-horizontal-scroll-viewport, .ag-header-viewport')) v.scrollLeft = v.scrollWidth;
+        });
+    }
     await expect(posTrailingAcct).toBeVisible({ timeout: 10_000 });
     const posBox = await posTrailingAcct.boundingBox();
+    if (narrow) {
+      // No spare row width to flex into on a phone: the column keeps (never
+      // shrinks below) its configured minWidth (56px in PerformancePage).
+      expect(posBox.width).toBeGreaterThanOrEqual(56);
+      return;
+    }
     // Unpinned + defaultColDef flex:1 stretches this well past its own
     // configured width:65 to fill leftover row space on a desktop
     // viewport — only asserting it's NOT pinned-fixed at 65, not a
@@ -1290,10 +1306,15 @@ test.describe('PerformancePage — Holdings Breakdown height cap', () => {
     const vpBox = await viewport.boundingBox();
     // Same pinned-left/center row-DOM-fragment split as the TOTAL row
     // above — `.first()` for the same reason.
-    const lastRow = grid.locator('[row-id="STOCK15|Z1####"]').first();
-    const lastRowBoxBefore = await lastRow.boundingBox();
-    expect(lastRowBoxBefore).not.toBeNull();
-    expect(lastRowBoxBefore.y).toBeGreaterThanOrEqual(vpBox.y + vpBox.height - 2);
+    const lastRow = grid.locator('[row-id^="Z1####|STOCK15"]').first();
+    // Virtualization may or may not have the last row attached yet: when it is
+    // NOT in the DOM it is by definition below the visible band (boundingBox()
+    // would wait forever on a detached node); when attached, check geometry.
+    if (await lastRow.count() > 0) {
+      const lastRowBoxBefore = await lastRow.boundingBox();
+      expect(lastRowBoxBefore).not.toBeNull();
+      expect(lastRowBoxBefore.y).toBeGreaterThanOrEqual(vpBox.y + vpBox.height - 2);
+    }
 
     await page.mouse.move(vpBox.x + vpBox.width / 2, vpBox.y + vpBox.height / 2);
     // Wheel repeatedly — one large delta can outrun ag-Grid's virtual
@@ -1380,7 +1401,7 @@ test.describe('PerformancePage — Holdings Breakdown height cap (static SSOT gu
 // wrapping is allowed) — so `.perf-ts` shrank and its own text wrapped
 // to fit, rather than either side refusing to shrink. This directly
 // violates the project's documented "Mobile page header never wraps"
-// invariant (CLAUDE.md): overflow must be absorbed by a shrinking child,
+// invariant (docs/reference/frontend-ui.md): overflow must be absorbed by a shrinking child,
 // never by wrapping a row.
 //
 // Fix: `.perf-ts` gets `white-space: nowrap` (what actually stops the

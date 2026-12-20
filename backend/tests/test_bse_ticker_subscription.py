@@ -132,7 +132,7 @@ async def test_bse_symbol_subscribed_past_50_nse():
     def _fake_subscribe(pairs):
         subscribed_batches.append(list(pairs))
 
-    mock_ticker.subscribe_with_sym.side_effect = _fake_subscribe
+    mock_ticker.subscribe_with_sym_async = AsyncMock(side_effect=_fake_subscribe)
 
     # Patch _get_ticker, _resolve_token_for_sym, and _snapshot_book_symbols
     with (

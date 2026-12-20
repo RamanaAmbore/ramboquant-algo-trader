@@ -8,15 +8,18 @@
   // back to em-dashes — the ticket still functions, the ladder
   // just shows "no depth".
 
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import { fetchQuote } from '$lib/api';
+  import { quoteIsUsable, rejectedQuoteLabel, QUOTE_STALE_AFTER_MS } from './quoteGuard.js';
   import { priceFmt, qtyFmt, aggCompact } from '$lib/format';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
+  import { liveSnap } from '$lib/data/symbolStore.svelte.js';
+  import { sessionBoundaryMs } from '$lib/data/symbolStoreArbitration.js';
 
   /** @type {{
    *   symbol: string,
    *   exchange?: string,
-   *   onQuote?: (q: any) => void,
+   *   onQuote?: (q: any, polledSymbol?: string, polledExchange?: string) => void,
    *   refreshKey?: number,
    *   paused?: boolean,
    * }} */
@@ -26,6 +29,8 @@
   let q = $state(null);
   /** @type {string} */
   let err = $state('');
+  // Epoch ms of the last usable quote (0 = none) — drives the stale label.
+  let _lastGoodAt = 0;
   // In-flight race guard: each poll() call claims a generation id.
   // When the response arrives we only write `q` if the id still
   // matches — prevents a slow response from the OLD symbol overwriting
@@ -45,15 +50,18 @@
   async function poll() {
     if (!symbol) return;
     const gen = ++_pollGen;
+    const polledSym = symbol;
+    const polledExch = exchange || 'NFO';
     try {
       const result = await fetchQuote(exchange || 'NFO', symbol);
       if (gen !== _pollGen) return;   // stale response — discard
-      if (result) {
+      if (quoteIsUsable(result)) {
         // Only update state when we got a valid response.
         // When the response is falsy (null / empty), keep the last
         // known depth visible and set an error indicator instead —
         // this prevents a momentary null from blanking the ladder.
         q = result;
+        _lastGoodAt = Date.now();
         err = '';
         for (let i = 0; i < 5; i++) {
           const bp = result.depth_buy?.[i]?.price;
@@ -61,14 +69,24 @@
           if (bp != null) _depthFlash.update(`${symbol}:bid:${i}`, bp);
           if (ap != null) _depthFlash.update(`${symbol}:ask:${i}`, ap);
         }
-        try { onQuote?.(q); } catch (_) { /* ignore */ }
+        try { onQuote?.(q, polledSym, polledExch); } catch (_) { /* ignore */ }
       } else {
-        // Falsy response: surface the error but preserve stale q.
-        err = 'no quote';
+        // Falsy / error / stale / ltp<=0-with-no-depth response: KEEP the
+        // last good quote (never blank the ladder or push zeros to the
+        // ticket); mark it stale once it is older than ~10s.
+        err = rejectedQuoteLabel(result, _lastGoodAt);
+        // Nothing good yet and the backend sent a stale-but-priced snapshot:
+        // show it (display only — never forwarded to the ticket's auto-fill).
+        if (!q && result && !result.error && Number(result.ltp) > 0) {
+          q = result;
+          err = 'stale quote';
+        }
       }
     } catch (e) {
       if (gen !== _pollGen) return;
-      err = /** @type {any} */ (e)?.message || 'depth unavailable';
+      err = (_lastGoodAt > 0 && Date.now() - _lastGoodAt > QUOTE_STALE_AFTER_MS)
+        ? 'stale quote'
+        : (/** @type {any} */ (e)?.message || 'depth unavailable');
       // Keep stale q — do not null it. Operator sees last-known
       // depth with the error indicator until a good poll lands.
     }
@@ -103,6 +121,19 @@
   // the returned cleanup fn fires (clearInterval) BEFORE the next run,
   // so a symbol change immediately starts polling the new symbol
   // without having to wait for the old 2s interval to tick first.
+  // E: an old symbol's ladder must never be shown under the new symbol —
+  // clear it the moment `symbol` changes (before the new poll lands).
+  // Keyed by exchange:symbol (audit 3C) — an exchange change alone (same
+  // tradingsymbol on MCX vs NCO) must also drop the old ladder.
+  let _shownSym = untrack(() => `${exchange || ''}:${symbol}`);
+  $effect(() => {
+    const s = `${exchange || ''}:${symbol}`;
+    if (s === untrack(() => _shownSym)) return;
+    _shownSym = s;
+    _pollGen++;              // also invalidates any in-flight poll for the old symbol
+    q = null; err = ''; _lastGoodAt = 0;
+  });
+
   $effect(() => {
     if (!symbol || paused || _hidden) return;
     poll();
@@ -128,6 +159,41 @@
   }
   const buyRows  = $derived(pad(q?.depth_buy));
   const sellRows = $derived(pad(q?.depth_sell));
+
+  // 2026-12-14 store-derivation audit fix — the "Prev" chip used to read
+  // `q.ohlc.close` directly off this component's own 2s REST quote poll.
+  // Kite's `ohlc.close` is BHAV-copy-sourced and documented stale
+  // overnight (docs/reference/nav-pnl.md "Kite close_price stale overnight" — never a
+  // day-P&L/prev-close reference). `symbolStore`'s own `close` field is
+  // the canonical, priority-arbitrated prev-close this app already shows
+  // everywhere else (CLAUDE.md "Single arbitrated value per field" /
+  // "close is priority-ordered"). Prefer it; fall back to this poll's own
+  // `ohlc.close` only when symbolStore has no entry yet for this exact
+  // symbol (a just-picked Chain strike with no position/watchlist/pulse
+  // row) — never going blank, matching this app's "never blank, fall
+  // back to a raw quote" convention elsewhere (e.g. buildUndLiveFallbackEntry).
+  //
+  // 2026-12-14 follow-up (same audit pass) — the first cut above had no
+  // freshness check on the store's own `close`: a symbol an operator
+  // hasn't actively viewed in a while can carry a `close` restored from
+  // localStorage that is one or more full trading SESSIONS old, and that
+  // stale value would silently beat a genuinely fresh `ohlc.close` from
+  // the CURRENT session's live quote. Gate on `close_ts` (symbolStore's
+  // own per-field write timestamp, same session-boundary convention
+  // `symbolStoreArbitration.js` already uses for `close`'s own write
+  // arbitration) against `sessionBoundaryMs()` — only a `close` written
+  // THIS trading-day session is trusted; an older (or never-timestamped,
+  // e.g. a pre-this-field cached entry) one falls through to the raw
+  // `ohlc.close` exactly as before this follow-up.
+  const _prevClose = $derived.by(() => {
+    const snap = symbol ? liveSnap(symbol) : null;
+    const closeTs = Number(snap?.close_ts);
+    const storeIsCurrentSession = Number.isFinite(closeTs) && closeTs >= sessionBoundaryMs();
+    const store = storeIsCurrentSession ? Number(snap?.close) : NaN;
+    if (Number.isFinite(store) && store > 0) return store;
+    const raw = Number(q?.ohlc?.close);
+    return (Number.isFinite(raw) && raw > 0) ? raw : null;
+  });
 
   // B4: bid-ask spread from top-of-book.
   const _spread = $derived.by(() => {
@@ -157,10 +223,10 @@
        in market depth". Dropped the prefix. Prev chip kept
        since it's useful market context above the bid/ask ladder.
        LTP chip removed — canonical LTP lives in the tab bar (oes-tab-ltp). -->
-  {#if (q && q.ltp && q.ohlc?.close && q.ohlc.close > 0) || err}
+  {#if (q && q.ltp && _prevClose != null) || err}
     <div class="ot-depth-h">
-      {#if q && q.ltp && q.ohlc?.close && q.ohlc.close > 0}
-        <span class="ot-depth-prev">Prev {priceFmt(q.ohlc.close)}</span>
+      {#if q && q.ltp && _prevClose != null}
+        <span class="ot-depth-prev">Prev {priceFmt(_prevClose)}</span>
       {:else if err}
         <span class="ot-depth-meta">{err}</span>
       {/if}
@@ -279,7 +345,7 @@
        explicit operator instruction. See app.css token comments for
        the full back-and-forth. */
     background: var(--card-bg-gradient);
-    border: 1px solid rgba(255,255,255,0.06);
+    border: 1px solid var(--white-06);
     border-radius: 3px;
     /* Match the Chain-tab strike grid height when the parent (the
        order modal) advertises --chain-depth-h. The depth content
@@ -341,7 +407,7 @@
      weight so the eye reads LTP first (the live number) and PREV
      second (the reference). */
   .ot-depth-prev {
-    color: var(--algo-sky, #7dd3fc);
+    color: var(--algo-sky, var(--c-sky));
     font-weight: 600;
     font-size: var(--fs-sm);
     text-transform: none;
@@ -510,8 +576,8 @@
      (Strike) to hang left+right borders off; the depth ladder's
      natural equivalent split is the Bid/Ask boundary itself (columns
      2 and 3), so one divider there rather than one per column. */
-  .ot-depth-label:nth-of-type(2) { border-right: 1px solid rgba(255,255,255,0.03); padding-right: 0.3rem; }
-  .ot-depth-label:nth-of-type(3) { border-left: 1px solid rgba(255,255,255,0.03); padding-left: 0.3rem; }
+  .ot-depth-label:nth-of-type(2) { border-right: 1px solid var(--white-03); padding-right: 0.3rem; }
+  .ot-depth-label:nth-of-type(3) { border-left: 1px solid var(--white-03); padding-left: 0.3rem; }
   /* Header row band (2026-09-30, operator: "let the row [with BID QTY
      / BID / ASK / ASK QTY] have a lower border end to end and a
      slightly different background to show this [as] a header") — a
@@ -722,9 +788,9 @@
     inset: 0 -9999px 0 -0.45rem;
     background-color: rgba(248,113,113,0.03);
   }
-  .ot-depth-bid     { color: var(--algo-green, var(--c-long)); border-right: 1px solid rgba(255,255,255,0.03); padding-right: 0.3rem; }
+  .ot-depth-bid     { color: var(--algo-green, var(--c-long)); border-right: 1px solid var(--white-03); padding-right: 0.3rem; }
   .ot-depth-bid-qty { color: var(--algo-green, var(--c-long)); opacity: 0.7; }
-  .ot-depth-ask     { color: var(--algo-red, var(--c-short)); border-left: 1px solid rgba(255,255,255,0.03); padding-left: 0.3rem; }
+  .ot-depth-ask     { color: var(--algo-red, var(--c-short)); border-left: 1px solid var(--white-03); padding-left: 0.3rem; }
   .ot-depth-ask-qty { color: var(--algo-red, var(--c-short)); opacity: 0.7; }
 
   /* Stale indicator — shows when error exists but old q is preserved */
@@ -743,7 +809,7 @@
      .ot-depth-diag, see markup comment above); this one rule survives
      since it's still referenced. */
   .ot-depth-spread {
-    color: var(--algo-sky, #7dd3fc);
+    color: var(--algo-sky, var(--c-sky));
   }
 
   /* Additional-info row (2026-09-30) — the original 0.65-opacity
@@ -823,7 +889,7 @@
        border-bottom color, kept in sync with Chain's .chain-th-*
        box-shadow amber throughout this file. */
     background-color: rgba(255,255,255,0.05);
-    border-top: 1px solid rgba(251,191,36,0.40);
+    border-top: 1px solid var(--algo-amber-40);
   }
   .ot-depth-diag-item {
     /* position: relative (no explicit z-index needed — document order

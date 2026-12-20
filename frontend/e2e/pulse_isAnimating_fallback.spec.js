@@ -15,23 +15,16 @@
 //                   Row with is_animating=false: `.ltp-snap` class present.
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
 test.setTimeout(60_000);
 
 const USER = process.env.PLAYWRIGHT_USER || 'rambo';
 const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 
+// Cached-token auth (no /signin form: the form login is rate-limited and flaky under load).
 async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15_000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  await loginAsAdmin(page);
 }
 
 /**
@@ -94,7 +87,7 @@ test('pulseColumns.js: old price_source fallback is absent from _isAnimating', a
 test('row without is_animating field: no ltp-snap class (animating by default)', async ({ page }) => {
   await signIn(page);
   await mockRowsWithMixedAnimating(page);
-  await page.goto('/pulse', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 40_000 });
 
   // Wait for the right grid to have data — look for RELIANCE cell.
   await page.waitForSelector('.ag-theme-algo .ag-cell', { timeout: 20_000 });
@@ -123,7 +116,7 @@ test('row without is_animating field: no ltp-snap class (animating by default)',
 test('row with is_animating=false: ltp-snap class is present (snapshot freeze)', async ({ page }) => {
   await signIn(page);
   await mockRowsWithMixedAnimating(page);
-  await page.goto('/pulse', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 40_000 });
 
   await page.waitForSelector('.ag-theme-algo .ag-cell', { timeout: 20_000 });
 

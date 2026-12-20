@@ -353,38 +353,28 @@ test.describe.serial('MarketPulse tick-flash', () => {
     });
   });
 
-  test('day_pnl cell carries pnlCellClass (mp-pnl-cell) + tf-* after value change', async ({ page }) => {
+  test('day_pnl cell carries the plain direction class and never flashes (flash is LTP + chg% only)', async ({ page }) => {
     test.setTimeout(90_000);
-    // Phase 1: navigate, seed baseline (posCallCount=1)
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.bucket-grid .ag-row', { timeout: 60_000 });
-    await page.waitForTimeout(500); // let first fetch seed prev[] in createTickFlash
+    await page.waitForTimeout(500);
 
-    // Structural: verify the cell exists with mp-pnl-cell class before flash attempt.
+    // mkPnlCellClass (pulseColumns.js) now returns only `${RA} ${dirCls(value)}` — the
+    // mp-pnl-cell tint + tf-* cascade were retired by the "flash ltp/chg% only" policy.
     const dayPnlCell = page.locator('.bucket-grid .ag-cell[col-id="day_pnl"]').first();
-    const clsBase = await dayPnlCell.getAttribute('class').catch(() => '');
-    expect(clsBase ?? '').toContain('mp-pnl-cell');
+    const clsBase = (await dayPnlCell.getAttribute('class', { timeout: 15_000 })) ?? '';
+    expect(clsBase).toMatch(/\bcell-(pos|neg|flat)\b/);
+    expect(clsBase).not.toContain('mp-pnl-cell');
 
-    // Phase 2: click refresh to fire 2nd fetch (posCallCount=2 -> changed fixture)
     const refreshBtn = page.locator('.page-header-actions button, button.refresh-btn, [aria-label*="Refresh"]').first();
-    const hasRefreshBtn = await refreshBtn.count();
-    if (hasRefreshBtn > 0) {
+    if (await refreshBtn.count() > 0) {
       await refreshBtn.click();
-      // Poll for flash class for up to 3s (covers network + store update + refreshCells)
-      let hasFlash = false;
-      for (let i = 0; i < 15; i++) {
+      for (let i = 0; i < 10; i++) {
         await page.waitForTimeout(200);
-        const cls = await dayPnlCell.getAttribute('class').catch(() => '');
-        if ((cls ?? '').includes('tf-up') || (cls ?? '').includes('tf-down') ||
-            (cls ?? '').includes('tick-flash-up') || (cls ?? '').includes('tick-flash-down')) {
-          hasFlash = true;
-          break;
-        }
+        const cls = (await dayPnlCell.getAttribute('class').catch(() => '')) ?? '';
+        expect(cls).not.toMatch(/\b(tf-up|tf-down|tick-flash-up|tick-flash-down)\b/);
       }
-      expect(hasFlash).toBe(true);
     }
-    // No refresh button found -> skip flash assertion (auto-poll cadence is
-    // covered by the "clears after 2s idle" test below).
   });
 
   test('TOTAL row on MarketPulse positions grid does not flash', async ({ page }) => {

@@ -39,25 +39,35 @@ import { loginAsAdmin } from './fixtures/auth.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
-/** Canonical preset vocabulary — MUST match backend
- *  `EmailPartnersRequest` docstring at admin.py:183.  */
-const CANONICAL_PRESETS = new Set(['all-partners', 'all-designated', 'all']);
-
 /** Legacy pre-fix values — MUST NEVER re-appear in requests. */
 const LEGACY_UNDERSCORE_PRESETS = new Set(['all_partners', 'all_designated', 'all_users']);
 
 
+/** Mock universe for the preset + counter tests (module scope). */
+const MOCK_USERS = [
+  { id: 1, username: 'p1', role: 'partner',    is_active: true, email: 'p1@x.com', email_verified: true,  share_pct: 100, display_name: 'P1', is_approved: true },
+  { id: 2, username: 'p2', role: 'partner',    is_active: true, email: 'p2@x.com', email_verified: true,  share_pct: 100, display_name: 'P2', is_approved: true },
+  { id: 3, username: 'p3', role: 'partner',    is_active: true, email: 'p3@x.com', email_verified: true,  share_pct: 100, display_name: 'P3', is_approved: true },
+  { id: 4, username: 'd1', role: 'designated', is_active: true, email: 'd1@x.com', email_verified: true,  share_pct: 100, display_name: 'D1', is_approved: true },
+  { id: 5, username: 'd2', role: 'designated', is_active: true, email: 'd2@x.com', email_verified: true,  share_pct: 100, display_name: 'D2', is_approved: true },
+  { id: 6, username: 'a1', role: 'admin',      is_active: true, email: 'a1@x.com', email_verified: true,  share_pct: 0,   display_name: 'A1', is_approved: true },
+];
+
+/** ConfirmModal renders <ModalShell role="dialog"> with a static aria-label
+ *  ("Confirm action"); the per-call title lives in `.cm-title`. Match on that. */
+function confirmDialog(page, title) {
+  return page.getByRole('dialog').filter({
+    has: page.locator('.cm-title', { hasText: title }),
+  });
+}
+
 test.describe('Email Partners — preset vocabulary contract', () => {
 
-  test('preset "All partners" → dispatches hyphen preset (all-partners)',
+  test('preset "All partners" → dispatches the resolved partner+designated addresses',
        async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/admin`, { waitUntil: 'domcontentloaded' });
-
-    // Wait for the panel to render — it's below the users table and
-    // only mounts when `users.length > 0`.
-    const panel = page.locator('section.email-panel').first();
-    await panel.waitFor({ state: 'visible', timeout: 15000 });
+    // Panel only mounts when users.length > 0; mock the universe so the
+    // expected address list is deterministic (not the live dev user list).
+    const panel = await setupWithMockUsers(page);
 
     // Intercept the POST so no real email fires + we can inspect the
     // outgoing body.
@@ -104,7 +114,7 @@ test.describe('Email Partners — preset vocabulary contract', () => {
 
     // ConfirmModal opens — click the Send button in its footer.
     // The confirm dialog has role="dialog" + aria-label matches title.
-    const dlg = page.getByRole('dialog', { name: /Send email\?/ });
+    const dlg = confirmDialog(page, 'Send email?');
     await dlg.waitFor({ state: 'visible', timeout: 5000 });
     await dlg.getByRole('button', { name: /^Send$/ }).click();
 
@@ -116,12 +126,14 @@ test.describe('Email Partners — preset vocabulary contract', () => {
     expect(capturedBody.subject).toBe('E2E preset test');
     expect(capturedBody.body).toContain('underscore-preset');
 
-    // Preset MUST be canonical hyphen form.
-    expect(typeof capturedBody.recipients).toBe('string');
-    expect(CANONICAL_PRESETS.has(capturedBody.recipients)).toBe(true);
-    expect(capturedBody.recipients).toBe('all-partners');
+    // The frontend resolves a preset to concrete addresses (539a51dfe):
+    // partner + designated with share_pct > 0, active, with an email.
+    expect(Array.isArray(capturedBody.recipients)).toBe(true);
+    expect(capturedBody.recipients).toEqual(
+      ['p1@x.com', 'p2@x.com', 'p3@x.com', 'd1@x.com', 'd2@x.com'],
+    );
 
-    // Stale-code guard — never a legacy underscore.
+    // Stale-code guard — a legacy underscore preset is never sent as a string.
     expect(LEGACY_UNDERSCORE_PRESETS.has(capturedBody.recipients)).toBe(false);
 
     // Success toast surfaces the server's sent/total counts.
@@ -132,13 +144,9 @@ test.describe('Email Partners — preset vocabulary contract', () => {
   });
 
 
-  test('preset "All designated" → dispatches all-designated',
+  test('preset "All designated" → dispatches the resolved designated addresses',
        async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/admin`, { waitUntil: 'domcontentloaded' });
-
-    const panel = page.locator('section.email-panel').first();
-    await panel.waitFor({ state: 'visible', timeout: 15000 });
+    const panel = await setupWithMockUsers(page);
 
     let capturedBody = /** @type {any} */ (null);
     await page.route('**/api/admin/email-partners', async (route) => {
@@ -158,23 +166,18 @@ test.describe('Email Partners — preset vocabulary contract', () => {
     await panel.locator('input[placeholder="Email subject…"]').fill('X');
     await panel.locator('textarea[placeholder="Message body…"]').fill('X');
     await panel.getByRole('button', { name: /^Send to/ }).click();
-    const dlg = page.getByRole('dialog', { name: /Send email\?/ });
+    const dlg = confirmDialog(page, 'Send email?');
     await dlg.waitFor({ state: 'visible', timeout: 5000 });
     await dlg.getByRole('button', { name: /^Send$/ }).click();
 
     await expect.poll(() => capturedBody?.recipients,
-                       { timeout: 5000 }).toBe('all-designated');
-    expect(LEGACY_UNDERSCORE_PRESETS.has(capturedBody.recipients)).toBe(false);
+                       { timeout: 5000 }).toEqual(['d1@x.com', 'd2@x.com']);
   });
 
 
-  test('preset "All users" → dispatches all',
+  test('preset "All users" → dispatches every active user with an email',
        async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/admin`, { waitUntil: 'domcontentloaded' });
-
-    const panel = page.locator('section.email-panel').first();
-    await panel.waitFor({ state: 'visible', timeout: 15000 });
+    const panel = await setupWithMockUsers(page);
 
     let capturedBody = /** @type {any} */ (null);
     await page.route('**/api/admin/email-partners', async (route) => {
@@ -194,15 +197,15 @@ test.describe('Email Partners — preset vocabulary contract', () => {
     await panel.locator('input[placeholder="Email subject…"]').fill('X');
     await panel.locator('textarea[placeholder="Message body…"]').fill('X');
     await panel.getByRole('button', { name: /^Send to/ }).click();
-    const dlg = page.getByRole('dialog', { name: /Send email\?/ });
+    const dlg = confirmDialog(page, 'Send email?');
     await dlg.waitFor({ state: 'visible', timeout: 5000 });
     await dlg.getByRole('button', { name: /^Send$/ }).click();
 
     // "All users" preset in the UI maps to backend's `all` preset —
     // not `all_users` (defect) and not `all-users` (never existed).
-    await expect.poll(() => capturedBody?.recipients,
-                       { timeout: 5000 }).toBe('all');
-    expect(LEGACY_UNDERSCORE_PRESETS.has(capturedBody.recipients)).toBe(false);
+    await expect.poll(() => capturedBody?.recipients, { timeout: 5000 }).toEqual(
+      ['p1@x.com', 'p2@x.com', 'p3@x.com', 'd1@x.com', 'd2@x.com', 'a1@x.com'],
+    );
   });
 
 
@@ -217,14 +220,6 @@ test.describe('Email Partners — preset vocabulary contract', () => {
    * is_active=true, email set, email_verified=true, share_pct=100.
    */
 
-  const MOCK_USERS = [
-    { id: 1, username: 'p1', role: 'partner',    is_active: true, email: 'p1@x.com', email_verified: true,  share_pct: 100, display_name: 'P1', is_approved: true },
-    { id: 2, username: 'p2', role: 'partner',    is_active: true, email: 'p2@x.com', email_verified: true,  share_pct: 100, display_name: 'P2', is_approved: true },
-    { id: 3, username: 'p3', role: 'partner',    is_active: true, email: 'p3@x.com', email_verified: true,  share_pct: 100, display_name: 'P3', is_approved: true },
-    { id: 4, username: 'd1', role: 'designated', is_active: true, email: 'd1@x.com', email_verified: true,  share_pct: 100, display_name: 'D1', is_approved: true },
-    { id: 5, username: 'd2', role: 'designated', is_active: true, email: 'd2@x.com', email_verified: true,  share_pct: 100, display_name: 'D2', is_approved: true },
-    { id: 6, username: 'a1', role: 'admin',      is_active: true, email: 'a1@x.com', email_verified: true,  share_pct: 0,   display_name: 'A1', is_approved: true },
-  ];
 
   async function setupWithMockUsers(page) {
     await loginAsAdmin(page);
@@ -260,7 +255,7 @@ test.describe('Email Partners — preset vocabulary contract', () => {
 
     // Confirm dialog label also shows correct count.
     await sendBtn.click();
-    const dlg = page.getByRole('dialog', { name: /Send email\?/ });
+    const dlg = confirmDialog(page, 'Send email?');
     await dlg.waitFor({ state: 'visible', timeout: 5000 });
     await expect(dlg).toContainText('all partners (5)');
     // Dismiss without sending.
@@ -280,7 +275,7 @@ test.describe('Email Partners — preset vocabulary contract', () => {
     await expect(sendBtn).toContainText('2', { timeout: 3000 });
 
     await sendBtn.click();
-    const dlg = page.getByRole('dialog', { name: /Send email\?/ });
+    const dlg = confirmDialog(page, 'Send email?');
     await dlg.waitFor({ state: 'visible', timeout: 5000 });
     await expect(dlg).toContainText('all designated (2)');
     await dlg.getByRole('button', { name: /Cancel/i }).click();
@@ -300,7 +295,7 @@ test.describe('Email Partners — preset vocabulary contract', () => {
     await expect(sendBtn).toContainText('6', { timeout: 3000 });
 
     await sendBtn.click();
-    const dlg = page.getByRole('dialog', { name: /Send email\?/ });
+    const dlg = confirmDialog(page, 'Send email?');
     await dlg.waitFor({ state: 'visible', timeout: 5000 });
     await expect(dlg).toContainText('all users (6)');
     await dlg.getByRole('button', { name: /Cancel/i }).click();
@@ -333,7 +328,7 @@ test.describe('Email Partners — preset vocabulary contract', () => {
 
     const sendBtn = panel.getByRole('button', { name: /^Send to/ });
     await sendBtn.click();
-    const dlg = page.getByRole('dialog', { name: /Send email\?/ });
+    const dlg = confirmDialog(page, 'Send email?');
     await dlg.waitFor({ state: 'visible', timeout: 5000 });
     await dlg.getByRole('button', { name: /^Send$/ }).click();
 

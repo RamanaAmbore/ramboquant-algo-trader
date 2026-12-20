@@ -107,35 +107,39 @@ test.describe('OrderTicket — MCX option instruments-cache-miss exchange resolu
     // Must resolve via a root extraction + findNearestFuture, not just
     // repeat the bare-root `findNearestFuture(sym)` call (which only
     // works when `sym` itself IS the bare root, not a suffixed contract).
-    expect(block).toContain("sym.match(/^([A-Z]+)/)");
+    expect(block).toContain('symbolRoot(sym)');
   });
 
-  test('live incident regression: a GOLD option that misses the instruments cache must resolve to MCX, not the generic NFO/NSE closed banner', async ({ page }) => {
-    await _mockMarketStatusMcxOpenNseClosed(page);
-    await _mockInstrumentsOptionMiss(page);
-    await loginAsAdmin(page);
+  // 2026-12-11 amendment: for a DATED contract, a caller-supplied `exchange`
+  // is broker ground truth and wins outright over the instruments-cache guess
+  // (OrderTicket `_resolvedExchange`) — so a deliberately WRONG hint (the old
+  // `exchange=NFO` of this scenario) is now honoured, not overridden. The
+  // draft-promotion call sites that used to send that wrong hint were fixed at
+  // the source. The cache-miss rescue still has to work when the hint is
+  // ABSENT or correct, which is what these two cases pin.
+  for (const [label, hint] of [['no exchange hint', ''], ['the correct MCX hint', 'MCX']]) {
+    test(`live incident regression: a GOLD option that misses the instruments cache resolves to MCX (${label}), not the generic closed banner`, async ({ page }) => {
+      await _mockMarketStatusMcxOpenNseClosed(page);
+      await _mockInstrumentsOptionMiss(page);
+      await loginAsAdmin(page);
 
-    // Mirrors exactly what the draft-promotion call sites used to send on
-    // their own cache miss: the real symbol, with a WRONG exchange hint.
-    await page.goto(
-      `${BASE}/orders?symbol=${GOLD_CE_SYMBOL}&exchange=NFO`,
-      { waitUntil: 'domcontentloaded', timeout: 30_000 },
-    );
+      await page.goto(
+        `${BASE}/orders?symbol=${GOLD_CE_SYMBOL}&exchange=${hint}`,
+        { waitUntil: 'domcontentloaded', timeout: 30_000 },
+      );
 
-    // Give the (mocked, fast) instruments fetch + the ticket's reactive
-    // exchange resync effect time to settle.
-    await page.waitForTimeout(1_500);
+      // Give the (mocked, fast) instruments fetch + the ticket's reactive
+      // exchange resync effect time to settle.
+      await page.waitForTimeout(1_500);
 
-    const notice = page.locator('.oes-notice').first();
-    if (await notice.count() > 0) {
-      const text = (await notice.textContent()) || '';
-      // The core regression: must NEVER show the generic wording while
-      // MCX is open — that wording only ever prints when the ticket
-      // believes the resolved exchange is NOT MCX/NCO.
-      expect(text).not.toContain('Market closed');
-      // If a notice is showing for some unrelated reason, it must not be
-      // the market-hours one at all, since MCX (the real exchange) is open.
-      expect(text).not.toContain('order will queue');
-    }
-  });
+      const notice = page.locator('.oes-notice').first();
+      if (await notice.count() > 0) {
+        const text = (await notice.textContent()) || '';
+        // MCX is open (mocked): the market-hours wording only ever prints
+        // when the ticket believes the resolved exchange is NOT MCX/NCO.
+        expect(text).not.toContain('Market closed');
+        expect(text).not.toContain('order will queue');
+      }
+    });
+  }
 });

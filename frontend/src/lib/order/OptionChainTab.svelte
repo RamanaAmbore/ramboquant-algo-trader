@@ -9,6 +9,8 @@
   // via placeTicketOrder() without a new backend route.
 
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
+  import { symbolRoot } from '$lib/data/decomposeSymbol.js';
   import { visibleInterval } from '$lib/stores';
   import { isMarketOpen } from '$lib/marketHours';
   import {
@@ -19,7 +21,7 @@
   } from '$lib/api';
   import { createSpreadGate, buildSpreadGatePlan, isCloseIntentLeg, resolveHedgeStrike, resolveHedgeParentChange } from '$lib/data/spreadGate.js';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
-  import { executionMode } from '$lib/stores';
+  import { executionMode, marketOpenStore } from '$lib/stores';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import Select from '$lib/Select.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
@@ -31,11 +33,13 @@
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
-  import { parseChainQuoteRow } from '$lib/data/chainQuotes';
+  import { parseChainQuoteRow, resolveChainQuotesPollMs, isChainSpotRefreshResponseCurrent } from '$lib/data/chainQuotes';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
   import { priceFmt } from '$lib/format';
+  import { fmtStrike } from '$lib/data/strikeFmt.js';
+  import { resolveLegRequestQty } from './lotQty.js';
 
   /** @type {{
    *   symbol?:         string,
@@ -48,7 +52,6 @@
    *   onUpdateLeg?:    (key: string, updater: (leg: any) => any) => void,
    *   onSubmitBasket?: () => void,
    *   onClearBasket?:  () => void,
-   *   onPlaceLeg?:     (props: any) => void,
    *   onAccountChange?: (account: string) => void,
    *   refreshKey?:     number,
    *   spreadMaxPctOverride?:     number | '',
@@ -56,6 +59,7 @@
    *   onDraftToggleChange?: (checked: boolean) => void,
    *   chaseAgg?:            'low'|'med'|'high',
    *   onChaseAggChange?:    (v: 'low'|'med'|'high') => void,
+   *   onExpiryChange?:      (sel: {root: string, expiry: string}) => void,
    * }} */
   let {
     // Seed the underlying from a known symbol (e.g. NIFTY25APR22000CE → NIFTY).
@@ -72,10 +76,6 @@
     onUpdateLeg   = /** @type {((key: string, updater: (leg: any) => any) => void)|undefined} */ (undefined),
     onSubmitBasket = /** @type {(() => void)|undefined} */ (undefined),
     onClearBasket  = /** @type {(() => void)|undefined} */ (undefined),
-    // When Place mode is enabled, +/− route through this instead of
-    // staging into the basket — the shell flips to the Ticket tab
-    // pre-filled with the leg.
-    onPlaceLeg     = /** @type {((p: any) => void)|undefined} */ (undefined),
     // Pushed back to OrderEntryShell when the operator changes the
     // routable account from this tab — shell syncs the other tabs
     // (command / ticket) to the same value.
@@ -113,12 +113,16 @@
     // selectors keep matching.
     chaseAgg         = /** @type {'low'|'med'|'high'} */ ('low'),
     onChaseAggChange = /** @type {((v:'low'|'med'|'high') => void)|undefined} */ (undefined),
+    // Reports the Chain tab's own currently-selected underlying + expiry
+    // up to the shell (2026-12-14, audit follow-up to Fix A) —
+    // `chainUnderlying`/`chainExpiry` below are private `$state` with no
+    // other outlet, and SymbolPanel's own Chain-tab header chip needs the
+    // live selection to scope a held anchor to the SAME expiry currently
+    // browsed (see resolveUnderlying.js's `filterHeldRowsByExpiryIso` and
+    // SymbolPanel.svelte's `_chainChip`). Additive and optional — an
+    // unbound mount (none exists today) behaves exactly as before.
+    onExpiryChange = /** @type {((sel: {root: string, expiry: string}) => void)|undefined} */ (undefined),
   } = $props();
-
-  // "Place" mode toggle — default OFF (Basket mode). Off: +/− stage
-  // legs into the shared basket. On: +/− open the Ticket tab pre-
-  // filled with that leg for direct submit, same as Command's flow.
-  let _placeMode = $state(false);
 
   // HEDGE — Part A (order-entry-time auto-hedge, not an agent and not
   // the deleted Bracket/Template-GTT wing system — see
@@ -202,7 +206,7 @@
     const upper = String(symbol).toUpperCase().trim();
     // Normalise index quote-key forms first, then strip digit-suffix.
     const mapped = _KITE_IDX_TO_ROOT[upper] || upper;
-    return mapped.replace(/\d.*$/, '') || mapped;
+    return symbolRoot(mapped) || mapped;
   });
 
   // Derive the seed expiry from the symbol prop when it's a specific
@@ -279,11 +283,15 @@
     }
   });
 
+  // Report the current root + expiry up to the shell on every change —
+  // the one outlet for this tab's own private selection state (see
+  // `onExpiryChange`'s own prop comment above).
+  $effect(() => {
+    onExpiryChange?.({ root: chainUnderlying, expiry: chainExpiry });
+  });
+
   // Account for order routing — required for basket submit.
   // Prefer the `account` prop; fall back to the first real account in `accounts`.
-  function _isRealAcct(/** @type {string|null|undefined} */ a) {
-    return !!(a && !String(a).includes('#'));
-  }
   /** @type {string[]} */
   let _selfAccounts = $state([]);
   const _allAccounts = $derived.by(() => {
@@ -533,12 +541,18 @@
 
   // ── Chain quotes polling — bid/ask overlay ────────────────────────
   // Strike list comes from the local instruments cache (instant via
-  // listStrikes). This poll fetches bid/ask from the backend every 30 s
+  // listStrikes). This poll fetches bid/ask from the backend — cadence
+  // varies with market state, see resolveChainQuotesPollMs() below —
   // and overlays them onto the rendered grid. Grid shows immediately;
   // bid/ask cells show '—' until the first poll resolves.
 
   let chainQuotesKey = '';
   let chainQuotesPoll = /** @type {any} */ (null);
+  // 2026-12-14 Fix B tracking var — the ms value the currently-running
+  // `chainQuotesPoll` was started with, so the marketOpenStore subscriber
+  // below only tears down + restarts the timer on a genuine cadence
+  // change (open→closed or closed→open), never on every unrelated tick.
+  let _chainQuotesPollMs = /** @type {number|null} */ (null);
   // Bid/ask flash parity with Pulse/Legs LTP (operator: "does it flash the
   // bid-ask prices while refreshing... even ltp which is a common element
   // flashes"). Driven from the poll's own success callback below, NOT a
@@ -551,6 +565,18 @@
   // `.then()` callback that fires once per successful poll — there is no
   // effect dependency cycle to create.
   const _bidAskFlash = createTickFlash({ durationMs: 350 });
+  /** Flash/identity key for one chain cell: the contract symbol from the
+   *  chain-quotes response, else strike+side scoped to the browsed chain. */
+  function _flashId(/** @type {any} */ k, /** @type {string} */ side, /** @type {any} */ cell) {
+    return cell?.sym ? String(cell.sym) : `${chainUnderlying}|${chainExpiry}|${k}:${side}`;
+  }
+  /** Contract tradingsymbol of a chain cell — the response's own sym first,
+   *  findOption only when the response lacks it. */
+  function _cellSym(/** @type {number} */ k, /** @type {'CE'|'PE'} */ side, /** @type {any} */ cell) {
+    if (cell?.sym) return String(cell.sym);
+    if (!chainUnderlying || !chainExpiry) return '';
+    return String(findOption(chainUnderlying.toUpperCase(), side, k, chainExpiry)?.s || '');
+  }
   function _refreshChainQuotes() {
     if (!chainUnderlying || !chainExpiry) return;
     if (_pricesFetching) return;
@@ -568,11 +594,29 @@
       for (const row of (r?.rows || [])) {
         const [k, q] = parseChainQuoteRow(row, r?.exchange);
         map[k] = q;
-        if (q?.ce) { _bidAskFlash.update(`${k}:CE:bid`, q.ce.bid); _bidAskFlash.update(`${k}:CE:ask`, q.ce.ask); }
-        if (q?.pe) { _bidAskFlash.update(`${k}:PE:bid`, q.pe.bid); _bidAskFlash.update(`${k}:PE:ask`, q.pe.ask); }
+        // Flash keys carry the contract tradingsymbol so a refetch for a
+        // different expiry/underlying never inherits another contract's pulse.
+        if (q?.ce) { const id = _flashId(k, 'CE', q.ce); _bidAskFlash.update(`${id}:bid`, q.ce.bid); _bidAskFlash.update(`${id}:ask`, q.ce.ask); }
+        if (q?.pe) { const id = _flashId(k, 'PE', q.pe); _bidAskFlash.update(`${id}:bid`, q.pe.bid); _bidAskFlash.update(`${id}:ask`, q.pe.ask); }
       }
       chainQuotesMap = map;
     }).catch(() => {}).finally(() => { clearTimeout(_tout); _pricesFetching = false; });
+  }
+  // 2026-12-14 Fix B (live incident: "chain strike prices flicker to a
+  // stale value for GOLD/GOLDM") — poll the bid/ask overlay faster
+  // (`resolveChainQuotesPollMs`, see its own docstring in chainQuotes.js
+  // for the full reasoning, incl. a same-day audit correction to the
+  // backend-cadence claim this fix first shipped with) while the market
+  // is genuinely open, falling back to the original 30s cadence while
+  // closed — there's no reason to poll a closed market aggressively.
+  // `isMarketOpen()` is the same check `_refreshChainSpot` below already
+  // uses (any-segment-open — so this ALSO runs at the open cadence for
+  // the whole MCX evening session, not just NSE hours — holiday-aware
+  // once the server poll has landed).
+  function _startChainQuotesPoll() {
+    if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; }
+    _chainQuotesPollMs = resolveChainQuotesPollMs(isMarketOpen());
+    chainQuotesPoll = visibleInterval(_refreshChainQuotes, _chainQuotesPollMs);
   }
   $effect(() => {
     void chainUnderlying; void chainExpiry;
@@ -583,10 +627,33 @@
       const key = `${chainUnderlying.toUpperCase()}|${chainExpiry}`;
       if (key !== chainQuotesKey) { chainQuotesMap = null; chainQuotesKey = key; }
       _refreshChainQuotes();
-      chainQuotesPoll = visibleInterval(_refreshChainQuotes, 30000);
+      _startChainQuotesPoll();
     });
   });
-  onDestroy(() => { if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; } _pricesAbort?.abort(); _pricesAbort = null; _bidAskFlash.dispose(); });
+  // Re-evaluate the poll cadence (not just `_refreshChainSpot`'s own
+  // open/closed gate) on every shared `marketOpenStore` tick, so the
+  // overlay speeds up (to CHAIN_QUOTES_POLL_MS_OPEN) the moment the
+  // market opens and slows back to 30s the moment it closes — without
+  // resetting chainQuotesMap/
+  // chainQuotesKey (only the timer itself is torn down and recreated;
+  // `_startChainQuotesPoll` leaves both untouched). A no-op whenever the
+  // cadence hasn't actually changed (e.g. the store's own routine 30s
+  // re-poll while the market-open state is unchanged), and whenever no
+  // poll is currently running (nothing staged yet, or torn down above).
+  let _chainQuotesMktTimer = /** @type {(() => void)|null} */ (null);
+  onMount(() => {
+    _chainQuotesMktTimer = marketOpenStore.subscribe(() => {
+      if (!chainQuotesPoll) return;
+      const ms = resolveChainQuotesPollMs(isMarketOpen());
+      if (ms === _chainQuotesPollMs) return;
+      _startChainQuotesPoll();
+    });
+  });
+  onDestroy(() => {
+    if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; }
+    _pricesAbort?.abort(); _pricesAbort = null; _bidAskFlash.dispose();
+    _chainQuotesMktTimer?.();
+  });
 
   // Periodic ATM spot refresh — re-fetch spot every 30s during market
   // hours so the ATM row marker tracks NIFTY/CRUDEOIL moves intraday.
@@ -621,9 +688,18 @@
   // and re-fire the fetchers so a tab activation always lands on fresh
   // chain data (operator request: "when chain tab is pressed, the
   // chain details need to be refreshed").
-  // Race-condition guard: capture refreshKey in the reactive scope BEFORE
-  // entering untrack(), then check it in the .then() handler so a double-tap
-  // (two parallel spot fetches) only writes state for the last-issued request.
+  // Race-condition guard: capture refreshKey AND the underlying/expiry
+  // this fetch is FOR in the reactive scope BEFORE entering untrack(),
+  // then re-check both — via the shared isChainSpotRefreshResponseCurrent()
+  // predicate — in the .then()/.catch() handlers. refreshKey alone only
+  // caught a double-tap (two parallel spot fetches for the SAME
+  // underlying); it did NOT catch the operator switching underlying
+  // mid-flight (e.g. GOLD → SILVER while a GOLD fetch is still in
+  // flight), which could apply the late GOLD response under SILVER's
+  // context AND stamp chainSpotKey back to GOLD's key — discarding every
+  // subsequent correct SILVER refresh via the other spot-fetch guards
+  // above until the underlying changed again. Confirmed audit finding,
+  // 2026-12-14.
   $effect(() => {
     if (refreshKey <= 0) return;
     const capturedKey = refreshKey; // reactive read — establishes the guard value
@@ -635,14 +711,26 @@
       // price response to be discarded (the .then() guard checks key equality).
       if (chainUnderlying) {
         // Spot re-fetch — bypass the key-equality short-circuit.
-        const u = chainUnderlying; const e = chainExpiry || null;
-        fetchOptionsSpot(u, e).then((r) => {
-          if (refreshKey !== capturedKey) return; // stale — a newer refresh fired
+        const issuedUnderlying = chainUnderlying; const issuedExpiry = chainExpiry || null;
+        fetchOptionsSpot(issuedUnderlying, issuedExpiry).then((r) => {
+          if (!isChainSpotRefreshResponseCurrent(
+            { issuedRefreshKey: capturedKey, issuedUnderlying, issuedExpiry },
+            { currentRefreshKey: refreshKey, currentUnderlying: chainUnderlying, currentExpiry: chainExpiry || null },
+          )) return; // stale — a newer refresh fired, or underlying/expiry changed mid-flight
           chainSpotFetched = r ? { spot: Number(r.spot) || 0, source: String(r.spot_source || '') } : null;
-          chainSpotKey = `${u.toUpperCase()}|${e || ''}`;
+          chainSpotKey = `${issuedUnderlying.toUpperCase()}|${issuedExpiry || ''}`;
         }).catch(() => {
-          if (refreshKey !== capturedKey) return; // stale — discard error too
+          if (!isChainSpotRefreshResponseCurrent(
+            { issuedRefreshKey: capturedKey, issuedUnderlying, issuedExpiry },
+            { currentRefreshKey: refreshKey, currentUnderlying: chainUnderlying, currentExpiry: chainExpiry || null },
+          )) return; // stale — discard error too
           chainSpotFetched = null;
+          // Adjacent fix: still stamp chainSpotKey (to the CURRENT,
+          // still-valid pair) even on a failed-but-current refresh.
+          // Leaving it at '' forever would make _refreshChainSpot's own
+          // 30s poll bail on every subsequent tick (chainSpotKey !== key
+          // never recovers) — the same "stuck" symptom as the race above.
+          chainSpotKey = `${issuedUnderlying.toUpperCase()}|${issuedExpiry || ''}`;
         });
       }
       _refreshChainQuotes();
@@ -658,7 +746,8 @@
   let _localBasket   = $state([]);
   // Effective basket — shell's if lifted, otherwise local.
   const chainBasket  = $derived(_externalBasket ? (basketLegs ?? []) : _localBasket);
-  // (strike, optType) -> staged leg, for the per-row lot-detail badge.
+  // tradingsymbol -> staged leg (keyed by contract, NOT strike:optType, so a
+  // leg staged for another expiry/underlying never badges this chain's row), for the per-row lot-detail badge.
   // Keyed off the fields addOptionToBasket already stamps onto each new
   // leg (strike/optType) — avoids re-resolving/parsing the tradingsymbol
   // per row just to find out "is this strike's CE/PE already staged".
@@ -666,7 +755,7 @@
     /** @type {Map<string, any>} */
     const map = new Map();
     for (const b of chainBasket) {
-      if (b.strike != null && b.optType) map.set(`${b.strike}:${b.optType}`, b);
+      if (b.strike != null && b.optType && b.sym) map.set(String(b.sym), b);
     }
     return map;
   });
@@ -685,10 +774,12 @@
   // OrderTicket modal). Coexists with chain-row-atm coloring; the
   // active class adds an outline + background tint without
   // overriding the ATM cyan/orange direction stripe.
-  /** @type {{strike:number, optType:'CE'|'PE'}|null} */
+  /** @type {{sym:string}|null} */
   let activeOptionRow = $state(null);
 
-  function _quickKeyOpt(/** @type {number} */ strike, /** @type {string} */ optType) { return `o:${strike}:${optType}`; }
+  // Keyed by the contract's tradingsymbol (not strike+type), so two contracts
+  // sharing a strike label can never alias each other's toast/leg key.
+  function _quickKeyOpt(/** @type {string} */ sym) { return `o:${sym}`; }
   function _quickKeyFut(/** @type {string} */ sym) { return `f:${sym}`; }
 
   function _flashToast(/** @type {string} */ key, /** @type {string} */ msg) {
@@ -696,8 +787,8 @@
     setTimeout(() => { if (quickToast?.key === key) quickToast = null; }, 900);
   }
 
-  function _markActive(/** @type {number} */ strike, /** @type {'CE'|'PE'} */ optType) {
-    activeOptionRow = { strike, optType };
+  function _markActive(/** @type {string} */ sym) {
+    activeOptionRow = { sym };
   }
 
   function _mergeIntoBasket(/** @type {{sym:string,side:'BUY'|'SELL',lots:number,account?:string}} */ incoming) {
@@ -780,7 +871,14 @@
   // `_legNeedsDepth`/`_basketDepthPending` in SymbolPanel.
   function addOptionToBasket(/** @type {number} */ strike, /** @type {'CE'|'PE'} */ optType, /** @type {'long'|'short'} */ side) {
     if (!chainUnderlying || !chainExpiry) return;
-    const inst = findOption(chainUnderlying.toUpperCase(), optType, strike, chainExpiry);
+    // The clicked cell's own contract (chain-quotes response) wins over a
+    // findOption() re-lookup, so the staged leg is exactly what the row shows.
+    const _cell = chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()];
+    const _cellS = _cell?.sym ? String(_cell.sym) : '';
+    const _row = _cellS ? getInstrument(_cellS.toUpperCase()) : null;
+    const inst = _cellS
+      ? { ...(_row || {}), s: _cellS, e: _row?.e || _cell.exchange || 'NFO', ls: _row?.ls ?? _cell.ls ?? 1 }
+      : findOption(chainUnderlying.toUpperCase(), optType, strike, chainExpiry);
     if (!inst) { basketError = 'Symbol not in instruments cache.'; return; }
     const sideTag = /** @type {'BUY'|'SELL'} */ (side === 'long' ? 'BUY' : 'SELL');
     if (!_account) {
@@ -788,30 +886,17 @@
       else if (_allAccounts.length === 0) { basketError = 'No broker accounts loaded — wait or sign in.'; return; }
       else { basketError = 'Pick a routable account before adding legs.'; return; }
     }
-    _markActive(strike, optType);
-    if (_placeMode && onPlaceLeg) {
-      const q = chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()];
-      const limit = sideTag === 'BUY' ? (q?.ask ?? q?.bid ?? 0) : (q?.bid ?? q?.ask ?? 0);
-      onPlaceLeg({
-        symbol: String(inst.s), exchange: inst.e || 'NFO', side: sideTag,
-        qty: Number(inst.ls || 1), lotSize: Number(inst.ls || 1),
-        price: Number(limit) || 0,
-        orderType: limit > 0 ? 'LIMIT' : 'MARKET',
-        product: 'NRML', variety: 'regular', account: _account,
-      });
-      _flashToast(_quickKeyOpt(strike, optType), '→ ticket');
-      return;
-    }
+    _markActive(String(inst.s));
     if (_netAgainstBasket(String(inst.s), sideTag, _account)) {
-      basketError = ''; _flashToast(_quickKeyOpt(strike, optType), 'netted'); return;
+      basketError = ''; _flashToast(_quickKeyOpt(String(inst.s)), 'netted'); return;
     }
     if (_mergeIntoBasket({ sym: String(inst.s), side: sideTag, lots: 1, account: _account })) {
-      basketError = ''; _flashToast(_quickKeyOpt(strike, optType), '+1 lot'); return;
+      basketError = ''; _flashToast(_quickKeyOpt(String(inst.s)), '+1 lot'); return;
     }
     const q = chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()];
     const limit = sideTag === 'BUY' ? (q?.ask ?? q?.bid ?? 0) : (q?.bid ?? q?.ask ?? 0);
     const newLeg = {
-      key:      `${sideTag}|${_quickKeyOpt(strike, optType)}|${Date.now()}`,
+      key:      `${sideTag}|${_quickKeyOpt(String(inst.s))}|${Date.now()}`,
       side:     sideTag, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  _account,
       lots: 1, lotSize: Number(inst.ls || 1), product: 'NRML',
@@ -838,10 +923,10 @@
       // a quote arrived at least once" invariant as OrderTicket's
       // `_lastQuote` truthy check, applied per-leg. Read by SymbolPanel's
       // `_legNeedsDepth()` basket-submit gate.
-      quoteArrived: !!q,
+      quoteArrived: !!(q && (q.bid != null || q.ask != null)),
     };
     _pushToBasket(newLeg);
-    basketError = ''; _flashToast(_quickKeyOpt(strike, optType), '✓ added');
+    basketError = ''; _flashToast(_quickKeyOpt(String(inst.s)), '✓ added');
     // Only on a genuinely fresh push — a +1-lot merge onto an existing
     // staged leg does not re-trigger hedge resolution (see
     // _maybeStageHedgeLeg's own header comment on why that's accepted,
@@ -872,7 +957,6 @@
    */
   function _maybeStageHedgeLeg(parentLeg, strike, optType) {
     if (!hedgeOn) return;
-    if (_placeMode) return; // ticket mode has no basket to stage into
     if (parentLeg.exchange !== 'NFO') return; // MCX/other — silent no-op, out of scope v1
 
     const positionRows = untrack(() => portfolioStore.positions.rows);
@@ -902,7 +986,7 @@
     }
 
     _pushToBasket({
-      key:      `${hedgeSide}|${_quickKeyOpt(result.strike, optType)}|hedge|${Date.now()}`,
+      key:      `${hedgeSide}|${_quickKeyOpt(String(inst.s))}|hedge|${Date.now()}`,
       side:     hedgeSide, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  parentLeg.account,
       lots: parentLeg.lots, lotSize: Number(inst.ls || 1), product: parentLeg.product || 'NRML',
@@ -941,8 +1025,15 @@
     const map = chainQuotesMap;
     const legs = chainBasket;
     if (!map) return;
-    const pending = legs.filter(l => !l.quoteArrived && l.strike != null && l.optType
-      && map[String(l.strike)]?.[String(l.optType).toLowerCase()]);
+    // Match by contract symbol: a leg staged for another expiry/underlying
+    // must never latch from THIS chain's quote at the same strike.
+    const bySym = new Set();
+    for (const row of Object.values(map)) {
+      const rr = /** @type {any} */ (row);
+      if (rr?.ce?.sym && (rr.ce.bid != null || rr.ce.ask != null)) bySym.add(String(rr.ce.sym));
+      if (rr?.pe?.sym && (rr.pe.bid != null || rr.pe.ask != null)) bySym.add(String(rr.pe.sym));
+    }
+    const pending = legs.filter(l => !l.quoteArrived && l.sym && bySym.has(String(l.sym)));
     if (!pending.length) return;
     untrack(() => {
       for (const leg of pending) {
@@ -1028,20 +1119,6 @@
       else if (_allAccounts.length === 0) { basketError = 'No broker accounts loaded — wait or sign in.'; return; }
       else { basketError = 'Pick a routable account before adding legs.'; return; }
     }
-    if (_placeMode && onPlaceLeg) {
-      // Hand-off to Ticket tab as LIMIT (default for the platform) —
-      // operator enters the limit price in Ticket and submits. The
-      // Ticket's _chase + _chaseAgg defaults are already on/low.
-      onPlaceLeg({
-        symbol: String(sym), exchange: inst?.e || 'NFO', side: sideTag,
-        qty: Number(lotSize || inst?.ls || 1),
-        lotSize: Number(lotSize || inst?.ls || 1),
-        price: 0, orderType: 'LIMIT',
-        product: 'NRML', variety: 'regular', account: _account,
-      });
-      _flashToast(_quickKeyFut(sym), '→ ticket');
-      return;
-    }
     if (_netAgainstBasket(String(sym), sideTag, _account)) {
       basketError = ''; _flashToast(_quickKeyFut(sym), 'netted'); return;
     }
@@ -1083,15 +1160,15 @@
     // v2 API (2026-07-08): send LOTS for F&O (lotSize > 1),
     // raw shares for equity. Backend multiplies lots × lot_size
     // to get contracts internally.
-    const _isFO = Number(leg.lotSize) > 1;
-    const _requestQty = _isFO
-      ? Math.max(1, Number(leg.lots) || 1)
-      : Math.max(1, (Number(leg.lots) || 1) * (Number(leg.lotSize) || 1));
+    const _rq = resolveLegRequestQty(leg, getInstrument);
+    if (!_rq.ok) return `${leg.side} ${leg.sym}: ${_rq.error}`;
+    const _requestQty = _rq.quantity;
     try {
       await placeTicketOrder({
         mode, side: leg.side, tradingsymbol: leg.sym,
         quantity: _requestQty, exchange: leg.exchange,
         lot_size_hint: Number(leg.lotSize) > 0 ? Number(leg.lotSize) : null,
+        expect_lot_size: _rq.isFO ? _rq.lotSize : null,
         product: leg.product || 'NRML',
         order_type: 'LIMIT',
         price: Number(leg.limit),
@@ -1649,9 +1726,13 @@
           {#each chainStrikes as k (k)}
             {@const isAtm = chainAtmStrike != null && k === chainAtmStrike}
             {@const dir   = chainSpot != null ? (k < chainSpot ? 'itm-call' : k > chainSpot ? 'itm-put' : 'atm') : ''}
-            {@const ceKey = _quickKeyOpt(k, 'CE')}
-            {@const peKey = _quickKeyOpt(k, 'PE')}
-            {@const activeRow = activeOptionRow?.strike === k}
+            {@const ceSym = _cellSym(k, 'CE', chainQuotesMap?.[String(k)]?.ce)}
+            {@const peSym = _cellSym(k, 'PE', chainQuotesMap?.[String(k)]?.pe)}
+            {@const ceKey = _quickKeyOpt(ceSym)}
+            {@const peKey = _quickKeyOpt(peSym)}
+            {@const ceFid = _flashId(k, 'CE', chainQuotesMap?.[String(k)]?.ce)}
+            {@const peFid = _flashId(k, 'PE', chainQuotesMap?.[String(k)]?.pe)}
+            {@const activeRow = !!activeOptionRow?.sym && (activeOptionRow.sym === ceSym || activeOptionRow.sym === peSym)}
             {@const ceQ = chainQuotesMap?.[String(k)]?.ce}
             {@const peQ = chainQuotesMap?.[String(k)]?.pe}
             <!-- Suppressed entirely in Draft mode (2026-11-26, operator:
@@ -1662,16 +1743,16 @@
                  below via these two shared consts. -->
             {@const ceSpreadWide = !draftMode && ceQ?.bid > 0 && ceQ?.ask > 0 && (ceQ.ask - ceQ.bid) / ((ceQ.ask + ceQ.bid) / 2) > 0.10}
             {@const peSpreadWide = !draftMode && peQ?.bid > 0 && peQ?.ask > 0 && (peQ.ask - peQ.bid) / ((peQ.ask + peQ.bid) / 2) > 0.10}
-            {@const ceLeg = _basketLegByKey.get(`${k}:CE`)}
-            {@const peLeg = _basketLegByKey.get(`${k}:PE`)}
+            {@const ceLeg = _basketLegByKey.get(ceSym)}
+            {@const peLeg = _basketLegByKey.get(peSym)}
             {#if isAtm}
               <tr class="chain-row chain-row-{dir} chain-row-atm" class:chain-row-active={activeRow} use:chainAtmRow>
                 <td class="chain-td-ce">
                   <span class="chain-cell-row chain-cell-row-ce">
                     <span class="chain-cell-quote">
-                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${k}:CE:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
+                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${ceFid}:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${k}:CE:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${ceFid}:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
                     </span>
                     <span class="chain-side-action">
                       <span class="chain-btn-pair">
@@ -1694,7 +1775,7 @@
                     </span>
                   </span>
                 </td>
-                <td class="chain-td-strike chain-td-strike-atm">{k.toFixed(0)}</td>
+                <td class="chain-td-strike chain-td-strike-atm">{fmtStrike(k)}</td>
                 <td class="chain-td-pe">
                   <span class="chain-cell-row chain-cell-row-pe">
                     <span class="chain-side-action">
@@ -1717,9 +1798,9 @@
                       {/if}
                     </span>
                     <span class="chain-cell-quote">
-                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${k}:PE:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
+                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${peFid}:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${k}:PE:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${peFid}:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
                     </span>
                   </span>
                 </td>
@@ -1729,9 +1810,9 @@
                 <td class="chain-td-ce">
                   <span class="chain-cell-row chain-cell-row-ce">
                     <span class="chain-cell-quote">
-                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${k}:CE:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
+                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${ceFid}:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${k}:CE:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${ceFid}:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
                     </span>
                     <span class="chain-side-action">
                       <span class="chain-btn-pair">
@@ -1754,7 +1835,7 @@
                     </span>
                   </span>
                 </td>
-                <td class="chain-td-strike">{k.toFixed(0)}</td>
+                <td class="chain-td-strike">{fmtStrike(k)}</td>
                 <td class="chain-td-pe">
                   <span class="chain-cell-row chain-cell-row-pe">
                     <span class="chain-side-action">
@@ -1777,9 +1858,9 @@
                       {/if}
                     </span>
                     <span class="chain-cell-quote">
-                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${k}:PE:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
+                      <span class="chain-cell-bid {_bidAskFlash.classOf(`${peFid}:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${k}:PE:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${peFid}:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
                     </span>
                   </span>
                 </td>
@@ -1935,7 +2016,7 @@
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: rgba(251, 191, 36, 0.7);
+    color: var(--algo-amber-70);
     flex-shrink: 0;
   }
   /* Row 1 — Expiry label + Select, DTE chip, Spread% (2026-11-26,
@@ -2045,7 +2126,7 @@
        established raw-literal convention for this exact "small dark
        numeric input" pattern across the app (QtyInput.svelte,
        OrderTicket.svelte, and others), not a one-off inconsistency. */
-    background: #1d2a44;
+    background: var(--card-stop-mid);
     border: 1px solid color-mix(in srgb, var(--algo-amber) 25%, transparent);
     border-radius: 3px;
     color: var(--algo-slate);
@@ -2093,9 +2174,9 @@
     letter-spacing: 0.05em;
     padding: 0.15rem 0.4rem;
     border-radius: 3px;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     color: var(--text-muted);
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
   }
   .oct-hedge-label.on {
     background: var(--algo-sky-bg);
@@ -2120,7 +2201,7 @@
     width: 2.6rem;
     min-height: 1.4rem;
     padding: 0 0.3rem;
-    background: #1d2a44;
+    background: var(--card-stop-mid);
     border: 1px solid var(--algo-sky-border-soft);
     border-radius: 3px;
     color: var(--algo-slate);
@@ -2191,13 +2272,13 @@
     letter-spacing: 0.05em;
     padding: 0.15rem 0.4rem;
     border-radius: 3px;
-    border: 1px solid rgba(255,255,255,0.12);
+    border: 1px solid var(--white-12);
     color: var(--text-muted);
-    background: rgba(255,255,255,0.04);
+    background: var(--white-04);
   }
   .ot-draft-label.on {
     background: rgba(192,132,252,0.18);
-    border-color: rgba(192,132,252,0.55);
+    border-color: var(--algo-violet-border);
     color: var(--algo-violet);
   }
   /* Hard-disabled while Hedge is on (2026-11-28) — the new, SYMMETRIC
@@ -2219,8 +2300,8 @@
     font-weight: 700;
     color: var(--algo-slate);
     padding: 0.2rem 0.4rem;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.12);
+    background: var(--white-04);
+    border: 1px solid var(--white-12);
     border-radius: 3px;
   }
   /* Account picker uses the custom Select component (matches the
@@ -2259,8 +2340,8 @@
     letter-spacing: 0.05em;
     cursor: pointer;
   }
-  .oct-mode-btn + .oct-mode-btn { border-left: 1px solid rgba(255,255,255,0.12); }
-  .oct-mode-btn:hover { background: rgba(126,151,184,0.10); color: #f1f7ff; }
+  .oct-mode-btn + .oct-mode-btn { border-left: 1px solid var(--white-12); }
+  .oct-mode-btn:hover { background: var(--slate-10); color: var(--algo-blue-tint); }
   /* Audit fix — neutral cyan active state. Pre-fix the "place mode"
      workflow toggle painted green when on, which read as "direction =
      long" on every other surface (SymbolPanel uses green = BUY, red =
@@ -2277,17 +2358,17 @@
   .oct-instruments-error {
     display: flex; align-items: center; gap: 0.6rem;
     margin-top: 0.5rem; padding: 0.35rem 0.6rem;
-    background: rgba(248,113,113,0.10); border: 1px solid rgba(248,113,113,0.35);
+    background: var(--algo-red-bg); border: 1px solid var(--algo-red-35);
     border-radius: 4px;
   }
   .oct-instruments-error-msg { font-size: var(--fs-sm); color: var(--c-short); }
   .oct-instruments-retry {
     font-size: var(--fs-sm); font-weight: 600; padding: 0.15rem 0.5rem;
-    border: 1px solid rgba(251,191,36,0.55); border-radius: 3px;
-    background: rgba(251,191,36,0.10); color: var(--c-action);
+    border: 1px solid var(--algo-amber-border); border-radius: 3px;
+    background: var(--algo-amber-10); color: var(--c-action);
     cursor: pointer; white-space: nowrap;
   }
-  .oct-instruments-retry:hover { background: rgba(251,191,36,0.20); }
+  .oct-instruments-retry:hover { background: var(--algo-amber-20); }
   .oct-inst-err { color: var(--c-short); font-style: normal; display: flex; align-items: center; gap: 0.5rem; }
   .oct-retry-btn {
     padding: 0.15rem 0.5rem; border-radius: 2px;
@@ -2295,7 +2376,7 @@
     font-family: var(--font-numeric); font-size: var(--fs-xs); font-weight: 700;
     cursor: pointer; letter-spacing: 0.04em;
   }
-  .oct-retry-btn:hover { background: rgba(248,113,113,0.12); }
+  .oct-retry-btn:hover { background: var(--algo-red-12); }
 
   /* ── chain grid (mirrors admin/options styles) ────────────────── */
   .chain-futures {
@@ -2544,8 +2625,8 @@
      Top inset layer (added earlier the same session) is dropped — the
      Legs grid header never had one. Text color (var(--c-long)/
      var(--c-short)) intentionally untouched. */
-  .chain-th-ce      { text-align: right;  color: var(--c-long); padding: 0.2rem 0.5rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), #1d2a44; position: sticky; top: 0; z-index: 2; }
-  .chain-th-pe      { text-align: left;   color: var(--c-short); padding: 0.2rem 0.5rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), #1d2a44; position: sticky; top: 0; z-index: 2; }
+  .chain-th-ce      { text-align: right;  color: var(--c-long); padding: 0.2rem 0.5rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), var(--card-stop-mid); position: sticky; top: 0; z-index: 2; }
+  .chain-th-pe      { text-align: left;   color: var(--c-short); padding: 0.2rem 0.5rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), var(--card-stop-mid); position: sticky; top: 0; z-index: 2; }
   /* Operator: "reduce the space before and after strike in chain" —
      strike is a short 4-5 digit number, doesn't need the same
      horizontal padding as CE/PE (which carry a quote + a stepper
@@ -2567,7 +2648,7 @@
      (vs. the original cramped 0.1rem) without being as wide as the
      brief 0.4rem experiment. Kept in sync with the DATA row's own
      Strike cell padding (below) for header/body consistency. */
-  .chain-th-strike  { text-align: center; color: var(--algo-slate); padding: 0.2rem 0.22rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft), inset 1px 0 0 rgba(255,255,255,0.03), inset -1px 0 0 rgba(255,255,255,0.03); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), #1d2a44; position: sticky; top: 0; z-index: 2; }
+  .chain-th-strike  { text-align: center; color: var(--algo-slate); padding: 0.2rem 0.22rem; font-weight: 700; font-size: var(--fs-sm); box-shadow: inset 0 -1px 0 var(--algo-amber-border-soft), inset 1px 0 0 var(--white-03), inset -1px 0 0 var(--white-03); background: linear-gradient(rgba(15,23,42,0.65), rgba(15,23,42,0.65)), var(--card-stop-mid); position: sticky; top: 0; z-index: 2; }
   .chain-row > td {
     /* Operator: "reduce the height of chain grid for strike prices
        by half". Vertical padding zeroed (was 0.1rem), button
@@ -2626,8 +2707,8 @@
        the "grid" reading operator asked for without adding visual
        clutter back in. Halved again 0.06->0.03 (2026-09-29, "very
        very subtle" pass). */
-    border-left: 1px solid rgba(255,255,255,0.03);
-    border-right: 1px solid rgba(255,255,255,0.03);
+    border-left: 1px solid var(--white-03);
+    border-right: 1px solid var(--white-03);
   }
   .chain-td-strike-atm { color: var(--c-action); font-weight: 800; letter-spacing: 0.04em; }
   .chain-cell-quote {
@@ -2778,7 +2859,7 @@
      this only adds the fill layer underneath them. */
   .chain-row-atm > td {
     background-image: linear-gradient(rgba(255,255,255,0.05), rgba(255,255,255,0.05));
-    box-shadow: inset 0 1px 0 rgba(251,191,36,0.18), inset 0 -1px 0 rgba(251,191,36,0.18);
+    box-shadow: inset 0 1px 0 var(--algo-amber-bg-hover), inset 0 -1px 0 var(--algo-amber-bg-hover);
   }
   /* Sticky "active row" — the strike the operator last poked. Distinct
      violet accent so it never fights the amber ATM stripe (which
@@ -2825,7 +2906,7 @@
        `background-image` carries both: the violet active tint painted
        on top, the white ATM tint beneath it — same ordering the
        box-shadow edges above use (active signal first/strongest). */
-    box-shadow: inset 0 1px 0 rgba(251,191,36,0.18), inset 0 -1px 0 rgba(167,139,250,0.55);
+    box-shadow: inset 0 1px 0 var(--algo-amber-bg-hover), inset 0 -1px 0 rgba(167,139,250,0.55);
     background-image:
       linear-gradient(rgba(167,139,250,0.14), rgba(167,139,250,0.14)),
       linear-gradient(rgba(255,255,255,0.05), rgba(255,255,255,0.05));
@@ -2834,8 +2915,8 @@
     display: inline-flex; align-items: center; gap: 0.3rem;
     font-family: monospace; font-size: var(--fs-md); font-weight: 700; letter-spacing: 0.05em;
     padding: 1px 6px; border-radius: 2px;
-    border: 1px solid rgba(251,191,36,0.55);
-    background: rgba(251,191,36,0.10);
+    border: 1px solid var(--algo-amber-border);
+    background: var(--algo-amber-10);
     color: var(--c-action);
   }
   /* Quiet-at-rest, full-strength-on-interaction — the strike grid
@@ -2937,7 +3018,7 @@
   }
   .chain-quick-toast {
     display: inline-block; padding: 2px 8px; border-radius: 2px;
-    background: rgba(74,222,128,0.18); color: var(--c-long);
+    background: var(--algo-green-18); color: var(--c-long);
     font-family: monospace; font-size: var(--fs-sm); font-weight: 700;
     letter-spacing: 0.04em; margin-left: 0.3rem;
     animation: chain-quick-fade 0.9s ease-out forwards;
@@ -2994,7 +3075,7 @@
     gap: 0.4rem;
     margin-top: 0.35rem;
     padding: 0.2rem 0.5rem;
-    background: rgba(125, 211, 252, 0.08);
+    background: var(--algo-sky-bg-soft);
     border: 1px solid rgba(125, 211, 252, 0.24);
     border-radius: 3px;
     font-family: monospace;
@@ -3036,13 +3117,13 @@
     border-radius: 3px;
     font-family: monospace;
     font-size: var(--fs-sm);
-    background: rgba(251, 191, 36, 0.10);
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    background: var(--algo-amber-10);
+    border: 1px solid var(--algo-amber-35);
     color: var(--algo-amber, var(--c-action));
   }
   .chain-spread-gate-error {
-    background: rgba(248, 113, 113, 0.10);
-    border-color: rgba(248, 113, 113, 0.40);
+    background: var(--algo-red-bg);
+    border-color: var(--algo-red-40);
     color: var(--c-short);
   }
   .chain-spread-gate-msg { flex: 1 1 auto; font-variant-numeric: tabular-nums; }
@@ -3059,8 +3140,8 @@
     cursor: pointer;
   }
   .chain-spread-gate-btn-primary {
-    background: rgba(251, 191, 36, 0.20);
-    border-color: rgba(251, 191, 36, 0.55);
+    background: var(--algo-amber-20);
+    border-color: var(--algo-amber-border);
     color: var(--algo-amber, var(--c-action));
   }
   @keyframes chain-quick-fade {

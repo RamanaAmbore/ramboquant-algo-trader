@@ -8,10 +8,18 @@ import {
   aggregateDayPnlForPositions,
   sumModelDayPnl,
   modelDayPnlContribution,
+  modelDayPnlStrict,
+  modelDayPnlIsGap,
+  modelDayPnlHasGap,
   navTotalRow,
-  positionsPnlFiltered,
   dayChangePct,
   combineFirmDayPnlLegs,
+  positionPrevMv,
+  holdingDayPnl,
+  holdingPrevMv,
+  positionsLifetimePnlByAccount,
+  resolveExpiryPnlForAccount,
+  resolveExpPnlTotal,
 } from '$lib/data/nav.js';
 // navByAccount/navRowForAccount removed 2026-09 (NAV SSOT consolidation) —
 // the per-account NAV formula they duplicated now lives ONLY in
@@ -395,94 +403,190 @@ describe('sumModelDayPnl', () => {
     expect(sumModelDayPnl(rows)).toBe(250);
   });
 
-  // ── 2026-12-03 operator decision: F&O-scoped actual-Day-P&L fallback ──
+  // ── 2026-12-16 lifecycle audit: marked fallback for OPEN unresolved legs only ──
 
-  it('(a) an F&O row with null model_day_pnl falls back to its own actual Day P&L (baseDayPnlForPosition)', () => {
+  it('(a) an OPEN F&O row with null model_day_pnl stands in at its actual Day P&L AND is flagged as a gap', () => {
     const gappedLeg = {
-      tradingsymbol: 'NIFTY25DEC25000CE',
-      model_day_pnl: null,           // no model baseline yet (opened today)
-      realised: 0, unrealised: 1800, // baseDayPnlForPosition(gappedLeg) === 1800 (prev_settlement_pnl absent -> base 0)
+      tradingsymbol: 'NIFTY25DEC25000CE', quantity: -50,
+      model_day_pnl: null,           // backend could not price it (no spot / no baseline)
+      realised: 0, unrealised: 1800,
     };
     expect(modelDayPnlContribution(gappedLeg)).toBe(baseDayPnlForPosition(gappedLeg));
     expect(modelDayPnlContribution(gappedLeg)).toBe(1800);
     expect(sumModelDayPnl([gappedLeg])).toBe(1800);
+    expect(modelDayPnlIsGap(gappedLeg)).toBe(true);
+    expect(modelDayPnlHasGap([gappedLeg])).toBe(true);
   });
 
-  it('(a) the fallback value is the IDENTICAL baseDayPnlForPosition figure, including a non-zero base_pnl', () => {
+  it('(a) the stand-in is the IDENTICAL baseDayPnlForPosition figure, including a non-zero base_pnl', () => {
     const leg = {
-      tradingsymbol: 'BANKNIFTY25DEC50000PE',
+      tradingsymbol: 'BANKNIFTY25DEC50000PE', quantity: 25,
       model_day_pnl: undefined,       // field missing entirely (legacy cache)
       realised: 500, unrealised: -300,
       prev_settlement_pnl: 1000,
     };
-    // currentTotalProfit = 500 + -300 = 200; day P&L = 200 - 1000 = -800
     expect(baseDayPnlForPosition(leg)).toBe(-800);
     expect(modelDayPnlContribution(leg)).toBe(-800);
   });
 
-  it('(b) a non-F&O (equity) row with no model_day_pnl has no fallback — contributes nothing, excluded from the sum', () => {
-    // Equity has no model concept at all (this pill is F&O-only), so even
-    // though a real actual Day P&L IS resolvable for this row, it must NOT
-    // be pulled in — only an F&O row gets the fallback. Decided per the
-    // operator's framing ("SKIPS any F&O leg...") and the pill's own
-    // tooltip ("F&O-only ... Blind to equity P&L").
+  it('a FLAT (closed) F&O row never falls back to its actual Day P&L — its own backend value counts, or nothing', () => {
+    const closedNoValue = {
+      tradingsymbol: 'CRUDEOIL25DECFUT', quantity: 0, model_day_pnl: null,
+      realised: -400, unrealised: 0,
+    };
+    // 2026-12-16: this used to substitute -400 and made Model P&L == Market P&L.
+    expect(modelDayPnlContribution(closedNoValue)).toBeNull();
+    expect(modelDayPnlIsGap(closedNoValue)).toBe(false);
+    const closedWithRealised = { ...closedNoValue, model_day_pnl: -400, model_day_pnl_basis: 'realised' };
+    expect(modelDayPnlContribution(closedWithRealised)).toBe(-400);
+    expect(modelDayPnlHasGap([closedWithRealised])).toBe(false);
+  });
+
+  it('a baseline_stale open F&O leg is a gap and contributes nothing (its actual Day P&L is itself a substitute)', () => {
+    const stale = {
+      tradingsymbol: 'NIFTY25DEC25000CE', quantity: -50, model_day_pnl: null,
+      pnl: 9000, baseline_stale: true,
+    };
+    expect(modelDayPnlContribution(stale)).toBeNull();
+    expect(modelDayPnlIsGap(stale)).toBe(true);
+    expect(sumModelDayPnl([stale])).toBeNull();
+  });
+
+  it('(b) a non-F&O (equity) row with no model_day_pnl contributes its actual Day P&L and is not a gap', () => {
     const equityRow = {
-      tradingsymbol: 'RELIANCE', exchange: 'NSE',
+      tradingsymbol: 'RELIANCE', exchange: 'NSE', quantity: 10,
       model_day_pnl: null,
       realised: 0, unrealised: 5000, prev_settlement_pnl: 1000,
     };
-    expect(modelDayPnlContribution(equityRow)).toBeNull();
-    expect(sumModelDayPnl([equityRow])).toBeNull();
+    expect(modelDayPnlContribution(equityRow)).toBe(4000);
+    expect(sumModelDayPnl([equityRow])).toBe(4000);
+    expect(sumModelDayPnl([])).toBeNull();
+    expect(modelDayPnlIsGap(equityRow)).toBe(false);
   });
 
-  it('(c) a row WITH a real model_day_pnl still uses that model value, unaffected by the fallback (regression guard)', () => {
+  it('(c) a row WITH a real model_day_pnl uses that model value, unaffected by any fallback (regression guard)', () => {
     const row = {
-      tradingsymbol: 'NIFTY25DEC25000CE',
+      tradingsymbol: 'NIFTY25DEC25000CE', quantity: -50,
       model_day_pnl: 777,
-      realised: 0, unrealised: 999999, // would give a wildly different actual day P&L if (wrongly) used
+      realised: 0, unrealised: 999999,
       prev_settlement_pnl: 0,
     };
     expect(modelDayPnlContribution(row)).toBe(777);
     expect(sumModelDayPnl([row])).toBe(777);
+    expect(modelDayPnlIsGap(row)).toBe(false);
   });
 
-  it('(d) a mixed-row fixture: the aggregate now sums closer to (and here exactly matches, since every F&O leg falls back) P:1\'s own per-row actual Day P&L total, while the equity leg stays excluded', () => {
-    // realised+unrealised chosen so this leg's own ACTUAL day P&L (500)
-    // happens to equal its model value — isolates the remaining P1/P2 gap
-    // to exactly the excluded equity leg's contribution (asserted below).
-    const resolvedFo = { tradingsymbol: 'NIFTY25DEC25000CE', model_day_pnl: 500, realised: 0, unrealised: 500 };
-    const gappedFoOpenedToday = {
-      tradingsymbol: 'BANKNIFTY25DEC50000PE', model_day_pnl: null,
-      realised: 0, unrealised: 1200, // actual day P&L = 1200
-    };
-    const gappedFoClosedToday = {
-      tradingsymbol: 'CRUDEOIL25DECFUT', model_day_pnl: null,
-      realised: -400, unrealised: 0, // actual day P&L = -400
-    };
-    const equityRow = {
-      tradingsymbol: 'TCS', exchange: 'NSE', model_day_pnl: null,
-      realised: 0, unrealised: 9000, // actual Day P&L exists but must NOT contribute to P:2
-    };
-    const rows = [resolvedFo, gappedFoOpenedToday, gappedFoClosedToday, equityRow];
+  it('(d) mixed lifecycle book: resolved option + open unresolved option + closed leg (realised) + equity', () => {
+    const resolvedFo = { tradingsymbol: 'NIFTY25DEC25000CE', quantity: -50, model_day_pnl: 480, realised: 0, unrealised: 500 };
+    const openUnresolved = { tradingsymbol: 'BANKNIFTY25DEC50000PE', quantity: -25, model_day_pnl: null, realised: 0, unrealised: 1200 };
+    const closedRealised = { tradingsymbol: 'CRUDEOIL25DECFUT', quantity: 0, model_day_pnl: -400, model_day_pnl_basis: 'realised', realised: -400, unrealised: 0 };
+    const equityRow = { tradingsymbol: 'TCS', exchange: 'NSE', quantity: 5, model_day_pnl: null, realised: 0, unrealised: 9000 };
+    const rows = [resolvedFo, openUnresolved, closedRealised, equityRow];
+    expect(sumModelDayPnl(rows)).toBe(480 + 1200 - 400 + 9000);
+    expect(modelDayPnlHasGap(rows)).toBe(true);
+    // without the open unresolved leg the total is a pure model figure — no marker
+    expect(modelDayPnlHasGap([resolvedFo, closedRealised, equityRow])).toBe(false);
+    expect(sumModelDayPnl([resolvedFo, closedRealised, equityRow])).toBe(80 + 9000);
+  });
+});
 
-    // P:1 (slot 1, NavStrip "Day Market P&L") sums EVERY row's actual Day
-    // P&L, including equity — this is the exact per-row formula
-    // portfolioStore.svelte.js's `_posTier2` applies for P:1.
-    const p1Total = rows.reduce((s, r) => s + baseDayPnlForPosition(r), 0); // 500+1200-400+9000 = 10300
+// ── resolveExpPnlTotal ───────────────────────────────────────────────────────
+//
+// Real-money fix (2026-12-14): NavStrip's P:4 (Exp P&L) pill was observed
+// flickering between a correct whole-book total and a wildly wrong one.
+// portfolioStore.svelte.js's `_posAgg` accumulates `posTotal.exp_pnl` as a
+// SILENT PARTIAL SUM — any open F&O leg whose own `exp_pnl` resolves to null
+// this cycle (valuation anchor not yet resolved) is skipped from the running
+// sum, with nothing marking the result as incomplete. `resolveExpPnlTotal` is
+// the pure decision function that freezes the total on a gap (Fix 1) and
+// decides when a diagnostic log should fire (Fix 3).
+describe('resolveExpPnlTotal', () => {
+  it('(Fix 1) freezes to the last complete total — NOT the dangerous partial sum — when a gap is reported', () => {
+    // Shape: 3 legs summed to +14.68L last cycle; this cycle one leg's
+    // anchor went missing and the remaining legs' partial sum happens to
+    // look like a wildly wrong -1.12Cr (the exact real-incident shape).
+    const lastGood = 1468000;
+    const dangerousPartialSum = -11200000;
+    const result = resolveExpPnlTotal(/* hasGap */ true, dangerousPartialSum, lastGood, /* wasStale */ false);
+    expect(result.total).toBe(lastGood); // frozen, never the partial sum
+    expect(result.total).not.toBe(dangerousPartialSum);
+    expect(result.stale).toBe(true);
+  });
 
-    // P:2 (this aggregate) sums: model value where resolved, else the F&O
-    // fallback, excluding the equity row entirely.
-    const p2Total = sumModelDayPnl(rows); // 500 + 1200 - 400 = 1300
+  it('(Fix 1 sibling) a gap-free cycle is COMPLETELY unaffected — total is exactly rawSum, stale is false, byte-identical to pre-fix behaviour', () => {
+    const result = resolveExpPnlTotal(/* hasGap */ false, 1468000, /* lastCompleteTotal */ 1400000, /* wasStale */ false);
+    expect(result.total).toBe(1468000);
+    expect(result.stale).toBe(false);
+  });
 
-    expect(p2Total).toBe(500 + 1200 - 400);
-    // P:2 is closer to P:1 than the OLD skip-only behaviour would have
-    // been (which would have summed only `resolvedFo` -> 500, a gap of
-    // 9800 against P:1's 10300) — the fallback narrows that gap down to
-    // just the excluded equity leg's own actual contribution (9000),
-    // which is the one gap this fix deliberately leaves in place.
-    const oldSkipOnlyP2 = 500; // pre-fix behaviour: only resolvedFo counted
-    expect(Math.abs(p2Total - p1Total)).toBeLessThan(Math.abs(oldSkipOnlyP2 - p1Total));
-    expect(p1Total - p2Total).toBe(equityRow.unrealised); // the only remaining gap is the excluded equity leg
+  it('a gap-free cycle is unaffected even when there is no prior complete total at all (cold start)', () => {
+    const result = resolveExpPnlTotal(false, 50000, null, false);
+    expect(result.total).toBe(50000);
+    expect(result.stale).toBe(false);
+    expect(result.logEvent).toBeNull(); // no prior total to compare against — no jump can be detected
+  });
+
+  it('a gap on the very first cycle (no complete total has ever existed) freezes to null, not a fabricated 0', () => {
+    const result = resolveExpPnlTotal(true, -11200000, null, false);
+    expect(result.total).toBeNull();
+    expect(result.stale).toBe(true);
+  });
+
+  it('(Fix 3) fires a transition log exactly once — on the FIRST gappy cycle, not on every subsequent gappy cycle', () => {
+    // Cycle 1: gap appears, wasStale=false (previous cycle was clean) -> fires.
+    const r1 = resolveExpPnlTotal(true, -11200000, 1468000, false);
+    expect(r1.logEvent).not.toBeNull();
+    expect(r1.logEvent.reason).toBe('exp_pnl_stale_transition');
+    expect(r1.logEvent.detail).toEqual({ rawSumThisCycle: -11200000, frozenTotal: 1468000 });
+
+    // Cycle 2: STILL gappy, wasStale=true (cycle 1 was already stale) -> no re-fire.
+    const r2 = resolveExpPnlTotal(true, -9800000, 1468000, /* wasStale */ true);
+    expect(r2.logEvent).toBeNull();
+    expect(r2.stale).toBe(true); // still reported stale, just no NEW log line
+    expect(r2.total).toBe(1468000); // still frozen
+  });
+
+  it('(Fix 3) fires an implausible-jump log on a gap-free cycle whose total moved by more than the threshold', () => {
+    const result = resolveExpPnlTotal(false, 1468000, /* lastCompleteTotal */ -11200000, false, /* jumpThreshold */ 500000);
+    expect(result.stale).toBe(false); // not a gap — this total is trusted
+    expect(result.total).toBe(1468000); // the new, trusted total ships as-is
+    expect(result.logEvent).not.toBeNull();
+    expect(result.logEvent.reason).toBe('exp_pnl_implausible_jump');
+    expect(result.logEvent.detail.before).toBe(-11200000);
+    expect(result.logEvent.detail.after).toBe(1468000);
+    expect(result.logEvent.detail.delta).toBe(1468000 - -11200000);
+  });
+
+  it('(Fix 3) does NOT fire a jump log when the move stays within the threshold', () => {
+    const result = resolveExpPnlTotal(false, 1468000, 1400000, false, 500000);
+    expect(result.logEvent).toBeNull();
+  });
+
+  it('(Fix 3) does NOT fire a jump log when there is no prior complete total to compare against', () => {
+    const result = resolveExpPnlTotal(false, 50000000, null, false, 500000);
+    expect(result.logEvent).toBeNull();
+  });
+
+  it('a jump exactly AT the threshold does not fire (strict inequality)', () => {
+    const result = resolveExpPnlTotal(false, 1000000, 500000, false, 500000);
+    expect(result.logEvent).toBeNull();
+  });
+
+  it('a jump one rupee past the threshold fires', () => {
+    const result = resolveExpPnlTotal(false, 1000001, 500000, false, 500000);
+    expect(result.logEvent).not.toBeNull();
+  });
+
+  it('threshold defaults to ₹5,00,000 when not passed explicitly', () => {
+    const noOverride = resolveExpPnlTotal(false, 1600000, 1000000, false); // delta 600000 > default 500000
+    expect(noOverride.logEvent).not.toBeNull();
+    const withinDefault = resolveExpPnlTotal(false, 1400000, 1000000, false); // delta 400000 < default 500000
+    expect(withinDefault.logEvent).toBeNull();
+  });
+
+  it('gap and jump never both fire at once — a gappy cycle only ever reports the transition event', () => {
+    const result = resolveExpPnlTotal(true, -50000000, 1000000, false, 500000);
+    expect(result.logEvent.reason).toBe('exp_pnl_stale_transition');
   });
 });
 
@@ -624,59 +728,6 @@ describe('navTotalRow', () => {
   });
 });
 
-// ── positionsPnlFiltered ─────────────────────────────────────────────────────
-
-describe('positionsPnlFiltered', () => {
-  it('is exported as a function', () => {
-    expect(typeof positionsPnlFiltered).toBe('function');
-  });
-
-  it('sums pnl + dayTotal for F&O symbols only (option/future shape, any exchange)', () => {
-    const positions = [
-      { tradingsymbol: 'NIFTY25JAN24500CE', exchange: 'NFO', pnl: 3000, prev_settlement_pnl: 1000 }, // dayTotal = 3000 - 1000 = 2000
-      { tradingsymbol: 'CRUDEOIL24SEPFUT',  exchange: 'MCX', pnl: 1500, prev_settlement_pnl: 500 },  // dayTotal = 1500 - 500 = 1000
-      { tradingsymbol: 'RELIANCE', exchange: 'NSE', pnl: 999, prev_settlement_pnl: 0 },              // excluded (equity)
-    ];
-    const { pnlTotal, dayTotal } = positionsPnlFiltered(positions);
-    expect(pnlTotal).toBe(4500);  // 3000 + 1500
-    expect(dayTotal).toBe(3000);  // 2000 + 1000
-  });
-
-  it('excludes equity symbols regardless of exchange field', () => {
-    const positions = [
-      { tradingsymbol: 'RELIANCE', exchange: 'NSE', pnl: 10000, prev_settlement_pnl: 0 },
-      { tradingsymbol: 'TATASTEEL', exchange: 'BSE', pnl: 5000,  prev_settlement_pnl: 0 },
-    ];
-    const { pnlTotal, dayTotal } = positionsPnlFiltered(positions);
-    expect(pnlTotal).toBe(0);
-    expect(dayTotal).toBe(0);
-  });
-
-  // 2026-09 R4 post-ship audit fix: classification switched from the
-  // exchange-set gate FO_EXCHANGES={NFO,MCX,CDS,BFO} to the shared
-  // isFOSymbol predicate — a Groww-sourced F&O row whose adapter passes
-  // `exchange` through unchanged (e.g. reporting 'NSE' for an actual NFO
-  // option contract) must still be included, matching every other
-  // F&O-classification site in the app (Commit 7).
-  it('includes a Groww-sourced F&O row with exchange:"NSE" via the shared symbol predicate', () => {
-    const positions = [
-      { tradingsymbol: 'NIFTY25JAN24500CE', exchange: 'NSE', pnl: 2000, prev_settlement_pnl: 500 },
-    ];
-    const { pnlTotal, dayTotal } = positionsPnlFiltered(positions);
-    expect(pnlTotal).toBe(2000);
-    expect(dayTotal).toBe(1500);
-  });
-
-  it('null / undefined positions → zeros', () => {
-    expect(positionsPnlFiltered(null)).toEqual({ pnlTotal: 0, dayTotal: 0 });
-    expect(positionsPnlFiltered(undefined)).toEqual({ pnlTotal: 0, dayTotal: 0 });
-  });
-
-  it('empty array → zeros', () => {
-    expect(positionsPnlFiltered([])).toEqual({ pnlTotal: 0, dayTotal: 0 });
-  });
-});
-
 // ── dayChangePct ─────────────────────────────────────────────────────────────
 
 describe('dayChangePct', () => {
@@ -743,5 +794,222 @@ describe('combineFirmDayPnlLegs', () => {
   it('treats undefined the same as null for either leg', () => {
     expect(combineFirmDayPnlLegs(undefined, undefined)).toBeNull();
     expect(combineFirmDayPnlLegs(undefined, 100)).toBe(100);
+  });
+});
+
+// ── positionPrevMv — canonical Day % denominator (2026-12 Wave 2 Fix 6) ──────
+//
+// Extracted verbatim from portfolioStore.svelte.js's `_posTier2` so
+// PerformancePage's positions TOTAL row and MarketPulse's per-account
+// positions summary can share the EXACT same "yesterday's market value"
+// formula the store itself uses, instead of each computing a different
+// denominator (algebraic cur_val-minus-day_change, or a backend pass-
+// through) for conceptually the same percentage.
+describe('positionPrevMv', () => {
+  it('prev_close × |qty| when prev_close is a real positive value', () => {
+    expect(positionPrevMv({ prev_close: 100, quantity: -50 })).toBe(5000);
+  });
+
+  it('falls back to avg_cost × |qty| for a brand-new intraday position (overnight_quantity === 0)', () => {
+    expect(positionPrevMv({
+      prev_close: 0, average_price: 250, quantity: 10, overnight_quantity: 0,
+    })).toBe(2500);
+  });
+
+  it('returns null for an overnight-carried position with no usable prev_close (never silently uses avg_cost)', () => {
+    expect(positionPrevMv({
+      prev_close: 0, average_price: 250, quantity: 10, overnight_quantity: 10,
+    })).toBeNull();
+  });
+
+  it('returns null when every input is missing', () => {
+    expect(positionPrevMv({})).toBeNull();
+  });
+
+  it('a SIZE-changed position (partial close) is NOT the same as cur_val-minus-day_change — this is the real-world divergence case Fix 6 closes', () => {
+    // A position with a large intraday size reduction: cur_val (today's
+    // qty) and day_change (baseline-diff, which accounts for the size
+    // change) do NOT satisfy "cur_val - day_change = prev_val" the way
+    // a size-constant position would. positionPrevMv reads prev_close
+    // directly and is unaffected by any size change.
+    const row = { prev_close: 500, quantity: 20, overnight_quantity: 100 };
+    expect(positionPrevMv(row)).toBe(10000); // 500 × |20|, NOT derived from cur_val/day_change at all
+  });
+});
+
+// ── holdingPrevMv — the holdings-side sibling of positionPrevMv ─────────────
+describe('holdingPrevMv', () => {
+  it('prev_close × |quantity| when prev_close is positive', () => {
+    expect(holdingPrevMv({ prev_close: 2800, quantity: 10 })).toBe(28000);
+  });
+
+  it('returns null when prev_close is 0/unusable — no avg-cost fallback tier (unlike positionPrevMv)', () => {
+    expect(holdingPrevMv({ prev_close: 0, quantity: 10 })).toBeNull();
+  });
+
+  it('returns null when prev_close is missing entirely', () => {
+    expect(holdingPrevMv({ quantity: 10 })).toBeNull();
+  });
+});
+
+// ── holdingDayPnl — canonical per-holding Day P&L (2026-12 Wave 2 Fix 2) ────
+//
+// Extracted verbatim from portfolioStore.svelte.js's `_holdTier2` (the
+// NavStrip H:1 SSOT) so pulseUnified.js's own holdings merge calls the
+// IDENTICAL formula instead of a separately-maintained, already-diverged
+// copy (which had an extra batch-quote `liveQ.ltp` term and an extra
+// `holdClose === holdAvg` guard neither of which `_holdTier2` ever had).
+describe('holdingDayPnl', () => {
+  it('(last_price - prev_close) × qty when prev_close is usable and the gap exceeds the rounding epsilon', () => {
+    expect(holdingDayPnl({
+      last_price: 2900, prev_close: 2800, quantity: 10, day_change_val: 500,
+    })).toBe(1000);
+  });
+
+  it('falls back to day_change_val when prev_close is 0/unusable', () => {
+    expect(holdingDayPnl({
+      last_price: 2900, prev_close: 0, quantity: 10, day_change_val: 500,
+    })).toBe(500);
+  });
+
+  it('falls back to day_change_val when prev_close is negative', () => {
+    expect(holdingDayPnl({
+      last_price: 2900, prev_close: -5, quantity: 10, day_change_val: 500,
+    })).toBe(500);
+  });
+
+  it('falls back to day_change_val at/near settlement (|ltp - prev_close| <= 0.005)', () => {
+    expect(holdingDayPnl({
+      last_price: 2850.001, prev_close: 2850, quantity: 10, day_change_val: 350,
+    })).toBe(350);
+  });
+
+  it('a coincidental prev_close === average_price does NOT trigger any special-case fallback (the removed "Guard 2")', () => {
+    // This is the exact regression this consolidation closes: the old
+    // pulseUnified-only guard special-cased this condition and used
+    // day_change_val instead, diverging from _holdTier2 (NavStrip H:1),
+    // which never had this guard. average_price isn't even a parameter
+    // of this function — it deliberately plays no role.
+    expect(holdingDayPnl({
+      last_price: 2700, prev_close: 2500, quantity: 100, day_change_val: 450,
+    })).toBe(20000);
+  });
+
+  it('never reads a batch-quote/liveQ field (no such parameter exists) — only last_price drives the formula', () => {
+    const h = { last_price: 2850, prev_close: 2800, quantity: 100, day_change_val: 99999, liveQ: { ltp: 999999999 } };
+    expect(holdingDayPnl(h)).toBe(5000);
+  });
+
+  it('qty === 0 (fully closed holding) falls back to day_change_val — the formula\'s qty!==0 guard', () => {
+    expect(holdingDayPnl({
+      last_price: 2900, prev_close: 2800, quantity: 0, day_change_val: 777,
+    })).toBe(777);
+  });
+});
+
+// ── positionsLifetimePnlByAccount — 2026-12-14 consolidation ────────────────
+//
+// Both portfolioStore.svelte.js's `_livePositionsPnl` scalar (NavStrip P
+// pill slot 2) and this map share this formula now, so a per-account
+// figure (NavBreakdown's P-slot "P&L" column, MarketPulse's positions
+// summary `pnl` field) can never drift from the firm-wide total that sums
+// its values.
+describe('positionsLifetimePnlByAccount', () => {
+  it('sums raw pnl per uppercased account across a multi-account fixture', () => {
+    const rows = [
+      { account: 'ZG0790', pnl: 1000 },
+      { account: 'zg0790', pnl: 500 }, // lowercase must fold into the same bucket
+      { account: 'ZJ6294', pnl: -200 },
+    ];
+    expect(positionsLifetimePnlByAccount(rows)).toEqual({
+      ZG0790: 1500,
+      ZJ6294: -200,
+    });
+  });
+
+  it('a row with no account buckets under the literal empty-string key, never dropped', () => {
+    const rows = [{ account: '', pnl: 300 }, { pnl: 200 }];
+    expect(positionsLifetimePnlByAccount(rows)).toEqual({ '': 500 });
+  });
+
+  it('a non-finite/NaN pnl contributes 0, never NaN-poisons the account total', () => {
+    const rows = [
+      { account: 'ZG0790', pnl: 1000 },
+      { account: 'ZG0790', pnl: NaN },
+      { account: 'ZG0790', pnl: undefined },
+      { account: 'ZG0790', pnl: null },
+    ];
+    expect(positionsLifetimePnlByAccount(rows)).toEqual({ ZG0790: 1000 });
+  });
+
+  it('returns {} for an empty/null/undefined rows array — never throws', () => {
+    expect(positionsLifetimePnlByAccount([])).toEqual({});
+    expect(positionsLifetimePnlByAccount(null)).toEqual({});
+    expect(positionsLifetimePnlByAccount(undefined)).toEqual({});
+  });
+
+  it('the sum of every value matches a manually-computed firm-wide total for a synthetic fixture', () => {
+    const rows = [
+      { account: 'ZG0790', pnl: 12345.67 },
+      { account: 'ZJ6294', pnl: -4321.5 },
+      { account: 'D1A001', pnl: 0 },
+    ];
+    const byAccount = positionsLifetimePnlByAccount(rows);
+    const total = Object.values(byAccount).reduce((s, v) => s + v, 0);
+    expect(total).toBeCloseTo(12345.67 - 4321.5 + 0, 10);
+  });
+});
+
+// ── resolveExpiryPnlForAccount — 2026-12-14 Expiry P&L staleness marker ─────
+describe('resolveExpiryPnlForAccount', () => {
+  it('prefers the authoritative expiryByAcct source when present, isFallback false', () => {
+    const expiryByAcct = new Map([['ZG0790', 5000]]);
+    const fallback = new Map([['ZG0790', 9999]]);
+    expect(resolveExpiryPnlForAccount('ZG0790', expiryByAcct, fallback))
+      .toEqual({ value: 5000, isFallback: false });
+  });
+
+  it('falls back to the raw-pnl source when the account is absent from the authoritative map, isFallback true', () => {
+    const expiryByAcct = new Map();
+    const fallback = new Map([['ZG0790', 1234]]);
+    expect(resolveExpiryPnlForAccount('ZG0790', expiryByAcct, fallback))
+      .toEqual({ value: 1234, isFallback: true });
+  });
+
+  it('a REAL value of 0 in the authoritative map is used as-is, never treated as absent', () => {
+    const expiryByAcct = new Map([['ZG0790', 0]]);
+    const fallback = new Map([['ZG0790', 9999]]);
+    expect(resolveExpiryPnlForAccount('ZG0790', expiryByAcct, fallback))
+      .toEqual({ value: 0, isFallback: false });
+  });
+
+  it('returns {value: null, isFallback: false} when the account is in neither map', () => {
+    expect(resolveExpiryPnlForAccount('ZG0790', new Map(), new Map()))
+      .toEqual({ value: null, isFallback: false });
+  });
+
+  it('handles a null/undefined expiryByAcct map by falling through to the fallback map', () => {
+    const fallback = new Map([['ZG0790', 42]]);
+    expect(resolveExpiryPnlForAccount('ZG0790', null, fallback))
+      .toEqual({ value: 42, isFallback: true });
+    expect(resolveExpiryPnlForAccount('ZG0790', undefined, fallback))
+      .toEqual({ value: 42, isFallback: true });
+  });
+
+  it('handles a null/undefined fallback map with no authoritative entry — value null, never throws', () => {
+    expect(resolveExpiryPnlForAccount('ZG0790', new Map(), null))
+      .toEqual({ value: null, isFallback: false });
+  });
+});
+
+describe('modelDayPnlStrict', () => {
+  it('returns finite model_day_pnl, null otherwise, no fallback', () => {
+    expect(modelDayPnlStrict({ model_day_pnl: 12.5 })).toBe(12.5);
+    expect(modelDayPnlStrict({ model_day_pnl: 0 })).toBe(0);
+    const gapped = { tradingsymbol: 'NIFTY26DEC24000CE', quantity: -50, model_day_pnl: null, pnl: 500 };
+    expect(modelDayPnlStrict(gapped)).toBeNull();
+    expect(modelDayPnlContribution(gapped)).not.toBeNull();
+    expect(modelDayPnlStrict({ model_day_pnl: NaN })).toBeNull();
+    expect(modelDayPnlStrict(undefined)).toBeNull();
   });
 });

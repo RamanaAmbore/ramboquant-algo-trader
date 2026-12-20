@@ -48,7 +48,8 @@
 
 import { displaySymbol } from './displaySymbol.js';
 import { formatSymbol } from './decomposeSymbol.js';
-import { isMcxFutureStillCurrent } from '../dateFormat.js';
+import { usesVirtualRoot } from './exchangeSegment.js';
+import { isMcxFutureStillCurrent, todayIST } from '../dateFormat.js';
 
 // ---------------------------------------------------------------------------
 // Internal state
@@ -146,7 +147,7 @@ export function seedRootMapFromInstruments(items) {
 
 /** @returns {string}  Today's date as YYYY-MM-DD in IST (matches backend _ist_today_iso) */
 function _todayIso() {
-  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  return todayIST();
 }
 
 // Kite FUT pattern: ROOT + YY + MON + FUT   e.g. CRUDEOIL26JUNFUT
@@ -196,7 +197,7 @@ function _mapFor(exchange) {
 export function rootOf(contract, exchange) {
   if (!contract) return contract || '';
   const exch = (exchange || '').toUpperCase();
-  if (exch !== 'MCX' && exch !== 'CDS') return contract;
+  if (!usesVirtualRoot(exch)) return contract;
 
   const root = _futRoot(contract);
   if (!root) return contract;  // options / equities pass through
@@ -250,7 +251,7 @@ export function rootOfLabel(contract, exchange) {
 export function formatPositionSymbol(contract, exchange = '') {
   if (!contract) return '';
   const eUp = (exchange || '').toUpperCase();
-  if (eUp === 'MCX' || eUp === 'CDS') {
+  if (usesVirtualRoot(eUp)) {
     const rl = rootOfLabel(contract, eUp);
     return rl !== contract ? rl : formatSymbol(contract);
   }
@@ -272,7 +273,7 @@ export function formatPositionSymbol(contract, exchange = '') {
 export function resolveVirtual(virtual, exchange) {
   if (!virtual) return virtual || '';
   const exch = (exchange || '').toUpperCase();
-  if (exch !== 'MCX' && exch !== 'CDS') return virtual;
+  if (!usesVirtualRoot(exch)) return virtual;
 
   const [base, suffix] = virtual.toUpperCase().endsWith('_NEXT')
     ? [virtual.toUpperCase().slice(0, -5), 'next']
@@ -311,7 +312,7 @@ export function resolveVirtual(virtual, exchange) {
  */
 export function isVirtualRootShape(symbol, exchange) {
   const exch = String(exchange || '').toUpperCase();
-  if (exch !== 'MCX' && exch !== 'CDS') return false;
+  if (!usesVirtualRoot(exch)) return false;
   const s = String(symbol || '').toUpperCase();
   const base = s.endsWith('_NEXT') ? s.slice(0, -5) : s;
   return /^[A-Z]+$/.test(base);

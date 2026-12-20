@@ -104,7 +104,8 @@ async def test_preflight_account_unknown():
     conns = MagicMock()
     conns.conn = {}  # empty — no accounts loaded
 
-    with patch("backend.brokers.connections.Connections", return_value=conns):
+    with patch("backend.brokers.connections.Connections", return_value=conns), \
+         patch("backend.brokers.adapters.kite.get_lot_size", return_value=50):
         result = await run_preflight("ZG9999", {
             "exchange":      "NFO",
             "tradingsymbol": "NIFTY25APRFUT",
@@ -187,3 +188,15 @@ async def test_preflight_margin_shortfall():
     assert result["diagnostics"]["basket_margin_used"] == pytest.approx(200000.0)
     assert result["diagnostics"]["available_margin"]   == pytest.approx(50000.0)
     assert result["diagnostics"]["margin_shortfall"]   == pytest.approx(150000.0)
+
+
+import pytest as _pytest_mb
+
+
+@_pytest_mb.fixture(autouse=True)
+def _margin_gate_enforced(monkeypatch):
+    """These tests assert the HARD margin gate; the default (2026-12-16) is advisory-only,
+    so opt in via preflight.margin_blocks_placement (default behaviour: test_preflight_margin_never_blocks_2026_12_16.py)."""
+    from backend.shared.helpers import settings as _s
+    _orig = _s.get_bool
+    monkeypatch.setattr(_s, "get_bool", lambda k, d=False: True if k == "preflight.margin_blocks_placement" else _orig(k, d))

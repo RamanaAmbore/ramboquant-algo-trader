@@ -1,4 +1,5 @@
 <script>
+  import TrendIcon from '$lib/icons/TrendIcon.svelte';
   /**
    * PageHeaderActions — three vibrant action icons for every algo page header.
    *
@@ -289,10 +290,7 @@
             title="Charts{symbol ? ` — ${formatSymbol(symbol)}` : ''}"
             aria-label="Open Charts">
       <!-- Polyline chart glyph -->
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M2 13h12M3 11l3-4 3 2 4-6" stroke="currentColor" stroke-width="1.9"
-              stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+      <TrendIcon size={13} />
     </button>
   {/if}
 
@@ -396,7 +394,7 @@
        The per-button accent colour lives on the border + icon stroke
        so the buttons read as a quiet trio rather than three saturated
        pills competing with the page-title chip. */
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--white-03);
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
   .pha-btn:disabled {
@@ -411,7 +409,7 @@
   /* ── Order button — muted amber ──────────────────────────────── */
   .pha-order {
     position: relative; /* hosts the .pha-chase-dot indicator below */
-    border: 1px solid rgba(251, 191, 36, 0.40);
+    border: 1px solid var(--algo-amber-40);
     color: var(--c-action);
   }
   .pha-order:hover:not(:disabled) {
@@ -433,7 +431,7 @@
     height: 7px;
     border-radius: 50%;
     background: var(--c-action);
-    box-shadow: 0 0 0 1.5px #0d1829;
+    box-shadow: 0 0 0 1.5px var(--algo-bg-elev2);
     animation: pha-chase-pulse 2s ease-in-out infinite;
   }
   @keyframes pha-chase-pulse {
@@ -463,7 +461,7 @@
      Chart, orange Activity) stay visually separable. */
   .pha-log {
     border: 1px solid rgba(251, 146, 60, 0.45);
-    color: #fb923c;
+    color: var(--algo-orange);
   }
   .pha-log:hover:not(:disabled) {
     background: rgba(251, 146, 60, 0.14);

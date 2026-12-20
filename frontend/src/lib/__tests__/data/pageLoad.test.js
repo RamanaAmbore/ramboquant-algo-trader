@@ -541,7 +541,7 @@ describe('buildCandidatePositions — expired/unresolvable contracts are tagged,
   });
 
   it('account matcher now normalises BOTH sides (case/whitespace) — the old exact-match comparison silently dropped this row', () => {
-    const p = { source: 'live', account: ' acc1 ', symbol: 'GOLDM24SEP150000FUT', qty: 5, avg_cost: 100 };
+    const p = { source: 'live', account: ' acc1 ', symbol: 'GOLDM24SEPFUT', qty: 5, avg_cost: 100 };
     const result = buildCandidatePositions(baseParams({
       positions: [p],
       selectedAccounts: ['ACC1'], // operator's selection, already uppercase — row's own value isn't

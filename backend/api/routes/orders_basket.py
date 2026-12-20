@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from litestar import Request
 from litestar.exceptions import HTTPException
 
+from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange
 from backend.api.schemas import (
     BasketGroup,
     BasketGroupResult,
@@ -90,7 +91,7 @@ async def basket_margin_handler(
             # contracts everywhere else). For NFO/CDS/BFO translate_qty
             # is a no-op, so contracts pass through as expected; for
             # MCX contracts → lots which is what Kite expects here.
-            _FO = ("NFO", "MCX", "CDS", "BFO", "BCD", "NCO")
+            _FO = FO_EXCHANGES
             orders_payload = []
             _bad_lot_legs: list[str] = []   # M20: collect unresolvable legs
             for leg in grp.legs:
@@ -413,6 +414,27 @@ def _bk_resolve_effective_mode(
     return resolved
 
 
+def _bk_log_request(data, request) -> None:
+    """ONE INFO line per POST /basket (masked accounts, compact legs)."""
+    try:
+        from backend.api.routes.orders_helpers import _request_id_of
+        from backend.shared.helpers.utils import mask_account
+        parts = []
+        for g in data.groups:
+            acct = mask_account(str(g.account or ""))
+            for lg in g.legs:
+                parts.append(
+                    f"{acct}:{lg.exchange}:{lg.tradingsymbol}:"
+                    f"{lg.transaction_type}:q={lg.quantity}:{lg.order_type}:"
+                    f"{lg.product}:p={lg.price}:exp_lot={lg.expect_lot_size}:"
+                    f"disp={lg.display_symbol}")
+        logger.info("[ORDER-REQ] basket req_id=%s mode=%s legs=%d [%s]",
+                    _request_id_of(request), data.mode, len(parts),
+                    " | ".join(parts))
+    except Exception:
+        pass
+
+
 async def basket_order_handler(
     data: BasketOrderRequest,
     request: Request,
@@ -455,6 +477,7 @@ async def basket_order_handler(
     if getattr(request.state, "is_demo", False):
         raise HTTPException(status_code=403,
             detail="Demo: basket orders require sign-in.")
+    _bk_log_request(data, request)
     await _bk_validate_strategy_scope(data, request)
     await _bk_validate_account_scope(data, request)
     # Role gating is now enforced at the route layer by
@@ -541,7 +564,7 @@ async def basket_order_handler(
 
             # F&O: request qty is LOTS. Resolve lot_size + multiply to
             # contracts for internal use. Same convention as /ticket.
-            _FO = ("NFO", "MCX", "CDS", "BFO", "BCD", "NCO")
+            _FO = FO_EXCHANGES
             # Default: pass the leg's claimed intent through unchanged for
             # equity (no size-cap bypass is gated on intent for equity, so
             # there's nothing here to verify or protect). Overwritten below
@@ -556,6 +579,32 @@ async def basket_order_handler(
                     _lot = int(await _ls_lookup(exch, sym) or 0)
                 except Exception:
                     _lot = 0
+                from backend.brokers.adapters.kite import instrument_listing_status as _bk_listing
+                try:
+                    _bk_status = await _bk_listing(exch, sym)
+                except Exception:
+                    _bk_status = "unknown"
+                if _bk_status == "unlisted":
+                    logger.error(
+                        "[FO-LOT-GUARD] basket leg rejected: unknown instrument "
+                        "%s:%s (index loaded)", exch, sym)
+                    leg_results.append(BasketLegResult(
+                        leg_index=i, order_id=None, status="error",
+                        error=f"unknown instrument {exch}:{sym}",
+                    ))
+                    continue
+                _bk_expect = getattr(leg, "expect_lot_size", None)
+                if _bk_expect is not None and _lot > 0 and int(_bk_expect) != _lot:
+                    logger.error(
+                        "[FO-LOT-GUARD] basket leg rejected: expect_lot_size "
+                        "mismatch %s:%s client=%s server=%s",
+                        exch, sym, _bk_expect, _lot)
+                    leg_results.append(BasketLegResult(
+                        leg_index=i, order_id=None, status="error",
+                        error=(f"lot size mismatch for {exch}:{sym}: client expects "
+                               f"{_bk_expect}, server resolved {_lot}"),
+                    ))
+                    continue
                 if _lot <= 0:
                     logger.error(
                         "[FO-LOT-GUARD] basket leg rejected: acct=%s sym=%s "
@@ -586,7 +635,7 @@ async def basket_order_handler(
                 # G2 fat-finger cap — 5-lot cap for F&O (MCX exempt;
                 # its own 20-lot cap fires just below).
                 _lots = input_qty
-                _is_mcx = exch in ("MCX", "NCO")
+                _is_mcx = is_commodity_exchange(exch)
                 # 2026-09-27 audit fix: previously trusted the client's
                 # `leg.intent == "close"` claim directly for the 5-lot and
                 # MCX 20-lot cap bypasses below — the exact bypass already
@@ -684,7 +733,7 @@ async def basket_order_handler(
                 #    this LIVE branch. `qty` is contracts = input_qty × _lot.
                 #    Close legs bypass this cap (same exemption as the G2 guard
                 #    above and the adapter ceiling in kite.py).
-                if exch in ("MCX", "NCO") and not _leg_close:
+                if is_commodity_exchange(exch) and not _leg_close:
                     _bk_lots_for_cap = int(qty // _lot) if _lot > 0 else 0
                     if _bk_lots_for_cap > MCX_MAX_LOTS:
                         logger.error(
@@ -1040,7 +1089,7 @@ async def basket_order_handler(
             # v2 API: input is LOTS for F&O; multiply → contracts, then
             # translate_qty converts to Kite's basket_order_margins
             # convention (lots for MCX, contracts everywhere else).
-            _FO = ("NFO", "MCX", "CDS", "BFO", "BCD", "NCO")
+            _FO = FO_EXCHANGES
             _disp_payload = []
             for leg in grp.legs:
                 _d_exch = (leg.exchange or "NFO").upper()

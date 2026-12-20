@@ -36,6 +36,14 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
+
+/** Pin the market (open) and live ticks so no page depends on the wall clock. */
+async function pinEnv(page) {
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
+}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPLAY_SCRUBBER_SRC = readFileSync(
@@ -50,6 +58,7 @@ test.describe('fmtTsIST — live IST rendering (browser forced to a non-IST time
 
   test('admin/statements "Sent at" column renders IST, not the browser-local timezone', async ({ page }) => {
     await loginAsAdmin(page);
+    await pinEnv(page);
     await page.route('**/api/admin/statements**', (route) => {
       route.fulfill({
         status: 200, contentType: 'application/json',
@@ -78,6 +87,17 @@ test.describe('fmtTsIST — live IST rendering (browser forced to a non-IST time
 
   test('admin/mcp thread rail meta renders IST, not the browser-local timezone', async ({ page }) => {
     await loginAsAdmin(page);
+    await pinEnv(page);
+    // Grant the research capabilities the MCP page gates on, so the thread
+    // rail always renders for the test operator.
+    await page.route('**/api/auth/whoami', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        username: 'rambo', role: 'admin', display_name: 'Test Operator',
+        caps: ['view_research', 'use_research_chat', 'manage_grammar_tokens'],
+      }),
+    }));
     await page.route('**/api/research/threads**', (route) => {
       route.fulfill({
         status: 200, contentType: 'application/json',
@@ -92,16 +112,7 @@ test.describe('fmtTsIST — live IST rendering (browser forced to a non-IST time
     });
 
     await page.goto('/admin/mcp', { waitUntil: 'domcontentloaded' });
-    // The `view_research` capability isn't always granted to the default
-    // test account on every environment (seen on dev: role 'admin' but
-    // cap list missing 'view_research') — skip rather than fail on an
-    // unrelated RBAC gap, same convention as the "skip if book empty"
-    // tests elsewhere in this suite.
-    const denied = page.getByText('Access denied', { exact: false });
-    const deniedShown = await denied.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true).catch(() => false);
-    if (deniedShown) {
-      test.skip(true, 'test account lacks view_research capability on this environment');
-    }
+    await expect(page.getByText('Access denied', { exact: false })).toHaveCount(0);
     const meta = page.locator('.rail-meta').first();
     await expect(meta).toBeVisible({ timeout: 15_000 });
     // "<date> <time> · N msg" — space-joined, no comma, 24-hour IST.
@@ -112,6 +123,10 @@ test.describe('fmtTsIST — live IST rendering (browser forced to a non-IST time
 
   test('admin/execution (sim tab) RecordingsPanel renders a recording timestamp in IST', async ({ page }) => {
     await loginAsAdmin(page);
+    await pinEnv(page);
+    await page.route('**/api/simulator/status**', (route) => {
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+    });
     await page.route('**/api/simulator/recordings**', (route) => {
       route.fulfill({
         status: 200, contentType: 'application/json',
@@ -128,11 +143,7 @@ test.describe('fmtTsIST — live IST rendering (browser forced to a non-IST time
 
     await page.goto('/admin/execution?tab=sim', { waitUntil: 'domcontentloaded' });
     const meta = page.locator('.rec-row-meta').first();
-    try {
-      await meta.waitFor({ state: 'visible', timeout: 20_000 });
-    } catch (_) {
-      test.skip(true, 'SimulatorPanel/RecordingsPanel did not mount within timeout — bundle may not have loaded');
-    }
+    await expect(meta).toBeVisible({ timeout: 30_000 });
     await expect(meta).toHaveText(/22\/07\/26/);
     await expect(meta).toHaveText(/12:30\s*am/i);
     await expect(meta).not.toHaveText(/21\/07\/26/);

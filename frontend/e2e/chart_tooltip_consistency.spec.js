@@ -27,7 +27,9 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+// Relative URLs: run against the configured baseURL (local vite server) so the
+// working-tree code is what is checked; all data comes from route mocks below.
+const BASE = '';
 const CHARTS_URL      = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
 const DERIVATIVES_URL = `${BASE}/admin/derivatives`;
 
@@ -110,108 +112,119 @@ test('Dim 4: app.css defines the .chart-tooltip canonical class', () => {
   expect(src).toContain('var(--c-short)');                 // down color
 });
 
+// ── Deterministic mocks ──────────────────────────────────────────────────────
+// Real chart/payoff data depends on market state and live positions; the
+// tooltip only appears when a chart actually has data, so mock the API shapes.
+
+function fakeBars() {
+  const bars = [];
+  const today = new Date();
+  for (let i = 30; i >= 1; i--) {
+    const d = new Date(today.getTime() - i * 86400000);
+    bars.push({
+      ts: d.toISOString().slice(0, 10),
+      open: 100 + i * 0.5, high: 102 + i * 0.5, low: 99 + i * 0.5, close: 101 + i * 0.5,
+      volume: 100_000 + i * 1000,
+    });
+  }
+  return bars;
+}
+
+async function blockLiveTicks(page) {
+  await page.route('**/api/quotes/stream', (route) => route.abort());
+  await page.routeWebSocket('**/ws/performance', (ws) => ws.close());
+  await page.routeWebSocket('**/ws/algo', (ws) => ws.close());
+}
+
+async function mockChartApis(page) {
+  await blockLiveTicks(page);
+  await page.route('**/api/options/historical**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ symbol: 'NIFTY 50', instrument_token: 1234, interval: 'day', bars: fakeBars(), partial: false }),
+  }));
+}
+
+async function mockPayoffApis(page) {
+  await blockLiveTicks(page);
+  const SYM = 'NIFTY26DEC20000CE';
+  const spot = 20000;
+  const row = {
+    tradingsymbol: SYM, symbol: SYM, account: 'ZG0790', quantity: 1, average_price: 100, last_price: 110,
+    pnl: 10, realised: 0, unrealised: 0, overnight_quantity: 1, day_buy_quantity: 0, day_sell_quantity: 0,
+    day_buy_value: 0, day_sell_value: 0,
+  };
+  const empty = { rows: [], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null };
+  await page.route('**/api/positions**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ ...empty, rows: [row] }),
+  }));
+  await page.route('**/api/holdings**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(empty) }));
+  await page.route('**/api/watchlist**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) }));
+  const items = [{ s: SYM, e: 'NFO', t: 'CE', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: spot }];
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: '2026-12-15', count: items.length, items }),
+  }));
+  const pts = [0.8, 0.9, 1.0, 1.1, 1.2].map((m, i) => ({ spot: spot * m, today_value: -500 + i * 400, expiry_value: -1000 + i * 600 }));
+  await page.route('**/api/options/strategy-analytics**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      underlying: 'NIFTY', spot, spot_prev_close: spot,
+      spot_anchor_contract: 'NIFTY_TEST_SPOT_ANCHOR', spot_source: 'futures',
+      legs: [{ symbol: SYM, qty: 1, strike: spot, opt_type: 'CE', greeks: { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 } }],
+      payoff: pts, risk: { breakevens: [spot] }, breakevens: [spot],
+      pnl_at_spot: 0, exp_pnl_at_spot: -400, dte: 16, iv: 0.3,
+      aggregate_greeks: { delta: 1.0, gamma: 0.02, theta: -0.6, vega: 0.4, rho: 0.02 },
+    }),
+  }));
+}
+
 // ── Runtime style checks (Dim 1 + Dim 5) ─────────────────────────────────────
 
 test.describe('runtime tooltip computed styles', () => {
-  /** @type {Record<string, string>} */
-  let _session = {};
-
-  test.beforeAll(async ({ browser }) => {
-    const ctx  = await browser.newContext();
-    const page = await ctx.newPage();
-    _session   = await loginAsAdmin(page);
-    await ctx.close();
+  test.beforeEach(async ({ page }) => {
+    await loginAsAdmin(page);
   });
 
-  async function injectSession(page) {
-    await page.addInitScript((data) => {
-      for (const [k, v] of Object.entries(data)) {
-        sessionStorage.setItem(k, v);
-      }
-    }, _session);
-    if (_session.ramboq_token) {
-      await page.context().setExtraHTTPHeaders({
-        Authorization: `Bearer ${_session.ramboq_token}`,
-      });
+  /** Hover the centre of an SVG and return the visible .chart-tooltip's computed styles. */
+  async function hoverTooltipStyles(page, svgSel) {
+    const svg = page.locator(svgSel).first();
+    await svg.waitFor({ state: 'visible', timeout: 20000 });
+    const box = await svg.boundingBox();
+    expect(box, `${svgSel} must have a bounding box`).not.toBeNull();
+    const tooltip = page.locator('.chart-tooltip').first();
+    // Sweep a few points: the tooltip needs the pointer over a data region.
+    for (const fx of [0.5, 0.45, 0.55, 0.4, 0.6]) {
+      await page.mouse.move(box.x + box.width * fx, box.y + box.height / 2);
+      await page.waitForTimeout(200);
+      if (await tooltip.isVisible().catch(() => false)) break;
     }
+    await expect(tooltip, `.chart-tooltip must appear when hovering ${svgSel}`).toBeVisible({ timeout: 5000 });
+    return await tooltip.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return {
+        backgroundColor: s.backgroundColor,
+        borderColor:     s.borderColor,
+        borderRadius:    s.borderRadius,
+        fontFamily:      s.fontFamily,
+      };
+    });
   }
 
-  /**
-   * Trigger the hover tooltip on /charts by moving the pointer over the
-   * OHLCV SVG area. Returns computed styles of the first .chart-tooltip.
-   */
   async function getChartTooltipStyles(page) {
-    await injectSession(page);
-    await page.goto(CHARTS_URL, { waitUntil: 'networkidle' });
-
-    // Wait for chart to have data — the SVG should appear
-    const svg = page.locator('.cw-svg').first();
-    await svg.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-
-    // Move pointer over the center of the SVG to trigger hover
-    const box = await svg.boundingBox();
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.waitForTimeout(300);
-    }
-
-    const tooltip = page.locator('.chart-tooltip').first();
-    const visible = await tooltip.isVisible().catch(() => false);
-    if (!visible) {
-      // No data yet — return null to skip assertion (closed-hours / no ticks)
-      return null;
-    }
-    return await tooltip.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return {
-        backgroundColor: s.backgroundColor,
-        borderColor:     s.borderColor,
-        borderRadius:    s.borderRadius,
-        fontFamily:      s.fontFamily,
-      };
-    });
+    await mockChartApis(page);
+    await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
+    return hoverTooltipStyles(page, '.cw-svg');
   }
 
-  /**
-   * Trigger the hover tooltip on /admin/derivatives by moving the pointer
-   * over the payoff SVG area. Returns computed styles of .chart-tooltip.
-   */
   async function getPayoffTooltipStyles(page) {
-    await injectSession(page);
-    await page.goto(DERIVATIVES_URL, { waitUntil: 'networkidle' });
-
-    // Wait for payoff chart to be ready
-    const svg = page.locator('.payoff-svg').first();
-    await svg.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-
-    const box = await svg.boundingBox();
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.waitForTimeout(300);
-    }
-
-    const tooltip = page.locator('.chart-tooltip').first();
-    const visible = await tooltip.isVisible().catch(() => false);
-    if (!visible) {
-      return null;
-    }
-    return await tooltip.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return {
-        backgroundColor: s.backgroundColor,
-        borderColor:     s.borderColor,
-        borderRadius:    s.borderRadius,
-        fontFamily:      s.fontFamily,
-      };
-    });
+    await mockPayoffApis(page);
+    await page.goto(`${DERIVATIVES_URL}?u=NIFTY`, { waitUntil: 'domcontentloaded' });
+    return hoverTooltipStyles(page, '.payoff-svg');
   }
 
   test('Dim 1+5: chart tooltip computed styles match canonical', async ({ page }) => {
     const styles = await getChartTooltipStyles(page);
-    if (!styles) {
-      test.skip(true, 'Chart has no data — tooltip not triggerable (closed hours / no ticks)');
-      return;
-    }
     // Background: rgba(15, 25, 45, 0.95)
     expect(styles.backgroundColor).toMatch(/rgba?\(15,\s*25,\s*45/);
     // Border-radius: 4px
@@ -222,10 +235,6 @@ test.describe('runtime tooltip computed styles', () => {
 
   test('Dim 1+5: payoff tooltip computed styles match canonical', async ({ page }) => {
     const styles = await getPayoffTooltipStyles(page);
-    if (!styles) {
-      test.skip(true, 'Payoff chart has no data — tooltip not triggerable');
-      return;
-    }
     expect(styles.backgroundColor).toMatch(/rgba?\(15,\s*25,\s*45/);
     expect(styles.borderRadius).toBe('4px');
     expect(styles.fontFamily.toLowerCase()).toMatch(/mono|consolas|menlo|sfmono/);
@@ -236,6 +245,8 @@ test.describe('runtime tooltip computed styles', () => {
     const ctx2 = await browser.newContext();
     const p1   = await ctx1.newPage();
     const p2   = await ctx2.newPage();
+    await loginAsAdmin(p1);
+    await loginAsAdmin(p2);
 
     const [chartStyles, payoffStyles] = await Promise.all([
       getChartTooltipStyles(p1),
@@ -244,21 +255,17 @@ test.describe('runtime tooltip computed styles', () => {
     await ctx1.close();
     await ctx2.close();
 
-    if (!chartStyles || !payoffStyles) {
-      test.skip(true, 'One or both tooltips not triggerable (closed hours / no data)');
-      return;
-    }
     expect(chartStyles.backgroundColor).toBe(payoffStyles.backgroundColor);
     expect(chartStyles.borderRadius).toBe(payoffStyles.borderRadius);
     expect(chartStyles.fontFamily).toBe(payoffStyles.fontFamily);
   });
 
   test('Dim 2: tooltip appearance does not cause a long task > 100ms', async ({ page }) => {
-    await injectSession(page);
-    await page.goto(CHARTS_URL, { waitUntil: 'networkidle' });
+    await mockChartApis(page);
+    await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
 
     const svg = page.locator('.cw-svg').first();
-    await svg.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+    await svg.waitFor({ state: 'visible', timeout: 20000 });
 
     // Observe long tasks during hover
     await page.evaluate(() => {
@@ -276,13 +283,13 @@ test.describe('runtime tooltip computed styles', () => {
     });
 
     const box = await svg.boundingBox();
-    if (box) {
-      // Sweep across the chart to trigger multiple hover events
-      for (let i = 0; i < 5; i++) {
-        await page.mouse.move(box.x + (box.width / 6) * (i + 1), box.y + box.height / 2);
-        await page.waitForTimeout(60);
-      }
+    expect(box).not.toBeNull();
+    // Sweep across the chart to trigger multiple hover events
+    for (let i = 0; i < 5; i++) {
+      await page.mouse.move(box.x + (box.width / 6) * (i + 1), box.y + box.height / 2);
+      await page.waitForTimeout(60);
     }
+    await expect(page.locator('.chart-tooltip').first()).toBeVisible({ timeout: 5000 });
 
     const maxDuration = await page.evaluate(() => {
       // @ts-ignore
@@ -295,30 +302,26 @@ test.describe('runtime tooltip computed styles', () => {
 
   test('Dim 5 mobile: payoff tooltip visible and fits in viewport on mobile', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await injectSession(page);
-    await page.goto(DERIVATIVES_URL, { waitUntil: 'networkidle' });
+    await mockPayoffApis(page);
+    await page.goto(`${DERIVATIVES_URL}?u=NIFTY`, { waitUntil: 'domcontentloaded' });
 
     const svg = page.locator('.payoff-svg').first();
-    await svg.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+    await svg.waitFor({ state: 'visible', timeout: 20000 });
+    await svg.scrollIntoViewIfNeeded();
 
     const box = await svg.boundingBox();
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.waitForTimeout(400);
-    }
-
+    expect(box).not.toBeNull();
     const tooltip = page.locator('.chart-tooltip').first();
-    const visible = await tooltip.isVisible().catch(() => false);
-    if (!visible) {
-      test.skip(true, 'Payoff chart not interactive on mobile (no data)');
-      return;
+    for (const fx of [0.5, 0.45, 0.55, 0.4, 0.6]) {
+      await page.mouse.move(box.x + box.width * fx, box.y + box.height / 2);
+      await page.waitForTimeout(250);
+      if (await tooltip.isVisible().catch(() => false)) break;
     }
+    await expect(tooltip).toBeVisible({ timeout: 5000 });
     const tooltipBox = await tooltip.boundingBox();
     expect(tooltipBox).not.toBeNull();
-    if (tooltipBox) {
-      // Tooltip must be within viewport width
-      expect(tooltipBox.x).toBeGreaterThanOrEqual(0);
-      expect(tooltipBox.x + tooltipBox.width).toBeLessThanOrEqual(400);
-    }
+    // Tooltip must be within viewport width
+    expect(tooltipBox.x).toBeGreaterThanOrEqual(0);
+    expect(tooltipBox.x + tooltipBox.width).toBeLessThanOrEqual(400);
   });
 });

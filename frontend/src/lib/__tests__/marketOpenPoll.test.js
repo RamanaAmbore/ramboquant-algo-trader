@@ -10,7 +10,7 @@
  * factory is wired as the `marketOpenStore` singleton in `stores.js`;
  * tested here directly (not via stores.js) because stores.js transitively
  * imports a runes (`.svelte.js`) module this project's plain-Node Vitest
- * config has no Svelte-compiler plugin to evaluate — see CLAUDE.md's
+ * config has no Svelte-compiler plugin to evaluate — see docs/reference/frontend-ui.md's
  * "Vitest trap" convention documented across this test suite
  * (marketDataStoresMeta.test.js, bookPollerClosedWindow.test.js, etc).
  *

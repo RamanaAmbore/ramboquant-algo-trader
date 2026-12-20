@@ -1,10 +1,17 @@
 <script>
+  import SeoHead from '$lib/SeoHead.svelte';
   import { onMount, onDestroy } from 'svelte';
   import { fetchMarket, fetchNews, fetchOutlook } from '$lib/api';
+  import { resolveOutlookState } from '$lib/data/marketOutlookState';
+  import { resolveMarketUpdateState } from '$lib/data/marketUpdateState';
   import { dataCache, visibleInterval } from '$lib/stores';
 
   let content     = $state('');
   let lastRefresh = $state('');
+  // Full API payload (status/age_days/generated_by) → resolveMarketUpdateState()
+  let marketData  = $state(null);
+  const updateState = $derived(resolveMarketUpdateState(marketData));
+  const asOfText    = $derived(marketData?.refreshed_at || marketData?.cycle_date || '');
   let loading     = $state(false);
   let error       = $state('');
   /** @type {(() => void) | undefined} */
@@ -27,6 +34,9 @@
   let outlookRefresh     = $state('');
   let outlookLoading     = $state(false);
   let outlookError       = $state('');
+  // Full API payload (status/unavailable_days) → resolveOutlookState()
+  let outlookData        = $state(null);
+  const outlookState     = $derived(resolveOutlookState(outlookData));
   /** @type {(() => void) | undefined} */
   let outlookTimer;
 
@@ -104,6 +114,7 @@
       const data  = await fetchMarket();
       content     = data?.content ?? '';
       lastRefresh = data?.refreshed_at ?? '';
+      marketData  = data ?? null;
       if (data) dataCache.market = data;
     } catch (e) {
       error = e.message || 'Failed to load market update';
@@ -116,6 +127,7 @@
       const data      = await fetchOutlook();
       outlookContent  = data?.content ?? '';
       outlookRefresh  = data?.refreshed_at ?? '';
+      outlookData     = data ?? null;
       if (data) dataCache.marketOutlook = data;
     } catch (e) {
       outlookError = e.message || 'Failed to load market outlook';
@@ -127,10 +139,12 @@
     if (dataCache.market) {
       content     = dataCache.market.content ?? '';
       lastRefresh = dataCache.market.refreshed_at ?? '';
+      marketData  = dataCache.market;
     }
     if (dataCache.marketOutlook) {
       outlookContent = dataCache.marketOutlook.content ?? '';
       outlookRefresh = dataCache.marketOutlook.refreshed_at ?? '';
+      outlookData    = dataCache.marketOutlook;
     }
     await load();
     // Market summary refreshes every 30 min — content updates once daily.
@@ -155,29 +169,10 @@
     outlookTimer?.();
   });
 </script>
-<svelte:head>
-  <title>Daily Market Report | RamboQuant Analytics</title>
-  <meta name="description" content="AI-generated daily reports on Indian equity markets, options activity, and macroeconomic events." />
 
-  <!-- Open Graph -->
-  <meta property="og:title" content="Daily Market Report | RamboQuant Analytics" />
-  <meta property="og:description" content="AI-generated daily reports on Indian equity markets, options activity, and macroeconomic events." />
-  <meta property="og:url" content="https://ramboq.com/market" />
-  <meta property="og:type" content="website" />
-  <meta property="og:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta property="og:image:width" content="600" />
-  <meta property="og:image:height" content="600" />
-  <meta property="og:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-  <meta property="og:site_name" content="RamboQuant Analytics" />
-
-  <!-- Twitter -->
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="Daily Market Report | RamboQuant Analytics" />
-  <meta name="twitter:description" content="AI-generated daily reports on Indian equity markets, options activity, and macroeconomic events." />
-  <meta name="twitter:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta name="twitter:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-</svelte:head>
-
+<SeoHead title="Daily Market Report | RamboQuant Analytics"
+  description="AI-generated daily reports on Indian equity markets, options activity, and macroeconomic events."
+  path="/market" />
 <!-- Tabs sit OUTSIDE the white card on the page background, mirroring
      the /performance page treatment. Champagne BOTTOM border on the
      active tab; the panel below carries only the content. -->
@@ -238,7 +233,9 @@
        consistent stamp shape across the whole public site. nowrap so
        the dual-timezone string stays on a single line; the page card
        has horizontal padding to absorb the overflow. -->
-  {#if tab === 'summary' && lastRefresh}
+  {#if tab === 'summary' && updateState.kind === 'stale' && asOfText}
+    <div class="text-[0.7rem] text-muted perf-ts market-refresh-line" data-testid="market-asof">As of {asOfText}</div>
+  {:else if tab === 'summary' && lastRefresh}
     <div class="text-[0.7rem] text-muted perf-ts market-refresh-line">Refreshed at {lastRefresh}</div>
   {:else if tab === 'news' && newsRefresh}
     <div class="text-[0.7rem] text-muted perf-ts market-refresh-line">Refreshed at {newsRefresh}</div>
@@ -250,6 +247,14 @@
     <div role="tabpanel" id="summary-panel" aria-labelledby="summary-tab">
     {#if error}
       <div class="pub-banner-error p-3 rounded text-sm mb-4" role="alert" aria-live="assertive">{error}</div>
+    {/if}
+    {#if updateState.banner && content}
+      <div class="market-notice" role="status" data-testid="market-stale-banner">
+        {updateState.banner.title}
+      </div>
+    {/if}
+    {#if updateState.badge && content}
+      <div class="market-badge" data-testid="market-digest-badge">{updateState.badge}</div>
     {/if}
     {#if !content && loading}
       <div class="text-center text-muted text-sm animate-pulse py-8">
@@ -310,6 +315,17 @@
       <div class="text-center text-muted text-sm animate-pulse py-8">
         Loading market outlook…
       </div>
+    {:else if outlookState.kind === 'unavailable'}
+      <div class="market-empty" data-testid="outlook-unavailable">
+        <div class="market-empty-icon">⚠</div>
+        <p class="market-empty-title">{outlookState.title}</p>
+        <p class="market-empty-sub">{outlookState.sub}</p>
+      </div>
+      {#if outlookState.hasContent}
+        <div class="market-report w-full">
+          {@html renderMarkdown(outlookContent)}
+        </div>
+      {/if}
     {:else if outlookContent && outlookContent.startsWith('Market outlook has not been generated yet')}
       <!-- API returned the DB-only "not yet generated" placeholder — the
            daily content-refresh cycle hasn't produced today's row yet
@@ -337,7 +353,7 @@
   :global(.market-report .md-h3) {
     font-size: 1.05rem;
     font-weight: 700;
-    color: #1a2744;
+    color: var(--cream-ink);
     margin: 1.25rem 0 0.5rem;
     border-left: 3px solid #d4920c;
     border-bottom: none;
@@ -346,16 +362,16 @@
   :global(.market-report .md-h4) {
     font-size: 0.9rem;
     font-weight: 600;
-    color: #1a2744;
+    color: var(--cream-ink);
     margin: 1rem 0 0.35rem;
   }
-  :global(.market-report .md-p)  { font-size: 0.875rem; color: #1e3050; line-height: 1.65; margin: 0.25rem 0; }
+  :global(.market-report .md-p)  { font-size: 0.875rem; color: var(--cream-field-ink); line-height: 1.65; margin: 0.25rem 0; }
   :global(.market-report .md-ul) { margin: 0.25rem 0 0.5rem 1.25rem; list-style: disc; }
-  :global(.market-report .md-li) { font-size: 0.875rem; color: #1e3050; line-height: 1.6; margin: 0.15rem 0; }
-  :global(.market-report .md-hr) { border: none; border-top: 1px solid #ddd8ce; margin: 0.75rem 0; }
+  :global(.market-report .md-li) { font-size: 0.875rem; color: var(--cream-field-ink); line-height: 1.6; margin: 0.15rem 0; }
+  :global(.market-report .md-hr) { border: none; border-top: 1px solid var(--cream-line); margin: 0.75rem 0; }
   :global(.market-report .md-gap){ height: 0.4rem; }
-  :global(.market-report strong) { font-weight: 700; color: #1a2744; }
-  :global(.market-report em)     { font-style: italic; color: #1e3050; }
+  :global(.market-report strong) { font-weight: 700; color: var(--cream-ink); }
+  :global(.market-report em)     { font-style: italic; color: var(--cream-field-ink); }
 
   /* Tab row — sits OUTSIDE the white panel. Active tab carries a
      champagne BOTTOM border; the row itself has no border so the
@@ -374,7 +390,7 @@
     gap: 0.25rem;
   }
   .market-tab {
-    font-size: 0.85rem;
+    font-size: var(--fs-xl);
     font-weight: 500;
     color: #6b7894;
     background: transparent;
@@ -385,7 +401,7 @@
     transition: color 0.12s, border-color 0.12s, background-color 0.12s;
   }
   .market-tab:hover {
-    color: #1a2744;
+    color: var(--cream-ink);
     border-bottom-color: rgba(212,146,12,0.5);
     background: rgba(212,146,12,0.07);
   }
@@ -395,7 +411,7 @@
      underline + 10% champagne background. Operator: "have nav funds
      background decoration to other tabs in public pages." */
   .market-tab-active {
-    color: #1a2744;
+    color: var(--cream-ink);
     font-weight: 700;
     border-bottom-color: #d4920c;
     background: rgba(212,146,12,0.13);
@@ -435,9 +451,9 @@
     /* Very tight gap — timestamp sits flush next to the headline. */
     gap: 0.15rem;
     padding: 0.45rem 0;
-    border-bottom: 1px solid #e7e0cf;
-    font-size: 0.85rem;
-    color: #1e3050;
+    border-bottom: 1px solid var(--cream-divider);
+    font-size: var(--fs-xl);
+    color: var(--cream-field-ink);
     line-height: 1.5;
   }
   .news-row:last-child { border-bottom: 0; }
@@ -449,7 +465,7 @@
        so a 5-char "HH:MM" doesn't reserve 3rem of empty space. */
   }
   .news-title {
-    color: #1a2744;
+    color: var(--cream-ink);
     text-decoration: none;
     font-weight: 500;
   }
@@ -477,6 +493,31 @@
     .news-src { display: none; }
   }
 
+  /* Stale / digest notices — non-alarming, wrap on narrow viewports. */
+  .market-notice {
+    background: #fbf3dc;
+    border: 1px solid #ead7a6;
+    color: #6b4a06;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.35rem;
+    margin-bottom: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .market-badge {
+    display: inline-block;
+    max-width: 100%;
+    font-size: 0.7rem;
+    color: #4a5f7a;
+    background: #f4ead4;
+    border: 1px solid #ead7a6;
+    padding: 2px 8px;
+    border-radius: 2px;
+    margin-bottom: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
   /* ── Empty / waiting state — shown when the API returns the standby
        fallback string (Gemini failed / rate-limited / cap-disabled). */
   .market-empty {
@@ -485,7 +526,7 @@
     align-items: center;
     text-align: center;
     padding: 2.5rem 1rem;
-    color: #1a1e35;
+    color: var(--cream-text);
   }
   .market-empty-icon {
     font-size: 2rem;
@@ -495,7 +536,7 @@
   .market-empty-title {
     font-size: 1rem;
     font-weight: 700;
-    color: #0c1830;
+    color: var(--navy-ink);
     margin-bottom: 0.35rem;
   }
   .market-empty-sub {
@@ -506,12 +547,12 @@
     margin-bottom: 1rem;
   }
   .market-empty-retry {
-    background: #0c1830;
+    background: var(--navy-ink);
     color: #f0d070;
-    border: 1px solid #c8a84b;
+    border: 1px solid var(--cream-gold);
     padding: 0.42rem 1.1rem;
     border-radius: 0.35rem;
-    font-size: 0.72rem;
+    font-size: var(--fs-lg);
     font-weight: 700;
     letter-spacing: 0.04em;
     cursor: pointer;

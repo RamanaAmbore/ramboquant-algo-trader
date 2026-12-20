@@ -30,6 +30,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 test.setTimeout(120_000);
 const WAIT_TIMEOUT = 30_000;
@@ -85,8 +86,11 @@ for (const viewport of [
     test.use({ viewport });
 
     test('chip, RefreshButton, and the M badge all resolve to the same sky colour as the broker-idle popup', async ({ page }) => {
-      await mockClosedMarketAndIdleTicker(page);
       await loginAsAdmin(page);
+      // Fixture book + live ticks blocked first; the closed-market and
+      // broker-health routes registered after it take precedence.
+      await mockPulseEnv(page, { marketOpen: false });
+      await mockClosedMarketAndIdleTicker(page);
       await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: WAIT_TIMEOUT });
 
       // 1. Connection chip (navbar) — already sky pre-fix; guard it stays so.
@@ -106,8 +110,11 @@ for (const viewport of [
       const refreshBtn = page.locator('.rf-btn').first();
       await refreshBtn.waitFor({ state: 'visible', timeout: WAIT_TIMEOUT });
       await expect(refreshBtn).toHaveClass(/rf-mkt-closed/);
-      const refreshColor = await refreshBtn.evaluate((el) => getComputedStyle(el).color);
-      expect(refreshColor, 'RefreshButton market-closed colour must match the broker-idle sky').toBe(SKY_RGB);
+      // The button eases its colour on the market-state class change, so the
+      // computed value is read until the transition lands on the token.
+      await expect.poll(() => refreshBtn.evaluate((el) => getComputedStyle(el).color),
+        { message: 'RefreshButton market-closed colour must match the broker-idle sky', timeout: 5_000 })
+        .toBe(SKY_RGB);
 
       // 4. AlgoTimestamp "M" badge — was slate, now sky (this fix).
       const mBadge = page.locator('[data-testid="algo-ts-market-badge-any"]').first();
@@ -134,7 +141,7 @@ for (const viewport of [
       expect(dotColor, 'popup filled idle dot must be sky').toBe(SKY_RGB);
 
       await page.locator('.bh-close').first().click();
-      await modal.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+      await expect(modal).toBeHidden({ timeout: 3000 });
     });
   });
 }

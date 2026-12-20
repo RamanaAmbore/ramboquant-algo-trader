@@ -96,7 +96,7 @@
 <style>
   .rs-shell {
     background: rgba(15, 25, 45, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
     padding: 0.4rem 0.6rem;
     margin: 0.3rem 0 0.4rem;
@@ -126,13 +126,13 @@
     border-radius: 999px;
   }
   .rs-mode-live {
-    background: rgba(74,222,128,0.15);
-    border: 1px solid rgba(74,222,128,0.45);
+    background: var(--algo-green-15);
+    border: 1px solid var(--algo-green-45);
     color: var(--c-long);
   }
   .rs-mode-scrub {
-    background: rgba(251,191,36,0.15);
-    border: 1px solid rgba(251,191,36,0.45);
+    background: var(--algo-amber-15);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
   }
   .rs-pos {
@@ -140,7 +140,7 @@
     font-variant-numeric: tabular-nums;
   }
   .rs-ts {
-    color: #f1f7ff;
+    color: var(--algo-blue-tint);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     margin-left: auto;
@@ -175,7 +175,7 @@
     width: 100%;
     height: 1rem;
     margin: 0;
-    accent-color: #fbbf24;
+    accent-color: var(--algo-amber);
   }
   .rs-slider:disabled { opacity: 0.35; cursor: not-allowed; }
 </style>

@@ -157,7 +157,7 @@ test.describe('Sessions list — equity curve detail (Sprint 29)', () => {
     // total_fees 320.5 -> "321").
     await expect(detail).toContainText('₹12,180'); // net P&L
     await expect(detail).toContainText('4 / 1 / 0'); // win / loss / scratch
-    await expect(detail).toContainText('₹-3,200'); // max drawdown magnitude
+    await expect(detail).toContainText('-₹3,200'); // max drawdown magnitude (moneyFmt: minus before the symbol)
     await expect(detail).toContainText('₹321'); // fees
 
     // The chart itself rendered (not the empty state).

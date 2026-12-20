@@ -137,7 +137,7 @@
   /* ── Card variant ─────────────────────────────────────────────── */
   .skel-card {
     background: var(--card-bg-gradient);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--white-08);
     border-radius: 4px;
     padding: 0.55rem 0.7rem;
     display: flex;
@@ -153,7 +153,7 @@
     align-items: center;
     gap: 0.4rem;
     padding: 0.18rem 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--white-04);
   }
   .skel-row:last-child {
     border-bottom: none;

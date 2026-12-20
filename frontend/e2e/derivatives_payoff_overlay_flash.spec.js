@@ -66,12 +66,17 @@ const PAGE_SRC = path.resolve(
 const PAYOFF_SRC = path.resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte');
 
 test.describe('Source guard — spinner removed entirely, no dead references', () => {
-  test('neither source file mentions the spinner markup/CSS/prop/state any more', () => {
+  test('the retired header loading-ring (markup/CSS/state) is gone; `refreshing` only drives the DTE slider spinner', () => {
     const pageSrc   = fs.readFileSync(PAGE_SRC, 'utf8');
     const payoffSrc = fs.readFileSync(PAYOFF_SRC, 'utf8');
 
     expect(pageSrc, '+page.svelte must no longer reference _stratRefreshing').not.toMatch(/_stratRefreshing/);
-    expect(payoffSrc, 'OptionsPayoff.svelte must no longer reference the refreshing prop').not.toMatch(/\brefreshing\b/);
+    // The OLD header "loading ring" + its page-level state are gone. A `refreshing`
+    // prop exists again (2026-12) but ONLY to drive the what-if DTE slider's own
+    // spinner (.payoff-dte-spin, covered by derivatives_payoff_dte_slider.spec.js);
+    // it must never feed the retired ring.
+    expect(payoffSrc).toMatch(/class="payoff-dte-spin"/);
+    expect(payoffSrc, 'refreshing must not drive any payoff-loading-ring markup').not.toMatch(/payoff-loading-ring/);
     for (const src of [pageSrc, payoffSrc]) {
       expect(src).not.toMatch(/payoff-loading-ring/);
     }
@@ -120,6 +125,10 @@ function _armCommonRoutes(page, state) {
     }),
     page.route('**/api/watchlist**', (route) => {
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
+    }),
+    // Pin "no sim running" (a sim on the shared dev backend flips the page to SIM mode).
+    page.route('**/api/simulator/status**', (route) => {
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
     }),
     // Payoff chart's `spot`/`spotPct` props (and therefore `_spotFlash`,
     // OptionsPayoff's own flash trigger) are driven by `payoffSpot` /

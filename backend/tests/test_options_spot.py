@@ -316,9 +316,15 @@ async def test_option_on_its_own_expiry_day_does_not_roll_past_a_still_live_futu
     # The option's OWN instrument row, already past ITS expiry (yesterday)
     # — this is what used to force a premature roll via the now-removed
     # `_check_option_expired` check, even while `cur_inst` (the future)
-    # is still clearly live.
+    # is still clearly live. MUST use `_inst_opt` (t="CE"), not `_inst`
+    # (t="FUT") — the latter wrongly admits this row into
+    # `_mcx_futures_by_root_index`'s FUT-only candidate list, which lets
+    # it masquerade as its own devolvement future and self-select via
+    # `is_mcx_future_still_current`'s closed-overnight-window grace
+    # (00:00-08:00 IST) — a real bug this test would otherwise mask
+    # outside that window and intermittently fail inside it.
     from datetime import timedelta
-    opt_inst = _inst(opt_sym, "CRUDEOIL", (date.today() - timedelta(days=1)).isoformat())
+    opt_inst = _inst_opt(opt_sym, "CRUDEOIL", (date.today() - timedelta(days=1)).isoformat())
     items = [cur_inst, next_inst, opt_inst]
 
     from backend.api.algo.derivatives import lookup_future_for_option
@@ -350,7 +356,12 @@ async def test_future_still_resolves_on_its_own_expiry_day():
     next_inst = _inst(f"CRUDEOIL{next_yy}{next_mon}FUT", "CRUDEOIL", next_x)
     opt_sym = f"CRUDEOIL{cur_yy}{cur_mon}5800CE"
     # Option itself also expiring today — the common real-world case.
-    opt_inst = _inst(opt_sym, "CRUDEOIL", today_ist_iso)
+    # `_inst_opt` (t="CE"), not `_inst` (t="FUT") — see the sibling fix
+    # above in test_option_on_its_own_expiry_day_does_not_roll_past_a_
+    # still_live_future for why the wrong helper is a latent bug (it
+    # happened not to surface a visible failure here only because
+    # cur_inst ties with and sorts before opt_inst on equal expiry).
+    opt_inst = _inst_opt(opt_sym, "CRUDEOIL", today_ist_iso)
     items = [cur_inst, next_inst, opt_inst]
 
     from backend.api.algo.derivatives import lookup_future_for_option

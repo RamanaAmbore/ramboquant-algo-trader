@@ -32,7 +32,8 @@
     batchQuote,
     fetchFirmNavPublic,
   } from '$lib/api';
-  import { positionsStore, holdingsStore, fundsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { positionsStore, holdingsStore, fundsStore, publishPulseQuotes } from '$lib/data/marketDataStores.svelte.js';
+  import { liveSnap, getSnapshot } from '$lib/data/symbolStore.svelte.js';
   import { positionsDerivedStore } from '$lib/data/positionsDerivedStore.svelte.js';
   import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
@@ -41,7 +42,7 @@
   import { todayIST } from '$lib/dateFormat.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
-  import { formatSymbol } from '$lib/data/decomposeSymbol';
+  import { formatSymbol, symbolRoot } from '$lib/data/decomposeSymbol';
   import {
     classifyByIndex,
     FO_QUOTE_KEYS, MIDCAP_QUOTE_KEYS, SMLCAP_QUOTE_KEYS,
@@ -49,7 +50,14 @@
   } from '$lib/data/indexConstituents';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
-  import { baseDayPnlForPosition } from '$lib/data/nav';
+  import { dayChangePct, holdingPrevMv } from '$lib/data/nav';
+  import {
+    summarizePositionsForDashboard,
+    sumFilteredDayPnl,
+    sumFilteredPrevMv,
+    accumulateByAccount,
+    overrideLifetimePnlFromMap,
+  } from '$lib/data/dashboardPositionsSummary.js';
   import { NUMERIC_HDR, agNumFmt, agAggFmt, agPctFmt, agDirCell, mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
 
   // ag-Grid module registration — idempotent across re-mounts.
@@ -113,40 +121,55 @@
   // holdings; the Equity tab uses `_accountFilter(... _eqAccounts)`
   // for its summaries, so picking an account filter desynced the
   // overlay from the TOTAL row. Reactive derivation closes the gap.
-  const _todayPnl = $derived.by(() => {
-    // Explicit tick dependency — _livePosDayPnl is now poll-only (§1: it
-    // just delegates to baseDayPnlForPosition, no live-tick getSnapshot read
-    // at all), so this block reruns whenever positionsDerivedStore.total
-    // changes (which delegates to portfolioStore's _posAgg — itself
-    // poll-driven per §1) rather than on every _positions poll write
-    // alone. Kept as an explicit dependency for the same reason
-    // portfolioStore.svelte.js's own aggregates declare it: this $derived
-    // reads portfolioStore-adjacent state inside a loop below, not via a
-    // single tracked top-level expression, so Svelte's dependency
-    // tracker needs the explicit nudge.
+  // 2026-12 perf consolidation: `_todayPnl`, `_startingNav`,
+  // `_positionsSummary` and `_livePDay` (below) each independently walked
+  // `_positions` calling `baseDayPnlForPosition`/`positionPrevMv` per row —
+  // the same per-row values recomputed up to 4× per tick. Computed ONCE
+  // here via the shared pure helper (dashboardPositionsSummary.js); the
+  // four consumers below filter/aggregate from this array instead of
+  // re-deriving. See that module's header for why this stays a LOCAL
+  // recompute-every-tick pass rather than a swap onto
+  // portfolioStore.svelte.js's aggregates (which freeze on a degraded
+  // fetch — a real behaviour change this consolidation must not introduce).
+  //
+  // Explicit tick dependency — _livePosDayPnl/baseDayPnlForPosition is
+  // poll-only (§1: no live-tick getSnapshot read at all), so this block
+  // reruns whenever positionsDerivedStore.total changes (which delegates
+  // to portfolioStore's _posAgg — itself poll-driven per §1) rather than
+  // on every _positions poll write alone. Kept as an explicit dependency
+  // for the same reason portfolioStore.svelte.js's own aggregates declare
+  // it. Centralising this one dependency here (instead of repeating it in
+  // each of the 4 consumer blocks, as before) is itself part of the
+  // consolidation — every consumer below inherits it transitively.
+  const _positionsSummarized = $derived.by(() => {
     void positionsDerivedStore.total;
-    let dayPnl = 0;
-    let any = false;
-    for (const p of _accountFilter(_positions, _eqAccounts)) {
-      const v = _livePosDayPnl(p);
-      if (Number.isFinite(v)) { dayPnl += v; any = true; }
-    }
+    return summarizePositionsForDashboard(_positions);
+  });
+
+  const _todayPnl = $derived.by(() => {
+    let { dayPnl, any } = sumFilteredDayPnl(_accountFilter(_positionsSummarized, _eqAccounts));
     for (const h of _accountFilter(_holdings, _eqAccounts)) {
       const sym = String(h.tradingsymbol || h.symbol || '').toUpperCase();
-      const v = holdingsDayPnlStore.byKey[sym] ?? (Number(h.day_change_val) || 0);
+      const v = holdingsDayPnlStore.get(sym, Number(h.day_change_val) || 0).day_pnl ?? 0;
       if (Number.isFinite(v)) { dayPnl += v; any = true; }
     }
     return any ? dayPnl : null;
   });
+  // 2026-12 Wave 2 Fix 7: Σ `positionPrevMv(p)`/`holdingPrevMv(h)` (nav.js)
+  // — the SAME prev-market-value formulas portfolioStore.svelte.js's own
+  // `_posTier2`/`_holdTier2` use — instead of `Σ|avg×qty| + Σinv_val`
+  // (a cost-basis denominator, not a prior-market-value one). Every
+  // other Day % in the app divides by prev market value via
+  // `dayChangePct()`; this hero stat was the one exception. Kept the
+  // variable name (`_startingNav`) to minimise diff — it is no longer
+  // "starting NAV"/cost-basis in meaning, it is prev market value.
   const _startingNav = $derived.by(() => {
-    let invVal = 0;
-    for (const p of _accountFilter(_positions, _eqAccounts)) {
-      invVal += Math.abs(Number(p.average_price) * Number(p.quantity)) || 0;
-    }
+    let { prevMv, any } = sumFilteredPrevMv(_accountFilter(_positionsSummarized, _eqAccounts));
     for (const h of _accountFilter(_holdings, _eqAccounts)) {
-      invVal += Number(h.inv_val ?? 0);
+      const v = holdingPrevMv(h);
+      if (v != null) { prevMv += v; any = true; }
     }
-    return invVal > 0 ? invVal : null;
+    return any ? prevMv : null;
   });
   let _niftyDayPct  = $state(/** @type {number|null} */ (null));
   let _firesToday   = $state(0);
@@ -212,8 +235,7 @@
     _holdingsRaw.filter(r => _matchStrategySym(r?.tradingsymbol || r?.symbol))
   );
   // Full funds rows (for the Capital-card Funds table). Sourced from
-  // _fundsRaw (bridged via $effect above). Kept separate from _margins
-  // (gauge input) so the table can show cash + collateral + net etc.
+  // _fundsRaw (bridged via $effect above).
   const _funds = $derived(_fundsRaw);
 
   // Equity card stacks Positions Summary on top and Holdings
@@ -305,11 +327,11 @@
   // its rows are additionally scoped by the strategy filter
   // (_matchStrategySym) and per-card account filters (_eqAccounts) that
   // portfolioStore has no knowledge of — so baseDayPnlForPosition is applied
-  // locally instead, keeping this page's numbers in sync with the store's
-  // (both now read the same poll-only formula with no divergence risk).
-  function _livePosDayPnl(p) {
-    return baseDayPnlForPosition(p);
-  }
+  // locally instead (via _positionsSummarized above), keeping this page's
+  // numbers in sync with the store's (both now read the same poll-only
+  // formula with no divergence risk). Formerly a thin wrapper function
+  // (`_livePosDayPnl`) called from 3 separate loops — removed once every
+  // call site moved onto the single shared `_positionsSummarized` pass.
 
   // Winners / Losers cards each tab through the 5 buckets
   // (underlying / midcap / smallcap / holdings / positions) instead
@@ -461,20 +483,31 @@
   }
 
   const _positionsSummary = $derived.by(() => {
-    // Explicit tick dependency — see _todayPnl above for why this is
-    // required (positions-only loop has no other reactive tie to the
-    // live-tick cadence, unlike _todayPnl which incidentally rides along
-    // on the holdings loop's holdingsDayPnlStore.byKey read).
-    void positionsDerivedStore.total;
+    // Reads _positionsSummarized (above) instead of re-deriving day_pnl per
+    // row — see that block's own comment for the explicit tick dependency
+    // it carries (inherited here transitively).
     const byAcct = _seedSummaryByAcct(_eqAccounts);
     // Equity card uses its own _eqAccounts state — independent of
     // the W/L cards' filters.
-    for (const r of _accountFilter(_positions, _eqAccounts)) {
-      const a = String(r.account || '');
-      if (!a) continue;
-      if (!byAcct[a]) byAcct[a] = { account: a, day_pnl: 0, pnl: 0, inv_val: 0, cur_val: 0 };
-      byAcct[a].day_pnl += _livePosDayPnl(r);
-      byAcct[a].pnl     += Number(r.pnl) || 0;
+    accumulateByAccount(_accountFilter(_positionsSummarized, _eqAccounts), byAcct);
+    // 2026-12-14 consolidation: `pnl` (lifetime) is re-sourced from
+    // `portfolioAggregates.livePositionsPnlByAccount` — the SAME per-account
+    // map NavBreakdown's P-slot "P&L" column and MarketPulse's Positions
+    // Summary `pnl` already read — instead of the raw `Σ r.pnl` just
+    // accumulated above, so this card's figure can never silently drift
+    // from those other two surfaces for the same account. Delegates to the
+    // shared pure helper (dashboardPositionsSummary.js) rather than an
+    // inline loop, matching accumulateByAccount's own placement.
+    //
+    // Strategy-filter guard (same precondition as the holdings `pnl`
+    // override below): `livePositionsPnlByAccount` is a WHOLE-ACCOUNT map,
+    // never narrowed by `$selectedStrategyId` the way `_positionsSummarized`
+    // (and therefore the raw accumulation above) already is. Only override
+    // in the identity case so a strategy-filtered view keeps its own
+    // strategy-scoped figure instead of silently swapping in the account's
+    // full lifetime P&L.
+    if ($selectedStrategyId == null) {
+      overrideLifetimePnlFromMap(byAcct, portfolioAggregates.livePositionsPnlByAccount);
     }
     const rows = Object.values(byAcct);
     return sortAccountsBy(rows.map(r => r.account), _orderMap)
@@ -493,6 +526,29 @@
     }
     for (const row of Object.values(byAcct)) {
       row.day_pnl = holdingsDayPnlStore.byAccount[row.account] ?? 0;
+      // 2026-12 Wave 2 Fix 5: prefer the store's own live-tick lifetime
+      // P&L (portfolioAggregates.liveHoldingsTotalByAccount — the SAME
+      // (liveHold−avg)×qty figure feeding the NavStrip H pill) over the
+      // raw, un-ticked `Σ r.pnl` accumulated above — otherwise this
+      // summary table could show a different number than the pill
+      // between polls.
+      //
+      // Strategy-filter guard (advisor-caught): `liveHoldingsTotalByAccount`
+      // is a WHOLE-ACCOUNT map — it is never narrowed by `$selectedStrategyId`
+      // the way `_holdings` (and therefore this row's own `inv_val`/`cur_val`
+      // above) already is. Applying it while a strategy filter is active
+      // would silently swap in the account's FULL holdings P&L on a row
+      // whose other fields stay strategy-scoped — a real mismatch, not a
+      // cosmetic one (it would also distort pnl_percentage = pnl/inv_val).
+      // Only override in the identity case (no strategy filter narrowing
+      // the set), matching the day_pnl override's own documented identity
+      // precondition ("With `selectedStrategyId == null` the derivations
+      // below are identity"). The pre-existing `day_pnl` override one line
+      // above has this SAME unscoped gap — not fixed here (out of this
+      // fix's scope), flagged for a future pass.
+      if ($selectedStrategyId == null) {
+        row.pnl = portfolioAggregates.liveHoldingsTotalByAccount?.[String(row.account).toUpperCase()] ?? row.pnl;
+      }
     }
     const rows = Object.values(byAcct);
     return sortAccountsBy(rows.map(r => r.account), _orderMap)
@@ -551,35 +607,29 @@
   //
   // Deliberately firm-wide (no _eqAccounts filtering), matching the
   // backend deque's own always-firm-wide scope exactly — same reason
-  // _liveHDay/_livePDay below don't take an account filter. The stat
+  // the h_day/p_day tail values take no an account filter. The stat
   // overlay's _eqAccounts-filtered figure can still disagree with this
   // tail when a per-account filter is active; that pre-existing
   // overlay-vs-curve scope split (see _todayPnl's own comment) is a
   // separate, already-documented limitation, not newly introduced here.
   //
-  // Reuses only EXISTING shared getters/helpers — no new P&L formula:
-  //   h_pnl/p_pnl (lifetime) ← portfolioAggregates (firm-wide SSOT)
-  //   h_day/p_day (today)    ← same per-row helpers _todayPnl uses
-  const _liveHDay = $derived.by(() => {
-    let s = 0;
-    for (const h of _holdings) {
-      const sym = String(h.tradingsymbol || h.symbol || '').toUpperCase();
-      s += Number(holdingsDayPnlStore.byKey[sym] ?? (Number(h.day_change_val) || 0)) || 0;
-    }
-    return s;
-  });
-  const _livePDay = $derived.by(() => {
-    let s = 0;
-    for (const p of _positions) s += Number(_livePosDayPnl(p)) || 0;
-    return s;
-  });
+  // Reuses only EXISTING shared getters — no new P&L formula. EVERY field
+  // reads the firm-wide portfolioStore scope (2026-12-15: h_day/p_day used
+  // to sum the strategy-filtered `_holdings`/`_positions`, so with a
+  // strategy selected the tail mixed a firm-wide lifetime P&L with a
+  // strategy-scoped day P&L):
+  //   h_pnl/p_pnl (lifetime) ← portfolioAggregates
+  //   h_day (today)          ← holdingsDayPnlStore.total
+  //   p_day (today)          ← positionsDerivedStore.total.day_pnl
   const _liveTailPoint = $derived.by(() => {
     const hPnl = portfolioAggregates.liveHoldingsTotal;
     const pPnl = portfolioAggregates.livePositionsPnl;
+    const hDay = holdingsDayPnlStore.total;
+    const pDay = positionsDerivedStore.total.day_pnl;
     // Null means "no successful poll has ever landed" (SSOT convention
     // — see portfolioStore.svelte.js) — skip the tail rather than show
     // a fabricated 0 that would momentarily flatten the curve.
-    if (hPnl == null || pPnl == null) return null;
+    if (hPnl == null || pPnl == null || hDay == null || pDay == null) return null;
     const lastReal = _equityPoints.length ? _equityPoints[_equityPoints.length - 1] : null;
     const nowTs = Date.now();
     // Never append a tail point at or before the last real point's own
@@ -589,9 +639,9 @@
     return {
       ts: new Date(nowTs).toISOString(),
       h_pnl: hPnl, p_pnl: pPnl,
-      h_day: _liveHDay, p_day: _livePDay,
+      h_day: hDay, p_day: pDay,
       cum_pnl: hPnl + pPnl,
-      day_pnl: _liveHDay + _livePDay,
+      day_pnl: hDay + pDay,
     };
   });
   /** Points used for every RENDER-facing computation (domain, polylines,
@@ -601,30 +651,16 @@
     _liveTailPoint ? [..._equityPoints, _liveTailPoint] : _equityPoints
   );
 
-  // ── Row 1: Margin utilisation gauges ──────────────────────────────
-  // Derived from _funds (which itself derives from fundsStore) so the
-  // gauge rows always stay in sync with the Capital-card Funds table
-  // without an extra fetch.
-  /**
-   * @type {{ account: string, used: number, avail: number, util_pct: number }[]}
-   */
-  const _margins = $derived(_funds.map(r => {
-    const used  = Number(r.used_margin) || 0;
-    const avail = Number(r.avail_margin ?? r.available_margin) || 0;
-    const total = used + avail;
-    return {
-      account: String(r.account),
-      used,
-      avail,
-      util_pct: total > 0 ? used / total : 0,
-    };
-  }));
-
   // ── Derived hero values ────────────────────────────────────────────
+  // 2026-12 Wave 2 Fix 7: `dayChangePct()` — the one SSOT Day % helper
+  // every other Day % in the app already uses — against `_startingNav`'s
+  // now-prev-market-value meaning (see that derived's own comment).
+  // Explicit `_todayPnl != null` guard: `dayChangePct()` only guards its
+  // DENOMINATOR against a non-positive value, not a null numerator
+  // (`Number(null)` is `0`, a finite number) — without this guard a
+  // genuinely-unknown `_todayPnl` would render "0%" instead of "—".
   const _todayPct = $derived(
-    (_todayPnl != null && _startingNav != null && _startingNav !== 0)
-      ? (_todayPnl / _startingNav) * 100
-      : null
+    _todayPnl != null ? dayChangePct(_todayPnl, _startingNav) : null
   );
 
   const _vsNifty = $derived(
@@ -681,8 +717,7 @@
   // CRUDEOIL25APRFUT, RELIANCE26APR1360CE, etc.
   function _parseUnderlyingPrefix(sym) {
     if (!sym) return '';
-    const m = String(sym).match(/^([A-Z]+)/);
-    return m ? m[1] : String(sym);
+    return symbolRoot(sym) || String(sym);
   }
 
   // Market-wide quotes for Top Winners/Losers — Underlying / Midcap /
@@ -694,29 +729,19 @@
   // /quote/batch response shape: {refreshed_at, items: [BatchQuoteRow]}.
   // We index by "${exchange}:${tradingsymbol}" so universe queries can
   // pluck back out by key. Polled every 60 s during active viewing.
-  /** @type {Record<string, {ltp:number, close:number, change_pct:number, ohlc?:{close?:number}, previous_close?:number}>} */
-  let _marketQuotes = $state({});
-
-  // Build a market-wide row list from quotes for the given universe.
-  // Each row carries `kind: 'market'`, with `pnl` holding the day
-  // percentage (used both as the sort key and the display value).
-  // `ltp` rides along so the row can show the live spot alongside
-  // the move. User-scoped rows (Holdings / Positions buckets) use
-  // `kind: 'user'` with pnl in rupees and inv_val for the % cell.
+  // Market-wide quotes live in symbolStore (published by Pulse's batchQuote
+  // poll via publishPulseQuotes). The day-change % is read from the store's
+  // arbitrated `day_change_pct` — never recomputed from a raw ohlc.close here
+  // (Kite's close lags the prior session; the store holds the settlement-basis
+  // pair).
   function _marketRows(keys) {
     const out = [];
     for (const k of keys) {
-      const q = _marketQuotes[k];
-      if (!q) continue;
-      const ltp = Number(q.ltp) || 0;
-      // Backend already computes change_pct; fall back to manual
-      // calc only when zero / missing (defensive against partial fills).
-      let pct = Number(q.change_pct);
-      if (!isFinite(pct) || pct === 0) {
-        const close = Number(q.ohlc?.close ?? q.close ?? q.previous_close) || 0;
-        if (close > 0 && ltp > 0) pct = ((ltp - close) / close) * 100;
-      }
-      if (pct == null || !isFinite(pct) || pct === 0) continue;
+      const snap = liveSnap(symbolFromQuoteKey(k));
+      if (!snap) continue;
+      const ltp = Number(snap.ltp) || 0;
+      const pct = Number(snap.day_change_pct);
+      if (!Number.isFinite(pct) || pct === 0) continue;
       out.push({
         symbol: symbolFromQuoteKey(k),
         pnl:    pct,           // sort key + display %
@@ -797,7 +822,7 @@
     const raw = [];
     for (const h of _accountFilter(_holdings, accounts)) {
       const sym = String(h.tradingsymbol || h.symbol || '');
-      const pnl = holdingsDayPnlStore.byKey[sym.toUpperCase()] ?? (Number(h.day_change_val) || 0);
+      const pnl = holdingsDayPnlStore.get(sym, Number(h.day_change_val) || 0).day_pnl ?? 0;
       if (!sym) continue;
       if (cls) {
         const c = classifyByIndex(sym);
@@ -808,7 +833,7 @@
         pnl,
         inv_val: Number(h.inv_val ?? 0),
         ltp:     Number(h.last_price ?? h.ltp ?? 0),
-        day_pct: holdingsDayPnlStore.chgPctByKey[String(h.tradingsymbol || h.symbol || '').toUpperCase()] ?? null,
+        day_pct: holdingsDayPnlStore.get(String(h.tradingsymbol || h.symbol || ''), null).chg_pct,
       });
     }
     // Aggregate first, then drop zero-pnl symbols (the dedupe could
@@ -1272,7 +1297,7 @@
       // Positions + holdings are kept fresh by the book poller (5s cadence).
       // _positionsRaw / _holdingsRaw are $derived from positionsStore /
       // holdingsStore so they update reactively — no load() call needed here.
-      // funds also flows through fundsStore; _funds + _margins are $derived.
+      // funds also flows through fundsStore; _funds is $derived.
       const [events] = await Promise.all([
         fetchRecentAgentEvents(100).catch(() => []),
       ]);
@@ -1317,14 +1342,11 @@
   async function _fetchNifty() {
     try {
       const res = await batchQuote(['NSE:NIFTY 50']);
-      const q = res?.quotes?.['NSE:NIFTY 50'] ?? res?.['NSE:NIFTY 50'] ?? null;
-      if (!q) return;
-      // Prefer change_percent / change_pct; fall back to (ltp-close)/close*100
-      if (q.change_percent != null)     { _niftyDayPct = Number(q.change_percent); return; }
-      if (q.change_pct    != null)     { _niftyDayPct = Number(q.change_pct);     return; }
-      const ltp   = Number(q.last_price  ?? q.ltp  ?? 0);
-      const close = Number(q.ohlc?.close ?? q.close ?? 0);
-      if (close > 0 && ltp > 0) _niftyDayPct = ((ltp - close) / close) * 100;
+      // Publish through symbolStore and read the arbitrated day_change_pct
+      // back (never recompute from a raw ohlc.close here).
+      publishPulseQuotes(res?.items ?? []);
+      const pct = getSnapshot('NIFTY 50')?.day_change_pct;
+      if (pct != null && Number.isFinite(Number(pct))) _niftyDayPct = Number(pct);
     } catch (_) { /* leave null — chip stays "—" */ }
   }
 
@@ -2219,8 +2241,8 @@
     display: inline-flex;
     align-items: center;
     gap: 0.42rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: var(--white-03);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     padding: 0.22rem 0.55rem;
     font-family: var(--font-numeric);
@@ -2236,7 +2258,7 @@
   }
   .eq-chip-swatch { display: block; flex-shrink: 0; }
   .eq-chip-label  { display: inline-block; }
-  .eq-chip:hover { background: rgba(255, 255, 255, 0.06); color: var(--algo-slate); }
+  .eq-chip:hover { background: var(--white-06); color: var(--algo-slate); }
   /* Off state — swatch fades so the operator scans 'what's drawn' by
      chip brightness alone. */
   .eq-chip:not(.eq-chip-on) .eq-chip-swatch { opacity: 0.35; }
@@ -2265,7 +2287,7 @@
 
   .eq-chip-comb.eq-chip-on,
   .eq-chip-dComb.eq-chip-on {
-    background: rgba(74, 222, 128, 0.14);
+    background: var(--algo-green-bg-mid);
     border-color: var(--algo-green-border);
     color: var(--c-long);
   }
@@ -2410,7 +2432,7 @@
     padding: 0.05rem 0.32rem;
     margin-left: 0.35rem;
     border-radius: 8px;
-    background: rgba(126, 151, 184, 0.18);
+    background: var(--slate-18);
     color: var(--algo-slate);
     font-size: var(--fs-xs);
     font-weight: 800;
@@ -2475,7 +2497,7 @@
     margin-top: 0.6rem;
     padding: 0.4rem 0.55rem;
     background: rgba(15, 25, 45, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
   }
   .oo-header {
@@ -2538,7 +2560,7 @@
   .oo-pill-sell {
     background: var(--algo-red-bg);
     border-color: var(--algo-red-border-soft);
-    color: #fca5a5;
+    color: var(--algo-red-text-bright);
   }
   .oo-side   { font-weight: 800; font-size: var(--fs-xs); letter-spacing: 0.06em; }
   .oo-qty    { font-weight: 700; }
@@ -2629,7 +2651,7 @@
      `!important` so they win against the theme's row-level `color`. */
   :global(.ag-theme-algo .util-warn) {
     color: var(--c-action) !important;
-    background-color: rgba(251,191,36,0.08) !important;
+    background-color: var(--algo-amber-bg-soft) !important;
   }
   :global(.ag-theme-algo .util-mild) {
     color: #e5c87a !important;
@@ -2679,7 +2701,7 @@
     font-family: var(--font-numeric);
     transition: background 0.1s;
   }
-  .wl-row:hover { background: rgba(255, 255, 255, 0.04); }
+  .wl-row:hover { background: var(--white-04); }
   .wl-sym {
     font-size: var(--fs-lg);
     font-weight: 700;
@@ -2734,8 +2756,8 @@
     gap: 0.4rem;
     padding: 0.35rem 0.6rem;
     margin-bottom: 0.3rem;
-    background: rgba(248, 113, 113, 0.07);
-    border: 1px solid rgba(248, 113, 113, 0.25);
+    background: var(--algo-red-cascade-sm);
+    border: 1px solid var(--algo-red-cascade-lg);
     border-radius: 4px;
     color: var(--c-short);
     font-size: var(--fs-lg);
@@ -2757,7 +2779,7 @@
   .dash-nav-retry:hover {
     background: var(--algo-cyan-bg-strong);
     border-color: rgba(34, 211, 238, 0.80);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
 
 </style>

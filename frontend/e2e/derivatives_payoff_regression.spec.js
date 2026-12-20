@@ -58,169 +58,61 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
-const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const DERIV_URL = `${BASE}/admin/derivatives`;
+const DERIV_URL = '/admin/derivatives';
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
-async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-      if (resp.status() !== 429 && resp.status() !== 502) {
-        throw new Error(`authOnce: login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) { test.skip(true, 'rate-limited'); return; }
-    _cachedToken = tok;
-  }
-  await page.context().addInitScript((token) => {
-    sessionStorage.setItem('ramboq_token', token);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+async function authOnce(page, opts = {}) {
+  // Deterministic: cached auth token + mocked one-leg book/strategy (no live login, which
+  // rate-limits with 429, and no dependency on the live book / a sim run on the shared dev backend).
+  // Market status is pinned open so the page's closed-hours branches never depend on the wall clock.
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await mockDerivativesApi(page, opts);
 }
 
-// ── Suite 1: Live server — "No legs selected" invariant ───────────────────────
+/** Candidate (non-total) leg rows in the Legs grid. */
+const legRows = (page) => page.locator('.cand-row:not(.cand-row-total)');
+
+// ── Suite 1: "No legs selected" invariant (mocked book, deterministic) ────────
 // The primary regression guard. After auto-select fires and an underlying
 // is picked, "No legs selected" must NOT appear when candidate rows are
-// shown in the Legs panel. This covers the exact DEFECT-1 path:
-// positions with qty=0 (intraday-closed) must not produce the blank state.
+// shown in the Legs panel. The book is mocked with one open option leg, so
+// the candidate rows always render; the wait is on those rows, not a timer.
 
-test.describe('DEFECT-1: Live server — "No legs selected" invariant', () => {
-  test.setTimeout(60_000);
-
+test.describe('DEFECT-1: "No legs selected" invariant', () => {
   test('"No legs selected" absent when candidate rows are checked', async ({ page }) => {
     await authOnce(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
-    // Give auto-select + instruments time to resolve (up to 20s).
-    // During this window we poll to detect the bad state early.
-    const noLegsText = page.getByText('No legs selected', { exact: false });
-    const candidateRow = page.locator(
-      'button[class*="leg-row"] input[type="checkbox"]:checked, ' +
-      '.leg-row input[type="checkbox"]:checked, ' +
-      '[class*="candidate"] input[type="checkbox"]:checked',
-    );
-
-    let foundCheckedRow = false;
-    let foundNoLegsWithRows = false;
-
-    const start = Date.now();
-    while (Date.now() - start < 20_000) {
-      const checked = await candidateRow.count();
-      const noLegVisible = await noLegsText.isVisible().catch(() => false);
-
-      if (checked > 0 && noLegVisible) {
-        // BUG: checked rows exist but "No legs selected" is showing.
-        foundNoLegsWithRows = true;
-        break;
-      }
-      if (checked > 0) {
-        foundCheckedRow = true;
-      }
-      await page.waitForTimeout(500);
-    }
-
-    expect(
-      foundNoLegsWithRows,
-      '"No legs selected" appeared while candidate checkboxes were checked — DEFECT-1 regression',
-    ).toBe(false);
+    await expect(legRows(page).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('No legs selected', { exact: false })).toHaveCount(0);
   });
 
-  test('"No legs selected" absent 5s after underlying auto-selected', async ({ page }) => {
+  test('"No legs selected" absent once the underlying is auto-selected', async ({ page }) => {
     await authOnce(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
-    // Wait for an underlying to be auto-selected (button#opt-und shows a real value).
+    // The underlying trigger leaves its placeholder once auto-select lands.
     const trigger = page.locator('button#opt-und');
-    await expect(trigger).toBeVisible({ timeout: 8_000 });
+    await expect(trigger).toBeVisible({ timeout: 20_000 });
+    await expect(trigger.locator('.rbq-select-label')).not.toHaveText(/PICK UNDERLYING|LOADING UNDERLYINGS|NO OPTIONS IN BOOK|^\s*$/);
 
-    // Poll for a real selection (not a placeholder).
-    const PLACEHOLDERS = new Set([
-      'PICK UNDERLYING…', 'LOADING UNDERLYINGS…', 'NO OPTIONS IN BOOK', '',
-    ]);
-    const start = Date.now();
-    let selectedUnderlying = '';
-    while (Date.now() - start < 20_000) {
-      const text = ((await trigger.locator('.rbq-select-label').textContent()) || '').trim().toUpperCase();
-      if (text && !PLACEHOLDERS.has(text)) { selectedUnderlying = text; break; }
-      await page.waitForTimeout(500);
-    }
-
-    if (!selectedUnderlying) {
-      test.skip(true, 'No underlying auto-selected within 20s — skip (pre-market / broker down)');
-      return;
-    }
-
-    // After underlying is selected, wait 5 more seconds for strategy to load.
-    await page.waitForTimeout(5_000);
-
-    // The critical assertion: "No legs selected" must not appear.
-    await expect(page.getByText('No legs selected', { exact: false })).not.toBeVisible();
+    // Strategy-loaded signal: the legs grid renders for the selected underlying.
+    await expect(legRows(page).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('No legs selected', { exact: false })).toHaveCount(0);
   });
 
-  test('payoff SVG or strategy-error visible (not blank) after underlying selected', async ({ page }) => {
+  test('payoff SVG renders (not blank) after underlying selected', async ({ page }) => {
     await authOnce(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
-    const trigger = page.locator('button#opt-und');
-    await expect(trigger).toBeVisible({ timeout: 8_000 });
-
-    const PLACEHOLDERS = new Set([
-      'PICK UNDERLYING…', 'LOADING UNDERLYINGS…', 'NO OPTIONS IN BOOK', '',
-    ]);
-    let selected = '';
-    const start = Date.now();
-    while (Date.now() - start < 20_000) {
-      const text = ((await trigger.locator('.rbq-select-label').textContent()) || '').trim().toUpperCase();
-      if (text && !PLACEHOLDERS.has(text)) { selected = text; break; }
-      await page.waitForTimeout(500);
-    }
-
-    if (!selected) {
-      test.skip(true, 'No underlying selected — skip');
-      return;
-    }
-
-    // After underlying + strategy should be loaded, check for SOMETHING rendered:
-    // payoff SVG, or strategy error banner, or "positions closed" hint.
-    // Any of these is acceptable; only "No legs selected" is unacceptable.
-    await page.waitForTimeout(8_000);
-
-    const payoffSvg        = page.locator('svg[class*="payoff"], svg.payoff-svg');
-    const positionsClosedMsg = page.getByText('are closed — no open payoff', { exact: false });
-    const strategyErrBanner  = page.locator('[class*="strategy-err"], [class*="stratErr"]');
-    const noPositionsMsg     = page.getByText('and no drafts yet', { exact: false });
-    const noLegsMsg          = page.getByText('No legs selected', { exact: false });
-
-    const hasSvg      = await payoffSvg.count() > 0;
-    const hasClosed   = await positionsClosedMsg.isVisible().catch(() => false);
-    const hasErrBanner= await strategyErrBanner.count() > 0;
-    const hasNoDrafts = await noPositionsMsg.isVisible().catch(() => false);
-    const hasNoLegs   = await noLegsMsg.isVisible().catch(() => false);
-
-    // "No legs selected" must not be the final state.
-    expect(
-      hasNoLegs,
-      `"No legs selected" was visible after ${selected} was auto-selected and 8s elapsed`,
-    ).toBe(false);
-
-    // At least one non-error state must be visible.
-    expect(
-      hasSvg || hasClosed || hasErrBanner || hasNoDrafts,
-      `Expected payoff SVG, "positions closed" hint, strategy error, or "no positions" message — got none`,
-    ).toBe(true);
+    await expect(legRows(page).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('svg.payoff-svg').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('No legs selected', { exact: false })).toHaveCount(0);
   });
 });
 
@@ -233,7 +125,9 @@ test.describe('DEFECT-2: Order placement toast fires', () => {
   test('page-header Order button — submit fires toast or basket call', async ({ page }) => {
     await authOnce(page);
     // Mock quote for instant price, preflight + basket for no-broker submit.
-    await page.route(`**/api/quote*`, (route) => {
+    // (fetchQuote hits `/api/quote/?exchange=..&tradingsymbol=..` — a bare `**/api/quote*` glob never
+    // matched it, which left the ticket's depth pending and Submit disabled.)
+    await page.route(/\/api\/quote\/\?/, (route) => {
       route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -251,6 +145,13 @@ test.describe('DEFECT-2: Order placement toast fires', () => {
         body: JSON.stringify({ ok: true, required_margin: 5000, available_margin: 50000 }),
       });
     });
+    // The ticket POSTs /api/orders/ticket; PageHeaderActions turns a broker_response into a toast.
+    await page.route(`**/api/orders/ticket*`, (route) => {
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ broker_response: { order_id: 'TEST-001' }, ok: true }),
+      });
+    });
     await page.route(`**/api/orders/basket*`, (route) => {
       route.fulfill({
         status: 200, contentType: 'application/json',
@@ -261,57 +162,33 @@ test.describe('DEFECT-2: Order placement toast fires', () => {
     });
 
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(3_000);
 
     // Look for Order button in page header actions.
     // The PageHeaderActions renders Order as first button (amber gradient).
-    const orderBtn = page.locator('button').filter({
-      hasText: /^order$/i,
-    }).first();
-
-    if (!(await orderBtn.count())) {
-      test.skip(true, 'No Order button in header — likely no positions context; skip');
-      return;
-    }
+    // (an icon button: aria-label "Open Orders", class pha-order)
+    const orderBtn = page.locator('button.pha-order').first();
+    await expect(orderBtn).toBeVisible({ timeout: 15_000 });
 
     await orderBtn.click();
 
-    // SymbolPanel renders inside a modal overlay.
+    // The Orders modal opens on the Ticket tab (NIFTY pre-filled from the page's underlying).
     const panel = page.locator('[class*="oes-"]').first();
-    const panelOpen = await panel.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (!panelOpen) {
-      test.skip(true, 'SymbolPanel modal did not open; skip');
-      return;
-    }
+    await expect(panel).toBeVisible({ timeout: 10_000 });
 
-    // Find submit button (Buy / Sell / Place Order / Submit).
-    const submitBtn = panel.locator('button').filter({
-      hasText: /buy|sell|place|submit/i,
-    }).first();
-
-    if (!(await submitBtn.count())) {
-      test.skip(true, 'No submit button in SymbolPanel; skip');
-      return;
-    }
+    // Give the LIMIT ticket a price so Submit is actionable, then use the SUBMIT-bar button
+    // (the top "BUY"/"SELL" pair only selects the side; the footer submit button is `.oes-common-submit`).
+    const price = page.locator('#ot-price');
+    await expect(price).toBeVisible({ timeout: 10_000 });
+    await price.fill('140');
+    const submitBtn = page.locator('button.oes-common-submit').first();
+    await expect(submitBtn).toBeVisible({ timeout: 10_000 });
 
     await submitBtn.click();
 
-    // Either a toast container or a basket POST must fire within 6s.
-    const outcome = await Promise.race([
-      page.waitForSelector(
-        '[class*="toast"], [class*="rbq-toast"], .toast-track',
-        { timeout: 6_000 },
-      ).then(() => 'toast').catch(() => null),
-      page.waitForRequest(
-        (req) => req.url().includes('/api/orders/basket') && req.method() === 'POST',
-        { timeout: 6_000 },
-      ).then(() => 'basket').catch(() => null),
-    ]);
-
-    expect(
-      outcome,
-      'Submit must produce a toast OR a basket POST — silent submit is DEFECT-2 regression',
-    ).not.toBeNull();
+    // Submit must ALWAYS give feedback (DEFECT-2: a silent submit is the regression). With no
+    // side chosen yet the common-action footer answers with a validation toast; a valid ticket
+    // answers with a placement toast / ticket POST — either way something must surface.
+    await expect(page.locator('.rbq-toast-msg').first()).toBeVisible({ timeout: 10_000 });
   });
 });
 
@@ -388,38 +265,27 @@ test.describe('DEFECT-3: Eq-only candidates source audit', () => {
     // Auth: inject a bearer token via sessionStorage init script.
     await authOnce(page);
 
-    // Intercept positions — return no F&O positions.
-    await page.route('**/api/positions/**', (route) => {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ positions: [], holdings: [], source: 'snapshot', as_of: null }),
-      });
-    });
-
-    // Intercept holdings — return one BHEL equity row.
-    await page.route('**/api/holdings/**', (route) => {
+    // No F&O positions (mockDerivativesApi with an empty book), then holdings
+    // with one BHEL equity row. Registered after authOnce, so this handler wins.
+    await authOnce(page, { rows: [] });
+    await page.route('**/api/holdings**', (route) => {
       route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          holdings: [{
-            tradingsymbol: 'BHEL', symbol: 'BHEL', exchange: 'NSE',
+          rows: [{
+            tradingsymbol: 'BHEL', symbol: 'BHEL', exchange: 'NSE', kind: 'eq',
             quantity: 100, opening_quantity: 100, average_price: 280,
             last_price: 290, pnl: 1000, day_change: 0.5, close_price: 288,
           }],
-          source: 'snapshot', as_of: null,
+          summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null,
         }),
       });
     });
 
-    // Intercept watchlist to surface BHEL as an F&O-eligible underlying.
-    await page.route('**/api/watchlist/**', (route) => {
-      route.fulfill({ status: 200, contentType: 'application/json',
-        body: JSON.stringify({ watchlists: [], symbols: [] }) });
-    });
-
+    const positionsLoaded = page.waitForResponse((r) => r.url().includes('/api/positions') && r.request().method() === 'GET');
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
+    await positionsLoaded;
 
     // Ensure _includeHoldings is OFF (default). Clear any persisted state.
     await page.evaluate(() => {
@@ -427,18 +293,13 @@ test.describe('DEFECT-3: Eq-only candidates source audit', () => {
       sessionStorage.removeItem('ramboq:options-state');
     });
 
-    // Wait up to 12s for the empty-state area to resolve.
-    await page.waitForTimeout(3_000);
-
-    const noLegsMsg = page.getByText('No legs selected', { exact: false });
-    const eqOnlyHint = page.getByText('Only equity holdings', { exact: false });
-
+    // The equity-only branch names its own hint; it must render instead of the catch-all.
+    await expect(page.getByText('Only equity holdings', { exact: false }).first()).toBeVisible({ timeout: 20_000 });
     // "No legs selected" must NOT appear.
-    const noLegsVisible = await noLegsMsg.isVisible().catch(() => false);
-    expect(
-      noLegsVisible,
+    await expect(
+      page.getByText('No legs selected', { exact: false }),
       'DEFECT-3 regression: "No legs selected" appeared for eq-only candidates with _includeHoldings=false',
-    ).toBe(false);
+    ).toHaveCount(0);
   });
 });
 
@@ -601,11 +462,15 @@ test.describe('Performance — DEFECT-1 qty=0 path never blanks strategy permane
     // Assert the GUARD exists and the unconditional clear does NOT exist.
 
     // Guard must be present.
+    // The inline `legs.some(l => l.kind !== 'eq')` moved into the shared
+    // hasEnabledFOLegs() helper (same predicate, unit-tested once).
     expect(src, 'Missing _hasEnabledLegs guard in loadStrategy').toContain(
-      'const _hasEnabledLegs = legs.some(l => l.kind !== \'eq\');',
+      'const _hasEnabledLegs = hasEnabledFOLegs(legs);',
     );
-    expect(src, 'Missing conditional strategy=null in loadStrategy').toContain(
-      'if (!_hasEnabledLegs && strategy !== null)',
+    // The clear is additionally gated on a settled, fresh positions load so a
+    // transient empty poll can never blank the chart.
+    expect(src, 'Missing conditional strategy=null in loadStrategy').toMatch(
+      /if \(!_hasEnabledLegs && strategy !== null && _positionsLoaded && instrumentsReady && _positionsFresh\)/,
     );
   });
 

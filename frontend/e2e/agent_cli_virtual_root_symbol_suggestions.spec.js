@@ -22,22 +22,32 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const TIMEOUT = 20_000;
 
 /** Navigate to the Console tab's AgentCliEditor and wait for it to be ready. */
 async function goConsole(page) {
+  // Deterministic instrument master — the virtual roots (GOLD, CRUDEOIL) are seeded from
+  // the cache, so the assertions must not depend on whichever contracts live data lists today.
+  const iso = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const items = [
+    { s: 'CRUDEOIL27JANFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: iso(40), k: 0 },
+    { s: 'CRUDEOIL27FEBFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: iso(70), k: 0 },
+    { s: 'CRUDEOILM27JANFUT', e: 'MCX', t: 'FUT', ls: 10, ts: 1, u: 'CRUDEOILM', x: iso(40), k: 0 },
+    { s: 'GOLD27FEBFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'GOLD', x: iso(70), k: 0 },
+    { s: 'GOLD27APRFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'GOLD', x: iso(130), k: 0 },
+  ];
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: iso(0), count: items.length, items }),
+  }));
+  await mockMarketStatus(page);
+  await page.route('**/api/quotes/stream', (route) => route.abort());
   await loginAsAdmin(page);
   await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
   const textarea = page.locator('textarea.agent-cli-textarea');
-  await textarea.waitFor({ timeout: TIMEOUT });
-  const preview = page.locator('pre.agent-cli-preview-json');
-  const errors = page.locator('.agent-cli-errors');
-  await Promise.race([
-    preview.waitFor({ timeout: 5_000 }).catch(() => {}),
-    errors.waitFor({ timeout: 5_000 }).catch(() => {}),
-    page.waitForTimeout(5_000),
-  ]);
+  await expect(textarea).toBeVisible({ timeout: TIMEOUT });
   await textarea.focus();
   return textarea;
 }
@@ -52,7 +62,6 @@ test.describe('Agent CLI symbol= dropdown — virtual-root parity with SymbolSea
     // DO-action call argument context — `symbol=` inside close_position(...)
     // is the exact shape `realKey === 'symbol'` gates on (agents.js).
     await textarea.fill('WHEN pnl_pct@positions.total <= -5 ALERT telegram DO close_position(account=ZG0790, symbol=CRU');
-    await page.waitForTimeout(400);
 
     const rows = suggestionRows(page);
     await expect(rows.first()).toBeVisible({ timeout: TIMEOUT });
@@ -64,7 +73,6 @@ test.describe('Agent CLI symbol= dropdown — virtual-root parity with SymbolSea
   test('the virtual root sorts ahead of real contract matches for the same prefix', async ({ page }) => {
     const textarea = await goConsole(page);
     await textarea.fill('WHEN pnl_pct@positions.total <= -5 ALERT telegram DO close_position(account=ZG0790, symbol=GOLD');
-    await page.waitForTimeout(400);
 
     const rows = suggestionRows(page);
     await expect(rows.first()).toBeVisible({ timeout: TIMEOUT });
@@ -80,7 +88,6 @@ test.describe('Agent CLI symbol= dropdown — virtual-root parity with SymbolSea
   test('below the 3-character gate, no symbol suggestions appear at all (existing behavior unchanged)', async ({ page }) => {
     const textarea = await goConsole(page);
     await textarea.fill('WHEN pnl_pct@positions.total <= -5 ALERT telegram DO close_position(account=ZG0790, symbol=CR');
-    await page.waitForTimeout(400);
     // Below 3 chars, suggestSymbols is never called (agents.js gate) — no
     // dropdown rows for the symbol value at all.
     const rows = suggestionRows(page);

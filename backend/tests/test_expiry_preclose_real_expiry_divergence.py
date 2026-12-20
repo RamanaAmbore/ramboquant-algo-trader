@@ -21,7 +21,7 @@ never do.
 
 Confirmed real-vs-approximate divergence used throughout this file (same
 fixture value `test_mcx_bimonthly_option_underlying_spot_key.py` uses,
-confirmed live on prod per the CLAUDE.md "MCX option-to-future resolution"
+confirmed live on prod per the docs/reference/mcx-expiry.md "MCX option-to-future resolution"
 entry): GOLD's real December 2026 option expiry is 2026-12-31 (confirmed via
 live instruments-cache sweep + put-call parity); `parse_tradingsymbol()`'s
 approximation (`_last_friday(2026, 12)`) is 2026-12-25 — six days earlier.

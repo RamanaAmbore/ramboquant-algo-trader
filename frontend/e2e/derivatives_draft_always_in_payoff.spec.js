@@ -10,18 +10,21 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockDrafts } from './fixtures/draftsMock.js';
-import { skipUnlessRendered } from './fixtures/instrumentGate.js';
+import { mockDrafts, futSymbol, monthAbbr, yearSuffix, draftInstrumentItems } from './fixtures/draftsMock.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
 const DERIV = '/admin/derivatives?u=NIFTY';
 // Two drafts so C2 can uncheck one and still prove a fresh payoff POST goes out
 // (with zero enabled legs the analytics request may not fire at all).
 // The OCT draft's price is deliberately odd so it cannot collide with a real
 // NIFTY position held on the dev account: a leg is matched on symbol AND avg_cost.
-const DRAFT_SYMBOL = 'NIFTY26OCTFUT';
+// Near-month / next-month futures computed from today's date (never hardcoded: a fixed month
+// expires off the instrument master and silently drops the mocked draft row).
+const DRAFT_SYMBOL = futSymbol('NIFTY', 1);
+const DRAFT_TAG = monthAbbr(1) + yearSuffix(1);
 const DRAFT_AVG = 24777;
 const DRAFT_QTY = 75;
-const OTHER_SYMBOL = 'NIFTY26NOVFUT';
+const OTHER_SYMBOL = futSymbol('NIFTY', 2);
 const ROWS = [
   { id: 9301, symbol: DRAFT_SYMBOL, exchange: 'NFO', transaction_type: 'BUY',
     quantity: DRAFT_QTY, initial_price: DRAFT_AVG, account: 'ZG0790' },
@@ -31,7 +34,7 @@ const ROWS = [
 
 /** OCT26 draft leg row in the Legs grid. */
 function draftLeg(page) {
-  return page.locator('.cand-row.cand-draft', { hasText: 'OCT26' }).first();
+  return page.locator('.cand-row.cand-draft', { hasText: DRAFT_TAG }).first();
 }
 
 /** Per-row enable checkbox — the one that is NOT the draft-select bulk box. */
@@ -66,15 +69,19 @@ function trackAnalytics(page) {
 
 test.describe('Derivatives payoff — draft legs always count, no toggle', () => {
   test('C1: draft leg is in the payoff/Greeks request with no toggle interaction', async ({ page }) => {
-    test.setTimeout(260_000);
+    test.setTimeout(120_000);
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    // Instrument master mocked with the draft futures so a draft ALWAYS resolves (the old
+    // gate waited minutes on the live 8.4MB master and skipped when it was cold).
+    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems(ROWS) });
     await mockDrafts(page, ROWS);
     const { latestDraftLeg, payloads } = trackAnalytics(page);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     // The draft leg renders, its enable box is checked by default, and there is
     // no DRAFT / "Incl. draft" toggle anywhere on the page.
-    await skipUnlessRendered(draftLeg(page), 'OCT26 draft leg');
+    await expect(draftLeg(page)).toBeVisible({ timeout: 30_000 });
     await expect(enableBox(page)).toBeChecked();
     await expect(page.locator('.legend-toggle-draft')).toHaveCount(0);
     await expect(page.getByText(/Incl\.? draft/i)).toHaveCount(0);
@@ -85,13 +92,17 @@ test.describe('Derivatives payoff — draft legs always count, no toggle', () =>
   });
 
   test('C2: unchecking the OCT draft drops only it from the payoff request; re-checking restores it', async ({ page }) => {
-    test.setTimeout(260_000);
+    test.setTimeout(120_000);
     await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    // Instrument master mocked with the draft futures so a draft ALWAYS resolves (the old
+    // gate waited minutes on the live 8.4MB master and skipped when it was cold).
+    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems(ROWS) });
     await mockDrafts(page, ROWS);
     const { latestDraftLeg, latestLegSymbols } = trackAnalytics(page);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-    await skipUnlessRendered(draftLeg(page), 'OCT26 draft leg');
+    await expect(draftLeg(page)).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => latestDraftLeg(), { timeout: 60_000 }).not.toBeNull();
 
     await enableBox(page).uncheck();

@@ -14,6 +14,7 @@
 // closures. Accessors ensure the closures see the current $state value
 // on every ag-Grid redraw — not the stale binding captured at mount.
 
+import { PILL_LABELS } from '$lib/data/pSlotLabels.js';
 import { aggCompact, ltpDayClass, pctFmtGrid as _pctFmtGrid } from '$lib/format.js';
 import { dayChangePct } from '$lib/data/nav.js';
 import { positionStateBadge } from '$lib/data/positionStateBadge.js';
@@ -55,6 +56,21 @@ function _flashTier(absPct) {
  * @param {number} absPct
  * @returns {string}
  */
+/**
+ * Cell tooltip for the Model P&L column (2026-12-16): what the value is made of.
+ * @param {string|null|undefined} basis `PositionRow.model_day_pnl_basis`
+ * @param {any} value the cell value
+ * @returns {string|undefined}
+ */
+export function modelBasisTooltip(basis, value) {
+  if (value == null) return 'No model value yet — shown as — (never substituted with the actual Day P&L).';
+  if (basis === 'realised') return 'Closed leg — realised Day P&L is final, not model-derived.';
+  if (basis === 'linear')   return 'Future — no volatility term, so model equals market.';
+  if (basis === 'settled')  return 'Expired contract — settled Day P&L is final.';
+  if (basis === 'model')    return 'Actual Day P&L plus the model-vs-market correction on the still-open quantity.';
+  return undefined;
+}
+
 export function _tcFlashClass(dir, absPct) {
   const t = _flashTier(absPct);
   return `ltp-tc-flash-${dir}${t ? '-' + t : ''}`;
@@ -737,7 +753,7 @@ export function mkRightColDefs({
     // MarketPulse.svelte's `holdingsColDefs` builder clones this column
     // back to the original "Day P&L" header for that grid specifically;
     // only the Positions grid shows "Market P&L".
-    { field: 'day_pnl', headerName: 'Market P&L', width: 58, minWidth: 45, maxWidth: 72,
+    { field: 'day_pnl', headerName: PILL_LABELS.market, width: 58, minWidth: 45, maxWidth: 72,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'day_pnl'),
       // baseline_stale (2026-11 Day P&L audit; 6D follow-up fixed a loss-
@@ -768,13 +784,16 @@ export function mkRightColDefs({
     // under the same "Model P&L" name would be its own drift. Excluded
     // from the Holdings grid in MarketPulse.svelte (F&O-only concept,
     // same as model_price).
-    { field: 'model_day_pnl', headerName: 'Model P&L', colId: 'model_day_pnl',
+    { field: 'model_day_pnl', headerName: PILL_LABELS.model, colId: 'model_day_pnl',
       width: 68, minWidth: 58, maxWidth: 88,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'model_day_pnl'),
       valueFormatter: (p) => (p.data?._isTotal) ? '' : (p.value == null ? '—' : aggFmtGrid(p)),
+      // 2026-12-16: say what the figure is made of, so a closed leg's realised
+      // amount or a future's linear value is never mistaken for a repriced one.
+      tooltipValueGetter: (p) => modelBasisTooltip(p.data?.model_day_pnl_basis, p.value),
       headerTooltip: 'Model-derived (mark-to-model) Day P&L — frozen-vol Black-Scholes/Black-76 reprice since this morning\'s baseline. Options and futures only.' },
-    { field: 'pnl', headerName: 'P&L', width: 58, minWidth: 45, maxWidth: 72,
+    { field: 'pnl', headerName: PILL_LABELS.lifetime, width: 58, minWidth: 45, maxWidth: 72,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'pnl'),
       valueFormatter: aggFmtGrid },
@@ -878,13 +897,13 @@ export function mkPosSummaryCols({ numericHdr, pnlCellClass, dirCellClass, aggFm
     // 2026-11-29 cross-grid width consistency pass) — see mkAcctColTrailing's comment above.
     { field: 'account',               headerName: 'Account', width: 90, minWidth: 70, maxWidth: 110,
       cellClass: 'ag-col-fill' },
-    { field: 'day_pnl',               headerName: 'Market P&L', width: 78,
+    { field: 'day_pnl',               headerName: PILL_LABELS.market, width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
     { field: 'day_change_percentage', headerName: 'Chg %',   width: 60,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: dirCellClass, valueFormatter: pctFmtGrid },
-    { field: 'pnl',                   headerName: 'P&L',     width: 78,
+    { field: 'pnl',                   headerName: PILL_LABELS.lifetime, width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
   ];
@@ -973,7 +992,9 @@ export function mkExpPnlCol(getExpPnlForRow, { RA = /** @type {string} */ ('ag-r
       if (p.data?._isTotal) return p.data.exp_pnl ?? null;
       // Non-derivative rows (holdings, equity positions) have no expiry
       // exposure — hide rather than show "—".
-      if (!p.data?.qty_pos) return null;
+      // A CLOSED position row (qty 0, src.p) keeps its realised amount here —
+      // NavStrip / Legs already include it, so the grid and its TOTAL must too.
+      if (!p.data?.qty_pos && !p.data?.src?.p) return null;
       return getExpPnlForRow(p.data)?.exp_pnl ?? null;
     },
     cellClass: p => `${raStr} ${dirCls(p.value)} mp-pnl-cell`,
@@ -1169,7 +1190,7 @@ export function mkThetaCol({ RA, numericHdr, aggFmtGrid }) {
  *
  * headerName/field fix (2026-12-04, Kite real-cash NAV fix follow-up):
  * the column that used to read `pos_m2m` ("Pos M2M") now reads
- * `nav_positions` and is labelled "Positions" — "M2M" implied a pure
+ * `nav_positions` (labelled "Positions", relabelled "Open options MV" 2026-12-15) — "M2M" implied a pure
  * mark-to-market P&L figure, which is no longer accurate (a Kite row's
  * `nav_positions` is option MARKET VALUE, qty × LTP, for option legs).
  *
@@ -1182,10 +1203,13 @@ export function mkThetaCol({ RA, numericHdr, aggFmtGrid }) {
  */
 export function mkNavBreakdownCols({ RA, numericHdr, aggFmtGrid }) {
   return [
-    { field: 'nav_positions', headerName: 'Positions',    flex: 1,
+    // Relabelled 2026-12-15 (PLAN 11g/13): "Positions" read like a P&L next
+    // to Pulse/NavStrip figures, but for a Kite row this is option MARKET
+    // VALUE (negative for short options). Field name unchanged.
+    { field: 'nav_positions', headerName: 'Open options MV', flex: 1,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: RA, valueFormatter: aggFmtGrid,
-      headerTooltip: 'This account\'s own NAV-driving positions term — always sums with NAV Cash + Holdings Value to NAV. For a Kite row: option legs contribute market value (qty × LTP), everything else contributes P&L. For a non-Kite row: unrealised (qty != 0) + realised, ungated.' },
+      headerTooltip: 'Open options market value (qty × LTP; negative for short options) — NOT a P&L. Pairs with "Cash (net of premium)": NAV = Cash + Open options MV + Holdings Value. For a Kite row non-option legs contribute P&L; for a non-Kite row this is unrealised (qty != 0) + realised.' },
     { field: 'holdings_mtm', headerName: 'Holdings Value', flex: 1,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: RA, valueFormatter: aggFmtGrid,

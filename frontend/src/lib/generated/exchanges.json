@@ -20,5 +20,60 @@
   "commodity_exchanges": [
     "MCX",
     "NCO"
-  ]
+  ],
+  "countries": [
+    "IN"
+  ],
+  "currency_hours_exchanges": [
+    "CDS",
+    "BCD"
+  ],
+  "demotion_classes": [
+    [
+      "NFO",
+      "BFO"
+    ],
+    [
+      "CDS",
+      "BCD"
+    ],
+    [
+      "MCX",
+      "NCO"
+    ]
+  ],
+  "exchange_meta": {
+    "NSE": {
+      "country": "IN",
+      "currency": "INR"
+    },
+    "BSE": {
+      "country": "IN",
+      "currency": "INR"
+    },
+    "NFO": {
+      "country": "IN",
+      "currency": "INR"
+    },
+    "BFO": {
+      "country": "IN",
+      "currency": "INR"
+    },
+    "CDS": {
+      "country": "IN",
+      "currency": "INR"
+    },
+    "BCD": {
+      "country": "IN",
+      "currency": "INR"
+    },
+    "MCX": {
+      "country": "IN",
+      "currency": "INR"
+    },
+    "NCO": {
+      "country": "IN",
+      "currency": "INR"
+    }
+  }
 }

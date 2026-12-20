@@ -159,9 +159,13 @@ test.describe('Code-level guards — Bug 2 (Day P&L swallow-zero, post-snapshotT
     // the store is degraded/mid-reload).
     const src = fs.readFileSync(STRIP_SRC, 'utf8');
     expect(src).toContain('const newPTotal = positionsDayPnlStore.total;');
-    expect(src).toContain('if (newPTotal !== 0) {');
+    // 2026-10 null-vs-zero redesign: a real number (incl. a true 0) is
+    // taken as-is; null means "unknown" and only a confirmed-empty landed
+    // poll collapses to 0, otherwise the pill renders — (null), never 0.
+    expect(src).toContain('if (newPTotal != null) {');
     expect(src).toContain('dispPositionsToday = newPTotal;');
-    expect(src).toContain('} else if (positions.length === 0 && !positionsStore.meta?.degraded) {');
+    expect(src).toContain('} else if (positions.length === 0 && !positionsStore.meta?.degraded && positionsStore.value != null) {');
+    expect(src).toContain('dispPositionsToday = null;');
   });
 
   test('stores.js does not export a snapshotTotals writable', () => {

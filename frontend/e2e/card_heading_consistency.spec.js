@@ -40,6 +40,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as os from 'node:os';
 
 test.setTimeout(60000);
 
@@ -153,7 +154,10 @@ test('SSOT stale-code: bespoke heading classes in algo routes/lib use canonical 
     if (!fs.existsSync(p)) continue;
     const src = fs.readFileSync(p, 'utf8');
     // Match `.selector { ... }` — non-nested body only.
-    const re = new RegExp(String.raw`\.${sel}\s*\{([^}]*)\}`);
+    // Base rule only: anchored at line start so scoped overrides such as
+    // `:global(.opt-payoff.fs-card-on) .opt-section-h { color: cyan }` (the
+    // intentional payoff-fullscreen accent) are not mistaken for the base heading.
+    const re = new RegExp(String.raw`^\s*\.${sel}\s*\{([^}]*)\}`, 'm');
     const m = src.match(re);
     if (!m) continue;
     const body = m[1];
@@ -162,7 +166,10 @@ test('SSOT stale-code: bespoke heading classes in algo routes/lib use canonical 
     const val = colorMatch[1].trim().toLowerCase();
     // Allow #fbbf24 or var(--card-label-text, #fbbf24) fallback token.
     const ok = val === '#fbbf24'
-            || /var\(--card-label-text,\s*#fbbf24\)/.test(val);
+            || /var\(--card-label-text,\s*#fbbf24\)/.test(val)
+            // --c-action is the app.css token for canonical action amber (#fbbf24)
+            || val === 'var(--c-action)'
+            || val === 'var(--card-label-text, var(--c-action))';
     expect(
       ok,
       `${rel}: .${sel} color="${val}" — expected #fbbf24 (canonical amber)`
@@ -193,7 +200,9 @@ test.describe.serial('live heading checks', () => {
     // 5-req/min rate limit.
     if (testInfo.project.name !== 'chromium-desktop') return;
 
-    STORAGE_PATH = path.join(process.cwd(), 'test-results', '.ch-auth.json');
+    // os.tmpdir(), not test-results/: that directory is wiped whenever any other
+    // Playwright run starts, which deleted this file mid-run and failed later tests.
+    STORAGE_PATH = path.join(os.tmpdir(), `.ch-auth-${process.pid}.json`);
     fs.mkdirSync(path.dirname(STORAGE_PATH), { recursive: true });
     const ctx = await browser.newContext({ viewport: DESKTOP });
     const pg  = await ctx.newPage();

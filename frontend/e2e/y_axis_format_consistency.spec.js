@@ -50,13 +50,17 @@ test('SSOT: no rupee symbol in EquityCurve Y-axis labels', () => {
   expect(block[1]).not.toContain('₹');
 });
 
-test('Payoff Y-axis labels are plain numbers, no Cr/L/k suffix', () => {
+test('Payoff Y-axis labels: signed whole numbers below 1K, compact (K/L/Cr) from 1K, never a ₹ glyph', () => {
   const src = SRC('lib/OptionsPayoff.svelte');
   const fn = src.match(/function _axisFmt\([\s\S]*?\n  \}/);
   expect(fn, '_axisFmt present').not.toBeNull();
-  expect(fn[0]).not.toContain('aggCompact');
-  expect(fn[0]).not.toContain('₹');
-  expect(fn[0]).toContain("toLocaleString('en-IN')");
+  // Below ₹1K aggCompact would print decimals, so whole numbers go through en-IN formatting…
+  expect(fn[0]).toContain("toLocaleString('en-IN'");
+  // …from 1K up ticks are 1/2/5 x 10^n, so the shared compact formatter never rounds a step away.
+  expect(fn[0]).toContain('aggCompact(a)');
+  // The axis never carries a currency glyph (the chart's own pills do).
+  expect(fn[0]).not.toContain("'₹'");
+  expect(fn[0]).not.toMatch(/`[^`]*₹/);
 });
 
 test('Dashboard equity Y-axis keeps aggCompact (Cr/L/K) format', () => {

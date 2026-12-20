@@ -61,10 +61,20 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
+// Distinct, stable snippets from the first two trend tiles' METRIC_META
+// tooltips (tile 0 = backend complexity avg, tile 1 = backend complexity max).
+const TEXT_A = 'Mean cyclomatic';
+const TEXT_B = 'Highest cyclomatic';
+
 test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default chip mode)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto('/automation/templates', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    // /automation/templates (the original host) was removed with the
+    // Bracket/Template system (2026-11). /admin/metrics trend tiles are the
+    // replacement: many independent default chip-mode InfoHints, rendered
+    // from a static tile list so none depends on snapshot data.
+    await page.goto('/admin/metrics', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.locator('.metrics-tile-label button.info-btn').nth(1).waitFor({ state: 'visible', timeout: 30_000 });
   });
 
   test('click-pinning the "Templates" title hint then KEYBOARD-activating the unrelated "Side-default coverage" hint closes the first and shows only the second', async ({ page }) => {
@@ -72,18 +82,15 @@ test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default
     // rendered (neither gated behind template data), so this test never
     // skips. Scoped by distinct ancestor containers so each resolves to
     // exactly one `.info-btn`.
-    const titleWrap = page.locator('.algo-title-group .info-wrap');
-    const coverageWrap = page.locator('.tpl-matrix-head .info-wrap');
-
-    const titleBtn = titleWrap.locator('button.info-btn');
-    const coverageBtn = coverageWrap.locator('button.info-btn');
+    const titleBtn = page.locator('.metrics-tile-label button.info-btn').nth(0);
+    const coverageBtn = page.locator('.metrics-tile-label button.info-btn').nth(1);
     await expect(titleBtn).toBeVisible();
     await expect(coverageBtn).toBeVisible();
 
     // Pin A open via CLICK (open=true).
     await titleBtn.click();
     await expect(page.locator('[role="tooltip"]')).toHaveCount(1);
-    await expect(page.locator('[role="tooltip"]').first()).toContainText('Brackets are reusable');
+    await expect(page.locator('[role="tooltip"]').first()).toContainText(TEXT_A);
     await expect(titleBtn).toHaveAttribute('aria-expanded', 'true');
 
     // Open B via KEYBOARD activation, not a mouse click. A's own
@@ -101,8 +108,8 @@ test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default
     await page.keyboard.press('Enter');
     const tooltips = page.locator('[role="tooltip"]');
     await expect(tooltips).toHaveCount(1, { timeout: 2000 });
-    await expect(tooltips.first()).toContainText('is_default Bracket');
-    await expect(tooltips.first()).not.toContainText('Brackets are reusable');
+    await expect(tooltips.first()).toContainText(TEXT_B);
+    await expect(tooltips.first()).not.toContainText(TEXT_A);
 
     // A's own internal `open` state must have actually flipped to false
     // (not just be visually hidden some other way) — its own button
@@ -118,7 +125,7 @@ test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default
 
     await titleBtn.click();
     await expect(page.locator('[role="tooltip"]')).toHaveCount(1);
-    await expect(page.locator('[role="tooltip"]').first()).toContainText('Brackets are reusable');
+    await expect(page.locator('[role="tooltip"]').first()).toContainText(TEXT_A);
     await expect(titleBtn).toHaveAttribute('aria-expanded', 'true');
   });
 
@@ -126,12 +133,12 @@ test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default
     // Guards against an id-ordering / first-claimed-wins bug — the
     // singleton must work symmetrically regardless of which instance
     // claimed it first.
-    const titleBtn = page.locator('.algo-title-group .info-wrap button.info-btn');
-    const coverageBtn = page.locator('.tpl-matrix-head .info-wrap button.info-btn');
+    const titleBtn = page.locator('.metrics-tile-label button.info-btn').nth(0);
+    const coverageBtn = page.locator('.metrics-tile-label button.info-btn').nth(1);
 
     await coverageBtn.click();
     await expect(page.locator('[role="tooltip"]')).toHaveCount(1);
-    await expect(page.locator('[role="tooltip"]').first()).toContainText('is_default Bracket');
+    await expect(page.locator('[role="tooltip"]').first()).toContainText(TEXT_B);
 
     // Same occlusion + mousedown-isolation reasoning as the first test —
     // B's own click-pinned popout can cover A's screen position, and a
@@ -141,12 +148,12 @@ test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default
     await page.keyboard.press('Enter');
     const tooltips = page.locator('[role="tooltip"]');
     await expect(tooltips).toHaveCount(1, { timeout: 2000 });
-    await expect(tooltips.first()).toContainText('Brackets are reusable');
+    await expect(tooltips.first()).toContainText(TEXT_A);
     await expect(coverageBtn).toHaveAttribute('aria-expanded', 'false');
   });
 
   test('HOVER shows a preview but never pins — moving away hides it, and it never claims the singleton', async ({ page }) => {
-    const titleBtn = page.locator('.algo-title-group .info-wrap button.info-btn');
+    const titleBtn = page.locator('.metrics-tile-label button.info-btn').nth(0);
     await expect(titleBtn).toBeVisible();
 
     // Hover shows a preview (`visible = open || _hoverPreview`), even
@@ -169,13 +176,13 @@ test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default
   });
 
   test('HOVER-PREVIEW never evicts a click-PINNED popup — the single most important regression in this file', async ({ page }) => {
-    const titleBtn = page.locator('.algo-title-group .info-wrap button.info-btn');
-    const coverageBtn = page.locator('.tpl-matrix-head .info-wrap button.info-btn');
+    const titleBtn = page.locator('.metrics-tile-label button.info-btn').nth(0);
+    const coverageBtn = page.locator('.metrics-tile-label button.info-btn').nth(1);
 
     // Pin A open via a real click.
     await titleBtn.click();
     await expect(page.locator('[role="tooltip"]')).toHaveCount(1);
-    await expect(page.locator('[role="tooltip"]').first()).toContainText('Brackets are reusable');
+    await expect(page.locator('[role="tooltip"]').first()).toContainText(TEXT_A);
     await expect(titleBtn).toHaveAttribute('aria-expanded', 'true');
 
     // Hover B via a dispatched pointerenter rather than a real
@@ -194,7 +201,7 @@ test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default
     await expect(titleBtn, 'A must stay pinned — a hover preview on B must never evict it').toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('[role="tooltip"]'), 'both A (pinned) and B (preview) may render at once').toHaveCount(2);
     const tooltipTexts = await page.locator('[role="tooltip"]').allTextContents();
-    expect(tooltipTexts.some((t) => t.includes('Brackets are reusable'))).toBe(true);
+    expect(tooltipTexts.some((t) => t.includes(TEXT_A))).toBe(true);
 
     // Leaving B drops its preview; A is still pinned, untouched.
     await coverageBtn.dispatchEvent('pointerleave', { pointerType: 'mouse' });
@@ -209,7 +216,7 @@ test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default
     // never changes _activeInfoHintId, so this must keep working exactly
     // as it did before the singleton fix — explicit regression coverage
     // for the operator's direct follow-up question about this.
-    const titleBtn = page.locator('.algo-title-group .info-wrap button.info-btn');
+    const titleBtn = page.locator('.metrics-tile-label button.info-btn').nth(0);
 
     await titleBtn.click();
     await expect(page.locator('[role="tooltip"]')).toHaveCount(1);

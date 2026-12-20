@@ -3,7 +3,7 @@
  *
  * 2026-11 — the derivatives Legs card's 2-option Legs/Exp-Close
  * `<AlgoTabs>` strip became a 3-option Legs/Paired/Exp Close
- * `<Select>` dropdown (see CLAUDE.md "Derivatives page: Legs/Paired/Exp
+ * `<Select>` dropdown (see docs/reference/frontend-ui.md "Derivatives page: Legs/Paired/Exp
  * Close as a dropdown, new unpaired default"):
  *
  *   - 'legs'   (new default) — unpaired, account-grouped
@@ -107,6 +107,12 @@ async function _mockCommonEndpoints(page, rows) {
 
   await page.route('**/api/watchlist**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
+  });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
   });
 
   await page.route('**/api/options/strategy-analytics**', (route) => {

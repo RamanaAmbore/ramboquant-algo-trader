@@ -20,23 +20,14 @@
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
+import { loginAsAdmin } from './fixtures/auth.js';
 
 test.setTimeout(60_000);
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS  = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
+// Cached-token fast path (fixtures/auth.js) — no /signin form, so parallel
+// workers never trip the login rate limit.
 async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15_000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  await loginAsAdmin(page);
 }
 
 // ─── STALE CODE: PerformancePage uses avgClsWithDir on Avg column ────────────
@@ -57,31 +48,35 @@ test('PerformancePage.svelte: avgClsWithDir defined and used on Avg columns', ()
   expect(ltpOccurrences, 'LTP columns must keep avgVsLtpCls').toBeGreaterThanOrEqual(2);
 });
 
-test('PerformancePage.svelte: avgClsWithDir reads quantity field for direction', () => {
+test('PerformancePage.svelte: avgClsWithDir keeps the SSOT ltp-vs-avg cell-pos/neg/flat tint', () => {
   const src = readFileSync('src/lib/PerformancePage.svelte', 'utf8');
+  // Since the 2026-10-18 SSOT pass the Avg direction class derives from the
+  // shared ltp-vs-avg comparison (ltpHeatVs), emitted by avgVsLtpCls, which
+  // avgClsWithDir wraps — not from a second per-row quantity re-derivation.
   const fnIdx = src.indexOf('const avgClsWithDir');
   expect(fnIdx).toBeGreaterThan(0);
-  // Grab up to the closing };
-  const fnSnippet = src.slice(fnIdx, fnIdx + 600);
-  // Must read quantity from params.data
-  expect(fnSnippet).toMatch(/params\.data\??\.quantity/);
-  // Must emit cell-pos
-  expect(fnSnippet).toContain('cell-pos');
-  // Must emit cell-neg
-  expect(fnSnippet).toContain('cell-neg');
-  // Must guard TOTAL rows
-  expect(fnSnippet).toMatch(/_isTotal|TOTAL/);
+  const fnSnippet = src.slice(fnIdx, fnIdx + 900);
+  expect(fnSnippet, 'avgClsWithDir wraps avgVsLtpCls').toContain('avgVsLtpCls(params)');
+  // text-colour (pnl-*) must stay stripped (green text on green bg = invisible)
+  expect(fnSnippet).toContain("startsWith('pnl-')");
+
+  const baseIdx = src.indexOf('const avgVsLtpCls');
+  expect(baseIdx).toBeGreaterThan(0);
+  const base = src.slice(baseIdx, fnIdx);
+  expect(base).toContain("ltpHeatVs(ltp, avg, 'pos', 'neg', 'flat')");
+  expect(base).toContain('cell-${avgDir}');
 });
 
 // ─── STALE CODE: derivatives page Avg span has direction class ───────────────
 
-test('derivatives/+page.svelte: Avg span uses displayQty for cell-pos/neg', () => {
-  const src = readFileSync('src/routes/(algo)/admin/derivatives/+page.svelte', 'utf8');
-  // Find the Avg span near priceFmt(cost) — it must now carry a direction class
+test('derivatives legs row: Avg span uses displayQty for cell-pos/neg', () => {
+  // The Legs row markup lives in CandidateLegRow.svelte (extracted from +page).
+  const src = readFileSync('src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte', 'utf8');
+  // Find the Avg span near priceFmt(cost) — it must carry a direction class
   // driven by displayQty.
   const costIdx = src.indexOf('priceFmt(cost)');
   expect(costIdx).toBeGreaterThan(0);
-  // Walk back ~200 chars to the opening <span tag
+  // Walk back to the opening <span tag
   const spanStart = src.lastIndexOf('<span', costIdx);
   const spanTag = src.slice(spanStart, costIdx + 20);
   expect(spanTag).toContain('displayQty');
@@ -164,7 +159,7 @@ async function mockPerfPageData(page) {
 test('PerformancePage: long position Avg cell has cell-pos class', async ({ page }) => {
   await signIn(page);
   await mockPerfPageData(page);
-  await page.goto('/performance', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-ramboq .ag-cell, .ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   const hasPos = await page.evaluate(() => {
@@ -184,7 +179,7 @@ test('PerformancePage: long position Avg cell has cell-pos class', async ({ page
 test('PerformancePage: short position Avg cell has cell-neg class', async ({ page }) => {
   await signIn(page);
   await mockPerfPageData(page);
-  await page.goto('/performance', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-ramboq .ag-cell, .ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   const hasNeg = await page.evaluate(() => {
@@ -204,7 +199,7 @@ test('PerformancePage: short position Avg cell has cell-neg class', async ({ pag
 test('PerformancePage: long holding Avg cell has cell-pos class', async ({ page }) => {
   await signIn(page);
   await mockPerfPageData(page);
-  await page.goto('/performance', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-ramboq .ag-cell, .ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   const hasPos = await page.evaluate(() => {
@@ -224,7 +219,7 @@ test('PerformancePage: long holding Avg cell has cell-pos class', async ({ page 
 test('PerformancePage: LTP cell does NOT get cell-pos/neg from qty', async ({ page }) => {
   await signIn(page);
   await mockPerfPageData(page);
-  await page.goto('/performance', { waitUntil: 'networkidle', timeout: 40_000 });
+  await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 40_000 });
   await page.waitForSelector('.ag-theme-ramboq .ag-cell, .ag-theme-algo .ag-cell', { timeout: 20_000 });
 
   // LTP column must not carry cell-pos/cell-neg from quantity — those classes

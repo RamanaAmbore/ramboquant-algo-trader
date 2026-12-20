@@ -236,3 +236,14 @@ def ssot_fetch(
             return sync_wrapper
 
     return decorator
+
+
+def peek_raw(fn: Callable, key: str) -> Any:
+    """Return the value an ``@ssot_fetch``-wrapped function has cached for
+    ``key`` (None when absent or when ``fn`` is not ssot-wrapped). A plain
+    dict read — no network, no thread hop, and it never touches the
+    function's refresh clock. Callers use object identity of the returned
+    frame to detect "a newer/invalidated frame exists". Public accessor so
+    routes need not reach into the private ``_result_cache`` attribute."""
+    cache = getattr(fn, "_result_cache", None)
+    return cache.get(key) if isinstance(cache, dict) else None

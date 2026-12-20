@@ -1338,3 +1338,19 @@ class TestApplyTraderScopeTheoreticalDailyLossMasking:
             "never the out-of-scope account's 10.0 baked in"
         )
         assert out.theoretical_daily_loss is None
+
+
+def test_snapshot_rows_module_reexported_from_positions_helpers():
+    """positions_snapshot_rows is a pure extraction: every moved name is the
+    identical object when imported via positions_helpers (callers unchanged)."""
+    from backend.api.routes import positions_helpers as ph
+    from backend.api.routes import positions_snapshot_rows as psr
+    for name in ("_resolve_previous_close", "_resolve_prev_settlement_pnl",
+                 "_parse_overnight_qty", "_payload_qty_unit_factor",
+                 "_parse_payload_num", "_compute_snapshot_day_pnl",
+                 "_row_baseline_diff_day_pnl", "extract_snapshot_extras",
+                 "resolve_snapshot_day_pnl", "resolve_snapshot_day_pct",
+                 "build_snapshot_position_row", "extract_snapshot_product",
+                 "_snapshot_overnight_contracts", "_should_rebase_snapshot_baseline",
+                 "build_row_from_snapshot_raw"):
+        assert getattr(ph, name) is getattr(psr, name)

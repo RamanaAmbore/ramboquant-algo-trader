@@ -25,8 +25,17 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDerivativesApi, blockLiveTicks, positionsBody, optionRow } from './fixtures/derivMock.js';
 
 const PAGE = '/admin/derivatives';
+
+// The toggle's own breakpoint is `@media (max-width: 640px)` in AlgoTimestamp.svelte.
+// The mobile-landscape project (800×360) is above it, so it behaves as desktop
+// here: keyed on the project's viewport width, not on the project name.
+const TOGGLE_MAX_WIDTH = 640;
+function isToggleMobile(project) {
+  return (project.use?.viewport?.width ?? Infinity) <= TOGGLE_MAX_WIDTH;
+}
 
 // ── Market-open mock ────────────────────────────────────────────────────
 // 2026-10 fix: `lastRefreshAt` is now frozen (not stamped) while both NSE
@@ -75,8 +84,10 @@ async function getVisibilityState(page) {
     return {
       nowText:         nowSpan?.textContent?.trim()     ?? '',
       refreshText:     refreshSpan?.textContent?.trim() ?? '',
-      nowDisplayed:    nowStyle     ? nowStyle.display     !== 'none' : false,
-      refreshDisplayed:refreshStyle ? refreshStyle.display !== 'none' : false,
+      // Mobile hides a span with opacity:0 inside one grid cell (.ats-mobile-hide),
+      // so "displayed" means not display:none AND visibly opaque.
+      nowDisplayed:    nowStyle     ? nowStyle.display !== 'none' && parseFloat(nowStyle.opacity) > 0.5 : false,
+      refreshDisplayed:refreshStyle ? refreshStyle.display !== 'none' && parseFloat(refreshStyle.opacity) > 0.5 : false,
       refreshRendered: !!refreshSpan,   // {#if _refreshTs} block
       btnPointerEvents: getComputedStyle(btn).pointerEvents,
     };
@@ -84,33 +95,17 @@ async function getVisibilityState(page) {
 }
 
 // ── Helper: force a data refresh and wait for lastRefreshAt to be stamped ──
+// Clicks the page's RefreshButton, then waits for the observable result:
+// AlgoTimestamp renders .ats-refresh once lastRefreshAt is stamped. No
+// networkidle wait (SSE/polling pages never idle) and no fixed sleep.
 async function triggerRefreshAndWait(page) {
-  // Wait for RefreshButton to be attached (heavy pages take 3-5s to hydrate).
   const rfBtn = page.locator('button.rf-btn').first();
-  await rfBtn.waitFor({ state: 'attached', timeout: 12_000 }).catch(() => {});
-
-  if (await rfBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-    await rfBtn.click({ force: true });
-    // Wait for spinner to APPEAR (loading: true) — must happen before checking for !spin.
-    // Without this, waitForFunction(!spinning) resolves immediately (not-spinning is the default).
-    await page.waitForFunction(() => {
-      const btn = document.querySelector('button.rf-btn');
-      return btn?.classList.contains('rf-spinning');
-    }, { timeout: 5_000 }).catch(() => {
-      // Spinner may not appear if refresh is instant (cached data) — fall through.
-    });
-    // Then wait for spinner to CLEAR (loading: false stamps lastRefreshAt).
-    await page.waitForFunction(() => {
-      const btn = document.querySelector('button.rf-btn');
-      return btn && !btn.classList.contains('rf-spinning');
-    }, { timeout: 15_000 }).catch(() => {});
-    // Settle: let $effect propagate _lastRefresh into AlgoTimestamp.
-    await page.waitForTimeout(400);
-  } else {
-    // No RefreshButton — wait for auto-load via networkidle.
-    await page.waitForLoadState('networkidle', { timeout: 12_000 }).catch(() => {});
-    await page.waitForTimeout(500);
-  }
+  await expect(rfBtn, 'RefreshButton renders on the derivatives page').toBeVisible({ timeout: 12_000 });
+  await rfBtn.click({ force: true });
+  await expect(
+    page.locator('button.ats-group .ats-refresh'),
+    'AlgoTimestamp shows the refresh stamp after a refresh',
+  ).toHaveCount(1, { timeout: 15_000 });
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -122,16 +117,19 @@ test.describe('AlgoTimestamp — Desktop', () => {
   test.beforeEach(async ({ page }) => {
     await mockOpenMarket(page);
     await loginAsAdmin(page);
+    // Gate on the mocked market-status response (not a fixed sleep): a refresh
+    // stamps lastRefreshAt only while the mocked open market is known to the page.
+    const marketStatus = page.waitForResponse((r) => r.url().includes('/api/market/status'));
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
+    await marketStatus;
   });
 
   test('correct selector: .ats-group button exists (not .algo-ts)', async ({ page }, { project }) => {
-    if (project.name.includes('mobile')) test.skip();
+    if (isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
     const exists = await btn.count() > 0;
-    if (!exists) { test.skip(); return; }
+    expect(exists, 'AlgoTimestamp renders on the page').toBe(true);
 
     await expect(btn).toBeVisible({ timeout: 5000 });
 
@@ -144,20 +142,20 @@ test.describe('AlgoTimestamp — Desktop', () => {
   });
 
   test('pointer-events: none on desktop — button is decorative', async ({ page }, { project }) => {
-    if (project.name.includes('mobile')) test.skip();
+    if (isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     const pe = await btn.evaluate(el => getComputedStyle(el).pointerEvents);
     expect(pe).toBe('none');
   });
 
   test('current time renders in IST·EST/EDT format', async ({ page }, { project }) => {
-    if (project.name.includes('mobile')) test.skip();
+    if (isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     const nowSpan = btn.locator('.ats-now');
     await expect(nowSpan).toBeVisible({ timeout: 5000 });
@@ -169,10 +167,10 @@ test.describe('AlgoTimestamp — Desktop', () => {
   });
 
   test('refresh timestamp absent before first refresh, present after', async ({ page }, { project }) => {
-    if (project.name.includes('mobile')) test.skip();
+    if (isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     // On fresh page load, .ats-refresh may or may not be rendered depending
     // on whether lastRefreshAt was already set in a prior navigation.
@@ -187,15 +185,15 @@ test.describe('AlgoTimestamp — Desktop', () => {
   });
 
   test('both timestamps visible simultaneously on desktop after refresh', async ({ page }, { project }) => {
-    if (project.name.includes('mobile')) test.skip();
+    if (isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     await triggerRefreshAndWait(page);
 
     const state = await getVisibilityState(page);
-    if (!state?.refreshRendered) { test.skip(); return; }
+    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Desktop: pointer-events:none; no toggle; both spans visible
     expect(state.nowDisplayed).toBe(true);
@@ -212,64 +210,74 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   test.beforeEach(async ({ page }) => {
     await mockOpenMarket(page);
     await loginAsAdmin(page);
+    // Gate on the mocked market-status response (not a fixed sleep): a refresh
+    // stamps lastRefreshAt only while the mocked open market is known to the page.
+    const marketStatus = page.waitForResponse((r) => r.url().includes('/api/market/status'));
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
+    await marketStatus;
   });
 
   test('pointer-events: auto on mobile (media query active)', async ({ page }, { project }) => {
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     const pe = await btn.evaluate(el => getComputedStyle(el).pointerEvents);
     expect(pe).toBe('auto');
   });
 
   test('B3 guard: toggle is no-op before any refresh (no .ats-refresh rendered)', async ({ page }, { project }) => {
-    // This catches the silent failure: _toggle() checks `if (_refreshTs)` and bails
-    // when no refresh has occurred. User taps but nothing visibly changes.
-    if (!project.name.includes('mobile')) test.skip();
+    // Toggle is mobile-only (pointer-events: none on desktop), so the tap guard
+    // has nothing to exercise there. Declared skip with a reason, not a silent bail.
+    test.skip(!isToggleMobile(project), 'AlgoTimestamp toggle is mobile-only');
 
-    // Navigate fresh — bypass any lastRefreshAt set by prior tests
-    await page.evaluate(() => {
-      // Force lastRefreshAt to 0 via sessionStorage clear (stores.js reads from writable(0))
-      // This is approximate; the key test is structural: .ats-refresh not yet rendered.
+    // The derivatives page stamps lastRefreshAt only when its first positions
+    // load completes (loading true→false). Hold that response open for the whole
+    // test so the "no refresh yet" state is deterministic at any hour.
+    await blockLiveTicks(page);
+    await mockOpenMarket(page);
+    await mockDerivativesApi(page);
+    let releasePositions;
+    const positionsHeld = new Promise((resolve) => { releasePositions = resolve; });
+    await page.route('**/api/positions**', async (route) => {
+      await positionsHeld;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(positionsBody([optionRow()])) });
     });
 
-    const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await loginAsAdmin(page);
+    await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
+    const btn = page.locator('button.ats-group').first();
+    await expect(btn, 'AlgoTimestamp renders on the derivatives page').toBeAttached({ timeout: 15_000 });
 
     const stateBefore = await getVisibilityState(page);
-    if (!stateBefore) { test.skip(); return; }
+    expect(stateBefore.refreshRendered, 'no refresh stamp before the first load completes').toBe(false);
 
-    if (!stateBefore.refreshRendered) {
-      // Toggle guard active: verify that tapping produces no change
-      await btn.tap();
-      await page.waitForTimeout(200);
+    // Tap with no refresh stamp: _toggle() must bail, so nothing changes.
+    await btn.tap();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
-      const stateAfter = await getVisibilityState(page);
-      expect(stateAfter.nowDisplayed).toBe(stateBefore.nowDisplayed);
-      expect(stateAfter.refreshRendered).toBe(false); // still absent
-    }
-    // If refreshRendered is already true from a prior test's lastRefreshAt,
-    // skip the guard check — the guard only applies to pre-refresh state.
+    const stateAfter = await getVisibilityState(page);
+    expect(stateAfter.nowDisplayed).toBe(stateBefore.nowDisplayed);
+    expect(stateAfter.refreshRendered).toBe(false); // still absent
+
+    releasePositions();
   });
 
   test('B2 double-fire: single tap toggles ONCE (ontouchend+onclick must not both fire)', async ({ page }, { project }) => {
     // Root cause: both ontouchend and onclick are bound. e.preventDefault() on touchend
     // should suppress the synthetic click. If both fire, toggle goes on→off in one tap,
     // net no-op. This test catches that regression.
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     // Ensure refresh timestamp is available so toggle has something to switch
     await triggerRefreshAndWait(page);
 
     const state0 = await getVisibilityState(page);
-    if (!state0?.refreshRendered) { test.skip(); return; }
+    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Record initial state: on mobile, default is showRefresh=false → now visible
     expect(state0.nowDisplayed).toBe(true);
@@ -277,54 +285,52 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
 
     // Single tap
     await btn.tap();
-    await page.waitForTimeout(150);
-
+    // After ONE tap the state must flip and STAY flipped; a double-fire would
+    // leave it at the initial state, which the poll would never reach.
+    await expect.poll(async () => (await getVisibilityState(page)).refreshDisplayed, { timeout: 3_000 }).toBe(true);
     const state1 = await getVisibilityState(page);
-    // After ONE tap, state must have flipped — NOT returned to initial (double-fire would)
     expect(state1.nowDisplayed).toBe(false);        // now hidden
-    expect(state1.refreshDisplayed).toBe(true);     // refresh visible
   });
 
   test('toggle cycles: tap → refresh visible, tap again → current time visible', async ({ page }, { project }) => {
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     await triggerRefreshAndWait(page);
 
     const state0 = await getVisibilityState(page);
-    if (!state0?.refreshRendered) { test.skip(); return; }
+    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Tap 1 → show refresh time
     await btn.tap();
-    await page.waitForTimeout(150);
+    await expect.poll(async () => (await getVisibilityState(page)).refreshDisplayed, { timeout: 3_000 }).toBe(true);
     const state1 = await getVisibilityState(page);
-    expect(state1.refreshDisplayed).toBe(true);
     expect(state1.nowDisplayed).toBe(false);
 
     // Tap 2 → back to current time
     await btn.tap();
-    await page.waitForTimeout(150);
+    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(true);
     const state2 = await getVisibilityState(page);
     expect(state2.nowDisplayed).toBe(true);
     expect(state2.refreshDisplayed).toBe(false);
   });
 
   test('refresh timestamp content is a valid dual-TZ string', async ({ page }, { project }) => {
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     await triggerRefreshAndWait(page);
 
     const state = await getVisibilityState(page);
-    if (!state?.refreshRendered) { test.skip(); return; }
+    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Tap to show refresh time
     await btn.tap();
-    await page.waitForTimeout(150);
+    await expect.poll(async () => (await getVisibilityState(page))?.refreshDisplayed, { timeout: 5_000 }).toBe(true);
 
     const refreshSpan = btn.locator('.ats-refresh');
     const text = await refreshSpan.textContent();
@@ -335,14 +341,14 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('separator (.ats-sep) is hidden on mobile', async ({ page }, { project }) => {
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     await triggerRefreshAndWait(page);
     const state = await getVisibilityState(page);
-    if (!state?.refreshRendered) { test.skip(); return; }
+    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     const sep = btn.locator('.ats-sep');
     const sepCount = await sep.count();
@@ -368,7 +374,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
     const headerBox = await headerLocator.boundingBox();
     const atsBox = await atsGroupLocator.boundingBox();
 
-    if (!headerBox || !atsBox) { test.skip(); return; }
+    expect(headerBox && atsBox, 'header and AlgoTimestamp have layout boxes').toBeTruthy();
 
     // Verify height does not exceed header with 2px tolerance for rounding
     expect(atsBox.height).toBeLessThanOrEqual(headerBox.height + 2);
@@ -381,10 +387,10 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('font-size smaller on mobile (0.6rem vs inherit on desktop)', async ({ page }, { project }) => {
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     const fontSize = await btn.evaluate(el => getComputedStyle(el).fontSize);
     const fontSizePx = parseFloat(fontSize);
@@ -393,10 +399,10 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('refresh time is never in the future relative to current time', async ({ page }, { project }) => {
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     await triggerRefreshAndWait(page);
 
@@ -412,7 +418,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
       return { nowEpoch: Date.now(), hasRefresh: true };
     });
 
-    if (!timestamps?.hasRefresh) { test.skip(); return; }
+    expect(timestamps?.hasRefresh, 'refresh stamp rendered before the future-time check').toBe(true);
 
     // lastRefreshAt was set before Date.now() was called — always true by construction.
     // Belt-and-suspenders: verify no _lastRefresh in future (store writable(0) → Date.now()).
@@ -433,22 +439,25 @@ test.describe('AlgoTimestamp — Rapid tap stress', () => {
   test.beforeEach(async ({ page }) => {
     await mockOpenMarket(page);
     await loginAsAdmin(page);
+    // Gate on the mocked market-status response (not a fixed sleep): a refresh
+    // stamps lastRefreshAt only while the mocked open market is known to the page.
+    const marketStatus = page.waitForResponse((r) => r.url().includes('/api/market/status'));
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
+    await marketStatus;
   });
 
   test('6 rapid taps end at correct final state (must not desync)', async ({ page }, { project }) => {
     // 6 taps → even number → should end at initial state (showRefresh=false).
     // If double-fire bug is present, each tap = 2 toggles = no-op, and all 6 taps
     // leave state unchanged (same as initial). This test catches both orderings.
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     await triggerRefreshAndWait(page);
     const state0 = await getVisibilityState(page);
-    if (!state0?.refreshRendered) { test.skip(); return; }
+    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     // Record initial: now=visible, refresh=hidden
     const initNow     = state0.nowDisplayed;
@@ -457,36 +466,30 @@ test.describe('AlgoTimestamp — Rapid tap stress', () => {
     // 6 rapid taps with 80ms gap
     for (let i = 0; i < 6; i++) {
       await btn.tap();
-      await page.waitForTimeout(80);
     }
-    await page.waitForTimeout(200);
-
+    // 6 even taps → must settle back to the initial state (poll for the settled value)
+    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(initNow);
     const stateFinal = await getVisibilityState(page);
-    // 6 even taps → must be back to initial state
-    expect(stateFinal.nowDisplayed).toBe(initNow);
     expect(stateFinal.refreshDisplayed).toBe(initRefresh);
   });
 
   test('5 rapid taps end at toggled state (odd count)', async ({ page }, { project }) => {
     // 5 taps → odd → should end at flipped state from initial.
-    if (!project.name.includes('mobile')) test.skip();
+    if (!isToggleMobile(project)) test.skip();
 
     const btn = await findTimestampBtn(page);
-    if (!(await btn.count())) { test.skip(); return; }
+    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
 
     await triggerRefreshAndWait(page);
     const state0 = await getVisibilityState(page);
-    if (!state0?.refreshRendered) { test.skip(); return; }
+    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
 
     for (let i = 0; i < 5; i++) {
       await btn.tap();
-      await page.waitForTimeout(80);
     }
-    await page.waitForTimeout(200);
-
+    // 5 odd taps → flipped from initial (poll for the settled value)
+    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(!state0.nowDisplayed);
     const stateFinal = await getVisibilityState(page);
-    // 5 odd taps → flipped from initial
-    expect(stateFinal.nowDisplayed).toBe(!state0.nowDisplayed);
     expect(stateFinal.refreshDisplayed).toBe(!state0.refreshDisplayed);
   });
 });

@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from datetime import date, datetime, timedelta
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Any, TypedDict
 
 from backend.api.persistence.store_base import PersistentStoreBase
@@ -353,10 +354,8 @@ def _find_ohlcv_token(
     token_map: dict, symbol: str, exchange: str
 ) -> int | None:
     """Look up instrument token, trying exchange first then standard fallback order."""
-    exch_order = [exchange] + [
-        e for e in ("NSE", "NFO", "BSE", "BFO", "MCX", "CDS") if e != exchange
-    ]
-    for ex in exch_order:
+    from backend.shared.exchanges import token_lookup_order
+    for ex in token_lookup_order(exchange):
         tok = token_map.get((symbol, ex))
         if tok is not None:
             return tok
@@ -598,7 +597,7 @@ async def get_or_fetch_daily(
         return _serve_tier1_hit(cached, from_d, to_d)
 
     # ── Tier 2: DB fetch ──────────────────────────────────────────────────────
-    today = date.today()
+    today = timestamp_indian().date()
     db_bars = await _ohlcv_store._db_fetch_existing(sym, exch, from_d, to_d)
 
     if db_bars and _is_complete_range(db_bars, from_d, to_d):

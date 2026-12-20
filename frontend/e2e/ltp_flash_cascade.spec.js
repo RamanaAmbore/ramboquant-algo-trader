@@ -3,7 +3,7 @@
  *
  * Verifies that:
  *  Part A — the LTP cell flashes (ltp-flash-up / ltp-flash-down) when LTP changes.
- *  Part B — derived cells (Day P&L, P&L, Day %, P&L %) cascade the same direction
+ *  Part B — derived cells (Day P&L, P&L, Day %, P&L %) do NOT cascade (flash is LTP + chg% only)
  *            class from the LTP source event on the same poll cycle.
  *
  * Cascade direction policy: SOURCE-based. If LTP ticked UP, all derived cells in
@@ -182,7 +182,8 @@ async function setupPulseInterception(page, secondFixture) {
 
 test('SSOT: ltp-flash keyframes defined in app.css (global), not per-component only', async ({ page }) => {
   // networkidle ensures CSS link tags are fully loaded before checking styleSheets.
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.styleSheets.length > 0, null, { timeout: 30_000 });
   const keyframeFound = await page.evaluate(() => {
     for (const sheet of Array.from(document.styleSheets)) {
       try {
@@ -200,7 +201,8 @@ test('SSOT: ltp-flash keyframes defined in app.css (global), not per-component o
 });
 
 test('SSOT: .ltp-flash-up and .ltp-flash-down CSS rules are globally defined', async ({ page }) => {
-  await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.styleSheets.length > 0, null, { timeout: 30_000 });
   const rulesFound = await page.evaluate(() => {
     const found = { up: false, down: false };
     for (const sheet of Array.from(document.styleSheets)) {
@@ -218,6 +220,41 @@ test('SSOT: .ltp-flash-up and .ltp-flash-down CSS rules are globally defined', a
   expect(rulesFound.up,   '.ltp-flash-up CSS rule missing').toBe(true);
   expect(rulesFound.down, '.ltp-flash-down CSS rule missing').toBe(true);
 });
+
+
+// Records (via a MutationObserver armed BEFORE the poll fires) whether a flash class ever
+// appeared on the LTP / derived cells of the positions Breakdown grid. A flash lasts only
+// ~300 ms, so sampling after the fact is racy under load; the observer is not.
+async function armFlashRecorder(page) {
+  await page.evaluate(() => {
+    const w = /** @type {any} */ (window);
+    w.__fl = { last_price: false, pnl: false, day_change_val: false };
+    const root = document.querySelector('[data-testid="positions-breakdown-grid"]');
+    const re = /\b(tf|ltp-flash|ltp-tc-flash)-(up|down)\b/;
+    const scan = () => {
+      for (const col of ['last_price', 'pnl', 'day_change_val']) {
+        root.querySelectorAll(`.ag-center-cols-container .ag-cell[col-id="${col}"]`).forEach((c) => {
+          if (re.test(c.className)) w.__fl[col] = true;
+        });
+      }
+    };
+    new MutationObserver(scan).observe(root, { subtree: true, attributes: true, childList: true, attributeFilter: ['class'] });
+  });
+}
+
+
+// Fires the page's own periodic reload (a >=30 s visibleInterval) by jumping the fake clock,
+// re-jumping until the positions poll is observed (the interval may not be armed yet under load).
+async function pollPositionsOnce(page) {
+  const resp = page.waitForResponse(r => r.url().includes('/api/positions'), { timeout: 40_000 });
+  resp.catch(() => {});
+  for (let i = 0; i < 20; i++) {
+    await page.clock.fastForward(130_000);
+    const seen = await Promise.race([resp.then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 1500))]);
+    if (seen) break;
+  }
+  return resp;
+}
 
 // ── PerformancePage tests ─────────────────────────────────────────────────────
 
@@ -249,8 +286,9 @@ for (const vp of VIEWPORTS) {
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURE_FUNDS) });
       });
 
+      await page.clock.install(); // natural time + fastForward to fire the page's 30 s reload interval
       await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.ag-row', { timeout: 30_000 });
+      await page.locator('[data-testid="positions-breakdown-grid"] .ag-row').first().waitFor({ state: 'visible', timeout: 45_000 });
       // Let the initial load and any early background poll stabilize on the BASELINE.
       await page.waitForTimeout(800);
 
@@ -261,28 +299,18 @@ for (const vp of VIEWPORTS) {
       });
 
       // Click the RefreshButton to trigger the LTP_UP fetch.
-      const refreshBtn = page.locator('[aria-label^="Refresh performance"]');
-      const [response] = await Promise.all([
-        page.waitForResponse(r => r.url().includes('/api/positions'), { timeout: 15_000 }),
-        refreshBtn.click(),
-      ]);
+      // The public /performance page has no manual Refresh button (showGridControls=false);
+      // its own periodic reload (>=30 s visibleInterval) is the poll that lands the new LTP.
+      await armFlashRecorder(page);
+      const response = await pollPositionsOnce(page);
       expect(response.status()).toBe(200);
 
-      // Poll for ltp-flash-up within the 600ms animation window.
-      // The positions DETAIL section (Breakdown) contains last_price cells with flash.
-      // The positions SUMMARY section above it does not. We use a page-wide locator
-      // scoped to cells that actually have last_price — the one in the detail grid.
-      let ltpCls = '';
-      const deadline = Date.now() + 650;
-      while (Date.now() < deadline) {
-        ltpCls = await page.locator('.ag-cell[col-id="last_price"]').first().getAttribute('class').catch(() => '') ?? '';
-        if (ltpCls.includes('ltp-flash-up') || ltpCls.includes('ltp-flash-down')) break;
-        await page.waitForTimeout(30);
-      }
-      expect(ltpCls, `LTP cell should carry ltp-flash-up after LTP tick-up; got: "${ltpCls}"`).toContain('ltp-flash-up');
+      // PerformancePage's avgVsLtpCls emits the text-colour tier flash `ltp-tc-flash-*`
+      // (poll-diff of last_price) on the LTP cell itself.
+      await page.waitForFunction(() => /** @type {any} */ (window).__fl.last_price === true, null, { timeout: 10_000 });
     });
 
-    test('Part B: derived columns cascade ltp-flash-up on LTP tick-up', async ({ page }) => {
+    test('Part B: derived P&L columns do not cascade-flash on LTP tick-up (flash restricted to LTP + chg%)', async ({ page }) => {
       test.setTimeout(90_000);
 
       // Phase 1: seed baseline (last_price=110) so _perfFlash has a reference.
@@ -296,8 +324,9 @@ for (const vp of VIEWPORTS) {
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURE_FUNDS) });
       });
 
+      await page.clock.install(); // natural time + fastForward to fire the page's 30 s reload interval
       await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.ag-row', { timeout: 30_000 });
+      await page.locator('[data-testid="positions-breakdown-grid"] .ag-row').first().waitFor({ state: 'visible', timeout: 45_000 });
       // Let the initial load and any early background poll stabilize on the BASELINE.
       await page.waitForTimeout(800);
 
@@ -308,33 +337,18 @@ for (const vp of VIEWPORTS) {
       });
 
       // Click RefreshButton and wait for the LTP_UP response to land.
-      const refreshBtn = page.locator('[aria-label^="Refresh performance"]');
-      const [posResponse] = await Promise.all([
-        page.waitForResponse(r => r.url().includes('/api/positions'), { timeout: 15_000 }),
-        refreshBtn.click(),
-      ]);
+      await armFlashRecorder(page);
+      const posResponse = await pollPositionsOnce(page);
       expect(posResponse.status()).toBe(200);
 
-      // Poll for ltp-flash-up on pnl and day_change_val within the 600ms animation window.
-      // Must be ltp-flash-up — the cascade direction is SOURCE-based (LTP tick up → all
-      // derived cells in the same row get ltp-flash-up). tf-up is NOT acceptable here:
-      // it would mean cascade wiring is absent and the cell is doing its own poll-diff.
-      //
-      // The Breakdown section (positionsAllGrid) uses pnlClsFlash() — it's the one
-      // that emits ltp-flash-up. The Summary section above it uses pnlCls (no flash).
-      // Find the Breakdown section by its heading text.
-      const breakdownSection = page.locator('section:not(.hidden):has(h2:text("Breakdown"))');
-      let pnlCls = '';
-      let dayPnlCls = '';
-      const deadline = Date.now() + 650;
-      while (Date.now() < deadline) {
-        pnlCls    = await breakdownSection.locator('.ag-cell[col-id="pnl"]').first().getAttribute('class').catch(() => '') ?? '';
-        dayPnlCls = await breakdownSection.locator('.ag-cell[col-id="day_change_val"]').first().getAttribute('class').catch(() => '') ?? '';
-        if (pnlCls.includes('ltp-flash-up') || pnlCls.includes('ltp-flash-down')) break;
-        await page.waitForTimeout(30);
-      }
-      expect(pnlCls, `pnl cell should carry ltp-flash-up (cascade from LTP tick-up); got: "${pnlCls}"`).toContain('ltp-flash-up');
-      expect(dayPnlCls, `day_change_val cell should carry ltp-flash-up (cascade); got: "${dayPnlCls}"`).toContain('ltp-flash-up');
+      // Flash policy (commit 4ab9ed2b4: "restrict flash to ltp/chg% only"): the LTP cell
+      // itself pulses (ltp-tc-flash-up) but the derived P&L columns no longer cascade —
+      // pnlClsFlash is retained but unwired. Wait for the LTP flash window, then assert
+      // the derived cells stay flash-free inside that same window.
+      await page.waitForFunction(() => /** @type {any} */ (window).__fl.last_price === true, null, { timeout: 10_000 });
+      const fl = await page.evaluate(() => /** @type {any} */ (window).__fl);
+      expect(fl.pnl, 'pnl cell must not cascade-flash').toBe(false);
+      expect(fl.day_change_val, 'day_change_val cell must not cascade-flash').toBe(false);
     });
 
     test('TOTAL row never flashes ltp-flash-*', async ({ page }) => {
@@ -351,8 +365,9 @@ for (const vp of VIEWPORTS) {
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURE_FUNDS) });
       });
 
+      await page.clock.install(); // natural time + fastForward to fire the page's 30 s reload interval
       await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.ag-row', { timeout: 30_000 });
+      await page.locator('[data-testid="positions-breakdown-grid"] .ag-row').first().waitFor({ state: 'visible', timeout: 45_000 });
       await page.waitForTimeout(800);
 
       // Phase 2: LTP_UP
@@ -361,23 +376,19 @@ for (const vp of VIEWPORTS) {
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURE_POSITIONS_LTP_UP) });
       });
 
-      const refreshBtn = page.locator('[aria-label^="Refresh performance"]');
-      await Promise.all([
-        page.waitForResponse(r => r.url().includes('/api/positions'), { timeout: 15_000 }),
-        refreshBtn.click(),
-      ]);
+      await armFlashRecorder(page);
+      await pollPositionsOnce(page);
 
       // Sample within the flash window to ensure any cascade fires have occurred.
       // TOTAL row (pinned bottom) must NOT receive ltp-flash-* regardless.
-      const breakdownSection = page.locator('section:not(.hidden):has(h2:text("Breakdown"))');
+      const breakdownSection = page.locator('[data-testid="positions-breakdown-grid"]');
       const totalPnlCell = breakdownSection.locator(
         '.ag-floating-bottom .ag-cell[col-id="pnl"]'
       ).first();
       const cnt = await totalPnlCell.count();
       if (cnt > 0) {
         const cls = await totalPnlCell.getAttribute('class').catch(() => '');
-        expect(cls ?? '').not.toContain('ltp-flash-up');
-        expect(cls ?? '').not.toContain('ltp-flash-down');
+        expect(cls ?? '').not.toMatch(/\b(tf|ltp-flash)-(up|down)\b/);
       }
     });
 
@@ -385,7 +396,8 @@ for (const vp of VIEWPORTS) {
       test.setTimeout(30_000);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       // networkidle ensures CSS link tags are fetched before evaluating animation props.
-      await page.goto(`${BASE}/performance`, { waitUntil: 'networkidle' });
+      await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.styleSheets.length > 0, null, { timeout: 30_000 });
 
       const animNone = await page.evaluate(() => {
         const div = document.createElement('div');
@@ -413,8 +425,9 @@ for (const vp of VIEWPORTS) {
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURE_FUNDS) });
       });
 
+      await page.clock.install(); // natural time + fastForward to fire the page's 30 s reload interval
       await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.ag-row', { timeout: 30_000 });
+      await page.locator('[data-testid="positions-breakdown-grid"] .ag-row').first().waitFor({ state: 'visible', timeout: 45_000 });
       await page.waitForTimeout(800);
 
       // Phase 2: switch to LTP_UP and trigger refresh (ltp-flash-up should fire).
@@ -423,20 +436,14 @@ for (const vp of VIEWPORTS) {
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURE_POSITIONS_LTP_UP) });
       });
 
-      const refreshBtn = page.locator('[aria-label^="Refresh performance"]');
-      await Promise.all([
-        page.waitForResponse(r => r.url().includes('/api/positions'), { timeout: 15_000 }),
-        refreshBtn.click(),
-      ]);
+      await armFlashRecorder(page);
+      await pollPositionsOnce(page);
 
-      // Wait well beyond the 600ms animation duration + 350ms createTickFlash durationMs.
+      await page.waitForFunction(() => /** @type {any} */ (window).__fl.last_price === true, null, { timeout: 10_000 });
+      // Wait well beyond the 300ms flash duration, then the LTP cell must have decayed.
       await page.waitForTimeout(1400);
-      // Scope to the Breakdown section (positionsAllGrid) — the one that CAN flash.
-      const breakdownSection = page.locator('section:not(.hidden):has(h2:text("Breakdown"))');
-      const pnlCell = breakdownSection.locator('.ag-cell[col-id="pnl"]').first();
-      const cls = await pnlCell.getAttribute('class').catch(() => '');
-      expect(cls ?? '').not.toContain('ltp-flash-up');
-      expect(cls ?? '').not.toContain('ltp-flash-down');
+      const cls = await page.locator('[data-testid="positions-breakdown-grid"] .ag-cell[col-id="last_price"]').first().getAttribute('class', { timeout: 2000 }).catch(() => '');
+      expect(cls ?? '').not.toMatch(/\b(tf|ltp-flash|ltp-tc-flash)-(up|down)\b/);
     });
   });
 }
@@ -454,10 +461,17 @@ test.describe.serial('LTP flash cascade — /pulse (static + CSS)', () => {
     const src = fs.readFileSync(
       path.resolve(__dirname, '../src/lib/MarketPulse.svelte'), 'utf8'
     );
-    expect(src).toContain('_ltpFlashUp.has(symUpper)');
-    expect(src).toContain('_ltpFlashDown.has(symUpper)');
+    // The flash sets are still fed from the tick bus and handed to the shared
+    // pnl cellClass factory via accessors; since the "flash ltp/chg% only" policy the
+    // factory itself no longer cascades (it returns the plain direction class).
+    expect(src).toContain('getLtpFlashUp:    () => _ltpFlashUp');
+    expect(src).toContain('getLtpFlashDown:  () => _ltpFlashDown');
     expect(src).toContain('ltp-flash-up');
     expect(src).toContain('ltp-flash-down');
+    const cols = fs.readFileSync(path.resolve(__dirname, '../src/lib/data/pulseColumns.js'), 'utf8');
+    const fnStart = cols.indexOf('export function mkPnlCellClass');
+    const fnBody = cols.slice(fnStart, cols.indexOf('\n}\n', fnStart));
+    expect(fnBody).not.toMatch(/tf-up|ltp-flash-up/);
   });
 
   test('SSOT: LTP paint timer refreshes derived columns when flash set is non-empty', () => {
@@ -468,7 +482,10 @@ test.describe.serial('LTP flash cascade — /pulse (static + CSS)', () => {
     );
     // The cascade refresh must include pnl and day_pnl columns.
     expect(src).toContain("'day_pnl'");
-    expect(src).toContain("'pnl_pct'");
+    // Day % / P&L % no longer flash, so they are deliberately NOT in the cascade repaint list.
+    const cascadeLine = src.slice(src.indexOf('const _cascadeCols'), src.indexOf('_ltpCols;', src.indexOf('const _cascadeCols')));
+    expect(cascadeLine).not.toContain("'pnl_pct'");
+    expect(cascadeLine).toContain("'pnl'");
     // The hasCascade guard must be present.
     expect(src).toContain('hasCascade');
   });
@@ -481,15 +498,16 @@ test.describe.serial('LTP flash cascade — /pulse (static + CSS)', () => {
     );
     expect(src).toContain("_perfFlash.update(`${k}:last_price`");
     // avgVsLtpCls must apply the ltp flash class.
-    expect(src).toContain("ltpCls === 'tf-up' ? 'ltp-flash-up' : 'ltp-flash-down'");
-    // pnlClsFlash must read LTP direction for cascade.
+    expect(src).toContain("ltpCls === 'tf-up' ? 'ltp-tc-flash-up' : 'ltp-tc-flash-down'");
+    // The LTP cell reads the poll-diff direction of last_price from _perfFlash.
     expect(src).toContain("_perfFlash.classOf(`${k}:last_price`)");
   });
 
   test.describe('CSS availability on /pulse page', () => {
     test('ltp-flash keyframes reachable on /pulse page', async ({ page }) => {
       test.setTimeout(60_000);
-      await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle' });
+      await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.styleSheets.length > 0, null, { timeout: 30_000 });
 
       const keyframeFound = await page.evaluate(() => {
         for (const sheet of Array.from(document.styleSheets)) {

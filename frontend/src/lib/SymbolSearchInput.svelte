@@ -31,7 +31,7 @@
     pins       = /** @type {string[]} */ ([]),
     resolvePin = /** @type {((pin: string) => string | null) | null} */ (null),
     type       = /** @type {'ALL'|'EQ'|'FUT'|'OPT'} */ ('ALL'),
-    exchangeFilter = /** @type {string} */ ('ALL'),
+    exchangeFilter = /** @type {string | string[]} */ ('ALL'),
     placeholder = 'Type 3+ chars…',
     minChars   = 3,
     onPick     = /** @type {(sym: string, meta?: {pinLabel?: string, exchange?: string, type?: string}) => void} */ ((_sym, _meta) => {}),
@@ -123,9 +123,11 @@
   /** Filter a list of instrument rows by the active exchangeFilter prop. */
   function _filterByExchange(/** @type {any[]} */ rows) {
     if (!exchangeFilter || exchangeFilter === 'ALL') return rows;
+    const _set = Array.isArray(exchangeFilter) ? exchangeFilter : null;
+    if (_set && !_set.length) return rows;
     return rows.filter(r => {
       const e = String(r?.e || r?.exchange || '').toUpperCase();
-      return e === exchangeFilter;
+      return _set ? _set.includes(e) : e === exchangeFilter;
     });
   }
 
@@ -302,8 +304,8 @@
   }
 
   .ssi-input {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: var(--white-04);
+    border: 1px solid var(--white-10);
     border-radius: 3px;
     padding: 0.18rem 0.45rem;
     color: var(--c-action);
@@ -320,7 +322,7 @@
     background: rgba(251, 191, 36, 0.06);
   }
   .ssi-input::placeholder {
-    color: rgba(251, 191, 36, 0.40);
+    color: var(--algo-amber-40);
     font-weight: 600;
     text-transform: none;
   }
@@ -335,9 +337,9 @@
     max-height: 18rem;
     overflow-y: auto;
     background: #1b2540;
-    border: 1px solid rgba(251, 191, 36, 0.35);
+    border: 1px solid var(--algo-amber-35);
     border-radius: 4px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 4px 16px var(--black-55);
     display: flex;
     flex-direction: column;
   }
@@ -389,7 +391,7 @@
      search combobox used before. Text colour on hover is left at the
      stronger amber too, matching the reference exactly. */
   .ssi-row:hover {
-    background: rgba(251, 191, 36, 0.15);
+    background: var(--algo-amber-15);
     color: var(--c-action);
     border-left-color: var(--c-action);
   }
@@ -402,8 +404,8 @@
      this class — they have no persistent "selected" state, only the
      transient hover above. */
   .ssi-row-active {
-    background: rgba(251, 191, 36, 0.12);
-    border-left-color: rgba(251, 191, 36, 0.65);
+    background: var(--algo-amber-12);
+    border-left-color: var(--algo-amber-65);
   }
   .ssi-row-active::before {
     content: '✓';

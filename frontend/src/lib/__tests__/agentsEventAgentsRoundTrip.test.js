@@ -59,7 +59,7 @@ function compile(text, opts = {}) {
 
 describe('Wave 2 — byte-identical compile gate: all 14 real SEEDED_AGENTS shapes', () => {
   // 2026-10-25 alert-channel collapse (commit 7d2b51fc): 23 -> 10 seeded
-  // kind='event' agents. See CLAUDE.md's "Alert-channel collapse" entry.
+  // kind='event' agents. See docs/reference/alerts.md's "Alert-channel collapse" entry.
   // 2026-11-03: 10 -> 11 -> 12 -> 13 — the alert-agent audit's own
   // Waves 1/2/3 add `market-status-alert` / `action-notify-alert` /
   // `order-cancelled-alert`, all brand-new dedicated agents (unrelated
@@ -71,7 +71,7 @@ describe('Wave 2 — byte-identical compile gate: all 14 real SEEDED_AGENTS shap
   // `draft-sweep-alert` (SEED_VERSION 9 -> 10), same shape again.
   // 2026-11-08 alert-agent audit fix round 2: 15 -> 16 — `action-notify-
   // alert` was itself retired (deactivated, never deleted — see
-  // CLAUDE.md's `_RETIRED_SLUGS` convention) when `notify=` was removed
+  // docs/reference/alerts.md's `_RETIRED_SLUGS` convention) when `notify=` was removed
   // from the DSL, and `app-message-alert` was added the same round to
   // fix a silent CRITICAL-drop bug (`APP_MESSAGE_AGENT`). Net +1.
   // 2026-11-19 alert-agent consolidation: 16 -> 14 — `gtt-orphan-

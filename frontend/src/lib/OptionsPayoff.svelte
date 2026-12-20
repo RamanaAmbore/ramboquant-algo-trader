@@ -30,6 +30,7 @@
    *   expiryPnlOffset?: number,
    *   dayPnl?:      number|null,
    *   dayPnlPct?:   number|null,
+   *   modelDayPnl?: number|null,
    *   onRefresh?:   (() => void) | null,
    *   loading?:     boolean,
    *   refreshing?:  boolean,
@@ -47,6 +48,8 @@
    *   expPnlCostBasis?: number|null,
    *   asOfDays?:    number|null,
    *   onAsOfDaysChange?: ((days: number|null) => void) | null,
+   *   spotState?:   'ready'|'loading'|'error'|'unavailable',
+   *   spotStale?:   boolean,
    * }} */
   let {
     payoff = [],
@@ -97,6 +100,14 @@
     // `candidatesDayPnlPct`. null → the gold Day P&L decoration below
     // renders ₹ only, no fabricated 0%.
     dayPnlPct = /** @type {number|null} */ (null),
+    // Portfolio-wide model Day P&L move (frozen-vol Black-Scholes/
+    // Black-76 reprice since this morning's baseline) over the SAME
+    // enabled-leg basket `dayPnl` above uses — Σ `modelDayPnlStrict`
+    // (nav.js, no actual-Day-P&L fallback, so it can never equal the
+    // Day P&L row by construction; the Pulse "Model P&L" column reads the
+    // same raw field). Distinct from the "Adj P&L" stat row further down
+    // (this chart's own today-curve value). null → the DAY MDL row hides.
+    modelDayPnl = /** @type {number|null} */ (null),
     // Cost-basis denominator for the Exp P&L pill's % companion
     // (2026-11-28, operator: both bottom-of-spot-line pills must show
     // a percentage, not just the ₹ amount). Σ |avg_cost × qty| over the
@@ -182,6 +193,26 @@
     // slider entirely, same "omit to hide" convention as the toggles.
     asOfDays = /** @type {number|null} */ (null),
     onAsOfDaysChange = /** @type {((days: number|null) => void) | null} */ (null),
+    // Three-state spot display (Fix 1, 2026-12-14) — the caller
+    // (derivatives/+page.svelte) is the only one who knows WHY `spot` is
+    // null: a strategy fetch still in flight/stale, a confirmed failure,
+    // or a successful fetch that genuinely has nothing for this
+    // underlying. `resolvePayoffSpotState()` (resolveUnderlying.js) is the
+    // pure resolver; this component only renders the result. Default
+    // 'ready' means "no information" — every existing caller that doesn't
+    // wire this prop keeps the EXACT prior behaviour (a null spot renders
+    // nothing, the pre-fix blank-pill case, which is also this prop's own
+    // 'unavailable' meaning).
+    spotState = /** @type {'ready'|'loading'|'error'|'unavailable'} */ ('ready'),
+    // Per-symbol tick staleness (Fix 3, 2026-12-14) — true when the live
+    // tick backing `spot` hasn't updated in at least
+    // symbolStoreArbitration.js's STALE_THRESHOLD_MS (75s), while the
+    // underlying's own segment is open. Only meaningful when `spot != null`
+    // (a resolved value actually backed by a real tick); the caller never
+    // sets this while the segment is closed or the spot came from a
+    // tick-less fallback (e.g. `strategy.spot`) — see the page's own
+    // `_payoffSpotStale` derived for the exact gating.
+    spotStale = false,
   } = $props();
 
   // Days until the anchor contract expires — used to decide whether
@@ -238,7 +269,7 @@
 
   const spotPct = $derived.by(() => {
     if (spot == null || prevClose == null || prevClose <= 0) return null;
-    return ((spot - prevClose) / prevClose) * 100;
+    return recomputeDayChange(spot, prevClose)?.day_change_pct ?? null;
   });
 
   // Apply the realised-P&L offset to the entire payoff curve. Closed
@@ -435,7 +466,7 @@
   // Payoff-stats overlay tooltip triggers — field-as-trigger (the
   // overlay is too tight for a separate chip), hideButton + anchor +
   // bind:open, same mechanism as ChartWorkspace's Greeks strip.
-  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, pnl: false, adj: false, expPnl: false, dte: false, iv: false });
+  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, dayModelPnl: false, pnl: false, adj: false, expPnl: false, dte: false, iv: false });
   /** @type {Record<string, HTMLElement>} */
   let _psHintAnchor = $state({});
   function _psHintKeydown(/** @type {KeyboardEvent} */ e, /** @type {() => void} */ fn) {
@@ -611,11 +642,18 @@
   /** @type {ReturnType<typeof setTimeout> | null} */
   let _snapTimer = null;
   let _snapTransition = $state(false);
+  // `yDomain` is a $derived OBJECT: every routine poll that re-evaluates it
+  // hands the effect a brand-new object (identity changed) even when lo/hi are
+  // numerically identical, which re-armed the snap window on every 5s refetch
+  // and defeated the smooth transition. Compare the domain-shaping VALUES.
+  let _prevDomainSig = '';
   $effect(() => {
     // Read every domain-shaping value so the effect reruns exactly when
     // one of them changes — never on a routine curve/spot/dayPnl update.
-    void sMin; void sMax; void yDomain.lo; void yDomain.hi; void legSignature; void pan;
+    const sig = `${sMin}|${sMax}|${yDomain.lo}|${yDomain.hi}|${legSignature}|${pan ? JSON.stringify(pan) : ''}`;
     untrack(() => {
+      if (sig === _prevDomainSig) return;
+      _prevDomainSig = sig;
       _snapTransition = true;
       if (_snapTimer) clearTimeout(_snapTimer);
       _snapTimer = setTimeout(() => { _snapTransition = false; }, 350);
@@ -713,6 +751,8 @@
 
   import { untrack, onDestroy } from 'svelte';
   import { priceFmt, aggFmt, aggCompact, ltpDayClass, fmtPctScaled } from '$lib/format';
+  import { moneyFmt } from '$lib/data/moneyFmt';
+  import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { interpAt } from '$lib/data/derivativesMath.js';
   import { curveBreakevens } from '$lib/data/payoffBreakevens.js';
   import { todayIST } from '$lib/dateFormat.js';
@@ -899,7 +939,7 @@
   });
 
   function fmtMoney(/** @type {number} */ v) {
-    return `₹${aggFmt(v)}`;
+    return moneyFmt(v);
   }
   function fmtSpot(/** @type {number} */ v) {
     return `₹${priceFmt(v)}`;
@@ -914,10 +954,16 @@
   // (never shown as a fabricated "—" or "0%") when the caller has no
   // usable previous-market-value basis for it — see `dayPnlPct`'s own
   // prop doc above.
-  function fmtDayPnlPillLabel(/** @type {number} */ v, /** @type {number|null|undefined} */ pct) {
-    const money = `${v >= 0 ? '+' : ''}${fmtMoney(v)}`;
-    if (pct == null || !isFinite(pct)) return money;
-    return `${money} (${fmtPctScaled(pct, 2, true)})`;
+  function fmtDayPnlPillLabel(/** @type {number} */ v, /** @type {number|null|undefined} */ modelV) {
+    const signed = (/** @type {number} */ n) => `${n >= 0 ? '+' : ''}${fmtMoney(n)}`;
+    const money = signed(v);
+    // Operator (2026-12-15): the % companion is replaced by the Day MODEL
+    // P&L, separated by a slash — "Market Day P&L / Day Model P&L". The
+    // model figure is the strict per-leg value (never the actual-Day-P&L
+    // fallback), so it is simply omitted — never a fabricated 0 or "—" —
+    // when no enabled leg has a real model value.
+    if (modelV == null || !isFinite(modelV)) return money;
+    return `${money} / ${signed(modelV)}`;
   }
 
   // Label for the Exp P&L pill (below) — "₹98,150 (+12.34%)". Mirrors
@@ -1207,8 +1253,31 @@
          a real spot price with at least one leg in flight. Suppresses
          the brief "fallback strike" flash for MCX commodities when
          the instruments cache is cold and the spot resolver falls
-         back to the strike. -->
+         back to the strike. Unchanged by Fix 1 below — this branch is
+         keyed off the pre-existing `loading` prop only, which the
+         caller only ever sets true during the genuine first-load window
+         (never during a routine underlying switch once anything has
+         loaded this session — see `spotState` for that case). -->
     <div class="payoff-empty">
+      Resolving spot…
+    </div>
+  {:else if !payoff.length && spotState === 'error'}
+    <!-- Fix 1 (2026-12-14) — a cold-start underlying (no cached curve to
+         fall back to yet) whose strategy fetch has genuinely failed must
+         not keep saying "Resolving spot…" forever; the backend retries
+         on its own 5s cadence, this is just telling the operator why
+         nothing has rendered yet. -->
+    <div class="payoff-empty payoff-empty-error" data-testid="payoff-spot-state-error">
+      Spot price unavailable — retrying automatically.
+    </div>
+  {:else if !payoff.length && spotState === 'loading'}
+    <!-- Fix 1 (2026-12-14) — same cold-start window as the `loading`
+         branch above, but for the case where the page's own curve-level
+         `loading` flag has already gone false this session (a strategy
+         loaded for SOME underlying earlier) while THIS underlying's own
+         first fetch is still in flight/stale. Without this the operator
+         sees the generic, inaccurate "No payoff data." below. -->
+    <div class="payoff-empty" data-testid="payoff-spot-state-loading">
       Resolving spot…
     </div>
   {:else if !payoff.length}
@@ -1255,7 +1324,28 @@
               ? `Spot anchor: ${spotAnchor.contract} (the strategy's actual anchor contract — matches the expiry of its legs, not necessarily the front month). True MCX spot isn't published. Cost-of-carry may differ from a front-month proxy by ₹50-200.`
               : 'Current spot price for the underlying — anchor for every other stat in this overlay'} />
           </span>
-          <span class={'ps-v ' + ltpDayClass(spotPct) + ' ' + _spotFlash.classOf('spot')}>{fmtSpot(spot)}</span>
+          <!-- `.ps-row` is `display: contents`, so its children become
+               DIRECT items of the `.payoff-stats` 2-column grid — a bare
+               3rd child here would shift every LATER row's cells by one
+               column. The stale badge is kept inside a single wrapper
+               span (still exactly 2 grid items: the `ps-k` label, this
+               wrapper) rather than as a sibling of the value span. -->
+          <span class="ps-v-wrap">
+            <span class={'ps-v ' + ltpDayClass(spotPct) + ' ' + _spotFlash.classOf('spot')}>{fmtSpot(spot)}</span>
+            {#if spotStale}
+              <!-- Fix 3 (2026-12-14) — the live tick backing this spot
+                   hasn't updated in STALE_THRESHOLD_MS
+                   (symbolStoreArbitration.js, 75s) while the underlying's
+                   own segment is open. Exact visual convention as
+                   RefreshButton.svelte's `.rf-tick-stale-badge` (TICKS
+                   STALE) — copied, not reinvented, per the shared
+                   staleness pattern this app already has. -->
+              <span class="payoff-spot-stale-badge" data-testid="payoff-spot-stale-badge"
+                    title="Live tick on this contract hasn't updated in 75s+ — spot price may be frozen">
+                STALE
+              </span>
+            {/if}
+          </span>
         </div>
         {#if spotPct != null}
           <div class="ps-row">
@@ -1271,6 +1361,41 @@
             </span>
           </div>
         {/if}
+      {:else if spotState === 'loading'}
+        <!-- Fix 1 (2026-12-14) — the curve itself (`payoff`) is already
+             rendering (a cached last-good snapshot for this root, or a
+             what-if curve), but `spot` for THIS fetch cycle hasn't
+             resolved yet. Previously this just silently hid the SPOT
+             row — identical to the 'unavailable' case below, giving the
+             operator no way to tell "still loading" from "genuinely no
+             spot for this underlying." -->
+        <div class="ps-row">
+          <span class="ps-k">LTP</span>
+          <span class="ps-v ps-flat ps-spot-pending" data-testid="payoff-spot-row-loading">
+            <span class="payoff-dte-spin" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="11" height="11">
+                <circle cx="8" cy="8" r="5.5"
+                  fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-dasharray="9 30" />
+              </svg>
+            </span>
+            Resolving…
+          </span>
+        </div>
+      {:else if spotState === 'error'}
+        <!-- Fix 1 (2026-12-14) — the strategy fetch for this underlying
+             has a confirmed failure; a frozen "Resolving…" would be
+             actively misleading here (nothing is in flight that will
+             fix this on its own in the next instant — the backend's own
+             5s retry loop owns recovery). -->
+        <div class="ps-row">
+          <span class="ps-k">LTP</span>
+          <span class="ps-v ps-neg ps-spot-pending" data-testid="payoff-spot-row-error"
+                title="Spot price fetch failed — retrying automatically">
+            Unavailable
+          </span>
+        </div>
       {/if}
       {#if prevClose != null && Number.isFinite(prevClose) && prevClose > 0}
         <!-- Yesterday's close — anchors the SPOT colour direction and
@@ -1304,6 +1429,30 @@
           </span>
           <span class={'ps-v ' + (dayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
             {fmtMoney(dayPnl)}
+          </span>
+        </div>
+      {/if}
+      {#if modelDayPnl != null}
+        <!-- DAY MODEL P&L row (2026-12 Wave 2 Fix 10(a)) — portfolio-wide
+             frozen-vol Black-Scholes/Black-76 reprice since this
+             morning's baseline, over the SAME enabled-leg basket the
+             DAY P&L row above uses. Matches NavStrip's "Model P&L" pill
+             and the MarketPulse Positions grid's "Model P&L" column
+             exactly for the same legs. Deliberately a DIFFERENT concept
+             from the "Model P&L" stat row further down this overlay
+             (that one is this chart's own theoretical today-curve
+             valuation at current spot) — the "Day" prefix here is what
+             distinguishes the two; they are not interchangeable. -->
+        <div class="ps-row">
+          <span class="ps-k" bind:this={_psHintAnchor.dayModelPnl} role="button" tabindex="0"
+                aria-expanded={_psHintOpen.dayModelPnl}
+                onclick={() => { _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl; }}
+                onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl)}>Day Mdl P&amp;L
+            <InfoHint popup hideButton id="ps-hint-day-model-pnl" anchor={_psHintAnchor.dayModelPnl} bind:open={_psHintOpen.dayModelPnl}
+              panel title="Day Mdl P&amp;L" text="Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Pulse Positions &quot;Model P&amp;L&quot; column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this row never does). Hidden when no enabled leg has one. Distinct from the Adj P&amp;L row further down." />
+          </span>
+          <span class={'ps-v ' + (modelDayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
+            {fmtMoney(modelDayPnl)}
           </span>
         </div>
       {/if}
@@ -1346,7 +1495,7 @@
                 onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.pnl = !_psHintOpen.pnl)}>Mark P&amp;L
             <InfoHint popup hideButton id="ps-hint-pnl" anchor={_psHintAnchor.pnl} bind:open={_psHintOpen.pnl}
               panel title="Mark P&amp;L" text={realizedPnl !== 0
-              ? `Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Model P&amp;L row below shows the adjusted figure that matches the dashboard exactly and the chart's own curve.`
+              ? `Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Adj P&amp;L row below shows the adjusted figure that matches the dashboard exactly and the chart's own curve.`
               : "Position lifetime P&amp;L at the current spot — Black-Scholes value of all open legs minus entry cost. NOT today's intraday move — use the Day P&amp;L row above for that."} />
           </span>
           <span class={'ps-v ' + (((curveAtSpot?.today_value ?? 0) - realizedPnl) >= 0 ? 'ps-pos' : 'ps-neg')}>
@@ -1354,7 +1503,8 @@
           </span>
         </div>
         {#if realizedPnl !== 0}
-          <!-- "Model P&L" — the chart's own already-adjusted TODAY-curve
+          <!-- "Adj P&L" (renamed from "Model P&L" 2026-12-15 — that label collided
+               with NavStrip/Pulse's day "Model P&L") — the chart's own already-adjusted TODAY-curve
                value, read directly, never recomputed. Matches the curve
                and dart by construction (same source), and equals
                Mark P&L + Mark Adj mathematically (Mark P&L above is
@@ -1369,9 +1519,9 @@
             <span class="ps-k" bind:this={_psHintAnchor.adj} role="button" tabindex="0"
                   aria-expanded={_psHintOpen.adj}
                   onclick={() => { _psHintOpen.adj = !_psHintOpen.adj; }}
-                  onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.adj = !_psHintOpen.adj)}>Model P&amp;L
+                  onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.adj = !_psHintOpen.adj)}>Adj P&amp;L
               <InfoHint popup hideButton id="ps-hint-adj" anchor={_psHintAnchor.adj} bind:open={_psHintOpen.adj}
-                panel title="Model P&amp;L" text="Mark P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot." />
+                panel title="Adj P&amp;L" text="Mark P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot." />
             </span>
             <span class={'ps-v ' + ((curveAtSpot?.today_value ?? 0) >= 0 ? 'ps-pos' : 'ps-neg')}>
               {fmtMoney(curveAtSpot?.today_value)}
@@ -1389,7 +1539,7 @@
              true backend valuation (MCX multi-month scale_ratio,
              calendar-spread time value, or a futures leg's own live LTP)
              differed from a simple per-leg intrinsic-at-spot sum. See
-             CLAUDE.md "Payoff chart Exp P&L basis" for the full history. -->
+             docs/reference/frontend-ui.md "Payoff chart Exp P&L basis" for the full history. -->
         <div class="ps-row">
           <span class="ps-k" bind:this={_psHintAnchor.expPnl} role="button" tabindex="0"
                 aria-expanded={_psHintOpen.expPnl}
@@ -1522,8 +1672,8 @@
       <rect class="chart-bg" x={PAD_L} y={PAD_T} width={innerW} height={innerH}
             fill="var(--chart-bg-tint)" rx="0"/>
       <!-- Profit / loss shading (under the curves so the lines pop) -->
-      <path d={fillProfit} fill="rgba(74,222,128,0.10)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
-      <path d={fillLoss}   fill="rgba(248,113,113,0.10)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
+      <path d={fillProfit} fill="var(--algo-green-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
+      <path d={fillLoss}   fill="var(--algo-red-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
 
       <!-- Y-axis grid lines only — left-edge tick marks and faint
            numeric labels are gone; the spot-vertical chip column is
@@ -1603,7 +1753,7 @@
                spanSigmas=2.5 means every whole-σ is a milestone). -->
           <text x={xt.x} y={height - PAD_B + 14}
                 text-anchor="middle"
-                fill="#ffffff"
+                fill="var(--c-white)"
                 font-size="11" font-weight="600"
                 style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
             {Math.round(xt.s).toLocaleString('en-IN')}
@@ -1623,12 +1773,12 @@
            Omitted when netCost is zero or out of the chart Y range. -->
       {#if _netCostY != null}
         <line x1={PAD_L} x2={W - PAD_R} y1={_netCostY.y} y2={_netCostY.y}
-              stroke="#fbbf24" stroke-width="0.75"
+              stroke="var(--algo-amber)" stroke-width="0.75"
               stroke-dasharray="4 3" stroke-opacity="0.55"
               pointer-events="none"/>
         <text x={W - PAD_R - 2} y={_netCostY.y - 3}
               text-anchor="end"
-              fill="#fbbf24" fill-opacity="0.70"
+              fill="var(--algo-amber)" fill-opacity="0.70"
               font-size="9" font-weight="600"
               style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums"
               pointer-events="none">
@@ -1654,7 +1804,7 @@
                eye reads spot → breakevens → σ-band in descending
                order of visual weight. -->
           <line x1={bx} x2={bx} y1={PAD_T} y2={height - PAD_B}
-                stroke="#fbbf24" stroke-width="1.5"
+                stroke="var(--algo-amber)" stroke-width="1.5"
                 stroke-opacity="0.65"
                 stroke-dasharray="6 3"/>
           <!-- Breakeven × curve intersection — Kite-style dart at
@@ -1662,14 +1812,14 @@
                marker reads as a quiet secondary anchor under the
                brighter spot dart. -->
           <circle cx={bx} cy={zeroY} r="4"
-                  fill="rgba(251, 191, 36, 0.12)"
+                  fill="var(--algo-amber-12)"
                   pointer-events="none"/>
           <circle cx={bx} cy={zeroY} r="3.5"
-                  fill="none" stroke="#fbbf24" stroke-width="1"
+                  fill="none" stroke="var(--algo-amber)" stroke-width="1"
                   stroke-opacity="0.55"
                   pointer-events="none"/>
           <circle cx={bx} cy={zeroY} r="2.25"
-                  fill="#fbbf24" stroke="#0c1830" stroke-width="0.75"
+                  fill="var(--algo-amber)" stroke="var(--navy-ink)" stroke-width="0.75"
                   fill-opacity="0.85"
                   pointer-events="none"/>
         {/if}
@@ -1686,11 +1836,11 @@
               stroke-opacity="0.65" class="data-path" clip-path="url(#{_clipId})"/>
       {/each}
       <!-- Expiry curve (dashed sky) -->
-      <path d={pathExpiry} fill="none" stroke="#7dd3fc"
+      <path d={pathExpiry} fill="none" stroke="var(--c-sky)"
             stroke-width="1.25" stroke-dasharray="4 3" stroke-opacity="0.85"
             class="data-path" clip-path="url(#{_clipId})"/>
       <!-- Today curve (solid amber, primary) -->
-      <path d={pathToday}  fill="none" stroke="#fbbf24" stroke-width="1.75"
+      <path d={pathToday}  fill="none" stroke="var(--algo-amber)" stroke-width="1.75"
             class="data-path" clip-path="url(#{_clipId})"/>
 
       <!-- Spot × today-curve dart — operator: "The one intersection
@@ -1708,12 +1858,12 @@
            wins if a future caller ever passes one. -->
       {#if (currentPnl ?? curveAtSpot?.today_value) != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={yOf(currentPnl ?? curveAtSpot?.today_value)} r="6" class="payoff-dart-today"
-                fill="none" stroke="#fbbf24" stroke-width="1.25"
+                fill="none" stroke="var(--algo-amber)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={yOf(currentPnl ?? curveAtSpot?.today_value)} r="3" class="payoff-dart-today"
-                fill="#fbbf24" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--algo-amber)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
 
@@ -1724,12 +1874,12 @@
            intersection point"). -->
       {#if curveAtSpot != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={yOf(curveAtSpot.expiry_value)} r="6" class="payoff-dart-expiry"
-                fill="none" stroke="#7dd3fc" stroke-width="1.25"
+                fill="none" stroke="var(--c-sky)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={yOf(curveAtSpot.expiry_value)} r="3" class="payoff-dart-expiry"
-                fill="#7dd3fc" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--c-sky)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
 
@@ -1745,12 +1895,12 @@
            real figure. -->
       {#if dayPnlY != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={dayPnlY} r="6" class="payoff-dart-actual"
-                fill="none" stroke="var(--algo-violet, #c084fc)" stroke-width="1.25"
+                fill="none" stroke="var(--algo-violet)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={dayPnlY} r="3" class="payoff-dart-actual"
-                fill="var(--algo-violet, #c084fc)" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--algo-violet)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
 
@@ -1765,13 +1915,13 @@
         <!-- Halo glow — trimmed to 3 px α 0.10 per operator: "make
              the spot price line and darts less prominent". -->
         <line x1={spotX} x2={spotX} y1={PAD_T} y2={height - PAD_B}
-              stroke="#22d3ee" stroke-width="3"
+              stroke="var(--algo-cyan)" stroke-width="3"
               stroke-opacity="0.10"
               pointer-events="none"/>
         <!-- Inner solid stroke — thinner + lower alpha so the
              spot line reads as a quieter reference. -->
         <line x1={spotX} x2={spotX} y1={PAD_T} y2={height - PAD_B}
-              stroke="#22d3ee" stroke-width="1.25" stroke-opacity="0.65"/>
+              stroke="var(--algo-cyan)" stroke-width="1.25" stroke-opacity="0.65"/>
       {/if}
 
       <!-- Y-axis labels — left-edge, horizontal. One label per yTicks
@@ -1786,7 +1936,7 @@
           <text x={PAD_L - 6} y={t.y + 4}
                 text-anchor="end"
                 transform="rotate(-45 {PAD_L - 6} {t.y + 4})"
-                fill="#ffffff"
+                fill="var(--c-white)"
                 font-size="11" font-weight="600"
                 style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
             {_axisFmt(t.v)}
@@ -1861,10 +2011,10 @@
               stroke-width="1" stroke-dasharray="2 2"
               stroke-opacity="0.65" class="data-path" clip-path="url(#{_clipId})"/>
       {/each}
-      <path d={pathExpiry} fill="none" stroke="#7dd3fc"
+      <path d={pathExpiry} fill="none" stroke="var(--c-sky)"
             stroke-width="1.25" stroke-dasharray="4 3" stroke-opacity="0.85"
             class="data-path" clip-path="url(#{_clipId})"/>
-      <path d={pathToday}  fill="none" stroke="#fbbf24" stroke-width="1.75"
+      <path d={pathToday}  fill="none" stroke="var(--algo-amber)" stroke-width="1.75"
             class="data-path" clip-path="url(#{_clipId})"/>
       <!-- Foreground spot × today-curve dart — amber (today curve hue).
            Re-painted on the fg layer so the marker sits cleanly on
@@ -1874,23 +2024,23 @@
            never-wired `currentPnl` prop. -->
       {#if (currentPnl ?? curveAtSpot?.today_value) != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={yOf(currentPnl ?? curveAtSpot?.today_value)} r="6" class="payoff-dart-today"
-                fill="none" stroke="#fbbf24" stroke-width="1.25"
+                fill="none" stroke="var(--algo-amber)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={yOf(currentPnl ?? curveAtSpot?.today_value)} r="3" class="payoff-dart-today"
-                fill="#fbbf24" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--algo-amber)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
       <!-- Foreground spot × expiry-curve dart — sky-blue (expiry hue). -->
       {#if curveAtSpot != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={yOf(curveAtSpot.expiry_value)} r="6" class="payoff-dart-expiry"
-                fill="none" stroke="#7dd3fc" stroke-width="1.25"
+                fill="none" stroke="var(--c-sky)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={yOf(curveAtSpot.expiry_value)} r="3" class="payoff-dart-expiry"
-                fill="#7dd3fc" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--c-sky)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
       <!-- Foreground spot × actual Day P&L dart — violet (--algo-violet),
@@ -1898,12 +2048,12 @@
            layer for the same reason as the two darts above. -->
       {#if dayPnlY != null && spot >= sMin && spot <= sMax}
         <circle cx={spotX} cy={dayPnlY} r="6" class="payoff-dart-actual"
-                fill="none" stroke="var(--algo-violet, #c084fc)" stroke-width="1.25"
+                fill="none" stroke="var(--algo-violet)" stroke-width="1.25"
                 stroke-opacity="0.55"
                 pointer-events="none"/>
         <circle cx={spotX} cy={dayPnlY} r="3" class="payoff-dart-actual"
-                fill="var(--algo-violet, #c084fc)" fill-opacity="0.85"
-                stroke="#0c1830" stroke-width="1"
+                fill="var(--algo-violet)" fill-opacity="0.85"
+                stroke="var(--navy-ink)" stroke-width="1"
                 pointer-events="none"/>
       {/if}
 
@@ -2007,7 +2157,7 @@
              curve segment behind it too. -->
         <rect x={spotX - spotChipW / 2 - 4} y={spotChipY - 4}
               width={spotChipW + 8} height={spotChipH + 8} rx="7"
-              fill="#0d1829"/>
+              fill="var(--algo-bg-elev2)"/>
         <!-- Bright cyan ring — the pill's visible border, deliberately
              a separate element with a navy gap on both sides (see the
              "Fill/border scheme" comment above for why a stroke drawn
@@ -2016,17 +2166,17 @@
               x={spotX - spotChipW / 2 - 2} y={spotChipY - 2}
               width={spotChipW + 4} height={spotChipH + 4} rx="5"
               fill="none"
-              stroke="var(--algo-cyan, #22d3ee)" stroke-width="1.5"
+              stroke="var(--algo-cyan)" stroke-width="1.5"
               vector-effect="non-scaling-stroke"/>
         <!-- Solid opaque cyan pill — dark navy text for contrast
              against the bright fill (see the comment above). -->
         <rect class="payoff-spot-pill"
               x={spotX - spotChipW / 2} y={spotChipY}
               width={spotChipW} height={spotChipH} rx="4"
-              fill="var(--algo-cyan, #22d3ee)"/>
+              fill="var(--algo-cyan)"/>
         <text class="payoff-spot-pill-text" x={spotX} y={spotChipY + spotChipH / 2 + 4}
               text-anchor="middle"
-              fill="#0c1830"
+              fill="var(--navy-ink)"
               font-size="12" font-weight="800"
               style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
           {spotLabel}
@@ -2038,7 +2188,7 @@
            decoration for Exp P&L, at the bottom). Reads
            `curveAtSpot.expiry_value` directly — the identical value
            the Exp P&L stat row and the expiry dart's own y-position
-           already use (C1 invariant, see CLAUDE.md "Payoff chart Exp
+           already use (C1 invariant, see docs/reference/frontend-ui.md "Payoff chart Exp
            P&L basis") — no second, independently-computed figure.
            History (2026-11-26 through 2026-11-28, prior to this
            change): this pill cycled between the spot pill's solid
@@ -2127,7 +2277,7 @@
         {@const expChipH = 18}
         {@const expChipY = height - PAD_B - expChipH - 3}
         {@const expIsLoss = curveAtSpot.expiry_value < 0}
-        {@const expFillVar = expIsLoss ? 'var(--algo-amber-text, #fde68a)' : 'var(--c-long, #4ade80)'}
+        {@const expFillVar = expIsLoss ? 'var(--algo-amber-text, #fde68a)' : 'var(--c-long)'}
         <!-- Tone-down follow-up (2026-11-29, operator: "too
              overpowering" — the solid, fully-saturated fill + a
              full-strength matching ring + bold text, stacked with
@@ -2147,7 +2297,7 @@
              the spot pill's own, untouched reference design. -->
         <rect x={spotX - expChipW / 2 - 4} y={expChipY - 4}
               width={expChipW + 8} height={expChipH + 8} rx="7"
-              fill="#0d1829"/>
+              fill="var(--algo-bg-elev2)"/>
         <!-- Softened ring (see tone-down comment above) — a separate
              element with a navy gap on both sides, same reasoning as
              the spot pill's own ring. Colour follows the sign (gold
@@ -2165,7 +2315,7 @@
              hue (not the spot pill's full-strength cyan-equivalent) —
              the colour itself stays toned down, only the
              opacity/weight move back up. -->
-        {@const expRingVar = expIsLoss ? 'var(--algo-amber-border, rgba(251,191,36,0.55))' : 'var(--algo-green-border, rgba(74,222,128,0.55))'}
+        {@const expRingVar = expIsLoss ? 'var(--algo-amber-border)' : 'var(--algo-green-border)'}
         <rect class="payoff-exp-pill-ring"
               class:payoff-exp-pill--loss={expIsLoss}
               class:payoff-exp-pill--profit={!expIsLoss}
@@ -2187,7 +2337,7 @@
               fill={expFillVar} fill-opacity="0.96"/>
         <text class="payoff-exp-pill-text" x={spotX} y={expChipY + expChipH / 2 + 4}
               text-anchor="middle"
-              fill="#0c1830"
+              fill="var(--navy-ink)"
               font-size="12" font-weight="700"
               style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
           {expLabel}
@@ -2207,7 +2357,7 @@
            (`candidatesDayPnl` in +page.svelte: Σ `baseDayPnlForPosition`
            over the enabled basket legs) the DAY P&L stat-overlay row
            above and the violet dart already read. No second,
-           independently-computed figure — CLAUDE.md "Frontend Day P&L
+           independently-computed figure — docs/reference/nav-pnl.md "Frontend Day P&L
            SSOT" / `baseDayPnlForPosition`.
            % value: `dayPnlPct` — Σ day P&L ÷ Σ |prev_close × qty| over
            that SAME enabled-leg set, computed by the caller via the
@@ -2260,7 +2410,7 @@
            history. This pill's own colour is unaffected by, and does
            not need to match, the Exp pill's. -->
       {#if dayPnl != null && spot > sMin && spot < sMax}
-        {@const dayLabel = fmtDayPnlPillLabel(dayPnl, dayPnlPct)}
+        {@const dayLabel = fmtDayPnlPillLabel(dayPnl, modelDayPnl)}
         {@const dayChipW = dayLabel.length * 8 + 14}
         {@const dayChipH = 18}
         {@const dayChipY = (height - PAD_B - 18 - 3) - 27}
@@ -2269,7 +2419,7 @@
              outset is needed here than the Exp pill's 1px wash mask). -->
         <rect x={spotX - dayChipW / 2 - 4} y={dayChipY - 4}
               width={dayChipW + 8} height={dayChipH + 8} rx="7"
-              fill="#0d1829"/>
+              fill="var(--algo-bg-elev2)"/>
         <!-- Tone-down follow-up (2026-11-29, operator: "too
              overpowering", same ask as the Exp P&L pill's own comment
              above). Ring colour switched from the full-strength
@@ -2301,7 +2451,7 @@
               x={spotX - dayChipW / 2 - 2} y={dayChipY - 2}
               width={dayChipW + 4} height={dayChipH + 4} rx="5"
               fill="none"
-              stroke="var(--algo-amber-border, rgba(251,191,36,0.55))" stroke-width="1.4"
+              stroke="var(--algo-amber-border)" stroke-width="1.4"
               vector-effect="non-scaling-stroke"/>
         <!-- Pill fill — dark navy text for contrast against the
              bright fill, same pairing as the spot pill. `fill-
@@ -2310,10 +2460,10 @@
         <rect class="payoff-day-pnl-pill"
               x={spotX - dayChipW / 2} y={dayChipY}
               width={dayChipW} height={dayChipH} rx="4"
-              fill="var(--algo-amber, #fbbf24)" fill-opacity="0.96"/>
+              fill="var(--algo-amber)" fill-opacity="0.96"/>
         <text class="payoff-day-pnl-pill-text" x={spotX} y={dayChipY + dayChipH / 2 + 4}
               text-anchor="middle"
-              fill="#0c1830"
+              fill="var(--navy-ink)"
               font-size="11" font-weight="700"
               style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
           {dayLabel}
@@ -2468,8 +2618,8 @@
                 x={bx + pin.dx} y={pin.pinY}
                 text-anchor={pin.anchor}
                 transform="rotate(-90 {bx + pin.dx} {pin.pinY})"
-                fill="#ffffff"
-                stroke="#0c1830"
+                fill="var(--c-white)"
+                stroke="var(--navy-ink)"
                 stroke-width="3"
                 paint-order="stroke fill"
                 font-size="10" font-weight="700"
@@ -2549,17 +2699,28 @@
                spinner BEFORE the pill instead, nothing ever follows
                the auto-margined pill, so it stays pinned to the exact
                same right-edge position regardless of whether the
-               spinner is showing. -->
-          {#if refreshing}
-            <span class="payoff-dte-spin" aria-hidden="true">
-              <svg viewBox="0 0 16 16" width="11" height="11">
-                <circle cx="8" cy="8" r="5.5"
-                  fill="none" stroke="currentColor" stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-dasharray="9 30" />
-              </svg>
-            </span>
-          {/if}
+               spinner is showing.
+
+               ALWAYS rendered now, never `{#if refreshing}` (2026-12
+               follow-up #2, operator: "I don't want reset to shift when
+               spinner shows. I want spinner to have reserved space and
+               then reset button.") — the reset button sits right after
+               this span, with no auto-margin of its own, so it has no
+               equivalent protection: a conditionally-rendered spinner
+               shifted the RESET button left/right exactly the way it
+               used to shift the pill. Reserving the spinner's layout
+               space at all times (`visibility: hidden` when idle,
+               never `display: none`/`{#if}`) fixes the reset button's
+               position the same way putting the spinner before the
+               pill fixed the pill's. -->
+          <span class="payoff-dte-spin" class:payoff-dte-spin-idle={!refreshing} aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="11" height="11">
+              <circle cx="8" cy="8" r="5.5"
+                fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round"
+                stroke-dasharray="9 30" />
+            </svg>
+          </span>
           <!-- Reset-to-actual-DTE (2026-12, operator: "add reset button
                before the pill after spinner to reset it to actual dte").
                Only rendered while genuinely in what-if mode — there is
@@ -2846,16 +3007,16 @@
     letter-spacing: 0.04em;
     padding: 1px 6px;
     border-radius: 2px;
-    border: 1px solid rgba(251,191,36,0.45);
-    background: rgba(251,191,36,0.10);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     cursor: pointer;
     /* SVG has z-index: 2 — reset must sit above it too. */
     z-index: 5;
   }
   .payoff-reset:hover {
-    background: rgba(251,191,36,0.20);
-    border-color: rgba(251,191,36,0.65);
+    background: var(--algo-amber-20);
+    border-color: var(--algo-amber-65);
   }
 
   @keyframes pulse-opacity {
@@ -2872,6 +3033,14 @@
     font-family: monospace;
     animation: pulse-opacity 1.5s ease-in-out infinite;
   }
+  /* Fix 1 (2026-12-14) — a confirmed fetch failure is a stable fact, not
+     an in-progress state; the pulsing opacity animation above reads as
+     "still loading" and is misleading here. Flat, dimly red-tinted text
+     instead, matching this file's own `--c-short` negative-value colour. */
+  .payoff-empty-error {
+    animation: none;
+    color: var(--c-short);
+  }
   /* What-if DTE slider — reuses ReplayScrubber.svelte's own `.rs-shell`
      visual language (dark translucent shell, uppercase slate title,
      amber accent-color on the range input, pill-shaped mode badge) so
@@ -2879,7 +3048,7 @@
      app, rather than a one-off look. */
   .payoff-dte-shell {
     background: rgba(15, 25, 45, 0.55);
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
     padding: 0.4rem 0.6rem;
     margin: 0.4rem 0 0.3rem;
@@ -2911,14 +3080,14 @@
     letter-spacing: 0.04em;
     padding: 1px 6px;
     border-radius: 2px;
-    border: 1px solid rgba(251,191,36,0.45);
-    background: rgba(251,191,36,0.10);
+    border: 1px solid var(--algo-amber-45);
+    background: var(--algo-amber-10);
     color: var(--c-action);
     cursor: pointer;
   }
   .payoff-dte-reset:hover {
-    background: rgba(251,191,36,0.20);
-    border-color: rgba(251,191,36,0.65);
+    background: var(--algo-amber-20);
+    border-color: var(--algo-amber-65);
   }
   .payoff-dte-mode {
     margin-left: auto;
@@ -2930,13 +3099,13 @@
     font-variant-numeric: tabular-nums;
   }
   .payoff-dte-mode-live {
-    background: rgba(74, 222, 128, 0.15);
-    border: 1px solid rgba(74, 222, 128, 0.45);
+    background: var(--algo-green-15);
+    border: 1px solid var(--algo-green-45);
     color: var(--c-long);
   }
   .payoff-dte-mode-whatif {
-    background: rgba(251, 191, 36, 0.15);
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: var(--algo-amber-15);
+    border: 1px solid var(--algo-amber-45);
     color: var(--c-action);
   }
   /* Same spin animation CardHeader.svelte's own spinner uses — `rbq-spin`
@@ -2947,6 +3116,15 @@
     color: var(--algo-slate);
     animation: rbq-spin 0.9s linear infinite;
   }
+  /* Idle state reserves the exact same layout box (`visibility: hidden`,
+     never `display: none`) so the reset button and mode pill after it
+     never shift when the spinner toggles on/off — see the render-site
+     comment above. Animation is paused too, not just hidden, so an idle
+     spinner costs nothing. */
+  .payoff-dte-spin-idle {
+    visibility: hidden;
+    animation-play-state: paused;
+  }
   .payoff-dte-slider {
     width: 100%;
     /* Shorter than ReplayScrubber's own 1rem (2026-12, operator: "the
@@ -2955,7 +3133,17 @@
        beneath the already-colourful chart rather than competing with it. */
     height: 0.6rem;
     margin: 0;
-    accent-color: #fbbf24;
+    /* Amber toned down from the original full-strength accent (operator,
+       2026-12-15: "close to scroll color, similar but less intense"; then
+       "too light, a little brighter"; then "a little brighter" again) —
+       rests at 85% (scrollbar thumb is 55%), full amber while in use so it
+       stays discoverable. Tokens, not a literal, so it tracks the palette. */
+    accent-color: var(--algo-amber-85);
+  }
+  .payoff-dte-slider:hover,
+  .payoff-dte-slider:active,
+  .payoff-dte-slider:focus-visible {
+    accent-color: var(--algo-amber);
   }
   .payoff-legend {
     display: flex;
@@ -2999,10 +3187,10 @@
   .legend-toggle-on {
     background: rgba(125, 211, 252, 0.16);
     border-color: rgba(125, 211, 252, 0.65);
-    color: #7dd3fc;
+    color: var(--c-sky);
   }
   .legend-toggle-on:hover {
-    background: rgba(125, 211, 252, 0.22);
+    background: var(--algo-sky-bg-strong);
   }
   /* Top-right toggle stack (iteration 3 relocation) — mirrors
      `.payoff-stats`'s top-left placement (position:absolute; top:
@@ -3035,7 +3223,7 @@
      component's scoped CSS owns the rule) changed. */
   .payoff-draft-toggle {
     padding: 2px 8px;
-    border: 1px solid var(--algo-amber-border, rgba(251,191,36,0.45));
+    border: 1px solid var(--algo-amber-border, var(--algo-amber-45));
     border-radius: var(--btn-radius);
     cursor: pointer;
     font-size: var(--fs-sm);
@@ -3046,9 +3234,9 @@
   }
   .payoff-draft-toggle.is-on {
     color: var(--c-action);
-    background: var(--algo-amber-bg, rgba(251,191,36,0.14));
+    background: var(--algo-amber-bg);
   }
-  .payoff-draft-toggle:hover { background: var(--algo-amber-bg, rgba(251,191,36,0.14)); }
+  .payoff-draft-toggle:hover { background: var(--algo-amber-bg); }
   .legend-legs {
     display: inline-flex;
     align-items: baseline;
@@ -3108,11 +3296,11 @@
     border-radius: 50%;
     background: currentColor;
     opacity: 0.85;
-    box-shadow: 0 0 0 1px #0c1830;
+    box-shadow: 0 0 0 1px var(--navy-ink);
   }
-  .legend-dart-today  { color: #fbbf24; }
-  .legend-dart-expiry { color: #7dd3fc; }
-  .legend-dart-actual { color: #c084fc; }
+  .legend-dart-today  { color: var(--c-action); }
+  .legend-dart-expiry { color: var(--c-sky); }
+  .legend-dart-actual { color: var(--algo-violet); }
   /* Intermediate-DTE swatch — the stroke colour comes inline via
      `style="border-top-color: …"` because each slice gets its own
      interpolated hsl(). Dashed, matching the chart curve. */
@@ -3124,7 +3312,7 @@
   }
   /* O1: legend spot mark thinned to match the subtle 1px chart line */
   .legend-spot-mark { border-left: 1px solid rgba(34,211,238,0.4); }
-  .legend-be-mark   { border-left: 2px dashed #fde68a; }
+  .legend-be-mark   { border-left: 2px dashed var(--algo-amber-text); }
   /* Solid swatch for the spot legend — visually pairs with the
      SOLID cyan vertical drawn at the spot price (BE is dashed
      cream, σ ticks are dashed amber/light-blue). */
@@ -3175,7 +3363,7 @@
     margin-left: 0.2rem;
     font-size: 9px;
     font-weight: 500;
-    color: #fde68a;
+    color: var(--algo-amber-text);
     opacity: 0.75;
     letter-spacing: 0.06em;
   }
@@ -3186,13 +3374,52 @@
     color: var(--algo-slate);
     font-variant-numeric: tabular-nums;
   }
-  .ps-v.ps-spot { color: #7dd3fc; }
+  /* Grid-item wrapper for the SPOT row's value cell (Fix 3, 2026-12-14) —
+     `.ps-row` is `display: contents`, so adding a bare 2nd element next to
+     `.ps-v` (the stale badge) would become a 3rd direct grid item and shift
+     every later row's columns. Wrapping keeps exactly 2 grid items per row
+     while letting the value + badge sit side-by-side inside the 2nd cell. */
+  .ps-v-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.3rem;
+  }
+  /* Tick-staleness badge on the Payoff chart's own SPOT row (Fix 3,
+     2026-12-14) — identical declarations to RefreshButton.svelte's
+     `.rf-tick-stale-badge` (amber pill, same palette), reused rather than
+     reinvented, per this app's one staleness convention. */
+  .payoff-spot-stale-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.05rem 0.3rem;
+    border-radius: 9999px;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    font-family: var(--font-numeric);
+    white-space: nowrap;
+    color: var(--c-action);
+    background: var(--algo-amber-12);
+    border: 1px solid var(--algo-amber-40);
+    cursor: default;
+  }
+  /* Loading/error SPOT-row value cells (Fix 1, 2026-12-14) — inline-flex
+     so the small spinner svg (loading) sits beside the "Resolving…"/
+     "Unavailable" text without disturbing the 2-column grid cell. */
+  .ps-v.ps-spot-pending {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.25rem;
+  }
+  .ps-v.ps-spot { color: var(--c-sky); }
   /* Day-direction tint on the SPOT readout — green when above
      yesterday's close, red below. Falls through to the neutral
      cyan (`ps-spot-flat`) when prev_close is unavailable. */
   .ps-v.ps-spot-pos  { color: var(--c-long); }
   .ps-v.ps-spot-neg  { color: var(--c-short); }
-  .ps-v.ps-spot-flat { color: #7dd3fc; }
+  .ps-v.ps-spot-flat { color: var(--c-sky); }
   .ps-v.ps-pos  { color: var(--c-long); }
   .ps-v.ps-neg  { color: var(--c-short); }
   /* PREV row sits between SPOT and TDAY; neutral cyan so the eye
@@ -3256,7 +3483,7 @@
     max-width: 14rem;
   }
   .payoff-tt-spot {
-    color: #7dd3fc;
+    color: var(--c-sky);
   }
   @media (prefers-reduced-motion: reduce) {
     .data-path,

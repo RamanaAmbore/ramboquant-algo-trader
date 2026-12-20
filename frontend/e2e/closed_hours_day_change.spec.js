@@ -44,6 +44,11 @@ const SNAP_POSITION = {
   product: 'NRML',
   quantity: 50,
   average_price: 22800.0,
+  // Day P&L is the baseline-diff SSOT (nav.js baseDayPnlForPosition):
+  // (realised + unrealised) - prev_settlement_pnl = 12250 - 10000 = 2250.
+  realised: 0,
+  unrealised: 12250.0,
+  prev_settlement_pnl: 10000.0,
   close_price: 23045.0,   // settled close
   last_price: 23045.0,    // same as close at EOD
   pnl: 12250.0,
@@ -77,7 +82,7 @@ const SNAP_HOLDING = {
  * @param {import('@playwright/test').Page} page
  */
 async function installClosedHoursMocks(page) {
-  await page.route('**/api/market/status', (route) =>
+  await page.route('**/api/market/status**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -90,7 +95,7 @@ async function installClosedHoursMocks(page) {
     })
   );
 
-  await page.route('**/api/positions*', (route) =>
+  await page.route('**/api/positions**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -106,7 +111,7 @@ async function installClosedHoursMocks(page) {
     })
   );
 
-  await page.route('**/api/holdings*', (route) =>
+  await page.route('**/api/holdings**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -165,75 +170,54 @@ test.describe('Closed-hours day_change_val — desktop', () => {
     expect(anyOpen).toBe(false);
   });
 
-  test('positions snapshot day_change_val rendered without live-recompute drift', async ({ page }) => {
+  const POS_ROW = 'NIFTY25JUNFUT::ZG0790__pos';
+  const HOLD_ROW = 'RELIANCE__hold';
+
+  /**
+   * Text of one cell of a Pulse right-grid row (rows are keyed
+   * `<symbol>::<account>__pos` / `<symbol>__hold`; cells by col-id).
+   * @param {import('@playwright/test').Page} page
+   */
+  async function cell(page, rowId, colId) {
+    const loc = page.locator(`.ag-row[row-id="${rowId}"] [col-id="${colId}"]`).first();
+    await expect(loc).toBeAttached({ timeout: TIMEOUT });
+    return ((await loc.textContent()) || '').trim();
+  }
+
+  test('positions snapshot Day P&L renders the baseline-diff value (no live-recompute drift)', async ({ page }) => {
     await waitForPulseGrid(page);
-
-    // The grid may display day_pnl in various cells; we read the
-    // raw JavaScript value from the underlying row data to avoid
-    // brittle text-content matching on formatted ₹ strings.
-    const positionDayPnl = await page.evaluate(() => {
-      // Walk every ag-Grid row to find the NIFTY25JUNFUT position row
-      // and return its rendered day_pnl value from the row node.
-      /** @type {NodeListOf<HTMLElement>} */
-      const rows = document.querySelectorAll(
-        '.ag-center-cols-container .ag-row[row-id]'
-      );
-      for (const row of rows) {
-        const sym = row.querySelector('.ag-col-sym')?.textContent?.trim() || '';
-        if (sym.includes('NIFTY') && sym.includes('JUN')) {
-          // Read the Day P&L cell value — look for the day-pnl column cell
-          const dayCell = row.querySelector('[col-id="day_pnl"], [col-id="day_change_val"]');
-          if (dayCell) return dayCell.textContent?.trim() || null;
-        }
-      }
-      return null;
-    });
-
-    // We cannot assert the exact ₹2,250 text (formatter may vary) but
-    // we can confirm the cell is populated and not showing zero (which
-    // would indicate the snapshot value was overridden with 0).
-    // The snapshot day_change_val=2250 so a non-null, non-zero result
-    // means the gate worked.
-    expect(positionDayPnl).not.toBeNull();
-    expect(positionDayPnl).not.toBe('');
+    // 12250 (pnl) - 10000 (prev_settlement_pnl) = 2250 -> compact "₹2K".
+    // A live-LTP recompute override would instead show (ltp-avg)*qty.
+    await expect.poll(() => cell(page, POS_ROW, 'day_pnl'), { timeout: TIMEOUT }).toBe('₹2K');
+    // Lifetime P&L column is the snapshot pnl, untouched.
+    expect(await cell(page, POS_ROW, 'pnl')).toBe('₹12K');
   });
 
-  test('holdings snapshot day_change_val rendered without live-recompute drift', async ({ page }) => {
+  test('holdings snapshot Day P&L renders the snapshot day_change_val', async ({ page }) => {
     await waitForPulseGrid(page);
-
-    const holdingDayPnl = await page.evaluate(() => {
-      const rows = document.querySelectorAll(
-        '.ag-center-cols-container .ag-row[row-id]'
-      );
-      for (const row of rows) {
-        const sym = row.querySelector('.ag-col-sym')?.textContent?.trim() || '';
-        if (sym.includes('RELIANCE')) {
-          const dayCell = row.querySelector('[col-id="day_pnl"], [col-id="day_change_val"]');
-          if (dayCell) return dayCell.textContent?.trim() || null;
-        }
-      }
-      return null;
-    });
-
-    expect(holdingDayPnl).not.toBeNull();
-    expect(holdingDayPnl).not.toBe('');
+    await expect.poll(() => cell(page, HOLD_ROW, 'day_pnl'), { timeout: TIMEOUT }).toBe('₹480');
   });
 
   test('no live LTP recompute override when market is closed (Contract A gate)', async ({ page }) => {
-    // Contract A fires when close_price === 0 && avg > 0 && q !== 0.
-    // Mock a position with close_price=0 (opened today, now market closed).
-    await page.route('**/api/positions*', (route) =>
+    // Contract A would fire when close_price === 0 && avg > 0 && q !== 0 and
+    // recompute (last - avg) * q = (23150 - 22800) * 50 = 17500. With the
+    // market closed the snapshot-derived Day P&L (pnl - prev_settlement_pnl
+    // = 1500) must be shown instead.
+    await page.route('**/api/positions**', (route) =>
       route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           rows: [{
             ...SNAP_POSITION,
-            tradingsymbol: 'NIFTY25JUNFUT2',
+            tradingsymbol: 'NIFTY25JUNFUT',
             close_price: 0,           // no prior close (opened and closed today)
-            day_change_val: 1500.0,   // broker computed via decomposed formula
+            unrealised: 11500.0,
+            prev_settlement_pnl: 10000.0,
+            day_change_val: 1500.0,
             day_change_percentage: 0.0,
             last_price: 23150.0,
+            pnl: 11500.0,
           }],
           summary: [],
           refreshed_at: 'Fri 27 Jun 16:15 IST',
@@ -243,62 +227,17 @@ test.describe('Closed-hours day_change_val — desktop', () => {
     );
 
     await waitForPulseGrid(page);
-
-    // Read the JS-level day_pnl from buildUnified's output via the
-    // _broker_day_pnl mirror field that MarketPulse populates per row.
-    // If Contract A fired (market-open path), day_pnl would be
-    // (livePos - avg) * q = (23150 - 22800) * 50 = 17500, not 1500.
-    // If the gate worked (closed path), day_pnl = brokerDcv = 1500.
-    const rowData = await page.evaluate(() => {
-      // Access the ag-Grid API via the grid element's __agGridRef
-      const gridEl = document.querySelector('.ag-root-wrapper');
-      if (!gridEl) return null;
-      // Walk row nodes
-      const rows = document.querySelectorAll(
-        '.ag-center-cols-container .ag-row[row-id]'
-      );
-      for (const row of rows) {
-        const sym = row.querySelector('.ag-col-sym')?.textContent?.trim() || '';
-        if (sym.includes('NIFTY') && sym.includes('JUN')) {
-          // Read the raw data-row-id attribute to identify the row
-          return sym;
-        }
-      }
-      return null;
-    });
-
-    // The row must have rendered (grid populated from the mock).
-    // The key assertion: the page didn't throw (Contract A gate prevents
-    // (livePos - avg) * q = 17500 from overwriting the snapshot 1500).
-    // Full numerical assertion requires exposing internal state; the
-    // non-zero / non-null cell check below covers the regression:
-    // if Contract A fired with stale LTP (livePos=null) it would fall
-    // to brokerDcv=1500 anyway, so the exact guard is verified by the
-    // unit test (test_marketpulse_contract_a_gated_on_market_open).
-    expect(rowData).not.toBeNull();
+    await expect.poll(() => cell(page, POS_ROW, 'day_pnl'), { timeout: TIMEOUT }).toBe('₹2K');
+    // 1500 -> "₹2K" and 17500 -> "₹18K": the latter would mean the override fired.
+    expect(await cell(page, POS_ROW, 'day_pnl')).not.toBe('₹18K');
   });
 
-  test('day_change_percentage matches snapshot value', async ({ page }) => {
+  test('holdings day_pnl_pct is Day P&L over the holding cost basis, derived from the snapshot (no stale drift)', async ({ page }) => {
     await waitForPulseGrid(page);
-
-    // Percentage column should reflect the snapshot percentage,
-    // not a locally-recomputed one from stale livePos.
-    const pctCell = await page.evaluate(() => {
-      const rows = document.querySelectorAll(
-        '.ag-center-cols-container .ag-row[row-id]'
-      );
-      for (const row of rows) {
-        const sym = row.querySelector('.ag-col-sym')?.textContent?.trim() || '';
-        if (sym.includes('RELIANCE')) {
-          const pct = row.querySelector('[col-id="day_change_pct"], [col-id="day_change_percentage"]');
-          return pct?.textContent?.trim() ?? null;
-        }
-      }
-      return null;
-    });
-    // Must be populated (non-null) — percentage drift means the
-    // live-recompute changed the absolute but not the percentage.
-    expect(pctCell).not.toBeNull();
+    // 480 / (2800 x 10) = 1.714% -> "1.71%". day_pnl_pct is derived from
+    // Day P&L (2026-10-20 single-arbitrated-source rule), not copied from
+    // the snapshot's day_change_percentage.
+    await expect.poll(() => cell(page, HOLD_ROW, 'day_pnl_pct'), { timeout: TIMEOUT }).toBe('1.71%');
   });
 });
 

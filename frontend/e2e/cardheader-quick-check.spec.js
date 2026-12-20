@@ -51,13 +51,13 @@ test.describe('CardHeader — quick surface check', () => {
     expect(headers.length).toBeGreaterThanOrEqual(1);
   });
 
-  test('CardHeader in /automation/templates', async ({ page }) => {
-    await page.goto('/automation/templates');
+  test('CardHeader in /automation', async ({ page }) => {
+    await page.goto('/automation');
     await page.waitForSelector('.card-header', { timeout: 10000 });
 
     const headers = await page.locator('.card-header').all();
 
-    console.log(`[TEMPLATES] ${headers.length} card-headers`);
+    console.log(`[AUTOMATION] ${headers.length} card-headers`);
 
     expect(headers.length).toBeGreaterThanOrEqual(1);
   });

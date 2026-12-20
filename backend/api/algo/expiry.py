@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Callable, Optional
 
+from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange
 from backend.brokers import broker_apis
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_display
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -135,7 +136,7 @@ def _coerce_expiry_date(value) -> "date | None":
 # future's own expiry, 2026-12-04, is BEFORE the option's own expiry,
 # 2026-12-31), not the December future. The real rule — confirmed via a
 # live instruments-cache sweep and real put-call parity, see the
-# 2026-11-28 CLAUDE.md entry — is the EARLIEST listed future whose own
+# 2026-11-28 docs/reference/mcx-expiry.md entry — is the EARLIEST listed future whose own
 # expiry is on/after the option's own expiry. This now delegates to the
 # SAME shared `derivatives.resolve_mcx_option_underlying_future()` rule
 # every other option→future resolver in this codebase uses, rather than
@@ -494,12 +495,23 @@ def _resolve_segment_close_times(today: "date | None" = None) -> "tuple[dtime, d
 # moneyness alert convention `actions_live.py:_action_live_expiry_
 # auto_close` already uses for "found something I can't classify, do
 # NOT claim a false all-clear").
-_EXP_UNSUPPORTED_EXCHANGES = frozenset({"BFO", "NCO"})
+#
+# 2026-12-17: derived from the registry — every F&O exchange this engine's
+# NFO/MCX routing does NOT handle (BFO, CDS, BCD, NCO). CDS/BCD legs
+# previously fell through the ternary into the MCX instrument list silently.
+#: Ordered: the exchanges whose expiring positions this engine routes and
+#: auto-closes (also the default `exchange` fan-out of the expiry_auto_close
+#: sim/paper actions).
+EXPIRY_ROUTED_EXCHANGES: tuple[str, ...] = tuple(
+    e for e in ("NFO", "MCX") if e in FO_EXCHANGES
+)
+_EXP_SUPPORTED_FO_EXCHANGES = frozenset(EXPIRY_ROUTED_EXCHANGES)
+_EXP_UNSUPPORTED_EXCHANGES = frozenset(FO_EXCHANGES) - _EXP_SUPPORTED_FO_EXCHANGES
 
 
 def _exp_is_unsupported_exchange(exchange: "str | None") -> bool:
     """True for a position exchange this engine's routing cannot yet
-    classify at all (BFO/NCO) — see `_EXP_UNSUPPORTED_EXCHANGES`'s own
+    classify at all (BFO/CDS/BCD/NCO) — see `_EXP_UNSUPPORTED_EXCHANGES`'s own
     comment. Callers must alert loudly and skip, never silently feed
     this into the NFO/MCX ternary."""
     return (exchange or "").upper() in _EXP_UNSUPPORTED_EXCHANGES
@@ -510,7 +522,7 @@ def _close_time_utc_for_exchange(exchange: str, equity_close_utc: datetime,
     """Module-level counterpart to `ExpiryEngine._close_time_utc_for_exchange`
     (R3 audit fix, 2026-11-29) — same two-bucket rule, usable by
     `order_release.py` without an engine instance."""
-    return mcx_close_utc if (exchange or "").upper() in ("MCX", "NCO") else equity_close_utc
+    return mcx_close_utc if is_commodity_exchange((exchange or "").upper()) else equity_close_utc
 
 
 def _resolve_exchange_close_utc(exchange: str, today: "date | None" = None) -> datetime:
@@ -670,7 +682,7 @@ class ExpiryEngine:
                 if _exp_is_unsupported_exchange(exchange):
                     logger.critical(
                         f"[EXPIRY] {symbol} ({row.get('account', '')}) is on "
-                        f"{exchange} — BFO/SENSEX and NCO are NOT YET "
+                        f"{exchange} — BFO/SENSEX, CDS/BCD and NCO are NOT YET "
                         f"supported by this engine's instrument-exchange "
                         f"routing (the generic NFO-vs-MCX ternary would "
                         f"silently misroute it into the MCX instrument "
@@ -817,7 +829,7 @@ class ExpiryEngine:
                 if _exp_is_unsupported_exchange(exchange):
                     logger.critical(
                         f"[EXPIRY] {symbol} ({row.get('account', '')}) is on "
-                        f"{exchange} — BFO/SENSEX and NCO are NOT YET "
+                        f"{exchange} — BFO/SENSEX, CDS/BCD and NCO are NOT YET "
                         f"supported by this engine's instrument-exchange "
                         f"routing (the generic NFO-vs-MCX ternary would "
                         f"silently misroute it into the MCX instrument "
@@ -1171,7 +1183,7 @@ class ExpiryEngine:
         instant for `exchange` — MCX/NCO use the commodity close,
         everything else (NFO/NSE/BFO) uses the equity close. Mirrors
         `_fetch_future_positions`'s own two-bucket exchange convention."""
-        return mcx_close_utc if (exchange or "").upper() in ("MCX", "NCO") else equity_close_utc
+        return mcx_close_utc if is_commodity_exchange((exchange or "").upper()) else equity_close_utc
 
     async def _flush_staged_hold_alerts(self, staged_holds: "list[dict]") -> None:
         """Send ONE batched action-required alert for every leg

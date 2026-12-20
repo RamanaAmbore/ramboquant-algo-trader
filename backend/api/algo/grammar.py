@@ -1159,7 +1159,7 @@ _POSITION_ROW_COLUMNS = {
     'underlying':     _col('underlying', 'Underlying', 'string'),
     # Always in CONTRACTS, never lots — `_annotate_lot_size` normalises
     # `quantity` to contracts for every exchange before this row shape is
-    # ever built (see CLAUDE.md "F&O order qty convention").
+    # ever built (see docs/reference/orders-chase.md "F&O order qty convention").
     'qty':            _col('quantity', 'Quantity (Contracts)'),
     'avg_price':      _col('average_price', 'Avg Price'),
     # Pure passthrough of the SAME column the real `ltp` metric token
@@ -1172,7 +1172,7 @@ _POSITION_ROW_COLUMNS = {
     'pnl':            _col('pnl', 'P&L (₹)'),
     # Legacy backstop value (`apply_day_change_backstop`), NOT the
     # baseline-diff Day P&L SSOT `_rebuild_positions_summary` derives for
-    # the account-level summary frame — see CLAUDE.md "Frontend Day P&L
+    # the account-level summary frame — see docs/reference/nav-pnl.md "Frontend Day P&L
     # SSOT". Exposed as-is since it is the real column on this row shape;
     # do not assume it agrees with `positions.total.pnl`'s day components.
     'day_val':        _col('day_change_val', 'Day Change (₹)'),

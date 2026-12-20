@@ -8,13 +8,16 @@ import pandas as pd
 import polars as pl
 from litestar import Controller, Request, get
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
-from backend.api.auth_guard import is_admin_request
+from backend.api.auth_guard import auth_or_demo_guard, is_admin_request
 from backend.api.rbac import (
     cap_guard, resolve_role_from_connection, user_scope_for_connection, normalise_role,
 )
-from backend.api.cache import get_or_fetch, invalidate, peek
-from backend.api.helpers.snapshot_gate import closed_hours_or_broker
+from backend.api.cache import get_or_fetch, invalidate, peek, peek_stale
+from backend.api.helpers.snapshot_gate import (
+    closed_hours_or_broker, funds_same_trading_session_as_now, fresh_live_call_allowed,
+)
 from backend.api.routes.positions_helpers import _is_broker_outage
 from backend.api.schemas import FundsResponse, FundsRow
 from backend.brokers import broker_apis
@@ -104,6 +107,19 @@ def _append_total_row(df: pl.DataFrame, present: list[str]) -> pl.DataFrame:
     return pl.concat([df.select(['account', *present]), totals], how='diagonal')
 
 
+def _available_cash(cash, option_premium):
+    """The ONE definition of ``available_cash = cash - option_premium``.
+
+    Accepts either Polars expressions (``_add_derived_columns``) or plain
+    scalars (``_funds_rebuild_total_row``). A null/None source is coalesced
+    to 0 — a display rollup degrades gracefully instead of propagating null
+    into a non-nullable field.
+    """
+    if isinstance(cash, pl.Expr) or isinstance(option_premium, pl.Expr):
+        return cash.fill_null(0) - option_premium.fill_null(0)
+    return (cash or 0.0) - (option_premium or 0.0)
+
+
 def _add_derived_columns(df_all: pl.DataFrame) -> pl.DataFrame:
     """Compute derived columns after TOTAL aggregation so the TOTAL row
     also carries correct derived values.
@@ -125,7 +141,7 @@ def _add_derived_columns(df_all: pl.DataFrame) -> pl.DataFrame:
 
     return df_all.with_columns([
         _col('avail_margin').fill_null(0).alias('available_funds'),
-        (_col('cash').fill_null(0) - _col('option_premium').fill_null(0)).alias('available_cash'),
+        _available_cash(_col('cash'), _col('option_premium')).alias('available_cash'),
     ])
 
 
@@ -216,6 +232,13 @@ def _fetch() -> FundsResponse:
     )
 
 
+def _empty_funds_response() -> FundsResponse:
+    """Closed-hours, cross-session, no cached value: serve nothing rather
+    than call the broker (see `_funds_snapshot_fn`)."""
+    return FundsResponse(rows=[], refreshed_at=timestamp_display(), stale_accounts=[],
+                         source="empty-cross-session", stale=True)
+
+
 #: Raw broker-shaped fields summed into the TOTAL row — mirrors
 #: `_SUM_COLS` exactly (the same raw columns `_append_total_row` sums
 #: for the firm-wide TOTAL). The two DERIVED convenience fields
@@ -223,9 +246,7 @@ def _fetch() -> FundsResponse:
 #: `_add_derived_columns`, they are recomputed below from the summed
 #: raw fields (`avail_margin`, `cash`, `option_premium`), never summed
 #: independently.
-_FUNDS_TOTAL_SUM_FIELDS = (
-    "cash", "live_cash", "avail_margin", "used_margin", "collateral", "option_premium",
-)
+_FUNDS_TOTAL_SUM_FIELDS = tuple(_SUM_COLS)
 
 
 def _funds_rebuild_total_row(scoped_rows: list) -> FundsRow:
@@ -253,7 +274,7 @@ def _funds_rebuild_total_row(scoped_rows: list) -> FundsRow:
         live_cash=sums.get("live_cash"),
         option_premium=option_premium,
         available_funds=(avail_margin or 0.0),
-        available_cash=((cash or 0.0) - (option_premium or 0.0)),
+        available_cash=_available_cash(cash, option_premium),
     )
 
 
@@ -351,23 +372,48 @@ async def order_margin_for(
     }
 
 
+def _loaded_account_codes() -> set[str]:
+    """Real account codes the broker layer has loaded (local connections, or
+    the conn-service's list under cutover) — same source the order ticket's
+    account dropdown uses."""
+    from backend.brokers.connections import Connections
+    codes = set(Connections().conn.keys())
+    if not codes:
+        from backend.brokers.client import is_cutover_on
+        if is_cutover_on():
+            from backend.brokers.client.remote_broker import list_remote_accounts
+            codes = {r["account"] for r in list_remote_accounts() if r.get("account")}
+    return codes
+
+
 class FundsController(Controller):
     path = "/api/funds"
 
-    # `/order-margin` is explicitly OUT of scope for RBAC Wave 1 / W6 —
-    # tracked for Wave 2 (plan's N13: "anonymous data leaks via ...
-    # order-margin"). It is left unguarded here on purpose; do not add
-    # a guard to it as a side effect of this fix without a dedicated
-    # investigation of that route's own exploit scenario.
-    @get("/order-margin")
+    # `/order-margin` is guarded with auth_or_demo_guard (same as the quote
+    # routes the order ticket also calls) and only accepts a REAL loaded
+    # account code — masked demo codes are rejected, so the route can never
+    # be used to probe arbitrary accounts. 2026-12-17 audit.
+    @get("/order-margin", guards=[auth_or_demo_guard])
     async def get_order_margin(
-        self, account: str, symbol: str, exchange: str, side: str, qty: int,
+        self, request: Request, account: str, symbol: str, exchange: str, side: str, qty: int,
         product: str = "MIS", order_type: str = "MARKET", price: float = 0.0,
     ) -> dict:
-        return await order_margin_for(
-            account=account, symbol=symbol, exchange=exchange, side=side, qty=qty,
-            product=product, order_type=order_type, price=price,
-        )
+        # Demo (anonymous) callers only ever hold masked codes and cannot
+        # trade, so a real code from them is a probe, not a ticket.
+        if getattr(request.state, "is_demo", False):
+            raise HTTPException(status_code=403, detail="Sign in required")
+        if account not in _loaded_account_codes():
+            raise HTTPException(status_code=400, detail="Unknown account")
+        try:
+            return await order_margin_for(
+                account=account, symbol=symbol, exchange=exchange, side=side, qty=qty,
+                product=product, order_type=order_type, price=price,
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("order-margin dry run failed")
+            raise HTTPException(status_code=502, detail="Margin check unavailable")
 
     # RBAC Wave 1 / W6 fix (2026-12-06) — see PositionsController's own
     # comment in positions.py for the full exploit/fix rationale. Unlike
@@ -387,6 +433,12 @@ class FundsController(Controller):
         try:
             # ?fresh=1 — operator-requested refresh bypasses all gates and
             # forces a live broker call regardless of market hours.
+            if fresh and not await fresh_live_call_allowed():
+                # Closed in a DIFFERENT session (weekend/holiday): a live call
+                # would cache weekend-reset margins that NAV pairs with the
+                # frozen prior-session positions. Serve the gated path instead
+                # (keeps the stale entry; `invalidate` is skipped).
+                fresh = False
             if fresh:
                 invalidate("funds")
                 # Also drop the raw-DataFrame cache so the refetch below
@@ -426,8 +478,18 @@ class FundsController(Controller):
                     if cached is not None:
                         return cached
                     # Cache cold — funds has no DB snapshot source (unlike positions/holdings).
-                    # Call broker directly: it's the only data source available.
-                    return await get_or_fetch("funds", _fetch, ttl_seconds=_TTL)
+                    # Call the broker ONLY while still in the same trading
+                    # session as the last close. In a different closed
+                    # session (weekend/holiday) a live call returns
+                    # weekend-reset margins, and get_or_fetch would cache
+                    # them where NAV (`_fetch_funds_phase`) then pairs them
+                    # with the frozen prior-session positions snapshot.
+                    if await funds_same_trading_session_as_now():
+                        return await get_or_fetch("funds", _fetch, ttl_seconds=_TTL)
+                    stale = peek_stale("funds")
+                    if stale is not None:
+                        return stale
+                    return _empty_funds_response()
 
                 async def _funds_broker_fn() -> FundsResponse:
                     return await get_or_fetch("funds", _fetch, ttl_seconds=_TTL)
@@ -459,4 +521,4 @@ class FundsController(Controller):
                     status_code=503,
                     detail="Broker (Kite) is temporarily unavailable. Try again shortly.",
                 )
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="funds")

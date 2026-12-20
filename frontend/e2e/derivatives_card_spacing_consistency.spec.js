@@ -46,29 +46,17 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
-const BASE = process.env.BASE_URL || process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+const BASE = '';
 
-// Module-level cached token — one login per spec run.
-let _token = null;
+// Deterministic: cached auth token + mocked one-leg book/strategy (no live login, which
+// rate-limits, and no dependency on the live dev book for the Greeks/Risk cards to mount).
 async function injectSession(page) {
-  if (!_token) {
-    for (const delay of [0, 6000, 15000]) {
-      if (delay) await new Promise((res) => setTimeout(res, delay));
-      for (const u of ['ambore', 'rambo']) {
-        const r = await page.request.post(`${BASE}/api/auth/login`, {
-          data: { username: u, password: PASS },
-        });
-        if (r.ok()) { _token = (await r.json()).access_token; break; }
-      }
-      if (_token) break;
-    }
-    if (!_token) throw new Error(`login failed against ${BASE}`);
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _token);
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page);
 }
 
 // Reference cards — always mounted, no strategy needed. Greeks/Risk only
@@ -112,7 +100,7 @@ async function measureHeaderToContentGaps(page, cards) {
 
 async function gotoDerivativesWithStrategy(page) {
   await injectSession(page);
-  await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'load', timeout: 30_000 });
+  await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, { waitUntil: 'load', timeout: 30_000 });
   // Greeks/Risk only mount once the auto-default underlying's strategy
   // has loaded — give it real time on a possibly-cold dev backend.
   await page.waitForSelector('.opt-block', { timeout: 20_000 });

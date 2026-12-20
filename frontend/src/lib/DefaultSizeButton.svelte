@@ -198,7 +198,7 @@
     position: fixed;
     inset: 0;
     background: rgba(8, 12, 20, 0.42);
-    z-index: 9998;
+    z-index: var(--z-card-fullscreen);
     pointer-events: none;
   }
 
@@ -216,7 +216,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 9998;
+    z-index: var(--z-card-fullscreen);
     pointer-events: auto;
   }
 
@@ -242,7 +242,7 @@
     color: #67e8f9;
   }
   .default-btn:focus-visible {
-    outline: 2px solid rgba(34, 211, 238, 0.65);
+    outline: 2px solid var(--algo-cyan-65);
     outline-offset: 1px;
   }
 

@@ -61,6 +61,7 @@ import msgspec
 
 from litestar import Controller, get
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 from sqlalchemy import select, delete
 
 from backend.api.cache import get_or_fetch
@@ -551,7 +552,7 @@ async def _query_display_rows(s) -> tuple[list, bool]:
     the table predates the 2026-09 shared-generation migration and has no
     recent rows at all), fall back to the latest `_DISPLAY_FALLBACK_LIMIT`
     rows REGARDLESS of age rather than ever returning an empty list.
-    CLAUDE.md's staleness-freeze rule forbids silently collapsing a
+    docs/reference/broker-conn.md's staleness-freeze rule forbids silently collapsing a
     visitor-facing feed to blank data — the pre-2026-12 truncate design
     kept stale headlines visible indefinitely on a dead feed; this window
     design must preserve that same guarantee, not regress it.
@@ -882,4 +883,4 @@ class NewsController(Controller):
             return await get_or_fetch("news", _fetch_and_accumulate, ttl_seconds=_CACHE_TTL)
         except Exception as e:
             logger.error(f"News API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="news")

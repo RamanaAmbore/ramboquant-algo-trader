@@ -5,7 +5,7 @@ Confirmed bug: an MCX commodity option's real underlying future is NOT
 always the same-month future. The rule, confirmed against a live Kite
 instruments-cache sweep and real put-call parity (see
 `derivatives.resolve_mcx_option_underlying_future`'s own docstring and
-the 2026-11-28 CLAUDE.md entry): the real devolvement/pricing partner is
+the 2026-11-28 docs/reference/mcx-expiry.md entry): the real devolvement/pricing partner is
 the EARLIEST listed future for the same root whose own expiry is ON OR
 AFTER the option's own real expiry. This reduces to "same month" for
 every verified monthly-cycle commodity (CRUDEOIL, NATURALGAS, ...), and

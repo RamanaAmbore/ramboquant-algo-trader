@@ -161,6 +161,12 @@ test.describe('Expired contract & aged-out instrument fix', () => {
       });
     });
 
+    // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+    // started on the shared dev backend flips it into SIM mode (mock book ignored).
+    await page.route('**/api/simulator/status**', (route) => {
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+    });
+
     // Mock: POST /api/options/strategy-analytics — the REAL endpoint
     // (api.js:fetchStrategyAnalytics posts to '/options/strategy-analytics',
     // base '/api'). An earlier draft of this mock used the wrong path
@@ -201,7 +207,7 @@ test.describe('Expired contract & aged-out instrument fix', () => {
 
     // Navigate to derivatives page
     await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for the Legs grid (cand-grid) to become visible
     const legsGrid = page.locator('.cand-grid');
@@ -209,6 +215,7 @@ test.describe('Expired contract & aged-out instrument fix', () => {
 
     // Assert: Legs grid contains rows (not empty "all closed" state)
     const rows = page.locator('.cand-row');
+    await rows.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     const rowCount = await rows.count();
     expect(rowCount, 'Expired contract position should appear in Legs tab').toBeGreaterThan(0);
 
@@ -407,8 +414,14 @@ test.describe('Expired contract & aged-out instrument fix', () => {
       });
     });
 
+    // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+    // started on the shared dev backend flips it into SIM mode (mock book ignored).
+    await page.route('**/api/simulator/status**', (route) => {
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+    });
+
     await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for Legs grid
     const legsGrid = page.locator('.cand-grid');
@@ -416,6 +429,7 @@ test.describe('Expired contract & aged-out instrument fix', () => {
 
     // Look for rows
     const rows = page.locator('.cand-row');
+    await rows.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     const rowCount = await rows.count();
 
     if (rowCount > 0) {
@@ -501,8 +515,14 @@ test.describe('Expired contract & aged-out instrument fix', () => {
       });
     });
 
+    // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+    // started on the shared dev backend flips it into SIM mode (mock book ignored).
+    await page.route('**/api/simulator/status**', (route) => {
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+    });
+
     await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Wait for Legs grid to render
     const legsGrid = page.locator('.cand-grid');
@@ -515,13 +535,9 @@ test.describe('Expired contract & aged-out instrument fix', () => {
     // As with Test 1, we look for numeric P&L data in the row text,
     // which is more robust than trying to match symbol display text.
     const rows = page.locator('.cand-row');
-    let count = await rows.count();
-
-    // If no rows yet, wait a bit for data to load (positions data may be async)
-    if (count === 0) {
-      await page.waitForTimeout(1000);
-      count = await rows.count();
-    }
+    // Positions load asynchronously (no networkidle: the page polls forever).
+    await rows.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
+    const count = await rows.count();
 
     expect(count, 'Expired contract position should not be dropped').toBeGreaterThan(0);
   });

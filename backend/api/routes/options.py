@@ -34,6 +34,7 @@ import msgspec
 import numpy as np
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.algo.derivatives import (
     DEFAULT_IV,
@@ -70,6 +71,7 @@ from backend.api.algo.derivatives import (
 )
 from backend.api.auth_guard import admin_guard, auth_or_demo_guard
 from backend.api.helpers.snapshot_gate import _any_segment_open, closed_hours_or_broker
+from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE, timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -894,7 +896,7 @@ def _resolve_position_live(symbol: str, account: Optional[str]) -> tuple[int, st
     try:
         positions = get_broker(account).positions() or {}
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"broker positions fetch failed: {e}")
+        raise internal_http_error(e, status_code=502, detail="broker positions fetch failed", context="options")
     nets = positions.get("net") or positions.get("day") or []
     for p in nets:
         if str(p.get("tradingsymbol", "")).upper() == symbol.upper():
@@ -1322,7 +1324,7 @@ async def _subscribe_anchor_nowait(anchor_sym: str, exchange: str) -> None:
         from backend.brokers.kite_ticker import get_ticker
         tok = await _resolve_token_for_sym(anchor_sym, exchange)
         if tok:
-            get_ticker().subscribe_with_sym([(tok, anchor_sym)])
+            await get_ticker().subscribe_with_sym_async([(tok, anchor_sym)])
     except Exception:
         pass  # non-critical — background task covers within 5 min
 
@@ -2522,19 +2524,44 @@ def _chain_quotes_build_rows(book_by_strike: dict) -> list:
     ]
 
 
+# Kite rejects quote() calls above 500 instruments; stay safely under.
+_CHAIN_QUOTES_MAX_KEYS_PER_CALL: int = 450
+
+
+async def _chain_quotes_quote_chunk(
+    broker, chunk: list[str], idx: int, und: str, exp: str
+) -> dict:
+    """One bounded quote() call; a failure degrades only this chunk."""
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(broker.quote, chunk),
+            timeout=12.0,
+        ) or {}
+    except asyncio.TimeoutError:
+        logger.warning(
+            "[chain-quotes] broker.quote timed out after 12s for chunk %d (%d keys)",
+            idx, len(chunk),
+        )
+    except Exception as e:
+        logger.warning(
+            f"chain-quotes quote() failed for {und}/{exp} chunk {idx} ({len(chunk)} keys): {e}"
+        )
+    return {}
+
+
 async def _chain_quotes_batch_quote(
     sym_by_strike: dict[float, dict[str, dict]],
     und: str,
     exp: str,
 ) -> tuple[dict, dict[str, tuple[float, str]]]:
-    """Build quote keys, fire one broker.quote() call, return (quote_resp, key_meta)."""
+    """Build quote keys, fire broker.quote() in <=450-key chunks, return (quote_resp, key_meta)."""
     keys: list[str] = []
     key_meta: dict[str, tuple[float, str]] = {}
     for strike, sides in sym_by_strike.items():
         for side, meta in sides.items():
             if not meta.get("sym"):
                 continue
-            qk = option_quote_key(meta["sym"])
+            qk = option_quote_key(meta["sym"], meta.get("e"))
             if qk is None:
                 continue
             keys.append(qk)
@@ -2543,40 +2570,95 @@ async def _chain_quotes_batch_quote(
     from backend.brokers.registry import get_market_data_broker
     quote_resp: dict = {}
     if keys:
-        try:
-            quote_resp = await asyncio.wait_for(
-                asyncio.to_thread(get_market_data_broker().quote, keys),
-                timeout=12.0,
-            ) or {}
-        except asyncio.TimeoutError:
-            logger.warning(
-                "[chain-quotes] broker.quote timed out after 12s for %d keys", len(keys)
-            )
-            quote_resp = {}
-        except Exception as e:
-            logger.warning(f"chain-quotes quote() failed for {und}/{exp}: {e}")
+        broker = get_market_data_broker()
+        chunks = [
+            keys[i:i + _CHAIN_QUOTES_MAX_KEYS_PER_CALL]
+            for i in range(0, len(keys), _CHAIN_QUOTES_MAX_KEYS_PER_CALL)
+        ]
+        results = await asyncio.gather(
+            *(_chain_quotes_quote_chunk(broker, c, i, und, exp) for i, c in enumerate(chunks))
+        )
+        for part in results:
+            quote_resp.update(part)
     return quote_resp, key_meta
+
+
+# Staleness threshold for the last_price→bid/ask fallback (used only when
+# BOTH sides of the depth book are empty — see _chain_quotes_bid_ask_from_q).
+# Reuses the SAME value and SAME data shape (a Kite quote dict's own
+# `last_trade_time` field) as the established convention in
+# backend/shared/helpers/market_probe.py (`_STALE_THRESHOLD_MIN = 15`),
+# which already judges whether a Kite quote is "fresh enough to trust" for
+# a comparable purpose (deciding whether a bellwether's last trade proves
+# the market is actively trading right now). Not a newly-invented number.
+_CHAIN_QUOTES_LAST_PRICE_STALE_MIN: float = 15.0
+
+
+def _chain_quotes_last_trade_is_fresh(
+    q: dict, *, max_age_min: float = _CHAIN_QUOTES_LAST_PRICE_STALE_MIN
+) -> bool:
+    """True when `q['last_trade_time']` is within `max_age_min` minutes of
+    now (IST). A missing or unparseable `last_trade_time` is treated as
+    NOT fresh (fail closed) — an unknown timestamp must never justify
+    substituting `last_price` for a genuinely absent depth book.
+
+    Confirmed live-incident motivation: deep-ITM GOLD/GOLDM strikes were
+    found serving a `last_price` 10-11 hours stale, 600-1000 points away
+    from the real live book, because the old fallback ignored staleness
+    entirely."""
+    ltt = q.get("last_trade_time")
+    if ltt is None:
+        return False
+    if isinstance(ltt, str):
+        try:
+            ltt = datetime.fromisoformat(ltt)
+        except Exception:
+            return False
+    if not isinstance(ltt, datetime):
+        return False
+    if ltt.tzinfo is None:
+        ltt = ltt.replace(tzinfo=INDIAN_TIMEZONE)
+    cutoff = timestamp_indian() - timedelta(minutes=max_age_min)
+    return ltt >= cutoff
 
 
 def _chain_quotes_bid_ask_from_q(q: dict) -> tuple["float | None", "float | None", bool]:
     """Return (bid, ask, depth_available) from a Kite quote dict.
-    Falls back to last_price for both sides when the depth array is empty
-    (illiquid PE strikes outside the front 5 strikes often have no depth).
-    last_price > 0 is the gate — a true no-quote still returns (None, None, False).
-    depth_available is True only when both bid and ask came from real depth entries,
-    False when either side fell back to last_price (or both were absent)."""
+
+    depth_available is True only when BOTH bid and ask came from real
+    market-depth entries — the frontend/caller should treat False as
+    "not a real two-sided quote", regardless of which branch below
+    produced the values.
+
+    Two deliberately DIFFERENT rules, by live-incident design (confirmed
+    real-money risk — see CLAUDE.md "options chain bid/ask" incident):
+
+    1. One-sided depth gap (real price on one side, empty on the other):
+       the missing side is returned as None. It is NEVER fabricated from
+       last_price — a one-sided substitution (one real leg, one stale
+       guess) produces a nonsensical/misleading spread, which is worse
+       than honestly showing the missing side as absent.
+
+    2. BOTH sides empty: last_price is used for both sides ONLY when
+       last_price > 0 AND the quote's own last_trade_time is fresh
+       (see _chain_quotes_last_trade_is_fresh). A stale or missing
+       last_trade_time means a true no-quote: (None, None, False).
+    """
     depth = q.get("depth") or {}
     bid = _best_depth_price(depth.get("buy"))
     ask = _best_depth_price(depth.get("sell"))
-    depth_available = bool(bid is not None and ask is not None)
-    if bid is None or ask is None:
-        lp = float(q.get("last_price") or 0.0)
-        if lp > 0:
-            if bid is None:
-                bid = lp
-            if ask is None:
-                ask = lp
-    return bid, ask, depth_available
+    if bid is not None and ask is not None:
+        return bid, ask, True
+    if bid is not None or ask is not None:
+        # One real side + one genuinely empty side — never fabricate the
+        # missing side from last_price. Depth is not "available" either
+        # way, since this is not a real two-sided quote.
+        return bid, ask, False
+    # Both sides empty. last_price fallback only when fresh.
+    lp = float(q.get("last_price") or 0.0)
+    if lp > 0 and _chain_quotes_last_trade_is_fresh(q):
+        return lp, lp, False
+    return None, None, False
 
 
 def _chain_quotes_build_book(
@@ -2602,6 +2684,166 @@ def _chain_quotes_build_book(
         book_by_strike[strike][side]["ask"] = ask
         book_by_strike[strike][side]["depth_available"] = depth_available
     return book_by_strike
+
+
+def _chain_quotes_resolve_exchanges(
+    sym_by_strike: dict[float, dict[str, dict]]
+) -> "list[str] | None":
+    """Resolve the real exchange(s) this chain's own contracts trade on,
+    so the off-market gate in `chain_quotes()` can be scoped to just this
+    chain's segment instead of "is ANY segment anywhere open" — confirmed
+    live regression fix: an NFO/BFO/CDS chain requested any evening after
+    15:30 IST (MCX still open until 23:30) or again 09:00-09:15 IST (MCX
+    open, NSE not yet open) was taking the LIVE broker-quote branch for an
+    exchange whose own session had already ended/not yet begun, because
+    the unscoped `_any_segment_open()` check only asks "is MCX or NSE open
+    right now", never "is THIS chain's own exchange open". NFO's depth is
+    empty by then and its `last_trade_time` fails the 15-minute freshness
+    check in `_chain_quotes_last_trade_is_fresh`, so every strike resolved
+    to `(None, None, False)` — a daily, multi-hour blank chain.
+
+    Returns None (meaning "check every configured segment", the exact
+    prior unscoped behaviour) in two cases:
+      - No exchange could be resolved at all (defensive; `sym_by_strike`
+        is non-empty by the time this is called, but an individual side's
+        `"e"` can still be blank for a strike with only one leg listed).
+      - None of the resolved exchanges is known to `exchange_clock`'s own
+        schedule rows. `exchange_clock._SEED_ROWS` currently models only
+        NSE/BSE/NFO/BFO/CDS (gate "NON-MCX") and MCX (gate "MCX") — it has
+        no row for BCD or NCO. Passing an exchange list
+        `exchange_clock.is_any_segment_open()` has never heard of makes it
+        return False on every row (empty intersection), i.e. "always
+        closed" — a NEW regression, worse than today's unscoped bug, for
+        exactly the two exchanges the schedule doesn't model. Falling back
+        to None preserves today's exact (unscoped) behaviour there, while
+        fixing it for every exchange the schedule DOES model.
+    """
+    from backend.api.helpers import exchange_clock
+
+    exchanges = sorted({
+        sides[side]["e"]
+        for sides in sym_by_strike.values()
+        for side in ("CE", "PE")
+        if sides[side].get("e")
+    })
+    if not exchanges:
+        return None
+    known = [e for e in exchanges if exchange_clock._exchange_to_gate(e) is not None]
+    return known or None
+
+
+async def _chain_quotes_snapshot_fallback(
+    sym_by_strike: dict[float, dict[str, dict]]
+) -> dict[float, dict[str, dict]]:
+    """Closed-hours `daily_book` fallback for chain_quotes — confirmed live
+    bug fix: the route was returning a BLANKET empty `rows: []` whenever
+    the market was closed AND the in-process `_CHAIN_QUOTES_CLOSED_CACHE`
+    had no entry (e.g. right after a restart, or a chain never polled
+    with `prices=True` yet this process). That violates this codebase's
+    "never show blank when closed — freeze to the last real snapshot"
+    invariant (CLAUDE.md "Staleness indicator freeze rule" /
+    "Closed-hours route gate").
+
+    Reuses `_strategy_snapshot_quote_fallback` — the SAME daily_book
+    DISTINCT-ON query every other closed-hours reader in this file already
+    runs — rather than a second, independent copy of that SQL. Passing
+    `{sym: sym for sym in symbols}` as its `need_quote` dict means that
+    helper's own output is keyed by symbol (it is keyed by whatever key
+    the caller supplies), so this function reads
+    `out[sym]["ohlc"]["close"]` straight back off it.
+
+    `daily_book` is only ever written for a symbol some account actually
+    held (see `DailyBook`'s own docstring: "Per-account, per-symbol daily
+    snapshot"). A strike/side nobody has ever held (the common case for
+    most far-OTM strikes in a chain) genuinely has no row — it stays
+    bid=ask=None, same as today's existing "no data for this leg" shape.
+    That is the allowed exception; the bug is the BLANKET case where
+    every row was empty regardless of what data actually existed.
+
+    Known residual (not fixed here, inherited from the reused query):
+    `_strategy_snapshot_quote_fallback`'s DISTINCT ON has no recency floor
+    — a strike closed weeks ago still surfaces its last-ever ltp, under
+    the same `stale: true` a genuinely-last-session value would carry. The
+    strategy-analytics caller gets away with this because its legs are
+    currently-held positions; an arbitrary chain strike is not. Flagged
+    for the operator, matching `_positions_snapshot`'s own latest-batch
+    semantics would need a bound this shared helper does not have.
+
+    Returns a book_by_strike dict in the same shape
+    `_chain_quotes_build_book` produces. bid=ask are both set to the
+    frozen `ltp` (the established last-price-for-both-sides convention
+    this file already uses — see `_chain_quotes_bid_ask_from_q`'s own
+    BOTH-sides-empty branch); `depth_available=False` always, since a
+    frozen single LTP is never a real two-sided depth quote.
+    """
+    book_by_strike: dict[float, dict[str, dict]] = {
+        k: {
+            side: {
+                "bid": None, "ask": None, "depth_available": False,
+                "sym": meta["sym"], "ls": meta["ls"], "e": meta["e"],
+            }
+            for side, meta in sides.items()
+        }
+        for k, sides in sym_by_strike.items()
+    }
+    symbols = {
+        meta["sym"]
+        for sides in sym_by_strike.values()
+        for meta in sides.values()
+        if meta.get("sym")
+    }
+    if not symbols:
+        return book_by_strike
+
+    need_quote = {sym: sym for sym in symbols}
+    quote_resp = await _strategy_snapshot_quote_fallback(need_quote)
+
+    for strike, sides in sym_by_strike.items():
+        for side, meta in sides.items():
+            sym = meta.get("sym")
+            if not sym:
+                continue
+            entry = quote_resp.get(sym)
+            if entry is None:
+                continue
+            ltp = (entry.get("ohlc") or {}).get("close")
+            if ltp is not None:
+                book_by_strike[strike][side]["bid"] = ltp
+                book_by_strike[strike][side]["ask"] = ltp
+    return book_by_strike
+
+
+async def _chain_quotes_closed_cache_miss_response(
+    und: str, exp: str, all_expiries: list[str], sym_by_strike: dict[float, dict[str, dict]]
+) -> "ChainQuotesResponse":
+    """Build the off-market, in-process-closed-cache-miss response — extracted
+    out of the `chain_quotes` route handler to keep its own cyclomatic
+    complexity under the repo's CC gate (radon `-n D`).
+
+    See `_chain_quotes_snapshot_fallback`'s own docstring for why a strike
+    nobody has ever held can still legitimately stay bid=ask=None. The
+    message is chosen honestly: "showing last known prices" only when at
+    least one leg actually resolved from daily_book, never when the chain
+    has no snapshot coverage at all.
+    """
+    book_by_strike = await _chain_quotes_snapshot_fallback(sym_by_strike)
+    rows = _chain_quotes_build_rows(book_by_strike)
+    any_leg_resolved = any(
+        row.ce_bid is not None or row.pe_bid is not None for row in rows
+    )
+    message = (
+        "Market closed — showing last known prices"
+        if any_leg_resolved
+        else "No chain data until next market open"
+    )
+    return ChainQuotesResponse(
+        underlying=und,
+        expiry=exp,
+        expiries=all_expiries,
+        rows=rows,
+        stale=True,
+        message=message,
+    )
 
 
 async def _strategy_fetch_bulk_quote(
@@ -3122,31 +3364,37 @@ class OptionsController(Controller):
         # ── Off-market gate: skip broker.quote() when prices are frozen ──
         # During off-market hours option prices don't change, so we return
         # the cached response for up to 5 minutes rather than hammering the
-        # broker every 5 s. `_any_segment_open` covers all configured
-        # segments (NSE + MCX) so this fires only when both are closed.
+        # broker every 5 s. Scoped to THIS chain's own exchange(s) via
+        # `_chain_quotes_resolve_exchanges` (confirmed live regression fix —
+        # see that function's own docstring): passing an unfiltered
+        # `_any_segment_open()` here made an NFO/BFO/CDS chain take the
+        # live branch any time MCX was still open, even hours after NFO's
+        # own 15:30 IST close, because the unscoped check only asks "is
+        # ANY segment open", never "is THIS chain's own segment open".
         _closed_cache_key = (und, exp)
+        _chain_exchanges = _chain_quotes_resolve_exchanges(sym_by_strike)
         # NOTE: Using _any_segment_open() directly instead of closed_hours_or_broker()
-        # (the canonical gate in snapshot_gate.py) because chain_quotes has no DB
-        # snapshot fallback. closed_hours_or_broker() would invoke the broker even
-        # when the market is closed; _any_segment_open() lets us serve the
-        # _CHAIN_QUOTES_CLOSED_CACHE instead, avoiding broker calls on frozen data.
-        if not await asyncio.to_thread(_any_segment_open):
+        # (the canonical gate in snapshot_gate.py) — not because this route lacks a
+        # DB snapshot fallback (it now has one, _chain_quotes_snapshot_fallback,
+        # below), but because the in-process _CHAIN_QUOTES_CLOSED_CACHE must be
+        # checked FIRST, and closed_hours_or_broker()'s anti-flicker branch would
+        # be inert here anyway: _chain_quotes_batch_quote() never raises (it
+        # swallows broker errors internally and returns {}), so that helper's
+        # "broker_fn failed -> stale-live/snapshot" path could never trigger.
+        if not await asyncio.to_thread(_any_segment_open, _chain_exchanges):
             _cached = _chain_quotes_closed_cache_get(_closed_cache_key)
             if _cached is not None:
                 # Return the cached response with stale=True so the frontend can
                 # show a meaningful indicator (data is from the prior session).
                 import msgspec as _ms
                 return _ms.structs.replace(_cached, stale=True)
-            # Off-market guard: cache miss and market closed — return empty rows
-            # with stale=True so the frontend shows a meaningful state rather
-            # than a silent empty grid.
-            return ChainQuotesResponse(
-                underlying=und,
-                expiry=exp,
-                expiries=all_expiries,
-                rows=[],
-                stale=True,
-                message="No chain data until next market open",
+            # In-process closed-cache miss (fresh restart, or this chain was
+            # never polled with prices=True this process) — fall back to the
+            # durable daily_book snapshot instead of a blanket empty grid
+            # (confirmed live bug: this used to return rows=[] unconditionally
+            # here, even when real frozen data existed in the DB).
+            return await _chain_quotes_closed_cache_miss_response(
+                und, exp, all_expiries, sym_by_strike
             )
 
         # Build quote keys, fire one broker.quote() call.

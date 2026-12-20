@@ -1739,7 +1739,7 @@ async def _al_modify_resolve_qty(
     deliberate ("supply Kite qty"). `order_fields.yaml` documents the
     `qty` field as lots × lot_size (contracts) — an agent author
     following that documentation on MCX/NCO got an N× oversize modify,
-    the exact "Option qty vs lot_size" trap CLAUDE.md's math guards
+    the exact "Option qty vs lot_size" trap docs/reference/orders-chase.md's math guards
     describe. Every other order-placing path in this codebase resolves
     `lot_size` and calls `broker.translate_qty(exchange, raw_qty,
     lot_size)` before touching the broker (see

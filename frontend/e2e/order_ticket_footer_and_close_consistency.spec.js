@@ -16,9 +16,11 @@
  *  (c) OptionChainTab's CE/PE buy/sell button chrome was softened
  *      (quiet at rest, full strength on hover) but the action itself —
  *      firing a quick-toast confirmation — is unchanged.
- *  (d) OrderTicket's own `.ot-close` button now uses the app-wide
- *      danger (red) close-button tokens, matching every other close
- *      button in the app (was cyan/info tokens, the only outlier).
+ *  (d) OrderTicket's own `.ot-close` (ticket dismiss, non-destructive) uses
+ *      the INFO (cyan) close-button token family — 9d9b01db2 (2026-10-08)
+ *      deliberately moved it there, per algo_consistency.spec.js's
+ *      CLOSE_BTN_SITES table — while SymbolPanel's `.oes-close` stays the
+ *      danger (red) family. The two must stay distinct.
  *
  * Run:
  *   PLAYWRIGHT_USER=rambo PLAYWRIGHT_PASS=admin1234 \
@@ -272,10 +274,10 @@ test.describe('OptionChainTab — CE/PE buttons still fire after chrome softenin
   });
 });
 
-test.describe('.ot-close — matches the app-wide danger (red) close-button convention', () => {
+test.describe('.ot-close — info (cyan) token family, distinct from the danger .oes-close', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test('(d) .ot-close computed background is the danger token, not cyan', async ({ page }) => {
+  test('(d) .ot-close computed background is the info token, .oes-close stays danger', async ({ page }) => {
     await loginAsAdmin(page);
     const modal = await openTicketModal(page);
     if (!modal) { test.skip(true, 'no .pha-order entry point in this environment'); return; }
@@ -309,11 +311,11 @@ test.describe('.ot-close — matches the app-wide danger (red) close-button conv
     });
 
     expect(result, 'could not resolve .ot-close / .oes-close computed styles').not.toBeNull();
-    // Cyan/info token is rgba(34, 211, 238, ...) — must no longer match.
-    expect(result?.otBg, '.ot-close must not use the cyan/info background').not.toMatch(/34,\s*211,\s*238/);
-    // Must match the same danger-token background every other close
-    // button in the app uses (SymbolPanel's own .oes-close is the
-    // canonical sibling rendered in this exact modal).
-    expect(result?.otBg, '.ot-close background must match .oes-close (danger token)').toBe(result?.oesBg);
+    // Info token (--close-btn-info-bg) is rgba(34, 211, 238, ...).
+    expect(result?.otBg, '.ot-close must use the info (cyan) background').toMatch(/34,\s*211,\s*238/);
+    // The adjacent SymbolPanel .oes-close is the danger token family
+    // (rgba(248, 113, 113, ...)) — the two families must not collapse.
+    expect(result?.oesBg, '.oes-close must stay the danger (red) background').toMatch(/248,\s*113,\s*113/);
+    expect(result?.otBg).not.toBe(result?.oesBg);
   });
 });

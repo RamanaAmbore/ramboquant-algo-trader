@@ -151,8 +151,8 @@ test.describe('NavStrip — M pill (incl. its 3rd/cash value) renders "—" (not
     // "Theoretical Day P&L" 2026-12-03 — see .ps-model), so lifetime
     // P&L is slot 3 (index 2).
     const pLifetimeCell = strip.locator('.ps-agg').first().locator('.ps-agg-v').nth(2);
-    // aggCompact(475) → _decFmt(475) → |475| >= 100 → integer-collapse → "475".
-    await expect(pLifetimeCell).toHaveText('475', { timeout: TIMEOUT });
+    // aggCompact(475) → "475", rendered with the currency symbol (₹475, 2026-12-09 money formatters).
+    await expect(pLifetimeCell).toHaveText('₹475', { timeout: TIMEOUT });
 
     // M pill = 2nd .ps-agg (Available / Total margin / Available Cash —
     // 2026-12: the cash value is folded in here from the now-removed
@@ -171,7 +171,7 @@ test.describe('NavStrip — M pill (incl. its 3rd/cash value) renders "—" (not
     await expect(mCash).toHaveText('—', { timeout: TIMEOUT });
     const mCashText = (await mCash.innerText()).trim();
     expect(mCashText, 'M pill cash value must never silently render longOptionsCashPaid alone when liveCashTotal is null')
-      .not.toBe('6K');
+      .not.toMatch(/^₹?6K$/);
 
     // No standalone C pill remains on the strip.
     await expect(strip.locator('.ps-k-c')).toHaveCount(0);

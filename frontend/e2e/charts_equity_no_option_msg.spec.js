@@ -24,6 +24,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { mockChartApis } from './fixtures/chartMocks.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
@@ -55,20 +56,17 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
     test.setTimeout(60_000);
     const ctx = await browser.newContext({ baseURL: BASE });
     const setupPage = await ctx.newPage();
-    await loginAsAdmin(setupPage);
-    // Read sessionStorage keys directly — loginAsAdmin return value gives
-    // {user_id, token} but injectSession needs the actual sessionStorage map.
-    _session = await setupPage.evaluate(() => {
-      /** @type {Record<string, string>} */
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
+    // loginAsAdmin's fast path does not navigate, so sessionStorage is not
+    // readable on about:blank. The returned token is all injectSession needs.
+    const { token } = await loginAsAdmin(setupPage);
+    _session = { ramboq_token: token };
     await setupPage.close();
     await ctx.close();
+  });
+
+  // Deterministic chart feeds (bars, no live ticks) — see fixtures/chartMocks.js.
+  test.beforeEach(async ({ page }) => {
+    await mockChartApis(page);
   });
 
   // ── 1. SSOT: no option-only noise for equity / index symbols ──────────────
@@ -98,6 +96,13 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
     const ctx = await browser.newContext({ baseURL: BASE });
     const page = await ctx.newPage();
     await injectSession(page, _session);
+    await mockChartApis(page);
+    // The watchlist list is not part of mockChartApis: unmocked it returns the live dev
+    // backend's lists and the page then fetches EACH list's detail (+ a batch quote) — a
+    // data-dependent, timing-dependent extra 3-4 XHRs that has nothing to do with the chart's
+    // cold-load fan-out this budget guards.
+    await page.route('**/api/watchlist**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify([]) }));
 
     const xhrRequests = /** @type {string[]} */ ([]);
     page.on('request', (req) => {
@@ -106,14 +111,23 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
       }
     });
 
+    // Registered before navigation so the response cannot be missed.
+    const histDone = page.waitForResponse((r) => r.url().includes('/api/options/historical'), { timeout: 25_000 });
     await page.goto(`${BASE}/charts?symbol=RELIANCE&mode=live`, {
       waitUntil: 'domcontentloaded',
     });
     await expect(page.locator('.cw-range-group')).toBeVisible({ timeout: 25_000 });
-    // Brief pause to let deferred fetches settle.
-    await page.waitForTimeout(2_000);
+    // Deferred chart fetches settle once the historical bars have landed.
+    await histDone;
+    // Freeze the tally at the moment the bars landed — a periodic poll that fires while the
+    // assertion runs (more likely on a loaded CI box) is not part of the cold-load budget.
+    const atHist = xhrRequests.slice();
 
-    expect(xhrRequests.length).toBeLessThanOrEqual(25);
+    // Budget on DISTINCT endpoints (the cold-load fan-out: 22 today) plus a loose cap on the
+    // raw count, so a slow server re-issuing the same poll cannot flip the spec red, while a
+    // newly added endpoint or a request storm still does.
+    expect(new Set(atHist).size).toBeLessThanOrEqual(25);
+    expect(atHist.length).toBeLessThanOrEqual(40);
     await ctx.close();
   });
 
@@ -133,7 +147,8 @@ test.describe('/charts — equity symbols show no option-only sections', () => {
 
     // Detection pattern: digit-prefixed CE|PE suffix to avoid false-positives
     // on equities like RELIANCE that end in the letters C+E.
-    expect(src).toContain('/\\d(?:CE|PE)$/i');
+    // (now the shared digit-anchored classifier, not an inline regex).
+    expect(src).toContain('isOptionSymbol(symbol)');
   });
 
   // ── 4. Reusable: option path still works for a known option symbol ────────

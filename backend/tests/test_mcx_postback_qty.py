@@ -2,7 +2,7 @@
 conversion (backend/api/routes/orders.py).
 
 Bug: Kite ships MCX order/postback `quantity` in LOTS (same convention as
-its positions intraday fields — CLAUDE.md "Option qty vs lot_size"), but
+its positions intraday fields — docs/reference/orders-chase.md "Option qty vs lot_size"), but
 `_rco_broadcast_position_filled` / `_positions_refresh_after_fill` broadcast
 and poll using that raw value unconverted, feeding a lots-not-contracts
 quantity into the WS `position_filled` event and the post-fill refresh

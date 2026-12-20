@@ -1,77 +1,131 @@
-// Verify the new title-first layout + edit form completeness on /agents
-// against dev.ramboq.com. Per CLAUDE.md / standing rule: deployed dev
-// only, not local preview.
+// Agents workspace layout on /automation — local server, mocked APIs.
 //
-// Checks:
-//   1. On /agents the .page-header sits ABOVE the .aw-tabs strip (Y).
-//   2. DisclosureChevron renders on agent rows when expanded/collapsed.
-//   3. Edit form exposes long_name, trade_mode, debounce_minutes, tags,
-//      blackout_windows inputs.
-//   4. Priority label replaces "Tier".
+// The Agents workspace moved from /agents to /automation (AutomationTabs +
+// the "Agent kind" dropdown). Checks:
+//   1. The page-header carries the tab strip, and the title sits above it (Y).
+//   2. Each agent row exposes a DisclosureChevron that toggles the row.
+//   3. Edit on an expanded row decompiles it into the Console tab, armed in
+//      edit mode ("Editing … — Save will update, not create"). The CLI text
+//      replaces the old structured form (long_name / trade_mode / debounce /
+//      tags / blackout fields no longer exist as form inputs).
+//
+// No live login form and no live backend: the cached-token fixture is used,
+// /api/auth/whoami is mocked for caps, and every /api call the page makes is
+// answered locally. Unmocked /api routes return 404 instead of reaching a host.
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
 
-const BASE = 'https://dev.ramboq.com';
-const USER = 'ambore';
-const PW   = 'rambo';
+const TIMEOUT = 20_000;
+const CYCLE_NAME = 'Mock Loss Guard';
+const CYCLE_ROW = {
+  id: 501, slug: 'mock-loss-guard', name: CYCLE_NAME, long_name: null, description: 'Mocked cycle agent',
+  conditions: { metric: 'pnl', scope: 'positions.total', op: '<=', value: -50000 }, events: [{ channel: 'telegram', enabled: true }], actions: [], scope: 'total', schedule: 'market_hours',
+  cooldown_minutes: 30, fire_at_time: null, status: 'active', last_triggered_at: null,
+  trigger_count: 0, last_error: null, is_system: false, lifespan_type: 'persistent',
+  lifespan_max_fires: null, lifespan_expires_at: null, debounce_minutes: 0, tags: [],
+  blackout_windows: [], trade_mode: 'paper', kind: 'cycle', tier: 'medium', topic: 'general',
+  group: null, cli_source: null, has_explicit_alert: false,
+};
 
-async function signIn(page) {
-  await page.goto(`${BASE}/signin`);
-  // Fall back to 'rambo' if username 'ambore' fails (per memory).
-  const tryUsers = [USER, 'rambo'];
-  for (const u of tryUsers) {
-    await page.fill('input[name="username"], input[type="text"]', u);
-    await page.fill('input[type="password"]', PW);
-    await Promise.all([
-      page.waitForURL(/\/agents|\/showcase|\/dashboard|\/tour/, { timeout: 10000 }).catch(() => null),
-      page.click('button[type="submit"], button:has-text("Sign in")'),
-    ]);
-    if (!/\/signin/.test(page.url())) return;
-  }
+// Minimal condition catalog so the decompiler can render the row's stored
+// threshold back to CLI text (metric `pnl`, scope `positions.total`).
+const CONDITION_CATALOG = [
+  {
+    id: 9101, grammar_kind: 'condition', token_kind: 'metric', token: 'pnl', value_type: 'number',
+    units: 'INR', description: 'Mocked P&L metric', resolver: 'mock.pnl', params_schema: {},
+  },
+  {
+    id: 9102, grammar_kind: 'condition', token_kind: 'scope', token: 'positions.total', value_type: 'void',
+    units: null, description: 'Mocked positions total scope', resolver: 'mock.scope', params_schema: {},
+  },
+];
+
+const NOTIFY_CATALOG = [
+  {
+    id: 9103, grammar_kind: 'notify', token_kind: 'channel', token: 'telegram', value_type: 'void',
+    units: null, description: 'Mocked telegram channel', resolver: 'mock.telegram', params_schema: {},
+  },
+];
+
+/** @param {import('@playwright/test').Page} page */
+async function mockAgentWorkspace(page) {
+  // Admin caps, so the workspace renders for any account.
+  await page.route('**/api/auth/whoami', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      username: 'rambo', role: 'admin', display_name: 'Test Operator',
+      caps: ['manage_grammar_tokens', 'manage_settings'],
+    }),
+  }));
+  // Live ticker sockets are held open but never answered.
+  await page.routeWebSocket(/\/ws\//, () => {});
+  await page.route('**/api/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (pathname === '/api/agents/' && route.request().method() === 'GET') return json([CYCLE_ROW]);
+    if (pathname === '/api/agents/renderers') return json([]);
+    if (pathname === '/api/admin/grammar/tokens') {
+      const grammar = new URL(route.request().url()).searchParams.get('grammar');
+      if (grammar === 'condition') return json(CONDITION_CATALOG);
+      if (grammar === 'notify') return json(NOTIFY_CATALOG);
+      return json([]);
+    }
+    if (pathname === '/api/simulator/status') return json({ enabled: false, running: false });
+    return route.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"not mocked"}' });
+  });
 }
 
-test('agents workspace: title sits above tab strip', async ({ page }) => {
-  await signIn(page);
-  await page.goto(`${BASE}/agents`);
-  const header = page.locator('.page-header').first();
-  const tabs   = page.locator('.aw-tabs').first();
-  await expect(header).toBeVisible();
-  await expect(tabs).toBeVisible();
-  const hBox = await header.boundingBox();
-  const tBox = await tabs.boundingBox();
-  expect(hBox).not.toBeNull();
-  expect(tBox).not.toBeNull();
-  expect(hBox.y).toBeLessThan(tBox.y);
-});
+/** Load /automation on the agents tab and wait for the mocked row to render. */
+async function openAgentsWorkspace(page) {
+  const agentsLoaded = page.waitForResponse((r) => r.url().includes('/api/agents/') && r.request().method() === 'GET');
+  await page.goto('/automation', { waitUntil: 'domcontentloaded' });
+  await agentsLoaded;
+  await expect(agentKindTrigger(page)).toBeVisible({ timeout: TIMEOUT });
+  await pickAgentKind(page, 'agents');
+  const row = page.locator('[role="listitem"]').filter({ hasText: CYCLE_NAME });
+  await expect(row).toBeVisible({ timeout: TIMEOUT });
+  return row;
+}
 
-test('agent row uses DisclosureChevron', async ({ page }) => {
-  await signIn(page);
-  await page.goto(`${BASE}/agents`);
-  await page.waitForSelector('.algo-status-card');
-  const chevron = page.locator('.disclosure-chevron').first();
-  await expect(chevron).toBeVisible();
-});
+test.describe('agents workspace layout', () => {
+  test.beforeEach(async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockAgentWorkspace(page);
+  });
 
-test('edit form exposes long_name + trade_mode + debounce + tags + blackout', async ({ page }) => {
-  await signIn(page);
-  await page.goto(`${BASE}/agents`);
-  await page.waitForSelector('.algo-status-card');
-  // Expand the first agent row, then click Edit.
-  const firstRow = page.locator('.algo-status-card div[role="button"]').first();
-  await firstRow.click();
-  await page.waitForTimeout(300);
-  // The Edit button might not always be visible (system agents) — use the
-  // first edit pill we find.
-  const editBtn = page.locator('button:has-text("Edit")').first();
-  if (await editBtn.count()) {
-    await editBtn.click();
-    await page.waitForTimeout(300);
-    // Check the labels are present.
-    await expect(page.getByText('Long name')).toBeVisible();
-    await expect(page.getByText('Trade mode')).toBeVisible();
-    await expect(page.getByText('Debounce (minutes)')).toBeVisible();
-    await expect(page.getByText('Priority')).toBeVisible();
-    await expect(page.getByText('Tags', { exact: true })).toBeVisible();
-    await expect(page.getByText('Blackout windows (JSON)')).toBeVisible();
-  }
+  test('agents workspace: title sits above tab strip', async ({ page }) => {
+    await openAgentsWorkspace(page);
+      const header = page.locator('.page-header').first();
+    // The tab strip sits in the workspace body, below the page title.
+    const tabs = page.locator('.aw-tabs-wrap').first();
+    await expect(header).toBeVisible();
+    await expect(tabs).toBeVisible();
+    const hBox = await header.boundingBox();
+    const tBox = await tabs.boundingBox();
+    expect(hBox).not.toBeNull();
+    expect(tBox).not.toBeNull();
+    expect(hBox.y).toBeLessThan(tBox.y);
+  });
+
+  test('agent row uses DisclosureChevron and toggles on click', async ({ page }) => {
+    const row = await openAgentsWorkspace(page);
+    const chevron = row.locator('.disclosure-chevron').first();
+    await expect(chevron).toBeVisible();
+    await expect(row.getByRole('button', { name: /Expand row/ }).first()).toBeVisible();
+    await row.locator('[role="button"]').first().click();
+    await expect(row.getByRole('button', { name: /Collapse row/ }).first()).toBeVisible();
+  });
+
+  test('Edit on an agent row decompiles it into the Console in edit mode', async ({ page }) => {
+    const row = await openAgentsWorkspace(page);
+    await row.locator('[role="button"]').first().click();
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+
+    // Edit arms the Console tab: the banner names the row and says Save updates it.
+    await expect(page.getByText(new RegExp(`Editing .+"${CYCLE_NAME}" — Save will update, not create\\.`)))
+      .toBeVisible({ timeout: TIMEOUT });
+  });
 });

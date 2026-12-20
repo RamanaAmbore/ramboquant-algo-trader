@@ -26,8 +26,8 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChainEnv, openOrdersChain } from './fixtures/chainEnv.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const CHAIN_TAB_PATH = path.resolve(DIR, '../src/lib/order/OptionChainTab.svelte');
 
@@ -127,19 +127,12 @@ test.describe('Toolbar row 1 gains DTE/Spread%; row 2 keeps CHASE/DRAFT/HEDGE, s
 // chain_symbol_expiry_merge.spec.js's own `_openNiftyChain`).
 // ──────────────────────────────────────────────────────────────────
 
-async function _openNiftyChain(page, sym = 'NIFTY') {
-  await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  const symInput = page.locator('.ssi-input').first();
-  await expect(symInput).toBeVisible({ timeout: 15_000 });
-  await symInput.fill(sym);
-  const sugg = page.locator('.ssi-drop .ssi-row').first();
-  await expect(sugg).toBeVisible({ timeout: 10_000 });
-  await sugg.click({ force: true });
-  await page.waitForTimeout(500);
-
-  const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
-  await expect(chainTab).toBeEnabled({ timeout: 15_000 });
-  await chainTab.click();
+async function _openNiftyChain(page) {
+  // Fully mocked chain env (instruments, spot, ladder, ticket envelope); the
+  // NIFTY suggestion and Chain tab come from the fixture, not the live master.
+  await mockChainEnv(page);
+  await openOrdersChain(page);
+  await expect(page.locator('.oct-toolbar-row1').first()).toBeVisible({ timeout: 15_000 });
 }
 
 for (const [label, viewport] of [

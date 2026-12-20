@@ -19,6 +19,8 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChainEnv, openOrdersChain } from './fixtures/chainEnv.js';
 
 const SYMBOL_PANEL_PATH = path.resolve(
   import.meta.dirname ?? new URL('.', import.meta.url).pathname,
@@ -34,8 +36,8 @@ test.describe('Stale-code: basket pill stepper has real button chrome', () => {
     const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
     const rule = src.match(/\.oes-basket-pill-step\s*\{[^}]*\}/)?.[0] ?? '';
     expect(rule).not.toContain('background: transparent');
-    expect(rule).toMatch(/background:\s*rgba\(251,\s*191,\s*36,/);
-    expect(rule).toMatch(/border:\s*1px solid rgba\(251,\s*191,\s*36,/);
+    expect(rule).toMatch(/background:\s*(?:rgba\(251,\s*191,\s*36,|var\(--algo-amber-)/);
+    expect(rule).toMatch(/border:\s*1px solid (?:rgba\(251,\s*191,\s*36,|var\(--algo-amber-)/);
     expect(rule).toContain('border-radius');
   });
 });
@@ -50,12 +52,12 @@ test.describe('Stale-code: chain grid has subtle column dividers', () => {
     // functionally, just expressed as box-shadow so it survives the
     // same repaint that used to drop border-bottom.
     const thRule = src.match(/\.chain-th-strike\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(thRule).toMatch(/box-shadow:[^;]*inset 1px 0 0 rgba\(255,\s*255,\s*255,\s*0\.03\)/);
-    expect(thRule).toMatch(/box-shadow:[^;]*inset -1px 0 0 rgba\(255,\s*255,\s*255,\s*0\.03\)/);
+    expect(thRule).toMatch(/box-shadow:[^;]*inset 1px 0 0 (?:rgba\(255,\s*255,\s*255,\s*0\.03\)|var\(--white-03\))/);
+    expect(thRule).toMatch(/box-shadow:[^;]*inset -1px 0 0 (?:rgba\(255,\s*255,\s*255,\s*0\.03\)|var\(--white-03\))/);
 
     const tdRule = src.match(/\.chain-row\s*>\s*td\.chain-td-strike\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(tdRule).toMatch(/border-left:\s*1px solid rgba\(255,\s*255,\s*255,\s*0\.03\)/);
-    expect(tdRule).toMatch(/border-right:\s*1px solid rgba\(255,\s*255,\s*255,\s*0\.03\)/);
+    expect(tdRule).toMatch(/border-left:\s*1px solid (?:rgba\(255,\s*255,\s*255,\s*0\.03\)|var\(--white-03\))/);
+    expect(tdRule).toMatch(/border-right:\s*1px solid (?:rgba\(255,\s*255,\s*255,\s*0\.03\)|var\(--white-03\))/);
   });
 
   test('Row dividers remain subtle (halved again 2026-09-29, "very very subtle" pass)', () => {
@@ -125,84 +127,17 @@ test.describe('Stale-code: generic basket-pill stepper removes the leg at zero, 
 });
 
 test.describe('Live: basket-pill "−" stepper removes a lots=1 leg instead of disabling', () => {
-  // Behavioural confirmation of the fix above, mirroring the auth +
-  // chain-add flow already established in basket_pills.spec.js.
-  const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-  const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-  let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
-  async function authOnce(page) {
-    if (!_cachedToken) {
-      let tok = null;
-      for (const delay of [0, 20_000, 65_000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: _AUTH_USER, password: _AUTH_PASS },
-        });
-        if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-        if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login returned ${resp.status()}`);
-      }
-      if (!tok) { test.skip(true, 'rate-limited'); return; }
-      _cachedToken = tok;
-    }
-    await page.context().addInitScript((token) => {
-      sessionStorage.setItem('ramboq_token', token);
-      sessionStorage.setItem('ramboq_user', JSON.stringify({
-        user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-      }));
-    }, _cachedToken);
-    await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
-  }
-
-  async function pickFirstAccount(page) {
-    const acctTrigger = page.locator('button#opt-acct').first();
-    await expect(acctTrigger).toBeVisible({ timeout: 10_000 });
-    await acctTrigger.click();
-    const firstAcct = page.locator('.rbq-multi-panel .rbq-multi-option').first();
-    await expect(firstAcct).toBeVisible({ timeout: 5000 });
-    await firstAcct.click();
-    // Offset click: the "×" clear button (rbq-multi-clear) overlaps the
-    // trigger's centre once an account is selected.
-    await acctTrigger.click({ position: { x: 8, y: 8 } });
-  }
-
-/**
- * Opens the OrderTicket modal on its Chain tab via the canonical path:
- * click an F&O candidate row (opens SymbolPanel), then click the modal's
- * Chain tab. The page-level "Toggle chain picker" button was removed in
- * commit 0e31eee0 — do not reintroduce it.
- */
-async function openChainFromRow(page) {
-  const modal = page.locator('.oes-modal:visible').first();
-  const rows = page.locator('.cand-row:not(.cand-row-total):not(.cand-closed)');
-  await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-  const n = Math.min(await rows.count(), 10);
-  for (let i = 0; i < n; i++) {
-    await rows.nth(i).click();
-    await expect(modal).toBeVisible({ timeout: 10_000 });
-    const chainTab = modal.getByRole('tab', { name: 'Chain', exact: true });
-    if ((await chainTab.count()) && (await chainTab.isEnabled())) {
-      await chainTab.click();
-      return;
-    }
-    await page.keyboard.press('Escape');
-    await expect(modal).toBeHidden({ timeout: 5000 });
-  }
-  throw new Error('openChainFromRow: no candidate row exposes an enabled Chain tab');
-}
+  // Behavioural confirmation of the fix above. Deterministic: the chain env
+  // (instruments, spot, chain ladder, ticket envelope) is mocked, and the
+  // Chain tab is opened on /orders exactly as the other chainEnv specs do.
+  test.beforeEach(async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockChainEnv(page);
+    await openOrdersChain(page);
+    await expect(page.locator('.chain-row').first()).toBeVisible({ timeout: 15_000 });
+  });
 
   test('stepping a freshly-staged (lots=1) pill down via "−" removes it from the basket', async ({ page }) => {
-    await authOnce(page);
-    await page.goto('/admin/derivatives');
-    await page.waitForLoadState('domcontentloaded');
-    await expect(page.locator('button#opt-acct')).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('button#opt-acct')).not.toContainText(
-      /No accounts loaded/i, { timeout: 15_000 });
-    await pickFirstAccount(page);
-
-    await openChainFromRow(page);
-    await page.waitForTimeout(1500); // let chain quotes settle
-
     // Add one leg via the first strike "+" button — stages at lots=1.
     const addButton = page.locator('.oct-root button')
       .filter({ hasText: /^\+$/ })

@@ -89,7 +89,7 @@
     max-width: 8.8rem;
     flex-shrink: 1;
   }
-  @media (max-width: 600px) {
+  @media (max-width: 640px) {
     .ams {
       min-width: 4.4rem;
       max-width: 6.4rem;

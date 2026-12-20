@@ -41,6 +41,8 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -128,38 +130,26 @@ test.describe('derivatives TOTAL row — height + color parity (source)', () => 
   });
 });
 
-test.describe('derivatives TOTAL row — height parity (live, best-effort)', () => {
+test.describe('derivatives TOTAL row — height parity', () => {
   test.setTimeout(60000);
 
-  const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-  const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-  const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-
-  async function signIn(page) {
-    await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-    await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-    await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-    await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-    await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15000 });
-  }
-
   test('Legs and Snapshot TOTAL rows render at the same height', async ({ page }) => {
-    await page.goto(BASE);
-    await signIn(page);
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(3000);
+    // Deterministic: cached auth token + mocked one-leg book (no live form login, no dependency
+    // on the operator holding F&O positions — which silently skipped this test before).
+    await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page, { rows: [optionRow({ qty: -1, avgCost: 150, ltp: 120 })] });
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
 
     const candTotal = page.locator('.cand-row.cand-row-total').first();
     const byundTotal = page.locator('.byund-row-total > span').first();
-
-    const candCount = await candTotal.count();
-    const byundCount = await byundTotal.count();
-    test.skip(candCount === 0 || byundCount === 0,
-      'No TOTAL row rendered (no F&O positions in this account/environment) — nothing to compare');
+    await expect(candTotal).toBeVisible({ timeout: 20_000 });
+    await expect(byundTotal).toBeVisible({ timeout: 20_000 });
 
     const candBox = await candTotal.boundingBox();
     const byundBox = await byundTotal.boundingBox();
-    test.skip(!candBox || !byundBox, 'Could not measure one of the TOTAL rows');
+    expect(candBox, 'Legs TOTAL row measurable').toBeTruthy();
+    expect(byundBox, 'Snapshot TOTAL row measurable').toBeTruthy();
 
     // Allow a small tolerance for sub-pixel rounding between the two
     // independent grid layouts — the fix pins both to the SAME token, so

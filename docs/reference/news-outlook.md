@@ -1,0 +1,150 @@
+# News accumulation and Gemini Market Outlook
+
+Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
+
+**News accumulates and never truncates; tighter dedup; 2-year retention; Gemini Market Outlook tab (2026-12-04)** —
+`news_headlines` is topped up daily, never wiped. The 05:30 IST cycle no longer truncates, and the table is
+purged only by age.
+- **Accumulate, not reset.** `_perform_news_daily_refresh_once()` ([news.py:649](../../backend/api/routes/news.py#L649))
+  replaced the old `_perform_news_reset_once`. It runs the same `_accumulate_fresh_into_db()`
+  ([news.py:596](../../backend/api/routes/news.py#L596)) purge-then-insert core as the live `_fetch_and_accumulate()`
+  ([news.py:607](../../backend/api/routes/news.py#L607)). There is no `DELETE`. Thin wrapper:
+  `_perform_news_refresh_once()` ([background.py:1371](../../backend/api/background.py#L1371)).
+- **Dedup.** `_title_fingerprint()` ([news.py:183](../../backend/api/routes/news.py#L183)) uses the FULL informative
+  token set from `_title_tokens()` ([news.py:166](../../backend/api/routes/news.py#L166)); the old `[:10]`
+  alphabetical slice is gone. A second check, `_is_near_duplicate()` ([news.py:205](../../backend/api/routes/news.py#L205)),
+  applies Jaccard `|A∩B|/|A∪B|` at `_JACCARD_DUP_THRESHOLD = 0.75` ([news.py:162](../../backend/api/routes/news.py#L162)).
+  Jaccard runs only in `_insert_new_headlines()` ([news.py:469](../../backend/api/routes/news.py#L469)), against
+  new items plus the window's surviving token sets. It is never pairwise across the table.
+- **Dedup window.** `_DEDUP_WINDOW_DAYS = 30` ([news.py:160](../../backend/api/routes/news.py#L160)) scopes
+  `_purge_stale_db_rows()` ([news.py:413](../../backend/api/routes/news.py#L413)). Rows older than the window are never
+  touched by dedup. This is a performance bound only.
+- **Display window with a staleness fallback.** `_DISPLAY_WINDOW_DAYS = 7` ([news.py:161](../../backend/api/routes/news.py#L161))
+  caps the two display reads, `_build_news_response_from_db()` ([news.py:578](../../backend/api/routes/news.py#L578))
+  and `_fetch_and_accumulate()`'s final read. Both go through `_query_display_rows()` ([news.py:548](../../backend/api/routes/news.py#L548)).
+  If the 7-day window is empty, it falls back to the latest `_DISPLAY_FALLBACK_LIMIT = 100` rows
+  ([news.py:545](../../backend/api/routes/news.py#L545)) and marks the response `stale=True, source="snapshot-fallback"`.
+  This keeps a dead RSS feed or an un-migrated dev table from showing blank.
+- **2-year retention, once per IST year.** `_perform_news_retention_purge_once()` ([news.py:774](../../backend/api/routes/news.py#L774))
+  deletes rows older than `_NEWS_RETENTION_YEARS = 2` ([news.py:163](../../backend/api/routes/news.py#L163)). It runs only
+  when `_news_retention_purge_needed()` ([news.py:717](../../backend/api/routes/news.py#L717)) sees a stored year
+  (`news.last_retention_purge_year`, [news.py:714](../../backend/api/routes/news.py#L714)) that differs from the
+  current IST year. The marker is read with a direct settings-table SELECT, never the cached `get_string()`.
+  The check is year-comparison, so it is catch-up-safe after downtime.
+- **Index.** `ix_news_headlines_published_at` already exists ([database.py:701](../../backend/api/database.py#L701)).
+  No new index was added. `NewsHeadline.published_at` is at [models.py:1834](../../backend/api/models.py#L1834).
+- **Market Outlook table and generation.** `MarketOutlook` ([models.py:1675](../../backend/api/models.py#L1675)) has the
+  same id=1 upsert shape as `MarketReport` ([models.py:1662](../../backend/api/models.py#L1662)).
+  `get_market_outlook()` ([genai_api.py:248](../../backend/shared/helpers/genai_api.py#L248)) mirrors
+  `get_market_update()` ([genai_api.py:173](../../backend/shared/helpers/genai_api.py#L173)). It reuses
+  `_get_portfolio_details()` for holdings and positions, and takes that day's `MarketReport` content plus the
+  7-day headlines. It returns `None` on any failure, and it never gives a numeric price forecast. Shared
+  markdown cleanup is `_clean_genai_markdown()` ([genai_api.py:153](../../backend/shared/helpers/genai_api.py#L153)).
+- **Cycle wiring.** `_daily_content_refresh_cycle()` ([background.py:1553](../../backend/api/background.py#L1553))
+  runs market, then news, then outlook (`_attempt_outlook_refresh_if_ready()`, [background.py:1540](../../backend/api/background.py#L1540)),
+  then the retention purge ([background.py:1589](../../backend/api/background.py#L1589)). The outlook step attempts
+  generation only after BOTH market and news succeed that day. `_outlook_needs_refresh_today()`
+  ([background.py:1381](../../backend/api/background.py#L1381)) and `_perform_outlook_refresh_once()`
+  ([background.py:1488](../../backend/api/background.py#L1488)) mirror the market pair. The retry loop hard-stops at 08:00 IST.
+- **Serving.** `GET /api/market/outlook` is `MarketController.get_market_outlook` ([market.py:314](../../backend/api/routes/market.py#L314)).
+  Prod reads the row through `_db_only_outlook()` ([market.py:150](../../backend/api/routes/market.py#L150)),
+  which has no Gemini fallback. Dev proxies prod over loopback via `_dev_outlook_content()`
+  ([market.py:188](../../backend/api/routes/market.py#L188)) and `fetch_from_prod()`.
+- **Prompt keys.** `genai_outlook_system_msg` ([frontend_config.yaml:169](../../backend/config/frontend_config.yaml#L169))
+  and `genai_outlook_user_msg` ([frontend_config.yaml:170](../../backend/config/frontend_config.yaml#L170)).
+- **Out of scope.** The future "AI drafts or retires trading agents from this data" pipeline. This entry only
+  prepares durable inputs for it.
+- Invariant: `news_headlines` is never truncated by the daily cycle, only topped up. A row older than the
+  retention window is purged at most once per IST year. A display feed is never blank while any row exists:
+  it falls back to the latest rows and is marked stale. Two different stories are never merged by the
+  fingerprint or Jaccard check. `MarketOutlook` gets at most one Gemini generation per IST day, and only from
+  the background cycle, never from a live request.
+  Tests: `backend/tests/test_news_daily_reset.py`, `backend/tests/test_market_news_shared_generation.py`,
+  `backend/tests/test_market_outlook.py`.
+
+
+## 2026-12-15 — give-up alert, quota-aware retries, outlook status
+
+Confirmed on prod: from ~2026-12-03 Gemini returned `429 RESOURCE_EXHAUSTED` nightly, the cycle only logged a
+WARNING, and nobody was told for ~18 days.
+- **Classification.** `genai_api.classify_genai_error()` -> `quota_exhausted | server_overloaded | other`;
+  `last_genai_failure()` exposes the class of the latest failure. `get_market_update`/`get_market_outlook` keep
+  their `None`-on-failure contract.
+- **Quota stops retries.** After a failed attempt classified `quota_exhausted`, `_daily_content_note_quota_failure()`
+  writes `task_markers.daily_content_quota_block_date` (today, IST). The cycle then makes no further Gemini calls
+  that IST day, including after a restart or deploy, and gives up immediately. The next IST day tries again.
+  Call counts: quota failure = 1 Gemini call per IST day (was 6 per day, more with restarts). Non-quota failures
+  (empty response, timeout) are unchanged: retry every 30 min until 08:00 IST (up to 6 per day per component).
+  News (RSS, no Gemini) is unaffected. Outlook gating on market+news is unchanged.
+- **Alert.** On give-up (08:00 IST, or immediately on quota), `_daily_content_giveup_alert()` logs ONE CRITICAL via
+  the log-then-dispatch pipeline (`alert_event="daily_content_giveup"`, `source_type="process"`,
+  `source_name="Daily content refresh"`, `action_required=True`, extras `genai_error_class`, `failed_days`).
+  Dedupe marker `task_markers.daily_content_giveup_alert_date`. No dedicated agent: it falls through to
+  ERROR_AGENT, and `action_required` forces email (same precedent as `pnl_tradebook_month_gap`).
+- **Endpoint.** `GET /api/market/outlook` gains `status` (`ok|pending|unavailable`) and `unavailable_days`
+  (`int|null`), computed per request by `compute_outlook_status()` from `cycle_date` (never cached; the placeholder
+  text counts as never generated). `/api/market` is unchanged.
+- Invariant: a content-cycle give-up always produces exactly one actionable alert per IST day, a Gemini quota
+  failure never triggers more than one Gemini call per IST day, and the outlook endpoint reports staleness
+  instead of only placeholder text.
+  Tests: `backend/tests/test_daily_content_giveup_alert.py`.
+
+## 2026-12-15 — backup model (gemini-2.5-flash-lite)
+
+Operator decision: use flash-lite as backup. Free-tier Gemini quotas are counted per model, so a lighter model can still serve while the primary is exhausted.
+- **Setting.** `genai.fallback_model` (string, default `gemini-2.5-flash-lite`, `/admin/settings` bucket genai; YAML default `genai_fallback_model`). Blank = disabled. Equal to the primary = disabled. No secrets or DB change needed on prod: the seed adds the default on boot.
+- **Mechanism.** `genai_api._generate_with_fallback()` is shared by `get_market_update` and `get_market_outlook`. Primary `genai_model` first; if the failure classifies `quota_exhausted` or `server_overloaded`, the SAME request is retried once on the fallback. Other errors (safety block, bad request) never fall back. Empty-response behaviour is unchanged.
+- **Request config.** The fallback call sends system instruction, google_search tool, temperature and max_output_tokens, but NO `thinking_config` (flash-lite does not think by default; avoids a parameter rejection on the recovery path).
+- **Logging.** WARNING `[GENAI] primary model <x> quota exhausted - falling back to <y>`; INFO `content produced by fallback model <y>`. No API or user-visible change. `agent_ai.py` and `genai_helpers.py` do not share this helper and are unchanged.
+- **Failure class.** The fallback's exception is the one recorded by `last_genai_failure()`. The daily-cycle quota block (`task_markers.daily_content_quota_block_date`) and give-up alert therefore fire only when the fallback also fails with quota (or none is configured); a successful fallback is the normal success path.
+- **Call counts.** At most 2 Gemini model attempts per cycle attempt (each keeps the existing 3-try server-error retry); a quota day is still 1 attempt per IST day.
+- Tests: `backend/tests/test_genai_fallback_model.py`.
+
+## 2026-12-16 — resilient Market Update: provider chain, deterministic digest, status fields
+
+Operator ask: the public Market page must not silently serve a weeks-old report when Gemini is down.
+- **Provider chain (market update only).** Gemini primary -> `genai.fallback_model` (flash-lite) -> OPTIONAL backup provider.
+  `genai_api.get_market_update(strict, backup_context)`; the backup runs only when `backup_context` (a portfolio-free
+  verified-data block: index levels + public headlines, built by `background._market_backup_context()`) is supplied and the
+  backup is configured. The failure class recorded by `last_genai_failure()` stays GEMINI's (so `task_markers.daily_content_quota_block_date`
+  still fires and Gemini is still called at most once per quota day); it is cleared only when some provider returned content.
+  The OUTLOOK deliberately does not use the backup: its Portfolio Impact section is the point of the outlook, so a portfolio-free
+  version would be empty. It stays on primary + flash-lite.
+- **Backup provider settings** (`/admin/settings`, bucket genai): `genai.backup_provider_enabled` (bool, default `false`),
+  `genai.backup_base_url` (string, default `""`, must be `https://`; `/chat/completions` is appended), `genai.backup_model`
+  (string, default `""`), `genai.backup_timeout_s` (int, default 40). Secret: `secrets.yaml` key `genai_backup_api_key`
+  (sent only as a Bearer header). OpenAI-compatible chat completions via sync `httpx` forced to IPv4 (`local_address="0.0.0.0"`),
+  strict timeout (connect 5 s). Failure logs carry only the exception class / HTTP status, never the key, URL or body.
+- **Portfolio-free prompt, fail closed.** `genai_api.build_backup_market_prompt(now, data_context)` has no portfolio
+  parameter. It removes the `portfolio:`/`{{PORTFOLIO_SYMBOLS}}` trailer and item "4. Portfolio Highlights" from the configured user
+  message (renumbering item 5), swaps the "Gemini with Google Search grounding" disclaimer for "backup model from exchange data and
+  news headlines", and raises `ValueError` (backup skipped) if `portfolio|holding|position|{{` still appears in system or user text.
+- **Digest (non-AI last resort).** `market_digest.render_market_digest()` (pure) renders markdown whose first line is
+  `Auto-generated snapshot — AI summary temporarily unavailable`, sections Market Summary (NIFTY 50, BANK NIFTY, SENSEX, INDIA VIX
+  from the last two stored `ohlcv_daily` bars via `get_or_fetch_daily(db_only=True)`, no broker call), Top Movers (latest
+  `movers_snapshots` row), Market Events (latest 8 headlines from `news_headlines`) and Macro Snapshot (config `macros`, entries
+  older than 180 days omitted). Each item degrades independently; an all-empty digest is never published. No account identifiers by
+  construction. MCX GOLD/CRUDE front-month levels are NOT included (needs a symbol-resolver + broker/quote read; omitted on purpose).
+  Stored in the same `market_report` row with `generated_by='digest'`.
+- **Persistence.** `market_report.generated_by VARCHAR(16) NULL` ('ai' | 'digest'; NULL = legacy, treated as AI) via
+  `database._migrate_market_report_generated_by` (`ADD COLUMN IF NOT EXISTS`, no backfill). `_save_market_row` now returns bool.
+- **Cycle.** The digest is published ONLY at the give-up point (quota-blocked, or >= 08:00 IST), never on the first failed pass (a
+  digest row makes today "done" and would end the AI retries of a transient failure). It never overwrites a report generated today by AI.
+  `market_done` is true for an AI success OR a digest. Restart idempotency comes from the existing "generated today" check. Outlook
+  gate: the outlook is attempted only when today's market report is AI (`digest_only` days skip it) and, as before, not on a
+  quota-blocked day (the outlook has no backup provider). The give-up alert still fires once per IST day and says "Only the
+  auto-generated market snapshot (no AI summary) was published today"; failed-days is computed from the outlook's last AI date.
+- **GET /api/market additive fields** (computed per request by `market.compute_market_status`, never cached; defaults decode old
+  payloads): `status` `"ok"|"pending"|"stale"`, `age_days` int|null, `generated_by` `"ai"|"digest"|null`. Example:
+  `{"content":"…","cycle_date":"2026-12-15","refreshed_at":"…","stale":false,"source":"live","status":"stale","age_days":1,"generated_by":"digest"}`.
+  `ok` = cycle_date is today; `pending` = behind only because it is before 08:00 IST; `stale` = older after the window; the
+  unavailable placeholder gives `age_days: null`. Dev passes prod's three fields through unchanged (only dev's own DB fallback computes).
+- **Admin refresh.** `POST /api/admin/market/refresh` (`MarketAdminController`, `admin_guard`; AuditMiddleware logs the POST). Runs
+  one AI chain + digest attempt ignoring the quota-block marker; at most once per 10 minutes (marker
+  `task_markers.market_admin_refresh_last_at`, also stamped on failure; 429 with retry seconds); 409 while one runs; 403 on dev.
+  Response `{"outcome":"ai|digest|none","status":"ok|pending|stale","age_days":int|null,"generated_by":"ai|digest|null"}`.
+- **Health.** `GET /api/admin/health` gains `content: {market:{cycle_date,age_days,generated_by,status}, outlook:{…}}` (additive).
+- Invariants: the backup provider never receives portfolio or account text; a backup failure never masks Gemini's quota class; a
+  digest never replaces an AI report generated the same day and is never published before the give-up point; GET /api/market
+  status is never cached.
+  Tests: `backend/tests/test_market_resilience_2026_12_16.py`.

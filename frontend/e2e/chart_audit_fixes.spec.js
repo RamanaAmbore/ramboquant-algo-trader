@@ -27,7 +27,8 @@ const __dir = dirname(fileURLToPath(import.meta.url));
 const BASE   = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
 // Source-file paths for stale-code checks (dimension 3 — no server needed).
-const _RESOLVE_SRC = join(__dir, '../../frontend/src/lib/data/resolveUnderlying.js');
+// The root sets moved to the shared registry (underlyingRoots.js); resolveUnderlying.js re-exports them.
+const _RESOLVE_SRC = join(__dir, '../../frontend/src/lib/data/underlyingRoots.js');
 const _WORKSPACE_SRC = join(__dir, '../../frontend/src/lib/ChartWorkspace.svelte');
 const _TOOLTIP_SRC = join(__dir, '../../frontend/src/lib/chart/OhlcvTooltip.svelte');
 

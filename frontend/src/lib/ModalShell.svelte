@@ -15,7 +15,12 @@
     ariaLabel    — accessible name for the dialog (default 'Dialog')
     usePortal    — portal node to document.body (default true)
     clickOutside — backdrop click closes (default true)
-    zIndex       — CSS z-index; override for stacking (default 200).
+    size         — OPT-IN panel width: sm | md | lg | full (maps to the
+                   --modal-w-* tokens, capped to the viewport so a 320px
+                   phone never overflows). Omitted = no width applied; the
+                   caller's panel sizes itself exactly as before.
+    zIndex       — CSS z-index; override for stacking (default
+                   var(--z-modal)).
                    Accepts a number OR a `var(--token)` string — pass
                    one of the app.css z-index-scale tokens (e.g.
                    "var(--z-modal-critical)") when the caller needs a
@@ -27,10 +32,11 @@
 -->
 <script>
   import { portal } from '$lib/portal';
+  import { modalSizeWidth, MODAL_DEFAULT_Z } from '$lib/utils/uiPrimitives.js';
 
   /** @type {{ open?: boolean, onClose?: (() => void) | null,
    *           ariaLabel?: string, usePortal?: boolean,
-   *           clickOutside?: boolean, zIndex?: number | string,
+   *           clickOutside?: boolean, zIndex?: number | string, size?: string,
    *           dim?: boolean, passthrough?: boolean, children?: any }} */
   let {
     open         = false,
@@ -38,11 +44,14 @@
     ariaLabel    = 'Dialog',  // accessible name — callers should override
     usePortal    = true,      // portal to document.body
     clickOutside = true,      // click on backdrop closes
-    zIndex       = 200,       // caller overrides for stacking — number or var(--token)
+    zIndex       = MODAL_DEFAULT_Z, // caller overrides for stacking — number or var(--token)
+    size         = '',        // opt-in width: sm | md | lg | full
     dim          = true,      // false = transparent backdrop
     passthrough  = false,     // true = pointer-events:none on overlay
     children,
   } = $props();
+
+  const sizeWidth = $derived(modalSizeWidth(size));
 
   // Use svelte:window so Esc fires regardless of where focus sits —
   // portaled overlays are outside the normal DOM tree and won't receive
@@ -66,7 +75,8 @@
     class="ms-overlay"
     class:ms-dim={dim}
     class:ms-passthrough={passthrough}
-    style="z-index:{zIndex}"
+    class:ms-sized={!!sizeWidth}
+    style="z-index:{zIndex}{sizeWidth ? `;--ms-w:${sizeWidth}` : ''}"
     use:portal={usePortal}
     role="dialog"
     aria-modal="true"
@@ -87,8 +97,16 @@
     justify-content: center;
     /* background and backdrop-filter controlled by modifier classes */
   }
-  .ms-dim         { background: rgba(8, 12, 20, 0.72); backdrop-filter: blur(2px); }
+  .ms-dim         { background: var(--overlay-backdrop); backdrop-filter: var(--overlay-backdrop-blur); }
   .ms-passthrough { pointer-events: none; }
+  /* size prop (opt-in): the direct child panel takes the token width, never
+     wider than the viewport minus a gutter (320px-safe). */
+  .ms-sized > :global(*) {
+    width: var(--ms-w);
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+    min-width: 0;
+  }
   /* Panel content must restore pointer events when overlay is passthrough */
   :global(.ms-passthrough) > * { pointer-events: auto; }
 </style>

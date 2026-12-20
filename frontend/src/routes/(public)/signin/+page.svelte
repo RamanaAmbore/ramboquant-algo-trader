@@ -1,8 +1,10 @@
 <script>
+  import SeoHead from '$lib/SeoHead.svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { login as apiLogin, register as apiRegister, forgotPassword } from '$lib/api';
   import { authStore } from '$lib/stores';
+  import PasswordInput from '$lib/PasswordInput.svelte';
 
   let tab       = $state('signin');   // 'signin' | 'register' | 'forgot'
   let loading   = $state(false);
@@ -12,13 +14,6 @@
   let signinForm = $state({ username: '', password: '' });
   let regForm    = $state({ username: '', password: '', confirm: '', display_name: '', email: '', phone: '' });
   let forgotForm = $state({ identifier: '' });
-
-  // Per-field show-password state. The eye button toggles the input's
-  // `type` between 'password' and 'text' so the user can verify what
-  // they typed — common on mobile where typos are easy.
-  let showSigninPw  = $state(false);
-  let showRegPw     = $state(false);
-  let showRegConfirm = $state(false);
 
   // Read ?verified=1|0 / ?reset=1 / ?registered=1 / ?pending_verify=1 once
   // on mount and surface a one-line banner. The query string is the
@@ -104,29 +99,10 @@
     } finally { loading = false; }
   }
 </script>
-<svelte:head>
-  <title>Sign In | RamboQuant Analytics</title>
-  <meta name="description" content="Sign in to your RamboQuant partner account." />
 
-  <!-- Open Graph -->
-  <meta property="og:title" content="Sign In | RamboQuant Analytics" />
-  <meta property="og:description" content="Sign in to your RamboQuant partner account." />
-  <meta property="og:url" content="https://ramboq.com/signin" />
-  <meta property="og:type" content="website" />
-  <meta property="og:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta property="og:image:width" content="600" />
-  <meta property="og:image:height" content="600" />
-  <meta property="og:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-  <meta property="og:site_name" content="RamboQuant Analytics" />
-
-  <!-- Twitter -->
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="Sign In | RamboQuant Analytics" />
-  <meta name="twitter:description" content="Sign in to your RamboQuant partner account." />
-  <meta name="twitter:image" content="https://ramboq.com/og-image-thumb.png?v=2" />
-  <meta name="twitter:image:alt" content="RamboQuant Analytics brand mark — teal bull inside a champagne-gold ring on a dark teal background." />
-</svelte:head>
-
+<SeoHead title="Sign In | RamboQuant Analytics"
+  description="Sign in to your RamboQuant partner account."
+  path="/signin" />
 <div class="max-w-sm mx-auto mt-4">
   <h1 class="sr-only">Sign in to Partner Portal</h1>
   <div class="pub-form-panel">
@@ -173,13 +149,7 @@
           </div>
           <div>
             <label class="field-label" for="s-pass">Password</label>
-            <div class="pw-wrap">
-              <input id="s-pass" type={showSigninPw ? 'text' : 'password'} bind:value={signinForm.password}
-                class="field-input pw-input" placeholder="Password" autocomplete="current-password"
-                onkeydown={(e) => e.key === 'Enter' && signin()} />
-              <button type="button" class="pw-toggle" tabindex="-1"
-                onclick={() => showSigninPw = !showSigninPw}>{showSigninPw ? 'Hide' : 'Show'}</button>
-            </div>
+            <PasswordInput id="s-pass" bind:value={signinForm.password} placeholder="Password" autocomplete="current-password" onenter={signin} />
           </div>
           <button
             onclick={signin}
@@ -243,23 +213,11 @@
           </div>
           <div>
             <label class="field-label" for="r-pass">Password</label>
-            <div class="pw-wrap">
-              <input id="r-pass" type={showRegPw ? 'text' : 'password'} bind:value={regForm.password}
-                class="field-input pw-input" placeholder="Min 8 chars, mixed case + digit + symbol"
-                autocomplete="new-password" required aria-required="true" />
-              <button type="button" class="pw-toggle" tabindex="-1"
-                onclick={() => showRegPw = !showRegPw}>{showRegPw ? 'Hide' : 'Show'}</button>
-            </div>
+            <PasswordInput id="r-pass" bind:value={regForm.password} placeholder="Min 8 chars, mixed case + digit + symbol" autocomplete="new-password" required />
           </div>
           <div>
             <label class="field-label" for="r-confirm">Confirm Password</label>
-            <div class="pw-wrap">
-              <input id="r-confirm" type={showRegConfirm ? 'text' : 'password'} bind:value={regForm.confirm}
-                class="field-input pw-input" placeholder="Repeat password" autocomplete="new-password"
-                required aria-required="true" />
-              <button type="button" class="pw-toggle" tabindex="-1"
-                onclick={() => showRegConfirm = !showRegConfirm}>{showRegConfirm ? 'Hide' : 'Show'}</button>
-            </div>
+            <PasswordInput id="r-confirm" bind:value={regForm.confirm} placeholder="Repeat password" autocomplete="new-password" required />
           </div>
 
           <p class="pub-banner-info text-[0.7rem] mt-2 px-2 py-1 rounded">
@@ -283,36 +241,6 @@
      .signin-body retired — chrome promoted to the shared
      .pub-form-panel family in app.css so /contact can mount the
      same layout. */
-  /* Password show/hide affordance — small text button overlaid on the
-     right edge of the input. Stays neutral with the cream palette
-     (subtle muted text on hover-darker), no icon to keep the bundle
-     thin. */
-  .pw-wrap {
-    position: relative;
-  }
-  .pw-input {
-    padding-right: 3.2rem;   /* room for the Show / Hide button */
-  }
-  .pw-toggle {
-    position: absolute;
-    right: 0.5rem;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: 0.65rem;
-    font-weight: 600;
-    letter-spacing: 0.03em;
-    /* P0 contrast fix: #6b7a8c measured 4.39:1 at this small size (just
-       under the 4.5:1 AA floor) — swapped to the cream theme's muted
-       color, same token used for text-muted elsewhere on this page. */
-    color: #5a7090;
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    padding: 0.15rem 0.35rem;
-  }
-  .pw-toggle:hover {
-    color: #1e3050;
-  }
   /* Autofill override moved to app.css so it applies on every page
      mounting .pub-form-panel-body — not just /signin. */
 </style>

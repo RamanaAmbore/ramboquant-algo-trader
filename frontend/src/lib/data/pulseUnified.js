@@ -28,7 +28,17 @@
 // Shared identity/qty/price shaping for a draft entry, extracted so
 // PerformancePage.svelte can reuse the exact same mapping — see
 // draftRowMerge.js's own docblock for the full rationale.
+import { closedEntryAvg } from '$lib/data/closedQty.js';
 import { draftEntryToPositionRow } from './draftRowMerge.js';
+// holdingDayPnl (2026-12 Wave 2 Fix 2) — a plain, Svelte-rune-free pure
+// function (nav.js carries no $state/$derived), safe to import directly
+// here unlike portfolioStore.svelte.js itself (which Vitest can't load —
+// see that file's own R4a source-grep-guard comment). Canonicalises this
+// file's own holdings Day P&L formula against the SAME one
+// portfolioStore.svelte.js's `_holdTier2` uses, so the two can never
+// diverge again — see that function's own doc for the prior divergence.
+import { isOptionSymbol } from './decomposeSymbol.js';
+import { holdingDayPnl, modelDayPnlIsGap, isOpenedToday } from './nav.js';
 
 // ── Shared constants ─────────────────────────────────────────────────────────
 
@@ -97,9 +107,10 @@ export function parseSymbol(sym, getInst) {
     const t = String(inst.t || '').toUpperCase();
     const k = inst.k != null ? Number(inst.k) : null;
     let optType = null;
+    // inst.t is authoritative: an EQ row (RELIANCE, PRINCEPIPE) is never an
+    // option however its ticker ends; the suffix fallback is digit-anchored.
     if (t === 'CE' || t === 'PE') optType = t;
-    else if (/CE$/i.test(sym)) optType = 'CE';
-    else if (/PE$/i.test(sym)) optType = 'PE';
+    else if (t !== 'EQ' && isOptionSymbol(sym)) optType = /PE$/i.test(sym) ? 'PE' : 'CE';
     const kind = optType ? 'opt' : (t === 'FUT' ? 'fut' : (t === 'EQ' ? 'eq' : null));
     return { underlying: inst.u || null, kind, strike: k, opt_type: optType, expiry: inst.x || null };
   }
@@ -202,8 +213,9 @@ function _optUnderlyingSet(rows, getInst) {
   const out = new Set();
   for (const r of rows) {
     const sym = String(r.symbol || r.tradingsymbol || '').toUpperCase();
-    if (!/(CE|PE)$/i.test(sym)) continue;
+    if (!isOptionSymbol(sym)) continue;
     const p = parseSymbol(sym, getInst);
+    if (p?.kind !== 'opt') continue;
     if (p?.underlying) out.add(String(p.underlying).toUpperCase());
   }
   return out;
@@ -335,8 +347,21 @@ function _populateMoverRow(row, m, snap, liveLtp, liveChangePct, liveClose) {
   if (row.ltp        == null && liveLtp       != null) row.ltp        = liveLtp;
   if (row.change_pct == null && liveChangePct != null) row.change_pct = liveChangePct;
   if (row.close      == null && liveClose     != null) row.close      = liveClose;
-  if (liveClose != null && row.change == null && row.ltp != null)
-    row.change = row.ltp - liveClose;
+  // Prefer the store-derived day_change (the SAME symbolStore-recomputed
+  // value liveChangePct above is sourced from) over a local
+  // ltp-minus-close recompute. Mathematically identical when `snap` is
+  // present and carries both ltp/close, but reading the store's own
+  // value keeps this row in lockstep with the one recomputeDayChange()
+  // source of truth instead of a second, independent formula that could
+  // silently diverge if `liveClose` ever fell back to a different basis
+  // than `row.ltp` (e.g. `liveClose` falling back to m.previous_close
+  // while row.ltp came from the live snap). Falls back to the local
+  // recompute only when the store hasn't resolved day_change yet (e.g.
+  // close came from the raw m.previous_close fallback, not the snap).
+  if (row.change == null) {
+    if (snap?.day_change != null) row.change = snap.day_change;
+    else if (liveClose != null && row.ltp != null) row.change = row.ltp - liveClose;
+  }
   if (row.open   == null && snap?.open   != null) row.open   = snap.open;
   if (row.high   == null && snap?.high   != null) row.high   = snap.high;
   if (row.low    == null && snap?.low    != null) row.low    = snap.low;
@@ -504,6 +529,21 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // of a single overwritten scalar. row.close itself stays live-quote
     // sourced for bid/ask/depth display — untouched by this fix.
     row._prevCloseSsot += (Number(r.prev_close) || 0) * Math.abs(q);
+    // A FLAT row (carried position closed today) has q == 0, so the line
+    // above contributes nothing and Chg % would blank. Yesterday's market
+    // value of what was carried is prev_close x |overnight qty|.
+    if (q === 0 && Number(r.overnight_quantity)) {
+      row._prevCloseSsot += (Number(r.prev_close) || 0) * Math.abs(Number(r.overnight_quantity));
+    }
+    // Closed-lot entry avg (closedQty.js:closedEntryAvg) — Kite zeroes
+    // average_price on a flat row; derive it so Avg / P&L % are not blank.
+    if (q === 0) {
+      const ce = closedEntryAvg(r);
+      if (ce && ce.qty > 0) {
+        row._closed_avg_num = (row._closed_avg_num ?? 0) + ce.avg * ce.qty;
+        row._closed_qty_sum = (row._closed_qty_sum ?? 0) + ce.qty;
+      }
+    }
     // Overnight qty summed across accounts for the unified row — "O/N Qty"
     // column. Multi-account rows show the combined overnight carry.
     row.overnight_qty = (row.overnight_qty ?? 0) + (Number(r.overnight_quantity) || 0);
@@ -541,6 +581,13 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // MarketPulse's Lots/Qty columns (`lotsForRow`/`pulseDisplayQty`,
     // pulseColumns.js) showed 0/blank for the exact same position.
     if (r.lots != null) row.lots = (row.lots ?? 0) + Number(r.lots);
+    // Closed-quantity inputs (PLAN A3 item 14): lotsForRow/pulseDisplayQty
+    // derive the ACTUAL closed contracts of a flat F&O row from these
+    // (closedQty.js; overnight is row.overnight_qty above). Summed like
+    // overnight_qty across a multi-product merge; never defaulted when absent.
+    if (r.day_buy_quantity != null)  row.day_buy_quantity  = (row.day_buy_quantity  ?? 0) + (Number(r.day_buy_quantity)  || 0);
+    if (r.day_sell_quantity != null) row.day_sell_quantity = (row.day_sell_quantity ?? 0) + (Number(r.day_sell_quantity) || 0);
+    if (r.lot_size != null && Number(r.lot_size) > 0) row.lot_size = Number(r.lot_size);
     // model_price (2026-12-03) — raw per-leg model-derived fair value
     // (`PositionRow.model_price`, backend/api/schemas.py). A pure price
     // field (not amount-shaped), so it is never summed across a merged
@@ -558,8 +605,15 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // F&O-scoped actual-P&L fallback (that fallback is for the NavStrip
     // P:2 TOTAL aggregate only; applying it here, per leg, would misrepresent
     // an unresolved leg's own actual Market P&L as a resolved Model P&L).
-    if (typeof r.model_day_pnl === 'number' && Number.isFinite(r.model_day_pnl)) {
+    // 2026-12-16: a merged multi-product row with an OPEN F&O leg that has no
+    // model value stays undefined (rendered "—") instead of showing the other
+    // leg's value as if it were the whole row's Model P&L.
+    if (modelDayPnlIsGap(r)) {
+      row._modelGap = true;
+      row.model_day_pnl = undefined;
+    } else if (!row._modelGap && typeof r.model_day_pnl === 'number' && Number.isFinite(r.model_day_pnl)) {
       row.model_day_pnl = (row.model_day_pnl ?? 0) + r.model_day_pnl;
+      if (r.model_day_pnl_basis != null) row.model_day_pnl_basis = r.model_day_pnl_basis;
     }
     // A composite-keyed lot-split piece is always single-account by
     // construction (account is baked into lookupKey), so the fields above
@@ -609,8 +663,24 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     const posLiveLtp = (_snapLtp != null && Number(_snapLtp) > 0) ? Number(_snapLtp)
                      : (Number(liveQ?.ltp) > 0 ? Number(liveQ.ltp) : null);
     // Total P&L live recompute.
-    if (posLiveLtp != null && avg > 0 && q !== 0) {
-      row.pnl = (row.pnl ?? 0) + (posLiveLtp - avg) * q + (Number(r.realised) || 0);
+    // Opened TODAY (no baseline, no overnight carry): lifetime IS day P&L — keep
+    // them on the SAME poll-time figure so the two columns can never differ
+    // between polls (2026-12-16 operator follow-up).
+    if (isOpenedToday(r)) {
+      row.pnl = (row.pnl ?? 0) + (Number(r.pnl) || 0);
+    } else if (posLiveLtp != null && avg > 0 && q !== 0) {
+      // Kite reports `realised = 0` and folds a same-day partially-closed
+      // lot's booked P&L into `pnl`, while `average_price` describes only the
+      // remaining open lots. (ltp − avg) × q alone therefore drops that booked
+      // component, so the grid diverged from the NavStrip P pill (raw broker
+      // pnl) by exactly the closed-lot profit. Carry it over: the residual is
+      // broker pnl minus its own (last_price − avg) × q + realised model.
+      const _lastPx = Number(r.last_price);
+      const _hasPnl = r.pnl != null && Number.isFinite(Number(r.pnl));
+      const _bookedResidual = (_hasPnl && _lastPx > 0)
+        ? Number(r.pnl) - ((_lastPx - avg) * q + (Number(r.realised) || 0))
+        : 0;
+      row.pnl = (row.pnl ?? 0) + (posLiveLtp - avg) * q + (Number(r.realised) || 0) + _bookedResidual;
     } else {
       row.pnl = (row.pnl ?? 0) + (Number(r.pnl) || 0);
     }
@@ -756,6 +826,13 @@ export function mergeHoldingRows(byKey, hold, includeHold, cq, ctx) {
     // D4/D5 fix (2026-10-20) — holdings-leg counterpart of the positions
     // accumulator above; see mergePositionRows' matching comment.
     row._prevCloseHoldSsot += (Number(r.prev_close) || 0) * Math.abs(heldQty);
+    // 2026-12 Wave 2 Fix 4 — broker-computed cur_val accumulator, summed
+    // across every leg merged into this row. The ONLY fallback tier
+    // `subtotals.hCurVal` (MarketPulse.svelte) has for a row whose live
+    // `row.ltp` isn't resolved yet; a merged pulse row carries no
+    // `cur_val`/`last_price` of its own to fall back through otherwise
+    // (unlike a raw per-account holding row, which does).
+    row._cur_val_fallback = (row._cur_val_fallback ?? 0) + (Number(r.cur_val) || 0);
     if (r.account) row.accounts.add(String(r.account));
     // Market fields — symbolStore first, then contracts quote bag fallback.
     const snap  = snapOf(sym);
@@ -798,28 +875,19 @@ export function mergeHoldingRows(byKey, hold, includeHold, cq, ctx) {
     // `holdingsDayPnlStore`'s setFromPulse overrides are confirmed no-op
     // dead code, so this is the only place Pulse's own holdings Day P&L is
     // computed; without this it could silently diverge from NavStrip H
-    // between polls on a live price tick. liveQ (batchQuote contracts bag)
-    // and r.last_price (broker poll) are both poll-sourced — only the SSE
-    // tick term is excluded.
-    const pollHold = (Number(liveQ?.ltp) > 0 ? Number(liveQ.ltp)
-                   : (Number(r.last_price) > 0 ? Number(r.last_price) : null));
-    const holdClose = Number(r.prev_close) || 0;
-    const holdAvg   = Number(r.average_price) || 0;
-    const holdDcv = Number(r.day_change_val) || 0;
-    // Guard 1: holdClose<=0 → (ltp-0)*qty = current value, not day P&L (also guards negative previous_close).
-    // Guard 2: holdClose===holdAvg → computes lifetime P&L instead of day P&L.
-    // Guard 3: |pollHold-holdClose|≤0.005 → post-settlement, ltp≈close → use dcv.
-    // Mirrors holdingsDayPnlStore._store formula exactly.
-    // NOTE: close_price is NOT used (removed from fallback chain per CLAUDE.md fix).
-    if (holdClose <= 0 || holdClose === holdAvg) {
-      row.day_pnl = (row.day_pnl ?? 0) + holdDcv;
-    } else if (pollHold != null && holdClose > 0 && heldQty !== 0
-               && Math.abs(pollHold - holdClose) > 0.005) {
-      row.day_pnl = (row.day_pnl ?? 0) + (pollHold - holdClose) * heldQty;
-    } else {
-      // Holdings: day_change_val is correct (no new-position overnight_qty=0 edge case — holdings don't have intraday P&L splits)
-      row.day_pnl = (row.day_pnl ?? 0) + holdDcv;
-    }
+    // between polls on a live price tick.
+    //
+    // 2026-12 Wave 2 Fix 2: delegates to the shared `holdingDayPnl` (nav.js)
+    // — the IDENTICAL formula portfolioStore.svelte.js's `_holdTier2` uses
+    // for the NavStrip H:1 pill. This file previously re-implemented a
+    // SEPARATE, already-diverged copy: it added a `liveQ.ltp` (batch-quote)
+    // term `_holdTier2` never had, and an extra `holdClose === holdAvg`
+    // guard `_holdTier2` also never had — despite a comment here once
+    // claiming exact parity. `holdingDayPnl` reads `r.last_price` only
+    // (poll-sourced, matching `_holdTier2`'s own `_ltp`), never
+    // `liveQ.ltp`.
+    const holdAvg = Number(r.average_price) || 0; // still needed below for row.pnl/pnl_per_share
+    row.day_pnl = (row.day_pnl ?? 0) + holdingDayPnl(r);
     if (liveHold != null && holdAvg > 0 && heldQty !== 0) {
       row.pnl = (row.pnl ?? 0) + (liveHold - holdAvg) * heldQty;
     } else {
@@ -952,11 +1020,35 @@ export function mergeMoverRows(byKey, moverRows, includeMovers, includePos, incl
   for (const m of (moverRows || [])) {
     const sym = String(m.tradingsymbol || '').toUpperCase();
     if (!sym) continue;
-    const snap = snapOf(sym);
+    // MCX mover rows carry the bare commodity root as `tradingsymbol`
+    // (e.g. "CRUDEOIL") while SSE ticks + symbolStore are keyed on the
+    // resolved front-month contract, `m.quote_symbol` (e.g.
+    // "CRUDEOIL25AUGFUT") — the EXACT SAME key pulseColumns.js's
+    // `mkResolveCellLtp`/`_ltpCellClass` already prefer for the rendered
+    // LTP cell. Before this fix, `snap` here was resolved off the bare
+    // root ONLY, so a bare-root MCX mover's LTP cell showed a live
+    // sub-second price (via quote_symbol) while this row's own
+    // close/change_pct were derived from a snap entry that only the
+    // ~30s mover poll itself ever refreshes — a real value/label
+    // mismatch of the same class this audit targets. Resolve the SAME
+    // contract both the LTP cell and this row's own fields use.
+    const quoteSym = m.quote_symbol ? String(m.quote_symbol).toUpperCase() : null;
+    const snap = (quoteSym ? snapOf(quoteSym) : null) ?? snapOf(sym);
     const liveLtp = snap?.ltp ?? m.last_price ?? null;
-    // Prefer moversStore-owned change_pct over symbolStore during closed hours
-    // to avoid poll-to-poll oscillation from multiple publishers.
-    const liveChangePct = m.change_pct ?? snap?.day_change_pct ?? null;
+    // Store-derived day_change_pct is the single arbitrated source
+    // (symbolStore recomputes it from its OWN ltp/close pair on every
+    // write — see symbolStoreArbitration.js:recomputeDayChange / docs/reference/frontend-ui.md
+    // "Single arbitrated source per field... enforced in symbolStore",
+    // 2026-12-08). It can never disagree with the `liveLtp` this row just
+    // resolved above. The historical "prefer moversStore-owned change_pct
+    // to avoid poll-to-poll oscillation" rationale predates that redesign:
+    // `close` writes are now priority-gated (shouldAcceptCloseWrite) and
+    // day_change_pct is no longer accepted as raw publisher input at all,
+    // so the oscillation this used to guard against is structurally gone.
+    // The raw backend m.change_pct is now only a fallback for a symbol
+    // with no symbolStore entry yet (e.g. before the first
+    // batchQuote/mover poll has landed for it).
+    const liveChangePct = snap?.day_change_pct ?? m.change_pct ?? null;
     const liveClose     = snap?.close  ?? m.previous_close     ?? null;
     if (existingSymbols.has(sym)) {
       _badgeExistingRowsForMover(byKey, sym, m, liveChangePct);
@@ -1039,6 +1131,13 @@ export function finalizeRows(byKey, ctx) {
       : null;
     delete row._avg_num;
     delete row._avg_hold_num;
+    // Flat position row: show the closed lots' entry avg and cost (closedEntryAvg).
+    if (denom === 0 && row._closed_qty_sum > 0) {
+      row.avg_combined = row._closed_avg_num / row._closed_qty_sum;
+      row._cost_basis  = row._closed_avg_num;
+    }
+    delete row._closed_avg_num;
+    delete row._closed_qty_sum;
     const netQty = (Number(row.qty_pos) || 0) + (Number(row.qty_hold) || 0);
     row.day_pct = directional(row.change_pct, netQty);
     // D4/D5 fix (2026-10-20): previous market value is derived EXCLUSIVELY
@@ -1253,7 +1352,7 @@ export function accumTotalsRow(acc, r, expPnlByKey) {
   if (r.cur_val != null) { acc.curSum += Number(r.cur_val) || 0; acc.anyCur = true; }
   acc.qty_pos  += Number(r.qty_pos)  || 0;
   acc.qty_hold += Number(r.qty_hold) || 0;
-  if (r.qty_pos) {
+  if (r.qty_pos || r.src?.p) {
     const sym = String(r.tradingsymbol || '').toUpperCase();
     if (!acc._countedExpSyms.has(sym)) {
       acc._countedExpSyms.add(sym);

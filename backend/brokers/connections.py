@@ -58,16 +58,22 @@ def _ramboq_allowed_gai_family():
     return socket.AF_INET
 urllib3.util.connection.allowed_gai_family = _ramboq_allowed_gai_family
 
-from backend.brokers.errors import BrokerNetworkError, KiteLoginCoolingOff
+from backend.brokers.errors import BrokerLoginError, BrokerNetworkError, KiteLoginCoolingOff
+from backend.brokers.adapters._adapter_common import flock_poll
 from backend.shared.helpers.backoff import exponential_backoff_seconds
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.decorators import retry_kite_conn
+from backend.brokers.conn_event_shim import _emit_conn_event
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.singleton_base import SingletonBase
 from backend.shared.helpers.utils import generate_totp, secrets, config
 
 
-_DHAN_LOGIN_COOLOFF_PATH = "/tmp/ramboq_dhan_login_cooloff.json"
+# Directory for cross-process state files (circuit breaker, login cool-offs, locks).
+# Production leaves it at /tmp; the test suite points it at a per-session temp dir
+# so test runs never read or pollute the real files.
+_STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR", "/tmp")
+_DHAN_LOGIN_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_dhan_login_cooloff.json")
 
 # Kite's own cross-call login cool-off (mirrors _DHAN_LOGIN_COOLOFF_PATH).
 # Unlike Dhan's documented flat 2-minute generate_token rate limit, Zerodha
@@ -77,7 +83,7 @@ _DHAN_LOGIN_COOLOFF_PATH = "/tmp/ramboq_dhan_login_cooloff.json"
 # blocks further automated attempts from that IP while a manual browser
 # login from a different IP still succeeds. See KiteConnection.get_kite_conn
 # / _attempt_login_with_cooloff for the escalating cool-off this file uses.
-_KITE_LOGIN_COOLOFF_PATH = "/tmp/ramboq_kite_login_cooloff.json"
+_KITE_LOGIN_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_kite_login_cooloff.json")
 
 
 def _get_source_ip_from_secrets(section: str, account: str) -> str | None:
@@ -154,20 +160,15 @@ def _cross_process_login_lock(account: str):
     safe_name = _safe_lock_name(account)
     lock_path = os.path.join(_LOCK_DIR, f"{safe_name}.lock")
     fp = None
-    deadline = _time_mod.monotonic() + _LOCK_TIMEOUT_S
     try:
         fp = open(lock_path, 'a+')
-        while True:
-            try:
-                fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break  # acquired
-            except BlockingIOError:
-                if _time_mod.monotonic() >= deadline:
-                    raise BrokerNetworkError(
-                        f"login lock timeout for {account!r} — "
-                        f"another process may be stuck (waited {_LOCK_TIMEOUT_S:.0f}s)"
-                    )
-                _time_mod.sleep(_LOCK_POLL_S)
+        flock_poll(
+            fp, fcntl.LOCK_EX, timeout_s=_LOCK_TIMEOUT_S, poll_s=_LOCK_POLL_S,
+            timeout_exc=lambda: BrokerNetworkError(
+                f"login lock timeout for {account!r} — "
+                f"another process may be stuck (waited {_LOCK_TIMEOUT_S:.0f}s)"
+            ),
+        )
         yield
     finally:
         if fp is not None:
@@ -402,20 +403,15 @@ def _cache_file_lock(shared: bool = False):
         pass
     fp = None
     flag = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
-    deadline = _time_mod.monotonic() + _LOCK_TIMEOUT_S
     try:
         fp = open(lock_path, 'a+')
-        while True:
-            try:
-                fcntl.flock(fp.fileno(), flag | fcntl.LOCK_NB)
-                break  # acquired
-            except BlockingIOError:
-                if _time_mod.monotonic() >= deadline:
-                    raise BrokerNetworkError(
-                        f"token cache lock timeout (waited {_LOCK_TIMEOUT_S:.0f}s) — "
-                        f"another process may be stuck on {lock_path}"
-                    )
-                _time_mod.sleep(_LOCK_POLL_S)
+        flock_poll(
+            fp, flag, timeout_s=_LOCK_TIMEOUT_S, poll_s=_LOCK_POLL_S,
+            timeout_exc=lambda: BrokerNetworkError(
+                f"token cache lock timeout (waited {_LOCK_TIMEOUT_S:.0f}s) — "
+                f"another process may be stuck on {lock_path}"
+            ),
+        )
         yield
     finally:
         if fp is not None:
@@ -666,6 +662,37 @@ class KiteConnection:
             self._conn_created_at is None
             or now - self._conn_created_at > timedelta(hours=CONN_RESET_HOURS)
         )
+
+    def _is_token_expired(self, now=None) -> bool:
+        """Heartbeat-facing expiry probe (same contract as Dhan/Groww).
+
+        True when no access token is held (login failed / cleared by a
+        failed profile() probe) or the held token's known age spans Kite's
+        06:00 IST daily rollover (Kite invalidates every token then), so
+        the conn-service heartbeat never stamps a tokenless or genuinely
+        rolled-over connection green.
+
+        Deliberately NOT the 23 h `CONN_RESET_HOURS` re-login horizon: on a
+        closed day the pre-warm only re-mints from 06:00, so a session
+        minted at 06:05 passes 23 h at 05:05 the next morning and the chip
+        would go red ~1 h before the token is really invalid. An unknown
+        age (`_conn_created_at` None) with a token present is NOT treated
+        as expired — the token's presence plus the real profile() probe
+        (`_validate_or_clear_kite_token`) are the authority there.
+        """
+        if not self._access_token:
+            return True
+        created = self._conn_created_at
+        if created is None:
+            return False
+        return created < self._last_kite_rollover(
+            now if now is not None else timestamp_indian())
+
+    @staticmethod
+    def _last_kite_rollover(now):
+        """Most recent 06:00 IST (Kite's daily token rollover) at or before `now`."""
+        rollover = now.replace(hour=6, minute=0, second=0, microsecond=0)
+        return rollover if now >= rollover else rollover - timedelta(days=1)
 
     def _validate_or_clear_kite_token(self) -> bool:
         """Try a lightweight profile() call to validate the cached token.
@@ -1455,9 +1482,10 @@ class DhanConnection:
         if test_conn:
             # Token is known-dead; raise so the broker layer surfaces the
             # failure rather than returning empty DataFrames for 130 s.
-            raise RuntimeError(
+            raise BrokerLoginError(
                 f"Dhan login rate-limited for {self.account!r} — "
-                f"token known dead; wait {wait_s}s before retrying"
+                f"token known dead; wait {wait_s}s before retrying",
+                broker="dhan",
             )
         if self._dhan is not None:
             logger.warning(
@@ -1466,9 +1494,10 @@ class DhanConnection:
                 f"returning last-known client"
             )
             return self._dhan
-        raise RuntimeError(
+        raise BrokerLoginError(
             f"Dhan login rate-limited for {self.account!r} — "
-            f"wait {wait_s}s before retrying"
+            f"wait {wait_s}s before retrying",
+            broker="dhan",
         )
 
     def _mint_and_build(self) -> None:
@@ -1677,6 +1706,9 @@ class GrowwConnection:
     enforces, but this proactively closes the gap.
     """
 
+    # Class-level default so instances built without __init__ (tests) work.
+    _refresh_fail_logged: bool = False
+
     # Groww tokens are valid for ~23 h from mint. Pre-warm fires when
     # the token age exceeds this threshold so the next market session
     # never opens on an expired token.
@@ -1712,6 +1744,9 @@ class GrowwConnection:
         # _is_token_expired() to trigger a refresh before the 23 h
         # validity window closes.
         self._conn_created_at: float = 0.0
+        # True once a failure of the current episode has been logged at ERROR;
+        # repeats log at WARNING (see refresh()).
+        self._refresh_fail_logged: bool = False
         # Login rate-limit cooloff — mirrors DhanConnection. After a
         # failed _build(), rapid retries are blocked for 120 s to avoid
         # hammering Groww's mint endpoint.
@@ -1859,8 +1894,12 @@ class GrowwConnection:
         try:
             token = self._resolve_token()
         except Exception as e:
-            logger.error(f"GrowwConnection {self.account!r} token resolve "
-                         f"failed: {e}")
+            # ERROR once per failure episode; repeats (cool-off retries every
+            # ~2 min) log at WARNING so they don't page the ERROR catch-all.
+            _log = logger.warning if self._refresh_fail_logged else logger.error
+            self._refresh_fail_logged = True
+            _log(f"GrowwConnection {self.account!r} token resolve "
+                 f"failed: {e}")
             _emit_conn_event(
                 self.account, "groww", "auth_fail",
                 {"error": str(e)[:200], "stage": "_resolve_token"},
@@ -1872,6 +1911,7 @@ class GrowwConnection:
         self._groww = GrowwAPI(token)
         self._conn_created_at = _time_mod.time()
         self._login_blocked_until = 0.0
+        self._refresh_fail_logged = False
         _emit_conn_event(self.account, "groww", "token_ok")
         _record_session_ok(self.account)
         logger.info(
@@ -1881,7 +1921,12 @@ class GrowwConnection:
 
     def _is_token_expired(self) -> bool:
         """True when the Groww token is older than CONN_RESET_HOURS or
-        was never minted in this process (e.g. import-error on startup)."""
+        was never minted in this process (e.g. import-error or a failed
+        boot ``_build()`` leaving ``_groww`` as None)."""
+        if self._groww is None:
+            # A missing SDK can never be fixed by a re-mint: report "not
+            # expired" so heartbeat/prewarm don't loop on it forever.
+            return not isinstance(self._import_error, ImportError)
         return (
             self._conn_created_at > 0
             and _time_mod.time() > self._conn_created_at + self.CONN_RESET_HOURS * 3600
@@ -1927,7 +1972,10 @@ class GrowwConnection:
         # Rate-limit gate — must be checked before acquiring the lock to
         # avoid blocking other threads while we wait out the cool-off.
         blocked = self._check_login_rate_limit(test_conn=False)
-        if blocked is not None:
+        # `blocked` is the stale handle, which is None after a failed boot
+        # _build() — indistinguishable from "not blocked" — so test the
+        # cool-off window explicitly instead of relying on the sentinel.
+        if blocked is not None or _time_mod.time() < self._login_blocked_until:
             return  # cooloff active; caller gets stale client via get_groww_conn
 
         cache_key = f"groww:{self.account}"
@@ -1963,17 +2011,26 @@ class GrowwConnection:
                     _next_retry = datetime.fromtimestamp(
                         self._login_blocked_until
                     ).strftime('%H:%M:%S')
-                    logger.error(
+                    # WARNING, not ERROR: `_build()` already logged the one
+                    # ERROR of this failure episode, and a bad credential now
+                    # retries every ~2 min (get_groww_conn / prewarm) — a bare
+                    # ERROR per retry would page the ERROR_AGENT catch-all.
+                    logger.warning(
                         "[GROWW-LOGIN] %r: auth failed — cooloff 120s. "
                         "Next retry at %s.",
                         self.account, _next_retry,
                     )
 
     def get_groww_conn(self):
-        if self._groww is not None and self._is_token_expired():
+        if self._is_token_expired():
+            # Also covers a boot-time _build() failure (_groww is None):
+            # refresh() is cooloff-gated, so this retries at most once per
+            # cooloff window instead of staying dead until a process restart.
             logger.info(
-                "[GROWW-LOGIN] %r: token expired (age >%dh) — triggering refresh",
-                self.account, self.CONN_RESET_HOURS,
+                "[GROWW-LOGIN] %r: %s — triggering refresh",
+                self.account,
+                "not initialised" if self._groww is None
+                else f"token expired (age >{self.CONN_RESET_HOURS}h)",
             )
             self.refresh()
         if self._groww is None:
@@ -2630,28 +2687,6 @@ class Connections(SingletonBase):
                 f"the YAML rows remain as a recovery backup."
             )
         return n
-
-
-def _emit_conn_event(
-    account: str,
-    broker_id: str,
-    event_type: str,
-    detail: dict | None = None,
-) -> None:
-    """Lazy-import shim that forwards to the conn_events module.
-
-    Lazy import avoids a circular dependency at module load time —
-    conn_events imports from backend.api which in turn imports from
-    backend.brokers.connections.  The try/except swallows any import
-    error so a missing conn_service environment (main API process)
-    never breaks the login flow.
-    """
-    try:
-        # lazy import to avoid circular dependency — conn_events → event_queue → database
-        from backend.brokers.service.conn_events import _emit_conn_event as _fire
-        _fire(account, broker_id, event_type, detail)
-    except Exception:
-        pass
 
 
 def _record_session_ok(account: str) -> None:

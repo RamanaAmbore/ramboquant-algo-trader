@@ -658,6 +658,36 @@ If the broker has no live last-trade for a contract (illiquid, off-hours, weeken
 
 You see this as a yellow `stale: <source>` chip on the pricing block, and a `·source` tag next to each price. Treat the absolute rupee numbers with care when the chip is yellow; the *shape* of the payoff is still right.
 
+### The Days to Expiry (DTE) slider — "what if time passes?"
+
+Below the payoff chart, the **Days to Expiry (DTE)** slider moves the "today" curve forward in time. Drag it toward 0 to see what your position would be worth if only that many days were left, at today's volatility. The label reads **LIVE · N DTE** at the real value and **WHAT-IF · N DTE** once you have moved it; the reset control puts it back. Two things to know. A what-if curve is never saved, so reloading the page, or switching to another underlying, always brings you back to the real DTE. And while you are in what-if mode, the "Adj P&L" row (which reconciles the chart to your broker's real P&L) is hidden, because that reconciliation has no meaning for a hypothetical date.
+
+### Closed positions show the lots you actually closed
+
+A position you have squared off shows the quantity that was actually closed, not the size you opened at. If you closed and then re-opened the same contract the same day, the closed piece and the open piece appear as two rows, each with its own lots, so the closed row no longer repeats the open row's numbers. If the lot size for a contract is not yet loaded (just after a restart), the lots shown for a closed row may fall back to the figure the server stored, and can read differently for a few minutes.
+
+On the Model P&L figure, a closed leg counts its realised day P&L, and an option whose expiry has
+passed counts its settlement. Nothing is re-priced for those. An open leg the platform cannot price
+yet shows a `*` on the total, so a partly estimated figure is never mistaken for a full model value.
+
+### Funds on weekends and holidays
+
+When every market is closed and you are in a different trading session from the last close (a
+Saturday, or a Monday holiday), the funds figures do not refresh live. You see the last funds
+figures captured before the close. If none were captured, the funds figures show a dash (`—`)
+rather than zero. The reason is that a live weekend read returns reset margins, which would
+not match the frozen positions and show a false move. Funds update again when a market reopens.
+
+### Margin estimates are advice, not a block
+
+The margin strip on the ticket can show "margin estimate — broker has final say" as an info notice.
+An estimate never stops an order. Only the broker's own verdict at placement can reject it.
+
+### The currency and country selectors (top navbar)
+
+- **Currency** — a small dropdown showing the current symbol (₹ by default; $, £, € and AED are also offered). Switching it converts the money columns on the NavStrip pills, the Pulse positions and holdings grids and the Performance page at the day's exchange rate. It is a display choice only: orders, alerts and anything the server writes into a message stay in rupees, and volume, open interest and percentages never change. If the rate is unavailable, the rupee figure is shown with a `*`.
+- **Country** — the compact two-letter selector (default IN) on order entry, Pulse, Performance, Derivatives and other pages filters what you see to that country's accounts and exchanges. It is a view filter only: the NavStrip and NAV card totals still include every account.
+
 ---
 
 ## Mode switching — one navbar dropdown, no ticket overrides
@@ -697,7 +727,9 @@ Open `/orders` → **Ticket** tab. The entry form now has a basket-building work
 
 You see a margin strip above the pills: Required / Avail / After (post-trade) for each account. Offset-aware via Kite's `kite.basket_order_margins` API. All legs go live or paper together — the navbar mode applies to the whole basket.
 
-Submit fails (400) with a clear message if any account has insufficient margin. Edit the basket and retry.
+An insufficient-margin estimate on any account is shown as an info notice and does not stop that
+account's leg. The broker decides at placement, and a real shortfall comes back as a rejection on
+that leg.
 
 ### Option chain tab — expiry picker populated from API
 
@@ -1156,7 +1188,7 @@ Highlights:
 - **₹0 incremental cost** — your Claude Code subscription is the
   only LLM. Server-side helpers (auto-title, news sentiment) use
   the free tier of Gemini 2.5 Flash.
-- **26 MCP tools** — 18 read, 2 persist, 6 gated write
+- **34 MCP tools** — 26 read, 2 persist, 6 gated write
   (place_order, cancel_order, modify_order, activate_agent,
   deactivate_agent, update_agent).
 - **Per-call confirm-token gate** — every write requires a
@@ -1178,7 +1210,7 @@ once (~3 minutes of one-time setup) then come back to the
 - **Trader Guide** (the button on the Console tab of `/automation`, and on the order-ticket CLI tab) — the plain-language reference for writing agents and orders: every condition, operator, and alert or action statement, with examples. Its source of truth is the in-app page itself.
 - **[AGENTS_GUIDE.md](AGENTS_GUIDE.md)** — short companion for testing agents: the four-stage validation ladder (validate → dry-run → simulator → activate), the rules that decide when an agent re-fires, and the built-in agents to study.
 - **[SIMULATOR_GUIDE.md](SIMULATOR_GUIDE.md)** — hands-on Sandbox workflow (`/admin/execution`, renamed from "Lab"). Scenarios, Run-in-Simulator, custom positions, iteration mode, market-state presets, troubleshooting.
-- **[LAB_MCP_GUIDE.md](LAB_MCP_GUIDE.md)** — chat-driven research, agent drafting, and the per-call confirm-token gate. Covers GenAI usage, Claude Code setup, and the 26 MCP tools.
+- **[LAB_MCP_GUIDE.md](LAB_MCP_GUIDE.md)** — chat-driven research, agent drafting, and the per-call confirm-token gate. Covers GenAI usage, Claude Code setup, and the 34 MCP tools.
 - **[ADMIN_GUIDE.md](ADMIN_GUIDE.md)** — exact button labels, JSON conditions, API endpoints. The operations reference.
 - **[CLAUDE.md](CLAUDE.md)** — architectural notes for engineers + AI assistants. Covers the code structure, data flow, and design decisions.
 - **`/admin/tokens`** — explore the agent grammar (every metric / scope / operator the platform knows about).

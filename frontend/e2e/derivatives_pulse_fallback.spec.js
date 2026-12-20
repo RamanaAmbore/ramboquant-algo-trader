@@ -70,13 +70,20 @@ test('1-SSOT: pulsePositionsStore imported alongside positionsStore', () => {
   expect(importLine).toContain('pulsePositionsStore');
 });
 
-// ── Test 2: Perf — _posSource variable uses the fallback pattern ─────────────
-test('2-Perf: _posSource falls back to pulsePositionsStore when positionsStore is empty', () => {
-  // The _posSource assignment must be present and reference both stores.
-  expect(_src).toContain('const _posSource = positionsStore.value?.length');
-  expect(_src).toContain('pulsePositionsStore.value ?? []');
-  // The loop must iterate _posSource, not positionsStore.value directly.
-  expect(_src).toContain('for (const p of _posSource)');
+// ── Test 2: Perf — one row source (portfolioStore), no page-local fallback ───
+// The page-local `_posSource = positionsStore.value?.length ? positionsStore.value
+// : pulsePositionsStore.value` fallback was REPLACED by the single row-source
+// redesign (2026-09 Commit 2): loadPositions() reads portfolioStore.positions.rows,
+// which already runs positionsStore through its own SWR/degraded freeze and
+// falls back to the pulse tier itself. Guard that the old duplicate fallback
+// does not creep back (it would be a second, un-frozen source of the same rows).
+test('2-Perf: positions come from portfolioStore.positions.rows — no page-local _posSource fallback', () => {
+  expect(_src).not.toContain('const _posSource');
+  expect(_src).not.toContain('for (const p of _posSource)');
+  expect(_src).toContain('const { rows: _posStoreRows, fresh: _posStoreFresh } = portfolioStore.positions;');
+  expect(_src).toContain('positions = buildPagePositionRows(_posStoreRows, simRows);');
+  // The cold-start `positions` state is seeded synchronously from the same store.
+  expect(_src).toContain('let positions = $state(buildPagePositionRows(portfolioStore.positions.rows, []));');
 });
 
 // ── Test 3: Stale — seed guard is widened to cover both stores ───────────────
@@ -86,28 +93,22 @@ test('3-Stale: provisional NIFTY seed guard checks both stores', () => {
   expect(_src).toContain('!(positionsStore.value?.length) && !(pulsePositionsStore.value?.length)');
 });
 
-// ── Test 4: Reuse — no new store exported for this feature ───────────────────
+// ── Test 4: Reuse — no new store created in the page ─────────────────────────
 test('4-Reuse: no new store definition introduced in +page.svelte', () => {
-  // pulsePositionsStore must NOT be defined here — it comes from the shared store module.
-  // Confirm the string "createDataStore" does not appear in the derivatives page
-  // (stores are defined in marketDataStores.svelte.js, not in the page).
-  expect(_src).not.toContain('createDataStore');
-  // And confirm the import is from the shared module, not a local definition.
+  // Stores live in marketDataStores.svelte.js; the page must never construct one
+  // (comments may mention createDataStore, a CALL may not).
+  expect(_src).not.toMatch(/createDataStore\s*\(/);
   const importLine = _src
     .split('\n')
-    .find((l) => l.includes('pulsePositionsStore'));
+    .find((l) => l.includes("pulsePositionsStore") && l.includes('import'));
   expect(importLine).toContain("from '$lib/data/marketDataStores.svelte.js'");
 });
 
-// ── Test 5: UX — positionsStore.value?.length fast-path is still present ─────
-test('5-UX: positionsStore fast-path retained; pulsePositionsStore only used as fallback', () => {
-  // The ternary must check positionsStore first (non-empty → use it directly).
-  // This ensures zero overhead on the normal path where Kite REST is healthy.
-  const ternaryBlock = _src.indexOf('const _posSource = positionsStore.value?.length');
-  expect(ternaryBlock).toBeGreaterThan(-1);
-
-  // Extract the two lines after the assignment to confirm structure.
-  const snippet = _src.slice(ternaryBlock, ternaryBlock + 120);
-  expect(snippet).toContain('? positionsStore.value');
-  expect(snippet).toContain(': (pulsePositionsStore.value ?? [])');
+// ── Test 5: UX — the shared store keeps the fast path (portfolioStore) ───────
+test('5-UX: loadPositions awaits positionsStore.load and reads the shared store rows', () => {
+  const idx = _src.indexOf('async function loadPositions(');
+  expect(idx).toBeGreaterThan(-1);
+  const body = _src.slice(idx, idx + 6000);
+  expect(body).toContain('await positionsStore.load({ fresh, skipLtp });');
+  expect(body).toContain('portfolioStore.positions');
 });

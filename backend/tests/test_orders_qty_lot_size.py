@@ -390,7 +390,7 @@ async def test_ticket_mcx_size_guard_422(async_client, stub_connections):
 @pytest.mark.asyncio
 async def test_ticket_mcx_lot_size_hint_fallback(async_client, stub_connections):
     """When backend cache is cold but frontend sent lot_size_hint=100,
-    the gate uses the hint and proceeds past the 503 guard.
+    the hint is ignored and the 503 guard still fires.
 
     v2 API (2026-07-08): request `quantity` is LOTS."""
     payload = {
@@ -414,16 +414,11 @@ async def test_ticket_mcx_lot_size_hint_fallback(async_client, stub_connections)
                return_value={"ZG0790"}):
         response = await async_client.post("/api/orders/ticket", json=payload)
 
-    # The MCX lot guard uses _ls_for_translate = 0 (cache) fallback to
-    # lot_size_hint=100, so it should NOT fire the "cache cold" 503.
-    # Any response other than the specific "lot_size for ... is not available"
-    # message from the lot guard means the hint worked.
-    if response.status_code == 503:
-        detail = response.json().get("detail", "")
-        assert "lot_size for" not in detail, (
-            "The MCX lot guard 503 fired even though lot_size_hint=100 was "
-            "supplied. The hint should have let the guard pass."
-        )
+    # 2026-12-15: lot_size_hint is IGNORED (a client value must never size a
+    # real order, and preflight refuses an unresolved lot anyway) — a cold
+    # cache stays a 503 even when a hint is supplied.
+    assert response.status_code == 503
+    assert "lot_size for" in response.json().get("detail", "")
 
 
 # ── NFO path unaffected ───────────────────────────────────────────────────

@@ -66,7 +66,7 @@ test.describe('derivatives +page.svelte — legs mapping uses buildPageLegs (Def
   });
 });
 
-test.describe('derivatives +page.svelte — four valuation sites key on _expiredFrozen (Defect 1/2)', () => {
+test.describe('derivatives +page.svelte — three live valuation sites key on _expiredFrozen (Defect 1/2)', () => {
   test('candidatesActualPnl (site 1) uses the three-way _expiredFrozen/_expired/default rule', () => {
     const src = readSrc(PAGE_PATH);
     const idx = src.indexOf('const candidatesActualPnl = $derived.by(() => {');
@@ -76,16 +76,14 @@ test.describe('derivatives +page.svelte — four valuation sites key on _expired
     expect(block).toContain('expiredLegFrozenPnl(c)');
   });
 
-  test('_chartExpPnlAtSpot (site 2) checks _expiredFrozen before _expired', () => {
+  test('site 2 (_chartExpPnlAtSpot) is retired: the chart reads the backend curve, no second per-leg valuation exists', () => {
+    // 2026-10-23 (C1 dart-vs-number fix): the locally-recomputed per-leg sum is
+    // deleted; OptionsPayoff renders curveAtSpot.expiry_value, so the frozen
+    // valuation rule can no longer diverge between chart and grid.
     const src = readSrc(PAGE_PATH);
-    const idx = src.indexOf('const _chartExpPnlAtSpot = $derived.by(');
-    expect(idx, '_chartExpPnlAtSpot not found').toBeGreaterThan(0);
-    const block = src.slice(idx, idx + 400);
-    const frozenIdx = block.indexOf('_expiredFrozen');
-    const expiredIdx = block.indexOf('if (c._expired)');
-    expect(frozenIdx, '_expiredFrozen check not found').toBeGreaterThan(-1);
-    expect(expiredIdx, '_expired exclusion not found').toBeGreaterThan(-1);
-    expect(frozenIdx < expiredIdx, '_expiredFrozen must be checked BEFORE the broader _expired exclusion').toBe(true);
+    expect(src).not.toContain('const _chartExpPnlAtSpot');
+    const payoff = readSrc('/Users/ramanambore/projects/ramboq/frontend/src/lib/OptionsPayoff.svelte');
+    expect(payoff).toContain('curveAtSpot.expiry_value');
   });
 
   test('_expiryPnlOffset (site 3) checks _expiredFrozen before _expired', () => {

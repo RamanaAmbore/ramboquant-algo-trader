@@ -17,19 +17,37 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks } from './fixtures/derivMock.js';
 
-const BASE = process.env.BASE_URL || 'https://dev.ramboq.com';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+
+/** Admin identity for /api/auth/whoami (the caps the admin role holds in rbac.js). */
+const ADMIN_WHOAMI = {
+  username: 'rambo', role: 'admin', display_name: 'Test Operator',
+  caps: ['view_aggregate', 'view_all_books', 'view_settings_readonly', 'view_audit',
+    'view_brokers', 'view_pulse', 'view_charts', 'view_market_summary', 'view_strategies',
+    'manage_brokers', 'test_broker_connection', 'run_simulator', 'export_reports',
+    'view_nav', 'trigger_nav_compute'],
+};
 
 /**
- * Inject a JWT token into the page sessionStorage via addInitScript so the
- * auth store picks it up on load. Must be called before page.goto().
+ * Seed the cached JWT into sessionStorage and install the shell mocks, before
+ * page.goto(). Every /api call is answered locally: whoami as admin, market
+ * status pinned open, live ticks blocked, and any other /api returns an empty
+ * object, so the layout never depends on dev data or the clock.
  * @param {import('@playwright/test').Page} page
- * @param {string} token
  */
-async function seedToken(page, token) {
+async function prepare(page) {
   await page.context().addInitScript((t) => {
     sessionStorage.setItem('ramboq_token', t);
-  }, token);
+  }, _sharedJwt);
+  await page.route('**/api/**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.route('**/api/auth/whoami', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ADMIN_WHOAMI) }));
+  await mockMarketStatus(page, { nse_open: true, mcx_open: true });
+  await blockLiveTicks(page);
 }
 
 // Module-level token — shared across both describe groups so we only
@@ -54,14 +72,14 @@ async function ensureJwt(browser) {
 test.describe('keyboard shortcuts — desktop', () => {
   test.use({ viewport: { width: 1366, height: 768 } });
   // Skip on non-chromium projects — keyboard shortcuts are desktop-only.
-  test.skip(({ browserName }) => browserName !== 'chromium', 'keyboard shortcuts are chromium-desktop only');
+  test.skip(({ isMobile }) => isMobile, 'keyboard shortcuts are desktop-only');
 
   test.beforeAll(async ({ browser }) => {
     await ensureJwt(browser);
   }, 90_000); // generous timeout: slow dev server signin + loginAsAdmin retries
 
   test('g d navigates to /dashboard', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -73,7 +91,7 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('g p navigates to /pulse', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -85,7 +103,7 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('g e navigates to /admin/derivatives', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -97,7 +115,7 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('g c navigates to /charts', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -109,7 +127,7 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('g o navigates to /orders', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -121,7 +139,7 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('g a navigates to /automation', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -133,7 +151,7 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('? opens cheatsheet modal', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -146,7 +164,7 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('Esc closes cheatsheet modal', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -159,7 +177,7 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('cheatsheet shows expected shortcut sections', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -185,33 +203,25 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   test('r shortcut fires the page refresh (network request)', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.rf-btn', { timeout: 15_000 });
 
-    // Intercept any /api/positions or /api/holdings call as refresh signal
-    let refreshCalled = false;
-    page.on('request', (req) => {
-      if (req.url().includes('/api/') && (
-        req.url().includes('/positions') ||
-        req.url().includes('/holdings') ||
-        req.url().includes('/pulse')
-      )) {
-        refreshCalled = true;
-      }
-    });
-
+    // The refresh signal is an /api/positions, /holdings or /pulse request.
+    const refreshReq = page.waitForRequest((req) => req.url().includes('/api/') && (
+      req.url().includes('/positions') ||
+      req.url().includes('/holdings') ||
+      req.url().includes('/pulse')
+    ));
     await page.keyboard.press('r');
-    // Give the microtask + fetch a moment to fire
-    await page.waitForTimeout(1_500);
-    expect(refreshCalled).toBe(true);
+    await refreshReq;
   });
 
   // ── UX: input focus disables shortcuts ─────────────────────────────
   // Use /charts which renders a symbol search input immediately in the DOM.
   // /pulse uses ag-Grid column filters that only mount on interaction.
   test('shortcuts disabled while typing in a text input', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/charts`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 20_000 });
 
@@ -227,26 +237,32 @@ test.describe('keyboard shortcuts — desktop', () => {
     await page.keyboard.press('g');
     await page.keyboard.press('p');
 
-    // Brief wait to confirm URL hasn't changed
-    await page.waitForTimeout(300);
+    // Focus is still in the input and the URL never moved.
+    await expect(input).toBeFocused();
     expect(page.url()).toBe(initialUrl);
   });
 
   test('Esc in a text input defocuses but does not navigate', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/charts`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 20_000 });
 
-    // Use / to focus the symbol input, then Esc to blur it.
+    // Use / to focus the symbol input. Focusing it opens the symbol dropdown,
+    // which is a dismissible layer on the Escape stack (layerStack.js).
     await page.keyboard.press('/');
     const input = page.locator('.oes-sym-input, input[type="search"], input[type="text"]').first();
     await expect(input).toBeFocused({ timeout: 2_000 });
+    const dropdown = page.getByRole('listbox');
+    await expect(dropdown).toBeVisible();
 
-    // Esc blurs the input (slice AU: blur on Esc-in-input behaviour)
+    // The first Escape belongs to the open dropdown layer: it closes the
+    // dropdown and keeps focus in the input.
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
+    await expect(dropdown).toBeHidden();
+    await expect(input).toBeFocused();
 
-    // Input must no longer have focus after Esc
+    // With no layer open, the second Escape reaches the page handler and blurs the input.
+    await page.keyboard.press('Escape');
     await expect(input).not.toBeFocused();
     // No navigation should have occurred
     expect(page.url()).toContain('/charts');
@@ -254,7 +270,7 @@ test.describe('keyboard shortcuts — desktop', () => {
 
   // ── Perf: g-key navigation < 2 s ──────────────────────────────────
   test('g d navigation completes in < 2 s', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
@@ -273,15 +289,13 @@ test.describe('keyboard shortcuts — desktop', () => {
 // (works headlessly). Only chromium-desktop project.
 test.describe('keyboard shortcuts — mobile viewport', () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  test.skip(({ browserName }) => browserName !== 'chromium', 'keyboard shortcuts are chromium-desktop only');
-
   // Re-use the shared module-level JWT — no second login needed.
   test.beforeAll(async ({ browser }) => {
     await ensureJwt(browser);
   }, 90_000);
 
   test('? opens cheatsheet on mobile viewport', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     // On mobile, nav buttons are in a drawer (hidden). Use state: 'attached'
     // to confirm the layout mounted without requiring them to be visible.
@@ -293,7 +307,7 @@ test.describe('keyboard shortcuts — mobile viewport', () => {
   });
 
   test('cheatsheet stacks single column on 390px viewport', async ({ page }) => {
-    await seedToken(page, _sharedJwt);
+    await prepare(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     // On mobile, nav buttons are in a drawer (hidden). Use state: 'attached'.
     await page.waitForSelector('.algo-nav-btn', { state: 'attached', timeout: 20_000 });

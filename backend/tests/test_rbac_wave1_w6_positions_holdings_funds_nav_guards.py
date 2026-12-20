@@ -119,11 +119,11 @@ class TestGuardWiring:
         names = [getattr(g, "__name__", g) for g in (FundsController.get_funds.guards or [])]
         assert "cap_guard__view_all_books" in names
 
-    def test_funds_order_margin_route_is_untouched_out_of_scope(self):
-        """`/order-margin` is explicitly a Wave 2 item (plan's N13) — this
-        fix must not add a guard to it as a side effect."""
+    def test_funds_order_margin_route_carries_auth_or_demo_guard(self):
+        """2026-12-17: `/order-margin` is no longer anonymous."""
         from backend.api.routes.funds import FundsController
-        assert not FundsController.get_order_margin.guards
+        names = [getattr(g, "__name__", g) for g in (FundsController.get_order_margin.guards or [])]
+        assert "auth_or_demo_guard" in names
 
     def test_nav_by_account_route_carries_view_all_books_guard(self):
         from backend.api.routes.nav import NavController

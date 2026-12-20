@@ -308,7 +308,7 @@ def _log_event_has_identity(extra: dict) -> bool:
     `source_name` pair, or an `agent_id`/`agent_name` KEY (checked via
     presence, not truthiness — a bare `None` value for either still
     means "explicitly manual", per `resolve_source()`'s own contract;
-    see CLAUDE.md's "Alert identity SSOT" entry). `False` means
+    see docs/reference/alerts.md's "Alert identity SSOT" entry). `False` means
     "genuinely unknown" — the record predates this convention entirely
     (e.g. a bare `logger.error(...)` with no `source_type`/`agent_id`
     at all) — and must fall back to the logger-name label rather than

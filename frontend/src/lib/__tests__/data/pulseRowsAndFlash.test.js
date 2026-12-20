@@ -546,10 +546,18 @@ describe('_liveHoldingsValue formula invariant', () => {
 
 // ── mergeHoldingRows — day_pnl guards (post-settlement + zero close) ─────────
 //
-// Three new guards added to match holdingsDayPnlStore._store formula:
-//   Guard 1: holdClose===0 → fall back to day_change_val (avoids (ltp-0)*qty = cur value)
-//   Guard 2: holdClose===holdAvg → fall back to day_change_val (avoids lifetime P&L)
-//   Guard 3: |liveHold-holdClose|<=0.005 → post-settlement guard, fall back to dcv
+// Guards matching the canonical `holdingDayPnl()` formula (nav.js, shared
+// with portfolioStore.svelte.js's `_holdTier2` — the NavStrip H:1 SSOT;
+// 2026-12 Wave 2 Fix 2):
+//   Guard 1: holdClose<=0 → fall back to day_change_val (avoids (ltp-0)*qty = cur value)
+//   Guard 2: |ltp-holdClose|<=0.005 → post-settlement guard, fall back to dcv
+//
+// The former "Guard 2: holdClose===holdAvg → fall back to day_change_val"
+// is REMOVED (2026-12 Wave 2 Fix 2) — `_holdTier2` (the real NavStrip H:1
+// SSOT) never had this guard, so pulseUnified's own copy was the
+// DIVERGENT one, not a legitimate extra correctness check. See the test
+// below ("holdClose===holdAvg is NOT special-cased") for the corrected
+// expectation.
 
 describe('mergeHoldingRows — day_pnl guards matching holdingsDayPnlStore', () => {
   it('holdClose===0: falls back to day_change_val (not (ltp-0)*qty)', () => {
@@ -569,12 +577,18 @@ describe('mergeHoldingRows — day_pnl guards matching holdingsDayPnlStore', () 
     expect(row.day_pnl).not.toBeCloseTo(29000, 1);
   });
 
-  it('holdClose===holdAvg: falls back to day_change_val (not lifetime P&L)', () => {
-    // Without guard: (2900 - 2800) * 10 = 1000 — wrong (lifetime, not day P&L when close=avg)
-    // With guard: holdClose===holdAvg → uses day_change_val=500
+  it('holdClose===holdAvg is NOT special-cased (2026-12 Wave 2 Fix 2) — uses the real (ltp-close)×qty formula', () => {
+    // Formula: (last_price - prev_close) * qty = (2900 - 2800) * 10 = 1000.
+    // A coincidental prev_close===average_price is NOT a signal to fall
+    // back to day_change_val — `holdingDayPnl()` (nav.js), the canonical
+    // formula also used by portfolioStore.svelte.js's `_holdTier2` (the
+    // real NavStrip H:1 SSOT), never special-cased this. The REMOVED
+    // "Guard 2" was pulseUnified's own divergence from that SSOT, not a
+    // legitimate correctness feature.
     const snapMap = { RELIANCE: { ltp: 2900 } };
     const byKey = {};
-    // average_price = prev_close = 2800 → holdClose===holdAvg triggers fallback
+    // average_price = prev_close = 2800 (coincidental equality) — must
+    // NOT trigger any special-case fallback.
     mergeHoldingRows(
       byKey,
       [makeHoldingRow({ average_price: 2800, prev_close: 2800, day_change_val: 500 })],
@@ -583,8 +597,8 @@ describe('mergeHoldingRows — day_pnl guards matching holdingsDayPnlStore', () 
       makeHoldingCtx(snapMap)
     );
     const row = Object.values(byKey)[0];
-    expect(row.day_pnl).toBeCloseTo(500, 1);
-    expect(row.day_pnl).not.toBeCloseTo(1000, 1);
+    expect(row.day_pnl).toBeCloseTo(1000, 1);
+    expect(row.day_pnl).not.toBeCloseTo(500, 1);
   });
 
   it('post-settlement: |pollHold-holdClose|<=0.005 → uses day_change_val not formula (day_pnl is poll-only, §1/item-8)', () => {
@@ -723,10 +737,17 @@ describe('mergeHoldingRows — H:1 day_pnl cross-check vs broker day_change_val'
     expect(row.day_pnl).not.toBeCloseTo(99999, 1);
   });
 
-  it('Test 2 — liveQ wins (no snap, quote bag has LTP)', () => {
-    // snap absent, cq bag provides ltp=2850 → liveHold=2850; formula: (2850-2800)*100=5000
-    // day_change_val=99999 wrong sentinel.
-    const cq = { 'NSE:RELIANCE': { ltp: 2850 } };
+  it('Test 2 — liveQ (batch quote) no longer affects day_pnl (2026-12 Wave 2 Fix 2) — only r.last_price drives the formula', () => {
+    // day_pnl is poll-only via r.last_price ONLY now — `holdingDayPnl()`
+    // (nav.js), the canonical formula shared with portfolioStore's
+    // `_holdTier2` (NavStrip H:1 SSOT), never reads the batch-quote `cq`
+    // bag at all. cq.ltp=99999999 here is a deliberately wild divergent
+    // value included ONLY to prove it has NO effect on day_pnl — this
+    // was previously the "liveQ wins" tier Fix 2 removed (pulseUnified's
+    // own, already-diverged copy had a `liveQ.ltp` term `_holdTier2`
+    // never had). `liveQ`/`liveHold` still drives `row.pnl` (lifetime
+    // P&L) elsewhere in this merge — unaffected, out of scope here.
+    const cq = { 'NSE:RELIANCE': { ltp: 99999999 } };
     const byKey = {};
     mergeHoldingRows(
       byKey,
@@ -735,6 +756,7 @@ describe('mergeHoldingRows — H:1 day_pnl cross-check vs broker day_change_val'
         average_price: 2500,
         prev_close: 2800,
         close_price: 2800,
+        last_price: 2850,
         day_change_val: 99999,
       })],
       true,

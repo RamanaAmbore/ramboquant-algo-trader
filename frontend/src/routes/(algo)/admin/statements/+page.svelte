@@ -320,7 +320,7 @@
   .ms-pill {
     padding: 0.3rem 0.7rem;
     background: rgba(15, 23, 42, 0.50);
-    border: 1px solid rgba(126, 151, 184, 0.30);
+    border: 1px solid var(--slate-30);
     border-radius: 999px;
     color: var(--algo-slate);
     font-size: var(--fs-md); font-weight: 700;
@@ -330,9 +330,9 @@
     font-family: var(--font-numeric);
   }
   .ms-pill:hover { background: rgba(34, 211, 238, 0.10); }
-  .ms-pill.active { border-color: rgba(34, 211, 238, 0.65); color: #67e8f9; }
-  .ms-pill.ms-pill-pending.active { border-color: rgba(251, 191, 36, 0.65); color: var(--c-action); }
-  .ms-pill.ms-pill-failed.active  { border-color: rgba(248, 113, 113, 0.65); color: #fca5a5; }
+  .ms-pill.active { border-color: var(--algo-cyan-65); color: var(--algo-cyan-text); }
+  .ms-pill.ms-pill-pending.active { border-color: var(--algo-amber-65); color: var(--c-action); }
+  .ms-pill.ms-pill-failed.active  { border-color: rgba(248, 113, 113, 0.65); color: var(--algo-red-text-bright); }
   .ms-pill.ms-pill-sent.active    { border-color: rgba( 74, 222, 128, 0.65); color: var(--c-long); }
   .ms-pill-n {
     margin-left: 0.3rem;
@@ -342,7 +342,7 @@
 
   .algo-table-wrap {
     overflow-x: auto;
-    border: 1px solid rgba(126, 151, 184, 0.18);
+    border: 1px solid var(--slate-18);
     border-radius: 4px;
     background: rgba(15, 23, 42, 0.30);
   }
@@ -355,7 +355,7 @@
     font-weight: 800;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.30);
+    border-bottom: 1px solid var(--algo-amber-border-soft);
   }
   .ms-table th.th-num { text-align: right; }
   .ms-table td {
@@ -376,7 +376,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: #fca5a5;
+    color: var(--algo-red-text-bright);
     font-size: var(--fs-md);
     font-family: var(--font-numeric);
   }
@@ -392,15 +392,15 @@
     font-family: var(--font-numeric);
   }
   .ms-pill-status.ms-pill-sent {
-    background: rgba(74, 222, 128, 0.15); color: var(--c-long);
+    background: var(--algo-green-15); color: var(--c-long);
     border: 1px solid rgba(74, 222, 128, 0.4);
   }
   .ms-pill-status.ms-pill-failed {
-    background: rgba(248, 113, 113, 0.15); color: #fca5a5;
+    background: var(--algo-red-15); color: var(--algo-red-text-bright);
     border: 1px solid rgba(248, 113, 113, 0.4);
   }
   .ms-pill-status.ms-pill-pending {
-    background: rgba(251, 191, 36, 0.15); color: var(--c-action);
-    border: 1px solid rgba(251, 191, 36, 0.4);
+    background: var(--algo-amber-15); color: var(--c-action);
+    border: 1px solid var(--algo-amber-40);
   }
 </style>

@@ -122,6 +122,12 @@ async function _mockCommonEndpoints(page, rows, instruments) {
   await page.route('**/api/watchlist**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
   });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
+  });
   await page.route('**/api/options/strategy-analytics**', (route) => {
     const body = route.request().postDataJSON();
     const _greeks = { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 };
@@ -299,16 +305,16 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
     expect(src).toContain('--row-bg: var(--algo-amber-22);');
     expect(src).toContain('--row-bg: var(--c-underlying-bg);');
     expect(legSrc).toContain('--row-bg: transparent;');
-    expect(legSrc).toContain('--row-bg: rgba(34,211,238,0.05)');
+    expect(legSrc).toMatch(/--row-bg: (rgba\(34,211,238,0\.05\)|var\(--algo-cyan-05\))/);
 
     // The Symbol cell's own identity tint (account-colour/long/short/
     // expiry-band) must still composite as an ADDITIONAL top layer over
     // `--row-bg`, not replace it with flat navy — a real three-layer
     // gradient stack, not a flat `color-mix(..., #1d2a44)` single layer.
     expect(legSrc).toContain('linear-gradient(color-mix(in srgb, var(--acct-color, transparent) 14%, transparent)');
-    expect(legSrc).toContain('linear-gradient(rgba(74, 222, 128, 0.10), rgba(74, 222, 128, 0.10))');
-    expect(legSrc).toContain('linear-gradient(rgba(248, 113, 113, 0.10), rgba(248, 113, 113, 0.10))');
-    expect(legSrc).toContain('linear-gradient(rgba(251, 191, 36, 0.12), rgba(251, 191, 36, 0.12))');
+    expect(legSrc).toContain('linear-gradient(var(--algo-green-bg), var(--algo-green-bg))');
+    expect(legSrc).toContain('linear-gradient(var(--algo-red-bg), var(--algo-red-bg))');
+    expect(legSrc).toContain('linear-gradient(var(--algo-amber-12), var(--algo-amber-12))');
   });
 
   for (const mode of ['legs', 'paired', 'expiry']) {
@@ -409,16 +415,26 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
       // LTP is the first `.num` cell after Account — a non-pinned column.
       const ltpCell = firstRow.locator('.num').first();
 
-      // Scroll once first and let the grid settle (empirically confirmed:
-      // the VERY FIRST transition away from scrollLeft=0 can shift the
-      // resolved Symbol-column max-content width by a few px as Chrome's
-      // grid track sizing re-measures post-interaction; comparing two
-      // ALREADY-scrolled positions avoids that one-time settle artifact
-      // entirely while still proving the real thing — that the pinned
-      // cells don't move with further horizontal scroll, and a numeric
-      // cell does).
+      // The Symbol track's resolved width arrives in two steps after mount
+      // (the header's bind:clientWidth measurement feeds --pin-left-account
+      // one frame behind the grid's own track sizing: 166px -> 206px, a 40px
+      // step). Wait until the Account pin offset is consistent with the
+      // Symbol cell's current geometry before any sample, so the "before"
+      // reading is never taken mid-settle. Then scroll once and let the
+      // grid settle again; comparing two ALREADY-settled scrolled positions
+      // proves the real thing — that the pinned cells don't move with
+      // further horizontal scroll, and a numeric cell does.
+      const settled = () => page.evaluate(() => {
+        const sc = document.querySelector('.cand-scroll');
+        const sym = document.querySelector('.cand-row:not(.cand-row-total) .cand-sym-acct');
+        const pin = parseFloat(getComputedStyle(sc).getPropertyValue('--pin-left-account'));
+        const symLeft = parseFloat(getComputedStyle(sym).left);
+        return Math.abs(pin - (symLeft + sym.getBoundingClientRect().width)) < 1;
+      });
+      await expect.poll(settled, { message: 'Account pin offset never matched the Symbol cell geometry' }).toBe(true);
       await page.locator('.cand-scroll').evaluate((el) => { el.scrollLeft = 100; });
-      await page.waitForTimeout(200);
+      // The pin offset is re-measured one frame after a scroll; sample only once it has settled again.
+      await expect.poll(settled, { message: 'Account pin offset did not re-settle after the first scroll' }).toBe(true);
 
       const before = {
         sym: (await symCell.boundingBox()).x,
@@ -427,7 +443,7 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
       };
 
       await page.locator('.cand-scroll').evaluate((el) => { el.scrollLeft = 300; });
-      await page.waitForTimeout(200);
+      await expect.poll(settled, { message: 'Account pin offset did not re-settle after the second scroll' }).toBe(true);
 
       const after = {
         sym: (await symCell.boundingBox()).x,

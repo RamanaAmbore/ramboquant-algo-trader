@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.brokers.base import Broker, _exchange_contracts_to_wire
+from backend.shared.exchanges import is_commodity_exchange
+from backend.brokers.base import Broker, _exchange_contracts_to_wire, check_qty_ceiling
 from backend.brokers.connections import KiteConnection
 from backend.brokers.errors import (
     BrokerAuthError, BrokerNetworkError, BrokerOrderError,
@@ -94,7 +95,7 @@ def from_kite_qty(exchange: str, kite_qty: int, lot_size: int) -> int:
     Equity paths pass through unchanged (Kite already reports
     contracts on NSE/BSE/NFO).
     """
-    if exchange in ("MCX", "NCO") and lot_size > 0 and kite_qty > 0:
+    if is_commodity_exchange(exchange) and lot_size > 0 and kite_qty > 0:
         return kite_qty * lot_size
     return kite_qty
 
@@ -106,6 +107,12 @@ def from_kite_qty(exchange: str, kite_qty: int, lot_size: int) -> int:
 # lookup. Same `_TICK_INDEX` pattern in routes/orders.py.
 _LOT_INDEX: dict[tuple[str, str], int] = {}
 _LOT_INDEX_STAMP: object | None = None
+# Every (exchange, tradingsymbol) F&O instrument ever seen in the instruments
+# cache (regardless of lot_size — MCX/NCO lot==1 rows are deliberately NOT in
+# _LOT_INDEX). Lets the order routes distinguish "unlisted instrument" from
+# "listed but lot unresolved". Only F&O exchanges are tracked (memory).
+_KNOWN_INSTRUMENTS: set[tuple[str, str]] = set()
+_KNOWN_EXCHANGES: set[str] = set()
 
 
 def _rebuild_lot_index(items) -> None:
@@ -132,7 +139,11 @@ def _rebuild_lot_index(items) -> None:
     that happens to report 1 for the same key.
 
     Called once per cache version-stamp flip in get_lot_size()."""
+    from backend.shared.exchanges import FO_EXCHANGES as _fo
     for inst in items:
+        if inst.e in _fo:
+            _KNOWN_INSTRUMENTS.add((inst.e, inst.s))
+            _KNOWN_EXCHANGES.add(inst.e)
         try:
             ls = int(inst.ls)
         except (TypeError, ValueError):
@@ -140,7 +151,7 @@ def _rebuild_lot_index(items) -> None:
         key = (inst.e, inst.s)
         if ls > 1:
             _LOT_INDEX[key] = ls
-        elif ls == 1 and str(inst.e).upper() not in ("MCX", "NCO"):
+        elif ls == 1 and not is_commodity_exchange(str(inst.e).upper()):
             existing = _LOT_INDEX.get(key)
             if existing is None or existing <= 1:
                 _LOT_INDEX[key] = ls
@@ -212,6 +223,24 @@ async def get_lot_size(exchange: str, tradingsymbol: str) -> int:
     return _LOT_INDEX.get((exchange, tradingsymbol), 0)
 
 
+async def instrument_listing_status(exchange: str, tradingsymbol: str) -> str:
+    """Classify (exchange, tradingsymbol) against the loaded instruments index.
+
+    Returns "listed", "unlisted" or "unknown". "unlisted" is returned ONLY
+    when the index is loaded AND already holds rows for that exchange but
+    not this symbol — a cold cache, or an exchange whose dump failed to
+    load, is "unknown" (callers fall back to their cold-cache path, never
+    reject a possibly-valid instrument on missing data).
+    """
+    ok = await ensure_lot_index()
+    key = (exchange, tradingsymbol)
+    if key in _KNOWN_INSTRUMENTS:
+        return "listed"
+    if ok and exchange in _KNOWN_EXCHANGES:
+        return "unlisted"
+    return "unknown"
+
+
 # Kite rejects orders with `tag` > 20 chars: "invalid tags - maximum
 # allowed length is 20". Defensive truncation at the adapter layer so
 # no caller (including a future one that forgets the limit) can bypass
@@ -255,41 +284,10 @@ def _check_kite_qty_ceiling(
     symbol: str,
     is_close: bool,
 ) -> None:
-    """Last-line-of-defence absurd-qty ceiling for place_order.
-
-    MCX/NCO qty is LOTS on Kite.  50 lots is an exceptional but
-    plausible institutional close; more than that on a new open order
-    is almost certainly a typo.
-
-    NFO/CDS/BFO qty is CONTRACTS.  50 000 catches 5-digit numeric
-    typos while allowing large index-option books.
-
-    Close orders (intent="close") bypass both ceilings so a full
-    position unwind of any size can go through.
-    """
-    if not is_close and exchange in ("MCX", "NCO") and qty > 50:
-        logger.error(
-            "[ADAPTER-QTY-CEILING] REFUSING %s %s: qty=%s (MCX/NCO lots) "
-            "> 50-lot absurd-value ceiling.", exchange, symbol, qty,
-        )
-        raise ValueError(
-            f"[ADAPTER-QTY-CEILING] {exchange} qty={qty} exceeds 50-lot "
-            f"absurd-value ceiling for {symbol}. Refusing at adapter layer."
-        )
-    if not is_close and exchange in ("NFO", "CDS", "BFO") and qty > 50000:
-        logger.error(
-            "[ADAPTER-QTY-CEILING] REFUSING %s %s: qty=%s > 50000-contract "
-            "absurd-value ceiling.", exchange, symbol, qty,
-        )
-        raise ValueError(
-            f"[ADAPTER-QTY-CEILING] {exchange} qty={qty} exceeds 50000-"
-            f"contract absurd-value ceiling for {symbol}. Refusing at adapter layer."
-        )
-    if is_close and qty > 50 and exchange in ("MCX", "NCO"):
-        logger.info(
-            "[ADAPTER-QTY-CEILING] close-intent bypass: %s %s qty=%s lots "
-            "(ceiling skipped for position unwind).", exchange, symbol, qty,
-        )
+    """Kite's absurd-qty ceiling — thin wrapper over the shared
+    `base.check_qty_ceiling` (Kite quantities are LOTS for MCX/NCO and
+    CONTRACTS for contract-denominated F&O)."""
+    check_qty_ceiling(exchange, qty, symbol, is_close, qty_unit="lots")
 
 
 def _truncate_tag(kwargs: dict[str, Any]) -> None:
@@ -431,6 +429,10 @@ class KiteBroker(Broker):
             raise _kite_exc(e) from e
 
     def place_order(self, *, intent: str | None = None, **kwargs: Any) -> str:
+        # `lot_size` is an advisory kwarg for contract-denominated adapters
+        # (Groww's 50-lot ceiling); Kite's wire unit is already lots and
+        # KiteConnect.place_order() rejects unknown kwargs, so drop it here.
+        kwargs.pop("lot_size", None)
         _truncate_tag(kwargs)
         # M3 — LIMIT/SL price validation + absurd-qty ceiling before SDK call.
         # Both checks are pure logic extracted to module-level helpers to keep
@@ -478,7 +480,11 @@ class KiteBroker(Broker):
             )
             if k in kwargs
         }
-        return self.kite.modify_order(order_id=order_id, **sdk_kwargs)
+        _KITE_RATE_LIMITER.throttle("orders")
+        try:
+            return self.kite.modify_order(order_id=order_id, **sdk_kwargs)
+        except Exception as e:
+            raise _kite_exc(e) from e
 
     def cancel_order(self, order_id: str, **kwargs: Any) -> str:
         # KiteConnect.cancel_order() only accepts variety/order_id/

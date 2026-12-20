@@ -38,6 +38,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const TIMEOUT  = 25_000;
 const SHOT_DIR = '/tmp';
@@ -50,27 +51,43 @@ const AUTH_PASS = process.env.PLAYWRIGHT_PASS
   || (AUTH_USER !== 'rambo' ? null : 'admin1234');
 
 /**
- * Log into the algo site. If AUTH_PASS is null (ambore requested but no
- * PLAYWRIGHT_PASS provided) skip the test rather than timing out 3× through
- * the auth retry loop.
+ * Log into the algo site with the cached-token fixture (no form). The
+ * algo-side checks are pure navbar/markup reads, so the server market
+ * status is pinned and the live quote stream is aborted — the page never
+ * depends on the real market clock or live ticks.
  */
 async function loginForAlgo(page) {
-  if (!AUTH_PASS) {
-    test.skip(true, `PLAYWRIGHT_PASS not set for user "${AUTH_USER}" — supply it to run algo checks`);
-    return;
-  }
   // When AUTH_USER is not 'ambore' (i.e. we fell back to rambo) pass undefined
   // so loginAsAdmin uses its own env-var defaults (rambo / admin1234).
   await loginAsAdmin(page, {
     user: AUTH_USER === 'ambore' ? AUTH_USER : undefined,
     pass: AUTH_PASS,
   });
+  await mockMarketStatus(page);
+  await page.route('**/api/quotes/stream', (route) => route.abort());
+}
+
+/**
+ * Open the mobile tray and wait until it is really open. The hamburger is
+ * server-rendered before Svelte hydrates, so a click that lands pre-hydration
+ * is a no-op; the tray's own visibility is the only reliable signal, so retry
+ * the open (never a close — aria-expanded is checked first) until it shows.
+ * @param {import('@playwright/test').Locator} hamburger
+ * @param {import('@playwright/test').Locator} trayEntry
+ */
+async function openMobileTray(hamburger, trayEntry) {
+  await expect(async () => {
+    if ((await hamburger.getAttribute('aria-expanded')) !== 'true') await hamburger.click();
+    await expect(trayEntry).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: TIMEOUT });
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 /** Navigate to the public home on the PLAYWRIGHT_BASE_URL target. */
 async function gotoHome(page) {
+  await mockMarketStatus(page);
+  await page.route('**/api/quotes/stream', (route) => route.abort());
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   // Wait for the Y-fork section to hydrate.
   await page.locator('.fork-card, .fork-tag, h2').first().waitFor({ state: 'visible', timeout: TIMEOUT });
@@ -153,12 +170,11 @@ test.describe('Public navbar — Terminal ↗ pill', () => {
     // Mobile bar is inside `md:hidden` section. The hamburger is .pub-hamburger.
     const hamburger = page.locator('.pub-hamburger').first();
     await expect(hamburger).toBeVisible({ timeout: TIMEOUT });
-    await hamburger.click();
 
-    // After click, `{#if menuOpen}` renders `.pub-mobile-dropdown` which contains
-    // `<button class="pub-mobile-item pub-mobile-algo">Terminal ↗</button>`.
+    // After open, `{#if menuOpen}` renders `.pub-mobile-dropdown` which contains
+    // `<a class="pub-mobile-item pub-mobile-algo">Rambo Terminal ↗</a>`.
     const trayEntry = page.locator('.pub-mobile-algo').first();
-    await expect(trayEntry).toBeVisible({ timeout: TIMEOUT });
+    await openMobileTray(hamburger, trayEntry);
     const text = (await trayEntry.textContent() || '').trim();
     expect(text, `mobile tray entry was: "${text}"`).toMatch(/Terminal\s*↗/);
     expect(text, 'should NOT contain Platform').not.toMatch(/Platform/i);
@@ -216,9 +232,8 @@ test.describe('Algo navbar — Console entry removed (2026-10-13)', () => {
 
     const hamburger = page.locator('.algo-hamburger').first();
     await expect(hamburger).toBeVisible({ timeout: 10_000 });
-    await hamburger.click();
-
-    await page.locator('.algo-mobile-dropdown').first().waitFor({ state: 'visible', timeout: 8000 });
+    const tray = page.locator('.algo-mobile-dropdown').first();
+    await openMobileTray(hamburger, tray);
 
     const trayBtns = page.locator('.algo-mobile-item');
     const labels = await trayBtns.allTextContents();
@@ -261,16 +276,16 @@ test.describe('/showcase page', () => {
     await loginForAlgo(page);
   });
 
-  test('h1 = "Rambo Terminal — Tour"', async ({ page }) => {
+  test('h1 = "About"', async ({ page }) => {
     await page.goto('/showcase', { waitUntil: 'domcontentloaded' });
     const h1 = page.locator('h1.show-title, h1').first();
     await expect(h1).toBeVisible({ timeout: TIMEOUT });
     const text = (await h1.textContent() || '').trim();
-    expect(text, `h1 was: "${text}"`).toBe('Rambo Terminal — Tour');
+    expect(text, `h1 was: "${text}"`).toBe('About');
   });
 
-  test('browser tab title contains "Rambo Terminal — Tour"', async ({ page }) => {
+  test('browser tab title is the About title', async ({ page }) => {
     await page.goto('/showcase', { waitUntil: 'domcontentloaded' });
-    await expect(page).toHaveTitle(/Rambo Terminal — Tour/i, { timeout: TIMEOUT });
+    await expect(page).toHaveTitle(/Ramana R\. Ambore, FRM · RamboQuant \| About/i, { timeout: TIMEOUT });
   });
 });

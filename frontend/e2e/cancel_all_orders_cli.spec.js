@@ -71,13 +71,30 @@ async function mockPost(/** @type {import('@playwright/test').Page} */ page, /**
 /** Forces LIVE execution mode via the same mocked endpoint the existing
  *  console_relocation_cli_scope.spec.js live-confirm test already uses —
  *  never by mutating a real backend setting. */
-async function forceLiveMode(/** @type {import('@playwright/test').Page} */ page) {
+async function forceMode(/** @type {import('@playwright/test').Page} */ page, /** @type {string} */ mode) {
   await page.route('**/api/admin/execution/mode', async (route) => {
     await route.fulfill({
       status: 200, contentType: 'application/json',
-      body: JSON.stringify({ mode: 'live', allowed_modes: ['paper', 'live', 'shadow', 'sim', 'replay'], branch: 'main' }),
+      body: JSON.stringify({ mode, allowed_modes: ['paper', 'live', 'shadow', 'sim', 'replay'], branch: 'main' }),
     });
   });
+}
+async function forceLiveMode(/** @type {import('@playwright/test').Page} */ page) {
+  await forceMode(page, 'live');
+}
+
+
+/** A pinned InfoHint popout (e.g. "Chase active") can end up open over the
+ *  modal on touch viewports (a tap lands on it after the tab row reflows) and
+ *  then intercepts clicks on the submit button. InfoHint closes on an outside
+ *  click, so click a neutral spot (the modal's own top-left padding). Never
+ *  Esc — that also closes the modal. */
+async function dismissPinnedHints(/** @type {import('@playwright/test').Page} */ page) {
+  for (let i = 0; i < 3; i++) {
+    if (!(await page.locator('.info-popout-pinned:visible').count())) return;
+    await page.locator('.oes-modal').first().click({ position: { x: 4, y: 4 } });
+    await page.waitForTimeout(150);
+  }
 }
 
 /** Waits until the navbar's mode badge (`button.mode-trigger`) has
@@ -86,7 +103,7 @@ async function forceLiveMode(/** @type {import('@playwright/test').Page} */ page
  *  intermittently left the CLI compiling against a still-stale 'paper'
  *  mode. */
 async function waitForLiveModeBadge(/** @type {import('@playwright/test').Page} */ page) {
-  await expect(page.locator('button.mode-trigger[data-mode="live"]').first()).toBeVisible({ timeout: TIMEOUT });
+  await expect(page.locator('button.mode-trigger[data-mode="live"]:visible').first()).toBeVisible({ timeout: TIMEOUT });
 }
 
 /** Waits until AgentCliEditor's `catalog` prop has actually arrived
@@ -321,7 +338,7 @@ test.describe('Orders CLI tab — order-scoped mount widened to cancel_all_order
     const cli = page.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
     await cli.fill(
-      'WHEN pnl_pct@positions.total <= -5 ALERT telegram ' +
+      'WHEN pnl_pct@positions.total <= -5 ' +
       'DO cancel_all_orders(scope="total") #name="Should Not Save"'
     );
 
@@ -332,8 +349,13 @@ test.describe('Orders CLI tab — order-scoped mount widened to cancel_all_order
     await expect(page.locator('.console-agent-cli-btn')).toHaveCount(0);
   });
 
-  test('PAPER mode (default) refuses cancel_all_orders(...) on this mount too', async ({ page }) => {
+  test('PAPER mode refuses cancel_all_orders(...) on this mount too', async ({ page }) => {
+    // The dev branch's real mode is currently 'idle' (not paper) and live
+    // data can change it — pin PAPER so this stays deterministic.
+    await forceMode(page, 'paper');
     await page.goto('/orders');
+    await expect(page.locator('button.mode-trigger[data-mode="paper"]:visible').first()).toBeVisible({ timeout: TIMEOUT });
+    await waitForCatalogReady(page);
 
     const cliTab = page.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
@@ -366,21 +388,33 @@ test.describe('SymbolPanel order-ticket modal CLI tab — cancel_all_orders(...)
 
     const orderBtn = page.locator('button.pha-order').first();
     await expect(orderBtn).toBeVisible({ timeout: TIMEOUT });
-    await orderBtn.click();
-
     const modal = page.locator('.oes-modal').first();
-    await expect(modal).toBeVisible({ timeout: TIMEOUT });
+    // Clicks made before hydration attaches handlers are silently dropped — retry.
+    await expect(async () => {
+      if (!(await modal.isVisible())) await orderBtn.click();
+      await expect(modal).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
 
     const cliTab = modal.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
-    await cliTab.click();
+    await expect(async () => {
+      await dismissPinnedHints(page);
+      await cliTab.click();
+      await expect(modal.locator('.agent-cli-textarea')).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
 
     const cli = modal.locator('.agent-cli-textarea');
     await expect(cli).toBeVisible({ timeout: TIMEOUT });
-    await cli.fill('cancel_all_orders(scope="total")');
-
     const cancelBtn = modal.locator('.agent-cli-cancel-all');
-    await expect(cancelBtn).toBeVisible({ timeout: TIMEOUT });
+    // Re-fill until the catalog has landed (nothing compiles before it does).
+    let _try = 0;
+    await expect(async () => {
+      // Alternate a trailing space so each retry is a real input change (never
+      // fill('') — an emptied editor inside the modal closes it).
+      await cli.fill('cancel_all_orders(scope="total")' + ' '.repeat(_try++ % 2));
+      await expect(cancelBtn).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
+    await dismissPinnedHints(page);
     await cancelBtn.click();
 
     await expect.poll(() => captured.body, { timeout: TIMEOUT }).not.toBeNull();

@@ -31,6 +31,8 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
@@ -43,8 +45,7 @@ const WATCHLIST_SRC = resolve(
   '../src/lib/data/watchlistSymbols.js',
 );
 
-const BASE  = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const TOKEN = process.env.PLAYWRIGHT_ADMIN_TOKEN || '';
+const BASE  = '';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Source-grep structural checks (no server required)
@@ -128,25 +129,22 @@ test.describe('source-grep — derivatives watchlist picker tiers', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 test.describe('browser smoke — derivatives picker loads without error', () => {
+  // Deterministic: cached auth token + mocked book (previously gated on a PLAYWRIGHT_ADMIN_TOKEN
+  // env var and skipped whenever it was unset).
   test.beforeEach(async ({ page }) => {
-    if (!TOKEN) {
-      test.skip(true, 'PLAYWRIGHT_ADMIN_TOKEN not set — skipping live smoke');
-      return;
-    }
-    await page.addInitScript((tok) => {
-      localStorage.setItem('rambo.auth', JSON.stringify({ token: tok, user: { role: 'admin' } }));
-    }, TOKEN);
+    await loginAsAdmin(page);
+    await blockLiveTicks(page);
+    await mockDerivativesApi(page);
   });
 
   test('underlying picker is visible within 20 s', async ({ page }) => {
     const errors = /** @type {string[]} */ ([]);
     page.on('pageerror', e => errors.push(e.message));
 
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle', timeout: 30_000 });
+    await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
-    // The underlying picker Select component should be on screen.
-    // It renders as a button/select with the current underlying as text.
-    const picker = page.locator('[data-testid="underlying-picker"], select').first();
+    // The underlying picker Select (button#opt-und) should be on screen.
+    const picker = page.locator('button#opt-und');
     await expect(picker).toBeVisible({ timeout: 20_000 });
 
     // No uncaught JS errors during load.

@@ -90,6 +90,10 @@ function _ceRow() {
 
 async function _setup(page) {
   await loginAsAdmin(page);
+    // Pin the browser clock to a weekday inside NSE+MCX hours: the app's per-exchange gate
+    // (quoteStream's market watcher) closes the live SSE stream whenever BOTH markets are
+    // closed, so a tick-driven spec is only deterministic at a market-open instant.
+    await page.clock.setFixedTime(new Date('2026-12-16T11:00:00+05:30'));
   const rows = [_ceRow()];
   const instruments = [
     { s: OPTION_SYM, e: 'MCX', t: 'CE', ls: 1, ts: 1, u: UNDERLYING, x: '2026-12-29', k: 150000 },
@@ -107,6 +111,12 @@ async function _setup(page) {
   });
   await page.route('**/api/watchlist**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) });
+  });
+
+  // Pin "no sim running": the page reads the REAL /api/simulator/status and a sim
+  // started on the shared dev backend flips it into SIM mode (mock book ignored).
+  await page.route('**/api/simulator/status**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }) });
   });
   await page.route('**/api/options/strategy-analytics**', (route) => {
     const body = route.request().postDataJSON();

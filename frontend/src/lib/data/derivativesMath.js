@@ -11,8 +11,9 @@
  *   and the shared matcher closures repeated across 5+ $derived.by blocks.
  */
 
-import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
+import { decomposeSymbol, isFOSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol.js';
 import { getInstrument } from '$lib/data/instruments';
+import { closedDisplayContracts } from '$lib/data/closedQty.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Leg display primitives — extracted VERBATIM (2026-11, no formula changes)
@@ -102,9 +103,19 @@ export function legDisplayQty(c) {
   const eqDisplayQty = (
     c.kind === 'eq' && isClosed && Number(c.opening_qty || 0) !== 0
   ) ? Number(c.opening_qty) : null;
-  const foDisplayQty = (
+  // Closed F&O leg (PLAN A3 item 14): show the ACTUAL closed contracts
+  // (piece's own `_closedQty`, or the matched day/overnight volume), not the
+  // backend's whole-life entry lots. Falls back to that restored `lots` ×
+  // lot size (row.lot_size preferred over the instruments cache) when no
+  // closed volume is known (Groww hidden overnight, provisional/draft rows).
+  const closedQ = (c.kind !== 'eq' && isClosed) ? closedDisplayContracts(c) : 0;
+  const foDisplayQty = closedQ > 0 ? closedQ : (
     c.kind !== 'eq' && isClosed && c.lots != null && Number(c.lots) !== 0
-  ) ? Number(c.lots) * (Number(getInstrument(String(c.symbol || '').toUpperCase())?.ls) || 1) : null;
+  ) ? Number(c.lots) * (
+        Number(c.lot_size)
+        || Number(getInstrument(String(c.symbol || '').toUpperCase())?.ls)
+        || 1
+      ) : null;
   return c._residualQty != null
     ? Number(c._residualQty)
     : (eqDisplayQty ?? foDisplayQty ?? Number(c.qty || 0));
@@ -604,6 +615,7 @@ export function computeExpiryBands({ annotated }) {
  *   getOptionUnderlyingLot: (root: string) => number,
  *   baseDayPnlForPosition: (p: any) => number,
  *   holdingsDayPnlByKey?: Record<string, number>,
+ *   holdingsDayPnlGet?: (sym: string, fallback: number|null) => { day_pnl: number|null },
  * }} params
  * @returns {Array<{
  *   underlying: string,
@@ -620,6 +632,7 @@ export function rollupByUnderlying({
   decomposeSymbol, targetsForProxy, getOptionUnderlyingLot,
   baseDayPnlForPosition,
   holdingsDayPnlByKey = {},
+  holdingsDayPnlGet = null,
 }) {
   const groups = new Map();
   const ensure = (root) => {
@@ -675,7 +688,11 @@ export function rollupByUnderlying({
     const qty = Number(h.opening_qty ?? h.opening_quantity ?? h.quantity ?? h.qty) || 0;
     const pnl = Number(h.pnl) || 0;
     // Use holdingsDayPnlByKey[sym] if present (nullish coalescing), else fallback to day_change_val.
-    const day = (holdingsDayPnlByKey[sym] ?? Number(h.day_change_val)) || 0;
+    // `holdingsDayPnlGet` (= holdingsDayPnlStore.get) is the preferred accessor;
+    // the plain map stays for callers/tests that pass one.
+    const day = (holdingsDayPnlGet
+      ? (holdingsDayPnlGet(sym, Number(h.day_change_val) || 0).day_pnl ?? 0)
+      : (holdingsDayPnlByKey[sym] ?? Number(h.day_change_val))) || 0;
     const _targets = targetsForProxy(sym);
     const credits = _targets.length ? _targets : [sym];
     for (const root of credits) {
@@ -743,7 +760,7 @@ export function perRootReduce({
     // above. isOpt is still computed (now gated behind a confirmed real
     // F&O symbol) to classify kind — that part was never the bug.
     if (!isFOSymbol(sym)) continue;
-    const isOpt = /(CE|PE)$/i.test(sym);
+    const isOpt = isOptionSymbol(sym);
     const c = { ...p, kind: isOpt ? 'opt' : 'fut' };
     const root = (decomposeSymbol(sym).root || sym).toUpperCase();
     if (!root) continue;
@@ -792,7 +809,6 @@ export function perRootReduce({
 // Kite's FUT contracts always carry a YY+3-letter-month tail immediately
 // before FUT (e.g. GOLDM24SEPFUT) — requiring that shape similarly excludes
 // any equity symbol that happened to end in the literal "FUT".
-const _FO_SYMBOL_RE = /(\d(?:CE|PE)|\d{2}[A-Z]{3}FUT)$/i;
 
 /**
  * Single shared F&O classification predicate (2026-09 fix) — replaces two
@@ -809,9 +825,34 @@ const _FO_SYMBOL_RE = /(\d(?:CE|PE)|\d{2}[A-Z]{3}FUT)$/i;
  * @param {string|null|undefined} sym
  * @returns {boolean}
  */
-export function isFOSymbol(sym) {
-  return _FO_SYMBOL_RE.test(String(sym || ''));
-}
+export { isFOSymbol };
+
+// Options only — a digit must sit immediately before the CE/PE suffix,
+// same requirement as `_FO_SYMBOL_RE`'s option branch above (and
+// `lotPairSplit.js`'s `_optTypeFallback`), but WITHOUT the FUT branch.
+// `isFOSymbol` is the wrong gate for an "is this a long OPTION premium"
+// classification (2026-12 Wave 2 Fix 3): it also matches a futures
+// contract's `\d{2}[A-Z]{3}FUT$` tail, so gating a premium-paid sum on
+// `isFOSymbol` alone would start counting a long future's own notional
+// as option premium — a new bug, not a fix, for any account holding a
+// long future. `/\d(CE|PE)$/i` requires the digit directly before the
+// suffix so a plain equity ticker ending in the literal "CE"/"PE"
+// (confirmed real example: PRINCEPIPE) is never misclassified either.
+
+/**
+ * True only for a real option contract (CE/PE, digit-anchored) — never a
+ * future, and never a plain equity ticker that happens to end in the
+ * letters "CE"/"PE". The shared classifier for every "long option
+ * premium paid" computation in the app (NavStrip M/C pills via
+ * `portfolioStore.svelte.js`'s `_longOptionsCashPaid`, MarketPulse's
+ * funds-grid cash column, NavBreakdown's C-slot Total Cash) — see
+ * CLAUDE.md's Wave 2 Fix 3 entry for the three sites this replaced a
+ * bare, non-digit-anchored `endsWith('CE')||endsWith('PE')` check at.
+ *
+ * @param {string|null|undefined} sym
+ * @returns {boolean}
+ */
+export { isOptionSymbol };
 
 /**
  * Legs-grid per-row lifetime P&L cell (2026-09 fix, revised). Row-own

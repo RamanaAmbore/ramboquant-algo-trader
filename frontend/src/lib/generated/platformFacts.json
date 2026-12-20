@@ -1,0 +1,43 @@
+{
+  "mcpTools": {
+    "total": 34,
+    "read": 26,
+    "persist": 2,
+    "gated": 6,
+    "persistTools": [
+      "save_agent_draft",
+      "save_research_thread"
+    ],
+    "gatedTools": [
+      "activate_agent",
+      "cancel_order",
+      "deactivate_agent",
+      "modify_order",
+      "place_order",
+      "update_agent"
+    ]
+  },
+  "brokerAdapters": {
+    "count": 3,
+    "classes": [
+      "DhanBroker",
+      "GrowwBroker",
+      "KiteBroker"
+    ]
+  },
+  "executionModes": {
+    "count": 5,
+    "modes": [
+      "live",
+      "paper",
+      "replay",
+      "shadow",
+      "sim"
+    ],
+    "killSwitch": "halt"
+  },
+  "chartLibraries": {
+    "count": 0,
+    "packages": []
+  }
+}

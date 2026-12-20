@@ -49,7 +49,9 @@ import { loginAsAdmin } from './fixtures/auth.js';
 
 test.use({ projects: ['chromium-desktop'] });
 
-const TIMEOUT = 20_000;
+// The derivatives rows only render once the (~8 MB) instrument master has resolved, which
+// can take well over 20 s on a cold dev context.
+const TIMEOUT = 45_000;
 const ACCT = 'ZG0790';
 
 /** Switches the derivatives Legs card's view dropdown to 'Paired' — the
@@ -177,7 +179,7 @@ test.describe('Lot-pairing split — MarketPulse Positions grid', () => {
     // The TOTAL pinned row is split across a left (symbol) grid and a right
     // (numeric) grid — the numeric cells live in the right grid's row.
     const totalDayPnl = page.locator('[row-id="__total_positions"] [col-id="day_pnl"]');
-    await expect(totalDayPnl).toHaveText(/^\+?250$/, { timeout: TIMEOUT });
+    await expect(totalDayPnl).toHaveText(/^\+?[₹$]?250(\.00)?$/, { timeout: TIMEOUT });
   });
 
   test('(c) St-column pair labels for the split pieces are stable across three consecutive positions loads', async ({ page }) => {
@@ -221,6 +223,9 @@ test.describe('Lot-pairing split — Derivatives Legs grid', () => {
     // disambiguates the two rows for this test — only split pieces carry
     // it, so it unambiguously targets P1 vs P2 of the SAME symbol.
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
+    // Lot-pair pieces (P1/P2) only exist on the 'Paired' view; the default
+    // 'Legs' view (2026-11) groups by account with no CE/PE pairing.
+    await _switchDerivToPaired(page);
     const p1Row = page.locator('.cand-row[data-lot-piece="P1"]');
     const p2Row = page.locator('.cand-row[data-lot-piece="P2"]');
     await expect(p1Row).toHaveCount(1, { timeout: TIMEOUT });

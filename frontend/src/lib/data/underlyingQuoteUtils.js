@@ -6,17 +6,22 @@
 /**
  * Returns a new quotes map with `root`'s ltp updated to `ltp`.
  * No-ops if root not in quotes or ltp is not a finite positive number.
- * @param {Record<string, {ltp: number, day_pct: number|null, prev_close: number}>} quotes
+ * @param {Record<string, {ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number}>} quotes
  * @param {string} root
  * @param {number|null|undefined} ltp
- * @returns {Record<string, {ltp: number, day_pct: number|null, prev_close: number}>}
+ * @returns {Record<string, {ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number}>}
  */
 export function applyUnderlyingTickLtp(quotes, root, ltp) {
   if (!(root in quotes)) return quotes;
   const v = Number(ltp);
   if (!Number.isFinite(v) || v <= 0) return quotes;
   if (quotes[root].ltp === v) return quotes;  // same LTP — no $state write needed
-  return { ...quotes, [root]: { ...quotes[root], ltp: v } };
+  // `ltp_at` (2026-12-14, Fix A sibling): a genuine new tick value is a
+  // fresh observation — stamp it the same way buildUnderlyingQuoteUpdate
+  // stamps a genuinely-refreshed poll response, so pickUnderlyingSpot's
+  // tier-3 age gate (resolveUnderlying.js) has a timestamp to read
+  // regardless of which path (poll or tick) last updated this root.
+  return { ...quotes, [root]: { ...quotes[root], ltp: v, ltp_at: Date.now() } };
 }
 
 /**
@@ -49,12 +54,57 @@ export function applyUnderlyingTickLtp(quotes, root, ltp) {
  *
  * @param {Array<{ root: string, quoteKey: string }>} pairs
  * @param {any[]} items - batchQuote response items
- * @param {Record<string, { ltp: number, day_pct: number|null, prev_close: number }>} prevQuotes
+ * @param {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }>} prevQuotes
  * @param {Record<string, number>} lastTickAt - root → epoch-ms of last patchUnderlyingSpot apply
  * @param {number} reqStartedAt - epoch-ms captured before the batchQuote await
- * @returns {Record<string, { ltp: number, day_pct: number|null, prev_close: number }>}
+ * @returns {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }>}
  */
 export function buildUnderlyingQuoteUpdate(pairs, items, prevQuotes, lastTickAt, reqStartedAt) {
+  return buildUnderlyingQuoteUpdateWithMeta(pairs, items, prevQuotes, lastTickAt, reqStartedAt).quotes;
+}
+
+/**
+ * Fix A (2026-12-14 live incident — "underlyingSpotStore re-stamps a stale
+ * value's freshness timestamp even when the underlying quote did NOT
+ * actually update"): the full merge, PLUS which roots were GENUINELY
+ * refreshed by this response (vs. carried forward unchanged). Extracted
+ * from `buildUnderlyingQuoteUpdate` (kept as a thin wrapper over this, same
+ * signature, same bare-map return — every existing caller/test is
+ * unaffected) so `loadUnderlyingSpots` can tell the two apart: a root whose
+ * quote key came back MISSING from the response entirely, or whose `ltp`
+ * was zero/unusable and fell back to a previously-good KEPT value, must
+ * NOT have its Tier-2 cache entry re-stamped as fresh — that re-stamp is
+ * exactly what let a stale value survive indefinitely (the synthetic
+ * `MCX:${root}` stub and an expired `<CONTRACT>__ANCHOR` key both "quote
+ * will silently miss" forever, per this file's own existing comments).
+ *
+ * A root counts as refreshed whenever its quote key WAS present in the
+ * response AND we did not fall back to a kept ltp due to the zero-value
+ * guard specifically. A kept-due-to-the-ordering-race case (`staleLtp`
+ * with a real nonzero broker price, just older than an already-applied
+ * tick) still counts as refreshed — the response's own close/day_pct
+ * genuinely updated this cycle, even though ltp itself deferred to the
+ * newer tick (which already re-stamps its own `ltp_at` via
+ * `applyUnderlyingTickLtp`).
+ *
+ * `ltp_at` (new per-entry field) is stamped with `now` only on a genuine
+ * refresh; a carried-forward (not-refreshed) entry keeps whatever
+ * `ltp_at` it already had, so `pickUnderlyingSpot`'s tier-3 age gate
+ * (resolveUnderlying.js) can tell how old the LIVE `_quotes[root].ltp`
+ * really is, independent of persistentCache's own Tier-2 TTL bookkeeping.
+ *
+ * @param {Array<{ root: string, quoteKey: string }>} pairs
+ * @param {any[]} items
+ * @param {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }>} prevQuotes
+ * @param {Record<string, number>} lastTickAt
+ * @param {number} reqStartedAt
+ * @param {number} [now] - epoch-ms to stamp a genuine refresh with; defaults to Date.now() (injectable for tests)
+ * @returns {{
+ *   quotes: Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }>,
+ *   refreshed: Set<string>,
+ * }}
+ */
+export function buildUnderlyingQuoteUpdateWithMeta(pairs, items, prevQuotes, lastTickAt, reqStartedAt, now = Date.now()) {
   /** @type {Record<string, any>} */
   const byKey = {};
   for (const it of items || []) {
@@ -63,8 +113,12 @@ export function buildUnderlyingQuoteUpdate(pairs, items, prevQuotes, lastTickAt,
   }
 
   const next = { ...(prevQuotes || {}) };
+  const refreshed = /** @type {Set<string>} */ (new Set());
   for (const { root, quoteKey } of pairs || []) {
     const q = byKey[quoteKey];
+    // Missing from the response entirely — the confirmed bug trigger.
+    // `next[root]` keeps whatever was already there (no write at all,
+    // same as before this fix); it is never added to `refreshed`.
     if (!q) continue;
 
     const prev = (prevQuotes || {})[root];
@@ -103,7 +157,17 @@ export function buildUnderlyingQuoteUpdate(pairs, items, prevQuotes, lastTickAt,
       pct = ((ltp - close) / close) * 100;
     }
 
-    next[root] = { ltp, day_pct: pct, prev_close: close };
+    /** @type {{ ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }} */
+    const entry = { ltp, day_pct: pct, prev_close: close };
+    if (zeroLtp && kept) {
+      // Not a genuine refresh — still carrying forward the old ltp.
+      // Preserve its real age; never re-stamp it as current.
+      if (prev?.ltp_at != null) entry.ltp_at = prev.ltp_at;
+    } else {
+      refreshed.add(root);
+      entry.ltp_at = now;
+    }
+    next[root] = entry;
   }
-  return next;
+  return { quotes: next, refreshed };
 }

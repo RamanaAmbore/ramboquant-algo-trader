@@ -59,45 +59,29 @@ class TokenBucketLimiter:
         with self._lock:
             bucket = self._buckets[group]
 
-            # Refill tokens based on elapsed time
+            # Refill tokens based on elapsed time (tokens may be negative:
+            # that is the debt of already-reserved, still-sleeping waiters).
             now = time.monotonic()
             elapsed = now - bucket["last_refill"]
-            refill_amount = bucket["refill_rate"] * elapsed
             bucket["tokens"] = min(
                 bucket["capacity"],
-                bucket["tokens"] + refill_amount
+                bucket["tokens"] + bucket["refill_rate"] * elapsed,
             )
             bucket["last_refill"] = now
 
-            # Check if we have at least 1 token
-            if bucket["tokens"] >= 1.0:
-                # Token available — consume and return
-                bucket["tokens"] -= 1.0
+            if bucket["refill_rate"] <= 0:
+                # Zero refill rate — bucket never refills; no-op (no sleep,
+                # no token consumed) for disabled groups.
                 return
 
-            # No tokens available — sleep until one refills
-            deficit = 1.0 - bucket["tokens"]
-            if bucket["refill_rate"] > 0:
-                # Sleep time: deficit / refill_rate (with 1.1× padding)
-                sleep_time = (deficit / bucket["refill_rate"]) * 1.1
-                bucket["tokens"] = 0  # Mark bucket as exhausted before sleep
-                bucket["last_refill"] = time.monotonic()
-            else:
-                # Zero refill rate — bucket never refills; release lock and return
-                # without sleeping or consuming a token (no-op for unknown/disabled groups).
+            # Reserve our token NOW, under the lock. A concurrent waiter then
+            # sees the deficit this reservation created and gets a later,
+            # distinct wake time instead of every waiter waking together.
+            bucket["tokens"] -= 1.0
+            if bucket["tokens"] >= 0.0:
                 return
+            # 1.1x padding on the wait for the (fractional) deficit.
+            sleep_time = (-bucket["tokens"] / bucket["refill_rate"]) * 1.1
 
-        # Sleep outside the lock to allow other threads access
+        # Sleep outside the lock to allow other threads access.
         time.sleep(sleep_time)
-
-        # After sleep, consume the token (non-blocking, always succeeds)
-        with self._lock:
-            bucket = self._buckets[group]
-            now = time.monotonic()
-            elapsed = now - bucket["last_refill"]
-            bucket["tokens"] = min(
-                bucket["capacity"],
-                bucket["tokens"] + bucket["refill_rate"] * elapsed
-            )
-            bucket["last_refill"] = now
-            bucket["tokens"] = max(0, bucket["tokens"] - 1.0)

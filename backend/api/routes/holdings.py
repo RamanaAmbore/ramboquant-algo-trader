@@ -10,6 +10,7 @@ import pandas as pd
 import polars as pl
 from litestar import Controller, Request, get
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.auth_guard import is_admin_request
 from backend.api.rbac import (
@@ -38,14 +39,10 @@ _IST = ZoneInfo("Asia/Kolkata")
 # Closed-hours snapshot helpers
 # ---------------------------------------------------------------------------
 
-_HOLDINGS_SNAPSHOT_SQL = """
-    WITH latest_batch AS (
-        SELECT account, MAX(captured_at) AS max_at
-        FROM daily_book
-        WHERE kind = 'holdings' AND ltp IS NOT NULL AND ltp > 0
-          AND captured_at < :snapshot_cutoff
-        GROUP BY account
-    ),
+from backend.api.helpers.snapshot_sql import latest_batch_cte as _latest_batch_cte
+
+_HOLDINGS_SNAPSHOT_SQL = f"""
+    WITH {_latest_batch_cte(kind_sql="= 'holdings'", cutoff_param="snapshot_cutoff")},
     prev_batch AS (
         SELECT DISTINCT ON (db.account, db.symbol)
                db.account, db.symbol, db.ltp AS prev_ltp
@@ -996,6 +993,12 @@ class HoldingsController(Controller):
         account: Optional[str] = None,
     ) -> HoldingsResponse:
         try:
+            # ?fresh=1 only bypasses the closed-hours gate inside the SAME
+            # trading session (see positions.py / funds.py, 2026-12-16 D1).
+            if fresh:
+                from backend.api.helpers.snapshot_gate import fresh_live_call_allowed
+                if not await fresh_live_call_allowed():
+                    fresh = False
             # ── Inner helpers ───────────────────────────────────────────────
             # Holdings are long-dated (days–weeks) so their LTP doesn't
             # change between sessions.  closed_hours_or_broker decides
@@ -1060,7 +1063,16 @@ class HoldingsController(Controller):
             # ?skip_ltp=1 — RefreshButton's both-closed click: broker path
             # refreshes metadata; overlay freezes closed-exchange LTPs.
             # ?fresh=1 — bypass closed-hours gate entirely.
-            if skip_ltp:
+            # Guard (mirrors positions.py): skip_ltp only bypasses the
+            # closed-hours gate while a segment is actually open; off-market
+            # the click falls through to the snapshot gate so no live broker
+            # call is made during the closed window.
+            _skip_ltp_live = False
+            if skip_ltp and not fresh:
+                import asyncio as _asyncio
+                from backend.api.helpers.snapshot_gate import _any_segment_open
+                _skip_ltp_live = await _asyncio.to_thread(_any_segment_open)
+            if _skip_ltp_live:
                 resp = await _broker_fn()
             elif not fresh:
                 resp, source = await closed_hours_or_broker(
@@ -1094,4 +1106,4 @@ class HoldingsController(Controller):
                     status_code=503,
                     detail="Broker (Kite) is temporarily unavailable. Try again shortly.",
                 )
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="holdings")

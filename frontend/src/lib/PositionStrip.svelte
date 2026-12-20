@@ -5,11 +5,12 @@
   // here also populates /dashboard / NavCard without extra network calls.
   // Whole strip is a single link to /dashboard.
 
+  import { P1_HINT_TEXT, P2_HINT_TEXT, P_GROUP_HINT_TEXT } from '$lib/data/pSlotLabels.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { executionMode, marketOpenStore } from '$lib/stores';
   import { get } from 'svelte/store';
   import { moneyCompact } from '$lib/data/moneyFmt';
-  import { getInstrument, loadInstruments, findNearestFuture } from '$lib/data/instruments';
+  import { getInstrument, loadInstruments, findNearestFuture, listExchangesForSymbol } from '$lib/data/instruments';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { cachedDelete } from '$lib/data/persistentCache';
   import { isNseOpen, isMcxOpen } from '$lib/marketHours';
@@ -20,8 +21,9 @@
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isSlotFreshAfterTransition } from '$lib/data/navStripFreeze.js';
   import { bookChanged } from '$lib/data/bookChanged';
-  import { resolveUnderlying } from '$lib/data/resolveUnderlying';
-  import { decomposeSymbol } from '$lib/data/decomposeSymbol';
+  import { buildUnderlyingSpotPairs } from '$lib/data/resolveUnderlying';
+  import { isFOExchange } from '$lib/data/exchangeSegment.js';
+  import { decomposeSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol';
   import { loadUnderlyingSpots, underlyingSpotStore } from '$lib/data/underlyingSpotStore.svelte.js';
   // baseDayPnlForPosition computation lives in portfolioStore.svelte.js now (poll-only,
   // §1 redesign — no live-tick delta term; livePositionDayPnl was removed entirely, not
@@ -182,6 +184,26 @@
     });
   });
 
+  // Exp P&L (PE) pill — per-pill staleness (real-money fix, 2026-12-14).
+  // Distinct from `_isStale`/`_staleSinceStr` above (whole-strip, backend-
+  // tagged degraded/error/hydrated-stale): this flags the narrower case
+  // where `positionsDerivedStore.expiryTotal` itself is frozen at its last
+  // complete value because at least one still-open F&O leg's own exp_pnl
+  // couldn't be resolved THIS cycle (see portfolioStore.svelte.js's
+  // `resolveExpPnlTotal` wiring / nav.js's own docstring for the full
+  // incident). Reuses the EXACT same tooltip wording and HH:MM formatting
+  // `_staleSinceStr` already uses above, scoped to this one pill instead
+  // of the whole strip, since a gap in this total doesn't mean every other
+  // pill is also degraded.
+  const _expPnlStale = $derived(positionsDerivedStore.expiryTotalStale);
+  const _expPnlStaleSinceStr = $derived.by(() => {
+    const ts = positionsDerivedStore.expiryTotalStaleSince;
+    if (!ts) return '';
+    return new Date(ts).toLocaleTimeString('en-GB', {
+      hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata',
+    });
+  });
+
   // _load — fires the three-tier refresh via marketDataStores. All
   // caching (Tier 1 memory / Tier 2 localStorage / Tier 3 broker fetch)
   // is handled inside each store. Concurrent calls are deduped by the
@@ -199,26 +221,13 @@
     _breakdown = { open: true, slot, left, top };
   }
 
-  // Per-slot label popups for P:1 (Market P&L) / P:2 (Model P&L) — added
-  // 2026-12 alongside the "Day Market/Model P&L" → "Market/Model P&L"
-  // rename, since P:1 had no exposed label text of its own anywhere (only
-  // the shared group "P" InfoHint and a generic breakdown-click tooltip on
-  // its value span). Same hideButton+anchor+bind:open InfoHint mechanism
-  // SymbolPanel.svelte's CHASE label tooltip already uses (~line 2564
-  // there) — a small separate trigger element next to the value, never the
-  // value span itself, so clicking it never fires `_openBreakdown` above.
-  //
-  // One-sentence constants, extracted (not duplicated) so the shared group
-  // "P" InfoHint panel template and NavBreakdown.svelte's grid/caption/CSV
-  // read from the SAME copy — the exact three-way drift this 2026-12
-  // rename exists to close. P1/P2 use the "Day" prefix here (popup/label
-  // surfaces) even though the compact NavStrip pill text dropped it — the
-  // pill stays short for space, the popup stays explicit for clarity.
-  const _P1_HINT_TEXT = '<b>Day Market P&L:</b> (realised + unrealised) − prior settlement snapshot, all accounts.';
-  const _P2_HINT_TEXT = '<b>Day Model P&L:</b> Model-derived (mark-to-model) F&O-only counterpart to Day Market P&L — frozen-vol (Black-Scholes/Black-76) reprice delta since this morning\'s baseline. Blind to equity P&L and to vega (volatility) moves, since the vol input is frozen at this morning\'s value.';
-  const _P3_HINT_TEXT = '<b>Lifetime P&L:</b> Cumulative since position opened. Includes realised + unrealised.';
-  const _P4_HINT_TEXT = '<b>Expiry P&L:</b> Projected F&O value at expiry — intrinsic value (option payoff at spot, or spot itself for futures) minus cost basis, plus any realised P&L on the position.';
-  const _P_GROUP_HINT_TEXT = `${_P1_HINT_TEXT}<br><br>${_P2_HINT_TEXT}<br><br>${_P3_HINT_TEXT}<br><br>${_P4_HINT_TEXT}`;
+  // P-slot hint texts. The per-slot ⓘ label triggers (`ps-label-trigger`)
+  // were removed (2026-12-15); the hint texts feed only the shared group "P" panel. They are imported from
+  // `$lib/data/pSlotLabels.js`, the SSOT shared with NavBreakdown, so
+  // NavStrip and the breakdown grid/caption/CSV cannot drift.
+  const _P1_HINT_TEXT = P1_HINT_TEXT;
+  const _P2_HINT_TEXT = P2_HINT_TEXT;
+  const _P_GROUP_HINT_TEXT = P_GROUP_HINT_TEXT;
 
   // 2026-10-17 fix — found while verifying the close-button gap fix
   // below: the breakdown overlay's own `onkeydown={(e) => e.key ===
@@ -304,48 +313,32 @@
     // Futures use their own tradingsymbol as the spot key — already in
     // symbolStore from _publishPositionsRows — so they don't need a
     // separate batchQuote here.
-    /** @type {Array<{ root: string, quoteKey: string }>} */
-    const pairs = [];
-    const seen = new Set();
+    /** @type {Set<string>} */
+    const roots = new Set();
+    /** @type {Array<{ anchor: string, fallbackExchange: string }>} */
+    const anchors = [];
     const snap = untrack(() => positions);
     for (const p of snap) {
       const sym  = String(p?.tradingsymbol || '').toUpperCase();
-      const exch = String(p?.exchange || '').toUpperCase();
-      if (!['NFO', 'MCX', 'CDS', 'BFO'].includes(exch)) continue;
-      const isOpt = sym.endsWith('CE') || sym.endsWith('PE');
-      if (!isOpt) continue;
+      // Registry F&O exchanges (exchanges.json fo_exchanges), digit-anchored
+      // option test — an equity ending in CE/PE (RELIANCE) is not an option.
+      if (!isFOExchange(p?.exchange)) continue;
+      if (!isOptionSymbol(sym)) continue;
       // Use decomposeSymbol (pure regex, no cache) as primary so spots
       // are fetched even when the instruments cache is cold. Fall back
       // to getInstrument(sym)?.u only as a secondary resolution path.
       const decomp = decomposeSymbol(sym);
       const root = decomp.root || getInstrument(sym)?.u;
       if (!root) continue;
-      const resolved = resolveUnderlying(root, findNearestFuture);
-      if (!resolved?.quoteKey || seen.has(resolved.quoteKey)) continue;
-      seen.add(resolved.quoteKey);
-      pairs.push({ root, quoteKey: resolved.quoteKey });
-      // 2026-12-01 anchor-consistency fix (operator: "whatever you show
-      // in payoff layover for underlying price, show it in position legs
-      // of derivatives too and snapshot and other places... consistent
-      // across") — when this held option row carries the backend's
-      // resolved `underlying_anchor_contract` (the REAL settlement-cycle
-      // future, e.g. GOLD's Feb future anchoring a Dec option; front-month
-      // is a real but WRONG contract for GOLD/GOLDM/SILVER/SILVERM), also
-      // subscribe to it so NavStrip's Exp P&L pill (via
-      // portfolioStore.svelte.js:computeRootSpotCache/getUnderlyingSpot)
-      // can read a live tick on the SAME contract the Payoff chart / Legs
-      // grid / Snapshot grid now price off. `__ANCHOR` suffix mirrors the
-      // derivatives page's own strategy-anchor subscription convention
-      // (avoids colliding with this root's own front-month quoteKey).
+      roots.add(root);
+      // Held option rows carry the backend's resolved
+      // `underlying_anchor_contract` (the REAL settlement-cycle future);
+      // subscribe to it so NavStrip's Exp P&L reads a live tick on the SAME
+      // contract the Payoff chart / Legs grid price off.
       const anchor = p?.underlying_anchor_contract ? String(p.underlying_anchor_contract).toUpperCase() : '';
-      if (anchor) {
-        const anchorKey = `${resolved.exchange}:${anchor}`;
-        if (!seen.has(anchorKey)) {
-          seen.add(anchorKey);
-          pairs.push({ root: `${anchor}__ANCHOR`, quoteKey: anchorKey });
-        }
-      }
+      if (anchor) anchors.push({ anchor, fallbackExchange: p?.exchange || 'MCX' });
     }
+    const pairs = buildUnderlyingSpotPairs({ roots, anchors, findNearestFuture, listExchangesForSymbol });
     if (pairs.length === 0) return;
     debugLog('navstrip:spot', 'request', { pairs });
     await loadUnderlyingSpots(pairs);
@@ -554,6 +547,9 @@
   // pure-equity book) — renders '—', never a fabricated 0 (same rule as
   // the other null-until-first-poll values on this strip).
   const _modelDayPnl = $derived(portfolioAggregates.modelDayPnl);
+  // 2026-12-16: an OPEN F&O leg with no model value is summed at its actual
+  // Day P&L — marked with a trailing `*`, never silent.
+  const _modelDayPnlGap = $derived(portfolioAggregates.modelDayPnlGap);
   // Holdings day P&L SSOT: holdingsDayPnlStore is the module-level singleton
   // that aggregates at 4 Hz via symbolTickCount throttle, mirroring the
   // positionsDayPnlStore pattern. Replaces the former inline _liveHoldingsToday
@@ -884,10 +880,13 @@
          landed this session, or a real poll landed and zero rows had a
          resolvable value (e.g. the book holds no F&O underlying). --><span class={'ps-agg-v ps-model ' + (_modelDayPnl > 0 ? 'ps-pos' : _modelDayPnl < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('Pt')}
       style="cursor:pointer" role="button" tabindex="0"
-      title="Model P&L — model-derived, F&O only"
+      title={_modelDayPnlGap
+        ? 'Model P&L — F&O only. * = at least one open leg has no model value yet; its actual Day P&L is included instead. Closed legs count at their realised P&L.'
+        : 'Model P&L — model-derived, F&O only. Closed legs count at their realised P&L.'}
+      data-model-gap={_modelDayPnlGap ? '1' : '0'}
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
-      >{fmtMoney(_modelDayPnl)}</span
+      >{fmtMoney(_modelDayPnl)}{_modelDayPnl != null && _modelDayPnlGap ? '*' : ''}</span
     ><span class="ps-agg-sep">|</span
     ><span class={'ps-agg-v ' + (_livePositionsPnl > 0 ? 'ps-pos' : _livePositionsPnl < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('P')}
       style="cursor:pointer" role="button" tabindex="0"
@@ -895,8 +894,9 @@
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
       >{fmtMoney(_livePositionsPnl)}</span
     ><span class="ps-agg-sep">|</span
-    ><span class={'ps-agg-v ps-exp ' + flash.classOf('PE')}
+    ><span class={'ps-agg-v ps-exp ' + flash.classOf('PE') + (_expPnlStale ? ' ps-exp-stale' : '')}
       style="cursor:pointer" role="button" tabindex="0"
+      title={_expPnlStale ? `Showing last-known-good — STALE@${_expPnlStaleSinceStr}` : undefined}
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
       >{fmtMoney(positionsDerivedStore.expiryTotal)}</span
@@ -992,7 +992,7 @@
     top: 49px;
     left: 0;
     right: 0;
-    z-index: 49;
+    z-index: var(--z-strip);
     /* Operator (mobile): "very thin gap between navstrip top and the
        navbar's border, showing page text through the slit when
        scrolling." Root cause: navbar (position:fixed, z-index 50) and
@@ -1024,7 +1024,7 @@
        (rgba(251,191,36,0.30), also used elsewhere in app.css); scoped
        override here only, so other consumers of that token are
        unaffected. */
-    border-bottom: 1px solid rgba(251, 191, 36, 0.18);
+    border-bottom: 1px solid var(--algo-amber-bg-hover);
     color: var(--algo-slate);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
@@ -1073,8 +1073,9 @@
        value unconditionally. 2026-12-06: operator asked to reduce the
        space before M and H slightly — tightened from 1rem to 0.75rem,
        still shared identically by desktop and mobile per the correction
-       above. 2026-12-07: tightened again, to 0.5rem. */
-    gap: 0.5rem;
+       above. 2026-12-07: tightened again, to 0.5rem. 2026-12-11:
+       tightened again, to 0.25rem. */
+    gap: 0.25rem;
     height: 100%;
     box-sizing: border-box;
     padding: 0 0.75rem 0 0.5rem;
@@ -1091,9 +1092,9 @@
      with the per-cell directional flash. Operator: "I don't see any
      animation refreshing nav strip". */
   @keyframes ps-heartbeat-pulse {
-    0%   { border-bottom-color: rgba(251, 191, 36, 0.20); }
-    30%  { border-bottom-color: rgba(251, 191, 36, 0.55); }
-    100% { border-bottom-color: rgba(251, 191, 36, 0.20); }
+    0%   { border-bottom-color: var(--algo-amber-20); }
+    30%  { border-bottom-color: var(--algo-amber-border); }
+    100% { border-bottom-color: var(--algo-amber-20); }
   }
   .ps-strip.ps-heartbeat {
     animation: ps-heartbeat-pulse 300ms ease-out forwards;
@@ -1130,7 +1131,7 @@
      "data refreshed, no live ticks." Same 300ms gate as the heartbeat. */
   .ps-strip.ps-poll-pulse {
     border-bottom-color: rgba(126, 151, 184, 0.60);
-    background: linear-gradient(180deg, #0a1020 0%, #141c2e 100%);
+    background: linear-gradient(180deg, var(--algo-bg-elev1) 0%, #141c2e 100%);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1138,7 +1139,7 @@
     .ps-strip.ps-poll-pulse { transition: none; }
   }
   .ps-strip:hover {
-    background: linear-gradient(180deg, #0a1020 0%, #1a2746 100%);
+    background: linear-gradient(180deg, var(--algo-bg-elev1) 0%, #1a2746 100%);
   }
 
   .ps-agg {
@@ -1182,12 +1183,23 @@
   /* Negative cash (margin debt) flips to red via .ps-neg. Reused by the M
      pill's 3rd value (available cash) and the H pill's value slot — both
      are non-directional magnitudes, same bright-sky hue. */
-  .ps-cash     { color: #7dd3fc; }
+  .ps-cash     { color: var(--c-sky); }
   /* Margin capacity — violet, clearly distinct from cash sky-blue. */
   .ps-margin     { color: var(--algo-violet); }           /* slot 1: available (bright violet) */
   .ps-margin-dim { color: var(--algo-violet-text); }      /* slot 2: total capacity (pastel violet) */
   /* Expiry profit — amber action palette; signals a time-bound outcome. */
   .ps-exp  { color: var(--c-action); }
+  /* Exp P&L per-pill staleness (real-money fix, 2026-12-14) — reuses the
+     IDENTICAL colour the whole-strip `.ps-stale` border already uses
+     (rgba(251, 146, 60, ...), see that rule's own comment above for why
+     this exact orange was picked over the amber heartbeat hue), applied
+     as a dashed underline scoped to just this one pill instead of a
+     strip-wide tint — a gap in THIS total doesn't mean every other pill
+     is also degraded, so the whole-strip treatment would overstate it. */
+  .ps-exp-stale {
+    border-bottom: 1px dashed rgba(251, 146, 60, 0.75);
+    padding-bottom: 1px;
+  }
   /* Model P&L (P pill slot 2, renamed from "Adjusted Market
      Change" 2026-12-02; relabeled from "Theoretical Day P&L" 2026-12-03,
      then from "Day Model P&L" later in 2026-12) —
@@ -1331,7 +1343,7 @@
        rendered its fallback (a near-invisible white hairline), never the
        amber halo the comment above claimed. */
     background: var(--card-bg-gradient);
-    border: 1px solid rgba(251, 191, 36, 0.55);
+    border: 1px solid var(--algo-amber-border);
     border-radius: 6px;
     box-shadow: 0 8px 32px rgba(0,0,0,0.5);
     /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind

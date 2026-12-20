@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import threading
 import time
 from typing import Iterable
@@ -73,6 +74,7 @@ from typing import Iterable
 # the subscription silently. Chunking guarantees every token lands.
 KITE_TICKER_CHUNK_SIZE = 3000
 
+from backend.brokers.conn_event_shim import _emit_conn_event
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -184,23 +186,6 @@ class BroadcastBus:
                 pass  # slow consumer — drop this tick, continue the batch
 
 
-def _emit_conn_event(
-    account: str,
-    broker_id: str,
-    event_type: str,
-    detail: dict | None = None,
-) -> None:
-    """Lazy-import shim so kite_ticker.py can emit connection events without
-    a hard import on conn_events (which owns the DB session factory and
-    must only be imported inside the conn_service process)."""
-    try:
-        # lazy import to avoid circular dependency — conn_events → event_queue → database
-        from backend.brokers.service.conn_events import _emit_conn_event as _fire
-        _fire(account, broker_id, event_type, detail)
-    except Exception:
-        pass
-
-
 def _build_stale_list(
     subscribed_copy: set,
     age_snapshot: dict,
@@ -246,6 +231,13 @@ def _build_stale_list(
         default=0.0,
     )
     return stale, stale_top, max_age
+
+
+# Directory for cross-process state files (circuit breaker, login cool-offs, locks).
+# Production leaves it at /tmp; the test suite points it at a per-session temp dir
+# so test runs never read or pollute the real files.
+_STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR", "/tmp")
+_FAILOVER_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_kite_failover_cooloff.json")
 
 
 class TickerManager:
@@ -429,6 +421,15 @@ class TickerManager:
                 self._token_to_sym[tok] = sym
                 self._sym_to_token[sym.upper()] = tok
         self.subscribe(tok for tok, _ in pairs)
+
+    async def subscribe_with_sym_async(
+        self, token_sym_pairs: Iterable[tuple[int, str]],
+    ) -> None:
+        """Async twin of `subscribe_with_sym` (same contract as
+        `MmapTickReader.subscribe_with_sym_async`). The in-process manager
+        has no UDS hop, so this is the plain call; coroutines use it so one
+        name works for both ticker flavours."""
+        self.subscribe_with_sym(token_sym_pairs)
 
     def has_sym(self, sym: str) -> bool:
         """Return True if `sym` (case-insensitive) is already subscribed.
@@ -1076,9 +1077,57 @@ class TickerManager:
         skip it for `cool_seconds` so we don't bounce between two
         simultaneously-broken Kite accounts."""
         import time
+        self._load_failover_cooloff_once()
         with self._lock:
             ts = self._failover_cooloff.get(account, 0.0)
             return ts > 0 and (time.time() - ts) < cool_seconds
+
+    # ── Failover cool-off persistence ────────────────────────────────────
+    # A failover that ends in a process restart (reactor death) would
+    # otherwise forget which account just failed and re-pick it. Same
+    # /tmp JSON pattern as the Kite/Dhan login cooloff files.
+
+    @staticmethod
+    def _failover_cooloff_path() -> str | None:
+        import os
+        override = os.environ.get("RAMBOQ_FAILOVER_COOLOFF_PATH")
+        if override:
+            return override
+        if os.environ.get("PYTEST_RUNNING"):
+            return None  # never touch the shared /tmp file under pytest
+        return _FAILOVER_COOLOFF_PATH
+
+    def _persist_failover_cooloff(self) -> None:
+        path = self._failover_cooloff_path()
+        if not path:
+            return
+        import json
+        try:
+            with self._lock:
+                data = dict(self._failover_cooloff)
+            with open(path, "w") as fh:
+                json.dump(data, fh)
+        except Exception as exc:
+            logger.warning("KiteTicker: failed to persist failover cooloff: %s", exc)
+
+    def _load_failover_cooloff_once(self) -> None:
+        if getattr(self, "_cooloff_loaded", False):
+            return
+        self._cooloff_loaded = True
+        path = self._failover_cooloff_path()
+        if not path:
+            return
+        import json, os
+        try:
+            if not os.path.exists(path):
+                return
+            with open(path) as fh:
+                data = json.load(fh)
+            with self._lock:
+                for acct, ts in (data or {}).items():
+                    self._failover_cooloff.setdefault(str(acct), float(ts))
+        except Exception as exc:
+            logger.warning("KiteTicker: failed to read failover cooloff: %s", exc)
 
     def recycle(self) -> bool:
         """Hard-reset the ticker on the CURRENT account.
@@ -1089,6 +1138,10 @@ class TickerManager:
         in that the credentials don't change — this is for refreshing
         stale in-memory ticker state (operator's HARD refresh mode),
         not for handling a failover.
+
+        Teardown uses `disconnect_keep_reactor()` (NOT `stop()`): `stop()`
+        halts Twisted's process-wide reactor and marks `_reactor_dead`, which
+        would make the `start()` below a silent no-op.
 
         Brief LTP gap (~2-3s reconnect + on_connect flush) but the
         frontend SSE clients auto-reconnect and grids serve cached
@@ -1157,7 +1210,10 @@ class TickerManager:
             self._token_to_sym.clear()
             self._sym_to_token.clear()
             self._virtual_root_aliases.clear()
-        self.stop()
+        # disconnect_keep_reactor(), NOT stop(): stop() kills Twisted's
+        # process-wide reactor and marks _reactor_dead, so the start()
+        # below would silently no-op (the restart() invariant).
+        self.disconnect_keep_reactor()
         self._subscribed = set()
         self._pending    = set(prev_subs)
         self.start(api_key, access_token, account=prev_account)
@@ -1183,6 +1239,7 @@ class TickerManager:
         if prev_account:
             with self._lock:
                 self._failover_cooloff[prev_account] = time.time()
+            self._persist_failover_cooloff()
         logger.warning(
             f"KiteTicker: failover {prev_account or '?'} → {account} "
             f"(re-subscribing {len(prev_subs)} token(s))"
@@ -1194,8 +1251,11 @@ class TickerManager:
         # incoming account.
         self.record_swap(prev_account, account)
         self.reset_unhealthy()
-        # Clean shutdown of the old socket (idempotent if already closed).
-        self.stop()
+        # Clean disconnect of the old socket WITHOUT stopping the Twisted
+        # reactor. stop() would mark _reactor_dead so the start() below
+        # no-ops and the watchdog exits for a process restart, which then
+        # re-picks the same (failed) primary account.
+        self.disconnect_keep_reactor()
         # Re-init state (stop() resets _started; reuse __init__-style defaults).
         self._subscribed = set()
         self._pending = set(prev_subs)

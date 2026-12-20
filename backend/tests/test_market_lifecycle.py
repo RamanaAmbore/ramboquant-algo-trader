@@ -18,6 +18,7 @@ Five quality dimensions per CLAUDE.md test_dimensions feedback:
 
 from __future__ import annotations
 
+from backend.tests.bg_source import BG_SOURCE
 import ast
 import inspect
 import re
@@ -145,7 +146,7 @@ def test_handler_callable_signature_matches_dispatcher():
 def test_audit_row_persistence_is_async_task():
     """Audit row write is fire-and-forget via asyncio.create_task."""
     src = _src()
-    assert "asyncio.create_task(_persist_audit_rows(" in src, (
+    assert "spawn_retained(_persist_audit_rows(" in src, (
         "Audit persistence is not fire-and-forget"
     )
 
@@ -536,7 +537,7 @@ async def test_no_callbacks_no_exception(
 async def test_background_task_wires_lifecycle():
     """_task_market_lifecycle is registered in on_startup."""
     src = (
-        Path(__file__).parent.parent / "api" / "background.py"
+        BG_SOURCE
     ).read_text(encoding="utf-8")
     assert "_task_market_lifecycle" in src
     assert 'name="bg-market-lifecycle"' in src
@@ -546,7 +547,7 @@ async def test_background_task_wires_lifecycle():
 async def test_background_task_calls_poll_loop():
     """_task_market_lifecycle awaits market_lifecycle.poll()."""
     src = (
-        Path(__file__).parent.parent / "api" / "background.py"
+        BG_SOURCE
     ).read_text(encoding="utf-8")
     m = re.search(
         r"async def _task_market_lifecycle\(\).*?(?=\nasync def |\Z)",
@@ -1062,25 +1063,13 @@ async def test_poll_prewarm_key_matches_exchange_is_open_lookup_for_every_segmen
 
 
 @pytest.mark.asyncio
-async def test_funds_offhours_task_registered():
-    """_task_funds_offhours is in on_startup."""
+async def test_funds_offhours_task_removed():
+    """_task_funds_offhours was a pure no-op since 2026-10-28; removed 2026-12-17."""
     src = (
-        Path(__file__).parent.parent / "api" / "background.py"
+        BG_SOURCE
     ).read_text(encoding="utf-8")
-    assert "_task_funds_offhours" in src
-    assert 'name="bg-funds-offhours"' in src
-    m = re.search(
-        r"async def _task_funds_offhours\(\).*?(?=\nasync def |\Z)",
-        src, re.DOTALL,
-    )
-    assert m
-    body = m.group(0)
-    # 2026-10-28 reversal: the task is a no-op during closed hours — it must
-    # not perform the old off-hours broker fetch or any segment check.
-    assert "_fetch_margins_direct" not in body
-    assert "is_any_segment_open" not in body
-    # 30 min cadence (task still registered and still ticking)
-    assert "30 * 60" in body or "1800" in body
+    assert "_task_funds_offhours" not in src
+    assert "bg-funds-offhours" not in src
 
 
 # ---------------------------------------------------------------------------
@@ -1090,7 +1079,7 @@ async def test_funds_offhours_task_registered():
 # Live incident: this module's own close/close_settled detection read the
 # static YAML `hours_end` literal (23:30) directly, bypassing
 # `resolve_dst_aware_sessions()` — the one SSOT every other YAML-session
-# reader already routes through (see CLAUDE.md's "MCX DST-aware non-agri
+# reader already routes through (see docs/reference/market-hours-calendar.md's "MCX DST-aware non-agri
 # close time" entry). On the first winter night after the DST-close-time fix
 # shipped, this fired the mcx:close -> close_settled transition 24 minutes
 # before the real 23:55 IST close, while the market was still genuinely

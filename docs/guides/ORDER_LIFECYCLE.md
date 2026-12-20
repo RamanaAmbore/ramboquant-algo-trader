@@ -45,6 +45,12 @@ In sequence — first failure returns immediately:
 11. **Preflight (LIVE only)** (`orders_place.py:1280`) — calls `actions.run_preflight()`;
     checks MARGIN_SHORTFALL, SEGMENT_INACTIVE, QTY_FREEZE, ACCOUNT_UNKNOWN. On block:
     persists AlgoOrder(status=REJECTED) + `preflight_block` event, returns 422.
+    **A margin estimate never blocks placement by default** (2026-12-16): a would-be
+    MARGIN_SHORTFALL is recorded as `diagnostics.margin_advisory` and shown as an info notice on the
+    ticket; the broker's own `place_order` verdict decides. Only
+    `preflight.margin_blocks_placement=true` restores the hard MARGIN_SHORTFALL gate
+    ([`actions_preflight.py`](../../backend/api/algo/actions_preflight.py)). The other three checks
+    still block.
 
 ---
 
@@ -147,6 +153,14 @@ real order (submits with `mode='paper'` or `mode='live'`).
 
 `placed · chase_modify · fill · unfill · reject · cancel · postback · margin_check ·
 preflight_ok · preflight_block · error`
+
+### Partial close quantities
+
+A partially closed order keeps its original size. The status payload carries the ordered
+contracts total and the filled contracts together, so a surface can show filled of total (for
+example 10 of 20). The total is never shrunk to the residual. A row with no fill yet carries
+`filled_quantity` as null, not zero. Test:
+`backend/tests/test_algo_order_info_broker_fields.py::test_partial_close_payload_keeps_total_and_filled_in_contracts`.
 
 ---
 

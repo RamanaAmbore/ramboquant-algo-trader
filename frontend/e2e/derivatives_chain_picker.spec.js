@@ -27,62 +27,44 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
 test.setTimeout(90000);
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+// Deterministic: positions/instruments/strategy are mocked (the former
+// version hit the live dev API for login + positions and was empty/flaky
+// whenever the operator held nothing or the market was closed).
+const ROWS = [
+  optionRow({ symbol: 'NIFTY26DEC25000CE', qty: -1, avgCost: 150, ltp: 120 }),
+  optionRow({ symbol: 'BHEL26DEC300CE', qty: -1, avgCost: 10, ltp: 8, extra: { exchange: 'NFO' } }),
+];
+const ITEMS = [
+  { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+  { s: 'BHEL26DEC300CE', e: 'NFO', t: 'CE', ls: 2000, ts: 0.05, u: 'BHEL', x: '2026-12-31', k: 300 },
+];
 
-let _token = null;
-
-async function loginAsAdmin(page) {
-  if (!_token) {
-    for (const u of [USER, 'ambore', 'rambo']) {
-      const r = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: u, password: PASS },
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (r.ok()) {
-        _token = (await r.json()).access_token;
-        break;
-      }
-    }
-    if (!_token) throw new Error(`loginAsAdmin: no valid credentials for ${BASE}`);
-  }
-  await page.context().addInitScript((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-  }, _token);
+async function setup(page, onPositions) {
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page, { rows: ROWS, items: ITEMS, onPositions });
 }
 
-/**
- * Navigate to /admin/derivatives and wait for the page to settle.
- * Returns the page after positions have loaded.
- */
-async function gotoDerivatives(page) {
-  await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
-  // Wait for the candidates panel to appear (indicates positions loaded).
-  await page.waitForTimeout(4000);
+async function gotoDerivatives(page, root = '') {
+  await page.goto(`/admin/derivatives${root ? `?u=${root}` : ''}`, { waitUntil: 'domcontentloaded' });
+  await page.locator('.cand-row').first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
 }
 
-/**
- * Fetch the list of positions from the API and derive F&O roots.
- * Returns an array of unique uppercase roots like ['BHEL', 'CRUDEOIL', 'NIFTY'].
- */
-async function fetchFnoRoots(request) {
-  const r = await request.get(`${BASE}/api/positions/`, {
-    headers: _token ? { Authorization: `Bearer ${_token}` } : {},
-  });
-  if (!r.ok()) return [];
-  const data = await r.json();
-  const roots = new Set();
-  for (const p of (data.rows || [])) {
-    const sym = String(p.tradingsymbol || p.symbol || '').toUpperCase();
-    if (!sym) continue;
-    const root = sym.replace(/\d.*$/, '');
-    if (root && root !== sym) roots.add(root); // only derivatives (have digit suffix)
-  }
-  return [...roots];
+/** The Chain tab no longer carries its own underlying <Select>; the root it
+ *  browses is shown in the SymbolPanel's Symbol field. */
+async function chainRootText(page) {
+  const inp = page.locator('input[placeholder^="Symbol"]').first();
+  await inp.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+  return (await inp.inputValue().catch(() => '')) || '';
+}
+
+function fnoRoots() {
+  return ['NIFTY', 'BHEL'];
 }
 
 // ── Dimension 2: stale-code grep ────────────────────────────────────────────
@@ -120,13 +102,8 @@ test('Stale-code: seedUnderlying checked before sessionStorage in auto-default e
 
 // ── Dimension 4: performance — cold-load XHR budget ─────────────────────────
 test('Performance: /admin/derivatives cold load fires ≤3 /api/positions requests', async ({ page }) => {
-  await loginAsAdmin(page);
-
   const posRequests = [];
-  await page.route(`${BASE}/api/positions/**`, (route) => {
-    posRequests.push(route.request().url());
-    route.continue();
-  });
+  await setup(page, (u) => posRequests.push(u));
 
   await gotoDerivatives(page);
 
@@ -140,8 +117,8 @@ test('Performance: /admin/derivatives cold load fires ≤3 /api/positions reques
 test.describe('Desktop (1400×900)', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test('Chain picker shows the clicked position root, not a stale sessionStorage root', async ({ page, request }) => {
-    await loginAsAdmin(page);
+  test('Chain picker shows the clicked position root, not a stale sessionStorage root', async ({ page }) => {
+    await setup(page);
 
     // Poison sessionStorage with CRUDEOIL so we reproduce the original bug.
     // The fix must override this with the clicked symbol's root.
@@ -149,13 +126,11 @@ test.describe('Desktop (1400×900)', () => {
       sessionStorage.setItem('chain.lastRoot', 'CRUDEOIL');
     });
 
-    await gotoDerivatives(page);
-
-    const roots = await fetchFnoRoots(request);
+    const roots = fnoRoots();
 
     // Pick a root that is NOT CRUDEOIL — so the test is meaningful.
-    // If the operator has no positions, skip (can't test without data).
     const targetRoot = roots.find(r => r !== 'CRUDEOIL') || roots[0];
+    await gotoDerivatives(page, targetRoot);
     if (!targetRoot) {
       console.warn('No F&O positions found — skipping chain picker test');
       return;
@@ -177,7 +152,7 @@ test.describe('Desktop (1400×900)', () => {
     await page.waitForTimeout(800);
 
     // Switch to the Chain tab in SymbolPanel.
-    const chainTab = page.locator('[data-tab="chain"], button:has-text("Chain"), .oes-tab:has-text("Chain")').first();
+    const chainTab = page.locator('.oes-tabs [role="tab"]:has-text("Chain")').first();
     const chainTabVisible = await chainTab.isVisible({ timeout: 5000 }).catch(() => false);
     if (!chainTabVisible) {
       // Some rows (cash equity with no F&O) won't have a Chain tab — skip gracefully.
@@ -191,10 +166,7 @@ test.describe('Desktop (1400×900)', () => {
     // the clicked root, NOT the poisoned 'CRUDEOIL'.
     // OptionChainTab renders the underlying as text in the underlying Select trigger.
     // The trigger contains the selected underlying name.
-    const chainUnderlyingTrigger = page.locator(
-      '.oct-root .rbq-select-trigger, .oes-body .rbq-select-trigger',
-    ).first();
-    const chainUnderlyingText = await chainUnderlyingTrigger.textContent({ timeout: 5000 }).catch(() => '');
+    const chainUnderlyingText = await chainRootText(page);
 
     expect(
       chainUnderlyingText.trim().toUpperCase(),
@@ -210,12 +182,10 @@ test.describe('Desktop (1400×900)', () => {
     }
   });
 
-  test('Chain picker switches correctly: CRUDEOIL position then BHEL (or equity) position', async ({ page, request }) => {
-    await loginAsAdmin(page);
+  test('Chain picker switches correctly: CRUDEOIL position then BHEL (or equity) position', async ({ page }) => {
+    await setup(page);
 
-    await gotoDerivatives(page);
-
-    const roots = await fetchFnoRoots(request);
+    const roots = fnoRoots();
     if (roots.length < 1) {
       console.warn('No F&O positions — skipping switch test');
       return;
@@ -223,6 +193,7 @@ test.describe('Desktop (1400×900)', () => {
 
     // Helper: open chain for a given root and return the displayed underlying text.
     async function openChainForRoot(root) {
+      await gotoDerivatives(page, root);
       const candRow = page.locator('.cand-row').filter({
         has: page.locator('.cand-sym, .sym-main').filter({ hasText: new RegExp(`^${root}`, 'i') }),
       }).first();
@@ -231,13 +202,12 @@ test.describe('Desktop (1400×900)', () => {
       await candRow.click();
       await page.waitForTimeout(600);
 
-      const chainTab = page.locator('[data-tab="chain"], button:has-text("Chain"), .oes-tab:has-text("Chain")').first();
+      const chainTab = page.locator('.oes-tabs [role="tab"]:has-text("Chain")').first();
       if (!await chainTab.isVisible({ timeout: 3000 }).catch(() => false)) return null;
       await chainTab.click();
       await page.waitForTimeout(1000);
 
-      const trigger = page.locator('.oct-root .rbq-select-trigger, .oes-body .rbq-select-trigger').first();
-      const txt = await trigger.textContent({ timeout: 4000 }).catch(() => '');
+      const txt = await chainRootText(page);
 
       // Close the modal before the next click.
       const closeBtn = page.locator('.oes-close, [aria-label="Close"], button.modal-close').first();
@@ -273,18 +243,17 @@ test.describe('Desktop (1400×900)', () => {
 test.describe('Mobile (390×844)', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('Chain picker underlying label is visible and correct on mobile', async ({ page, request }) => {
-    await loginAsAdmin(page);
+  test('Chain picker underlying label is visible and correct on mobile', async ({ page }) => {
+    await setup(page);
 
     // Poison sessionStorage to reproduce the original bug.
     await page.context().addInitScript(() => {
       sessionStorage.setItem('chain.lastRoot', 'CRUDEOIL');
     });
 
-    await gotoDerivatives(page);
-
-    const roots = await fetchFnoRoots(request);
+    const roots = fnoRoots();
     const targetRoot = roots.find(r => r !== 'CRUDEOIL') || roots[0];
+    await gotoDerivatives(page, targetRoot);
     if (!targetRoot) {
       console.warn('No F&O positions found — skipping mobile chain test');
       return;
@@ -302,7 +271,7 @@ test.describe('Mobile (390×844)', () => {
     await candRow.click();
     await page.waitForTimeout(800);
 
-    const chainTab = page.locator('[data-tab="chain"], button:has-text("Chain"), .oes-tab:has-text("Chain")').first();
+    const chainTab = page.locator('.oes-tabs [role="tab"]:has-text("Chain")').first();
     if (!await chainTab.isVisible({ timeout: 5000 }).catch(() => false)) {
       console.warn(`Chain tab not visible for ${targetRoot} on mobile — skipping`);
       return;
@@ -311,10 +280,10 @@ test.describe('Mobile (390×844)', () => {
     await page.waitForTimeout(1200);
 
     // The underlying trigger should be visible on mobile.
-    const trigger = page.locator('.oct-root .rbq-select-trigger, .oes-body .rbq-select-trigger').first();
+    const trigger = page.locator('input[placeholder^="Symbol"]').first();
     await expect(trigger).toBeVisible({ timeout: 5000 });
 
-    const txt = await trigger.textContent({ timeout: 4000 }).catch(() => '');
+    const txt = await chainRootText(page);
     expect(
       txt.trim().toUpperCase(),
       `Mobile: chain picker shows "${txt.trim()}" but expected "${targetRoot}"`,

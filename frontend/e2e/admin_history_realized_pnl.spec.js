@@ -100,7 +100,7 @@ test.describe('/admin/history — Realized P&L tab', () => {
     const pill = page.locator('.hist-summary .hist-pill').filter({ hasText: 'Total realized' });
     await expect(pill).toBeVisible();
     const pillText = await pill.textContent();
-    expect(pillText).toMatch(/₹35[.,]73|₹35730|₹0\.36|L/); // formatted via the page's own _fmtInr (L-suffix for ≥1e5)
+    expect(pillText).toMatch(/₹36K/); // 35,730.25 via the shared currency-aware moneyCompact (K/L/C)
   });
 
   // ── 2. Filters build the correct query params ───────────────────────────

@@ -39,6 +39,7 @@ import msgspec
 import pandas as pd
 
 from backend.brokers.client.transport import get_client
+from backend.brokers.client.sync import frames_from_payload
 from backend.brokers.service.schemas import InternalPerAccountResp
 
 logger = logging.getLogger(__name__)
@@ -73,14 +74,7 @@ async def _fetch_per_account(path: str) -> list[pd.DataFrame]:
         sentinel.attrs["fetch_failed"] = True
         return [sentinel]
 
-    out: list[pd.DataFrame] = []
-    for entry in payload.accounts or []:
-        rows = entry.rows or []
-        df = pd.DataFrame(rows)
-        if not entry.ok:
-            df.attrs["fetch_failed"] = True
-        out.append(df)
-    return out
+    return frames_from_payload(path, payload, "conn_client")
 
 
 async def fetch_holdings() -> list[pd.DataFrame]:

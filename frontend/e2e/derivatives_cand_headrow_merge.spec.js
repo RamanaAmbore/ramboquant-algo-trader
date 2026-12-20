@@ -70,11 +70,12 @@ test.describe('Fix 1 — .cand-headrow declared exactly once, conflicting font-s
     expect(openings.length, '.cand-headrow { opening count').toBe(1);
   });
 
-  test('consolidated rule keeps the live-rendered winner (var(--fs-md)) and drops the loser (var(--fs-sm))', () => {
+  test('consolidated rule uses the shared --grid-header-font-size token and never the old --fs-sm loser', () => {
     const m = page_src.match(/\n\s*\.cand-headrow\s*\{([\s\S]*?)\n\s*\}/);
     expect(m, '.cand-headrow rule body').toBeTruthy();
     const body = m[1];
-    expect(body).toContain('font-size: var(--fs-md)');
+    // Now sourced from the shared --grid-header-font-size token (0.65rem == old --fs-md).
+    expect(body).toContain('font-size: var(--grid-header-font-size)');
     expect(body).not.toContain('var(--fs-sm)');
   });
 
@@ -87,10 +88,10 @@ test.describe('Fix 1 — .cand-headrow declared exactly once, conflicting font-s
     expect(body).toMatch(/font-family:\s*monospace/);
     expect(body).toMatch(/font-variant-numeric:\s*tabular-nums/);
     // From the original typography/sticky block
-    expect(body).toMatch(/font-weight:\s*800/);
+    expect(body).toMatch(/font-weight:\s*var\(--grid-header-font-weight\)/);
     expect(body).toMatch(/text-transform:\s*uppercase/);
     expect(body).toMatch(/position:\s*sticky/);
-    expect(body).toMatch(/#1d2a44/);
+    expect(body).toMatch(/#1d2a44|var\(--card-stop-mid\)/); // same value (token adoption 2026-12-17)
   });
 
   test('padding shorthand/override merge trap avoided — shorthand precedes the bottom-only override, not the other way round', () => {
@@ -100,7 +101,7 @@ test.describe('Fix 1 — .cand-headrow declared exactly once, conflicting font-s
     // then `padding-bottom: 0.15rem;` (block 2). Merged into a single
     // three-value shorthand so bottom padding isn't silently lost by
     // appearing before a later shorthand that would re-set it.
-    expect(body).toMatch(/padding:\s*0\.1rem\s+0\.2rem\s+0\.15rem/);
+    expect(body).toMatch(/padding:\s*0\.1rem\s+0\s+0\.15rem/);
     expect(body).not.toMatch(/padding-bottom:/);
   });
 
@@ -114,7 +115,7 @@ test.describe('Fix 1 — .cand-headrow declared exactly once, conflicting font-s
     expect(blocks.length).toBeGreaterThan(0);
     const css = blocks.join('\n');
     const html = `<!doctype html><html><head><style>
-      :root { --fs-sm: 0.6rem; --fs-md: 0.65rem; }
+      :root { --fs-sm: 0.6rem; --fs-md: 0.65rem; --grid-header-font-size: 0.65rem; }
       ${css}
     </style></head><body><div class="cand-headrow">hi</div></body></html>`;
 
@@ -134,7 +135,7 @@ test.describe('Fix 1 — .cand-headrow declared exactly once, conflicting font-s
 
 test.describe('Fix 2 — underlying chip no longer borrows the account colour palette', () => {
   test('`.byund-und` markup no longer calls acctColor()', () => {
-    const m = page_src.match(/<span class="byund-und"[^>]*>\{g\.underlying\}<\/span>/);
+    const m = page_src.match(/<span class="byund-und[^"]*"[^>]*>\{g\.underlying\}<\/span>/);
     expect(m, 'byund-und underlying chip markup').toBeTruthy();
     expect(m[0]).not.toContain('acctColor');
     expect(m[0]).not.toContain('style=');
@@ -148,7 +149,7 @@ test.describe('Fix 2 — underlying chip no longer borrows the account colour pa
     const m = page_src.match(/\.byund-und\s*\{([\s\S]*?)\n\s*\}/);
     expect(m, '.byund-und rule body').toBeTruthy();
     const body = m[1];
-    expect(body).toContain('background: rgba(126,151,184,0.10)');
+    expect(body).toMatch(/rgba\(126, 151, 184, 0\.10\)|var\(--slate-10\)/); // --slate-10 is that exact value
   });
 
   test('CandidateLegRow.svelte keeps its own legitimate per-ACCOUNT acctColor usage untouched', () => {

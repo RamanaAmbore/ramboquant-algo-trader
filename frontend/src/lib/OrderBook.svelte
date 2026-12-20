@@ -876,16 +876,16 @@
     white-space: nowrap;
     background:
       linear-gradient(180deg,
-        rgba(255, 255, 255, 0.04) 0%,
+        var(--white-04) 0%,
         rgba(255, 255, 255, 0.00) 30%,
         rgba(0, 0, 0, 0.08) 100%),
       linear-gradient(180deg, #2c3a5a 0%, #1a2740 100%);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    border: 1px solid var(--white-10);
     border-radius: 5px;
     box-shadow:
-      0 1px 0 rgba(255, 255, 255, 0.06) inset,
+      0 1px 0 var(--white-06) inset,
       0 2px 4px rgba(0, 0, 0, 0.25);
-    color: var(--algo-slate, #94a3b8);
+    color: var(--algo-slate, var(--algo-dim));
     font-family: var(--font-numeric);
     cursor: pointer;
     transition: border-color 0.12s, transform 0.12s, box-shadow 0.12s;
@@ -896,8 +896,8 @@
   }
   .ob-sc.is-active {
     box-shadow:
-      0 0 0 2px rgba(251, 191, 36, 0.55) inset,
-      0 1px 0 rgba(255, 255, 255, 0.06) inset,
+      0 0 0 2px var(--algo-amber-border) inset,
+      0 1px 0 var(--white-06) inset,
       0 2px 4px rgba(0, 0, 0, 0.25);
   }
 
@@ -905,7 +905,7 @@
   .ob-sc[data-status="running"] {
     background:
       linear-gradient(180deg,
-        rgba(251, 191, 36, 0.18) 0%,
+        var(--algo-amber-bg-hover) 0%,
         rgba(251, 191, 36, 0.06) 60%,
         rgba(0, 0, 0, 0.08) 100%),
       linear-gradient(180deg, #2c3a5a 0%, #1a2740 100%);
@@ -914,7 +914,7 @@
   .ob-sc[data-status="active"] {
     background:
       linear-gradient(180deg,
-        rgba(74, 222, 128, 0.18) 0%,
+        var(--algo-green-18) 0%,
         rgba(74, 222, 128, 0.04) 60%,
         rgba(0, 0, 0, 0.08) 100%),
       linear-gradient(180deg, #2c3a5a 0%, #1a2740 100%);
@@ -923,7 +923,7 @@
   .ob-sc[data-status="error"] {
     background:
       linear-gradient(180deg,
-        rgba(248, 113, 113, 0.18) 0%,
+        var(--algo-red-18) 0%,
         rgba(248, 113, 113, 0.04) 60%,
         rgba(0, 0, 0, 0.08) 100%),
       linear-gradient(180deg, #2c3a5a 0%, #1a2740 100%);
@@ -939,7 +939,7 @@
         rgba(125, 211, 252, 0.05) 60%,
         rgba(0, 0, 0, 0.08) 100%),
       linear-gradient(180deg, #2c3a5a 0%, #1a2740 100%);
-    border-color: rgba(125, 211, 252, 0.55);
+    border-color: var(--algo-sky-border);
   }
   /* Held/Attention chip — violet tint (audit fix, 2026-10), the one
      remaining palette color not already claimed by a sibling chip
@@ -956,7 +956,7 @@
         rgba(192, 132, 252, 0.05) 60%,
         rgba(0, 0, 0, 0.08) 100%),
       linear-gradient(180deg, #2c3a5a 0%, #1a2740 100%);
-    border-color: rgba(192, 132, 252, 0.55);
+    border-color: var(--algo-violet-border);
   }
 
   /* Count number — bigger + color-coded by status. 2026-09 font-size
@@ -970,15 +970,15 @@
     font-weight: 800;
     font-size: 1.1rem;
     line-height: 1;
-    color: var(--algo-slate, #94a3b8);
+    color: var(--algo-slate, var(--algo-dim));
     font-variant-numeric: tabular-nums;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+    text-shadow: 0 1px 2px var(--black-45);
   }
-  .ob-sc[data-status="running"]   .ob-sc-n { color: var(--c-action, #fbbf24); }
-  .ob-sc[data-status="active"]    .ob-sc-n { color: var(--c-long, #4ade80); }
-  .ob-sc[data-status="error"]     .ob-sc-n { color: var(--c-short, #f87171); }
-  .ob-sc[data-status="chase"]     .ob-sc-n { color: var(--algo-sky, #7dd3fc); }
-  .ob-sc[data-status="held"]      .ob-sc-n { color: var(--algo-violet, #c084fc); }
+  .ob-sc[data-status="running"]   .ob-sc-n { color: var(--c-action, var(--algo-amber)); }
+  .ob-sc[data-status="active"]    .ob-sc-n { color: var(--c-long, var(--algo-green)); }
+  .ob-sc[data-status="error"]     .ob-sc-n { color: var(--c-short, var(--algo-red)); }
+  .ob-sc[data-status="chase"]     .ob-sc-n { color: var(--algo-sky, var(--c-sky)); }
+  .ob-sc[data-status="held"]      .ob-sc-n { color: var(--algo-violet); }
 
   /* No overflow/text-overflow/max-width here (2026-10-23 fix, removed) —
      the row now scrolls horizontally instead of ellipsis-clipping the

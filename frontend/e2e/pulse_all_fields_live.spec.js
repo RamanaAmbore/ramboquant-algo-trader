@@ -55,9 +55,9 @@ test.describe('/pulse — all-fields populated after MCX virtual-root fix', () =
   test.setTimeout(120_000);
 
   test('/api/instruments — Kite-shape rows (t + u populated)', async ({ page }) => {
-    await loginAsAdmin(page);
-    // Use the same session token the page uses (no ambient env access).
-    const token = await page.evaluate(() => sessionStorage.getItem('ramboq_token'));
+    // loginAsAdmin returns the session token (reading sessionStorage here would
+    // throw SecurityError: the page has not navigated off about:blank yet).
+    const { token } = await loginAsAdmin(page);
     expect(token, 'session token minted after login').toBeTruthy();
 
     const resp = await page.request.get(`${BASE}/api/instruments`, {
@@ -84,8 +84,7 @@ test.describe('/pulse — all-fields populated after MCX virtual-root fix', () =
   });
 
   test('/api/quote/batch — MCX bare roots + RELIANCE all have populated OHLC', async ({ page }) => {
-    await loginAsAdmin(page);
-    const token = await page.evaluate(() => sessionStorage.getItem('ramboq_token'));
+    const { token } = await loginAsAdmin(page);
 
     const keys = [
       'NSE:RELIANCE',
@@ -135,8 +134,7 @@ test.describe('/pulse — all-fields populated after MCX virtual-root fix', () =
   });
 
   test('/api/quotes/sparkline — bare MCX/CDS roots return non-empty series', async ({ page }) => {
-    await loginAsAdmin(page);
-    const token = await page.evaluate(() => sessionStorage.getItem('ramboq_token'));
+    const { token } = await loginAsAdmin(page);
 
     const symbols = [
       { tradingsymbol: 'RELIANCE', exchange: 'NSE' },
@@ -245,6 +243,26 @@ test.describe('/pulse — all-fields populated after MCX virtual-root fix', () =
     // "—" indefinitely.
     await loginAsAdmin(page);
     await page.setViewportSize({ width: 1920, height: 1080 });
+    // Deterministic: the live dev movers/quote universe varies run to run
+    // (some movers legitimately have no OHLC), so mock both endpoints and
+    // assert the pipeline copies batchQuote Open onto mover-only symbols.
+    const MOV = [
+      { tradingsymbol: 'HCLTECH',   exchange: 'NSE', last_price: 1500, previous_close: 1480, change_pct: 1.35 },
+      { tradingsymbol: 'LODHA',     exchange: 'NSE', last_price: 1200, previous_close: 1180, change_pct: 1.69 },
+      { tradingsymbol: 'ZYDUSLIFE', exchange: 'NSE', last_price: 900,  previous_close: 920,  change_pct: -2.17 },
+    ];
+    await page.route('**/api/watchlist/movers*', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ movers: MOV, captured_at: null }),
+    }));
+    await page.route('**/api/quote/batch', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ items: MOV.map((m) => ({
+        tradingsymbol: m.tradingsymbol, exchange: m.exchange, ltp: m.last_price,
+        close: m.previous_close, open: m.previous_close + 5, high: m.last_price,
+        low: m.previous_close, change_pct: m.change_pct, volume: 100000, oi: 0,
+      })) }),
+    }));
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.ag-root').first(), 'ag-Grid mounted').toBeVisible({ timeout: 30_000 });
     // Wait for both movers + batchQuote passes to complete.  Movers
@@ -263,7 +281,7 @@ test.describe('/pulse — all-fields populated after MCX virtual-root fix', () =
     // sample the first N mover rows; on a live grid there are usually
     // 20-40.  Soft-fail if there are zero mover rows on-page (some
     // operator watchlists disable the movers grid).
-    const dump = await page.evaluate(() => {
+    const readMovers = () => page.evaluate(() => {
       /** @type {Array<{sym: string, ltp: string, open: string, volume: string, oi: string}>} */
       const rows = [];
       for (const r of document.querySelectorAll('.ag-center-cols-container .ag-row')) {
@@ -285,6 +303,18 @@ test.describe('/pulse — all-fields populated after MCX virtual-root fix', () =
       }
       return rows;
     });
+
+    // The first batchQuote can race ahead of the movers fetch (mover symbols
+    // not yet in its key universe); a later pass fills Open. Poll for it.
+    let dump = await readMovers();
+    const _deadline = Date.now() + 45_000;
+    while (Date.now() < _deadline) {
+      const landedNow = dump.filter((r) => /[0-9]/.test(r.close));
+      const withOpenNow = landedNow.filter((r) => /[0-9]/.test(r.open));
+      if (landedNow.length > 0 && withOpenNow.length >= Math.ceil(landedNow.length * 0.6)) break;
+      await page.waitForTimeout(1000);
+      dump = await readMovers();
+    }
 
     if (dump.length === 0) {
       console.warn('pulse_all_fields_live: no mover rows on /pulse — soft-skip');

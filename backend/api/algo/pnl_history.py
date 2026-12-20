@@ -1352,24 +1352,45 @@ async def _pam_charges_and_net(
 
 _DHAN_NO_EXPIRY_SENTINEL = "1970-01-01"
 
-# Deliberately duplicated, not imported, from `scripts/dhan_pnl_sync.py`'s
-# own `_SEGMENT_FOR_DHAN_EXCHANGE` / `_segment_for_exchange()` — same
-# precedent that module's own comment already accepts for its own
-# divergence from `scripts/kite_console_pnl_sync.py:_SEGMENT_FOR_EXCHANGE`
-# (two existing, independently-duplicated copies of this exact map
-# already coexist in this codebase for the same reason: import-direction
-# constraints — `scripts/dhan_pnl_sync.py` imports FROM this module, so
-# this module must never import back from it).
-_DHAN_DERIVED_SEGMENT_FOR_EXCHANGE: "dict[str, str]" = {
-    "NSE": "equity", "BSE": "equity",
-    "NFO": "derivatives", "BFO": "derivatives",
-    "CDS": "derivatives", "BCD": "derivatives",
-    "MCX": "commodities",
-}
+
+def segment_bucket_for_exchange(exchange: "str | None") -> str:
+    """Exchange code -> `broker_pnl_history.segment`'s own 3-value
+    vocabulary (`"equity"` / `"derivatives"` / `"commodities"`).
+
+    2026-12-14 fix — this was three INDEPENDENTLY hand-duplicated dicts
+    (this module's own now-removed `_DHAN_DERIVED_SEGMENT_FOR_EXCHANGE`,
+    `scripts/dhan_pnl_sync.py:_SEGMENT_FOR_DHAN_EXCHANGE` and
+    `scripts/kite_console_pnl_sync.py:_SEGMENT_FOR_EXCHANGE`'s values),
+    kept apart only for import-direction reasons (both scripts already
+    import FROM this module; this module must never import back from
+    either). All three OMITTED `NCO` and silently fell back to
+    `"equity"` for it — a confirmed live bug, since NCO is a commodity
+    exchange exactly like MCX (see `backend.shared.exchanges`). Derived
+    from that registry instead of a fourth hand-copied dict: a
+    commodity-segment exchange is `"commodities"`; any other F&O-
+    eligible exchange is `"derivatives"`; a cash-equity exchange, or any
+    code the registry doesn't recognise, is `"equity"` — the same
+    conservative fallback the three prior dicts already used.
+
+    `scripts/kite_console_pnl_sync.py:_SEGMENT_FOR_EXCHANGE` stays its
+    own narrower dict (an ITERATION keyset scoped to the exact exchanges
+    `collect_recent_fo_expiry_dates()` queries for its expiry-triggered
+    sync, not a general lookup) but now derives its VALUES from this
+    function rather than hand-copying them a fourth time."""
+    from backend.shared.exchanges import EXCHANGES
+
+    spec = EXCHANGES.get(str(exchange or "").strip().upper())
+    if spec is None:
+        return "equity"
+    if spec.segment == "commodity":
+        return "commodities"
+    if spec.is_fo:
+        return "derivatives"
+    return "equity"
 
 
 def _dhan_segment_for_exchange(exchange: "str | None") -> str:
-    return _DHAN_DERIVED_SEGMENT_FOR_EXCHANGE.get((exchange or "").strip().upper(), "equity")
+    return segment_bucket_for_exchange(exchange)
 
 
 def _dhan_security_key(dhan_raw: dict) -> str:

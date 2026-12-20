@@ -27,36 +27,13 @@
  */
 import { test, expect } from '@playwright/test';
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedAuth = null;
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
+/** Cached-token login (fixtures/auth.js) plus the market/book mocks; orders routes are added after. */
 async function authOnce(page) {
-  if (!_cachedAuth) {
-    const envToken = process.env.PLAYWRIGHT_AUTH_TOKEN;
-    let tok = envToken || null;
-    if (!tok) {
-      for (const delay of [0, 20000, 65000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: _AUTH_USER, password: _AUTH_PASS },
-        });
-        if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-        if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login ${resp.status()}`);
-      }
-    }
-    if (!tok) throw new Error('authOnce: login rate-limited');
-    _cachedAuth = { token: tok, user_id: _AUTH_USER };
-  }
-  const { token, user_id } = _cachedAuth;
-  await page.goto('/');
-  await page.evaluate(({ tok, usr }) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: usr, username: usr, role: 'admin', display_name: usr,
-    }));
-  }, { tok: token, usr: user_id });
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
+  await loginAsAdmin(page);
+  await mockPulseEnv(page);
 }
 
 // Fixed "now" = 2026-09-30 10:00 IST — keeps every row inside today's
@@ -141,9 +118,8 @@ test.describe('OrderCard status pill — equal width across OPEN/FILLED/CANCELLE
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
-    await page.goto('/orders');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.ob-status-bar')).toBeVisible({ timeout: 15_000 });
 
     const widths = {
       OPEN:          await _measurePillWidthForChip(page, 'Open', 'ZG0000001'),
@@ -158,7 +134,7 @@ test.describe('OrderCard status pill — equal width across OPEN/FILLED/CANCELLE
         expect(Math.abs(w1 - w2), 'CANCELLED pill width must equal REJECTED pill width').toBeLessThanOrEqual(1.0);
         return w1;
       })(),
-      CANCEL_FAILED: await _measurePillWidthForChip(page, 'Held/Attn', 'ZG0000005'),
+      CANCEL_FAILED: await _measurePillWidthForChip(page, 'Pending/Attn', 'ZG0000005'),
     };
 
     const reference = widths.OPEN;
@@ -174,9 +150,8 @@ test.describe('OrderCard status pill — equal width across OPEN/FILLED/CANCELLE
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
-    await page.goto('/orders');
-    await page.waitForLoadState('domcontentloaded');
-    await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.ob-status-bar')).toBeVisible({ timeout: 15_000 });
 
     const openWidth = await _measurePillWidthForChip(page, 'Open', 'ZG0000001');
     const rejectedCancelledChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Rejected\/Cancelled$/ }) });

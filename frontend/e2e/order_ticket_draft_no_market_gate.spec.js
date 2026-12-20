@@ -80,14 +80,15 @@ test.describe('OrderTicket — draft entry avg_cost never silently coerces a bla
 });
 
 test.describe('SymbolPanel — "market closed / order will queue" notice is suppressed for drafts', () => {
-  test('_modalNotice returns null early when _sharedDraftMode is true, before resolving the exchange', () => {
+  test('_modalNotice passes the draft flag to buildModalNotice, which returns null for a draft before resolving the exchange', () => {
     const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
     const block = src.match(/const _modalNotice = \$derived\.by\(\(\) => \{[\s\S]*?\n  \}\);/)?.[0] ?? '';
-    expect(block).toMatch(/if \(_sharedDraftMode\) return null;/);
-    // Must come BEFORE the exchange-resolution try block, or a draft
-    // ticket with a resolved exchange would still render the notice.
-    const draftGateIdx = block.indexOf('if (_sharedDraftMode) return null;');
-    const exchResolveIdx = block.indexOf('const exch = _mktBadgeExchShell;');
+    expect(block).toMatch(/draft: !!_sharedDraftMode/);
+    // The draft gate must come BEFORE the exchange-resolution check in the
+    // pure builder, or a draft with a resolved exchange would still warn.
+    const helper = readFileSync(new URL('../src/lib/order/modalNotice.js', import.meta.url).pathname, 'utf8');
+    const draftGateIdx = helper.indexOf('if (a.draft) return null;');
+    const exchResolveIdx = helper.indexOf('const exch = String(a.mktExch');
     expect(draftGateIdx).toBeGreaterThan(-1);
     expect(exchResolveIdx).toBeGreaterThan(draftGateIdx);
   });
@@ -116,6 +117,10 @@ test.describe('OptionChainTab — add-leg buttons never require a live quote whi
   test('addOptionToBasket itself resolves the symbol from the instruments cache, independent of the live quote', () => {
     const src = readFileSync(OPTION_CHAIN_PATH, 'utf8');
     const fn = src.match(/function addOptionToBasket\([\s\S]*?\n  \}\n/)?.[0] ?? '';
-    expect(fn).toMatch(/const inst = findOption\(/);
+    // The staged contract is the clicked cell's own symbol (instruments-cache row via getInstrument),
+    // falling back to findOption() — never a live-quote requirement.
+    expect(fn).toMatch(/getInstrument\(/);
+    expect(fn).toMatch(/findOption\(/);
+    expect(fn).toMatch(/const inst = /);
   });
 });

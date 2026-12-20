@@ -53,57 +53,17 @@
 //   BASE_URL=https://dev.ramboq.com npx playwright test dashboard_refactor.spec.js
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
 const BASE = process.env.BASE_URL || '';   // empty = use baseURL from config
 const _USER = 'rambo';
 const _PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 
-// Per-worker token cache — the local dev backend's rate limiter
-// kicks in at ~3 logins/min, so when Playwright fan-outs four
-// test cases per project we'd otherwise 429 ourselves out of the
-// suite. Cache the first successful token and reuse it across
-// every test in the worker.
-let _cachedTok = null;
-
+// Auth: reuse the cached token from globalSetup (e2e/.auth/state.json) via
+// the shared fixture — no per-test /api/auth/login (the dev backend's login
+// rate limiter 429s a fan-out of tests).
 async function signIn(page) {
-  // Token-based path works for both local + cloud — mint token via
-  // /api/auth/login and seed sessionStorage so the SPA bypasses the
-  // /signin form entirely. The form-driven path was flaky on the
-  // mobile-portrait project (375 px viewport) — the submit button
-  // tap occasionally missed the click target when isMobile=true
-  // because Playwright sometimes routes through a touch event chain
-  // that doesn't fire the React/Svelte click handler. Token path
-  // sidesteps that entirely and is faster too.
-  const apiBase = BASE || 'http://localhost:5174';
-  let tok = _cachedTok;
-  if (!tok) {
-    // Retry loop to ride out the dev backend's 429 throttle if a
-    // prior worker burst depleted the bucket. Bail after 5 tries.
-    for (let attempt = 0; attempt < 5 && !tok; attempt++) {
-      for (const u of ['ambore', _USER]) {
-        try {
-          const r = await page.request.post(`${apiBase}/api/auth/login`, {
-            data: { username: u, password: _PASS },
-          });
-          if (r.ok()) { tok = (await r.json()).access_token; break; }
-          if (r.status() === 429) {
-            // wait before next username
-            await new Promise(res => setTimeout(res, 4000));
-          }
-        } catch (_) { /* try next user */ }
-      }
-      if (!tok) {
-        // Sleep between attempts so the rate-limit bucket refills.
-        await new Promise(res => setTimeout(res, 5000));
-      }
-    }
-    if (!tok) throw new Error(`login failed against ${apiBase}`);
-    _cachedTok = tok;
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, tok);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
+  await loginAsAdmin(page);
 }
 
 function dashUrl()     { return BASE ? `${BASE}/dashboard`   : '/dashboard'; }
@@ -132,8 +92,13 @@ test.describe('dashboard refactor — news → activity + chart/equity swap + NA
     const activityCard = page.locator('.dash-activity').first();
     await expect(activityCard).toBeVisible();
     await expect(
-      activityCard.locator('.mp-section-label', { hasText: 'ACTIVITY' }),
+      // The card is the shared ActivityLogSurface (LogPanel chrome, label "Log"),
+      // with News as the default-active tab.
+      activityCard.locator('.ch-title', { hasText: 'Log' }),
     ).toBeVisible();
+    await expect(
+      activityCard.locator('.algo-tab', { hasText: 'News' }),
+    ).toHaveAttribute('aria-selected', 'true');
 
     // ── UX desktop: chart card on the LEFT, equity card on the
     //    RIGHT. Compare x-coordinates of bounding rects on the
@@ -168,19 +133,19 @@ test.describe('dashboard refactor — news → activity + chart/equity swap + NA
     await expect(navTab).toHaveAttribute('aria-selected', 'true');
 
     // NavBreakdown P&L table renders (or empty-state if stores not warm yet).
-    const navTable = capEqCard.locator('.nav-bd-table');
-    const navEmpty = capEqCard.locator('.nav-bd-empty');
-    const navVisible =
-      (await navTable.isVisible().catch(() => false)) ||
-      (await navEmpty.isVisible().catch(() => false));
-    expect(navVisible, 'P&L breakdown panel renders').toBe(true);
+    // NavBreakdown renders an ag-Grid (.nav-bd-ag) when it has rows, else one
+    // of its explicit state blocks (loading/empty/error/timeout testids).
+    await expect(
+      capEqCard.locator('.nav-bd-ag, [data-testid^="nav-bd-"]').first(),
+      'P&L breakdown panel renders',
+    ).toBeVisible({ timeout: 15_000 });
 
     // ── Chart card has 3 tabs (NAV, Intraday, Performance) with NAV
     //    as the default-active tab. Operator restore (Jun 2026):
     //    "dashboard intraday, performance chart does not have nav".
     //    Scope to the chart card's HEADER strip so we don't pick up
     //    PnlAnalysis's own nested tabs in the Performance panel. ----
-    const chartTabs = chartCard.locator('> .card-header-row .algo-tab');
+    const chartTabs = chartCard.locator('> .card-header .algo-tab');
     await expect(chartTabs).toHaveCount(3);
     await expect(chartTabs.nth(0)).toContainText('NAV');
     await expect(chartTabs.nth(1)).toContainText('Intraday');
@@ -190,7 +155,7 @@ test.describe('dashboard refactor — news → activity + chart/equity swap + NA
     // ── NAV panel renders the NavTab SVG curve (or empty-state when
     //    no snapshots exist yet). Either is acceptable; both prove
     //    the panel is mounted. ----
-    const navTabPanel = chartCard.locator('> .card-body').first();
+    const navTabPanel = chartCard.locator('> .dash-chart-frame > .card-body').first();
     const navTabSvg   = navTabPanel.locator('.nav-svg');
     const navTabEmpty = navTabPanel.locator('.nav-tab-empty');
     const navTabMounted =
@@ -479,7 +444,7 @@ test.describe('dashboard refactor — news → activity + chart/equity swap + NA
     //    on mobile too. Operator restore (Jun 2026). ----
     const chartCard = page.locator('.row1-col-chart').first();
     await expect(chartCard).toBeVisible();
-    const chartTabs = chartCard.locator('> .card-header-row .algo-tab');
+    const chartTabs = chartCard.locator('> .card-header .algo-tab');
     await expect(chartTabs).toHaveCount(3);
     await expect(chartTabs.nth(0)).toContainText('NAV');
     await expect(chartTabs.nth(1)).toContainText('Intraday');

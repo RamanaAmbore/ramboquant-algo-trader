@@ -26,6 +26,8 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 import path from 'path';
 
@@ -34,25 +36,17 @@ const PAGE_SRC_PATH = path.resolve(
   '../src/routes/(algo)/admin/derivatives/+page.svelte',
 );
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = '';
 const USER = process.env.PLAYWRIGHT_USER || 'rambo';
 const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 let _token = null;
 
 async function loginAsAdmin(page) {
-  if (!_token) {
-    for (const u of [USER, 'ambore', 'rambo']) {
-      const r = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: u, password: PASS },
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (r.ok()) { _token = (await r.json()).access_token; break; }
-    }
-    if (!_token) throw new Error('loginAsAdmin: no valid credentials');
-  }
-  await page.context().addInitScript((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-  }, _token);
+  // Deterministic: cached auth token + mocked one-leg book/strategy (no live login, which
+  // rate-limits with 429, and no dependency on the live book / a sim run on the shared dev backend).
+  await loginAsAdminFixture(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page);
 }
 
 async function gotoDerivatives(page) {

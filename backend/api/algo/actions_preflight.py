@@ -5,8 +5,10 @@ Extracted from actions.py — all `_preflight_*` helpers, `run_preflight`,
 `diagnose_live_failure`, and the scope/margin helpers they depend on.
 """
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.exchanges import FO_EXCHANGES
+from backend.shared.exchanges import segment_for_exchange as _segment_for_exchange_registry
 
 logger = get_logger(__name__)
 
@@ -98,6 +100,30 @@ async def _basket_margin_validate(broker, order: dict) -> tuple[bool, str]:
         return False, str(e)[:240]
 
 
+# Genuine lot-size-1 MCX products, DERIVED from instruments.py
+# `_MCX_LOT_OVERRIDES` (the source of truth): every override entry == 1.
+# These are the only commodity roots whose unresolved (0) lot size must not
+# raise LOT_SIZE_UNKNOWN (lot==1 is never a *confirmed* value in the lot index).
+# Every other lot==1 handling is unchanged (broker-level
+# `_validate_exchange_qty_multiple` still governs MCX/NCO).
+def _derive_lot1_roots() -> frozenset:
+    from backend.api.routes.instruments import _MCX_LOT_OVERRIDES
+    return frozenset(k for k, v in _MCX_LOT_OVERRIDES.items()
+                     if v == 1 and " " not in k)
+
+
+_LOT1_COMMODITY_ROOTS = _derive_lot1_roots()
+
+
+def _lot_size_unknown_is_exempt(exchange: str, symbol: str) -> bool:
+    """True when an unresolved lot size is expected (allowlisted lot-1 MCX/NCO root)."""
+    if not is_commodity_exchange(exchange):
+        return False
+    import re
+    m = re.match(r"[A-Z]+", (symbol or "").upper())
+    return bool(m and m.group(0) in _LOT1_COMMODITY_ROOTS)
+
+
 async def _preflight_validate_lots(
     exchange: str,
     symbol: str,
@@ -156,7 +182,25 @@ async def _preflight_validate_lots(
     # above: the route-level MCX size guard (20-lot cap, 422) is the
     # authoritative fat-finger check for that exchange, and re-applying
     # a 5-lot cap here would shadow it with a spurious preflight block.
-    _is_mcx_exch = exchange in ("MCX", "NCO")
+    _is_mcx_exch = is_commodity_exchange(exchange)
+
+    if _pf_lot <= 0 and not _lot_size_unknown_is_exempt(exchange, symbol) and is_close:
+        # A close must never be hard-blocked by a cold/unlisted lot index:
+        # the position exists and flattening it reduces risk. Warning only.
+        logger.warning(
+            "[PREFLIGHT] LOT_SIZE_UNKNOWN for %s:%s qty=%s on a CLOSE — "
+            "warning only, not blocking", exchange, symbol, qty)
+    elif _pf_lot <= 0 and not _lot_size_unknown_is_exempt(exchange, symbol):
+        blockers.append({
+            "code": "LOT_SIZE_UNKNOWN",
+            "reason": (
+                f"lot_size for {exchange}:{symbol} did not resolve from the "
+                f"instruments cache (unlisted instrument or cache cold) — "
+                f"qty={qty} cannot be validated"
+            ),
+            "fix": "retry after the instruments cache warms; verify the exchange/symbol",
+            "data": {"qty": qty, "exchange": exchange, "symbol": symbol},
+        })
 
     if _pf_lot > 1:
         if qty % _pf_lot != 0:
@@ -189,9 +233,9 @@ async def _preflight_validate_lots(
                              "lots": _pf_lots, "cap": FO_FAT_FINGER_LOT_CAP},
                 })
 
-    # MCX/NCO cold-cache: the route raises 503 before calling preflight,
-    # so LOT_SIZE_UNKNOWN should never fire here for live orders. It remains
-    # as a backstop for agent-driven calls that bypass the route-level guard.
+    # LOT_SIZE_UNKNOWN is a real hard stop for non-close F&O orders (the
+    # route's own 503 guard fires first for tickets; this also covers
+    # agent-driven calls). Closes only warn (see above).
     hard_codes = {"LOT_MULTIPLE", "LOT_SIZE_UNKNOWN"}
     hard_stop = any(b["code"] in hard_codes for b in blockers)
     return blockers, hard_stop
@@ -442,6 +486,14 @@ def _preflight_resolve_available_margin(
     return m_enabled, None
 
 
+def _preflight_wallet_mismatch(margins_res: tuple, segment: str) -> bool:
+    """True when the wallet the available figure came from differs from the
+    order's own segment wallet (e.g. commodity order read from equity)."""
+    m = (margins_res or (None, None))[0] or {}
+    wallet = m.get("_wallet")
+    return bool(wallet) and wallet != segment
+
+
 def _preflight_margin_shortfall_fix_qty(
     required: float,
     available: float | None,
@@ -631,10 +683,17 @@ async def _preflight_emit_margin_blocker(
                 f"[PREFLIGHT] close-intent verification failed for {account}: {e}"
             )
 
-    if margin_ctx.get("enforce", True):
+    # 2026-12-16 (operator): a margin estimate NEVER blocks placement — the
+    # broker's own place_order verdict is the only authority (a live GOLDM add
+    # was flagged "exceeds available" yet accepted). Default: record the would-be
+    # blocker as a non-blocking advisory. `preflight.margin_blocks_placement=true`
+    # restores the old hard gate (still honouring the Dhan/Groww log-only flags).
+    from backend.shared.helpers.settings import get_bool as _get_bool
+    if margin_ctx.get("enforce", True) and _get_bool("preflight.margin_blocks_placement", False):
         blockers.append(blocker)
         return
 
+    diag.setdefault("margin_advisory", str(blocker.get("reason") or blocker.get("code") or "margin estimate"))
     diag.setdefault("margin_would_block", []).append(blocker)
     logger.warning(
         f"[PREFLIGHT] margin gate LOG-ONLY (preflight.enforce_margin_"
@@ -763,6 +822,23 @@ async def _preflight_handle_positive_margin(
     diag["available_margin"]   = available
     diag["margin_wallet"]      = ((margins_res or (None, None))[0] or {}).get("_wallet", segment)
     diag["margin_shortfall"]   = None
+
+    # 2026-12-16: a commodity/other-segment order compared against a
+    # DIFFERENT wallet (the equity fallback when the segment's own wallet is
+    # disabled) is not the basis the broker uses at placement (live: GOLDM
+    # short add, required 262,856 vs equity net 141,002, yet the broker
+    # accepted the order). The comparison cannot be proven equal, so never
+    # claim "exceeds available": record an explicit non-blocking advisory
+    # and withhold the figure (None, never 0) so no shortfall chip fires.
+    if _preflight_wallet_mismatch(margins_res, segment) and available is not None \
+            and required > available:
+        diag["margin_advisory"] = (
+            f"Estimate: required \u20b9{required:,.0f} vs \u20b9{available:,.0f} in the "
+            f"{diag['margin_wallet']} wallet (not the {segment} wallet) — "
+            f"broker has the final say at placement"
+        )
+        diag["available_margin"] = None
+        return new_blockers, diag
 
     # Dhan/Groww close-exemption note — ALWAYS computed, not only when a
     # blocker would fire. See the helper's own docstring.
@@ -1111,7 +1187,18 @@ async def _preflight_check_margin(
             )
         else:
             bm_msg = _pf_margin_exception_text(e).lower()
-            if any(k in bm_msg for k in ("margin", "fund", "shortfall", "balance")):
+            # 2026-12-16: only a STRUCTURED signal (a typed BrokerInputError
+            # — the adapter's wrap of the broker's own input/margin
+            # rejection) may confirm a shortfall. An untyped exception whose
+            # text merely contains margin/fund/balance (SDK method names,
+            # library errors) is inconclusive: no blocker, broker's own
+            # place_order stays the backstop.
+            from backend.brokers.errors import BrokerInputError
+            if not isinstance(e, BrokerInputError):
+                _pf_mark_margin_inconclusive_for_raised_exception(
+                    diag, account=account, symbol=symbol, e=e,
+                )
+            elif any(k in bm_msg for k in ("margin", "fund", "shortfall", "balance")):
                 from backend.shared.helpers.utils import mask_account_in_text
 
                 _masked_reason = mask_account_in_text(str(e)[:160]) or str(e)[:160]
@@ -1129,6 +1216,16 @@ async def _preflight_check_margin(
                 )
             else:
                 logger.debug(f"[PREFLIGHT] basket_margin raised for {account}: {e}")
+
+    # 2026-12-16: every margin outcome (confirmed, inconclusive, negative
+    # credit) reports which wallet was consulted so the ticket can label it.
+    try:
+        diag.setdefault(
+            "margin_wallet",
+            ((margins_res or (None, None))[0] or {}).get("_wallet", segment),
+        )
+    except Exception:  # noqa: BLE001
+        diag.setdefault("margin_wallet", segment)
 
     return new_blockers, diag
 
@@ -1177,10 +1274,26 @@ async def _preflight_fetch_account_margins(broker, loop, segment: str) -> "tuple
         return None, str(e)
 
 
-_EXCHANGE_SEGMENT: dict[str, str] = {
-    "MCX": "commodity", "NCO": "commodity",
-    "CDS": "currency",  "BCD": "currency",
-}
+def _preflight_margin_segment(exchange: str) -> str:
+    """Kite's margins endpoint has exactly TWO wallets — `"equity"` and
+    `"commodity"` (confirmed by every other `broker.margins(segment=...)`
+    call site in this codebase: `daily_snapshot.py`'s `for seg_key in
+    ("equity", "commodity")`, `background.py`'s `("equity", "commodity")`
+    loop — there is no third "currency" wallet anywhere else this call is
+    made). 2026-12-14 consolidation: the OLD local `_EXCHANGE_SEGMENT`
+    dict below (removed) hand-mapped `CDS`/`BCD` to `"currency"`, a value
+    no OTHER site in this codebase ever passes to `broker.margins()` —
+    CDS/BCD currency-derivatives margin actually lives in Kite's EQUITY
+    wallet, matching `backend.shared.exchanges.segment_for_exchange()`'s
+    own `"equity"` classification for both. That dict call site's own
+    `.get(exchange, "equity")` default (for an exchange genuinely absent
+    from the map, e.g. `NSE`/`NFO`) already agreed with the registry too.
+    Delegates to the one registry (`segment_for_exchange()`), never a
+    second hand-maintained copy; falls back to `"equity"` only when the
+    registry itself doesn't recognise `exchange` (never happens for any
+    of the 8 currently-registered codes, kept purely as a fail-safe
+    matching the dict's own prior default)."""
+    return _segment_for_exchange_registry(exchange) or "equity"
 
 
 async def _preflight_fetch_profile(broker, loop, account: str):
@@ -1253,7 +1366,7 @@ async def _preflight_fetch_instruments(broker, exchange: str, qty: int, account:
     is TRIMMED (see `_preflight_trim_instruments`), not the raw broker
     response.
     """
-    if exchange not in ("NFO", "BFO", "MCX", "CDS") or qty <= 0:
+    if exchange not in FO_EXCHANGES or qty <= 0:
         return None
     from backend.api.cache import get_or_fetch
 
@@ -1400,7 +1513,7 @@ async def run_preflight(
     # Now they're gathered; total time = max(individual call), typically
     # ~300ms. Operator's reported "order placement deteriorated" pain
     # tracks back to this section accumulating across recent slices.
-    segment = _EXCHANGE_SEGMENT.get(exchange, "equity")
+    segment = _preflight_margin_segment(exchange)
 
     profile_res, instruments_res, bm_res, margins_res = await asyncio.gather(
         _preflight_fetch_profile(broker, loop, account),
@@ -1538,7 +1651,7 @@ async def _dlf_resolve_available_margin(
     disabled segment, or an unparseable response — `_dlf_margin_verdict`
     treats None as "cannot confirm sufficiency", never as "sufficient".
     """
-    segment = _EXCHANGE_SEGMENT.get(exchange, "equity")
+    segment = _preflight_margin_segment(exchange)
     try:
         margins_res = await _preflight_fetch_account_margins(broker, loop, segment)
         m_enabled, available = _preflight_resolve_available_margin(

@@ -39,7 +39,7 @@ final `HTTPException` detail. The logger, failure alert, and breaker
 alert consumers of the raw `kite_msg` are deliberately left on the raw
 value — those are already masked downstream (central log filter /
 `order_failure_messages()`), and re-masking an already-masked string
-is a documented no-op risk (CLAUDE.md's "double-mask guard"). The
+is a documented no-op risk (docs/reference/broker-conn.md's "double-mask guard"). The
 manual-event record (`_opl_record_manual_failure`) is NOT in that
 "masked downstream" set — it persists `error=kite_msg` verbatim into
 `AgentEvent.detail`, served unmasked by `/agents/{slug}/events` and

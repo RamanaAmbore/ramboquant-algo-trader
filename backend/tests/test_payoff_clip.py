@@ -121,6 +121,19 @@ async def _seed(session_factory, rows):
         await session.commit()
 
 
+async def _rows(session_factory) -> list:
+    """All `FoEntryBaseline` rows -- mirrors
+    `test_entry_baseline_reconcile.py`'s own `_rows()` helper, used by
+    `TestReconcileProducedRowRescuesOptionsOnlySpot` to inspect the
+    reconcile-produced row directly before handing it to
+    `reconstruct_position_timeline()`'s own read path."""
+    from sqlalchemy import select
+
+    async with session_factory() as session:
+        res = await session.execute(select(FoEntryBaseline))
+        return list(res.scalars().all())
+
+
 def _patch_async_session(session_factory):
     return patch("backend.api.database.async_session", new=session_factory)
 
@@ -542,6 +555,150 @@ class TestEntryBaselineOrderOverlayEndToEnd:
         hist_frame = next(f for f in frames if f.as_of == change_day)
         assert hist_frame.order_overlay == []
         assert hist_frame.entry_spot is None
+
+
+# ---------------------------------------------------------------------------
+# entry_baseline_reconcile.py (now-fixed, 2026-12-13 round-robin starvation
+# fix) is a DIFFERENT producer of `fo_entry_baselines` rows than the live
+# postback-capture path exercised above (`TestEntryBaselineOrderOverlayEndToEnd`
+# uses hand-crafted `algo_order_id`-keyed rows mimicking `entry_baseline.py`'s
+# own insert shape). This class proves the two modules actually interoperate:
+# a row inserted by `entry_baseline_reconcile.py`'s own real insert path
+# (`algo_order_id=None`, `reconcile_key`-keyed, `source="tradebook_reconcile"`)
+# is read back correctly by `fetch_entry_baseline_rows()` /
+# `_enrich_frames_with_order_overlay()` and rescues an OPTIONS-ONLY
+# transition's chart spot marker exactly like a live-captured row would.
+#
+# This is the verification the `#audit` backend pass specifically asked for:
+# "add ONE test that documents/pins this conclusion (e.g. a transition with a
+# fo_entry_baselines row populated by the (now-fixed) reconcile job correctly
+# produces spot_is_real=True end-to-end)". See that audit's conclusion: the
+# round-robin fix (plus the already-in-place 2026-12-03 tradebook-sync-lag
+# cap, cursor-stuck-forever fix, and broker-health-probe-confirmed environ-
+# mental-defer hardening) closes the real, fixable starvation gap for a root
+# that previously never got a single cursor advance. There is no additional
+# code fix needed in `payoff_clip.py` itself — `render_frame_curve()`'s
+# `entry_spot` override (and `_enrich_frames_with_order_overlay()`'s read)
+# already handle a reconcile-produced row exactly like a live-captured one,
+# because `fetch_entry_baseline_rows()` selects by `(account, symbol,
+# session_date)` only, never by `algo_order_id`/`source`.
+# ---------------------------------------------------------------------------
+
+class TestReconcileProducedRowRescuesOptionsOnlySpot:
+    @pytest.mark.asyncio
+    async def test_reconcile_inserted_row_produces_spot_is_real_end_to_end(self, clip_session_factory):
+        """An OPTIONS-ONLY transition (no FUT leg in the frame at all, so
+        `_resolve_curve_spot()` alone would fall back to the fabricated
+        strike-mean placeholder, `spot_is_real=False`) gets a REAL spot
+        marker once `entry_baseline_reconcile.py`'s own
+        `_tr_process_leg_transition()` -- the exact per-transition unit
+        `run_entry_baseline_reconciliation()` calls -- backfills the row
+        from a real Kite tradebook trade, with no live postback/AlgoOrder
+        involved at all (mirroring the real "outside-platform manual Kite
+        app trade" case this whole feature exists for)."""
+        from backend.api.algo import entry_baseline_reconcile as tr
+        from backend.api.models import BrokerPnlHistory
+        from backend.shared.helpers import utils as utils_mod
+
+        account = "ZG0790"
+        masked = "ZG####"
+        sym = "GOLD26NOV123000PE"
+        change_day = date(2026, 11, 20)
+
+        await _seed(clip_session_factory, [
+            _dbook(account, date(2026, 11, 19), sym, 0, 0.0, ltp=0.0),
+            _dbook(account, change_day, sym, -100, 963.0, ltp=1000.0),
+            # The real Kite tradebook trade that caused this transition --
+            # reconcile's own data source, completely independent of any
+            # AlgoOrder/postback row (none exists in this test at all).
+            BrokerPnlHistory(
+                broker="kite", account=masked, segment="commodities",
+                report_type="tradebook", dedup_key="t-manual-1", symbol=sym,
+                exchange="MCX", instrument_type="option", symbol_root="GOLD",
+                trade_date=change_day, trade_id="t-manual-1", order_id="o-manual-1",
+                sell_qty=100, sell_value=96300.0,
+                raw_row={"price": "963.0", "order_execution_time": "2026-11-20T09:30:00"},
+            ),
+        ])
+
+        # The tradebook's raw `order_execution_time` ("2026-11-20T09:30:00")
+        # is a naive IST wall-clock string (`_coerce_aware_ist()`'s own
+        # convention, confirmed against real Kite Console exports -- see
+        # that function's docstring) -- 09:30 IST == 04:00 UTC. Bar
+        # timestamps below are UTC, so the 04:00 UTC bar is the one that
+        # must win (closest to the real trigger instant), not whichever
+        # bar's naive digits happen to read "09:30".
+        historical_bars = [
+            {"bar_ts": "2026-11-20T03:30:00+00:00", "open": 1, "high": 1, "low": 1, "close": 975.0, "volume": 1},
+            {"bar_ts": "2026-11-20T04:00:00+00:00", "open": 1, "high": 1, "low": 1, "close": 974.5, "volume": 1},
+        ]
+        stats = {
+            "transitions_considered": 0, "inserted": 0, "skipped_existing": 0,
+            "skipped_no_trade": 0, "skipped_session_mismatch": 0,
+            "skipped_zero_delta": 0, "skipped_unregistered_account": 0,
+            "degraded_no_spot": 0, "deferred_broker_error": 0,
+        }
+
+        with _patch_async_session(clip_session_factory), \
+             patch.object(utils_mod, "_REGISTRY", {account: masked}), \
+             patch("backend.api.persistence.intraday_store.get_or_fetch_intraday",
+                   new=AsyncMock(return_value=historical_bars)), \
+             patch("backend.api.algo.derivatives.option_underlying_quote_key",
+                   return_value="MCX:GOLD26DECFUT"):
+            async with clip_session_factory() as session:
+                had_broker_error = await tr._tr_process_leg_transition(
+                    session,
+                    {"account": account, "symbol": sym, "exchange": "MCX", "qty": -100},
+                    change_day, {(account, sym): 0}, stats, {}, "GOLD",
+                )
+
+        # The reconcile unit made real, successful progress -- no
+        # environmental defer, one row genuinely inserted.
+        assert had_broker_error is False
+        assert stats["inserted"] == 1
+        assert stats["degraded_no_spot"] == 0
+
+        rows = await _rows(clip_session_factory)
+        assert len(rows) == 1
+        reconciled_row = rows[0]
+        # Reconcile's own insert shape -- never the live-capture shape.
+        assert reconciled_row.algo_order_id is None
+        assert reconciled_row.reconcile_key == "ZG0790|GOLD26NOV123000PE|2026-11-20"
+        assert reconciled_row.source == "tradebook_reconcile"
+        # The 04:00 UTC bar (== 09:30 IST, the real trigger instant) wins
+        # over the 03:30 UTC bar.
+        assert reconciled_row.underlying_price == 974.5
+
+        # Now read it back through payoff_clip's OWN consumer path --
+        # reconstruct_position_timeline() -> _enrich_frames_with_order_
+        # overlay() -> fetch_entry_baseline_rows() -- completely unaware
+        # of which module produced the row.
+        with _patch_async_session(clip_session_factory), _patch_today(date(2026, 11, 28)):
+            frames = await pc.reconstruct_position_timeline(
+                [account], "GOLD", date(2026, 11, 19), date(2026, 11, 28),
+            )
+        hist_frame = next(f for f in frames if f.as_of == change_day)
+        assert len(hist_frame.order_overlay) == 1
+        assert hist_frame.order_overlay[0]["side"] == "SELL"
+        assert hist_frame.entry_spot == 974.5
+
+        # Without the rescue, this options-only frame (no FUT leg at all)
+        # has nothing real to anchor on -- confirms this really is the
+        # rescue firing, not a FUT leg making it moot either way.
+        unrescued = pc.render_frame_curve(hist_frame.legs, changed_legs=hist_frame.changed_legs)
+        assert unrescued is not None
+        assert unrescued["spot_is_real"] is False
+
+        # The actual rescue: render_frame_curve() wired with this frame's
+        # own entry_spot/order_overlay (exactly as routes/derivatives.py's
+        # real call site does) produces a REAL spot marker.
+        rescued = pc.render_frame_curve(
+            hist_frame.legs, changed_legs=hist_frame.changed_legs,
+            entry_spot=hist_frame.entry_spot, order_overlay=hist_frame.order_overlay,
+        )
+        assert rescued is not None
+        assert rescued["spot_is_real"] is True
+        assert rescued["spot"] == 974.5
 
 
 # ---------------------------------------------------------------------------

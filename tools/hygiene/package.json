@@ -1,0 +1,12 @@
+{
+  "name": "ramboq-hygiene-tools",
+  "private": true,
+  "description": "Tooling for scripts/hygiene (jscpd, knip, stylelint). Isolated from frontend/package.json.",
+  "devDependencies": {
+    "jscpd": "^4.0.5",
+    "knip": "^5.0.0",
+    "stylelint": "^16.0.0",
+    "postcss-html": "^1.7.0",
+    "stylelint-config-html": "^1.1.0"
+  }
+}

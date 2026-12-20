@@ -14,6 +14,10 @@
   //   allowOrders         — row click opens SymbolPanel
 
   import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import { resolveRowExchange } from '$lib/data/rowExchange.js';
+  import { kindExchangeFallback } from '$lib/data/countryMath.js';
+  import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
     fetchWatchlists, fetchWatchlist, createWatchlist,
@@ -102,14 +106,20 @@
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import MultiSelect from '$lib/MultiSelect.svelte';
   import AccountMultiSelect from '$lib/AccountMultiSelect.svelte';
+  import CountrySelect from '$lib/CountrySelect.svelte';
+  import { countryScope } from '$lib/data/countryScope.svelte.js';
+  import { filterAccountsByCountry, COUNTRY_ALL, accountInCountry, isCountryNarrowed } from '$lib/data/countryMath.js';
+  import { accountsListStore } from '$lib/data/accounts.js';
   import Select      from '$lib/Select.svelte';
   import { openActivityModal } from '$lib/stores';
   import ChartModal from '$lib/ChartModal.svelte';
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
   import AddToPulseModal from '$lib/AddToPulseModal.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
-  import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
+  import { accountDisplayOrder, sortAccountsBy, isRealAcct } from '$lib/data/accountSort.js';
   import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
+  import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
+  import { resolveCloseSeed } from '$lib/order/lotQty.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
   import {
@@ -398,7 +408,8 @@
         optionPickerExpiry,
       );
       if (!inst) { error = 'Symbol not in cache — retry.'; return; }
-      await addToWatchlistDeduped(targetId, inst.s, inst.e || 'NFO');
+      if (!inst.e) { error = 'Exchange unresolved — retry.'; return; }
+      await addToWatchlistDeduped(targetId, inst.s, inst.e);
       symInput = '';
       closeOptionPicker();
       await loadActive();
@@ -667,19 +678,45 @@
   // that returned a fresh arrow without touching the state inside
   // the derivation body never re-derived (capture trap); the same
   // pattern below for both cards.
+  let availableAccounts = $state(/** @type {string[]} */ ([]));
+  // Country scope (display-level only; portfolioStore aggregates untouched).
+  // `_inCountry(acct)` is true for every account when the scope is ALL or
+  // every known account is in-scope (the default IN case => no-op).
+  const _inCountry = $derived.by(() => {
+    const sel = countryScope.selected;
+    const list = $accountsListStore;
+    if (sel === COUNTRY_ALL) return (/** @type {any} */ _a) => true;
+    return (/** @type {any} */ acct) => accountInCountry(acct, sel, list);
+  });
+  // True when the country scope actually hides at least one known account
+  // (drives TOTAL-row synthesis exactly like an account-picker selection).
+  const _countryNarrowed = $derived(
+    isCountryNarrowed(availableAccounts, countryScope.selected, $accountsListStore));
+  const _pickerAccounts = $derived(
+    filterAccountsByCountry(availableAccounts, countryScope.selected, $accountsListStore));
+  // Effective account set (string key, primitive-stable so tick-time colDef
+  // derivations don't rebuild when availableAccounts is re-assigned).
+  const _effPosKey = $derived.by(() => {
+    if (positionsAccounts.length === 0 && !_countryNarrowed) return '';
+    const base = positionsAccounts.length ? positionsAccounts : availableAccounts;
+    const eff = base.filter((a) => _inCountry(a)).map(String);
+    return eff.length ? eff.join('|') : '-';
+  });
   const _includesPosAcct = $derived.by(() => {
     const allow = positionsAccounts.length === 0
       ? null
       : new Set(positionsAccounts.map(String));
+    const inC = _inCountry;
     return (/** @type {any} */ acct) =>
-      allow === null || allow.has(String(acct || ''));
+      inC(acct) && (allow === null || allow.has(String(acct || '')));
   });
   const _includesHoldAcct = $derived.by(() => {
     const allow = holdingsAccounts.length === 0
       ? null
       : new Set(holdingsAccounts.map(String));
+    const inC = _inCountry;
     return (/** @type {any} */ acct) =>
-      allow === null || allow.has(String(acct || ''));
+      inC(acct) && (allow === null || allow.has(String(acct || '')));
   });
   // 2026-09-27 audit fix: Exp P&L / Extrinsic per symbol, summed ONLY
   // over the accounts currently in the positions filter (or every
@@ -768,7 +805,6 @@
     ]);
     return (/** @type {any} */ acct) => allow.has(String(acct || ''));
   });
-  let availableAccounts = $state(/** @type {string[]} */ ([]));
   // Canonical account display order — sorted union of broker accounts.
   let _mpOrderMap = $state(/** @type {Record<string,number>} */ ({}));
   const _unsubMpOrder = accountDisplayOrder.subscribe(m => { _mpOrderMap = m; });
@@ -2067,6 +2103,10 @@
   // operator holds, parsed via the instruments cache for the
   // underlying name.
   const _underlyingsWithActivePositions = $derived.by(() => {
+    // getInstrument reads a plain module-level index — track the cache-version
+    // signal so this set re-derives once the instruments cache warms.
+    /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
+    $instrumentsCacheVersion;
     const set = new Set();
     if (!getInstrument) return set;
     for (const p of positions) {
@@ -2437,14 +2477,40 @@
   // (no `columns` filter) since money columns span many column ids
   // across these 6 grids and a currency switch is a rare, deliberate
   // action — not a per-tick hot path.
+  //
+  // 2026-12 Wave 2 Fix 1 (perf regression): a bare `refreshCells({force:
+  // true})` call invokes every visible cell's valueGetter/valueFormatter
+  // SYNCHRONOUSLY as part of this same call, and those formatters read
+  // several unrelated per-tick $state values (live LTP snapshot state,
+  // flash-class Sets, etc.). Without `untrack()`, Svelte registered those
+  // reads as dependencies of THIS effect too, so it re-fired on every
+  // live tick (several times a second) instead of only on a genuine
+  // currency switch — force-refreshing every column on every grid at
+  // tick cadence. Same `untrack()` pattern already used a few lines
+  // above (`untrack(() => gridLose.setGridOption(...))`).
+  //
+  // Visibility is read OUTSIDE untrack() so it stays a tracked dependency
+  // alongside currencyStore.version — a hidden grid is skipped (never
+  // force-refreshed while off-screen), but the effect also re-fires the
+  // instant a grid becomes visible again (tab switch), so a grid that
+  // was hidden during the currency switch still repaints with the
+  // correct currency once shown, rather than staying stale forever.
   $effect(() => {
     currencyStore.version;
-    if (gridPinnedReady    && gridPinned)    gridPinned.refreshCells({ force: true });
-    if (gridWatchReady     && gridWatch)     gridWatch.refreshCells({ force: true });
-    if (gridPositionsReady && gridPositions) gridPositions.refreshCells({ force: true });
-    if (gridHoldingsReady  && gridHoldings)  gridHoldings.refreshCells({ force: true });
-    if (gridWinReady       && gridWin)       gridWin.refreshCells({ force: true });
-    if (gridLoseReady      && gridLose)      gridLose.refreshCells({ force: true });
+    const _pinnedVisible = topTab === 'pinned';
+    const _watchVisible  = typeof topTab === 'number';
+    const _posVisible    = showPositions;
+    const _holdVisible   = showHoldings;
+    const _winVisible    = showWinners;
+    const _loseVisible   = showLosers;
+    untrack(() => {
+      if (gridPinnedReady    && gridPinned    && _pinnedVisible) gridPinned.refreshCells({ force: true });
+      if (gridWatchReady     && gridWatch     && _watchVisible)  gridWatch.refreshCells({ force: true });
+      if (gridPositionsReady && gridPositions && _posVisible)    gridPositions.refreshCells({ force: true });
+      if (gridHoldingsReady  && gridHoldings  && _holdVisible)   gridHoldings.refreshCells({ force: true });
+      if (gridWinReady       && gridWin       && _winVisible)    gridWin.refreshCells({ force: true });
+      if (gridLoseReady      && gridLose      && _loseVisible)   gridLose.refreshCells({ force: true });
+    });
   });
 
   // Refresh both the LTP column and sparkline tail whenever the SSE
@@ -2585,9 +2651,17 @@
 
   // Positions Summary — Day P&L + Day % + P&L per account.
   //
-  // P&L (`pnl`) passes through from backend `/api/positions`'s per-account +
-  // TOTAL summary rows unchanged. TOTAL is dropped when an account filter is
-  // active because it reflects every account, not the filtered subset.
+  // P&L (`pnl`, lifetime) is re-sourced from `portfolioAggregates.
+  // livePositionsPnl`/`livePositionsPnlByAccount` (2026-12-14 fix) instead
+  // of passing through backend `/api/positions`'s per-account + TOTAL
+  // summary rows' own `r.pnl` unchanged — the same per-account/TOTAL
+  // mismatch risk `day_pnl` below was already fixed for: the per-account
+  // rows used to read the backend's value while any OTHER consumer of
+  // this same figure (NavBreakdown's P-slot "P&L" column, the NavStrip P
+  // pill slot 2 total) read the store's own, independently-computed
+  // figure — two sources for one number. TOTAL is dropped when an account
+  // filter is active because it reflects every account, not the filtered
+  // subset.
   //
   // Day P&L is re-sourced from portfolioStore (via positionsDayPnlStore, the
   // shim that delegates to portfolioStore.positions.byAccount/.total) so the
@@ -2605,7 +2679,7 @@
   // now-superseded figure.
   const positionsSummaryData = $derived.by(() => {
     if (!showSummary || !selectedSources.includes('positions')) return [];
-    const filterActive = positionsAccounts && positionsAccounts.length > 0;
+    const filterActive = (positionsAccounts && positionsAccounts.length > 0) || _countryNarrowed;
     return positionsSummary
       .filter(r => {
         if (!r?.account) return false;
@@ -2613,15 +2687,36 @@
         return _includesPosAcct(r.account);
       })
       .map(r => {
-        const day_pnl = positionsDayPnlStore.byAccount[String(r.account).toUpperCase()] ?? 0;
-        // Carry the per-account |close × qty| sum through so the
-        // filtered-subset synthesised TOTAL can derive a proper
-        // Day % (Σday_pnl / Σday_prev_val × 100).
-        const day_prev_val = Number(r.day_prev_val) || 0;
+        const acctKey = String(r.account).toUpperCase();
+        const day_pnl = positionsDayPnlStore.byAccount[acctKey] ?? 0;
+        // Carry the per-account prev_mv through so the filtered-subset
+        // synthesised TOTAL can derive a proper Day % (Σday_pnl /
+        // Σday_prev_val × 100).
+        //
+        // 2026-12 Wave 2 Fix 6: sourced from `portfolioAggregates.prevMvByAccount`
+        // (portfolioStore.svelte.js's own `positionPrevMv()` formula) instead
+        // of the backend's own `r.day_prev_val` — `day_pnl` above is ALREADY
+        // re-sourced from the store (positionsDayPnlStore), so dividing it by
+        // a DIFFERENT, backend-derived denominator risked a mismatch whenever
+        // the two conventions disagreed on an edge case (e.g. a brand-new
+        // intraday position with no prior-session close).
+        const day_prev_val = portfolioAggregates.prevMvByAccount?.[acctKey] ?? 0;
+        // 2026-12-14 fix: TOTAL reads the firm-wide scalar (always
+        // unfiltered, matching the backend TOTAL row this branch only
+        // ever renders when no filter is active — see the `!filterActive`
+        // guard above); every real account reads the by-account map. Both
+        // sides of this branch are now sourced from the SAME portfolioStore
+        // map/scalar pair `day_pnl` above already uses, so a per-account
+        // row and the pinned TOTAL row can never disagree, and this grid's
+        // `pnl` figure can never drift from NavBreakdown's P-slot "P&L"
+        // column for the same account.
+        const pnl = r.account === 'TOTAL'
+          ? (portfolioAggregates.livePositionsPnl ?? 0)
+          : (portfolioAggregates.livePositionsPnlByAccount?.[acctKey] ?? 0);
         return {
           account: r.account,
           day_pnl,
-          pnl: Number(r.pnl) || 0,
+          pnl,
           day_change_percentage: dayChangePct(day_pnl, day_prev_val),
           day_prev_val,
         };
@@ -2644,7 +2739,7 @@
   // and arrives already correct; no backstop override is needed or applicable.
   const holdingsSummaryData = $derived.by(() => {
     if (!showSummary || !selectedSources.includes('holdings')) return [];
-    const filterActive = holdingsAccounts && holdingsAccounts.length > 0;
+    const filterActive = (holdingsAccounts && holdingsAccounts.length > 0) || _countryNarrowed;
     return holdingsSummary
       .filter(r => {
         if (!r?.account) return false;
@@ -2656,15 +2751,22 @@
         if (r.account === 'TOTAL') return !filterActive;
         return _includesHoldAcct(r.account);
       })
-      .map(r => ({
-        account: r.account,
-        day_pnl: holdingsDayPnlStore.byAccount[r.account] ?? (Number(r.day_change_val) || 0),
-        pnl:     Number(r.pnl)            || 0,
-        cur_val: Number(r.cur_val)        || 0,
-        inv_val: Number(r.inv_val)        || 0,
-        day_change_percentage: r.day_change_percentage ?? null,
-        pnl_percentage:        r.pnl_percentage        ?? null,
-      }));
+      .map(r => {
+        const day_pnl = holdingsDayPnlStore.byAccount[r.account] ?? (Number(r.day_change_val) || 0);
+        const cur_val = Number(r.cur_val) || 0;
+        return {
+          account: r.account,
+          day_pnl,
+          pnl:     Number(r.pnl)            || 0,
+          cur_val,
+          inv_val: Number(r.inv_val)        || 0,
+          // Recomputed from the SAME day_pnl the cell shows (positions path
+          // does the same) so Day % can never disagree with Day P&L when the
+          // store override differs from the backend's pre-computed percent.
+          day_change_percentage: dayChangePct(day_pnl, cur_val - day_pnl),
+          pnl_percentage:        r.pnl_percentage        ?? null,
+        };
+      });
   });
 
   // Sum body rows into a synthesised TOTAL — used when an account
@@ -2709,7 +2811,7 @@
     positionsSummaryData.filter(r => !isTotalRow(r) && _includesPosAcct(r.account))
   );
   const positionsSummaryTotal = $derived.by(() => {
-    const filterActive = positionsAccounts && positionsAccounts.length > 0;
+    const filterActive = (positionsAccounts && positionsAccounts.length > 0) || _countryNarrowed;
     // Backend TOTAL when no filter; synthesised TOTAL across the
     // filtered body when filter is active. Operator always sees a
     // TOTAL row pinned at the bottom.
@@ -2722,7 +2824,7 @@
     holdingsSummaryData.filter(r => !isTotalRow(r) && _includesHoldAcct(r.account))
   );
   const holdingsSummaryTotal = $derived.by(() => {
-    const filterActive = holdingsAccounts && holdingsAccounts.length > 0;
+    const filterActive = (holdingsAccounts && holdingsAccounts.length > 0) || _countryNarrowed;
     return filterActive
       ? [_synthesiseTotalRow(holdingsSummaryBody)]
       : holdingsSummaryData.filter(isTotalRow);
@@ -2740,37 +2842,20 @@
     holdingsSummaryGrid.setGridOption('pinnedBottomRowData', holdingsSummaryTotal);
   });
 
-  // Per-account cash debited on currently-held long options — same
-  // derivation the strip uses, but bucketed by account. For each long
-  // CE/PE position row:
-  //   num_lots = quantity / lot_size
-  //   cash    = average_price × lot_size × num_lots
-  // (mathematically equivalent to avg × qty, but explicit so the
-  // formula matches the operator's mental model and stays correct
-  // for any adapter that surfaces qty in lots).
-  const longOptCashByAccount = $derived.by(() => {
-    /** @type {Record<string, number>} */
-    const m = {};
-    let total = 0;
-    for (const p of positions) {
-      const sym = String(p?.tradingsymbol || '').toUpperCase();
-      if (!(sym.endsWith('CE') || sym.endsWith('PE'))) continue;
-      const rawQty = Number(p?.quantity) || 0;
-      if (rawQty <= 0) continue;
-      const qty = Math.abs(rawQty);
-      const avg = Number(p?.average_price) || 0;
-      const inst    = getInstrument?.(sym);
-      const lotSize = Number(inst?.ls) || 0;
-      const v = lotSize > 0
-        ? avg * lotSize * (qty / lotSize)
-        : avg * qty;  // fallback when instruments cache cold
-      const a = String(p?.account || '');
-      if (a) m[a] = (m[a] || 0) + v;
-      total += v;
-    }
-    m.TOTAL = total;
-    return m;
-  });
+  // Per-account cash debited on currently-held long options.
+  //
+  // 2026-12 Wave 2 Fix 3: reads `portfolioAggregates.longOptionsCashPaidByAccount`
+  // (portfolioStore.svelte.js) instead of re-deriving from `positions`
+  // locally — this file's own copy used a bare `endsWith('CE')||endsWith
+  // ('PE')` check with no digit anchor, so a plain equity ticker ending
+  // in those letters (confirmed real example: PRINCEPIPE) was
+  // misclassified as option premium. The store's version uses the
+  // shared, digit-anchored `isOptionSymbol` classifier. Keyed UPPERCASE
+  // (the store's convention) plus a `TOTAL` key, matching the shape this
+  // derived used to build locally.
+  const longOptCashByAccount = $derived.by(() => (
+    portfolioAggregates.longOptionsCashPaidByAccount ?? {}
+  ));
 
   const scopedFunds = $derived.by(() => {
     // Funds isn't owned by either Positions or Holdings — scope by
@@ -2781,7 +2866,7 @@
     // can pick it up without poking back into the positions array.
     return list.map(r => ({
       ...r,
-      _long_opt_cash: longOptCashByAccount[String(r.account || '')] || 0,
+      _long_opt_cash: longOptCashByAccount[String(r.account || '').toUpperCase()] || 0,
     }));
   });
 
@@ -3122,7 +3207,7 @@
   // `positions_refreshed` fires (clearAllProvisional) or after 60 s
   // (per-symbol clearFill safety fallback).
   const scopedPositions = $derived.by(() => {
-    const real = (positionsAccounts.length === 0
+    const real = (positionsAccounts.length === 0 && !_countryNarrowed
       ? positions
       : positions.filter(r => _includesPosAcct(r.account))
     ).filter(r => _matchStrategySym(r.tradingsymbol || r.symbol || ''));
@@ -3138,7 +3223,7 @@
     return provRows.length === 0 ? real : [...real, ...provRows];
   });
   const scopedHoldings = $derived(
-    (holdingsAccounts.length === 0
+    (holdingsAccounts.length === 0 && !_countryNarrowed
       ? holdings
       : holdings.filter(r => _includesHoldAcct(r.account))
     ).filter(r => _matchStrategySym(r.tradingsymbol || r.symbol || ''))
@@ -3301,7 +3386,10 @@
   // path (AddToPulseModal's `_handleSymbolPick`), which carries the
   // real exchange in inst.e.
   function _exchangeForType(t) {
-    return t === 'EQ' ? 'NSE' : 'NFO';
+    // Registry-ordered preference by picker kind (countryMath.kindExchangeFallback)
+    // instead of a hardcoded NSE/NFO pair.
+    const kind = t === 'FU' ? 'FUT' : t;
+    return kindExchangeFallback(t === 'EQ', kind)[0] || '';
   }
 
   // Resolve the target watchlist id for the next add. When the
@@ -3363,9 +3451,9 @@
     // — purely a UI hint; the actual exchange used below comes from
     // inst.e (the broker's authoritative value).
     const sym = String(inst.s || '').toUpperCase();
-    if (sym.endsWith('CE'))       typeInput = 'CE';
-    else if (sym.endsWith('PE'))  typeInput = 'PE';
-    else if (sym.endsWith('FUT') || inst.virtual) typeInput = 'FU';
+    if (String(inst.t || '').toUpperCase() === 'EQ') typeInput = 'EQ';
+    else if (isOptionSymbol(sym)) typeInput = sym.endsWith('PE') ? 'PE' : 'CE';
+    else if (isFutureSymbol(sym) || inst.virtual) typeInput = 'FU';
     else                          typeInput = 'EQ';
     // Virtual roots (GOLD, GOLD_NEXT) must be added directly — they are
     // intentionally the auto-roll watchlist entry, not a signal to open
@@ -3562,7 +3650,7 @@
                    : row.opt_type === 'PE' ? 'sym-pe'
                    : '';
     const _exchU = String(row.exchange || '').toUpperCase();
-    const _isMcxCds = _exchU === 'MCX' || _exchU === 'CDS';
+    const _isMcxCds = usesVirtualRoot(_exchU);
     const _rawSym = String(row.tradingsymbol || '');
     const _resolvedContract = _isMcxCds ? resolveVirtual(_rawSym, _exchU) : _rawSym;
     const symTitle = (_isMcxCds && _resolvedContract && _resolvedContract !== main)
@@ -3742,7 +3830,8 @@
    * The body renders regardless of whether SSE LTP is available.
    */
   function sparkRenderer(params) {
-    const sym    = String((params.data || {}).tradingsymbol || '').toUpperCase();
+    const row    = params.data || {};
+    const sym    = String(row.tradingsymbol || '').toUpperCase();
     let base     = sparklines[sym];
     if (!base || base.length === 0) {
       return '<span style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--c-muted);font-size: var(--fs-sm)">—</span>';
@@ -3764,7 +3853,19 @@
     // polling interval). _buildLtpSnap excludes non-positive values; the
     // `liveTail > 0` guard here is belt-and-suspenders against any transient
     // 0 collapsing the polyline to baseline.
-    const liveTail = _liveLtpSnap[sym];
+    //
+    // quote_symbol-first lookup (2026-12-14 fix, same class as
+    // mkResolveCellLtp/pulseUnified.js:mergeMoverRows): an MCX mover row's
+    // `tradingsymbol` is the bare commodity root ("CRUDEOIL") while SSE
+    // ticks land on the resolved front-month contract, `row.quote_symbol`
+    // ("CRUDEOIL25AUGFUT"). Before this fix, `_liveLtpSnap[sym]` read the
+    // bare-root key, which only the ~30s mover poll itself ever refreshes
+    // — the sparkline's own "sub-second vs polling interval" live-tail
+    // enhancement silently never fired for a bare-root MCX mover, even
+    // though the SAME row's LTP cell (mkResolveCellLtp) was already
+    // showing a genuinely live price via the quote_symbol key.
+    const quoteSym = row.quote_symbol ? String(row.quote_symbol).toUpperCase() : null;
+    const liveTail = (quoteSym && _liveLtpSnap[quoteSym] > 0) ? _liveLtpSnap[quoteSym] : _liveLtpSnap[sym];
     const closes = (typeof liveTail === 'number' && liveTail > 0)
       ? [...base.slice(0, -1), liveTail]
       : base;
@@ -3919,7 +4020,7 @@
           // (firm-wide) regardless of the operator's account filter —
           // disagreed with the account-filtered rows above it.
           if (p.node?.rowPinned && p.data?._majorGroup === 'positions')
-            return positionsDayPnlStore.filteredTotal(positionsAccounts) ?? p.data?.day_pnl;
+            return positionsDayPnlStore.filteredTotal(_effPosKey ? _effPosKey.split('|') : []) ?? p.data?.day_pnl;
           if (p.node?.rowPinned) return p.data?.day_pnl;
           // 2026-09-27 audit fix: this used to prefer
           // positionsDerivedStore.get(sym).day_pnl — a per-SYMBOL
@@ -4360,18 +4461,25 @@
     const inst = getInstrument?.(_tsym);
     const lot = Number(inst?.ls) || 0;
     const side = _computeTicketSide(r);
-    const isRealAcct = (/** @type {any} */ a) => !!(a && !String(a).includes('#'));
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
     // Pass currentQty (signed position qty) so SymbolPanel's footer
     // Submit button reflects the real pending action ("Submit · CLOSE ·
     // SELL 75") for position rows. Watchlist/mover/anchor rows (no
     // position) get currentQty=0.
-    const posQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
+    const rowPosQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
+    // A Pulse row is per (account, symbol) but MERGES product legs (NRML+MIS),
+    // so `qty_pos` can be a multi-product sum. Seed the close from exactly one
+    // account+product leg of the live book, never the merged total.
+    const _seed = rowPosQty !== 0 && preAccount
+      ? resolveCloseSeed({ symbol: _tsym, account: preAccount, product: r.product,
+          signedQty: rowPosQty, positionRows: portfolioStore.positions.rows })
+      : null;
+    const posQty = _seed ? _seed.currentQty : rowPosQty;
     openTicket({
       symbol:     _tsym,
       exchange:   r.exchange,
-      side,
+      side:       posQty > 0 ? 'SELL' : (posQty < 0 ? 'BUY' : side),
       qty:        Math.abs(posQty) || lot,
       lotSize:    lot,
       accounts:   realAccounts,
@@ -4385,7 +4493,7 @@
       // (see mergePositionRows); `undefined` here lets OrderTicket fall
       // back to its own default (NRML for F&O / CNC for equity) exactly
       // as before this fix, rather than guessing a possibly-wrong one.
-      product:    posQty !== 0 ? (r.product || undefined) : undefined,
+      product:    posQty !== 0 ? (r.product || _seed?.product || undefined) : undefined,
     });
   }
 
@@ -4407,7 +4515,6 @@
     if (!_tsymOk) return;
     const inst = getInstrument?.(_tsym);
     const lot = Number(inst?.ls) || 0;
-    const isRealAcct = (/** @type {any} */ a) => !!(a && !String(a).includes('#'));
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
     const posQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
@@ -4443,7 +4550,6 @@
     const inst = getInstrument?.(sym);
     const lot  = Number(inst?.ls) || 0;
     const side = Number(r.qty_pos) < 0 ? 'SELL' : 'BUY';
-    const isRealAcct = (/** @type {any} */ a) => !!(a && !String(a).includes('#'));
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
     const avg = Number(r.avg_combined);
@@ -4455,11 +4561,11 @@
     // trusting this hint, but resolve it here too so the hint is never
     // actively wrong when the cache IS warm for the contract's root
     // future even though the option row itself missed.
-    const _draftRoot = sym.match(/^([A-Z]+)/)?.[1] || '';
+    const _draftRoot = symbolRoot(sym);
     const _draftRootFut = _draftRoot && findNearestFuture ? findNearestFuture(_draftRoot) : null;
     openTicket({
       symbol:    sym,
-      exchange:  r.exchange || inst?.e || _draftRootFut?.e || 'NFO',
+      exchange:  r.exchange || inst?.e || _draftRootFut?.e || '',
       side,
       action:    'open',
       // 2026-11-04 fix (operator: "basically the draft position
@@ -4642,8 +4748,9 @@
   async function ctxAddWatch(row) {
     closeContextMenu();
     const sym  = String(row.tradingsymbol || '').trim();
-    const exch = String(row.exchange || 'NFO').trim();
+    const exch = resolveRowExchange(row, sym);
     if (!sym) return;
+    if (!exch) { error = 'Exchange unresolved'; return; }
     const targetId = focusedListId ?? [...activeIds][0];
     if (!targetId) return;
     try {
@@ -4754,8 +4861,17 @@
       if (r.src?.h) {
         hDayPnl += Number(r.day_pnl) || 0;
         hPnl    += Number(r.pnl)     || 0;
-        // Cur Val: qty_hold × ltp
-        const cv = (Number(r.qty_hold) || 0) * (Number(r.ltp) || 0);
+        // Cur Val: qty_hold × ltp, falling back to the merged row's own
+        // broker cur_val accumulator (pulseUnified.js's `_cur_val_fallback`,
+        // Σ r.cur_val across every leg merged into this row) when `r.ltp`
+        // hasn't resolved yet. 2026-12 Wave 2 Fix 4: was a bare
+        // `qty_hold × (ltp || 0)` with no fallback at all, silently
+        // contributing 0 for a row with no live LTP yet.
+        const heldQty = Number(r.qty_hold) || 0;
+        const ltp     = Number(r.ltp) || 0;
+        const cv = (ltp > 0 && heldQty !== 0)
+          ? heldQty * ltp
+          : Number(r._cur_val_fallback || 0);
         hCurVal += cv;
         hCount++;
       }
@@ -5111,9 +5227,10 @@
               {#if accountPicker && availableAccounts.length > 0}
                 <span class="mp-head-sep" aria-hidden="true"></span>
                 <div class="mp-head-acct">
-                  <AccountMultiSelect bind:value={positionsAccounts}
-                    options={availableAccounts.map(a => ({ value: a, label: a }))}
-                    ariaLabel="Filter Positions by broker account" />
+                  <CountrySelect />
+                  <div class="mp-head-acct-ms"><AccountMultiSelect bind:value={positionsAccounts}
+                    options={_pickerAccounts.map(a => ({ value: a, label: a }))}
+                    ariaLabel="Filter Positions by broker account" /></div>
                 </div>
               {/if}
             {/snippet}
@@ -5158,9 +5275,10 @@
               {#if accountPicker && availableAccounts.length > 0}
                 <span class="mp-head-sep" aria-hidden="true"></span>
                 <div class="mp-head-acct">
-                  <AccountMultiSelect bind:value={holdingsAccounts}
-                    options={availableAccounts.map(a => ({ value: a, label: a }))}
-                    ariaLabel="Filter Holdings by broker account" />
+                  <CountrySelect />
+                  <div class="mp-head-acct-ms"><AccountMultiSelect bind:value={holdingsAccounts}
+                    options={_pickerAccounts.map(a => ({ value: a, label: a }))}
+                    ariaLabel="Filter Holdings by broker account" /></div>
                 </div>
               {/if}
             {/snippet}
@@ -5210,7 +5328,8 @@
       // they want to track here too.
       const targetId = focusedListId ?? [...activeIds][0];
       if (!targetId) throw new Error('No active watchlist');
-      await addToWatchlistDeduped(targetId, sym, exch || 'NFO');
+      if (!exch) throw new Error('Exchange unresolved');
+      await addToWatchlistDeduped(targetId, sym, exch);
       await loadActive();
     }} />
 {/if}
@@ -5356,13 +5475,13 @@
               onclick={() => optionPickerSide = 'CE'}
               class="text-[0.65rem] font-bold px-2.5 py-0.5 transition-colors
                      {optionPickerSide === 'CE'
-                       ? 'bg-[var(--c-action)] text-[#0a1628]'
+                       ? 'bg-[var(--c-action)] text-[var(--navy-ink-deep)]'
                        : 'text-[var(--c-muted)] hover:bg-[var(--algo-amber-bg-soft)]'}">CE</button>
             <button type="button"
               onclick={() => optionPickerSide = 'PE'}
               class="text-[0.65rem] font-bold px-2.5 py-0.5 transition-colors
                      {optionPickerSide === 'PE'
-                       ? 'bg-[var(--c-action)] text-[#0a1628]'
+                       ? 'bg-[var(--c-action)] text-[var(--navy-ink-deep)]'
                        : 'text-[var(--c-muted)] hover:bg-[var(--algo-amber-bg-soft)]'}">PE</button>
           </span>
           <!-- Strike dropdown -->
@@ -5526,12 +5645,12 @@
   :global(.badge-p) { color: var(--algo-sky); background: var(--algo-sky-bg);   }
   :global(.badge-h) { color: var(--c-long); background: var(--algo-green-bg); }
   :global(.badge-w) { color: var(--c-action); background: var(--algo-amber-bg); }
-  :global(.badge-u) { color: #c084fc; background: rgba(192,132,252,0.14); }
+  :global(.badge-u) { color: var(--algo-violet); background: var(--algo-violet-bg); }
   :global(.badge-m-pos) { color: var(--c-long); background: var(--algo-green-bg); }
   :global(.badge-m-neg) { color: var(--c-short); background: var(--algo-red-bg);   }
   :global(.badge-o) {
     background: rgba(251,113,133,0.18);
-    color: #fb7185;
+    color: var(--algo-rose);
     border: 1px solid rgba(251,113,133,0.4);
   }
   /* Covered-call lot-count badge — green pill with the number of whole
@@ -5564,7 +5683,7 @@
     display: inline-block;
     margin-left: 6px;
     padding: 0 4px;
-    color: rgba(248,113,113,0.45);
+    color: var(--algo-red-45);
     font-size: var(--fs-lg);
     font-weight: 700;
     line-height: 12px;
@@ -5575,7 +5694,7 @@
   }
   :global(.sym-remove:hover) {
     color: var(--c-short);
-    background: rgba(248,113,113,0.12);
+    background: var(--algo-red-12);
   }
   /* Compositor-thread :active so mobile / touch clicks feel
      responsive even when the main thread is busy. ag-Grid cell
@@ -5584,7 +5703,7 @@
      ~300ms double-tap-zoom delay off. */
   :global(.sym-remove:active) {
     transform: scale(0.92);
-    background: rgba(248,113,113,0.18);
+    background: var(--algo-red-18);
   }
   :global(.sym-remove) { touch-action: manipulation; }
 
@@ -5595,7 +5714,7 @@
     display: inline-block;
     margin-left: 4px;
     padding: 0 4px;
-    color: rgba(126,151,184,0.55);
+    color: var(--algo-muted-border);
     font-size: var(--fs-lg);
     font-weight: 700;
     line-height: 12px;
@@ -5606,11 +5725,11 @@
   }
   :global(.sym-actions:hover) {
     color: var(--c-action);
-    background: rgba(251,191,36,0.10);
+    background: var(--algo-amber-10);
   }
   :global(.sym-actions:active) {
     transform: scale(0.92);
-    background: rgba(251,191,36,0.18);
+    background: var(--algo-amber-bg-hover);
   }
   :global(.sym-actions) { touch-action: manipulation; }
 
@@ -5633,7 +5752,7 @@
   :global(.ag-row:hover .sym-move) { opacity: 1; }
   :global(.sym-move:hover) {
     color: var(--c-action);
-    background: rgba(251,191,36,0.12);
+    background: var(--algo-amber-12);
   }
 
   /* Mobile / touch screens — hover doesn't trigger reliably, so the
@@ -5643,7 +5762,7 @@
     :global(.sym-move) { opacity: 0.55; }
     :global(.sym-move:active) {
       color: var(--c-action);
-      background: rgba(251,191,36,0.18);
+      background: var(--algo-amber-bg-hover);
     }
   }
 
@@ -5856,7 +5975,7 @@
     font-family: var(--font-numeric);
   }
   .mp-nonlive-banner[data-mode='sim'] {
-    background: rgba(74, 222, 128, 0.14);
+    background: var(--algo-green-bg-mid);
     border-color: var(--c-long);
   }
   .mp-nonlive-banner[data-mode='paper'] {
@@ -5968,7 +6087,7 @@
        out of scope here (operator asked specifically about Pulse). */
     border-radius: 4px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35),
-                inset 0 1px 0 rgba(255, 255, 255, 0.06);
+                inset 0 1px 0 var(--white-06);
     background: var(--card-bg-elevated);
     overflow: hidden;
     /* --ch-padding override removed (2026-10 CardHeader/grid consistency
@@ -5989,7 +6108,7 @@
      tokens locked to canonical .algo-card-title; only COLOR varies
      per bucket (semantic — positions/holdings/winners/losers/watch). */
   .mp-bucket-label {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     font-weight: 700;
     letter-spacing: 0.04em;
@@ -6015,7 +6134,7 @@
   .mp-pinwatch-leftbar {
     display: flex;
     align-items: center;
-    border-left: 3px solid rgba(251, 191, 36, 0.85);
+    border-left: 3px solid var(--algo-amber-85);
     padding-left: 0.35rem;
   }
 
@@ -6164,10 +6283,10 @@
        Layered over opaque #1d2a44 base — prevents scrolled rows
        from bleeding through the pinned-bottom TOTAL row. */
     background:
-      linear-gradient(rgba(251,191,36,0.22), rgba(251,191,36,0.22)),
+      linear-gradient(var(--algo-amber-bg-strong), var(--algo-amber-bg-strong)),
       #1d2a44 !important;
-    border-top: 2px solid rgba(251, 191, 36, 0.70) !important;
-    border-bottom: 1px solid rgba(251, 191, 36, 0.55) !important;
+    border-top: 2px solid var(--algo-amber-70) !important;
+    border-bottom: 1px solid var(--algo-amber-border) !important;
   }
   /* Keep the 2026-09 whisper cell-divider off the TOTAL stratum — same
      rule as app.css's `.ag-row.totals-row .ag-cell` (derivatives/
@@ -6185,7 +6304,7 @@
      direction tint so the row reads as an aggregate, not as a
      direction-coded data row. */
   :global(.ag-theme-algo .mp-total-row .ag-col-sym) {
-    background-color: rgba(251, 191, 36, 0.20) !important;
+    background-color: var(--algo-amber-20) !important;
   }
   /* TOTAL row LTP cell — suppress the incoming LTP heat colouring
      so the amber TOTAL stratum stays uniform. */
@@ -6343,6 +6462,13 @@
   }
   .mp-head-acct {
     flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .mp-head-acct-ms {
+    flex: 0 0 auto;
     width: 7rem;
     min-width: 0;
   }
@@ -6385,14 +6511,14 @@
     font-weight: 700;
     color: var(--c-action);
     background: transparent;
-    border: 1px solid rgba(251, 191, 36, 0.4);
+    border: 1px solid var(--algo-amber-40);
     border-radius: 4px;
     cursor: pointer;
     transition: background 0.12s, border-color 0.12s;
   }
   .mp-add-btn:hover {
-    background: rgba(251, 191, 36, 0.10);
-    border-color: rgba(251, 191, 36, 0.7);
+    background: var(--algo-amber-10);
+    border-color: var(--algo-amber-70);
   }
 
   /* Section label inside the unified Add popup — separates the
@@ -6400,7 +6526,7 @@
      read as distinct without needing tabs. Canonical .algo-card-title
      tokens (operator 2026-07-01: "GREEKS is good, make uniform"). */
   :global(.mp-add-section-label) {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     font-weight: 700;
     text-transform: uppercase;
@@ -6424,9 +6550,9 @@
   :global(.search-modal) {
     width: min(28rem, 92vw);
     background: var(--card-bg-gradient);
-    border: 1px solid rgba(251, 191, 36, 0.55);
+    border: 1px solid var(--algo-amber-border);
     border-radius: 6px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 16px 40px var(--black-60);
     /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind
        border decoration, to show the modal") — unified ring, same as
        every other modal in the app. */

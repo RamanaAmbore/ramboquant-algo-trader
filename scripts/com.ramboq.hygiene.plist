@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ramboq.hygiene</string>
+    <!-- Every 15 minutes; scripts/hygiene/run.sh decides whether anything is DUE (IST >= 01:30, no marker for the
+         IST date), so a sleeping Mac catches up on wake. NOT loaded automatically. Swap commands are in the
+         header of scripts/hygiene/run.sh and docs/guides/HYGIENE_PIPELINE.md. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/zsh</string>
+        <string>-lc</string>
+        <string>$HOME/projects/ramboq/scripts/hygiene/run.sh</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>900</integer>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>KeepAlive</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>/tmp/com.ramboq.hygiene.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/com.ramboq.hygiene.err.log</string>
+</dict>
+</plist>

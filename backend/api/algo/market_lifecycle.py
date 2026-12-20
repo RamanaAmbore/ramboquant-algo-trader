@@ -34,6 +34,7 @@ existing close-summary task.
 from __future__ import annotations
 
 import asyncio
+from backend.shared.helpers.tasks import spawn_retained
 from datetime import datetime, time as dtime, timedelta
 from typing import Awaitable, Callable, Optional
 
@@ -323,7 +324,7 @@ class MarketLifecycle:
         # Persist audit rows (one per event fired). Fire-and-forget — a
         # DB outage must not stall the poll loop.
         if fired:
-            asyncio.create_task(_persist_audit_rows(fired, now_ist))
+            spawn_retained(_persist_audit_rows(fired, now_ist))
 
         return {"events": fired}
 

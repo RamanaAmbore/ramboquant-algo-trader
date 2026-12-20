@@ -61,6 +61,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const ORDER_TICKET_PATH = path.resolve(DIR, '../src/lib/order/OrderTicket.svelte');
@@ -99,7 +100,7 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
 
   test('the draft override rule uses the app-wide muted-slate palette, dashed border, and out-ranks buy/sell/basket on specificity', () => {
     const rule = panelSrc.match(/\.oes-common-submit\.oes-common-submit-draft\s*\{([\s\S]*?)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/rgba\(126, 151, 184, 0\.18\)/);
+    expect(rule).toMatch(/rgba\(126, 151, 184, 0\.18\)|var\(--slate-18\)/);
     expect(rule).toMatch(/rgba\(126, 151, 184, 0\.65\)/);
     expect(rule).toMatch(/border-style:\s*dashed/);
     expect(rule).toMatch(/var\(--algo-muted\)/);
@@ -132,7 +133,7 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
     expect(ticketSrc).toMatch(/\{#if !actionsHidden\}/);
     expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-draft \{/);
     // Still violet — confirming this spec did not (and should not) touch it.
-    expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-draft \{\s*background: rgba\(192,132,252,0\.22\);/);
+    expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-draft \{\s*background: (?:rgba\(192,132,252,0\.22\)|var\(--algo-violet-bg-strong\));/);
   });
 
   test('regression pin: draft OFF keeps buy/sell/basket flavour resolution and ADD/CLOSE-qualified side labels exactly as before', () => {
@@ -191,7 +192,6 @@ async function mockHeldLong(page) {
 /**
  * Load dashboard, force the positions store to fetch the mocked feed, then
  * open the ticket through the dev-only hook with the given prefill.
- * Returns false (test skipped) only when the hooks are absent from the build.
  * (Same pattern as order_ticket_currentqty_from_watchlist.spec.js.)
  */
 async function openTicketWithPrefill(page, prefill) {
@@ -207,10 +207,9 @@ async function openTicketWithPrefill(page, prefill) {
     )
     .then(() => true)
     .catch(() => false);
-  if (!hooksReady) {
-    test.skip(true, 'window.__stores test hooks not present in this build');
-    return false;
-  }
+  // The dev build always carries the __stores hooks; their absence is a broken
+  // build, which must fail here rather than skip the colour assertions.
+  expect(hooksReady, 'window.__stores test hooks present in this build').toBe(true);
 
   const positionsResponse = page.waitForResponse((r) => r.url().includes('/api/positions/'));
   await page.evaluate(() =>
@@ -224,17 +223,16 @@ async function openTicketWithPrefill(page, prefill) {
 
   const modal = page.locator('.oes-modal').first();
   await expect(modal).toBeVisible({ timeout: 8_000 });
-  return true;
 }
 
-test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colours Submit slate — live', () => {
+test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colours Submit slate — mocked positions', () => {
   test.setTimeout(90_000);
 
   test('Draft OFF (control): held long still shows CLOSE/SELL + ADD/BUY, Submit is buy/sell-coloured — unaffected baseline', async ({ page }) => {
     await mockHeldLong(page);
     await loginAsAdmin(page);
 
-    const opened = await openTicketWithPrefill(page, {
+    await openTicketWithPrefill(page, {
       symbol: SYMBOL,
       exchange: 'NFO',
       side: 'SELL',
@@ -245,7 +243,6 @@ test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colour
       currentQty: LOT_SIZE,
       action: 'open',
     });
-    if (!opened) return;
 
     const sellBtn = page.locator('.oes-modal .ot-side-btn.ot-side-sell').first();
     const buyBtn = page.locator('.oes-modal .ot-side-btn.ot-side-buy').first();
@@ -264,7 +261,7 @@ test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colour
     await mockHeldLong(page);
     await loginAsAdmin(page);
 
-    const opened = await openTicketWithPrefill(page, {
+    await openTicketWithPrefill(page, {
       symbol: SYMBOL,
       exchange: 'NFO',
       side: 'SELL',
@@ -275,7 +272,6 @@ test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colour
       currentQty: LOT_SIZE,
       action: 'open',
     });
-    if (!opened) return;
 
     // Sanity baseline before toggling Draft — confirms the mocked position
     // really does drive ADD/CLOSE qualification in this environment.
@@ -284,11 +280,9 @@ test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colour
     expect(((await sellBtnBefore.textContent()) || '').trim()).toBe('CLOSE/SELL');
 
     const draftCheckbox = page.locator('.oes-modal .ot-draft-toggle input[type="checkbox"]').first();
-    const draftVisible = await draftCheckbox.isVisible({ timeout: 8_000 }).catch(() => false);
-    if (!draftVisible) {
-      test.skip(true, 'DRAFT toggle not rendered for this symbol/action in this build');
-      return;
-    }
+    // The held-long fixture always qualifies for the DRAFT toggle; a missing
+    // toggle is a regression and must fail, not skip.
+    await expect(draftCheckbox, 'DRAFT toggle rendered for the held long').toBeVisible({ timeout: 8_000 });
     await draftCheckbox.click();
 
     const sellBtnAfter = page.locator('.oes-modal .ot-side-btn.ot-side-sell').first();
@@ -304,7 +298,7 @@ test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colour
     await mockHeldLong(page);
     await loginAsAdmin(page);
 
-    const opened = await openTicketWithPrefill(page, {
+    await openTicketWithPrefill(page, {
       symbol: SYMBOL,
       exchange: 'NFO',
       side: 'SELL',
@@ -315,14 +309,11 @@ test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colour
       currentQty: LOT_SIZE,
       action: 'open',
     });
-    if (!opened) return;
 
     const draftCheckbox = page.locator('.oes-modal .ot-draft-toggle input[type="checkbox"]').first();
-    const draftVisible = await draftCheckbox.isVisible({ timeout: 8_000 }).catch(() => false);
-    if (!draftVisible) {
-      test.skip(true, 'DRAFT toggle not rendered for this symbol/action in this build');
-      return;
-    }
+    // The held-long fixture always qualifies for the DRAFT toggle; a missing
+    // toggle is a regression and must fail, not skip.
+    await expect(draftCheckbox, 'DRAFT toggle rendered for the held long').toBeVisible({ timeout: 8_000 });
     await draftCheckbox.click();
 
     const submitBtn = page.locator('.oes-common-submit').first();

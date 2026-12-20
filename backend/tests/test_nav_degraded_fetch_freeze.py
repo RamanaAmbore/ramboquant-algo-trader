@@ -385,6 +385,176 @@ class TestFundsPhaseRecoversAccountsMissingAttrsEntirely:
 
 
 # ---------------------------------------------------------------------------
+# _fetch_funds_phase — session-anchored closed-hours gate (2026-12-13 fix).
+# Confirmed live incident: `nav_daily` moved on a byte-identical book across
+# a weekend with zero trades — a cold `peek("funds")` (30s TTL, goes cold
+# within seconds of market close every night regardless of whether anything
+# ever busts it) fell straight through to a LIVE broker call unconditionally
+# while closed, pairing a weekend-reset opening_balance/option_premium
+# against the STILL-FROZEN prior-session daily_book positions batch.
+# ---------------------------------------------------------------------------
+
+class TestFundsPhaseSessionAnchoredClosedHoursGate:
+    @pytest.mark.asyncio
+    async def test_weekday_night_same_session_still_calls_broker(self):
+        """The existing, intended weeknight behaviour is unchanged: a
+        cold cache right after today's own real trading-day close still
+        does ONE live broker fetch for tonight's own session."""
+        from backend.api.algo.nav import _fetch_funds_phase
+        from datetime import datetime, timezone
+
+        df = pd.DataFrame([
+            {"account": "ZG0790", "avail opening_balance": 10000.0, "util option_premium": 0.0},
+        ])
+        accounts_in: list[str] = []
+        errors: list[str] = []
+        # Friday 20:00 IST = Friday 14:30 UTC -- a real trading day, right
+        # after close.
+        friday_night = datetime(2026, 9, 25, 14, 30, tzinfo=timezone.utc)
+        with patch(
+            "backend.api.helpers.snapshot_gate._any_segment_open", return_value=False,
+        ), patch(
+            "backend.api.cache.peek", return_value=None,
+        ), patch(
+            "backend.api.cache.peek_stale", return_value=None,
+        ), patch(
+            "backend.shared.helpers.date_time_utils.timestamp_indian",
+            return_value=friday_night,
+        ), patch(
+            "backend.brokers.broker_apis.fetch_margins", return_value=[df],
+        ) as mock_fetch:
+            total = await _fetch_funds_phase(accounts_in, errors)
+
+        mock_fetch.assert_called_once()
+        assert total == pytest.approx(10000.0)
+
+    @pytest.mark.asyncio
+    async def test_weekend_cold_cache_never_calls_broker_degrades_understated(self):
+        """The confirmed bug fix: a cold cache on a SATURDAY (a different
+        closed session from the last real trading day, Friday) must
+        never call the live broker — it degrades to understated 0.0
+        instead, matching positions/holdings' own unconditional
+        closed-hours convention."""
+        from backend.api.algo.nav import _fetch_funds_phase
+        from datetime import datetime, timezone
+
+        accounts_in: list[str] = []
+        errors: list[str] = []
+        # Saturday 14:00 IST = Saturday 08:30 UTC.
+        saturday = datetime(2026, 9, 26, 8, 30, tzinfo=timezone.utc)
+        with patch(
+            "backend.api.helpers.snapshot_gate._any_segment_open", return_value=False,
+        ), patch(
+            "backend.api.cache.peek", return_value=None,
+        ), patch(
+            "backend.api.cache.peek_stale", return_value=None,
+        ), patch(
+            "backend.shared.helpers.date_time_utils.timestamp_indian",
+            return_value=saturday,
+        ), patch(
+            "backend.brokers.broker_apis.fetch_margins",
+        ) as mock_fetch:
+            total = await _fetch_funds_phase(accounts_in, errors)
+
+        mock_fetch.assert_not_called()
+        assert total == 0.0
+        assert any("funds" in e and "UNDERSTATED" in e for e in errors)
+
+    @pytest.mark.asyncio
+    async def test_weekend_falls_back_to_stale_cache_before_ever_degrading(self):
+        """A STALE (TTL-expired) cache entry from Friday is used in
+        preference to either a live broker call or an understated 0.0 —
+        the "staleness freeze" convention (`peek_stale`), checked BEFORE
+        the session-match gate."""
+        from backend.api.algo.nav import _fetch_funds_phase
+        from datetime import datetime, timezone
+
+        row1 = MagicMock(); row1.account = "ZG0790"; row1.cash = 12345.0; row1.option_premium = 0.0
+        stale_cached = MagicMock(rows=[row1], stale_accounts=[])
+
+        accounts_in: list[str] = []
+        errors: list[str] = []
+        sunday = datetime(2026, 9, 27, 8, 30, tzinfo=timezone.utc)
+        with patch(
+            "backend.api.helpers.snapshot_gate._any_segment_open", return_value=False,
+        ), patch(
+            "backend.api.cache.peek", return_value=None,
+        ), patch(
+            "backend.api.cache.peek_stale", return_value=stale_cached,
+        ), patch(
+            "backend.shared.helpers.date_time_utils.timestamp_indian",
+            return_value=sunday,
+        ), patch(
+            "backend.brokers.broker_apis.fetch_margins",
+        ) as mock_fetch:
+            total = await _fetch_funds_phase(accounts_in, errors)
+
+        mock_fetch.assert_not_called()
+        assert total == pytest.approx(12345.0)
+        assert errors == []
+
+    @pytest.mark.asyncio
+    async def test_restart_at_2345_same_trading_day_still_calls_broker(self):
+        """A process restart inside the ~23:45-23:59 IST NAV-compute
+        window on a genuine trading day re-enters this exact code path
+        with a COLD in-memory cache (a fresh process has an empty
+        `_store`) — this must behave IDENTICALLY to the ordinary
+        weeknight cold-cache case, not regress into the weekend
+        degrade branch, since it is still the SAME trading session."""
+        from backend.api.algo.nav import _fetch_funds_phase
+        from datetime import datetime, timezone
+
+        df = pd.DataFrame([
+            {"account": "ZG0790", "avail opening_balance": 10000.0, "util option_premium": 0.0},
+        ])
+        accounts_in: list[str] = []
+        errors: list[str] = []
+        # Wednesday 23:50 IST = Wednesday 18:20 UTC — a real trading day,
+        # well after close, inside the NAV-compute window.
+        late_night = datetime(2026, 9, 23, 18, 20, tzinfo=timezone.utc)
+        with patch(
+            "backend.api.helpers.snapshot_gate._any_segment_open", return_value=False,
+        ), patch(
+            "backend.api.cache.peek", return_value=None,
+        ), patch(
+            "backend.api.cache.peek_stale", return_value=None,
+        ), patch(
+            "backend.shared.helpers.date_time_utils.timestamp_indian",
+            return_value=late_night,
+        ), patch(
+            "backend.brokers.broker_apis.fetch_margins", return_value=[df],
+        ) as mock_fetch:
+            total = await _fetch_funds_phase(accounts_in, errors)
+
+        mock_fetch.assert_called_once()
+        assert total == pytest.approx(10000.0)
+
+    @pytest.mark.asyncio
+    async def test_open_market_unaffected_still_calls_broker_directly(self):
+        """When a segment is genuinely open, this gate never engages at
+        all — unchanged from before this fix."""
+        from backend.api.algo.nav import _fetch_funds_phase
+
+        df = pd.DataFrame([
+            {"account": "ZG0790", "avail opening_balance": 10000.0, "util option_premium": 0.0},
+        ])
+        accounts_in: list[str] = []
+        errors: list[str] = []
+        with patch(
+            "backend.api.helpers.snapshot_gate._any_segment_open", return_value=True,
+        ), patch(
+            "backend.api.cache.peek",
+        ) as mock_peek, patch(
+            "backend.brokers.broker_apis.fetch_margins", return_value=[df],
+        ) as mock_fetch:
+            total = await _fetch_funds_phase(accounts_in, errors)
+
+        mock_peek.assert_not_called()
+        mock_fetch.assert_called_once()
+        assert total == pytest.approx(10000.0)
+
+
+# ---------------------------------------------------------------------------
 # compute_firm_nav — the concrete scenario from the bug report
 # ---------------------------------------------------------------------------
 
@@ -748,9 +918,23 @@ class TestComputeFirmNavUnderstatedField:
         empty): tagging it would also block every day for a genuinely
         zero-holdings firm, and a REAL DB outage at write time already
         fails the upsert itself, which retries via the existing
-        exception path in `_run_nav_compute_once`."""
-        from backend.api.algo.nav import compute_firm_nav
+        exception path in `_run_nav_compute_once`.
 
+        2026-12-13 fix note: `_fetch_funds_phase`'s own session-anchored
+        closed-hours gate now calls `timestamp_indian()` — this test
+        must pin it to a deterministic SAME-trading-session weeknight
+        (matching its own documented "scheduled 23:45 IST compute path"
+        scenario), or it is at the mercy of whatever the real wall-clock
+        date happens to be whenever the suite runs (a weekend/holiday
+        real-clock date would otherwise make the funds leg ALSO
+        understated here, which is correct behaviour, but not what this
+        specific test is checking)."""
+        from backend.api.algo.nav import compute_firm_nav
+        from datetime import datetime, timezone
+
+        # Wednesday 23:50 IST -- a real trading day, well after close,
+        # the SAME trading session that just closed.
+        weeknight = datetime(2026, 9, 23, 18, 20, tzinfo=timezone.utc)
         with patch(
             "backend.api.algo.nav._resolve_conn_keys",
             new=AsyncMock(return_value=["ZG0790"]),
@@ -758,6 +942,11 @@ class TestComputeFirmNavUnderstatedField:
             "backend.api.helpers.snapshot_gate._any_segment_open", return_value=False,
         ), patch(
             "backend.api.cache.peek", return_value=None,
+        ), patch(
+            "backend.api.cache.peek_stale", return_value=None,
+        ), patch(
+            "backend.shared.helpers.date_time_utils.timestamp_indian",
+            return_value=weeknight,
         ), patch(
             "backend.brokers.broker_apis.fetch_margins",
             return_value=[pd.DataFrame([{"account": "ZG0790", "avail opening_balance": 0.0}])],
@@ -793,6 +982,13 @@ class TestComputeFirmNavUnderstatedField:
                 raise RuntimeError("boom")
         bad_snap.rows = _BoomRows()
 
+        # 2026-12-13 fix note — see the sibling test above for why this
+        # must be pinned to a deterministic same-session weeknight now
+        # that `_fetch_funds_phase` calls `timestamp_indian()`. This
+        # test's own assertion is loose (`any(...)`, not `== []`), so it
+        # would pass either way, but pinning it avoids latent flakiness.
+        from datetime import datetime, timezone
+        weeknight = datetime(2026, 9, 23, 18, 20, tzinfo=timezone.utc)
         with patch(
             "backend.api.algo.nav._resolve_conn_keys",
             new=AsyncMock(return_value=["ZG0790"]),
@@ -800,6 +996,11 @@ class TestComputeFirmNavUnderstatedField:
             "backend.api.helpers.snapshot_gate._any_segment_open", return_value=False,
         ), patch(
             "backend.api.cache.peek", return_value=None,
+        ), patch(
+            "backend.api.cache.peek_stale", return_value=None,
+        ), patch(
+            "backend.shared.helpers.date_time_utils.timestamp_indian",
+            return_value=weeknight,
         ), patch(
             "backend.brokers.broker_apis.fetch_margins",
             return_value=[pd.DataFrame([{"account": "ZG0790", "avail opening_balance": 0.0}])],

@@ -183,7 +183,8 @@ test.describe('Static — Issue 2: amber alpha scale extraction', () => {
     // match, or an existing var()+fallback already in place) — this guard
     // documents the intentional residual so a future pass doesn't assume
     // they were missed.
-    expect(countLiteral(DERIV_SRC, 251, 191, 36, '0\\.10')).toBeGreaterThan(0);
+    // 2026-12-17: the 0.10 alpha now spells var(--algo-amber-10) (same value) — count either spelling.
+    expect(countLiteral(DERIV_SRC, 251, 191, 36, '0\\.10') + (DERIV_SRC.match(/var\(--algo-amber-10\)/g) || []).length).toBeGreaterThan(0);
   });
 });
 
@@ -205,12 +206,13 @@ test.describe('Static — Issue 3: --grid-cell-divider aliases --sep-color', () 
 
 test.describe('Live — computed color at both ends of the alias chain', () => {
   test(':root custom properties resolve to the pre-refactor literal values (public /performance page)', async ({ page }) => {
-    // networkidle, not domcontentloaded — in dev mode Vite injects app.css
+    // Wait for the custom property itself (no network-idle wait) — in dev mode Vite injects app.css
     // as a JS-module style tag slightly after DOMContentLoaded fires;
     // reading getPropertyValue too early returns '' for every custom
     // property, not just the ones this fix touched (confirmed against
     // --algo-amber-bg, a long-pre-existing token, before picking this fix).
-    await page.goto('/performance', { waitUntil: 'networkidle', timeout: 60_000 });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--sep-color').trim() !== '');
     const vars = await page.evaluate(() => {
       const cs = getComputedStyle(document.documentElement);
       return {

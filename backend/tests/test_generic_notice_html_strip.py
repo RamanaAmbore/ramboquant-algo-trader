@@ -19,7 +19,7 @@ transforms its input, so a literal `<b>` in some future caller's body
 (however unlikely now that every producer is plain text) displays
 verbatim rather than being silently stripped — the exact failure mode the
 old `_html_to_plain` call risked for genuinely plain data containing a
-bare `<`/`>` (see CLAUDE.md's "Payoff chart Exp P&L basis"-adjacent note
+bare `<`/`>` (see docs/reference/frontend-ui.md's "Payoff chart Exp P&L basis"-adjacent note
 on `_html_to_plain`'s documented, narrow safety contract).
 """
 from __future__ import annotations

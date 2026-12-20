@@ -314,7 +314,7 @@ class TestParameterizedCallTokens:
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  validate_action_dispatch_catalog() — closes the "7 dead grammar-resolver
-#  stub functions" drift gap (see CLAUDE.md's "Agent action-dispatch SSOT"
+#  stub functions" drift gap (see docs/reference/agents-dsl.md's "Agent action-dispatch SSOT"
 #  note). Cross-references agent_grammar.yaml's action-type catalog against
 #  actions.py's real dispatch tables (_LIVE_ACTION_HANDLERS /
 #  _NOOP_ACTION_HANDLERS) in both directions, raising

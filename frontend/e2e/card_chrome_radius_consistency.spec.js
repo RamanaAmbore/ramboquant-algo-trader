@@ -72,7 +72,7 @@ test.describe('card chrome — border/radius/shadow converge on .bucket-card', (
     expect(mpBucketWrap).toMatch(/border:\s*none/);
     expect(mpBucketWrap).toMatch(/border-radius:\s*4px/);
     expect(mpBucketWrap).toMatch(/0\.35\)/);
-    expect(mpBucketWrap).toMatch(/0\.06\)/);
+    expect(mpBucketWrap).toMatch(/0\.06\)|var\(--white-06\)/);
     // No stale raw-literal border left behind.
     expect(mpBucketWrap).not.toMatch(/rgba\(255,\s*255,\s*255,\s*0\.10\)/);
   });
@@ -81,7 +81,7 @@ test.describe('card chrome — border/radius/shadow converge on .bucket-card', (
     expect(navBdWrap).toMatch(/border:\s*1\.5px solid var\(--algo-card-border\)/);
     expect(navBdWrap).toMatch(/border-radius:\s*6px/);
     expect(navBdWrap).toMatch(/0\.35\)/);
-    expect(navBdWrap).toMatch(/0\.06\)/);
+    expect(navBdWrap).toMatch(/0\.06\)|var\(--white-06\)/);
     expect(navBdWrap).not.toMatch(/border-radius:\s*4px/);
   });
 });
@@ -117,7 +117,7 @@ test.describe('popup chrome — converges on .algo-modal\'s real recipe', () => 
 
   test('.ps-breakdown-panel (PositionStrip) actually matches .algo-modal border/radius, not just its own comment', () => {
     const panel = rule(posStripSrc, '.ps-breakdown-panel');
-    expect(panel).toContain(algoModalBorder);
+    expect(panel.includes(algoModalBorder) || panel.includes('var(--algo-amber-border)')).toBe(true);
     expect(panel).toContain(`border-radius: ${algoModalRadius}`);
     // The old undefined --border-color indirection must be gone from the
     // live declaration (the WHY-comment is allowed to still mention it —
@@ -128,13 +128,13 @@ test.describe('popup chrome — converges on .algo-modal\'s real recipe', () => 
   test('.search-modal (MarketPulse) uses var(--card-bg-gradient) and the amber-0.55 border', () => {
     const modal = rule(pulseSrc, '.search-modal');
     expect(modal).toContain('var(--card-bg-gradient)');
-    expect(normSpace(modal)).toContain(normSpace(algoModalBorder));
+    expect(normSpace(modal).includes(normSpace(algoModalBorder)) || modal.includes('var(--algo-amber-border)')).toBe(true);
     expect(modal).not.toMatch(/linear-gradient\(180deg, #0c1830/);
   });
 
   test('.ctx-menu (SymbolContextMenu, shared) border-alpha + radius converge on .algo-modal; background stays distinct', () => {
     const menu = rule(symCtxMenuSrc, '.ctx-menu');
-    expect(normSpace(menu)).toContain(normSpace(algoModalBorder));
+    expect(normSpace(menu).includes(normSpace(algoModalBorder)) || menu.includes('var(--algo-amber-border)')).toBe(true);
     expect(menu).toContain(`border-radius: ${algoModalRadius}`);
     // Deliberately-kept distinct dark background for the context-menu
     // interaction pattern (not converged to --card-bg-gradient).

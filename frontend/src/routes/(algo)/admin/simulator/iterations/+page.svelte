@@ -13,6 +13,8 @@
   import RefreshButton from '$lib/RefreshButton.svelte';
   import { fetchSimIterations } from '$lib/api';
   import { aggCompact } from '$lib/format';
+  import { iterDuration, iterSummaryPnl, endReasonClass } from '$lib/utils/simIterationFormat';
+  import Notice from '$lib/Notice.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
 
@@ -69,30 +71,6 @@
     return out;
   });
 
-  function _duration(start, end) {
-    if (!start || !end) return '—';
-    const ms = new Date(end).getTime() - new Date(start).getTime();
-    if (!isFinite(ms) || ms <= 0) return '—';
-    const s = Math.round(ms / 1000);
-    if (s < 60) return `${s}s`;
-    const m = Math.floor(s / 60);
-    return `${m}m ${s % 60}s`;
-  }
-  function _summaryPnl(s) {
-    if (!s) return '—';
-    const v = Number(s.total_pnl_remaining ?? 0);
-    if (!isFinite(v)) return '—';
-    return aggCompact(v);
-  }
-  function _endReasonClass(reason) {
-    if (!reason) return 'er-pending';
-    if (reason === 'book_empty')        return 'er-ok';
-    if (reason === 'scenario_complete') return 'er-ok';
-    if (reason === 'time_limit')        return 'er-warn';
-    if (reason === 'stopped')           return 'er-warn';
-    if (reason === 'failed')            return 'er-err';
-    return 'er-other';
-  }
   function _open(slug) { goto(`/admin/simulator/iterations/${slug}`); }
 </script>
 
@@ -113,7 +91,7 @@
   </span>
 </div>
 
-{#if error}<div class="err-banner">{error}</div>{/if}
+{#if error}<Notice tone="error">{error}</Notice>{/if}
 
 {#if loading}
   <LoadingSkeleton variant="block" rows={4} height="1.5rem" />
@@ -163,10 +141,10 @@
               <td title={logTime(it.started_at)}>
                 {#if it.started_at}<span class="log-ts"><span class="log-ts-ist">{logTimeIst(it.started_at)}</span><span class="log-ts-edt">{logTimeEdt(it.started_at)}</span></span>{:else}—{/if}
               </td>
-              <td class="numeric">{_duration(it.started_at, it.ended_at)}</td>
-              <td class={'er ' + _endReasonClass(it.end_reason)}>{it.end_reason ?? 'pending'}</td>
+              <td class="numeric">{iterDuration(it.started_at, it.ended_at)}</td>
+              <td class={'er ' + endReasonClass(it.end_reason)}>{it.end_reason ?? 'pending'}</td>
               <td class="numeric">{it.summary?.total_fees != null ? aggCompact(it.summary.total_fees) : '—'}</td>
-              <td class="numeric">{_summaryPnl(it.summary)}</td>
+              <td class="numeric">{iterSummaryPnl(it.summary)}</td>
               <td class="numeric">{it.summary?.net_pnl_remaining != null ? aggCompact(it.summary.net_pnl_remaining) : '—'}</td>
               <td class="numeric">{it.summary?.hung_positions ?? '—'}</td>
               <td class="numeric" title={(it.summary?.lifespan_exhausted_agents || []).length
@@ -188,25 +166,15 @@
   .back-link {
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
-    color: #7dd3fc;
+    color: var(--c-sky);
     text-decoration: none;
     margin-left: 0.75rem;
   }
   .back-link:hover { color: var(--c-action); }
-  .err-banner {
-    background: var(--c-short-10);
-    border: 1px solid rgba(248,113,113,0.35);
-    color: var(--c-short);
-    padding: 0.4rem 0.65rem;
-    border-radius: 4px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    margin-bottom: 0.5rem;
-  }
 
   .run-card {
     background: linear-gradient(180deg, rgba(20,30,55,0.65) 0%, rgba(13,21,38,0.65) 100%);
-    border: 1px solid rgba(251,191,36,0.18);
+    border: 1px solid var(--algo-amber-18);
     border-radius: 4px;
     margin-bottom: 0.75rem;
     overflow: hidden;
@@ -217,7 +185,7 @@
     gap: 0.6rem;
     padding: 0.4rem 0.65rem;
     background: rgba(251,191,36,0.05);
-    border-bottom: 1px solid rgba(251,191,36,0.12);
+    border-bottom: 1px solid var(--algo-amber-12);
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
   }
@@ -232,7 +200,7 @@
   .iter-scroll {
     overflow-x: auto;
     scrollbar-width: thin;
-    scrollbar-color: rgba(126, 151, 184, 0.4) transparent;
+    scrollbar-color: var(--slate-40) transparent;
   }
   .iter-table {
     /* width: 100% removed — algo-table global provides it. */
@@ -243,7 +211,7 @@
     color: var(--algo-muted);
     font-weight: 600;
     padding: 0.3rem 0.55rem;
-    border-bottom: 1px solid rgba(251,191,36,0.10);
+    border-bottom: 1px solid var(--algo-amber-10);
     text-transform: uppercase;
     letter-spacing: 0.05em;
   }
@@ -255,20 +223,9 @@
     cursor: pointer;
     transition: background 0.08s;
   }
-  .iter-row:hover { background: rgba(251,191,36,0.08); }
+  .iter-row:hover { background: var(--algo-amber-bg-soft); }
   .iter-row td {
     padding: 0.3rem 0.55rem;
   }
   .slug { color: var(--c-action); }
-  .er {
-    text-transform: uppercase;
-    font-size: var(--fs-xs);
-    letter-spacing: 0.04em;
-    font-weight: 700;
-  }
-  .er-ok      { color: var(--c-long); }
-  .er-warn    { color: var(--c-action); }
-  .er-err     { color: var(--c-short); }
-  .er-pending { color: #7dd3fc; }
-  .er-other   { color: var(--text-muted); }
 </style>

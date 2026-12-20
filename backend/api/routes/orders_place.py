@@ -19,6 +19,7 @@ from typing import Optional
 
 from litestar.exceptions import HTTPException
 
+from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
 from backend.shared.exchanges import FO_EXCHANGES
@@ -801,6 +802,7 @@ async def _opp_arm_tp_live_place(
             validity="DAY",
             tag=f"rb-tp-{parent_row_id}",
             intent="close",
+            lot_size=int(_ls or 0),
         )
         async with _async_session2() as _s2:
             tp_upd = (await _s2.execute(
@@ -1187,25 +1189,37 @@ async def _resolve_fno_qty(data, exch: str, sym: str, input_qty: int) -> tuple[i
     """Resolve F&O lot_size and convert input lots to contracts.
 
     For equity (exch not in _FO_EXCHANGES) returns (input_qty, 1) unchanged.
-    For F&O: fetches lot_size from instruments cache, applies the frontend hint
-    as a cold-cache fallback, raises 503 if lot_size is still unresolvable, then
-    returns (contracts, lot_size) where contracts = input_qty × lot_size.
+    For F&O the instrument is validated server-side: when the instruments
+    index is loaded for that exchange and (exch, sym) is not listed, the
+    order is refused (400 "unknown instrument") — the client hint is never
+    trusted to conjure an instrument. The client `lot_size_hint` is IGNORED
+    (a client value must never size a real order; preflight would refuse an
+    unresolved lot anyway): an unresolved lot size is a 503. `expect_lot_size`, when sent,
+    must equal the resolved lot size or the order is refused (400).
     """
     if exch not in _FO_EXCHANGES:
         return input_qty, 1
-    from backend.brokers.adapters.kite import get_lot_size as _get_lot_size
+    from backend.brokers.adapters.kite import (
+        get_lot_size as _get_lot_size,
+        instrument_listing_status as _listing_status,
+    )
     try:
         _lot = int(await _get_lot_size(exch, sym) or 0)
     except Exception:
         _lot = 0
-    # Fallback to the frontend-supplied hint when the backend cache is cold.
-    _hint = int(data.lot_size_hint or 0)
-    lot_size = _lot if _lot > 0 else _hint
+    try:
+        _status = await _listing_status(exch, sym)
+    except Exception:
+        _status = "unknown"
+    if _status == "unlisted":
+        logger.error("[FO-LOT-GUARD] unknown instrument %s:%s refused (index loaded)", exch, sym)
+        raise HTTPException(status_code=400, detail=f"unknown instrument {exch}:{sym}")
+    lot_size = _lot
     if lot_size <= 0:
         side = (data.side or "").upper()
         logger.error(
             f"[FO-LOT-GUARD] lot_size unknown for {exch}/{sym} "
-            f"(cache returned {_lot}, no lot_size_hint in request). "
+            f"(cache returned {_lot}). "
             f"Refusing {side} lots={input_qty} to prevent oversize order."
         )
         raise HTTPException(
@@ -1215,6 +1229,16 @@ async def _resolve_fno_qty(data, exch: str, sym: str, input_qty: int) -> tuple[i
                 f"(instruments cache cold). Retry in a moment — the cache "
                 f"warms automatically at startup and market open."
             ),
+        )
+    _expect = getattr(data, "expect_lot_size", None)
+    if _expect is not None and int(_expect) != lot_size:
+        logger.error(
+            "[FO-LOT-GUARD] expect_lot_size mismatch %s:%s client=%s server=%s — refused",
+            exch, sym, _expect, lot_size)
+        raise HTTPException(
+            status_code=400,
+            detail=(f"lot size mismatch for {exch}:{sym}: client expects "
+                    f"{_expect}, server resolved {lot_size}. Refresh instruments and retry."),
         )
     contracts = input_qty * lot_size
     return contracts, lot_size
@@ -1399,7 +1423,7 @@ async def _ticket_enforce_lot_and_fat_finger(
         return
     _lots = contracts // lot_size
     _claimed_close = (getattr(data, "intent", None) or "").lower() == "close"
-    _is_mcx = data.exchange in ("MCX", "NCO")
+    _is_mcx = is_commodity_exchange(data.exchange)
     _is_close = False
     if _claimed_close:
         side_upper = (getattr(data, "side", None) or "").upper()
@@ -1511,7 +1535,7 @@ async def _ticket_check_mcx_lot_cache(
         "expected _ticket_validate_input to have resolved lot_size. "
         f"exchange={data.exchange} sym={sym} side={side} lots={qty}."
     )
-    if (data.exchange or "NFO") not in ("MCX", "NCO"):
+    if not is_commodity_exchange((data.exchange or "NFO")):
         return 0
     if lot_size <= 0:
         # Should be unreachable — validate_input raises 503 first — but
@@ -1660,7 +1684,7 @@ def _ticket_check_mcx_size_cap(
     exempts MCX/NCO unconditionally), so trusting an unverified claim here
     would have been a complete bypass of this cap (2026-09-27 audit)."""
     _ticket_exch = (data.exchange or "NFO")
-    if _ticket_exch not in ("MCX", "NCO"):
+    if not is_commodity_exchange(_ticket_exch):
         return
     if (getattr(data, "intent", None) or "").lower() == "close":
         return
@@ -1823,6 +1847,7 @@ async def _ticket_place_or_chase_live(
             trigger_price=data.trigger_price,
             validity="DAY",
             tag=f"rq-{live_algo_id}" if live_algo_id else "ramboq-ticket",
+            lot_size=int(ls_for_translate or 0),
         )
     return order_id, chase_eligible
 
@@ -1928,7 +1953,7 @@ async def _ticket_handle_live_place_error(
     # logger, failure alert, and breaker alert below — those already mask
     # downstream (central log filter / `order_failure_messages()`), and
     # re-masking an already-masked string there would be a no-op at best,
-    # per the "double-mask guard" in CLAUDE.md, so leaving them on the raw
+    # per the "double-mask guard" in docs/reference/broker-conn.md, so leaving them on the raw
     # value is the safer, consistent choice. The manual-event record
     # (`_opl_record_manual_failure`) is the one exception: it persists
     # `error=kite_msg` verbatim into `AgentEvent.detail`, served unmasked
@@ -2609,6 +2634,16 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     """
     from backend.shared.helpers.utils import config
     from backend.shared.helpers.settings import get_bool
+
+    from backend.api.routes.orders_helpers import log_order_request as _log_req
+    _log_req("ticket", request, account=data.account,
+             symbol=(data.tradingsymbol or "").upper().strip(),
+             exchange=data.exchange, side=(data.side or "").upper(),
+             qty=data.quantity, order_type=data.order_type,
+             product=data.product, price=data.price,
+             expect_lot_size=getattr(data, "expect_lot_size", None),
+             display_symbol=getattr(data, "display_symbol", None),
+             extra=f"mode={data.mode}")
 
     _ticket_reject_non_live_on_prod(data.mode)
 

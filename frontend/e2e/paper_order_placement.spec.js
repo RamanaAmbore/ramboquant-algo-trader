@@ -126,14 +126,14 @@ test.describe('Paper order placement', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // Page header is the cheapest "page hydrated" marker.
-    const heading = page.getByRole('heading', { name: /options/i }).first();
+    const heading = page.getByRole('heading', { name: /derivatives/i }).first();
     await expect(heading).toBeVisible({ timeout: 12_000 });
 
-    // The Chain tab opens the chain panel (with +/−/i buttons that
-    // drive the ticket). The button is unconditionally rendered.
-    const chainBtn = page.locator('button:has-text("Chain")').first();
-    await expect(chainBtn).toBeVisible({ timeout: 8_000 });
-    console.log('[paper_order_placement] /admin/derivatives page mounted + Chain button present');
+    // The chain/ticket live in the order modal now (no inline Chain button on the page): the
+    // page header's Order button is the unconditional ticket affordance.
+    const orderBtn = page.locator('.pha-order').first();
+    await expect(orderBtn).toBeVisible({ timeout: 8_000 });
+    console.log('[paper_order_placement] /admin/derivatives page mounted + Order button present');
   });
 
   test('2: POST /api/orders/ticket mode=paper → AlgoOrder(mode=paper) row appears', async ({ page }) => {
@@ -148,6 +148,22 @@ test.describe('Paper order placement', () => {
       return;
     }
     console.log(`[paper_order_placement] picked option: ${opt.tradingsymbol} (lot=${opt.lot_size})`);
+
+    // Dev's execution mode is shared mutable state. In `idle` every manual ticket is refused (403) —
+    // that refusal is the contract there, so assert it instead of assuming paper.
+    const modeR = await page.request.get('/api/admin/execution/mode');
+    const execMode = modeR.ok() ? (await modeR.json()).mode : null;
+    const idleProbe = execMode === 'idle'
+      ? await page.request.post('/api/orders/ticket', { data: {
+          mode: 'paper', side: 'BUY', tradingsymbol: opt.tradingsymbol, exchange: opt.exchange,
+          product: 'NRML', order_type: 'LIMIT', variety: 'regular', quantity: 1,
+          lot_size_hint: opt.lot_size, price: 1.0, trigger_price: null,
+        } })
+      : null;
+    if (idleProbe) {
+      expect(idleProbe.status(), 'idle mode must refuse manual tickets').toBe(403);
+      return;
+    }
 
     // Need an account to scope the order to. Fetch from /api/admin/brokers.
     const brR = await page.request.get('/api/admin/brokers');

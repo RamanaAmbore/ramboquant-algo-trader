@@ -11,6 +11,7 @@ import asyncio
 import msgspec
 from litestar import Controller, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.auth_guard import admin_guard
 from backend.api.cache import get_or_fetch
@@ -44,6 +45,8 @@ class MarketStatusResponse(msgspec.Struct):
     any_open: bool
     is_holiday: bool
     checked_at: str
+    # Additive 2026-12-16: CDS/BCD currency derivatives (09:00-17:00 IST).
+    cds_open: bool = False
 
 logger = get_logger(__name__)
 
@@ -54,7 +57,7 @@ _TTL = 86400  # 24 hours
 _UNAVAILABLE = "Market report is temporarily unavailable. Please try again shortly."
 
 
-def fetch_fresh() -> MarketResponse | None:
+def fetch_fresh(backup_context: "str | None" = None) -> MarketResponse | None:
     """Call Gemini for a fresh market update. None if Gemini returned empty/failed.
 
     `get_cycle_date(hours=0, mins=0)` — a midnight IST cutoff, not the
@@ -63,14 +66,60 @@ def fetch_fresh() -> MarketResponse | None:
     default a report generated at 05:30 would mislabel itself as
     YESTERDAY's cycle (`now < today_cutoff` at 05:30 < 08:00), even
     though it represents the session about to open."""
-    content = genai_api.get_market_update(strict=True)
+    if backup_context:
+        content = genai_api.get_market_update(strict=True, backup_context=backup_context)
+    else:
+        content = genai_api.get_market_update(strict=True)
     if content is None:
         return None
     return MarketResponse(
         content=content,
         cycle_date=str(get_cycle_date(hours=0, mins=0)),
         refreshed_at=timestamp_display(),
+        generated_by="ai",
     )
+
+
+
+#: IST hour at which the daily content cycle (market update + outlook,
+#: 05:30-08:00 IST) is considered finished. Before it, a missing "today"
+#: report is `pending`, not `stale`. Shared by the market-update and outlook
+#: status computations so the two windows can never drift apart.
+_CONTENT_WINDOW_END_HOUR = 8
+
+
+def _content_window_open(now) -> bool:
+    return now.hour < _CONTENT_WINDOW_END_HOUR
+
+
+def compute_market_status(resp: MarketResponse, now=None) -> MarketResponse:
+    """Return `resp` with `status`/`age_days` set from its `cycle_date` vs
+    today's IST date (`generated_by` is left as stored). Pure, never cached
+    (the 24h response cache would otherwise freeze the status). Mirrors
+    `compute_outlook_status`: "ok" = today's cycle, "pending" = before
+    08:00 IST and today's cycle may still run, "stale" = older than today's
+    cycle after the window. The unavailable placeholder counts as never
+    generated (age_days None)."""
+    from datetime import date as _date
+
+    now = now or timestamp_indian()
+    today = now.date()
+    last = None
+    if resp.content != _UNAVAILABLE:
+        try:
+            last = _date.fromisoformat(resp.cycle_date)
+        except Exception:
+            last = None
+    window_open = _content_window_open(now)
+    if last is None:
+        return msgspec.structs.replace(
+            resp, status="pending" if window_open else "stale", age_days=None)
+    behind = (today - last).days
+    if behind <= 0:
+        return msgspec.structs.replace(resp, status="ok", age_days=0)
+    if behind - (1 if window_open else 0) <= 0:
+        return msgspec.structs.replace(resp, status="pending", age_days=behind)
+    return msgspec.structs.replace(resp, status="stale", age_days=behind)
 
 
 async def _db_or_gemini() -> MarketResponse:
@@ -113,14 +162,15 @@ async def _dev_final_fallback() -> MarketResponse:
 
     cached = await _load_market_from_db()
     if cached:
-        return msgspec.structs.replace(cached, stale=True, source="snapshot-fallback")
-    return MarketResponse(
+        return compute_market_status(
+            msgspec.structs.replace(cached, stale=True, source="snapshot-fallback"))
+    return compute_market_status(MarketResponse(
         content=_UNAVAILABLE,
         cycle_date=str(get_cycle_date(hours=0, mins=0)),
         refreshed_at=timestamp_display(),
         stale=True,
         source="snapshot-fallback",
-    )
+    ))
 
 
 async def _dev_market_content() -> MarketResponse:
@@ -145,6 +195,34 @@ _OUTLOOK_UNAVAILABLE = (
     "Market outlook has not been generated yet — check back after today's "
     "05:30–08:00 IST content-refresh window."
 )
+
+
+def compute_outlook_status(resp: MarketOutlookResponse, now=None) -> MarketOutlookResponse:
+    """Return `resp` with `status`/`unavailable_days` set from its
+    `cycle_date` vs today's IST date. Pure, never cached (the 24h response
+    cache would otherwise freeze the status). The not-yet-generated
+    placeholder counts as "never generated"."""
+    from datetime import date as _date
+
+    now = now or timestamp_indian()
+    today = now.date()
+    last = None
+    if resp.content != _OUTLOOK_UNAVAILABLE:
+        try:
+            last = _date.fromisoformat(resp.cycle_date)
+        except Exception:
+            last = None
+    window_open = _content_window_open(now)  # today's 05:30-08:00 IST cycle may still run
+    if last is None:
+        return msgspec.structs.replace(
+            resp, status="pending" if window_open else "unavailable", unavailable_days=None)
+    behind = (today - last).days
+    missed = behind - (1 if window_open else 0)
+    if behind <= 0:
+        return msgspec.structs.replace(resp, status="ok", unavailable_days=None)
+    if missed <= 0:
+        return msgspec.structs.replace(resp, status="pending", unavailable_days=None)
+    return msgspec.structs.replace(resp, status="unavailable", unavailable_days=missed)
 
 
 async def _db_only_outlook() -> MarketOutlookResponse:
@@ -241,12 +319,24 @@ async def _compute_market_status() -> MarketStatusResponse:
     mcx_open = await asyncio.to_thread(_segment_is_open, co, now)
     is_holiday = (now.date() in nse_holidays) or (now.date() in mcx_holidays)
 
+    cds_cfg = app_config.get("currency_hours", None)
+    cds_open = False
+    if cds_cfg:
+        try:
+            cds_open = bool(await asyncio.to_thread(_segment_is_open, cds_cfg, now))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"market status: cds_open failed ({e}); falling back to nse_open")
+            cds_open = bool(nse_open)
+    else:
+        cds_open = bool(nse_open)
+
     return MarketStatusResponse(
         nse_open=bool(nse_open),
         mcx_open=bool(mcx_open),
-        any_open=bool(nse_open or mcx_open),
+        any_open=bool(nse_open or mcx_open or cds_open),
         is_holiday=bool(is_holiday),
         checked_at=timestamp_display(),
+        cds_open=cds_open,
     )
 
 
@@ -295,15 +385,18 @@ class MarketController(Controller):
     async def get_market(self) -> MarketResponse:
         try:
             if is_prod_branch():
-                return await get_or_fetch("market", _db_or_gemini, ttl_seconds=_TTL)
+                # status/age_days are per-request (never frozen by the 24h cache).
+                return compute_market_status(
+                    await get_or_fetch("market", _db_or_gemini, ttl_seconds=_TTL))
             # Dev: proxy-read prod's already-generated content over
             # loopback instead of ever calling Gemini locally. Short TTL
             # (not prod's 24h _TTL) — see dev_content_proxy.TTL_SECONDS.
+            # Prod's status/age_days/generated_by pass through unchanged.
             from backend.api.helpers.dev_content_proxy import TTL_SECONDS as _DEV_TTL
             return await get_or_fetch("market_dev_proxy", _dev_market_content, ttl_seconds=_DEV_TTL)
         except Exception as e:
             logger.error(f"Market API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="market")
 
     @post("/dry-run", guards=[admin_guard])
     async def dry_run_market(self) -> MarketResponse:
@@ -318,14 +411,16 @@ class MarketController(Controller):
         `background._perform_outlook_refresh_once` (the sole generator)."""
         try:
             if is_prod_branch():
-                return await get_or_fetch("market_outlook", _db_only_outlook, ttl_seconds=_TTL)
-            from backend.api.helpers.dev_content_proxy import TTL_SECONDS as _DEV_TTL
-            return await get_or_fetch(
-                "market_outlook_dev_proxy", _dev_outlook_content, ttl_seconds=_DEV_TTL
-            )
+                resp = await get_or_fetch("market_outlook", _db_only_outlook, ttl_seconds=_TTL)
+            else:
+                from backend.api.helpers.dev_content_proxy import TTL_SECONDS as _DEV_TTL
+                resp = await get_or_fetch(
+                    "market_outlook_dev_proxy", _dev_outlook_content, ttl_seconds=_DEV_TTL
+                )
+            return compute_outlook_status(resp)
         except Exception as e:
             logger.error(f"Market outlook API error: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
+            raise internal_http_error(e, context="market")
 
     @get("/status")
     async def get_market_status(self) -> MarketStatusResponse:
@@ -335,3 +430,68 @@ class MarketController(Controller):
         anything more isn't useful. Unauthenticated; no sensitive
         data and every page may consult it."""
         return await get_or_fetch("market_status", _compute_market_status, ttl_seconds=60)
+
+
+# ── Admin: manual market refresh (2026-12-16) ───────────────────────────
+_ADMIN_REFRESH_MIN_INTERVAL_S = 600
+_ADMIN_REFRESH_MARKER_KEY = "task_markers.market_admin_refresh_last_at"
+_ADMIN_REFRESH_LOCK: "asyncio.Lock | None" = None
+
+
+class AdminMarketRefreshResponse(msgspec.Struct):
+    outcome: str            # "ai" | "digest" | "none"
+    status: str
+    age_days: int | None = None
+    generated_by: str | None = None
+
+
+async def run_admin_market_refresh() -> AdminMarketRefreshResponse:
+    """One provider-chain + digest attempt, ignoring the daily quota-block
+    marker, at most once per 10 minutes. Prod only (dev never generates).
+    Raises 403 (dev), 409 (already running), 429 (rate-limited)."""
+    from datetime import datetime, timedelta, timezone
+    from backend.api import background as bg
+    from backend.shared.helpers.settings import get_string, set_string
+
+    global _ADMIN_REFRESH_LOCK
+    if not is_prod_branch():
+        raise HTTPException(status_code=403,
+                            detail="Market refresh is prod-only: dev never generates content.")
+    if _ADMIN_REFRESH_LOCK is None:
+        _ADMIN_REFRESH_LOCK = asyncio.Lock()
+    if _ADMIN_REFRESH_LOCK.locked():
+        raise HTTPException(status_code=409, detail="A market refresh is already running.")
+    async with _ADMIN_REFRESH_LOCK:
+        now = datetime.now(timezone.utc)
+        last_raw = get_string(_ADMIN_REFRESH_MARKER_KEY, "")
+        try:
+            last = datetime.fromisoformat(last_raw) if last_raw else None
+        except ValueError:
+            last = None
+        if last is not None and now - last < timedelta(seconds=_ADMIN_REFRESH_MIN_INTERVAL_S):
+            wait = int((_ADMIN_REFRESH_MIN_INTERVAL_S - (now - last).total_seconds()) + 1)
+            raise HTTPException(status_code=429,
+                                detail=f"Market refresh was run recently; retry in {wait}s.")
+        # Stamp BEFORE running so a failing attempt is rate-limited too.
+        await set_string(_ADMIN_REFRESH_MARKER_KEY, now.isoformat(),
+                         category="task_markers",
+                         description="UTC time of the last admin-triggered market refresh (10-min rate limit).")
+        outcome = await bg.run_admin_market_refresh_attempt()
+    cached = await bg._load_market_from_db()
+    if cached is None:
+        return AdminMarketRefreshResponse(outcome=outcome, status="stale")
+    st = compute_market_status(cached)
+    return AdminMarketRefreshResponse(
+        outcome=outcome, status=st.status, age_days=st.age_days,
+        generated_by=st.generated_by)
+
+
+class MarketAdminController(Controller):
+    path = "/api/admin/market"
+    guards = [admin_guard]
+
+    @post("/refresh")
+    async def refresh_market(self) -> AdminMarketRefreshResponse:
+        """Run one AI-chain + digest attempt now (admin; rate-limited to
+        once per 10 min; prod only). The AuditMiddleware logs the POST."""
+        return await run_admin_market_refresh()

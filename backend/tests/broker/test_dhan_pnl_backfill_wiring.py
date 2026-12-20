@@ -10,7 +10,7 @@ Per CLAUDE.md's own "Things to Avoid" / test-dimension conventions: the
 Dhan SDK double is built via `create_autospec(dhanhq.dhanhq, instance=True)`,
 not a bare `MagicMock` — a bare mock silently accepts ANY method name or
 kwargs, which is exactly how both the pre-existing `get_ledger_report`
-typo and the Groww margin-signature mismatch (documented in CLAUDE.md)
+typo and the Groww margin-signature mismatch (documented in docs/reference/orders-chase.md)
 went unnoticed for a long time.
 """
 

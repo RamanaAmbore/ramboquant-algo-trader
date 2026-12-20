@@ -39,9 +39,9 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
+import { mockTicketEnv, openOrdersTicket } from './fixtures/ticketEnv.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-const ROOT = '/Users/ramanambore/projects/ramboq/frontend/src/lib';
+const ROOT = new URL('../src/lib', import.meta.url).pathname;
 
 async function mockPaperMode(page) {
   await page.route('**/api/admin/execution/mode', async (route) => {
@@ -62,14 +62,10 @@ async function mockPaperMode(page) {
 }
 
 async function _seedNiftyOnTicket(page) {
-  await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  const symInput = page.locator('.ssi-input').first();
-  await expect(symInput).toBeVisible({ timeout: 15_000 });
-  await symInput.fill('NIFTY');
-  const sugg = page.locator('.ssi-drop .ssi-row').first();
-  await expect(sugg).toBeVisible({ timeout: 10_000 });
-  await sugg.click({ force: true });
-  await page.waitForTimeout(500);
+  // Fixture ticket env: instruments, quote, preflight and execution mode are
+  // pinned, so the NIFTY symbol resolves without the live instrument search.
+  await mockTicketEnv(page);
+  await openOrdersTicket(page, { mock: false });
 }
 
 test.describe('Order Ticket — margin preview is naked, not netted with the wing', () => {
@@ -91,6 +87,11 @@ test.describe('Order Ticket — margin preview is naked, not netted with the win
     test.setTimeout(60_000);
     let preflightBody = null;
     let sawPreflightCall = false;
+    await mockPaperMode(page);
+    await loginAsAdmin(page);
+    await _seedNiftyOnTicket(page);
+
+    // Registered after the fixture env, so this preflight handler takes precedence.
     await page.route('**/api/orders/preflight', async (route) => {
       sawPreflightCall = true;
       preflightBody = route.request().postDataJSON();
@@ -104,17 +105,13 @@ test.describe('Order Ticket — margin preview is naked, not netted with the win
         }),
       });
     });
-    await mockPaperMode(page);
-    await loginAsAdmin(page);
-    await _seedNiftyOnTicket(page);
 
+    // The margin preview is debounced (350 ms); wait on the request itself.
+    const preflightSent = page.waitForResponse((r) => r.url().includes('/api/orders/preflight') && r.request().method() === 'POST', { timeout: 15_000 });
     const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-    }
-
-    // Give the 350ms margin-preview debounce time to fire.
-    await page.waitForTimeout(1000);
+    await expect(buyPill).toBeEnabled({ timeout: 15_000 });
+    await buyPill.click();
+    await preflightSent;
 
     expect(sawPreflightCall, 'expected at least one /api/orders/preflight request').toBe(true);
     expect(preflightBody, 'preflight request body must have been captured').not.toBeNull();

@@ -10,9 +10,12 @@ bid, with fallback), depth rejection, the ±50%-of-target tolerance
 band (including the exact boundary), nearest-to-target tie-break, and
 structured failure reasons for every invalid-input case.
 """
+from datetime import timedelta
+
 import pytest
 
 from backend.api.algo.hedge_strike import resolve_hedge_strike, fetch_hedge_quotes
+from backend.shared.helpers.date_time_utils import timestamp_indian
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -310,10 +313,18 @@ class TestDepthRejectionThroughRealBookBuilder:
                 "PE": {"sym": "", "ls": 1, "e": ""},
             },
         }
-        # No "depth" key at all → _chain_quotes_bid_ask_from_q's real
-        # fallback path: both bid and ask come from last_price,
-        # depth_available=False.
-        quote_resp = {"NFO:NIFTY26APR22600CE": {"last_price": 48.0}}
+        # No "depth" key at all, but a FRESH last_trade_time →
+        # _chain_quotes_bid_ask_from_q's real fallback path: both bid
+        # and ask come from last_price, depth_available=False. (The
+        # fallback requires a fresh last_trade_time since the
+        # confirmed live stale-last_price incident fix — see
+        # options.py:_chain_quotes_last_trade_is_fresh.)
+        quote_resp = {
+            "NFO:NIFTY26APR22600CE": {
+                "last_price": 48.0,
+                "last_trade_time": timestamp_indian() - timedelta(minutes=1),
+            }
+        }
         key_meta = {"NFO:NIFTY26APR22600CE": (22600.0, "CE")}
 
         with patch("backend.api.cache.peek", return_value=fake_inst_resp), \

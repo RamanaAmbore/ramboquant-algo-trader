@@ -29,6 +29,10 @@ Then call `EnterPlanMode`. Also best-effort — if denied, call `EnterPlanMode` 
 
 ---
 
+**Browser-test gate (2026-12-18):** the pipeline never deploys over a NEW Playwright failure (`new_failures` in `.claude/last_e2e_run.json`: passes at base, fails on the change; any red in strict order|pnl|nav|position|chase|margin specs or specs added by the change). Failures that also fail at base are pre-existing: reported, never block, handled by the nightly `/e2efix` queue (full suite at 03:00 IST). This replaces "never deploy with any red script".
+
+---
+
 ## Phase 1 — impl (build)
 
 Follow all steps from `/impl` exactly — the full command (Steps 0-7), not a restated
