@@ -24,6 +24,15 @@ const posInt = (v) => {
 const finitePos = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
+/**
+ * @typedef {object} PlanInput
+ * @property {number} [cores]
+ * @property {number} [totalMemBytes]
+ * @property {number} [loadAvg1]
+ * @property {number} [specCount]
+ * @property {Record<string, string | undefined>} [env]
+ */
+/** @param {PlanInput} [input] */
 export function planResources({ cores, totalMemBytes, loadAvg1, specCount, env = {} } = {}) {
   const warnings = [];
   const cnt = Number.isFinite(specCount) && specCount >= 1 ? Math.floor(specCount) : Infinity;

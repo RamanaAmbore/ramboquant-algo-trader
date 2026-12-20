@@ -129,7 +129,8 @@ export const AUTH_MIN_REMAINING_MS = 8 * 3600e3; // token must outlive the (mult
 /** exp (ms epoch) of a JWT, or null. */
 export function jwtExpMs(token) {
   try {
-    const payload = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'));
+    const B = /** @type {any} */ (globalThis).Buffer; // no @types/node in this project
+    const payload = JSON.parse(B.from(String(token).split('.')[1], 'base64url').toString('utf8'));
     return Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
   } catch { return null; }
 }
@@ -158,6 +159,7 @@ export function mergeBaseCache(cache, base, fresh) {
 }
 
 /** Build the .claude/last_e2e_run.json payload; status is 'pass' iff new_failures is empty. */
+/** @param {Record<string, any>} a */
 export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke, specs, counts, newFailures, preexisting, flakyRecovered, strict, ts, mode, baseUnavailable = [], strictFailingAtBase = [] }) {
   return {
     frontend_tree: treeHash, head, base,

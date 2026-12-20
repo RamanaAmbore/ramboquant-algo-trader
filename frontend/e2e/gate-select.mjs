@@ -8,7 +8,9 @@
 // that no route reaches) and a spec whose routes cannot be determined fall back to the text match for
 // THAT file/spec only; GLOBAL files (app.css, app.html, root layout, tailwind/vite/svelte/postcss config)
 // select every spec. Nothing is ever narrowed silently: every selection carries a reason line.
+// @ts-ignore no @types/node in this project
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+// @ts-ignore no @types/node in this project
 import path from 'node:path';
 
 const EXTS = ['.js', '.ts', '.svelte', '.svelte.js', '.svelte.ts', '.css', '.json', '.mjs'];
