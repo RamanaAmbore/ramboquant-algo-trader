@@ -2349,7 +2349,7 @@
      the SELL pill's red. Workflow toggles use cyan throughout the
      platform (card-control trio, Refresh, etc.). */
   .oct-mode-btn.on {
-    background: rgba(34, 211, 238, 0.18);
+    background: var(--algo-cyan-bg-18);
     color: var(--algo-cyan, var(--c-info));
   }
 

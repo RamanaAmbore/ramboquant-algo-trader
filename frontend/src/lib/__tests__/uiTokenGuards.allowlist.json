@@ -99,7 +99,7 @@
     },
     "../LogPanel.svelte": {
       "hex": 2,
-      "rgba": 23,
+      "rgba": 22,
       "borderRadius": 10,
       "boxShadow": 1,
       "fontFamily": 1
@@ -166,7 +166,7 @@
     },
     "../OptionsPayoff.svelte": {
       "hex": 28,
-      "rgba": 14,
+      "rgba": 12,
       "zIndex": 9,
       "borderRadius": 10,
       "boxShadow": 1,
@@ -348,7 +348,7 @@
     },
     "../order/OptionChainTab.svelte": {
       "hex": 2,
-      "rgba": 42,
+      "rgba": 41,
       "zIndex": 5,
       "borderRadius": 20,
       "boxShadow": 11,
@@ -415,15 +415,14 @@
     },
     "routes/(algo)/admin/brokers/+page.svelte": {
       "hex": 1,
-      "rgba": 16,
-      "zIndex": 1,
+      "rgba": 15,
       "borderRadius": 7,
       "boxShadow": 1,
       "fontFamily": 10
     },
     "routes/(algo)/admin/derivatives/+page.svelte": {
       "hex": 8,
-      "rgba": 39,
+      "rgba": 38,
       "zIndex": 3,
       "borderRadius": 17,
       "boxShadow": 21,
@@ -457,7 +456,7 @@
     },
     "routes/(algo)/admin/metrics/+page.svelte": {
       "hex": 2,
-      "rgba": 9,
+      "rgba": 7,
       "borderRadius": 7,
       "fontSize": 1
     },
@@ -534,7 +533,7 @@
       "fontFamily": 2
     },
     "routes/(public)/+page.svelte": {
-      "hex": 16,
+      "hex": 14,
       "rgba": 6,
       "borderRadius": 1,
       "boxShadow": 2,
@@ -554,16 +553,16 @@
       "fontSize": 2
     },
     "routes/(public)/faq/+page.svelte": {
-      "hex": 20,
+      "hex": 19,
       "rgba": 4,
-      "zIndex": 2,
+      "zIndex": 1,
       "borderRadius": 3,
       "boxShadow": 2,
       "fontSize": 4,
       "fontFamily": 1
     },
     "routes/(public)/market/+page.svelte": {
-      "hex": 19,
+      "hex": 17,
       "rgba": 3,
       "borderRadius": 2,
       "fontSize": 12,

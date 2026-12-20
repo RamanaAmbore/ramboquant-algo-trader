@@ -327,7 +327,7 @@
     content: '✓';
     position: absolute;
     left: 0;
-    color: #d4920c;
+    color: var(--cream-accent);
     font-weight: 700;
     font-size: 0.7rem;
     top: 0.22rem;
@@ -372,7 +372,7 @@
   .terms-link {
     font-size: var(--fs-lg);
     font-weight: 600;
-    color: #8f6000;
+    color: var(--card-accent-text);
     text-decoration: none;
   }
   .terms-link:hover { text-decoration: underline; }

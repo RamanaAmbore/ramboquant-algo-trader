@@ -35,6 +35,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { dayFigures } from './fixtures/payoffPills.js';
 
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const PAYOFF_PATH = path.resolve(DIR, '../src/lib/OptionsPayoff.svelte');
@@ -164,15 +165,19 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, modelDa
 test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (2026-11-28)', () => {
   test('SOURCE: fmtDayPnlPillLabel signs the market ₹ value and appends " / <signed Day Model P&L>" (no % companion); the model half is omitted when unavailable', () => {
     const src = readFileSync(PAYOFF_PATH, 'utf8');
-    const fnIdx = src.indexOf('function fmtDayPnlPillLabel');
-    expect(fnIdx, 'fmtDayPnlPillLabel helper not found').toBeGreaterThan(-1);
-    const fnBlock = src.slice(fnIdx, fnIdx + 1200);
+    // 2026-12-20: the "+" signer is now the shared `fmtSignedMoney` (also feeds the
+    // pill's click popup), declared immediately above the label function.
+    const fnIdx = src.indexOf('const fmtSignedMoney');
+    expect(fnIdx, 'fmtSignedMoney helper not found').toBeGreaterThan(-1);
+    expect(src.indexOf('function fmtDayPnlPillLabel')).toBeGreaterThan(fnIdx);
+    const fnBlock = src.slice(fnIdx, fnIdx + 1500);
     // Explicit "+" for non-negative ₹ on BOTH halves.
     expect(fnBlock).toMatch(/n >= 0 \? '\+' : ''/);
     // Model half omitted entirely (not "—", not 0) when null/non-finite.
     expect(fnBlock).toMatch(/modelV == null \|\| !isFinite\(modelV\)/);
     expect(fnBlock).toMatch(/return money/);
     // Slash-separated, never a bracketed % any more.
+    expect(fnBlock).toMatch(/const signed = fmtSignedMoney/);
     expect(fnBlock).toMatch(/`\$\{money\} \/ \$\{signed\(modelV\)\}`/);
     expect(fnBlock).not.toMatch(/fmtPctScaled/);
   });
@@ -262,12 +267,11 @@ test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (202
     expect(pillRectBlock).not.toMatch(/tf-up|tf-down|classOf/);
   });
 
-  test('LIVE: the gold pill\'s ₹ text is an EXACT match for the DAY P&L stat row — not a hardcoded placeholder or a second computation', async ({ page }) => {
+  test('LIVE: the gold pill\'s ₹ text is an EXACT match for the Day P&L popup figure — not a hardcoded placeholder or a second computation', async ({ page }) => {
     const overlay = await gotoNiftyStrategy(page, { expPnl: 2000, todayPnl: 1500 });
 
-    const dayRow = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'DAY P&L' }) }).first();
-    await expect(dayRow).toBeVisible({ timeout: 15_000 });
-    const dayStatText = (await dayRow.locator('.ps-v').textContent()) || '';
+    // 2026-12-20: the Day P&L stat row moved into the pill's click popup.
+    const dayStatText = (await dayFigures(page)).market || '';
     // The stat row itself must show the real, independently-derived
     // figure (₹800 per the fixture's own math), confirming the mock
     // genuinely flows through baseDayPnlForPosition rather than

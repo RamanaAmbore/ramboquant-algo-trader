@@ -544,14 +544,14 @@ test.describe('DAY P&L label: stat overlay rename', () => {
     );
   });
 
-  test('TDAY tooltip references "Day P&L" row, not legacy "DAY"', () => {
+  test('TDAY tooltip references the "Day P&L" figure (pill, 2026-12-20), not legacy "DAY"', () => {
     const src = readPayoffSrc();
 
     // The TDAY row tooltip redirects the operator to "Day P&L row".
     expect(
       src,
-      'TDAY tooltip must say "Day P&L row" after rename',
-    ).toContain('use the Day P&amp;L row above for that');
+      'TDAY tooltip must say "Day P&L pill" (the row moved into the pill popup)',
+    ).toContain('use the Day P&amp;L pill for that');
 
     // The old "DAY row" phrasing must not remain in the TDAY tooltip.
     expect(

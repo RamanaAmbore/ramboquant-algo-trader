@@ -477,7 +477,7 @@
   // Payoff-stats overlay tooltip triggers — field-as-trigger (the
   // overlay is too tight for a separate chip), hideButton + anchor +
   // bind:open, same mechanism as ChartWorkspace's Greeks strip.
-  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, dayModelPnl: false, pnl: false, adj: false, expPnl: false, dte: false, iv: false });
+  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, dayModelPnl: false, pnl: false, adj: false, expPnl: false, dayPill: false, expPill: false, dte: false, iv: false });
   /** @type {Record<string, HTMLElement>} */
   let _psHintAnchor = $state({});
   function _psHintKeydown(/** @type {KeyboardEvent} */ e, /** @type {() => void} */ fn) {
@@ -964,8 +964,13 @@
   // (never shown as a fabricated "—" or "0%") when the caller has no
   // usable previous-market-value basis for it — see `dayPnlPct`'s own
   // prop doc above.
+  // Segment formatters shared by the pill labels AND their click popups,
+  // so a popup value is the pill's own text segment by construction.
+  const fmtSignedMoney = (/** @type {number} */ n) => `${n >= 0 ? '+' : ''}${fmtMoney(n)}`;
+  const fmtPillPart = (/** @type {number|null|undefined} */ n) =>
+    (n == null || !isFinite(n)) ? '—' : fmtMoney(n);
   function fmtDayPnlPillLabel(/** @type {number} */ v, /** @type {number|null|undefined} */ modelV) {
-    const signed = (/** @type {number} */ n) => `${n >= 0 ? '+' : ''}${fmtMoney(n)}`;
+    const signed = fmtSignedMoney;
     const money = signed(v);
     // Operator (2026-12-15): the % companion is replaced by the Day MODEL
     // P&L, separated by a slash — "Market Day P&L / Day Model P&L". The
@@ -995,8 +1000,7 @@
     /** @type {number|null|undefined} */ marketV,
     /** @type {number|null|undefined} */ modelV,
   ) {
-    const part = (/** @type {number|null|undefined} */ n) =>
-      (n == null || !isFinite(n)) ? '—' : fmtMoney(n);
+    const part = fmtPillPart;
     return `${part(marketV)} / ${part(modelV)} / ${part(expV)}`;
   }
 
@@ -1194,6 +1198,28 @@
   // spot price label so they share a single vertical axis.
   const spotX = $derived(xOf(spot));
 
+  // Pill visibility — the SAME conditions the SVG pills use; the stat
+  // overlay's fallback rows are their exact negation (2026-12-20).
+  const _expPillShown = $derived(curveAtSpot != null && curveAtSpot.expiry_value != null && spot >= sMin && spot <= sMax);
+  const _dayPillShown = $derived(dayPnl != null && spot > sMin && spot < sMax);
+  const _spotOutOfView = $derived(!(spot >= sMin && spot <= sMax));
+  // Pre-adjustment lifetime ("Market P&L") — identical to the pill's expMarketV.
+  const _expMarketV = $derived(curveAtSpot?.today_value != null ? curveAtSpot.today_value - realizedPnl : null);
+  const _DAY_MARKET_TEXT = "Today's mark-to-market change on enabled basket positions (baseline-diff Day P&amp;L, live-tick-adjusted). Compare to the PositionStrip's P∆ chip — they match exactly when the basket covers every open position.";
+  const _DAY_MODEL_TEXT = "Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Pulse Positions \"Model P&amp;L\" column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this never does).";
+  const _EXP_MODEL_TEXT = "Market P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot.";
+  const _EXP_EXP_TEXT = "Strategy P&amp;L at expiry for the current spot — the same backend-computed curve value the expiry marker (dart) is plotted at, plus any locked-in realised P&amp;L from closed/expired legs (ADJ).";
+  const _expMarketText = $derived(realizedPnl !== 0
+    ? "Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Model P&amp;L shows the adjusted figure that matches the dashboard exactly and the chart's own curve."
+    : "Position lifetime P&amp;L at the current spot — Black-Scholes value of all open legs minus entry cost. NOT today's intraday move — use the Day P&amp;L pill for that.");
+  // Pill hit targets: HTML buttons over the click-through foreground SVG.
+  const _pillHitStyle = (/** @type {number} */ chipW, /** @type {number} */ chipY) =>
+    `left:${(spotX / W) * 100}%;top:${((chipY + 9) / height) * 100}%;width:max(44px, ${((chipW + 8) / W) * 100}%)`;
+  const _pillAria = (/** @type {string} */ k, /** @type {string} */ v) => `${k} ${v}`;
+  const _expChipYv = $derived(height - PAD_B - 18 - 3);
+  const _dayChipYv = $derived(_expChipYv - 27);
+
+
   // X-axis ticks — sigma marks at every 0.5σ across ±spanSigmas
   // around the spot, when spanSigmas + spanPct are supplied (the API
   // returns both for auto-derived ranges). Each k-σ point sits at
@@ -1331,6 +1357,23 @@
          yesterday's close, red below, cyan when prev_close is
          unknown). Mirrors the top-of-chart SVG SPOT label and the
          dashboard's directional palette. -->
+    {#snippet popRow(/** @type {string} */ k, /** @type {string} */ v, /** @type {string} */ meaning, /** @type {string} */ tid)}
+      <div class="pp-row" data-testid={tid}>
+        <div class="pp-head"><span class="pp-k">{k}</span><span class="pp-v">{v}</span></div>
+        <div class="pp-m">{@html meaning}</div>
+      </div>
+    {/snippet}
+    {#snippet dayPopupBody()}
+      {@render popRow('Market Day P&L', dayPnl != null ? fmtSignedMoney(dayPnl) : '—', _DAY_MARKET_TEXT, 'pp-day-market')}
+      {#if modelDayPnl != null && isFinite(modelDayPnl)}
+        {@render popRow('Day Model P&L', fmtSignedMoney(modelDayPnl), _DAY_MODEL_TEXT, 'pp-day-model')}
+      {/if}
+    {/snippet}
+    {#snippet expPopupBody()}
+      {@render popRow('Market P&L', fmtPillPart(_expMarketV), _expMarketText, 'pp-market')}
+      {@render popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value), _EXP_MODEL_TEXT, 'pp-model')}
+      {@render popRow('Exp P&L', fmtPillPart(curveAtSpot?.expiry_value), _EXP_EXP_TEXT, 'pp-exp')}
+    {/snippet}
     <div class="payoff-stats">
       {#if spot != null}
         <div class="ps-row">
@@ -1432,7 +1475,11 @@
           <span class="ps-v ps-flat">{fmtSpot(prevClose)}</span>
         </div>
       {/if}
-      {#if dayPnl != null}
+      <!-- 2026-12-20 (operator): these five rows duplicate the two bottom
+           pills, so they render ONLY while the spot is outside the zoomed/
+           panned view (`_spotOutOfView`, the pills' own hide condition);
+           with the spot visible the figures live in the pills' click popups. -->
+      {#if dayPnl != null && _spotOutOfView}
         <!-- DAY P&L row — sum of today's mark-to-market change across
              enabled candidates. Reconciles with the PositionStrip's
              P∆ chip when the basket covers every position in the
@@ -1451,7 +1498,7 @@
           </span>
         </div>
       {/if}
-      {#if modelDayPnl != null}
+      {#if modelDayPnl != null && _spotOutOfView}
         <!-- DAY MODEL P&L row (2026-12 Wave 2 Fix 10(a)) — portfolio-wide
              frozen-vol Black-Scholes/Black-76 reprice since this
              morning's baseline, over the SAME enabled-leg basket the
@@ -1493,7 +1540,7 @@
            printing here while the dart/pill were already correctly
            hidden (via their own, legitimately view-window-based guard),
            visibly disagreeing with them. -->
-      {#if curveAtSpot && _spotInDataRange}
+      {#if curveAtSpot && _spotInDataRange && _spotOutOfView}
         {#if curveAtSpot.today_value != null}
         <!-- 2026-12-04 FIX (double-count bug): `curveAtSpot.today_value` is
              built from `adjustedPayoff` (see that $derived above), which
@@ -2645,6 +2692,42 @@
         {/if}
       {/each}
     </svg>
+    <!-- Pill click targets (2026-12-20). The foreground SVG is
+         pointer-events:none, so each pill gets a transparent HTML button
+         centred on it (percent coords track the stretched viewBox). The
+         ::after extends the hit area outward to 44px tall without the two
+         buttons overlapping (Day extends up, Exp extends down). The pill
+         visuals are untouched; the popup is the shared InfoHint panel. -->
+    {#if _expPillShown && curveAtSpot}
+      {@const _eLabel = fmtExpPnlPillLabel(curveAtSpot.expiry_value, _expMarketV, curveAtSpot.today_value)}
+      <button type="button" class="payoff-pill-hit payoff-pill-hit--exp" data-testid="payoff-exp-pill-hit"
+              bind:this={_psHintAnchor.expPill}
+              aria-expanded={_psHintOpen.expPill}
+              aria-label={_pillAria('Market / Model / Exp P\u0026L', _eLabel)}
+              style={_pillHitStyle(_eLabel.length * 8 + 14, _expChipYv)}
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => { e.stopPropagation(); _psHintOpen.expPill = !_psHintOpen.expPill; }}
+              onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.expPill = !_psHintOpen.expPill)}></button>
+      <InfoHint popup hideButton id="ps-hint-exp-pill" anchor={_psHintAnchor.expPill} bind:open={_psHintOpen.expPill}
+        panel title="Market / Model / Exp P&amp;L">
+        {@render expPopupBody()}
+      </InfoHint>
+    {/if}
+    {#if _dayPillShown && dayPnl != null}
+      {@const _dLabel = fmtDayPnlPillLabel(dayPnl, modelDayPnl)}
+      <button type="button" class="payoff-pill-hit payoff-pill-hit--day" data-testid="payoff-day-pill-hit"
+              bind:this={_psHintAnchor.dayPill}
+              aria-expanded={_psHintOpen.dayPill}
+              aria-label={_pillAria('Day P\u0026L', _dLabel)}
+              style={_pillHitStyle(_dLabel.length * 8 + 14, _dayChipYv)}
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => { e.stopPropagation(); _psHintOpen.dayPill = !_psHintOpen.dayPill; }}
+              onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayPill = !_psHintOpen.dayPill)}></button>
+      <InfoHint popup hideButton id="ps-hint-day-pill" anchor={_psHintAnchor.dayPill} bind:open={_psHintOpen.dayPill}
+        panel title="Day P&amp;L">
+        {@render dayPopupBody()}
+      </InfoHint>
+    {/if}
     <!-- HTML hover tooltip overlay — SPOT / TDAY / EXP values at hover
          spot. Positioned absolutely inside .payoff-svg-stack (position:
          relative) using percentage coordinates derived from the viewBox
@@ -3379,6 +3462,30 @@
        by the fg SVG so the chart line reads clean across. */
     z-index: 3;
   }
+  /* Pill click targets (see markup comment). */
+  .payoff-pill-hit {
+    position: absolute;
+    z-index: var(--z-raised);
+    height: 26px;
+    transform: translate(-50%, -50%);
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .payoff-pill-hit::after {
+    content: '';
+    position: absolute;
+    left: 0; right: 0;
+  }
+  .payoff-pill-hit--day::after { top: -18px; bottom: 0; }
+  .payoff-pill-hit--exp::after { top: 0; bottom: -18px; }
+  .payoff-pill-hit:focus-visible { outline: 1px solid var(--c-action); outline-offset: 1px; }
+  :global(.pp-row) { padding: 0.25rem 0; }
+  :global(.pp-row + .pp-row) { border-top: 1px solid var(--algo-card-border); }
+  :global(.pp-head) { display: flex; justify-content: space-between; gap: 1rem; font-weight: 700; }
+  :global(.pp-v) { font-variant-numeric: tabular-nums; font-family: var(--font-numeric); }
+  :global(.pp-m) { font-size: var(--fs-sm); opacity: 0.8; margin-top: 0.1rem; }
   .ps-row {
     display: contents;
     cursor: pointer;

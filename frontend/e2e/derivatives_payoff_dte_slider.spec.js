@@ -53,6 +53,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { figureText } from './fixtures/payoffPills.js';
 
 const ACCOUNT_A = 'ZG0790';
 const SYM = 'NIFTY26DEC25000CE';
@@ -179,10 +180,9 @@ async function readStatRow(page, label) {
   await expect(overlay).toBeVisible({ timeout: 20_000 });
   const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
   await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
-  const row = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: label }) }).first();
-  await expect(row).toBeVisible({ timeout: 15_000 });
-  const text = (await row.locator('.ps-v').textContent()) || '';
-  const value = parseFloat(text.replace(/[₹,\s]/g, ''));
+  // 2026-12-20: figures are read through the pill popups (figureText).
+  const text = await figureText(page, label);
+  const value = parseFloat(text.replace(/[₹,\s+]/g, ''));
   return { text, value };
 }
 
@@ -192,11 +192,8 @@ async function readStatRow(page, label) {
  *  resolves to NaN and the poll simply tries again rather than the
  *  read itself blocking for up to 15s on its own internal wait. */
 async function readStatRowValueOnce(page, label) {
-  const row = page.locator('.payoff-stats').locator(
-    '.ps-row', { has: page.locator('.ps-k', { hasText: label }) },
-  ).first();
-  const text = (await row.locator('.ps-v').textContent().catch(() => '')) || '';
-  return parseFloat(text.replace(/[₹,\s]/g, ''));
+  const text = await figureText(page, label).catch(() => '');
+  return parseFloat(text.replace(/[₹,\s+]/g, ''));
 }
 
 /** Arms a `page.waitForResponse` predicate on the specific `as_of_days`
