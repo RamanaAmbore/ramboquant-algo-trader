@@ -4036,7 +4036,7 @@ _RECONCILE_ALERT_TOP_N = 15
 
 
 def _build_reconciliation_alert(
-    summary: dict, *, title_prefix: str = "Kite Console P&L reconciliation",
+    summary: dict, *, title_prefix: str = "Kite Console P&L reconciliation", reports=None,
 ) -> "tuple[str, str, dict] | None":
     """Pure builder — extracted so `alert_pnl_reconciliation_disagreement()`
     stays a thin I/O wrapper and this is directly unit-testable with no
@@ -4045,11 +4045,11 @@ def _build_reconciliation_alert(
     this is the ONLY gate; a 'missing' or 'match' group never reaches
     this function's output.
 
-    `title_prefix` (added 2026-11-28, defaults to the exact pre-existing
-    literal so every Kite call site is byte-identical) — lets
-    `scripts/dhan_pnl_sync.py` reuse this SAME builder for its own
-    reconciliation summary with a distinct title (e.g. "Dhan P&L
-    reconciliation"), rather than a second, near-duplicate builder.
+    `title_prefix` (default keeps every call site byte-identical) lets
+    `scripts/dhan_pnl_sync.py` reuse this builder with its own title.
+    `reports` (2026-12-20, e.g. ("P&L","tradebook","ledger")) switches to the
+    compact completion notice: the sync-completed title naming what ran plus a
+    one-line count; the full group list stays in `extra["groups"]`.
 
     Returns `(title, body, extra)`:
       - `title`/`body` are plain text (this codebase's 2026-10 plain-
@@ -4104,6 +4104,9 @@ def _build_reconciliation_alert(
 
     title = f"{title_prefix} — {len(all_groups)} group(s) disagree"
     body = "\n".join(lines)
+    if reports:
+        title = f"Kite Console sync completed ({', '.join(reports)})"
+        body = f"{len(all_groups)} group(s) differ from daily_book; details in log event."
     extra = {
         "groups_compared": summary.get("groups_compared"),
         "missing_count": summary.get("missing_count"),
@@ -4116,7 +4119,7 @@ def _build_reconciliation_alert(
 async def alert_pnl_reconciliation_disagreement(
     summary: dict, *,
     title_prefix: str = "Kite Console P&L reconciliation",
-    source_name: str = "Kite Console P&L sync",
+    source_name: str = "Kite Console P&L sync", reports=None,
 ) -> None:
     """Logs ONE tagged record when `reconcile_against_daily_book()`'s
     summary carries at least one genuine 'disagree' group, then runs the
@@ -4150,7 +4153,7 @@ async def alert_pnl_reconciliation_disagreement(
     has no bearing on tagging, and neither name is in
     `log_store._SKIP_PREFIXES`, so the record genuinely reaches the
     in-process alert queue either way."""
-    built = _build_reconciliation_alert(summary, title_prefix=title_prefix)
+    built = _build_reconciliation_alert(summary, title_prefix=title_prefix, reports=reports)
     if built is None:
         return
     title, body, extra = built
@@ -4184,11 +4187,9 @@ async def _run_reconciliation_and_alert() -> None:
             summary["groups_compared"], summary["discrepancy_count"],
             summary["missing_count"], summary["disagree_count"],
         )
-        # Part 3 — surface any genuine "disagree" groups through the
-        # standard log-then-dispatch alert pipeline (never a direct
-        # send — see `alert_pnl_reconciliation_disagreement()`'s own
-        # docstring).
-        await alert_pnl_reconciliation_disagreement(summary)
+        # Surface "disagree" groups via the log-then-dispatch alert pipeline
+        # (never a direct send); the sync covers P&L, tradebook and ledger.
+        await alert_pnl_reconciliation_disagreement(summary, reports=("P&L", "tradebook", "ledger"))
     except Exception:
         logger.exception("[KITE-CONSOLE-SYNC] reconciliation summary failed (non-fatal)")
 
