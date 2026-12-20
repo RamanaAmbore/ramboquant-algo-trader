@@ -14,6 +14,7 @@ import path from 'node:path';
 const EXTS = ['.js', '.ts', '.svelte', '.svelte.js', '.svelte.ts', '.css', '.json', '.mjs'];
 const NODE_RE = /\.(svelte|js|ts|mjs|css)$/;
 export const GLOBAL_RE = /^(src\/app\.(css|html)|src\/routes\/\+layout(@[^.]*)?\.(svelte|js|ts)|(tailwind|vite|svelte|postcss)\.config\.(js|cjs|mjs|ts))$/;
+export const STRICT_PATH_RE = /order|pnl|nav|position|chase|margin/i;
 const ENTRY_RE = /^src\/routes\/(.*\/)?\+(page|layout|error)(@[^./]*)?(\.server)?\.(svelte|js|ts)$/;
 
 // ---------------------------------------------------------------- import graph
@@ -192,7 +193,7 @@ function mentionsDirectly(specText, readsSource, file) {
  * Graph selector. Returns Map<spec, [{reason, file, kind: 'route'|'direct'|'fallback'|'global'}]> plus notes.
  *  changed: frontend-relative paths (src/..., config files)
  */
-export function selectByGraph({ changed, graph, specTexts, specInfo, allSpecs }) {
+export function selectByGraph({ changed, graph, specTexts, specInfo, allSpecs, sharedChrome = true }) {
   const sel = new Map(); const notes = [];
   // A layout covers the PAGE routes beneath its directory (route groups matter: (algo) layout != (public) pages).
   const routeObjs = (entries) => {
@@ -221,11 +222,21 @@ export function selectByGraph({ changed, graph, specTexts, specInfo, allSpecs })
     const entries = routeEntriesReaching(f, graph);
     if (entries === null) { textFallback(f, 'not in import graph'); continue; }
     if (!entries.length) { textFallback(f, 'no route imports it'); continue; }
-    const routes = routeObjs(entries);
+    let routes = routeObjs(entries); let chrome = false;
+    // shared-chrome: a non-global file that reaches the ROOT layout transitively would select nearly every spec.
+    // Keep only routes that import it DIRECTLY; the nightly full run covers the rest. Strict paths keep the full set.
+    const reachesRoot = entries.some((e) => /^src\/routes\/\+layout(@[^.]*)?\.(svelte|js|ts)$/.test(e));
+    if (sharedChrome && reachesRoot && !STRICT_PATH_RE.test(f)) {
+      const direct = [...(graph.importers.get(f) || [])].filter((i) => ENTRY_RE.test(i) && !/^src\/routes\/\+layout/.test(i));
+      if (ENTRY_RE.test(f) && !/^src\/routes\/\+layout/.test(f)) direct.push(f);
+      routes = routeObjs(direct);
+      notes.push(`${f}: shared-chrome: reaches root layout, nightly covers rest`);
+      chrome = true;
+    }
     for (const [s, i] of specInfo) {
       for (const r of routes) {
         const hit = i.paths.find((p) => pathHitsRoute(p, r));
-        if (hit) { add(sel, s, `route ${r.template} (${baseOf(r.via || r.file)}) imports ${baseOf(f)}`, f, 'route'); break; }
+        if (hit) { add(sel, s, `route ${r.template} (${baseOf(r.via || r.file)}) imports ${baseOf(f)}${chrome ? ' [shared-chrome: reaches root layout, nightly covers rest]' : ''}`, f, 'route'); break; }
       }
     }
     // specs whose routes cannot be determined: text match for that spec only

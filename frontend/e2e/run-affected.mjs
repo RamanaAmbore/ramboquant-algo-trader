@@ -48,7 +48,7 @@ const backendChanged = [...changed].filter((f) => f.startsWith('backend/'));
 
 // ---- spec selection: E2E_SELECT=graph (default) | text | both. Every selected spec carries reason lines.
 const SELECT = process.env.E2E_SELECT || 'graph';
-if (!['graph', 'text', 'both'].includes(SELECT)) { console.error(`e2e-affected: E2E_SELECT must be text|graph|both, got ${SELECT}`); process.exit(2); }
+if (!['graph', 'graph-full', 'text', 'both'].includes(SELECT)) { console.error(`e2e-affected: E2E_SELECT must be text|graph|graph-full|both, got ${SELECT}`); process.exit(2); }
 const listOnly = process.argv.includes('--list');
 const { specTexts, fixtureTexts } = loadE2e(FE);
 const allSpecs = [...specTexts.keys()];
@@ -57,8 +57,8 @@ const srcFiles = loadSrc(FE);
 const graph = buildGraph(srcFiles);
 const specInfo = analyzeSpecs(specTexts, fixtureTexts, graph.fileSet);
 const textSel = selectByText({ changed: changedRel, specTexts });
-const graphRes = selectByGraph({ changed: changedRel, graph, specTexts, specInfo, allSpecs });
-const sel = SELECT === 'text' ? textSel : SELECT === 'graph' ? graphRes.sel : unionSel(textSel, graphRes.sel);
+const graphRes = selectByGraph({ changed: changedRel, graph, specTexts, specInfo, allSpecs, sharedChrome: SELECT !== 'graph-full' });
+const sel = SELECT === 'text' ? textSel : SELECT === 'graph' || SELECT === 'graph-full' ? graphRes.sel : unionSel(textSel, graphRes.sel);
 const affected = new Set(specChanged);
 const srcToSpecs = {};
 for (const f of srcChanged) srcToSpecs[f] = [];

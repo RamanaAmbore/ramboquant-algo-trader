@@ -31,9 +31,9 @@ const specTexts = new Map(Object.entries({
   'e2e/api_only.spec.js': `await page.route('**/api/orders', r => r.fulfill()); await page.goto('/pulse');`,
 }));
 const fixtureTexts = new Map();
-const run = (changed) => {
+const run = (changed, sharedChrome = true) => {
   const info = analyzeSpecs(specTexts, fixtureTexts, graph.fileSet);
-  const { sel, notes } = selectByGraph({ changed, graph, specTexts, specInfo: info, allSpecs: [...specTexts.keys()] });
+  const { sel, notes } = selectByGraph({ changed, graph, specTexts, specInfo: info, allSpecs: [...specTexts.keys()], sharedChrome });
   return { specs: [...sel.keys()].sort(), sel, notes };
 };
 
@@ -97,8 +97,8 @@ describe('selection', () => {
     expect(run(['tailwind.config.js']).specs).toEqual(all);
     expect(run(['src/routes/+layout.svelte']).specs).toEqual(all);
   });
-  it('root-layout importer chain (Shell/stores) reaches every route', () => {
-    expect(run(['src/lib/stores.js']).specs).toEqual(expect.arrayContaining(['e2e/about.spec.js', 'e2e/pulse.spec.js']));
+  it('graph-full restores the full transitive set for root-layout-reaching files', () => {
+    expect(run(['src/lib/stores.js'], false).specs).toEqual(expect.arrayContaining(['e2e/about.spec.js', 'e2e/pulse.spec.js']));
   });
   it('relative import from a public route', () => {
     expect(run(['src/lib/Leaf2.svelte']).specs).toEqual(['e2e/about.spec.js']);
@@ -135,5 +135,31 @@ describe('selection', () => {
     const t = selectByText({ changed: ['src/lib/Orphan.svelte'], specTexts });
     expect([...t.keys()].sort()).toEqual(['e2e/dyn.spec.js', 'e2e/src_check.spec.js']);
     expect(unionSel(t, t).get('e2e/dyn.spec.js')).toHaveLength(2);
+  });
+});
+
+describe('shared-chrome rule', () => {
+  it('root-layout-reaching file selects only direct-import routes (none here) + notes it', () => {
+    const r = run(['src/lib/stores.js']);
+    expect(r.specs).toEqual([]);
+    expect(r.notes.join()).toMatch(/shared-chrome/);
+  });
+  it('a direct route importer is still selected, with the reason line', () => {
+    const t = { ...tree, 'src/lib/Chrome.svelte': '', 'src/lib/Shell.svelte': `<script>import C from './Chrome.svelte';</script>`, 'src/routes/(algo)/pulse/+page.svelte': `<script>import C from '$lib/Chrome.svelte';</script>` };
+    const g = buildGraph(new Map(Object.entries(t)));
+    const info = analyzeSpecs(specTexts, fixtureTexts, g.fileSet);
+    const { sel } = selectByGraph({ changed: ['src/lib/Chrome.svelte'], graph: g, specTexts, specInfo: info, allSpecs: [...specTexts.keys()] });
+    expect([...sel.keys()].sort()).toEqual(['e2e/api_only.spec.js', 'e2e/pulse.spec.js']);
+    expect(sel.get('e2e/pulse.spec.js')[0].reason).toMatch(/shared-chrome: reaches root layout, nightly covers rest/);
+    const full = selectByGraph({ changed: ['src/lib/Chrome.svelte'], graph: g, specTexts, specInfo: info, allSpecs: [...specTexts.keys()], sharedChrome: false }).sel;
+    expect(full.size).toBeGreaterThan(sel.size);
+  });
+  it('strict paths keep the full transitive selection; global css unchanged', () => {
+    const t = { ...tree, 'src/lib/NavStrip.svelte': '', 'src/lib/Shell.svelte': `<script>import C from './NavStrip.svelte';</script>` };
+    const g = buildGraph(new Map(Object.entries(t)));
+    const info = analyzeSpecs(specTexts, fixtureTexts, g.fileSet);
+    const { sel } = selectByGraph({ changed: ['src/lib/NavStrip.svelte'], graph: g, specTexts, specInfo: info, allSpecs: [...specTexts.keys()] });
+    expect(sel.size).toBeGreaterThan(4);
+    expect(run(['src/app.css']).specs).toHaveLength(specTexts.size);
   });
 });

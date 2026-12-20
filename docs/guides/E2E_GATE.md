@@ -33,3 +33,11 @@ Safeguards: a changed file missing from the graph, or imported by no route, and 
 determined, fall back to the text match for that file/spec only. GLOBAL files (`src/app.css`, `src/app.html`,
 root `+layout`, tailwind/vite/svelte/postcss config) select every spec. Strict mode keeps its old reach:
 direct/text/fallback hits count, route hits count only for specs named after the strict domain.
+
+### Shared chrome (graph mode default)
+A non-global file that reaches the ROOT layout transitively (InfoHint, authorProfile, anything the shell imports) would
+select nearly every spec. In that case only these are selected: the smoke list, specs visiting routes that import the
+file DIRECTLY (not via the root layout), specs that read/import it, new/changed specs. Reason lines carry
+`shared-chrome: reaches root layout, nightly covers rest`; the nightly full run covers the remainder. Strict-domain paths
+(order|pnl|nav|position|chase|margin) keep the full transitive selection. Global files stay global-all.
+`E2E_SELECT=graph-full` restores the full transitive selection.
