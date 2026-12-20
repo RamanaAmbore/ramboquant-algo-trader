@@ -218,3 +218,44 @@ def test_context_module_makes_no_broker_calls():
     src = (Path(__file__).resolve().parents[1] / "api" / "algo" / "trade_fill_context.py").read_text()
     for banned in ("get_broker", "broker.trades", "_fetch_orders", "kite.quote", ".ltp(", "get_or_fetch("):
         assert banned not in src, banned
+
+
+# ── tick freshness: a dead ticker / closed segment's last tick is null, never a quote ──
+
+class _FakeTicker:
+    """In-process ticker surface (TickerManager shape): ltp, token map, wall-clock tick ages."""
+    def __init__(self, ltp, age_s):
+        import time
+        self._ltp, self._tick_age = ltp, ({7: time.time() - age_s} if age_s is not None else {})
+
+    def get_ltp_by_sym(self, sym):
+        return self._ltp
+
+    def get_token_for_sym(self, sym):
+        return 7
+
+
+@pytest.mark.parametrize("age,expect", [(5.0, 25100.0), (500.0, None), (None, None)])
+def test_tick_older_than_the_max_age_or_of_unknown_age_is_null(monkeypatch, age, expect):
+    import backend.api.algo.trade_fill_context as tc
+    import backend.brokers.kite_ticker as kt
+    monkeypatch.undo()                                  # drop the autouse `_tick_ltp` stub
+    monkeypatch.setattr(kt, "get_ticker", lambda: _FakeTicker(25100.0, age))
+    assert tc._tick_ltp("NIFTY 50") == expect
+
+
+def test_tick_age_reads_the_mmap_slot_table(monkeypatch):
+    import time
+    import backend.api.algo.trade_fill_context as tc
+
+    class _Reader:
+        def iter_active(self):
+            yield 7, 1.0, 0.0, 0.0, time.time_ns() - int(3e9)
+            yield 8, 1.0, 0.0, 0.0, time.time_ns() - int(900e9)
+
+    class _Mmap:
+        def _open_reader(self):
+            return _Reader()
+    assert 2.5 < tc._tick_age_s(_Mmap(), 7) < 5.0
+    assert tc._tick_age_s(_Mmap(), 8) > 800
+    assert tc._tick_age_s(_Mmap(), 99) is None and tc._tick_age_s(_Mmap(), None) is None

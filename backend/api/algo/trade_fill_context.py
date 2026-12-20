@@ -42,6 +42,7 @@ logger = get_logger(__name__)
 CONTEXT_VERSION = 1
 DELAYED_AFTER_S = 60.0          # fill older than this at capture -> 'delayed' / as_of 'capture'
 NEWS_N = 5
+TICK_MAX_AGE_S = 120.0          # a cached tick older than this is stale -> null
 _POSITIONS_MAX_AGE_S = 120.0    # a cached positions frame older than this is not used
 _POSITIONS_TTL_S = 30           # positions route cache TTL (positions._TTL)
 
@@ -85,11 +86,37 @@ def _fnum(v: Any) -> Optional[float]:
     return f if f == f else None
 
 
+def _tick_age_s(ticker: Any, token: Optional[int]) -> Optional[float]:
+    """Seconds since this token last ticked (wall clock on both ticker flavours), or
+    None when unknown. Read-only: the in-process `_tick_age` map or the mmap slot table."""
+    if token is None:
+        return None
+    ages = getattr(ticker, "_tick_age", None)
+    if isinstance(ages, dict):
+        ts = ages.get(int(token))
+        return max(0.0, time.time() - ts) if ts else None
+    opener = getattr(ticker, "_open_reader", None)
+    reader = opener() if callable(opener) else None
+    if reader is None:
+        return None
+    for tok, _lp, _pc, _av, ts_ns in reader.iter_active():
+        if tok == int(token):
+            return max(0.0, (time.time_ns() - ts_ns) / 1e9) if ts_ns else None
+    return None
+
+
 def _tick_ltp(sym: str) -> Optional[float]:
-    """Latest cached tick for a tradingsymbol, or None. Never raises, never fetches."""
+    """Latest cached tick for a tradingsymbol, or None when absent OR older than
+    `TICK_MAX_AGE_S` (a dead ticker, or a closed segment's last tick, is not a quote of
+    now: null, never presented as a market level). Never raises, never fetches."""
     try:
         from backend.brokers.kite_ticker import get_ticker
-        return _num(get_ticker().get_ltp_by_sym(sym))
+        ticker = get_ticker()
+        ltp = _num(ticker.get_ltp_by_sym(sym))
+        if ltp is None:
+            return None
+        age = _tick_age_s(ticker, ticker.get_token_for_sym(sym))
+        return ltp if age is not None and age <= TICK_MAX_AGE_S else None
     except Exception:
         return None
 

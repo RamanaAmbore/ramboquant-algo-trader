@@ -1,8 +1,9 @@
 """Per-fill trade log writer (`trade_fills`) — normalise, attribute, insert.
 
-The `trades()` poll (`background_tasks/trade_fill_poll.py`) is the ONLY writer.
-This module is the pure/DB half: broker-row normalisation, origin resolution,
-and an idempotent `INSERT ... ON CONFLICT DO NOTHING`.
+Writers: the `trades()` poll (`background_tasks/trade_fill_poll.py`), the Console
+reconcile (`trade_fill_reconcile.py`) and the Groww derived path (`trade_fill_derived.py`),
+all funnelling through `attribute_and_store`. This module is the pure/DB half: broker-row
+normalisation, origin resolution, and an idempotent `INSERT ... ON CONFLICT DO NOTHING`.
 
 Origin rule (resolved with the RAW account, BEFORE the account is masked):
   1. Match the broker order id against AlgoOrder.broker_order_id, the chase

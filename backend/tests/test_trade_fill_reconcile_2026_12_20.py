@@ -332,3 +332,58 @@ async def test_route_row_flags_derived_and_hides_context_unless_asked(factory, m
     assert route.to_row(r).derived is True and route.to_row(r).context is None
     assert route.to_row(r, True).context == {"v": 1}
     assert route.to_row(TradeFill(**{**base, "trade_id": "T"}, source="poll")).derived is False
+
+
+async def test_fuzzy_origin_respects_the_orders_remaining_quantity_budget(factory):
+    aid = await _agent(factory, "expiry-close")
+    ao = await _algo(factory, broker_order_id="K-ONE", agent_id=aid, quantity=15)
+    await _console(factory, "T1", "XO1", qty="10.000000", when="2026-12-18T20:43:56")
+    await _console(factory, "T2", "XO2", qty="10.000000", when="2026-12-18T20:44:56")   # 10 + 10 > 15: not this order
+    await _run(factory)
+    got = {f.trade_id: (f.origin, f.algo_order_id) for f in await _fills(factory)}
+    assert got["T1"] == ("agent:expiry-close", ao) and got["T2"] == ("unknown", None)
+
+
+async def test_fuzzy_origin_counts_fills_already_stored_for_the_order(factory):
+    from backend.api.algo.trade_fills import insert_fills
+    aid = await _agent(factory, "expiry-close")
+    ao = await _algo(factory, broker_order_id="K-ONE", agent_id=aid, quantity=15)
+    async with factory() as s:
+        await insert_fills(s, [{"broker": "kite", "account_key": "ZG####", "trade_id": "P1", "order_id": "K-ONE",
+                                "exchange": "MCX", "symbol": SYM, "product": "NRML", "side": "SELL", "quantity": 10,
+                                "price": 1.0, "filled_at": datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc),
+                                "session_date": D, "origin": "agent:expiry-close", "algo_order_id": ao,
+                                "source": "poll", "quality": "live"}])
+    await _console(factory, "T9", "XO9", qty="10.000000")
+    await _run(factory)
+    assert {f.trade_id: f.origin for f in await _fills(factory)}["T9"] == "unknown"
+
+
+async def test_fuzzy_origin_window_is_short(factory):
+    aid = await _agent(factory, "expiry-close")
+    await _algo(factory, broker_order_id="K-ONE", agent_id=aid,
+                created_at=datetime(2026, 12, 18, 11, 0, tzinfo=timezone.utc))        # 4 h before the 15:13 UTC fill
+    await _console(factory, "T1", "XO1")
+    await _run(factory)
+    assert (await _fills(factory))[0].origin == "unknown"
+
+
+async def test_not_before_clamps_the_window_start(factory):
+    await _console(factory, "T1", "XO1", day=date(2026, 12, 16), when="2026-12-16T20:00:00")
+    await _console(factory, "T2", "XO2")
+    from backend.api.algo.trade_fill_reconcile import reconcile_trade_fills
+    async with factory() as s:
+        st = await reconcile_trade_fills(D, days=3, session=s, not_before=D)
+    assert st["from"] == "2026-12-18" and st["inserted"] == 1
+    assert {f.trade_id for f in await _fills(factory)} == {"T2"}
+
+
+async def test_scheduled_run_never_reaches_back_before_the_first_poll_session(factory, monkeypatch):
+    from backend.api.algo.trade_fill_reconcile import SYNCED_THROUGH_KEY, reconcile_if_due
+    _gates(monkeypatch, factory)
+    await _console(factory, "OLD", "XO0", day=date(2026, 12, 16), when="2026-12-16T20:00:00")
+    await _console(factory, "NEW", "XO1")
+    await _set(factory, SYNCED_THROUGH_KEY, "2026-12-18")
+    st = await reconcile_if_due()                       # no poll row at all -> only the newest session
+    assert st["from"] == "2026-12-18" and {f.trade_id for f in await _fills(factory)} == {"NEW"}
+    assert st["inserted"] == 1

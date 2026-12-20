@@ -19,10 +19,13 @@ and `AlgoOrder.broker_order_id` hold Kite's order id. Origin therefore resolves
 through the Kite->exchange id map in the `daily_book` trades snapshot of that
 account/day; when that map has no entry the origin is `unknown` (never a guessed
 `broker-direct`), unless exactly one live AlgoOrder of that account matches symbol,
-side and a sufficient quantity placed shortly before the fill.
+side and timing (placed within 3 h before the fill) AND its remaining quantity budget
+(order quantity minus the fills already stored for it) covers the fill.
 
 Kite only: Dhan Console-style tradebook rows carry no `trade_id`. An account whose
 masked key does not unmask to a registered account is skipped and counted.
+The scheduled run never reaches back before the first session the live poll wrote (with no
+poll row yet, only the newest session), so the first prod run is not a bulk historical import.
 A routine reconcile only logs (one masked INFO summary; a WARNING when it inserted
 something, i.e. the poll had a gap). It never goes through the alert pipeline.
 """
@@ -38,7 +41,7 @@ from backend.shared.helpers.utils import is_account_registered, mask_account, un
 logger = get_logger(__name__)
 
 LAST_SUMMARY_KEY = "task_markers.trade_fill_reconcile_last"
-_FUZZY_WINDOW = timedelta(hours=12)
+_FUZZY_WINDOW = timedelta(hours=3)
 
 
 def _console_fill(row: Any, xo_to_kite: dict[str, str]) -> Optional[dict]:
@@ -83,11 +86,15 @@ async def _exchange_order_map(session, raw_account: str, d0: date, d1: date) -> 
     return out
 
 
-async def _fuzzy_origin(session, raw_account: str, f: dict) -> tuple[str, Optional[int]]:
-    """No exchange->Kite id mapping: accept a unique platform order matching symbol,
-    side, size and timing; anything else is 'unknown'."""
-    from sqlalchemy import select
+async def _fuzzy_origin(session, raw_account: str, f: dict, used: dict[int, int]) -> tuple[str, Optional[int]]:
+    """No exchange->Kite id mapping: accept a UNIQUE live platform order matching symbol,
+    side and timing whose remaining quantity budget (order quantity minus the fills
+    already stored for it, minus those matched earlier in this run) covers this fill.
+    Anything else is 'unknown': a broker-app fill must never be pinned on an agent
+    just because the platform also traded that contract earlier."""
+    from sqlalchemy import func, select
     from backend.api.models import AlgoOrder
+    from backend.api.models_trade_fills import TradeFill
     from backend.api.algo.trade_fills import resolve_origins
     rows = (await session.execute(select(AlgoOrder).where(
         AlgoOrder.account == raw_account, AlgoOrder.mode == "live", AlgoOrder.symbol == f["symbol"],
@@ -96,9 +103,17 @@ async def _fuzzy_origin(session, raw_account: str, f: dict) -> tuple[str, Option
         AlgoOrder.broker_order_id.isnot(None)))).scalars().all()
     if len(rows) != 1:
         return "unknown", None
-    bid = str(rows[0].broker_order_id)
+    o = rows[0]
+    stored = (await session.execute(select(func.coalesce(func.sum(TradeFill.quantity), 0)).where(
+        TradeFill.algo_order_id == o.id))).scalar_one()
+    if int(stored) + used.get(o.id, 0) + f["quantity"] > int(o.quantity):
+        return "unknown", None
+    bid = str(o.broker_order_id)
     hit = (await resolve_origins(session, raw_account, [bid], f["filled_at"] - timedelta(days=2))).get(bid)
-    return hit if hit else ("unknown", None)
+    if hit is None:
+        return "unknown", None
+    used[o.id] = used.get(o.id, 0) + f["quantity"]
+    return hit
 
 
 async def _origins_for(session, raw_account: str, fills: list[dict]) -> dict[str, tuple[str, Optional[int]]]:
@@ -107,11 +122,12 @@ async def _origins_for(session, raw_account: str, fills: list[dict]) -> dict[str
     since = min(f["filled_at"] for f in fills) - timedelta(days=2)
     by_oid = await resolve_origins(session, raw_account, [f["order_id"] for f in fills if f["_xo_known"]], since)
     out: dict[str, tuple[str, Optional[int]]] = {}
-    for f in fills:
+    used: dict[int, int] = {}
+    for f in sorted(fills, key=lambda x: x["filled_at"]):
         if f["_xo_known"]:
             out[f["trade_id"]] = by_oid.get(f["order_id"], ("broker-direct", None))
         else:
-            out[f["trade_id"]] = await _fuzzy_origin(session, raw_account, f)
+            out[f["trade_id"]] = await _fuzzy_origin(session, raw_account, f, used)
     return out
 
 
@@ -150,20 +166,25 @@ async def _latest_console_date(session) -> Optional[date]:
         BrokerPnlHistory.report_type == "tradebook", BrokerPnlHistory.broker == "kite"))).scalar_one_or_none()
 
 
-async def reconcile_trade_fills(session_date: Optional[date] = None, *, days: int = 1, session: Any = None) -> dict:
+async def reconcile_trade_fills(session_date: Optional[date] = None, *, days: int = 1, session: Any = None,
+                                not_before: Optional[date] = None) -> dict:
     """Insert Console tradebook fills missing from `trade_fills` for the `days` sessions
     ending at `session_date` (default: the newest session with Console rows). Returns
-    {sessions, console, present, inserted, skipped_accounts}. Never raises."""
+    {from, to, console, present, inserted, skipped_accounts}. `not_before` clamps the
+    window start (the scheduled run uses the first session the live poll wrote, so it
+    never "backfills" sessions from before the poll existed). Never raises."""
     stats = {"from": None, "to": None, "console": 0, "present": 0, "inserted": 0, "skipped_accounts": 0}
     try:
         if session is None:
             from backend.api.database import async_session
             async with async_session() as s:
-                return await reconcile_trade_fills(session_date, days=days, session=s)
+                return await reconcile_trade_fills(session_date, days=days, session=s, not_before=not_before)
         d1 = session_date or await _latest_console_date(session)
         if d1 is None:
             return stats
         d0 = d1 - timedelta(days=max(1, days) - 1)
+        if not_before is not None:
+            d0 = min(d1, max(d0, not_before))
         stats["from"], stats["to"] = d0.isoformat(), d1.isoformat()
         for masked, rows in (await _console_rows(session, d0, d1)).items():
             await _reconcile_account(session, masked, rows, d0, d1, stats)
@@ -217,6 +238,12 @@ async def _read_marker_date(session, key: str) -> Optional[date]:
         return None
 
 
+async def _first_poll_session(session) -> Optional[date]:
+    from sqlalchemy import func, select
+    from backend.api.models_trade_fills import TradeFill
+    return (await session.execute(select(func.min(TradeFill.session_date)).where(TradeFill.source == "poll"))).scalar_one_or_none()
+
+
 async def reconcile_if_due() -> Optional[dict]:
     """Run once the Console tradebook sync has advanced past what was last reconciled.
     Prod only. Returns the stats, or None when nothing was due. Never raises."""
@@ -230,7 +257,9 @@ async def reconcile_if_due() -> Optional[dict]:
             done = await _read_marker_date(s, DONE_THROUGH_KEY)
         if through is None or (done is not None and through <= done):
             return None
-        stats = await reconcile_trade_fills(through, days=_WINDOW_DAYS)
+        async with async_session() as s:
+            first_poll = await _first_poll_session(s)
+        stats = await reconcile_trade_fills(through, days=_WINDOW_DAYS, not_before=first_poll or through)
         if "error" not in stats and (not stats["skipped_accounts"] or stats["console"]):
             from backend.shared.helpers.settings import set_string
             await set_string(DONE_THROUGH_KEY, through.isoformat(), category="task_markers",
