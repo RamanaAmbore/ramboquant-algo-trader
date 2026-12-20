@@ -42,6 +42,7 @@
   import { legPnlDisplay, legIsClosed, legLiveLtp, legChgPct, legDisplayQty, legCost, legPnlPct, legCaptPct } from '$lib/data/derivativesMath.js';
   import { positionStateBadge }     from '$lib/data/positionStateBadge.js';
   import InfoHint                   from '$lib/InfoHint.svelte';
+  import { legDecisionMetrics, fmtSigma, fmtYield } from '$lib/data/legsDecisionColumns.js';
 
   const BAND_LABELS = { close: 'ITM ON EXPIRY', netted: 'NETTED', otm: 'OUT OF THE MONEY' };
 
@@ -157,6 +158,7 @@
   // own P&L % column computes (pulseColumns.js:_pnlPctValueGetter) —
   // extracted into derivativesMath.js:legPnlPct so both surfaces agree.
   const pnlPct = $derived(legPnlPct(pnl, cost, displayQty));
+  const _dec = $derived(legDecisionMetrics({ c, lg, ltp }));
   // captPct — lifetime P&L as a % of theoretical Exp P&L ("how much of
   // the eventual payoff has been captured so far"). `_expPnlLeg` is the
   // SAME prop value the Exp P&L cell below renders, so this can never
@@ -699,6 +701,9 @@
         title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive = paid/received more than current mark-to-market.">
     {_extrinsicLeg == null ? '—' : aggCompact(_extrinsicLeg)}
   </span>
+  <span class="num cell-muted cand-wide-col" title="Cash to exit now at the current LTP (debit-positive).">{_dec.closeCost == null ? '—' : aggCompact(_dec.closeCost)}</span>
+  <span class="num cand-wide-col {_dec.thetaYield == null ? 'cell-flat' : _dec.thetaYield > 0 ? 'cell-pos' : _dec.thetaYield < 0 ? 'cell-neg' : 'cell-flat'}" title="Daily theta as % of option value; + earning, − costing.">{fmtYield(_dec.thetaYield)}</span>
+  <span class="num cell-muted cand-wide-col" title={_dec.distSigma == null ? '' : `${_dec.distPct.toFixed(2)}% ${_dec.otm == null ? '' : _dec.otm ? 'OTM' : 'ITM'} from spot`}>{fmtSigma(_dec.distSigma)}</span>
   <span class="num">{lg ? pctFmt(lg.iv * 100) + '%' : '—'}</span>
   <span class="num">{lg ? pctFmt(lg.greeks.delta) : '—'}</span>
   <span class="num">{lg ? pctFmt(lg.greeks.gamma) : '—'}</span>

@@ -141,7 +141,7 @@ test('UX: header order is P&L → P&L % → Exp P&L → Capt % → Extrinsic (tr
   expect(captPctIdx).toBeLessThan(extrIdx);
 });
 
-test('SSOT: grid-template-columns carries exactly 24 tracks (21 original + pnlPct + captPct + modelPrice, 2026-12-03)', () => {
+test('SSOT: grid-template-columns carries exactly 27 tracks (24 base + 3 wide-only decision columns)', () => {
   const src = fs.readFileSync(PAGE_SRC_PATH, 'utf8');
   const idx = src.indexOf('.cand-grid {\n    display: grid;');
   expect(idx, 'main .cand-grid rule (with display:grid) must exist').toBeGreaterThan(0);
@@ -151,13 +151,14 @@ test('SSOT: grid-template-columns carries exactly 24 tracks (21 original + pnlPc
   // semicolon ("...has real room to center within; `auto` sized...").
   const declEnd = src.indexOf('column-gap:', declIdx);
   const decl = src.slice(declIdx, declEnd);
-  const trackCount = (decl.match(/minmax\(/g) || []).length + (decl.match(/^\s*28px\s/m) ? 1 : 0);
+  const trackCount = (decl.match(/minmax\(/g) || []).length + (decl.match(/^\s*28px\s/m) ? 1 : 0)
+    + (decl.includes('var(--cand-dec-tracks, )') ? 3 : 0); // 3 wide-only decision tracks (>=1180px)
   // Count every `minmax(` occurrence plus the one bare `28px` literal track
   // (pos-state column) — matches the hand-authored comment list exactly.
   expect(decl.includes('/* pnl % - lifetime P&L as % of cost basis */'), 'pnl % track comment must be present').toBe(true);
   expect(decl.includes('/* capt % - pnl as % of exp pnl */'), 'capt % track comment must be present').toBe(true);
   expect(decl.includes('/* model price (2026-12-03)'), 'model price track comment must be present').toBe(true);
-  expect(trackCount, `expected 24 grid tracks, found ${trackCount}`).toBe(24);
+  expect(trackCount, `expected 27 grid tracks, found ${trackCount}`).toBe(27);
 });
 
 // ── 2. Live/mocked-browser assertions — Derivatives Legs grid ──────────────
@@ -309,7 +310,7 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     expect(captText === '—' || /^-?\d[\d,]*\.\d{2}%$/.test(captText), `Capt % cell text "${captText}" must be '—' or a formatted percentage`).toBe(true);
   });
 
-  test('TOTAL row P&L cell sits at span index 12 (Day P&L follows Model, ahead of P&L); 23 direct <span> children on the default \'legs\' tab', async ({ page }) => {
+  test('TOTAL row P&L cell sits at span index 12 (Day P&L follows Model, ahead of P&L); 26 direct <span> children on the default \'legs\' tab', async ({ page }) => {
     await loginAsAdmin(page);
     await _mockEndpoints(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
@@ -329,7 +330,7 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     await expect(pnlCell).toContainText('800');
 
     const spanCount = await totalRow.locator('> span').count();
-    expect(spanCount, 'TOTAL row must carry 23 direct <span> children on the \'legs\' tab (22 previous + 1 new Model Price blank)').toBe(23);
+    expect(spanCount, 'TOTAL row must carry 26 direct <span> children on the \'legs\' tab (23 base + 3 wide-only decision cells)').toBe(26);
   });
 });
 

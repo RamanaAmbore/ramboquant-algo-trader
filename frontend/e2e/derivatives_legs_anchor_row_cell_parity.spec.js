@@ -175,8 +175,9 @@ test.describe('Derivatives Legs grid — underlying-anchor row cell parity with 
     // symbol, account, ltp, chg%, lots, model price (2026-12-03, NEW),
     // qty, o/n qty, avg, prev close, day pnl, pnl, pnl%, exp pnl,
     // extrinsic, capt% (extrinsic/capt% swapped 2026-12-03), iv, delta,
-    // gamma, theta, vega, ev = 23.
-    expect(spanOpens, 'anchor row (legs mode) must have exactly 23 pinned/data cells, matching .cand-grid-no-state\'s 23 column tracks — not 22 (missing a cell) or 24 (an orphan element that wraps into a second implicit grid row)').toBe(23);
+    // gamma, theta, vega, ev = 23, plus 3 wide-only decision cells (close
+    // cost, θ yield, dist σ — display:none below 1180px) = 26.
+    expect(spanOpens, 'anchor row (legs mode) must have exactly 26 cells (23 base + 3 wide-only decision cells), matching .cand-grid-no-state\'s tracks — not 25 (missing a cell) or 27 (an orphan element that wraps into a second implicit grid row)').toBe(26);
   });
 
   test('live: anchor row and a real leg row resolve to the IDENTICAL height (--grid-row-height, no internal row-track split)', async ({ page }) => {

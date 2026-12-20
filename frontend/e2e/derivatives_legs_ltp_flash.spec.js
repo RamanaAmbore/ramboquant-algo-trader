@@ -86,6 +86,10 @@ test.describe('Derivatives Legs — LTP Flash', () => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const row = await openMocked(page);
     const ltpCell = row.locator('span.leg-ltp').first();
+    // LTP now sits in the "where it is now" cluster (after Qty/Lots/O-N Qty/
+    // Avg), so on a split-width card it can start beyond the scroller's fold:
+    // bring it into view inside the grid's own scroller first.
+    await ltpCell.scrollIntoViewIfNeeded();
     const box = await ltpCell.boundingBox();
     expect(box).toBeTruthy();
     expect(box.x).toBeGreaterThanOrEqual(0);

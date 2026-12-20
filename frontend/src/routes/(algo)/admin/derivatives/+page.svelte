@@ -65,6 +65,7 @@
   import { priceFmt, pctFmt, aggCompact, fmtPctFraction, ltpDayClass } from '$lib/format';
   import { todayIST, isCurrentTradingSession } from '$lib/dateFormat.js';
   import { lotsForRow, fmtLots, legLotsValue } from '$lib/data/lotsForRow';
+  import { legsDecisionSortSpecs, sumCloseCost, legCloseCost } from '$lib/data/legsDecisionColumns.js';
   import { legLiveLtp, legChgPct, legDisplayQty, legCost, legPnlDisplay, legPnlPct, legCaptPct } from '$lib/data/derivativesMath.js';
   import { createColumnSort } from '$lib/data/columnSort.svelte.js';
   import { composeDisplayedCandidates } from '$lib/data/candidateRowComposition.js';
@@ -3237,6 +3238,7 @@
     gamma: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.gamma ?? null },
     theta: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.theta ?? null },
     vega: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.vega ?? null },
+    ...legsDecisionSortSpecs((c) => ({ lg: legAnalyticsBySymbol[c.symbol], ltp: _candSortLtp(c) })),
   };
 
   /** Day P&L TOTAL for the currently selected underlying across all enabled
@@ -6723,6 +6725,30 @@
                   onkeydown={(e) => _candSortKeydown(e, 'extrinsic')}>
               Extrinsic{@render _candSortGlyph('extrinsic')}
             </span>
+            <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  title="Cash to exit now at the current LTP (debit-positive): + = cost to buy back a short, − = proceeds from selling out a long."
+                  aria-sort={candSort.ariaSort('closeCost')}
+                  onclick={() => _toggleCandSort('closeCost')}
+                  onkeydown={(e) => _candSortKeydown(e, 'closeCost')}>
+              Close cost{@render _candSortGlyph('closeCost')}
+            </span>
+            <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  aria-sort={candSort.ariaSort('thetaYield')}
+                  onclick={() => _toggleCandSort('thetaYield')}
+                  onkeydown={(e) => _candSortKeydown(e, 'thetaYield')}>
+              Θ yield{@render _candSortGlyph('thetaYield')}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <span class="cand-hdr-hint" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
+                <InfoHint align="right" text="Daily theta as a % of the option's current value, signed by your side. Positive = decay is earning you that % per day (short). Negative = decay is costing you that % per day (long). Options only." />
+              </span>
+            </span>
+            <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  title="Distance from spot to the strike in standard deviations: |S−K| / (S·IV·√(DTE/365)). Hover a cell for the % distance."
+                  aria-sort={candSort.ariaSort('distSigma')}
+                  onclick={() => _toggleCandSort('distSigma')}
+                  onkeydown={(e) => _candSortKeydown(e, 'distSigma')}>
+              Dist σ{@render _candSortGlyph('distSigma')}
+            </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('iv')}
                   onclick={() => _toggleCandSort('iv')}
@@ -6866,6 +6892,9 @@
               <span class="num"></span><!-- exp pnl -->
               <span class="num"></span><!-- Capt % -->
               <span class="num"></span><!-- extrinsic -->
+              <span class="num cand-wide-col"></span><!-- close cost -->
+              <span class="num cand-wide-col"></span><!-- θ yield -->
+              <span class="num cand-wide-col"></span><!-- dist σ -->
               <span></span><!-- iv -->
               <span class="num"></span><!-- delta -->
               <span class="num"></span><!-- gamma -->
@@ -7000,6 +7029,7 @@
                  fixed, and P&L TOTAL no longer equalled the sum of the
                  rows actually visible in the grid either. -->
             {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)))}
+            {@const _closeCostTotal = sumCloseCost(_legsTotalsBase.filter(c => _isLegEnabled(c)), (c) => legCloseCost(c, _candSortLtp(c)))}
             {@const _tg = _mergedGreeks ?? strategy?.aggregate_greeks ?? { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 }}
             <div class="cand-row cand-row-total">
               <span class="cand-pin-cb grid-pin-sticky grid-pin-bg"></span>
@@ -7038,6 +7068,9 @@
                     title="Σ Extrinsic value across every selected leg — time value remaining, same scope as Exp P&L above.">
                 {aggCompact(_legsExtrinsicTotal)}
               </span>
+              <span class="num cand-wide-col" title="Σ Close cost across every enabled leg (debit-positive); '—' if any leg has no live price.">{_closeCostTotal == null ? '—' : aggCompact(_closeCostTotal)}</span>
+              <span class="num cand-wide-col"></span><!-- θ yield — not a sum -->
+              <span class="num cand-wide-col"></span><!-- dist σ — not a sum -->
               <span class="num"></span><!-- iv — not a meaningful sum across legs -->
               <span class="num" title="Σ Δ across every selected leg (position-scaled).">{pctFmt(_tg.delta)}</span>
               <span class="num" title="Σ Γ across every selected leg (position-scaled).">{pctFmt(_tg.gamma)}</span>
@@ -9095,16 +9128,16 @@
        grid's sizing was deliberately unified with on 2026-11-30. */
     grid-template-columns:
       minmax(3.5rem, max-content) /* underlying — pinned identity column, never stretches */
-      minmax(max-content, 1fr) /* Spot */
-      minmax(max-content, 1fr) /* Day % */
-      minmax(max-content, 1fr) /* Prev Close */
-      minmax(max-content, 1fr) /* Day P&L */
-      minmax(max-content, 1fr) /* P&L */
-      minmax(max-content, 1fr) /* Exp P&L */
-      minmax(max-content, 1fr) /* Extrinsic */
+      minmax(max-content, 1fr)            /* Spot */
+      minmax(max-content, 1fr)            /* Day % */
+      minmax(max-content, 1fr)            /* Prev Close */
+      minmax(max-content, 1fr)            /* Day P&L */
+      minmax(max-content, 1fr)            /* P&L */
+      minmax(max-content, 1fr)            /* Exp P&L */
+      minmax(max-content, 1fr)            /* Extrinsic */
       minmax(2.5rem, max-content) /* Legs — narrow integer, never stretches (2026-09-28 fix) */
       minmax(2.5rem, max-content) /* F&O qty — narrow integer, never stretches (2026-09-28 fix) */
-      minmax(max-content, 1fr); /* EV */
+      minmax(max-content, 1fr);            /* EV */
     width: 100%;
     min-width: max-content;
     font-family: var(--font-numeric);
@@ -9663,6 +9696,20 @@
     --row-bg: transparent;
   }
 
+  /* Decision columns (Close cost, Θ yield, Dist σ) exist only at >=1180px —
+     the same breakpoint the Greeks/Risk blocks switch on. Below it the
+     3 cells are display:none AND their 3 tracks vanish, so mobile never
+     grows horizontally. */
+  .cand-grid { --cand-dec-tracks: ; }
+  @media (min-width: 1180px) {
+    .cand-grid { --cand-dec-tracks: minmax(max-content, 1fr) minmax(max-content, 1fr) minmax(max-content, 1fr); }
+  }
+  @media not all and (min-width: 1180px) {
+    :global(.cand-grid .cand-wide-col),
+    :global(.cand-grid .cand-body-rows > div > span.cand-wide-col.num),
+    :global(.cand-grid > .cand-row-total > span.cand-wide-col.num) { display: none; } /* outranks the rows' scoped `display:flex` */
+  }
+  .cand-hdr-hint { display: inline-flex; margin-left: 2px; }
   .cand-grid {
     display: grid;
     /* Operator: "lots of white space as columns are getting more
@@ -9721,38 +9768,27 @@
                                                `_pinLeftSymbol`/`_pinLeftAccount`
                                                above for the sticky-left math this
                                                move enables. Pinned, never stretches. */
-      minmax(max-content, 1fr)            /* ltp */
-      minmax(max-content, 1fr)            /* chg % */
-      minmax(max-content, 1fr)            /* lots */
-      minmax(max-content, 1fr)            /* day pnl - today — moved here
-                                              (2026-12-09, operator: "show
-                                              day P&L and P&L after lots or
-                                              quantity") right after lots,
-                                              ahead of model price/qty/O-N
-                                              qty/avg/prev close; mirrors the
-                                              identical Lots-relocation already
-                                              shipped on MarketPulse's Pulse
-                                              Positions grid */
-      minmax(max-content, 1fr)            /* pnl - cumulative — see day pnl above */
-      minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol
-                                              Black-Scholes/Black-76 reprice, raw
-                                              per-leg fair value */
       minmax(max-content, 1fr)            /* qty */
+      minmax(max-content, 1fr)            /* lots */
       minmax(max-content, 1fr)            /* O/N qty - overnight carry */
       minmax(max-content, 1fr)            /* avg (cost basis) */
+      minmax(max-content, 1fr)            /* ltp */
+      minmax(max-content, 1fr)            /* chg % */
       minmax(max-content, 1fr)            /* prev close */
+      minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
+      minmax(max-content, 1fr)            /* day pnl - today */
+      minmax(max-content, 1fr)            /* pnl - cumulative */
       minmax(max-content, 1fr)            /* pnl % - lifetime P&L as % of cost basis */
       minmax(max-content, 1fr)            /* exp pnl @ current spot */
-      minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) —
-                                              swapped before capt % (2026-12-03), to
-                                              match MarketPulse's own column order */
       minmax(max-content, 1fr)            /* capt % - pnl as % of exp pnl */
+      minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) */
+      var(--cand-dec-tracks, )             /* decision columns (close cost, θ yield, dist σ): 3 tracks at >=1180px, none below — see the media rule */
       minmax(max-content, 1fr)            /* iv */
       minmax(max-content, 1fr)            /* delta */
       minmax(max-content, 1fr)            /* gamma */
       minmax(max-content, 1fr)            /* theta */
       minmax(max-content, 1fr)            /* vega */
-      minmax(max-content, 1fr);           /* ev */
+      minmax(max-content, 1fr);            /* ev */
     column-gap: 0.35rem;
     width: 100%;
     min-width: max-content;
@@ -9773,30 +9809,27 @@
                                                same move as `.cand-grid` above; KEEP
                                                IN SYNC with it (St track dropped,
                                                every other track unchanged). */
-      minmax(max-content, 1fr)            /* ltp */
-      minmax(max-content, 1fr)            /* chg % */
-      minmax(max-content, 1fr)            /* lots */
-      minmax(max-content, 1fr)            /* day pnl - today — moved here
-                                              (2026-12-09), same move as
-                                              .cand-grid above */
-      minmax(max-content, 1fr)            /* pnl - cumulative — see day pnl above */
-      minmax(max-content, 1fr)            /* model price (2026-12-03) — see .cand-grid above */
       minmax(max-content, 1fr)            /* qty */
+      minmax(max-content, 1fr)            /* lots */
       minmax(max-content, 1fr)            /* O/N qty - overnight carry */
       minmax(max-content, 1fr)            /* avg (cost basis) */
+      minmax(max-content, 1fr)            /* ltp */
+      minmax(max-content, 1fr)            /* chg % */
       minmax(max-content, 1fr)            /* prev close */
+      minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
+      minmax(max-content, 1fr)            /* day pnl - today */
+      minmax(max-content, 1fr)            /* pnl - cumulative */
       minmax(max-content, 1fr)            /* pnl % - lifetime P&L as % of cost basis */
       minmax(max-content, 1fr)            /* exp pnl @ current spot */
-      minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) —
-                                              swapped before capt % (2026-12-03), see
-                                              .cand-grid above */
       minmax(max-content, 1fr)            /* capt % - pnl as % of exp pnl */
+      minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) */
+      var(--cand-dec-tracks, )             /* decision columns (close cost, θ yield, dist σ): 3 tracks at >=1180px, none below — see the media rule */
       minmax(max-content, 1fr)            /* iv */
       minmax(max-content, 1fr)            /* delta */
       minmax(max-content, 1fr)            /* gamma */
       minmax(max-content, 1fr)            /* theta */
       minmax(max-content, 1fr)            /* vega */
-      minmax(max-content, 1fr);           /* ev */
+      minmax(max-content, 1fr);            /* ev */
   }
 
   /* Pinned identity columns — checkbox + St (when present) + Symbol +

@@ -205,6 +205,21 @@ Invariant: a `.cand-grid` row-type template must emit exactly one DOM child per 
 removing a column, such as St, requires updating every row type's markup and its matching
 `grid-template-columns` block in lockstep. A guard added to one row type alone silently mis-aligns the
 grid.
+**Derivatives Legs grid — trader-flow column order + decision columns (2026-12-20)** — columns read in a trader's flow, pinned
+St · Symbol · Acct first: size & entry (Qty · Lots · O/N Qty · Avg) | where it is now (LTP · Chg % · P.Close · Model) | how it is
+doing (Day P&L · P&L · P&L % · Exp P&L · Capt %) | time & risk (Extrinsic · **Close cost · Θ yield · Dist σ** · IV · Δ · Γ · Θ · 𝒱 · EV).
+All four row types (header, `CandidateLegRow`, anchor, TOTAL) and both track templates follow this order; Pulse is unchanged.
+The three decision columns come from [`legsDecisionColumns.js`](../../frontend/src/lib/data/legsDecisionColumns.js) (pure, null-safe,
+null renders `—`, never 0): Close cost = `-ltp × qty` in the same contracts basis the P&L cell uses (debit-positive: + buy back a
+short, − proceeds from a long; TOTAL is `—` if any enabled leg has no price); Θ yield = per-unit daily θ / LTP × side sign (+ earning,
+− costing; options only; the Θ yield header carries an InfoHint); Dist σ = |S−K| / (S·IV·√(DTE/365)) with the per-leg expiry from the
+instruments master (% distance and ITM/OTM in the cell tooltip). Sort accessors come from the same module (`legsDecisionSortSpecs`).
+Visibility: the 3 cells carry `.cand-wide-col` and the 3 tracks are the `--cand-dec-tracks` custom property, defined only at
+`@media (min-width: 1180px)` — below it the cells are `display:none` and the tracks vanish, so mobile never grows horizontally
+(DOM still has 26 children per row, rendered children always equal the track count). Not shipped: per-leg POP (the API only returns the
+strategy-level `risk.pop`) and return-on-margin (no per-leg margin field). Tests: `legsDecisionColumns.test.js`,
+`derivatives_legs_trader_column_order.spec.js`.
+
 Full history: CLAUDE_HISTORY.md.
 
 **Derivatives Legs dropdown narrowed; Greeks header decoration; Risk & EV responsive (2026-11-19)** — `.cand-view-select`
