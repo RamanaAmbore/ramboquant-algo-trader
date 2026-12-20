@@ -19,9 +19,10 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  RETRIES, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures, classifyBaseRun, checkAuthState, mergeBaseCache, buildRecord,
+  RETRIES, STRICT_RE, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures, classifyBaseRun, checkAuthState, mergeBaseCache, buildRecord,
 } from './gate-compare.mjs';
 import { planResources, runPool } from './gate-resources.mjs';
+import { loadSrc, loadE2e, buildGraph, analyzeSpecs, selectByText, selectByGraph, unionSel } from './gate-select.mjs';
 
 const FE = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const ROOT = path.dirname(FE);
@@ -39,23 +40,39 @@ const changed = new Set([
   ...sh('git', ['diff', '--name-only', base, 'HEAD']).stdout.split('\n'),
   ...sh('git', ['diff', '--name-only', 'HEAD']).stdout.split('\n'),
 ].filter(Boolean));
-const srcChanged = [...changed].filter((f) => /^frontend\/src\/.*\.(svelte|js)$/.test(f) && !f.includes('__tests__'));
+const isSrc = (f) => /^frontend\/src\/.*\.(svelte|js|ts|css)$/.test(f) && !f.includes('__tests__') && !/\.(test|spec)\.[jt]s$/.test(f);
+const isCfg = (f) => /^frontend\/(tailwind|vite|svelte|postcss)\.config\.[cm]?[jt]s$/.test(f) || f === 'frontend/src/app.html';
+const srcChanged = [...changed].filter((f) => isSrc(f) || isCfg(f));
 const specChanged = [...changed].filter((f) => /^frontend\/e2e\/.*\.spec\.js$/.test(f)).map((f) => f.replace('frontend/', ''));
 const backendChanged = [...changed].filter((f) => f.startsWith('backend/'));
 
-const allSpecs = readdirSync(path.join(FE, 'e2e')).filter((f) => f.endsWith('.spec.js'));
+// ---- spec selection: E2E_SELECT=graph (default) | text | both. Every selected spec carries reason lines.
+const SELECT = process.env.E2E_SELECT || 'graph';
+if (!['graph', 'text', 'both'].includes(SELECT)) { console.error(`e2e-affected: E2E_SELECT must be text|graph|both, got ${SELECT}`); process.exit(2); }
+const listOnly = process.argv.includes('--list');
+const { specTexts, fixtureTexts } = loadE2e(FE);
+const allSpecs = [...specTexts.keys()];
+const changedRel = srcChanged.map((f) => f.replace(/^frontend\//, ''));
+const srcFiles = loadSrc(FE);
+const graph = buildGraph(srcFiles);
+const specInfo = analyzeSpecs(specTexts, fixtureTexts, graph.fileSet);
+const textSel = selectByText({ changed: changedRel, specTexts });
+const graphRes = selectByGraph({ changed: changedRel, graph, specTexts, specInfo, allSpecs });
+const sel = SELECT === 'text' ? textSel : SELECT === 'graph' ? graphRes.sel : unionSel(textSel, graphRes.sel);
 const affected = new Set(specChanged);
 const srcToSpecs = {};
-for (const f of srcChanged) {
-  const needle = path.basename(f);
-  srcToSpecs[f] = [];
-  for (const s of allSpecs) {
-    if (readFileSync(path.join(FE, 'e2e', s), 'utf8').includes(needle)) { affected.add(`e2e/${s}`); srcToSpecs[f].push(`e2e/${s}`); }
+for (const f of srcChanged) srcToSpecs[f] = [];
+for (const [spec, reasons] of sel) {
+  affected.add(spec);
+  for (const r of reasons) {
+    const full = `frontend/${r.file}`;
+    // strict keeps its old reach: direct/text/fallback hits, plus route hits only for specs named after the domain
+    if (r.kind !== 'route' || STRICT_RE.test(spec)) (srcToSpecs[full] ||= []).push(spec);
   }
 }
 const smoke = readFileSync(path.join(FE, 'e2e/smoke.list.txt'), 'utf8')
   .split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-const specs = [...new Set([...affected, ...smoke])];
+const specs = [...new Set([...affected, ...smoke])].sort();
 // Strict domain: affected specs of strict changed frontend files; backend order/pnl/nav/... changes
 // make every changed/affected spec whose own name matches the domain strict too.
 const strict = strictSpecs(srcToSpecs, srcChanged.concat(backendChanged));
@@ -77,12 +94,31 @@ const record = (rec) => {
   writeFileSync(path.join(ROOT, '.claude/last_e2e_run.json'), JSON.stringify(rec, null, 2));
 };
 
+const smokeSet = new Set(smoke);
+const reasonLines = (spec) => {
+  const rs = [];
+  if (specChanged.includes(spec)) rs.push('new/changed spec');
+  const seen = new Set();
+  for (const r of sel.get(spec) || []) if (!seen.has(r.reason)) { seen.add(r.reason); rs.push(r.reason); }
+  if (smokeSet.has(spec)) rs.push('smoke list');
+  return rs;
+};
+if (listOnly) {
+  console.log(`e2e-affected --list: select=${SELECT} base ${base.slice(0, 10)}, ${srcChanged.length} changed src file(s), ${affected.size} affected + ${smoke.length} smoke = ${new Set([...affected, ...smoke]).size} spec(s)`);
+  for (const n of graphRes.notes) console.log(`  note: ${n}`);
+  for (const spec of [...new Set([...affected, ...smoke])].sort()) {
+    const rs = reasonLines(spec);
+    console.log(`  ${spec}  <- ${rs.slice(0, 3).join(' | ')}${rs.length > 3 ? ` (+${rs.length - 3} more)` : ''}`);
+  }
+  process.exit(0);
+}
 if (!srcChanged.length && !specChanged.length) {
   console.log('e2e-affected: no frontend source/spec change vs', base, '— nothing to run');
   record({ frontend_tree: treeHash, head, base, status: 'not-needed', new_failures: [], preexisting_failures: [], flaky_recovered: [], ts: new Date().toISOString() });
   process.exit(0);
 }
-console.log(`e2e-affected: ${affected.size} affected spec(s) + ${smoke.length} smoke (${strict.size} strict), base ${base.slice(0, 10)}`);
+console.log(`e2e-affected: ${affected.size} affected spec(s) [select=${SELECT}] + ${smoke.length} smoke (${strict.size} strict), base ${base.slice(0, 10)}`);
+for (const spec of specs) console.log(`  select ${spec}: ${reasonLines(spec).slice(0, 2).join(' | ')}`);
 if (srcChanged.length && !affected.size) {
   console.error('e2e-affected: WARNING changed frontend source has NO spec mentioning it:\n  ' + srcChanged.join('\n  '));
   if (process.env.E2E_REQUIRE_SPEC_PER_FILE !== '0') {
