@@ -351,7 +351,9 @@ its own `rows` or summary dict. The count in the heading above predates them. Th
   `as_of: "capture"` was read after the fill and is not the fill-time quote. Rows with
   `source: "reconcile"` were backfilled from the Console tradebook (no context, origin may be
   `unknown`); `reconcile` in the response gives the last run's counts (`inserted` > 0 means the live
-  poll had a gap). Rows with `derived: true` (Groww) are inferred from order-fill increases, see below.
+  poll had a gap). Rows with `derived: true` (Groww, `source: "derived_from_order"`) are inferred from increases of an
+  order's cumulative filled quantity in the cached order book: `price` is the order's average price, not a
+  per-fill price, and `trade_id` is `<order_id>:<cumulative qty>`, not a broker trade id.
 - `get_funds_history(...)`. The `daily_book` cash snapshot. This is NOT the Console ledger.
 - `get_realized_pnl_history(...)`. Realised P&L per account and symbol, from the Kite Console
   backfill.

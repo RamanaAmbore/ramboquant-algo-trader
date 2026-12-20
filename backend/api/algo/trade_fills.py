@@ -229,6 +229,18 @@ async def insert_fills(session, rows: list[dict]) -> int:
     return max(int(res.rowcount or 0), 0)
 
 
+def account_is_writable(raw_account: str) -> bool:
+    """Only a registered account (provably unique mask) is ever written; an unregistered
+    one logs one masked WARNING per hour."""
+    if is_account_registered(raw_account):
+        return True
+    masked = mask_account(raw_account)
+    if time.monotonic() - _UNREGISTERED_WARNED.get(masked, 0.0) > 3600:
+        _UNREGISTERED_WARNED[masked] = time.monotonic()
+        logger.warning("[TRADE-FILLS] account %s not registered in the mask registry; fills not recorded", masked)
+    return False
+
+
 async def record_account_fills(session, broker: str, raw_account: str, raw_rows: list[dict]) -> dict:
     """Normalise, attribute and insert one account's trade-book rows. Never raises
     for a bad row; returns counters {seen, new, inserted, held, skipped}."""
@@ -237,11 +249,7 @@ async def record_account_fills(session, broker: str, raw_account: str, raw_rows:
 
     stats = {"seen": 0, "new": 0, "inserted": 0, "held": 0, "skipped": 0}
     masked = mask_account(raw_account)
-    if not is_account_registered(raw_account):
-        last = _UNREGISTERED_WARNED.get(masked, 0.0)
-        if time.monotonic() - last > 3600:
-            _UNREGISTERED_WARNED[masked] = time.monotonic()
-            logger.warning("[TRADE-FILLS] account %s not registered in the mask registry; fills not recorded", masked)
+    if not account_is_writable(raw_account):
         stats["skipped"] = len(raw_rows)
         return stats
     captured_at = datetime.now(timezone.utc)
