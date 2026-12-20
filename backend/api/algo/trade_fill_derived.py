@@ -15,11 +15,12 @@ flags them `derived: true`. Idempotent: the same cumulative quantity maps to the
 `trade_id`; the prior cumulative quantity is the sum of that order's stored derived rows.
 Capture depends on something refreshing the orders cache (UI, order poll, chase): this
 module never refreshes it, so an increase seen only on a later refresh lands with
-`quality='delayed'` (timestamp or cache age beyond 60 s).
+`quality='delayed'` (timestamp or cache age beyond 60 s). `filled_at` is the time the
+increase was observed (an upper bound), never the order's own timestamp.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from backend.api.algo.trade_fill_context import DELAYED_AFTER_S, cache_age_s
@@ -37,14 +38,18 @@ def is_groww(broker_id: str) -> bool:
 
 
 def _filled_at(row: Any, captured_at: datetime, cache_age: Optional[float]) -> tuple[datetime, str]:
-    """(time, quality). The increase happened no later than the cached frame; a missing
-    timestamp, an old timestamp or an old cache is 'delayed'."""
+    """(time, quality). A per-fill time does not exist for a derived row: `filled_at` is
+    the time the increase was OBSERVED (the cache frame's time, an upper bound of the
+    fill), never the order's own timestamp (for a resting limit order that is the
+    placement / ack time, which would misdate a later partial fill). Quality is 'live'
+    only when the frame is fresh AND the order's timestamp is itself within 60 s of the
+    observation (an order that filled promptly); otherwise 'delayed'."""
     from backend.api.algo.trade_fills import _aware_ist
+    observed = captured_at - timedelta(seconds=max(0.0, cache_age or 0.0))
     ts = _aware_ist(getattr(row, "exchange_timestamp", None)) or _aware_ist(getattr(row, "order_timestamp", None))
-    if ts is None or ts > captured_at:
-        return captured_at, "delayed"
-    late = (captured_at - ts).total_seconds() > DELAYED_AFTER_S or (cache_age or 0.0) > DELAYED_AFTER_S
-    return ts, "delayed" if late else "live"
+    prompt = ts is not None and 0.0 <= (observed - ts).total_seconds() <= DELAYED_AFTER_S
+    fresh = (cache_age or 0.0) <= DELAYED_AFTER_S
+    return observed, "live" if (prompt and fresh) else "delayed"
 
 
 def derive_fills(rows: list, raw_account: str, prior: dict[str, int], captured_at: datetime,

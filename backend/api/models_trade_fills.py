@@ -2,8 +2,10 @@
 
 Every fill the broker reports through its trade book (platform agent,
 manual-in-platform, or placed directly in the broker app) lands here once,
-with origin attribution. Written ONLY by the `trades()` poll
-(`backend/api/algo/trade_fills.py`); read by the history route and MCP tool.
+with origin attribution. Writers (all through `algo/trade_fills.py`): the `trades()` poll
+(source='poll'), the Console-tradebook reconcile (`algo/trade_fill_reconcile.py`,
+source='reconcile') and the Groww derived-from-order path (`algo/trade_fill_derived.py`,
+source='derived_from_order'); read by the history route and MCP tool.
 
 Account key: `account_key` holds the MASKED account string (`mask_account()`),
 and only for an account registered via `register_accounts()` — a registered

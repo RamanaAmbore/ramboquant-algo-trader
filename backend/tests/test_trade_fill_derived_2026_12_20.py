@@ -229,3 +229,13 @@ def test_derived_module_makes_no_broker_call():
     src = (Path(__file__).resolve().parents[1] / "api" / "algo" / "trade_fill_derived.py").read_text()
     for banned in ("get_broker", ".orders(", "_broker_order_snapshot", "get_or_fetch(", "_fetch_orders"):
         assert banned not in src, banned
+
+
+async def test_filled_at_is_the_observation_time_not_the_orders_own_timestamp(factory, no_grace):
+    """A resting limit order placed long ago, partially filled now: the order timestamp is the
+    placement time, so using it would misdate the fill. The row is dated to the cache frame."""
+    before = datetime.now(timezone.utc)
+    await _record(factory, [_order("LIM", filled=3, ago_s=7200)], age=2.0)
+    f = (await _fills(factory))[0]
+    at = f.filled_at if f.filled_at.tzinfo else f.filled_at.replace(tzinfo=timezone.utc)
+    assert before - timedelta(seconds=10) <= at <= datetime.now(timezone.utc) and f.quality == "delayed"

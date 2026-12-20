@@ -1,4 +1,5 @@
-"""trade_fill_poll: the ONLY writer of `trade_fills` (see algo/trade_fills.py).
+"""trade_fill_poll: the live writer of `trade_fills` (see algo/trade_fills.py; the Console
+reconcile and the Groww derived path are the other two, both started from here).
 
 Polls each Kite/Dhan account's `broker.trades()` and records every new fill with
 origin attribution. Groww accounts have no trade book: their fills are DERIVED from the
