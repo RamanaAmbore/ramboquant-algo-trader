@@ -6631,16 +6631,10 @@
               Acct{@render _candSortGlyph('acct')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  aria-sort={candSort.ariaSort('ltp')}
-                  onclick={() => _toggleCandSort('ltp')}
-                  onkeydown={(e) => _candSortKeydown(e, 'ltp')}>
-              LTP{@render _candSortGlyph('ltp')}
-            </span>
-            <span class="num cand-chg-sep-hdr" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  aria-sort={candSort.ariaSort('chg')}
-                  onclick={() => _toggleCandSort('chg')}
-                  onkeydown={(e) => _candSortKeydown(e, 'chg')}>
-              Chg %{@render _candSortGlyph('chg')}
+                  aria-sort={candSort.ariaSort('qty')}
+                  onclick={() => _toggleCandSort('qty')}
+                  onkeydown={(e) => _candSortKeydown(e, 'qty')}>
+              Qty{@render _candSortGlyph('qty')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Qty in F&O lot units. Option / futures positions use the contract's own lot; other rows show 0."
@@ -6648,46 +6642,6 @@
                   onclick={() => _toggleCandSort('lots')}
                   onkeydown={(e) => _candSortKeydown(e, 'lots')}>
               Lots{@render _candSortGlyph('lots')}
-            </span>
-            <!-- Day P&L / P&L moved here (2026-12-09, operator: "show day
-                 P&L and P&L after lots or quantity" -> "Positions, I want
-                 to see the columns after lots column") — immediately
-                 after Lots, ahead of Model Price/Qty/O-N Qty/Avg/P.Close,
-                 instead of trailing them. Mirrors the identical reorder
-                 already shipped on MarketPulse's Pulse Positions grid
-                 (pulseColumns.js/MarketPulse.svelte, `positionsColDefs`'s
-                 Lots-relocation of the P&L cluster). -->
-            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  title="Today's change in P&L (broker-agnostic split formula). Sum across all rows = strip's P∆ chip."
-                  aria-sort={candSort.ariaSort('dayPnl')}
-                  onclick={() => _toggleCandSort('dayPnl')}
-                  onkeydown={(e) => _candSortKeydown(e, 'dayPnl')}>
-              Day P&amp;L{@render _candSortGlyph('dayPnl')}
-            </span>
-            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  title="Cumulative P&L on the position (lifetime, broker-reported). Sum across all rows = strip's P chip."
-                  aria-sort={candSort.ariaSort('pnl')}
-                  onclick={() => _toggleCandSort('pnl')}
-                  onkeydown={(e) => _candSortKeydown(e, 'pnl')}>
-              P&amp;L{@render _candSortGlyph('pnl')}
-            </span>
-            <!-- Model Price (2026-12-03) — raw per-leg model-derived fair
-                 value (frozen-vol Black-Scholes/Black-76 reprice), inserted
-                 right after Lots per the operator-approved reorder
-                 (relocated again 2026-12-09 to make room for Day P&L/P&L
-                 right after Lots — see comment above). -->
-            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  title="Model-derived fair value (frozen-vol Black-Scholes/Black-76 reprice) — options and futures only."
-                  aria-sort={candSort.ariaSort('modelPrice')}
-                  onclick={() => _toggleCandSort('modelPrice')}
-                  onkeydown={(e) => _candSortKeydown(e, 'modelPrice')}>
-              Model{@render _candSortGlyph('modelPrice')}
-            </span>
-            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  aria-sort={candSort.ariaSort('qty')}
-                  onclick={() => _toggleCandSort('qty')}
-                  onkeydown={(e) => _candSortKeydown(e, 'qty')}>
-              Qty{@render _candSortGlyph('qty')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Quantity carried overnight from yesterday's session close."
@@ -6703,10 +6657,43 @@
               Avg{@render _candSortGlyph('avg')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  aria-sort={candSort.ariaSort('ltp')}
+                  onclick={() => _toggleCandSort('ltp')}
+                  onkeydown={(e) => _candSortKeydown(e, 'ltp')}>
+              LTP{@render _candSortGlyph('ltp')}
+            </span>
+            <span class="num cand-chg-sep-hdr" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  aria-sort={candSort.ariaSort('chg')}
+                  onclick={() => _toggleCandSort('chg')}
+                  onkeydown={(e) => _candSortKeydown(e, 'chg')}>
+              Chg %{@render _candSortGlyph('chg')}
+            </span>
+            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('pclose')}
                   onclick={() => _toggleCandSort('pclose')}
                   onkeydown={(e) => _candSortKeydown(e, 'pclose')}>
               P.Close{@render _candSortGlyph('pclose')}
+            </span>
+            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  title="Model-derived fair value (frozen-vol Black-Scholes/Black-76 reprice) — options and futures only."
+                  aria-sort={candSort.ariaSort('modelPrice')}
+                  onclick={() => _toggleCandSort('modelPrice')}
+                  onkeydown={(e) => _candSortKeydown(e, 'modelPrice')}>
+              Model{@render _candSortGlyph('modelPrice')}
+            </span>
+            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  title="Today's change in P&L (broker-agnostic split formula). Sum across all rows = strip's P∆ chip."
+                  aria-sort={candSort.ariaSort('dayPnl')}
+                  onclick={() => _toggleCandSort('dayPnl')}
+                  onkeydown={(e) => _candSortKeydown(e, 'dayPnl')}>
+              Day P&amp;L{@render _candSortGlyph('dayPnl')}
+            </span>
+            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  title="Cumulative P&L on the position (lifetime, broker-reported). Sum across all rows = strip's P chip."
+                  aria-sort={candSort.ariaSort('pnl')}
+                  onclick={() => _toggleCandSort('pnl')}
+                  onkeydown={(e) => _candSortKeydown(e, 'pnl')}>
+              P&amp;L{@render _candSortGlyph('pnl')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="P&L as a % of cost basis (avg × qty)."
@@ -6722,23 +6709,19 @@
                   onkeydown={(e) => _candSortKeydown(e, 'expPnl')}>
               Exp P&amp;L{@render _candSortGlyph('expPnl')}
             </span>
-            <!-- Extrinsic/Capt % swapped (2026-12-03) — Exp P&L -> Extrinsic
-                 -> Capt % now matches MarketPulse's own column order exactly
-                 (that surface's cluster was already Extrinsic before Capt %;
-                 this grid previously had the reverse). -->
-            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  title="Extrinsic value in P&L terms — Exp P&amp;L minus (ltp−avg)×qty. Positive = time value still in the option premium."
-                  aria-sort={candSort.ariaSort('extrinsic')}
-                  onclick={() => _toggleCandSort('extrinsic')}
-                  onkeydown={(e) => _candSortKeydown(e, 'extrinsic')}>
-              Extrinsic{@render _candSortGlyph('extrinsic')}
-            </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Lifetime P&L as a % of theoretical Exp P&L — how much of the eventual payoff has been captured so far."
                   aria-sort={candSort.ariaSort('captPct')}
                   onclick={() => _toggleCandSort('captPct')}
                   onkeydown={(e) => _candSortKeydown(e, 'captPct')}>
               Capt %{@render _candSortGlyph('captPct')}
+            </span>
+            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  title="Extrinsic value in P&L terms — Exp P&amp;L minus (ltp−avg)×qty. Positive = time value still in the option premium."
+                  aria-sort={candSort.ariaSort('extrinsic')}
+                  onclick={() => _toggleCandSort('extrinsic')}
+                  onkeydown={(e) => _candSortKeydown(e, 'extrinsic')}>
+              Extrinsic{@render _candSortGlyph('extrinsic')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('iv')}
@@ -6868,53 +6851,27 @@
                    title below, never for this text. -->
               <span class="cand-anchor-label grid-pin-sticky grid-pin-bg">{formatPositionSymbol(legsUnderlyingAnchor.underlying, legsUnderlyingAnchor.exchange)}</span>
               <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider"></span><!-- account — not a held position, blank -->
-              <span class="num tf-cell {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.ltp != null ? priceFmt(legsUnderlyingAnchor.ltp) : '—'}</span>
-              <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>
-              <span class="num"></span><!-- lots -->
-              <!-- day pnl / pnl moved here 2026-12-09 — right after lots,
-                   matching the header's new order. Still not a tradable
-                   leg, so both stay blank. -->
-              <span class="num"></span><!-- day pnl -->
-              <span class="num"></span><!-- pnl -->
-              <span class="num"></span><!-- model price (2026-12-03) — not a tradable leg -->
+              <!-- Cell order = header order (size, price, performance, time & risk); one cell per grid track (23, +3 wide-only decision cells, +1 St on paired/expiry). -->
               <span class="num"></span><!-- qty -->
+              <span class="num"></span><!-- lots -->
               <span class="num"></span><!-- O/N qty -->
               <span class="num"></span><!-- avg -->
+              <span class="num tf-cell {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.ltp != null ? priceFmt(legsUnderlyingAnchor.ltp) : '—'}</span>
+              <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>
               <span class="num">{legsUnderlyingAnchor.close != null ? priceFmt(legsUnderlyingAnchor.close) : '—'}</span>
-              <span class="num"></span><!-- P&L % — not a tradable leg -->
+              <span class="num"></span><!-- model price -->
+              <span class="num"></span><!-- day pnl -->
+              <span class="num"></span><!-- pnl -->
+              <span class="num"></span><!-- P&L % -->
               <span class="num"></span><!-- exp pnl -->
-              <!-- Extrinsic/Capt % swapped (2026-12-03) — matches the header's new order. -->
+              <span class="num"></span><!-- Capt % -->
               <span class="num"></span><!-- extrinsic -->
-              <span class="num"></span><!-- Capt % — not a tradable leg -->
               <span></span><!-- iv -->
               <span class="num"></span><!-- delta -->
               <span class="num"></span><!-- gamma -->
               <span class="num"></span><!-- theta -->
               <span class="num"></span><!-- vega -->
-              <span class="num"></span><!-- ev — last of the (then-22) .cand-grid-no-state
-                   tracks (checkbox+symbol+account+19 numeric columns) at the time of the
-                   2026-11-28 fix below — now 23 after the 2026-12-03 Model Price column
-                   addition; the narrative and track-count arithmetic below are historical,
-                   see the trailing invariant sentence for the current live count. 2026-11-28
-                   fix: this row used to carry one extra blank numeric cell here
-                   than there are column tracks — a genuine orphan element with no
-                   explicit column assignment. CSS Grid auto-placement wrapped that
-                   23rd item into a second, auto-sized implicit row, so the row's
-                   real 26px height (`.cand-row`'s own SSOT) ended up split across
-                   TWO row tracks instead of one — every real cell's content-driven
-                   row track only got ~18.6px instead of the full 26px, and
-                   `align-items: stretch` correctly stretched cells to fill THAT
-                   smaller track, not the row's full height. That's what made this
-                   row's checkbox (and every other cell) sit visibly higher/smaller
-                   than a real leg row's own cells (operator bug report,
-                   screenshot-confirmed: "the grid cells are using standalone
-                   code" — they weren't; this was a plain orphan-element layout bug,
-                   not a bypass of the shared pinned-cell mechanism, which the
-                   background computed-style probe confirmed was never bypassed).
-                   Track count must always equal 23 for 'legs' mode (24 with St
-                   included for 'paired'/'expiry') — verify against
-                   `.cand-grid`/`.cand-grid-no-state`'s own column list above before
-                   adding or removing a cell here. -->
+              <span class="num"></span><!-- ev -->
             </div>
           {/if}
           {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairId ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
@@ -7055,12 +7012,14 @@
               {/if}
               <span class="cand-total-label grid-pin-sticky grid-pin-bg">TOTAL</span>
               <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider"></span><!-- account — not meaningful across a mixed-account TOTAL, blank -->
-              <span class="num"></span>
-              <span class="num"></span><!-- chg % -->
+              <span class="num"></span><!-- qty -->
               <span class="num"></span><!-- lots -->
-              <!-- Day P&L / P&L moved here (2026-12-09, operator: "show
-                   day P&L and P&L after lots or quantity") — right after
-                   Lots, matching the header's new order. -->
+              <span class="num"></span><!-- O/N qty -->
+              <span class="num"></span><!-- avg -->
+              <span class="num"></span><!-- ltp -->
+              <span class="num"></span><!-- chg % -->
+              <span class="num"></span><!-- P.Close -->
+              <span class="num"></span><!-- model price — not a sum across legs -->
               <span class="num tf-cell cand-pnl {_legsDayPnlTotal > 0 ? 'cell-pos' : _legsDayPnlTotal < 0 ? 'cell-neg' : 'cell-flat'}"
                     title="Σ Day P&L across enabled F&O legs (excludes equity)">
                 {aggCompact(_legsDayPnlTotal)}
@@ -7069,40 +7028,16 @@
                     title="Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts">
                 {aggCompact(_totalPnl)}
               </span>
-              <!-- Model Price (2026-12-03) — not a meaningful sum across legs; blank, same as IV/Acct. -->
-              <span class="num"></span>
-              <span class="num"></span><!-- qty -->
-              <span class="num"></span><!-- O/N qty -->
-              <span class="num"></span>
-              <span class="num"></span><!-- P.Close — was missing, caused 1-column offset -->
-              <!-- P&L % — not a meaningful sum across legs with different
-                   cost bases; left blank, same as IV/Acct below. Scope
-                   explicitly excludes TOTAL/summary rows (see Task 2 plan). -->
-              <span class="num"></span>
-              <!-- This is the Legs-tab TOTAL row — expiry-picker-filtered,
-                   what-if aware (leg checkboxes / drafts), scoped to
-                   selectedUnderlying only. The Snapshot grid's row for this
-                   same underlying does NOT read this value (item-3 fix,
-                   round 4) — every Snapshot row, selected or not, uses the
-                   account/strategy-filtered _filteredExpPnlByRoot instead,
-                   so Snapshot stays internally consistent with its own
-                   Day P&L/P&L columns regardless of which root happens to
-                   be selected. This TOTAL and the Snapshot row for the same
-                   root can legitimately differ whenever the expiry picker,
-                   an unchecked leg, or a draft leg puts them out of scope
-                   with each other — see _rowExpPnlFor's docstring. -->
+              <span class="num"></span><!-- P&L % — not a meaningful sum across differing cost bases -->
               <span class="num tf-cell cand-pnl {_legsExpPnlTotal > 0 ? 'cell-pos' : _legsExpPnlTotal < 0 ? 'cell-neg' : 'cell-flat'}"
                     title="Σ Exp P&L across every selected leg — strategy expiry-day P&L at current spot.">
                 {aggCompact(_legsExpPnlTotal)}
               </span>
-              <!-- Extrinsic/Capt % swapped (2026-12-03) — matches the header's new order. -->
+              <span class="num"></span><!-- Capt % — not a meaningful sum -->
               <span class="num tf-cell cand-pnl {_legsExtrinsicTotal > 0 ? 'cell-pos' : _legsExtrinsicTotal < 0 ? 'cell-neg' : 'cell-flat'}"
                     title="Σ Extrinsic value across every selected leg — time value remaining, same scope as Exp P&L above.">
                 {aggCompact(_legsExtrinsicTotal)}
               </span>
-              <!-- Capt % — not a meaningful sum across legs; left blank,
-                   same as P&L % above. Scope excludes TOTAL/summary rows. -->
-              <span class="num"></span>
               <span class="num"></span><!-- iv — not a meaningful sum across legs -->
               <span class="num" title="Σ Δ across every selected leg (position-scaled).">{pctFmt(_tg.delta)}</span>
               <span class="num" title="Σ Γ across every selected leg (position-scaled).">{pctFmt(_tg.gamma)}</span>

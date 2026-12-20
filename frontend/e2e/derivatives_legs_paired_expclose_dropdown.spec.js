@@ -354,7 +354,7 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
    * only fix that left CandidateLegRow.svelte's own markup unmoved (which
    * would silently misalign every column to its right) fails loudly.
    */
-  test('Day P&L / P&L render immediately after Lots on the default Legs view', async ({ page }) => {
+  test('Day P&L / P&L render immediately after Model (price) on the default Legs view', async ({ page }) => {
     await loginAsAdmin(page);
     const rows = [_ceRow(SYM_HIGH, 75, 24000), _ceRow(SYM_LOW, -75, 22000)];
     await _mockCommonEndpoints(page, rows);
@@ -384,9 +384,9 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     expect(pnlIdx, `P&L header not found in: ${JSON.stringify(headerTexts)}`).toBeGreaterThanOrEqual(0);
     expect(modelIdx, `Model header not found in: ${JSON.stringify(headerTexts)}`).toBeGreaterThanOrEqual(0);
 
-    expect(dayPnlIdx, 'Day P&L must sit immediately after Lots').toBe(lotsIdx + 1);
+    expect(dayPnlIdx, 'Day P&L must sit immediately after Model (price)').toBe(modelIdx + 1);
     expect(pnlIdx, 'P&L must sit immediately after Day P&L').toBe(dayPnlIdx + 1);
-    expect(modelIdx, 'Model (price) must sit immediately after P&L').toBe(pnlIdx + 1);
+    expect(lotsIdx, 'Lots (size cluster) must precede Model (price cluster)').toBeLessThan(modelIdx);
 
     // Real-row alignment — a leg row's own Day P&L/P&L cells (the two
     // `.cand-pnl` cells closest to Lots) must sit at the SAME x-position
@@ -406,10 +406,10 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     expect(rowDayPnlBox, 'leg row Day P&L cell box').not.toBeNull();
     expect(rowPnlBox, 'leg row P&L cell box').not.toBeNull();
 
-    // Column order left-to-right: Lots < Day P&L < P&L < Model.
-    expect(lotsHdrBox.x).toBeLessThan(dayPnlHdrBox.x);
+    // Column order left-to-right: Lots < Model < Day P&L < P&L.
+    expect(lotsHdrBox.x).toBeLessThan(modelHdrBox.x);
+    expect(modelHdrBox.x).toBeLessThan(dayPnlHdrBox.x);
     expect(dayPnlHdrBox.x).toBeLessThan(pnlHdrBox.x);
-    expect(pnlHdrBox.x).toBeLessThan(modelHdrBox.x);
     // The leg row's own Day P&L/P&L cells land on the same x as the header.
     expect(Math.abs(rowDayPnlBox.x - dayPnlHdrBox.x), `row.x=${rowDayPnlBox.x} header.x=${dayPnlHdrBox.x}`).toBeLessThan(1.5);
     expect(Math.abs(rowPnlBox.x - pnlHdrBox.x), `row.x=${rowPnlBox.x} header.x=${pnlHdrBox.x}`).toBeLessThan(1.5);

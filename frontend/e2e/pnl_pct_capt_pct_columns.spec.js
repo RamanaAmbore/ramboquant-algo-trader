@@ -120,7 +120,7 @@ test('Stale code: no second, independently-derived pnl÷cost-basis formula lives
   expect(rowSrc.includes('pnl / expPnl'), 'no inline pnl/expPnl duplicate formula').toBe(false);
 });
 
-test('UX: header order is P&L → P&L % → Exp P&L → Extrinsic → Capt % (swapped 2026-12-03 to match MarketPulse)', () => {
+test('UX: header order is P&L → P&L % → Exp P&L → Capt % → Extrinsic (trader-flow reorder: Extrinsic moves to the time & risk cluster)', () => {
   const src = fs.readFileSync(PAGE_SRC_PATH, 'utf8');
   const headrowIdx = src.indexOf('<div class="cand-headrow">');
   const headrowEnd = src.indexOf('</div>', headrowIdx);
@@ -137,8 +137,8 @@ test('UX: header order is P&L → P&L % → Exp P&L → Extrinsic → Capt % (sw
   }
   expect(pnlIdx).toBeLessThan(pnlPctIdx);
   expect(pnlPctIdx).toBeLessThan(expPnlIdx);
-  expect(expPnlIdx).toBeLessThan(extrIdx);
-  expect(extrIdx).toBeLessThan(captPctIdx);
+  expect(expPnlIdx).toBeLessThan(captPctIdx);
+  expect(captPctIdx).toBeLessThan(extrIdx);
 });
 
 test('SSOT: grid-template-columns carries exactly 24 tracks (21 original + pnlPct + captPct + modelPrice, 2026-12-03)', () => {
@@ -266,8 +266,8 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     expect(pnlIdx).toBeGreaterThan(-1);
     expect(pnlPctIdx).toBeGreaterThan(pnlIdx);
     expect(expPnlIdx).toBeGreaterThan(pnlPctIdx);
-    expect(extrIdx).toBeGreaterThan(expPnlIdx);
-    expect(captPctIdx).toBeGreaterThan(extrIdx);
+    expect(captPctIdx).toBeGreaterThan(expPnlIdx);
+    expect(extrIdx).toBeGreaterThan(captPctIdx);
   });
 
   test('CE leg row renders P&L % = 5.00% (pnl=500 ÷ |avg 200 × qty 50| × 100), deterministic from the mock', async ({ page }) => {
@@ -289,14 +289,14 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
 
     // Direct-child <span> indexing on the default 'legs' tab (no state
     // cell — that track is removed from layout entirely in this mode):
-    // 0 checkbox wrapper, 1 symbol, 2 account, 3 ltp, 4 chg%, 5 lots,
-    // 6 day P&L, 7 P&L, 8 model price, 9 qty, 10 onqty, 11 avg, 12 pclose,
-    // 13 pnlPct, 14 expPnl, 15 extrinsic, 16 captPct, 17 iv, 18-21 greeks, 22 ev
-    // (headers: Day P&L | P&L | Model | Qty | O/N Qty | Avg | P.Close | P&L % | ...).
+    // 0 checkbox wrapper, 1 symbol, 2 account, 3 qty, 4 lots, 5 onqty,
+    // 6 avg, 7 ltp, 8 chg%, 9 pclose, 10 model price, 11 day P&L, 12 P&L,
+    // 13 pnlPct, 14 expPnl, 15 captPct, 16 extrinsic, 17 iv, 18-21 greeks, 22 ev
+    // (trader-flow order: size & entry | where it is now | how it is doing | time & risk).
     // Verified empirically against the live rendered DOM (header row dump), not hand-counted.
-    const pnlCell    = legRow.locator('> span').nth(7);
+    const pnlCell    = legRow.locator('> span').nth(12);
     const pnlPctCell = legRow.locator('> span').nth(13);
-    const captPctCell = legRow.locator('> span').nth(16);
+    const captPctCell = legRow.locator('> span').nth(15);
 
     await expect(pnlCell).toContainText('500');
     await expect(pnlPctCell).toHaveText('5.00%');
@@ -309,7 +309,7 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     expect(captText === '—' || /^-?\d[\d,]*\.\d{2}%$/.test(captText), `Capt % cell text "${captText}" must be '—' or a formatted percentage`).toBe(true);
   });
 
-  test('TOTAL row P&L cell sits at span index 7 (Day P&L, P&L, Model now precede Qty); 23 direct <span> children on the default \'legs\' tab', async ({ page }) => {
+  test('TOTAL row P&L cell sits at span index 12 (Day P&L follows Model, ahead of P&L); 23 direct <span> children on the default \'legs\' tab', async ({ page }) => {
     await loginAsAdmin(page);
     await _mockEndpoints(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
@@ -317,16 +317,15 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
     const totalRow = page.locator('.cand-row.cand-row-total');
     await expect(totalRow).toBeVisible({ timeout: 15_000 });
     // Default tab is 'legs' (no state-track filler span) — 0 pin-cb, 1
-    // TOTAL label, 2 acct (blank), 3 ltp, 4 chg%, 5 lots, 6 model price
-    // (2026-12-03, NEW, blank), 7 qty, 8 onqty, 9 avg, 10 pclose, 11 day
-    // pnl, 12 pnl, 13 pnlPct (blank), 14 expPnl, 15 extrinsic (swapped
-    // before capt %, 2026-12-03), 16 capt % (blank), 17 iv (blank),
+    // TOTAL label, 2 acct (blank), 3 qty, 4 lots, 5 onqty, 6 avg, 7 ltp,
+    // 8 chg%, 9 pclose, 10 model price, 11 day pnl, 12 pnl, 13 pnlPct
+    // (blank), 14 expPnl, 15 capt % (blank), 16 extrinsic, 17 iv (blank),
     // 18 delta, 19 gamma, 20 theta, 21 vega, 22 ev (blank) = 23 total.
     // This mock's day_pnl and pnl totals both evaluate to 800, so a bare
     // text match on '800' alone can't distinguish the two cells —
     // asserting the exact index is the only way this test actually pins
     // the pnl cell rather than accidentally passing against its neighbour.
-    const pnlCell = totalRow.locator('> span').nth(7);
+    const pnlCell = totalRow.locator('> span').nth(12);
     await expect(pnlCell).toContainText('800');
 
     const spanCount = await totalRow.locator('> span').count();

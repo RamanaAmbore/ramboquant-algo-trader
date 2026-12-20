@@ -631,17 +631,20 @@
        anchor row and TOTAL row cells (+page.svelte), and with BOTH
        `.cand-grid`/`.cand-grid-no-state` track lists. -->
   <span class="font-mono cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider">{c.account}</span>
-  <span class="num tf-cell leg-ltp {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">{ltp != null ? priceFmt(ltp) : '—'}</span>
-  <span class="num tf-cell cand-chg-sep {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">
-    {_chgPct != null ? pctFmt(_chgPct) + '%' : '—'}
-  </span>
-  <!-- Lots column. For proxy eq rows the lot count is in
-       TARGET units (e.g. 1500 GOLDBEES ≈ 0.15 GOLD lots),
-       so the math derives from the same market_value /
-       target_spot / target_lot_size chain the PROXY chip
-       tooltip surfaces. Plain rows pass through to the
-       shared lotsForRow helper (per-symbol inference: EQ
-       → qHold, CE/PE/FUT → qPos). -->
+  <!-- Cells follow header order (size, price, performance, time & risk): one cell per grid track. -->
+  {#if pendingQty > 0}
+    <!-- Single subgrid cell — both chips are flex children of ONE span so
+         the row never emits two direct children for one column track
+         (would silently shift every later cell in the subgrid). -->
+    <span class="num cand-qty-split">
+      <span class="kv-pos">{pendingQty}</span>
+      {#if Math.abs(displayQty) - pendingQty > 0}
+        <span class={displayQty < 0 ? 'kv-neg' : 'kv-pos'}>{Math.abs(displayQty) - pendingQty}</span>
+      {/if}
+    </span>
+  {:else}
+    <span class="num {displayQty < 0 ? 'kv-neg' : displayQty > 0 ? 'kv-pos' : 'cell-flat'}">{displayQty}</span>
+  {/if}
   {#if c.proxy_for}
     {@const _lotsRow        = getProxyRow(c.symbol, c.proxy_for)}
     {@const _lotsBeta       = _lotsRow?.beta != null ? Number(_lotsRow.beta) : 1.0}
@@ -663,13 +666,16 @@
   {:else}
     <span class="num">{fmtLots(legLotsValue(c, strategy))}</span>
   {/if}
-  <!-- Day P&L / P&L moved here (2026-12-09, operator: "show day P&L and
-       P&L after lots or quantity" -> "Positions, I want to see the
-       columns after lots column") — immediately after Lots, ahead of
-       Model Price/Qty/O-N Qty/Avg/P.Close, instead of trailing them.
-       Mirrors the identical reorder already shipped on MarketPulse's
-       Pulse Positions grid (pulseColumns.js/MarketPulse.svelte,
-       `positionsColDefs`'s Lots-relocation of the P&L cluster). -->
+  <span class="num cell-muted" title="Quantity carried overnight from yesterday's session close.">
+    {c.overnight_quantity ? qtyFmt(c.overnight_quantity) : (c.opening_qty ? qtyFmt(c.opening_qty) : '—')}
+  </span>
+  <span class="num {displayQty > 0 ? 'cell-pos' : displayQty < 0 ? 'cell-neg' : 'cell-flat'}">{cost != null ? priceFmt(cost) : '—'}</span>
+  <span class="num tf-cell leg-ltp {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">{ltp != null ? priceFmt(ltp) : '—'}</span>
+  <span class="num tf-cell cand-chg-sep {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">
+    {_chgPct != null ? pctFmt(_chgPct) + '%' : '—'}
+  </span>
+  <span class="num">{c.prev_close != null ? priceFmt(c.prev_close) : '—'}</span>
+  <span class="num cell-muted">{c.model_price != null ? priceFmt(Number(c.model_price)) : '—'}</span>
   <span class="num tf-cell cand-pnl {_dayPnl == null ? 'cell-flat' : _dayPnl > 0 ? 'cell-pos' : _dayPnl < 0 ? 'cell-neg' : 'cell-flat'}"
         title={_legExp ? 'Day P&L promoted to Exp P&L on expiry day — settlement realized today.' : "Day P&L = today's intraday move × qty"}>
     {_dayPnl == null ? '—' : aggCompact(Number(_dayPnl))}
@@ -677,41 +683,6 @@
   <span class="num tf-cell cand-pnl {pnl == null ? '' : pnl > 0 ? 'cell-pos' : pnl < 0 ? 'cell-neg' : 'cell-flat'}">
     {pnl == null ? '—' : aggCompact(pnl)}
   </span>
-  <!-- Model Price (2026-12-03) — raw per-leg model-derived fair value
-       (`c.model_price`, PositionRow.model_price, backend/api/schemas.py).
-       Null for equity rows and whenever the backend's frozen-vol reprice
-       couldn't resolve this cycle — same bare-field null-guard pattern as
-       `c.prev_close` four cells below. -->
-  <span class="num cell-muted">{c.model_price != null ? priceFmt(Number(c.model_price)) : '—'}</span>
-  <!-- Qty cell (2026-12-03 fix) — previously hardcoded a literal `0` for
-       a closed leg regardless of `displayQty`'s own restored entry size,
-       even though the Lots/Avg/P&L cells on the SAME row already showed
-       that non-zero entry-size context (legDisplayQty/legLotsValue,
-       derivativesMath.js/lotsForRow.js). Operator: "closed position qty
-       and lots is not correct in positions grids of derivatives." Qty now
-       shows the SAME `displayQty` every sibling cell already reads, so a
-       closed F&O/eq leg's Qty/Lots/Avg/P&L agree with each other instead
-       of Qty alone reading 0 next to a real Lots/Avg/P&L. `isClosed` still
-       dims the whole row (`.cand-row.cand-closed`'s own opacity rule) —
-       this cell no longer needs its own separate flat/muted override. -->
-  {#if pendingQty > 0}
-    <!-- Single subgrid cell — both chips are flex children of ONE span so
-         the row never emits two direct children for one column track
-         (would silently shift every later cell in the subgrid). -->
-    <span class="num cand-qty-split">
-      <span class="kv-pos">{pendingQty}</span>
-      {#if Math.abs(displayQty) - pendingQty > 0}
-        <span class={displayQty < 0 ? 'kv-neg' : 'kv-pos'}>{Math.abs(displayQty) - pendingQty}</span>
-      {/if}
-    </span>
-  {:else}
-    <span class="num {displayQty < 0 ? 'kv-neg' : displayQty > 0 ? 'kv-pos' : 'cell-flat'}">{displayQty}</span>
-  {/if}
-  <span class="num cell-muted" title="Quantity carried overnight from yesterday's session close.">
-    {c.overnight_quantity ? qtyFmt(c.overnight_quantity) : (c.opening_qty ? qtyFmt(c.opening_qty) : '—')}
-  </span>
-  <span class="num {displayQty > 0 ? 'cell-pos' : displayQty < 0 ? 'cell-neg' : 'cell-flat'}">{cost != null ? priceFmt(cost) : '—'}</span>
-  <span class="num">{c.prev_close != null ? priceFmt(c.prev_close) : '—'}</span>
   <span class="num {pnlPct == null ? 'cell-flat' : pnlPct > 0 ? 'cell-pos' : pnlPct < 0 ? 'cell-neg' : 'cell-flat'}"
         title="P&L as % of cost basis (avg × qty).">
     {pnlPct == null ? '—' : pctFmt(pnlPct) + '%'}
@@ -720,22 +691,19 @@
         title="P&L if expired now at spot. Intrinsic value minus cost basis × qty.">
     {_expPnlLeg == null ? '—' : aggCompact(_expPnlLeg)}
   </span>
-  <!-- Extrinsic/Capt % swapped (2026-12-03) — matches the header's new order. -->
-  <span class="num tf-cell cand-pnl {_extrinsicLeg == null ? 'cell-flat' : _extrinsicLeg > 0 ? 'cell-pos' : _extrinsicLeg < 0 ? 'cell-neg' : 'cell-flat'}"
-        title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive = paid/received more than current mark-to-market.">
-    {_extrinsicLeg == null ? '—' : aggCompact(_extrinsicLeg)}
-  </span>
   <span class="num {captPct == null ? 'cell-flat' : captPct > 0 ? 'cell-pos' : captPct < 0 ? 'cell-neg' : 'cell-flat'}"
         title="Lifetime P&L as a % of theoretical Exp P&L — how much of the eventual payoff has been captured so far.">
     {captPct == null ? '—' : pctFmt(captPct) + '%'}
+  </span>
+  <span class="num tf-cell cand-pnl {_extrinsicLeg == null ? 'cell-flat' : _extrinsicLeg > 0 ? 'cell-pos' : _extrinsicLeg < 0 ? 'cell-neg' : 'cell-flat'}"
+        title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive = paid/received more than current mark-to-market.">
+    {_extrinsicLeg == null ? '—' : aggCompact(_extrinsicLeg)}
   </span>
   <span class="num">{lg ? pctFmt(lg.iv * 100) + '%' : '—'}</span>
   <span class="num">{lg ? pctFmt(lg.greeks.delta) : '—'}</span>
   <span class="num">{lg ? pctFmt(lg.greeks.gamma) : '—'}</span>
   <span class="num {lg && lg.greeks.theta < 0 ? 'kv-neg' : ''}">{lg ? aggCompact(lg.greeks.theta) : '—'}</span>
   <span class="num">{lg ? aggCompact(lg.greeks.vega) : '—'}</span>
-  <!-- Per-leg EV — placeholder; backend ships aggregate
-       EV only today. The TOTAL row picks up _mergedEv. -->
   <span class="num cell-muted">—</span>
 </div>
 
