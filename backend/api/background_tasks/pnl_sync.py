@@ -6,6 +6,9 @@ import asyncio
 from datetime import date, datetime, timedelta, time as dtime
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks._common import logger
+from backend.api.background_tasks.pnl_sync_guard import (
+    PNL_SYNC_RESUME_DEADLINE, cycle_done_on, kill_and_reap,
+)
 
 
 # ═════════════════════════════════════════════════════════════════════════
@@ -111,12 +114,9 @@ async def _run_pnl_sync_step(
     here is never silent, with no account identity of its own to mask
     at this level).
 
-    Returns `True` on a clean exit (`returncode == 0`), `False` on a
-    timeout, a launch failure, or a non-zero exit — added 2026-12-11 so
-    `_daily_pnl_sync_cycle()`'s Kite-step retry loop can tell success
-    from failure without re-parsing logs. No other caller inspected the
-    previously-`None` return value (confirmed via grep), so this is a
-    non-breaking signature change."""
+    Returns `True` on a clean exit, `False` on a timeout, launch failure or
+    non-zero exit (the Kite retry loop's success signal). A CancelledError
+    kills and reaps the child, then propagates."""
     logger.info("[PNL-SYNC] %s: %s", label, " ".join(argv))
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -129,12 +129,11 @@ async def _run_pnl_sync_step(
             _stdout, stderr = await asyncio.wait_for(
                 proc.communicate(), timeout=timeout_s,
             )
+        except asyncio.CancelledError:
+            await kill_and_reap(proc)  # shutdown/cancel must not orphan the child
+            raise
         except asyncio.TimeoutError:
-            proc.kill()
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=10)  # reap, no zombie
-            except Exception:
-                pass
+            await kill_and_reap(proc)  # reap, no zombie
             logger.critical(
                 "[PNL-SYNC] %s timed out after %ds — killed",
                 label, timeout_s,
@@ -454,14 +453,13 @@ def _pnl_sync_needs_resume(
     now_ist: datetime, hr_marker: "date | None", cycle_marker: "date | None",
     target_time: dtime,
 ) -> bool:
-    """Pure startup predicate: today's 05:30 wake-up already ran (so the
-    sync was spawned) but the cycle never recorded finishing -> this boot
-    interrupted it. An absent cycle marker (first boot after this change)
-    never resumes -- there is no evidence of an interrupted run."""
+    """Startup predicate: today's wake-up ran but the cycle never recorded
+    finishing -> this boot interrupted it. Never resumes without a cycle
+    marker, nor at/after `PNL_SYNC_RESUME_DEADLINE` (same-IST-day bound)."""
     today = now_ist.date()
     return (
         cycle_marker is not None and cycle_marker != today
-        and hr_marker == today and now_ist.time() >= target_time
+        and hr_marker == today and target_time <= now_ist.time() < PNL_SYNC_RESUME_DEADLINE
     )
 
 
@@ -659,6 +657,9 @@ def _spawn_daily_pnl_sync() -> None:
     from backend.shared.helpers.utils import is_prod_branch
 
     if not is_prod_branch():
+        return
+    if cycle_done_on(timestamp_indian().date()):
+        logger.info("[PNL-SYNC] cycle already finished today — skip spawn")
         return
 
     global _PNL_SYNC_TASK
