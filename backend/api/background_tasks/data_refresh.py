@@ -14,7 +14,7 @@ from backend.api.background_tasks.pnl_sync import (
 )
 from backend.api.background_tasks.market_status import _resolve_market_status_today
 from backend.api.background_tasks._common import _run, logger
-from backend.api.background_tasks.market_content import _spawn_daily_content_refresh
+from backend.api.background_tasks.market_content import _spawn_daily_content_refresh, _startup_spawn_window_open
 
 
 async def _task_instruments() -> None:
@@ -432,7 +432,8 @@ async def _task_holiday_refresh() -> None:
         # take hours to return) so a slow holiday-calendar retry can never
         # delay spawning market/news, and vice versa — the only thing
         # shared is this wake-up moment, not either task's outcome.
-        _spawn_daily_content_refresh()
+        if _startup_spawn_window_open(now_ist):  # catch-up after 08:00: no Gemini
+            _spawn_daily_content_refresh()
 
         # Same shared-clock piggyback (2026-12-01, operator instruction —
         # see `_spawn_daily_pnl_sync`'s own module comment above) — the

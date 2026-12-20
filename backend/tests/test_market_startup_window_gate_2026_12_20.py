@@ -53,3 +53,16 @@ async def test_cycle_does_not_start_before_0530():
         await bg._daily_content_refresh_cycle()
     step.assert_not_called()
     refresh.assert_not_called()
+
+
+def test_holiday_refresh_catchup_spawn_is_window_gated():
+    """The 05:30 body (`_hr_run_once`, also the restart catch-up path) only
+    spawns the Gemini content cycle inside the 05:30-08:00 window; a catch-up
+    after 08:00 makes no Gemini call."""
+    import re
+    from pathlib import Path
+    src = Path("backend/api/background_tasks/data_refresh.py").read_text(encoding="utf-8")
+    start = src.index("async def _hr_run_once(")
+    body = src[start:src.index("_spawn_daily_pnl_sync()", start)]
+    assert re.search(
+        r"if _startup_spawn_window_open\(now_ist\):[^\n]*\n\s+_spawn_daily_content_refresh\(\)", body)
