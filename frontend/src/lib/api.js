@@ -1297,6 +1297,10 @@ export async function fetchStrategyAnalytics(legs, opts = {}) {
         avg_cost: l.avg_cost == null || l.avg_cost === '' ? null : Number(l.avg_cost),
         ltp:      l.ltp      == null || l.ltp      === '' ? null : Number(l.ltp),
         iv:       l.iv       == null || l.iv       === '' ? null : Number(l.iv),
+        // Positions-row LTP for real broker legs (buildCleanLegs). The
+        // backend uses it only when its own quote is missing, ahead of
+        // avg_cost; it never overrides a live quote.
+        fallback_ltp: l.fallback_ltp == null || l.fallback_ltp === '' ? null : Number(l.fallback_ltp),
         // ISO expiry override from the instruments cache — wins over
         // the parser's last-Thursday inference. Critical for MCX
         // commodities (GOLDM expires on the 5th, CRUDEOIL on 19-20).
