@@ -73,3 +73,73 @@ def test_nav_and_route_use_the_fallback():
     assert "prime_funds_cache_from_disk" in inspect.getsource(nav._fetch_funds_phase)
     assert "prime_funds_cache_from_disk" in inspect.getsource(f)
     assert "persisting(" in inspect.getsource(f._fetch)
+
+
+# ── 2026-12-20: session stamp + max-age (audit F10) ──────────────────────────
+import json
+import time
+
+from backend.api.helpers import exchange_clock
+
+
+def _capture(monkeypatch, in_session: bool, cash: float):
+    monkeypatch.setattr(exchange_clock, "is_any_segment_open", lambda *a, **k: in_session)
+    r = FundsResponse(rows=[FundsRow(account="ZG0001", cash=cash, avail_margin=1.0,
+                                     used_margin=0.0, collateral=0.0)],
+                      refreshed_at="t", stale_accounts=[])
+    return fp.persist_funds(r)
+
+
+def _cash():
+    return fp.load_persisted_funds().rows[0].cash
+
+
+def test_all_closed_capture_never_overwrites_in_session_file(monkeypatch):
+    assert _capture(monkeypatch, True, 500.0) is True
+    assert _capture(monkeypatch, False, 7.0) is False   # weekend/pre-open reset margins
+    assert _cash() == 500.0
+
+
+def test_in_session_overwrites_closed_and_closed_overwrites_closed(monkeypatch):
+    assert _capture(monkeypatch, False, 1.0) is True
+    assert _capture(monkeypatch, False, 2.0) is True
+    assert _capture(monkeypatch, True, 3.0) is True
+    assert _cash() == 3.0
+
+
+def test_closed_capture_replaces_an_expired_in_session_file(monkeypatch):
+    _capture(monkeypatch, True, 500.0)
+    raw = json.load(open(fp.FUNDS_STATE_PATH))
+    raw["captured_at"] = time.time() - (fp.MAX_AGE_DAYS + 1) * 86400
+    json.dump(raw, open(fp.FUNDS_STATE_PATH, "w"))
+    assert _capture(monkeypatch, False, 9.0) is True
+    assert _cash() == 9.0
+
+
+def test_prime_refuses_file_older_than_max_age_and_logs_once(monkeypatch):
+    _capture(monkeypatch, True, 500.0)
+    raw = json.load(open(fp.FUNDS_STATE_PATH))
+    raw["captured_at"] = time.time() - (fp.MAX_AGE_DAYS + 1) * 86400
+    json.dump(raw, open(fp.FUNDS_STATE_PATH, "w"))
+    warned = []
+    monkeypatch.setattr(fp, "_stale_logged", False)
+    monkeypatch.setattr(fp.logger, "warning", lambda m, *a, **k: warned.append(m))
+    assert fp.prime_funds_cache_from_disk() is None
+    assert fp.prime_funds_cache_from_disk() is None
+    assert len(warned) == 1
+    assert _cache.peek_stale("funds") is None
+
+
+def test_prime_accepts_fresh_stamped_file(monkeypatch):
+    _capture(monkeypatch, True, 500.0)
+    assert fp.prime_funds_cache_from_disk() is not None
+
+
+def test_legacy_unstamped_file_loads_and_is_aged_by_mtime():
+    from backend.api.helpers.funds_persist import msgspec as _m
+    with open(fp.FUNDS_STATE_PATH, "wb") as fh:
+        fh.write(_m.json.encode(_good()))
+    assert fp.load_persisted_funds().rows[0].cash == 100.0
+    old = time.time() - (fp.MAX_AGE_DAYS + 1) * 86400
+    os.utime(fp.FUNDS_STATE_PATH, (old, old))
+    assert fp.prime_funds_cache_from_disk() is None
