@@ -368,3 +368,63 @@ def test_helpers_are_module_level_not_methods():
         fn = getattr(_options_mod, fn_name, None)
         assert fn is not None, f"module missing helper: {fn_name}"
         assert callable(fn), f"{fn_name} must be callable"
+
+
+# ── resolve_option_ltp — positions-row `fallback_ltp` ───────────────
+#
+# A held leg whose broker quote (or closed-hours snapshot) is missing must
+# be priced at the caller's positions-row LTP, not its entry premium.
+# Pricing it at avg_cost calibrated IV to the wrong premium and let the
+# payoff chart's today-curve offset push a short leg's P&L above its max
+# premium (GOLDM26DEC140000CE, 2026-12-20). Order under test:
+#   override `ltp` → broker quote → `fallback_ltp` → avg_cost → estimate.
+
+_FB_SYM = "GOLDM26DEC140000CE"
+_FB_PARSED = {"strike": 140000.0, "opt_type": "CE"}
+
+
+def test_resolve_option_ltp_fallback_ltp_beats_avg_cost_when_no_quote():
+    leg = StrategyLeg(symbol=_FB_SYM, qty=-40, avg_cost=314.5, fallback_ltp=40.5)
+    ltp, src = _strategy_resolve_option_ltp(
+        leg, _FB_SYM, _FB_PARSED, {}, S_leg=135000.0, T_yrs=0.05, is_mcx=True,
+    )
+    assert ltp == 40.5
+    assert src == "position"
+
+
+def test_resolve_option_ltp_broker_quote_beats_fallback_ltp():
+    leg = StrategyLeg(symbol=_FB_SYM, qty=-40, avg_cost=314.5, fallback_ltp=40.5)
+    with patch.object(_options_mod, "option_quote_key", return_value="MCX:" + _FB_SYM):
+        ltp, src = _strategy_resolve_option_ltp(
+            leg, _FB_SYM, _FB_PARSED, {"MCX:" + _FB_SYM: {"last_price": 42.0}},
+            S_leg=135000.0, T_yrs=0.05, is_mcx=True,
+        )
+    assert ltp == 42.0
+    assert src == "live"
+
+
+def test_resolve_option_ltp_override_beats_fallback_ltp():
+    leg = StrategyLeg(symbol=_FB_SYM, qty=-40, ltp=50.0, fallback_ltp=40.5)
+    ltp, src = _strategy_resolve_option_ltp(
+        leg, _FB_SYM, _FB_PARSED, {}, S_leg=135000.0, T_yrs=0.05, is_mcx=True,
+    )
+    assert ltp == 50.0
+    assert src == "override"
+
+
+@pytest.mark.parametrize("bad", [None, 0.0, -1.0])
+def test_resolve_option_ltp_non_positive_fallback_ltp_falls_through_to_avg_cost(bad):
+    leg = StrategyLeg(symbol=_FB_SYM, qty=-40, avg_cost=314.5, fallback_ltp=bad)
+    ltp, src = _strategy_resolve_option_ltp(
+        leg, _FB_SYM, _FB_PARSED, {}, S_leg=135000.0, T_yrs=0.05, is_mcx=True,
+    )
+    assert ltp == 314.5
+    assert src == "avg_cost"
+
+
+def test_strategy_cache_key_ignores_fallback_ltp():
+    """`fallback_ltp` ticks with the positions row; keying on it would miss
+    the 5s response cache on every poll. Bounded staleness = cache TTL."""
+    a = StrategyRequest(legs=[StrategyLeg(symbol=_FB_SYM, qty=-40, fallback_ltp=40.5)])
+    b = StrategyRequest(legs=[StrategyLeg(symbol=_FB_SYM, qty=-40, fallback_ltp=41.0)])
+    assert _options_mod._strategy_cache_key(a) == _options_mod._strategy_cache_key(b)

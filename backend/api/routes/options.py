@@ -758,6 +758,14 @@ class StrategyLeg(msgspec.Struct):
     avg_cost:  float | None = None       # per-share entry premium; defaults to ltp
     ltp:       float | None = None       # current premium; fetched from broker if absent
     iv:        float | None = None       # IV override; calibrated from ltp otherwise
+    # Last-known LTP from the caller's own positions row (real broker
+    # legs). Unlike `ltp` it is NOT an override: it is used only when the
+    # broker quote (or closed-hours snapshot) has no price for the leg,
+    # ahead of the `avg_cost` fallback. Without it a missing quote priced
+    # the option at its entry premium, so IV was calibrated to the wrong
+    # price and the payoff chart's today-curve offset bent the curve
+    # above the max premium for a short leg.
+    fallback_ltp: float | None = None
     # ISO-date expiry override (YYYY-MM-DD). The backend symbol parser
     # assumes NSE F&O's last-Thursday-of-month rule — fine for NIFTY,
     # BANKNIFTY, RELIANCE, etc., but wrong for MCX commodities (GOLDM
@@ -1893,11 +1901,17 @@ def _strategy_ltp_apply_fallbacks(
     parsed: dict,
     T_yrs: float,
     is_mcx: bool = False,
+    fallback_ltp: Optional[float] = None,
 ) -> tuple[float, str]:
-    """avg_cost → BS/Black-76 estimate fallbacks for the option LTP chain.
+    """position LTP → avg_cost → BS/Black-76 estimate fallbacks for the
+    option LTP chain. `fallback_ltp` (the caller's positions-row LTP) is
+    tried first so a missing quote never silently prices a held leg at
+    its entry premium.
     Raises HTTPException(400) when all fallbacks are exhausted.
     `is_mcx` selects Black-76 (futures-underlying) instead of cash-spot
     BS for the estimate — `S_leg` is a futures price for MCX legs."""
+    if ltp_val is None and fallback_ltp is not None and fallback_ltp > 0:
+        ltp_val, ltp_source = float(fallback_ltp), "position"
     if ltp_val is None and avg_cost is not None and avg_cost > 0:
         ltp_val, ltp_source = float(avg_cost), "avg_cost"
     if ltp_val is None or ltp_val <= 0:
@@ -1926,12 +1940,13 @@ def _strategy_resolve_option_ltp(
     T_yrs: float,
     is_mcx: bool = False,
 ) -> tuple[float, str]:
-    """Option-leg LTP chain: override → broker → avg_cost → BS/Black-76
-    estimate → fail. Raises HTTPException(400) if all fallbacks are
+    """Option-leg LTP chain: override → broker → positions-row LTP
+    (`fallback_ltp`) → avg_cost → BS/Black-76 estimate → fail. Raises HTTPException(400) if all fallbacks are
     exhausted."""
     ltp_val, ltp_source = _strategy_ltp_from_leg_or_quote(leg, sym, quote_resp)
     return _strategy_ltp_apply_fallbacks(
         sym, ltp_val, ltp_source, leg.avg_cost, S_leg, parsed, T_yrs, is_mcx,
+        fallback_ltp=leg.fallback_ltp,
     )
 
 

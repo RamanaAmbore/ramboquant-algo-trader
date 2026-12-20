@@ -26,7 +26,7 @@ import {
   buildPagePositionRows, buildSimPositionRows,
   buildHoldingRowFromBroker, buildPageHoldingRows,
   storeRowKey, liveStoreExpPnl, isRootPositionsTrusted,
-  resolveAnchorPollSpot,
+  resolveAnchorPollSpot, computeLegsKey,
 } from '$lib/derivatives/pageLoad.js';
 import { baseDayPnlForPosition } from '$lib/data/nav.js';
 import { expiryPnlWithRealised, positionExpPnl, positionExpPnlPieces } from '$lib/data/expiryPnl.js';
@@ -1280,5 +1280,51 @@ describe('resolveAnchorPollSpot — picks the leg matching the backend\'s anchor
     // the far-month one — falls through to it (no match found among
     // ENABLED legs), not to the disabled anchor-month leg's value.
     expect(v).toBe(6100);
+  });
+});
+
+// ============================================================================
+// buildCleanLegs — `fallback_ltp` (2026-12-20). A real broker leg sends its
+// positions-row LTP as a FALLBACK the backend uses only when its own quote is
+// missing (ahead of avg_cost). It must never be sent as `ltp`, which is an
+// override that beats the live quote. Sim/draft legs keep the inline `ltp`
+// override and send no fallback.
+// ============================================================================
+describe('buildCleanLegs — fallback_ltp for real broker legs', () => {
+  const getInstrument = () => ({ x: '2099-01-01' });
+
+  it('a live leg sends its LTP as fallback_ltp and never as the ltp override', () => {
+    const [leg] = buildCleanLegs(
+      [{ symbol: 'GOLDM26DEC140000CE', kind: 'opt', qty: -40, avg_cost: 314.5, ltp: 40.5, source: 'live' }],
+      getInstrument,
+    );
+    expect(leg.ltp).toBeNull();
+    expect(leg.fallback_ltp).toBe(40.5);
+  });
+
+  it.each(['sim', 'draft', 'provisional', 'draft_store'])('a %s leg keeps the ltp override and sends no fallback', (source) => {
+    const [leg] = buildCleanLegs(
+      [{ symbol: 'NIFTY99JAN24500CE', kind: 'opt', qty: 50, avg_cost: 100, ltp: 120, source }],
+      getInstrument,
+    );
+    expect(leg.ltp).toBe(120);
+    expect(leg.fallback_ltp).toBeNull();
+  });
+
+  it.each([['', null], [null, null], [undefined, null], [0, null], [-5, null], ['abc', null], ['41.25', 41.25]])(
+    'a live leg with ltp=%p sends fallback_ltp=%p', (ltp, want) => {
+      const [leg] = buildCleanLegs(
+        [{ symbol: 'GOLDM26DEC140000CE', kind: 'opt', qty: -40, avg_cost: 314.5, ltp, source: 'live' }],
+        getInstrument,
+      );
+      expect(leg.fallback_ltp).toBe(want);
+    });
+
+  it('fallback_ltp is not part of computeLegsKey, so a price tick does not trigger a reload', () => {
+    const mk = (ltp) => buildCleanLegs(
+      [{ symbol: 'GOLDM26DEC140000CE', kind: 'opt', qty: -40, avg_cost: 314.5, ltp, source: 'live' }],
+      getInstrument,
+    );
+    expect(computeLegsKey(mk(40.5))).toBe(computeLegsKey(mk(41)));
   });
 });

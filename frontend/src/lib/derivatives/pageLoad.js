@@ -689,6 +689,20 @@ export function buildCandidatePositions({
 // loadStrategy helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Leg sources whose price is sent inline as an `ltp` override (no
+ *  broker quote exists for a modelled position). */
+function _isInlinePriceSource(/** @type {any} */ source) {
+  return source === 'sim' || source === 'draft' ||
+         source === 'provisional' || source === 'draft_store';
+}
+
+/** @param {any} v */
+function _positiveOrNull(v) {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 /**
  * Filter and normalise the legs array for the strategy analytics endpoint.
  * Equity (kind='eq') legs are excluded — the backend only accepts F&O.
@@ -708,7 +722,7 @@ export function buildCandidatePositions({
  *
  * @param {any[]} legs
  * @param {(sym: string) => {x?: string} | null} getInstrument
- * @returns {{symbol:string, qty:number, avg_cost:number|null, ltp:number|null, expiry:string|null}[]}
+ * @returns {{symbol:string, qty:number, avg_cost:number|null, ltp:number|null, fallback_ltp:number|null, expiry:string|null}[]}
  */
 export function buildCleanLegs(legs, getInstrument) {
   return legs
@@ -722,10 +736,16 @@ export function buildCleanLegs(legs, getInstrument) {
         symbol:   sym,
         qty:      l.qty === '' || l.qty == null ? 0 : Number(l.qty),
         avg_cost: l.avg_cost === '' || l.avg_cost == null ? null : Number(l.avg_cost),
-        ltp: (l.source === 'sim' || l.source === 'draft' ||
-              l.source === 'provisional' || l.source === 'draft_store')
+        ltp: _isInlinePriceSource(l.source)
           ? (l.ltp === '' || l.ltp == null ? null : Number(l.ltp))
           : null,
+        // Real broker legs: the positions row's own LTP, sent as a
+        // FALLBACK only. The backend uses it only when its broker quote
+        // (or closed-hours snapshot) has no price for the leg, ahead of
+        // `avg_cost`. Never sent as `ltp`, which is an override that
+        // would beat the live quote. Deliberately NOT part of
+        // computeLegsKey, so a price tick never re-triggers a reload.
+        fallback_ltp: _isInlinePriceSource(l.source) ? null : _positiveOrNull(l.ltp),
         expiry,
       };
     })
