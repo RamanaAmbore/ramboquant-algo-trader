@@ -185,6 +185,28 @@ def _row_owns(row: Any, order_id: str, ev_map: dict) -> bool:
     return False
 
 
+async def to_contracts(broker: str, fills: list[dict]) -> tuple[list[dict], int]:
+    """Kite ships MCX/NCO trade quantity in LOTS (see `kite.from_kite_qty`); the platform
+    stores contracts, as Dhan's `_normalise_trades` already does. Returns (fills, deferred):
+    a Kite commodity fill whose lot size is unknown is deferred, never stored in the wrong unit."""
+    if broker != "kite":
+        return fills, 0
+    from backend.brokers.adapters.kite import from_kite_qty, get_lot_size
+    from backend.shared.exchanges import is_commodity_exchange
+    out: list[dict] = []
+    deferred = 0
+    for f in fills:
+        if not is_commodity_exchange(f["exchange"]):
+            out.append(f)
+            continue
+        lot = await get_lot_size(f["exchange"], f["symbol"])
+        if lot <= 0:
+            deferred += 1
+            continue
+        out.append({**f, "quantity": from_kite_qty(f["exchange"], f["quantity"], lot)})
+    return out, deferred
+
+
 async def insert_fills(session, rows: list[dict]) -> int:
     """Idempotent bulk insert; returns rows actually inserted."""
     if not rows:
@@ -231,6 +253,8 @@ async def record_account_fills(session, broker: str, raw_account: str, raw_rows:
     stats["new"] = len(fresh)
     if not fresh:
         return stats
+    fresh, deferred = await to_contracts(broker, fresh)
+    stats["held"] += deferred
     origins = await resolve_origins(session, raw_account, [f["order_id"] for f in fresh])
     now_m = time.monotonic()
     out: list[dict] = []
@@ -245,6 +269,6 @@ async def record_account_fills(session, broker: str, raw_account: str, raw_rows:
             hit = ("broker-direct", None)
         _UNRESOLVED_FIRST_SEEN.pop(key, None)
         out.append({**f, "account_key": masked, "origin": hit[0], "algo_order_id": hit[1],
-                    "source": "poll", "context": None})
+                    "source": "poll"})
     stats["inserted"] = await insert_fills(session, out)
     return stats

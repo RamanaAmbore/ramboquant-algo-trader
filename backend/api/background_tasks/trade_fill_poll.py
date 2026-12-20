@@ -13,6 +13,7 @@ Failure isolation: one account's failure is logged (masked, WARNING) and skipped
 from __future__ import annotations
 
 import asyncio
+import time
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings import get_int
@@ -21,7 +22,9 @@ from backend.shared.helpers.utils import mask_account
 logger = get_logger(__name__)
 
 _TRADES_TIMEOUT_S = 20.0
-_POLL_STATE: dict = {"was_open": False}
+_TAIL_SWEEPS = 7            # post-close sweeps (~2.5 min at 20 s) so grace-held / deferred fills still land
+_POLL_STATE: dict = {"tail": 0, "warmed": False}
+_FAIL_WARNED: dict[str, float] = {}   # masked account -> last warn (monotonic)
 
 
 def _interval_seconds() -> int:
@@ -40,6 +43,14 @@ async def _fetch_account_trades(account: str) -> tuple[str, list[dict]]:
     return short, list(rows or [])
 
 
+def _warn_account_failure(account: str, exc: Exception) -> None:
+    """Masked, exception-type-only WARNING, at most once per 10 min per account."""
+    m = mask_account(account)
+    if time.monotonic() - _FAIL_WARNED.get(m, -1e9) > 600:
+        _FAIL_WARNED[m] = time.monotonic()
+        logger.warning("[TRADE-FILLS] %s poll failed (%s)", m, type(exc).__name__)
+
+
 async def poll_once() -> dict:
     """One sweep over all accounts. Never raises. Returns aggregate counters."""
     total = {"accounts": 0, "inserted": 0, "held": 0, "failed": 0, "skipped": False}
@@ -50,16 +61,20 @@ async def poll_once() -> dict:
     from backend.api.background import _resolve_market_status_today, is_any_segment_open_cached
     await _resolve_market_status_today()
     is_open = is_any_segment_open_cached()
-    was_open = _POLL_STATE["was_open"]
-    _POLL_STATE["was_open"] = is_open
-    if not is_open and not was_open:
+    if is_open:
+        _POLL_STATE["tail"] = _TAIL_SWEEPS
+    elif _POLL_STATE["tail"] > 0:
+        _POLL_STATE["tail"] -= 1     # post-close sweeps; stop early once nothing is held
+    else:
         total["skipped"] = True
         return total
     try:
         from backend.brokers.registry import _loaded_accounts
-        accounts = _loaded_accounts()
-        from backend.shared.helpers.alert_utils import warm_manual_agent_id_cache
-        await warm_manual_agent_id_cache()
+        accounts = await asyncio.to_thread(_loaded_accounts)
+        if not _POLL_STATE["warmed"]:
+            from backend.shared.helpers.alert_utils import warm_manual_agent_id_cache
+            await warm_manual_agent_id_cache()
+            _POLL_STATE["warmed"] = True
     except Exception as e:
         logger.warning("[TRADE-FILLS] account list unavailable: %s", e)
         return total
@@ -77,8 +92,9 @@ async def poll_once() -> dict:
             total["held"] += st["held"]
         except Exception as e:
             total["failed"] += 1
-            # type name only: the message may embed the raw account id
-            logger.warning("[TRADE-FILLS] %s poll failed (%s)", mask_account(account), type(e).__name__)
+            _warn_account_failure(account, e)
+    if not total["held"] and not total["failed"] and not is_open:
+        _POLL_STATE["tail"] = 0
     if total["inserted"]:
         logger.info("[TRADE-FILLS] recorded %s new fill(s) across %s account(s)", total["inserted"], total["accounts"])
     return total

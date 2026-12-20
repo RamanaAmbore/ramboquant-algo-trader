@@ -343,6 +343,9 @@ its own `rows` or summary dict. The count in the heading above predates them. Th
   AlgoOrder placed in a date range, filtered by `created_at`, not by when it filled.
 - `get_trade_history(...)`. The `daily_book` settlement snapshot (one row per account, symbol and
   day). This is NOT the Console tradebook.
+- `get_trade_fills(from_date, to_date, symbol, account, origin, limit)`. One row per real broker fill
+  (Kite and Dhan), newest first, with `origin` (`agent:<name>`, `manual-platform`, `broker-direct`,
+  `unknown`) and `quality`. Registered from `backend/mcp/trade_fill_tools.py`; read-only, max 500 rows.
 - `get_funds_history(...)`. The `daily_book` cash snapshot. This is NOT the Console ledger.
 - `get_realized_pnl_history(...)`. Realised P&L per account and symbol, from the Kite Console
   backfill.

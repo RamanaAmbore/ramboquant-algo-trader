@@ -159,6 +159,7 @@ _GUARDED_MODULE_STATE = [
     ("backend.brokers.connections", "_env_path"),
     # per-fill trade log poll state (open->closed sweep flag, unresolved-order grace, warn throttle)
     ("backend.api.background_tasks.trade_fill_poll", "_POLL_STATE"),
+    ("backend.api.background_tasks.trade_fill_poll", "_FAIL_WARNED"),
     ("backend.api.algo.trade_fills", "_UNRESOLVED_FIRST_SEEN"),
     ("backend.api.algo.trade_fills", "_UNREGISTERED_WARNED"),
 ]

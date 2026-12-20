@@ -97,7 +97,8 @@ def read_only_tool_names(names: list[str]) -> list[str]:
 def allowed_mcp_tools() -> tuple[str, ...]:
     """`mcp__ramboq-research__<tool>` names the chat subprocess may call."""
     source = KITE_SERVER_PATH.read_text(encoding="utf-8")
-    names = read_only_tool_names(tool_names_from_source(source))
+    from backend.mcp.trade_fill_tools import TOOL_NAMES as _plugin_tools  # registered outside kite_server.py
+    names = read_only_tool_names(tool_names_from_source(source) + list(_plugin_tools))
     return tuple(f"mcp__{MCP_SERVER_NAME}__{n}" for n in names)
 
 
