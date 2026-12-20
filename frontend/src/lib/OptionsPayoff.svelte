@@ -2107,96 +2107,17 @@
                 pointer-events="none"/>
       {/if}
 
-      <!-- Z-layer 11: Spot price — operator: "remove chip for break
-           even text decoration. add it to spot price." Cyan pill
-           centered on the spot vertical, identical shape to the
-           breakeven pill the chart used to wear. Navy backing
-           rect masks any σ tick label or curve segment behind it.
-           Z-order (2026-11-27, same day) — this pill (and the Exp
-           P&L pill below) used to live in the BACKGROUND svg, where
-           the today/expiry curves and the vertical spot line — all
-           redrawn in THIS foreground svg, which paints on top of the
-           whole background layer — could cut straight across the
-           pill's fill, border or digits whenever the curve's value
-           at spotX landed near the pill's fixed top/bottom band.
-           Moving the pill here, as the LAST element painted in the
-           LAST (topmost) svg layer, guarantees it is never occluded
-           by a curve, dart or the vertical spot line, regardless of
-           where the current price or P&L value falls.
-           Fill/border scheme, final (2026-11-27, revised again
-           2026-11-28 — the standing instruction this file already
-           records on the Exp P&L pill below, "a genuinely different
-           background scheme from the top pill, not just a shade
-           variant," was found to have been violated by the
-           intermediate fix this paragraph used to describe).
-           History: the ORIGINAL version (solid bright `#22d3ee` fill +
-           dark `#0c1830` text + a near-white 0.85-opacity 1.5px rim)
-           read, in a real rendered screenshot, as a flat blob — the
-           rim sat too close in lightness to the bright fill to
-           register as an edge. The fix that followed solved that by
-           copying the Exp P&L pill's own translucent-wash recipe
-           outright (soft tinted fill + full-brightness border + full-
-           brightness text, just swapped to the cyan hue) — which
-           fixed the contrast but reintroduced the OTHER standing
-           complaint from the other direction: the two pills became
-           structurally identical, differing only by hue (cyan ≈190°
-           vs sky ≈199° — two adjacent light blues), i.e. exactly the
-           "shade variant" the operator had already rejected once.
-           This version keeps the pill itself a SOLID opaque `--algo-
-           cyan` fill with dark `#0c1830` text — a real lightness jump
-           against both the fill (dark-on-bright) and the surrounding
-           dark chart background (bright-on-dark) — which is a
-           genuinely different CONSTRUCTION from the Exp P&L pill's
-           glassy wash-fill/bright-text pill below, not merely a
-           different hue. This is also the SAME solid-accent +
-           dark-navy-foreground pairing app.css already uses for a
-           lit/"on" control state (`--btn-buy-on-fg`/`--btn-sell-on-
-           fg`/`--btn-amber-on-fg`/`--btn-sky-on-fg`, all `#0c1830`),
-           so it is a proven-legible pattern elsewhere in this
-           codebase, not a new guess.
-           A dark stroke drawn directly on the pill's own edge would
-           reproduce the SAME invisible-rim failure in reverse —
-           `#0c1830` sitting right next to the `#0d1829` navy mask
-           immediately outside it is nearly the identical colour, so
-           the border would vanish into the backdrop the exact way the
-           original white rim vanished into the bright fill. The
-           border is instead a SEPARATE ring element
-           (`.payoff-spot-pill-ring`, just below), drawn 2 units
-           outside the pill with a navy gap on both sides — against
-           the mask on its outside, against the solid pill fill on its
-           inside — so the bright cyan ring is visibly distinct from
-           both neighbours, never blended into either.
-           Cyan is kept as the fill/ring hue because cyan still means
-           "spot/current price" everywhere else on this chart (the
-           spot vertical line, the spot flash, the LTP chip); only the
-           FILL TREATMENT changes from the Exp P&L pill below, not
-           what the colour means.
-           `vector-effect="non-scaling-stroke"` on the ring — this SVG
-           uses `preserveAspectRatio="none"`, so the two axes scale
-           independently; without this, a 1.5-unit stroke can render
-           thinner than 1 real CSS px on a narrow mobile viewport (or
-           thicker in fullscreen), rather than a constant visual
-           weight. `.payoff-spot-pill`/`-pill-ring`/`-pill-text`
-           classes are selector hooks for Playwright
-           `getComputedStyle` assertions only — every other SVG
-           element in this chart is styled via inline presentation
-           attributes, not CSS classes, and that convention is kept
-           here; the classes carry no `<style>` rule of their own.
-           Number format (2026-11-28, same-day follow-up — operator:
-           the spot label should show comma separators, matching the
-           Day P&L / Exp P&L pills' own numbers). Was `spot.toFixed(0)`
-           — a plain rounded integer with no grouping at all (e.g.
-           "98150"). Now `aggFmt(spot)` — the same shared helper
-           `fmtMoney()` already uses for the two P&L pills (just
-           without the `₹` prefix those pills prepend, matching this
-           pill's own existing no-prefix convention). `aggFmt` applies
-           the identical 0-decimals-at-this-magnitude rule `.toFixed(0)`
-           already did (prices here are always ≥100), and additionally
-           adds en-IN comma grouping (e.g. "98,150"). `spotChipW`
-           below already sizes itself from the label string's own
-           length, so the wider comma-bearing text is accounted for
-           automatically — no separate width change was needed. Colour
-           and shape are unchanged; this is a formatting-only edit. -->
+      <!-- Z-layer 11: Spot price pill — cyan, centred on the spot vertical, navy backing rect masks any
+           σ tick label or curve behind it. Painted LAST in the topmost (foreground) svg so no curve, dart or
+           spot line can cut across it (same for the Exp P&L pill below).
+           Construction: SOLID opaque `--algo-cyan` fill + dark `#0c1830` text (the app.css lit-control pairing),
+           deliberately different from the Exp pill's glassy wash-fill so the two are never "shade variants".
+           The border is a SEPARATE ring (`.payoff-spot-pill-ring`) 2 units outside the pill with a navy gap on
+           both sides — a stroke on the pill edge would vanish into the `#0d1829` mask. Cyan = spot/current price
+           everywhere on this chart. `vector-effect="non-scaling-stroke"` keeps the ring a constant visual weight
+           under `preserveAspectRatio="none"`. The `.payoff-spot-pill*` classes are Playwright selector hooks only
+           (no <style> rule). Label uses `aggFmt(spot)` (en-IN comma grouping, no ₹), same helper as the P&L pills;
+           `spotChipW` sizes from the label length. History: git log / docs/reference/frontend-ui.md. -->
       {#if spot > 0 && spot > sMin && spot < sMax}
         {@const spotLabel = aggFmt(spot)}
         {@const spotChipW = spotLabel.length * 8 + 14}
@@ -2326,23 +2247,9 @@
         {@const expChipY = height - PAD_B - expChipH - 3}
         {@const expIsLoss = curveAtSpot.expiry_value < 0}
         {@const expFillVar = expIsLoss ? 'var(--algo-amber-text, #fde68a)' : 'var(--c-long)'}
-        <!-- Tone-down follow-up (2026-11-29, operator: "too
-             overpowering" — the solid, fully-saturated fill + a
-             full-strength matching ring + bold text, stacked with
-             the Day P&L pill right above, read as too visually loud).
-             `expRingVar` reuses the app-wide soft-border tokens
-             (`--algo-amber-border`/`--algo-green-border`, both an
-             existing 0.55-alpha variant of this exact hue — not a new
-             colour) in place of the previous full-strength
-             `expFillVar` on the ring, and `fill-opacity="0.88"` below
-             softens the pill's own fill slightly. See the Day P&L
-             pill's own comment for the measured contrast numbers —
-             all of them stay comfortably above WCAG's 4.5:1 normal-
-             text floor at 0.88, and the breakeven label's own white-
-             fill contrast against this slightly darker pill actually
-             IMPROVES, not regresses. Construction (mask, separate
-             ring, solid fill + dark text) is otherwise unchanged from
-             the spot pill's own, untouched reference design. -->
+        <!-- Tone-down (2026-11-29): `expRingVar` reuses the soft-border tokens (`--algo-amber-border` /
+             `--algo-green-border`, 0.55 alpha) for the ring and `fill-opacity="0.88"` softens the fill; contrast
+             stays above 4.5:1 (see the Day P&L pill comment). Construction otherwise matches the spot pill. -->
         <rect x={spotX - expChipW / 2 - 4} y={expChipY - 4}
               width={expChipW + 8} height={expChipH + 8} rx="7"
               fill="var(--algo-bg-elev2)"/>
