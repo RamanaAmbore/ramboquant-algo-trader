@@ -202,20 +202,20 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
     const gridSlice = src.slice(tplStart, tplStart + 2000);
     const symbolIdx = gridSlice.indexOf('/* symbol');
     const accountIdx = gridSlice.indexOf('/* account');
-    const ltpIdx = gridSlice.indexOf('/* ltp */');
+    const ltpIdx = gridSlice.indexOf('/* qty */'); // first numeric track after Account (trader-flow order)
     expect(symbolIdx, '.cand-grid: symbol track not found').toBeGreaterThan(-1);
     expect(accountIdx, '.cand-grid: account track not found').toBeGreaterThan(-1);
     expect(accountIdx, '.cand-grid: account must come AFTER symbol').toBeGreaterThan(symbolIdx);
-    expect(ltpIdx, '.cand-grid: account must come BEFORE ltp (immediately after symbol)').toBeGreaterThan(accountIdx);
+    expect(ltpIdx, '.cand-grid: account must come BEFORE the first numeric track (immediately after symbol)').toBeGreaterThan(accountIdx);
 
     const noStateStart = src.indexOf('.cand-grid.cand-grid-no-state {');
     expect(noStateStart, '.cand-grid.cand-grid-no-state rule not found').toBeGreaterThan(-1);
     const noStateSlice = src.slice(noStateStart, noStateStart + 2500);
     const nsSymbolIdx = noStateSlice.indexOf('/* symbol');
     const nsAccountIdx = noStateSlice.indexOf('/* account');
-    const nsLtpIdx = noStateSlice.indexOf('/* ltp */');
+    const nsLtpIdx = noStateSlice.indexOf('/* qty */'); // first numeric track after Account (trader-flow order)
     expect(nsAccountIdx, '.cand-grid-no-state: account must come AFTER symbol').toBeGreaterThan(nsSymbolIdx);
-    expect(nsLtpIdx, '.cand-grid-no-state: account must come BEFORE ltp').toBeGreaterThan(nsAccountIdx);
+    expect(nsLtpIdx, '.cand-grid-no-state: account must come BEFORE the first numeric track').toBeGreaterThan(nsAccountIdx);
   });
 
   test('source: pinned-column sticky CSS block exists for checkbox/St/Symbol/Account', () => {

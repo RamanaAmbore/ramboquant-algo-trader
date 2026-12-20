@@ -293,20 +293,23 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
       expect(Math.abs(hdrBox.x - totalBox.x), `header.x=${hdrBox.x} total.x=${totalBox.x}`).toBeLessThan(1.5);
     }
 
-    // ── 'legs' (default) — St removed entirely, 23 tracks (2026-12-03:
-    //    22 + the new Model Price column), columns reflow with no gap ───
+    // ── 'legs' (default) — St removed entirely: 23 base tracks, plus the 3
+    //    wide-only decision columns (Close cost / Θ yield / Dist σ) at
+    //    >=1180px; the 3 cells always exist in the DOM, display:none below
+    //    that breakpoint with their tracks removed in lockstep ───
+    const decisionTracks = (page.viewportSize()?.width ?? 0) >= 1180 ? 3 : 0;
     await expect(trigger).toHaveText(/^Legs/);
     await expect(stHeader, "St header must not exist on 'legs'").toHaveCount(0);
     await expect(firstRealRow.locator('.cand-state-cell'), "a leg row's St cell must not exist on 'legs'").toHaveCount(0);
     await expect(anchor.locator('.cand-state-cell'), "the underlying-anchor's St cell must not exist on 'legs'").toHaveCount(0);
     // TOTAL row's state-track filler `<span></span>` is indistinguishable
     // from other unlabelled filler spans by class — assert via the total
-    // child-span COUNT instead (23 on 'legs', one fewer than 'paired'/
+    // child-span COUNT instead (26 on 'legs', one fewer than 'paired'/
     // 'expiry' below), which is the direct DOM-child analogue of the
     // subgrid-track-count check for this one row.
     const legsTotalSpanCount = await totalRow.locator('> span').count();
-    expect(legsTotalSpanCount, "TOTAL row span count on 'legs'").toBe(23);
-    expect(await trackCount(), "'.cand-grid' track count on 'legs'").toBe(23);
+    expect(legsTotalSpanCount, "TOTAL row span count on 'legs'").toBe(26);
+    expect(await trackCount(), "'.cand-grid' track count on 'legs'").toBe(23 + decisionTracks);
     await symbolColumnAligned();
 
     // ── 'paired' — St fully present (byte-identical to the OLD "Legs") ──
@@ -319,8 +322,8 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     await expect(anchor.locator('.cand-state-badge-btn[data-pos-state="anchor"]'),
       "the underlying-anchor's St badge must render on 'paired'").toHaveCount(1);
     const pairedTotalSpanCount = await totalRow.locator('> span').count();
-    expect(pairedTotalSpanCount, "TOTAL row span count on 'paired'").toBe(24);
-    expect(await trackCount(), "'.cand-grid' track count on 'paired'").toBe(24);
+    expect(pairedTotalSpanCount, "TOTAL row span count on 'paired'").toBe(27);
+    expect(await trackCount(), "'.cand-grid' track count on 'paired'").toBe(24 + decisionTracks);
     await symbolColumnAligned();
 
     // ── 'expiry' (Exp Close) — St header + track stay, cell content is
@@ -330,7 +333,7 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     await page.getByRole('option', { name: /^Exp Close/ }).click();
     await expect(trigger).toHaveText(/^Exp Close/);
     await expect(stHeader, "St header must still exist (present-but-inert) on 'expiry'").toHaveCount(1);
-    expect(await trackCount(), "'.cand-grid' track count on 'expiry'").toBe(24);
+    expect(await trackCount(), "'.cand-grid' track count on 'expiry'").toBe(24 + decisionTracks);
     const expiryRow = page.locator('.cand-row:not(.cand-row-total)').first();
     const expiryCount = await expiryRow.count();
     if (expiryCount > 0) {
@@ -354,7 +357,7 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
    * only fix that left CandidateLegRow.svelte's own markup unmoved (which
    * would silently misalign every column to its right) fails loudly.
    */
-  test('Day P&L / P&L render immediately after Lots on the default Legs view', async ({ page }) => {
+  test('Day P&L / P&L render immediately after Model (price) on the default Legs view', async ({ page }) => {
     await loginAsAdmin(page);
     const rows = [_ceRow(SYM_HIGH, 75, 24000), _ceRow(SYM_LOW, -75, 22000)];
     await _mockCommonEndpoints(page, rows);
@@ -384,9 +387,9 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     expect(pnlIdx, `P&L header not found in: ${JSON.stringify(headerTexts)}`).toBeGreaterThanOrEqual(0);
     expect(modelIdx, `Model header not found in: ${JSON.stringify(headerTexts)}`).toBeGreaterThanOrEqual(0);
 
-    expect(dayPnlIdx, 'Day P&L must sit immediately after Lots').toBe(lotsIdx + 1);
+    expect(dayPnlIdx, 'Day P&L must sit immediately after Model (price)').toBe(modelIdx + 1);
     expect(pnlIdx, 'P&L must sit immediately after Day P&L').toBe(dayPnlIdx + 1);
-    expect(modelIdx, 'Model (price) must sit immediately after P&L').toBe(pnlIdx + 1);
+    expect(lotsIdx, 'Lots (size cluster) must precede Model (price cluster)').toBeLessThan(modelIdx);
 
     // Real-row alignment — a leg row's own Day P&L/P&L cells (the two
     // `.cand-pnl` cells closest to Lots) must sit at the SAME x-position
@@ -406,10 +409,10 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     expect(rowDayPnlBox, 'leg row Day P&L cell box').not.toBeNull();
     expect(rowPnlBox, 'leg row P&L cell box').not.toBeNull();
 
-    // Column order left-to-right: Lots < Day P&L < P&L < Model.
-    expect(lotsHdrBox.x).toBeLessThan(dayPnlHdrBox.x);
+    // Column order left-to-right: Lots < Model < Day P&L < P&L.
+    expect(lotsHdrBox.x).toBeLessThan(modelHdrBox.x);
+    expect(modelHdrBox.x).toBeLessThan(dayPnlHdrBox.x);
     expect(dayPnlHdrBox.x).toBeLessThan(pnlHdrBox.x);
-    expect(pnlHdrBox.x).toBeLessThan(modelHdrBox.x);
     // The leg row's own Day P&L/P&L cells land on the same x as the header.
     expect(Math.abs(rowDayPnlBox.x - dayPnlHdrBox.x), `row.x=${rowDayPnlBox.x} header.x=${dayPnlHdrBox.x}`).toBeLessThan(1.5);
     expect(Math.abs(rowPnlBox.x - pnlHdrBox.x), `row.x=${rowPnlBox.x} header.x=${pnlHdrBox.x}`).toBeLessThan(1.5);

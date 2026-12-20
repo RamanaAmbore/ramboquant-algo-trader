@@ -22,7 +22,7 @@ async function loginAsAdmin(page) {
 
 
 test.describe('CandidateLegRow — column order and state-cell fallback', () => {
-  test('cand-headrow column order: Symbol → Acct → LTP → Chg % → Lots → Day P&L → P&L → Model → Qty → O/N Qty → Avg → P.Close → P&L % → Exp P&L', async ({ page }) => {
+  test('cand-headrow column order (trader flow): Symbol → Acct → Qty → Lots → O/N Qty → Avg → LTP → Chg % → P.Close → Model → Day P&L → P&L → P&L % → Exp P&L → Capt % → Extrinsic → Close cost → Θ yield → Dist σ → IV → Greeks', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/admin/derivatives?u=NIFTY');
     await page.locator('.cand-grid').waitFor({ state: 'visible', timeout: 15000 });
@@ -30,7 +30,7 @@ test.describe('CandidateLegRow — column order and state-cell fallback', () => 
     // Collect header span text in DOM order (skip empty spans — checkbox + state columns)
     const headSpans = await page.locator('.cand-headrow > span').allTextContents();
     // (strip the sort-direction glyph the active sort column carries, e.g. "Symbol▲")
-    const labels = headSpans.map(t => t.replace(/[▲▼↑↓]/g, '').trim()).filter(Boolean);
+    const labels = headSpans.map(t => t.replace(/[▲▼↑↓]/g, '').trim().replace(/^Θ yield.*$/, 'Θ yield')).filter(Boolean); // Θ yield carries an (i) hint
 
     // First non-empty label must be Symbol
     expect(labels[0]).toBe('Symbol');
@@ -38,7 +38,7 @@ test.describe('CandidateLegRow — column order and state-cell fallback', () => 
     // Current Legs column order (2026-12: Account pinned next to Symbol; the P&L cluster
     // sits right after Lots; Qty/O-N Qty/Avg/P.Close trail it; Exp P&L cluster after).
     // The test name keeps its original intent: the columns appear in one fixed order.
-    const expected = ['Symbol', 'Acct', 'LTP', 'Chg %', 'Lots', 'Day P&L', 'P&L', 'Model', 'Qty', 'O/N Qty', 'Avg', 'P.Close', 'P&L %', 'Exp P&L', 'Extrinsic'];
+    const expected = ['Symbol', 'Acct', 'Qty', 'Lots', 'O/N Qty', 'Avg', 'LTP', 'Chg %', 'P.Close', 'Model', 'Day P&L', 'P&L', 'P&L %', 'Exp P&L', 'Capt %', 'Extrinsic', 'Close cost', 'Θ yield', 'Dist σ', 'IV', 'Δ', 'Γ', 'Θ', '𝒱'];
     expect(labels.slice(0, expected.length)).toEqual(expected);
   });
 
