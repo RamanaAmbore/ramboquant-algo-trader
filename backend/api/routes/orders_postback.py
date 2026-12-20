@@ -532,11 +532,10 @@ async def _pb_fallback_lookup_row(
         .order_by(_AlgoOrder.id.desc()).limit(1)
     )).scalars().first()
     if _fallback is not None:
+        from backend.api.algo.trade_fills import FUZZY_BIND_MARKER
         _fallback.broker_order_id = str(order_id)
-        logger.info(
-            f"postback fallback matched row #{_fallback.id} "
-            f"to broker_order_id={order_id} via account/symbol/side"
-        )
+        _fallback.detail = f"{_fallback.detail or ''} {FUZZY_BIND_MARKER}".strip()[:500]  # trade_fills origin: 'unknown'
+        logger.info(f"postback fallback matched row #{_fallback.id} to broker_order_id={order_id} via account/symbol/side")
     return _fallback
 
 

@@ -205,6 +205,7 @@ from backend.api.background_tasks.perf_snapshot import (  # noqa: F401
     _task_purge_perf_snapshots,
 )
 
+from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_trade_fill_tasks  # noqa: E402
 
 async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
     """Supervisor wrapper for long-running background tasks.
@@ -285,13 +286,11 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         asyncio.create_task(_supervised(_task_holiday_refresh,                 name="bg-holiday-refresh"), name="bg-holiday-refresh"),
         asyncio.create_task(_supervised(_task_hedge_proxy_regression,          name="bg-hedge-proxy-regression"), name="bg-hedge-proxy-regression"),
-        # `_task_trail_stop`/`_task_oco_pair_watcher` registrations removed
-        # (Bracket/Template-GTT removal, T3.2, 2026-11) — both tasks, and
-        # their ~1,330-line helper cluster, were deleted in the same
-        # sub-sprint. See Item 1 of the T3.2 plan for the live-GTT
-        # deploy-coupling note (a real `kind=="gtt"` TP entry existed on a
-        # live order at the time of this removal; see the sub-sprint
-        # report for details).
+        # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
+        # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT
+        # deploy-coupling note). Per-fill `trade_fills` poll (prod-only, see
+        # background_tasks/trade_fill_poll.py) registers here via spawn_retained.
+        *_start_trade_fill_tasks(_supervised),
         asyncio.create_task(_supervised(_task_open_order_watchdog,              name="bg-open-order-watchdog"), name="bg-open-order-watchdog"),
         # "Order poll" (2026-10-23) — periodic, chase-independent
         # broker-truth sweep covering every live OPEN/CANCEL_FAILED
