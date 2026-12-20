@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
+from backend.api.algo.trade_fill_context import DELAYED_AFTER_S, build_contexts
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import is_account_registered, mask_account
 
@@ -40,7 +41,8 @@ FUZZY_BIND_MARKER = "[pb-fuzzy-bound]"
 ORPHAN_DETAIL_PREFIX = "orphan postback from "
 
 _UNRESOLVED_GRACE_S = 45.0
-_DELAYED_AFTER_S = 180.0      # fill older than this when first captured -> quality 'delayed'
+# fill older than this when captured -> quality 'delayed' (SSOT shared with the context snapshot)
+_DELAYED_AFTER_S = DELAYED_AFTER_S
 
 # (account_key, trade_id) -> monotonic time first seen with an unresolvable order id.
 _UNRESOLVED_FIRST_SEEN: dict[tuple[str, str], float] = {}
@@ -255,6 +257,15 @@ async def record_account_fills(session, broker: str, raw_account: str, raw_rows:
         return stats
     fresh, deferred = await to_contracts(broker, fresh)
     stats["held"] += deferred
+    return await attribute_and_store(session, broker, raw_account, masked, fresh, "poll", stats)
+
+
+async def attribute_and_store(session, broker: str, raw_account: str, masked: str, fresh: list[dict],
+                              source: str, stats: dict, *, grace: bool = True) -> dict:
+    """Resolve origin (RAW account), build the cached-only context snapshot, insert.
+    Shared by the `trades()` poll, the Groww derived-from-order path and the
+    reconcile job. `grace=False` (reconcile: the order is long settled) skips the
+    unresolved-order grace hold and labels a non-match 'broker-direct'."""
     origins = await resolve_origins(session, raw_account, [f["order_id"] for f in fresh])
     now_m = time.monotonic()
     out: list[dict] = []
@@ -262,13 +273,15 @@ async def record_account_fills(session, broker: str, raw_account: str, raw_rows:
         hit = origins.get(f["order_id"])
         key = (masked, f["trade_id"])
         if hit is None:
-            first = _UNRESOLVED_FIRST_SEEN.setdefault(key, now_m)
+            first = _UNRESOLVED_FIRST_SEEN.setdefault(key, now_m) if grace else now_m - _UNRESOLVED_GRACE_S
             if now_m - first < _UNRESOLVED_GRACE_S:
                 stats["held"] += 1
                 continue
             hit = ("broker-direct", None)
         _UNRESOLVED_FIRST_SEEN.pop(key, None)
-        out.append({**f, "account_key": masked, "origin": hit[0], "algo_order_id": hit[1],
-                    "source": "poll"})
+        out.append({**f, "account_key": masked, "origin": hit[0], "algo_order_id": hit[1], "source": source})
+    if source != "reconcile":
+        for row, ctx in zip(out, await build_contexts(session, broker, raw_account, masked, out)):
+            row["context"] = ctx
     stats["inserted"] = await insert_fills(session, out)
     return stats
