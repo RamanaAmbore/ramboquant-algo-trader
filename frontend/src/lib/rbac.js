@@ -98,6 +98,14 @@ const FALLBACK_CAPS = /** @type {Record<string, ReadonlyArray<string>>} */ ({
   use_mcp_tools:            ['designated', 'trader'],
 });
 
+/** Capabilities the local fallback matrix grants `role` — the same list a
+ *  real /whoami returns for it, as far as the matrix is kept in sync.
+ *  Used by the e2e `loginAsAdmin` fixture to mock /auth/whoami. */
+export function capsForRole(/** @type {string} */ role) {
+  const r = normaliseRole(role);
+  return Object.keys(FALLBACK_CAPS).filter((c) => FALLBACK_CAPS[c].includes(r));
+}
+
 function fallbackHasCap(/** @type {string} */ role, /** @type {string} */ cap) {
   const r = normaliseRole(role);
   const allowed = FALLBACK_CAPS[cap];
