@@ -137,7 +137,7 @@ describe('base run availability', () => {
 
 describe('auth state expiry guard', () => {
   const now = Date.parse('2026-12-20T12:00:00Z');
-  const jwt = (expSec) => `h.${Buffer.from(JSON.stringify({ exp: expSec })).toString('base64url')}.s`;
+  const jwt = (expSec) => `h.${/** @type {any} */ (globalThis).Buffer.from(JSON.stringify({ exp: expSec })).toString('base64url')}.s`;
   const h = 3600e3;
   it('fresh cached_at is ok', () => {
     expect(checkAuthState({ token: 'x', cached_at: new Date(now - 2 * h).toISOString() }, now).action).toBe('ok');
