@@ -150,7 +150,7 @@ class TestQuotaRetrySuppression:
                 es.enter_context(p)
             es.enter_context(patch.object(
                 bg, "timestamp_indian",
-                side_effect=lambda: datetime(2026, 12, 15, 5 if sleeps["n"] < 3 else 8, 0)))
+                side_effect=lambda: datetime(2026, 12, 15, 5 if sleeps["n"] < 3 else 8, 30)))
             es.enter_context(patch("asyncio.sleep", new=_sleep))
             await bg._daily_content_refresh_cycle()
         assert calls["n"] == 4 and sleeps["n"] == 3

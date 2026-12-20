@@ -299,23 +299,15 @@ async def _task_market(state: dict) -> None:
     is missing (`_spawn_daily_content_refresh` — a no-op if that cycle
     is already running, e.g. this startup races the 05:30 wake-up).
 
-    2026-09 scheduling redesign: the OLD independent daily while-loop
-    (re-warmed on its own `performance.market_refresh_time` clock,
-    default 08:30 IST) is retired — a double scheduler would generate
-    the Gemini report twice a day, with the later run overwriting the
-    morning's content for no reason. Market now refreshes ONLY from
-    `_daily_content_refresh_cycle`, spawned once from the SAME 05:30 IST
-    wake-up `_task_holiday_refresh` already uses (one shared clock, not
-    two independent ones).
+    2026-12-20 startup gate: the spawn happens only inside the 05:30-08:00
+    IST window. An out-of-window restart (00:20, 14:00, ...) hydrates the
+    cache and does NOT call Gemini and publishes NO digest (the 05:30
+    wake-up in data_refresh still spawns the cycle, so nothing is lost).
 
     IMPORTANT — this coroutine returns almost immediately (hydrate +
     spawn, no loop). It MUST be scheduled as a plain one-shot
-    `asyncio.create_task`, NOT wrapped in `_supervised` (`_supervised`
-    is `while True: await coro_fn()` with no break on a normal return —
-    wrapping a function that returns quickly would re-invoke it in a
-    tight infinite loop, hammering the DB and re-spawning the daily
-    cycle nonstop). The body is wrapped in its own try/except here
-    instead, since there's no supervisor to catch a crash.
+    `asyncio.create_task`, NOT `_supervised` (which would re-invoke a
+    quickly-returning coroutine in a tight loop). Own try/except below.
     """
     from backend.api.cache import _store
     import time as _time
@@ -328,7 +320,10 @@ async def _task_market(state: dict) -> None:
         else:
             logger.info("Background: no market report in DB yet (first-ever boot)")
 
-        _spawn_daily_content_refresh()
+        if _startup_spawn_window_open(timestamp_indian()):
+            _spawn_daily_content_refresh()
+        else:
+            logger.info("[DAILY-CONTENT] startup outside 05:30-08:00 IST window — no spawn")
     except asyncio.CancelledError:
         raise
     except Exception as e:
@@ -339,23 +334,20 @@ async def _task_market(state: dict) -> None:
 #  Shared daily content-refresh cycle (2026-09) — market + news
 # ═════════════════════════════════════════════════════════════════════════
 #
-# ONE shared wake-up trigger, spawned from _task_holiday_refresh's existing
-# 05:30 IST wake-up (no trading-day gate, same as holiday refresh itself)
-# AND from _task_market's startup path (catch-up — fires at ANY hour if
-# today's refresh hasn't happened yet). `_DAILY_CONTENT_TASK` is a
-# module-level handle so a startup race against the 05:30 wake-up (or the
-# wake-up firing twice) never spawns a second concurrent cycle — Gemini's
-# free-tier budget doesn't want two runs a day, and news's accumulate
-# (purge+insert) must never overlap itself.
-#
-# The spawned task is fire-and-forget (asyncio.create_task, NOT awaited) —
-# a hung Gemini/RSS call inside this cycle must never stall
-# _task_holiday_refresh's own retry-until-08:00 loop for the holiday
-# calendar, and vice versa. Not wrapped in `_supervised` (that wrapper
-# loops forever; this cycle is meant to finish once per day), so its own
-# body is wrapped in try/except here so a crash is logged, not silent.
+# ONE shared wake-up trigger: the 05:30 IST `_task_holiday_refresh` wake-up
+# (and its restart catch-up), plus `_task_market` startup ONLY inside the
+# 05:30-08:00 window. `_DAILY_CONTENT_TASK` guards against a second
+# concurrent cycle (Gemini quota; news accumulate must never overlap).
+# Fire-and-forget (create_task, not `_supervised`, which would loop forever);
+# the body has its own try/except so a crash is logged, not silent.
 
 _DAILY_CONTENT_TASK: "asyncio.Task | None" = None
+_CONTENT_START = (5, 30)   # IST (hour, minute): earliest a cycle may start
+_CONTENT_END_HOUR = 8      # retry loop hard-stops here
+
+
+def _startup_spawn_window_open(now) -> bool:
+    return _CONTENT_START <= (now.hour, now.minute) and now.hour < _CONTENT_END_HOUR
 
 
 def _daily_content_generation_enabled() -> bool:
@@ -805,6 +797,11 @@ async def _daily_content_refresh_cycle() -> None:
             "generation skipped; market/news/outlook are served via "
             "loopback proxy from prod instead (see dev_content_proxy.py)"
         )
+        return
+
+    _n = timestamp_indian()
+    if (_n.hour, _n.minute) < _CONTENT_START:
+        logger.info("[DAILY-CONTENT] before 05:30 IST — cycle not started")
         return
 
     while True:

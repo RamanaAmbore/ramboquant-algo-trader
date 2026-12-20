@@ -148,3 +148,9 @@ Operator ask: the public Market page must not silently serve a weeks-old report 
   digest never replaces an AI report generated the same day and is never published before the give-up point; GET /api/market
   status is never cached.
   Tests: `backend/tests/test_market_resilience_2026_12_16.py`.
+
+- **Startup gate for the daily content cycle (2026-12-20).** `_task_market` always hydrates the cache from the DB, but
+  spawns `_daily_content_refresh_cycle` only inside 05:30-08:00 IST (`_startup_spawn_window_open`,
+  `market_content.py`). The cycle itself returns immediately before 05:30. An out-of-window restart (00:20, 14:00) calls no
+  Gemini and publishes no digest; the 05:30 wake-up in `data_refresh.py` still spawns the cycle, so nothing is lost.
+  Cause: a 12-19 prod deploy at 00:20 ran 18 attempts between 00:26 and 08:07. Tests: `test_market_startup_window_gate_2026_12_20.py`.

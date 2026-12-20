@@ -590,7 +590,7 @@ class TestCycleGating:
                         row_info=AsyncMock(return_value=(False, None)), now_hour=5)
             es.enter_context(patch.object(
                 bg, "timestamp_indian",
-                side_effect=lambda: datetime(2026, 12, 16, 5 if sleeps["n"] < 2 else 8, 0)))
+                side_effect=lambda: datetime(2026, 12, 16, 5 if sleeps["n"] < 2 else 8, 30)))
             es.enter_context(patch("asyncio.sleep", new=_sleep))
             await bg._daily_content_refresh_cycle()
         assert sleeps["n"] == 2

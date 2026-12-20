@@ -95,6 +95,7 @@ from backend.api.background_tasks.market_content import (  # noqa: F401
     _digest_headlines, _market_digest_inputs, _market_backup_context,
     _publish_market_digest, run_admin_market_refresh_attempt, _task_market,
     _daily_content_generation_enabled, _spawn_daily_content_refresh,
+    _startup_spawn_window_open,
     _perform_market_refresh_once, _perform_news_refresh_once, _outlook_needs_refresh_today,
     _load_outlook_from_db, _save_outlook_to_db, _save_outlook_row,
     _todays_market_report_content, _perform_outlook_refresh_once,
