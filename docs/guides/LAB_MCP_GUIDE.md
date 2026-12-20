@@ -345,7 +345,13 @@ its own `rows` or summary dict. The count in the heading above predates them. Th
   day). This is NOT the Console tradebook.
 - `get_trade_fills(from_date, to_date, symbol, account, origin, limit)`. One row per real broker fill
   (Kite and Dhan), newest first, with `origin` (`agent:<name>`, `manual-platform`, `broker-direct`,
-  `unknown`) and `quality`. Registered from `backend/mcp/trade_fill_tools.py`; read-only, max 500 rows.
+  `unknown`) and `quality` (`live`, `delayed`, `backfilled`). Registered from
+  `backend/mcp/trade_fill_tools.py`; read-only, max 500 rows. `include_context=true` adds each row's
+  cached-only market snapshot (indices, VIX, underlying, position before/after); a context with
+  `as_of: "capture"` was read after the fill and is not the fill-time quote. Rows with
+  `source: "reconcile"` were backfilled from the Console tradebook (no context, origin may be
+  `unknown`); `reconcile` in the response gives the last run's counts (`inserted` > 0 means the live
+  poll had a gap). Rows with `derived: true` (Groww) are inferred from order-fill increases, see below.
 - `get_funds_history(...)`. The `daily_book` cash snapshot. This is NOT the Console ledger.
 - `get_realized_pnl_history(...)`. Realised P&L per account and symbol, from the Kite Console
   backfill.

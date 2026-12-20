@@ -114,5 +114,7 @@ async def _task_trade_fill_poll() -> None:
 
 def start_tasks(supervised) -> list:
     """Spawn the poll task (retained). `supervised` is background.py's `_supervised`."""
+    from backend.api.algo.trade_fill_reconcile import start_tasks as start_reconcile
     from backend.shared.helpers.tasks import spawn_retained
-    return [spawn_retained(supervised(_task_trade_fill_poll, name="bg-trade-fill-poll"), name="bg-trade-fill-poll")]
+    return [spawn_retained(supervised(_task_trade_fill_poll, name="bg-trade-fill-poll"), name="bg-trade-fill-poll"),
+            *start_reconcile(supervised)]

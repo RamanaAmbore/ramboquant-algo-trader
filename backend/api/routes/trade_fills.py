@@ -42,6 +42,12 @@ class TradeFillRow(msgspec.Struct):
     algo_order_id: Optional[int]
     source: str
     quality: str
+    # True for a row DERIVED from a cumulative-filled-quantity increase of an order
+    # (Groww; source='derived_from_order'): `price` is the order's average price, not a
+    # per-fill price, and `trade_id` is "<order_id>:<cumulative qty>", not a broker trade id.
+    derived: bool = False
+    # Cached-only market snapshot (algo/trade_fill_context.py); only with include_context=true.
+    context: Optional[dict] = None
 
 
 class TradeFillsResponse(msgspec.Struct):
@@ -50,6 +56,21 @@ class TradeFillsResponse(msgspec.Struct):
     limit: int
     from_date: str
     to_date: str
+    # Counts-only summary of the last Console-tradebook reconcile (see
+    # algo/trade_fill_reconcile.py): {from,to,console,present,inserted,skipped_accounts,ran_at}.
+    # `inserted` > 0 means the poll had a gap that reconcile filled.
+    reconcile: Optional[dict] = None
+
+
+def _last_reconcile() -> Optional[dict]:
+    import json
+    from backend.api.algo.trade_fill_reconcile import LAST_SUMMARY_KEY
+    from backend.shared.helpers.settings import get_string
+    try:
+        raw = get_string(LAST_SUMMARY_KEY, "")
+        return json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _day(s: Optional[str]) -> Optional[_date]:
@@ -77,19 +98,20 @@ def build_conditions(df: _date, dt: _date, symbol: Optional[str], account: Optio
     return conds
 
 
-def to_row(r: TradeFill) -> TradeFillRow:
+def to_row(r: TradeFill, include_context: bool = False) -> TradeFillRow:
     return TradeFillRow(
         broker=r.broker, account=r.account_key, trade_id=r.trade_id, order_id=r.order_id,
         exchange=r.exchange, symbol=r.symbol, product=r.product, side=r.side,
         quantity=int(r.quantity), price=float(r.price), filled_at=r.filled_at.isoformat(),
         session_date=r.session_date.isoformat(), origin=r.origin, algo_order_id=r.algo_order_id,
-        source=r.source, quality=r.quality,
+        source=r.source, quality=r.quality, derived=r.source == "derived_from_order",
+        context=(r.context if include_context else None),
     )
 
 
 async def query_trade_fills(
     from_date: Optional[str], to_date: Optional[str], symbol: Optional[str],
-    account: Optional[str], origin: Optional[str], limit: int,
+    account: Optional[str], origin: Optional[str], limit: int, include_context: bool = False,
 ) -> TradeFillsResponse:
     df, dt = _day(from_date), _day(to_date)
     if dt is None:
@@ -105,8 +127,8 @@ async def query_trade_fills(
             .order_by(desc(TradeFill.filled_at), desc(TradeFill.id)).limit(limit)
         )).scalars().all()
     return TradeFillsResponse(
-        rows=[to_row(r) for r in rows], count=len(rows), limit=limit,
-        from_date=df.isoformat(), to_date=dt.isoformat(),
+        rows=[to_row(r, include_context) for r in rows], count=len(rows), limit=limit,
+        from_date=df.isoformat(), to_date=dt.isoformat(), reconcile=_last_reconcile(),
     )
 
 
@@ -122,6 +144,7 @@ class TradeFillsController(Controller):
         account:   Optional[str] = None,
         origin:    Optional[str] = None,    # exact, or 'agent' for every agent:<name>
         limit:     int = DEFAULT_LIMIT,
+        include_context: bool = False,
     ) -> TradeFillsResponse:
         """Per-fill log, newest first, over a session-date window (default last 7 days)."""
-        return await query_trade_fills(from_date, to_date, symbol, account, origin, limit)
+        return await query_trade_fills(from_date, to_date, symbol, account, origin, limit, include_context)

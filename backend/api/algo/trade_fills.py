@@ -118,11 +118,12 @@ def normalise_fill(broker: str, raw: dict, captured_at: datetime) -> Optional[di
     }
 
 
-async def _candidate_orders(session, raw_account: str, ids: list[str]) -> tuple[list, dict]:
+async def _candidate_orders(session, raw_account: str, ids: list[str],
+                            since: Optional[datetime] = None) -> tuple[list, dict]:
     """(live AlgoOrder rows of this raw account touching any id, {event broker id: algo order id})."""
     from sqlalchemy import or_, select
     from backend.api.models import AlgoOrder, AlgoOrderEvent
-    since = datetime.now(timezone.utc) - timedelta(days=3)
+    since = since or datetime.now(timezone.utc) - timedelta(days=3)
     conds = [AlgoOrder.broker_order_id.in_(ids)]
     conds += [AlgoOrder.superseded_broker_order_ids_json.like(f'%"{i}"%') for i in ids]
     ev_map = {r[1]: r[0] for r in (await session.execute(
@@ -151,16 +152,18 @@ def _origin_candidate(row: Any, names: dict) -> tuple[int, str, Optional[int]]:
     return 0, ("manual-platform" if who == "manual" else f"agent:{who}"), row.id
 
 
-async def resolve_origins(session, raw_account: str, order_ids: list[str]) -> dict[str, tuple[str, Optional[int]]]:
+async def resolve_origins(session, raw_account: str, order_ids: list[str],
+                          since: Optional[datetime] = None) -> dict[str, tuple[str, Optional[int]]]:
     """order_id -> (origin, algo_order_id) for every id that matches a platform order.
-    Ids absent from the result did not match anything."""
+    Ids absent from the result did not match anything. `since` widens the default
+    3-day AlgoOrder look-back (reconcile of an older session)."""
     from sqlalchemy import select
     from backend.api.models import Agent
 
     ids = sorted({i for i in order_ids if i})
     if not ids:
         return {}
-    rows, ev_map = await _candidate_orders(session, raw_account, ids)
+    rows, ev_map = await _candidate_orders(session, raw_account, ids, since)
     agent_ids = {r.agent_id for r in rows if r.agent_id is not None}
     names: dict[int, str] = {}
     if agent_ids:
