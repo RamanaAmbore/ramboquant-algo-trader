@@ -169,8 +169,8 @@ async def _post(path: str, body: dict[str, Any]) -> Any:
 
 
 app = FastMCP("ramboq-research")
-
-
+from backend.mcp.trade_fill_tools import register as _register_trade_fill_tools  # noqa: E402
+_register_trade_fill_tools(app, _get)  # get_trade_fills (per-fill log); kept out of this capped file
 # ── Market-data tools ─────────────────────────────────────────────────
 
 @app.tool()
