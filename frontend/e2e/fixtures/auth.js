@@ -17,6 +17,27 @@ const DEFAULT_USER = process.env.PLAYWRIGHT_USER || 'rambo';
 const DEFAULT_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 
 /**
+ * Default `/api/auth/whoami` mock for the fast path. The injected JWT
+ * alone does not set the RBAC stores: `rbac.js` boots `userRole` as
+ * 'partner' on localhost and only upgrades it from /whoami, so behind a
+ * dead API proxy every cap-gated page showed "Access denied".
+ *
+ * Registered on the CONTEXT, not the page: Playwright checks page routes
+ * before context routes, so any spec that `page.route('**\/api/auth/whoami')`
+ * itself wins regardless of whether it registers before or after
+ * loginAsAdmin (and among page routes the LAST registered wins).
+ */
+async function mockWhoami(page, role) {
+  const { capsForRole } = await import('../../src/lib/rbac.js');
+  await page.context().route('**/api/auth/whoami', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ role, caps: capsForRole(role) }),
+    }));
+}
+
+/**
  * @param {import('@playwright/test').Page} page
  * @param {{ user?: string, pass?: string }} [opts]
  * @returns {Promise<{ user_id: string, token: string }>}
@@ -34,6 +55,7 @@ export async function loginAsAdmin(page, opts = {}) {
       await page.addInitScript((tok) => {
         sessionStorage.setItem('ramboq_token', tok);
       }, saved.token);
+      await mockWhoami(page, 'admin');
       // Attach JWT to APIRequestContext for spec-level page.request calls
       await page.context().setExtraHTTPHeaders({
         Authorization: `Bearer ${saved.token}`,
