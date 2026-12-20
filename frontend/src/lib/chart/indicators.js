@@ -339,17 +339,6 @@ export function emaSignals(emaFast, emaSlow) {
   return out;
 }
 
-/** Close value of a bar object or bare number; null when absent / non-finite. @param {any} x */
-function cv(x) {
-  if (x == null) return null;
-  if (typeof x === 'number') return Number.isFinite(x) ? x : null;
-  if (typeof x === 'object' && x.close != null) {
-    const v = Number(x.close);
-    return Number.isFinite(v) ? v : null;
-  }
-  return null;
-}
-
 /**
  * VWAP cross signals — close crosses VWAP from below (buy) / above (sell).
  * @param {Array<number|null|{close:number}>} closes  raw bars or [{close}]
@@ -360,6 +349,16 @@ export function vwapSignals(closes, vwapArr) {
   /** @type {Array<{i:number,type:'buy'|'sell'}>} */
   const out = [];
   const n = Math.min(closes?.length ?? 0, vwapArr?.length ?? 0);
+  /** @param {any} x */
+  const cv = (x) => {
+    if (x == null) return null;
+    if (typeof x === 'number') return Number.isFinite(x) ? x : null;
+    if (typeof x === 'object' && x.close != null) {
+      const v = Number(x.close);
+      return Number.isFinite(v) ? v : null;
+    }
+    return null;
+  };
   for (let i = 1; i < n; i++) {
     const cPrev = cv(closes[i - 1]), cCur = cv(closes[i]);
     const vPrev = _v(vwapArr, i - 1), vCur = _v(vwapArr, i);
@@ -383,6 +382,16 @@ export function bollingerSignals(closes, bb) {
   /** @type {Array<{i:number,type:'buy'|'sell'}>} */
   const out = [];
   const n = Math.min(closes?.length ?? 0, bb?.length ?? 0);
+  /** @param {any} x */
+  const cv = (x) => {
+    if (x == null) return null;
+    if (typeof x === 'number') return Number.isFinite(x) ? x : null;
+    if (typeof x === 'object' && x.close != null) {
+      const v = Number(x.close);
+      return Number.isFinite(v) ? v : null;
+    }
+    return null;
+  };
   let inLower = false, inUpper = false;
   for (let i = 0; i < n; i++) {
     const c = cv(closes[i]);

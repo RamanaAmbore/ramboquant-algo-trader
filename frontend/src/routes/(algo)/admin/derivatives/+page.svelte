@@ -10722,7 +10722,7 @@
         matches app.css comment intent (low-alpha separator). */
   :global(.opt-payoff.fs-card-on) .opt-section-h {
     background: linear-gradient(180deg,
-                  var(--algo-cyan-bg-18) 0%,
+                  rgba(34, 211, 238, 0.18) 0%,
                   rgba(34, 211, 238, 0.06) 100%);
     color: var(--algo-cyan-text);
     border-bottom-color: rgba(34, 211, 238, 0.40);

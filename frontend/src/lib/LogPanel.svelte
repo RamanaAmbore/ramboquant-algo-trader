@@ -2413,7 +2413,7 @@
   /* Modal context: cyan gradient header matching canonical-modal-header. */
   .ctx-modal {
     background: linear-gradient(180deg,
-      var(--algo-cyan-bg-18) 0%,
+      rgba(34, 211, 238, 0.18) 0%,
       rgba(34, 211, 238, 0.06) 100%);
     box-shadow: inset 0 1px 0 var(--white-06);
     border-bottom: 1px solid var(--white-06) !important;

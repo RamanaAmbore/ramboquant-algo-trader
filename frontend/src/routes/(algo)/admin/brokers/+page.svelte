@@ -1074,7 +1074,7 @@
     font-family: monospace;
     letter-spacing: 0.06em;
   }
-  .brokers-hist-pill.hist-on  { background: var(--algo-cyan-bg-18); border: 1px solid rgba(103,232,249,0.55); color: var(--c-info); }
+  .brokers-hist-pill.hist-on  { background: rgba(34,211,238,0.18); border: 1px solid rgba(103,232,249,0.55); color: var(--c-info); }
   .brokers-hist-pill.hist-off { background: var(--slate-10); border: 1px solid var(--slate-30); color: var(--algo-muted); }
 
   .brokers-form-toggle {
@@ -1182,7 +1182,7 @@
     position: absolute;
     top: calc(100% + 2px);
     left: 0;
-    z-index: var(--z-raised);
+    z-index: 20;
     background: var(--card-stop-mid);
     border: 1px solid var(--white-12);
     border-radius: 4px;
