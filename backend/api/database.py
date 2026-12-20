@@ -538,13 +538,13 @@ async def _migrate_create_tables(conn) -> None:
     """Create all branch-local tables via metadata.create_all (idempotent)."""
     from backend.api.models import (  # noqa: F401 — ensure model registered
         User, Agent, AgentEvent, AlgoOrderEvent, MarketReport, MarketOutlook,
-        NewsHeadline,
-        GrammarToken, Setting, DailyBook, Watchlist, WatchlistItem, VisitorLog,
+        NewsHeadline, GrammarToken, Setting, DailyBook, Watchlist, WatchlistItem, VisitorLog,
         CodeMetricsSnapshot, MarketLifecycleEvent, MarketHoliday,
         MarketSpecialSession, BrokerAccount, PerfSnapshot, AppMessage,
         ExchangeSchedule, TickerCalendarVerdict, BrokerPnlHistory,
         FoEntryBaseline, ModeSession,
     )
+    from backend.api.models_trade_fills import TradeFill  # noqa: F401
     from sqlalchemy import text
     _branch_local_tables = [
         t for t in Base.metadata.sorted_tables
