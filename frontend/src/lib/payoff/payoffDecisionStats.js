@@ -1,0 +1,111 @@
+/**
+ * payoffDecisionStats.js - pure helpers behind the Payoff chart's decision
+ * overlays (2026-12-20): Max P/L, BE distance and POP overlay rows, the
+ * 1σ/2σ expected-move band and the 50% / 90% profit-capture levels.
+ *
+ * Null discipline: a missing / non-finite input yields null (rows show '—'),
+ * never 0, and never a fabricated band or level.
+ */
+
+/** Capture fractions: 90% mirrors the auto-close agent's "90% of premium captured" rule. */
+export const CAPTURE_FRACTIONS = [0.5, 0.9];
+
+/** @param {unknown} n */
+const fin = (n) => (typeof n === 'number' && Number.isFinite(n) ? n : null);
+
+/**
+ * One-σ expected move in price units: spot × iv × sqrt(dte / 365).
+ * @param {number|null|undefined} spot @param {number|null|undefined} iv @param {number|null|undefined} dte
+ * @returns {number|null}
+ */
+export function expectedMove(spot, iv, dte) {
+  const s = fin(spot), v = fin(iv), d = fin(dte);
+  if (s == null || v == null || d == null || s <= 0 || v <= 0 || d <= 0) return null;
+  return s * v * Math.sqrt(d / 365);
+}
+
+/**
+ * Expected-move band edges, clamped to the visible x-domain. Null when the
+ * move is unknown or a band lies wholly outside the domain.
+ * @returns {{ one: [number, number], two: [number, number] } | null}
+ */
+export function sigmaBand({ spot, iv, dte, sMin, sMax }) {
+  const m = expectedMove(spot, iv, dte);
+  const lo = fin(sMin), hi = fin(sMax);
+  if (m == null || lo == null || hi == null || hi <= lo) return null;
+  const s = /** @type {number} */ (spot);
+  /** @param {number} k @returns {[number, number]|null} */
+  const edge = (k) => {
+    const a = Math.max(lo, s - k * m), b = Math.min(hi, s + k * m);
+    return b > a ? [a, b] : null;
+  };
+  const one = edge(1), two = edge(2);
+  return one && two ? { one, two } : null;
+}
+
+/**
+ * Nearest breakeven to spot, as a signed % of spot and in σ units.
+ * @returns {{ be: number, pct: number, sigmas: number|null } | null}
+ */
+export function beDistance({ breakevens, spot, iv, dte }) {
+  const s = fin(spot);
+  if (s == null || s <= 0 || !Array.isArray(breakevens)) return null;
+  let best = null;
+  for (const b of breakevens) {
+    const n = fin(b);
+    if (n != null && (best == null || Math.abs(n - s) < Math.abs(best - s))) best = n;
+  }
+  if (best == null) return null;
+  const m = expectedMove(s, iv, dte);
+  return { be: best, pct: ((best - s) / s) * 100, sigmas: m == null ? null : (best - s) / m };
+}
+
+/** "-2.1% · 0.8σ" (sign on %, σ unsigned: direction already shown by the %). */
+export function fmtBeDist(d) {
+  if (!d) return '—';
+  const pct = `${d.pct >= 0 ? '+' : '−'}${Math.abs(d.pct).toFixed(1)}%`;
+  return d.sigmas == null ? pct : `${pct} · ${Math.abs(d.sigmas).toFixed(1)}σ`;
+}
+
+/**
+ * Profit-capture levels (₹ on the chart's P&L axis). Base = max profit when
+ * bounded and positive, else positive EV, else none (no fabricated level).
+ * @returns {{ frac: number, value: number, base: 'max'|'ev' }[]}
+ */
+export function captureLevels({ maxProfit, ev }) {
+  const mp = fin(maxProfit), e = fin(ev);
+  const base = mp != null && mp > 0 ? { v: mp, k: /** @type {'max'} */ ('max') }
+    : e != null && e > 0 ? { v: e, k: /** @type {'ev'} */ ('ev') } : null;
+  return base ? CAPTURE_FRACTIONS.map((frac) => ({ frac, value: base.v * frac, base: base.k })) : [];
+}
+
+/** "+₹25K / −₹10K"; each side '—' when null/unbounded. @param {(n:number)=>string} fmt */
+export function fmtMaxPl(maxProfit, maxLoss, fmt) {
+  const side = (/** @type {unknown} */ n, /** @type {string} */ sign) => {
+    const v = fin(n);
+    return v == null ? '—' : `${sign}${fmt(Math.abs(v))}`;
+  };
+  return `${side(maxProfit, '+')} / ${side(maxLoss, '−')}`;
+}
+
+/** One number, e.g. "62%"; '—' for null. @param {number|null|undefined} pop (fraction 0..1) */
+export function fmtPop(pop) {
+  const p = fin(pop);
+  return p == null ? '—' : `${(p * 100).toFixed(0)}%`;
+}
+
+/**
+ * Overlay rows in display order; [] when there is nothing to say or the spot
+ * is unresolved. Each row: { key, label, value, hint }.
+ */
+export function decisionRows({ decision, breakevens, spot, iv, dte }, fmt) {
+  if (!decision || fin(spot) == null) return [];
+  return [
+    { key: 'maxpl', label: 'Max P/L', value: fmtMaxPl(decision.maxProfit, decision.maxLoss, fmt),
+      hint: 'Best / worst P&L at expiry across the whole price range. A side shows — when it is unbounded or unavailable. Same figures as the Risk & EV card.' },
+    { key: 'bedist', label: 'BE dist', value: fmtBeDist(beDistance({ breakevens, spot, iv, dte })),
+      hint: 'Distance from spot to the nearest breakeven, as a % of spot and in σ (one-σ expected move to expiry: spot × IV × √(DTE/365)). Sign shows the side: + above spot, − below.' },
+    { key: 'pop', label: 'POP', value: fmtPop(decision.pop),
+      hint: 'Probability of profit at expiry under the lognormal model at the strategy IV. Same figure as POP in the Risk & EV card.' },
+  ];
+}

@@ -49,7 +49,7 @@
    *   asOfDays?:    number|null,
    *   onAsOfDaysChange?: ((days: number|null) => void) | null,
    *   spotState?:   'ready'|'loading'|'error'|'unavailable',
-   *   spotStale?:   boolean,
+   *   spotStale?:   boolean, decision?: {maxProfit:number|null,maxLoss:number|null,pop:number|null,ev:number|null}|null,
    * }} */
   let {
     payoff = [],
@@ -213,6 +213,8 @@
     // tick-less fallback (e.g. `strategy.spot`) — see the page's own
     // `_payoffSpotStale` derived for the exact gating.
     spotStale = false,
+    // Decision overlays ({maxProfit,maxLoss,pop,ev}); null (default) = no extra rows/chips.
+    decision = /** @type {{maxProfit:number|null,maxLoss:number|null,pop:number|null,ev:number|null}|null} */ (null),
   } = $props();
 
   // Days until the anchor contract expires — used to decide whether
@@ -768,6 +770,9 @@
   import { todayIST } from '$lib/dateFormat.js';
   import LegLabel from '$lib/LegLabel.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
+  import PayoffDecisionRows from '$lib/payoff/PayoffDecisionRows.svelte';
+  import PayoffDecisionLayer from '$lib/payoff/PayoffDecisionLayer.svelte';
+  import PayoffDecisionChips from '$lib/payoff/PayoffDecisionChips.svelte';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
@@ -1629,6 +1634,7 @@
           <span class="ps-v">{(ivProxy * 100).toFixed(1)}%</span>
         </div>
       {/if}
+      {#if decision && !_spotOutOfView}<PayoffDecisionRows {decision} {breakevens} {spot} iv={ivProxy} {dte} />{/if}
     </div>
 
     <!--
@@ -1717,6 +1723,7 @@
       <!-- Profit / loss shading (under the curves so the lines pop) -->
       <path d={fillProfit} fill="var(--algo-green-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
       <path d={fillLoss}   fill="var(--algo-red-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
+      {#if decision}<PayoffDecisionLayer {decision} {spot} iv={ivProxy} {dte} {sMin} {sMax} {xOf} {yOf} left={PAD_L} right={W - PAD_R} top={PAD_T} bottom={height - PAD_B} avoidYs={_netCostY ? [_netCostY.y] : []} clipId={_clipId} />{/if}
 
       <!-- Y-axis grid lines only — left-edge tick marks and faint
            numeric labels are gone; the spot-vertical chip column is
@@ -2827,60 +2834,10 @@
       </div>
     {/if}
     <div class="payoff-legend">
-      <!-- Legend leg-label list retired per operator request — the
-           per-leg breakdown is already in the Candidates panel below
-           the chart; surfacing the same list inside the chart card
-           was duplication. The Today / Expiry / BE / Spot key items
-           below are the only legend pieces the chart needs.
-
-           Three dart-coloured markers (2026-11-26, operator: "only two
-           are shown presently" — Theoretical/Exp P&L had plain line
-           swatches, and the violet real-money dart had no legend entry
-           at all). Each `.legend-dart` replicates the on-chart dart's
-           own two-circle ring+fill look (see the `<circle r="6" .../>
-           <circle r="3" .../>` pairs a few hundred lines above) as a
-           small CSS pseudo-element pair, colour-matched via
-           `currentColor` to the SAME hex literal each dart already
-           uses: amber (today/theoretical), sky (expiry), violet
-           (today's intraday move, `dayPnl`-driven). The key is gated on
-           `dayPnl != null`, identical to its dart's own guard, so the
-           legend never advertises a marker the chart isn't drawing.
-
-           Relabelled "Market P&L" → "Day P&L" (2026-11-27 audit fix) —
-           the old name sat one letter away from the stat overlay's
-           "Mark P&L" row (a DIFFERENT, lifetime-P&L-since-entry basis,
-           see that row's own InfoHint text), which read as the same
-           figure under two names. "Day P&L" now matches the DAY P&L
-           stat row above, which shows this exact `dayPnl` value.
-
-           Relabelled "Model P&L" → "Today P&L" (2026-12-04, operator) —
-           the stat overlay's "Mark Adj" row was replaced with its own
-           "Model P&L" row (the adjusted, dashboard-matching total,
-           Mark P&L + Mark Adj) in the same change. This amber dart's
-           own value (the raw, unadjusted today-curve value — the same
-           figure as the "Mark P&L" stat row) would otherwise share the
-           label "Model P&L" with a DIFFERENT number in the stat
-           overlay — the exact collision shape the Market/Mark rename
-           above already fixed once. "Today P&L" matches the sibling
-           naming pattern ("Exp P&L" for the expiry dart, "Day P&L" for
-           the actual-move dart) and keeps one "Model P&L" label in
-           this whole card.
-
-           This violet dart's Y-position is still read off the curves'
-           own lifetime-P&L axis (`yOf(dayPnl)`, see `dayPnlY` above) —
-           ₹ levels on that axis are correct regardless of basis, but
-           the dart's position relative to the TODAY/EXPIRY curves
-           themselves is NOT "this leg's point on either curve" the way
-           the amber/sky darts are. Re-basing the dart itself to the
-           curves' own lifetime-P&L figure was considered and rejected:
-           `realizedPnl` (`candidatesActualPnl - chartTheoreticalAtSpot`,
-           +page.svelte) is specifically designed so the TODAY curve's
-           value AT SPOT already equals that real lifetime figure — a
-           re-based dart would just land back on the TODAY curve itself,
-           and the one piece of information this dart exists to show
-           (today's own move, distinct from the lifetime curves) would
-           be gone. Flagged via `title=` below instead, same convention
-           as the HOLDINGS toggle's own `title=` a few lines down. -->
+      <!-- Legend: Today / Day / Exp P&L darts (colour-matched to the on-chart
+           darts; Day gated on `dayPnl != null` like its dart), then Breakeven /
+           Spot keys. Day P&L's violet dart sits at its level on the lifetime-P&L
+           axis, not on either curve (see its `title=`). History: docs/reference/frontend-ui.md. -->
       <span class="legend-item">
         <span class="legend-dart legend-dart-today"></span>
         Today P&L
@@ -2915,6 +2872,7 @@
         <span class="legend-mark legend-spot-mark"></span>
         Spot
       </span>
+      {#if decision}<PayoffDecisionChips />{/if}
       <!-- Spot anchor chip / rolls-in-N-days chip removed from the
            legend per operator request. The anchor contract is still
            surfaced in the stat-overlay (top-left) `anchor` line for

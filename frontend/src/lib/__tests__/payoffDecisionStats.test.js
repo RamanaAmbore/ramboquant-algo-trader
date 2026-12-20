@@ -1,0 +1,107 @@
+import { describe, it, expect } from 'vitest';
+import {
+  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows,
+} from '$lib/payoff/payoffDecisionStats.js';
+
+const fmt = (n) => `₹${n}`;
+
+describe('expectedMove', () => {
+  it('is spot*iv*sqrt(dte/365)', () => {
+    expect(expectedMove(20000, 0.3, 365)).toBeCloseTo(6000, 6);
+    expect(expectedMove(20000, 0.3, 30)).toBeCloseTo(20000 * 0.3 * Math.sqrt(30 / 365), 6);
+  });
+  it.each([[null, 0.3, 30], [20000, null, 30], [20000, 0.3, null], [20000, 0, 30], [20000, 0.3, 0], [0, 0.3, 30], [NaN, 0.3, 30]])(
+    'null for unusable input %s/%s/%s', (s, v, d) => { expect(expectedMove(s, v, d)).toBeNull(); });
+});
+
+describe('sigmaBand', () => {
+  it('returns 1σ and 2σ edges around spot', () => {
+    const m = expectedMove(20000, 0.3, 30);
+    const b = sigmaBand({ spot: 20000, iv: 0.3, dte: 30, sMin: 10000, sMax: 30000 });
+    expect(b.one[0]).toBeCloseTo(20000 - m, 6);
+    expect(b.one[1]).toBeCloseTo(20000 + m, 6);
+    expect(b.two[1]).toBeCloseTo(20000 + 2 * m, 6);
+  });
+  it('clamps to the visible domain', () => {
+    const b = sigmaBand({ spot: 20000, iv: 0.3, dte: 30, sMin: 19500, sMax: 20500 });
+    expect(b.one).toEqual([19500, 20500]);
+    expect(b.two).toEqual([19500, 20500]);
+  });
+  it('null when move unknown or domain inverted / disjoint', () => {
+    expect(sigmaBand({ spot: 20000, iv: null, dte: 30, sMin: 0, sMax: 1 })).toBeNull();
+    expect(sigmaBand({ spot: 20000, iv: 0.3, dte: 30, sMin: 5, sMax: 5 })).toBeNull();
+    expect(sigmaBand({ spot: 20000, iv: 0.3, dte: 30, sMin: 100, sMax: 200 })).toBeNull();
+  });
+});
+
+describe('beDistance / fmtBeDist', () => {
+  it('picks the nearest breakeven, signed pct and σ', () => {
+    const d = beDistance({ breakevens: [19000, 20400], spot: 20000, iv: 0.3, dte: 30 });
+    expect(d.be).toBe(20400);
+    expect(d.pct).toBeCloseTo(2, 6);
+    expect(d.sigmas).toBeCloseTo(400 / expectedMove(20000, 0.3, 30), 6);
+    expect(fmtBeDist(d)).toMatch(/^\+2\.0% · 0\.2σ$/);
+  });
+  it('below spot shows a minus sign, unsigned σ', () => {
+    const d = beDistance({ breakevens: [19000], spot: 20000, iv: 0.3, dte: 30 });
+    expect(fmtBeDist(d)).toMatch(/^−5\.0% · 0\.6σ$/);
+  });
+  it('σ omitted when IV/DTE unknown; null when no BE or spot', () => {
+    expect(fmtBeDist(beDistance({ breakevens: [20400], spot: 20000, iv: null, dte: null }))).toBe('+2.0%');
+    expect(beDistance({ breakevens: [], spot: 20000, iv: 0.3, dte: 30 })).toBeNull();
+    expect(beDistance({ breakevens: undefined, spot: 20000, iv: 0.3, dte: 30 })).toBeNull();
+    expect(beDistance({ breakevens: [1], spot: null, iv: 0.3, dte: 30 })).toBeNull();
+    expect(fmtBeDist(null)).toBe('—');
+  });
+  it('ignores non-finite breakevens', () => {
+    expect(beDistance({ breakevens: [NaN, null, 20100], spot: 20000, iv: 0.3, dte: 30 }).be).toBe(20100);
+  });
+});
+
+describe('captureLevels', () => {
+  it('50% and 90% of max profit', () => {
+    expect(captureLevels({ maxProfit: 8000, ev: 100 })).toEqual([
+      { frac: 0.5, value: 4000, base: 'max' }, { frac: 0.9, value: 7200, base: 'max' }]);
+  });
+  it('falls back to positive EV when profit is unbounded (null)', () => {
+    expect(captureLevels({ maxProfit: null, ev: 1000 }).map((l) => l.base)).toEqual(['ev', 'ev']);
+  });
+  it('no levels when nothing positive is known; never a 0 level', () => {
+    expect(captureLevels({ maxProfit: null, ev: null })).toEqual([]);
+    expect(captureLevels({ maxProfit: -5, ev: -1 })).toEqual([]);
+    expect(captureLevels({ maxProfit: 0, ev: 0 })).toEqual([]);
+  });
+});
+
+describe('formatters', () => {
+  it('fmtMaxPl shows both sides; null side is — never 0', () => {
+    expect(fmtMaxPl(8000, -3000, fmt)).toBe('+₹8000 / −₹3000');
+    expect(fmtMaxPl(null, -3000, fmt)).toBe('— / −₹3000');
+    expect(fmtMaxPl(8000, undefined, fmt)).toBe('+₹8000 / —');
+    expect(fmtMaxPl(NaN, null, fmt)).toBe('— / —');
+  });
+  it('fmtPop', () => {
+    expect(fmtPop(0.62)).toBe('62%');
+    expect(fmtPop(0)).toBe('0%');
+    expect(fmtPop(null)).toBe('—');
+    expect(fmtPop(undefined)).toBe('—');
+  });
+});
+
+describe('decisionRows', () => {
+  const base = { decision: { maxProfit: 8000, maxLoss: -3000, pop: 0.62, ev: 450 }, breakevens: [20400], spot: 20000, iv: 0.3, dte: 30 };
+  it('three rows in order with hints', () => {
+    const r = decisionRows(base, fmt);
+    expect(r.map((x) => x.key)).toEqual(['maxpl', 'bedist', 'pop']);
+    expect(r.every((x) => x.hint.length > 10)).toBe(true);
+    expect(r[2].value).toBe('62%');
+  });
+  it('empty without decision or spot', () => {
+    expect(decisionRows({ ...base, decision: null }, fmt)).toEqual([]);
+    expect(decisionRows({ ...base, spot: null }, fmt)).toEqual([]);
+  });
+  it('null fields render — rather than 0', () => {
+    const r = decisionRows({ ...base, decision: { maxProfit: null, maxLoss: null, pop: null, ev: null }, breakevens: [] }, fmt);
+    expect(r.map((x) => x.value)).toEqual(['— / —', '—', '—']);
+  });
+});

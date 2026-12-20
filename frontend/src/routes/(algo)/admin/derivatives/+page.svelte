@@ -5826,7 +5826,7 @@
     spanSigmas:         strategy?.span_sigmas,
     spanPct:            strategy?.span_pct,
     dte:                strategy?.days_to_expiry,
-    ivProxy:            strategy?.iv_proxy,
+    ivProxy:            strategy?.iv_proxy, decision:           { maxProfit: _mergedRisk?.max_profit ?? null, maxLoss: _mergedRisk?.max_loss ?? null, pop: _mergedPop ?? strategy?.risk?.pop ?? null, ev: _mergedEv ?? strategy?.risk?.ev ?? null },
     legCount:           (strategy?.legs?.length ?? 0) + _equityLegs.length,
     multiExpiry:        strategy?.multi_expiry ?? false,
     // Suspended while the what-if DTE slider is non-default. `chartPnlOffset`
@@ -6407,7 +6407,7 @@
         asOfDays={_asOfDays}
         onAsOfDaysChange={_onPayoffAsOfDaysChange}
         spotState={_payoffSpotState}
-        spotStale={_payoffSpotStale}
+        spotStale={_payoffSpotStale} decision={payoffDisplay?.decision ?? null}
         height={320} />
     </div>
   </div>
