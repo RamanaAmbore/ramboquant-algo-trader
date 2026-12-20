@@ -414,8 +414,8 @@ def _session_covers_instant(now: datetime, session_date: date, row: "ExchangeSch
     return snap_dt is not None and close_dt <= now <= snap_dt
 
 
-def is_trading_day_today() -> bool:
-    """True if any segment is scheduled to trade today.
+def is_trading_day_today(for_date: "date | None" = None) -> bool:
+    """True if any segment trades today (or on *for_date*, a SESSION date).
 
     Holiday override rows (open_time=None) → False.
     Default rows with weekdays=[0,1,2,3,4] → False on weekends (after the
@@ -428,7 +428,7 @@ def is_trading_day_today() -> bool:
     if not _CACHE:
         return True  # fail-open
     for gate in {r.gate for r in _CACHE}:
-        for row in _effective_gate_rows(gate):
+        for row in _effective_gate_rows_for_date(gate, for_date or _now_ist().date()):
             if row.open_time is not None:
                 return True
     return False

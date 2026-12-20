@@ -671,7 +671,7 @@ async def _session_guard() -> None:
     """
     from backend.api.helpers.exchange_clock import (
         _is_market_day_today,
-        _effective_gate_rows,
+        _effective_gate_rows_for_date,
     )
     from backend.shared.helpers.date_time_utils import timestamp_indian
 
@@ -692,8 +692,10 @@ async def _session_guard() -> None:
 
     logger.info("SessionGuard: startup recovery — %s IST", now_t.strftime("%H:%M"))
 
-    non_mcx_rows = _effective_gate_rows("NON-MCX")
-    mcx_rows = _effective_gate_rows("MCX")
+    # Rows governing the SESSION date, not the calendar date (Mon 00:30 =
+    # Sunday's session -> no rows; Sat 00:30 = Friday's -> Friday's rows).
+    non_mcx_rows = _effective_gate_rows_for_date("NON-MCX", sess_today)
+    mcx_rows = _effective_gate_rows_for_date("MCX", sess_today)
 
     # ── a. CloseReset ──────────────────────────────────────────────────────────
     try:
@@ -891,56 +893,36 @@ async def _ds_startup_snapshot(now_ist: datetime) -> None:
     Caller MUST NOT return after this — fall through to the while loop so
     _supervised's tight-loop invariant is satisfied (park, don't return).
     """
-    today_d = now_ist.date()
+    from backend.api.algo.expiry_freeze import session_date_of
+    # The trading decision is made on the SESSION date (08:00-to-08:00 IST,
+    # `session_date_of`), never the calendar date: a Mon 00:30 restart
+    # belongs to Sunday's session (not trading -> a live fetch would write
+    # a batch outranking Friday's EOD under MAX(captured_at)), and a Sat
+    # 00:30 restart belongs to Friday's (trading -> missed MCX EOD is
+    # recovered). Muhurat/override rows are honoured by the calendar check.
+    sess_date = session_date_of(now_ist)
     nse_open = exchange_clock.is_exchange_open("NSE")
     mcx_open = exchange_clock.is_exchange_open("MCX")
-    if today_d.weekday() >= 5:
-        # Weekend (Saturday=5, Sunday=6): the prior trading day's EOD snapshot
-        # already lives in daily_book. Writing today's date rows with stale prices
-        # (LTP ≈ prior close, day_pnl ≈ 0) displaces the EOD rows in latest_batch
-        # (positions route uses MAX(captured_at)), making Day P&L = 0 all weekend.
-        # Muhurrat Saturdays have a date-specific override row in exchange_schedule
-        # (open_time != None), so is_trading_day_today() correctly returns True
-        # for those; fire the snapshot for Muhurrat, skip otherwise.
-        if not is_trading_day_today():
-            logger.info(
-                "Background: skipping startup snapshot — weekend "
-                "(existing EOD data serves closed-hours Pulse correctly)"
-            )
-            return  # fall-through handled by caller (no return in _task_daily_snapshot)
-    elif not is_trading_day_today():
-        # Non-weekend non-trading day (public holiday, exchange-closed day):
-        # same reasoning — existing EOD snapshot serves correctly.
+    if not is_trading_day_today(sess_date):
         logger.info(
-            "Background: skipping startup snapshot — non-trading day "
-            "(existing EOD data serves closed-hours Pulse correctly)"
+            "Background: skipping startup snapshot — session %s is a "
+            "weekend/holiday (existing EOD data serves closed-hours Pulse)",
+            sess_date,
         )
         return  # fall-through handled by caller
-    elif nse_open or mcx_open:
+    if nse_open or mcx_open:
         logger.info(
             "Background: skipping startup daily snapshot — markets open "
             "(NSE=%s, MCX=%s). Settlement passes still fire.", nse_open, mcx_open
         )
         return
-    # Skip if both EOD snapshots were already written today.
-    # _preload_snapshot_sentinels() runs before _session_guard() in on_startup
-    # and seeds _snapshot_fired_today from daily_book, so this check is
-    # DB-backed even after a process restart. Overwriting correct EOD data
-    # with a midnight broker fetch would displace it in MAX(captured_at) —
-    # Kite's BHAV close_price=0 before 08:00 makes day_pnl = ltp - 0 = ltp (wrong).
-    #
-    # Session-boundary-aware comparison (2026-10-20 fix) — this sentinel is
-    # seeded by `_preload_snapshot_sentinels()` using the SAME `session_date_of()`
-    # convention (D1a); comparing against bare `today_d` here would never
-    # match for a restart between 00:00-08:00 IST recovering the PRIOR
-    # session's already-settled EOD row, causing this startup snapshot to
-    # re-fire onto it (with `settled=False`, clobbering the settled flag).
-    from backend.api.algo.expiry_freeze import session_date_of
-    sess_date = session_date_of(now_ist)
+    # Skip if both EOD snapshots are already written for this SESSION
+    # (sentinels seeded from daily_book by _preload_snapshot_sentinels()
+    # with the same session_date_of() convention, so this is restart-safe).
     if _snapshot_fired_today.get("NON-MCX") == sess_date and _snapshot_fired_today.get("MCX") == sess_date:
         logger.info(
-            "Background: skipping startup snapshot — EOD snapshots already written today "
-            "(existing EOD data serves closed-hours positions correctly)"
+            "Background: skipping startup snapshot — EOD snapshots already written "
+            "for this session (existing EOD data serves closed-hours positions correctly)"
         )
         return
     # market_open=False: holiday or off-hours restart — force EOD mode so

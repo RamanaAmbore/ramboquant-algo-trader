@@ -95,10 +95,10 @@ def test_background_py_contains_weekend_guard():
     import pathlib
     src = BG_SOURCE
     text = src.read_text()
-    assert "today_d.weekday() >= 5" in text, (
-        "Weekend guard missing from background.py _ds_startup_snapshot. "
-        "The guard `if today_d.weekday() >= 5` must be present."
+    assert "if not is_trading_day_today(sess_date)" in text, (
+        "Weekend/holiday guard missing from _ds_startup_snapshot. The guard "
+        "must be calendar-driven on the SESSION date (2026-12-20 restart fix)."
     )
-    assert "skipping startup snapshot — weekend" in text, (
+    assert "weekend/holiday (existing EOD data" in text, (
         "Weekend skip log message not found — guard may have been removed or renamed."
     )
