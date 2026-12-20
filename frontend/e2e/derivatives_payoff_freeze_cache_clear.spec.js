@@ -183,8 +183,8 @@ test.describe('Payoff chart — strategy-wipe-while-cached (P1, 2026-11-29)', ()
     //    cached into `_payoffSnapshotByRoot['NATURALGAS']` ───────────────
     const overlay = page.locator('.payoff-stats');
     await expect(overlay).toBeVisible({ timeout: 20_000 });
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).toHaveText('1', { timeout: 15_000 });
+    const legsChip = overlay;
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1', { timeout: 15_000 });
 
     // ── Step 2: cross the freeze boundary, SAME session (no reload) ────
     // Same mocked position/instrument (symbol, qty, expiry) — only "now"

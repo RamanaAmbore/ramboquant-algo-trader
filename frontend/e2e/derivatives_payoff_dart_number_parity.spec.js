@@ -279,8 +279,8 @@ async function readExpPnl(page) {
   // transient "₹0.00" before the mocked strategy-analytics response
   // lands, so wait for the LEGS chip to confirm the real strategy (not
   // the stub) is active before reading the value.
-  const legsChip = page.locator('.payoff-stats').locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-  await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
+  const legsChip = page.locator('.payoff-stats');
+  await expect(legsChip).not.toHaveAttribute('data-leg-count', '0', { timeout: 15_000 });
   // 2026-12-20: the Exp P&L figure is read through the Exp pill's popup.
   const text = (await expFigures(page)).exp || '';
   const cleaned = text.replace(/[₹,\s]/g, '');
@@ -533,8 +533,8 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
     // confirm the new marker tracks that already-proven number.
     const overlay = page.locator('.payoff-stats');
     await expect(overlay).toBeVisible({ timeout: 20_000 });
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
+    const legsChip = overlay;
+    await expect(legsChip).not.toHaveAttribute('data-leg-count', '0', { timeout: 15_000 });
     const dayText = (await dayFigures(page)).market || '';
     const dayValue = parseFloat(dayText.replace(/[₹,\s+]/g, ''));
     expect(Number.isFinite(dayValue), `DAY P&L text "${dayText}" did not parse to a number`).toBe(true);

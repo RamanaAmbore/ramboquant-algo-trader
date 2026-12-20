@@ -129,8 +129,8 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, openPnl
   await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
   const overlay = page.locator('.payoff-stats');
   await expect(overlay).toBeVisible({ timeout: 20_000 });
-  const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-  await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
+  const legsChip = overlay;
+  await expect(legsChip).not.toHaveAttribute('data-leg-count', '0', { timeout: 15_000 });
   return overlay;
 }
 

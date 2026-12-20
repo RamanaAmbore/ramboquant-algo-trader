@@ -131,8 +131,8 @@ test.describe('Payoff chart — off-chart spot suppresses text readouts too (P2-
 
     const overlay = page.locator('.payoff-stats');
     await expect(overlay).toBeVisible({ timeout: 20_000 });
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).toHaveText('1', { timeout: 15_000 });
+    const legsChip = overlay;
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1', { timeout: 15_000 });
 
     // Chart itself is real (curve rendered) — this isn't the cold-start
     // placeholder, it's specifically the off-chart-spot case.
@@ -225,8 +225,8 @@ test.describe('Payoff chart — off-chart spot suppresses text readouts too (P2-
 
     const overlay = page.locator('.payoff-stats');
     await expect(overlay).toBeVisible({ timeout: 20_000 });
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).toHaveText('1', { timeout: 15_000 });
+    const legsChip = overlay;
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1', { timeout: 15_000 });
 
     // 2026-12-20: with the spot in view the figures are in the Exp pill
     // (its click target exists) and the duplicated stat rows are hidden.

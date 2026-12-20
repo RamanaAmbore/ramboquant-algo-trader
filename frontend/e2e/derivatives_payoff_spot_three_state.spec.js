@@ -158,8 +158,8 @@ test.describe('Payoff chart — spot three-state display (Fix 1, 2026-12-14)', (
     await expect(overlay).toBeVisible({ timeout: 20_000 });
     // The curve itself is real — legCount row confirms the strategy data
     // landed, not the "Pick legs"/"No payoff data" empty states.
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).toHaveText('1', { timeout: 30_000 });
+    const legsChip = overlay;
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1', { timeout: 30_000 });
 
     await expectNoSpotStateMarkers(overlay);
     // The LTP row itself must also be absent — spot never resolved, and
@@ -192,8 +192,8 @@ test.describe('Payoff chart — spot three-state display (Fix 1, 2026-12-14)', (
     await page.goto(`/admin/derivatives?u=${UNDERLYING}`, { waitUntil: 'domcontentloaded' });
 
     const overlay = page.locator('.payoff-stats');
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).toHaveText('1', { timeout: 30_000 });
+    const legsChip = overlay;
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1', { timeout: 30_000 });
     await expectNoSpotStateMarkers(overlay); // scenario 1's baseline, confirmed first
 
     // Trigger the refetch the same way the operator would — the page's own
@@ -215,7 +215,7 @@ test.describe('Payoff chart — spot three-state display (Fix 1, 2026-12-14)', (
     await expect(overlay.locator('[data-testid="payoff-spot-row-loading"]')).toHaveCount(0);
     // The curve must still be showing — a failed refetch never blanks the
     // last-good data, only the spot pill's own state changes.
-    await expect(legsChip).toHaveText('1');
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1');
   });
 
   test('loading: switching away and back (with the refetch held open) shows the loading state, distinct from error and unavailable', async ({ page }) => {
@@ -246,8 +246,8 @@ test.describe('Payoff chart — spot three-state display (Fix 1, 2026-12-14)', (
     await page.goto(`/admin/derivatives?u=${UNDERLYING}`, { waitUntil: 'domcontentloaded' });
 
     const overlay = page.locator('.payoff-stats');
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).toHaveText('1', { timeout: 30_000 });
+    const legsChip = overlay;
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1', { timeout: 30_000 });
     await expectNoSpotStateMarkers(overlay); // caches this root's snapshot
     holdFromNow = true;
 
@@ -283,7 +283,7 @@ test.describe('Payoff chart — spot three-state display (Fix 1, 2026-12-14)', (
     await expect(overlay.locator('[data-testid="payoff-spot-row-error"]')).toHaveCount(0);
     // The cached curve from the FIRST successful load is still showing —
     // loading the spot never blanks a last-good curve.
-    await expect(legsChip).toHaveText('1');
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1');
 
     // Release the held fetch so the test doesn't leak a pending route
     // handler into the next test.

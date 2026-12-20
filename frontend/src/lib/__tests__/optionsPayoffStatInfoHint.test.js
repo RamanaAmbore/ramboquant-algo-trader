@@ -57,7 +57,7 @@ describe('OptionsPayoff.svelte — stat overlay rows wire InfoHint instead of ti
     // this card (see OptionsPayoff.svelte's legend comment block).
     // 2026-12-20: Day / Day Mdl / Mark / Model / Exp rows duplicate the bottom
     // pills, so they render only while the spot is out of view; each keeps its InfoHint.
-    const labels = ['LTP', 'Chg %', 'Close', 'Day P&amp;L', 'Day Mdl P&amp;L', 'Mark P&amp;L', 'Model P&amp;L', 'Exp P&amp;L', 'DTE'];
+    const labels = ['LTP', 'Chg %', 'Day P&amp;L', 'Day Mdl P&amp;L', 'Mark P&amp;L', 'Model P&amp;L', 'Exp P&amp;L', 'DTE'];
     for (const label of labels) {
       // In hideButton mode, the .ps-k span has additional attributes (bind:this, role, tabindex, aria-expanded, onclick, onkeydown)
       // spread across multiple lines. Look for class="ps-k" followed by the closing > and label text, then InfoHint hideButton.

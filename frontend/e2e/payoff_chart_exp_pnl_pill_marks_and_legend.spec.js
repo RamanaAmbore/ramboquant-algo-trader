@@ -212,8 +212,8 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, openPnl
   const overlay = page.locator('.payoff-stats');
   await expect(overlay).toBeVisible({ timeout: 20_000 });
   // Confirm the mocked strategy (not the client-side stub curve) is active.
-  const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-  await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
+  const legsChip = overlay;
+  await expect(legsChip).not.toHaveAttribute('data-leg-count', '0', { timeout: 15_000 });
   return overlay;
 }
 

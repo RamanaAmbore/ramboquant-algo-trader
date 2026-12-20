@@ -477,7 +477,7 @@
   // Payoff-stats overlay tooltip triggers — field-as-trigger (the
   // overlay is too tight for a separate chip), hideButton + anchor +
   // bind:open, same mechanism as ChartWorkspace's Greeks strip.
-  let _psHintOpen = $state({ ltp: false, chg: false, close: false, dayPnl: false, dayModelPnl: false, pnl: false, adj: false, expPnl: false, dayPill: false, expPill: false, dte: false, iv: false });
+  let _psHintOpen = $state({ ltp: false, chg: false, dayPnl: false, dayModelPnl: false, pnl: false, adj: false, expPnl: false, dayPill: false, expPill: false, dte: false, iv: false });
   /** @type {Record<string, HTMLElement>} */
   let _psHintAnchor = $state({});
   function _psHintKeydown(/** @type {KeyboardEvent} */ e, /** @type {() => void} */ fn) {
@@ -1374,7 +1374,7 @@
       {@render popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value), _EXP_MODEL_TEXT, 'pp-model')}
       {@render popRow('Exp P&L', fmtPillPart(curveAtSpot?.expiry_value), _EXP_EXP_TEXT, 'pp-exp')}
     {/snippet}
-    <div class="payoff-stats">
+    <div class="payoff-stats" data-leg-count={legCount ?? 0} title={legCount != null ? `${legCount} leg${legCount === 1 ? "" : "s"} in the basket` : undefined}>
       {#if spot != null}
         <div class="ps-row">
           <span class="ps-k" bind:this={_psHintAnchor.ltp} role="button" tabindex="0"
@@ -1416,7 +1416,7 @@
                   onclick={() => { _psHintOpen.chg = !_psHintOpen.chg; }}
                   onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.chg = !_psHintOpen.chg)}>Chg %
               <InfoHint popup hideButton id="ps-hint-chg" anchor={_psHintAnchor.chg} bind:open={_psHintOpen.chg}
-                panel title="Chg %" text="Spot % change from previous session close" />
+                panel title="Chg %" text={`Spot % change from previous session close${prevClose != null && Number.isFinite(prevClose) && prevClose > 0 ? " (" + fmtSpot(prevClose) + ")" : ""}`} />
             </span>
             <span class={'ps-v ' + ltpDayClass(spotPct) + ' ' + _spotFlash.classOf('chg')}>
               {spotPct >= 0 ? '+' : ''}{spotPct.toFixed(2)}%
@@ -1457,22 +1457,6 @@
                 title="Spot price fetch failed — retrying automatically">
             Unavailable
           </span>
-        </div>
-      {/if}
-      {#if prevClose != null && Number.isFinite(prevClose) && prevClose > 0}
-        <!-- Yesterday's close — anchors the SPOT colour direction and
-             gives the operator a quick read on the day's spot drift
-             without comparing the SPOT row to a number stored in their
-             head. Bloomberg / TWS / Kite all show this. -->
-        <div class="ps-row">
-          <span class="ps-k" bind:this={_psHintAnchor.close} role="button" tabindex="0"
-                aria-expanded={_psHintOpen.close}
-                onclick={() => { _psHintOpen.close = !_psHintOpen.close; }}
-                onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.close = !_psHintOpen.close)}>Close
-            <InfoHint popup hideButton id="ps-hint-close" anchor={_psHintAnchor.close} bind:open={_psHintOpen.close}
-              panel title="Close" text="Previous-session close for the underlying — anchor for today's spot drift" />
-          </span>
-          <span class="ps-v ps-flat">{fmtSpot(prevClose)}</span>
         </div>
       {/if}
       <!-- 2026-12-20 (operator): these five rows duplicate the two bottom
@@ -1643,12 +1627,6 @@
               panel title="IV" text="Implied volatility (annualised %) — qty-weighted IV across the option legs" />
           </span>
           <span class="ps-v">{(ivProxy * 100).toFixed(1)}%</span>
-        </div>
-      {/if}
-      {#if legCount != null}
-        <div class="ps-row" title="Number of legs in the strategy basket">
-          <span class="ps-k">Legs</span>
-          <span class="ps-v">{legCount}</span>
         </div>
       {/if}
     </div>

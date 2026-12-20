@@ -178,8 +178,8 @@ async function mockCommonEndpoints(page) {
 async function readStatRow(page, label) {
   const overlay = page.locator('.payoff-stats');
   await expect(overlay).toBeVisible({ timeout: 20_000 });
-  const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-  await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
+  const legsChip = overlay;
+  await expect(legsChip).not.toHaveAttribute('data-leg-count', '0', { timeout: 15_000 });
   // 2026-12-20: figures are read through the pill popups (figureText).
   const text = await figureText(page, label);
   const value = parseFloat(text.replace(/[₹,\s+]/g, ''));

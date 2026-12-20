@@ -165,8 +165,8 @@ test.describe('Payoff chart — spot stale-tick indicator (Fix 3, 2026-12-14)', 
     await page.goto(`/admin/derivatives?u=${UNDERLYING}`, { waitUntil: 'domcontentloaded' });
 
     const overlay = page.locator('.payoff-stats');
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).toHaveText('1', { timeout: 30_000 });
+    const legsChip = overlay;
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1', { timeout: 30_000 });
 
     // Before any tick: `spot` is null (no anchor tick, spot:0 has no
     // fallback) — the LTP row itself is absent, so there's nothing to
@@ -227,8 +227,8 @@ test.describe('Payoff chart — spot stale-tick indicator (Fix 3, 2026-12-14)', 
     await page.goto(`/admin/derivatives?u=${UNDERLYING}`, { waitUntil: 'domcontentloaded' });
 
     const overlay = page.locator('.payoff-stats');
-    const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-    await expect(legsChip).toHaveText('1', { timeout: 30_000 });
+    const legsChip = overlay;
+    await expect(legsChip).toHaveAttribute('data-leg-count', '1', { timeout: 30_000 });
 
     await writeTick(page, ANCHOR, 410);
     await page.clock.runFor(300);

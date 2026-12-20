@@ -131,8 +131,8 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, modelDa
   await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
   const overlay = page.locator('.payoff-stats');
   await expect(overlay).toBeVisible({ timeout: 20_000 });
-  const legsChip = overlay.locator('.ps-row', { has: page.locator('.ps-k', { hasText: 'LEGS' }) }).locator('.ps-v');
-  await expect(legsChip).not.toHaveText('0', { timeout: 15_000 });
+  const legsChip = overlay;
+  await expect(legsChip).not.toHaveAttribute('data-leg-count', '0', { timeout: 15_000 });
   return overlay;
 }
 
@@ -223,9 +223,11 @@ test.describe('Payoff pills — click popups + overlay de-duplication (2026-12-2
     for (const label of ['Day P&L', 'Day Mdl P&L', 'Mark P&L', 'Model P&L', 'Exp P&L']) {
       await expect(overlay.locator('.ps-k', { hasText: label }), `${label} row must be gone`).toHaveCount(0);
     }
-    for (const label of ['LTP', 'LEGS']) {
-      await expect(overlay.locator('.ps-k', { hasText: label }).first()).toBeVisible();
-    }
+    await expect(overlay.locator('.ps-k', { hasText: 'LTP' }).first()).toBeVisible();
+    // Legs / Close rows were removed (2026-12-20): count rides on data-leg-count, close in the Chg % hint.
+    await expect(overlay.locator('.ps-k', { hasText: 'Legs' })).toHaveCount(0);
+    await expect(overlay.locator('.ps-k', { hasText: 'Close' })).toHaveCount(0);
+    await expect(overlay).toHaveAttribute('data-leg-count', /^[1-9]/);
   });
 
   test('panning the spot out of view hides the pills and brings back the labelled stat rows with the same figures', async ({ page }) => {
