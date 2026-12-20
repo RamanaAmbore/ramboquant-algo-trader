@@ -41,3 +41,12 @@ file DIRECTLY (not via the root layout), specs that read/import it, new/changed 
 `shared-chrome: reaches root layout, nightly covers rest`; the nightly full run covers the remainder. Strict-domain paths
 (order|pnl|nav|position|chase|margin) keep the full transitive selection. Global files stay global-all.
 `E2E_SELECT=graph-full` restores the full transitive selection.
+
+## Strict specs and base verdicts; `--reclassify`
+Strict specs (order|pnl|nav|position|chase|margin) are now also measured at the base commit. Policy is unchanged:
+a strict red blocks. The record lists those that ALSO fail at base in `strict_failing_at_base`;
+`E2E_STRICT_BASE_AWARE=1` (operator opt-in) lets such specs count as preexisting instead.
+`node e2e/run-affected.mjs --reclassify` redoes only the classification from `.claude/last_e2e_run.json`
+(failed set = new_failures + preexisting_failures). It refuses unless the record's frontend_tree equals
+`git rev-parse HEAD:frontend`, ignores cached base verdicts for those specs, re-measures them at the record's base
+and writes a fresh record (exit 5 on refusal).

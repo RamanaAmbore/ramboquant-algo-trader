@@ -78,20 +78,30 @@ export function resolveRetries(outcomes) {
  * Returns { new_failures, preexisting_failures, unresolved } — `unresolved` need a base run and are
  * counted as new until resolved.
  */
-export function classifyFailures({ failed, strict = new Set(), baseResults = {}, newSpecs = new Set() }) {
+export function classifyFailures({ failed, strict = new Set(), baseResults = {}, newSpecs = new Set(), strictBaseAware = false }) {
   const new_failures = [];
   const preexisting_failures = [];
   const unresolved = [];
   const base_unavailable = [];
+  const strict_failing_at_base = [];
   for (const spec of failed) {
-    if (strict.has(spec) || newSpecs.has(spec)) { new_failures.push(spec); continue; }
+    if (newSpecs.has(spec)) { new_failures.push(spec); continue; }
+    if (strict.has(spec)) {
+      // Strict specs block on any red (policy). Their base verdict is still measured and reported so a
+      // red that also fails at base is visible; only strictBaseAware (operator opt-in) lets that unblock.
+      if (baseResults[spec] === 'fail') {
+        strict_failing_at_base.push(spec);
+        if (strictBaseAware) { preexisting_failures.push(spec); continue; }
+      }
+      new_failures.push(spec); continue;
+    }
     const b = baseResults[spec];
     if (b === 'fail') preexisting_failures.push(spec);
     else if (b === 'pass') new_failures.push(spec);
     else if (b === 'unavailable') { base_unavailable.push(spec); new_failures.push(spec); }
     else { unresolved.push(spec); new_failures.push(spec); }
   }
-  return { new_failures, preexisting_failures, unresolved, base_unavailable };
+  return { new_failures, preexisting_failures, unresolved, base_unavailable, strict_failing_at_base };
 }
 
 /**
@@ -148,7 +158,7 @@ export function mergeBaseCache(cache, base, fresh) {
 }
 
 /** Build the .claude/last_e2e_run.json payload; status is 'pass' iff new_failures is empty. */
-export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke, specs, counts, newFailures, preexisting, flakyRecovered, strict, ts, mode, baseUnavailable = [] }) {
+export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke, specs, counts, newFailures, preexisting, flakyRecovered, strict, ts, mode, baseUnavailable = [], strictFailingAtBase = [] }) {
   return {
     frontend_tree: treeHash, head, base,
     changed_src: changedSrc, affected, smoke, specs,
@@ -157,6 +167,7 @@ export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke,
     preexisting_failures: preexisting,
     flaky_recovered: flakyRecovered,
     base_unavailable: baseUnavailable,
+    strict_failing_at_base: strictFailingAtBase,
     strict_specs: [...strict],
     counts,
     mode: mode || 'base-comparison',
@@ -226,4 +237,25 @@ export function renderLogEntry(summary, queue, finalQueueSize = queue.length) {
   }
   lines.push('');
   return lines.join('\n');
+}
+
+/**
+ * --reclassify guards. The saved record supplies the first-pass+retry outcome (failed set = new ∪ preexisting);
+ * it is only valid for the SAME frontend tree. Cached base results for those specs must be ignored by the caller.
+ */
+export function planReclassify({ record, currentTree }) {
+  if (!record || !record.frontend_tree) return { ok: false, reason: 'no .claude/last_e2e_run.json record to reclassify' };
+  if (record.frontend_tree !== currentTree) {
+    return { ok: false, reason: `record is for frontend tree ${String(record.frontend_tree).slice(0, 10)}, current is ${String(currentTree).slice(0, 10)}; re-run the full gate instead` };
+  }
+  if (!record.base) return { ok: false, reason: 'record has no base commit' };
+  const failed = [...new Set([...(record.new_failures || []), ...(record.preexisting_failures || [])])].sort();
+  return { ok: true, failed, base: record.base, flakyRecovered: record.flaky_recovered || [], strict: new Set(record.strict_specs || []) };
+}
+
+/** Drop cached base verdicts for the specs being re-measured (never mutates the input). */
+export function bypassBaseCache(cache, base, specs) {
+  const next = { ...(cache[base] || {}) };
+  for (const s of specs) delete next[s];
+  return { ...cache, [base]: next };
 }

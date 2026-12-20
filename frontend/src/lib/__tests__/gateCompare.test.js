@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   isStrictPath, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures,
-  mergeBaseCache, buildRecord, classifyBaseRun, checkAuthState, jwtExpMs, pruneQueue, updateQueue, summarizeNightly, renderLogEntry, firstErrorLine,
+  mergeBaseCache, buildRecord, classifyBaseRun, checkAuthState, jwtExpMs, planReclassify, bypassBaseCache, pruneQueue, updateQueue, summarizeNightly, renderLogEntry, firstErrorLine,
 } from '../../../e2e/gate-compare.mjs';
 
 const t = (file, project, status, msg) => ({
@@ -154,5 +154,60 @@ describe('auth state expiry guard', () => {
     expect(checkAuthState({ token: 'opaque', cached_at: old }, now).action).toBe('fail');
     expect(checkAuthState({ cached_at: old }, now).action).toBe('fail');
     expect(checkAuthState({ token: 'x' }, now).action).toBe('fail'); // no cached_at, opaque
+  });
+});
+
+describe('strict specs and base verdicts', () => {
+  const A = 'e2e/a.spec.js'; const B = 'e2e/b.spec.js';
+  it('strict spec failing at base is still blocking by default but reported as strict_failing_at_base', () => {
+    const c = classifyFailures({ failed: [A, B], strict: new Set([A]), baseResults: { [A]: 'fail', [B]: 'fail' } });
+    expect(c.new_failures).toEqual([A]);
+    expect(c.strict_failing_at_base).toEqual([A]);
+    expect(c.preexisting_failures).toEqual([B]);
+  });
+  it('strictBaseAware opt-in lets a strict spec that also fails at base be preexisting', () => {
+    const c = classifyFailures({ failed: [A], strict: new Set([A]), baseResults: { [A]: 'fail' }, strictBaseAware: true });
+    expect(c.new_failures).toEqual([]);
+    expect(c.preexisting_failures).toEqual([A]);
+  });
+  it('strict spec that passes at base, or has no base verdict, stays NEW', () => {
+    expect(classifyFailures({ failed: [A], strict: new Set([A]), baseResults: { [A]: 'pass' }, strictBaseAware: true }).new_failures).toEqual([A]);
+    expect(classifyFailures({ failed: [A], strict: new Set([A]), baseResults: {}, strictBaseAware: true }).new_failures).toEqual([A]);
+  });
+  it('a spec added by the change is never base-excused', () => {
+    expect(classifyFailures({ failed: [A], newSpecs: new Set([A]), baseResults: { [A]: 'fail' }, strictBaseAware: true }).new_failures).toEqual([A]);
+  });
+  it('a spec failing in ANY project at base is a base failure (parse + classify)', () => {
+    const rep = { suites: [
+      { file: 'a.spec.js', specs: [{ file: 'a.spec.js', title: 't', tests: [{ projectName: 'chromium-desktop', status: 'expected', results: [{}] }, { projectName: 'mobile-portrait', status: 'unexpected', results: [{ error: { message: 'x' } }] }] }] },
+    ] };
+    const parsed = parsePlaywrightJson(rep);
+    expect(parsed.failedSpecs).toEqual([A]);
+    expect(classifyBaseRun({ requested: [A], parsed, failedFinal: parsed.failedSpecs }).results).toEqual({ [A]: 'fail' });
+  });
+});
+
+describe('--reclassify guards', () => {
+  const rec = { frontend_tree: 'tree1', base: 'b1', new_failures: ['e2e/n.spec.js'], preexisting_failures: ['e2e/p.spec.js', 'e2e/n.spec.js'], flaky_recovered: ['e2e/f.spec.js'], strict_specs: ['e2e/n.spec.js'] };
+  it('refuses on tree mismatch, missing record or base', () => {
+    expect(planReclassify({ record: rec, currentTree: 'tree2' })).toMatchObject({ ok: false });
+    expect(planReclassify({ record: rec, currentTree: 'tree2' }).reason).toMatch(/tree1.*tree2|re-run the full gate/);
+    expect(planReclassify({ record: null, currentTree: 'tree1' }).ok).toBe(false);
+    expect(planReclassify({ record: { ...rec, base: '' }, currentTree: 'tree1' }).ok).toBe(false);
+  });
+  it('uses the record failed set (new ∪ preexisting, deduped), base, flaky and strict', () => {
+    const p = planReclassify({ record: rec, currentTree: 'tree1' });
+    expect(p.ok).toBe(true);
+    expect(p.failed).toEqual(['e2e/n.spec.js', 'e2e/p.spec.js']);
+    expect(p.base).toBe('b1');
+    expect(p.flakyRecovered).toEqual(['e2e/f.spec.js']);
+    expect([...p.strict]).toEqual(['e2e/n.spec.js']);
+  });
+  it('bypassBaseCache drops cached verdicts for the re-measured specs only, without mutating', () => {
+    const cache = { b1: { 'e2e/p.spec.js': 'pass', 'e2e/other.spec.js': 'fail' }, b2: { 'e2e/p.spec.js': 'pass' } };
+    const out = bypassBaseCache(cache, 'b1', ['e2e/p.spec.js']);
+    expect(out.b1).toEqual({ 'e2e/other.spec.js': 'fail' });
+    expect(out.b2).toEqual(cache.b2);
+    expect(cache.b1['e2e/p.spec.js']).toBe('pass');
   });
 });
