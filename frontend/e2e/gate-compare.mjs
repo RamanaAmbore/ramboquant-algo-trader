@@ -48,7 +48,9 @@ export function parsePlaywrightJson(report) {
   for (const s of report.suites || []) walk(s);
   const counts = { passed: 0, failed: 0, skipped: 0, flaky: 0 };
   for (const r of results) counts[r.status]++;
-  return { results, counts, failedSpecs: failingSpecs(results) };
+  // Errors reported at report level (global-setup/teardown death) with nothing run.
+  const setupError = Array.isArray(report.errors) && report.errors.length > 0;
+  return { results, counts, failedSpecs: failingSpecs(results), setupError };
 }
 
 /** First meaningful line of an error message, ANSI stripped. */
@@ -80,14 +82,64 @@ export function classifyFailures({ failed, strict = new Set(), baseResults = {},
   const new_failures = [];
   const preexisting_failures = [];
   const unresolved = [];
+  const base_unavailable = [];
   for (const spec of failed) {
     if (strict.has(spec) || newSpecs.has(spec)) { new_failures.push(spec); continue; }
     const b = baseResults[spec];
     if (b === 'fail') preexisting_failures.push(spec);
     else if (b === 'pass') new_failures.push(spec);
+    else if (b === 'unavailable') { base_unavailable.push(spec); new_failures.push(spec); }
     else { unresolved.push(spec); new_failures.push(spec); }
   }
-  return { new_failures, preexisting_failures, unresolved };
+  return { new_failures, preexisting_failures, unresolved, base_unavailable };
+}
+
+/**
+ * Turn a base-commit Playwright run into per-spec verdicts. A run that died before executing anything
+ * (global-setup failure, crash, empty report) makes EVERY requested spec 'unavailable' — never 'pass'.
+ *  parsed:      parsePlaywrightJson() output (+ optional `crashed: true` set by the runner)
+ *  failedFinal: specs still failing after solo retries at base
+ * Returns { results: { spec: 'pass'|'fail' }, unavailable: [spec] } — only results are cacheable.
+ */
+export function classifyBaseRun({ requested, parsed, failedFinal = [] }) {
+  const ran = new Set((parsed?.results || []).filter((r) => r.status !== 'skipped').map((r) => r.spec));
+  const dead = !parsed || parsed.crashed || !(parsed.results || []).length;
+  const results = {}; const unavailable = [];
+  for (const spec of requested) {
+    if (failedFinal.includes(spec)) results[spec] = 'fail';
+    else if (!dead && ran.has(spec)) results[spec] = 'pass';
+    else unavailable.push(spec);
+  }
+  return { results, unavailable };
+}
+
+export const AUTH_MAX_AGE_MS = 18 * 3600e3; // global-setup TTL is 20h; refuse to START a long run past 18h
+export const AUTH_MIN_REMAINING_MS = 8 * 3600e3; // token must outlive the (multi-hour) run
+
+/** exp (ms epoch) of a JWT, or null. */
+export function jwtExpMs(token) {
+  try {
+    const payload = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'));
+    return Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
+  } catch { return null; }
+}
+
+/**
+ * Decide what to do with the cached e2e auth state before a long run (the dead-API proxy cannot re-login).
+ *  ok      cached_at fresh enough
+ *  refresh cached_at is old but the JWT itself still has plenty of life: caller rewrites cached_at
+ *  fail    no usable token — stop BEFORE a multi-hour run
+ */
+export function checkAuthState(state, nowMs, { maxAgeMs = AUTH_MAX_AGE_MS, minRemainingMs = AUTH_MIN_REMAINING_MS } = {}) {
+  if (!state || !state.token) return { action: 'fail', reason: 'no cached token in e2e/.auth/state.json' };
+  const at = new Date(state.cached_at).getTime();
+  const age = Number.isFinite(at) ? nowMs - at : Infinity;
+  if (age < maxAgeMs) return { action: 'ok', ageMs: age };
+  const exp = jwtExpMs(state.token);
+  if (exp !== null && exp - nowMs >= minRemainingMs) return { action: 'refresh', ageMs: age, remainingMs: exp - nowMs };
+  return { action: 'fail', ageMs: age, reason: exp === null
+    ? 'cached e2e token is older than 18h and its expiry is unknown; log in once against a reachable API (E2E_API_TARGET) to refresh e2e/.auth/state.json'
+    : 'cached e2e token is older than 18h and expires too soon for a long run; log in once against a reachable API (E2E_API_TARGET) to refresh e2e/.auth/state.json' };
 }
 
 /** Merge fresh base results into the per-base-commit cache ({ [baseSha]: { [spec]: 'pass'|'fail' } }). */
@@ -96,7 +148,7 @@ export function mergeBaseCache(cache, base, fresh) {
 }
 
 /** Build the .claude/last_e2e_run.json payload; status is 'pass' iff new_failures is empty. */
-export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke, specs, counts, newFailures, preexisting, flakyRecovered, strict, ts, mode }) {
+export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke, specs, counts, newFailures, preexisting, flakyRecovered, strict, ts, mode, baseUnavailable = [] }) {
   return {
     frontend_tree: treeHash, head, base,
     changed_src: changedSrc, affected, smoke, specs,
@@ -104,6 +156,7 @@ export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke,
     new_failures: newFailures,
     preexisting_failures: preexisting,
     flaky_recovered: flakyRecovered,
+    base_unavailable: baseUnavailable,
     strict_specs: [...strict],
     counts,
     mode: mode || 'base-comparison',

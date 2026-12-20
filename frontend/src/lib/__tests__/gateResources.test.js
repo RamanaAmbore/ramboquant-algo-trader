@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planResources, GB } from '../../../e2e/gate-resources.mjs';
+import { planResources, runPool, GB } from '../../../e2e/gate-resources.mjs';
 
 const base = { specCount: 200, env: {} };
 describe('planResources', () => {
@@ -57,4 +57,18 @@ describe('planResources', () => {
     expect(bad.warnings).toHaveLength(3);
     expect(o({ E2E_WORKERS: '2.5' }).warnings).toHaveLength(1);
   });
+});
+
+describe('runPool', () => {
+  it('never exceeds the slot count and uses stable slot indexes', async () => {
+    let inflight = 0; let peak = 0; const slotsSeen = new Set();
+    const res = await runPool([1, 2, 3, 4, 5, 6], 2, async (n, slot) => {
+      inflight++; peak = Math.max(peak, inflight); slotsSeen.add(slot);
+      await new Promise((r) => setTimeout(r, 5)); inflight--; return n * 2;
+    });
+    expect(peak).toBe(2);
+    expect([...slotsSeen].sort()).toEqual([0, 1]);
+    expect(res.sort((a, b) => a - b)).toEqual([2, 4, 6, 8, 10, 12]);
+  });
+  it('handles empty input', async () => { expect(await runPool([], 3, async () => 1)).toEqual([]); });
 });

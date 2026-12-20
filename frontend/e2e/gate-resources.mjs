@@ -58,3 +58,13 @@ export function planResources({ cores, totalMemBytes, loadAvg1, specCount, env =
   const baseSlots = Math.max(1, Math.floor(workers / 2));
   return { workers, retrySlots, baseSlots, warnings };
 }
+
+/** Run `fn(item, slotIndex)` over items with at most `slots` in flight; each slot keeps its own index. */
+export async function runPool(items, slots, fn) {
+  const queue = [...items]; const out = [];
+  const lanes = Array.from({ length: Math.max(1, Math.min(slots, items.length || 1)) }, async (_, slot) => {
+    while (queue.length) { const it = queue.shift(); out.push(await fn(it, slot)); }
+  });
+  await Promise.all(lanes);
+  return out;
+}
