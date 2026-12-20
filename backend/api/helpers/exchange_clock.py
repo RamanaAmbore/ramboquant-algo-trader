@@ -428,7 +428,7 @@ def is_trading_day_today(for_date: "date | None" = None) -> bool:
     if not _CACHE:
         return True  # fail-open
     for gate in {r.gate for r in _CACHE}:
-        for row in _effective_gate_rows_for_date(gate, for_date or _now_ist().date()):
+        for row in (_effective_gate_rows(gate) if for_date is None else _effective_gate_rows_for_date(gate, for_date)):
             if row.open_time is not None:
                 return True
     return False
