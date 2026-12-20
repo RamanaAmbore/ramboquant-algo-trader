@@ -21,12 +21,12 @@ import path from 'node:path';
 import {
   RETRIES, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures, mergeBaseCache, buildRecord,
 } from './gate-compare.mjs';
+import { planResources } from './gate-resources.mjs';
 
 const FE = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const ROOT = path.dirname(FE);
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', ...opts });
 const argBase = process.argv.indexOf('--base') > 0 ? process.argv[process.argv.indexOf('--base') + 1] : null;
-const WORKERS = process.env.E2E_WORKERS || 3;
 const DEAD_API_PROXY = 'http://127.0.0.1:9';
 
 let base = argBase;
@@ -62,6 +62,13 @@ const strict = strictSpecs(srcToSpecs, srcChanged.concat(backendChanged));
 if (backendChanged.some((f) => /order|pnl|nav|position|chase|margin/i.test(f))) {
   for (const s of specs) if (/order|pnl|nav|position|chase|margin/i.test(s)) strict.add(s);
 }
+
+const plan = planResources({
+  cores: os.cpus().length, totalMemBytes: os.totalmem(), loadAvg1: os.loadavg()[0], specCount: specs.length, env: process.env,
+});
+const WORKERS = plan.workers;
+for (const w of plan.warnings) console.error(`e2e-affected: ${w}`);
+console.log(`e2e-affected: resources ${os.cpus().length} cores, load ${os.loadavg()[0].toFixed(1)} -> workers ${plan.workers}, retry slots ${plan.retrySlots}, base workers ${plan.baseSlots}`);
 
 const treeHash = sh('git', ['rev-parse', 'HEAD:frontend']).stdout.trim();
 const head = sh('git', ['rev-parse', 'HEAD']).stdout.trim();
