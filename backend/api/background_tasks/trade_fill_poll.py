@@ -1,7 +1,8 @@
 """trade_fill_poll: the ONLY writer of `trade_fills` (see algo/trade_fills.py).
 
 Polls each Kite/Dhan account's `broker.trades()` and records every new fill with
-origin attribution. Gates (copied from `order_poll._task_order_poll`):
+origin attribution. Groww accounts have no trade book: their fills are DERIVED from the
+cached order book (`algo/trade_fill_derived.py`, no broker call). Gates (copied from `order_poll._task_order_poll`):
   - PROD ONLY (`is_prod_branch()`): dev shares the prod broker connection, so a
     dev writer would double-read the live book; sim/paper/replay never write.
   - `is_engine_idle()`, and the closed-hours skip via `is_any_segment_open_cached()`.
@@ -32,7 +33,8 @@ def _interval_seconds() -> int:
 
 
 async def _fetch_account_trades(account: str) -> tuple[str, list[dict]]:
-    """(broker short id, raw trade rows); ('', []) for an uncovered broker (Groww)."""
+    """(broker short id, raw trade rows); ('', []) for a broker with no trade book (Groww,
+    which is derived from the cached order book instead, see algo/trade_fill_derived.py)."""
     from backend.api.algo.trade_fills import broker_short
     from backend.brokers.registry import _broker_id_for, get_broker
     short = broker_short(_broker_id_for(account))
@@ -41,6 +43,23 @@ async def _fetch_account_trades(account: str) -> tuple[str, list[dict]]:
     broker = get_broker(account)
     rows = await asyncio.wait_for(asyncio.to_thread(broker.trades), timeout=_TRADES_TIMEOUT_S)
     return short, list(rows or [])
+
+
+def _orders_snapshot() -> tuple[list, "float | None"]:
+    from backend.api.algo.trade_fill_derived import cached_orders
+    return cached_orders()
+
+
+async def _record_groww(account: str, orders: tuple[list, "float | None"]) -> "dict | None":
+    """Groww has no trade book: derive fills from the CACHED order book (no broker call).
+    None for a non-Groww account."""
+    from backend.api.algo.trade_fill_derived import is_groww, record_derived_fills
+    from backend.api.database import async_session
+    from backend.brokers.registry import _broker_id_for
+    if not is_groww(_broker_id_for(account)):
+        return None
+    async with async_session() as s:
+        return await record_derived_fills(s, account, orders[0], orders[1])
 
 
 def _warn_account_failure(account: str, exc: Exception) -> None:
@@ -80,13 +99,18 @@ async def poll_once() -> dict:
         return total
     from backend.api.algo.trade_fills import record_account_fills
     from backend.api.database import async_session
+    orders = None            # (rows, cache age) read lazily, once per sweep, cache-only
     for account in accounts:
         try:
             short, rows = await _fetch_account_trades(account)
             if not short:
-                continue
-            async with async_session() as s:
-                st = await record_account_fills(s, short, account, rows)
+                orders = orders or _orders_snapshot()
+                st = await _record_groww(account, orders)
+                if st is None:
+                    continue
+            else:
+                async with async_session() as s:
+                    st = await record_account_fills(s, short, account, rows)
             total["accounts"] += 1
             total["inserted"] += st["inserted"]
             total["held"] += st["held"]
