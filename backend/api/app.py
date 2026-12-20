@@ -39,6 +39,7 @@ from backend.api.routes.investor import (
 )
 from backend.api.routes.history import HistoryController
 from backend.api.routes.trade_fills import TradeFillsController
+from backend.api.routes.market_history import MarketHistoryController
 from backend.api.routes.algo import algo_ws_handler
 from backend.api.routes.auth import AuthController
 from backend.api.routes.config import ConfigController
@@ -202,7 +203,7 @@ _route_handlers = [
     InvestorAdminController,
     InvestorPortalController,
     InvestorStatementsController,
-    HistoryController, TradeFillsController,
+    HistoryController, TradeFillsController, MarketHistoryController,
     HoldingsController,
     PositionsController,
     FundsController,

@@ -154,3 +154,17 @@ Operator ask: the public Market page must not silently serve a weeks-old report 
   `market_content.py`). The cycle itself returns immediately before 05:30. An out-of-window restart (00:20, 14:00) calls no
   Gemini and publishes no digest; the 05:30 wake-up in `data_refresh.py` still spawns the cycle, so nothing is lost.
   Cause: a 12-19 prod deploy at 00:20 ran 18 attempts between 00:26 and 08:07. Tests: `test_market_startup_window_gate_2026_12_20.py`.
+
+**Dated market history (2026-12-20)** — `market_report` / `market_outlook` stay single id=1 "latest" rows and every
+reader is unchanged. Alongside them, append-only `market_report_history` / `market_outlook_history`
+([models_market_history.py](../../backend/api/models_market_history.py)) keep one row per `cycle_date` (UNIQUE) for later
+AI pattern analysis. Written by `write_market_history()` ([helpers/market_history.py](../../backend/api/helpers/market_history.py)),
+called right after the id=1 commit in `_save_market_row` (covers AI and digest publishes) and `_save_outlook_row`.
+- Upsert rule (`ON CONFLICT (cycle_date) DO UPDATE`): an `ai` row replaces any row for that day; a non-`ai` row
+  (digest/fallback) only replaces a non-`ai` row, never an AI row. Legacy NULL `generated_by` is stored as `ai`.
+- Best-effort: a history failure logs a masked WARNING and never fails the real persist. `input_hash` is a sha256 of
+  prompt inputs when the caller supplies one (hash only, never text); currently NULL for the daily cycle.
+- Read: `GET /api/admin/history/market-history?kind=report|outlook&limit=` (`cap_guard("view_audit")`, newest first,
+  max 400) and the read-only MCP tool `get_market_history` ([mcp/market_history_tools.py](../../backend/mcp/market_history_tools.py),
+  on the research-chat allow-list). Tests: `test_market_history_2026_12_20.py`.
+- Invariant: history is a log, never a source for the live Market tabs; an AI row is never overwritten by a digest.
