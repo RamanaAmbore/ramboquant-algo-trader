@@ -16,6 +16,9 @@ from backend.api.background_tasks.broker_fetch import (
     _rebuild_positions_summary,
 )
 from backend.api.background_tasks._common import _run, logger
+from backend.api.helpers.post_market_markers import (
+    CLOSE_KEY, NAV_KEY, close_window, mark_done, marker_is,
+)
 
 
 # Tracks the last date _task_expiry_check successfully ran its engine pass.
@@ -583,15 +586,11 @@ async def _run_close_once(state: dict) -> None:
             # trigger is simply never evaluated.
             continue
         ss = seg_state[seg["name"]]
-        if ss["last_close"] == today:
+        if ss["last_close"] == today or marker_is(CLOSE_KEY, today):
             continue
-        close_trigger = now.replace(
-            hour=seg["hours_end"].hour,
-            minute=seg["hours_end"].minute,
-            second=0, microsecond=0,
-        ) + timedelta(minutes=close_offset)
+        close_trigger, close_deadline = close_window(now, seg["hours_end"], close_offset)
 
-        if now >= close_trigger:
+        if close_trigger <= now < close_deadline:
             from backend.api.algo.grammar_tokens.action_send_market_status import (
                 _market_status_for_segment,
             )
@@ -680,6 +679,7 @@ async def _run_close_once(state: dict) -> None:
                                                 source_type="process",
                                                 source_name="Market summary"))
                 ss["last_close"] = today
+                await mark_done(CLOSE_KEY, today)
                 logger.info(f"Background[cron]: close summary sent for {seg['name']}")
                 _fire(AppMessage(
                     level="info",
@@ -812,7 +812,7 @@ async def _run_nav_compute_once(state: dict) -> None:
 
     now   = timestamp_indian()
     today = now.date()
-    if state.get("nav_done") == today:
+    if state.get("nav_done") == today or marker_is(NAV_KEY, today):
         return
 
     target = _nav_resolve_clamped_target(
@@ -883,6 +883,7 @@ async def _run_nav_compute_once(state: dict) -> None:
         logger.info(
             f"Background[cron]: NAV snapshot ₹{snap['nav']:,.0f} for {today.isoformat()}"
         )
+        await mark_done(NAV_KEY, today)
         try:
             from backend.api.audit import write_audit_event
             write_audit_event(
@@ -1194,8 +1195,8 @@ async def _task_post_market_cron(state: dict) -> None:
         from backend.shared.helpers.utils import is_engine_idle
         if is_engine_idle():
             continue
+        await _run_nav_compute_once(state)  # first: the close summary's 45s fetches must not push NAV past midnight
         await _run_close_once(state)
         await _run_strategy_snapshot_once(state)
-        await _run_nav_compute_once(state)
         await _run_monthly_statement_once(state)
         await _run_late_night_once(state)
