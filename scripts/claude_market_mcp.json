@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ramboq-research": {
+      "command": "ssh",
+      "args": ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "ramboq",
+               "cd /opt/ramboq && RAMBOQ_BASE=http://127.0.0.1:8000 exec venv/bin/python -u -m backend.mcp.kite_server"]
+    }
+  }
+}
