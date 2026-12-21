@@ -133,8 +133,9 @@ async def _commodity_spot_4a(
         px, _src = ltp_from_quote(quote_dict)  # type: ignore[operator]
         if px is not None:
             prev = prev_close_from_quote(quote_dict)  # type: ignore[operator]
-            spot_cache_put(underlying, px, "futures", prev, resolved_sym)  # type: ignore[operator]
-            return (px, "futures", prev, resolved_sym, resolved_sym)
+            _fsrc = "cached" if _src == "cached" else "futures"  # stale-served never 'futures'
+            spot_cache_put(underlying, px, _fsrc, prev, resolved_sym)  # type: ignore[operator]
+            return (px, _fsrc, prev, resolved_sym, resolved_sym)
     except asyncio.TimeoutError:
         logger.warning("options MCX spot for %s (%s) timed out (5s)", underlying, full_key)
     except Exception as exc:
@@ -165,8 +166,9 @@ async def _commodity_spot_4b(
                 if px is not None:
                     prev = prev_close_from_quote(quote_dict)  # type: ignore[operator]
                     anchor = fut_sym if is_mcx_underlying(underlying) else None
-                    spot_cache_put(underlying, px, "futures", prev, anchor)  # type: ignore[operator]
-                    return (px, "futures", prev, resolved_sym, anchor)
+                    _fsrc = "cached" if _src == "cached" else "futures"
+                    spot_cache_put(underlying, px, _fsrc, prev, anchor)  # type: ignore[operator]
+                    return (px, _fsrc, prev, resolved_sym, anchor)
             except asyncio.TimeoutError:
                 logger.warning(
                     "options futures-spot quote for %s (%s) timed out (5s)",
@@ -870,7 +872,7 @@ async def _chain_snapshot_batch_quote(
     if keys:
         try:
             quote_resp = await gateway_quote(
-                get_market_data_broker(), keys, 10.0, "chain-snapshot", raise_on_fail=True)
+                get_market_data_broker(), keys, 10.0, "chain-snapshot", raise_on_fail=True, allow_stale=False)
         except asyncio.TimeoutError:
             logger.warning(
                 "chain-snapshot quote() timed out for %s/%s", und, exp,

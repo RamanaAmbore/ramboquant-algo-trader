@@ -34,14 +34,57 @@ logger = get_logger(__name__)
 QUOTE_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ramboq-quote")
 
 DEFAULT_CACHED_FIRST_S: float = 3.0   # setting quote.cached_first_s
-DEFAULT_STALE_MAX_S: float = 30.0     # setting quote.stale_max_s
+DEFAULT_STALE_MAX_S: float = 10.0     # setting quote.stale_max_s
 _REFRESH_AFTER_S: float = 1.0         # Kite ~1 req/s: do not refresh younger data
 _LAST_GOOD_MAX = 512
 
 # sig -> (loop, task, waiters)
 _inflight: dict[str, tuple[asyncio.AbstractEventLoop, "asyncio.Task[Any]", list[int]]] = {}
-# sig -> (monotonic ts, response)
-_last_good: dict[str, tuple[float, dict]] = {}
+# sig -> (monotonic ts, response, wall-clock capture epoch)
+_last_good: dict[str, tuple[float, dict, float]] = {}
+
+
+class StaleQuote(dict):
+    """One per-key quote dict that was served from the last good read after a
+    live call timed out/failed.  ``as_of`` is the REAL capture epoch (never the
+    serve time).  ``_ltp_from_quote`` reports such a price as source 'cached'."""
+    stale = True
+    as_of: float = 0.0
+    age_s: float = 0.0
+
+
+class StaleResponse(dict):
+    """A whole stale-served quote response; values are StaleQuote."""
+    stale = True
+    as_of: float = 0.0
+    age_s: float = 0.0
+
+
+def is_stale(obj: Any) -> bool:
+    return bool(getattr(obj, "stale", False))
+
+
+def stale_as_of(resp: Any) -> Optional[float]:
+    """Oldest real capture epoch among stale entries of ``resp`` (None if fresh)."""
+    if not isinstance(resp, dict):
+        return None
+    stamps = [v.as_of for v in resp.values() if isinstance(v, StaleQuote)]
+    if not stamps and isinstance(resp, StaleResponse):
+        stamps = [resp.as_of]
+    return min(stamps) if stamps else None
+
+
+def _mark_stale(resp: dict, age_s: float, as_of: float) -> StaleResponse:
+    out = StaleResponse()
+    for k, v in resp.items():
+        if isinstance(v, dict):
+            q = StaleQuote(v)
+            q.as_of, q.age_s = as_of, age_s
+            out[k] = q
+        else:
+            out[k] = v
+    out.as_of, out.age_s = as_of, age_s
+    return out
 
 
 def _sig(keys: list[str]) -> str:
@@ -57,7 +100,7 @@ def _remember(sig: str, resp: Any) -> None:
         if len(_last_good) >= _LAST_GOOD_MAX:
             for k in sorted(_last_good, key=lambda k: _last_good[k][0])[: _LAST_GOOD_MAX // 4]:
                 _last_good.pop(k, None)
-        _last_good[sig] = (time.monotonic(), resp)
+        _last_good[sig] = (time.monotonic(), resp, time.time())
 
 
 def _start(broker: Any, keys: list[str], sig: str, what: str):
@@ -98,12 +141,12 @@ def _join_or_start(broker: Any, keys: list[str], sig: str, what: str):
     return _start(broker, keys, sig, what)[0]
 
 
-def _good(sig: str, max_age_s: float) -> Optional[tuple[float, dict]]:
+def _good(sig: str, max_age_s: float) -> Optional[tuple[float, dict, float]]:
     e = _last_good.get(sig)
     if e is None:
         return None
     age = time.monotonic() - e[0]
-    return (age, e[1]) if age <= max_age_s else None
+    return (age, e[1], e[2]) if age <= max_age_s else None
 
 
 def _refresh_in_background(broker: Any, keys: list[str], sig: str, what: str) -> None:
@@ -113,15 +156,24 @@ def _refresh_in_background(broker: Any, keys: list[str], sig: str, what: str) ->
     _start(broker, keys, sig, what)
 
 
+def _stale_candidate(sig: str, strict: bool, allow_stale: bool):
+    if strict or not allow_stale:
+        return None
+    return _good(sig, get_float("quote.stale_max_s", DEFAULT_STALE_MAX_S))
+
+
 async def gateway_quote(broker: Any, keys: list[str], timeout: Optional[float],
                         what: str = "quote", strict: bool = False,
-                        raise_on_fail: bool = False) -> dict:
+                        raise_on_fail: bool = False, allow_stale: bool = True) -> dict:
     """Quote ``keys`` through the gateway.
 
     lenient (default): returns {} on timeout/error when no good cached value
     exists.  ``raise_on_fail=True``: same, but raises (TimeoutError / broker
     error) when no good cached value can be served, so a caller's own
-    ``except`` + warning + fallback keeps working.  strict: re-raises
+    ``except`` + warning + fallback keeps working.  A stale-served response is
+    a ``StaleResponse`` whose per-key dicts are ``StaleQuote`` (real ``as_of``);
+    ``allow_stale=False`` never serves one (use where the caller has no field
+    to carry the flag).  strict: re-raises
     asyncio.TimeoutError / the broker error instead (for get_or_fetch callers
     that must not cache a failure).
     """
@@ -131,7 +183,7 @@ async def gateway_quote(broker: Any, keys: list[str], timeout: Optional[float],
     cached_first = get_float("quote.cached_first_s", DEFAULT_CACHED_FIRST_S)
     fresh = _good(sig, cached_first)
     if fresh is not None and not strict:
-        age, resp = fresh
+        age, resp, _wall = fresh
         if age >= _REFRESH_AFTER_S:
             _refresh_in_background(broker, keys, sig, what)
         return resp
@@ -144,18 +196,18 @@ async def gateway_quote(broker: Any, keys: list[str], timeout: Optional[float],
     except asyncio.TimeoutError:
         depth, _ = latency_log.pool_stats(QUOTE_EXECUTOR)
         latency_log.note_timeout(what, _short(sig), float(timeout or 0), depth)
-        stale = None if strict else _good(sig, get_float("quote.stale_max_s", DEFAULT_STALE_MAX_S))
+        stale = _stale_candidate(sig, strict, allow_stale)
         if stale is not None:
             latency_log.note_stale_served(what, _short(sig), stale[0], "cached")
-            return stale[1]
+            return _mark_stale(stale[1], stale[0], stale[2])
         if strict or raise_on_fail:
             raise
         return {}
     except Exception as exc:  # noqa: BLE001
-        stale = None if strict else _good(sig, get_float("quote.stale_max_s", DEFAULT_STALE_MAX_S))
+        stale = _stale_candidate(sig, strict, allow_stale)
         if stale is not None:
             latency_log.note_stale_served(what, _short(sig), stale[0], "cached-on-error")
-            return stale[1]
+            return _mark_stale(stale[1], stale[0], stale[2])
         if strict or raise_on_fail:
             raise
         logger.warning("%s quote failed: %s", what, exc)
