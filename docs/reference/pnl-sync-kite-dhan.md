@@ -471,3 +471,13 @@ costing about 12 minutes per run; not changed because the empty-state selector i
 
 **Background task package layout (2026-12-17)** — The former single-file `backend/api/background.py` task bodies live in [`backend/api/background_tasks/`](../../backend/api/background_tasks/), one module per task family. The P&L sync tasks are in [`pnl_sync.py`](../../backend/api/background_tasks/pnl_sync.py). Other families include `lifecycle.py`, `market_status.py`, `session_cycle.py`, `perf_refresh.py`, `broker_fetch.py`, `order_tasks.py` and `retention.py`. `background.py` is a facade. It re-exports every name, owns `_supervised`, `on_startup` and `on_shutdown`, and forwards `mock.patch` and attribute writes to the owning module.
 - Invariant: rebindable module state (for example `_MARKET_STATUS_CACHE`, `_DAILY_CONTENT_TASK`) is read and written only in its owning module, so a patch on the facade reaches the function body that looks the name up. Tests: `test_background_surface.py`, `test_background_startup_registry.py`, `test_background_helpers.py`. Long loops in the split package have no behavioural tests yet (open in the backlog).
+
+## Session-roll gate (2026-12-20)
+
+The daily Kite/Dhan sync no longer starts at the 05:30 wake-up unconditionally. `run_after_session_roll()` (`backend/api/background_tasks/pnl_sync_guard.py`) holds the cycle until the 08:00 IST new-session transition has run, read from the existing `task_markers.prev_close_fix_date` marker (`_pcf_marker_date() == today`), never earlier than 08:00. Reason: before the roll, positions Day P&L still carries the previous session's realized profit, and importing the same profit into `broker_pnl_history` (NAV realized) counted it twice.
+
+- Non-trading days (`is_trading_day_today`) skip the gate: positions are frozen, nothing double counts.
+- Restart at 06:00 spawns the waiter (it polls every 60 s); the cycle itself does not run until the marker lands. The cycle-done-marker skip and the 22:00 resume deadline are unchanged.
+- Known gap: on a trading day whose marker never lands (snapshot task down), the sync is released at 12:00 IST with a CRITICAL log, accepting a possible temporary overlap over a deadlock. A marker read error fails open.
+- Retries inside the cycle (30 min apart) happen after the gate, so they inherit it; a retry never crosses the IST day.
+- Tests: `test_pnl_sync_session_roll_gate.py`.

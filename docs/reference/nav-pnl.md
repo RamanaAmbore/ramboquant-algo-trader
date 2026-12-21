@@ -248,3 +248,7 @@ Full incident history: CLAUDE_HISTORY.md.
 - Tests: `backend/tests/test_nav_degraded_fetch_freeze.py` (`TestFundsPhaseSessionAnchoredClosedHoursGate`,
   `TestComputeFirmNavUnderstatedField`).
 
+
+## Realized history vs current-session Day P&L (2026-12-20)
+
+`broker_pnl_history` rows are aggregated per symbol-month (no trade date), so NAV cannot drop "current-session" rows individually. The overlap with positions Day P&L is prevented upstream: the Console sync only imports after the 08:00 IST session roll (see pnl-sync-kite-dhan.md), and `_rpp_resolve_account_total` uses history OR history plus today's `realised` leg, never both for the same coverage. Tests: `test_nav_realized_no_session_overlap.py`.

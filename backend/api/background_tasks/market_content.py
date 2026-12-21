@@ -301,10 +301,9 @@ async def _task_market(state: dict) -> None:
     is missing (`_spawn_daily_content_refresh` — a no-op if that cycle
     is already running, e.g. this startup races the 05:30 wake-up).
 
-    2026-12-20 startup gate: the spawn happens only inside the 05:30-08:00
-    IST window. An out-of-window restart (00:20, 14:00, ...) hydrates the
-    cache and does NOT call Gemini and publishes NO digest (the 05:30
-    wake-up in data_refresh still spawns the cycle, so nothing is lost).
+    2026-12-20 startup gate: spawn only inside the 05:30-08:00 IST window. An
+    out-of-window restart hydrates the cache, calls NO Gemini and publishes NO
+    digest (the 05:30 wake-up in data_refresh still spawns the cycle).
 
     IMPORTANT — this coroutine returns almost immediately (hydrate +
     spawn, no loop). It MUST be scheduled as a plain one-shot

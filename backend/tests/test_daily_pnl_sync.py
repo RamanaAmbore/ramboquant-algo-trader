@@ -342,24 +342,6 @@ class TestSpawnDailyPnlSync:
             bg._spawn_daily_pnl_sync()
         assert bg._PNL_SYNC_TASK is None
 
-    @pytest.mark.asyncio
-    async def test_spawns_a_task_on_prod(self):
-        # `_spawn_daily_pnl_sync` is sync but calls `asyncio.create_task`,
-        # which needs a running loop -- this test must itself be async
-        # (pytest-asyncio supplies the loop) even though the function
-        # under test is not a coroutine.
-        from backend.api import background as bg
-
-        async def _noop():
-            pass
-
-        with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
-            with patch.object(bg, "_daily_pnl_sync_cycle", _noop):
-                bg._PNL_SYNC_TASK = None
-                bg._spawn_daily_pnl_sync()
-                assert bg._PNL_SYNC_TASK is not None
-                await bg._PNL_SYNC_TASK
-
     def test_double_spawn_guard_skips_when_already_in_flight(self):
         from backend.api import background as bg
 

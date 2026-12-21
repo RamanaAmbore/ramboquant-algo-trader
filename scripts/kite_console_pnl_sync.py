@@ -4047,9 +4047,8 @@ def _build_reconciliation_alert(
 
     `title_prefix` (default keeps every call site byte-identical) lets
     `scripts/dhan_pnl_sync.py` reuse this builder with its own title.
-    `reports` (2026-12-20, e.g. ("P&L","tradebook","ledger")) switches to the
-    compact completion notice: the sync-completed title naming what ran plus a
-    one-line count; the full group list stays in `extra["groups"]`.
+    `reports` (2026-12-20, e.g. ("P&L","tradebook","ledger")) switches to the compact
+    completion notice (title + one-line count); full list stays in `extra["groups"]`.
 
     Returns `(title, body, extra)`:
       - `title`/`body` are plain text (this codebase's 2026-10 plain-

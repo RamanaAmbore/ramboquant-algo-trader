@@ -6,9 +6,7 @@ import asyncio
 from datetime import date, datetime, timedelta, time as dtime
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks._common import logger
-from backend.api.background_tasks.pnl_sync_guard import (
-    PNL_SYNC_RESUME_DEADLINE, cycle_done_on, kill_and_reap,
-)
+from backend.api.background_tasks.pnl_sync_guard import PNL_SYNC_RESUME_DEADLINE, cycle_done_on, kill_and_reap, run_after_session_roll
 
 
 # ═════════════════════════════════════════════════════════════════════════
@@ -669,7 +667,7 @@ def _spawn_daily_pnl_sync() -> None:
 
     async def _guarded() -> None:
         try:
-            await _daily_pnl_sync_cycle()
+            await run_after_session_roll(_daily_pnl_sync_cycle, timestamp_indian)
         except Exception as e:
             logger.error(f"[PNL-SYNC] cycle crashed: {e}")
 
