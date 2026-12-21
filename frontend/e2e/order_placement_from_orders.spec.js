@@ -47,6 +47,11 @@ test.describe('Order placement from /orders', () => {
     console.log('[order_placement_from_orders] /orders page mounted');
   });
 
+  // DOCUMENTED SKIP (2026-12-22): this test is a real backend round trip
+  // (POST /api/orders/ticket, then an AlgoOrder row read back). page.request
+  // is not interceptable by page.route, so behind the dead API proxy it skips
+  // at the instruments fetch. Paper-ticket placement persistence is covered by
+  // backend/tests/test_paper_ticket_tp_basket_persistence.py (pytest), not here.
   test('2: POST /api/orders/ticket mode=paper → AlgoOrder(mode=paper) row', async ({ page }) => {
     await authOnce(page);
 

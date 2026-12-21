@@ -13,7 +13,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockOrderModalEnv, GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
+import { mockOrderModalEnv, GROUP_A_ACCOUNTS, RECENT_SYMBOL } from './fixtures/groupA_orderModal.js';
 
 
 
@@ -33,9 +33,9 @@ test.describe('Order modal — defaults are reflected', () => {
 
     // Probe backend first so we know the ground truth.
     const acctJson = GROUP_A_ACCOUNTS;
-    log.timeline.push(`backend: default_account="${acctJson.default_account}" default_symbol="${acctJson.default_symbol}"`);
+    log.timeline.push(`backend: default_account="${acctJson.default_account}" recent_symbol="${RECENT_SYMBOL}"`);
     expect(acctJson.default_account).toBeTruthy();
-    expect(acctJson.default_symbol).toBeTruthy();
+    expect(RECENT_SYMBOL).toBeTruthy();
 
     // Navigate + open modal.
     await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
@@ -81,10 +81,10 @@ test.describe('Order modal — defaults are reflected', () => {
       const body = root.textContent || '';
       return ((inputs + ' ' + chipText + ' ' + body).toUpperCase()).slice(0, 4000);
     });
-    const symPrefix = String(acctJson.default_symbol).slice(0, 4).toUpperCase();
+    const symPrefix = String(RECENT_SYMBOL).slice(0, 4).toUpperCase();
     log.timeline.push(`modal symbol probe prefix "${symPrefix}" found: ${symProbe.includes(symPrefix)}`);
     expect(symProbe.includes(symPrefix)).toBe(true);
-    log.timeline.push(`✓ default_symbol "${acctJson.default_symbol}" reflected in modal`);
+    log.timeline.push(`✓ recent symbol "${RECENT_SYMBOL}" reflected in modal`);
 
     console.log('\n=== defaults reflected ===');
     console.log(JSON.stringify(log, null, 2));

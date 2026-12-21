@@ -18,17 +18,34 @@
  */
 import { mockPulseEnv } from './pulseEnv.js';
 import { mockTicketEnv, TICKET_ACCT } from './ticketEnv.js';
+import { futSymbol } from './draftsMock.js';
 import { mockChainInstruments } from './chainInstruments.js';
 
-/** Ground truth for /api/accounts/ — the spec asserts the modal reflects it. */
+/**
+ * Ground truth for /api/accounts/. default_symbol is '' because the
+ * orders.default_symbol pre-fill was retired (accounts.js: defaultSymbolStore
+ * has no modal consumer); the modal now pre-fills from the operator's recently
+ * used symbol, seeded by seedRecentSymbol().
+ */
 export const GROUP_A_ACCOUNTS = {
   accounts: [{ account_id: TICKET_ACCT, display: TICKET_ACCT, country: 'IN' }],
   default_account: TICKET_ACCT,
-  default_symbol: 'NIFTY',
+  default_symbol: '',
 };
 
+/** Tradeable NIFTY near-month future the operator "last used" (recentSymbolStore). */
+export const RECENT_SYMBOL = futSymbol('NIFTY');
+
+/** Seed localStorage 'ramboq.recent.symbol' before the app boots (accounts.js reads it at module load). */
+export async function seedRecentSymbol(page, sym = RECENT_SYMBOL) {
+  await page.addInitScript((v) => {
+    try { localStorage.setItem('ramboq.recent.symbol', v); } catch { /* ignore */ }
+  }, sym);
+}
+
 /** @param {import('@playwright/test').Page} page */
-export async function mockOrderModalEnv(page) {
+export async function mockOrderModalEnv(page, { recentSymbol = RECENT_SYMBOL } = {}) {
+  await seedRecentSymbol(page, recentSymbol);
   await mockPulseEnv(page);
   await mockTicketEnv(page);
   await page.route(/\/api\/accounts\/?(\?.*)?$/, (route) => route.fulfill({

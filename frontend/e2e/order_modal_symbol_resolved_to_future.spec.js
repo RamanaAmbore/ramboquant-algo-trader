@@ -1,7 +1,12 @@
 /**
  * order_modal_symbol_resolved_to_future.spec.js
  *
- * Verifies commit 2b9e1866: when orders.default_symbol is a bare root
+ * RETARGETED (2026-12-22): orders.default_symbol pre-fill and the bare-root ->
+ * FUT resolver were retired (accounts.js; SymbolPanel: no underlying-to-future
+ * resolver layer). The spec now seeds the operator's recently-used NIFTY future
+ * (recentSymbolStore) and asserts the modal shows a *FUT symbol, not a bare root.
+ *
+ * Original intent (historical): when orders.default_symbol is a bare root
  * (NIFTY / BANKNIFTY) or a quote-key spot (NIFTY 50) or an MCX
  * commodity root (CRUDEOIL), the order modal opens with the RESOLVED
  * FUTURE (e.g. NIFTY26JUNFUT, CRUDEOILM26JUNFUT) — NOT the raw root
@@ -15,7 +20,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockOrderModalEnv, GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
+import { mockOrderModalEnv, GROUP_A_ACCOUNTS, RECENT_SYMBOL } from './fixtures/groupA_orderModal.js';
 
 
 
@@ -33,8 +38,8 @@ test.describe('Order modal — bare root / spot key resolves to FUTURE', () => {
 
     await login(page);
 
-    const { default_symbol } = GROUP_A_ACCOUNTS;
-    log.timeline.push(`backend default_symbol: "${default_symbol}"`);
+    const default_symbol = RECENT_SYMBOL; // recently-used symbol seeded by mockOrderModalEnv
+    log.timeline.push(`recent symbol: "${default_symbol}"`);
     expect(default_symbol).toBeTruthy();
 
     await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
@@ -44,6 +49,7 @@ test.describe('Order modal — bare root / spot key resolves to FUTURE', () => {
       log.timeline.push('skip: no .pha-order'); console.log(JSON.stringify(log, null, 2)); return;
     }
     await orderBtn.click({ force: true });
+    await page.locator('.oes-modal').first().waitFor({ state: 'visible', timeout: 15_000 });
     await page.waitForTimeout(3000); // wait for instruments cache hydrate
 
     // Read the modal's body + inputs.
@@ -55,8 +61,8 @@ test.describe('Order modal — bare root / spot key resolves to FUTURE', () => {
       return (inputs + ' ' + (root.textContent || '')).toUpperCase();
     });
 
-    const baseRoot = String(default_symbol).toUpperCase().replace(/\s+50$|\s+BANK$/, '');
-    const rootBare = baseRoot.split(/\s+/)[0]; // CRUDEOIL / NIFTY etc.
+    const baseRoot = String(default_symbol).toUpperCase();
+    const rootBare = baseRoot.match(/^[A-Z]+/)[0]; // CRUDEOIL / NIFTY etc.
 
     // Find a *FUT pattern that starts with the root in the modal text.
     const futRegex = new RegExp(`${rootBare}[A-Z0-9]*FUT`, 'i');

@@ -13,7 +13,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockOrderModalEnv, GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
+import { mockOrderModalEnv, GROUP_A_ACCOUNTS, RECENT_SYMBOL } from './fixtures/groupA_orderModal.js';
 
 
 
@@ -32,12 +32,12 @@ test.describe('Order modal — depth ladder populates for the resolved symbol', 
     // Capture /api/quote requests so we can see what the depth is asking for.
     page.on('request', (req) => {
       const u = req.url();
-      if (/\/api\/quote(?:\?|$)/.test(u)) log.quoteCalls.push(u.slice(u.indexOf('/api/quote')));
+      if (/\/api\/quote\/?(?:\?|$)/.test(u)) log.quoteCalls.push(u.slice(u.indexOf('/api/quote')));
     });
 
     await login(page);
 
-    const { default_symbol } = GROUP_A_ACCOUNTS;
+    const default_symbol = RECENT_SYMBOL; // recently-used symbol seeded by mockOrderModalEnv
     log.timeline.push(`default_symbol: ${default_symbol}`);
     expect(default_symbol).toBeTruthy();
 
@@ -51,7 +51,7 @@ test.describe('Order modal — depth ladder populates for the resolved symbol', 
     await page.waitForTimeout(3500); // let instruments hydrate + first depth poll
 
     // ── 1. /api/quote was called with the resolved tradingsymbol ──────
-    const rootBare = String(default_symbol).toUpperCase().split(/\s+/)[0];
+    const rootBare = String(default_symbol).toUpperCase().match(/^[A-Z]+/)[0];
     const futCalls = log.quoteCalls.filter(u => new RegExp(`tradingsymbol=${rootBare}[A-Z0-9]*FUT`, 'i').test(u));
     log.timeline.push(`/api/quote calls: ${log.quoteCalls.length} · matching ${rootBare}*FUT: ${futCalls.length}`);
     if (futCalls.length > 0) {
