@@ -18,6 +18,7 @@ from typing import AsyncGenerator, Optional
 import msgspec
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.quote_gateway import gateway_quote
 from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Parameter
 from litestar.response import ServerSentEvent
@@ -354,9 +355,11 @@ async def _get_cached_batch_quote(broker_keys: list[str]) -> dict:
         ",".join(dedup_keys).encode()
     ).hexdigest()
 
-    def _fetch() -> dict:
-        broker = get_market_data_broker()
-        return broker.quote(broker_keys)
+    async def _fetch() -> dict:
+        # strict: a timeout/failure propagates so get_or_fetch never caches it
+        return await gateway_quote(
+            get_market_data_broker(), broker_keys, None, "quote-batch", strict=True,
+        )
 
     return await get_or_fetch(cache_key, _fetch, ttl_seconds=2)
 

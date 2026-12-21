@@ -8,6 +8,7 @@ from typing import Any, Optional
 from litestar.exceptions import HTTPException
 import asyncio
 from datetime import date
+from backend.api.helpers.quote_gateway import gateway_quote
 from backend.api.helpers.http_errors import internal_http_error
 import math
 from backend.api.algo.derivatives import option_quote_key, parse_tradingsymbol
@@ -109,10 +110,7 @@ async def _ltp_broker_quote(symbol: str) -> Optional[tuple[float, str]]:
     from backend.brokers.registry import get_market_data_broker
     key = option_quote_key(symbol)
     try:
-        resp = await asyncio.wait_for(
-            asyncio.to_thread(get_market_data_broker().quote, [key]),
-            timeout=5.0,
-        ) or {}
+        resp = await gateway_quote(get_market_data_broker(), [key], 5.0, "ltp", raise_on_fail=True)
     except asyncio.TimeoutError:
         logger.warning(f"options LTP quote() timed out (5s) for {symbol}")
         resp = {}

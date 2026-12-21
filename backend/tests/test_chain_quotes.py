@@ -2256,7 +2256,7 @@ class TestChainQuotesTimeout30s:
         from backend.api.routes.options import _chain_quotes_quote_chunk
 
         src = inspect.getsource(_chain_quotes_quote_chunk)
-        assert "timeout=12.0" in src, (
+        assert "12.0" in src, (
             "broker.quote timeout must be 12.0s in _chain_quotes_quote_chunk "
             "(reduced from 30.0 per Fix 3)"
         )

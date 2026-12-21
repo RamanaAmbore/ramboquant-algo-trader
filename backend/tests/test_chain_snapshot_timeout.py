@@ -49,17 +49,19 @@ async def test_chain_snapshot_timeout_returns_empty():
     window_strikes = [24000.0, 24050.0]
 
     mock_broker = MagicMock()
+    mock_broker.quote.side_effect = lambda keys: __import__("time").sleep(0.3) or {"some": "data"}
 
-    async def _slow_thread(*_args, **_kwargs):
-        await asyncio.sleep(30)  # far beyond the 10s timeout
-        return {"some": "data"}
+    real_wait_for = asyncio.wait_for
+
+    async def _short_wait_for(aw, timeout):
+        assert timeout == 10.0  # the gateway budget is still 10s
+        return await real_wait_for(aw, 0.05)
 
     with patch(
         "backend.brokers.registry.get_market_data_broker",
         return_value=mock_broker,
     ), patch(
-        "asyncio.to_thread",
-        new=AsyncMock(side_effect=_slow_thread),
+        "backend.api.helpers.quote_gateway.asyncio.wait_for", new=_short_wait_for,
     ):
         quote_resp, key_meta = await _chain_snapshot_batch_quote(
             "NIFTY", "2026-08-28", sym_by_strike, window_strikes
@@ -83,13 +85,11 @@ async def test_chain_snapshot_broker_exception_returns_empty():
     window_strikes = [24000.0]
 
     mock_broker = MagicMock()
+    mock_broker.quote.side_effect = RuntimeError("broker down")
 
     with patch(
         "backend.brokers.registry.get_market_data_broker",
         return_value=mock_broker,
-    ), patch(
-        "asyncio.to_thread",
-        new=AsyncMock(side_effect=RuntimeError("broker down")),
     ):
         quote_resp, key_meta = await _chain_snapshot_batch_quote(
             "NIFTY", "2026-08-28", sym_by_strike, window_strikes
@@ -117,13 +117,11 @@ async def test_chain_snapshot_happy_path():
     }
 
     mock_broker = MagicMock()
+    mock_broker.quote.return_value = fake_data
 
     with patch(
         "backend.brokers.registry.get_market_data_broker",
         return_value=mock_broker,
-    ), patch(
-        "asyncio.to_thread",
-        new=AsyncMock(return_value=fake_data),
     ):
         quote_resp, key_meta = await _chain_snapshot_batch_quote(
             "NIFTY", "2026-08-28", sym_by_strike, window_strikes

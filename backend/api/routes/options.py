@@ -34,6 +34,7 @@ import msgspec
 import numpy as np
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
+from backend.api.helpers.quote_gateway import gateway_quote
 from backend.api.helpers.http_errors import internal_http_error
 
 from backend.api.algo.derivatives import (
@@ -962,10 +963,8 @@ async def _mcx_batch_quote_futures(
     _fut_quote_resp: dict = {}
     if _fut_quote_keys:
         try:
-            _fut_quote_resp = await asyncio.wait_for(
-                asyncio.to_thread(price_broker.quote, _fut_quote_keys),
-                timeout=10.0,
-            ) or {}
+            _fut_quote_resp = await gateway_quote(
+                price_broker, _fut_quote_keys, 10.0, "mcx-leg-futs", raise_on_fail=True)
         except asyncio.TimeoutError:
             logger.warning(
                 "MCX per-leg futures batch quote timed out (10s); "

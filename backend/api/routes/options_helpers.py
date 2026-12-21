@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import threading as _threading
 from datetime import date, datetime, timedelta
+from backend.api.helpers.quote_gateway import gateway_quote
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Optional, TYPE_CHECKING
 
@@ -102,10 +103,7 @@ async def _resolve_spot_ticker(
     """
     key = underlying_ltp_key(underlying)
     try:
-        resp = await asyncio.wait_for(
-            asyncio.to_thread(broker.quote, [key]),  # type: ignore[attr-defined]
-            timeout=5.0,
-        ) or {}
+        resp = await gateway_quote(broker, [key], 5.0, "spot", raise_on_fail=True)
         quote_dict = resp.get(key) or {}
         px, src = ltp_from_quote(quote_dict)  # type: ignore[operator]
         if px is not None:
@@ -130,10 +128,7 @@ async def _commodity_spot_4a(
     """Step 4a: quote MCX:{resolved_sym}; return result tuple on success or None."""
     full_key = f"MCX:{resolved_sym}"
     try:
-        resp = await asyncio.wait_for(
-            asyncio.to_thread(broker.quote, [full_key]),  # type: ignore[attr-defined]
-            timeout=5.0,
-        ) or {}
+        resp = await gateway_quote(broker, [full_key], 5.0, "mcx-spot", raise_on_fail=True)
         quote_dict = resp.get(full_key) or {}
         px, _src = ltp_from_quote(quote_dict)  # type: ignore[operator]
         if px is not None:
@@ -164,10 +159,7 @@ async def _commodity_spot_4b(
         for ex in exchanges:
             full_key = f"{ex}:{fut_sym}"
             try:
-                resp = await asyncio.wait_for(
-                    asyncio.to_thread(broker.quote, [full_key]),  # type: ignore[attr-defined]
-                    timeout=5.0,
-                ) or {}
+                resp = await gateway_quote(broker, [full_key], 5.0, "fut-spot", raise_on_fail=True)
                 quote_dict = resp.get(full_key) or {}
                 px, _src = ltp_from_quote(quote_dict)  # type: ignore[operator]
                 if px is not None:
@@ -877,10 +869,8 @@ async def _chain_snapshot_batch_quote(
     quote_resp: dict = {}
     if keys:
         try:
-            quote_resp = await asyncio.wait_for(
-                asyncio.to_thread(get_market_data_broker().quote, keys),
-                timeout=10.0,
-            ) or {}
+            quote_resp = await gateway_quote(
+                get_market_data_broker(), keys, 10.0, "chain-snapshot", raise_on_fail=True)
         except asyncio.TimeoutError:
             logger.warning(
                 "chain-snapshot quote() timed out for %s/%s", und, exp,
