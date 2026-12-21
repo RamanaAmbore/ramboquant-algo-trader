@@ -65,6 +65,8 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
 const PAGE_PATH = resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte');
+// Greeks (position) card markup moved to StrategySummaryCards.svelte — scan both.
+const SUMMARY_PATH = resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/StrategySummaryCards.svelte');
 
 /** Known-good Greek descriptions, copied verbatim from the Greeks (position)
  *  card — the SSOT wording. */
@@ -85,7 +87,7 @@ const EV_TEXT = 'Expected value — probability-weighted average payoff at expir
 // ── Suite 1: Source audit — byte-exact wording parity + hideButton wiring (always green, no network) ──
 
 test.describe('Source audit — header-chip Greek InfoHint text + hideButton wiring', () => {
-  const src = readFileSync(PAGE_PATH, 'utf8');
+  const src = readFileSync(PAGE_PATH, 'utf8') + '\n' + readFileSync(SUMMARY_PATH, 'utf8');
 
   // Isolate the header-chips block (opt-section-chips) and the Greeks-card
   // block (opt-kv-greeks) independently so we're comparing the right pair

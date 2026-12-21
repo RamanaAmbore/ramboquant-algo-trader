@@ -522,6 +522,10 @@ test.describe('Live — app.css site-wide overflow-x backstop', () => {
   });
 });
 
+// The Greeks/Risk cards (markup + CSS) moved from +page.svelte into StrategySummaryCards.svelte;
+// scan both so the source pins keep their original semantics.
+const readDerivWithSummary = () => readFile('src/routes/(algo)/admin/derivatives/+page.svelte') + '\n' + readFile('src/routes/(algo)/admin/derivatives/StrategySummaryCards.svelte');
+
 // ── 2026-09-30 follow-up batch — derivatives +page.svelte / MarketPulse ──
 // kv-pair value alignment inconsistency (Aggregate right-flush vs Greeks
 // left, Risk conditionally left/right), Greeks card overflow below 600px,
@@ -529,7 +533,7 @@ test.describe('Live — app.css site-wide overflow-x backstop', () => {
 // empty-states/toast, and the Symbols/StrategyPicker space-between gap.
 
 test.describe('Static source checks — derivatives +page.svelte (kv-pair alignment)', () => {
-  const content = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
+  const content = readDerivWithSummary();
 
   test('.kv-v base rule is left-aligned by default (no margin-left: auto / text-align: right)', () => {
     const body = ruleBody(content, '.kv-v');
@@ -1495,7 +1499,7 @@ test.describe('Static source checks — Legs (.cand-grid) left-padding unified',
 });
 
 test.describe('Static source checks — Greeks (.opt-kv-greeks) left-padding + divider', () => {
-  const content = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
+  const content = readDerivWithSummary();
 
   test('.kv-k-greek base rule swaps only the 0.2rem bleed-compensation term for the shared var (left only, right untouched)', () => {
     const body = ruleBody(content, '.opt-kv-greeks .kv-k-greek');
@@ -1553,7 +1557,7 @@ test.describe('Static source checks — Greeks (.opt-kv-greeks) left-padding + d
 });
 
 test.describe('Static source checks — Risk & EV (.opt-kv-risk) left-padding + divider', () => {
-  const content = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
+  const content = readDerivWithSummary();
 
   test('.kv-risk-colhdr base rule swaps only the 0.2rem bleed-compensation term for the shared var', () => {
     const body = ruleBody(content, '.opt-kv-risk .kv-risk-colhdr');
@@ -1617,7 +1621,7 @@ test.describe('Static source checks — Risk & EV (.opt-kv-risk) left-padding + 
 });
 
 test.describe('Static source checks — Snapshot (.byund-grid) left-padding unified', () => {
-  const content = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
+  const content = readDerivWithSummary();
 
   test('.byund-headrow > span and .byund-row > span both swap only the left shorthand component for the shared var', () => {
     const headBody = ruleBody(content, '.byund-headrow > span');

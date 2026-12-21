@@ -41,7 +41,7 @@ test.describe('Static source checks — InfoHint trigger sites use cursor:pointe
   });
 
   test('admin/derivatives +page.svelte — Greeks/Risk label triggers + .kv-k rule use cursor:pointer', () => {
-    const src = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
+    const src = readFile('src/routes/(algo)/admin/derivatives/+page.svelte') + readFile('src/routes/(algo)/admin/derivatives/StrategySummaryCards.svelte');
     // The hand-rolled `.opt-block-h` headers were replaced by CardHeader; the
     // InfoHint triggers are now the per-label `.kv-k-greek` buttons.
     expect(src).toMatch(/<span class="kv-k kv-k-greek" bind:this=\{_sumHintAnchor\.delta\} role="button"/);

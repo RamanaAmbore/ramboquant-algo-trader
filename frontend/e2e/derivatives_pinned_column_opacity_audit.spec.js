@@ -570,7 +570,8 @@ test.describe('Fix 7 (P1) — .cand-scroll / .byund-scroll scrollbar-color genui
   // not overlooked — pinned the structural absence here so this stays
   // a deliberate decision, not silent.
   test('source: .opt-kv-greeks / .opt-kv-risk have no pinned column, so no scrollbar-overlap risk to fix', () => {
-    const src = readFileSync(PAGE_SOURCE_PATH, 'utf-8');
+    // Greeks/Risk markup moved to StrategySummaryCards.svelte — scan both.
+    const src = readFileSync(PAGE_SOURCE_PATH, 'utf-8') + '\n' + readFileSync(PAGE_SOURCE_PATH.replace('+page.svelte', 'StrategySummaryCards.svelte'), 'utf-8');
     const greeksMarkupIdx = src.indexOf('opt-kv opt-kv-greeks');
     const riskMarkupIdx = src.indexOf('opt-kv opt-kv-risk');
     expect(greeksMarkupIdx).toBeGreaterThan(-1);

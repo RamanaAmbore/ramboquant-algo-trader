@@ -69,7 +69,8 @@ const __dirname = path.dirname(__filename);
 const readFile = (relPath) => readFileSync(path.resolve(__dirname, '..', relPath), 'utf-8');
 
 const APP_CSS = readFile('src/app.css');
-const DERIV_SRC = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
+// StrategySummaryCards.svelte holds the Greeks/Risk (.opt-kv-*) markup + CSS moved out of +page.svelte.
+const DERIV_SRC = readFile('src/routes/(algo)/admin/derivatives/+page.svelte') + '\n' + readFile('src/routes/(algo)/admin/derivatives/StrategySummaryCards.svelte');
 const SIM_PANEL_SRC = readFile('src/lib/execution/SimulatorPanel.svelte');
 
 /** Extract the FIRST `.selector { ... }` (or bare-prop) rule body, or null. */

@@ -70,11 +70,13 @@ import { mockDerivativesApi, blockLiveTicks, DEFAULT_SYM } from './fixtures/deri
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PAGE_PATH = path.resolve(__dirname, '..', 'src/routes/(algo)/admin/derivatives/+page.svelte');
+// Greeks/Risk cards (markup + CSS) moved to StrategySummaryCards.svelte — scan both.
+const SUMMARY_PATH = path.resolve(__dirname, '..', 'src/routes/(algo)/admin/derivatives/StrategySummaryCards.svelte');
 
 // ── Suite 1: static source checks (no network, always green) ──────────────
 
 test.describe('Static source checks — Greeks/Risk restructure shape', () => {
-  const src = readFileSync(PAGE_PATH, 'utf8');
+  const src = readFileSync(PAGE_PATH, 'utf8') + '\n' + readFileSync(SUMMARY_PATH, 'utf8');
 
   const greeksStart = src.indexOf('<div class="opt-kv opt-kv-greeks algo-grid-chrome">');
   const greeksEnd = src.indexOf('Risk &amp; expected value', greeksStart);
