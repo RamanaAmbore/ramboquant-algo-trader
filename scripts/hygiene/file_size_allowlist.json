@@ -87,7 +87,7 @@
     "backend/api/routes/metrics.py": 319,
     "backend/api/routes/nav.py": 685,
     "backend/api/routes/news.py": 887,
-    "backend/api/routes/options.py": 3454,
+    "backend/api/routes/options.py": 2452,
     "backend/api/routes/options_helpers.py": 999,
     "backend/api/routes/orders.py": 2942,
     "backend/api/routes/orders_basket.py": 1147,
