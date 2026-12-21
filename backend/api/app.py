@@ -777,9 +777,7 @@ from backend.api.audit import AuditMiddleware
 # on shutdown.
 from backend.api.middleware import perf_stats as _perf_stats
 
-_perf_middleware: list = [RouteLatencyMiddleware()]
-_perf_on_startup: list = [configure_executors]
-_perf_on_shutdown: list = []
+_perf_middleware, _perf_on_startup, _perf_on_shutdown = [RouteLatencyMiddleware()], [configure_executors], []
 if _perf_stats.is_enabled():
     _perf_middleware.append(_perf_stats.PerfStatsMiddleware())
 
