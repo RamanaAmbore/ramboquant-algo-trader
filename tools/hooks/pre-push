@@ -29,6 +29,15 @@ if [ "${RAMBOQ_SKIP_HYGIENE_GATE:-0}" != "1" ] && [ -n "$rngs" ]; then
   if echo "$changed" | grep -Eq '^backend/.*\.py$|^backend/tests/ssot_guards'; then
     "$PY" -m pytest backend/tests/test_ssot_guards.py -q --tb=line -p no:cacheprovider 2>&1 | tail -4 | grep -Eq 'failed|error' && { echo "pre-push: SSOT backend ratchet FAILED (backend/tests/test_ssot_guards.py)"; fail=1; }
   fi
+  # Complexity gate (radon D/E/F), changed backend files only: a plain `git push` used to skip it (only
+  # /dprod, /refact and the weekly hygiene ran it). Same command the project documents; never bypass it.
+  if echo "$changed" | grep -Eq '^backend/.*\.py$'; then
+    cc_files="$(echo "$changed" | grep -E '^backend/.*\.py$' | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
+    if [ -n "$cc_files" ]; then
+      cc_out="$("$PY" -m radon cc $cc_files -s -n D 2>&1)"
+      if [ -n "$cc_out" ]; then echo "$cc_out" | head -20; echo "pre-push: complexity gate FAILED (radon grade D/E/F in changed backend files)"; fail=1; fi
+    fi
+  fi
   if echo "$changed" | grep -Eq '^frontend/src/'; then
     ( cd frontend && npx vitest run src/lib/__tests__/uiTokenGuards.test.js src/lib/__tests__/data/derivationSsotGuards.test.js 2>&1 | tail -12 | grep -Eq 'failed' ) && { echo "pre-push: frontend token/SSOT ratchet FAILED (uiTokenGuards / derivationSsotGuards)"; fail=1; }
   fi

@@ -413,19 +413,25 @@ PYEOF
       # Litestar is up. Uvicorn binds locally to 8000 (prod) / 8001 (dev) —
       # CLAUDE.md's "8502/8503" labels are the public-facing identifiers via nginx,
       # not the in-process ports a curl from the same host can reach.
-      # 24 attempts x (5s curl timeout + 5s sleep) ~= 2-4 min: a cold start under build load
-      # (load avg 15 on this host) routinely needs more than the old 6-attempt (~1 min) window.
-      for i in $(seq 1 24); do
+      # Time-based window (HEALTH_WAIT_SECS, default 600s). 2026-12-21: after `systemctl restart` the API
+      # needed ~4.5 min (DB table verify + grammar/agent/settings seeds, host at load avg ~15) before it
+      # answered, and the old 6-attempt (~1 min) loop sent a false failure alert on every deploy. The loop
+      # exits on the first healthy answer, so a fast start still returns immediately.
+      HEALTH_WAIT_SECS="${HEALTH_WAIT_SECS:-600}"
+      HEALTH_START=$(date +%s)
+      i=0
+      while [ $(( $(date +%s) - HEALTH_START )) -lt "$HEALTH_WAIT_SECS" ]; do
+          i=$((i + 1))
           if curl -fsS --max-time 5 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1 || \
              curl -fsS --max-time 5 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
               DEPLOY_STATUS="ok"
-              echo "[$TS] Health check OK on port $PORT (attempt $i)"
+              echo "[$TS] Health check OK on port $PORT (attempt $i, $(( $(date +%s) - HEALTH_START ))s)"
               break
           fi
           sleep 5
       done
       if [ "$DEPLOY_STATUS" = "fail" ]; then
-          echo "[$TS] ERROR: Health check failed — service did not respond on port $PORT after 24 attempts"
+          echo "[$TS] ERROR: Health check failed — service did not respond on port $PORT after ${HEALTH_WAIT_SECS}s ($i attempts)"
       fi
   else
       # Frontend-only push — preserve broker sessions + KiteTicker + caches.
