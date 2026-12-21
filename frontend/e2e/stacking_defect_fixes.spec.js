@@ -62,6 +62,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockBrokerHealthEnv } from './fixtures/brokerHealthMock.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -1045,6 +1046,7 @@ test.describe('Functional — Escape priority inversions exposed by the backdrop
   });
 
   test('broker-chip auth modal opened over a fullscreen card: one Escape closes only the modal', async ({ page }) => {
+    await mockBrokerHealthEnv(page);
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
     const fsBtn = page.locator('.bucket-card-activity button.fs-btn:visible').first();

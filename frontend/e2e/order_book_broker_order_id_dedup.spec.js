@@ -36,38 +36,7 @@
  *     e2e/order_book_broker_order_id_dedup.spec.js --project=chromium-desktop
  */
 import { test, expect } from '@playwright/test';
-
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedAuth = null;
-
-async function authOnce(page) {
-  if (!_cachedAuth) {
-    const envToken = process.env.PLAYWRIGHT_AUTH_TOKEN;
-    let tok = envToken || null;
-    if (!tok) {
-      for (const delay of [0, 20000, 65000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: _AUTH_USER, password: _AUTH_PASS },
-        });
-        if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-        if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login ${resp.status()}`);
-      }
-    }
-    if (!tok) throw new Error('authOnce: login rate-limited');
-    _cachedAuth = { token: tok, user_id: _AUTH_USER };
-  }
-  const { token, user_id } = _cachedAuth;
-  await page.goto('/');
-  await page.evaluate(({ tok, usr }) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: usr, username: usr, role: 'admin', display_name: usr,
-    }));
-  }, { tok: token, usr: user_id });
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
-}
+import { loginAsAdmin } from './fixtures/auth.js';
 
 // Fixed "now" = 2026-09-30 10:00 IST = 2026-09-30T04:30:00Z — keeps every
 // row inside today's 08:00 IST session boundary (unrelated session filter).
@@ -157,7 +126,7 @@ test.describe('OrderBook / ChaseCard — broker_order_id dedup (Sprint 2a)', () 
   test.setTimeout(60_000);
 
   test('a live order with both a broker row and an algo row renders exactly once in OrderBook', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
@@ -174,7 +143,7 @@ test.describe('OrderBook / ChaseCard — broker_order_id dedup (Sprint 2a)', () 
   });
 
   test('Modify/Cancel buttons render on the deduped broker-origin row, not suppressed by the new _rowOrigin flag', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
@@ -190,7 +159,7 @@ test.describe('OrderBook / ChaseCard — broker_order_id dedup (Sprint 2a)', () 
   });
 
   test("ChaseCard's broker_order_id dedup excludes an active chase from the Pending Orders list", async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
     await mockOrdersEndpoints(page);
 
@@ -301,7 +270,7 @@ test.describe('OrderBook — chase cancel-and-replace dedup (2026-10-23)', () =>
       await route.continue();
     });
 
-    await authOnce(page);
+    await loginAsAdmin(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
 
     await page.goto('/orders');

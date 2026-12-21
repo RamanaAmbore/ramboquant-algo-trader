@@ -89,6 +89,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockTicketEnv, pickSideAndQty, submitUntilSent } from './fixtures/ticketEnv.js';
+import { mockChainEnv } from './fixtures/chainEnv.js';
 import { readFileSync } from 'fs';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
@@ -281,6 +282,8 @@ test.describe('OrderTicket market-state badge', () => {
       }),
     }));
     await loginAsAdmin(page);
+    await mockTicketEnv(page);
+    await _mockInstruments(page);
     await page.goto(`${BASE}/orders?symbol=CRUDEOIL`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     // Market-status badge moved to the shared page header
@@ -349,6 +352,8 @@ test.describe('OrderTicket market-state badge', () => {
       }),
     }));
     await loginAsAdmin(page);
+    // Instrument master (GOLD is an MCX root), chain quotes and ticket envelope.
+    await mockChainEnv(page);
     await page.goto(`${BASE}/orders?symbol=GOLD`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const mktPill = page.locator('[data-testid="algo-ts-market-badge-any"]').first();

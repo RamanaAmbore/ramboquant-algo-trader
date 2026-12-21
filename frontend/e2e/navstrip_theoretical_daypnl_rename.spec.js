@@ -53,6 +53,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 /**
  * `.ps-strip` (PositionStrip, mounted unconditionally in
@@ -87,6 +88,7 @@ async function requirePsStrip(page) {
 test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
   test('group P InfoHint popup text says Day Model P&L / Day Market P&L, never Adjusted Market Change', async ({ page }) => {
     test.setTimeout(60000);
+    await mockPulseEnv(page);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
 
@@ -109,6 +111,7 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
 
   test('P pill slot 2 (.ps-model) title attribute says Model P&L', async ({ page }) => {
     test.setTimeout(60000);
+    await mockPulseEnv(page);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
 
@@ -128,6 +131,7 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
 
   test('P pill breakdown popup caption references Model P&L', async ({ page }) => {
     test.setTimeout(60000);
+    await mockPulseEnv(page);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
 
@@ -158,6 +162,7 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
     // removed... there is also dotted bar below the field. remove that
     // too" (the dashed underline, .ps-model's own text-decoration).
     test.setTimeout(60000);
+    await mockPulseEnv(page);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
 

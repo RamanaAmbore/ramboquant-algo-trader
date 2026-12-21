@@ -40,6 +40,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 import { mockTicketEnv, openOrdersTicket } from './fixtures/ticketEnv.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
 
 const ROOT = new URL('../src/lib', import.meta.url).pathname;
 
@@ -65,6 +66,7 @@ async function _seedNiftyOnTicket(page) {
   // Fixture ticket env: instruments, quote, preflight and execution mode are
   // pinned, so the NIFTY symbol resolves without the live instrument search.
   await mockTicketEnv(page);
+  await mockChainInstruments(page);
   await openOrdersTicket(page, { mock: false });
 }
 
