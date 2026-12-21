@@ -6,7 +6,7 @@
     "backend/api/algo/actions_paper.py::except_pass": 1,
     "backend/api/algo/actions_sim.py::except_pass": 2,
     "backend/api/algo/actions_sim.py::naive_now": 1,
-    "backend/api/algo/agent_engine.py::except_pass": 1,
+    "backend/api/algo/agent_engine_rich_alert.py::except_pass": 1,
     "backend/api/algo/agent_evaluator.py::except_pass": 3,
     "backend/api/algo/chase.py::except_pass": 1,
     "backend/api/algo/chase_cancel.py::bare_create_task": 2,
