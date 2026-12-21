@@ -26,6 +26,13 @@ const DERIV_SRC = path.resolve(
   'src/routes/(algo)/admin/derivatives/+page.svelte'
 );
 
+// expiryPnl's import moved with the payoff-curve math (derivativesPayoffCurve.js), so the
+// import-presence check reads the page AND that module (same regex, same assertions).
+const DERIV_CURVE_SRC = path.resolve(
+  process.cwd(),
+  'src/lib/data/derivativesPayoffCurve.js'
+);
+
 const DERIV_MATH_SRC = path.resolve(
   process.cwd(),
   'src/lib/data/derivativesMath.js'
@@ -89,7 +96,7 @@ test('SSOT: Derivatives O/N Qty column header and CSS grid track exist', () => {
 });
 
 test('SSOT: Derivatives expiryPnl import includes decomposeSymbol for futures parsing', () => {
-  const src = fs.readFileSync(DERIV_SRC, 'utf8');
+  const src = fs.readFileSync(DERIV_SRC, 'utf8') + '\n' + fs.readFileSync(DERIV_CURVE_SRC, 'utf8');
 
   // Must import decomposeSymbol
   const hasDecompose = /import\s*\{[^}]*\bdecomposeSymbol\b[^}]*\}/.test(src);
