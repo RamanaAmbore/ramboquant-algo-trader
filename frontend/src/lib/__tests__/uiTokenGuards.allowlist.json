@@ -165,13 +165,11 @@
       "borderRadius": 1
     },
     "../OptionsPayoff.svelte": {
-      "hex": 28,
-      "rgba": 14,
-      "zIndex": 9,
-      "borderRadius": 10,
-      "boxShadow": 1,
-      "fontSize": 7,
-      "fontFamily": 4
+      "hex": 3,
+      "rgba": 8,
+      "zIndex": 6,
+      "borderRadius": 3,
+      "fontFamily": 2
     },
     "../OrderBook.svelte": {
       "hex": 14,
@@ -398,6 +396,28 @@
       "borderRadius": 1,
       "boxShadow": 2,
       "fontSize": 1
+    },
+    "../payoff/PayoffChartDteSlider.svelte": {
+      "rgba": 1,
+      "borderRadius": 3,
+      "fontFamily": 1
+    },
+    "../payoff/PayoffChartLegend.svelte": {
+      "hex": 2,
+      "rgba": 1,
+      "borderRadius": 2,
+      "boxShadow": 1,
+      "fontFamily": 1
+    },
+    "../payoff/PayoffChartPills.svelte": {
+      "hex": 19,
+      "zIndex": 2
+    },
+    "../payoff/PayoffChartStats.svelte": {
+      "rgba": 2,
+      "zIndex": 1,
+      "borderRadius": 2,
+      "fontSize": 7
     },
     "routes/(algo)/+layout.svelte": {
       "hex": 19,

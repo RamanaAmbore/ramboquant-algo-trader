@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import SRC from '../OptionsPayoff.svelte?raw';
+import PARENT from '../OptionsPayoff.svelte?raw';
+import DTE_CHILD from '../payoff/PayoffChartDteSlider.svelte?raw';
+
+// The DTE slider shell + its scoped CSS moved into PayoffChartDteSlider.svelte.
+const SRC = PARENT + '\n' + DTE_CHILD;
 
 const rule = (sel) => {
   const i = SRC.indexOf(sel + ' {');

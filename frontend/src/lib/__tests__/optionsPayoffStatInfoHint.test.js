@@ -20,7 +20,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import SRC from '../OptionsPayoff.svelte?raw';
+import PARENT from '../OptionsPayoff.svelte?raw';
+import STATS_CHILD from '../payoff/PayoffChartStats.svelte?raw';
+
+// The stat overlay markup moved into PayoffChartStats.svelte (its own script imports InfoHint).
+const SRC = PARENT + '\n' + STATS_CHILD;
 
 const scriptBlock = SRC.slice(SRC.indexOf('<script>'), SRC.indexOf('</script>'));
 const markupBlock = SRC.slice(SRC.indexOf('</script>'), SRC.lastIndexOf('<style>'));
