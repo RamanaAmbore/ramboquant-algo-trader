@@ -673,3 +673,93 @@ def _nav_account_row(
         "nav_cash": round(nav_cash, 2),
         "nav_positions": round(nav_positions, 2),
     }
+
+
+def _nav_target_is_trading_day(target: date) -> bool:
+    """True when any segment has a session on SESSION date `target`.
+
+    Calendar-driven via `exchange_clock.is_trading_day_today(for_date=...)`
+    (weekday filter + holiday/special-session date overrides). Fails OPEN
+    (True) on an empty schedule cache or any error, so an unknown calendar
+    never changes the pre-existing write policy.
+    """
+    try:
+        from backend.api.helpers.exchange_clock import is_trading_day_today
+        return bool(is_trading_day_today(for_date=target))
+    except Exception:
+        return True
+
+
+async def _nav_carry_forward_row(target: date, snap: dict) -> Optional[dict]:
+    """Non-trading-day fallback for an UNDERSTATED compute (2026-12-21).
+
+    A weekend/holiday has no session of its own, so its NAV is by
+    definition the last trading day's. When the live compute is
+    understated (cold funds cache, no last-known-good) persist a
+    CARRY-FORWARD of the most recent good `nav_daily` row instead of a
+    wrong "cash 0" figure. Never touches an existing row for `target`;
+    never copies a row that is itself understated/forced. Returns the
+    carried values (a `snap` overlay) or None when there is no good prior
+    row (caller then falls back to the pre-existing policy).
+    """
+    from sqlalchemy import select, or_
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from backend.api.database import async_session
+    from backend.api.models import NavDaily
+
+    async with async_session() as s:
+        existing = await s.scalar(
+            select(NavDaily).where(NavDaily.as_of_date == target)
+        )
+        if existing is not None:
+            logger.warning(
+                f"nav_daily: carry-forward skipped for {target.isoformat()} "
+                f"- a row already exists; left untouched"
+            )
+            src = existing
+            wrote = False
+        else:
+            src = await s.scalar(
+                select(NavDaily)
+                .where(
+                    NavDaily.as_of_date < target,
+                    or_(NavDaily.note.is_(None),
+                        ~NavDaily.note.like("%UNDERSTATED%")),
+                )
+                .order_by(NavDaily.as_of_date.desc()).limit(1)
+            )
+            if src is None:
+                return None
+            reason = " | ".join(snap.get("understated") or [])[:200]
+            note = (f"carry-forward of {src.as_of_date.isoformat()} NAV "
+                    f"(non-trading day; live compute understated: {reason})")
+            await s.execute(
+                pg_insert(NavDaily).values(
+                    as_of_date=target, nav=src.nav, cash_total=src.cash_total,
+                    positions_mtm=src.positions_mtm,
+                    holdings_mtm=src.holdings_mtm,
+                    accounts_snapshot=src.accounts_snapshot or [], note=note,
+                ).on_conflict_do_nothing(index_elements=["as_of_date"])
+            )
+            await s.commit()
+            wrote = True
+    if wrote:
+        logger.info(
+            f"nav_daily: non-trading day {target.isoformat()} - carried "
+            f"forward NAV Rs {float(src.nav):,.0f} from "
+            f"{src.as_of_date.isoformat()} instead of an understated write"
+        )
+    return {
+        "nav": float(src.nav), "cash_total": float(src.cash_total),
+        "positions_mtm": float(src.positions_mtm),
+        "holdings_mtm": float(src.holdings_mtm),
+        "carried_forward": True,
+    }
+
+
+async def _nav_carry_forward_if_closed(target: date, snap: dict) -> Optional[dict]:
+    """Carry-forward overlay when `snap` is understated AND `target` has no
+    trading session; None otherwise (caller keeps its normal policy)."""
+    if not snap.get("understated") or _nav_target_is_trading_day(target):
+        return None
+    return await _nav_carry_forward_row(target, snap)

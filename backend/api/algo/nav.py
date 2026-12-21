@@ -336,6 +336,9 @@ from backend.api.algo.nav_phases import (  # noqa: F401 — re-exported facade n
     _rpp_colliding_masks,
     _rpp_resolve_account_total,
     _nav_account_row,
+    _nav_carry_forward_if_closed,
+    _nav_target_is_trading_day,
+    _nav_carry_forward_row,
 )
 
 
@@ -1412,6 +1415,11 @@ async def write_nav_snapshot(
     if snap["errors"]:
         note = "errors: " + " | ".join(snap["errors"])[:500]
 
+    # 2026-12-21: non-trading day + understated -> carry last good row forward.
+    _cf = await _nav_carry_forward_if_closed(target, snap)
+    if _cf is not None:
+        return {**snap, **_cf}
+
     if snap.get("understated") and not force:
         logger.warning(
             f"nav_daily: SKIPPED write for {target.isoformat()} — understated "
@@ -1468,19 +1476,9 @@ async def write_nav_snapshot(
         )
         await s.execute(stmt)
         await s.commit()
-    # 2026-12-13 fix — the log line's cash/pos terms are now the SAME
-    # `nav_cash`/`nav_positions` legs `nav` is actually built from per
-    # account (see `_nav_account_row()`'s own docstring), summed across
-    # `by_account`, so `cash + pos + hold` in this line always equals
-    # `nav` exactly — for EVERY account, Kite or not. Before this fix,
-    # the line used the firm-wide INFORMATIONAL aggregates
-    # (`snap["cash_total"]`/`snap["positions_mtm"]`), which no longer
-    # reconcile to `nav` for a Kite-formula account (confirmed gap
-    # ≈₹47.8L on a real `nav_daily` row — see docs/reference/nav-pnl.md's "Fix 4"
-    # write-up). The PERSISTED `cash_total`/`positions_mtm` columns
-    # above are intentionally UNCHANGED — adding real persisted
-    # `nav_cash`/`nav_positions` columns is a separate, bigger decision
-    # (a migration) left to the operator, not done here.
+    # 2026-12-13: log terms are the per-account `nav_cash`/`nav_positions` legs
+    # `nav` is built from (reconcile exactly); PERSISTED cash_total/positions_mtm
+    # columns stay the informational aggregates (changing them needs a migration).
     _log_cash_total = sum(
         row.get("nav_cash", 0.0) for row in (snap.get("by_account") or {}).values()
     )
