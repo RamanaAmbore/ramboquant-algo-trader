@@ -353,7 +353,13 @@ class TestSpawnDailyPnlSync:
         async def _noop():
             pass
 
-        with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
+        async def _no_gate(cycle, now_fn):
+            # the session-roll gate waits for the 08:00 marker; this test is
+            # about spawning, so it must not depend on the wall clock.
+            await cycle()
+
+        with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+                patch("backend.api.background_tasks.pnl_sync.run_after_session_roll", _no_gate):
             with patch.object(bg, "_daily_pnl_sync_cycle", _noop):
                 bg._PNL_SYNC_TASK = None
                 bg._spawn_daily_pnl_sync()
