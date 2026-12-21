@@ -81,11 +81,11 @@ export function captureLevels({ maxProfit, ev }) {
 
 /** "+₹25K / −₹10K"; each side '—' when null/unbounded. @param {(n:number)=>string} fmt */
 export function fmtMaxPl(maxProfit, maxLoss, fmt) {
-  const side = (/** @type {unknown} */ n, /** @type {string} */ sign) => {
-    const v = fin(n);
-    return v == null ? '—' : `${sign}${fmt(Math.abs(v))}`;
-  };
-  return `${side(maxProfit, '+')} / ${side(maxLoss, '−')}`;
+  // Operator 2026-12-21: show only the first (max-profit) side. maxLoss stays in the
+  // signature so callers and the Risk & EV card keep one shared decision object.
+  void maxLoss;
+  const v = fin(maxProfit);
+  return v == null ? '—' : `+${fmt(Math.abs(v))}`;
 }
 
 /** One number, e.g. "62%"; '—' for null. @param {number|null|undefined} pop (fraction 0..1) */
@@ -102,7 +102,7 @@ export function decisionRows({ decision, breakevens, spot, iv, dte }, fmt) {
   if (!decision || fin(spot) == null) return [];
   return [
     { key: 'maxpl', label: 'Max P/L', value: fmtMaxPl(decision.maxProfit, decision.maxLoss, fmt),
-      hint: 'Best / worst P&L at expiry across the whole price range. A side shows — when it is unbounded or unavailable. Same figures as the Risk & EV card.' },
+      hint: 'Best P&L at expiry across the whole price range. Shows — when it is unbounded or unavailable. Max loss is in the Risk & EV card.' },
     { key: 'bedist', label: 'BE dist', value: fmtBeDist(beDistance({ breakevens, spot, iv, dte })),
       hint: 'Distance from spot to the nearest breakeven, as a % of spot and in σ (one-σ expected move to expiry: spot × IV × √(DTE/365)). Sign shows the side: + above spot, − below.' },
     { key: 'pop', label: 'POP', value: fmtPop(decision.pop),

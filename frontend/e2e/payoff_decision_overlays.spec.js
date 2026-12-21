@@ -188,7 +188,8 @@ test.describe('Payoff decision overlays (2026-12-20)', () => {
     // Rows live inside the overlay grid: exactly 2 grid cells per row (no layout shift).
     await expect(row('pop').locator('.ps-v')).toHaveText('62%');
     const maxpl = ((await row('maxpl').locator('.ps-v').textContent()) || '');
-    expect(maxpl).toMatch(/^\+.*8.*\/ −.*3/);
+    // Only the max-profit side is shown (operator 2026-12-21): no '/ −loss' half.
+    expect(maxpl).toMatch(/^\+[^/−]*8[^/−]*$/);
     // Nearest BE to spot 20000 is 19600 or 20400 (tie → first): -2.0% / +2.0%, ~0.? σ
     const bed = ((await row('bedist').locator('.ps-v').textContent()) || '');
     expect(bed).toMatch(/^[+−]2\.0% · \d\.\dσ$/);

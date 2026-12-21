@@ -74,11 +74,11 @@ describe('captureLevels', () => {
 });
 
 describe('formatters', () => {
-  it('fmtMaxPl shows both sides; null side is — never 0', () => {
-    expect(fmtMaxPl(8000, -3000, fmt)).toBe('+₹8000 / −₹3000');
-    expect(fmtMaxPl(null, -3000, fmt)).toBe('— / −₹3000');
-    expect(fmtMaxPl(8000, undefined, fmt)).toBe('+₹8000 / —');
-    expect(fmtMaxPl(NaN, null, fmt)).toBe('— / —');
+  it('fmtMaxPl shows only the max-profit side; unavailable is — never 0', () => {
+    expect(fmtMaxPl(8000, -3000, fmt)).toBe('+₹8000');
+    expect(fmtMaxPl(null, -3000, fmt)).toBe('—');
+    expect(fmtMaxPl(8000, undefined, fmt)).toBe('+₹8000');
+    expect(fmtMaxPl(NaN, null, fmt)).toBe('—');
   });
   it('fmtPop', () => {
     expect(fmtPop(0.62)).toBe('62%');
@@ -102,6 +102,6 @@ describe('decisionRows', () => {
   });
   it('null fields render — rather than 0', () => {
     const r = decisionRows({ ...base, decision: { maxProfit: null, maxLoss: null, pop: null, ev: null }, breakevens: [] }, fmt);
-    expect(r.map((x) => x.value)).toEqual(['— / —', '—', '—']);
+    expect(r.map((x) => x.value)).toEqual(['—', '—', '—']);
   });
 });
