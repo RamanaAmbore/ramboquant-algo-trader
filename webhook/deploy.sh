@@ -413,7 +413,9 @@ PYEOF
       # Litestar is up. Uvicorn binds locally to 8000 (prod) / 8001 (dev) —
       # CLAUDE.md's "8502/8503" labels are the public-facing identifiers via nginx,
       # not the in-process ports a curl from the same host can reach.
-      for i in 1 2 3 4 5 6; do
+      # 24 attempts x (5s curl timeout + 5s sleep) ~= 2-4 min: a cold start under build load
+      # (load avg 15 on this host) routinely needs more than the old 6-attempt (~1 min) window.
+      for i in $(seq 1 24); do
           if curl -fsS --max-time 5 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1 || \
              curl -fsS --max-time 5 "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then
               DEPLOY_STATUS="ok"
@@ -423,7 +425,7 @@ PYEOF
           sleep 5
       done
       if [ "$DEPLOY_STATUS" = "fail" ]; then
-          echo "[$TS] ERROR: Health check failed — service did not respond on port $PORT after 6 attempts"
+          echo "[$TS] ERROR: Health check failed — service did not respond on port $PORT after 24 attempts"
       fi
   else
       # Frontend-only push — preserve broker sessions + KiteTicker + caches.
