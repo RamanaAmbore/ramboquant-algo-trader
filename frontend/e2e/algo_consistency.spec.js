@@ -492,6 +492,13 @@ test.describe('algo consistency — Phase 1 palette migration guard', () => {
       // Count ONLY var(--c-*) occurrences — the semantic alias layer.
       // var(--algo-*) usages that have no --c-* equivalent (sky, violet,
       // border, bg variants) are intentionally excluded from this floor.
+      // The derivatives page's Greeks/Risk cards and toast stack moved into sibling
+      // components (same route folder) — count their --c-* usages with the page.
+      if (rel.includes('derivatives')) {
+        for (const sib of ['StrategySummaryCards.svelte', 'FillToastStack.svelte']) {
+          src += fs.readFileSync(path.join(path.dirname(abs), sib), 'utf-8');
+        }
+      }
       const matches = (src.match(/var\(--c-/g) || []).length;
       // Identify the floor entry by filename
       const key = rel.includes('dashboard')
