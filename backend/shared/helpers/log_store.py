@@ -31,10 +31,10 @@ _SKIP_PREFIXES = (
     "backend.shared.helpers.error_alerts",
     "backend.api.algo.event_agents",
     "backend.api.persistence.write_queue",
+    "backend.api.perf",
     "sqlalchemy",
     "asyncio",
-    "httpx",
-    "urllib3",
+    "httpx", "urllib3",
 )
 _STANDARD_ATTRS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {"message", "asctime", "tags"}
 

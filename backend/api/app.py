@@ -30,6 +30,7 @@ from litestar.static_files import create_static_files_router
 from backend.api.background import on_startup as bg_startup, on_shutdown as bg_shutdown
 from backend.api.database import init_db
 from backend.api.routes.admin import AdminController
+from backend.api.routes.perf_admin import PerfAdminController, RouteLatencyMiddleware, configure_executors
 from backend.api.routes.agents import AgentController
 from backend.api.routes.audit import AuditController
 from backend.api.routes.strategies import StrategiesController
@@ -194,7 +195,7 @@ else:
 
 _route_handlers = [
     AuthController,
-    AdminController,
+    AdminController, PerfAdminController,
     AgentController,
     AuditController,
     StrategiesController,
@@ -776,9 +777,7 @@ from backend.api.audit import AuditMiddleware
 # on shutdown.
 from backend.api.middleware import perf_stats as _perf_stats
 
-_perf_middleware: list = []
-_perf_on_startup: list = []
-_perf_on_shutdown: list = []
+_perf_middleware, _perf_on_startup, _perf_on_shutdown = [RouteLatencyMiddleware()], [configure_executors], []
 if _perf_stats.is_enabled():
     _perf_middleware.append(_perf_stats.PerfStatsMiddleware())
 

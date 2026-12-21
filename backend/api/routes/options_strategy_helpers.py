@@ -4,6 +4,7 @@ No behaviour change: bodies are moved verbatim; `backend.api.routes.options`
 re-exports every name so existing imports and patch targets keep working.
 """
 from __future__ import annotations
+from backend.api.helpers.quote_gateway import gateway_quote
 from backend.api.algo.derivatives import DEFAULT_RISK_FREE, _accumulate_leg_slice, days_to_expiry, option_quote_key, parse_tradingsymbol
 from litestar.exceptions import HTTPException
 from backend.api.routes.options_schemas import LegDetail, OptionGreeks
@@ -311,10 +312,9 @@ async def _strategy_fetch_bulk_quote(
     quote_resp: dict = {}
     if need_quote:
         try:
-            quote_resp = await asyncio.wait_for(
-                asyncio.to_thread(_price_broker.quote, list(need_quote.keys())),
-                timeout=10.0,
-            ) or {}
+            quote_resp = await gateway_quote(
+                _price_broker, list(need_quote.keys()), 10.0, "strategy", raise_on_fail=True,
+            )
         except asyncio.TimeoutError:
             logger.warning("Strategy quote() timed out (10s)")
         except Exception as e:

@@ -759,6 +759,7 @@ SEEDS: list[tuple] = [
      None, {}),
 ]
 from backend.shared.helpers.claude_market_seeds import CLAUDE_MARKET_SEEDS; SEEDS.extend(CLAUDE_MARKET_SEEDS)  # noqa: E402,E702
+from backend.shared.helpers.perf_seeds import PERF_SEEDS; SEEDS.extend(PERF_SEEDS)  # noqa: E402,E702
 # ═════════════════════════════════════════════════════════════════════════
 #  Seeder + cache refresh
 # ═════════════════════════════════════════════════════════════════════════

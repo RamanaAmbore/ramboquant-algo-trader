@@ -534,3 +534,13 @@ def stub_connections(reset_singletons, stub_kite_connection):
     return conn
 
 
+
+
+@pytest.fixture(autouse=True)
+def _reset_quote_gateway_state():
+    """Drop the quote gateway's in-flight/last-good maps so one test's quote
+    can never answer (cached-first / stale-served) a later test."""
+    from backend.api.helpers import quote_gateway
+    quote_gateway.reset_for_tests()
+    yield
+    quote_gateway.reset_for_tests()

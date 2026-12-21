@@ -4,6 +4,7 @@ No behaviour change: bodies are moved verbatim; `backend.api.routes.options`
 re-exports every name so existing imports and patch targets keep working.
 """
 from __future__ import annotations
+from backend.api.helpers.quote_gateway import gateway_quote
 from backend.api.routes.options_schemas import ChainQuoteRow
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE, timestamp_indian
 import re as _re
@@ -77,10 +78,7 @@ async def _chain_quotes_quote_chunk(
 ) -> dict:
     """One bounded quote() call; a failure degrades only this chunk."""
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(broker.quote, chunk),
-            timeout=12.0,
-        ) or {}
+        return await gateway_quote(broker, chunk, 12.0, "chain-quotes", raise_on_fail=True)
     except asyncio.TimeoutError:
         logger.warning(
             "[chain-quotes] broker.quote timed out after 12s for chunk %d (%d keys)",

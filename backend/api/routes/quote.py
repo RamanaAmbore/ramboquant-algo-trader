@@ -354,9 +354,9 @@ async def _get_cached_batch_quote(broker_keys: list[str]) -> dict:
         ",".join(dedup_keys).encode()
     ).hexdigest()
 
-    def _fetch() -> dict:
-        broker = get_market_data_broker()
-        return broker.quote(broker_keys)
+    async def _fetch() -> dict:  # strict: failure propagates, never cached
+        from backend.api.helpers.quote_gateway import gateway_quote
+        return await gateway_quote(get_market_data_broker(), broker_keys, None, "quote-batch", strict=True)
 
     return await get_or_fetch(cache_key, _fetch, ttl_seconds=2)
 
