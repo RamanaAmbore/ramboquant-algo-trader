@@ -113,7 +113,10 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
     // There is a single <button class="oes-common-submit"> in SymbolPanel —
     // not a per-tab copy — so proving the binding is present here proves
     // both tabs get the treatment.
-    const btnBlock = panelSrc.match(/<button type="button" class="oes-common-submit"[\s\S]*?\}\}>\{basketSubmitting/)?.[0] ?? '';
+    // The button markup now lives in SymbolPanelFooter.svelte; its onclick body is
+    // passed in from SymbolPanel.svelte as `onSubmitClick={async () => {...}}` — scan both.
+    const btnBlock = (panelSrc.match(/<button type="button" class="oes-common-submit"[\s\S]*?onclick=\{onSubmitClick\}>\{basketSubmitting/)?.[0] ?? '')
+      + (panelSrc.match(/onSubmitClick=\{async \(\) => \{[\s\S]*?\}\} \/>/)?.[0] ?? '');
     expect(btnBlock).not.toBe('');
     expect(btnBlock).toMatch(/class:oes-common-submit-draft=\{_sharedDraftMode\}/);
     expect(btnBlock).toMatch(/_activeTab === 'chain'/);
