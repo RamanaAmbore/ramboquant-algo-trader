@@ -65,7 +65,7 @@ const changed = new Set([
 const isSrc = (f) => /^frontend\/src\/.*\.(svelte|js|ts|css)$/.test(f) && !f.includes('__tests__') && !/\.(test|spec)\.[jt]s$/.test(f);
 const isCfg = (f) => /^frontend\/(tailwind|vite|svelte|postcss)\.config\.[cm]?[jt]s$/.test(f) || f === 'frontend/src/app.html';
 const srcChanged = [...changed].filter((f) => isSrc(f) || isCfg(f));
-const specChanged = [...changed].filter((f) => /^frontend\/e2e\/.*\.spec\.js$/.test(f)).map((f) => f.replace('frontend/', ''));
+const specChanged = [...changed].filter((f) => /^frontend\/e2e\/.*\.spec\.js$/.test(f) && !/\.live\.spec\.js$/.test(f)).map((f) => f.replace('frontend/', ''));
 const backendChanged = [...changed].filter((f) => f.startsWith('backend/'));
 
 // ---- spec selection: E2E_SELECT=graph (default) | text | both. Every selected spec carries reason lines.

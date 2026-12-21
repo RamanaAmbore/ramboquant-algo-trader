@@ -66,3 +66,5 @@ a strict red blocks. The record lists those that ALSO fail at base in `strict_fa
 (failed set = new_failures + preexisting_failures). It refuses unless the record's frontend_tree equals
 `git rev-parse HEAD:frontend`, ignores cached base verdicts for those specs, re-measures them at the record's base
 and writes a fresh record (exit 5 on refusal).
+
+**Live dev-only specs (`*.live.spec.js`):** specs that mutate real dev-backend state (e.g. `shadow_order_placement.live.spec.js`) are excluded from the default config (`testIgnore`), from `run-affected.mjs` selection and from smoke; run them with `npm run test:e2e:live` (`frontend/playwright.live.config.js`) against a real dev API. They skip with an explicit reason when `/api/health` is unreachable.

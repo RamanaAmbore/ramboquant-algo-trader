@@ -2,6 +2,10 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e',
+  // *.live.spec.js mutate real dev-backend state and need a live API: excluded
+  // from the default run, the affected gate and smoke. Run via `npm run test:e2e:live`
+  // (playwright.live.config.js lifts this ignore).
+  testIgnore: ['**/*.live.spec.js'],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,

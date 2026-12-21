@@ -284,9 +284,12 @@ export function loadSrc(fe) {
 }
 
 /** Read e2e specs and fixtures -> { specTexts, fixtureTexts }. */
+// *.live.spec.js: real dev-backend specs, run only via `npm run test:e2e:live` — never selected for the gate.
+export const LIVE_RE = /\.live\.spec\.js$/;
+
 export function loadE2e(fe) {
   const specTexts = new Map(); const fixtureTexts = new Map();
-  for (const n of readdirSync(path.join(fe, 'e2e'))) if (/\.spec\.js$/.test(n)) specTexts.set(`e2e/${n}`, readFileSync(path.join(fe, 'e2e', n), 'utf8'));
+  for (const n of readdirSync(path.join(fe, 'e2e'))) if (/\.spec\.js$/.test(n) && !LIVE_RE.test(n)) specTexts.set(`e2e/${n}`, readFileSync(path.join(fe, 'e2e', n), 'utf8'));
   const fx = path.join(fe, 'e2e/fixtures');
   if (existsSync(fx)) for (const n of readdirSync(fx)) if (/\.(js|mjs|ts)$/.test(n)) fixtureTexts.set(`e2e/fixtures/${n}`, readFileSync(path.join(fx, n), 'utf8'));
   return { specTexts, fixtureTexts };
