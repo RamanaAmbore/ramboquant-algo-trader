@@ -262,11 +262,18 @@
     },
     "../SymbolPanel.svelte": {
       "hex": 10,
-      "rgba": 62,
-      "zIndex": 2,
-      "borderRadius": 26,
-      "boxShadow": 4,
-      "fontFamily": 9
+      "rgba": 46,
+      "zIndex": 1,
+      "borderRadius": 21,
+      "boxShadow": 1,
+      "fontFamily": 4
+    },
+    "../SymbolPanelBasketBar.svelte": {
+      "rgba": 16,
+      "zIndex": 1,
+      "borderRadius": 5,
+      "boxShadow": 3,
+      "fontFamily": 5
     },
     "../SymbolSearchInput.svelte": {
       "hex": 1,
