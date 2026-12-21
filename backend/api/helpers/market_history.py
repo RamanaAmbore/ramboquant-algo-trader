@@ -1,7 +1,8 @@
 """Best-effort writer for the append-only market summary/outlook history.
 
-One row per cycle_date. An 'ai' row may replace any existing row for the day
-(regeneration); a non-'ai' row (digest/fallback) NEVER replaces an 'ai' row.
+One row per cycle_date. A primary row ('ai' Gemini or 'claude' published) may
+replace any existing row for the day (regeneration); a non-primary row
+(digest/fallback) NEVER replaces a primary row.
 A failure here is logged (masked WARNING) and never propagates.
 """
 from __future__ import annotations
@@ -15,6 +16,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger(__name__)
 
 KINDS = ("report", "outlook")
+PRIMARY = ("ai", "claude")
 
 
 def _model_for(kind: str):
@@ -58,7 +60,7 @@ async def write_market_history(kind: str, resp: Any, session_factory: Any = None
             upd = {k: ins.excluded[k] for k in vals}
             stmt = ins.on_conflict_do_update(
                 index_elements=["cycle_date"], set_=upd,
-                where=None if by == "ai" else (Model.generated_by != "ai"))
+                where=None if by in PRIMARY else Model.generated_by.notin_(PRIMARY))
             await s.execute(stmt)
             await s.commit()
         return True

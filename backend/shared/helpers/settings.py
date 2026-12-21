@@ -758,8 +758,7 @@ SEEDS: list[tuple] = [
      "collateral — confirm this doesn't over-block before enforcing.",
      None, {}),
 ]
-
-
+from backend.shared.helpers.claude_market_seeds import CLAUDE_MARKET_SEEDS; SEEDS.extend(CLAUDE_MARKET_SEEDS)  # noqa: E402,E702
 # ═════════════════════════════════════════════════════════════════════════
 #  Seeder + cache refresh
 # ═════════════════════════════════════════════════════════════════════════

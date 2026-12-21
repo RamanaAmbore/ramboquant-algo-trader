@@ -23,7 +23,7 @@ def register(app: Any, get: Callable[..., Awaitable[Any]]) -> None:
             limit: Max days (default 30, hard max 400).
 
         Returns:
-            dict with `rows` (cycle_date, content, generated_by 'ai'|'digest',
+            dict with `rows` (cycle_date, content, generated_by 'ai'|'claude'|'digest',
             model, status, input_hash, created_at), `count`, `limit`, `kind`.
         """
         params = {"kind": kind if kind in ("report", "outlook") else "report",

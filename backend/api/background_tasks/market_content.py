@@ -7,6 +7,7 @@ from datetime import date
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_display
 from backend.shared.helpers.utils import get_cycle_date
 from backend.api.background_tasks._common import _run, logger
+from backend.api.background_tasks.claude_market import claude_gate_active, gate_sleep
 
 
 # ---------------------------------------------------------------------------
@@ -831,13 +832,13 @@ async def _daily_content_refresh_cycle() -> None:
             await _dc_giveup(quota_blocked, market_done, news_done,
                              outlook_done, digest_only)
             return
-        await asyncio.sleep(30 * 60)
+        await gate_sleep(quota_blocked)
 
 
 async def _dc_market_step(quota_blocked: bool) -> tuple[bool, bool]:
     """Market step of one cycle pass -> (market_done, quota_blocked)."""
     market_done = not await _market_needs_refresh_today()
-    if not market_done and not quota_blocked:
+    if not market_done and not quota_blocked and not await claude_gate_active():
         market_done = await _perform_market_refresh_once()
         if not market_done:
             quota_blocked = await _daily_content_note_quota_failure()

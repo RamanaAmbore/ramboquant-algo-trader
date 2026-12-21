@@ -550,7 +550,8 @@ class MarketResponse(msgspec.Struct):
     # from cycle_date (never cached). status: "ok" (content from today's cycle)
     # | "pending" (before 08:00 IST, today's cycle may still run) | "stale"
     # (older than today's cycle after the window). age_days: IST days since
-    # cycle_date (None if unknown). generated_by: "ai" | "digest" (deterministic
+    # cycle_date (None if unknown). generated_by: "ai" | "claude" (MCP-published;
+    # treated like "ai") | "digest" (deterministic
     # non-AI snapshot) | None (legacy row / placeholder).
     status: str = "ok"
     age_days: int | None = None

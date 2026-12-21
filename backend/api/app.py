@@ -46,6 +46,7 @@ from backend.api.routes.meta import MetaController
 from backend.api.routes.funds import FundsController
 from backend.api.routes.holdings import HoldingsController
 from backend.api.routes.market import MarketAdminController, MarketController
+from backend.api.routes.market_publish import ClaudeMarketPublishController
 from backend.api.routes.news import NewsController
 from backend.api.routes.grammar import GrammarTokenController
 from backend.api.routes.instruments import InstrumentsController
@@ -201,7 +202,7 @@ _route_handlers = [
     InvestorAdminController,
     InvestorPortalController,
     InvestorStatementsController,
-    HistoryController, TradeFillsController, MarketHistoryController,
+    HistoryController, TradeFillsController, MarketHistoryController, ClaudeMarketPublishController,
     HoldingsController,
     PositionsController,
     FundsController,

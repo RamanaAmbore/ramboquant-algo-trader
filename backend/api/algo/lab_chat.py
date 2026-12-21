@@ -49,7 +49,7 @@ READ_TOOL_PREFIXES: tuple[str, ...] = ("get_", "list_", "dry_run_")
 DENIED_TOOLS: frozenset[str] = frozenset({
     "place_order", "cancel_order", "modify_order",
     "activate_agent", "deactivate_agent", "update_agent",
-    "save_agent_draft", "save_research_thread",
+    "save_agent_draft", "save_research_thread", "publish_market_report",
 })
 
 _TOKEN_LIKE = re.compile(r"sk-ant-[A-Za-z0-9_\-]*")
@@ -99,7 +99,8 @@ def allowed_mcp_tools() -> tuple[str, ...]:
     source = KITE_SERVER_PATH.read_text(encoding="utf-8")
     from backend.mcp.trade_fill_tools import TOOL_NAMES as _t1  # registered outside kite_server.py
     from backend.mcp.market_history_tools import TOOL_NAMES as _t2
-    names = read_only_tool_names(tool_names_from_source(source) + list(_t1) + list(_t2))
+    from backend.mcp.claude_market_tools import READ_TOOL_NAMES as _t3  # write tool never offered to chat
+    names = read_only_tool_names(tool_names_from_source(source) + list(_t1) + list(_t2) + list(_t3))
     return tuple(f"mcp__{MCP_SERVER_NAME}__{n}" for n in names)
 
 
