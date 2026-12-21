@@ -198,7 +198,20 @@ test.describe('Order-ticket visual consistency — desktop computed styles', () 
     const result = await page.evaluate(() => {
       const modalEl = document.querySelector('.ot-modal');
       if (!modalEl) return null;
-      const scopeClass = Array.from(modalEl.classList).find((c) => /^s-/.test(c));
+      // The CE/PE picker CSS now lives in TicketSymbolBlock.svelte (2026-12-21 split), so its
+      // scope token is that child's, not .ot-modal's. The picker is not mounted here (symbol
+      // hidden), so read the token off the emitted `.ot-side-toggle-compact` stylesheet rule.
+      let scopeClass;
+      for (const sheet of Array.from(document.styleSheets)) {
+        let rules;
+        try { rules = sheet.cssRules; } catch { continue; }
+        for (const rule of Array.from(rules || [])) {
+          const sel = /** @type {any} */ (rule).selectorText || '';
+          const m = sel.match(/^\.ot-side-toggle-compact\.(s-[\w-]+) \.ot-side-btn\.on:where\(\.s-[\w-]+\)$/);
+          if (m) { scopeClass = m[1]; break; }
+        }
+        if (scopeClass) break;
+      }
       if (!scopeClass) return null;
       const wrap = document.createElement('div');
       wrap.className = `ot-side-toggle ot-side-toggle-compact ${scopeClass}`;
