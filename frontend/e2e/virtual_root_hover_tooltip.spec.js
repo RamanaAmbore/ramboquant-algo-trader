@@ -24,6 +24,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv, PULSE_BOOK } from './fixtures/pulseEnv.js';
+import { futSymbol } from './fixtures/draftsMock.js';
 
 const USER = process.env.PLAYWRIGHT_USER || 'rambo';
 const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
@@ -115,8 +117,37 @@ test('Stale: no inline virtual resolution in symRenderer outside resolveVirtual 
 // ---------------------------------------------------------------------------
 
 // Cached-token auth (no /signin form: the form login is rate-limited and flaky under load).
+/** ISO date N days from now — MCX futures must stay unexpired so the virtual-root map resolves. */
+function isoDaysFromNow(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** A bare MCX virtual-root row ("CRUDEOIL" front / "CRUDEOIL_NEXT" back-month). */
+function virtualRootRow(symbol) {
+  return {
+    tradingsymbol: symbol, symbol, account: 'ZG0790', exchange: 'MCX',
+    quantity: 100, average_price: 6000, last_price: 6100,
+    pnl: 10000, realised: 0, unrealised: 10000, prev_settlement_pnl: 5000,
+    overnight_quantity: 100, day_buy_quantity: 0, day_sell_quantity: 0,
+    day_buy_value: 0, day_sell_value: 0, close_price: 6050,
+  };
+}
+
 async function signIn(page) {
   await loginAsAdmin(page);
+  // Front + back-month CRUDEOIL futures (unexpired) so the virtual roots
+  // resolve to real contracts; the rows put "CRUDEOIL" and "CRUDEOIL_NEXT"
+  // on the grid, so the runtime title checks below actually run.
+  const instruments = [
+    { s: futSymbol('CRUDEOIL', 1), e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: isoDaysFromNow(30), k: 0 },
+    { s: futSymbol('CRUDEOIL', 2), e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: isoDaysFromNow(60), k: 0 },
+  ];
+  await mockPulseEnv(page, {
+    rows: [...PULSE_BOOK, virtualRootRow('CRUDEOIL'), virtualRootRow('CRUDEOIL_NEXT')],
+    instruments,
+  });
 }
 
 test.describe('Pulse virtual-root symbol cells', () => {

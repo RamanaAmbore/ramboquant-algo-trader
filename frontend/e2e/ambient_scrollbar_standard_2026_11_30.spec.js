@@ -106,6 +106,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 test.setTimeout(60_000);
 // Same rationale as derivatives_legs_scrollbar_overlap_regression.spec.js:
@@ -193,6 +194,9 @@ test.describe('Ambient .algo-content scrollbar now matches .cand-scroll exactly 
     test(`${vp.name}: Pulse, Orders, Dashboard and Derivatives all resolve the identical scrollbar-thumb/track, with no Chromium scrollbar-color collision`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await loginAsAdmin(page);
+      // Dashboard's AG grids only mount their scroll viewports once a book
+      // exists; pin the same deterministic F&O + equity book Pulse uses.
+      await mockPulseEnv(page);
 
       const probe = async (url, selectors) => {
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });

@@ -17,6 +17,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockCodeMetrics } from './fixtures/codeMetricsMock.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { blockLiveTicks } from './fixtures/derivMock.js';
 import fs from 'node:fs';
@@ -155,6 +156,7 @@ test.describe('/admin/perf — Perf Dashboard', () => {
 
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockCodeMetrics(page);
   });
 
   // ── 1. Card grid + regression banner ────────────────────────────────────
