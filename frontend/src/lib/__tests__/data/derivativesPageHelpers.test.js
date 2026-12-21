@@ -9,9 +9,9 @@ describe('derivativesPageHelpers', () => {
   it('sumHintKeydown fires on Enter/Space only', () => {
     const fn = vi.fn();
     const pd = vi.fn();
-    sumHintKeydown({ key: 'Enter', preventDefault: pd }, fn);
-    sumHintKeydown({ key: ' ', preventDefault: pd }, fn);
-    sumHintKeydown({ key: 'a', preventDefault: pd }, fn);
+    sumHintKeydown(/** @type {any} */ ({ key: 'Enter', preventDefault: pd }), fn);
+    sumHintKeydown(/** @type {any} */ ({ key: ' ', preventDefault: pd }), fn);
+    sumHintKeydown(/** @type {any} */ ({ key: 'a', preventDefault: pd }), fn);
     expect(fn).toHaveBeenCalledTimes(2);
     expect(pd).toHaveBeenCalledTimes(2);
   });
