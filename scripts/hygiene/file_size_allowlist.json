@@ -66,7 +66,7 @@
     "backend/api/persistence/ohlcv_store.py": 627,
     "backend/api/persistence/runtime_state.py": 301,
     "backend/api/rbac.py": 397,
-    "backend/api/routes/admin.py": 2261,
+    "backend/api/routes/admin.py": 1480,
     "backend/api/routes/agents.py": 1374,
     "backend/api/routes/alerts.py": 490,
     "backend/api/routes/auth.py": 1398,
