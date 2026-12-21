@@ -44,6 +44,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -113,6 +114,7 @@ test.describe('Derivatives — Include-Holdings toggle divergence fix', () => {
 
   test('toggle reflects store value (OFF) even when cache says ON, and a click flips it', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDerivativesApi(page);
     // Store OFF, cache diverged to ON — pre-fix this made the toggle
     // appear stuck ON with clicks unable to disable it.
     await seedDivergedState(page, { storeOn: false, cacheOn: true });
@@ -134,6 +136,7 @@ test.describe('Derivatives — Include-Holdings toggle divergence fix', () => {
 
   test('toggle reflects store value (ON) even when cache says OFF — no silent revert on remount', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDerivativesApi(page);
     // Store ON, cache diverged to OFF — pre-fix this silently reverted the
     // toggle to OFF on any remount within the 5-min TTL.
     await seedDivergedState(page, { storeOn: true, cacheOn: false });
@@ -157,6 +160,7 @@ test.describe('Derivatives — Include-Holdings toggle divergence fix', () => {
 test.describe('Derivatives — Holdings toggle ON/OFF is visibly distinct (2026-12-19)', () => {
   test('OFF = dashed + transparent fill; ON = solid sky fill; the two states differ in fill, border style and text colour', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDerivativesApi(page);
     await seedDivergedState(page, { storeOn: false, cacheOn: false });
     await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
     const holdBtn = page.locator(HOLD_BUTTON).first();

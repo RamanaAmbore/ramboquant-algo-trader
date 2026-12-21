@@ -33,6 +33,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 test.use({ projects: ['chromium-desktop'] });
 
@@ -50,6 +51,7 @@ async function mockPost(/** @type {import('@playwright/test').Page} */ page, /**
 test.describe('Item 1 — Console CLI order placement stays inline, no modal', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
   });
 
   test('successful order(...) submit shows the result in .agent-cli-submit-status, no modal opens', async ({ page }) => {
@@ -109,6 +111,7 @@ test.describe('Item 1 — Console CLI order placement stays inline, no modal', (
 test.describe('Item 2 — Guide link renders as a button, not a bare link', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
   });
 
   test('Console tab Guide link has button-pill chrome', async ({ page }) => {
@@ -164,6 +167,7 @@ test.describe('Item 2 — Guide link renders as a button, not a bare link', () =
 test.describe('Item 3 — Workspace header removed; Console/Agents tab row carries the kind-dropdown + Guide link instead (2026-10)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
   });
 
   // Operator request (2026-10): remove the "Workspace" CardHeader (title +

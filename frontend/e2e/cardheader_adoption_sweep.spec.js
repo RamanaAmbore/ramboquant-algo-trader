@@ -39,6 +39,9 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPnlRange } from './fixtures/pnlRangeMock.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDashboardCharts } from './fixtures/dashboardChartsMock.js';
 
 // Round 2's admin/mcp research-thread header and strategies/[id]'s
 // header-card Pause/Activate button sit behind capabilities the default
@@ -224,6 +227,7 @@ test.describe('CardHeader adoption sweep — ChaseCard', () => {
 test.describe('CardHeader adoption sweep — PnlAnalysis "Performance" sub-card (Dashboard)', () => {
   test('title + benchmark toggle still work, shade present', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPnlRange(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     // Switch the chart card to its Performance tab (mounts PnlAnalysis).
@@ -256,6 +260,10 @@ test.describe('CardHeader adoption sweep — PnlAnalysis "Performance" sub-card 
 test.describe('CardHeader adoption sweep — Dashboard NAV/Capital/Equity tabbed card', () => {
   test('title + AlgoTabs identity + per-tab CardControls still work, no Collapse/Fullscreen, shade present', async ({ page }) => {
     await loginAsAdmin(page);
+    // Steady-state dashboard data: without it the NAV tab sits in its error
+    // strip and that error layout covers the Capital tab on mobile.
+    await mockPulseEnv(page);
+    await mockDashboardCharts(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     const card = page.locator('.cap-eq-tabbed');

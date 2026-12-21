@@ -60,6 +60,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockCodeMetrics } from './fixtures/codeMetricsMock.js';
 
 // Distinct, stable snippets from the first two trend tiles' METRIC_META
 // tooltips (tile 0 = backend complexity avg, tile 1 = backend complexity max).
@@ -69,6 +70,7 @@ const TEXT_B = 'Highest cyclomatic';
 test.describe('InfoHint — app-wide single-tooltip-at-a-time singleton (default chip mode)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockCodeMetrics(page);
     // /automation/templates (the original host) was removed with the
     // Bracket/Template system (2026-11). /admin/metrics trend tiles are the
     // replacement: many independent default chip-mode InfoHints, rendered

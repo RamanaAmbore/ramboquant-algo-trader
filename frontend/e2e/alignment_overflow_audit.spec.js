@@ -994,6 +994,7 @@ test.describe('Static source checks — Chain toolbar dashed border removed + he
 
   test('live: CE renders right-aligned and PE renders left-aligned', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockChainEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
@@ -1293,6 +1294,7 @@ test.describe('Static source checks — Chain "Fetching live prices" no longer s
 
   test('live: .chain-th-ce position never shifts across the fetching-prices transition', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockChainEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
@@ -1322,6 +1324,7 @@ test.describe('Static source checks — Chain "Fetching live prices" no longer s
 
   test('live: CE/Strike/PE header labels stay visible (not covered by the overlay) while "Fetching live prices" shows', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockChainEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
@@ -1381,6 +1384,7 @@ test.describe('Static source checks — Chain Strike column widened to separate 
 
   test('live: strike cell gains extra horizontal separation from the CE/PE columns without misaligning the header label', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockChainEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
