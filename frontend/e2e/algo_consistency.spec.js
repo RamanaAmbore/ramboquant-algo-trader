@@ -551,6 +551,7 @@ test.describe('algo consistency — Phase 1 palette migration guard', () => {
 const PHASE2_FILES = [
   path.join('src/lib', 'SymbolPanel.svelte'),
   path.join('src/lib', 'SymbolPanelBasketBar.svelte'),  // basket bar extracted from SymbolPanel
+  path.join('src/lib', 'SymbolPanelFooter.svelte'),  // common action footer extracted from SymbolPanel
   path.join('src/lib/order', 'OrderTicket.svelte'),
   path.join('src/lib/execution', 'SimulatorPanel.svelte'),
   path.join('src/lib', 'ChartWorkspace.svelte'),
@@ -653,6 +654,7 @@ test.describe('algo consistency — Phase 2 palette migration guard', () => {
       // SymbolPanel's basket bar markup/CSS moved to SymbolPanelBasketBar.svelte — count it too.
       if (name === 'SymbolPanel.svelte') {
         matches += (fs.readFileSync(path.join(process.cwd(), 'src/lib/SymbolPanelBasketBar.svelte'), 'utf-8').match(/var\(--c-/g) || []).length;
+        matches += (fs.readFileSync(path.join(process.cwd(), 'src/lib/SymbolPanelFooter.svelte'), 'utf-8').match(/var\(--c-/g) || []).length;
       }
       if (matches < floor) {
         failures.push(`${name}: ${matches} --c-* usages (floor ${floor})`);

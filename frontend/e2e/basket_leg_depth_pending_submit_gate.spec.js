@@ -15,6 +15,8 @@ const panelSrc = readFileSync(
   new URL('../src/lib/SymbolPanel.svelte', import.meta.url).pathname, 'utf8'
 ) + '\n' + readFileSync(
   new URL('../src/lib/SymbolPanelBasketBar.svelte', import.meta.url).pathname, 'utf8'
+) + '\n' + readFileSync(
+  new URL('../src/lib/SymbolPanelFooter.svelte', import.meta.url).pathname, 'utf8'
 );
 const chainSrc = readFileSync(
   new URL('../src/lib/order/OptionChainTab.svelte', import.meta.url).pathname, 'utf8'

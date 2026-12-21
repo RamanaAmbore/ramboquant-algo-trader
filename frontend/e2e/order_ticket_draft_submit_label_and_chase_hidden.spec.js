@@ -60,6 +60,12 @@ const SYMBOL_PANEL_PATH = path.resolve(
   '../src/lib/SymbolPanel.svelte',
 );
 
+// Common action footer markup lives in SymbolPanelFooter.svelte — footer-text tests scan both.
+const FOOTER_PATH = path.resolve(
+  import.meta.dirname ?? new URL('.', import.meta.url).pathname,
+  '../src/lib/SymbolPanelFooter.svelte',
+);
+
 test.describe('CHASE cluster stays rendered (protected, not hidden) while Draft mode is on', () => {
   test('CHASE cluster render condition no longer excludes draft mode — only chain tab / chase-disabled', () => {
     const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
@@ -99,7 +105,7 @@ test.describe('Shared submit button uses one label regardless of Draft mode', ()
   });
 
   test('basket-submit button text routes through _submitLabel, not a hardcoded draft-vs-non-draft string literal', () => {
-    const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
+    const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8') + '\n' + readFileSync(FOOTER_PATH, 'utf8');
     expect(src).not.toMatch(/_sharedDraftMode \? 'Add to Payoff' : 'Submit'/);
     expect(src).toMatch(/\(basketLegs\.length > 0\s*\n\s*\? _submitLabel/);
   });
@@ -124,7 +130,7 @@ test.describe('Shared submit button uses one label regardless of Draft mode', ()
   });
 
   test('the draft explanation survives as a tooltip, not the visible label', () => {
-    const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
+    const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8') + '\n' + readFileSync(FOOTER_PATH, 'utf8');
     expect(src).toContain('Add legs to payoff chart (no broker order)');
   });
 });

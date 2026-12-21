@@ -12,8 +12,11 @@ import { readFileSync } from 'fs';
 const ticketSrc = readFileSync(
   new URL('../src/lib/order/OrderTicket.svelte', import.meta.url).pathname, 'utf8'
 );
+// The common action footer markup/CSS lives in SymbolPanelFooter.svelte — scan both.
 const panelSrc = readFileSync(
   new URL('../src/lib/SymbolPanel.svelte', import.meta.url).pathname, 'utf8'
+) + '\n' + readFileSync(
+  new URL('../src/lib/SymbolPanelFooter.svelte', import.meta.url).pathname, 'utf8'
 );
 
 test.describe('OrderTicket — depth-pending submit gate', () => {

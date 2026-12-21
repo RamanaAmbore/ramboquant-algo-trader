@@ -78,8 +78,8 @@ import { mockTicketEnv, pickSideAndQty, submitUntilSent } from './fixtures/ticke
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const dir = path.resolve(import.meta.dirname ?? new URL('.', import.meta.url).pathname, '..');
-// Basket bar markup/CSS lives in SymbolPanelBasketBar.svelte — scan both.
-const SYMBOL_PANEL = readFileSync(path.join(dir, 'src/lib/SymbolPanel.svelte'), 'utf8') + '\n' + readFileSync(path.join(dir, 'src/lib/SymbolPanelBasketBar.svelte'), 'utf8');
+// Basket bar and common action footer markup/CSS live in SymbolPanelBasketBar.svelte / SymbolPanelFooter.svelte — scan all.
+const SYMBOL_PANEL = readFileSync(path.join(dir, 'src/lib/SymbolPanel.svelte'), 'utf8') + '\n' + readFileSync(path.join(dir, 'src/lib/SymbolPanelBasketBar.svelte'), 'utf8') + '\n' + readFileSync(path.join(dir, 'src/lib/SymbolPanelFooter.svelte'), 'utf8');
 const CHASE_AGG_PICKER = readFileSync(path.join(dir, 'src/lib/order/ChaseAggPicker.svelte'), 'utf8');
 const CHAIN_TAB = readFileSync(path.join(dir, 'src/lib/order/OptionChainTab.svelte'), 'utf8');
 const SIDE_TOGGLE = readFileSync(path.join(dir, 'src/lib/order/SideToggle.svelte'), 'utf8');

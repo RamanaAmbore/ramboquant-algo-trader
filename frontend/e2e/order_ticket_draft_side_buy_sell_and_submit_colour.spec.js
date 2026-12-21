@@ -77,7 +77,9 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
 
   test.beforeAll(() => {
     ticketSrc = readFileSync(ORDER_TICKET_PATH, 'utf8');
-    panelSrc = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
+    // Common action footer markup/CSS lives in SymbolPanelFooter.svelte — scan both.
+    panelSrc = readFileSync(SYMBOL_PANEL_PATH, 'utf8') + '\n'
+      + readFileSync(path.resolve(DIR, '../src/lib/SymbolPanelFooter.svelte'), 'utf8');
   });
 
   test('OrderTicket forces currentQty to 0 for SideToggle while draftMode is on — the real fix for the visible BUY/SELL pills', () => {
