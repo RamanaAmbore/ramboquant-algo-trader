@@ -393,6 +393,8 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
       { timeout: 10_000 },
     ).toBe(DEFAULT_TODAY);
     await expect(spinner).not.toBeVisible();
+    // No idle placeholder: the spinner element is absent at rest.
+    await expect(spinner).toHaveCount(0);
 
     // Re-register the route with an artificial delay for this one drag
     // only — Playwright's most-recently-registered handler for a
@@ -438,6 +440,10 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
     // rest, never `{#if}`/`display: none`) means its appearing has
     // nothing to push.
     await expect(spinner).toBeVisible({ timeout: 5_000 });
+    // The spinner never overlaps the reset button (also on a 360px phone).
+    const sb = await spinner.boundingBox();
+    const rb = await resetBtn.boundingBox();
+    expect(sb && rb && (sb.x >= rb.x + rb.width - 0.5 || sb.x + sb.width <= rb.x + 0.5 || sb.y >= rb.y + rb.height || sb.y + sb.height <= rb.y)).toBe(true);
     const xDuringSpinner = (await resetBtn.boundingBox())?.x;
     expect(xDuringSpinner).toBe(xBeforeSpinner);
 
@@ -448,6 +454,7 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
       { timeout: 10_000, message: 'Mark P&L did not settle to the mid value' },
     ).toBe(MID_TODAY);
     await expect(spinner).not.toBeVisible();
+    await expect(spinner).toHaveCount(0);
     const xAfterSpinner = (await resetBtn.boundingBox())?.x;
     expect(xAfterSpinner).toBe(xBeforeSpinner);
   });

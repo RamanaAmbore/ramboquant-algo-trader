@@ -10,52 +10,30 @@
    * }}
    */
   let { refreshing, _dteIsWhatIf, _dteSliderValue, _dteMax, _resetDte, _onDteSliderInput } = $props();
+
+  import { onDestroy, untrack } from 'svelte';
+  import { dteSpinReduce, DTE_SPIN_IDLE, DTE_SPIN_GRACE_MS } from './dteSpinState.js';
+
+  // Spinner shows only for a refresh THIS control triggered (slider input or
+  // reset), never for the routine periodic refresh that also flips `refreshing`.
+  let _spin = $state(DTE_SPIN_IDLE);
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let _graceTimer = null;
+  function _arm() {
+    _spin = dteSpinReduce(_spin, { type: 'arm' });
+    if (_graceTimer) clearTimeout(_graceTimer);
+    _graceTimer = setTimeout(() => { _spin = dteSpinReduce(_spin, { type: 'timeout' }); }, DTE_SPIN_GRACE_MS);
+  }
+  $effect(() => {
+    const r = !!refreshing;
+    untrack(() => { _spin = dteSpinReduce(_spin, { type: 'refreshing', value: r }); });
+  });
+  onDestroy(() => { if (_graceTimer) clearTimeout(_graceTimer); });
 </script>
 
   <div class="payoff-dte-shell">
     <div class="payoff-dte-header">
       <span class="payoff-dte-title">Days to Expiry (DTE)</span>
-      <!-- Refresh spinner (2026-12, operator: "when slider changes,
-           the payoff chart should show some kind of indication...
-           rotating circle like refresh process is on") — same SVG
-           + global `rbq-spin` keyframe CardHeader.svelte's own
-           spinner uses (app.css), so a drag's in-flight re-fetch
-           looks identical to every other loading indicator in the
-           app, not a one-off invention.
-           Placed BEFORE the mode pill (2026-12 follow-up, operator:
-           "move the circle before the pill for slider so that it
-           does not shift the pill whenever it is displayed") —
-           the mode pill carries `margin-left:auto`, which pushes
-           ITSELF (and consumes all space before it) to the row's
-           far right. With the spinner living AFTER the pill, its
-           conditional presence changed how much trailing content
-           the auto-margin had to clear, visibly shifting the pill
-           left/right each time the spinner toggled. With the
-           spinner BEFORE the pill instead, nothing ever follows
-           the auto-margined pill, so it stays pinned to the exact
-           same right-edge position regardless of whether the
-           spinner is showing.
-
-           ALWAYS rendered now, never `{#if refreshing}` (2026-12
-           follow-up #2, operator: "I don't want reset to shift when
-           spinner shows. I want spinner to have reserved space and
-           then reset button.") — the reset button sits right after
-           this span, with no auto-margin of its own, so it has no
-           equivalent protection: a conditionally-rendered spinner
-           shifted the RESET button left/right exactly the way it
-           used to shift the pill. Reserving the spinner's layout
-           space at all times (`visibility: hidden` when idle,
-           never `display: none`/`{#if}`) fixes the reset button's
-           position the same way putting the spinner before the
-           pill fixed the pill's. -->
-      <span class="payoff-dte-spin" class:payoff-dte-spin-idle={!refreshing} aria-hidden="true">
-        <svg viewBox="0 0 16 16" width="11" height="11">
-          <circle cx="8" cy="8" r="5.5"
-            fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round"
-            stroke-dasharray="9 30" />
-        </svg>
-      </span>
       <!-- Reset-to-actual-DTE (2026-12, operator: "add reset button
            before the pill after spinner to reset it to actual dte").
            Only rendered while genuinely in what-if mode — there is
@@ -69,18 +47,34 @@
         <button type="button" class="payoff-dte-reset"
                 aria-label="Reset to actual days to expiry"
                 title="Reset to actual DTE"
-                onclick={_resetDte}>reset</button>
+                onclick={() => { _arm(); _resetDte(); }}>reset</button>
+      {/if}
+      <span class="payoff-dte-right">
+      <!-- Refresh spinner: rendered ONLY while a slider-triggered refresh is in
+           flight (no idle placeholder). Absolutely positioned to the left of
+           the mode pill (inside its wrapper), so it takes no flex space and
+           toggling it shifts nothing, including on a 360px phone. -->
+      {#if _spin.pending}
+        <span class="payoff-dte-spin" aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="11" height="11">
+            <circle cx="8" cy="8" r="5.5"
+              fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round"
+              stroke-dasharray="9 30" />
+          </svg>
+        </span>
       {/if}
       {#if _dteIsWhatIf}
         <span class="payoff-dte-mode payoff-dte-mode-whatif">WHAT-IF · {_dteSliderValue} DTE</span>
       {:else}
         <span class="payoff-dte-mode payoff-dte-mode-live">LIVE · {_dteSliderValue} DTE</span>
       {/if}
+      </span>
     </div>
     <input type="range" class="payoff-dte-slider"
            min="0" max={_dteMax} step="1"
            value={_dteSliderValue}
-           oninput={_onDteSliderInput}
+           oninput={(e) => { _arm(); _onDteSliderInput(e); }}
            aria-label="What-if days to expiry — simulate time decay" />
   </div>
 
@@ -133,8 +127,12 @@
     background: var(--algo-amber-20);
     border-color: var(--algo-amber-65);
   }
-  .payoff-dte-mode {
+  .payoff-dte-right {
     margin-left: auto;
+    position: relative;
+    display: inline-flex;
+  }
+  .payoff-dte-mode {
     font-size: var(--fs-xs);
     font-weight: 800;
     letter-spacing: 0.06em;
@@ -156,18 +154,13 @@
      is a global keyframe (app.css), shared rather than redefined, so
      every loading indicator in the app rotates identically. */
   .payoff-dte-spin {
+    position: absolute;
+    right: 100%;
+    top: 50%;
+    margin: -5.5px 0 0 0;
     display: inline-flex;
     color: var(--algo-slate);
     animation: rbq-spin 0.9s linear infinite;
-  }
-  /* Idle state reserves the exact same layout box (`visibility: hidden`,
-     never `display: none`) so the reset button and mode pill after it
-     never shift when the spinner toggles on/off — see the render-site
-     comment above. Animation is paused too, not just hidden, so an idle
-     spinner costs nothing. */
-  .payoff-dte-spin-idle {
-    visibility: hidden;
-    animation-play-state: paused;
   }
   .payoff-dte-slider {
     width: 100%;

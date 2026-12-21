@@ -26,3 +26,10 @@ describe('Payoff DTE slider colour (matches scrollbar amber, less intense)', () 
     expect(block).toContain('accent-color: var(--algo-amber)');
   });
 });
+
+describe('Payoff DTE spinner has no idle placeholder', () => {
+  it('renders only while a slider-triggered refresh is pending', () => {
+    expect(DTE_CHILD).toContain('{#if _spin.pending}');
+    expect(DTE_CHILD).not.toContain('payoff-dte-spin-idle');
+  });
+});
