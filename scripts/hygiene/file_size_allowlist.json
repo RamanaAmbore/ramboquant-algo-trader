@@ -102,7 +102,7 @@
     "backend/api/routes/strategies.py": 859,
     "backend/api/routes/watchlist.py": 2452,
     "backend/api/schemas.py": 1176,
-    "backend/brokers/adapters/dhan.py": 2508,
+    "backend/brokers/adapters/dhan.py": 1746,
     "backend/brokers/adapters/groww.py": 1945,
     "backend/brokers/adapters/kite.py": 539,
     "backend/brokers/base.py": 476,
