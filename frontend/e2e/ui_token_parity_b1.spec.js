@@ -34,6 +34,7 @@ const SWAPPED = [
   'src/lib/LoadingSkeleton.svelte',
   'src/lib/LogPanel.svelte',
   'src/lib/MarketPulse.svelte',
+  'src/lib/marketPulse.css',
   'src/lib/MultiPriceChart.svelte',
   'src/lib/MultiSelect.svelte',
   'src/lib/NavBreakdown.svelte',

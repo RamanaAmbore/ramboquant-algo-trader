@@ -1846,7 +1846,7 @@ describe('holdingsColDefs filter — capt_pct, model_price and model_day_pnl exc
   // mirror, so an edit to one without the other is caught even when nobody
   // remembers to update this test file by hand.
   it('MarketPulse.svelte source literal includes model_day_pnl in the real exclusion array', () => {
-    const src = readFileSync(new URL('../../MarketPulse.svelte', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../data/pulseColumnSets.js', import.meta.url), 'utf8');
     expect(src).toMatch(
       /!\['pos_state', 'exp_pnl', 'extrinsic', 'capt_pct', 'model_price', 'model_day_pnl'\]\.includes\(c\.colId\)/
     );
@@ -1908,7 +1908,7 @@ describe('MarketPulse.svelte holdingsColDefs day_pnl clone — independent from 
   });
 
   it('MarketPulse.svelte source contains the exact day_pnl clone snippet this mirror is based on', () => {
-    const src = readFileSync(new URL('../../MarketPulse.svelte', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../data/pulseColumnSets.js', import.meta.url), 'utf8');
     expect(src).toContain(`if (c.field === 'day_pnl') return {\n          ...c, headerName: 'Day P&L',`);
   });
 });

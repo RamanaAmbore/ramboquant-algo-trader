@@ -434,6 +434,7 @@ test.describe('algo consistency — SSOT stale-code guard', () => {
 
 const PHASE1_FILES = [
   path.join('src/lib', 'MarketPulse.svelte'),
+  path.join('src/lib', 'marketPulse.css'),
   path.join('src/lib', 'PerformancePage.svelte'),
   path.join('src/routes/(algo)/dashboard', '+page.svelte'),
   path.join('src/routes/(algo)/admin/derivatives', '+page.svelte'),
@@ -503,7 +504,7 @@ test.describe('algo consistency — Phase 1 palette migration guard', () => {
       // picker moved (markup + scoped styles) into sibling components — count
       // their --c-* usages with the page.
       if (rel.endsWith('MarketPulse.svelte')) {
-        for (const sib of ['PulseNonLiveBanner.svelte', 'PulseDraftSelectionControls.svelte', 'PulseResetOverridesButton.svelte', 'PulseOptionPickerModal.svelte']) {
+        for (const sib of ['PulseNonLiveBanner.svelte', 'PulseDraftSelectionControls.svelte', 'PulseResetOverridesButton.svelte', 'PulseOptionPickerModal.svelte', 'marketPulse.css']) {
           src += fs.readFileSync(path.join(path.dirname(abs), sib), 'utf-8');
         }
       }
@@ -873,7 +874,8 @@ test.describe('algo consistency — symbol-cell base treatment (A5)', () => {
   test('MarketPulse.svelte and CandidateLegRow.svelte .sym-main share colour + weight', () => {
     const mpPath = path.join(process.cwd(), 'src/lib/MarketPulse.svelte');
     const legPath = path.join(process.cwd(), 'src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte');
-    const mp = fs.readFileSync(mpPath, 'utf-8');
+    // MarketPulse's :global() rules live in marketPulse.css (moved verbatim, wrappers removed).
+    const mp = fs.readFileSync(mpPath, 'utf-8') + '\n' + fs.readFileSync(path.join(process.cwd(), 'src/lib/marketPulse.css'), 'utf-8');
     const leg = fs.readFileSync(legPath, 'utf-8');
 
     // Base rule (not the .sym-ce/.sym-pe overrides) — match the exact
@@ -927,7 +929,9 @@ test.describe('algo consistency — symbol-cell base treatment (A5)', () => {
 
 test.describe('algo consistency — first-column-only decoration (source)', () => {
   test('MarketPulse: left-grid symbol column keeps the tint renderer, right-grid does not', () => {
-    const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/MarketPulse.svelte'), 'utf-8');
+    // symRenderer wrappers stay in MarketPulse.svelte; the mkSymCol* wiring moved to data/pulseColumnSets.js.
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/MarketPulse.svelte'), 'utf-8')
+      + '\n' + fs.readFileSync(path.join(process.cwd(), 'src/lib/data/pulseColumnSets.js'), 'utf-8');
     // Left grid (first-column symbol) must still wire the plain `symRenderer`.
     expect(src, 'mkSymColLeft must use symRenderer (CE/PE tint kept — first column)')
       .toMatch(/mkSymColLeft\(\{\s*symRenderer\s*\}\)/);
@@ -1325,12 +1329,17 @@ test.describe('algo consistency — whisper cell hairline (source)', () => {
   });
 
   test('MarketPulse.svelte: mp-bucket-wrap no longer blanket-zeroes the hairline on every cell', () => {
-    const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/MarketPulse.svelte'), 'utf-8');
+    // The :global() rules moved verbatim into marketPulse.css (wrappers removed), so the
+    // fence reads both the .svelte and the .css text and covers the wrapped and unwrapped forms.
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/MarketPulse.svelte'), 'utf-8')
+      + '\n' + fs.readFileSync(path.join(process.cwd(), 'src/lib/marketPulse.css'), 'utf-8');
     // Regression fence for the OLD rule this commit reverses.
     expect(src, 'must not blanket-zero border-right on every mp-bucket-wrap cell')
       .not.toMatch(/:global\(\.mp-bucket-wrap \.ag-theme-algo \.ag-cell\),\s*\n\s*:global\(\.mp-bucket-wrap \.ag-theme-algo \.ag-header-cell\) \{\s*\n\s*border-right:\s*0/);
+    expect(src, 'must not blanket-zero border-right on every mp-bucket-wrap cell (unwrapped stylesheet form)')
+      .not.toMatch(/\.mp-bucket-wrap \.ag-theme-algo \.ag-cell,\s*\n\s*\.mp-bucket-wrap \.ag-theme-algo \.ag-header-cell \{\s*\n\s*border-right:\s*0/);
     // The symbol-cell exclusion must still be explicit (own colour edge).
-    expect(src).toMatch(/:global\(\.mp-bucket-wrap \.ag-theme-algo \.ag-cell\.ag-col-sym\)/);
+    expect(src).toMatch(/(?::global\()?\.mp-bucket-wrap \.ag-theme-algo \.ag-cell\.ag-col-sym\)?/);
   });
 
   /* ── Cross-surface parity fix (2026-09) — operator report: "not all
@@ -1660,7 +1669,7 @@ const CLOSE_BTN_SITES = [
   { file: 'src/lib/ChartModal.svelte', cls: '.cm-close', family: 'danger' },
   { file: 'src/lib/TourModal.svelte', cls: '.tour-close', family: 'danger' },
   { file: 'src/lib/LogPanel.svelte', cls: '.lp-close-btn', family: 'danger' },
-  { file: 'src/lib/MarketPulse.svelte', cls: ':global(.search-close)', family: 'danger' },
+  { file: 'src/lib/marketPulse.css', cls: '.search-close', family: 'danger' },
   { file: 'src/lib/order/OrderTicket.svelte', cls: '.ot-close', family: 'info' },
   { file: 'src/lib/order/OrderTicket.svelte', cls: '.ot-demo-close', family: 'neutral' },
   { file: 'src/routes/(algo)/admin/+page.svelte', cls: '.ip-modal-x', family: 'neutral' },
@@ -2037,6 +2046,7 @@ test.describe.serial('algo consistency — Build/Config font-size audit (live)',
 const MONITOR_FONT_AUDIT_PAGES = [
   'src/routes/(algo)/pulse/+page.svelte',
   'src/lib/MarketPulse.svelte',
+  'src/lib/marketPulse.css',
   'src/lib/data/pulseColumns.js',
   'src/routes/(algo)/dashboard/+page.svelte',
   'src/routes/(algo)/orders/+page.svelte',

@@ -241,10 +241,12 @@ test.describe('Fix 3: Sparkline border parity in gainers/losers', () => {
 
 test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)', () => {
   test('5-Stale: MarketPulse.svelte routes rowHeight through the shared mkBaseGridOpts()/syncGridRowHeightVar() helpers', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/MarketPulse.svelte';
+    // The grid-option construction (rowHeight / syncGridRowHeightVar) moved from
+    // MarketPulse.svelte into data/pulseGridBuild.js — scan both, repo-relative.
     let source = '';
     try {
-      source = readFileSync(path, 'utf-8');
+      source = readFileSync(new URL('../src/lib/MarketPulse.svelte', import.meta.url), 'utf-8')
+        + '\n' + readFileSync(new URL('../src/lib/data/pulseGridBuild.js', import.meta.url), 'utf-8');
     } catch (e) {
       test.skip(true, `Could not read MarketPulse.svelte: ${e.message}`);
       return;

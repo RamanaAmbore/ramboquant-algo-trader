@@ -36,7 +36,9 @@ const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 
 test('SSOT: symRenderer imports resolveVirtual from rootOf.js', async () => {
   const { readFileSync } = await import('fs');
-  const src = readFileSync('src/lib/MarketPulse.svelte', 'utf8');
+  // The symbol-cell builder (the resolveVirtual consumer) lives in data/pulseCellRenderers.js;
+  // MarketPulse.svelte keeps only the thin symRenderer wrapper, so the SSOT import is checked there.
+  const src = readFileSync('src/lib/data/pulseCellRenderers.js', 'utf8');
   // Import line must include resolveVirtual from rootOf.js
   expect(src).toMatch(/import\s*\{[^}]*resolveVirtual[^}]*\}\s*from\s*['"].*rootOf\.js['"]/);
 });
