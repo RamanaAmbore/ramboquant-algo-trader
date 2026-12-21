@@ -331,10 +331,6 @@ class TestSaveOutlookToDb:
         ctx.__aenter__ = AsyncMock(return_value=session)
         ctx.__aexit__ = AsyncMock(return_value=False)
 
-        async def _no_main_loop():
-            from backend.api.persistence import write_queue
-            return None
-
         with patch("backend.api.database.async_session", side_effect=lambda: ctx), \
              patch("backend.api.helpers.market_history.write_market_history", new=AsyncMock()), \
              patch("backend.api.persistence.write_queue.get_main_loop", return_value=None):

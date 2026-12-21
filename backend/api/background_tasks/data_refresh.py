@@ -425,13 +425,11 @@ async def _task_holiday_refresh() -> None:
         (below, before the main loop starts) and the loop's own normal
         05:30 wake-up, so the same marker check protects both.
         """
-        # Shared-clock spawn (2026-09 scheduling redesign) — fire the
-        # market/news daily content refresh from this SAME wake-up, as its
-        # own independent fire-and-forget task. Deliberately BEFORE
-        # `_do_all()` (which has its own retry-until-08:00 loop that can
-        # take hours to return) so a slow holiday-calendar retry can never
-        # delay spawning market/news, and vice versa — the only thing
-        # shared is this wake-up moment, not either task's outcome.
+        # Shared-clock spawn (2026-09 scheduling redesign) — fire the market/news
+        # daily content refresh from this SAME wake-up, as its own independent
+        # fire-and-forget task. Deliberately BEFORE `_do_all()` (retry-until-08:00
+        # loop that can take hours) so a slow holiday-calendar retry never delays
+        # spawning market/news, and vice versa — only the wake-up moment is shared.
         if _startup_spawn_window_open(now_ist):  # catch-up after 08:00: no Gemini
             _spawn_daily_content_refresh()
 

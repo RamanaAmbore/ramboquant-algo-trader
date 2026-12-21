@@ -16,9 +16,7 @@ from backend.api.background_tasks.broker_fetch import (
     _rebuild_positions_summary,
 )
 from backend.api.background_tasks._common import _run, logger
-from backend.api.helpers.post_market_markers import (
-    CLOSE_KEY, NAV_KEY, close_window, mark_done, marker_is,
-)
+from backend.api.helpers.post_market_markers import CLOSE_KEY, NAV_KEY, close_window, mark_done, marker_is
 
 
 # Tracks the last date _task_expiry_check successfully ran its engine pass.
