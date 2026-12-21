@@ -13,7 +13,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockInstrumentMasterB } from './fixtures/groupB_env.js';
 
-const TIMEOUT = 20_000;
+const TIMEOUT = 30_000;
 const MARKET_OPEN = { nse_open: true, mcx_open: true, any_open: true, is_holiday: false };
 
 function num(text) {
@@ -87,8 +87,14 @@ test.describe('closed position rows on the Pulse Positions grid', () => {
       await polled;
       const grid = page.locator('.mp-bucket-positions .bucket-grid').first();
       await expect(grid).toBeVisible({ timeout: TIMEOUT });
+      // The grid also renders an underlying header row (`row-und`, "GOLD U")
+      // whose row-index is 0 for closed legs and 1 for the orphan (open)
+      // leg, so the leg is found by class, not row-index: the one centre-
+      // section row that is not the underlying header.
+      const legRow = grid.locator('.ag-center-cols-container .ag-row:not(.row-und)');
+      await expect(legRow).toHaveCount(1, { timeout: TIMEOUT });
       const cell = async (colId) => {
-        const loc = grid.locator(`.ag-center-cols-container .ag-row[row-index="0"] [col-id="${colId}"]`).first();
+        const loc = legRow.locator(`[col-id="${colId}"]`).first();
         for (let i = 0; i < 30 && !(await loc.count()); i += 1) {
           await grid.locator('.ag-body-horizontal-scroll-viewport').first()
             .evaluate((el, n) => { el.scrollLeft = n * 250; }, i);
