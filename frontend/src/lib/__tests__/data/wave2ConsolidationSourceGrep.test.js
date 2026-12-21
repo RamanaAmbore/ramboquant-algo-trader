@@ -22,6 +22,8 @@ import navBreakdownSrc from '../../NavBreakdown.svelte?raw';
 import performancePageSrc from '../../PerformancePage.svelte?raw';
 // @ts-ignore
 import marketPulseSrc from '../../MarketPulse.svelte?raw';
+import pulseDerivationsSrc from '../../data/pulseDerivations.js?raw';
+import pulseCellRenderersSrc from '../../data/pulseCellRenderers.js?raw';
 // @ts-ignore
 import positionsTotalsSrc from '../../data/positionsTotals.js?raw';
 
@@ -164,10 +166,13 @@ describe('MarketPulse.svelte — Wave 2 Fix 3/4/6 shared-helper reads', () => {
   });
 
   it('positionsSummaryData sources day_prev_val from portfolioAggregates.prevMvByAccount', () => {
-    const start = marketPulseSrc.indexOf('const positionsSummaryData = $derived.by(() => {');
+    // Moved (no behaviour change) to pulseDerivations.js buildPositionsSummaryRows;
+    // MarketPulse still owns the $derived and hands portfolioAggregates in.
+    expect(marketPulseSrc).toMatch(/const positionsSummaryData = \$derived\.by\(\(\) => \{[\s\S]*?portfolioAggregates,/);
+    const start = pulseDerivationsSrc.indexOf('export function buildPositionsSummaryRows(');
     expect(start).toBeGreaterThan(-1);
-    const end = marketPulseSrc.indexOf('\n  });', start);
-    const block = marketPulseSrc.slice(start, end);
+    const end = pulseDerivationsSrc.indexOf('\n}', start);
+    const block = pulseDerivationsSrc.slice(start, end);
     expect(block).toMatch(/portfolioAggregates\.prevMvByAccount\?\.\[acctKey\]/);
   });
 
@@ -183,10 +188,13 @@ describe('MarketPulse.svelte — Wave 2 Fix 3/4/6 shared-helper reads', () => {
   // eliminated for that field. Now both the per-account and TOTAL branches
   // read portfolioStore's own map/scalar pair.
   it('positionsSummaryData sources pnl (lifetime) from portfolioAggregates.livePositionsPnl/ByAccount, not a backend r.pnl pass-through', () => {
-    const start = marketPulseSrc.indexOf('const positionsSummaryData = $derived.by(() => {');
+    // Moved (no behaviour change) to pulseDerivations.js buildPositionsSummaryRows;
+    // MarketPulse still owns the $derived and hands portfolioAggregates in.
+    expect(marketPulseSrc).toMatch(/const positionsSummaryData = \$derived\.by\(\(\) => \{[\s\S]*?portfolioAggregates,/);
+    const start = pulseDerivationsSrc.indexOf('export function buildPositionsSummaryRows(');
     expect(start).toBeGreaterThan(-1);
-    const end = marketPulseSrc.indexOf('\n  });', start);
-    const block = marketPulseSrc.slice(start, end);
+    const end = pulseDerivationsSrc.indexOf('\n}', start);
+    const block = pulseDerivationsSrc.slice(start, end);
     expect(block).toMatch(/portfolioAggregates\.livePositionsPnl \?\? 0/);
     expect(block).toMatch(/portfolioAggregates\.livePositionsPnlByAccount\?\.\[acctKey\]/);
     expect(block).not.toMatch(/pnl:\s*Number\(r\.pnl\)\s*\|\|\s*0/);
@@ -202,10 +210,11 @@ describe('MarketPulse.svelte — Wave 2 Fix 3/4/6 shared-helper reads', () => {
   // lookup, so the sparkline tail and the LTP cell can no longer disagree
   // for the same row.
   it('sparkRenderer resolves the live-tail override via row.quote_symbol before the bare tradingsymbol', () => {
-    const start = marketPulseSrc.indexOf('function sparkRenderer(params) {');
-    expect(start, 'sparkRenderer not found').toBeGreaterThan(-1);
-    const end = marketPulseSrc.indexOf('\n  }', start);
-    const block = marketPulseSrc.slice(start, end);
+    // Moved (no behaviour change) to pulseCellRenderers.js buildSparkHtml.
+    const start = pulseCellRenderersSrc.indexOf('export function buildSparkHtml(');
+    expect(start, 'buildSparkHtml not found').toBeGreaterThan(-1);
+    const end = pulseCellRenderersSrc.indexOf('\n}', start);
+    const block = pulseCellRenderersSrc.slice(start, end);
     expect(block).toMatch(/const quoteSym = row\.quote_symbol \? String\(row\.quote_symbol\)\.toUpperCase\(\) : null;/);
     expect(block).toMatch(/const liveTail = \(quoteSym && _liveLtpSnap\[quoteSym\] > 0\) \? _liveLtpSnap\[quoteSym\] : _liveLtpSnap\[sym\];/);
     expect(block).not.toMatch(/const liveTail = _liveLtpSnap\[sym\];/);

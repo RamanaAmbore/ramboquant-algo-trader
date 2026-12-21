@@ -106,8 +106,8 @@
     },
     "../MarketPulse.svelte": {
       "hex": 10,
-      "rgba": 26,
-      "borderRadius": 11,
+      "rgba": 19,
+      "borderRadius": 8,
       "boxShadow": 7
     },
     "../MultiPriceChart.svelte": {
@@ -224,6 +224,16 @@
       "rgba": 5,
       "borderRadius": 4,
       "fontFamily": 7
+    },
+    "../PulseDraftSelectionControls.svelte": {
+      "borderRadius": 1
+    },
+    "../PulseNonLiveBanner.svelte": {
+      "rgba": 1,
+      "borderRadius": 1
+    },
+    "../PulseResetOverridesButton.svelte": {
+      "borderRadius": 1
     },
     "../RefreshButton.svelte": {
       "hex": 2,
