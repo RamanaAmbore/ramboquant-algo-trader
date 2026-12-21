@@ -255,15 +255,16 @@ async def _single_row_locked_update(row_id: int, allowed_statuses: set, mutator)
         return True
 
 
-def _rco_mark_no_id_rejected(row) -> None:
-    row.status = "REJECTED"
-    row.detail = ((row.detail or "")[:200]
-                  + " · live placement never returned broker_order_id")
+# Moved verbatim to orders_rows (re-exported; same objects).
+from backend.api.routes.orders_rows import (  # noqa: E402,F401
+    _rco_mark_no_id_rejected,
+    _rco_mark_paper_dropped,
+    _chase_row_superseded_ids,
+    _fetch_agent_name_map,
+    _chase_row_to_info,
+    _draft_validate_input,
+)
 
-
-def _rco_mark_paper_dropped(row) -> None:
-    row.status = "UNFILLED"
-    row.detail = ((row.detail or "")[:200] + " · paper engine no longer tracking")
 
 
 async def _rco_reconcile_no_id_row(r) -> bool:
@@ -344,76 +345,7 @@ async def _rco_reconcile_live_row(r, broker_status_by_id: dict) -> "tuple[bool, 
 
 
 
-def _chase_row_superseded_ids(r) -> list[str]:
-    """Parse `AlgoOrder.superseded_broker_order_ids_json` into a plain
-    `list[str]` for the API response (fix #6). `[]` on null/empty/parse
-    failure — never raises.
-    """
-    raw = getattr(r, "superseded_broker_order_ids_json", None)
-    if not raw:
-        return []
-    try:
-        import json as _json
-        parsed = _json.loads(raw)
-        return [str(x) for x in parsed] if isinstance(parsed, list) else []
-    except Exception:
-        return []
 
-
-async def _fetch_agent_name_map(session, agent_ids: "list[int | None]") -> dict[int, str]:
-    """One round-trip {agent_id: name} lookup for a batch of rows, so
-    `_chase_row_to_info` resolves a real agent name instead of
-    `resolve_origin()`'s generic "Agent #{id}" fallback. `None` ids are
-    dropped before the query — they always mean "manual", never a lookup.
-    """
-    ids = sorted({a for a in agent_ids if a is not None})
-    if not ids:
-        return {}
-    from sqlalchemy import select as _sql_select
-    from backend.api.models import Agent as _Agent
-    rows = (await session.execute(
-        _sql_select(_Agent.id, _Agent.name).where(_Agent.id.in_(ids))
-    )).all()
-    return {aid: name for aid, name in rows}
-
-
-def _chase_row_to_info(
-    r, masked_acct, child_map: dict, agent_name_map: "dict[int, str] | None" = None,
-) -> "AlgoOrderInfo":
-    """Materialise an AlgoOrder ORM row into the API response Struct.
-    Extracted so the list_active_chases + list_orders response builders
-    can share the same mapping.
-    """
-    from backend.shared.helpers.alert_utils import resolve_origin
-    _aid = getattr(r, "agent_id", None)
-    _agent_origin = resolve_origin(_aid, (agent_name_map or {}).get(_aid))
-    return AlgoOrderInfo(
-        id=r.id, account=masked_acct(r.account), symbol=r.symbol,
-        exchange=r.exchange,
-        transaction_type=r.transaction_type, quantity=r.quantity,
-        initial_price=(float(r.initial_price) if r.initial_price is not None else None),
-        current_limit=(float(r.current_limit) if r.current_limit is not None else None),
-        fill_price=(float(r.fill_price) if r.fill_price is not None else None),
-        attempts=int(r.attempts or 0),
-        status=r.status, engine=r.engine, mode=r.mode,
-        detail=r.detail,
-        created_at=r.created_at.isoformat() if r.created_at else "",
-        target_pct=(float(r.target_pct) if r.target_pct is not None else None),
-        target_abs=(float(r.target_abs) if r.target_abs is not None else None),
-        parent_order_id=r.parent_order_id,
-        basket_tag=r.basket_tag,
-        hold_json=getattr(r, "hold_json", None),
-        filled_quantity=(int(r.filled_quantity) if r.filled_quantity is not None else None),
-        child_order_ids=child_map.get(r.id, []),
-        interval_seconds=(int(r.interval_seconds) if getattr(r, "interval_seconds", None) is not None else None),
-        last_attempt_at=(float(r.last_attempt_at) if getattr(r, "last_attempt_at", None) is not None else None),
-        next_attempt_at=(float(r.next_attempt_at) if getattr(r, "next_attempt_at", None) is not None else None),
-        broker_order_id=r.broker_order_id,
-        source=getattr(r, "source", None),
-        agent_id=_aid,
-        superseded_broker_order_ids=_chase_row_superseded_ids(r),
-        agent_origin=_agent_origin,
-    )
 
 
 # ── Draft orders (2026-10) ────────────────────────────────────────────────────
@@ -422,23 +354,6 @@ def _chase_row_to_info(
 # reach a broker — no place_order / translate_qty / preflight call exists
 # anywhere in this section. See DraftOrderRequest's docstring for the
 # quantity-unit convention (contracts-equivalent, NOT lots).
-
-def _draft_validate_input(data) -> None:
-    """Raise HTTPException(400) on an obviously-invalid draft payload.
-    Deliberately lightweight — unlike _ticket_validate_input there is no
-    lot_size resolution or broker-facing check, since a draft never reaches
-    a broker."""
-    sym = (data.symbol or "").strip()
-    if not sym:
-        raise HTTPException(status_code=400, detail="symbol is required")
-    side = (data.transaction_type or "").upper()
-    if side not in _TXN_TYPES:
-        raise HTTPException(status_code=400, detail="transaction_type must be BUY or SELL")
-    if int(data.quantity or 0) <= 0:
-        raise HTTPException(status_code=400, detail="quantity must be > 0")
-    exch = (data.exchange or "NFO").upper()
-    if exch not in _EXCHANGES:
-        raise HTTPException(status_code=400, detail=f"exchange must be one of {sorted(_EXCHANGES)}")
 
 
 async def _draft_delete_by_id(draft_id: int) -> bool:
@@ -504,59 +419,22 @@ def _rco_invalidate_terminal_caches(status: str) -> None:
         pass
 
 
-_MCX_LOTS_CONVENTION_BROKERS = frozenset({"kite", "dhan"})
+# Moved verbatim to orders_parse (re-exported; same objects).
+from backend.api.routes.orders_parse import (  # noqa: E402,F401
+    _MCX_LOTS_CONVENTION_BROKERS,
+    _mcx_postback_qty_to_contracts,
+    _PB_RAW_PAYLOAD_SENSITIVE_KEYS,
+    _pb_redact_payload_for_log,
+    _rco_parse_dhan_postback_body,
+    _rco_parse_groww_postback_body,
+    _rco_parse_preflight_identity,
+    _rco_parse_preflight_scalars,
+    _rco_parse_preflight_body,
+    _rco_validate_preflight_params,
+    _GROWW_EXCHANGE_TO_KITE,
+    _groww_parse_payload,
+)
 
-
-def _mcx_postback_qty_to_contracts(exchange: str, symbol: str, qty, broker: str) -> int:
-    """Convert a provisional MCX/NCO postback fill quantity from LOTS to
-    CONTRACTS before it's used downstream (position_filled broadcast,
-    post-fill refresh poll). Mirrors the lots→contracts pattern already
-    used for the enriched positions DataFrame in
-    `backend/brokers/broker_apis.py:_annotate_lot_size` — Kite/Dhan ship
-    MCX order/postback quantity in lots, same as their intraday position
-    fields (docs/reference/orders-chase.md "Option qty vs lot_size"); NFO/CDS/BFO/equity qty is
-    already in contracts and passes through unchanged.
-
-    `broker` gates the conversion — INVERTED allow-list design (fixed
-    2026-09, was a Groww-only deny-list): only convert for brokers
-    CONFIRMED to ship MCX quantity in lots (`_MCX_LOTS_CONVENTION_BROKERS`
-    = kite, dhan). Every other broker identifier — Groww (confirmed
-    CONTRACTS for all exchanges), paper/simulated fanout (`broker="paper"`,
-    AlgoOrder quantities are already in contracts — see
-    `orders_place.py:_ticket_validate_input`), or any future/unknown
-    broker string — passes through unconverted by default. This is the
-    safer general shape: a new caller that forgets to pass a real broker
-    id gets correct (unconverted) behaviour instead of a silent double
-    conversion. Previously the deny-list ("skip only for groww") meant
-    paper-mode's hardcoded `broker="kite"` (used to reuse Kite's postback
-    fanout wiring) incorrectly triggered a lots→contracts multiply on
-    quantities that were never in lots to begin with, doubling MCX
-    quantities in paper mode.
-
-    Returns `qty` unchanged (best-effort) when the lot-size cache is cold,
-    the broker isn't in the lots-convention allow-list, or the exchange
-    isn't MCX/NCO — never raises.
-    """
-    try:
-        _qty_int = int(qty or 0)
-    except (TypeError, ValueError):
-        return 0
-    if not is_commodity_exchange(exchange):
-        return _qty_int
-    if str(broker or "").lower() not in _MCX_LOTS_CONVENTION_BROKERS:
-        return _qty_int
-    try:
-        from backend.brokers.adapters.kite import _LOT_INDEX
-        lot_size = _LOT_INDEX.get((exchange, symbol), 0)
-        if lot_size > 1:
-            return _qty_int * lot_size
-        logger.warning(
-            f"[MCX-POSTBACK-QTY] cold/missing lot_size for {exchange}/{symbol} — "
-            f"passing provisional qty={_qty_int} through unconverted"
-        )
-    except Exception as _lex:
-        logger.warning(f"[MCX-POSTBACK-QTY] lot_size lookup failed for {exchange}/{symbol}: {_lex}")
-    return _qty_int
 
 
 def _rco_broadcast_position_filled(
@@ -1105,93 +983,8 @@ async def _rco_kill_live_mode(row) -> str:
 # was removed in T3.3/T3.4).
 
 
-_PB_RAW_PAYLOAD_SENSITIVE_KEYS = ("dhanClientId",)
 
 
-def _pb_redact_payload_for_log(body: dict) -> dict:
-    """Shallow-copy a raw broker postback payload with sensitive id
-    fields redacted, for logging only — `body` itself is returned
-    untouched to every real caller (`_rco_parse_dhan_postback_body`,
-    `_groww_parse_payload`), which need the raw value for account
-    routing.
-
-    2026-10-24 Dhan-numeric-id gap: Dhan's `dhanClientId` is purely
-    numeric, a shape the centralized `_AccountMaskFilter` (log_store.py)
-    can't catch inside a dumped dict's `repr()` — that filter's regex
-    only matches `[A-Z]{2}[A-Z0-9]{4,8}`-shaped codes, and `mask_account()`
-    itself is a scalar-string mask, not a find-and-replace-inside-a-blob
-    tool.
-
-    2026-10-24, amended same day: now that `register_accounts()` aliases
-    each account's raw numeric `client_id` to that account's own
-    already-computed mask (`backend/shared/helpers/utils.py`), masking
-    this value in place produces a genuinely useful, distinguishable
-    string (e.g. `D1####`) instead of the useless all-`#` the scalar
-    fallback would have produced — so this masks in place rather than
-    redacting the key outright, keeping the payload dump structurally
-    complete. `mask_account()` falls back to the scalar (all-digits-
-    masked) mask on its own if the alias hasn't been registered yet
-    (e.g. before the first `Connections.rebuild_from_db()` call), so
-    this is safe either way. Groww's payload carries no account
-    identifier at all (per this route's own docstring) — a no-op for it
-    today, kept generic so a future same-shaped Groww field is covered
-    too.
-    """
-    if not isinstance(body, dict):
-        return body
-    return {
-        k: (mask_account(str(v)) if k in _PB_RAW_PAYLOAD_SENSITIVE_KEYS and v is not None else v)
-        for k, v in body.items()
-    }
-
-
-def _rco_parse_dhan_postback_body(body: dict) -> "tuple[str, str, str, str, str, object, object, str, str]":
-    """Extract canonical (order_id, account, kite_status, kite_symbol, txn,
-    qty, price, kite_exchange, status_message) from a Dhan postback payload.
-    """
-    order_id = str(body.get("orderId") or body.get("order_id") or "")
-    status   = str(body.get("orderStatus") or body.get("status") or "").upper()
-    symbol   = body.get("tradingSymbol") or body.get("tradingsymbol") or ""
-    txn      = str(body.get("transactionType") or body.get("transaction_type") or "")
-    qty      = body.get("filledQuantity") or body.get("quantity") or 0
-    price    = body.get("averageTradedPrice") or body.get("price") or 0
-    account  = str(body.get("dhanClientId") or body.get("account") or "")
-    raw_seg  = str(body.get("exchangeSegment") or "")
-    status_msg = str(body.get("statusMessage") or "")
-    try:
-        from backend.brokers.adapters.dhan import (
-            _DHAN_STATUS_TO_KITE,
-            _DHAN_SEGMENT_TO_EXCHANGE,
-            _dhan_to_kite_symbol,
-        )
-        kite_status   = _DHAN_STATUS_TO_KITE.get(status, status)
-        kite_symbol   = _dhan_to_kite_symbol(str(symbol)) if symbol else str(symbol)
-        kite_exchange = _DHAN_SEGMENT_TO_EXCHANGE.get(raw_seg, raw_seg)
-    except Exception:
-        kite_status   = status
-        kite_symbol   = str(symbol)
-        kite_exchange = raw_seg
-    return order_id, account, kite_status, kite_symbol, txn, qty, price, kite_exchange, status_msg
-
-
-def _rco_parse_groww_postback_body(body: dict) -> "tuple[str, str, str, str, object, object, str, str]":
-    """Extract canonical (order_id, kite_status, symbol, txn, qty, price,
-    exchange, status_message) from a Groww postback payload.
-    """
-    order_id = str(body.get("groww_order_id") or body.get("order_id") or "")
-    status   = str(body.get("order_status") or body.get("status") or "").upper()
-    symbol   = str(body.get("trading_symbol") or body.get("symbol") or "")
-    txn      = str(body.get("transaction_type") or "")
-    qty      = body.get("filled_quantity") or body.get("quantity") or 0
-    price    = body.get("average_price") or body.get("price") or 0
-    exchange = str(body.get("exchange") or body.get("segment") or "")
-    status_msg = str(body.get("status_message") or "")
-    try:
-        from backend.brokers.adapters.groww import _GROWW_STATUS_TO_KITE
-        kite_status = _GROWW_STATUS_TO_KITE.get(status, status)
-    except Exception:
-        kite_status = status
-    return order_id, kite_status, symbol, txn, qty, price, exchange, status_msg
 
 
 # Module-level, process-lifetime "already warned" set — see
@@ -1280,14 +1073,16 @@ async def _rco_dispatch_kill(row) -> str:
     return ""
 
 
-def _rco_apply_kill_status(row, err_msg: str) -> None:
-    """Stamp CANCELLED or CANCEL_FAILED status + detail onto the row."""
-    if err_msg:
-        row.status = "CANCEL_FAILED"
-        row.detail = ((row.detail or "")[:200] + f" · cancel failed: {err_msg}")
-    else:
-        row.status = "CANCELLED"
-        row.detail = ((row.detail or "")[:200] + " · killed by operator")
+# Moved verbatim to orders_kill (re-exported; same objects).
+from backend.api.routes.orders_kill import (  # noqa: E402,F401
+    _rco_apply_kill_status,
+    _KILL_RETRYABLE_STATUSES,
+    _rco_kill_already_terminal_response,
+    _rco_kill_predates_current_session,
+    _rco_kill_force_resolve_stale,
+    _RCO_KILL_GONE_HINTS,
+    _rco_kill_error_looks_gone,
+)
 
 
 # ── 2026-10-23 Kill / CANCEL_FAILED lifecycle fix ───────────────────────
@@ -1313,22 +1108,6 @@ def _rco_apply_kill_status(row, err_msg: str) -> None:
 #      a row that predates the current trading session — a day-validity
 #      order genuinely cannot still be resting from a prior session.
 
-_KILL_RETRYABLE_STATUSES = frozenset({"OPEN", "CANCEL_FAILED"})
-
-
-def _rco_kill_already_terminal_response(status: str) -> dict:
-    """Early-return response for a row this endpoint will not act on.
-    FILLED/REJECTED are genuinely final — nothing could still be
-    cancelled, so `ok: false` (the kill did not, and could not, achieve
-    anything — never read this as a successful kill). Every other
-    non-retryable status (already CANCELLED, UNFILLED, HELD, ...) is
-    the desired end-state already reached — `ok: true`.
-    """
-    ok = status not in ("FILLED", "REJECTED")
-    return {
-        "ok": ok, "already_terminal": True, "status": status,
-        "err": None if ok else f"order already {status.lower()} — nothing to kill",
-    }
 
 
 async def _rco_kill_resolve_cancel_failed(row) -> "str | None":
@@ -1357,60 +1136,8 @@ async def _rco_kill_resolve_cancel_failed(row) -> "str | None":
     return None
 
 
-def _rco_kill_predates_current_session(row) -> bool:
-    """True when *row* was created in a PRIOR trading session (the
-    [08:00 IST, next 08:00 IST) boundary this codebase uses everywhere
-    else — see `expiry_freeze.session_date_of`). Every order this app
-    places is day-validity — a row from a prior session cannot still be
-    genuinely resting live at the broker, no matter what our own stale
-    CANCEL_FAILED status says or what the broker's cancel call just
-    returned (almost certainly "order not found" — the broker's own
-    book has long since rolled over)."""
-    from backend.api.algo.expiry_freeze import session_date_of
-    created_at = getattr(row, "created_at", None)
-    if created_at is None:
-        return False
-    return session_date_of(created_at) < session_date_of(datetime.now(timezone.utc))
 
 
-def _rco_kill_force_resolve_stale(row, err_msg: str) -> None:
-    """Force-resolve a CANCEL_FAILED retry whose broker cancel ALSO
-    failed, for a row that predates the current trading session (see
-    `_rco_kill_predates_current_session`) — the operator's ONLY path to
-    clear a permanently-stuck stale CANCEL_FAILED row, reusing the
-    existing Kill button rather than adding new UI/endpoints. Resolves
-    to CANCELLED (deliberately non-final — a genuinely-confused late
-    fill postback can still apply) with an explicit note distinguishing
-    this from a real broker-confirmed cancel."""
-    row.status = "CANCELLED"
-    row.detail = ((row.detail or "")[:200]
-                  + f" · force-resolved by operator: order predates current "
-                  f"trading session, broker has no record ({err_msg}) — "
-                  f"verify positions/order book manually")
-
-
-# Broker error text that genuinely means "this order no longer exists at
-# the broker" — distinct from e.g. a wrong `variety` parameter (AMO rows
-# use variety='amo', but `_rco_kill_live_mode` always sends 'regular' —
-# a pre-existing, separately-tracked gap, deferred per .claude/PLAN.md).
-# A variety mismatch raises a DIFFERENT kind of broker error than "not
-# found", so this list deliberately does NOT widen to match every
-# failure — the stale force-resolve path below must never fire for an
-# AMO order that's still genuinely resting live just because its cancel
-# call used the wrong variety.
-_RCO_KILL_GONE_HINTS = (
-    "not found", "does not exist", "no such order", "unable to find",
-    "invalid order id", "order id does not exist",
-)
-
-
-def _rco_kill_error_looks_gone(err_msg: str) -> bool:
-    """True when a broker cancel-failure message itself indicates the
-    order genuinely no longer exists — the narrowing condition for the
-    stale-CANCEL_FAILED force-resolve path (see `_rco_kill_force_resolve_stale`
-    and `_RCO_KILL_GONE_HINTS` above)."""
-    msg = (err_msg or "").lower()
-    return any(h in msg for h in _RCO_KILL_GONE_HINTS)
 
 
 async def _rco_kill_resolve_dispatch_race(s, row, row_id: int) -> "tuple[str, object, bool]":
@@ -1483,81 +1210,10 @@ async def _rco_kill_apply_status_without_stomping(s, row, err_msg: str) -> None:
 
 
 
-def _rco_parse_preflight_identity(body: dict) -> tuple:
-    """Extract account / exchange / symbol / qty / order classification fields."""
-    account       = str(body.get("account") or "").strip()
-    exchange      = str(body.get("exchange") or "NFO").strip().upper()
-    tradingsymbol = str(body.get("tradingsymbol") or "").strip().upper()
-    quantity      = int(body.get("quantity") or 0)
-    order_type    = str(body.get("order_type") or "LIMIT").strip().upper()
-    product       = str(body.get("product") or "NRML").strip().upper()
-    return account, exchange, tradingsymbol, quantity, order_type, product
 
 
-def _rco_parse_preflight_scalars(body: dict) -> tuple:
-    """Extract and coerce scalar order fields from the preflight JSON body.
-    Returns (account, exchange, tradingsymbol, quantity, order_type,
-    product, variety, side, price, trigger_price, intent).
-    """
-    account, exchange, tradingsymbol, quantity, order_type, product = _rco_parse_preflight_identity(body)
-    variety       = str(body.get("variety") or "regular").strip().lower()
-    side          = str(body.get("side") or body.get("transaction_type") or "BUY").strip().upper()
-    price         = float(body.get("price") or 0)
-    trigger_price = float(body.get("trigger_price") or 0)
-    intent        = body.get("intent") or None
-    return account, exchange, tradingsymbol, quantity, order_type, product, variety, side, price, trigger_price, intent
 
 
-def _rco_parse_preflight_body(body: dict) -> tuple:
-    """Parse and coerce the raw JSON body for `preflight_order`.
-    Returns (account, exchange, tradingsymbol, quantity, order_type,
-    product, variety, side, price, trigger_price, intent, paired_legs)."""
-    scalars = _rco_parse_preflight_scalars(body)
-    paired_legs = body.get("paired_legs") or []
-    if not isinstance(paired_legs, list):
-        paired_legs = []
-    return scalars + (paired_legs,)
-
-
-def _rco_validate_preflight_params(
-    account: str, tradingsymbol: str, quantity: int, exchange: str, side: str,
-) -> None:
-    """Validate required fields for preflight_order. Raises HTTPException on failure."""
-    if not account:
-        raise HTTPException(status_code=400, detail="account is required")
-    if not tradingsymbol:
-        raise HTTPException(status_code=400, detail="tradingsymbol is required")
-    if quantity <= 0:
-        raise HTTPException(status_code=400, detail="quantity must be > 0")
-    if exchange not in _EXCHANGES:
-        raise HTTPException(status_code=400,
-            detail=f"exchange must be one of {sorted(_EXCHANGES)}")
-    if side not in _TXN_TYPES:
-        raise HTTPException(status_code=400, detail="side must be BUY or SELL")
-
-
-_GROWW_EXCHANGE_TO_KITE: dict[str, str] = {
-    "NSE": "NSE", "BSE": "BSE", "NFO": "NFO", "BFO": "BFO",
-    "MCX": "MCX", "CDS": "CDS",
-    "NSE_EQ": "NSE", "BSE_EQ": "BSE",
-    "NSE_FNO": "NFO", "BSE_FNO": "BFO", "MCX_COMM": "MCX",
-}
-
-
-def _groww_parse_payload(body: dict) -> tuple[str, str, str, str, object, object]:
-    """Extract and normalise core fields from a Groww postback payload.
-
-    Returns (order_id, status, symbol, txn, qty, price).
-    All ``or`` chains are concentrated here so the parent method stays
-    free of boolean-expression CC inflation.
-    """
-    order_id = str(body.get("groww_order_id") or body.get("order_id") or "")
-    status   = str(body.get("order_status")   or body.get("status")   or "").upper()
-    symbol   = body.get("trading_symbol")      or body.get("symbol")   or ""
-    txn      = body.get("transaction_type")    or ""
-    qty      = body.get("filled_quantity")     or body.get("quantity") or 0
-    price    = body.get("average_price")       or body.get("price")    or 0
-    return order_id, status, symbol, txn, qty, price
 
 
 async def _subscribe_filled_pairs(pairs: "list[tuple[str, str]]") -> None:
