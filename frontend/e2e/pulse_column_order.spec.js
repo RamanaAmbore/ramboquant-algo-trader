@@ -1,6 +1,9 @@
 /**
  * pulse_column_order.spec.js
  *
+ * The Close column is headed "P.Close" (pulseColumns.js mkPrevCol, field 'close');
+ * the header-text matches below use that label.
+ *
  * Verifies that the pinned/watchlist/movers (left grid, leftColDefs) and
  * the positions/holdings (right grid, rightColDefs) both show `Chg %`
  * BEFORE `Close` in the rendered column header sequence.
@@ -68,7 +71,7 @@ test.describe('/pulse — column order: Chg % before Close', () => {
           .map(h => (h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim())
           .filter(Boolean);
 
-        return { label, texts, dayPctIdx: texts.findIndex(t => t === 'Chg %'), closeIdx: texts.indexOf('Close') };
+        return { label, texts, dayPctIdx: texts.findIndex(t => t === 'Chg %'), closeIdx: texts.indexOf('P.Close') };
       }
       return Array.from(document.querySelectorAll('.ag-theme-algo.bucket-grid')).map(readGrid);
     });
@@ -138,7 +141,7 @@ test.describe('/pulse — column order: Chg % before Close', () => {
         const texts = Array.from(grid.querySelectorAll('.ag-header-cell'))
           .map(h => (h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim())
           .filter(Boolean);
-        return { label, texts, dayPctIdx: texts.findIndex(t => t === 'Chg %'), closeIdx: texts.indexOf('Close') };
+        return { label, texts, dayPctIdx: texts.findIndex(t => t === 'Chg %'), closeIdx: texts.indexOf('P.Close') };
       }
       return Array.from(document.querySelectorAll('.ag-theme-algo.bucket-grid'))
         .map(readGrid)
@@ -172,7 +175,7 @@ test.describe('/pulse — column order: Chg % before Close', () => {
           ? labelEl.textContent.trim()
           : (Array.from(section?.classList ?? []).find(c => c.startsWith('mp-bucket-') && c !== 'mp-bucket-wrap') ?? 'unknown').replace('mp-bucket-', '');
         for (const h of grid.querySelectorAll('.ag-header-cell')) {
-          if ((h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim() === 'Close') {
+          if ((h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim() === 'P.Close') {
             results.push({ label, colId: h.getAttribute('col-id') });
             break;
           }
