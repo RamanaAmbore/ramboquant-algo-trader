@@ -39,7 +39,7 @@ ntfy row in this table.
 """
 import pytest
 
-from backend.api.algo import alert_routing, event_agents
+from backend.api.algo import alert_routing, event_agent_specs, event_agents
 
 
 # Frozen pre-migration oracle — exact `events` list every one of these
@@ -390,8 +390,6 @@ def test_unrouted_alert_agent_events_is_structurally_built_from_catch_all_channe
     "telegram", ...}, {"channel": "ntfy", ...}]` literal, with no
     `CATCH_ALL_CHANNELS` reference at all)."""
     import inspect
-
-    from backend.api.algo import event_agent_specs
 
     src = inspect.getsource(event_agent_specs)
     start = src.index("UNROUTED_ALERT_AGENT = {")
