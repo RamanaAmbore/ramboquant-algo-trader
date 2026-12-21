@@ -54,6 +54,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 test.use({ projects: ['chromium-desktop'] });
 
@@ -147,6 +148,7 @@ async function assertNoLegacyOrAgentCalls(/** @type {import('@playwright/test').
 test.describe('Automation Console tab — cancel_all_orders(...) (Sprint [cancel-all-cli])', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
   });
 
   // NOTE on LIVE-mode coverage for THIS mount — fixed as PART of this
@@ -272,6 +274,7 @@ test.describe('Automation Console tab — cancel_all_orders(...) (Sprint [cancel
 test.describe('Orders CLI tab — order-scoped mount widened to cancel_all_orders (Sprint [cancel-all-cli])', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
   });
 
   test('cancel_all_orders(...) submits (LIVE) via the same /api/orders/cancel-all path', async ({ page }) => {
@@ -375,6 +378,7 @@ test.describe('Orders CLI tab — order-scoped mount widened to cancel_all_order
 test.describe('SymbolPanel order-ticket modal CLI tab — cancel_all_orders(...) smoke (Sprint [cancel-all-cli])', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
   });
 
   test('cancel_all_orders(...) submits (LIVE) inside the modal context too', async ({ page }) => {
