@@ -85,6 +85,8 @@ const CHAIN_TAB = readFileSync(path.join(dir, 'src/lib/order/OptionChainTab.svel
 const SIDE_TOGGLE = readFileSync(path.join(dir, 'src/lib/order/SideToggle.svelte'), 'utf8');
 const SELECT = readFileSync(path.join(dir, 'src/lib/Select.svelte'), 'utf8');
 const ORDER_TICKET = readFileSync(path.join(dir, 'src/lib/order/OrderTicket.svelte'), 'utf8');
+// .ot-ok / .ot-pending CSS moved into TicketFooterInfo.svelte (2026-12-21 split).
+const TICKET_FOOTER_INFO = readFileSync(path.join(dir, 'src/lib/order/TicketFooterInfo.svelte'), 'utf8');
 const ORDER_KNOBS_ROW = readFileSync(path.join(dir, 'src/lib/order/OrderKnobsRow.svelte'), 'utf8');
 
 /**
@@ -435,7 +437,7 @@ test.describe('Fix #4 — Side toggle dead-code removal + height-mechanism parit
 test.describe('Fix A — order-placed confirmation chip mobile overflow backstop', () => {
   test('source: .ot-ok and .ot-pending both carry min-width:0, max-width:100%, box-sizing:border-box alongside word-break', () => {
     for (const cls of ['.ot-ok', '.ot-pending']) {
-      const rule = ORDER_TICKET.match(new RegExp(`\\${cls}\\s*\\{[\\s\\S]*?\\n  \\}`))?.[0] ?? '';
+      const rule = TICKET_FOOTER_INFO.match(new RegExp(`\\${cls}\\s*\\{[\\s\\S]*?\\n  \\}`))?.[0] ?? '';
       expect(rule, `${cls} rule`).not.toBe('');
       expect(rule).toMatch(/word-break:\s*break-word/);
       expect(rule).toMatch(/min-width:\s*0/);

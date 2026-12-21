@@ -383,13 +383,46 @@
       "borderRadius": 1
     },
     "../order/OrderTicket.svelte": {
-      "hex": 13,
-      "rgba": 33,
+      "hex": 5,
+      "rgba": 16,
+      "borderRadius": 8,
+      "boxShadow": 4
+    },
+    "../order/TicketChaseRow.svelte": {
+      "borderRadius": 1,
+      "fontFamily": 1
+    },
+    "../order/TicketDemoModal.svelte": {
+      "hex": 3,
       "zIndex": 1,
-      "borderRadius": 23,
-      "boxShadow": 5,
+      "borderRadius": 4,
       "fontSize": 1,
-      "fontFamily": 3
+      "fontFamily": 1
+    },
+    "../order/TicketErrors.svelte": {
+      "borderRadius": 2
+    },
+    "../order/TicketFooterActions.svelte": {
+      "hex": 3,
+      "rgba": 10,
+      "borderRadius": 2
+    },
+    "../order/TicketFooterInfo.svelte": {
+      "rgba": 1,
+      "borderRadius": 3
+    },
+    "../order/TicketFundsPill.svelte": {
+      "rgba": 1,
+      "borderRadius": 1
+    },
+    "../order/TicketSymbolBlock.svelte": {
+      "hex": 1,
+      "rgba": 2,
+      "borderRadius": 2,
+      "boxShadow": 1
+    },
+    "../order/TicketUnderlyingSpot.svelte": {
+      "fontFamily": 1
     },
     "../order/OrderTimelineDrawer.svelte": {
       "hex": 3,

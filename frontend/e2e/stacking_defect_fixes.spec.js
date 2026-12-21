@@ -154,7 +154,8 @@ test.describe('Static source checks — LIVE-mode confirm critical tier', () => 
 // ─────────────────────────────────────────────────────────────────────────
 
 test.describe('Static source checks — OrderTicket demo-mode submit modal tier', () => {
-  const orderTicket = readFile('src/lib/order/OrderTicket.svelte');
+  // The demo modal markup moved into TicketDemoModal.svelte (2026-12-21 split); scan both files.
+  const orderTicket = readFile('src/lib/order/OrderTicket.svelte') + readFile('src/lib/order/TicketDemoModal.svelte');
 
   test('demo submit modal uses --z-modal-in-command, not a bare 300', () => {
     expect(orderTicket).toMatch(/zIndex="var\(--z-modal-in-command\)"/);

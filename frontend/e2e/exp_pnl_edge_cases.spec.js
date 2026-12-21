@@ -703,7 +703,9 @@ test.describe('Order ticket + chase UX stale-checks (TC10.x)', () => {
   });
 
   test('TC10.1 Chase toggle rendered inside CardHeader (not in body)', async () => {
-    const src = readFileSync(path.join(__dirname, '../src/lib/order/OrderTicket.svelte'), 'utf8');
+    // Chase toggle markup/CSS moved into TicketChaseRow.svelte (2026-12-21 split); appended after the parent.
+    const src = readFileSync(path.join(__dirname, '../src/lib/order/OrderTicket.svelte'), 'utf8')
+      + '\n' + readFileSync(path.join(__dirname, '../src/lib/order/TicketChaseRow.svelte'), 'utf8');
     const chIdx = src.indexOf('<CardHeader');
     assert(chIdx !== -1, 'CardHeader must be present');
     const chaseIdx = src.indexOf('ot-chase-toggle', chIdx);

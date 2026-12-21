@@ -9,8 +9,12 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
+// Footer Submit markup + its scoped CSS moved into TicketFooterActions.svelte (2026-12-21 split);
+// appended after OrderTicket.svelte so the indexOf-based ordering checks above are unaffected.
 const ticketSrc = readFileSync(
   new URL('../src/lib/order/OrderTicket.svelte', import.meta.url).pathname, 'utf8'
+) + '\n' + readFileSync(
+  new URL('../src/lib/order/TicketFooterActions.svelte', import.meta.url).pathname, 'utf8'
 );
 // The common action footer markup/CSS lives in SymbolPanelFooter.svelte — scan both.
 const panelSrc = readFileSync(

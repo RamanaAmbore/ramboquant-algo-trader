@@ -28,7 +28,6 @@
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { get } from 'svelte/store';
   import OrderDepth from './OrderDepth.svelte';
-  import ChaseAggPicker from './ChaseAggPicker.svelte';
   import QtyInput from './QtyInput.svelte';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
   import Select from '$lib/Select.svelte';
@@ -36,7 +35,14 @@
   import SideToggle from '$lib/order/SideToggle.svelte';
   import LegLabel from '$lib/LegLabel.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
-  import InfoHint from '$lib/InfoHint.svelte';
+  import TicketDemoModal from './TicketDemoModal.svelte';
+  import TicketFooterInfo from './TicketFooterInfo.svelte';
+  import TicketFooterActions from './TicketFooterActions.svelte';
+  import TicketErrors from './TicketErrors.svelte';
+  import TicketChaseRow from './TicketChaseRow.svelte';
+  import TicketFundsPill from './TicketFundsPill.svelte';
+  import TicketSymbolBlock from './TicketSymbolBlock.svelte';
+  import TicketUnderlyingSpot from './TicketUnderlyingSpot.svelte';
   import { formatSymbol, decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol';
   import { placeTicketOrder, previewOrderMargin, fetchAccounts, modifyOrder, fetchStrategies, cancelOrder } from '$lib/api';
   import {
@@ -51,14 +57,11 @@
   } from './orderTicketSubmit.js';
   import { createLatestGuard } from './latestGuard.js';
   import { checkIndependentSources, resolveExchangeHint, warnExchangeMismatch } from './ticketSymbolScope.js';
-  import { fmtStrike } from '$lib/data/strikeFmt.js';
   import { resolveRequestQty, isFoInstrument, lotsFromContracts } from './lotQty.js';
   import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
-  import ModalShell from '$lib/ModalShell.svelte';
   import { getDefaultAccount } from '$lib/data/accounts';
   import { accountDisplayOrder, sortAccountsBy, isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
-  import { aggFmt, priceFmt } from '$lib/format';
   import { executionMode, orderModalFocusPing, marketOpenStore } from '$lib/stores';
   import {
     getInstrument, listExpiries, listStrikes,
@@ -2147,6 +2150,21 @@
     return false;
   }
 
+  // Cancel Order (modify mode) — body moved verbatim from the footer button's
+  // inline onclick when the footer row became TicketFooterActions.svelte.
+  async function _cancelOrderClick() {
+    submitting = true; submitErr = '';
+    try {
+      await cancelOrder(orderId, _account, _variety);
+      try { await onSubmit({ action: 'cancel', orderId }); } catch (_) {}
+      onClose();
+    } catch (e) {
+      submitErr = /** @type {any} */ (e)?.message || 'Cancel failed';
+    } finally {
+      submitting = false;
+    }
+  }
+
   function addToBasket() {
     if (!onAddToBasket) return;
     _submitTried = true;
@@ -2953,15 +2971,7 @@
       {#snippet middle()}
         <!-- A1: underlying spot LTP when showing a derivative contract -->
         {#if _rootSym && _underlyingLtp != null}
-          <span class="ot-underlying-spot">
-            <span class="ot-underlying-label">{_rootSym}</span>
-            <span class="ot-underlying-ltp">{priceFmt(_underlyingLtp)}</span>
-            {#if _underlyingChange != null}
-              <span class="ot-underlying-chg" class:pos={_underlyingChange >= 0} class:neg={_underlyingChange < 0}>
-                {_underlyingChange >= 0 ? '+' : ''}{_underlyingChange.toFixed(2)}%
-              </span>
-            {/if}
-          </span>
+          <TicketUnderlyingSpot rootSym={_rootSym} ltp={_underlyingLtp} change={_underlyingChange} />
         {/if}
       {/snippet}
       {#snippet right()}
@@ -2999,14 +3009,11 @@
           {/if}
         </div>
       {/if}
-      {#if !symbolHidden}
-        <div class="ot-quick-block">
-          <span class="ot-label">Symbol</span>
-          <span class="ot-sym-chip" title={`${exchange || '?'} · ${kind}${_lotSize ? ' · lot ' + _lotSize : ''}`}>
-            {symbol || '—'}
-          </span>
-        </div>
-      {/if}
+      <TicketSymbolBlock {symbolHidden} {symbol} {exchange} {kind} lotSize={_lotSize}
+        isBareUnderlying={_isBareUnderlying} expiryChoices={_expiryChoices}
+        strikeChoices={_strikeChoices} wantsOpt={_wantsOpt} resolvedSymbol={_resolvedSymbol}
+        bind:pickedExpiry={_pickedExpiry} bind:pickedStrike={_pickedStrike}
+        bind:pickedOptType={_pickedOptType} />
       <!-- D1: market open/closed badge — markup REMOVED 2026-10-21
            (shared-row re-wire) and REMOVED AGAIN 2026-10-22 (moved from
            SymbolPanel's shared row into the page header, AlgoTimestamp.
@@ -3033,53 +3040,6 @@
            just the underlying name, we surface Expiry (FUT + OPT) +
            Strike + CE/PE (OPT only) so the operator can build the
            full tradingsymbol without leaving the Ticket. -->
-      {#if _isBareUnderlying}
-        <div class="ot-quick-block">
-          <span class="ot-label">Expiry</span>
-          {#if _expiryChoices.length}
-            <Select
-              bind:value={_pickedExpiry}
-              ariaLabel="Expiry"
-              options={_expiryChoices.map(e => ({ value: e, label: e.slice(5) }))} />
-          {:else}
-            <span class="ot-sym-chip">—</span>
-          {/if}
-        </div>
-        {#if _wantsOpt}
-          <div class="ot-quick-block">
-            <span class="ot-label">Strike</span>
-            {#if _strikeChoices.length}
-              <Select
-                value={String(_pickedStrike)}
-                onValueChange={(v) => { _pickedStrike = Number(v); }}
-                ariaLabel="Strike"
-                options={_strikeChoices.map(k => ({ value: String(k), label: fmtStrike(k) }))} />
-            {:else}
-              <span class="ot-sym-chip">—</span>
-            {/if}
-          </div>
-          <div class="ot-quick-block">
-            <span class="ot-label">CE / PE</span>
-            <div class="ot-side-toggle ot-side-toggle-compact">
-              <button type="button" class="ot-side-btn"
-                class:on={_pickedOptType === 'CE'}
-                onclick={() => { _pickedOptType = 'CE'; _pickedStrike = ''; }}>CE</button>
-              <button type="button" class="ot-side-btn"
-                class:on={_pickedOptType === 'PE'}
-                onclick={() => { _pickedOptType = 'PE'; _pickedStrike = ''; }}>PE</button>
-            </div>
-          </div>
-        {/if}
-        <!-- Resolved contract chip — confirms what tradingsymbol the
-             picks would submit. Reads "Resolving…" until the
-             instruments cache hits the right combo. -->
-        <div class="ot-quick-block">
-          <span class="ot-label">Resolved</span>
-          <span class="ot-sym-chip" class:ot-sym-chip-warn={!_resolvedSymbol}>
-            {_resolvedSymbol || 'Resolving…'}
-          </span>
-        </div>
-      {/if}
       <!-- Lots/Qty moved into its own row below alongside Limit Price
            (operator: "lots and limit price should be in the same row.
            let lots/qty take 65% of the space and 35% for limit
@@ -3098,29 +3058,7 @@
          across every loaded fund row when no specific account is
          selected. Negative margin (margin debt) flips the pill red. -->
     {#if _accountFunds && !fundsHidden}
-      <div class="ot-funds" class:ot-funds-low={_accountFunds.avail_margin < 0}
-           class:ot-funds-stale={_accountFunds.account_stale === true}
-           title={(_accountFunds.account === 'TOTAL'
-             ? 'Sum across every loaded broker account'
-             : `Funds for ${_accountFunds.account}`)
-             + (_accountFunds.account_stale === true ? ' — STALE (last known-good, not a live read)' : '')}>
-        {#if _accountFunds.account === 'TOTAL'}
-          <span class="ot-funds-k">Total</span>
-        {/if}
-        {#if _accountFunds.account_stale === true}
-          <span class="ot-funds-k ot-funds-stale-badge">STALE</span>
-        {/if}
-        <span class="ot-funds-k">Avail margin</span>
-        <span class="ot-funds-v">₹{aggFmt(_accountFunds.avail_margin || 0)}</span>
-        <span class="ot-funds-sep">·</span>
-        <span class="ot-funds-k">Cash</span>
-        <span class="ot-funds-v">₹{aggFmt(_accountFunds.cash || 0)}</span>
-        {#if _accountFunds.used_margin > 0}
-          <span class="ot-funds-sep">·</span>
-          <span class="ot-funds-k">Used</span>
-          <span class="ot-funds-v">₹{aggFmt(_accountFunds.used_margin || 0)}</span>
-        {/if}
-      </div>
+    <TicketFundsPill funds={_accountFunds} />
     {/if}
 
     <!-- Type + Product pills — kept on a single row even on narrow
@@ -3307,19 +3245,7 @@
          standalone (non-shell) mount — same rationale `showLimit`
          elsewhere in this file is kept for. -->
     {#if showLimit && !modeChaseHidden}
-      <div class="ot-chase-row">
-        <label class="ot-chase-toggle"
-               title={_chase
-                 ? 'Chase ON — re-quote the limit each tick until filled'
-                 : 'Chase OFF — order rests at the initial limit; fills only if the market crosses'}>
-          <input type="checkbox" checked={_chase}
-                 onchange={(e) => _setChase(/** @type {HTMLInputElement} */ (e.currentTarget).checked)} />
-          <span class="ot-chase-label" class:on={_chase}>CHASE</span>
-        </label>
-        {#if _chase}
-          <ChaseAggPicker value={_chaseAgg} onChange={_setChaseAgg} />
-        {/if}
-      </div>
+    <TicketChaseRow chase={_chase} chaseAgg={_chaseAgg} onSetChase={_setChase} onSetChaseAgg={_setChaseAgg} />
     {/if}
 
     <!-- Depth — also bubbles its quote tick up via `onQuote` so the
@@ -3368,29 +3294,7 @@
     </div>
     {/if}
 
-    {#if _shownErr}
-      <div class="ot-err">{_shownErr}</div>
-    {/if}
-    {#if submitErr}
-      <!-- Surface backend rejections (preflight 422, 503, broker errors)
-           inline. Silent failure was causing operators to believe orders
-           had been placed when they hadn't. R6 fix (2026-09): the ~32-
-           char banner is intentionally short (api.js's error-banner
-           convention), but a 422 preflight block, a broker rejection, a
-           503 lot-size guard, and a chase timeout used to be genuinely
-           indistinguishable at that length — the (i) hint expands to the
-           full untruncated text when the banner actually cut something. -->
-      <div class="ot-err">
-        {submitErr}
-        {#if submitErrFull}
-          <InfoHint text={submitErrFull} popup={true} panel title="Order error" align="right" />
-        {/if}
-      </div>
-    {/if}
-    {#if _draftMissing}
-      <!-- B3: draft entry gone — warn before a live order is placed -->
-      <div class="ot-warn-draft-missing">Draft no longer exists — submitting will place a live order.</div>
-    {/if}
+    <TicketErrors shownErr={_shownErr} {submitErr} {submitErrFull} draftMissing={_draftMissing} />
 
     <div class="ot-footer">
       <!-- Buttons FIRST, margin preview BELOW per operator request.
@@ -3401,87 +3305,11 @@
            beneath). Suppressed when `actionsHidden` is true so the
            host can render its own page-level common action strip. -->
       {#if !actionsHidden}
-      <div class="ot-footer-actions">
-        {#if submitOk || submitPending}
-          <!-- Post-submit success (or an indeterminate timeout — D3):
-               Clear wipes the form so the operator can immediately enter
-               the next order (operator: "there is not exit button
-               required. probably clear button required"). × on the
-               SymbolPanel header handles modal dismissal. No Submit here
-               while pending — the operator must confirm via the order
-               book before firing anything else for this ticket. -->
-          <button type="button" class="ot-exit"
-                  title="Reset the ticket to a clean form"
-                  onclick={clearForm}>Clear</button>
-        {:else}
-          <button type="button" class="ot-exit"
-                  title="Reset the ticket to a clean form"
-                  onclick={clearForm}>Clear</button>
-          {#if onAddToBasket && action === 'open'}
-            <button type="button" class="ot-basket"
-                    disabled={!!validationErr || submitting || _noSymbol}
-                    title="Add this leg to the basket — place every leg together later"
-                    onclick={addToBasket}>+ Basket</button>
-          {/if}
-          {#if basketMode && action === 'open'}
-            <button type="button" class="ot-submit ot-submit-basket-mode"
-                    disabled={!!validationErr || _noSymbol}
-                    onclick={addToBasket}>
-              + Add to basket
-            </button>
-          {:else}
-            {#if action === 'modify' && orderId}
-              <!-- Cancel Order — red secondary button shown only in modify
-                   mode. Calls DELETE /api/orders/{id} then notifies the
-                   caller (loadOrders) and closes the modal. Uses the same
-                   `submitting` lock as the Modify submit so both buttons
-                   disable together while the request is in flight. -->
-              <button type="button" class="ot-btn-cancel-order"
-                      disabled={submitting}
-                      title="Cancel this working order with the broker"
-                      onclick={async () => {
-                        submitting = true; submitErr = '';
-                        try {
-                          await cancelOrder(orderId, _account, _variety);
-                          try { await onSubmit({ action: 'cancel', orderId }); } catch (_) {}
-                          onClose();
-                        } catch (e) {
-                          submitErr = /** @type {any} */ (e)?.message || 'Cancel failed';
-                        } finally {
-                          submitting = false;
-                        }
-                      }}>
-                {submitting ? '…' : 'Cancel Order'}
-              </button>
-            {/if}
-            <!-- Direct-submit button. Operator: "I tried closing position
-                 using the order, it didn't place the order" — the
-                 unified-basket spec retired this for action='open' (the
-                 basket path replaces it), but action='close' /
-                 action='modify' / action='repeat' flows still need a
-                 standalone Submit because basket isn't the right vehicle
-                 for those. Label varies by action so the operator knows
-                 what's about to fire. -->
-            <button type="button" class="ot-submit"
-                    class:ot-submit-buy={_side === 'BUY' && !draftMode && !(!_isDemo && _depthPending)}
-                    class:ot-submit-sell={_side === 'SELL' && !draftMode && !(!_isDemo && _depthPending)}
-                    class:ot-submit-draft={draftMode}
-                    class:ot-submit-demo={_isDemo}
-                    class:ot-submit-depth-pending={!_isDemo && !draftMode && _depthPending}
-                    disabled={_isDemo ? false : (!!validationErr || submitting || _noSymbol || (!draftMode && _depthPending))}
-                    title={_isDemo ? 'Demo mode — click to learn how to enable real orders' : (_mode === 'halt' ? 'Live trading halted' : (draftMode ? 'Add leg to payoff chart (no broker order)' : (_depthPending ? 'Waiting for market depth (bid/ask) for this strike' : '')))}
-                    onclick={submit}>
-              {#if _isDemo}Submit (Demo){:else if submitting}…
-              {:else if draftMode}Add to Payoff
-              {:else if action === 'modify'}Modify Order{orderId ? ' · #' + orderId : ''}
-              {:else if action === 'close'}Close · {_side.toLowerCase()}
-              {:else if action === 'repeat'}Place again
-              {:else if sideLabels[_side]?.startsWith('CLOSE')}Close · {_side.toLowerCase()}
-              {:else}Add · {_side.toLowerCase()}{/if}
-            </button>
-          {/if}
-        {/if}
-      </div>
+    <TicketFooterActions
+        {submitOk} {submitPending} {clearForm} {onAddToBasket} {action} {validationErr}
+        {submitting} noSymbol={_noSymbol} {addToBasket} {basketMode} {orderId}
+        onCancelOrder={_cancelOrderClick} isDemo={_isDemo} depthPending={_depthPending}
+        {draftMode} side={_side} mode={_mode} {sideLabels} {submit} />
       {/if}
       <!-- Operator: "margin details should be common for chain and
            order ticket". OrderTicket's internal margin block
@@ -3490,54 +3318,13 @@
            cost/cash vs margin/avail readout for both tabs.
            Keeps the success message slot since that's a
            per-ticket lifecycle signal (not shared). -->
-      {#if submitOk || _draftOk || submitPending}
-        <div class="ot-footer-info">
-          {#if submitPending}
-            <div class="ot-pending">⏳ {submitPending}</div>
-          {:else}
-            <div class="ot-ok">✓ {_draftOk || submitOk}</div>
-          {/if}
-        </div>
-      {/if}
+    <TicketFooterInfo {submitOk} draftOk={_draftOk} {submitPending} />
 
     </div>
   </div>
 </div>
 
-<!-- Demo-mode submit modal — opens FROM INSIDE the order ticket (always
-     embedded in SymbolPanel, itself at --z-command = 10500), so it needs
-     its own tier above that: --z-modal-in-command = 10900 (app.css z-index
-     scale, tier 5). Was a hardcoded zIndex={300} — invisible behind the
-     order modal (2026-09-30 stacking-defect audit, Wave A). -->
-<ModalShell
-  open={_demoSubmitOpen}
-  onClose={() => (_demoSubmitOpen = false)}
-  ariaLabel="Demo mode"
-  zIndex="var(--z-modal-in-command)"
->
-  <div class="ot-demo-modal" role="presentation"
-       onkeydown={(e) => e.stopPropagation()}>
-    <button type="button" class="ot-demo-close" aria-label="Close"
-            onclick={() => _demoSubmitOpen = false}>×</button>
-    <h3 id="ot-demo-title" class="ot-demo-title">Demo mode</h3>
-    <p class="ot-demo-body">
-      You're viewing the live RamboQuant terminal as an anonymous
-      visitor. Order placement is intentionally disabled so you can
-      explore every surface — the UI, derivatives analytics,
-      simulator, agents — without touching real broker accounts.
-    </p>
-    <p class="ot-demo-body">
-      The Submit affordance stays visible so the trading workflow is
-      complete to read. To place real orders you'd need a signed-in
-      <code>trader</code> or <code>admin</code> role with assigned
-      broker accounts.
-    </p>
-    <div class="ot-demo-cta">
-      <button type="button" class="ot-demo-btn ot-demo-btn-primary"
-              onclick={() => _demoSubmitOpen = false}>Got it</button>
-    </div>
-  </div>
-</ModalShell>
+<TicketDemoModal open={_demoSubmitOpen} onClose={() => (_demoSubmitOpen = false)} />
 
 <style>
   .ot-overlay {
@@ -3683,41 +3470,7 @@
   .ot-modal :global(.ch-right) { gap: 0.35rem; }
   .ot-modal :global(.ch-sep) { margin: 0.1rem 0; }
 
-  /* A1: underlying spot strip in header middle */
-  .ot-underlying-spot {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.3rem;
-    font-size: var(--fs-sm);
-  }
-  .ot-underlying-label {
-    color: var(--algo-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-  }
-  .ot-underlying-ltp {
-    color: var(--algo-slate);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    font-family: monospace;
-  }
-  .ot-underlying-chg {
-    font-variant-numeric: tabular-nums;
-    font-size: var(--fs-xs);
-  }
-  .ot-underlying-chg.pos { color: var(--algo-green, var(--c-long)); }
-  .ot-underlying-chg.neg { color: var(--algo-red, var(--c-short)); }
 
-  /* A2: CHASE row — placed above the depth ladder */
-  .ot-chase-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin: 0.3rem 0 0.2rem;
-    flex-wrap: wrap;
-  }
 
   .ot-close {
     width: 1.4rem;
@@ -3803,35 +3556,6 @@
     flex-direction: row;
     align-items: center;
     gap: 0.5rem;
-  }
-  /* Symbol display chip — read-only label showing the symbol from
-     SymbolPanel's shared picker. Operator picks the symbol once at
-     the shell level; this chip mirrors it inside the ticket form
-     so the operator can confirm what they're trading without
-     leaving the entry fields. */
-  .ot-sym-chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.22rem 0.5rem;
-    background: var(--c-action-14);
-    border: 1px solid var(--algo-amber-45);
-    border-radius: 3px;
-    color: var(--algo-amber-text);
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    font-weight: 800;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* Warn state for the resolved-contract chip — fires when the
-     bare-mode pickers haven't yet built a valid tradingsymbol. */
-  .ot-sym-chip-warn {
-    background: rgba(248, 113, 113, 0.08);
-    border-color: var(--algo-red-35);
-    color: var(--c-short);
   }
   /* .ot-mkt-badge/.ot-mkt-open/.ot-mkt-closed removed 2026-10-21
      (shared-row re-wire) — duplicated as .oes-mkt-badge/.oes-mkt-open/
@@ -4119,59 +3843,6 @@
     text-transform: none;
     user-select: none;
   }
-  /* CE/PE picker's own local copy of .ot-side-toggle-compact — Svelte
-     CSS is component-scoped, so this needs its own rule set distinct
-     from SideToggle.svelte's copy (which drives BUY/SELL). Sized off
-     the shared --ctl-h / --ctl-fs tokens (declared on .ot-modal above)
-     for height/font-size parity with Select, SideToggle, and the
-     footer side button. */
-  .ot-side-toggle-compact {
-    display: inline-flex;
-    width: 100%;
-    height: var(--ctl-h, 1.55rem);
-    min-height: var(--ctl-h, 1.55rem);
-    border-radius: 3px;
-    overflow: hidden;
-    background: var(--white-04);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-sizing: border-box;
-  }
-  .ot-side-toggle-compact .ot-side-btn {
-    flex: 1 1 0;
-    padding: 0;
-    background: transparent;
-    border: 0;
-    color: var(--algo-dim);
-    font-family: var(--font-numeric);
-    font-size: var(--ctl-fs, var(--fs-sm));
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    line-height: 1;
-    cursor: pointer;
-    transition: background 0.12s, color 0.12s;
-  }
-  .ot-side-toggle-compact .ot-side-btn:hover:not(.on):not([disabled]) {
-    background: var(--white-06);
-    /* A3 (2026-09 audit) — was flat hex #cbd5e1; now var(--algo-slate). */
-    color: var(--algo-slate);
-  }
-  /* .ot-side-toggle-compact .ot-side-btn.ot-side-buy.on / .ot-side-sell.on
-     (the BUY/SELL variant) lives in SideToggle.svelte's own scope — that
-     component owns the green/red side semantics.
-     This file's own copy of .ot-side-toggle-compact only ever renders
-     the CE/PE picker (plain .ot-side-btn, no .ot-side-buy/.ot-side-sell
-     modifier — see the bare-underlying picker markup above), which had
-     NO selected-state rule at all: the sibling :hover:not(.on) rule
-     above made the selected CE/PE pill the only one that didn't respond
-     to hover, and the picked option was visually indistinguishable from
-     the unpicked one. Amber treatment (not green/red — CE/PE isn't a
-     buy/sell choice) matches the same "on" language already used for
-     .ot-chase-label.on / .ot-draft-label.on elsewhere in this file. */
-  .ot-side-toggle-compact .ot-side-btn.on {
-    background: var(--algo-amber-bg-hover);
-    color: var(--c-action);
-    box-shadow: inset 0 0 0 1px var(--algo-amber-border);
-  }
 
   /* Mode row */
   .ot-mode-row {
@@ -4209,149 +3880,8 @@
   .ot-mode-hint-shadow { color: var(--algo-orange); border-color: rgba(251,146,60,0.50);  background: rgba(251,146,60,0.10); }
   .ot-mode-hint-src    { color: var(--text-muted); font-size: var(--fs-xs); }
 
-  /* Chase toggle — left-aligned per the site-wide alignment rule
-     (2026-09 audit): only header-group / expand-collapse / full-
-     screen / default-size elements are right-anchored. Native
-     checkbox + label pill; the label tints amber when ON to match
-     the rest of the ticket's "active state" treatment. */
-  .ot-chase-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    cursor: pointer;
-    user-select: none;
-  }
-
-  /* .ot-draft-toggle/.ot-draft-label removed 2026-10-21 (shared-row
-     re-wire) — duplicated unchanged in SymbolPanel.svelte, which now
-     renders the DRAFT checkbox for both tabs. The submit button's own
-     .ot-submit-draft styling below is UNRELATED to the toggle markup
-     (it's keyed off the bound `draftMode` prop, not any local toggle)
-     and stays — OrderTicket's own footer submit button still needs it. */
-  .ot-submit.ot-submit-draft {
-    background: var(--algo-violet-bg-strong);
-    border-color: var(--algo-violet-border);
-    color: var(--algo-violet);
-  }
-  .ot-submit.ot-submit-draft:hover:not(:disabled) {
-    background: rgba(192,132,252,0.35);
-    border-color: rgba(192,132,252,0.80);
-    color: #e9d5ff;
-  }
-  .ot-chase-toggle input[type="checkbox"] {
-    accent-color: var(--algo-amber);
-    width: 0.85rem;
-    height: 0.85rem;
-    cursor: pointer;
-  }
-  .ot-chase-label {
-    font-family: monospace;
-    font-size: var(--fs-md);
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    padding: 0.15rem 0.4rem;
-    border-radius: 3px;
-    border: 1px solid var(--white-12);
-    color: var(--text-muted);
-    background: var(--white-04);
-  }
-  .ot-chase-label.on {
-    background: var(--algo-amber-bg-hover);
-    border-color: var(--algo-amber-border);
-    color: var(--c-action);
-  }
 
 
-  .ot-err {
-    background: var(--c-short-10);
-    border: 1px solid var(--algo-red-40);
-    color: var(--c-short);
-    padding: 0.35rem 0.55rem;
-    border-radius: 3px;
-    font-size: var(--fs-sm);
-    margin: 0.4rem 0;
-    /* R6 — layout for the (i) full-detail hint chip beside the
-       truncated banner text. */
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-  }
-  /* B3: missing-draft amber notice */
-  .ot-warn-draft-missing {
-    background: var(--algo-amber-12);
-    border: 1px solid var(--algo-amber-40);
-    color: var(--c-action);
-    padding: 0.35rem 0.55rem;
-    border-radius: 3px;
-    font-size: var(--fs-sm);
-    margin: 0.4rem 0;
-  }
-  /* Margin/cash preview rules retired — the lift-to-shell commit
-     (fcd75587) removed the inline .ot-margin-row markup; the shell's
-     .oes-margin-pill now owns the cost/margin readout. CSS block
-     dropped as dead code (audit defect #12). */
-  /* Preflight blockers (segment inactive, freeze qty, etc.) */
-  .ot-margin-blocked {
-    color: var(--c-short);
-    font-size: var(--fs-xs);
-    margin-top: 0.2rem;
-    line-height: 1.35;
-  }
-  .ot-margin-err {
-    color: rgba(248,113,113,0.85);
-    font-size: var(--fs-sm);
-  }
-  /* Placed-order summary line — lives inside .ot-footer-info, to the
-     left of the Exit button. Compact (no vertical margin, smaller pad
-     than the prior block-level version) so the footer doesn't shove
-     the form fields off-screen.
-     min-width: 0 + max-width: 100% (2026-09-30, mobile overflow audit)
-     — defensive backstop for the classic flexbox trap: a flex item's
-     default `min-width: auto` can refuse to shrink below its content's
-     min-content width even with `word-break: break-word` set, which
-     would let a long placement message (e.g. a long option symbol +
-     order id) push wider than `.ot-footer-info` and bleed past
-     `.ot-modal`'s edge on mobile. Verified live at 412px with an
-     unbroken 90-char token forced into the message (well beyond any
-     real order id) — current Chromium already respects word-break in
-     its automatic-minimum-size calculation here, so this doesn't
-     change today's rendered layout, but it's a correct-by-construction
-     guard against future browser/content changes, not a redundant no-op.
-     box-sizing: border-box keeps max-width: 100% from re-adding the
-     padding + border on top of the constrained width. */
-  .ot-ok {
-    background: var(--c-long-10);
-    border: 1px solid var(--algo-green-45);
-    color: var(--c-long);
-    padding: 0.3rem 0.5rem;
-    border-radius: 3px;
-    font-size: var(--fs-md);
-    font-weight: 700;
-    line-height: 1.3;
-    word-break: break-word;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-  }
-  /* D3 — indeterminate submit-timeout state. Amber (action color),
-     distinct from the green .ot-ok success so an operator scanning the
-     footer can't mistake "still processing" for a confirmed fill.
-     min-width/max-width/box-sizing — same mobile-overflow backstop as
-     .ot-ok above (2026-09-30); see that rule's comment for rationale. */
-  .ot-pending {
-    background: var(--c-action-14, var(--algo-amber-bg));
-    border: 1px solid var(--algo-amber-45);
-    color: var(--algo-amber, var(--c-action));
-    padding: 0.3rem 0.5rem;
-    border-radius: 3px;
-    font-size: var(--fs-md);
-    font-weight: 700;
-    line-height: 1.3;
-    word-break: break-word;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-  }
   /* Readonly single-account display — matches the custom Select
      trigger's metrics so single-account vs multi-account UIs sit at
      the same height. Cursor: default keeps it visually distinct from
@@ -4365,60 +3895,6 @@
     font-size: var(--fs-sm);
   }
 
-  /* Funds pill — appears under the Account input. Compact 12px-ish
-     row of `Avail margin ₹X · Cash ₹Y · Used ₹Z`. Sky-blue tint to
-     read as info, flips red when margin goes negative (margin debt
-     — the operator's about to get a Kite rejection). */
-  .ot-funds {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.3rem 0.4rem;
-    margin-top: 0.4rem;
-    padding: 0.3rem 0.5rem;
-    border-radius: 3px;
-    background: var(--algo-sky-bg-soft);
-    border: 1px solid rgba(125,211,252,0.25);
-    font-family: var(--font-numeric);
-    font-size: var(--fs-lg);
-    line-height: 1.2;
-  }
-  .ot-funds-k {
-    color: var(--text-muted);
-    font-size: var(--fs-md);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-  .ot-funds-v {
-    color: var(--algo-slate);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .ot-funds-sep {
-    color: var(--text-muted);
-    opacity: 0.5;
-  }
-  .ot-funds-low {
-    background: var(--c-short-10);
-    border-color: var(--algo-red-35);
-  }
-  .ot-funds-low .ot-funds-v { color: var(--c-short); }
-  /* Stale funds row (2026-09 real-money fix) — the matched account's row
-     carries backend-substituted last-known-good values (broker circuit-
-     breaker open at fetch time), not a live read. Amber dashed border +
-     reduced opacity, matching the STALE convention used elsewhere
-     (BrokerHealthBadge, PositionStrip's .ps-stale) without inventing a
-     new palette. Can combine with .ot-funds-low (negative margin AND
-     stale) — both classes apply independently. */
-  .ot-funds-stale {
-    opacity: 0.75;
-    border-style: dashed;
-    border-color: var(--algo-amber-45);
-  }
-  .ot-funds-stale-badge {
-    color: var(--c-action);
-    font-weight: 700;
-  }
 
   /* Footer is a column: action buttons on top, margin / cost preview
      beneath. IB TWS, ToS, and Sensibull all stack the impact line
@@ -4431,211 +3907,9 @@
     padding-top: 0.6rem;
     border-top: 1px solid var(--white-08);
   }
-  .ot-footer-actions {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    justify-content: flex-start;
-  }
-  .ot-footer-info {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.45rem 0.85rem;
-    align-items: center;
-    /* Subtle background tint so the impact strip reads as its own
-       region distinct from the buttons + form above. */
-    padding: 0.35rem 0.5rem;
-    background: rgba(15, 23, 42, 0.40);
-    border: 1px solid var(--white-06);
-    border-radius: 3px;
-  }
-  .ot-footer-info:empty { display: none; }
-  .ot-exit,
-  .ot-basket,
-  .ot-submit {
-    padding: 0.45rem 1rem;
-    border-radius: 3px;
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    cursor: pointer;
-    border: 1px solid transparent;
-    flex-shrink: 0;
-  }
-  /* Exit — replaces Cancel + Submit after a successful order, and also
-     stands in for Cancel before submit. Outlined champagne — reads as
-     "close when ready", not as another primary action. */
-  .ot-exit {
-    background: rgba(212,146,12,0.12);
-    border-color: rgba(212,146,12,0.55);
-    color: #d4920c;
-  }
-  .ot-exit:hover { background: rgba(212,146,12,0.22); border-color: rgba(212,146,12,0.85); }
-  /* Stage-into-basket — outlined amber, distinct from the filled
-     green/red Submit. Reads as a secondary action: the operator
-     can stack legs before placing the whole basket together. */
-  .ot-basket {
-    background: var(--algo-amber-10);
-    border-color: var(--algo-amber-border);
-    color: var(--c-action);
-  }
-  .ot-basket:hover:not(:disabled) {
-    background: var(--algo-amber-20);
-    border-color: var(--algo-amber-85);
-  }
-  .ot-basket:disabled { opacity: 0.45; cursor: not-allowed; }
-  .ot-submit {
-    background: var(--c-action);
-    color: var(--navy-ink);
-  }
-  .ot-submit-buy  { background: var(--c-long); }
-  .ot-submit-sell { background: var(--c-short); }
-  /* Depth-pending — LIMIT/SL only (GTT exit legs never reach this button;
-     they're placed server-side via the template's one-time acceptance
-     check, not this ticket's depth poll). Overrides the buy/sell colour
-     with the same neutral slate used elsewhere for "placeholder, not
-     real yet" state (see app.css row-account-stale) so the operator reads
-     "waiting", not "ready to submit but just dimmed". */
-  .ot-submit.ot-submit-depth-pending {
-    background: rgba(148, 163, 184, 0.18);
-    color: var(--c-muted);
-  }
-  /* Demo variant — amber to match the Hire Me / Tour CTAs. Reads as
-     "this is informational, not a money-mover". Tooltip + click → modal
-     fires regardless of which side the operator picked, so we override
-     the green/red side variants for demo. */
-  .ot-submit.ot-submit-demo {
-    background: var(--algo-amber-20);
-    border: 1px solid var(--algo-amber-65);
-    color: var(--c-action);
-  }
-  .ot-submit.ot-submit-demo:hover {
-    background: var(--algo-amber-35);
-    border-color: var(--algo-amber-90);
-    color: #fcd34d;
-  }
-  /* Basket-mode primary action — amber outlined, distinct from the
-     green/red fill so the operator reads "stage, don't fire yet". */
-  .ot-submit-basket-mode {
-    background: rgba(74,222,128,0.12);
-    color: var(--c-long);
-    border: 1px solid var(--algo-green-border);
-  }
-  .ot-submit-basket-mode:hover:not(:disabled) {
-    background: var(--c-long-22);
-    border-color: rgba(74,222,128,0.85);
-  }
-  .ot-submit:disabled { opacity: 0.45; cursor: not-allowed; }
   .ot-close:disabled { opacity: 0.35; cursor: not-allowed; }
-  .ot-submit-basket-mode:disabled { opacity: 0.45; cursor: not-allowed; }
-  /* Cancel Order — red danger secondary, shown only in modify mode to the
-     left of the Modify Order submit. Unified to the shared --btn-sell-*
-     family (2026-10 P1 audit fix), matching HeldOrdersCard's .held-cancel
-     + ChaseCard's .cc-kill + LogPanel's .lp-oc-cancel: border + resting
-     color from the token, transparent at rest, hover swaps only the
-     background. Was a hand-rolled rgba(248,113,113,…) recipe. */
-  .ot-btn-cancel-order {
-    padding: 0.45rem 1rem;
-    border-radius: 3px;
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    cursor: pointer;
-    flex-shrink: 0;
-    border: 1px solid var(--btn-sell-border);
-    background: transparent;
-    color: var(--c-short);
-  }
-  .ot-btn-cancel-order:hover:not(:disabled) { background: var(--btn-sell-bg-hi); }
-  .ot-btn-cancel-order:disabled { opacity: 0.45; cursor: not-allowed; }
 
   /* `.ot-label-sub` kept — used by the Template card "(exit rules)"
      hint and other secondary-text spans across the ticket. */
   .ot-label-sub { opacity: 0.5; font-weight: 400; font-size: var(--fs-xs); margin-left: 0.2rem; }
-  /* Demo-mode "you can't submit" modal — fires when an anonymous demo
-     visitor clicks the (amber) Submit button. Modal sits ABOVE the
-     OrderTicket (z=110 vs ticket z~50). Same visual language as
-     TourModal so modal types feel like one family. */
-  .ot-demo-modal {
-    position: relative;
-    max-width: 26rem;
-    width: 100%;
-    background: linear-gradient(180deg, #0f172a 0%, #131c33 100%);
-    border: 1px solid var(--algo-amber-50);
-    border-radius: 6px;
-    padding: 1.2rem 1.3rem 1rem;
-    color: var(--algo-slate);
-    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-    /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind
-       border decoration, to show the modal") — unified ring, same as
-       every other modal in the app. */
-    outline: var(--modal-frame-ring);
-    outline-offset: -2px;
-  }
-  .ot-demo-close {
-    position: absolute; top: 0.55rem; right: 0.7rem;
-    width: 1.5rem; height: 1.5rem;
-    border: none; background: var(--close-btn-neutral-bg);
-    color: var(--algo-dim); font-size: 1.2rem; cursor: pointer; line-height: 1;
-    border-radius: 3px;
-    transition: background 0.1s, color 0.1s;
-  }
-  .ot-demo-close:hover { background: var(--close-btn-neutral-bg-hover); color: var(--c-action); }
-  .ot-demo-title {
-    margin: 0 0 0.55rem;
-    font-size: var(--fs-xl);
-    font-weight: 800;
-    color: var(--c-action);
-  }
-  .ot-demo-body {
-    margin: 0 0 0.7rem;
-    font-size: var(--fs-lg);
-    line-height: 1.5;
-    color: var(--algo-slate);
-  }
-  .ot-demo-body code {
-    background: var(--c-info-14);
-    border: 1px solid var(--algo-cyan-border-soft);
-    border-radius: 3px;
-    padding: 0 0.25rem;
-    color: var(--algo-cyan-text);
-    font-size: var(--fs-md);
-  }
-  .ot-demo-cta {
-    display: flex; gap: 0.5rem; justify-content: flex-start;
-    margin-top: 0.85rem;
-    padding-top: 0.7rem;
-    border-top: 1px solid var(--slate-18);
-  }
-  .ot-demo-btn {
-    padding: 0.38rem 0.85rem;
-    border-radius: 4px;
-    font-size: var(--fs-md);
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    cursor: pointer;
-    text-decoration: none;
-    font-family: inherit;
-    transition: background 0.1s, color 0.1s, border-color 0.1s;
-  }
-  .ot-demo-btn-secondary {
-    background: var(--c-info-14);
-    border: 1px solid rgba(34, 211, 238, 0.45);
-    color: var(--algo-cyan-text);
-    display: inline-flex; align-items: center;
-  }
-  .ot-demo-btn-secondary:hover {
-    background: var(--c-info-22);
-    border-color: rgba(34, 211, 238, 0.75);
-    color: #a5f3fc;
-  }
-  .ot-demo-btn-primary {
-    background: var(--algo-amber-20);
-    border: 1px solid var(--algo-amber-65);
-    color: var(--c-action);
-  }
-  .ot-demo-btn-primary:hover {
-    background: var(--algo-amber-35);
-    border-color: var(--algo-amber-90);
-    color: #fcd34d;
-  }
 </style>
