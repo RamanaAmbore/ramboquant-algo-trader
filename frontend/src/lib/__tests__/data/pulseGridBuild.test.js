@@ -14,9 +14,9 @@ describe('pulseGridBuild', () => {
     const getRowClass = () => 'x';
     const onRowClicked = vi.fn();
     const openContextMenu = vi.fn();
-    const el = { style: { setProperty() {} }, querySelector: () => null, closest: () => null };
-    const g = createBucketGrid(el, [{ field: 'a' }], 'empty msg', [{ id: 'T' }], { animateRows: true, extra: 1 },
-      { getRowClass, onRowClicked, openContextMenu });
+    const el = /** @type {any} */ ({ style: { setProperty() {} }, querySelector: () => null, closest: () => null });
+    const g = /** @type {any} */ (createBucketGrid(el, [{ field: 'a' }], 'empty msg', [{ id: 'T' }], { animateRows: true, extra: 1 },
+      { getRowClass, onRowClicked, openContextMenu }));
     expect(g.opts.getRowClass).toBe(getRowClass);
     expect(g.opts.onRowClicked).toBe(onRowClicked);
     expect(g.opts.animateRows).toBe(true);
@@ -31,8 +31,8 @@ describe('pulseGridBuild', () => {
   });
 
   it('summary grid is auto-height with the shared summary row id', () => {
-    const el = { style: { setProperty() {} }, querySelector: () => null, closest: () => null };
-    const g = createSummaryGrid(el, [{ field: 'a' }]);
+    const el = /** @type {any} */ ({ style: { setProperty() {} }, querySelector: () => null, closest: () => null });
+    const g = /** @type {any} */ (createSummaryGrid(el, [{ field: 'a' }]));
     expect(g.opts.domLayout).toBe('autoHeight');
     expect(g.opts.rowData).toEqual([]);
     expect(typeof g.opts.getRowId).toBe('function');

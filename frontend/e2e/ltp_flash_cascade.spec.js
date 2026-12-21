@@ -458,9 +458,12 @@ test.describe.serial('LTP flash cascade — /pulse (static + CSS)', () => {
     // Static source check — verifies cascade wiring is in place.
     const __filename = fileURLToPath(import.meta.url);
     const __dirname  = path.dirname(__filename);
+    // The flash-class rules moved verbatim into marketPulse.css and the pnl column wiring
+    // into data/pulseColumnSets.js — scan all three.
     const src = fs.readFileSync(
       path.resolve(__dirname, '../src/lib/MarketPulse.svelte'), 'utf8'
-    );
+    ) + '\n' + fs.readFileSync(path.resolve(__dirname, '../src/lib/marketPulse.css'), 'utf8')
+      + '\n' + fs.readFileSync(path.resolve(__dirname, '../src/lib/data/pulseColumnSets.js'), 'utf8');
     // The flash sets are still fed from the tick bus and handed to the shared
     // pnl cellClass factory via accessors; since the "flash ltp/chg% only" policy the
     // factory itself no longer cascades (it returns the plain direction class).

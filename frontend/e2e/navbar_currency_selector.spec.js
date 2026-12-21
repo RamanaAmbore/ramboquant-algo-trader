@@ -275,7 +275,8 @@ test.describe('Navbar currency selector', () => {
 // structurally impossible, not just untested-for today.
 test.describe('Source-level guard — Volume/OI and percentage columns stay unconverted', () => {
   test('MarketPulse.svelte: Vol/OI columns still use the raw aggCompact import, not the money-aware alias', () => {
-    const src = readFileSync('src/lib/MarketPulse.svelte', 'utf8');
+    // mkVolCol/mkOiCol wiring moved into data/pulseColumnSets.js (receives aggCompact from MarketPulse).
+    const src = readFileSync('src/lib/MarketPulse.svelte', 'utf8') + '\n' + readFileSync('src/lib/data/pulseColumnSets.js', 'utf8');
     // The money-aware alias import.
     expect(src).toMatch(/import\s*\{\s*moneyFmtGrid\s+as\s+aggFmtGrid\s*\}\s*from\s*['"]\$lib\/data\/moneyFmt['"]/);
     // aggCompact is imported separately and still raw (not re-aliased).

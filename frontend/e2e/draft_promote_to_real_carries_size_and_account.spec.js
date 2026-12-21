@@ -43,7 +43,8 @@ import { readFileSync } from 'fs';
 import path from 'path';
 
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
-const MARKET_PULSE_PATH = path.resolve(DIR, '../src/lib/MarketPulse.svelte');
+// _openTicketFromDraftRow moved verbatim from MarketPulse.svelte into data/pulseTicketActions.js.
+const MARKET_PULSE_PATH = path.resolve(DIR, '../src/lib/data/pulseTicketActions.js');
 const DERIV_PAGE_PATH   = path.resolve(DIR, '../src/routes/(algo)/admin/derivatives/+page.svelte');
 const PAGE_LOAD_PATH    = path.resolve(DIR, '../src/lib/derivatives/pageLoad.js');
 

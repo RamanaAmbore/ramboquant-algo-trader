@@ -70,7 +70,8 @@ const ACCOUNT = 'ZG0790';
 
 test('SSOT: derivatives anchor-row guard and MarketPulse ticket-open guard share rootOf.js\'s isVirtualRootShape()', async () => {
   const pageSrc = readFileSync('src/routes/(algo)/admin/derivatives/+page.svelte', 'utf8');
-  const pulseSrc = readFileSync('src/lib/MarketPulse.svelte', 'utf8');
+  // The ticket-open guard moved from MarketPulse.svelte into data/pulseTicketActions.js (no behaviour change).
+  const pulseSrc = readFileSync('src/lib/MarketPulse.svelte', 'utf8') + '\n' + readFileSync('src/lib/data/pulseTicketActions.js', 'utf8');
   const rootOfSrc = readFileSync('src/lib/data/rootOf.js', 'utf8');
 
   expect(rootOfSrc).toContain('export function isVirtualRootShape(');

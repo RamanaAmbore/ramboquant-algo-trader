@@ -11,7 +11,9 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
 const appCss = readFileSync(new URL('../src/app.css', import.meta.url).pathname, 'utf8');
-const pulseSrc = readFileSync(new URL('../src/lib/MarketPulse.svelte', import.meta.url).pathname, 'utf8');
+// MarketPulse's :global() rules (.search-modal, .search-close, ...) moved verbatim into marketPulse.css.
+const pulseSrc = readFileSync(new URL('../src/lib/MarketPulse.svelte', import.meta.url).pathname, 'utf8')
+  + '\n' + readFileSync(new URL('../src/lib/marketPulse.css', import.meta.url).pathname, 'utf8');
 const navBdSrc = readFileSync(new URL('../src/lib/NavBreakdown.svelte', import.meta.url).pathname, 'utf8');
 const navTabSrc = readFileSync(new URL('../src/lib/NavTab.svelte', import.meta.url).pathname, 'utf8');
 const posStripSrc = readFileSync(new URL('../src/lib/PositionStrip.svelte', import.meta.url).pathname, 'utf8');

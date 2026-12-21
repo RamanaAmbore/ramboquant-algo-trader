@@ -435,8 +435,8 @@ test.describe('Bug 1 — a close ticket carries the REAL product, not a defaulte
       ).trim();
       return Number(out) > 0;
     };
-    // MarketPulse.svelte's _openTicketFromRow
-    expect(check('frontend/src/lib/MarketPulse.svelte', 'product:.*r\\.product')).toBe(true);
+    // MarketPulse's _openTicketFromRow (moved to data/pulseTicketActions.js)
+    expect(check('frontend/src/lib/data/pulseTicketActions.js', 'product:.*r\\.product')).toBe(true);
     // PerformancePage.svelte's openOrderTicket
     expect(check('frontend/src/lib/PerformancePage.svelte', 'product:.*row\\.product')).toBe(true);
     // derivatives +page.svelte's closePosition

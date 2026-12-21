@@ -38,7 +38,7 @@ test('numeric surfaces carry tabular-nums (source guard) and no identical monosp
   ]) {
     expect(src(file), file).toContain(`${root} { font-variant-numeric: tabular-nums; }`);
   }
-  for (const f of ['NavCard.svelte', 'MarketPulse.svelte', 'SymbolPanel.svelte', 'InfoHint.svelte']) {
+  for (const f of ['NavCard.svelte', 'MarketPulse.svelte', 'marketPulse.css', 'SymbolPanel.svelte', 'InfoHint.svelte']) {
     expect(src(f), f).not.toContain(`font-family: ${STACK};`);
   }
 });
