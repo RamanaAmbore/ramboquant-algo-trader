@@ -321,3 +321,75 @@ def test_mcx_scale_ratio_block_populates_cache():
     assert result == (fut_sym, 6850.0), (
         "After cache population, get must return the exact (fut_sym, price)"
     )
+
+
+# ── Same-contract scale_ratio (2026-12-21) ─────────────────────────────
+#
+# A leg whose scaling future IS the spot anchor contract must get exactly
+# 1.0. Before the fix its ratio was `cached price ÷ live S` for the SAME
+# contract, so with the price cached up to 60s the ratio drifted with every
+# spot tick and the payoff curve's breakeven slid with spot (GOLDM Dec CE,
+# anchor GOLDM27JANFUT: BE 140,314.5 read 140,259.51 at a 49-point stale
+# gap). Legs on any other future keep the old `cached ÷ S` ratio.
+
+_GOLDM_DEC = "GOLDM26DEC140000CE"
+_GOLDM_FEB = "GOLDM27FEB140000CE"
+
+
+def _ratios(legs, S, anchor, cache):
+    """Run _strategy_mcx_scale_ratios with every month pre-cached, so no
+    broker / instruments lookup is reached."""
+    _clear_mcx_cache()
+    for (yr, mo), (fut, px) in cache.items():
+        _mcx_fut_cache_put("GOLDM", yr, mo, fut, px)
+    req = StrategyRequest(legs=legs)
+    parsed = {l.symbol: {"kind": "opt", "root": "GOLDM"} for l in legs}
+    import asyncio
+    with patch.object(_options_mod, "_mcx_resolve_fut_symbols", AsyncMock()) as res, \
+         patch.object(_options_mod, "_mcx_batch_quote_futures", AsyncMock()) as bq:
+        out = asyncio.run(_options_mod._strategy_mcx_scale_ratios(
+            req, parsed, "GOLDM", S, MagicMock(), anchor_contract=anchor))
+    _clear_mcx_cache()
+    return out, res, bq
+
+
+def test_scale_ratio_is_one_when_leg_future_is_the_anchor_despite_stale_cache():
+    legs = [StrategyLeg(symbol=_GOLDM_DEC, qty=-40, expiry="2026-12-29")]
+    out, _, _ = _ratios(legs, S=124976.0, anchor="GOLDM27JANFUT",
+                        cache={(2026, 12): ("GOLDM27JANFUT", 125025.0)})
+    assert out[_GOLDM_DEC] == 1.0
+
+
+def test_scale_ratio_anchor_match_ignores_exchange_prefix_and_case():
+    legs = [StrategyLeg(symbol=_GOLDM_DEC, qty=-40, expiry="2026-12-29")]
+    out, _, _ = _ratios(legs, S=124976.0, anchor="mcx:goldm27janfut",
+                        cache={(2026, 12): ("GOLDM27JANFUT", 125025.0)})
+    assert out[_GOLDM_DEC] == 1.0
+
+
+def test_scale_ratio_unchanged_for_a_leg_on_a_different_future():
+    legs = [
+        StrategyLeg(symbol=_GOLDM_DEC, qty=-40, expiry="2026-12-29"),
+        StrategyLeg(symbol=_GOLDM_FEB, qty=40, expiry="2027-02-24"),
+    ]
+    out, _, _ = _ratios(legs, S=125000.0, anchor="GOLDM27JANFUT", cache={
+        (2026, 12): ("GOLDM27JANFUT", 125050.0),
+        (2027, 2): ("GOLDM27MARFUT", 125600.0),
+    })
+    assert out[_GOLDM_DEC] == 1.0
+    assert out[_GOLDM_FEB] == pytest.approx(125600.0 / 125000.0)
+
+
+def test_scale_ratio_without_anchor_keeps_prior_behaviour():
+    """No anchor (non-futures spot source) → old `cached ÷ S` ratio."""
+    legs = [StrategyLeg(symbol=_GOLDM_DEC, qty=-40, expiry="2026-12-29")]
+    out, _, _ = _ratios(legs, S=124976.0, anchor=None,
+                        cache={(2026, 12): ("GOLDM27JANFUT", 125025.0)})
+    assert out[_GOLDM_DEC] == pytest.approx(125025.0 / 124976.0)
+
+
+def test_mcx_fut_key_normalises():
+    k = _options_mod._mcx_fut_key
+    assert k(None) == "" and k("") == ""
+    assert k(" mcx:goldm27janfut ") == "GOLDM27JANFUT"
+    assert k("GOLDM27JANFUT") == "GOLDM27JANFUT"

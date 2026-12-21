@@ -1788,15 +1788,32 @@ def _mcx_populate_from_quote_resp(
             month_to_cached[_mk] = (_fut_sym, _s_fresh)
 
 
+def _mcx_fut_key(sym: "str | None") -> str:
+    """Normalise a futures tradingsymbol for identity comparison: strip an
+    `MCX:` exchange prefix, trim and upper-case. Empty string for None."""
+    if not sym:
+        return ""
+    s = str(sym).strip().upper()
+    return s.split(":", 1)[1] if ":" in s else s
+
+
 async def _strategy_mcx_scale_ratios(
     data: "StrategyRequest",
     parsed_by_sym: dict,
     underlying: str,
     S: float,
     price_broker,
+    anchor_contract: "str | None" = None,
 ) -> dict[str, float]:
     """For MCX baskets, build per-leg scale_ratio = S_leg_current / S_near.
     Non-MCX + fallback → scale_ratio = 1.0 (caller reads via .get(sym, 1.0)).
+
+    A leg whose scaling future IS the spot anchor contract (`anchor_contract`,
+    the futures tradingsymbol `_resolve_spot` priced `S` from) gets exactly
+    1.0. Its true ratio is 1 by definition, and dividing the 60s-cached
+    price of that same contract by the live `S` made the ratio, and with it
+    the whole curve and its breakevens, drift with every spot tick until
+    the cache refreshed. Legs on any other future are unchanged.
     """
     _leg_scale_ratios: dict[str, float] = {}
     if not (S > 0):
@@ -1807,6 +1824,7 @@ async def _strategy_mcx_scale_ratios(
     await _mcx_resolve_fut_symbols(underlying, month_to_fut_sym, month_to_leg_sym)
     await _mcx_batch_quote_futures(underlying, month_to_fut_sym, month_to_cached, price_broker)
 
+    _anchor_key = _mcx_fut_key(anchor_contract)
     for _leg in data.legs:
         _lsym = _leg.symbol.upper().strip()
         _lparsed = parsed_by_sym.get(_lsym)
@@ -1818,6 +1836,9 @@ async def _strategy_mcx_scale_ratios(
         _month_data = month_to_cached.get(_mk)
         if _month_data:
             _fut_sym_leg, _s_leg = _month_data
+            if _anchor_key and _mcx_fut_key(_fut_sym_leg) == _anchor_key:
+                _leg_scale_ratios[_lsym] = 1.0
+                continue
             _leg_scale_ratios[_lsym] = _s_leg / S if _s_leg > 0 else 1.0
         else:
             _leg_scale_ratios[_lsym] = 1.0
@@ -3721,6 +3742,7 @@ class OptionsController(Controller):
         if _is_commodity:
             _leg_scale_ratios = await _strategy_mcx_scale_ratios(
                 data, parsed_by_sym, underlying, S, _price_broker,
+                anchor_contract=_spot_anchor,
             )
 
         resolved_legs, leg_details, sigma_weight_num, sigma_weight_den = (
