@@ -1,6 +1,4 @@
-"""market_content: split out of backend/api/background.py (zero behaviour change).
-
-See backend/api/background.py for the facade that re-exports every name."""
+"""market_content: split out of backend/api/background.py (zero behaviour change; the facade re-exports every name)."""
 
 import asyncio
 from datetime import date
