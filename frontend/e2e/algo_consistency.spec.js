@@ -580,7 +580,7 @@ const PHASE2_FILES = [
 
 /** Minimum var(--c-*) usage floors for Phase-2 files (~90% of actual). */
 const TOKEN_FLOOR_P2 = {
-  'SymbolPanel.svelte': 55,
+  'SymbolPanel.svelte': 43,   // re-based 2026-12-21: dead Orders-tab CSS (12 --c-* usages) removed; 43 remain across SymbolPanel + SymbolPanelBasketBar
   'OrderTicket.svelte': 35,
   'SimulatorPanel.svelte': 45,
   'ChartWorkspace.svelte': 19,
