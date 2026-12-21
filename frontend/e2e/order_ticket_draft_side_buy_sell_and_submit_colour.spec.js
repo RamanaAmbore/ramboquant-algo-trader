@@ -76,7 +76,9 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
   let panelSrc = '';
 
   test.beforeAll(() => {
-    ticketSrc = readFileSync(ORDER_TICKET_PATH, 'utf8');
+    // .ot-submit-draft CSS moved into TicketFooterActions.svelte (2026-12-21 split); appended after the parent.
+    ticketSrc = readFileSync(ORDER_TICKET_PATH, 'utf8')
+      + '\n' + readFileSync(path.resolve(path.dirname(ORDER_TICKET_PATH), 'TicketFooterActions.svelte'), 'utf8');
     panelSrc = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
   });
 

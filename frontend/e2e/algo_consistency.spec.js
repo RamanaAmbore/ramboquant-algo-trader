@@ -586,6 +586,20 @@ const PHASE2_FILES = [
 ];
 
 /** Minimum var(--c-*) usage floors for Phase-2 files (~90% of actual). */
+// OrderTicket.svelte's presentational markup + scoped CSS moved into sibling
+// Ticket*.svelte components (2026-12-21 split); scan them together so the
+// token floor / banned-hex guards keep measuring the whole ticket surface.
+const readPhase2Source = (abs) => {
+  let src = fs.readFileSync(abs, 'utf-8');
+  if (path.basename(abs) === 'OrderTicket.svelte') {
+    const dir = path.dirname(abs);
+    for (const f of fs.readdirSync(dir).filter((n) => /^Ticket.*\.svelte$/.test(n)).sort()) {
+      src += '\n' + fs.readFileSync(path.join(dir, f), 'utf-8');
+    }
+  }
+  return src;
+};
+
 const TOKEN_FLOOR_P2 = {
   'SymbolPanel.svelte': 55,
   'OrderTicket.svelte': 35,
@@ -631,7 +645,7 @@ test.describe('algo consistency — Phase 2 palette migration guard', () => {
     for (const rel of PHASE2_FILES) {
       const abs = path.join(process.cwd(), rel);
       let src;
-      try { src = fs.readFileSync(abs, 'utf-8'); } catch { continue; }
+      try { src = readPhase2Source(abs); } catch { continue; }
       const stripped = stripExemptContextsP2(src);
       for (const hex of BANNED_HEX_P2) {
         // Match 6-digit hex only — exclude hex8 (e.g. #fbbf2466) which is a
@@ -652,7 +666,7 @@ test.describe('algo consistency — Phase 2 palette migration guard', () => {
     for (const rel of PHASE2_FILES) {
       const abs = path.join(process.cwd(), rel);
       let src;
-      try { src = fs.readFileSync(abs, 'utf-8'); } catch { continue; }
+      try { src = readPhase2Source(abs); } catch { continue; }
       const name = path.basename(rel);
       const floor = TOKEN_FLOOR_P2[name];
       if (!floor) continue;  // No floor defined for low-count files
@@ -1662,7 +1676,7 @@ const CLOSE_BTN_SITES = [
   { file: 'src/lib/LogPanel.svelte', cls: '.lp-close-btn', family: 'danger' },
   { file: 'src/lib/MarketPulse.svelte', cls: ':global(.search-close)', family: 'danger' },
   { file: 'src/lib/order/OrderTicket.svelte', cls: '.ot-close', family: 'info' },
-  { file: 'src/lib/order/OrderTicket.svelte', cls: '.ot-demo-close', family: 'neutral' },
+  { file: 'src/lib/order/TicketDemoModal.svelte', cls: '.ot-demo-close', family: 'neutral' },
   { file: 'src/routes/(algo)/admin/+page.svelte', cls: '.ip-modal-x', family: 'neutral' },
   { file: 'src/routes/(algo)/admin/metrics/+page.svelte', cls: '.metrics-modal-close', family: 'neutral' },
   { file: 'src/lib/PnlAnalysis.svelte', cls: '.modal-x', family: 'neutral' },

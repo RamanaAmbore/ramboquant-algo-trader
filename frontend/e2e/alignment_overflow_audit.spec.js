@@ -88,7 +88,10 @@ function ruleBody(css, selector) {
 }
 
 test.describe('Static source checks — OrderTicket.svelte', () => {
-  const content = readFile('src/lib/order/OrderTicket.svelte');
+  // Footer / chase-row / demo-modal CSS moved into sibling Ticket*.svelte components (2026-12-21 split).
+  const content = [
+    'OrderTicket', 'TicketChaseRow', 'TicketDemoModal', 'TicketFooterActions',
+  ].map((n) => readFile(`src/lib/order/${n}.svelte`)).join('\n');
 
   test('.ot-input declares color-scheme: dark so native number-input spin buttons are visible on a dark background (2026-09-30)', () => {
     // Operator: "price stepper [the native up/down ^ arrows] is dark
