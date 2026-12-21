@@ -178,7 +178,8 @@ test.describe('Static source checks — mode-dropdown duplicate removed', () => 
   // NavCombobox.svelte (one instance renders at most one list, only while
   // its own `open` is true), so the single-markup-block guard reads that file.
   const combo = readFile('src/lib/NavCombobox.svelte');
-  const layout = readFile('src/routes/(algo)/+layout.svelte');
+  // mode + currency chip markup moved from the layout into AlgoShellModeChip / AlgoShellCurrencyChip
+  const layout = readFile('src/routes/(algo)/+layout.svelte') + readFile('src/lib/AlgoShellModeChip.svelte') + readFile('src/lib/AlgoShellCurrencyChip.svelte');
 
   test('exactly one overlay markup block exists in NavCombobox (and none left in the layout)', () => {
     expect((combo.match(/<div class="nav-combo-overlay /g) || []).length).toBe(1);

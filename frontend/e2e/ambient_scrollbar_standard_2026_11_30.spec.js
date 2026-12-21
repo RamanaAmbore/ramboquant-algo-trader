@@ -118,6 +118,9 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const LAYOUT_SOURCE_PATH = join(__dirname, '..', 'src', 'routes', '(algo)', '+layout.svelte');
+// The ambient ::-webkit-scrollbar rules moved verbatim (`:global()` wrappers dropped) into algoShell.css;
+// the `@supports not selector(...)` Firefox fallback stays in the layout.
+const SHELL_CSS_PATH = join(__dirname, '..', 'src', 'lib', 'algoShell.css');
 const DERIVATIVES_SOURCE_PATH = join(
   __dirname, '..', 'src', 'routes', '(algo)', 'admin', 'derivatives', '+page.svelte'
 );
@@ -129,8 +132,8 @@ test.describe('Ambient .algo-content scrollbar now matches .cand-scroll exactly 
     // The ambient webkit sizing/track/thumb rule must never also declare
     // scrollbar-color/-width unconditionally on the same selector — the
     // exact bypass this whole fix removes.
-    const sizeRuleMatch = src.match(
-      /:global\(\.algo-viewport ::-webkit-scrollbar\),\s*\n\s*:global\(\.algo-content ::-webkit-scrollbar\)\s*\{([^}]*)\}/
+    const sizeRuleMatch = readFileSync(SHELL_CSS_PATH, 'utf-8').match(
+      /\.algo-viewport ::-webkit-scrollbar,\s*\n\s*\.algo-content ::-webkit-scrollbar\s*\{([^}]*)\}/
     );
     expect(sizeRuleMatch, 'ambient ::-webkit-scrollbar size rule not found').toBeTruthy();
     expect(sizeRuleMatch[1]).not.toMatch(/scrollbar-color|scrollbar-width/);
@@ -149,7 +152,7 @@ test.describe('Ambient .algo-content scrollbar now matches .cand-scroll exactly 
   });
 
   test('source: ambient track/thumb/hover values are byte-identical to .cand-scroll (the canonical reference)', () => {
-    const layoutSrc = readFileSync(LAYOUT_SOURCE_PATH, 'utf-8');
+    const layoutSrc = readFileSync(SHELL_CSS_PATH, 'utf-8');
     const derivSrc = readFileSync(DERIVATIVES_SOURCE_PATH, 'utf-8');
 
     // Pull the reference values straight from .cand-scroll's own source —
@@ -165,13 +168,13 @@ test.describe('Ambient .algo-content scrollbar now matches .cand-scroll exactly 
     const norm = (s) => s.replace(/\s+/g, ' ').trim();
 
     const ambientTrack = layoutSrc.match(
-      /:global\(\.algo-viewport ::-webkit-scrollbar-track\),\s*\n\s*:global\(\.algo-content ::-webkit-scrollbar-track\)\s*\{([^}]*)\}/
+      /\.algo-viewport ::-webkit-scrollbar-track,\s*\n\s*\.algo-content ::-webkit-scrollbar-track\s*\{([^}]*)\}/
     );
     const ambientThumb = layoutSrc.match(
-      /:global\(\.algo-viewport ::-webkit-scrollbar-thumb\),\s*\n\s*:global\(\.algo-content ::-webkit-scrollbar-thumb\)\s*\{([^}]*)\}/
+      /\.algo-viewport ::-webkit-scrollbar-thumb,\s*\n\s*\.algo-content ::-webkit-scrollbar-thumb\s*\{([^}]*)\}/
     );
     const ambientHover = layoutSrc.match(
-      /:global\(\.algo-viewport ::-webkit-scrollbar-thumb:hover\),\s*\n\s*:global\(\.algo-content ::-webkit-scrollbar-thumb:hover\)\s*\{([^}]*)\}/
+      /\.algo-viewport ::-webkit-scrollbar-thumb:hover,\s*\n\s*\.algo-content ::-webkit-scrollbar-thumb:hover\s*\{([^}]*)\}/
     );
     expect(ambientTrack, 'ambient ::-webkit-scrollbar-track rule not found').toBeTruthy();
     expect(ambientThumb, 'ambient ::-webkit-scrollbar-thumb rule not found').toBeTruthy();
