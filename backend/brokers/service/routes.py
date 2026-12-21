@@ -66,6 +66,7 @@ from typing import Any
 from litestar import Controller, get, post
 from litestar.exceptions import HTTPException, NotFoundException
 
+from backend.brokers.service import perf as _perf
 from backend.brokers.service.schemas import (
     InternalHealthResp,
     InternalAccountRow,
@@ -79,7 +80,6 @@ from backend.brokers.service.schemas import (
 )
 
 logger = logging.getLogger(__name__)
-
 
 # Broker ABC methods exposed via the generic dispatch endpoint. Anything
 # not in this set returns 403 — keeps a hostile main API (or operator
@@ -686,7 +686,7 @@ class BrokerDispatchController(Controller):
         kwargs = payload.get("kwargs", {}) or {}
 
         try:
-            result = await asyncio.to_thread(fn, *args, **kwargs)
+            result = await _perf.run_call(account, method, fn, args, kwargs)
             return {"ok": True, "result": _to_jsonable(result)}
         except Exception as e:
             from backend.shared.helpers.recovery import already_logged

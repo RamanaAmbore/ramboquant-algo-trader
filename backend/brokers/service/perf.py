@@ -1,0 +1,186 @@
+"""Conn-service latency instrumentation + bounded dedicated call executor.
+
+`call_broker` (routes.py) used to run every dispatched broker method via
+`asyncio.to_thread` on the loop's default executor (min(32, cpus+4) threads,
+6 on the 2-core prod box). Kite's quote bucket (1 call/s, shared by every
+Kite account) parks a thread in `time.sleep` per queued quote, so a handful of
+quotes starved orders polling and positions fetches. This module:
+
+  * runs dispatched calls on a dedicated pool (`RAMBOQ_CONN_CALL_WORKERS`,
+    default 16) — ordering/semantics identical to `to_thread` (contextvars are
+    copied, exceptions propagate unchanged);
+  * splits each call into WAIT (submit -> thread start) and EXEC time and logs
+    `CONN-PERF kind=SLOW-CALL ...` above `RAMBOQ_CONN_SLOW_CALL_MS` (1000);
+  * logs `CONN-PERF kind=QUEUE-SATURATED` (at most once per 30 s) when every
+    worker is busy and work is still queued;
+  * logs `CONN-PERF kind=THROTTLE-WAIT` when a call sleeps >250 ms inside the
+    Kite/Dhan token-bucket limiter (rate itself untouched);
+  * serves a read-only `GET /internal/perf` snapshot (config, busy/queued and
+    the last 200 events, accounts masked).
+
+Logging goes through `get_logger("backend.brokers.service.perf")`: INFO, no
+`alert_event` extra, so it never reaches the alert/event dispatch path.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import os
+import threading
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from litestar import Controller, get
+
+from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.utils import mask_account
+
+logger = get_logger("backend.brokers.service.perf")
+
+_DEFAULT_WORKERS = 16
+_DEFAULT_SLOW_MS = 1000.0
+_THROTTLE_WAIT_MS = 250.0
+_SATURATED_WINDOW_S = 30.0
+_EVENTS_MAX = 200
+
+_lock = threading.Lock()
+_executor: ThreadPoolExecutor | None = None
+_workers = 0
+_busy = 0
+_queued = 0
+_last_saturated_log = 0.0
+_events: deque = deque(maxlen=_EVENTS_MAX)
+# Account of the call running on this worker thread, for the limiter hook.
+_tls = threading.local()
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        v = float(os.environ.get(name, "") or default)
+        return v if v > 0 else default
+    except ValueError:
+        return default
+
+
+def slow_threshold_ms() -> float:
+    return _env_float("RAMBOQ_CONN_SLOW_CALL_MS", _DEFAULT_SLOW_MS)
+
+
+def get_executor() -> ThreadPoolExecutor:
+    """Lazily build the dedicated call pool (size fixed at first use)."""
+    global _executor, _workers
+    with _lock:
+        if _executor is None:
+            _workers = max(1, int(_env_float("RAMBOQ_CONN_CALL_WORKERS", _DEFAULT_WORKERS)))
+            _executor = ThreadPoolExecutor(max_workers=_workers, thread_name_prefix="conn-call")
+        return _executor
+
+
+def _record(kind: str, level_msg: str, **fields: Any) -> None:
+    ev = {"ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+          "kind": kind, **fields}
+    with _lock:
+        _events.append(ev)
+    logger.info("CONN-PERF kind=%s %s", kind, level_msg)
+
+
+def _masked(account: str | None) -> str:
+    return mask_account(account) if account else "-"
+
+
+def _on_throttle_wait(group: str, waited_s: float) -> None:
+    ms = waited_s * 1000.0
+    if ms <= _THROTTLE_WAIT_MS:
+        return
+    acct = _masked(getattr(_tls, "account", None))
+    _record("THROTTLE-WAIT", f"group={group} account={acct} wait_ms={ms:.0f}",
+            group=group, account=acct, wait_ms=round(ms))
+
+
+def _install_throttle_hook() -> None:
+    from backend.brokers import rate_limiter
+    rate_limiter.set_wait_observer(_on_throttle_wait)
+
+
+def _maybe_log_saturated() -> None:
+    global _last_saturated_log
+    now = time.monotonic()
+    with _lock:
+        if not (_workers and _busy >= _workers and _queued > 0):
+            return
+        if now - _last_saturated_log < _SATURATED_WINDOW_S:
+            return
+        _last_saturated_log = now
+        busy, queued, workers = _busy, _queued, _workers
+    _record("QUEUE-SATURATED", f"executor_busy={busy} workers={workers} queued={queued}",
+            executor_busy=busy, workers=workers, queued=queued)
+
+
+async def run_call(account: str, method: str, fn: Callable, args: list, kwargs: dict) -> Any:
+    """Drop-in for `asyncio.to_thread(fn, *args, **kwargs)` with timings."""
+    global _busy, _queued
+    ex = get_executor()
+    submitted = time.monotonic()
+    started: list[float] = []
+
+    def _work():
+        global _busy, _queued
+        with _lock:
+            _queued -= 1
+            _busy += 1
+        started.append(time.monotonic())
+        _tls.account = account
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _tls.account = None
+            with _lock:
+                _busy -= 1
+
+    with _lock:
+        _queued += 1
+    _maybe_log_saturated()
+    ctx = contextvars.copy_context()
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(ex, ctx.run, _work)
+    finally:
+        done = time.monotonic()
+        t0 = started[0] if started else done
+        wait_ms, exec_ms = (t0 - submitted) * 1000.0, (done - t0) * 1000.0
+        if wait_ms + exec_ms > slow_threshold_ms():
+            with _lock:
+                busy, queued = _busy, _queued
+            acct = _masked(account)
+            _record("SLOW-CALL",
+                    f"method={method} account={acct} wait_ms={wait_ms:.0f} "
+                    f"exec_ms={exec_ms:.0f} executor_busy={busy} queued={queued}",
+                    method=method, account=acct, wait_ms=round(wait_ms),
+                    exec_ms=round(exec_ms), executor_busy=busy, queued=queued)
+
+
+def snapshot() -> dict[str, Any]:
+    with _lock:
+        return {
+            "executor": {"workers": _workers or int(_env_float("RAMBOQ_CONN_CALL_WORKERS", _DEFAULT_WORKERS)),
+                         "created": _executor is not None,
+                         "busy": _busy, "queued": _queued},
+            "slow_call_ms": slow_threshold_ms(),
+            "events": list(_events),
+        }
+
+
+class PerfController(Controller):
+    path = "/internal/perf"
+
+    @get("/")
+    async def perf(self) -> dict[str, Any]:
+        """Read-only perf snapshot (accounts already masked)."""
+        return snapshot()
+
+
+_install_throttle_hook()
