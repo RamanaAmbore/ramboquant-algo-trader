@@ -96,7 +96,7 @@
     "backend/api/routes/orders_postback.py": 1144,
     "backend/api/routes/positions.py": 2545,
     "backend/api/routes/positions_helpers.py": 302,
-    "backend/api/routes/quote.py": 2283,
+    "backend/api/routes/quote.py": 1424,
     "backend/api/routes/settings.py": 305,
     "backend/api/routes/simulator.py": 1011,
     "backend/api/routes/strategies.py": 859,

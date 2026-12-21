@@ -23,8 +23,11 @@ import ast
 from pathlib import Path
 
 _QUOTE_PATH = Path(__file__).resolve().parents[1] / "api" / "routes" / "quote.py"
-QUOTE_SRC: str = _QUOTE_PATH.read_text(encoding="utf-8")
-_QUOTE_TREE: ast.Module = ast.parse(QUOTE_SRC)
+# Facade + quote_* split modules (2026-12-21): names are located by AST across all of them.
+_QUOTE_PATHS = [_QUOTE_PATH, *sorted(_QUOTE_PATH.parent.glob("quote_*.py"))]
+_QUOTE_SRCS: list[str] = [p.read_text(encoding="utf-8") for p in _QUOTE_PATHS]
+QUOTE_SRC: str = "\n".join(_QUOTE_SRCS)
+_QUOTE_TREES: list[ast.Module] = [ast.parse(s) for s in _QUOTE_SRCS]
 
 
 def quote_module_source() -> str:
@@ -34,11 +37,12 @@ def quote_module_source() -> str:
 
 def quote_method_source(class_name: str, method_name: str) -> str:
     """Source text of ``class_name.method_name`` (async or sync) in quote.py."""
-    for node in _QUOTE_TREE.body:
+    for _src, _tree in zip(_QUOTE_SRCS, _QUOTE_TREES):
+      for node in _tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
             for item in node.body:
                 if isinstance(item, (ast.AsyncFunctionDef, ast.FunctionDef)) and item.name == method_name:
-                    segment = ast.get_source_segment(QUOTE_SRC, item)
+                    segment = ast.get_source_segment(_src, item)
                     assert segment, f"could not extract source for {class_name}.{method_name}"
                     return segment
     raise AssertionError(f"{class_name}.{method_name} not found in quote.py")
@@ -46,9 +50,10 @@ def quote_method_source(class_name: str, method_name: str) -> str:
 
 def quote_function_source(function_name: str) -> str:
     """Source text of a module-level (async or sync) function in quote.py."""
-    for node in _QUOTE_TREE.body:
+    for _src, _tree in zip(_QUOTE_SRCS, _QUOTE_TREES):
+      for node in _tree.body:
         if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)) and node.name == function_name:
-            segment = ast.get_source_segment(QUOTE_SRC, node)
+            segment = ast.get_source_segment(_src, node)
             assert segment, f"could not extract source for {function_name}"
             return segment
     raise AssertionError(f"module-level function {function_name} not found in quote.py")

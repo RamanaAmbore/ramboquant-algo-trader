@@ -74,7 +74,9 @@ test.describe('Stale code + SSOT guards', () => {
     const quoteFile = path.resolve(
       __dirname, '..', '..', 'backend', 'api', 'routes', 'quote.py',
     );
-    const src = fs.readFileSync(quoteFile, 'utf8');
+    // quote.py is a facade; the sparkline helpers live in quote_sparkline.py.
+    const src = fs.readFileSync(quoteFile, 'utf8')
+      + fs.readFileSync(quoteFile.replace('quote.py', 'quote_sparkline.py'), 'utf8');
 
     // The cold-cache fallback: when series is empty but ltp_val is available,
     // emit [ltp_val, ltp_val] so the frontend always gets something renderable.
