@@ -38,6 +38,75 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
+# Extracted helpers — re-exported so every name still resolves from this module.
+from backend.api.routes.lab_helpers import (  # noqa: F401
+    _VALID_CONF,
+    _VALID_SCOPE,
+    _audit_link_html,
+    _build_agent,
+    _parse_lifespan,
+    _public_base_url,
+    _res_agent_action_labels,
+    _res_make_place_ticket,
+    _res_modify_chunks,
+    _res_normalize_cancel_inputs,
+    _res_normalize_modify_inputs,
+    _res_normalize_place_inputs,
+    _slugify,
+    _to_info,
+    _to_summary,
+    _validate_promote_request,
+)
+
+
+# Extracted helpers — re-exported so every name still resolves from this module.
+from backend.api.routes.lab_tokens import (  # noqa: F401
+    _AGENT_UPDATE_FIELDS,
+    _MINT_KIND_WHITELIST,
+    _ORDER_KINDS,
+    _TOKEN_TTL_SECONDS,
+    _canonical_changes,
+    _mint_agent_status_hash_and_purpose,
+    _mint_cancel_hash_and_purpose,
+    _mint_modify_hash_and_purpose,
+    _mint_place_hash_and_purpose,
+    _mint_update_hash_and_purpose,
+    _purpose_hash_agent_status,
+    _purpose_hash_cancel,
+    _purpose_hash_modify,
+    _purpose_hash_place,
+    _purpose_hash_update_agent,
+    _res_mint_dispatch,
+    _res_prune_expired_tokens,
+)
+
+
+# Extracted helpers — re-exported so every name still resolves from this module.
+from backend.api.routes.lab_schemas import (  # noqa: F401
+    AgentStatusRequest,
+    AgentStatusResponse,
+    AgentUpdateRequest,
+    AuditRow,
+    CancelOrderRequest,
+    ChatRequest,
+    ChatResponse,
+    DraftInfo,
+    MintTokenRequest,
+    MintTokenResponse,
+    ModifyOrderRequest,
+    PlaceOrderRequest,
+    PlaceOrderResponse,
+    PromoteRequest,
+    SimpleOrderResponse,
+    ThreadCreate,
+    ThreadInfo,
+    ThreadSummary,
+    ThreadUpdate,
+    TokenDraftOut,
+    TokenDraftRequest,
+)
+
+
 # Module-level EventQueue for McpAudit rows.
 # on_full="sync" preserves the compliance/forensic guarantee that every
 # audit row lands even if the queue is momentarily full.
@@ -60,499 +129,12 @@ mcp_audit_queue: _EventQueue = _make_mcp_audit_queue()
 
 # ── Schemas ───────────────────────────────────────────────────────────
 
-class ThreadInfo(msgspec.Struct):
-    id:                int
-    symbol:            str
-    title:             str
-    thesis_text:       str | None
-    confidence:        str            # bull / bear / neutral / unsure
-    transcript:        list           # opaque list of {role, content, tool_calls?, ...}
-    draft_agent_id:    int | None
-    created_by_user_id: int | None
-    created_at:        str
-    updated_at:        str
-
-
-class ThreadSummary(msgspec.Struct):
-    """Lightweight row for the thread-list rail — no transcript blob."""
-    id:                int
-    symbol:            str
-    title:             str
-    confidence:        str
-    draft_agent_id:    int | None
-    transcript_len:    int
-    created_at:        str
-    updated_at:        str
-
-
-class ThreadCreate(msgspec.Struct):
-    symbol:            str
-    title:             str = ""
-    thesis_text:       str | None = None
-    confidence:        str = "unsure"
-    transcript:        list = msgspec.field(default_factory=list)
-
-
-class ThreadUpdate(msgspec.Struct):
-    title:             str | None = None
-    thesis_text:       str | None = None
-    confidence:        str | None = None
-    transcript:        list | None = None
-    draft_agent_id:    int | None = None
-
-
-class PromoteRequest(msgspec.Struct):
-    """Promote a research thread into a draft Agent (status=inactive).
-
-    The agent ships disabled — the operator's next step is "Run in
-    Simulator" from /agents to validate the condition tree before
-    activating. Per industry pattern (Composer.trade, IBKR TraderGPT),
-    no LLM-initiated draft is ever activated automatically.
-
-    Lifespan (Phase 19): the LLM can declare an agent as one-shot or
-    time-bound at promote time. The engine already enforces these in
-    `run_cycle()` — when the limit is reached the row flips to
-    status='completed'. Re-arming requires editing lifespan_* then
-    activating again.
-
-      lifespan_type:
-        persistent — never expires (default)
-        one_shot   — completes after first fire (max_fires implicit 1)
-        n_fires    — completes after lifespan_max_fires fires
-        until_date — completes when now >= lifespan_expires_at
-    """
-    name:                str
-    conditions:          dict             # v2 grammar condition tree
-    actions:             list = msgspec.field(default_factory=list)
-    events:              list = msgspec.field(default_factory=list)
-    description:         str = ""
-    scope:               str = "total"     # total / per_account
-    schedule:            str = "market_hours"
-    cooldown_minutes:    int = 30
-    # Phase 19 — lifespan params for LLM-created agents
-    lifespan_type:       str = "persistent"   # persistent / one_shot / n_fires / until_date
-    lifespan_max_fires:  int | None = None    # only used when lifespan_type='n_fires'
-    lifespan_expires_at: str | None = None    # ISO datetime, only when lifespan_type='until_date'
-    # Phase 21 — debounce ("for N minutes"). 0 = fire immediately (default,
-    # backwards-compatible). N > 0 = condition must hold N consecutive
-    # minutes before firing. Spike-driven false positives suppressed.
-    debounce_minutes:    int = 0
-    # Phase 22 — tagging + quiet hours.
-    tags:                list = msgspec.field(default_factory=list)
-    blackout_windows:    list = msgspec.field(default_factory=list)
-
-
-class MintTokenRequest(msgspec.Struct):
-    """Operator's input to the confirm-token mint endpoint.
-
-    `kind` decides which MCP action this token authorises:
-      - 'place'      (default) — full order fields apply.
-      - 'cancel'     — account + order_id only; the rest are ignored.
-      - 'modify'     — account + order_id + the new fields the LLM will
-                       pass (quantity / price / order_type / trigger).
-      - 'activate'   — agent_slug only. Token authorises flipping ONE
-                       specific agent from inactive → active.
-      - 'deactivate' — agent_slug only. Same shape; flips active →
-                       inactive.
-
-    The purpose hash includes `kind` + the relevant fields per kind,
-    so a token minted to CANCEL #1234 cannot be redeemed to PLACE a
-    new order, MODIFY #1234, CANCEL #5678, ACTIVATE a different
-    agent, or DEACTIVATE the same agent (different kind).
-
-    `template_slug` removed (Bracket/Template-GTT removal, T3.6,
-    2026-11) — it used to be bound into the place hash so a token
-    minted for one exit template couldn't be redeemed with a
-    different template or with none; there is no longer any template
-    concept to bind."""
-    account:           str = ""
-    kind:              str = "place"     # place / cancel / modify / activate / deactivate / update
-    tradingsymbol:     str = ""
-    side:              str = ""           # BUY / SELL (place only)
-    quantity:          int = 0
-    mode:              str = "paper"     # paper / live (place + cancel/modify)
-    order_type:        str = "LIMIT"
-    price:             float | None = None
-    trigger_price:     float | None = None
-    order_id:          str = ""           # cancel / modify only
-    agent_slug:        str = ""           # activate / deactivate / update only
-    # update kind only — JSON blob of the fields the LLM plans to push.
-    # Hashed (canonical JSON) so the operator approves the EXACT change.
-    proposed_changes:  dict = msgspec.field(default_factory=dict)
-
-
-class MintTokenResponse(msgspec.Struct):
-    token:          str
-    expires_at:     int               # unix epoch seconds
-    expires_in:     int               # seconds from now (UI convenience)
-    purpose:        str               # human-readable echo of what was minted
-    purpose_hash:   str               # for client-side display + debugging
-
-
-class ChatRequest(msgspec.Struct):
-    message: str
-
-
-class ChatResponse(msgspec.Struct):
-    reply: str
-    duration_ms: int
-
-
-class TokenDraftRequest(msgspec.Struct):
-    """Draft a new DSL grammar token (metric / scope / notify-channel /
-    action) from an operator prompt — Wave 3 of the "Unify DSL token
-    registration" plan. `grammar_kind`/`token_kind`/`token` are OPTIONAL
-    identity hints: when all three are given, a cheap collision/
-    unsupported-kind check runs BEFORE any LLM call, and the LLM's own
-    identity proposal is overridden by these hints afterward (see
-    `agent_ai.draft_token_from_prompt`'s docstring)."""
-    prompt:       str
-    grammar_kind: str | None = None
-    token_kind:   str | None = None
-    token:        str | None = None
-
-
-class TokenDraftOut(msgspec.Struct):
-    """Mirrors `agent_ai.TokenDraft` field-for-field. `draft` is plain
-    JSON (never executed, never written to disk by this endpoint — see
-    the safety-boundary docstring on `TokenDraft` / `draft_token`
-    below). Always HTTP 200 — `errors` carries the failure signal so the
-    operator sees exactly what the LLM proposed even when it's rejected."""
-    draft:        dict
-    errors:       list[str]
-    warnings:     list[str]
-    why_summary:  str
-
-
-class PlaceOrderRequest(msgspec.Struct):
-    """LLM-initiated order. Same shape as MintTokenRequest plus the
-    confirm_token the operator pasted in. Optional Lab-page fields
-    (chase, aggressiveness) default to safe values; the LLM doesn't
-    need to know about them."""
-    confirm_token:        str
-    account:              str
-    tradingsymbol:        str
-    side:                 str
-    quantity:             int
-    mode:                 str = "paper"
-    order_type:           str = "LIMIT"
-    price:                float | None = None
-    trigger_price:        float | None = None
-    exchange:             str = "NFO"
-    product:              str = "NRML"
-    variety:              str = "regular"
-    chase:                bool = True
-    chase_aggressiveness: str = "low"
-
-
-class PlaceOrderResponse(msgspec.Struct):
-    order_id:    str
-    mode:        str
-    status:      str
-    detail:      str
-
-
-class CancelOrderRequest(msgspec.Struct):
-    """LLM-initiated cancel. Same token-gate pattern as place.
-
-    `mode` selects the destination:
-      - 'live' (default) → broker cancel via Kite (existing path).
-      - 'paper'          → PaperTradeEngine.cancel_paper_order
-                            (order_id must be an AlgoOrder.id integer
-                            string for paper orders).
-    The mode is part of the token's purpose hash so a paper-cancel
-    token can't be redeemed against the broker, or vice versa.
-    """
-    confirm_token: str
-    account:       str
-    order_id:      str
-    variety:       str = "regular"
-    mode:          str = "live"   # live / paper
-
-
-class ModifyOrderRequest(msgspec.Struct):
-    """LLM-initiated modify. Token binds (account, order_id, mode,
-    new quantity, new order_type, new price, new trigger).
-
-    Live modify routes through Kite's modify_order; paper modify
-    updates the paper engine's open-order dict in place (next chase
-    tick picks up the new values)."""
-    confirm_token: str
-    account:       str
-    order_id:      str
-    quantity:      int = 0
-    order_type:    str = "LIMIT"
-    price:         float | None = None
-    trigger_price: float | None = None
-    variety:       str = "regular"
-    validity:      str | None = None
-    mode:          str = "live"   # live / paper
-
-
-class SimpleOrderResponse(msgspec.Struct):
-    order_id: str
-    detail:   str
-
-
-class AgentStatusRequest(msgspec.Struct):
-    """LLM-initiated agent activate / deactivate. The endpoint name
-    decides direction (activate vs deactivate); the request body just
-    carries the slug + confirm token."""
-    confirm_token: str
-    agent_slug:    str
-
-
-class AgentStatusResponse(msgspec.Struct):
-    agent_slug:    str
-    status:        str
-    detail:        str
-
-
-class AgentUpdateRequest(msgspec.Struct):
-    """LLM-initiated edit of an existing Agent's condition tree /
-    events / actions / scope / schedule / cooldown / fire_at_time /
-    description. The full proposed-changes dict is hashed into the
-    confirm token so the LLM cannot tweak any field after mint.
-
-    Only fields in _AGENT_UPDATE_FIELDS are honoured server-side;
-    others (status, trade_mode, lifespan_*) are silently dropped —
-    the LLM cannot flip an agent active or live via update_agent."""
-    confirm_token:    str
-    agent_slug:       str
-    proposed_changes: dict = msgspec.field(default_factory=dict)
-
-
-class AuditRow(msgspec.Struct):
-    """One audit-log entry for the Audit tab on /admin/mcp. Args
-    are pre-redacted — token material is never written, so this struct
-    can be shown to any admin without leaking authorisation state."""
-    id:             int
-    tool:           str
-    user_id:        int | None
-    args_redacted:  dict
-    result_status:  str         # ok / denied / error
-    result_summary: str
-    request_id:     str | None
-    created_at:     str
-
-
-class DraftInfo(msgspec.Struct):
-    """Joined view: thread → its linked draft agent (status=inactive).
-
-    Drives the Drafts tab on /admin/mcp. Excludes threads whose
-    draft_agent_id is NULL, and threads whose linked agent has been
-    activated (status=active) — those graduate out of the Drafts list
-    so it always reflects "still pending review"."""
-    thread_id:         int
-    symbol:            str
-    title:             str
-    confidence:        str
-    thesis_text:       str | None
-    agent_id:          int
-    agent_slug:        str
-    agent_name:        str
-    agent_status:      str
-    agent_scope:       str
-    agent_schedule:    str | None
-    agent_cooldown:    int
-    agent_trade_mode:  str | None
-    created_at:        str
-    updated_at:        str
-
 
 # ── Helpers ───────────────────────────────────────────────────────────
 
-def _to_info(row: ResearchThread) -> ThreadInfo:
-    return ThreadInfo(
-        id=row.id,
-        symbol=row.symbol,
-        title=row.title or "",
-        thesis_text=row.thesis_text,
-        confidence=row.confidence or "unsure",
-        transcript=row.transcript or [],
-        draft_agent_id=row.draft_agent_id,
-        created_by_user_id=row.created_by_user_id,
-        created_at=row.created_at.isoformat() if row.created_at else "",
-        updated_at=row.updated_at.isoformat() if row.updated_at else "",
-    )
 
-
-def _to_summary(row: ResearchThread) -> ThreadSummary:
-    return ThreadSummary(
-        id=row.id,
-        symbol=row.symbol,
-        title=row.title or "",
-        confidence=row.confidence or "unsure",
-        draft_agent_id=row.draft_agent_id,
-        transcript_len=len(row.transcript or []),
-        created_at=row.created_at.isoformat() if row.created_at else "",
-        updated_at=row.updated_at.isoformat() if row.updated_at else "",
-    )
-
-
-_VALID_CONF  = {"bull", "bear", "neutral", "unsure"}
-_VALID_SCOPE = {"total", "per_account"}
-
-
-def _public_base_url() -> str:
-    """Best-effort public URL for THIS instance. Used to build the
-    audit deep-link in Telegram pings — the link goes from the
-    operator's phone straight to /admin/mcp?audit_request=<id>
-    on the right host.
-
-    Derives from deploy_branch since the API doesn't otherwise know
-    its own public hostname. Operators on a different domain can
-    override via backend_config.yaml::public_base_url."""
-    try:
-        from backend.shared.helpers.utils import config as _cfg
-        override = (_cfg or {}).get("public_base_url")
-        if override:
-            return str(override).rstrip("/")
-        branch = (_cfg or {}).get("deploy_branch") or ""
-        if branch == "main":
-            return "https://ramboq.com"
-    except Exception:
-        pass
-    return "https://dev.ramboq.com"
-
-
-def _audit_link_html(request_id: str) -> str:
-    """Plain-text request_id plus a bare URL to the MCP page Audit tab
-    pre-filtered to THIS exact row (2026-10 plain-text reversal — the
-    name is kept despite no HTML being built here any more, since
-    several tests `patch.object(lab, "_audit_link_html", ...)` by this
-    exact name). Telegram auto-links a bare URL in plain text, so the
-    operator still gets a one-tap forensic drill-down with no markup."""
-    rid = (request_id or "").strip()
-    if not rid:
-        return ""
-    href = f"{_public_base_url()}/admin/mcp?audit_request={rid}"
-    return f"{rid} {href}"
-
-# ── Phase-3 per-call confirm-token store ──────────────────────────────
-# In-process dict — keyed by token, valued by {user_id, purpose_hash,
-# expires_at_epoch, used}. Single-use + 60s TTL means the universe of
-# live tokens is tiny (< 100 even on the busiest research day), so
-# in-memory is fine. Restarting the API invalidates all live tokens;
-# the operator just re-mints — exactly the conservative behavior we
-# want for a safety surface.
-_TOKEN_TTL_SECONDS = 60
 _token_lock: Lock = Lock()
 _confirm_tokens: dict[str, dict[str, Any]] = {}
-
-
-def _purpose_hash_place(account: str, symbol: str, side: str, qty: int,
-                  order_type: str, mode: str, price: Any, trigger_price: Any) -> str:
-    """Identity fingerprint for a PLACE order. Includes every field the
-    LLM passes so it can't swap the symbol / side / qty / price.
-
-    `template_slug` parameter removed (Bracket/Template-GTT removal,
-    T3.6, 2026-11) — it used to optionally append a `template:<slug>`
-    part. The remaining 9-part list is byte-identical to the pre-removal
-    template-less fingerprint, so every already-minted token for a
-    template-less order (the only kind that ever existed in practice —
-    see the removed `_res_resolve_template_slug`'s own docstring) keeps
-    its hash unchanged."""
-    parts = [
-        "place",
-        (account or "").upper().strip(),
-        (symbol  or "").upper().strip(),
-        (side    or "").upper().strip(),
-        str(int(qty or 0)),
-        (order_type or "").upper().strip(),
-        (mode or "").lower().strip(),
-        f"{float(price or 0):.4f}",
-        f"{float(trigger_price or 0):.4f}",
-    ]
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
-
-
-def _purpose_hash_cancel(account: str, order_id: str, mode: str = "live") -> str:
-    """CANCEL pins (account, order_id, mode). The mode binding stops
-    a paper-cancel token from being redeemed against the broker, or
-    vice versa — different destinations, different risks."""
-    parts = [
-        "cancel",
-        (account  or "").upper().strip(),
-        (order_id or "").strip(),
-        (mode or "live").lower().strip(),
-    ]
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
-
-
-def _purpose_hash_modify(account: str, order_id: str, qty: int,
-                         order_type: str, price: Any, trigger_price: Any,
-                         mode: str = "live") -> str:
-    """MODIFY pins (account, order_id, mode) plus the new values the
-    LLM plans to push so it can't bait-and-switch the new price / qty
-    after the operator approves a different combination."""
-    parts = [
-        "modify",
-        (account  or "").upper().strip(),
-        (order_id or "").strip(),
-        str(int(qty or 0)),
-        (order_type or "").upper().strip(),
-        f"{float(price or 0):.4f}",
-        f"{float(trigger_price or 0):.4f}",
-        (mode or "live").lower().strip(),
-    ]
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
-
-
-# Whitelist of agent fields an LLM-driven update is allowed to touch.
-# Anything else (status, trade_mode, lifespan_*) stays operator-only —
-# the LLM cannot flip an agent active or live through update_agent.
-_AGENT_UPDATE_FIELDS = (
-    "conditions", "events", "actions",
-    "scope", "schedule", "cooldown_minutes", "debounce_minutes",
-    "fire_at_time", "description",
-    # Phase 22 — operator-tunable tagging + quiet hours
-    "tags", "blackout_windows",
-)
-
-
-def _canonical_changes(payload: dict) -> dict:
-    """Filter + normalise the operator's proposed-changes dict before
-    hashing. Keeping only whitelisted fields prevents the LLM from
-    sneaking a status='active' through update_agent."""
-    if not isinstance(payload, dict):
-        return {}
-    out = {}
-    for k in _AGENT_UPDATE_FIELDS:
-        if k in payload and payload[k] is not None:
-            out[k] = payload[k]
-    return out
-
-
-def _purpose_hash_update_agent(agent_slug: str, changes: dict) -> str:
-    """UPDATE pins (agent_slug + canonical-JSON of the changes). The
-    LLM cannot tweak any field after mint — every key in the
-    proposed-changes dict is part of the hash. Empty changes → 400
-    at the mint endpoint, so the hash is always over a meaningful
-    payload."""
-    import json
-    canonical = json.dumps(
-        _canonical_changes(changes),
-        sort_keys=True, separators=(",", ":"),
-    )
-    parts = [
-        "update_agent",
-        (agent_slug or "").strip(),
-        hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
-    ]
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
-
-
-def _purpose_hash_agent_status(action: str, agent_slug: str) -> str:
-    """ACTIVATE / DEACTIVATE pins (action, agent_slug). The action is
-    part of the kind+hash so a deactivate token cannot be redeemed to
-    activate (and vice versa), even for the same agent — symmetric
-    protection against the LLM bait-and-switching the direction."""
-    parts = [
-        action.lower().strip(),     # 'activate' or 'deactivate'
-        (agent_slug or "").strip(),
-    ]
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
 def _mint_token(user_id: int | None, purpose_hash: str) -> tuple[str, int]:
@@ -615,100 +197,8 @@ def _consume_token(token: str, user_id: int | None, purpose_hash: str) -> str | 
 # Raising HTTPException here keeps the validation logic close to the hash
 # functions; the route method becomes a thin dispatcher.
 
-def _mint_place_hash_and_purpose(data: "MintTokenRequest", acct: str,
-                                  qty: int, order_type: str) -> tuple[str, str]:
-    """Validate + hash a PLACE mint request."""
-    side = (data.side or "").upper().strip()
-    mode = (data.mode or "paper").lower().strip()
-    sym  = (data.tradingsymbol or "").upper().strip()
-    if side not in ("BUY", "SELL"):
-        raise HTTPException(status_code=400, detail="side must be BUY or SELL")
-    if mode not in ("paper", "live"):
-        raise HTTPException(status_code=400, detail="mode must be paper or live")
-    if not sym or qty <= 0:
-        raise HTTPException(status_code=400,
-            detail="tradingsymbol and quantity > 0 are required for place")
-    ph = _purpose_hash_place(acct, sym, side, qty, order_type, mode,
-                             data.price, data.trigger_price)
-    price_chunk = (
-        f" @₹{data.price:g}" if data.price else
-        (f" trig=₹{data.trigger_price:g}" if data.trigger_price else "")
-    )
-    purpose = f"PLACE [{mode.upper()}] · {side} {qty} {sym}{price_chunk} · acct={acct}"
-    return ph, purpose
-
-
-def _mint_cancel_hash_and_purpose(data: "MintTokenRequest", acct: str, oid: str) -> tuple[str, str]:
-    """Validate + hash a CANCEL mint request."""
-    if not oid:
-        raise HTTPException(status_code=400, detail="order_id is required for cancel")
-    mode_cm = (data.mode or "live").lower().strip()
-    if mode_cm not in ("paper", "live"):
-        raise HTTPException(status_code=400, detail="mode must be paper or live")
-    ph = _purpose_hash_cancel(acct, oid, mode_cm)
-    purpose = f"CANCEL [{mode_cm.upper()}] · order_id={oid} · acct={acct}"
-    return ph, purpose
-
-
-def _mint_modify_hash_and_purpose(data: "MintTokenRequest", acct: str,
-                                   oid: str, qty: int, order_type: str) -> tuple[str, str]:
-    """Validate + hash a MODIFY mint request."""
-    if not oid:
-        raise HTTPException(status_code=400, detail="order_id is required for modify")
-    mode_cm = (data.mode or "live").lower().strip()
-    if mode_cm not in ("paper", "live"):
-        raise HTTPException(status_code=400, detail="mode must be paper or live")
-    ph = _purpose_hash_modify(acct, oid, qty, order_type, data.price, data.trigger_price, mode_cm)
-    mod_chunk = " ".join(filter(None, [
-        f"qty={qty}" if qty else None,
-        f"type={order_type}" if order_type else None,
-        f"@₹{data.price:g}" if data.price else None,
-        f"trig=₹{data.trigger_price:g}" if data.trigger_price else None,
-    ])) or "no changes"
-    purpose = f"MODIFY [{mode_cm.upper()}] · order_id={oid} · {mod_chunk} · acct={acct}"
-    return ph, purpose
-
-
-def _mint_agent_status_hash_and_purpose(kind: str, agent_slug: str) -> tuple[str, str]:
-    """Validate + hash an ACTIVATE / DEACTIVATE mint request."""
-    if not agent_slug:
-        raise HTTPException(status_code=400, detail=f"agent_slug is required for {kind}")
-    ph = _purpose_hash_agent_status(kind, agent_slug)
-    purpose = f"{kind.upper()} · agent={agent_slug}"
-    return ph, purpose
-
-
-def _mint_update_hash_and_purpose(agent_slug: str, proposed: dict) -> tuple[str, str]:
-    """Validate + hash an UPDATE-agent mint request."""
-    if not agent_slug:
-        raise HTTPException(status_code=400, detail="agent_slug is required for update")
-    filtered = _canonical_changes(proposed or {})
-    if not filtered:
-        raise HTTPException(status_code=400,
-            detail=(
-                "proposed_changes must include at least one of: "
-                + ", ".join(_AGENT_UPDATE_FIELDS)
-            ))
-    ph = _purpose_hash_update_agent(agent_slug, filtered)
-    purpose = f"UPDATE · agent={agent_slug} · fields={','.join(sorted(filtered.keys()))}"
-    return ph, purpose
-
-
-_MINT_KIND_WHITELIST = frozenset(("place", "cancel", "modify", "activate", "deactivate", "update"))
-_ORDER_KINDS         = frozenset(("place", "cancel", "modify"))
-
 
 # ── promote_thread helpers ────────────────────────────────────────────
-
-def _validate_promote_request(data: "PromoteRequest") -> None:
-    """Raise 400 if the PromoteRequest fields are not well-formed."""
-    if not data.name or not data.name.strip():
-        raise HTTPException(status_code=400, detail="name is required")
-    if data.scope not in _VALID_SCOPE:
-        raise HTTPException(status_code=400,
-                            detail=f"scope must be one of {sorted(_VALID_SCOPE)}")
-    if not isinstance(data.conditions, dict) or not data.conditions:
-        raise HTTPException(status_code=400, detail="conditions must be a non-empty dict")
 
 
 def _check_promote_grammar(conditions: dict) -> None:
@@ -723,90 +213,6 @@ def _check_promote_grammar(conditions: dict) -> None:
         raise
     except Exception as e:
         logger.warning(f"promote: skipped grammar validation: {e}")
-
-
-def _parse_lifespan(data: "PromoteRequest") -> tuple[str, int | None, datetime | None]:
-    """Parse + validate lifespan fields. Returns (lifespan_type, max_fires, expires_at)."""
-    lifespan_type = (data.lifespan_type or "persistent").lower().strip()
-    if lifespan_type not in ("persistent", "one_shot", "n_fires", "until_date"):
-        raise HTTPException(status_code=400,
-            detail="lifespan_type must be one of persistent, one_shot, n_fires, until_date")
-
-    lifespan_max_fires: int | None = data.lifespan_max_fires
-    if lifespan_type == "n_fires":
-        if not lifespan_max_fires or int(lifespan_max_fires) < 1:
-            raise HTTPException(status_code=400,
-                detail="lifespan_max_fires (≥ 1) is required when lifespan_type='n_fires'")
-    else:
-        lifespan_max_fires = None
-
-    lifespan_expires_at: datetime | None = None
-    if lifespan_type == "until_date":
-        if not data.lifespan_expires_at:
-            raise HTTPException(status_code=400,
-                detail="lifespan_expires_at (ISO datetime) is required when lifespan_type='until_date'")
-        try:
-            lifespan_expires_at = datetime.fromisoformat(data.lifespan_expires_at)
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400,
-                detail=f"lifespan_expires_at must be ISO format, got {data.lifespan_expires_at!r}")
-
-    return lifespan_type, lifespan_max_fires, lifespan_expires_at
-
-
-def _build_agent(data: "PromoteRequest", slug: str, thread_id: int,
-                 thread_symbol: str,
-                 lifespan_type: str, lifespan_max_fires: int | None,
-                 lifespan_expires_at: "datetime | None",
-                 owner_user_id: int | None = None) -> "Agent":
-    """Construct an Agent row from validated promote inputs (not yet added to session).
-
-    `owner_user_id` (Wave 1/W5 RBAC fix, 2026-12-06) — missed in the
-    original fix: `promote_thread` is a SECOND trader-reachable agent
-    creation path (`manage_research_threads` also admits `trader`), so
-    without this the trader who just promoted their own thread into a
-    draft agent could never activate/edit/delete it afterward — the new
-    row would be born "unowned" and refused like any other legacy row.
-    Default `None` keeps every pre-existing call/test unaffected."""
-    description = (
-        data.description.strip()[:1024] if data.description
-        else f"Promoted from research thread #{thread_id} ({thread_symbol})"
-    )
-    return Agent(
-        slug=slug,
-        name=data.name.strip()[:128],
-        description=description,
-        conditions=data.conditions,
-        events=data.events,
-        actions=data.actions,
-        scope=data.scope,
-        schedule=data.schedule,
-        cooldown_minutes=max(1, int(data.cooldown_minutes or 30)),
-        debounce_minutes=max(0, int(data.debounce_minutes or 0)),
-        status="inactive",
-        trade_mode="paper",
-        lifespan_type=lifespan_type,
-        lifespan_max_fires=lifespan_max_fires,
-        lifespan_expires_at=lifespan_expires_at,
-        tags=list(data.tags or []),
-        blackout_windows=list(data.blackout_windows or []),
-        owner_user_id=owner_user_id,
-    )
-
-
-def _slugify(s: str) -> str:
-    """Lower-kebab-case, ascii-safe. Used for auto-generating an Agent
-    slug from a thread + name pair when the LLM doesn't supply one."""
-    out = []
-    prev_dash = True
-    for ch in (s or "").lower():
-        if ch.isalnum():
-            out.append(ch)
-            prev_dash = False
-        elif not prev_dash:
-            out.append("-")
-            prev_dash = True
-    return "".join(out).strip("-") or "draft"
 
 
 async def _unique_slug(session, base: str) -> str:
@@ -860,71 +266,6 @@ async def _res_mcp_audit(
         logger.warning(f"mcp_audit enqueue failed: {e}")
 
 
-def _res_normalize_place_inputs(data: Any) -> tuple:
-    """Normalise PlaceOrderRequest string fields for place_order.
-
-    Returns (acct, sym, side, qty, order_type, mode). Extracted from
-    place_order to remove `or` expressions from that method's CC count."""
-    acct       = (data.account or "").strip()
-    sym        = (data.tradingsymbol or "").upper().strip()
-    side       = (data.side or "").upper().strip()
-    qty        = int(data.quantity or 0)
-    order_type = (data.order_type or "LIMIT").upper().strip()
-    mode       = (data.mode or "paper").lower().strip()
-    return acct, sym, side, qty, order_type, mode
-
-
-def _res_normalize_cancel_inputs(data: Any) -> tuple[str, str, str]:
-    """Normalise CancelOrderRequest string fields for cancel_order.
-
-    Returns (acct, oid, mode). Extracted from cancel_order to remove
-    `or` expressions from that method's CC count."""
-    acct = (data.account or "").strip()
-    oid  = (data.order_id or "").strip()
-    mode = (data.mode or "live").lower().strip()
-    return acct, oid, mode
-
-
-def _res_normalize_modify_inputs(data: Any) -> tuple[str, str, int, str, str]:
-    """Normalise ModifyOrderRequest string fields for modify_order.
-
-    Returns (acct, oid, qty, otype, mode). Extracted from modify_order
-    to remove `or` expressions from that method's CC count."""
-    acct  = (data.account or "").strip()
-    oid   = (data.order_id or "").strip()
-    qty   = int(data.quantity or 0)
-    otype = (data.order_type or "LIMIT").upper().strip()
-    mode  = (data.mode or "live").lower().strip()
-    return acct, oid, qty, otype, mode
-
-
-def _res_modify_chunks(
-    qty: int, otype: str, price: float | None, trigger_price: float | None,
-) -> str:
-    """Build a human-readable summary of what fields a modify touches.
-
-    Extracted from modify_order to remove the 4-branch filter() list
-    comprehension from that method's CC count."""
-    parts = []
-    if qty:
-        parts.append(f"qty={qty}")
-    if otype:
-        parts.append(f"type={otype}")
-    if price:
-        parts.append(f"@₹{price:g}")
-    if trigger_price:
-        parts.append(f"trig=₹{trigger_price:g}")
-    return " ".join(parts) or "(no-op)"
-
-
-def _res_prune_expired_tokens(tokens_dict: dict, now: int) -> None:
-    """Drop entries whose expires_at is in the past. Call while holding
-    _token_lock. Extracted from _consume_token to reduce CC there."""
-    stale = [t for t, v in tokens_dict.items() if v.get("expires_at", 0) < now]
-    for t in stale:
-        tokens_dict.pop(t, None)
-
-
 def _res_apply_audit_filters(q, tool, status, request_id, since) -> Any:
     """Apply all optional WHERE clauses for list_audit and return the
     filtered query. Extracted from list_audit to reduce CC there."""
@@ -941,30 +282,6 @@ def _res_apply_audit_filters(q, tool, status, request_id, since) -> Any:
         except (TypeError, ValueError):
             logger.debug(f"audit: ignoring bad `since` value: {since!r}")
     return q
-
-
-def _res_mint_dispatch(
-    kind: str,
-    data: "MintTokenRequest",
-    acct: str,
-    qty: int,
-    oid: str,
-    order_type: str,
-    agent_slug: str,
-) -> tuple[str, str]:
-    """Route mint_confirm_token to the correct per-kind hash helper.
-
-    Returns (purpose_hash, purpose_string). Extracted from
-    mint_confirm_token to reduce CC there."""
-    if kind == "place":
-        return _mint_place_hash_and_purpose(data, acct, qty, order_type)
-    if kind == "cancel":
-        return _mint_cancel_hash_and_purpose(data, acct, oid)
-    if kind == "modify":
-        return _mint_modify_hash_and_purpose(data, acct, oid, qty, order_type)
-    if kind in ("activate", "deactivate"):
-        return _mint_agent_status_hash_and_purpose(kind, agent_slug)
-    return _mint_update_hash_and_purpose(agent_slug, data.proposed_changes)
 
 
 async def _res_cancel_live(
@@ -1067,28 +384,6 @@ async def _res_cancel_paper(
 # `PlaceOrderRequest`/`MintTokenRequest` as of this sub-sprint.
 
 
-def _res_make_place_ticket(
-    mode: str, side: str, sym: str, qty: int, data: Any, acct: str, order_type: str,
-    request_id: str,
-) -> Any:
-    """Build a TicketOrderRequest from place_order inputs.
-
-    Extracted from place_order to reduce CC there. `request_id` carries
-    this call's mcp_audit request_id onto the created AlgoOrder row
-    (AlgoOrder.mcp_request_id) for audit-to-order linkage."""
-    from backend.api.schemas import TicketOrderRequest
-    return TicketOrderRequest(
-        mode=mode, side=side, tradingsymbol=sym, quantity=qty,
-        exchange=data.exchange, product=data.product,
-        order_type=order_type, variety=data.variety,
-        price=data.price, trigger_price=data.trigger_price,
-        account=acct, chase=data.chase,
-        chase_aggressiveness=data.chase_aggressiveness,
-        source="mcp",
-        mcp_request_id=request_id,
-    )
-
-
 def _res_place_telegram_ping(
     acct: str, side: str, qty: int, sym: str,
     data: Any, res: Any, request_id: str, user_id: int | None,
@@ -1115,16 +410,6 @@ def _res_place_telegram_ping(
         _mcp_ping(tg_msg)
     except Exception as e:
         logger.warning(f"MCP place_order Telegram ping failed: {e}")
-
-
-def _res_agent_action_labels(action: str) -> tuple[str, str]:
-    """Return (new_status, verb) for activate/deactivate actions.
-
-    Extracted from _agent_status_change to remove two ternary branches
-    from that method's CC count."""
-    if action == "activate":
-        return "active", "ACTIVATE"
-    return "inactive", "DEACTIVATE"
 
 
 def _mcp_ping(tg_html: str) -> None:

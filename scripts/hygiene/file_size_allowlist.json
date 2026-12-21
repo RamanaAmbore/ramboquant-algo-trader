@@ -81,7 +81,7 @@
     "backend/api/routes/holdings.py": 1110,
     "backend/api/routes/instruments.py": 369,
     "backend/api/routes/investor.py": 883,
-    "backend/api/routes/lab.py": 2047,
+    "backend/api/routes/lab.py": 1332,
     "backend/api/routes/logs.py": 302,
     "backend/api/routes/market.py": 498,
     "backend/api/routes/metrics.py": 319,
