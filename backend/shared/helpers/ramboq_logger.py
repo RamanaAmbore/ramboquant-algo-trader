@@ -112,6 +112,28 @@ _origin_filter = OriginFilter()
 _account_mask_filter = _AccountMaskFilter()
 
 
+def mask_accounts_on(logger: logging.Logger) -> logging.Logger:
+    """Attach the central account-mask filter to a plain
+    `logging.getLogger()` logger (conn-service / client modules that
+    deliberately do not use `get_logger()`'s queue routing). A logger-level
+    filter runs on the calling thread before the record propagates, so
+    every root handler (journal/stderr, caplog) gets masked text, with no
+    change to where the record is routed. Idempotent."""
+    if _account_mask_filter not in logger.filters:
+        logger.addFilter(_account_mask_filter)
+    return logger
+
+
+# Conn-service + client modules log through plain `logging.getLogger(__name__)`
+# (not `get_logger()`), so they bypass the queue-handler mask. Attach it by
+# name here so no module edit is needed and importing this module (every
+# broker process does, via connections/decorators) is enough.
+for _plain in ("backend.brokers.service.routes", "backend.brokers.service.app",
+               "backend.brokers.client.sync", "backend.brokers.client.api",
+               "backend.brokers.client.remote_broker"):
+    mask_accounts_on(logging.getLogger(_plain))
+
+
 def get_logger(name="app_logger"):
     """
     Return a logger instance with our queue handler attached.
