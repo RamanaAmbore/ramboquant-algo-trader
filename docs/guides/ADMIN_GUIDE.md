@@ -2239,6 +2239,14 @@ open the drill-in modal, which shows:
 
 ---
 
+## Claude-published Market summary (flag OFF by default)
+
+Since v3.0.0 the daily Market summary can be written by Claude and published through the MCP tools `get_market_inputs` and `publish_market_report`. Control: setting `market.claude_primary_enabled` (bucket genai), default **OFF**. While it is off, Gemini produces the summary as before. When it is on, Gemini runs only after `market.claude_wait_until_ist` if Claude has not published, so Gemini remains the timed backup. The scheduler (`scripts/claude_market_agent.sh`, launchd `scripts/com.ramboq.claude-market.plist`) is committed but not loaded; load it yourself when you enable the flag. The outlook stays Gemini-only. Setup and behaviour: [CLAUDE_MARKET_AGENT.md](CLAUDE_MARKET_AGENT.md).
+
+Gemini defaults: primary `gemini-3.5-flash`, fallback `genai.fallback_model` = `gemini-3.5-flash-lite` (blank = off).
+
+---
+
 ## Deep dives
 
 - [AGENTS_GUIDE.md](AGENTS_GUIDE.md) — agent testing ladder, runtime rules, built-in agent list

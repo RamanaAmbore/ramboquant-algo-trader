@@ -192,7 +192,7 @@ The full developer onboarding document. Read top-to-bottom to understand the cod
 ```mermaid
 flowchart LR
     Operator((Operator)) -->|browser| FE[SvelteKit frontend<br/>port 5173 / static build]
-    FE -->|HTTPS REST| API[Litestar API<br/>port 8502 prod / 8503 dev<br/>(nginx public ports;<br/>uvicorn 8000/8001)]
+    FE -->|HTTPS REST| API["Litestar API<br/>port 8502 prod / 8503 dev<br/>(nginx public ports;<br/>uvicorn 8000/8001)"]
     API -->|asyncpg| DB[(PostgreSQL 17<br/>ramboq / ramboq_dev)]
     API -->|broker SDK| KITE[Kite Connect<br/>+ KiteTicker WebSocket]
     API -->|broker SDK| DHAN[Dhan v2]
@@ -378,13 +378,32 @@ flowchart TD
 | File | Purpose |
 |---|---|
 | `backend/api/database.py` | Engine + session factory + `init_db` (the only place we touch DDL) |
-| `backend/api/models.py` | Every SQLAlchemy declarative model. One file by convention so the data shape is one grep away. |
+| `backend/api/models.py` | SQLAlchemy declarative models: `User` and the core tables live here; since v3.0.0 the rest are split into `models_algo.py`, `models_ops.py`, `models_sys.py` (plus `models_trade_fills.py`, `models_market_history.py`) and re-exported from `models.py`, so `from backend.api.models import X` still works and the metadata is unchanged (see 4.5.2a). |
 | `backend/api/schemas.py` | msgspec.Struct wire types. Mirror of models for HTTP responses. |
 | `backend/shared/helpers/settings.py` | `SEEDS` list + cached settings reader (`get_int / get_float / get_bool / get_string`) |
 | `backend/api/algo/templates_seed.py` | `SYSTEM_TEMPLATES` + the seeder |
 | `backend/config/grammars/agent_grammar.yaml` | System tokens catalog (metrics, operators, scopes, actions, notifications) |
 | `backend/api/algo/grammar.py` | Token resolver functions + grammar registry seeder |
 | `backend/api/cache.py` | In-memory TTL cache with per-key locking (NOT a substitute for the DB; cache invalidates on PATCH) |
+
+### 4.5.2a Module layout after the v3.0.0 refactor series
+
+The oversized modules were split with no behaviour change. The original module stays as a facade that re-exports every moved name, so old import paths and test patch targets keep working. Line counts are before the split and now.
+
+| Facade module | New sibling modules | What moved |
+|---|---|---|
+| `backend/api/algo/agent_engine.py` (8,848 to 4,288) | `agent_engine_specs`, `agent_engine_seed_sync`, `agent_engine_given`, `agent_engine_pnl_history`, `agent_engine_rich_alert` | built-in agent seed specs (pure data), seed-sync migrations, GIVEN bindings, P&L history and theoretical baselines, rich-alert row building |
+| `backend/api/algo/event_agents.py` (3,635 to 2,985) | `event_agent_specs` | seeded event-agent specs (pure data) |
+| `backend/api/algo/chase.py` (3,998 to 1,191; `chase_order` main loop stays) | `chase_broker`, `chase_cancel`, `chase_errors`, `chase_poll`, `chase_state`, `chase_terminal`, `chase_tiers` | broker/depth/price calls, cancel and kill checks, error handling, status polling and partial fills, kill/active registries, terminal-state write, aggressiveness tiers |
+| `backend/api/models.py` (3,208 to 841) | `models_algo`, `models_ops`, `models_sys` | algo orders/agents/baselines; broker events, sim, market, settings, books; audit, research, snapshots, calendars, P&L history |
+| `backend/api/routes/positions.py` (4,374 to 2,544) | `positions_aggregate`, `positions_model_pnl`, `positions_snapshot_close`, `positions_snapshot_rows`, `positions_prev_settlement`, `positions_spots`, `positions_pending_open`, `positions_symbol_utils` | outage/polars helpers, model Day P&L, snapshot-close lookups, payload rows, prev-settlement backfill, spot/MCX anchor, pending-open tagging |
+| `backend/api/routes/options.py` (3,743 to 2,451) | `options_schemas`, `options_quote_helpers`, `options_strategy_helpers`, `options_chain_helpers` (with the existing `options_helpers`) | request/response Structs, quote and spot-anchor helpers, strategy-analytics helpers, chain-quote helpers |
+| `backend/brokers/broker_apis.py` (4,320 to 3,201) | `broker_calendar`, `broker_enrich`, `broker_last_good` | NSE/MCX holiday fetch, holdings/positions enrichment builders, last-good caches |
+| `backend/api/algo/sim/driver.py` (3,507 to 2,298) | `sim_rows`, `sim_moves`, `sim_live_seed` | row/limit helpers, move application and re-pricing, live-frame seed and price history |
+| `frontend/src/routes/(algo)/admin/derivatives/+page.svelte` (10,760 to 9,587) | `StrategySummaryCards.svelte`, `FillToastStack.svelte`, `derivativesPayoffCurve.js`, `derivativesStateCache.js` | Greeks/Risk cards, order-completion toasts, payoff-curve math, state-cache IO |
+| `frontend/src/lib/MarketPulse.svelte` (6,629 to 6,503) | `data/pulsePinning.js` | pin and mover sort helpers |
+
+Rule of thumb: to find a function that is not in the file an older note names, run `grep -rn "def <name>" backend/` before assuming it was removed.
 
 ### 4.5.3 Engine + session factory
 
@@ -2256,7 +2275,7 @@ This is the most complex part of the codebase. Three subsystems with overlapping
 | | Owns | Reads |
 |---|---|---|
 | **Order routing** (`orders.py`) | The broker-facing entry path. Single ticket + basket. | Settings, templates |
-| **Chase loop** (`chase.py`) | The per-order placement lifecycle. Cancel + replace + status polling + partial fill accounting. | Broker, AlgoOrder, kill signal |
+| **Chase loop** (`chase.py`, with helpers in `chase_*.py`) | The per-order placement lifecycle. Cancel + replace + status polling + partial fill accounting. | Broker, AlgoOrder, kill signal |
 | **Template attach** (`template_attach.py`) | Post-fill exit-rule wiring. TP/SL/Wing/Scale/Trail GTTs at the broker. | OrderTemplate, AlgoOrder (read-only at attach time) |
 
 ### 8.2 Why three? Why not one big "manage this order" function?

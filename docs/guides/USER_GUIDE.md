@@ -1194,7 +1194,7 @@ Highlights:
 
 - **₹0 incremental cost** — your Claude Code subscription is the
   only LLM. Server-side helpers (auto-title, news sentiment) use
-  the free tier of Gemini 2.5 Flash.
+  the free tier of Gemini (Flash).
 - **34 MCP tools** — 26 read, 2 persist, 6 gated write
   (place_order, cancel_order, modify_order, activate_agent,
   deactivate_agent, update_agent).

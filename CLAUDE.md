@@ -185,6 +185,10 @@ Keep agent tasks self-contained — each agent gets its section text as its full
 **RamboQuant** — production web app at ramboq.com. Portfolio tracking, Gemini AI 
 market updates, multi-broker trading.
 
+Current release: v3.0.0 (2026-12-21); see CHANGELOG.md.
+
+Module layout (v3.0.0 refactor series): `chase.py`, `agent_engine.py`, `event_agents.py`, `models.py`, `positions.py`, `options.py`, `broker_apis.py` and `sim/driver.py` are now facades that re-export from sibling modules (`chase_*`, `agent_engine_*`, `event_agent_specs`, `models_{algo,ops,sys}`, `positions_*`, `options_*`, `broker_{calendar,enrich,last_good}`, `sim/sim_*`). Where a section below names one of these files, the named function may live in a sibling; `grep -rn "def <name>" backend/` finds it. Table: `docs/DESIGN_GUIDE.md` section 4.5.2a.
+
 - **Stack**: Litestar API + SvelteKit frontend
 - **Deployment**: Single codebase, prod (`main`) + dev (branches)
 - **Database**: PostgreSQL 17 (async SQLAlchemy 2.x); `ramboq` (prod) / `ramboq_dev` (dev)

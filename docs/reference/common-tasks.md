@@ -2,6 +2,8 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15.
 
+> Since v3.0.0 several files named below (`chase.py`, `agent_engine.py`, `event_agents.py`, `models.py`, `positions.py`, `options.py`, `broker_apis.py`, `sim/driver.py`) are facades over sibling modules (`chase_*`, `agent_engine_*`, `event_agent_specs`, `models_*`, `positions_*`, `options_*`, `broker_{calendar,enrich,last_good}`, `sim/sim_*`). If a symbol is not in the named file, `grep -rn "def <name>" backend/`; the layout table is in `docs/DESIGN_GUIDE.md` section 4.5.2a.
+
 ## Common Tasks — Where to Make Changes
 
 | Task | Files |
