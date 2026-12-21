@@ -39,11 +39,7 @@ _AUTH_SRC   = Path(__file__).parent.parent / "api" / "routes"  / "auth.py"
 
 
 def _src(p: Path) -> str:
-    s = p.read_text(encoding="utf-8")
-    if p == _POS_SRC:  # positions.py was split into positions_*.py siblings (re-exported)
-        for sib in sorted(p.parent.glob("positions_*.py")):
-            s += sib.read_text(encoding="utf-8")
-    return s
+    return "".join(f.read_text(encoding="utf-8") for f in [p, *(sorted(p.parent.glob("positions_*.py")) if p == _POS_SRC else [])])
 
 
 # ---------------------------------------------------------------------------

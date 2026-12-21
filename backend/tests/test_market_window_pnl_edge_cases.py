@@ -504,9 +504,7 @@ class TestSourceIntegrity:
         from pathlib import Path
 
         pos_src = Path(__file__).parent.parent / "api" / "routes" / "positions.py"
-        src_text = pos_src.read_text(encoding="utf-8") + "".join(
-            sib.read_text(encoding="utf-8") for sib in sorted(pos_src.parent.glob("positions_*.py"))
-        )
+        src_text = "".join(f.read_text(encoding="utf-8") for f in [pos_src, *sorted(pos_src.parent.glob("positions_*.py"))])
 
         # Orchestrator must still exist.
         assert re.search(
