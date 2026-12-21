@@ -573,7 +573,7 @@
     "frontend/src/lib/order/OptionChainTab.svelte": 3300,
     "frontend/src/lib/order/OrderCard.svelte": 414,
     "frontend/src/lib/order/OrderDepth.svelte": 920,
-    "frontend/src/lib/order/OrderTicket.svelte": 4642,
+    "frontend/src/lib/order/OrderTicket.svelte": 3916,
     "frontend/src/lib/order/OrderTimelineDrawer.svelte": 455,
     "frontend/src/routes/(algo)/+layout.svelte": 3495,
     "frontend/src/routes/(algo)/admin/+page.svelte": 1530,
