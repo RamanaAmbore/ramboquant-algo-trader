@@ -256,6 +256,8 @@
       </span>
     </div>
   {/if}
+  <!-- Max P&L (profit side) sits with Exp / Day P&L: shown only while the spot is out of view. -->
+  {#if decision && _spotOutOfView}<PayoffDecisionRows {decision} outOfView />{/if}
   {#if dte != null}
     <div class="ps-row">
       <span class="ps-k" bind:this={_psHintAnchor.dte} role="button" tabindex="0"

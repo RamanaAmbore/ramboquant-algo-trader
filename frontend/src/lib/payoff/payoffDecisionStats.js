@@ -1,6 +1,7 @@
 /**
  * payoffDecisionStats.js - pure helpers behind the Payoff chart's decision
- * overlays (2026-12-20): Max P/L, BE distance and POP overlay rows, the
+ * overlays (2026-12-20): BE distance and POP overlay rows (Max P&L moved to
+ * the out-of-view list, see maxPlRow), the
  * 1σ/2σ expected-move band and the 50% / 90% profit-capture levels.
  *
  * Null discipline: a missing / non-finite input yields null (rows show '—'),
@@ -95,14 +96,26 @@ export function fmtPop(pop) {
 }
 
 /**
+ * Max P&L (profit side only) row for the stat list that carries Exp / Day P&L
+ * while the spot is out of the zoomed view. Null when unbounded/unavailable
+ * (never a fabricated 0). Same decision object the Risk & EV card reads.
+ * @param {{maxProfit?: number|null, maxLoss?: number|null}|null|undefined} decision
+ * @param {(n:number)=>string} fmt
+ * @returns {{ key: 'maxpl', label: string, value: string, hint: string } | null}
+ */
+export function maxPlRow(decision, fmt) {
+  if (!decision || fin(decision.maxProfit) == null) return null;
+  return { key: 'maxpl', label: 'Max P&L', value: fmtMaxPl(decision.maxProfit, decision.maxLoss, fmt),
+    hint: 'Best P&L at expiry across the whole price range (profit side). Hidden when unbounded or unavailable. Max loss is in the Risk & EV card.' };
+}
+
+/**
  * Overlay rows in display order; [] when there is nothing to say or the spot
  * is unresolved. Each row: { key, label, value, hint }.
  */
 export function decisionRows({ decision, breakevens, spot, iv, dte }, fmt) {
   if (!decision || fin(spot) == null) return [];
   return [
-    { key: 'maxpl', label: 'Max P/L', value: fmtMaxPl(decision.maxProfit, decision.maxLoss, fmt),
-      hint: 'Best P&L at expiry across the whole price range. Shows — when it is unbounded or unavailable. Max loss is in the Risk & EV card.' },
     { key: 'bedist', label: 'BE dist', value: fmtBeDist(beDistance({ breakevens, spot, iv, dte })),
       hint: 'Distance from spot to the nearest breakeven, as a % of spot and in σ (one-σ expected move to expiry: spot × IV × √(DTE/365)). Sign shows the side: + above spot, − below.' },
     { key: 'pop', label: 'POP', value: fmtPop(decision.pop),

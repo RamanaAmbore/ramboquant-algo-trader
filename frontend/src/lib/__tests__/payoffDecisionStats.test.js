@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows,
+  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows, maxPlRow,
 } from '$lib/payoff/payoffDecisionStats.js';
 
 const fmt = (n) => `₹${n}`;
@@ -90,11 +90,11 @@ describe('formatters', () => {
 
 describe('decisionRows', () => {
   const base = { decision: { maxProfit: 8000, maxLoss: -3000, pop: 0.62, ev: 450 }, breakevens: [20400], spot: 20000, iv: 0.3, dte: 30 };
-  it('three rows in order with hints', () => {
+  it('two rows in order with hints (Max P&L moved to maxPlRow)', () => {
     const r = decisionRows(base, fmt);
-    expect(r.map((x) => x.key)).toEqual(['maxpl', 'bedist', 'pop']);
+    expect(r.map((x) => x.key)).toEqual(['bedist', 'pop']);
     expect(r.every((x) => x.hint.length > 10)).toBe(true);
-    expect(r[2].value).toBe('62%');
+    expect(r[1].value).toBe('62%');
   });
   it('empty without decision or spot', () => {
     expect(decisionRows({ ...base, decision: null }, fmt)).toEqual([]);
@@ -102,6 +102,21 @@ describe('decisionRows', () => {
   });
   it('null fields render — rather than 0', () => {
     const r = decisionRows({ ...base, decision: { maxProfit: null, maxLoss: null, pop: null, ev: null }, breakevens: [] }, fmt);
-    expect(r.map((x) => x.value)).toEqual(['—', '—', '—']);
+    expect(r.map((x) => x.value)).toEqual(['—', '—']);
+  });
+});
+
+describe('maxPlRow', () => {
+  it('profit side only, with hint', () => {
+    const r = maxPlRow({ maxProfit: 8000, maxLoss: -3000 }, fmt);
+    expect(r.key).toBe('maxpl');
+    expect(r.label).toBe('Max P&L');
+    expect(r.value).toBe('+₹8000');
+    expect(r.hint.length).toBeGreaterThan(10);
+  });
+  it('null when unbounded / unavailable, never 0', () => {
+    expect(maxPlRow({ maxProfit: null, maxLoss: -1 }, fmt)).toBeNull();
+    expect(maxPlRow(null, fmt)).toBeNull();
+    expect(maxPlRow({ maxProfit: NaN }, fmt)).toBeNull();
   });
 });

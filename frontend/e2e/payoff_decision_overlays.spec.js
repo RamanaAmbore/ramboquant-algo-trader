@@ -179,17 +179,15 @@ async function guardRects(page) {
 }
 
 test.describe('Payoff decision overlays (2026-12-20)', () => {
-  test('rows: Max P/L, BE dist and POP show with spot in view, equal the Risk & EV figures, and hide out of view', async ({ page }) => {
+  test('rows: BE dist and POP show with spot in view, Max P&L shows only out of view, equal the Risk & EV figures, and hide out of view', async ({ page }) => {
     const overlay = await gotoNiftyStrategy(page, { expPnl: EXP_PNL, todayPnl: TODAY_PNL });
     const row = (k) => overlay.locator(`[data-testid="pd-row-${k}"]`);
-    await expect(row('maxpl')).toHaveCount(1, { timeout: 15_000 });
-    await expect(row('bedist')).toHaveCount(1);
+    // Max P&L is NOT a decision row while the spot is in view (it moved to the out-of-view list).
+    await expect(row('bedist')).toHaveCount(1, { timeout: 15_000 });
+    await expect(overlay.locator('[data-testid="ps-row-maxpl"]')).toHaveCount(0);
     await expect(row('pop')).toHaveCount(1);
     // Rows live inside the overlay grid: exactly 2 grid cells per row (no layout shift).
     await expect(row('pop').locator('.ps-v')).toHaveText('62%');
-    const maxpl = ((await row('maxpl').locator('.ps-v').textContent()) || '');
-    // Only the max-profit side is shown (operator 2026-12-21): no '/ −loss' half.
-    expect(maxpl).toMatch(/^\+[^/−]*8[^/−]*$/);
     // Nearest BE to spot 20000 is 19600 or 20400 (tie → first): -2.0% / +2.0%, ~0.? σ
     const bed = ((await row('bedist').locator('.ps-v').textContent()) || '');
     expect(bed).toMatch(/^[+−]2\.0% · \d\.\dσ$/);
@@ -206,10 +204,17 @@ test.describe('Payoff decision overlays (2026-12-20)', () => {
     const before = await rect(overlay);
     await zoomSpotOut(page);
     await expect(overlay.locator('[data-testid^="pd-row-"]')).toHaveCount(0);
+    // Out of view: Max P&L (profit side only, no '/ -loss' half) joins the P&L list.
+    const maxRow = overlay.locator('[data-testid="ps-row-maxpl"]');
+    await expect(maxRow).toHaveCount(1);
+    await expect(maxRow.locator('.ps-k')).toContainText('Max P&L');
+    const maxpl = ((await maxRow.locator('.ps-v').textContent()) || '');
+    expect(maxpl).toMatch(/^\+[^/−]*8[^/−]*$/);
     const after = await rect(overlay);
-    expect(after.height).toBeLessThanOrEqual(before.height + 40); // fallback rows replace, never stack on top of, the decision rows
+    expect(after.height).toBeLessThanOrEqual(before.height + 60); // fallback rows (+ Max P&L) replace, never stack on top of, the decision rows
     await page.getByRole('button', { name: 'Reset zoom' }).click();
     await expect(row('pop')).toHaveCount(1);
+    await expect(overlay.locator('[data-testid="ps-row-maxpl"]')).toHaveCount(0);
   });
 
   test('chips default OFF with no extra SVG; each chip on draws its element without overlapping pills / zoom / legend', async ({ page }) => {
