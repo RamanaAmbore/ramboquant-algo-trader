@@ -40,7 +40,6 @@
   import { priceFmt } from '$lib/format';
   import { fmtStrike } from '$lib/data/strikeFmt.js';
   import { resolveLegRequestQty } from './lotQty.js';
-  import { humanExpiry } from './chainExpiryFormat.js';
 
   /** @type {{
    *   symbol?:         string,
@@ -351,6 +350,21 @@
     if (!instrumentsReady || !chainUnderlying) return [];
     return listExpiries(chainUnderlying.toUpperCase(), 'CE');
   });
+  // Human-readable expiry label for the picker. Input is YYYY-MM-DD;
+  // output is e.g. "26 Jun 2026" / "26 Jun 2026 (Thu)" so the
+  // operator can scan the date at a glance instead of parsing ISO.
+  function _humanExpiry(/** @type {string} */ iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso + 'T00:00:00Z');
+      if (Number.isNaN(d.getTime())) return iso;
+      const day = d.getUTCDate();
+      const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()];
+      const yr  = d.getUTCFullYear();
+      const dow = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getUTCDay()];
+      return `${day} ${mon} ${yr} (${dow})`;
+    } catch { return iso; }
+  }
   // Days-to-expiry, rounded down. Drives the amber "rolls in N days"
   // chip in the toolbar so the operator sees the imminent roll.
   // Deliberately whole-number, NOT the fractional `dte.toFixed(2)`
@@ -390,7 +404,7 @@
     } catch { return null; }
   }
   const _chainExpiryOptions = $derived(
-    chainExpiries.map(e => ({ value: e, label: humanExpiry(e) }))
+    chainExpiries.map(e => ({ value: e, label: _humanExpiry(e) }))
   );
   // ── Chain quotes (bid/ask per strike) — declared here so chainStrikes
   //    can reference it before the polling $effect below.
