@@ -22,6 +22,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -70,7 +71,7 @@ test.describe('Static source checks — InfoHint trigger sites use cursor:pointe
   });
 
   test('OptionsPayoff.svelte — .ps-row (stat overlay InfoHint rows) uses cursor:pointer', () => {
-    const src = readFile('src/lib/OptionsPayoff.svelte');
+    const src = readOptionsPayoffSource(path.resolve(__dirname, '..', 'src/lib/OptionsPayoff.svelte'));
     expect(src).toMatch(/\.ps-row\s*\{\s*display:\s*contents;\s*cursor:\s*pointer;\s*\}/);
   });
 

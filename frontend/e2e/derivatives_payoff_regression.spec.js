@@ -517,13 +517,11 @@ test.describe('Performance — DEFECT-1 qty=0 path never blanks strategy permane
 
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 test.describe('DAY P&L label: stat overlay rename', () => {
   const readPayoffSrc = () =>
-    readFileSync(
-      resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte'),
-      'utf8',
-    );
+    readOptionsPayoffSource(resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte'));
 
   test('OptionsPayoff renders "Day P&L" not bare "DAY" in the stat overlay', () => {
     const src = readPayoffSrc();

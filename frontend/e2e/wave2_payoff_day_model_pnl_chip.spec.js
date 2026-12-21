@@ -41,6 +41,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { dayFigures } from './fixtures/payoffPills.js';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const PAYOFF_PATH = path.resolve(DIR, '../src/lib/OptionsPayoff.svelte');
@@ -136,7 +137,7 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, openPnl
 
 test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 10(a))', () => {
   test('SOURCE: OptionsPayoff.svelte renders a "Day Model P&L" row immediately after "Day P&L", distinct from the pre-existing "Model P&L" stat row', () => {
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
 
     // 2026-12-20: these rows now render only while the spot is out of view
     // (`_spotOutOfView`); in view the figures are in the Day pill's click popup.
@@ -164,7 +165,7 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
   });
 
   test('SOURCE: modelDayPnl prop is documented as distinct from the pre-existing "Model P&L" chart-valuation stat row', () => {
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     const propIdx = src.indexOf('modelDayPnl = /** @type {number|null} */ (null)');
     expect(propIdx, 'modelDayPnl prop declaration not found').toBeGreaterThan(-1);
     const propBlock = src.slice(Math.max(0, propIdx - 900), propIdx);
@@ -203,7 +204,7 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
   });
 
   test('SOURCE: lifetime today-curve row is labelled "Model P&L" (operator 2026-12-19, was "Adj P&L") with matching tooltip; the day row stays "Day Mdl P&L"', () => {
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     expect(src).toMatch(/_psHintOpen\.adj = !_psHintOpen\.adj\)\}>Model P&amp;L/);
     expect(src).toContain('panel title="Model P&amp;L"');
     expect(src).not.toContain('>Adj P&amp;L');

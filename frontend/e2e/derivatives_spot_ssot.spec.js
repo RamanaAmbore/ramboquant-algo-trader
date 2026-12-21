@@ -31,6 +31,7 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const DERIV_URL = '/admin/derivatives?u=NIFTY';
 
@@ -86,7 +87,7 @@ test('Stale: Legs/Snapshot Exp P&L falls back to liveSpot (same spot as OptionsP
 });
 
 test('Stale: OptionsPayoff spot display uses the shared ltp-day class (green/red/neutral by day change)', () => {
-  const src = fs.readFileSync(PAYOFF_SRC, 'utf8');
+  const src = readOptionsPayoffSource(PAYOFF_SRC);
   // The bespoke ps-spot-pos/neg/flat variants were replaced by the shared
   // ltpDayClass() convention (also used by the Legs/Snapshot LTP cells).
   expect(src.includes("'ps-v ' + ltpDayClass(spotPct)"), 'spot value must use ltpDayClass(spotPct)').toBe(true);

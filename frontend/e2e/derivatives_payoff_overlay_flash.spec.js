@@ -58,6 +58,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const PAGE_SRC = path.resolve(
   process.cwd(),
@@ -68,7 +69,7 @@ const PAYOFF_SRC = path.resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte');
 test.describe('Source guard — spinner removed entirely, no dead references', () => {
   test('the retired header loading-ring (markup/CSS/state) is gone; `refreshing` only drives the DTE slider spinner', () => {
     const pageSrc   = fs.readFileSync(PAGE_SRC, 'utf8');
-    const payoffSrc = fs.readFileSync(PAYOFF_SRC, 'utf8');
+    const payoffSrc = readOptionsPayoffSource(PAYOFF_SRC);
 
     expect(pageSrc, '+page.svelte must no longer reference _stratRefreshing').not.toMatch(/_stratRefreshing/);
     // The OLD header "loading ring" + its page-level state are gone. A `refreshing`

@@ -547,7 +547,7 @@
     "frontend/src/lib/NavCard.svelte": 843,
     "frontend/src/lib/NavCardBreakdown.svelte": 375,
     "frontend/src/lib/NavTab.svelte": 507,
-    "frontend/src/lib/OptionsPayoff.svelte": 3507,
+    "frontend/src/lib/OptionsPayoff.svelte": 2331,
     "frontend/src/lib/OrderBook.svelte": 1008,
     "frontend/src/lib/PageHeaderActions.svelte": 472,
     "frontend/src/lib/PageRecorder.svelte": 367,

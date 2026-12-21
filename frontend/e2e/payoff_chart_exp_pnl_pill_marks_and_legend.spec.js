@@ -107,6 +107,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { expFigures } from './fixtures/payoffPills.js';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const PAYOFF_PATH = path.resolve(DIR, '../src/lib/OptionsPayoff.svelte');
@@ -233,7 +234,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
   // the mocked `spot` regardless of any live tick — the LIVE test below
   // asserts the pill's exact rendered text, not just its source shape.
   test('SOURCE: the bottom Exp P&L pill reads curveAtSpot.expiry_value directly (C1 invariant) and shares the spot pill\'s guard + navy-mask technique', () => {
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     const pillIdx = src.indexOf('Exp P&L pill — bottom of chart');
     expect(pillIdx, 'bottom Exp P&L pill comment not found').toBeGreaterThan(-1);
     // Widened from 4400 → 6400 → 7000 → 8200 → 9500 → 10200
@@ -263,7 +264,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
   });
 
   test('SOURCE (2026-11-28 loss/profit colour fix): the bottom Exp P&L pill now shares the top spot pill\'s SOLID construction, coloured by sign', () => {
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
 
     // The pill fill itself is a SOLID opaque cyan (dark-on-bright) —
     // unchanged, confirms this test still targets the spot pill's real
@@ -543,7 +544,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // (mask + rect + text) now render as the LAST children of the
     // foreground svg, so they are always painted after every curve,
     // dart and the vertical spot line in both layers.
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
 
     const bgOpenIdx = src.indexOf('class="payoff-svg"');
     const bgCloseIdx = src.indexOf('</svg>', bgOpenIdx);
@@ -589,7 +590,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // vertical line and the three dart <circle>s stay in the
     // background svg, unmoved, so there is no double-paint and no
     // second render site for the label.
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
 
     const bgOpenIdx = src.indexOf('class="payoff-svg"');
     const bgCloseIdx = src.indexOf('</svg>', bgOpenIdx);
@@ -635,7 +636,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // comment for the full measured-contrast table and why the dark
     // stroke halo (unchanged) carries the real legibility burden
     // against the bright pills regardless of fill colour.
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     const labelIdx = src.indexOf('class="payoff-be-label-text"');
     expect(labelIdx, 'BE label markup not found').toBeGreaterThan(-1);
     const block = src.slice(labelIdx, labelIdx + 350);
@@ -657,7 +658,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // fmtExpPnlPillLabel). The spot pill's own label previously used
     // a bare `spot.toFixed(0)` — a rounded integer with no grouping
     // at all. Colour/shape are unaffected; this is formatting only.
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     const spotIfIdx = src.indexOf('{#if spot > 0 && spot > sMin && spot < sMax}');
     expect(spotIfIdx, 'spot pill guard not found').toBeGreaterThan(-1);
     const block = src.slice(spotIfIdx, spotIfIdx + 300);
@@ -686,7 +687,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     // New formula clears the topmost (Day P&L) pill's own top edge
     // with a gap, floored against PAD_T so a pathologically short
     // chart can't push the label off the top.
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     const pinsIdx = src.indexOf('const bePins = $derived.by(');
     expect(pinsIdx, 'bePins derivation not found').toBeGreaterThan(-1);
     const block = src.slice(pinsIdx, pinsIdx + 1500);

@@ -24,6 +24,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
@@ -35,7 +36,7 @@ const PAYOFF_SRC = path.resolve(
 // ── Static source checks ──────────────────────────────────────────────────────
 
 test('SSOT: OptionsPayoff DAY P&L guard is dayPnl != null (not dayPnl !== 0)', () => {
-  const src = fs.readFileSync(PAYOFF_SRC, 'utf8');
+  const src = readOptionsPayoffSource(PAYOFF_SRC);
 
   // Guard must render 0 values (dayPnl=0 is valid)
   const correctGuard = src.includes('{#if dayPnl != null}');
@@ -53,7 +54,7 @@ test('SSOT: OptionsPayoff DAY P&L guard is dayPnl != null (not dayPnl !== 0)', (
 });
 
 test('REUSE: OptionsPayoff tooltip references baseline-diff formula', () => {
-  const src = fs.readFileSync(PAYOFF_SRC, 'utf8');
+  const src = readOptionsPayoffSource(PAYOFF_SRC);
 
   // Tooltip should mention baseline-diff or prev_settlement_pnl
   const hasTooltip = src.includes('title=') || src.includes('tooltip');
@@ -69,7 +70,7 @@ test('REUSE: OptionsPayoff tooltip references baseline-diff formula', () => {
 });
 
 test('KNOWN GAP: OptionsPayoff dayPnl prop accepts null from equity holdings', () => {
-  const src = fs.readFileSync(PAYOFF_SRC, 'utf8');
+  const src = readOptionsPayoffSource(PAYOFF_SRC);
 
   // Prop definition should have dayPnl in the destructured let block
   // Pattern: let { ..., dayPnl = /** @type {number|null} */ (null), ... }
