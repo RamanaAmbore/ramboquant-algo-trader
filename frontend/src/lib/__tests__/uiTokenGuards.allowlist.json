@@ -422,12 +422,18 @@
       "fontFamily": 10
     },
     "routes/(algo)/admin/derivatives/+page.svelte": {
-      "hex": 8,
-      "rgba": 39,
+      "hex": 7,
+      "rgba": 38,
       "zIndex": 3,
       "borderRadius": 17,
-      "boxShadow": 21,
-      "fontFamily": 12
+      "boxShadow": 6,
+      "fontFamily": 11
+    },
+    "routes/(algo)/admin/derivatives/StrategySummaryCards.svelte": {
+      "hex": 1,
+      "rgba": 1,
+      "boxShadow": 15,
+      "fontFamily": 1
     },
     "routes/(algo)/admin/derivatives/CandidateLegRow.svelte": {
       "hex": 7,
