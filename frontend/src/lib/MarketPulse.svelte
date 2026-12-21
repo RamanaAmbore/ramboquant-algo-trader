@@ -17,7 +17,6 @@
   import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
   import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
-  import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
     fetchWatchlists, fetchWatchlist, createWatchlist,
@@ -30,11 +29,17 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import StrategyPicker from '$lib/StrategyPicker.svelte';
   import AlgoTabs from '$lib/AlgoTabs.svelte';
-  import ModalShell from '$lib/ModalShell.svelte';
   import { mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
   import { instrumentsCacheVersion } from '$lib/data/instruments';
-  import { resolveVirtual, formatPositionSymbol, isVirtualRootShape } from '$lib/data/rootOf.js';
+  import { resolveVirtual, isVirtualRootShape } from '$lib/data/rootOf.js';
   import { displaySymbol } from '$lib/data/displaySymbol.js';
+  import {
+    MOVER_TABS, moverTabCounts, bestMoverTab, underlyingsWithActivePositions,
+    availableSourceValues, buildShowOptions, selectedSourcesOf, activeListIdsOf, pruneSelectedShow,
+    filteredExpPnlMap, expPnlForRow, bucketOf, topMoverRows,
+    buildPositionsSummaryRows, buildHoldingsSummaryRows, synthesiseSummaryTotalRow,
+  } from '$lib/data/pulseDerivations.js';
+  import { createPulseSymFormatter, buildSymCellHtml, buildSparkHtml, moverRowClasses, sourceRowClasses } from '$lib/data/pulseCellRenderers.js';
   import { pinRank, pinCategory, compareMainRows, annotateMainRowFlags } from '$lib/data/pulsePinning.js';
   import {
     isDetached as _pdIsDetached, detachSymbol as _pdDetachSymbol,
@@ -42,34 +47,10 @@
   } from '$lib/data/pulseDetached.svelte.js';
   import { openInOptionsHref, copySymbolToClipboard } from '$lib/data/symbolContextHelpers.js';
 
-  // Module-scope cache for hyphenated symbol display. The cellRenderer
-  // re-runs for every row × redraw; parsing each symbol once per session
-  // keeps the render hot path O(1). Invalidated when the instruments
-  // cache populates (see effect below) — otherwise the first paint
-  // pins the cold-cache form (no expiry day) and never picks up the
-  // per-symbol day once the dump loads.
-  const _pulseSymFmtCache = new Map();
-  /**
-   * Format a symbol for the Pulse cell renderer. Thin memoising wrapper
-   * over the shared `formatPositionSymbol()` (rootOf.js) — extracted
-   * 2026-10-18 so every surface that renders an underlying-anchor row
-   * (Positions, derivatives Legs) uses the SAME label logic instead of
-   * each maintaining its own copy.
-   *
-   * @param {string} s         tradingsymbol
-   * @param {string} [exch]    exchange (MCX / CDS / …)
-   */
-  function _pulseFmtSym(s, exch = '') {
-    if (!s) return '';
-    const cacheKey = `${s}|${exch}`;
-    if (_pulseSymFmtCache.size > 600) _pulseSymFmtCache.clear();
-    let v = _pulseSymFmtCache.get(cacheKey);
-    if (v === undefined) {
-      v = formatPositionSymbol(s, exch);
-      _pulseSymFmtCache.set(cacheKey, v);
-    }
-    return v;
-  }
+  // Hyphenated symbol display memo (one per instance) — cache cleared when the
+  // instruments cache populates (see effect below). Logic: data/pulseCellRenderers.js.
+  const _pulseSymFmt = createPulseSymFormatter();
+  const _pulseFmtSym = _pulseSymFmt.fmtSym;
   import { fetchSettings } from '$lib/api';
   import { streamOpen } from '$lib/data/quoteStream';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
@@ -89,7 +70,7 @@
   import CardHeader from '$lib/CardHeader.svelte';
   import { createPerformanceSocket } from '$lib/ws';
   import { lastRefreshAt, formatDualTz, logTimeIst } from '$lib/stores';
-  import { priceFmt, pctFmt, aggCompact, pctFmtGrid, qtyFmt, directional, fmtPctScaled } from '$lib/format';
+  import { priceFmt, pctFmt, aggCompact, pctFmtGrid, qtyFmt, directional } from '$lib/format';
   // Currency selector (navbar) — every usage of `aggFmtGrid` in this file
   // is on a genuinely money-valued column (day_pnl/pnl/model_day_pnl/
   // inv_val/cur_val/cash/margin/etc., inc. the fields passed via
@@ -111,7 +92,10 @@
   import { countryScope } from '$lib/data/countryScope.svelte.js';
   import { filterAccountsByCountry, COUNTRY_ALL, accountInCountry, isCountryNarrowed } from '$lib/data/countryMath.js';
   import { accountsListStore } from '$lib/data/accounts.js';
-  import Select      from '$lib/Select.svelte';
+  import PulseDraftSelectionControls from '$lib/PulseDraftSelectionControls.svelte';
+  import PulseResetOverridesButton from '$lib/PulseResetOverridesButton.svelte';
+  import PulseNonLiveBanner from '$lib/PulseNonLiveBanner.svelte';
+  import PulseOptionPickerModal from '$lib/PulseOptionPickerModal.svelte';
   import { openActivityModal } from '$lib/stores';
   import ChartModal from '$lib/ChartModal.svelte';
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
@@ -464,26 +448,7 @@
   // toggle is filtered against its enable* prop; only positions and
   // holdings are unconditionally available since every embedder cares
   // about at least one of them.
-  const _ALL_SOURCE_OPTIONS = [
-    { value: 'pinned',    label: 'Pinned'    },  // indices + commodities + USDINR
-    { value: 'watchlist', label: 'Watchlist' },
-    { value: 'positions', label: 'Positions' },
-    { value: 'holdings',  label: 'Holdings'  },
-    // Movers was a single toggle in the legacy unified-grid era; the
-    // 6-grid layout renders winners + losers as two distinct buckets,
-    // so the Show filter mirrors that split — operator can show one
-    // direction or both. Both toggles roll up to the same upstream
-    // `enableMovers` prop because the data source (loadMovers) is one.
-    { value: 'winners',   label: 'Gainers'   },
-    { value: 'losers',    label: 'Losers'    },
-  ];
-  const _availableSourceValues = $derived(new Set([
-    ...(enablePinned     ? ['pinned']    : []),
-    ...(enableWatchlists ? ['watchlist'] : []),
-    'positions',
-    'holdings',
-    ...(enableMovers     ? ['winners', 'losers'] : []),
-  ]));
+  const _availableSourceValues = $derived(availableSourceValues({ enablePinned, enableWatchlists, enableMovers }));
   // SOURCE_OPTIONS derived removed — the unified Show MultiSelect now
   // builds its options inline via _showOptions, so the legacy
   // standalone source picker constant has no remaining consumers.
@@ -523,57 +488,19 @@
   // then watchlists in their `lists` order. Default ★ marker stays as
   // a visual hint on the label so the operator still sees which list
   // is the default add-target.
-  const _showOptions = $derived.by(() => {
-    const opts = [];
-    for (const s of _ALL_SOURCE_OPTIONS) {
-      // Drop the standalone 'watchlist' source — selecting any list
-      // by name (wl:N) implicitly turns watchlist rows on.
-      if (s.value === 'watchlist') continue;
-      if (_availableSourceValues.has(s.value)) {
-        opts.push({ value: `src:${s.value}`, label: s.label });
-      }
-    }
-    for (const l of lists) {
-      opts.push({
-        value: `wl:${l.id}`,
-        label: l.is_default ? `${l.name} ★` : l.name,
-      });
-    }
-    return opts;
-  });
+  const _showOptions = $derived(buildShowOptions(_availableSourceValues, lists));
 
-  const selectedSources = $derived.by(() => {
-    const arr = selectedShow
-      .filter(v => v.startsWith('src:'))
-      .map(v => v.slice(4));
-    // 'watchlist' source is implicit — any wl: token selected ⇒ show
-    // watchlist rows. The rest of the engine reads selectedSources for
-    // that flag, so we synthesize it here.
-    if (selectedShow.some(v => v.startsWith('wl:')) && !arr.includes('watchlist')) {
-      arr.push('watchlist');
-    }
-    return arr;
-  });
+  const selectedSources = $derived(selectedSourcesOf(selectedShow));
 
-  const activeIds = $derived(new Set(
-    selectedShow
-      .filter(v => v.startsWith('wl:'))
-      .map(v => Number(v.slice(3)))
-      .filter(n => Number.isFinite(n))
-  ));
+  const activeIds = $derived(activeListIdsOf(selectedShow));
 
   // Prune selectedShow when an embedder disables a source group or
   // when a watchlist is deleted out from under us — same defensive
   // pattern as the original selectedSources prune.
   $effect(() => {
     const allowedSrc = _availableSourceValues;
-    const allowedWl  = new Set(lists.map(l => `wl:${l.id}`));
     const current = untrack(() => selectedShow);
-    const filtered = current.filter(v =>
-      v.startsWith('src:') ? allowedSrc.has(v.slice(4))
-      : v.startsWith('wl:') ? allowedWl.has(v)
-      : false
-    );
+    const filtered = pruneSelectedShow(current, allowedSrc, lists);
     if (filtered.length !== current.length) selectedShow = filtered;
   });
 
@@ -731,20 +658,8 @@
   // rows), filtered exactly like scopedPositions filters the grid rows
   // themselves, so a filtered view's Exp P&L/Extrinsic agree with what
   // qty/P&L are already correctly showing.
-  const _filteredExpPnlByKey = $derived.by(() => {
-    const allow = positionsAccounts.length === 0
-      ? null
-      : new Set(positionsAccounts.map(a => String(a).toUpperCase()));
-    /** @type {Record<string, {exp_pnl: number|null, extrinsic: number|null}>} */
-    const map = {};
-    for (const row of positionsDerivedStore.expPnlRows) {
-      if (allow && !allow.has(row.account)) continue;
-      const bk = (map[row.symbol] ??= { exp_pnl: null, extrinsic: null });
-      if (row.exp_pnl   != null) bk.exp_pnl   = (bk.exp_pnl   ?? 0) + row.exp_pnl;
-      if (row.extrinsic != null) bk.extrinsic = (bk.extrinsic ?? 0) + row.extrinsic;
-    }
-    return map;
-  });
+  const _filteredExpPnlByKey = $derived(
+    filteredExpPnlMap(positionsDerivedStore.expPnlRows, positionsAccounts));
   // 2026-10 Part A follow-up: sibling of `_filteredExpPnlByKey`, keyed
   // `${account}|${symbol}` instead of bare symbol. After mergePositionRows
   // started producing one row PER ACCOUNT for a symbol held in 2+
@@ -755,21 +670,8 @@
   // value instead of just its own account's share. `_filteredExpPnlByKey`
   // itself is still correct and still used — for the TOTAL row, which
   // genuinely wants the cross-account total.
-  const _filteredExpPnlByAcctKey = $derived.by(() => {
-    const allow = positionsAccounts.length === 0
-      ? null
-      : new Set(positionsAccounts.map(a => String(a).toUpperCase()));
-    /** @type {Record<string, {exp_pnl: number|null, extrinsic: number|null}>} */
-    const map = {};
-    for (const row of positionsDerivedStore.expPnlRows) {
-      if (allow && !allow.has(row.account)) continue;
-      const key = `${row.account}|${row.symbol}`;
-      const bk = (map[key] ??= { exp_pnl: null, extrinsic: null });
-      if (row.exp_pnl   != null) bk.exp_pnl   = (bk.exp_pnl   ?? 0) + row.exp_pnl;
-      if (row.extrinsic != null) bk.extrinsic = (bk.extrinsic ?? 0) + row.extrinsic;
-    }
-    return map;
-  });
+  const _filteredExpPnlByAcctKey = $derived(
+    filteredExpPnlMap(positionsDerivedStore.expPnlRows, positionsAccounts, true));
   // Row-aware Exp P&L/Extrinsic accessor passed to mkExpPnlCol/mkExtrinsicCol
   // (pulseColumns.js) as `getExpPnlForRow`. Resolves the row's own single
   // account (leadAccount — every positions row is single-account by
@@ -778,20 +680,7 @@
   // genuinely has no single account (defensive only — shouldn't occur for
   // real position rows).
   function _expPnlForRow(data) {
-    // 2026-10 simplification (.claude/PLAN.md "Simplify draft positions
-    // to 'a real position, with 3 exceptions'") — the former draft-null
-    // guard here is REMOVED. A draft row now gets the same bare-symbol
-    // (+account) Exp P&L/Extrinsic lookup as any real row, including the
-    // case where a draft shares a tradingsymbol with a genuinely held
-    // position — that's now treated as expected/desired "same symbol,
-    // same book-level Exp P&L" behavior, not a leak to guard against.
-    const sym = String(data?.tradingsymbol || '').toUpperCase();
-    const acct = leadAccount(data);
-    if (acct) {
-      const hit = _filteredExpPnlByAcctKey[`${String(acct).toUpperCase()}|${sym}`];
-      if (hit) return hit;
-    }
-    return _filteredExpPnlByKey[sym] ?? null;
+    return expPnlForRow(data, _filteredExpPnlByAcctKey, _filteredExpPnlByKey);
   }
   // Funds strip is rendered above the two cards — it's not owned by
   // either one. Scope = UNION of both pickers (so an account selected
@@ -1113,33 +1002,6 @@
   // Bucket-of helper — mirrors the bucket logic inside buildUnified
   // so moveGroup can constrain its swap to the same bucket.
   // Order: watchlist → positions → holdings → everything else.
-  function bucketOf(row) {
-    // Prefer the row's declared major group when buildUnified set it
-    // (every row in mainRows carries `_majorGroup`). This keeps the
-    // postSortRows regrouping consistent with the major-divider
-    // assignment — without it, anchor rows (src.u-only) fell into
-    // bucket 4 here, while their `_majorGroup` was 'positions', so the
-    // CRUDEOIL / GOLDM / INDIGO anchors landed AFTER the entire
-    // holdings block instead of right above their option contracts.
-    //
-    // 5 distinct buckets so postSortRows sorts INSIDE each one
-    // independently (sort by P&L within Positions does not pull a
-    // pinned NIFTY row up into the Positions block). Earlier this
-    // merged Pinned + Watchlist into bucket 1 — sorting by P&L
-    // mixed those two majors.
-    const mg = row?._majorGroup;
-    if (mg === 'pinned')     return 1;
-    if (mg === 'watchlist')  return 2;
-    if (mg === 'positions')  return 3;
-    if (mg === 'holdings')   return 4;
-    if (mg === 'movers')     return 5;
-    // Legacy fallback for callers that don't run through mainRows
-    // (the watchlist add/remove helpers up at line ~384 hit this).
-    if (row?.src?.w) return 2;
-    if (row?.src?.p) return 3;
-    if (row?.src?.h) return 4;
-    return 5;
-  }
   // Single unified ticker — replaces stopPoll / stopPulsePoll /
   // stopMoversPoll / stopSparkPoll. Tick cadence comes from the
   // pulse.tick_interval_ms setting (default 5000 ms). Heavier ops
@@ -1382,7 +1244,7 @@
   $effect(() => {
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
-    _pulseSymFmtCache.clear();
+    _pulseSymFmt.clear();
     const cols = ['tradingsymbol'];
     for (const [g, ready] of /** @type {Array<[any, boolean]>} */ ([
       [gridPinned,    gridPinnedReady],
@@ -1981,18 +1843,7 @@
     // signal so this set re-derives once the instruments cache warms.
     /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
     $instrumentsCacheVersion;
-    const set = new Set();
-    if (!getInstrument) return set;
-    for (const p of positions) {
-      const qty = Number(p?.quantity ?? p?.qty_pos ?? 0);
-      if (!qty) continue;
-      const sym = String(p?.tradingsymbol || p?.symbol || '').toUpperCase();
-      if (!sym) continue;
-      const inst = getInstrument(sym);
-      const u = inst?.u ? String(inst.u).toUpperCase() : '';
-      if (u) set.add(u);
-    }
-    return set;
+    return underlyingsWithActivePositions(positions, getInstrument);
   });
   // Sub-group tabs on the Winners + Losers grids — each grid scopes
   // to one of five universes:
@@ -2006,7 +1857,6 @@
   // scan-tight; long-tail names trail off the visible window.
   // Holdings tab retired per operator request — Winners/Losers focus
   // on the market scan; operator's own book lives on the right column.
-  const MOVER_TABS = /** @type {const} */ (['underlying', 'large_cap', 'midcap', 'smallcap']);
   /** @typedef {'underlying'|'large_cap'|'midcap'|'smallcap'} MoverTab */
   const _MOVER_TOP_N = 10;
   const MOVER_TAB_LABEL = /** @type {Record<MoverTab,string>} */ ({
@@ -2021,20 +1871,7 @@
   // effective-tab deriveds below reference them.
   /** @param {'winners'|'losers'} direction */
   function _tabCounts(direction) {
-    const out = { underlying: 0, large_cap: 0, midcap: 0, smallcap: 0 };
-    for (const r of mainRows) {
-      if (r._majorGroup !== 'movers') continue;
-      if (r._moverDirection !== direction) continue;
-      // A symbol may belong to multiple tabs (_moverGroups is an array).
-      // Increment every tab it belongs to so counts reflect true coverage.
-      const gs = /** @type {string[]} */ (r._moverGroups ?? [r._moverGroup].filter(Boolean));
-      for (const g of gs) {
-        if (g === 'underlying' || g === 'large_cap' || g === 'midcap' || g === 'smallcap') {
-          out[g]++;
-        }
-      }
-    }
-    return out;
+    return moverTabCounts(mainRows, direction);
   }
   const winnerCounts = $derived(_tabCounts('winners'));
   const loserCounts  = $derived(_tabCounts('losers'));
@@ -2047,14 +1884,7 @@
   /** Auto-pick the tab with the highest candidate count for a direction.
    *  Falls back to 'underlying' when all counts are zero. */
   function _bestTab(counts) {
-    /** @type {MoverTab} */
-    let best = 'underlying';
-    let max  = -1;
-    for (const t of MOVER_TABS) {
-      const c = counts[t] ?? 0;
-      if (c > max) { max = c; best = /** @type {MoverTab} */ (t); }
-    }
-    return best;
+    return /** @type {MoverTab} */ (bestMoverTab(counts));
   }
   const _effWinTab  = $derived(winTab  ?? _bestTab(winnerCounts));
   const _effLoseTab = $derived(loseTab ?? _bestTab(loserCounts));
@@ -2065,27 +1895,7 @@
   /** @param {'winners'|'losers'} direction
    *  @param {MoverTab} tab */
   function _topRowsFor(direction, tab) {
-    // A symbol may belong to multiple tabs. Use _moverGroups (array)
-    // when available; fall back to legacy _moverGroup for old cached rows.
-    const pool = mainRows.filter(r =>
-      r._majorGroup === 'movers'
-      && r._moverDirection === direction
-      && (r._moverGroups
-          ? r._moverGroups.includes(tab)
-          : r._moverGroup === tab));
-    return pool
-      .slice()
-      .sort((a, b) => {
-        const pA = Math.abs(Number(a._mover_change_pct) || Number(a.change_pct) || 0);
-        const pB = Math.abs(Number(b._mover_change_pct) || Number(b.change_pct) || 0);
-        if (pA !== pB) return pB - pA;
-        // Stable tie-break: tradingsymbol prevents row shuffling when
-        // two symbols have equal |change_pct| (common during closed hours
-        // when symbolStore publishers may produce subtly different
-        // floating-point values across polls).
-        return String(a.tradingsymbol || '').localeCompare(String(b.tradingsymbol || ''));
-      })
-      .slice(0, _MOVER_TOP_N);
+    return topMoverRows(mainRows, direction, tab, _MOVER_TOP_N);
   }
   const winRows  = $derived(_topRowsFor('winners', _effWinTab));
   const loseRows = $derived(_topRowsFor('losers',  _effLoseTab));
@@ -2554,47 +2364,13 @@
   const positionsSummaryData = $derived.by(() => {
     if (!showSummary || !selectedSources.includes('positions')) return [];
     const filterActive = (positionsAccounts && positionsAccounts.length > 0) || _countryNarrowed;
-    return positionsSummary
-      .filter(r => {
-        if (!r?.account) return false;
-        if (r.account === 'TOTAL') return !filterActive;
-        return _includesPosAcct(r.account);
-      })
-      .map(r => {
-        const acctKey = String(r.account).toUpperCase();
-        const day_pnl = positionsDayPnlStore.byAccount[acctKey] ?? 0;
-        // Carry the per-account prev_mv through so the filtered-subset
-        // synthesised TOTAL can derive a proper Day % (Σday_pnl /
-        // Σday_prev_val × 100).
-        //
-        // 2026-12 Wave 2 Fix 6: sourced from `portfolioAggregates.prevMvByAccount`
-        // (portfolioStore.svelte.js's own `positionPrevMv()` formula) instead
-        // of the backend's own `r.day_prev_val` — `day_pnl` above is ALREADY
-        // re-sourced from the store (positionsDayPnlStore), so dividing it by
-        // a DIFFERENT, backend-derived denominator risked a mismatch whenever
-        // the two conventions disagreed on an edge case (e.g. a brand-new
-        // intraday position with no prior-session close).
-        const day_prev_val = portfolioAggregates.prevMvByAccount?.[acctKey] ?? 0;
-        // 2026-12-14 fix: TOTAL reads the firm-wide scalar (always
-        // unfiltered, matching the backend TOTAL row this branch only
-        // ever renders when no filter is active — see the `!filterActive`
-        // guard above); every real account reads the by-account map. Both
-        // sides of this branch are now sourced from the SAME portfolioStore
-        // map/scalar pair `day_pnl` above already uses, so a per-account
-        // row and the pinned TOTAL row can never disagree, and this grid's
-        // `pnl` figure can never drift from NavBreakdown's P-slot "P&L"
-        // column for the same account.
-        const pnl = r.account === 'TOTAL'
-          ? (portfolioAggregates.livePositionsPnl ?? 0)
-          : (portfolioAggregates.livePositionsPnlByAccount?.[acctKey] ?? 0);
-        return {
-          account: r.account,
-          day_pnl,
-          pnl,
-          day_change_percentage: dayChangePct(day_pnl, day_prev_val),
-          day_prev_val,
-        };
-      });
+    return buildPositionsSummaryRows({
+      summary: positionsSummary,
+      filterActive,
+      includesAcct: _includesPosAcct,
+      positionsDayPnlStore,
+      portfolioAggregates,
+    });
   });
 
   // Holdings Summary — Day P&L + Day % + P&L + P&L % + Cur Val + Inv Val per account.
@@ -2614,33 +2390,12 @@
   const holdingsSummaryData = $derived.by(() => {
     if (!showSummary || !selectedSources.includes('holdings')) return [];
     const filterActive = (holdingsAccounts && holdingsAccounts.length > 0) || _countryNarrowed;
-    return holdingsSummary
-      .filter(r => {
-        if (!r?.account) return false;
-        // Backend TOTAL is the all-accounts sum — keep when no filter
-        // is active so the operator sees the firm-wide number. When a
-        // filter is active, drop it and compute a filtered TOTAL below
-        // (operator request: "the holdings grid should continue to
-        // show total row when accounts are filtered").
-        if (r.account === 'TOTAL') return !filterActive;
-        return _includesHoldAcct(r.account);
-      })
-      .map(r => {
-        const day_pnl = holdingsDayPnlStore.byAccount[r.account] ?? (Number(r.day_change_val) || 0);
-        const cur_val = Number(r.cur_val) || 0;
-        return {
-          account: r.account,
-          day_pnl,
-          pnl:     Number(r.pnl)            || 0,
-          cur_val,
-          inv_val: Number(r.inv_val)        || 0,
-          // Recomputed from the SAME day_pnl the cell shows (positions path
-          // does the same) so Day % can never disagree with Day P&L when the
-          // store override differs from the backend's pre-computed percent.
-          day_change_percentage: dayChangePct(day_pnl, cur_val - day_pnl),
-          pnl_percentage:        r.pnl_percentage        ?? null,
-        };
-      });
+    return buildHoldingsSummaryRows({
+      summary: holdingsSummary,
+      filterActive,
+      includesAcct: _includesHoldAcct,
+      dayPnlByAccount: holdingsDayPnlStore.byAccount,
+    });
   });
 
   // Sum body rows into a synthesised TOTAL — used when an account
@@ -2653,33 +2408,6 @@
   //     summary derivation cell-for-cell.
   // Missing-field branches return null so the grid renders an em-dash
   // rather than NaN.
-  function _synthesiseTotalRow(/** @type {any[]} */ rows) {
-    const t = {
-      account: 'TOTAL',
-      day_pnl: 0, pnl: 0, cur_val: 0, inv_val: 0, day_prev_val: 0,
-      day_change_percentage: null, pnl_percentage: null,
-    };
-    for (const r of rows) {
-      t.day_pnl      += Number(r.day_pnl)      || 0;
-      t.pnl          += Number(r.pnl)          || 0;
-      t.cur_val      += Number(r.cur_val)      || 0;
-      t.inv_val      += Number(r.inv_val)      || 0;
-      t.day_prev_val += Number(r.day_prev_val) || 0;
-    }
-    // Holdings path — cur_val / inv_val available.
-    if (t.cur_val > 0 || t.inv_val > 0) {
-      const yest = t.cur_val - t.day_pnl;
-      t.day_change_percentage = (yest > 0) ? (t.day_pnl / yest) * 100 : null;
-      t.pnl_percentage        = (t.inv_val > 0) ? (t.pnl / t.inv_val) * 100 : null;
-    }
-    // Positions path — day_prev_val carries the absolute-notional sum
-    // backend already computed per account. Σday_pnl / Σday_prev_val is
-    // exactly what backend's TOTAL row uses.
-    else if (t.day_prev_val > 0) {
-      t.day_change_percentage = dayChangePct(t.day_pnl, t.day_prev_val);
-    }
-    return t;
-  }
 
   const positionsSummaryBody  = $derived(
     positionsSummaryData.filter(r => !isTotalRow(r) && _includesPosAcct(r.account))
@@ -2690,7 +2418,7 @@
     // filtered body when filter is active. Operator always sees a
     // TOTAL row pinned at the bottom.
     return filterActive
-      ? [_synthesiseTotalRow(positionsSummaryBody)]
+      ? [synthesiseSummaryTotalRow(positionsSummaryBody)]
       : positionsSummaryData.filter(isTotalRow);
   });
 
@@ -2700,7 +2428,7 @@
   const holdingsSummaryTotal = $derived.by(() => {
     const filterActive = (holdingsAccounts && holdingsAccounts.length > 0) || _countryNarrowed;
     return filterActive
-      ? [_synthesiseTotalRow(holdingsSummaryBody)]
+      ? [synthesiseSummaryTotalRow(holdingsSummaryBody)]
       : holdingsSummaryData.filter(isTotalRow);
   });
 
@@ -3443,350 +3171,31 @@
 
   // ── Grid setup ────────────────────────────────────────────────────
 
-  // ── symRenderer helpers ──────────────────────────────────────────
-  // Closes over module-level symbols: _fnoLotFor, _underlyingsWithActivePositions,
-  // lotsForRow, fmtLots, qtyFmt, fmtPctScaled (all defined in scope).
-
-  /**
-   * Build the lot-chip and P/H/W/U/M badge cluster HTML for the symbol cell.
-   * Returns { lotChip, badgeHtml } separately so symRenderer can interleave
-   * aliasTail between them (matching original: sym + lotChip + aliasTail + badgeHtml).
-   */
-  function _symCellBadges(row) {
-    let lotChip = '';
-    if (row.src?.h) {
-      try {
-        const symStr = String(row.tradingsymbol || '').toUpperCase();
-        const lot = symStr ? _fnoLotFor(symStr) : 0;
-        if (lot > 0) {
-          const lotsRounded = lotsForRow(row) ?? 0;
-          if (lotsRounded >= 0.1) {
-            const lotsStr = fmtLots(lotsRounded);
-            const _hasPos = _underlyingsWithActivePositions.has(symStr);
-            const _cls = _hasPos ? 'badge-fno-lot badge-fno-lot-pos' : 'badge-fno-lot';
-            const _plural = lotsRounded === 1 ? '' : 's';
-            const _title = _hasPos
-              ? `Covered-call viable — ${lotsStr} lot${_plural} (lot size ${lot}). Underlying already has an open derivative position; review exposure before writing more.`
-              : `Covered-call viable — ${lotsStr} lot${_plural} (lot size ${lot})`;
-            lotChip = `<span class="sym-badge ${_cls}" title="${_title}">${lotsStr}L</span>`;
-          }
-        }
-      } catch (_) { /* defensive */ }
-    }
-    const badges = [];
-    if (row.src?.p) {
-      const q = Number(row.qty_pos) || 0;
-      const _pLots = lotsForRow(row);
-      const _pLabel = (_pLots != null && _pLots !== 0) ? `${fmtLots(_pLots)}L` : qtyFmt(q);
-      badges.push(`<span class="sym-badge badge-p" title="Position (${qtyFmt(q)} contracts)">P ${_pLabel}</span>`);
-    }
-    if (row.src?.h) {
-      const q = Number(row.qty_hold) || 0;
-      badges.push(`<span class="sym-badge badge-h" title="Holding">H ${qtyFmt(q)}</span>`);
-    }
-    if (row.src?.w) {
-      badges.push(`<span class="sym-badge badge-w" title="Watchlist">W</span>`);
-    }
-    if (row.src?.u) {
-      badges.push(`<span class="sym-badge badge-u" title="Option underlying">U</span>`);
-    }
-    if (row.src?.m) {
-      const pct = row._mover_change_pct;
-      const dir = pct != null && pct >= 0 ? 'pos' : 'neg';
-      const arrow = pct != null && pct >= 0 ? '↑' : '↓';
-      const sticky = row._mover_sticky ? ' (sticky)' : '';
-      const label = pct != null ? fmtPctScaled(pct, 2, true) : '';
-      badges.push(`<span class="sym-badge badge-m badge-m-${dir}" title="Top mover ${label}${sticky}">M${arrow}</span>`);
-    }
-    if (row.src?.p && row.is_orphan) {
-      badges.push(`<span class="sym-badge badge-o" title="No active order tracking this position">O</span>`);
-    }
-    const badgeHtml = badges.length ? `<span class="sym-badges">${badges.join('')}</span>` : '';
-    return { lotChip, badgeHtml };
+  // Cell-renderer / row-class builders live in data/pulseCellRenderers.js
+  // (pure, value-in/value-out); these wrappers read the reactive state at
+  // call time and hand it in as `ctx`.
+  function _symCtx() {
+    return {
+      fmtSym: _pulseFmtSym,
+      fnoLotFor: _fnoLotFor,
+      underlyingsWithActivePositions: _underlyingsWithActivePositions,
+      globalListIds: _globalListIds,
+      isDesignated: _isDesignated,
+      isDemo,
+    };
   }
-
-  /**
-   * Return { optClass, symTitle } for the symbol span.
-   * optClass: CE/PE tint class (or empty string).
-   * symTitle: virtual-root title attribute string for MCX/CDS rows (or empty string).
-   *
-   * @param {boolean} applyOptTint - CE/PE colour treatment (A5 Phase A:
-   *   `.sym-main` base colour + weight, `.sym-ce`/`.sym-pe` split) is a
-   *   "first column only" decoration (2026-09 fix), same rule as the
-   *   account stripe/tint. The LEFT grid's symbol column IS the first
-   *   column (mkLeftColDefs) → keeps the tint. The RIGHT grid's symbol
-   *   column is SECOND (after the 'St' pos-state column, mkRightColDefs)
-   *   → tint suppressed there. Caller passes false for the right grid.
-   */
-  function _symCellClasses(row, main, applyOptTint = true) {
-    const optClass = !applyOptTint ? ''
-                   : row.opt_type === 'CE' ? 'sym-ce'
-                   : row.opt_type === 'PE' ? 'sym-pe'
-                   : '';
-    const _exchU = String(row.exchange || '').toUpperCase();
-    const _isMcxCds = usesVirtualRoot(_exchU);
-    const _rawSym = String(row.tradingsymbol || '');
-    const _resolvedContract = _isMcxCds ? resolveVirtual(_rawSym, _exchU) : _rawSym;
-    const symTitle = (_isMcxCds && _resolvedContract && _resolvedContract !== main)
-      ? ` title="${_resolvedContract}"`
-      : '';
-    return { optClass, symTitle };
-  }
-
-  // ── getRowClass helpers ──────────────────────────────────────────
-
-  /** Returns CSS classes for Movers direction/group dividers within the movers major-group. */
-  function _moverRowClasses(r) {
-    const out = [];
-    if (r._moverDirectionFirst && !r._majorFirst) out.push('mover-direction-divider');
-    if (r._moverDirection)                        out.push(`mover-dir-row-${r._moverDirection}`);
-    if (r._moverGroupFirst && !r._majorFirst && !r._moverDirectionFirst) out.push('mover-group-divider');
-    if (r._moverGroup)                            out.push(`mover-${r._moverGroup}`);
-    return out;
-  }
-
-  /**
-   * Returns CSS classes driven by row source flags (p/h/w/u).
-   * Preserves the original two-statement structure so that rows with s.p+s.u or
-   * s.h+s.u receive BOTH the position/holding class AND row-und (s.u can co-fire).
-   */
-  function _sourceRowClasses(r, s) {
-    const out = [];
-    if (s.p) {
-      const q = Number(r.qty_pos) || 0;
-      if (q < 0) out.push('pos-short');
-      else if (q > 0) out.push('pos-long');
-      else out.push('row-pos');
-      if (r.is_orphan) {
-        out.push('row-pos-orphan');
-      } else if (r.pair_group_key) {
-        out.push('row-pos-paired');
-      }
-    } else if (s.h) {
-      const pnl = Number(r.pnl);
-      if (Number.isFinite(pnl) && pnl > 0) out.push('row-hold-up');
-      else if (Number.isFinite(pnl) && pnl < 0) out.push('row-hold-down');
-      else out.push('row-hold-flat');
-      try {
-        if (getInstrument) {
-          const sym = String(r.tradingsymbol || '').toUpperCase();
-          if (_fnoLotFor(sym) > 0) out.push('row-hold-fno');
-        }
-      } catch (_) { /* defensive — cache miss shouldn't break row class */ }
-    }
-    if (s.w && !s.p && !s.h) out.push('row-watch');
-    else if (s.u) out.push('row-und');
-    if ((s.p || s.h) && (r.price_source === 'snapshot_settled' || r.price_source === 'snapshot')) {
-      out.push('row-snapshot');
-    }
-    return out;
-  }
-
-  /**
-   * @param {boolean} applyOptTint - see `_symCellClasses` doc. Defaults
-   * to true (LEFT grid, first-column symbol). `symRendererRight` below
-   * passes false for the RIGHT grid, where symbol is not the first
-   * column (2026-09 fix).
-   */
   function symRenderer(params, applyOptTint = true) {
-    const row = params.data || {};
-    // Two alias sources can light up the cell:
-    //   - row.display_name — operator-supplied nickname on the
-    //     WatchlistItem (e.g. "Crude oil" for CRUDEOIL26JUNFUT). Wins
-    //     over the quote-key alias when present.
-    //   - row.alias — quote-key vs tradingsymbol shim ("NIFTY 50"
-    //     spot keyed off "NIFTY"). Shown as a "→ raw symbol" hint.
-    const opAlias = row.display_name ? String(row.display_name) : '';
-    // When the row's `main` is the raw tradingsymbol (no operator alias,
-    // no quote-key alias), apply the Dhan-style hyphenated transform
-    // so the cell reads as NIFTY-26JUN-22000-CE not NIFTY26JUN22000CE.
-    // Aliases (display_name / quote-key) are operator-visible labels —
-    // those bypass the formatter.
-    const main = opAlias
-               || row.alias
-               || _pulseFmtSym(row.tradingsymbol || '', row.exchange || '');
-    // Always surface the raw tradingsymbol after the main when an alias
-    // is in play so the operator can still see what the row really is.
-    const aliasTail = (opAlias || row.alias)
-      ? `<span class="sym-alias" title="Tradingsymbol"> → ${_pulseFmtSym(row.tradingsymbol || '', row.exchange || '')}</span>`
-      : '';
-    // CE/PE tint + virtual-root title attribute (MCX/CDS only).
-    const { optClass, symTitle } = _symCellClasses(row, main, applyOptTint);
-    // Lot-viable chip + P/H/W/U/M badge cluster.
-    // lotChip sits immediately after the symbol text (before aliasTail + badgeHtml)
-    // so the operator's eye lands on the actionable covered-call count first.
-    const { lotChip, badgeHtml } = _symCellBadges(row);
-    // Per-row remove (×) — operator can drop a watchlist row inline.
-    // Hidden on the shared global Pinned row for non-admin / non-
-    // designated users since the backend would 403 the delete; UI
-    // shouldn't tease an affordance that won't work.
-    const _isGlobalRow = _globalListIds.has(row.watchlist_list_id);
-    const _canRemoveHere = (!_isGlobalRow || _isDesignated) && !isDemo;
-    const removeBtn = (row.src?.w && row.watchlist_item_id != null && _canRemoveHere)
-      ? `<span class="sym-remove" data-item="${row.watchlist_item_id}" data-list="${row.watchlist_list_id ?? ''}" title="Remove from watchlist">×</span>`
-      : '';
-    // Per-row actions menu — ⋯ opens the unified SymbolContextMenu via
-    // handleRowClick → `_tryHandleRowButton`'s `.sym-actions` branch
-    // (openContextMenu, same entry point right-click/long-press uses).
-    // Previously ALSO hidden on draft rows (2026-10) because the old
-    // menu's "Place order →" was a non-draft-aware ticket path that
-    // bypassed the draftId-threaded promote flow — fixed by the 2026-10-22
-    // unification (the menu is now isDraft-aware: it offers Promote to
-    // real / Select for clear instead), so the ⋯ affordance is safe and
-    // shown on draft rows too. Still hidden on bare-underlying placeholder
-    // rows where there's no resolvable symbol to act on.
-    const isDraftRow = row.source === 'draft';
-    const sym = String(row.tradingsymbol || '').trim();
-    const exch = String(row.exchange || '').trim();
-    const actionsBtn = sym
-      ? `<span class="sym-actions" data-sym="${sym}" data-exch="${exch}" data-watchitem="${row.watchlist_item_id ?? ''}" title="Symbol actions">⋯</span>`
-      : '';
-    // Per-row ↑/↓ buttons — move the row's whole underlying group up
-    // or down within its bucket. Visible on row hover (CSS handles
-    // the hover-only display); the actual move happens in
-    // handleRowClick via data-attr dispatch. Hidden on draft rows —
-    // they're sorted to a fixed bottom group (sortDraftsLast) and don't
-    // belong to a real underlying "move group" the operator can reorder.
-    const moveBtns = (sym && !isDemo && !isDraftRow)
-      ? `<span class="sym-move" data-dir="-1" title="Move group up">▲</span>` +
-        `<span class="sym-move" data-dir="1"  title="Move group down">▼</span>`
-      : '';
-    // B2 — screen-reader direction label for pos-long / pos-short rows.
-    let dirLabel = '';
-    if (row.src?.p) {
-      const q = Number(row.qty_pos) || 0;
-      if (q > 0) dirLabel = '<span class="sr-only">Long position</span>';
-      else if (q < 0) dirLabel = '<span class="sr-only">Short position</span>';
-    }
-    // Provisional rows — fill arrived but broker book hasn't updated yet.
-    // Tilde prefix + muted chip so the operator sees "pending broker confirm".
-    const provChip = row._provisional
-      ? '<span class="sym-provisional" title="Provisional — awaiting broker confirmation">~</span>'
-      : '';
-    // Draft rows (2026-10 round 2; gesture reversed 2026-10-22) — the
-    // bulk-removal checkbox is gone; long-press (touch,
-    // _bindDraftTouchLongPress) or right-click (desktop, onCellContextMenu
-    // in makeBucketGrid) now opens the unified context menu, whose own
-    // "Select for clear" item enters selection. This wrapper carries
-    // `data-draft-id` so both delegated handlers can resolve the draft id
-    // from the DOM without a per-row listener (ag-Grid cellRenderer output
-    // is a plain HTML string that gets torn down on virtualization), and a
-    // `title` tooltip for discoverability — the header "Clear Selected
-    // Drafts" button stays hidden until something is selected, so this is
-    // the only passive hint on the row itself.
-    const draftWrapOpen = (isDraftRow && row.draftId != null)
-      ? `<span class="draft-row-hit" data-draft-id="${row.draftId}" title="Click to promote to a real order. Right-click or long-press for more options.">`
-      : '';
-    const draftWrapClose = draftWrapOpen ? '</span>' : '';
-    return `${draftWrapOpen}${provChip}<span class="sym-main ${optClass}"${symTitle}>${main}</span>${lotChip}${aliasTail}${badgeHtml}${removeBtn}${moveBtns}${actionsBtn}${dirLabel}${draftWrapClose}`;
+    return buildSymCellHtml(params.data || {}, applyOptTint, _symCtx());
   }
-
-  // ag-Grid `cellRenderer` callbacks receive a single `params` arg — this
-  // thin wrapper is the RIGHT grid's cellRenderer reference so its symbol
-  // column (not the first column there — see symRenderer's applyOptTint
-  // doc) renders without the CE/PE tint, without duplicating the whole
-  // renderer body.
+  // RIGHT grid's cellRenderer reference — symbol column is not the first
+  // column there, so no CE/PE tint (see symRenderer's applyOptTint doc).
   function symRendererRight(params) {
     return symRenderer(params, false);
   }
-
-  /**
-   * Inline SVG sparkline for the last N daily closes.
-   * ~32×14px, no axes/labels, stroke coloured by direction.
-   *
-   * Render contract (hardened Jun 2026):
-   *   1. "—" only when sparklines[sym] is absent or empty (no historical data).
-   *   2. Historical bars always render when ≥ 1 bar is present.
-   *   3. If liveTail > 0: replace the last bar with the live SSE LTP.
-   *   4. If liveTail = 0 / null: render historical bars unchanged (no override).
-   *
-   * The live-LTP tail is an ENHANCEMENT only — never a gate on rendering.
-   * The body renders regardless of whether SSE LTP is available.
-   */
   function sparkRenderer(params) {
-    const row    = params.data || {};
-    const sym    = String(row.tradingsymbol || '').toUpperCase();
-    let base     = sparklines[sym];
-    if (!base || base.length === 0) {
-      return '<span style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--c-muted);font-size: var(--fs-sm)">—</span>';
-    }
-    // Defensive: when the backend ships only the current LTP (movers
-    // entering a fresh universe with no cached history + broker rate-
-    // limited), duplicate the single point so the polyline can draw
-    // a flat baseline. Backend (quote.py:batch_sparkline) also pads
-    // this case server-side; this branch handles older deploys + any
-    // race where the response slipped through with length=1.
-    if (base.length === 1) {
-      base = [base[0], base[0]];
-    }
-    // Live-LTP tail override — ENHANCEMENT only, never gates the render.
-    // Replace the last historical close with the live SSE LTP when strictly
-    // positive. When liveTail is 0 or absent, closes = base and the
-    // historical body renders unchanged. The backend's batch_sparkline already
-    // appends a live LTP; this refreshes it with the SSE tick (sub-second vs
-    // polling interval). _buildLtpSnap excludes non-positive values; the
-    // `liveTail > 0` guard here is belt-and-suspenders against any transient
-    // 0 collapsing the polyline to baseline.
-    //
-    // quote_symbol-first lookup (2026-12-14 fix, same class as
-    // mkResolveCellLtp/pulseUnified.js:mergeMoverRows): an MCX mover row's
-    // `tradingsymbol` is the bare commodity root ("CRUDEOIL") while SSE
-    // ticks land on the resolved front-month contract, `row.quote_symbol`
-    // ("CRUDEOIL25AUGFUT"). Before this fix, `_liveLtpSnap[sym]` read the
-    // bare-root key, which only the ~30s mover poll itself ever refreshes
-    // — the sparkline's own "sub-second vs polling interval" live-tail
-    // enhancement silently never fired for a bare-root MCX mover, even
-    // though the SAME row's LTP cell (mkResolveCellLtp) was already
-    // showing a genuinely live price via the quote_symbol key.
-    const quoteSym = row.quote_symbol ? String(row.quote_symbol).toUpperCase() : null;
-    const liveTail = (quoteSym && _liveLtpSnap[quoteSym] > 0) ? _liveLtpSnap[quoteSym] : _liveLtpSnap[sym];
-    const closes = (typeof liveTail === 'number' && liveTail > 0)
-      ? [...base.slice(0, -1), liveTail]
-      : base;
-    // SVG centered inside a flex wrapper that fills the cell, so left
-    // and right whitespace are equal regardless of column width. An
-    // inline-block + symmetric padding earlier sat against the cell's
-    // left edge (cells default to text-align:left in ag-Grid), making
-    // the curve look pushed against the left border.
-    const W = 32, H = 14, PAD = 2;
-    const min = Math.min(...closes);
-    const max = Math.max(...closes);
-    // Flat-line centering (Jun 2026 hydration races fix): when every
-    // close is identical (backend's [ltp, ltp] pad shipped on a
-    // historical-data rate-limit, OR a genuinely flat-day symbol),
-    // the prior `range = max - min || 1` left the line glued to the
-    // bottom of the cell because `(1 - 0/1) * (H - 2*PAD)` resolved
-    // to the lowest Y. Render the flat line at vertical CENTER so it
-    // reads as a deliberate "no movement" indicator rather than a
-    // rendering bug. Operator: "sparkline shows either dash or flat
-    // line" — this addresses the flat-at-bottom edge of that complaint.
-    const flat  = (max === min);
-    const range = flat ? 1 : (max - min);
-    const xStep = (W - PAD * 2) / (closes.length - 1);
-    const yMid  = H / 2;
-    const yOf   = (v) => flat ? yMid : (PAD + (1 - (v - min) / range) * (H - PAD * 2));
-    const pts   = closes.map((v, i) => `${(PAD + i * xStep).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
-    const up    = closes[closes.length - 1] >= closes[0];
-    const lineColor = flat
-      ? 'rgba(126,151,184,0.55)'  // muted slate for the no-movement case
-      : (up ? 'rgba(91,142,149,0.85)' : 'rgba(196,122,61,0.85)');
-    const areaBase = flat
-      ? 'rgba(126,151,184,1)'
-      : (up ? 'rgba(91,142,149,1)' : 'rgba(196,122,61,1)');
-    const gradId = `sg${sym.replace(/[^A-Za-z0-9]/g, '')}`;
-    const firstX = PAD.toFixed(1);
-    const lastX  = (PAD + (closes.length - 1) * xStep).toFixed(1);
-    const areaPts = `${firstX},${H} ${pts} ${lastX},${H}`;
-    const svgInner = [
-      `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">`,
-      `<stop offset="0%" stop-color="${areaBase}" stop-opacity="0.22"/>`,
-      `<stop offset="100%" stop-color="${areaBase}" stop-opacity="0"/>`,
-      `</linearGradient></defs>`,
-      `<polygon points="${areaPts}" fill="url(#${gradId})" stroke="none"/>`,
-      `<polyline points="${pts}" fill="none" stroke="${lineColor}" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>`,
-    ].join('');
-    return `<span style="display:flex;align-items:center;justify-content:center;height:100%"><svg width="${W}" height="${H}" style="display:block;overflow:visible">${svgInner}</svg></span>`;
+    return buildSparkHtml(params.data || {}, sparklines, _liveLtpSnap);
   }
+
 
   // dirCls is imported from pulseColumns.js (line 77 import) — the local
   // duplicate definition was removed as part of the pulseColumns refactor.
@@ -3802,8 +3211,8 @@
     if (r._pinFirst && r._pinCategory) classes.push(`pin-divider pin-cat-${r._pinCategory}`);
     if (r._majorFirst && r._majorGroup && r._majorGroup !== 'pinned')
       classes.push(`major-divider major-${r._majorGroup}`);
-    if (r._majorGroup === 'movers') classes.push(..._moverRowClasses(r));
-    classes.push(..._sourceRowClasses(r, s));
+    if (r._majorGroup === 'movers') classes.push(...moverRowClasses(r));
+    classes.push(...sourceRowClasses(r, s, { hasInstrument: !!getInstrument, fnoLotFor: _fnoLotFor }));
     if (r.account_stale === true) classes.push('row-account-stale');
     if (r._provisional === true) classes.push('row-provisional');
     if (r.source === 'draft') {
@@ -4859,29 +4268,7 @@
       ag-Grid container.
     -->
     {#if positionsNonLiveMode}
-      <!--
-        Sprint 23 (execution-mode architecture rework) — unmissable,
-        full-width banner spanning the grid itself. Deliberately MORE
-        prominent than SessionOwnershipBanner.svelte (navbar-adjacent,
-        site-wide, narrower wording) — this one exists specifically so an
-        operator looking at the MAIN TRADING GRID is never left to infer
-        from a thin top-of-page strip that the numbers below are
-        fabricated. Scoped to POSITIONS only (the one data class the
-        backend actually swaps) — never implies holdings/watchlist/movers
-        are also synthetic, which they are not.
-      -->
-      <div
-        class="mp-nonlive-banner"
-        data-mode={positionsNonLiveMode}
-        data-testid="pulse-non-live-banner"
-        role="alert"
-      >
-        <span class="mode-pill mode-pill-{positionsNonLiveMode}">{positionsNonLiveMode.toUpperCase()}</span>
-        <span class="mp-nonlive-text">
-          ⚠ POSITIONS below are {positionsNonLiveMode === 'sim' ? 'SIMULATED' : 'PAPER'} data from the
-          active {positionsNonLiveMode} session — not your real broker positions. Holdings and watchlist stay live.
-        </span>
-      </div>
+      <PulseNonLiveBanner mode={positionsNonLiveMode} />
     {/if}
     <div class="mp-layout">
       <div class="mp-col mp-col-left">
@@ -4974,11 +4361,7 @@
                    same "absent, not disabled" convention as the draft
                    Clear/Cancel buttons elsewhere on this page. -->
               {#if hasOverrides && !isDemo}
-                <button type="button" class="mp-reset-overrides-btn"
-                  onclick={resetOverrides}
-                  title="Reset all group-order and detached-symbol overrides">
-                  ↻ Reset overrides
-                </button>
+                <PulseResetOverridesButton onReset={resetOverrides} />
               {/if}
             {/snippet}
           </CardHeader>
@@ -5115,19 +4498,13 @@
                    checkbox. Cancel/✕ sits alongside so the operator can
                    exit selection without deleting anything. -->
               {#if _draftRowsPresent && _selectedDraftIds.size > 0}
-                <button type="button" class="mp-draft-cancel-btn"
-                  onclick={() => {
+                <PulseDraftSelectionControls
+                  count={_selectedDraftIds.size}
+                  onCancel={() => {
                     _selectedDraftIds = new Set();
                     try { gridPositions?.redrawRows(); } catch (_) {}
                   }}
-                  title="Exit selection without removing anything">
-                  ✕
-                </button>
-                <button type="button" class="mp-clear-drafts-btn"
-                  onclick={_clearSelectedDrafts}
-                  title="Remove the selected draft position(s) from the Payoff store — not a real broker order">
-                  Clear Selected Drafts ({_selectedDraftIds.size})
-                </button>
+                  onClear={_clearSelectedDrafts} />
               {/if}
             {/snippet}
           </CardHeader>
@@ -5297,97 +4674,22 @@
   onClose={closeSearch}
 />
 
-<!-- Option-chain picker modal — opens when the operator picks an F&O
-     underlying from the Add popup's typeahead. Previously this rendered
-     as an inline row below the page chrome which felt jarring; modal
-     form keeps the Add flow visually contiguous. Click-overlay / Esc
-     to dismiss; targets the watchlist chosen in the Add popup via
-     _resolveTargetListId. -->
-<ModalShell open={!!optionPickerUnderlying} onClose={closeOptionPicker} ariaLabel="Pick option strike" zIndex="var(--z-modal-nested)">
-    <div class="search-modal" role="presentation" onclick={(e) => e.stopPropagation()}>
-      <div class="search-header canonical-modal-header">
-        <span class="search-title">{optionPickerUnderlying?.name} — pick contract</span>
-        <button type="button" class="search-close" title="Close" aria-label="Close" onclick={closeOptionPicker}>×</button>
-      </div>
-      <div class="search-body">
-        <!-- Watchlist target — same dropdown as the Add popup. Lets the
-             operator change target without backing out to the prior
-             modal. "+ New watchlist" reveals an inline name input. -->
-        <div class="mp-add-section-label">Watchlist</div>
-        <div class="search-row">
-          <div class="flex-1">
-            <Select ariaLabel="Watchlist target" bind:value={targetListId}
-              options={[
-                ...lists.map(l => ({
-                  value: l.id,
-                  label: l.is_default ? `${l.name} ★` : l.name,
-                })),
-                { value: 'NEW', label: '+ New watchlist' },
-              ]} />
-          </div>
-        </div>
-        {#if targetListId === 'NEW'}
-          <div class="search-row" style="margin-top: 0.4rem;">
-            <input bind:value={newListName}
-              class="field-input text-[0.7rem] py-1 px-2 flex-1"
-              placeholder="New watchlist name" autocomplete="off" />
-          </div>
-        {/if}
-
-        <div class="mp-add-divider"></div>
-
-        <div class="mp-add-section-label">Option chain</div>
-        <div class="search-row" style="flex-wrap: wrap;">
-          <!-- Expiry dropdown -->
-          <div class="w-28">
-            <Select ariaLabel="Expiry" bind:value={optionPickerExpiry}
-              options={optionPickerExpiries.map(exp => ({ value: exp, label: exp }))} />
-          </div>
-          <!-- CE / PE toggle -->
-          <span class="flex rounded overflow-hidden border border-[var(--algo-amber-border-soft)]">
-            <button type="button"
-              onclick={() => optionPickerSide = 'CE'}
-              class="text-[0.65rem] font-bold px-2.5 py-0.5 transition-colors
-                     {optionPickerSide === 'CE'
-                       ? 'bg-[var(--c-action)] text-[var(--navy-ink-deep)]'
-                       : 'text-[var(--c-muted)] hover:bg-[var(--algo-amber-bg-soft)]'}">CE</button>
-            <button type="button"
-              onclick={() => optionPickerSide = 'PE'}
-              class="text-[0.65rem] font-bold px-2.5 py-0.5 transition-colors
-                     {optionPickerSide === 'PE'
-                       ? 'bg-[var(--c-action)] text-[var(--navy-ink-deep)]'
-                       : 'text-[var(--c-muted)] hover:bg-[var(--algo-amber-bg-soft)]'}">PE</button>
-          </span>
-          <!-- Strike dropdown -->
-          <div class="w-28">
-            <Select ariaLabel="Strike" bind:value={optionPickerStrike}
-              disabled={!optionPickerStrikes.length}
-              options={optionPickerStrikes.map(k => ({ value: k, label: String(k) }))} />
-          </div>
-          <button type="button"
-            onclick={addOptionFromPicker}
-            disabled={optionPickerStrike == null || !optionPickerExpiry}
-            class="btn-primary text-[0.7rem] py-1 px-3 disabled:opacity-50"
-            title="Add this contract to the target watchlist">Add</button>
-        </div>
-
-        <div class="mp-add-divider"></div>
-
-        <div class="mp-add-section-label">{_underlyingHasEquity ? 'Equity (spot)' : 'Spot index'}</div>
-        <div class="search-row">
-          <button type="button"
-            onclick={addSpotFromPicker}
-            title={_underlyingHasEquity ? 'Add the underlying NSE equity' : 'Add the spot index'}
-            class="btn-primary text-[0.7rem] py-1 px-3">
-            {_underlyingHasEquity ? `Add ${optionPickerUnderlying.name} (NSE)` : 'Add Spot'}
-          </button>
-        </div>
-        <div class="search-hint">
-          The contract is added to the watchlist chosen in the previous step.
-        </div>
-      </div>
-    </div>
-</ModalShell>
+<!-- Option-chain picker modal — see PulseOptionPickerModal.svelte. -->
+<PulseOptionPickerModal
+  open={!!optionPickerUnderlying}
+  underlyingName={optionPickerUnderlying?.name}
+  hasEquity={_underlyingHasEquity}
+  {lists}
+  bind:targetListId bind:newListName
+  bind:expiry={optionPickerExpiry}
+  bind:side={optionPickerSide}
+  bind:strike={optionPickerStrike}
+  expiries={optionPickerExpiries}
+  strikes={optionPickerStrikes}
+  onClose={closeOptionPicker}
+  onAddOption={addOptionFromPicker}
+  onAddSpot={addSpotFromPicker}
+/>
 
 <style>
   /* Symbol cell — main + alias. A5 (2026-09 audit): colour + weight now
@@ -5448,58 +4750,6 @@
   :global(.ag-theme-algo .ag-row.row-draft.draft-row-selected .ag-col-sym) {
     box-shadow: inset 3px 0 0 #f0abfc;
   }
-  /* Header "Clear Selected Drafts (N)" button — Positions card. Same small
-     outline-button chrome as HeldOrdersCard's "Release all" button, red
-     (--btn-sell-*) since this is a destructive bulk-remove action. Only
-     rendered once something is selected (2026-10 round 2), so no
-     :disabled state needed any more. */
-  .mp-clear-drafts-btn {
-    padding: 2px 8px;
-    border: 1px solid var(--btn-sell-border);
-    color: var(--btn-sell);
-    background: transparent;
-    border-radius: var(--btn-radius);
-    cursor: pointer;
-    font-size: var(--fs-sm);
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-  .mp-clear-drafts-btn:hover { background: var(--btn-sell-bg-hi); }
-  /* Cancel/✕ — exits selection mode without deleting anything. Neutral
-     close-button chrome (same `--close-btn-neutral-bg` tokens PnlAnalysis/
-     ShortcutCheatsheet use for their own ✕ buttons), not the destructive
-     red of Clear, so the two are visually distinct at a glance. */
-  .mp-draft-cancel-btn {
-    background: var(--close-btn-neutral-bg);
-    border: none;
-    border-radius: 3px;
-    color: var(--algo-muted);
-    font-size: var(--fs-sm);
-    cursor: pointer;
-    line-height: 1;
-    padding: 2px 6px;
-    flex-shrink: 0;
-  }
-  .mp-draft-cancel-btn:hover { color: var(--algo-slate); background: var(--close-btn-neutral-bg-hover); }
-
-  /* "Reset overrides" (2026-10-22) — same neutral, non-destructive chrome
-     as the draft Cancel button above; resetting group-order/detach state
-     is reversible (re-drag/re-detach), not a deletion, so it doesn't get
-     the red Clear-button treatment. */
-  .mp-reset-overrides-btn {
-    background: var(--close-btn-neutral-bg);
-    border: none;
-    border-radius: 3px;
-    color: var(--algo-muted);
-    font-size: var(--fs-sm);
-    cursor: pointer;
-    line-height: 1;
-    padding: 2px 8px;
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-  .mp-reset-overrides-btn:hover { color: var(--algo-slate); background: var(--close-btn-neutral-bg-hover); }
-
   /* Source badges (P / H / W / U) — sit right of the symbol. */
   :global(.sym-badges) {
     display: inline-flex;
@@ -5827,49 +5077,6 @@
      column is a flex stack so the cards inside flow naturally
      and independently — the left col having 4 cards vs the right
      having 2 doesn't try to align rows across columns. */
-  /* Sprint 23 — unmissable full-width banner spanning the grid, shown
-     whenever the positions grid is showing the paper/sim engine's own
-     synthetic book. Reuses the exact .mode-pill-sim/.mode-pill-paper
-     color tokens (app.css) already established for this vocabulary
-     elsewhere (navbar MODE_COLOR, ChaseCard, OrderTimelineDrawer) —
-     deliberately NOT a new palette. Bolder/louder than
-     SessionOwnershipBanner.svelte (thin, navbar-adjacent, site-wide) by
-     design: solid border + larger text, directly above the grid it
-     describes, not a thin top-of-page strip. */
-  .mp-nonlive-banner {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    width: 100%;
-    padding: 0.55rem 0.9rem;
-    margin-bottom: 0.4rem;
-    border-radius: 4px;
-    border-width: 2px;
-    border-style: solid;
-    font-family: var(--font-numeric);
-  }
-  .mp-nonlive-banner[data-mode='sim'] {
-    background: var(--algo-green-bg-mid);
-    border-color: var(--c-long);
-  }
-  .mp-nonlive-banner[data-mode='paper'] {
-    background: var(--algo-sky-bg);
-    border-color: var(--algo-sky);
-  }
-  .mp-nonlive-banner .mode-pill { flex-shrink: 0; margin-right: 0; font-size: var(--fs-sm); }
-  .mp-nonlive-text {
-    flex: 1;
-    min-width: 0;
-    font-size: var(--fs-md);
-    font-weight: 700;
-    color: rgba(226, 232, 240, 0.95);
-    line-height: 1.3;
-  }
-  @media (max-width: 640px) {
-    .mp-nonlive-banner { padding: 0.4rem 0.6rem; }
-    .mp-nonlive-text { font-size: var(--fs-sm); }
-  }
-
   .mp-layout {
     display: flex;
     flex-direction: column;

@@ -51,7 +51,11 @@ test.describe('Stale code + SSOT guards', () => {
     const pulseFile = path.resolve(
       __dirname, '..', 'src', 'lib', 'MarketPulse.svelte',
     );
-    const src = fs.readFileSync(pulseFile, 'utf8');
+    // The SVG builder moved (no behaviour change) to data/pulseCellRenderers.js;
+    // MarketPulse keeps the thin `sparkRenderer` wrapper — scan both.
+    const src = fs.readFileSync(pulseFile, 'utf8') + '\n' + fs.readFileSync(
+      path.resolve(__dirname, '..', 'src', 'lib', 'data', 'pulseCellRenderers.js'), 'utf8',
+    );
 
     // Single definition of sparkRenderer
     const definitions = (src.match(/function sparkRenderer/g) || []).length;

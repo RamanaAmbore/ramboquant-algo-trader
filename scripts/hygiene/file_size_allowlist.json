@@ -540,7 +540,7 @@
     "frontend/src/lib/HeldOrdersCard.svelte": 306,
     "frontend/src/lib/InfoHint.svelte": 553,
     "frontend/src/lib/LogPanel.svelte": 3110,
-    "frontend/src/lib/MarketPulse.svelte": 6504,
+    "frontend/src/lib/MarketPulse.svelte": 5711,
     "frontend/src/lib/MultiPriceChart.svelte": 469,
     "frontend/src/lib/MultiSelect.svelte": 304,
     "frontend/src/lib/NavBreakdown.svelte": 1002,

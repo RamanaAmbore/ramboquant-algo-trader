@@ -39,7 +39,12 @@ test('SSOT: MarketPulse positionsSummaryData reads day_pnl from positionsDayPnlS
   expect(blockStart, 'positionsSummaryData $derived.by block must exist').toBeGreaterThan(0);
 
   const blockEnd = src.indexOf('\n  });', blockStart) + 6;
-  const blockBody = src.slice(blockStart, blockEnd);
+  // The row mapping moved (no behaviour change) to data/pulseDerivations.js
+  // buildPositionsSummaryRows; MarketPulse's $derived hands the stores in.
+  const derivSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/data/pulseDerivations.js'), 'utf8');
+  const fnStart = derivSrc.indexOf('export function buildPositionsSummaryRows(');
+  expect(fnStart, 'buildPositionsSummaryRows must exist').toBeGreaterThan(-1);
+  const blockBody = src.slice(blockStart, blockEnd) + derivSrc.slice(fnStart, derivSrc.indexOf('\n}', fnStart));
 
   // Must read from positionsDayPnlStore.byAccount with an uppercased
   // account key. 2026-12 Wave 2 Fix 6 extracted `const acctKey =
