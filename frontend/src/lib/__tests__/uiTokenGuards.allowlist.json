@@ -105,10 +105,9 @@
       "fontFamily": 1
     },
     "../MarketPulse.svelte": {
-      "hex": 10,
-      "rgba": 19,
-      "borderRadius": 8,
-      "boxShadow": 7
+      "rgba": 6,
+      "borderRadius": 2,
+      "boxShadow": 1
     },
     "../MultiPriceChart.svelte": {
       "hex": 2,

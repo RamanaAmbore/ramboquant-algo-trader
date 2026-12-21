@@ -13,11 +13,15 @@
   //   enableSourceToggles — show "P · Positions" / "H · Holdings" pills
   //   allowOrders         — row click opens SymbolPanel
 
+  import './marketPulse.css';
+  import { createPulseTicketActions } from '$lib/data/pulseTicketActions.js';
+  import { buildPulseColumnSets } from '$lib/data/pulseColumnSets.js';
+  import { createBucketGrid, createSummaryGrid } from '$lib/data/pulseGridBuild.js';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
-  import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
-  import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
+  import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
     fetchWatchlists, fetchWatchlist, createWatchlist,
     deleteWatchlist, renameWatchlist, addWatchlistItem, removeWatchlistItem,
@@ -29,9 +33,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import StrategyPicker from '$lib/StrategyPicker.svelte';
   import AlgoTabs from '$lib/AlgoTabs.svelte';
-  import { mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
   import { instrumentsCacheVersion } from '$lib/data/instruments';
-  import { resolveVirtual, isVirtualRootShape } from '$lib/data/rootOf.js';
   import { displaySymbol } from '$lib/data/displaySymbol.js';
   import {
     MOVER_TABS, moverTabCounts, bestMoverTab, underlyingsWithActivePositions,
@@ -101,18 +103,14 @@
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
   import AddToPulseModal from '$lib/AddToPulseModal.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
-  import { accountDisplayOrder, sortAccountsBy, isRealAcct } from '$lib/data/accountSort.js';
+  import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
   import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
-  import { resolveCloseSeed } from '$lib/order/lotQty.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
   import {
     dirCls,
     mkPnlCellClass, mkResolveCellLtp,
-    mkSymColLeft, mkSymColRight, mkSparkCol,
-    mkLtpCol, mkPrevCol, mkOpenCol, mkVolCol, mkOiCol, mkAcctColTrailing,
-    mkLeftColDefs, mkRightColDefs,
     mkPosSummaryCols, mkHoldSummaryCols, mkFundsCols,
   } from '$lib/data/pulseColumns';
   import {
@@ -126,8 +124,7 @@
     collectUnderlyings, assembleQuoteKeys, buildQuoteMaps, planAccountSeeding,
   } from '$lib/data/pulseLoad';
   import {
-    PULSE_DEFAULT_COL_DEF, PULSE_SORTING_ORDER,
-    pulseRowId, summaryRowId, postSortGroups, pairGroupPostSort,
+    pairGroupPostSort,
   } from '$lib/data/pulseGridSetup';
   import { splitPairedLots } from '$lib/data/lotPairSplit';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
@@ -3245,82 +3242,16 @@
     // below still need to mount in that case.
     if (showSymbolsGrid && gridPinnedEl) {
 
-    // ─── Shared column shapes (built via pulseColumns.js factories) ─────
-    // Accessor functions (`() => _ltpFlashUp` etc.) are mandatory for any
-    // $state binding that is REASSIGNED (not just mutated) — the tick handler
-    // does `_ltpFlashUp = new Set(...)` so a captured value would be stale.
-    const _symColLeft       = mkSymColLeft({ symRenderer });
-    const _symColRight      = mkSymColRight({ symRenderer: symRendererRight });
-    const _sparkCol         = mkSparkCol({ sparkRenderer });
-    const _ltpCol           = mkLtpCol({
-      getLiveLtpSnap:  () => _liveLtpSnap,
-      getLtpFlashUp:   () => _ltpFlashUp,
-      getLtpFlashDown: () => _ltpFlashDown,
-      numFmt, RA, numericHdr,
+    const { leftColDefs, holdingsColDefs, positionsColDefs } = buildPulseColumnSets({
+      RA, numericHdr, numFmt, aggCompact, pctFmtGrid, aggFmtGrid, qtyFmt, lotsForRow, fmtLots,
+      dirCellClass, pnlCellClass, symRenderer, symRendererRight, sparkRenderer,
+      getMpFlash:       () => _mpFlash,
+      getLtpFlashUp:    () => _ltpFlashUp,
+      getLtpFlashDown:  () => _ltpFlashDown,
+      getLiveLtpSnap:   () => _liveLtpSnap,
+      getExpPnlForRow:  _expPnlForRow,
+      getEffPosKey:     () => _effPosKey,
     });
-    const _prevCol          = mkPrevCol({ RA, numericHdr, numFmt });
-    const _openCol          = mkOpenCol({ RA, numericHdr, numFmt });
-    const _volCol           = mkVolCol({ RA, numericHdr, aggCompact });
-    const _oiCol            = mkOiCol({ RA, numericHdr, aggCompact });
-
-    // ─── Left grid: Pinned / Watchlist / Movers ──────────────────
-    const leftColDefs = mkLeftColDefs({
-      symColLeft: _symColLeft, sparkCol: _sparkCol, ltpCol: _ltpCol,
-      prevCol: _prevCol, openCol: _openCol, volCol: _volCol, oiCol: _oiCol,
-      numericHdr, dirCellClass, pctFmtGrid,
-      getMpFlash: () => _mpFlash,
-    });
-
-    // ─── Right grid: Positions / Holdings ────────────────────────
-    const _acctColTrailing  = mkAcctColTrailing({ RA });
-    const rightColDefs = mkRightColDefs({
-      symColRight: _symColRight, sparkCol: _sparkCol, ltpCol: _ltpCol,
-      prevCol: _prevCol, openCol: _openCol, volCol: _volCol, oiCol: _oiCol,
-      acctColTrailing: _acctColTrailing,
-      RA, numericHdr,
-      pnlCellClass, dirCellClass, pctFmtGrid, aggFmtGrid, numFmt, qtyFmt,
-      lotsForRow, fmtLots,
-      // 2026-09-27 audit fix: was positionsDerivedStore.byKey (firm-wide,
-      // filter-unaware) — now account-filtered. 2026-10 Part A follow-up:
-      // row-aware (_expPnlForRow resolves the row's own single account)
-      // so a symbol split into N per-account rows doesn't show the full
-      // cross-account total on every one of them.
-      getExpPnlForRow: _expPnlForRow,
-      getMpFlash: () => _mpFlash,
-      getLtpFlashUp: () => _ltpFlashUp,
-      getLtpFlashDown: () => _ltpFlashDown,
-      getLiveLtpSnap: () => _liveLtpSnap,
-    });
-    // Patch the day_pnl column to prefer positionsDerivedStore (the 4 Hz SSOT)
-    // for positions rows, falling back to the row's own day_pnl (holdings).
-    const _dayPnlColIdx = rightColDefs.findIndex(c => c.field === 'day_pnl');
-    if (_dayPnlColIdx >= 0) {
-      const _origDayPnlCol = rightColDefs[_dayPnlColIdx];
-      rightColDefs[_dayPnlColIdx] = {
-        ..._origDayPnlCol,
-        valueGetter: p => {
-          // 2026-09-27 audit fix: was positionsDayPnlStore.total
-          // (firm-wide) regardless of the operator's account filter —
-          // disagreed with the account-filtered rows above it.
-          if (p.node?.rowPinned && p.data?._majorGroup === 'positions')
-            return positionsDayPnlStore.filteredTotal(_effPosKey ? _effPosKey.split('|') : []) ?? p.data?.day_pnl;
-          if (p.node?.rowPinned) return p.data?.day_pnl;
-          // 2026-09-27 audit fix: this used to prefer
-          // positionsDerivedStore.get(sym).day_pnl — a per-SYMBOL
-          // CROSS-ACCOUNT aggregate (see mkExpPnlCol's identical fix) —
-          // over the row's own already-correctly-filtered day_pnl,
-          // which meant every positions row for a symbol held in 2+
-          // accounts showed the combined total regardless of the
-          // account filter. The "4 Hz SSOT" rationale in the old
-          // comment here predates the Day P&L redesign (now poll-only,
-          // see CLAUDE.md) — p.data.day_pnl (set via
-          // baseDayPnlForPosition in pulseUnified.js, from the already
-          // account-filtered row set) is the correct, sole SSOT value;
-          // no store lookup needed.
-          return p.data?.day_pnl;
-        },
-      };
-    }
 
     // Group-preserving postSortRows. After ag-Grid sorts each row
     // independently by the selected column, we re-arrange so an
@@ -3347,75 +3278,9 @@
     // history, including the 2026-10-17 underlying-block fix and the
     // 2026-10-18 underlying-anchor-row ordering fix).
 
-    // Factory: every per-bucket grid shares the same shape (height
-    // tracks, getRowClass, sort + resize defaults, click handlers).
-    // Only columnDefs / emptyMsg / pinnedBottom / extraOpts vary per bucket.
-    // extraOpts is spread last so callers can override any default.
-    function makeBucketGrid(el, columnDefs, emptyMsg, pinnedBottom = [], extraOpts = {}) {
-      const grid = createGrid(el, {
-        theme: 'legacy',
-        columnDefs,
-        rowData: [],
-        pinnedBottomRowData: pinnedBottom,
-        getRowId: pulseRowId,
-        defaultColDef: PULSE_DEFAULT_COL_DEF,
-        sortingOrder: PULSE_SORTING_ORDER,
-        overlayNoRowsTemplate:
-          `<span style="font-size: var(--fs-md);color:var(--c-muted)">${emptyMsg}</span>`,
-        domLayout: 'normal',
-        getRowClass,
-        // Keep underlyings + their options together as a block during
-        // column sort. The TOTAL row + pinned-bottom rows ride
-        // outside this since they're rendered via pinnedBottomRowData
-        // (not in the sortable body).
-        postSortRows: postSortGroups,
-        // Mobile row-height bump (2026-10 fix) — was a hardcoded `28`,
-        // bypassing the shared mkBaseGridOpts()/syncGridRowHeightVar()
-        // helpers every other algo-palette grid uses, so Pulse never
-        // got the mobile touch-target bump (confirmed live: stayed 28px
-        // on mobile while NavBreakdown-based grids correctly bumped).
-        // mkBaseGridOpts().rowHeight alone is reused (not the whole
-        // object) so this factory's own defaultColDef/getRowId/etc.
-        // stay exactly as they were.
-        rowHeight: mkBaseGridOpts().rowHeight,
-        // headerHeight mirrors rowHeight (2026-10-18 header=row parity fix) —
-        // same mkBaseGridOpts() SSOT, pulled individually like rowHeight
-        // above rather than spreading the whole object, for the same reason.
-        headerHeight: mkBaseGridOpts().headerHeight,
-        // animateRows: false (2026-09 fix) — ag-Grid defaults this to true,
-        // which applies a 0.4s CSS transform transition (app.css's imported
-        // ag-grid.css: `.ag-row-animation .ag-row { transition: transform
-        // 0.4s, top 0.4s, opacity 0.2s }`) whenever the row set/order
-        // changes — e.g. a holding added mid-session, or a poll refresh
-        // that re-sorts. Confirmed live on dev.ramboq.com: clicking a
-        // sortable header (or any row-order change from a poll) produces
-        // up to two dozen row pairs within 3px of each other for ~1s
-        // mid-transition — every cell in that slot shows both rows' values
-        // overlapping. These bucket grids replace `rowData` wholesale on
-        // every poll (`setGridOption('rowData', ...)`), so a legitimate
-        // reorder is routine, not an edge case — the animation must be
-        // off, not merely rare. Root cause predates 2026-09's cell-divider
-        // border / trailing-account-column CSS changes (this factory has
-        // had no animateRows override since the original per-bucket grid
-        // split); those commits are not implicated.
-        animateRows: false,
-        onRowClicked: handleRowClick,
-        onCellContextMenu: (ev) => {
-          if (!ev.data) return;
-          // 2026-10-22 unification: right-click always opens the unified
-          // SymbolContextMenu, draft rows included — "Select for clear" /
-          // "Promote to real" are now menu items inside it (reversing the
-          // round-2 behaviour where a draft row's right-click toggled
-          // selection directly, bypassing any menu at all). Real rows were
-          // already routed through openContextMenu; draft rows now share
-          // the exact same call.
-          openContextMenu(ev.event, ev.data);
-        },
-        ...extraOpts,
-      });
-      syncGridRowHeightVar(el);
-      return grid;
-    }
+    const makeBucketGrid = (el, columnDefs, emptyMsg, pinnedBottom = [], extraOpts = {}) =>
+      createBucketGrid(el, columnDefs, emptyMsg, pinnedBottom, extraOpts,
+        { getRowClass, onRowClicked: handleRowClick, openContextMenu });
 
     // Left-column buckets (monitoring views — leftColDefs).
     if (gridPinnedEl) {
@@ -3451,67 +3316,6 @@
     // holdings have no model-derived price/P&L or theoretical payoff to
     // compare against, so all three are excluded here (2026-12-03,
     // model_day_pnl added 2026-12).
-    const holdingsColDefs = (() => {
-      const cols = rightColDefs.filter(c =>
-        !['pos_state', 'exp_pnl', 'extrinsic', 'capt_pct', 'model_price', 'model_day_pnl'].includes(c.colId)
-      ).map(c => {
-        // day_pnl's base definition (pulseColumns.js:mkRightColDefs) is
-        // headered "Market P&L" for the Positions grid — holdings' own
-        // day_pnl is a genuinely different formula ((ltp − prev_close) ×
-        // held qty, not positions' realised+unrealised baseline-diff; see
-        // pulseUnified.js), so this grid alone gets its own cloned column
-        // with the original generic "Day P&L" header restored. Cloned, not
-        // mutated in place — positionsColDefs below shares the SAME
-        // `rightColDefs` object references, so mutating would relabel the
-        // Positions grid too.
-        // Tooltip restored BYTE-IDENTICAL to the pre-2026-12-rename string
-        // (headerName reverted above; this is the matching tooltip text —
-        // not new copy, so no new claim is made about holdings-specific
-        // snapshot-gap semantics beyond what already shipped).
-        if (c.field === 'day_pnl') return {
-          ...c, headerName: 'Day P&L',
-          headerTooltip: 'Day P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.',
-        };
-        return c;
-      });
-      const lotsIdx   = cols.findIndex(c => c.colId === 'lots');
-      const invValIdx = cols.findIndex(c => c.colId === 'inv_val');
-      if (lotsIdx !== -1 && invValIdx !== -1 && lotsIdx !== invValIdx - 1) {
-        const [lotsCol] = cols.splice(lotsIdx, 1);
-        const newInvValIdx = cols.findIndex(c => c.colId === 'inv_val');
-        cols.splice(newInvValIdx, 0, lotsCol);
-      }
-      return cols;
-    })();
-    const positionsColDefs = (() => {
-      const cols = rightColDefs.filter(c =>
-        !['pnl_per_share', 'inv_val', 'cur_val'].includes(c.colId)
-      );
-      // Market P&L / Model P&L / P&L right after Lots on the Positions
-      // grid specifically (2026-12-09, operator: "Positions, I want to
-      // see the columns after lots column. for holdings after quantity
-      // column.") — mirrors the symmetric Lots-relocation reorder
-      // `holdingsColDefs` already does above (Qty stays the quantity
-      // column that precedes P&L there); this is the Positions-side half
-      // of the same operator request. `rightColDefs`'s own base order
-      // already puts the P&L cluster right after `qty_net` (shared with
-      // Holdings, see above) — Positions additionally moves it earlier,
-      // to right after `lots`, without disturbing Holdings' own order.
-      const lotsIdx = cols.findIndex(c => c.colId === 'lots');
-      const pnlColIds = ['day_pnl', 'model_day_pnl', 'pnl'];
-      if (lotsIdx !== -1) {
-        const moved = pnlColIds
-          .map((id) => cols.findIndex(c => c.colId === id || c.field === id))
-          .filter((idx) => idx !== -1)
-          .sort((a, b) => a - b)
-          .map((idx) => cols[idx]);
-        const remaining = cols.filter((c) => !moved.includes(c));
-        const newLotsIdx = remaining.findIndex(c => c.colId === 'lots');
-        remaining.splice(newLotsIdx + 1, 0, ...moved);
-        return remaining;
-      }
-      return cols;
-    })();
     if (gridPositionsEl) {
       gridPositions = makeBucketGrid(gridPositionsEl, positionsColDefs,
         'No positions in the active book.', [], {
@@ -3538,63 +3342,21 @@
     // Positions Summary grid — Account | Day P&L | Day % | P&L
     if (showSummary && positionsSummaryEl) {
       const posSummaryCols = mkPosSummaryCols({ numericHdr, pnlCellClass, dirCellClass, aggFmtGrid, pctFmtGrid });
-      positionsSummaryGrid = createGrid(positionsSummaryEl, {
-        theme: 'legacy',
-        columnDefs: posSummaryCols,
-        rowData: [],
-        getRowId: summaryRowId,
-        defaultColDef: PULSE_DEFAULT_COL_DEF,
-        sortingOrder: PULSE_SORTING_ORDER,
-        domLayout: 'autoHeight',
-        rowHeight: mkBaseGridOpts().rowHeight,
-        // headerHeight mirrors rowHeight (2026-10-18 header=row parity fix) —
-        // same mkBaseGridOpts() SSOT, pulled individually like rowHeight
-        // above rather than spreading the whole object, for the same reason.
-        headerHeight: mkBaseGridOpts().headerHeight,
-      });
-      syncGridRowHeightVar(positionsSummaryEl);
+      positionsSummaryGrid = createSummaryGrid(positionsSummaryEl, posSummaryCols);
       positionsSummaryReady = true;
     }
 
     // Holdings Summary grid — Account | Day P&L | Day % | P&L | P&L % | Cur Val | Inv Val
     if (showSummary && holdingsSummaryEl) {
       const holdSummaryCols = mkHoldSummaryCols({ RA, numericHdr, pnlCellClass, dirCellClass, aggFmtGrid, pctFmtGrid });
-      holdingsSummaryGrid = createGrid(holdingsSummaryEl, {
-        theme: 'legacy',
-        columnDefs: holdSummaryCols,
-        rowData: [],
-        getRowId: summaryRowId,
-        defaultColDef: PULSE_DEFAULT_COL_DEF,
-        sortingOrder: PULSE_SORTING_ORDER,
-        domLayout: 'autoHeight',
-        rowHeight: mkBaseGridOpts().rowHeight,
-        // headerHeight mirrors rowHeight (2026-10-18 header=row parity fix) —
-        // same mkBaseGridOpts() SSOT, pulled individually like rowHeight
-        // above rather than spreading the whole object, for the same reason.
-        headerHeight: mkBaseGridOpts().headerHeight,
-      });
-      syncGridRowHeightVar(holdingsSummaryEl);
+      holdingsSummaryGrid = createSummaryGrid(holdingsSummaryEl, holdSummaryCols);
       holdingsSummaryReady = true;
     }
 
     // Funds grid — per-account margins.
     if (showFunds && fundsEl) {
       const fundsCols = mkFundsCols({ RA, numericHdr, dirCellClass, aggFmtGrid });
-      fundsGrid = createGrid(fundsEl, {
-        theme: 'legacy',
-        columnDefs: fundsCols,
-        rowData: [],
-        getRowId: summaryRowId,
-        defaultColDef: PULSE_DEFAULT_COL_DEF,
-        sortingOrder: PULSE_SORTING_ORDER,
-        domLayout: 'autoHeight',
-        rowHeight: mkBaseGridOpts().rowHeight,
-        // headerHeight mirrors rowHeight (2026-10-18 header=row parity fix) —
-        // same mkBaseGridOpts() SSOT, pulled individually like rowHeight
-        // above rather than spreading the whole object, for the same reason.
-        headerHeight: mkBaseGridOpts().headerHeight,
-      });
-      syncGridRowHeightVar(fundsEl);
+      fundsGrid = createSummaryGrid(fundsEl, fundsCols);
       fundsReady = true;
     }
   }
@@ -3675,205 +3437,18 @@
     try { gridPositions?.redrawRows(); } catch (_) {}
   }
 
-  // Derive BUY/SELL side from the position's signed qty.
-  function _computeTicketSide(/** @type {any} */ r) {
-    if (r.src?.p && r.qty_pos > 0) return 'SELL';
-    return 'BUY';
-  }
-
-  /** Resolve a row's `tradingsymbol` through the virtual-root map
-   *  before it's used for `getInstrument`/`openTicket`. Most virtual-
-   *  root MCX rows already carry the real resolved contract in
-   *  `r.tradingsymbol` (resolved upstream), so this is a no-op for
-   *  them. It matters for a row whose OWN `tradingsymbol` is still the
-   *  bare virtual-root string (e.g. a watchlist item added via the
-   *  symbol picker's virtual-root suggestion, or a stub anchor row) —
-   *  unresolved, `getInstrument` misses (lot/qty come back 0) and
-   *  Submit would send the literal root string ("GOLD") to the broker.
-   *
-   *  Awaits `_instrumentsReady` FIRST — `resolveVirtual()` reads the
-   *  rootOf.js front/back-month map, which is only seeded once the
-   *  instruments cache is warm. Resolving before that await would read
-   *  a cold map on a click that lands right after page load and wrongly
-   *  report `ok: false` for a root that's actually resolvable once the
-   *  cache catches up a moment later.
-   *
-   *  `ok: false` only on a genuine cold-cache/unresolvable miss — same
-   *  "bare alpha root on an MCX/CDS row, unresolved by `resolveVirtual`"
-   *  shape `isVirtualRootShape()` (rootOf.js) tests, also used by the
-   *  derivatives Legs-anchor-row click guard
-   *  (`+page.svelte:_anchorIsTradable`) — callers must skip opening the
-   *  ticket rather than open it with a broken symbol. */
-  async function _resolveRowTicketSymbol(/** @type {any} */ r) {
-    await _instrumentsReady;
-    const rawSym = String(r?.tradingsymbol || '').toUpperCase();
-    const exch = String(r?.exchange || '').toUpperCase();
-    const resolved = String(resolveVirtual(rawSym, exch) || '').toUpperCase();
-    const isUnresolvedVirtualRoot = isVirtualRootShape(rawSym, exch) && resolved === rawSym;
-    return { symbol: resolved, ok: !isUnresolvedVirtualRoot };
-  }
-
-  // Lazy-resolve realAccounts if onMount hasn't finished yet.
-  async function _ensureRealAccountsLoaded() {
-    if (realAccounts.length) return;
-    try {
-      const r2 = await fetchAccounts();
-      realAccounts = (r2?.accounts || [])
-        .map(/** @param {any} a */ (a) => String(a?.account_id || ''))
-        .filter(Boolean);
-    } catch (_) { /* leave empty — ticket's self-fetch backstop will fill */ }
-  }
-
-  // Build and open the order ticket from a unified row object.
-  // Use the row's own account field directly — each position/holding
-  // row carries one unmasked account id for admin sessions.
-  async function _openTicketFromRow(/** @type {any} */ r) {
-    // Resolve a bare virtual-root tradingsymbol (see
-    // `_resolveRowTicketSymbol`'s own doc, including its own
-    // `_instrumentsReady` await) BEFORE it's used for lot-size lookup or
-    // the ticket itself — a genuinely unresolvable root (cold cache)
-    // skips opening the ticket rather than submitting a broken symbol.
-    // D2 fix (2026-09): the instruments-cache wait matters here too — a
-    // click that lands before the cache has loaded (first click after
-    // page load / a fresh trading day) used to fall back to a bogus
-    // lot=1, and OrderTicket then sent the raw contract count as if it
-    // were lots, a ~75x oversize CLOSE order. `_resolveRowTicketSymbol`
-    // already awaited the SAME cache, so by here it's warm.
-    const { symbol: _tsym, ok: _tsymOk } = await _resolveRowTicketSymbol(r);
-    if (!_tsymOk) return;
-    const inst = getInstrument?.(_tsym);
-    const lot = Number(inst?.ls) || 0;
-    const side = _computeTicketSide(r);
-    const preAccount = isRealAcct(r.account) ? String(r.account) : '';
-    await _ensureRealAccountsLoaded();
-    // Pass currentQty (signed position qty) so SymbolPanel's footer
-    // Submit button reflects the real pending action ("Submit · CLOSE ·
-    // SELL 75") for position rows. Watchlist/mover/anchor rows (no
-    // position) get currentQty=0.
-    const rowPosQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
-    // A Pulse row is per (account, symbol) but MERGES product legs (NRML+MIS),
-    // so `qty_pos` can be a multi-product sum. Seed the close from exactly one
-    // account+product leg of the live book, never the merged total.
-    const _seed = rowPosQty !== 0 && preAccount
-      ? resolveCloseSeed({ symbol: _tsym, account: preAccount, product: r.product,
-          signedQty: rowPosQty, positionRows: portfolioStore.positions.rows })
-      : null;
-    const posQty = _seed ? _seed.currentQty : rowPosQty;
-    openTicket({
-      symbol:     _tsym,
-      exchange:   r.exchange,
-      side:       posQty > 0 ? 'SELL' : (posQty < 0 ? 'BUY' : side),
-      qty:        Math.abs(posQty) || lot,
-      lotSize:    lot,
-      accounts:   realAccounts,
-      account:    preAccount,
-      currentQty: posQty,
-      action:     posQty !== 0 ? 'close' : 'open',
-      // 2026-11 real-money audit fix — pass the row's own REAL product
-      // (MIS/NRML/CNC) so a "Close" click prepares a close in the SAME
-      // product the position is actually held in. `r.product` is only
-      // set when every leg merged into this row agreed on one product
-      // (see mergePositionRows); `undefined` here lets OrderTicket fall
-      // back to its own default (NRML for F&O / CNC for equity) exactly
-      // as before this fix, rather than guessing a possibly-wrong one.
-      product:    posQty !== 0 ? (r.product || _seed?.product || undefined) : undefined,
-    });
-  }
-
-  // "Place order" context-menu item (2026-10-22 unification) — a
-  // GENERIC, always-BUY-default ticket, distinct from `_openTicketFromRow`
-  // above (which is reverse-side/close-biased whenever a position
-  // exists — the same ticket a plain row click has always opened). The
-  // menu needs both: "Place order" for adding a fresh leg regardless of
-  // any existing position's direction, and "Close (sell/buy)" (wired to
-  // `_openTicketFromRow`) for flattening it. For watchlist/mover rows
-  // with no position, the two are functionally identical (both open a
-  // fresh BUY/open ticket) — Close simply never renders there since
-  // currentQty is 0.
-  async function _openTicketGeneric(/** @type {any} */ r) {
-    // Same bare virtual-root resolve/guard as `_openTicketFromRow` — see
-    // `_resolveRowTicketSymbol`'s own doc (it awaits the instruments
-    // cache itself).
-    const { symbol: _tsym, ok: _tsymOk } = await _resolveRowTicketSymbol(r);
-    if (!_tsymOk) return;
-    const inst = getInstrument?.(_tsym);
-    const lot = Number(inst?.ls) || 0;
-    const preAccount = isRealAcct(r.account) ? String(r.account) : '';
-    await _ensureRealAccountsLoaded();
-    const posQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
-    openTicket({
-      symbol:     _tsym,
-      exchange:   r.exchange,
-      side:       'BUY',
-      qty:        lot || 1,
-      lotSize:    lot,
-      accounts:   realAccounts,
-      account:    preAccount,
-      currentQty: posQty,
-      action:     'open',
-    });
-  }
-
-  // "Promote a draft to a real order" (2026-10; qty/account carried
-  // over 2026-11-04) — clicking a draft row (anywhere except the
-  // .draft-select-cb checkbox, intercepted earlier in
-  // _tryHandleRowButton) opens the SAME pre-filled ticket the
-  // derivatives page's own executeDraft() opens: qty from the draft's
-  // own recorded size (operator can still adjust it in the ticket),
-  // side from the sign of the draft's qty, price from the draft's
-  // avg_cost, action:'open' (a draft is always a hypothetical NEW
-  // position, never a close).
-  // `_draftId` threads through so the SymbolPanel onSubmit handler below
-  // can clean up the originating payoffDrafts entry on a real PAPER/LIVE
-  // fill — nothing here auto-submits; the operator still reviews/edits
-  // in the ticket and presses Submit themselves.
-  async function _openTicketFromDraftRow(/** @type {any} */ r) {
-    await _instrumentsReady;
-    const sym  = String(r.tradingsymbol || '').toUpperCase();
-    const inst = getInstrument?.(sym);
-    const lot  = Number(inst?.ls) || 0;
-    const side = Number(r.qty_pos) < 0 ? 'SELL' : 'BUY';
-    const preAccount = isRealAcct(r.account) ? String(r.account) : '';
-    await _ensureRealAccountsLoaded();
-    const avg = Number(r.avg_combined);
-    // Exchange resolution (2026-10-23 fix, live incident: a hardcoded
-    // 'NFO' default here reached OrderTicket as a misleading hint on an
-    // instruments-cache miss — an MCX GOLD option showed the generic
-    // "Market closed" warning while MCX was genuinely open). OrderTicket
-    // itself now does the SAME root-based rescue as a last resort before
-    // trusting this hint, but resolve it here too so the hint is never
-    // actively wrong when the cache IS warm for the contract's root
-    // future even though the option row itself missed.
-    const _draftRoot = symbolRoot(sym);
-    const _draftRootFut = _draftRoot && findNearestFuture ? findNearestFuture(_draftRoot) : null;
-    openTicket({
-      symbol:    sym,
-      exchange:  r.exchange || inst?.e || _draftRootFut?.e || '',
-      side,
-      action:    'open',
-      // 2026-11-04 fix (operator: "basically the draft position
-      // details to be used to place the order in the same direction")
-      // — carries over the draft's own unsigned contract qty (same
-      // units OrderTicket's `qty` prop expects — raw contracts, not
-      // lots; `r.qty_pos` is payoffDrafts' signed contracts via
-      // draftEntryToPositionRow). Falls back to one lot only when the
-      // draft's own qty is missing/zero. Mirrors the equivalent fix in
-      // derivatives/+page.svelte's executeDraft().
-      qty:       Math.abs(Number(r.qty_pos) || 0) || lot || 1,
-      lotSize:   lot,
-      price:     Number.isFinite(avg) && avg > 0 ? avg : undefined,
-      accounts:  realAccounts,
-      account:   preAccount,
-      _draftId:  r.draftId,
-      // Draft → real promotion (2026-10, addendum 4): only Ticket/Chart
-      // may be active — Chain and CLI don't apply to a single-leg
-      // what-if promotion. SymbolPanel falls back to allowedTabs[0]
-      // ('ticket') for any unresolved default, which is exactly what
-      // this flow wants. Mirrors the derivatives page's own
-      // executeDraft() — both entry points must behave identically.
-      allowedTabs: ['ticket', 'chart'],
-    });
-  }
+  // Row -> order-ticket openers live in pulseTicketActions.js (late-bound deps via getters).
+  const {
+    _openTicketFromRow, _openTicketGeneric, _openTicketFromDraftRow,
+  } = createPulseTicketActions({
+    getInstrument:        () => getInstrument,
+    getFindNearestFuture: () => findNearestFuture,
+    getInstrumentsReady:  () => _instrumentsReady,
+    getRealAccounts:      () => realAccounts,
+    setRealAccounts:      (a) => { realAccounts = a; },
+    fetchAccounts,
+    openTicket:           (p) => openTicket(p),
+  });
 
   async function handleRowClick(ev) {
     if (!ev.data) return;
@@ -4692,272 +4267,6 @@
 />
 
 <style>
-  /* Symbol cell — main + alias. A5 (2026-09 audit): colour + weight now
-     match derivatives Legs tab's CandidateLegRow.svelte `.sym-main`
-     (same role — base symbol text before the CE/PE split below) — was
-     a hardcoded #e2e8f0 at weight 600, CandidateLegRow uses
-     var(--algo-slate) at weight 500. Two surfaces, same role, now one
-     shared treatment. */
-  :global(.sym-main)  { color: var(--algo-slate); font-weight: 500; }
-  /* CE = green (right to BUY = bullish), PE = red (right to SELL =
-     bearish). Sensibull / Streak convention. Operator scanning
-     positions tells calls from puts at a glance. */
-  :global(.sym-main.sym-ce) { color: var(--c-long); }
-  :global(.sym-main.sym-pe) { color: var(--c-short); }
-  :global(.sym-alias) { color: var(--c-muted); font-size: var(--fs-xs); }
-  /* Provisional position — fill received, broker book not yet updated.
-     Tilde prefix rendered as an amber chip; row is also dimmed via
-     ag-Grid row class `row-provisional` below. */
-  :global(.sym-provisional) {
-    color: var(--c-action);
-    font-weight: 700;
-    font-size: var(--fs-xs);
-    margin-right: 2px;
-    opacity: 0.85;
-  }
-  :global(.ag-theme-algo .row-provisional) {
-    opacity: 0.65;
-    font-style: italic;
-  }
-
-  /* Draft position (payoff draft store, 2026-10) — distinct from a real
-     broker position: magenta tint + left inset bar matches the derivatives
-     Legs grid's `.cand-draft` treatment (CandidateLegRow.svelte) exactly,
-     so the same "this isn't a real position" cue applies on both surfaces.
-     Never a real pos-long/pos-short row (mergeDraftRows never sets
-     row.src.p), so no competing green/red tint to override here. */
-  :global(.ag-theme-algo .ag-row.row-draft) {
-    background-color: rgba(240,171,252,0.04);
-  }
-  :global(.ag-theme-algo .ag-row.row-draft .ag-col-fill) {
-    background-color: rgba(240,171,252,0.08) !important;
-  }
-  :global(.ag-theme-algo .ag-row.row-draft .ag-col-sym) {
-    box-shadow: inset 2px 0 0 rgba(240,171,252,0.85);
-  }
-  /* Selected-for-clear state (2026-10 round 2) — long-press/right-click
-     toggles this on top of the base .row-draft tint above; brighter
-     magenta background + a stronger symbol-cell inset bar so a selected
-     draft row reads as "armed for removal" distinctly from a merely
-     unselected draft row. Replaces the removed `.draft-select-cb`
-     checkbox's visual role. */
-  :global(.ag-theme-algo .ag-row.row-draft.draft-row-selected) {
-    background-color: rgba(240,171,252,0.14);
-  }
-  :global(.ag-theme-algo .ag-row.row-draft.draft-row-selected .ag-col-fill) {
-    background-color: rgba(240,171,252,0.18) !important;
-  }
-  :global(.ag-theme-algo .ag-row.row-draft.draft-row-selected .ag-col-sym) {
-    box-shadow: inset 3px 0 0 #f0abfc;
-  }
-  /* Source badges (P / H / W / U) — sit right of the symbol. */
-  :global(.sym-badges) {
-    display: inline-flex;
-    gap: 2px;
-    margin-left: 2px;
-    vertical-align: middle;
-  }
-  :global(.sym-badge) {
-    display: inline-block;
-    padding: 0 3px;
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    line-height: 12px;
-    border-radius: 2px;
-    font-variant-numeric: tabular-nums;
-  }
-  :global(.badge-p) { color: var(--algo-sky); background: var(--algo-sky-bg);   }
-  :global(.badge-h) { color: var(--c-long); background: var(--algo-green-bg); }
-  :global(.badge-w) { color: var(--c-action); background: var(--algo-amber-bg); }
-  :global(.badge-u) { color: var(--algo-violet); background: var(--algo-violet-bg); }
-  :global(.badge-m-pos) { color: var(--c-long); background: var(--algo-green-bg); }
-  :global(.badge-m-neg) { color: var(--c-short); background: var(--algo-red-bg);   }
-  :global(.badge-o) {
-    background: rgba(251,113,133,0.18);
-    color: var(--algo-rose);
-    border: 1px solid rgba(251,113,133,0.4);
-  }
-  /* Covered-call lot-count badge — green pill with the number of whole
-     lots the operator holds. Same pill family as the H/P/W/U badges so
-     the row's badge strip reads as one consistent set. Bolder
-     background than the others to draw the operator's eye to the
-     actionable column (the rest are informational tags). */
-  :global(.badge-fno-lot) {
-    color: #052e16;
-    background: var(--c-long);
-    font-weight: 800;
-    /* Standalone — sits between sym-main and the sym-badges group, so
-       it needs its own breathing room (the group's `margin-left: 2px`
-       doesn't apply since the chip lives outside the group). */
-    margin-left: 4px;
-    vertical-align: middle;
-  }
-  /* Amber variant — the underlying already has an open derivative
-     position so the operator should think twice before writing more.
-     Uses the same amber as `.badge-w` watchlist chip so the colour
-     family stays consistent. Dark text for contrast against the
-     bright fill. */
-  :global(.badge-fno-lot-pos) {
-    color: #422006;
-    background: var(--c-action);
-  }
-
-  /* Inline remove-from-watchlist button. */
-  :global(.sym-remove) {
-    display: inline-block;
-    margin-left: 6px;
-    padding: 0 4px;
-    color: var(--algo-red-45);
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    line-height: 12px;
-    cursor: pointer;
-    user-select: none;
-    border-radius: 2px;
-    transition: color 0.12s ease, background 0.12s ease;
-  }
-  :global(.sym-remove:hover) {
-    color: var(--c-short);
-    background: var(--algo-red-12);
-  }
-  /* Compositor-thread :active so mobile / touch clicks feel
-     responsive even when the main thread is busy. ag-Grid cell
-     renderers don't inherit from the global button rules in app.css,
-     so the press-feedback is scoped here. touch-action keeps the
-     ~300ms double-tap-zoom delay off. */
-  :global(.sym-remove:active) {
-    transform: scale(0.92);
-    background: var(--algo-red-18);
-  }
-  :global(.sym-remove) { touch-action: manipulation; }
-
-  /* ⋯ symbol-actions button — sibling of .sym-remove. Routes click
-     through openContextMenu() so the existing right-click menu also
-     opens on left-click of this affordance. */
-  :global(.sym-actions) {
-    display: inline-block;
-    margin-left: 4px;
-    padding: 0 4px;
-    color: var(--algo-muted-border);
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    line-height: 12px;
-    cursor: pointer;
-    user-select: none;
-    border-radius: 2px;
-    transition: color 0.12s ease, background 0.12s ease;
-  }
-  :global(.sym-actions:hover) {
-    color: var(--c-action);
-    background: var(--algo-amber-10);
-  }
-  :global(.sym-actions:active) {
-    transform: scale(0.92);
-    background: var(--algo-amber-bg-hover);
-  }
-  :global(.sym-actions) { touch-action: manipulation; }
-
-  /* ▲ / ▼ group-move buttons. Hidden by default, revealed on row
-     hover so the icons don't compete with the symbol/badge content
-     in the resting state. */
-  :global(.sym-move) {
-    display: inline-block;
-    margin-left: 2px;
-    padding: 0 3px;
-    color: rgba(126,151,184,0.45);
-    font-size: var(--fs-xs);
-    line-height: 12px;
-    cursor: pointer;
-    user-select: none;
-    border-radius: 2px;
-    opacity: 0;
-    transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
-  }
-  :global(.ag-row:hover .sym-move) { opacity: 1; }
-  :global(.sym-move:hover) {
-    color: var(--c-action);
-    background: var(--algo-amber-12);
-  }
-
-  /* Mobile / touch screens — hover doesn't trigger reliably, so the
-     ▲/▼ buttons stay visible at low opacity by default. The ⋯ menu
-     trigger is already always-visible. */
-  @media (hover: none), (max-width: 768px) {
-    :global(.sym-move) { opacity: 0.55; }
-    :global(.sym-move:active) {
-      color: var(--c-action);
-      background: var(--algo-amber-bg-hover);
-    }
-  }
-
-  /* Day Δ / P&L cells — prefixed with ag-theme-algo to beat ag-Grid's own .ag-cell specificity. */
-  :global(.ag-theme-algo .cell-pos)  { color: var(--c-long) !important; }
-  :global(.ag-theme-algo .cell-neg)  { color: var(--c-short) !important; }
-  :global(.ag-theme-algo .cell-flat) { color: var(--algo-dim) !important; }
-  /* A3 (2026-09 audit) — was a hardcoded rgba(200,216,240,0.55) (the OLD
-     pre-whitening --algo-slate value); now derives from the SAME hue as
-     the primary numeric text beside it via the named token. */
-  :global(.ag-theme-algo .cell-muted){ color: var(--algo-slate-muted) !important; }
-  /* Alternating row background for all Pulse grids — mirrors legs grid rhythm */
-  :global(.ag-theme-algo .ag-body-viewport .ag-row-odd:not(.mp-total-row)) {
-    background-color: var(--row-tint-odd-bg);
-  }
-
-  /* Pinned sub-group dividers — first row of each pinned category
-     (idx / fx / commodity) carries `.pin-divider` so the three
-     mini-sections at the top of the grid feel distinct. Thin amber
-     top-border, no other visual change to row contents. The FIRST
-     idx row (very first row in the grid) skips the divider since
-     there's nothing above it to separate from. */
-  :global(.ag-theme-algo .ag-row.pin-divider) {
-    border-top: 1px solid var(--algo-amber-border-soft);
-  }
-  :global(.ag-theme-algo .ag-row.pin-divider.pin-cat-idx:first-of-type) {
-    border-top: none;
-  }
-
-  /* Horizontal section dividers across EVERY bucket grid — unified
-     thin amber 30 % alpha so the five grids (Pinned/Watchlist,
-     Winners, Losers, Positions, Holdings) carry the same horizontal
-     border thickness + colour as the pin-divider on the pinned grid.
-     Operator gets one visual idiom for "section break" instead of
-     a different colour per grid type. Background tints on the row
-     still differentiate (positions sky / holdings green / movers
-     violet etc), so the section identity is encoded in the FILL,
-     not the divider. */
-  :global(.ag-theme-algo .ag-row.major-divider),
-  :global(.ag-theme-algo .ag-row.mover-direction-divider),
-  :global(.ag-theme-algo .ag-row.mover-group-divider) {
-    border-top: 1px solid var(--algo-amber-border-soft);
-    box-shadow: none;
-  }
-  /* Per-row left-edge accent on the movers sub-groups — kept faint
-     so it reads as a section-membership cue without competing with
-     the direction tint on pos-long / pos-short rows. Colour scales
-     stay (violet/sky/teal) since this is a per-ROW indicator, not
-     a per-section divider.
-     Fixed (2026-10, operator: "symbol right side vertical cell border
-     has gray shade after it") — `:first-child` targets the first cell
-     in DOM order, but Symbol is a PINNED column (rendered in ag-Grid's
-     own separate pinned-left DOM section), so `:first-child` actually
-     resolved to the first SCROLLABLE cell — the 5D/sparkline column —
-     landing the violet/sky/teal accent there instead of on Symbol,
-     immediately right of Symbol's own border. At 0.35 alpha against
-     the dark navy background it read as an unexplained gray smudge
-     rather than the intended colored section indicator. `.ag-column-
-     first` is ag-Grid's own class for the true first VISUAL column
-     (pinned or not), so it correctly resolves to Symbol regardless of
-     which DOM section it lives in. */
-  :global(.ag-theme-algo .ag-row.mover-underlying .ag-cell.ag-column-first) {
-    box-shadow: inset 2px 0 0 rgba(192, 132, 252, 0.35);
-  }
-  :global(.ag-theme-algo .ag-row.mover-midcap .ag-cell.ag-column-first) {
-    box-shadow: inset 2px 0 0 rgba(56, 189, 248, 0.35);
-  }
-  :global(.ag-theme-algo .ag-row.mover-smallcap .ag-cell.ag-column-first) {
-    box-shadow: inset 2px 0 0 rgba(94, 234, 212, 0.35);
-  }
-
   /* Grid containers — each ag-Grid sits inside its own .bucket-grid
      wrapper. domLayout:'normal' (set on createGrid) pairs with a
      fixed height so the header stays pinned at the top of each
@@ -4986,58 +4295,6 @@
        the grid sit flush against it, matching NavBreakdown/.nav-bd-wrap's
        identical fix. */
     margin-top: 0;
-  }
-  /* Operator 2026-07-01: "remove the border around ag grids in pulse. it
-     is only outer border." The ag-Grid default draws a 1px --ag-border-color
-     ring around .ag-root-wrapper. Card chrome already provides visual
-     containment, so the outer ring reads as duplicate chrome. Kill it on
-     Pulse's three grid classes (bucket / summary / funds) only — other
-     surfaces (derivatives, dashboard) keep the ring. Inner row / cell
-     borders are unaffected (they come from --ag-row-border-* variables). */
-  :global(.bucket-grid .ag-root-wrapper),
-  :global(.summary-grid .ag-root-wrapper),
-  :global(.funds-grid .ag-root-wrapper) {
-    border: none !important;
-    border-radius: 0 !important;
-  }
-  :global(.bucket-grid .ag-header),
-  :global(.bucket-grid .ag-header-viewport),
-  :global(.summary-grid .ag-header),
-  :global(.summary-grid .ag-header-viewport),
-  :global(.funds-grid .ag-header),
-  :global(.funds-grid .ag-header-viewport) {
-    border-radius: 0 !important;
-  }
-  /* Opaque header background (2026-10, operator: "grid header bottom
-     border in pulse panels look thicker than derivatives legs grid
-     header bottom border" -> "apply it to pulse"). The border itself
-     is identical everywhere (1px solid var(--algo-amber-border-soft))
-     — confirmed via live computed styles — but the canonical
-     `.ag-theme-algo .ag-header` rule (app.css) paints only a single
-     semi-transparent layer (`--grid-header-bg`, 65% alpha), so
-     whatever sits behind the header partially shows through,
-     softening/blurring the border's edge against an inconsistent
-     backdrop. Derivatives' `.cand-headrow` fixed the identical symptom
-     in an earlier, unrelated pass (2026-09-30, sticky-header content
-     bleed-through) by layering the same tint over an opaque base
-     color. Same fix here, scoped to Pulse only (not the shared
-     .ag-theme-algo rule, which NavBreakdown/Dashboard/BrokerHealthBadge
-     also use) — base color is `#273552`, the TOP stop of
-     `.mp-bucket-wrap`'s own `--card-bg-elevated` gradient (where the
-     header actually sits), not Derivatives' `#1d2a44` (that card uses
-     the different `--card-bg-gradient` token, whose top stop happens
-     to be `#1d2a44` instead). */
-  :global(.mp-bucket-wrap .bucket-grid .ag-header),
-  :global(.mp-bucket-wrap .summary-grid .ag-header),
-  :global(.mp-bucket-wrap .funds-grid .ag-header) {
-    /* 3-class selector (vs the global rule's 2-class
-       `.ag-theme-algo .ag-header`) so this reliably wins regardless of
-       stylesheet load order — both rules carry !important, and among
-       !important rules specificity still decides, not just source
-       order. */
-    background:
-      linear-gradient(var(--grid-header-bg), var(--grid-header-bg)),
-      #273552 !important;
   }
   /* Empty-state shrink — when the Winners / Losers bucket has zero
      rows, drop the grid to just enough to fit the column header
@@ -5235,171 +4492,6 @@
   .mp-head-tabs {
     display: inline-flex;
     flex-shrink: 0;
-  }
-
-  /* Symbol cell on the RIGHT grid — account-tinted left + right
-     borders with a faint tint background. The colour is injected
-     via the `--mp-sym-acct-color` custom property by the column's
-     cellStyle (which reads the row's leadAccount and resolves via
-     the shared hash palette in $lib/account.js). Without an account
-     (rare; broken row data), the borders disappear so totals + edge
-     cases stay clean. */
-  :global(.ag-theme-algo .mp-sym-acct) {
-    /* Per the symbol-cell simplification: drop the per-account inset
-       bars and rely on the trailing Account column for account
-       identity. The bg tint stays as a subtle marker. */
-    background-color: color-mix(in srgb, var(--mp-sym-acct-color, transparent) 14%, transparent);
-  }
-  /* Symbol cell on the Winners / Losers grids — vertical tint on
-     BOTH left + right edges (matching the bucket-label colour) so
-     the cell reads as a clean coloured frame instead of a one-sided
-     accent with ag-Grid's default gray divider showing through on
-     the opposite edge. Same inset-box-shadow idiom as `.mp-sym-acct`
-     so the line lands at the exact same pixel position regardless
-     of which grid the cell is in. */
-  /* Divider-strip on every Pulse bucket grid. Per operator feedback the
-     five grids (Pinned/Watchlist, Winners, Losers, Positions, Holdings)
-     need to look IDENTICAL except for the symbol-cell tint (encoding
-     direction / account) and the row background tint — so every cell
-     here still shares one rule, none singled out.
-     2026-09 UI polish reversed the EARLIER version of this rule (which
-     zeroed border-right/-left to 0 on every cell): dense ₹/P&L columns
-     read as one continuous field with no divider at all. Left edge
-     stays 0 (avoids a doubled line at each cell boundary — only the
-     right edge carries a divider, same convention as the rest of the
-     app). Right edge now falls through to app.css's own
-     `.ag-theme-algo .ag-cell` whisper-hairline rule instead of
-     duplicating its literal here — single SSOT. */
-  :global(.mp-bucket-wrap .ag-theme-algo .ag-cell) {
-    border-left: 0 !important;
-  }
-  /* Symbol cell keeps its own coloured direction-bar/tint edge (painted
-     via ::after / box-shadow, not border) instead of the plain
-     whisper hairline — the two would otherwise visually compound into
-     a doubled/thicker-looking edge on the one cell that already has a
-     colour identity signal. Set with explicit specificity (not source
-     order) so it holds regardless of app.css's own ag-col-sym rule. */
-  :global(.mp-bucket-wrap .ag-theme-algo .ag-cell.ag-col-sym),
-  :global(.mp-bucket-wrap .ag-theme-algo .ag-cell.ag-col-sym-left) {
-    border-right: 0 !important;
-  }
-  /* Sparkline cell exception — restore left+right borders as symmetric
-     visual separators between sym→sparkline and sparkline→LTP. */
-  :global(.mp-bucket-wrap .ag-theme-algo .ag-cell.spark-cell) {
-    border-right: 1px solid var(--algo-amber-border-soft) !important;
-    border-left:  1px solid var(--algo-amber-border-soft) !important;
-  }
-  /* Match borders on the sparkline header cell. */
-  :global(.mp-bucket-wrap .ag-theme-algo .ag-header-cell.ag-header-cell-spark) {
-    border-right: 1px solid var(--algo-amber-border-soft) !important;
-    border-left:  1px solid var(--algo-amber-border-soft) !important;
-  }
-  /* Vertically center cell content in all pulse bucket cells.
-     Target .ag-cell-value (inner wrapper), NOT .ag-cell — see ag-Grid issue #3828. */
-  :global(.mp-bucket-wrap .ag-theme-algo .ag-cell-value) {
-    display: flex !important;
-    align-items: center !important;
-    height: 100%;
-  }
-  /* Header underline retired — `.ag-theme-algo .ag-header` (app.css)
-     already applies `border-bottom: 1px solid var(--algo-amber-border-soft)`
-     from the History-parity treatment. Adding a second border on
-     .ag-header-row stacked at the same pixel, darkening the line via
-     alpha compositing so Pulse's underline read heavier than every
-     other grid on the platform. Operator: "in pulse the grid header
-     underline is not consistent with other grids." */
-  /* Winners / Losers ROW background tint — completes the "every
-     section has a row-tint" rhythm. Same 0.06 alpha as Holdings
-     row-hold-up / row-hold-down so the bucket reads as part of the
-     family. Tinted on every row (not just first/last), matching
-     pos-long / pos-short / row-watch. */
-  :global(.mp-bucket-winners .ag-theme-algo .ag-row) {
-    background-color: var(--algo-green-bg-soft) !important;
-  }
-  :global(.mp-bucket-losers .ag-theme-algo .ag-row) {
-    background-color: var(--algo-red-bg-soft) !important;
-  }
-  /* Per the symbol-cell simplification pass: Winners / Losers no
-     longer paint inset bars on the symbol cell. The per-bucket row
-     background tint (added above) and the bucket-label header carry
-     the direction identity. */
-  /* Account column on the RIGHT grid — small-caps, account-colour
-     foreground, monospace to lock the +N badge alignment. */
-  :global(.ag-theme-algo .mp-acct-cell) {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    /* 700 -> 600 (2026-09 consistency pass): matches the shared
-       `.ag-theme-algo .ag-col-acct` font-weight used by NavBreakdown and
-       BrokerHealthBadge's non-alert accounts — this column never carried
-       identity colour (trailing-column exclusion above), so there was no
-       reason for its weight to drift from the rest of the account-cell
-       family. */
-    font-weight: 600;
-    letter-spacing: 0.04em;
-  }
-
-  /* TOTAL row styling — bold + slight tint so the operator's eye
-     locks onto the consolidated number at the END of each bucket.
-     postSortRows pins them last in their bucket regardless of
-     column sort, so the value reads as "sum of the block above"
-     rather than a header strip. */
-  /* TOTAL row scheme — bold + amber bg + thin amber top + bottom
-     borders to close the bucket. Top border thinned from 2 px → 1 px
-     per operator feedback; combined with the 0.22 amber bg + bold,
-     the row reads as a footer without visually shouting. Aggregate
-     is direction-agnostic so no green/red variants here (the
-     per-cell P&L text inside still uses cell-pos / cell-neg for
-     value-level direction). */
-  :global(.ag-theme-algo .mp-total-row) {
-    font-weight: 700;
-    /* Canonical TOTAL typography — uppercase amber monospace so the row
-       reads as an aggregate footer, not a data row. Matches the TOTAL
-       treatment on PerformancePage and the audit canonical spec. */
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--c-action);
-    /* Stronger amber stratum so TOTAL stands out over data-row
-       directional tints + (incoming) LTP heat cells. Operator:
-       "total row should have a different background color scheme."
-       Layered over opaque #1d2a44 base — prevents scrolled rows
-       from bleeding through the pinned-bottom TOTAL row. */
-    background:
-      linear-gradient(var(--algo-amber-bg-strong), var(--algo-amber-bg-strong)),
-      #1d2a44 !important;
-    border-top: 2px solid var(--algo-amber-70) !important;
-    border-bottom: 1px solid var(--algo-amber-border) !important;
-  }
-  /* Keep the 2026-09 whisper cell-divider off the TOTAL stratum — same
-     rule as app.css's `.ag-row.totals-row .ag-cell` (derivatives/
-     PerformancePage totals). The amber background + top/bottom border
-     already mark this row as a distinct aggregate stratum; a vertical
-     hairline on top would compete rather than recede. Verified by
-     total_row_muted_colors_no_border.spec.js. Higher specificity than
-     the general `.mp-bucket-wrap .ag-theme-algo .ag-cell` rule above
-     (which only zeroes border-left), so this wins regardless of
-     source order. */
-  :global(.mp-bucket-wrap .ag-theme-algo .mp-total-row .ag-cell) {
-    border-right: 0 !important;
-  }
-  /* TOTAL row symbol cell — amber tint instead of the per-row
-     direction tint so the row reads as an aggregate, not as a
-     direction-coded data row. */
-  :global(.ag-theme-algo .mp-total-row .ag-col-sym) {
-    background-color: var(--algo-amber-20) !important;
-  }
-  /* TOTAL row LTP cell — suppress the incoming LTP heat colouring
-     so the amber TOTAL stratum stays uniform. */
-  :global(.ag-theme-algo .mp-total-row .ltp-vs-prev-up),
-  :global(.ag-theme-algo .mp-total-row .ltp-vs-prev-down),
-  :global(.ag-theme-algo .mp-total-row .ltp-vs-avg-up),
-  :global(.ag-theme-algo .mp-total-row .ltp-vs-avg-down) {
-    background-color: transparent !important;
-  }
-  /* Hide the day-P&L mini-bar on TOTAL rows — the aggregate doesn't
-     get a per-day sign indicator (the operator reads the TOTAL P&L
-     value directly). */
-  :global(.ag-theme-algo .mp-total-row .ag-col-sym::after) {
-    display: none !important;
   }
   /* Flat-mode wrapper — used by /pulse to drop the .algo-status-card
      navy chrome. The page becomes a flex column whose unified grid
@@ -5600,111 +4692,5 @@
   .mp-add-btn:hover {
     background: var(--algo-amber-10);
     border-color: var(--algo-amber-70);
-  }
-
-  /* Section label inside the unified Add popup — separates the
-     "Add symbol" and "New watchlist" sections so the two actions
-     read as distinct without needing tabs. Canonical .algo-card-title
-     tokens (operator 2026-07-01: "GREEKS is good, make uniform"). */
-  :global(.mp-add-section-label) {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--c-action);
-    margin-bottom: 0.35rem;
-  }
-  /* Divider between the two Add-popup sections — faint horizontal
-     rule that mirrors the algo theme's hairline accents. */
-  :global(.mp-add-divider) {
-    height: 1px;
-    /* A3 (2026-09 audit) — stale rgba(200,216,240,α); alpha preserved.
-       Verified .mp-add-divider is only consumed by MarketPulse.svelte
-       and AddToPulseModal.svelte, neither public-mounted. */
-    background: color-mix(in srgb, var(--algo-slate) 10%, transparent);
-    margin: 0.85rem 0 0.6rem;
-  }
-
-  /* Converged onto the canonical .algo-modal recipe (2026-10
-     card-chrome audit) — was a bespoke darker gradient + 0.35 border. */
-  :global(.search-modal) {
-    width: min(28rem, 92vw);
-    background: var(--card-bg-gradient);
-    border: 1px solid var(--algo-amber-border);
-    border-radius: 6px;
-    box-shadow: 0 16px 40px var(--black-60);
-    /* --modal-frame-ring (app.css, 2026-10-31, operator: "add some kind
-       border decoration, to show the modal") — unified ring, same as
-       every other modal in the app. */
-    outline: var(--modal-frame-ring);
-    outline-offset: -2px;
-    overflow: hidden;
-  }
-  /* search-header adopts canonical-modal-header gradient via class in markup;
-     local override adds justify-content so title + close sit at opposite ends. */
-  :global(.search-header) {
-    justify-content: space-between;
-  }
-  /* Modal title — canonical cyan-text, numeric font, bold uppercase.
-     Matches ChartModal .cm-title and ActivityLogModal header. */
-  :global(.search-title) {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-lg);
-    font-weight: 800;
-    color: var(--algo-cyan-text);
-    letter-spacing: 0.10em;
-    text-transform: uppercase;
-  }
-  :global(.search-close) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.4rem;
-    height: 1.4rem;
-    /* Tokenized (2026-10 card-chrome audit) — was a raw 0.35-alpha
-       literal; --algo-red-border-soft is 0.30, a 0.05 alpha shift
-       imperceptible on a 1px hairline. */
-    border: 1px solid var(--algo-red-border-soft);
-    border-radius: 3px;
-    color: var(--c-short);
-    font-size: var(--fs-xl);
-    line-height: 1;
-    background: var(--close-btn-danger-bg);
-    cursor: pointer;
-    transition: background 0.1s;
-    flex-shrink: 0;
-  }
-  :global(.search-close:hover) { background: var(--close-btn-danger-bg-hover); }
-  :global(.search-body) {
-    padding: 0.7rem 0.8rem 0.85rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  :global(.search-row) {
-    display: flex;
-    align-items: stretch;
-    gap: 0.35rem;
-  }
-  :global(.search-hint) {
-    font-size: var(--fs-sm);
-    color: var(--c-muted);
-    line-height: 1.4;
-  }
-
-  /* ltp-flash-up / ltp-flash-down keyframes defined in app.css */
-
-  /* B2 — visually-hidden a11y helper */
-  :global(.sr-only) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border-width: 0;
   }
 </style>
