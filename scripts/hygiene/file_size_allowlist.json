@@ -72,7 +72,7 @@
     "backend/api/routes/auth.py": 1398,
     "backend/api/routes/brokers.py": 843,
     "backend/api/routes/charts.py": 419,
-    "backend/api/routes/execution.py": 2234,
+    "backend/api/routes/execution.py": 1943,
     "backend/api/routes/funds.py": 525,
     "backend/api/routes/grammar.py": 535,
     "backend/api/routes/health.py": 1262,
