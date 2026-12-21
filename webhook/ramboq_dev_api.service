@@ -12,9 +12,13 @@ ExecStart=/bin/bash -c 'source /opt/ramboq_dev/venv/bin/activate && \
     --host 0.0.0.0 \
     --port 8001 \
     --workers 1 \
+    --timeout-graceful-shutdown 15 \
     --log-level info \
     2>&1 | tee -a /opt/ramboq_dev/.log/api_error_file'
 Restart=always
+# SIGTERM: uvicorn waits for open connections (the /api/quotes/stream SSE
+# never closes) before running lifespan shutdown; cap that wait at 15s.
+TimeoutStopSec=40
 RestartSec=5
 Environment=RAMBOQ_LOG_PREFIX=api_
 # Sprint 1 (D4) — explicit second branch-detection signal, belt-and-braces
