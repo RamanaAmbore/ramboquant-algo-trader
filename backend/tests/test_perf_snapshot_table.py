@@ -54,7 +54,7 @@ APP_SRC      = Path(__file__).parent.parent / "api" / "app.py"
 def _bg()       -> str: return BG_SRC.read_text(encoding="utf-8")
 def _settings() -> str: return SETTINGS_SRC.read_text(encoding="utf-8")
 def _models()   -> str: return "".join(MODELS_SRC.with_name(n).read_text(encoding="utf-8") for n in ("models.py", "models_algo.py", "models_ops.py", "models_sys.py"))
-def _db()       -> str: return DB_SRC.read_text(encoding="utf-8")
+def _db()       -> str: return DB_SRC.read_text(encoding="utf-8") + DB_SRC.with_name("database_migrations.py").read_text(encoding="utf-8") + DB_SRC.with_name("database_migrations_agents.py").read_text(encoding="utf-8")
 def _perf_rt()  -> str: return PERF_RT_SRC.read_text(encoding="utf-8")
 def _app()      -> str: return APP_SRC.read_text(encoding="utf-8")
 

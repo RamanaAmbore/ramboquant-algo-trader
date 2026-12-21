@@ -63,7 +63,7 @@ def test_market_outlook_registered_for_create_tables():
     already registered on `Base.metadata` some other way) so a brand-new
     DB actually gets the table — a model defined but never imported
     anywhere before `create_all()` runs would silently never be created."""
-    src = open("backend/api/database.py").read()
+    src = open("backend/api/database.py").read() + open("backend/api/database_migrations.py").read() + open("backend/api/database_migrations_agents.py").read()
     assert "MarketOutlook" in src
 
 

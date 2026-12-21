@@ -50,7 +50,7 @@ def test_migration_ddl_present_in_database_py():
     import inspect
     import backend.api.database as _db
 
-    src = inspect.getsource(_db)
+    src = inspect.getsource(_db) + ''.join(inspect.getsource(__import__(f'backend.api.database_migrations{x}', fromlist=['_'])) for x in ('', '_agents'))
     assert "_migrate_daily_book_previous_close" in src, (
         "database.py must contain _migrate_daily_book_previous_close function"
     )
@@ -76,7 +76,7 @@ def test_backfill_migration_present_and_wired():
     import inspect
     import backend.api.database as _db
 
-    src = inspect.getsource(_db)
+    src = inspect.getsource(_db) + ''.join(inspect.getsource(__import__(f'backend.api.database_migrations{x}', fromlist=['_'])) for x in ('', '_agents'))
 
     # 1. SSOT — function declared with correct async signature
     assert "async def _migrate_daily_book_backfill_previous_close(conn)" in src, (

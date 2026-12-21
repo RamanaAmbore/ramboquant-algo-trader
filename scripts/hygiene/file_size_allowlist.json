@@ -57,7 +57,7 @@
     "backend/api/background_tasks/session_cycle.py": 1977,
     "backend/api/background_tasks/ticker_watchdog.py": 488,
     "backend/api/background_tasks/warm_tasks.py": 743,
-    "backend/api/database.py": 2600,
+    "backend/api/database.py": 975,
     "backend/api/helpers/exchange_clock.py": 779,
     "backend/api/helpers/snapshot_gate.py": 630,
     "backend/api/persistence/backfill.py": 328,
