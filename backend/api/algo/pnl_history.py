@@ -52,6 +52,47 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING
 
+from backend.api.algo.pnl_history_rows import (  # noqa: F401
+    _derive_expiry_from_symbol,
+    _fill_fields_for_row,
+    _parse_date_cell,
+    _parse_float_cell,
+    build_dedup_key,
+    build_pnl_derived_sync_row,
+    build_pnl_summary_sync_row,
+    classify_instrument,
+)
+from backend.api.algo.pnl_history_dhan import (  # noqa: F401
+    DhanFifoGroupResult,
+    _DHAN_DERIVATIVE_CUSTOM_SYMBOL_RE,
+    _DHAN_NO_EXPIRY_SENTINEL,
+    _dhan_build_contract_meta,
+    _dhan_contract_expiry,
+    _dhan_default_opening_lot_lookup,
+    _dhan_default_spot_lookup,
+    _dhan_exchange_time,
+    _dhan_fifo_replay_trades,
+    _dhan_group_tradebook_rows,
+    _dhan_instrument_classify,
+    _dhan_option_intrinsic_value,
+    _dhan_security_key,
+    _dhan_settle_group_at_expiry,
+    _dhan_underlying_root,
+    _fetch_dhan_tradebook_rows_raw,
+    _fifo_process_dhan_group,
+    _opposite_sign,
+)
+from backend.api.algo.pnl_history_queries import (  # noqa: F401
+    _pam_aggregate_rows,
+    _pam_all_or_nothing_totals,
+    _pam_build_candidates,
+    _pam_build_segment_net_cells,
+    _pam_filter_combined,
+    _pam_filter_segment_cells,
+    _pam_filter_segment_dict,
+    _pnl_ranked_latest_subquery,
+)
+
 if TYPE_CHECKING:  # pragma: no cover - import-cycle-free type hints only
     pass
 
@@ -61,160 +102,10 @@ if TYPE_CHECKING:  # pragma: no cover - import-cycle-free type hints only
 # existing F&O symbol parser, never a bespoke regex.
 # ---------------------------------------------------------------------------
 
-def classify_instrument(symbol: "str | None") -> "tuple[str, str]":
-    """Returns `(instrument_type, symbol_root)` for a Console-reported
-    tradingsymbol. `instrument_type` is 'future' | 'option' | 'equity'.
-
-    Reuses `derivatives.parse_tradingsymbol()` — the SAME parser
-    `build_sync_row()`'s own expiry derivation already uses — rather than
-    a second, independent classification rule. Deliberately NEVER uses
-    `symbol.endswith('CE'/'PE')`: that would misclassify an equity
-    ticker like RELIANCE or BAJFINANCE as an option (the exact defect
-    class this codebase has already fixed elsewhere — see
-    derivativesMath.js's `isFOSymbol()`/`rollupByUnderlying` fix in
-    CLAUDE.md). A symbol that fails to parse as F&O (equity, or an
-    unparseable F&O-looking string) is classified 'equity', with its
-    root defaulting to the symbol itself."""
-    sym = (symbol or "").strip().upper()
-    if not sym:
-        return "equity", ""
-    try:
-        from backend.api.algo.derivatives import parse_tradingsymbol
-        parsed = parse_tradingsymbol(sym)
-    except Exception:
-        parsed = None
-    if parsed:
-        kind = parsed.get("kind")
-        root = parsed.get("root") or sym
-        if kind == "fut":
-            return "future", root
-        if kind == "opt":
-            return "option", root
-    return "equity", sym
-
-
-def _derive_expiry_from_symbol(symbol: "str | None") -> "date | None":
-    """Pure — wraps `parse_tradingsymbol()` with the same best-effort
-    try/except `build_sync_row()` always used, extracted so that
-    function's own branching stays under the complexity gate."""
-    try:
-        from backend.api.algo.derivatives import parse_tradingsymbol
-        parsed = parse_tradingsymbol(symbol or "")
-    except Exception:
-        parsed = None
-    return parsed.get("expiry") if parsed else None
-
-
-def _parse_date_cell(value) -> "date | None":
-    if not value:
-        return None
-    value = str(value).strip()
-    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
-        try:
-            return datetime.strptime(value, fmt).date()
-        except ValueError:
-            continue
-    return None
-
-
-def _parse_float_cell(value) -> "float | None":
-    if value in (None, ""):
-        return None
-    try:
-        return float(str(value).replace(",", "").strip())
-    except (TypeError, ValueError):
-        return None
-
-
-def _fill_fields_for_row(report_type: str, row: dict, qty: "float | None",
-                          price: "float | None", trade_type: str) -> dict:
-    """Returns the report-type-dependent fields
-    (`buy_qty`/`sell_qty`/`buy_value`/`sell_value`/`realized_pnl`) for one
-    row. Extracted out of `build_sync_row()` to keep that function's own
-    branching under the complexity gate (`radon cc ... -s -n D`).
-
-    buy/sell qty/value are Tradebook-only fields — a P&L-statement row is
-    a symbol-level aggregate, not a per-trade BUY/SELL row, so these
-    deliberately stay null for report_type='pnl' even if a future,
-    verified export happens to carry similarly-named columns."""
-    if report_type == "pnl":
-        return {
-            "buy_qty": None, "sell_qty": None,
-            "buy_value": None, "sell_value": None,
-            "realized_pnl": _parse_float_cell(row.get("realized_pnl")),
-        }
-    has_qty_price = qty is not None and price is not None
-    return {
-        "buy_qty": qty if trade_type == "BUY" else None,
-        "sell_qty": qty if trade_type == "SELL" else None,
-        "buy_value": (qty * price) if (trade_type == "BUY" and has_qty_price) else None,
-        "sell_value": (qty * price) if (trade_type == "SELL" and has_qty_price) else None,
-        "realized_pnl": None,
-    }
-
 
 # ---------------------------------------------------------------------------
 # Ingestion (pure dedup-key/row-building + the async upsert)
 # ---------------------------------------------------------------------------
-
-def build_dedup_key(report_type: str, *, row: dict,
-                     pull_start: "date | None" = None,
-                     pull_end: "date | None" = None,
-                     seq: "int | None" = None) -> str:
-    """Stable idempotency key per report_type — see
-    `BrokerPnlHistory`'s own docstring (backend/api/models.py) for the
-    full reasoning behind why tradebook and pnl need DIFFERENT key
-    shapes.
-
-    `seq` is ledger-only: a ledger entry carries no natural stable
-    identifier (no trade_id/order_id, and `net_balance` is a RUNNING
-    total that shifts on re-pull whenever the broker posts a back-dated
-    voucher — see `ingest_ledger_rows()`'s own docstring for why that
-    rules out a content-addressed key). `seq` is the row's 0-based
-    position within THIS pull's own parsed list, which only needs to
-    be unique WITHIN one ingest call — `ingest_ledger_rows()` always
-    deletes the whole (account, chunk) bucket before inserting, so
-    this key's stability ACROSS pulls is irrelevant, only its
-    uniqueness WITHIN one."""
-    if report_type == "tradebook":
-        trade_id = (row.get("trade_id") or "").strip()
-        order_id = (row.get("order_id") or "").strip()
-        exchange = (row.get("exchange") or "").strip().upper()
-        if trade_id:
-            return f"{exchange}:{order_id}:{trade_id}"
-        # No trade_id at all — degrade to a composite of every field that
-        # identifies a single fill rather than silently dropping the row.
-        return (
-            f"{exchange}:{order_id}:{row.get('symbol')}:{row.get('trade_date')}:"
-            f"{row.get('quantity')}:{row.get('price')}"
-        )
-    if report_type == "pnl":
-        return f"{row.get('symbol')}:{row.get('expiry')}:{pull_start}:{pull_end}"
-    if report_type == "ledger":
-        return f"{pull_start}:{pull_end}:{seq}"
-    if report_type == "pnl_summary":
-        # One row per (account, SEGMENT, pull range) — the unique index is
-        # (account, report_type, dedup_key) with no segment column, so
-        # `segment` must live INSIDE the key itself. Without it, an
-        # account's Equity and Derivatives summary rows for the same
-        # pull range would collide on this key and overwrite each other.
-        return f"{row.get('segment')}:{pull_start}:{pull_end}"
-    if report_type == "pnl_derived":
-        # One row per (account, CONTRACT) — see the "Dhan-only: realized
-        # P&L derived via FIFO" section below for why the contract
-        # identity is `row["group_key"]` (NEVER `row["symbol"]`/`expiry`,
-        # both unusable for Dhan's own tradebook rows — see that
-        # section's own deviation note). Key stability across runs does
-        # not matter: `write_dhan_derived_pnl_rows()` always deletes
-        # every existing `pnl_derived` row for the account BEFORE
-        # inserting the freshly recomputed set (same delete-then-insert
-        # precedent as `report_type='ledger'`), since a full recompute
-        # from the WHOLE tradebook history makes a per-run key unstable
-        # by construction (a later trade can change an earlier contract's
-        # already-settled realized figure, e.g. a corrected/late-posted
-        # fill).
-        return str(row.get("group_key"))
-    raise ValueError(f"unknown report_type: {report_type!r}")
 
 
 def build_sync_row(masked_account: str, segment: str, report_type: str, row: dict, *,
@@ -329,65 +220,6 @@ async def ingest_rows(session, masked_account: str, segment: str, report_type: s
 # voucher lines there, with no isolable per-trade charge debit to sum).
 # ---------------------------------------------------------------------------
 
-def build_pnl_summary_sync_row(masked_account: str, segment: str, charges: "float | None", *,
-                                pull_start: date, pull_end: date,
-                                broker: str = "kite") -> "dict | None":
-    """Builds one `broker_pnl_history` row payload carrying the P&L
-    statement's own Summary-block 'Charges' total for one
-    (account, segment, pull range) — Kite's own authoritative figure,
-    not a ledger-derived estimate (see this module's own section
-    docstring above).
-
-    A SEPARATE function from `build_sync_row()`, not a third branch
-    inside it — same precedent as `build_ledger_sync_row()`: this row
-    shares almost none of the per-symbol 'pnl' row's shape (no
-    symbol/exchange/expiry/trade_date at all), and is built from a bare
-    scalar the caller already extracted, not from a parsed CSV/XLSX
-    row dict.
-
-    `realized_pnl` DELIBERATELY holds the charges value here, not a
-    P&L figure — the same "column meaning is report_type-dependent"
-    convention `_fill_fields_for_row()` already uses for 'pnl' vs
-    'tradebook' rows. This lets `get_pnl_by_account_month()` reuse the
-    EXACT same `_pnl_ranked_latest_subquery()` + `func.sum(...
-    realized_pnl)` SQL shape for charges as it already uses for gross
-    P&L, rather than a second, JSON-extracting query. `raw_row` ALSO
-    carries `{"charges": charges}`, for audit/forward-compat, matching
-    `BrokerPnlHistory`'s own "raw_row never loses data" convention.
-
-    Returns `None` — never a row with a fabricated `0.0` — when
-    `charges` itself is `None` (the Summary block was absent/malformed
-    for this pull), mirroring `build_ledger_sync_row()`'s own
-    `None`-on-sentinel-row convention. The caller
-    (`ingest_pnl_summary_row()`) treats a `None` return as a no-op."""
-    if charges is None:
-        return None
-    dedup_key = build_dedup_key(
-        "pnl_summary", row={"segment": segment}, pull_start=pull_start, pull_end=pull_end,
-    )
-    return {
-        "broker": broker,
-        "account": masked_account,
-        "segment": segment,
-        "report_type": "pnl_summary",
-        "dedup_key": dedup_key,
-        "symbol": None,
-        "exchange": None,
-        "instrument_type": None,
-        "symbol_root": None,
-        "expiry": None,
-        "trade_date": None,
-        "trade_id": None,
-        "order_id": None,
-        "pull_range_start": pull_start,
-        "pull_range_end": pull_end,
-        "buy_qty": None, "sell_qty": None,
-        "buy_value": None, "sell_value": None,
-        "realized_pnl": float(charges),
-        "raw_row": {"charges": float(charges)},
-        "updated_at": datetime.now(timezone.utc),
-    }
-
 
 async def ingest_pnl_summary_row(session, masked_account: str, segment: str,
                                   charges: "float | None", *,
@@ -432,44 +264,6 @@ async def ingest_pnl_summary_row(session, masked_account: str, segment: str,
 # regardless of how many times a range is re-pulled, because
 # `ingest_rows()` upserts each dedup_key in place, never duplicating it.
 # ---------------------------------------------------------------------------
-
-def _pnl_ranked_latest_subquery(filters: list):
-    """Shared window-function subquery — the ONE place the "latest
-    pull_range_end wins, per (account, segment, symbol, expiry,
-    pull_range_start)" dedup rule is implemented. `get_accumulated_pnl()`
-    and `get_pnl_by_account_month()` both build on this exact subquery,
-    so the dedup rule can never silently diverge between the two.
-
-    Deliberately NOT `date_trunc('month', ...)` anywhere — this table's
-    `pull_range_start` is already floored to the 1st of its calendar
-    month by `sync_account()` for every `report_type='pnl'` row (see
-    this module's own docstring / `get_accumulated_pnl()`'s docstring),
-    so no separate month-bucketing SQL is needed, and this stays
-    portable to the SQLite fixture this module's own tests run against
-    (SQLite has no `date_trunc`).
-
-    `filters` is the caller's own WHERE-condition list (already includes
-    `T.report_type == "pnl"` and any `account`/`broker`/etc. filter) —
-    this function adds nothing to it, just builds the ranked/latest
-    subquery over whatever rows those filters admit."""
-    from sqlalchemy import select, func, and_
-    from backend.api.models import BrokerPnlHistory
-
-    T = BrokerPnlHistory
-    rn = func.row_number().over(
-        partition_by=(T.account, T.segment, T.symbol, T.expiry, T.pull_range_start),
-        order_by=(T.pull_range_end.desc(), T.updated_at.desc()),
-    ).label("rn")
-
-    ranked = (
-        select(
-            T.account, T.segment, T.instrument_type, T.symbol_root,
-            T.symbol, T.expiry, T.pull_range_start, T.realized_pnl, rn,
-        )
-        .where(and_(*filters))
-        .subquery()
-    )
-    return select(ranked).where(ranked.c.rn == 1).subquery()
 
 
 async def get_accumulated_pnl(
@@ -897,138 +691,6 @@ async def _pam_execute(stmt) -> list:
         return result.all()
 
 
-def _pam_aggregate_rows(rows: list) -> "tuple[dict, dict, set, set]":
-    """Builds the two combined/per-segment totals dicts from the raw
-    `(account, segment, pull_range_start, total_pnl)` rows — pure, no
-    DB access. Extracted from `get_pnl_by_account_month()` for the CC
-    gate; the aggregation logic itself (and its "all_cells"/
-    "all_cells_by_segment" docstring reasoning) is unchanged.
-
-    Returns `(all_cells, all_cells_by_segment, available_accounts,
-    available_months)`:
-      - `all_cells`: `(account, month) -> every segment combined`. The
-        pre-2026-11-28 shape, byte-identical — the default "Total" view
-        reads straight from it, never recomputed differently.
-      - `all_cells_by_segment`: `(account, segment, month) -> that one
-        segment's own total`. Built from the exact same rows, so it can
-        never disagree with `all_cells`' combined sum.
-    """
-    all_cells: dict = {}
-    all_cells_by_segment: dict = {}
-    available_accounts: set = set()
-    available_months: set = set()
-    for acct, seg, month_start, total in rows:
-        if month_start is None:
-            # A pnl row with no pull_range_start can't be bucketed into a
-            # real calendar month — skip rather than fabricate a bucket.
-            continue
-        month_key = month_start.strftime("%Y-%m")
-        total_f = float(total) if total is not None else 0.0
-        key = (acct, month_key)
-        all_cells[key] = all_cells.get(key, 0.0) + total_f
-        if seg:
-            seg_key = (acct, seg.strip().lower(), month_key)
-            all_cells_by_segment[seg_key] = all_cells_by_segment.get(seg_key, 0.0) + total_f
-        available_accounts.add(acct)
-        available_months.add(month_key)
-    return all_cells, all_cells_by_segment, available_accounts, available_months
-
-
-def _pam_build_candidates(
-    accounts: "list[str] | None", months: "list[str] | None",
-) -> "tuple[set[str] | None, set[str] | None]":
-    """Builds the account/month filter-candidate sets `cells` and
-    `segment_cells` both narrow against. Pure, no DB access. Extracted
-    from `get_pnl_by_account_month()` for the CC gate — unchanged
-    double-mask-safe account matching (both the literal value and its
-    `mask_account()`-translated form)."""
-    from backend.shared.helpers.utils import mask_account
-
-    account_candidates: "set[str] | None" = None
-    if accounts:
-        account_candidates = set()
-        for a in accounts:
-            if not a:
-                continue
-            account_candidates.add(a)
-            try:
-                account_candidates.add(mask_account(a))
-            except Exception:
-                pass
-
-    month_candidates: "set[str] | None" = None
-    if months:
-        month_candidates = {m.strip() for m in months if m and m.strip()}
-
-    return account_candidates, month_candidates
-
-
-def _pam_filter_combined(
-    all_cells: dict,
-    account_candidates: "set[str] | None", month_candidates: "set[str] | None",
-) -> "tuple[dict, dict, dict, float]":
-    """Narrows the combined `all_cells` dict to the requested
-    accounts/months and derives `month_totals`/`account_totals`/
-    `grand_total` from the SAME filtered set — never independently
-    recomputed. Pure, no DB access. Extracted from
-    `get_pnl_by_account_month()` for the CC gate."""
-    cells: dict = {}
-    month_totals: dict = {}
-    account_totals: dict = {}
-    grand_total = 0.0
-    for (acct, month_key), pnl in all_cells.items():
-        if account_candidates is not None and acct not in account_candidates:
-            continue
-        if month_candidates is not None and month_key not in month_candidates:
-            continue
-        cells[(acct, month_key)] = pnl
-        month_totals[month_key] = month_totals.get(month_key, 0.0) + pnl
-        account_totals[acct] = account_totals.get(acct, 0.0) + pnl
-        grand_total += pnl
-    return cells, month_totals, account_totals, grand_total
-
-
-def _pam_filter_segment_cells(
-    all_cells_by_segment: dict,
-    account_candidates: "set[str] | None", month_candidates: "set[str] | None",
-) -> list:
-    """Narrows the per-segment breakdown to the SAME accounts/months
-    filter `_pam_filter_combined()` applies to the combined total — a
-    segment cell for an account/month the operator has filtered out
-    must not leak through just because this is a separate dict. Pure,
-    no DB access. Extracted from `get_pnl_by_account_month()` for the
-    CC gate."""
-    segment_cells = []
-    for (acct, seg, month_key), pnl in all_cells_by_segment.items():
-        if account_candidates is not None and acct not in account_candidates:
-            continue
-        if month_candidates is not None and month_key not in month_candidates:
-            continue
-        segment_cells.append({
-            "account": acct, "month": month_key, "segment": seg, "realized_pnl": pnl,
-        })
-    return segment_cells
-
-
-def _pam_filter_segment_dict(
-    all_cells_by_segment: dict,
-    account_candidates: "set[str] | None", month_candidates: "set[str] | None",
-) -> dict:
-    """Same filter `_pam_filter_segment_cells()` applies, but returns a
-    dict keyed `(account, segment, month)` for O(1) lookup instead of a
-    flat list — needed by the per-segment Net computation
-    (`_pam_build_segment_net_cells()`), which has to look up one exact
-    segment's own Gross and Charges side by side. Pure, no DB access."""
-    out: dict = {}
-    for (acct, seg, month_key), pnl in all_cells_by_segment.items():
-        if account_candidates is not None and acct not in account_candidates:
-            continue
-        if month_candidates is not None and month_key not in month_candidates:
-            continue
-        out[(acct, seg, month_key)] = pnl
-    return out
-
-
 async def _pam_fetch_charges_by_segment(
     account_candidates: "set[str] | None", month_candidates: "set[str] | None",
     broker: "str | None",
@@ -1067,31 +729,6 @@ async def _pam_fetch_charges_by_segment(
     rows = await _pam_execute(stmt)
     _combined, all_charge_by_segment, _accts, _months = _pam_aggregate_rows(rows)
     return _pam_filter_segment_dict(all_charge_by_segment, account_candidates, month_candidates)
-
-
-def _pam_build_segment_net_cells(gross_by_segment: dict, charge_by_segment: dict) -> list:
-    """Builds the flat `segment_net_cells` list — one entry per
-    `(account, segment, month)` leaf that has BOTH a synced Gross figure
-    (in `gross_by_segment`) AND a synced Charges figure (in
-    `charge_by_segment`) for that exact leaf. Pure, no DB access.
-
-    Deliberately leaf-level, never an all-or-nothing rule: a leaf here
-    is already the finest grain (one segment, one account, one month),
-    so there is nothing to partially sum the way the combined
-    `net_month_totals`/`net_account_totals`/`grand_net_total` do across
-    MULTIPLE accounts or months. A segment with Gross but no synced
-    Charges simply has no entry here — the frontend renders that as
-    '—', never a fabricated 0 and never a silent fallback to Gross."""
-    segment_net_cells = []
-    for (acct, seg, month_key), gross in gross_by_segment.items():
-        charges = charge_by_segment.get((acct, seg, month_key))
-        if charges is None:
-            continue
-        segment_net_cells.append({
-            "account": acct, "month": month_key, "segment": seg,
-            "realized_pnl": gross - charges,
-        })
-    return segment_net_cells
 
 
 async def _pam_fetch_charges_cells(
@@ -1137,44 +774,6 @@ async def _pam_fetch_charges_cells(
         all_charge_cells, account_candidates, month_candidates,
     )
     return charges_cells
-
-
-def _pam_all_or_nothing_totals(
-    numerator_keys_by_group: "dict[str, set[str]]",
-    charge_keys_by_group: "dict[str, set[str]]",
-    charges_cells: dict, gross_totals: dict, *, key_order: "tuple[int, int]",
-) -> "tuple[dict, dict]":
-    """Shared all-or-nothing reducer for BOTH the month-level and
-    account-level Charges/Net totals — one copy of the rule, so the two
-    tiers can never silently apply it differently. Pure, no DB access.
-
-    `numerator_keys_by_group`: e.g. `{month: {accounts with gross for
-    that month}}` (or the account-keyed mirror). A group's total is
-    populated ONLY when its whole gross-contributor set is already a
-    subset of its charges-contributor set (`charge_keys_by_group`) —
-    see `get_pnl_by_account_month()`'s own docstring for why a partial
-    sum is refused here.
-
-    `key_order` is `(group_index, other_index)` into the `(account,
-    month)` cell-key tuple — `(1, 0)` for a month-keyed group (group is
-    the month, `other` is the account) or `(0, 1)` for an account-keyed
-    group — so this one function builds both tiers' totals dicts
-    without a second, hand-duplicated copy for the other axis."""
-    gi, oi = key_order
-    charges_totals: dict = {}
-    net_totals: dict = {}
-    for group, contributors in numerator_keys_by_group.items():
-        if not contributors:
-            continue
-        if not contributors <= charge_keys_by_group.get(group, set()):
-            continue
-        total_charges = 0.0
-        for other in contributors:
-            cell_key = (other, group) if gi == 1 else (group, other)
-            total_charges += charges_cells[cell_key]
-        charges_totals[group] = total_charges
-        net_totals[group] = gross_totals[group] - total_charges
-    return charges_totals, net_totals
 
 
 async def _pam_charges_and_net(
@@ -1350,8 +949,6 @@ async def _pam_charges_and_net(
 #      — out of scope for this change, same as the brief's own scope.
 # ---------------------------------------------------------------------------
 
-_DHAN_NO_EXPIRY_SENTINEL = "1970-01-01"
-
 
 def segment_bucket_for_exchange(exchange: "str | None") -> str:
     """Exchange code -> `broker_pnl_history.segment`'s own 3-value
@@ -1393,469 +990,9 @@ def _dhan_segment_for_exchange(exchange: "str | None") -> str:
     return segment_bucket_for_exchange(exchange)
 
 
-def _dhan_security_key(dhan_raw: dict) -> str:
-    """Stable per-contract FIFO grouping key for one Dhan tradebook row's
-    OWN raw fields (`raw_row["_dhan_raw"]`) — see this section's own
-    deviation note for why this is never the stored `symbol` column.
-
-    Preference order: `securityId` (Dhan's own numeric instrument
-    identifier — stable per exact contract, confirmed live), EXCLUDING
-    the literal `"0"` sentinel (confirmed live on a non-tradebook
-    inventory-credit row — a bare `securityId` check alone would
-    collide every such row from every symbol onto one group); then
-    `isin` (populated for equity); then `customSymbol` (Dhan's own
-    free-text description, e.g. `"INDIGO 30 JUN 4100 PUT"` — always
-    present on a real trade row)."""
-    sec_id = str(dhan_raw.get("securityId") or "").strip()
-    if sec_id and sec_id != "0":
-        return f"sec:{sec_id}"
-    isin = str(dhan_raw.get("isin") or "").strip()
-    if isin:
-        return f"isin:{isin}"
-    custom = str(dhan_raw.get("customSymbol") or "").strip().upper()
-    if custom:
-        return f"csym:{custom}"
-    return "unknown"
-
-
-def _dhan_exchange_time(dhan_raw: dict, fallback_date: "date | None") -> datetime:
-    """Real intraday trade timestamp, for FIFO ordering WITHIN one
-    calendar day — see this section's own module note: a same-day
-    sell-to-open then buy-to-cover (confirmed live, DH6847's INDIGO
-    4100 PUT leg) is ordered WRONG by `trade_date` alone (both rows
-    share one date). Falls back to midnight of `fallback_date` (never
-    raises) when `exchangeTime` is absent or unparseable."""
-    ts = dhan_raw.get("exchangeTime")
-    if ts:
-        try:
-            return datetime.fromisoformat(str(ts).strip())
-        except ValueError:
-            pass
-    if fallback_date:
-        return datetime.combine(fallback_date, datetime.min.time())
-    return datetime.min
-
-
-def _dhan_contract_expiry(dhan_raw: dict) -> "date | None":
-    """Real per-contract expiry from Dhan's own `drvExpiryDate` field —
-    confirmed populated on every live row (options AND equity). Treats
-    Dhan's own `"1970-01-01"` placeholder (confirmed live on every
-    non-F&O row) as "no expiry", never a real date — the same sentinel-
-    handling convention `_dhan_ledger_particulars()` in
-    `scripts/dhan_pnl_sync.py` already applies to a DIFFERENT Dhan
-    placeholder field."""
-    raw_expiry = str(dhan_raw.get("drvExpiryDate") or "").strip()
-    if not raw_expiry or raw_expiry == _DHAN_NO_EXPIRY_SENTINEL:
-        return None
-    try:
-        return datetime.strptime(raw_expiry, "%Y-%m-%d").date()
-    except ValueError:
-        return None
-
-
-def _dhan_instrument_classify(dhan_raw: dict) -> str:
-    """`'option'` | `'future'` | `'equity'`, from Dhan's own `instrument`
-    field (e.g. `"OPTSTK"`, `"FUTIDX"`, `"EQUITY"` — confirmed live)."""
-    instrument = str(dhan_raw.get("instrument") or "").strip().upper()
-    if instrument.startswith("OPT"):
-        return "option"
-    if instrument.startswith("FUT"):
-        return "future"
-    return "equity"
-
-
-# Matches Dhan's own `customSymbol` free-text shape for an option or
-# future, e.g. "INDIGO 30 JUN 4100 PUT" / "CRUDEOIL 19 JAN FUT" — used
-# ONLY to resolve the underlying's OWN exchange symbol for an OHLCV spot
-# lookup at implicit expiry settlement (gap #1). NEVER used to
-# reconstruct a Kite-style F&O tradingsymbol for `daily_book` matching
-# (gap #2) — see this section's own deviation note for why that
-# reconstruction is refused outright.
-_DHAN_DERIVATIVE_CUSTOM_SYMBOL_RE = re.compile(
-    r"^(?P<root>.+?)\s+\d{1,2}\s+[A-Z]{3}(?:\s+[\d.]+)?\s+(CALL|PUT|FUT)$"
-)
-
-
-def _dhan_underlying_root(custom_symbol: "str | None", is_derivative: bool) -> "str | None":
-    """Best-effort underlying root for an OHLCV spot lookup only — see
-    the regex's own comment. Returns `None` (never a guess) when the
-    free-text shape doesn't match what's expected."""
-    cs = (custom_symbol or "").strip()
-    if not cs:
-        return None
-    if not is_derivative:
-        return cs.upper()
-    m = _DHAN_DERIVATIVE_CUSTOM_SYMBOL_RE.match(cs.upper())
-    return m.group("root").strip() if m else None
-
-
-def _dhan_build_contract_meta(dhan_raw: dict, exchange: "str | None") -> dict:
-    """Pure — builds one group's contract metadata from its FIRST
-    tradebook row's own `_dhan_raw` fields (every row in one group
-    describes the identical contract by construction of
-    `_dhan_security_key()`, so there is nothing to reconcile across
-    rows)."""
-    instrument_type = _dhan_instrument_classify(dhan_raw)
-    expiry = _dhan_contract_expiry(dhan_raw)
-    opt_type = str(dhan_raw.get("drvOptionType") or "").strip().upper()
-    strike = _parse_float_cell(dhan_raw.get("drvStrikePrice"))
-    custom_symbol = str(dhan_raw.get("customSymbol") or "").strip()
-    is_derivative = instrument_type in ("option", "future")
-    exch = (exchange or "").strip().upper()
-    return {
-        "instrument_type": instrument_type,
-        "expiry": expiry,
-        "opt_type": opt_type if opt_type in ("CALL", "PUT") else None,
-        "strike": strike,
-        "custom_symbol": custom_symbol,
-        "underlying_root": _dhan_underlying_root(custom_symbol, is_derivative),
-        "exchange": exch,
-        "is_mcx": exch == "MCX",
-    }
-
-
-def _dhan_option_intrinsic_value(group_meta: dict, spot: float) -> float:
-    """Per-unit intrinsic value at expiry. NEVER called with an unknown
-    `spot` — callers (`_dhan_settle_group_at_expiry()`) must gate on
-    that FIRST; defaulting to 0.0 on an unknown spot here would silently
-    fabricate an OTM-shaped full-premium profit/loss, the exact failure
-    mode gap #1 of the operator brief calls out."""
-    strike = group_meta.get("strike")
-    if strike is None:
-        return 0.0
-    if group_meta.get("opt_type") == "CALL":
-        return max(0.0, spot - strike)
-    if group_meta.get("opt_type") == "PUT":
-        return max(0.0, strike - spot)
-    return 0.0
-
-
-def _opposite_sign(a: float, b: float) -> bool:
-    return (a > 0 and b < 0) or (a < 0 and b > 0)
-
-
-def _dhan_fifo_replay_trades(
-    events: "list[dict]", lots: "list[list[float]]", is_equity: bool,
-) -> "tuple[float, list[dict], list[dict]]":
-    """Replays one group's BUY/SELL trade events (already sorted
-    ascending by `_dhan_exchange_time()`) against the FIFO lot queue
-    `lots` (`[signed_qty, price]` pairs — positive=long, negative=short;
-    MUTATED in place, possibly pre-seeded by the caller with a gap-#2
-    opening lot). A lot's magnitude shrinks toward 0 as opposing trades
-    match against it (oldest lot first = FIFO); fully-matched lots are
-    popped. Returns `(realized_total, realized_events, gaps)` for the
-    trade-replay phase only — implicit expiry settlement is a SEPARATE
-    function (`_dhan_settle_group_at_expiry()`), kept apart purely to
-    keep each function's own cyclomatic complexity under this project's
-    radon gate.
-
-    Gap #2 (insufficient opening inventory): triggered the instant a
-    NON-INTRADAY EQUITY trade would push the net position negative (a
-    real CNC/delivery cash trade can never go short) and the pre-seeded
-    lot (if any) still doesn't cover it. The uncovered quantity is
-    EXCLUDED (dropped, never pushed as a fabricated short lot) and
-    logged — never defaulted to a 100%-profit/loss close. F&O is
-    exempt: a SELL with no prior lot there is a legitimate sell-to-open
-    (short). An INTRADAY (MIS) equity trade is ALSO exempt — Dhan's own
-    `productType` field (confirmed populated on every live row)
-    distinguishes a genuine same-day equity short (legal, common) from
-    a real missing-opening-inventory gap; without this exemption an
-    intraday short's SELL would be wrongly excluded as a gap AND its
-    covering BUY would be wrongly pushed as a phantom long lot that
-    could later silently match against an UNRELATED real sale."""
-    realized_total = 0.0
-    realized_events: "list[dict]" = []
-    gaps: "list[dict]" = []
-    for ev in events:
-        delta = ev["qty"] if ev["side"] == "BUY" else -ev["qty"]
-        price = ev["price"]
-        while delta != 0 and lots and _opposite_sign(lots[0][0], delta):
-            lot = lots[0]
-            match_qty = min(abs(lot[0]), abs(delta))
-            pnl = (
-                match_qty * (price - lot[1]) if lot[0] > 0
-                else match_qty * (lot[1] - price)
-            )
-            realized_total += pnl
-            realized_events.append({
-                "event_type": "trade_close", "qty": match_qty,
-                "realized_pnl": pnl, "trade_date": ev["trade_date"],
-            })
-            lot[0] += -match_qty if lot[0] > 0 else match_qty
-            delta += -match_qty if delta > 0 else match_qty
-            if lot[0] == 0:
-                lots.pop(0)
-        if delta == 0:
-            continue
-        net_before = sum(l[0] for l in lots)
-        equity_short_check_applies = is_equity and ev.get("product_type") != "INTRADAY"
-        if equity_short_check_applies and (net_before + delta) < 0:
-            gaps.append({
-                "reason": "insufficient opening inventory for a SELL "
-                          "(equity cannot go short on a real cash trade)",
-                "qty_uncovered": abs(delta), "trade_date": ev["trade_date"],
-            })
-            continue
-        lots.append([delta, price])
-    return realized_total, realized_events, gaps
-
-
-def _dhan_settle_group_at_expiry(
-    group_meta: dict, as_of: date, lots: "list[list[float]]",
-    spot_lookup_value: "float | None",
-) -> "tuple[float, list[dict], list[dict], float, float | None]":
-    """Implicit expiry settlement (gap #1) for whatever net-open F&O lot
-    survives `_dhan_fifo_replay_trades()`. Read-only over `lots` (never
-    mutates it — the caller decides whether the group's open position is
-    now flat from the returned `open_qty`). Returns `(extra_realized,
-    extra_events, extra_gaps, open_qty, open_avg_cost)`.
-
-    Settles ONLY when the contract's own `expiry` is STRICTLY before
-    `as_of` and a net position actually remains. An MCX option is
-    excluded-and-logged rather than intrinsic-value-settled (it devolves
-    into a future, not a cash settlement). An unresolved `spot_lookup_
-    value` is excluded-and-logged — NEVER defaulted to an OTM-shaped
-    zero, which would fabricate a full-premium profit/loss for a
-    contract whose real settlement outcome this function cannot
-    confirm."""
-    expiry = group_meta.get("expiry")
-    open_qty = sum(l[0] for l in lots)
-    open_avg_cost = (
-        sum(abs(l[0]) * l[1] for l in lots) / sum(abs(l[0]) for l in lots)
-        if open_qty != 0 else None
-    )
-    if not expiry or expiry >= as_of or open_qty == 0:
-        return 0.0, [], [], open_qty, open_avg_cost
-
-    if group_meta.get("is_mcx") and group_meta["instrument_type"] == "option":
-        gap = {
-            "reason": "MCX option devolves into a future at expiry; "
-                      "intrinsic-value settlement not applicable",
-            "qty": open_qty, "expiry": expiry,
-        }
-        return 0.0, [], [gap], open_qty, open_avg_cost
-
-    if spot_lookup_value is None:
-        gap = {
-            "reason": "expiry settlement unresolved: no underlying "
-                      "settlement/close price available",
-            "qty": open_qty, "expiry": expiry,
-        }
-        return 0.0, [], [gap], open_qty, open_avg_cost
-
-    if group_meta["instrument_type"] == "option":
-        settle_price = _dhan_option_intrinsic_value(group_meta, spot_lookup_value)
-        event_type = "expiry_itm" if settle_price > 0 else "expiry_otm"
-    else:
-        settle_price = spot_lookup_value
-        event_type = "expiry_settlement"
-    pnl = open_qty * (settle_price - open_avg_cost)
-    event = {
-        "event_type": event_type, "qty": open_qty,
-        "realized_pnl": pnl, "trade_date": expiry,
-    }
-    return pnl, [event], [], 0.0, None
-
-
-@dataclass
-class DhanFifoGroupResult:
-    realized_pnl: float
-    realized_events: "list[dict]"
-    gaps: "list[dict]"
-    open_qty: float
-    open_avg_cost: "float | None"
-
-
-def _fifo_process_dhan_group(
-    events: "list[dict]", *, group_meta: dict, as_of: date,
-    seed: "dict | None", spot_lookup_value: "float | None",
-) -> DhanFifoGroupResult:
-    """Pure FIFO engine for ONE (account, contract) group — trade replay
-    (`_dhan_fifo_replay_trades()`) followed by implicit expiry
-    settlement (`_dhan_settle_group_at_expiry()`). No DB/I-O access; see
-    those two functions' own docstrings for gap #1/#2 handling."""
-    lots: "list[list[float]]" = []
-    if seed and seed.get("qty"):
-        lots.append([float(seed["qty"]), float(seed["price"])])
-    is_equity = group_meta["instrument_type"] == "equity"
-    realized_total, realized_events, gaps = _dhan_fifo_replay_trades(events, lots, is_equity)
-    extra_pnl, extra_events, extra_gaps, open_qty, open_avg_cost = _dhan_settle_group_at_expiry(
-        group_meta, as_of, lots, spot_lookup_value,
-    )
-    return DhanFifoGroupResult(
-        realized_pnl=realized_total + extra_pnl,
-        realized_events=realized_events + extra_events,
-        gaps=gaps + extra_gaps,
-        open_qty=open_qty, open_avg_cost=open_avg_cost,
-    )
-
-
 # ---------------------------------------------------------------------------
 # I/O — row fetch, grouping, default lookup callables, orchestration, write.
 # ---------------------------------------------------------------------------
-
-async def _fetch_dhan_tradebook_rows_raw(masked_account: "str | None" = None) -> "list[dict]":
-    """Raw `broker_pnl_history` tradebook rows for Dhan, as plain dicts —
-    pure I/O, no FIFO logic. Uses THIS process's own local database
-    directly (`backend.api.database.async_session`), matching the
-    existing Dhan-specific precedent `get_dhan_tradebook_realized_pnl()`
-    already established (NOT `get_accumulated_pnl()`'s broker-agnostic
-    dev→prod cross-DB gate — there is no equivalent need here, since
-    this derivation always runs against the one database it reads
-    `daily_book`/OHLCV from in the SAME process)."""
-    from sqlalchemy import select
-    from backend.api.models import BrokerPnlHistory
-    from backend.api.database import async_session
-
-    T = BrokerPnlHistory
-    filters = [T.broker == "dhan", T.report_type == "tradebook"]
-    if masked_account:
-        filters.append(T.account == masked_account)
-
-    async with async_session() as session:
-        result = await session.execute(
-            select(
-                T.account, T.exchange, T.symbol, T.trade_date,
-                T.buy_qty, T.sell_qty, T.buy_value, T.sell_value, T.raw_row,
-            ).where(*filters)
-        )
-        rows = result.all()
-
-    return [
-        {
-            "account": r.account, "exchange": r.exchange, "symbol": r.symbol,
-            "trade_date": r.trade_date, "buy_qty": r.buy_qty, "sell_qty": r.sell_qty,
-            "buy_value": r.buy_value, "sell_value": r.sell_value, "raw_row": r.raw_row,
-        }
-        for r in rows
-    ]
-
-
-def _dhan_group_tradebook_rows(rows: "list[dict]") -> "dict[tuple[str, str], dict]":
-    """Groups raw tradebook rows into one bucket per (masked_account,
-    group_key) — see `_dhan_security_key()`. Pure, no DB access. Returns
-    `{(account, group_key): {"events": [...], "meta": {...},
-    "resolved_symbol": str | None}}`, `events` sorted ascending by real
-    trade timestamp."""
-    groups: "dict[tuple[str, str], dict]" = {}
-    for row in rows:
-        raw = row.get("raw_row") or {}
-        dhan_raw = raw.get("_dhan_raw") or {}
-        key = _dhan_security_key(dhan_raw)
-        gkey = (row["account"], key)
-        bucket = groups.setdefault(gkey, {"events": [], "meta": None, "resolved_symbol": None})
-        is_buy = bool(row.get("buy_qty"))
-        qty = row.get("buy_qty") if is_buy else row.get("sell_qty")
-        value = row.get("buy_value") if is_buy else row.get("sell_value")
-        qty_f = float(qty) if qty is not None else 0.0
-        if qty_f <= 0:
-            continue
-        price = float(value) / qty_f if value is not None else 0.0
-        ts = _dhan_exchange_time(dhan_raw, row.get("trade_date"))
-        bucket["events"].append({
-            "side": "BUY" if is_buy else "SELL", "qty": qty_f, "price": price,
-            "trade_date": row.get("trade_date"), "ts": ts,
-            # `productType` (confirmed populated on every live row) —
-            # distinguishes a genuine same-day equity short (MIS/
-            # INTRADAY, legal) from a real missing-opening-inventory
-            # gap (CNC/delivery). See `_dhan_fifo_replay_trades()`'s
-            # own docstring.
-            "product_type": str(dhan_raw.get("productType") or "").strip().upper(),
-        })
-        if bucket["meta"] is None:
-            bucket["meta"] = _dhan_build_contract_meta(dhan_raw, row.get("exchange"))
-        if not bucket["resolved_symbol"] and row.get("symbol"):
-            bucket["resolved_symbol"] = row["symbol"]
-    for bucket in groups.values():
-        bucket["events"].sort(key=lambda e: e["ts"])
-    return groups
-
-
-async def _dhan_default_opening_lot_lookup(
-    raw_account: str, group_meta: dict, before_date: "date | None" = None,
-) -> "dict | None":
-    """Default `opening_lot_lookup` (gap #2) — resolves a pre-window
-    opening lot from `daily_book`'s EARLIEST row for (raw_account,
-    `group_meta["resolved_symbol"]`) that is STRICTLY BEFORE
-    `before_date` (the group's own first tradebook event's `trade_date`).
-    `resolved_symbol` is the group's own stored `symbol` DB column value
-    (populated only when Dhan's tradingsymbol resolution succeeded for
-    at least one trade in the group) — NEVER a Kite-style tradingsymbol
-    reconstructed from Dhan's raw `customSymbol`/strike/expiry fields
-    (see this section's own deviation note for why that reconstruction
-    is refused). `daily_book` stores the account UNMASKED (confirmed
-    live, 2026-11-30), hence the `raw_account` parameter.
-
-    The `before_date` bound matters: a `daily_book` row DATED ON day D
-    already reflects every trade THROUGH day D (it's an end-of-day
-    snapshot), so seeding from the earliest row with NO date bound would
-    double-count any trade that happened on or before that same row's
-    own date — confirmed on real live data (HFCL's first `daily_book`
-    positions row and its first tradebook BUY share the exact same
-    date, 2026-06-18). Without this bound, seeding ~30 shares and then
-    replaying those same 3 BUYs on top of the seed would silently
-    overstate the opening inventory by one full day's worth of trades.
-    `before_date=None` (no bound) is accepted for callers with no event
-    to anchor against — never used by the real orchestration path.
-
-    Returns `None` — never a guess — when `resolved_symbol` is absent or
-    no matching `daily_book` row exists strictly before `before_date`."""
-    resolved_symbol = group_meta.get("resolved_symbol")
-    if not resolved_symbol:
-        return None
-    from sqlalchemy import select
-    from backend.api.models import DailyBook
-    from backend.api.database import async_session
-
-    filters = [
-        DailyBook.account == raw_account,
-        DailyBook.symbol == resolved_symbol,
-        DailyBook.kind.in_(("holdings", "positions")),
-        DailyBook.avg_cost.isnot(None),
-    ]
-    if before_date is not None:
-        filters.append(DailyBook.date < before_date)
-
-    async with async_session() as session:
-        row = (await session.execute(
-            select(DailyBook.qty, DailyBook.avg_cost)
-            .where(*filters)
-            .order_by(DailyBook.date.asc())
-            .limit(1)
-        )).first()
-    if row is None or not row[0] or row[1] is None:
-        return None
-    return {"qty": float(row[0]), "price": float(row[1])}
-
-
-async def _dhan_default_spot_lookup(group_meta: dict) -> "float | None":
-    """Default `spot_lookup` (gap #1) — the underlying's own OHLCV close
-    price on the contract's `expiry` date, via `get_or_fetch_daily(
-    db_only=True)` (Tier 1/2 ONLY — NEVER a live broker call from a
-    batch derivation run; see CLAUDE.md's "no T+0 broker downloads"
-    guard). Resolves the underlying's exchange symbol from `group_meta[
-    "underlying_root"]` (best-effort, parsed from Dhan's own
-    `customSymbol` — see `_dhan_underlying_root()`) against the group's
-    OWN cash exchange (NFO/BFO -> NSE/BSE; anything else unchanged).
-    Returns `None` — never a guess — on any miss, parse failure, or
-    exception."""
-    root = group_meta.get("underlying_root")
-    expiry = group_meta.get("expiry")
-    if not root or not expiry:
-        return None
-    cash_exchange = {"NFO": "NSE", "BFO": "BSE"}.get(
-        group_meta.get("exchange") or "", group_meta.get("exchange") or "NSE",
-    )
-    try:
-        from backend.api.persistence.ohlcv_store import get_or_fetch_daily
-        bars = await get_or_fetch_daily(root, cash_exchange, expiry, expiry, db_only=True)
-    except Exception:
-        return None
-    for bar in bars:
-        if bar.get("date") == expiry.isoformat():
-            close = bar.get("close")
-            return float(close) if close is not None else None
-    return None
 
 
 async def _dhan_account_mask_map() -> "dict[str, str]":
@@ -1979,45 +1116,6 @@ async def derive_dhan_realized_pnl_from_tradebook(
         })
 
     return {"as_of": resolved_as_of, "by_account": by_account, "groups": group_results, "gaps": all_gaps}
-
-
-def build_pnl_derived_sync_row(masked_account: str, group: dict, *, broker: str = "dhan") -> dict:
-    """Builds one `broker_pnl_history` row payload for one derived-FIFO
-    contract group — see `build_pnl_summary_sync_row()`'s own precedent
-    for why this is a SEPARATE function from `build_sync_row()`, not a
-    third branch inside it (a derived-pnl row shares almost none of the
-    tradebook/pnl row's shape: no real `trade_id`/`order_id`/buy-sell-
-    qty-value, and its `dedup_key` is the contract's OWN group identity,
-    never a symbol/expiry/pull-range composite — see `build_dedup_key()`'s
-    own `'pnl_derived'` branch)."""
-    return {
-        "broker": broker,
-        "account": masked_account,
-        "segment": group.get("segment") or "equity",
-        "report_type": "pnl_derived",
-        "dedup_key": build_dedup_key("pnl_derived", row={"group_key": group["group_key"]}),
-        "symbol": group.get("display_symbol"),
-        "exchange": group.get("exchange"),
-        "instrument_type": group.get("instrument_type"),
-        "symbol_root": group.get("underlying_root"),
-        "expiry": group.get("expiry"),
-        "trade_date": None,
-        "trade_id": None,
-        "order_id": None,
-        "pull_range_start": None,
-        "pull_range_end": None,
-        "buy_qty": None, "sell_qty": None,
-        "buy_value": None, "sell_value": None,
-        "realized_pnl": group.get("realized_pnl"),
-        "raw_row": {
-            "method": "fifo_derived_v1",
-            "group_key": group.get("group_key"),
-            "event_count": group.get("event_count"),
-            "open_qty": group.get("open_qty"),
-            "gaps": group.get("gaps") or [],
-        },
-        "updated_at": datetime.now(timezone.utc),
-    }
 
 
 async def write_dhan_derived_pnl_rows(session, masked_account: str, groups: "list[dict]") -> int:

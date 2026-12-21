@@ -33,7 +33,7 @@
     "backend/api/algo/order_release.py::bare_create_task": 1,
     "backend/api/algo/order_release.py::except_pass": 1,
     "backend/api/algo/paper.py::bare_create_task": 4,
-    "backend/api/algo/pnl_history.py::except_pass": 1,
+    "backend/api/algo/pnl_history_queries.py::except_pass": 1,
     "backend/api/algo/replay/driver.py::naive_now": 8,
     "backend/api/algo/sim/driver.py::bare_create_task": 5,
     "backend/api/algo/sim/driver.py::naive_now": 9,

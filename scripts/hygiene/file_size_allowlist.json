@@ -32,7 +32,7 @@
     "backend/api/algo/order_release.py": 1151,
     "backend/api/algo/paper.py": 1531,
     "backend/api/algo/payoff_clip.py": 1665,
-    "backend/api/algo/pnl_history.py": 2056,
+    "backend/api/algo/pnl_history.py": 1154,
     "backend/api/algo/pnl_math.py": 617,
     "backend/api/algo/replay/driver.py": 837,
     "backend/api/algo/sim/driver.py": 2299,
