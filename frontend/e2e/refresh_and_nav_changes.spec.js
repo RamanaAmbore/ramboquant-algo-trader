@@ -28,7 +28,17 @@ test('UI bundle: ts colour + automation header + pulse refresh + 5d header', asy
   await expect(ts).toBeVisible();
   const tsColor = await ts.evaluate((el) => getComputedStyle(el).color);
   console.log(`[/automation] .algo-ts color = ${tsColor}`);
-  expect(tsColor).toBe('rgb(125, 211, 252)');
+  // The clock must paint with the info token. Resolve the token through a
+  // probe element so the spec follows the palette rather than a hardcoded value.
+  const infoToken = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--c-info)';
+    document.body.appendChild(probe);
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  });
+  expect(tsColor).toBe(infoToken);
 
   // /pulse — toolbar refresh icon, and the 5d column header.
   await page.goto('/pulse', { waitUntil: 'domcontentloaded' });

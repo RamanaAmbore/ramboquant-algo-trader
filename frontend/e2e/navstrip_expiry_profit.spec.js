@@ -273,8 +273,9 @@ test.describe('P pill slots 1 + 2 — F&O-filtered SSOT', () => {
 test.describe('Slot 3 — MCX options counted after instruments load', () => {
   test('slot 3 resolves the MCX underlying after instruments warm (MCX coverage regression guard)', async ({ page }) => {
     await loginAsAdmin(page);
-    const batchKeys = [];
-    await mockGroupCBookEnv(page, { onBatch: (keys) => batchKeys.push(...keys) });
+    // One entry per batchQuote call, so "after" means "a later request".
+    const batches = [];
+    await mockGroupCBookEnv(page, { onBatch: (keys) => batches.push(keys) });
 
     const batchDone = page.waitForResponse((r) => r.url().includes('/api/quote/batch'));
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
@@ -282,10 +283,22 @@ test.describe('Slot 3 — MCX options counted after instruments load', () => {
     await expect(strip).toBeVisible({ timeout: TIMEOUT });
     await batchDone;
 
-    // Regression pin: the MCX underlying resolves to the real CRUDEOIL future
-    // (not the synthetic MCX:CRUDEOIL stub key), so its spot is requested.
-    await expect.poll(() => batchKeys.includes('MCX:CRUDEOIL26DECFUT'), { timeout: TIMEOUT }).toBe(true);
-    expect(batchKeys.includes('MCX:CRUDEOIL'), 'stub key must not be used').toBe(false);
+    // Positive pin: the MCX underlying resolves to the real CRUDEOIL future,
+    // so its spot is requested. This is what keeps the check below from
+    // passing vacuously.
+    const hasReal = (b) => b.includes('MCX:CRUDEOIL26DECFUT');
+    await expect.poll(() => batches.some(hasReal), { timeout: TIMEOUT }).toBe(true);
+
+    // Negative pin, scoped to after the real future resolved. The synthetic
+    // MCX:CRUDEOIL stub is deliberately sent on the cold first pass, before
+    // the instrument index exists: base PositionStrip.svelte documents that
+    // fallback (its onMount comment: the cold-cache first load falls back to
+    // synthetic "MCX:CRUDEOIL" keys, then _loadUnderlyingSpots() re-runs once
+    // instruments resolve). Test added in e54c2d92d. Once the real future is
+    // resolved, no later batch may carry the stub.
+    const firstReal = batches.findIndex(hasReal);
+    const stubAfterReal = batches.slice(firstReal + 1).some((b) => b.includes('MCX:CRUDEOIL'));
+    expect(stubAfterReal, 'stub key must be absent from every spot batch sent after the real future resolved').toBe(false);
     const expirySpan = strip.locator('.ps-agg').first().locator('.ps-exp').first();
     await expect(expirySpan).not.toBeEmpty({ timeout: TIMEOUT });
   });
