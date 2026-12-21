@@ -13,49 +13,17 @@
 
 import { test, expect } from '@playwright/test';
 import { mockChainInstruments, fixtureOption } from './fixtures/chainInstruments.js';
+import { loginAsAdmin } from './fixtures/auth.js';
 
 // ── Auth ──────────────────────────────────────────────────────────────────
-const _USERS = ['ambore', 'rambo'];
-const _PASS  = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-let _cachedUser  = null;
-
-/**
- * Obtain a JWT once, inject it via initScript + extra headers, and
- * pre-seed the recent symbol so the /orders Chain tab is enabled.
- * Safe to call multiple times per test (idempotent after first run).
- */
+// Cached-token fast path via the shared fixture (no live /api/auth/login, which
+// the dead API proxy refuses). The Chain tab's recent-symbol seed is added on
+// top so the page opens with NIFTY pre-selected, as before.
 async function authOnce(page) {
-  if (!_cachedToken) {
-    for (const user of _USERS) {
-      for (const delay of [0, 20_000, 65_000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: user, password: _PASS },
-        });
-        if (resp.ok()) {
-          _cachedToken = (await resp.json()).access_token;
-          _cachedUser  = user;
-          break;
-        }
-        if (resp.status() !== 429) break;
-      }
-      if (_cachedToken) break;
-    }
-    if (!_cachedToken) throw new Error('authOnce: all login attempts failed');
-  }
-
-  // addInitScript fires before every navigation in this context.
-  await page.context().addInitScript(({ tok, usr, sym }) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: usr, username: usr, role: 'admin', display_name: usr,
-    }));
-    // Pre-seed the recent-symbol store so the Chain tab is pre-loaded on /orders.
+  await loginAsAdmin(page);
+  await page.context().addInitScript((sym) => {
     localStorage.setItem('ramboq.recent.symbol', sym);
-  }, { tok: _cachedToken, usr: _cachedUser || 'rambo', sym: 'NIFTY' });
-
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+  }, 'NIFTY');
 }
 
 // ── Deterministic chain world (tests 1-3) ─────────────────────────────────

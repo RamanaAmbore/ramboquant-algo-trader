@@ -36,6 +36,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { openOrdersTicket, submitUntilSent, pickSideAndQty } from './fixtures/ticketEnv.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
 
 test.setTimeout(90_000);
 
@@ -62,6 +63,8 @@ test.describe('D4 — double-click on Submit does not fire a duplicate order', (
     const requests = mockSlowTicketPlacement(page, 5_000);
 
     await loginAsAdmin(page);
+    // Instrument master for the URL-seeded symbol (lot size + contract lookup).
+    await mockChainInstruments(page);
     // Deterministic ticket (symbol from URL, mocked account/depth/preflight/mode).
     const submitBtn = await openOrdersTicket(page);
     await pickSideAndQty(page, 'BUY');
