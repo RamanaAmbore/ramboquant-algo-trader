@@ -39,6 +39,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPnlRange } from './fixtures/pnlRangeMock.js';
 
 // Round 2's admin/mcp research-thread header and strategies/[id]'s
 // header-card Pause/Activate button sit behind capabilities the default
@@ -224,6 +225,7 @@ test.describe('CardHeader adoption sweep — ChaseCard', () => {
 test.describe('CardHeader adoption sweep — PnlAnalysis "Performance" sub-card (Dashboard)', () => {
   test('title + benchmark toggle still work, shade present', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPnlRange(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     // Switch the chart card to its Performance tab (mounts PnlAnalysis).

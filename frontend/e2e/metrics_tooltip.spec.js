@@ -23,6 +23,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockCodeMetrics } from './fixtures/codeMetricsMock.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -82,6 +83,7 @@ async function closePopover(page) {
 test.describe('/admin/metrics — metric tooltips', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockCodeMetrics(page);
     await page.goto('/admin/metrics');
     // The page renders snapshots or an EmptyState.
     // Either way, headers are rendered, so we only need DOMContentLoaded.

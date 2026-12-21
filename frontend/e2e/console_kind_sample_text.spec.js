@@ -29,6 +29,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 const TIMEOUT = 20_000;
 
@@ -42,6 +43,7 @@ async function pickKind(page, label) {
 test.describe('Console kind dropdown — placeholder sample always reflects the selected kind, never becomes real value', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
     await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(1500);
   });
