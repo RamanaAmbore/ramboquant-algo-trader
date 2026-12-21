@@ -1110,17 +1110,24 @@ async def _opp_retry_halt_deferred_tp_arms_once() -> int:
 _FO_EXCHANGES = FO_EXCHANGES
 
 
-def _validate_ticket_mode(data, request) -> None:
-    """Reject draft mode and demo-user attempts at live/shadow orders."""
-    if data.mode == "draft":
-        raise HTTPException(status_code=400,
-            detail="Drafts are client-side; the backend doesn't track them.")
-    if data.mode not in ("paper", "live"):
-        raise HTTPException(status_code=400,
-            detail=f"unknown mode '{data.mode}'")
-    if getattr(request.state, "is_demo", False):
-        raise HTTPException(status_code=403,
-            detail="Demo mode — orders cannot be placed. Sign in to trade.")
+# Moved verbatim to orders_place_validate (re-exported; same objects).
+from backend.api.routes.orders_place_validate import (  # noqa: E402,F401
+    _validate_ticket_mode,
+    _opl_check_enum_field,
+    _opl_check_price_requirements,
+    _validate_ticket_enums,
+    _ticket_validate_account,
+    _accounts_disallowed_for_trader,
+    _trader_account_scope_error,
+    _ticket_closed_market_detail,
+    _opl_preflight_log_suffix,
+    _ticket_check_mcx_size_cap,
+    _opl_chase_eligible,
+    _opp_paper_write_placed_event,
+    _opp_paper_record_manual_event,
+    _opp_shadow_write_placed_event,
+    _ticket_reject_non_live_on_prod,
+)
 
 
 async def _validate_ticket_strategy_scope(data, request) -> None:
@@ -1145,44 +1152,7 @@ async def _validate_ticket_strategy_scope(data, request) -> None:
             )
 
 
-def _opl_check_enum_field(value, allowed: set, field_name: str) -> None:
-    """Raise 400 when value is set but not in the allowed set.
 
-    Extracted from _validate_ticket_enums to collapse the repetitive
-    if-field-not-in-set → raise pattern."""
-    if value and value not in allowed:
-        raise HTTPException(status_code=400,
-            detail=f"{field_name} must be one of {sorted(allowed)}")
-
-
-def _opl_check_price_requirements(data) -> None:
-    """Raise 400 when LIMIT/SL orders lack a price or trigger_price.
-
-    Extracted from _validate_ticket_enums to separate concerns."""
-    if data.order_type in ("LIMIT", "SL") and not data.price:
-        raise HTTPException(status_code=400, detail="price is required for LIMIT/SL")
-    if data.order_type in ("SL", "SL-M") and not data.trigger_price:
-        raise HTTPException(status_code=400, detail="trigger_price is required for SL/SL-M")
-
-
-def _validate_ticket_enums(data) -> None:
-    """Validate side, symbol, quantity, and all enum fields in the ticket."""
-    from backend.api.routes.orders_helpers import (
-        _TXN_TYPES, _EXCHANGES, _PRODUCTS, _ORDER_TYPES, _VARIETIES,
-    )
-    side = (data.side or "").upper()
-    if side not in _TXN_TYPES:
-        raise HTTPException(status_code=400, detail="side must be BUY or SELL")
-    sym = (data.tradingsymbol or "").upper().strip()
-    input_qty = int(data.quantity or 0)
-    if not sym or input_qty <= 0:
-        raise HTTPException(status_code=400,
-            detail="tradingsymbol and quantity > 0 are required")
-    _opl_check_enum_field(data.exchange,   _EXCHANGES,  "exchange")
-    _opl_check_enum_field(data.product,    _PRODUCTS,   "product")
-    _opl_check_enum_field(data.order_type, _ORDER_TYPES,"order_type")
-    _opl_check_enum_field(data.variety,    _VARIETIES,  "variety")
-    _opl_check_price_requirements(data)
 
 
 async def _resolve_fno_qty(data, exch: str, sym: str, input_qty: int) -> tuple[int, int]:
@@ -1278,73 +1248,7 @@ async def _ticket_validate_input(data, request) -> tuple[str, str, int, int]:
     return side, sym, contracts, lot_size
 
 
-def _ticket_validate_account(data) -> str:
-    """Resolve + validate account against `_loaded_accounts()`."""
-    account = (data.account or "").strip()
-    if not account:
-        raise HTTPException(status_code=400, detail="Account is required.")
-    from backend.brokers.registry import _loaded_accounts
-    if account not in _loaded_accounts():
-        raise HTTPException(status_code=400, detail=f"Unknown account: {account}.")
-    return account
 
-
-def _accounts_disallowed_for_trader(
-    requested: "set[str]", allowed: "list[str] | None",
-) -> "set[str]":
-    """Pure diff: which of `requested` account codes are NOT covered by
-    `allowed`. Case/whitespace-insensitive (mirrors
-    `admin.py:_coerce_assigned_accounts`'s own `.strip().upper()`
-    normalisation of a stored `assigned_accounts` list, so a DB value
-    saved in a different case than the request's `account` field still
-    matches).
-
-    `allowed=None` means "no restriction" — the caller's role is
-    firm-wide (`_FIRM_WIDE_ROLES` in rbac.py) and this function is a
-    no-op for it. `allowed=[]` (a trader with an empty
-    `assigned_accounts` list) is NOT the same thing — it disallows
-    every requested account, the documented fail-safe default in
-    `rbac.py`'s own "Horizontal scoping" section ("empty = NONE —
-    fail-safe").
-
-    Shared by `/ticket` (`_validate_trader_account_scope`, below — one
-    account) and `/basket` (`orders_basket.py:_bk_validate_account_scope`
-    — potentially several accounts across groups) so the comparison
-    rule lives in exactly one place, never duplicated.
-    """
-    if allowed is None:
-        return set()
-    allowed_norm = {str(a).strip().upper() for a in allowed if a}
-    return {a for a in requested if a.strip().upper() not in allowed_norm}
-
-
-def _trader_account_scope_error(account: str) -> HTTPException:
-    """403 for a trader-role caller whose requested account is outside
-    their own `assigned_accounts`.
-
-    Masked, unlike `_ticket_validate_account`'s "Unknown account"
-    message: by the time this raises, `account` has already passed
-    `_ticket_validate_account`'s/`_loaded_accounts()`'s "is this a real,
-    registered account" check — it is a genuine registered account
-    code, not the caller's own unregistered raw input (the exact
-    distinction `TestUnknownAccountMessageLeftUnmasked`
-    (`test_preflight_audit_db_account_mask_2026_12.py`) draws for why
-    THAT message is correctly left unmasked). This `detail` is
-    persisted into `audit_log.summary` (`AuditMiddleware`'s
-    `_audit_parse_summary` stores a 403 response's `detail` verbatim)
-    and into `mcp_audit.result_summary` (`lab.py`'s
-    `_audit("error", f"{e.status_code}: {e.detail}")`) — the same leak
-    class `_ticket_record_preflight_block` was fixed for in that same
-    test module."""
-    from backend.shared.helpers.utils import mask_account
-    masked = mask_account(account) if account else account
-    return HTTPException(
-        status_code=403,
-        detail=(
-            f"Account {masked} not in your assigned_accounts list. "
-            f"Ask an admin to grant access, or pick an account you own."
-        ),
-    )
 
 
 async def _validate_trader_account_scope(account: str, request) -> None:
@@ -1473,26 +1377,6 @@ async def _ticket_enforce_lot_and_fat_finger(
         )
 
 
-def _ticket_closed_market_detail(exchange: str, sym: str) -> str:
-    """Build the 409 detail message for a closed-exchange order rejection.
-
-    Mentions the evening-session override (2026-10-20 fix) when the
-    exchange's segment config declares `evening_open_on_holidays: true`
-    (e.g. MCX) — the generic "market hours" wording alone doesn't explain
-    why the same exchange can be open past 17:00 on a holiday."""
-    from backend.api.algo.agent_engine import _segment_for_exchange
-    from backend.shared.helpers.utils import config as _cfg
-
-    seg = (exchange or "").upper()
-    seg_name = _segment_for_exchange(exchange)
-    seg_cfg = ((_cfg.get("market_segments", {}) or {}).get(seg_name, {}) or {}) if seg_name else {}
-    if seg_cfg.get("evening_open_on_holidays"):
-        return (f"Exchange {seg} is closed. Orders for {sym} can only be "
-                f"placed during {seg}'s market hours, or its evening "
-                f"session on a holiday.")
-    return (f"Exchange {seg} is closed. Orders for {sym} can only be "
-            f"placed during {seg}'s market hours (IST holidays apply).")
-
 
 async def _ticket_gate_market_hours_and_align_price(data, sym: str) -> None:
     """Reject orders on closed exchanges and align price + trigger_price
@@ -1555,16 +1439,6 @@ async def _ticket_check_mcx_lot_cache(
     return lot_size
 
 
-def _opl_preflight_log_suffix(pf: dict) -> str:
-    """Return the blocked-codes suffix for the preflight log line.
-
-    Returns '' when ok, else ' — N blocker(s): CODE1, CODE2'.
-    Extracted from _ticket_run_preflight to remove inline ternary."""
-    if pf.get("ok"):
-        return ""
-    codes = ', '.join(b.get('code', '?') for b in pf.get('blocked', []))
-    return f" — {len(pf['blocked'])} blocker(s): {codes}"
-
 
 async def _ticket_run_preflight(data, account: str, sym: str, side: str, qty: int) -> dict:
     """Preflight the LIVE order via the actions engine. Raises 503 on
@@ -1602,107 +1476,15 @@ async def _ticket_run_preflight(data, account: str, sym: str, side: str, qty: in
     return _pf
 
 
-async def _ticket_record_preflight_block(
-    data, account: str, sym: str, side: str, qty: int, pf: dict,
-) -> None:
-    """Persist a REJECTED AlgoOrder + preflight_block event when
-    preflight blocks the order. Best-effort — swallows persistence errors
-    so the caller still returns the 422 to the operator."""
-    from backend.api.database import async_session
-    from backend.api.models import AlgoOrder
-    try:
-        from backend.api.algo.agent_engine import get_agent_id_by_slug as _g_aid
-        from backend.api.algo.order_events import write_event as _write_ev
-        _live_manual_aid: int | None = None
-        try:
-            _live_manual_aid = await _g_aid("manual")
-        except Exception:
-            pass
-        async with async_session() as _s:
-            _row = AlgoOrder(
-                account=account, symbol=sym,
-                exchange=(data.exchange or "NFO"),
-                transaction_type=side, quantity=qty,
-                initial_price=(float(data.price)
-                               if data.price is not None else None),
-                status="REJECTED", engine="live", mode="live",
-                agent_id=_live_manual_aid,
-                strategy_id=data.strategy_id,
-                source=(data.source or "ticket"),
-                mcp_request_id=getattr(data, "mcp_request_id", None),
-                detail=f"preflight blocked: "
-                       f"{', '.join(b.get('code','?') for b in pf['blocked'])}",
-            )
-            _s.add(_row)
-            await _s.commit()
-            _algo_id = _row.id
-        await _write_ev(
-            _algo_id, "preflight_block",
-            f"{', '.join(b.get('reason','?') for b in pf['blocked'])[:300]}",
-            payload={"blocked": pf["blocked"],
-                     "diagnostics": pf.get("diagnostics", {})},
-        )
-        try:
-            from backend.api.audit import write_audit_event as _wae
-            from backend.shared.helpers.utils import mask_account
-            _block_codes = ', '.join(b.get('code', '?') for b in pf['blocked'])
-            _masked_account = mask_account(account)
-            _wae(
-                category="order.reject",
-                action="PREFLIGHT_BLOCKED",
-                actor_username="operator",
-                actor_role="admin",
-                target_type="algo_order",
-                target_id=str(_algo_id),
-                summary=(
-                    f"preflight blocked: {_block_codes} — "
-                    f"{sym} {side} {qty} acct={_masked_account}"
-                )[:1000],
-            )
-        except Exception as _aue:
-            logger.debug(f"[LIVE-TICKET] preflight_block audit write skipped: {_aue}")
-    except Exception as _ev_err:
-        logger.warning(f"[LIVE-TICKET] preflight_block log failed: "
-                       f"{_ev_err}")
-
-
-def _ticket_check_mcx_size_cap(
-    data, sym: str, contracts: int, lot_size: int,
-) -> None:
-    """Hard MCX_MAX_LOTS-lot cap for MCX/NCO. Input `contracts = lots ×
-    lot_size` (already validated) so lots = contracts // lot_size is exact.
-
-    Close orders are exempt — the operator must be able to close any
-    open position regardless of size, so no cap is enforced when
-    intent == 'close'.
-
-    `data.intent` here is the value `_ticket_enforce_lot_and_fat_finger`
-    already normalized to the SERVER-VERIFIED result earlier in the same
-    request (called first in `ticket_order_handler`, before this function
-    runs from `_ticket_place_live`) — not the raw client claim. For MCX/
-    NCO specifically this close exemption is the ONLY size guard (G2 above
-    exempts MCX/NCO unconditionally), so trusting an unverified claim here
-    would have been a complete bypass of this cap (2026-09-27 audit)."""
-    _ticket_exch = (data.exchange or "NFO")
-    if not is_commodity_exchange(_ticket_exch):
-        return
-    if (getattr(data, "intent", None) or "").lower() == "close":
-        return
-    _lots = max(1, contracts // lot_size) if lot_size > 0 else contracts
-    if _lots > MCX_MAX_LOTS:
-        logger.error(
-            f"[MCX-SIZE-GUARD] {_ticket_exch}/{sym}: lots={_lots} "
-            f"lot_size={lot_size} — exceeds {MCX_MAX_LOTS}-lot "
-            f"safety cap. Refusing order."
-        )
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Order size {_lots} lots for {sym} exceeds "
-                f"the {MCX_MAX_LOTS}-lot safety limit. If intentional, "
-                f"contact support to increase the limit."
-            ),
-        )
+# Moved verbatim to orders_place_persist (re-exported; same objects).
+from backend.api.routes.orders_place_persist import (  # noqa: E402,F401
+    _ticket_record_preflight_block,
+    _opl_send_failure_alert,
+    _opl_record_manual_failure,
+    _opp_paper_persist_row,
+    _opp_paper_register_chase,
+    _opp_shadow_persist_row,
+)
 
 
 async def _ticket_persist_live_algo_order(
@@ -1785,18 +1567,6 @@ async def _ticket_persist_live_algo_order(
         return None
 
 
-def _opl_chase_eligible(data, order_type: str) -> bool:
-    """Return True when the ticket qualifies for the live chase loop.
-
-    Requires chase=True, LIMIT order type, and a positive price.
-    Extracted from _ticket_place_or_chase_live to reduce CC there."""
-    return bool(
-        data.chase
-        and order_type == "LIMIT"
-        and data.price is not None
-        and data.price > 0
-    )
-
 
 async def _ticket_place_or_chase_live(
     data, account: str, sym: str, side: str, qty: int,
@@ -1873,53 +1643,6 @@ async def _ticket_seed_broker_order_id(live_algo_id: int, order_id) -> None:
         )
 
 
-def _opl_send_failure_alert(account: str, sym: str, data, side: str,
-                            qty: int, kite_msg: str) -> None:
-    """Best-effort Telegram/email alert for a live ticket failure.
-
-    Extracted from _ticket_handle_live_place_error to reduce CC there."""
-    try:
-        from backend.shared.helpers.alert_utils import send_order_failure_alert
-        send_order_failure_alert(
-            account=account, symbol=sym,
-            exchange=(data.exchange or "NFO"), side=side,
-            qty=qty, mode="live", source="ticket",
-            error=kite_msg,
-        )
-    except Exception:
-        pass
-
-
-def _opl_record_manual_failure(account: str, sym: str, data, side: str,
-                                qty: int, kite_msg: str) -> None:
-    """Best-effort agent_events write for a live ticket failure.
-
-    Extracted from _ticket_handle_live_place_error to reduce CC there.
-
-    2026-12 audit fix (sibling of 4f3160f0a, persisted-data leak, not
-    HTTP) — `kite_msg` can carry a raw broker account code embedded by
-    `RemoteBroker._call()` (see `_ticket_handle_live_place_error`'s own
-    comment). Unlike that function's other raw-`kite_msg` consumers
-    (logger, failure alert, breaker alert), this one is written
-    verbatim into `AgentEvent.detail` and served unmasked by
-    `/agents/{slug}/events` and `/agents/recent-events` — there is no
-    downstream masking for this path, so it must be masked here, at the
-    point of persistence. `account` itself (the event's own `account`
-    field) is deliberately left unmasked — out of scope for this fix;
-    all three `record_manual_event` call sites in this module share
-    that same pre-existing convention."""
-    try:
-        from backend.api.algo.agent_engine import record_manual_event
-        from backend.shared.helpers.utils import mask_account_in_text
-        masked_kite_msg = mask_account_in_text(kite_msg) or kite_msg
-        asyncio.create_task(record_manual_event(
-            outcome="action_failure", source=data.source or "ticket",
-            account=account, symbol=sym,
-            exchange=(data.exchange or "NFO"), side=side,
-            qty=qty, mode="live", error=masked_kite_msg,
-        ))
-    except Exception:
-        pass
 
 
 async def _ticket_handle_live_place_error(
@@ -2293,131 +2016,6 @@ async def _ticket_place_live(
         )
 
 
-async def _opp_paper_persist_row(
-    data, request, account: str, sym: str, side: str, qty: int,
-) -> int:
-    """Persist the paper AlgoOrder row. Returns algo_order_id. Raises 500 on DB failure.
-
-    Sprint 22a — `session_id` stamped from `execution.get_current_
-    history_id()`. This is exactly the "manual ticket placed directly on
-    dev" call site that justified the module-level accessor design over
-    threading the value through an agent `context` dict — this route has
-    no such context at all.
-    """
-    from backend.api.database import async_session
-    from backend.api.models import AlgoOrder
-    from backend.api.routes.execution import get_current_history_id
-    from backend.api.routes.orders_helpers import _resolve_target_pct
-
-    detail = (f"[PAPER-TICKET] manual {side} {qty} {sym} "
-              f"@₹{data.price:.2f}" if data.price is not None
-              else f"[PAPER-TICKET] manual {side} {qty} {sym} @MARKET")
-    _manual_aid: int | None = None
-    try:
-        from backend.api.algo.agent_engine import get_agent_id_by_slug
-        _manual_aid = await get_agent_id_by_slug("manual")
-    except Exception:
-        pass
-    _eff_target_pct = _resolve_target_pct(data.target_pct)
-    _req_id = (request.scope.get("state") or {}).get("request_id")
-    try:
-        async with async_session() as s:
-            row = AlgoOrder(
-                account=account, symbol=sym, exchange=(data.exchange or "NFO"),
-                transaction_type=side, quantity=qty,
-                initial_price=(float(data.price) if data.price is not None else None),
-                status="OPEN", engine="paper", mode="paper",
-                agent_id=_manual_aid,
-                strategy_id=data.strategy_id,
-                request_id=_req_id,
-                target_pct=(_eff_target_pct if _eff_target_pct > 0 else None),
-                # template_id / template_hold_override /
-                # template_overrides_json are no longer persisted
-                # (Bracket/Template-GTT removal, T3.1, 2026-11) — see
-                # the identical note in _ticket_persist_live_algo_order.
-                product=(data.product or "NRML"),
-                source=(data.source or "ticket"),
-                mcp_request_id=getattr(data, "mcp_request_id", None),
-                detail=detail,
-                session_id=get_current_history_id(),
-            )
-            s.add(row)
-            await s.commit()
-            return row.id
-    except Exception as e:
-        logger.error(f"[PAPER-TICKET] DB write failed: {e}")
-        from backend.shared.helpers.utils import mask_account_in_text
-        _masked_e = mask_account_in_text(str(e)) or str(e)
-        raise HTTPException(status_code=500, detail=f"DB write failed: {_masked_e}")
-
-
-def _opp_paper_register_chase(
-    data, account: str, sym: str, side: str, qty: int, algo_order_id: int,
-) -> None:
-    """Register the paper order with the chase engine when chase is requested."""
-    from backend.api.algo.paper import get_prod_paper_engine
-    if data.price is not None and qty > 0 and data.chase:
-        try:
-            agg = (data.chase_aggressiveness or "low").lower()
-            if agg not in ("low", "med", "high"):
-                agg = "low"
-            engine = get_prod_paper_engine()
-            engine.register_open_order({
-                "algo_order_id": algo_order_id,
-                "account":       account,
-                "symbol":        sym,
-                "side":          side,
-                "qty":           qty,
-                "limit_price":   float(data.price),
-                "initial_price": float(data.price),
-                "exchange":      (data.exchange or "NFO"),
-                "agent_slug":    "manual-ticket",
-                "action_type":   "place_order",
-                "chase_agg":     agg,
-                "strategy_id":      data.strategy_id,
-                "is_close_intent":  (getattr(data, "intent", "") or "").lower() == "close",
-            })
-        except Exception as e:
-            logger.warning(f"[PAPER-TICKET] engine register failed: {e}")
-    elif not data.chase:
-        logger.info(f"[PAPER-TICKET] chase opted out — order #{algo_order_id} "
-                    f"resting at limit ₹{data.price}")
-
-
-def _opp_paper_write_placed_event(
-    algo_order_id: int, account: str, sym: str, side: str, qty: int, data,
-) -> None:
-    """Fire-and-forget: write the 'placed' AlgoOrderEvent."""
-    try:
-        from backend.api.algo.order_events import write_event as _write_evt
-        asyncio.create_task(_write_evt(
-            algo_order_id, "placed",
-            f"[PAPER-TICKET] manual {side} {qty} {sym} "
-            f"{'@₹' + f'{data.price:.2f}' if data.price is not None else '@MARKET'}",
-            payload={
-                "account": account, "price": data.price,
-                "exchange": data.exchange or "NFO",
-                "source": "ticket",
-            },
-        ))
-    except Exception:
-        pass
-
-
-def _opp_paper_record_manual_event(
-    algo_order_id: int, account: str, sym: str, side: str, qty: int, data,
-) -> None:
-    """Fire-and-forget: record the manual_event for the paper ticket."""
-    try:
-        from backend.api.algo.agent_engine import record_manual_event
-        asyncio.create_task(record_manual_event(
-            outcome="action_success", source=data.source or "ticket",
-            account=account, symbol=sym,
-            exchange=(data.exchange or "NFO"), side=side,
-            qty=qty, mode="paper", order_id=str(algo_order_id),
-        ))
-    except Exception:
-        pass
 
 
 async def _ticket_place_paper(data, request, account: str, sym: str, side: str, qty: int):
@@ -2447,78 +2045,6 @@ async def _ticket_place_paper(data, request, account: str, sym: str, side: str, 
         detail=f"Paper order #{algo_order_id} placed — chase loop will fill it on the next bid/ask cross.",
     )
 
-
-async def _opp_shadow_persist_row(
-    data, request, account: str, sym: str, side: str, qty: int,
-) -> int:
-    """Persist the shadow AlgoOrder row (audit-1/F5 fix). Mirrors
-    `_opp_paper_persist_row`'s field shape (account/symbol/exchange/
-    quantity/price/strategy_id/product/source/detail/session_id), but
-    with `engine='shadow', mode='shadow'`, no `agent_id` lookup and no
-    chase registration — a shadow order is a dry-run (log + persist
-    only, no fill ever tracked), matching `basket_order_handler`'s own
-    `eff_mode == "shadow"` leg branch in `orders_basket.py`, which also
-    omits `agent_id` for the same reason (nothing is ever dispatched
-    for a shadow row, so there is no action to attribute to an agent).
-    Raises 500 on DB failure, same convention as the paper persist
-    helper."""
-    from backend.api.database import async_session
-    from backend.api.models import AlgoOrder
-    from backend.api.routes.execution import get_current_history_id
-    from backend.api.routes.orders_helpers import _resolve_target_pct
-
-    detail = (f"[SHADOW-TICKET] manual {side} {qty} {sym} "
-              f"@₹{data.price:.2f}" if data.price is not None
-              else f"[SHADOW-TICKET] manual {side} {qty} {sym} @MARKET")
-    _eff_target_pct = _resolve_target_pct(data.target_pct)
-    _req_id = (request.scope.get("state") or {}).get("request_id")
-    try:
-        async with async_session() as s:
-            row = AlgoOrder(
-                account=account, symbol=sym, exchange=(data.exchange or "NFO"),
-                transaction_type=side, quantity=qty,
-                initial_price=(float(data.price) if data.price is not None else None),
-                status="OPEN", engine="shadow", mode="shadow",
-                strategy_id=data.strategy_id,
-                request_id=_req_id,
-                target_pct=(_eff_target_pct if _eff_target_pct > 0 else None),
-                product=(data.product or "NRML"),
-                source=(data.source or "ticket"),
-                mcp_request_id=getattr(data, "mcp_request_id", None),
-                detail=detail,
-                session_id=get_current_history_id(),
-            )
-            s.add(row)
-            await s.commit()
-            return row.id
-    except Exception as e:
-        logger.error(f"[SHADOW-TICKET] DB write failed: {e}")
-        from backend.shared.helpers.utils import mask_account_in_text
-        _masked_e = mask_account_in_text(str(e)) or str(e)
-        raise HTTPException(status_code=500, detail=f"DB write failed: {_masked_e}")
-
-
-def _opp_shadow_write_placed_event(
-    algo_order_id: int, account: str, sym: str, side: str, qty: int, data,
-) -> None:
-    """Fire-and-forget: write the 'placed' AlgoOrderEvent for a shadow
-    ticket. Mirrors `_opp_paper_write_placed_event` but labeled
-    [SHADOW-TICKET], never [PAPER-TICKET] — the two must stay visibly
-    distinguishable in the order event log."""
-    try:
-        from backend.api.algo.order_events import write_event as _write_evt
-        asyncio.create_task(_write_evt(
-            algo_order_id, "placed",
-            f"[SHADOW-TICKET] manual {side} {qty} {sym} "
-            f"{'@₹' + f'{data.price:.2f}' if data.price is not None else '@MARKET'}",
-            payload={
-                "account": account, "price": data.price,
-                "exchange": data.exchange or "NFO",
-                "source": "ticket",
-            },
-        ))
-    except Exception:
-        pass
 
 
 async def _ticket_place_shadow(data, request, account: str, sym: str, side: str, qty: int):
@@ -2569,46 +2095,6 @@ async def _ticket_place_shadow(data, request, account: str, sym: str, side: str,
                 f"made (dev shadow session active)."),
     )
 
-
-def _ticket_reject_non_live_on_prod(mode: "str | None") -> None:
-    """Sprint 6 (D1/OD-1) — prod is live-only. A manual ticket's `mode`
-    other than the literal string `"live"` (today that's only `"paper"`
-    — `"draft"` never reaches the backend at all, see
-    `OrderTicket.svelte`'s own mode gate around its `placeTicketOrder()`
-    call) has no destination left on prod: `_ticket_place_paper()` uses
-    `get_prod_paper_engine()`, whose boot-time `recover_from_db()` only
-    ever re-registers rows for a future chase that no longer exists on
-    prod after this sprint (see `paper.py`'s one-shot live-only
-    migration). Refused OUTRIGHT, before any other validation runs, so
-    a non-live ticket never gets as far as a persisted `AlgoOrder` row.
-
-    Extracted as its own function (rather than an inline check in
-    `ticket_order_handler`) purely to keep that function's own
-    cyclomatic complexity under the push-gate threshold — same pattern
-    this module already uses for `_ticket_enforce_lot_and_fat_finger`
-    and friends.
-
-    Dev is UNAFFECTED — this is gated on `is_prod_branch()`, and dev's
-    own paper routing (`_ticket_place_paper`) is untouched; this check
-    is a complete no-op there.
-
-    The MCP `place_order` tool shares this exact pipeline
-    (`kite_server.py` → `POST /api/mcp/place-order` → `lab.py` →
-    `ticket_order_handler`) and its own `PlaceOrderRequest.mode`
-    defaults to `"paper"` — so on prod, MCP placement now requires an
-    EXPLICIT `mode="live"` or it 403s here, same as a manual ticket.
-    """
-    from backend.shared.helpers.utils import is_prod_branch
-
-    if is_prod_branch() and mode != "live":
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Non-live tickets are not available on prod — paper "
-                "trading runs on dev only. Submit with mode='live', or "
-                "use dev.ramboq.com for a paper order."
-            ),
-        )
 
 
 async def ticket_order_handler(data, request) -> object:  # type: ignore[return]

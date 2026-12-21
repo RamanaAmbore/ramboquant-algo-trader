@@ -356,72 +356,19 @@ async def _place_order_set_product_template(row_id: int, product: str) -> None:
 # forward-looking, premium-percent match among currently QUOTED
 # strikes at order-entry time. Never merge the two.
 
-def _al_hedge_precheck_symbol(exchange: str, symbol: str, hedge_pct) -> "dict | None":
-    """Cheap, synchronous gate before any broker/DB call: `hedge_pct`
-    unset, a non-NFO exchange, or a symbol that doesn't parse as an
-    option all mean "no hedge possible here" — no reason to pay for a
-    position fetch or a quote call first. Returns the parsed symbol
-    dict (`parse_tradingsymbol()`'s own shape) on success, else None.
-    """
-    if not hedge_pct:
-        return None
-    if str(exchange or "").upper() != "NFO":
-        return None
-    from backend.api.algo.derivatives import parse_tradingsymbol
-    parsed = parse_tradingsymbol(symbol)
-    if not parsed or parsed.get("kind") != "opt":
-        return None
-    return parsed
+# Moved verbatim to actions_live_hedge_helpers (re-exported; same objects).
+from backend.api.algo.actions_live_hedge_helpers import (  # noqa: E402,F401
+    _al_hedge_precheck_symbol,
+    _al_hedge_account_signal,
+    _al_hedge_account_is_degraded,
+    _al_hedge_fallback_ctx,
+    _al_hedge_build_leg_dict,
+    _al_chase_status_str,
+    _al_chase_outcome_is_failure,
+    _al_detect_hedge_pairing_issue,
+)
 
 
-async def _al_hedge_account_signal(account: str) -> "tuple[list | None, list]":
-    """One `fetch_positions()` pass. Returns `(dfs, signal)`, or
-    `(None, [])` on a fetch exception. `signal` is `positions.py`'s own
-    `_extract_per_account_signal()` shape — reused rather than
-    re-derived, so this reads the IDENTICAL per-account health/outage
-    classification `/api/positions` itself relies on (see CLAUDE.md,
-    "Per-account failures degrade one account, never the batch")."""
-    try:
-        from backend.brokers.broker_apis import fetch_positions as _fp
-        dfs = await asyncio.to_thread(_fp)
-    except Exception:
-        return None, []
-    from backend.api.routes.positions import _extract_per_account_signal
-    return dfs, _extract_per_account_signal(dfs)
-
-
-def _al_hedge_account_is_degraded(dfs: "list | None", signal: list, account: str) -> bool:
-    """True when THIS specific account's own fetch cannot be trusted —
-    never inferred from whether some OTHER account in the same batch
-    happened to come back healthy.
-
-    Two signals, both scoped to `account`:
-      1. A full-batch outage (`positions._is_positions_outage`) — every
-         account failed, or the whole per-account fetch came back empty
-         while accounts are genuinely configured. No per-account signal
-         can be trusted when the whole fetch is down.
-      2. This account's OWN entry in `signal` is tagged `stale` or
-         `fetch_failed` — set by `_stale_substitute_frame`/
-         `_lkg_or_fallback` on every degraded path, always alongside an
-         explicit `account` tag (`broker_apis.py`). A genuinely healthy
-         EMPTY account frame carries NO account tag at all (its
-         `"account"` row/column is only populated on a non-empty
-         frame) — so an account with no matching, explicitly-bad entry
-         here is a confirmed-flat, confirmed-healthy account, not an
-         untrustworthy one. The full-batch check above is what catches
-         the case where this account is missing from the signal
-         because the ENTIRE fetch failed, rather than because it is
-         genuinely flat.
-    """
-    from backend.api.routes.positions import _is_positions_outage
-    if _is_positions_outage(dfs or []):
-        return True
-    account_upper = str(account or "").upper()
-    for s in signal:
-        acct = s.get("account")
-        if acct and str(acct).upper() == account_upper and (s.get("stale") or s.get("fetch_failed")):
-            return True
-    return False
 
 
 async def _al_hedge_close_guard(
@@ -483,21 +430,6 @@ async def _al_hedge_close_guard(
 #  default argument), so a test can patch it down directly.
 _AL_HEDGE_GUARD_TIMEOUT_S = 8
 
-
-def _al_hedge_fallback_ctx(symbol: str, side: str, qty: int) -> dict:
-    """The one shared 'no `hedge_ctx` resolved yet' alert-identity
-    shape: the PARENT's own symbol with the hedge's own (opposite)
-    side, never the parent's own side (which would misleadingly read
-    as the parent itself having been rejected). Used both by the
-    pre-dispatch close-guard timeout (`_al_hedge_precheck_and_guard`)
-    and the post-dispatch resolution/preparation except
-    (`_al_resolve_and_prepare_hedge`) — kept as one function so the two
-    call sites can never drift on this shape independently."""
-    return {
-        "symbol": symbol,
-        "side": "SELL" if str(side).upper() == "BUY" else "BUY",
-        "qty": qty,
-    }
 
 
 async def _al_hedge_precheck_and_guard(
@@ -601,33 +533,6 @@ async def _al_hedge_precheck_and_guard(
         )
         return None
 
-
-def _al_hedge_build_leg_dict(
-    candidates: dict, result: dict, opt_type: str, side: str,
-    exchange: str, qty: int, account: str, symbol: str,
-) -> "dict | None":
-    """Resolve the winning strike's own tradingsymbol out of the same
-    candidates book the search ran over, and flip the side. Returns
-    None (log + skip) on the pathological case of a winning strike
-    whose own quote entry carries no symbol."""
-    hedge_strike = result["strike"]
-    hedge_sym = ((candidates.get(hedge_strike) or {}).get(opt_type.lower()) or {}).get("sym")
-    if not hedge_sym:
-        from backend.shared.helpers.utils import mask_account
-        logger.warning(
-            f"[LIVE] place_order hedge leg resolved a strike with no "
-            f"tradingsymbol for {mask_account(account)} {exchange}/{symbol} "
-            f"— proceeding unhedged"
-        )
-        return None
-    hedge_side = "SELL" if str(side).upper() == "BUY" else "BUY"
-    return {
-        "symbol": hedge_sym,
-        "exchange": exchange,
-        "side": hedge_side,
-        "qty": qty,
-        "price": result["price"],
-    }
 
 
 async def _al_hedge_resolve_leg(
@@ -904,30 +809,6 @@ async def _al_resolve_and_prepare_hedge(
         return None, None
 
 
-def _al_chase_status_str(outcome) -> str:
-    """Normalize a `chase_order()` outcome (a real `ChaseResult`, a
-    test double, or a raised exception) to an uppercase status string.
-    `status` may be a real `ChaseStatus` enum member or a bare string
-    — both compare the same way via `.value` when present. An
-    exception has no status at all; it reads as the sentinel
-    `"EXCEPTION"`, never mistaken for a real `ChaseStatus` value."""
-    if isinstance(outcome, Exception):
-        return "EXCEPTION"
-    status = getattr(outcome, "status", None)
-    return str(getattr(status, "value", status) or "").upper()
-
-
-def _al_chase_outcome_is_failure(outcome) -> bool:
-    """True when a `chase_order()` call did not reach a genuinely
-    filled (full or partial) state. Covers both a raised exception AND
-    a non-raising failure `ChaseResult` — e.g. the per-(account,
-    symbol, exchange) position-resolution lock's contended-fast-fail
-    path, or ordinary attempt exhaustion, neither of which raises;
-    both leave `status` at FAILED/CANCELLED/HELD rather than
-    FILLED/PARTIAL. Used for BOTH the parent's and the hedge leg's own
-    outcome — it is not hedge-specific despite most of its callers
-    being in this file's hedge section."""
-    return _al_chase_status_str(outcome) not in ("FILLED", "PARTIAL")
 
 
 async def _al_handle_hedge_chase_outcome(
@@ -968,39 +849,6 @@ async def _al_handle_hedge_chase_outcome(
     except Exception:
         pass
 
-
-def _al_detect_hedge_pairing_issue(parent_outcome, hedge_outcome) -> "str | None":
-    """After both legs' `chase_order()` calls have settled, detect the
-    two shapes where the parent/hedge pairing itself is wrong even
-    though neither leg necessarily "failed" in isolation:
-
-      - The parent did not fully fill (any status other than FILLED,
-        including an exception or PARTIAL) while the hedge leg IS live
-        (FILLED or PARTIAL) — the hedge is now an orphan, naked
-        position with no (or a smaller) parent position behind it.
-      - The hedge leg itself is only PARTIAL — it covers less than the
-        full intended hedge quantity, leaving part of the parent's own
-        position unhedged even when the parent filled completely.
-
-    Returns a human-readable reason, or None when the pairing is fine.
-    Deliberately does NOT re-alert the plain "hedge is dead"
-    (FAILED/CANCELLED/HELD/exception) case — `_al_handle_hedge_chase_
-    outcome` already covers that; this function only ever fires when
-    the hedge leg is otherwise reported live.
-    """
-    hedge_status = _al_chase_status_str(hedge_outcome)
-    hedge_is_live = hedge_status in ("FILLED", "PARTIAL")
-    parent_filled_fully = _al_chase_status_str(parent_outcome) == "FILLED"
-
-    if not parent_filled_fully and hedge_is_live:
-        return (
-            f"parent order did not fully fill (status={_al_chase_status_str(parent_outcome)}) "
-            f"while the hedge leg is live (status={hedge_status}) — hedge may now be "
-            f"unmatched or orphaned"
-        )
-    if hedge_status == "PARTIAL":
-        return "hedge leg only partially filled — part of the intended hedge coverage is missing"
-    return None
 
 
 async def _al_alert_hedge_pairing_issue(
@@ -1665,39 +1513,16 @@ async def _action_live_close_position(agent, context: dict, params: dict):
         raise RuntimeError(f"close_position chase HELD: {_result.detail}")
 
 
-def _al_modify_build_kwargs(params: dict) -> dict:
-    """Build the kwargs dict for modify_order from action params.
-
-    `agent_grammar.yaml`'s `modify_order` params_schema documents
-    `new_qty` / `new_price` / `new_trigger` as the canonical field names
-    (alongside `account` / `broker_order_id`), but this handler has
-    always actually read `quantity` / `price` / `trigger_price` instead
-    — a schema/behavior mismatch flagged by a 2026-10 audit. An agent
-    written to match the documented schema silently did nothing in live
-    mode (no error — the params it set were just never read). Fixed:
-    the schema-documented key is now checked FIRST (using `is not None`
-    semantics, matching this function's existing convention) with the
-    original internal key name kept as a fallback so any
-    already-authored agent using either vocabulary still works.
-    `order_type` / `validity` have no schema-documented alias — they are
-    internal-only knobs, unchanged.
-    """
-    kwargs: dict = {}
-    for schema_field, legacy_field, kwarg in (
-        ("new_qty",     "quantity",      "quantity"),
-        ("new_price",   "price",         "price"),
-        ("new_trigger", "trigger_price", "trigger_price"),
-    ):
-        v = params.get(schema_field)
-        if v is None:
-            v = params.get(legacy_field)
-        if v is not None:
-            kwargs[kwarg] = v
-    for field in ("order_type", "validity"):
-        v = params.get(field)
-        if v is not None:
-            kwargs[field] = v
-    return kwargs
+# Moved verbatim to actions_live_helpers (re-exported; same objects).
+from backend.api.algo.actions_live_helpers import (  # noqa: E402,F401
+    _al_modify_build_kwargs,
+    _al_positions_to_rows,
+    _al_positions_filter,
+    _al_parse_failure_row,
+    _al_expiry_context_shim,
+    _al_agent_close_hold_message,
+    _al_resolve_release_timeout_minutes,
+)
 
 
 async def _al_modify_fetch_order_meta(order_id: str) -> "tuple[str | None, str | None]":
@@ -2080,52 +1905,16 @@ async def _al_cancel_broker_orders(
     return cancelled, errors
 
 
-async def _al_accounts_for_trader_role() -> "list[str]":
-    """Every account assigned to a trader-role user, deduped. `trader` is
-    the only role with a real per-user `assigned_accounts` list — every
-    other role is firm-wide and sees all accounts regardless of list
-    contents (`_FIRM_WIDE_ROLES` in `rbac.py`), so "accounts for role=X"
-    has no well-defined answer for any role other than trader."""
-    from sqlalchemy import select as _sql_select
-    from backend.api.database import async_session
-    from backend.api.models import User
-    async with async_session() as s:
-        rows = (await s.execute(
-            _sql_select(User.assigned_accounts).where(User.role == "trader")
-        )).scalars().all()
-    accts: set[str] = set()
-    for lst in rows:
-        for a in (lst or []):
-            if a:
-                accts.add(str(a))
-    return sorted(accts)
 
 
-async def _al_accounts_for_trader_user(username: str) -> "list[str]":
-    """One trader-role user's own `assigned_accounts`. Raises ValueError
-    for an unknown user or a user whose role isn't trader — same
-    well-definedness reasoning as `_al_accounts_for_trader_role`: a
-    firm-wide role's `assigned_accounts` list is unused/irrelevant to
-    that user's real visibility, so narrowing to it would silently
-    under- or over-scope relative to what the operator actually sees."""
-    from sqlalchemy import select as _sql_select
-    from backend.api.database import async_session
-    from backend.api.models import User
-    async with async_session() as s:
-        row = (await s.execute(
-            _sql_select(User.role, User.assigned_accounts)
-            .where(User.username == username)
-        )).first()
-    if row is None:
-        raise ValueError(f"scope=user: no such user {username!r}")
-    role, assigned = row
-    if (role or "").strip().lower() != "trader":
-        raise ValueError(
-            f"scope=user is only well-defined for a trader-role user — "
-            f"{username!r} has role={role!r}, which is firm-wide and has "
-            "no per-user account list to narrow to"
-        )
-    return sorted({str(a) for a in (assigned or []) if a})
+
+
+# Moved verbatim to actions_live_scope (re-exported; same objects).
+from backend.api.algo.actions_live_scope import (  # noqa: E402,F401
+    _al_accounts_for_trader_role,
+    _al_accounts_for_trader_user,
+)
+
 
 
 async def _al_resolve_scope_accounts(
@@ -2291,44 +2080,6 @@ async def _action_live_cancel_all_orders(agent, context: dict, params: dict):
                 f"symbol={symbol}, side={side}, role={role}, user={user})")
 
 
-def _al_positions_to_rows(df) -> "list[dict]":
-    """Convert a DataFrame of positions to a list of dicts.
-
-    Returns an empty list when df is None, empty, or conversion fails.
-    """
-    if df is None or (hasattr(df, "empty") and df.empty):
-        return []
-    try:
-        return df.to_dict(orient="records")
-    except Exception as e:
-        logger.error(
-            f"[LIVE] chase_close_positions: could not read df_positions: {e}"
-        )
-        return []
-
-
-def _al_positions_filter(rows: list, scope_accts: "str | list[str] | set[str] | None") -> list:
-    """Apply account scope filter and drop zero-qty rows. `scope_accts`
-    may be a single account string (legacy 'account' scope) or an
-    iterable of accounts (2026-10-31 — 'role'/'user' scope, see
-    `_al_resolve_scope_accounts`); either form narrows to rows whose
-    account matches.
-
-    `None` or an empty string -> no filter at all, every row kept
-    (today's pre-existing 'no account given' convention). A non-string
-    iterable is checked via `is not None`, NOT truthiness -- an explicit
-    empty list/set (a role/user query that resolved to zero accounts)
-    must narrow to ZERO rows, never silently fall through to "keep
-    everything" the way a bare `elif scope_accts:` would (the exact
-    falsy-empty-collection trap this app's own CLAUDE.md repeatedly
-    flags elsewhere)."""
-    if isinstance(scope_accts, str):
-        if scope_accts:
-            rows = [r for r in rows if str(r.get("account")) == scope_accts]
-    elif scope_accts is not None:
-        allowed = {str(a) for a in scope_accts}
-        rows = [r for r in rows if str(r.get("account")) in allowed]
-    return [r for r in rows if int(r.get("quantity") or 0) != 0]
 
 
 async def _chase_resolve_positions(context: dict, params: dict) -> list[dict]:
@@ -2484,22 +2235,6 @@ async def _chase_build_tasks(
     return chase_tasks, task_rows, refused_rows
 
 
-def _al_parse_failure_row(
-    p: dict,
-) -> "tuple[str, str, str, int, str, float]":
-    """Extract chase-failure fields from a position row dict.
-
-    Returns (acct, symbol, exchange, qty, side, ltp).
-    """
-    acct     = str(p.get("account", ""))
-    symbol   = str(p.get("tradingsymbol", ""))
-    exchange = str(p.get("exchange") or "NFO")
-    qty_raw  = int(p.get("quantity") or 0)
-    qty      = abs(qty_raw)
-    side     = "SELL" if qty_raw > 0 else "BUY"
-    ltp      = float(p.get("last_price") or p.get("close_price") or 0)
-    return acct, symbol, exchange, qty, side, ltp
-
 
 async def _al_diagnose_chase_result(acct: str, diag_order: dict) -> str:
     """Run diagnose_live_failure for one chase task; returns the diagnosis string.
@@ -2629,20 +2364,6 @@ async def _action_live_chase_close_positions(agent, context: dict, params: dict)
             f"still proceeded"
         )
 
-
-def _al_expiry_context_shim(context: dict | None):
-    """Thin delegator to the shared `expiry_context_shim()`
-    (2026-11-24, audit finding #18) — kept as its own name/module
-    location purely so existing callers/imports/tests in this module
-    are unaffected. Previously a byte-identical duplicate of
-    `agent_engine.py:_v2_expiry_context_shim`, deliberately copy-pasted
-    instead of imported to avoid a circular import between this module
-    and `agent_engine.py`. The real body now lives in
-    `expiry_context_shim.py`, which neither module needs to import the
-    other to reach — see that module's own docstring for the 2026-11-23
-    `.now`-omission incident this duplication once let slip through."""
-    from backend.api.algo.expiry_context_shim import expiry_context_shim
-    return expiry_context_shim(context)
 
 
 async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
@@ -2941,31 +2662,6 @@ async def _al_agent_close_recently_cancelled_this_session(
         return False
 
 
-def _al_agent_close_hold_message(
-    account: str, symbol: str, exchange: str, side: str, qty: int, reason: str,
-) -> str:
-    """Build the action-required alert body (content only — no header).
-
-    2026-11-08 audit fix (item 4) — this used to build its own origin
-    header via `format_notification_header(...).splitlines()[0]`, which
-    discarded the timestamp line. Header construction is now the
-    renderer's job (`event_agents.py:_render_agent_close_hold`), the
-    same producer/renderer split every other converted alert in this
-    file follows, so the full header (identity + timestamp) survives.
-
-    The account is masked explicitly here — `_AccountMaskFilter`
-    (log_store.py) masks only `record.msg`/`exc_text`, never an `extra`
-    dict's own values, and this body is passed through `extra['body']`,
-    not the logged message string. `mask_account` is called exactly
-    once (it is not idempotent — a double-mask of an already-masked
-    value is wrong)."""
-    from backend.shared.helpers.utils import mask_account
-    masked_account = mask_account(account)
-    return (
-        f"{masked_account} {side} {qty} {symbol} ({exchange}) staged for "
-        f"release, not placed — {reason}"
-    )
-
 
 async def _al_send_agent_close_hold_alert(
     agent, held_order_id: int, account: str, symbol: str, exchange: str,
@@ -3115,16 +2811,6 @@ async def _al_send_batch_agent_close_hold_alert(
             f"{len(staged)} held order(s): {log_e}"
         )
 
-
-def _al_resolve_release_timeout_minutes(agent) -> "int | None":
-    """`agent.release_timeout_minutes` only if it is a genuine positive
-    int — never a bare truthiness check (a MagicMock test double would
-    auto-vivify a truthy, non-int attribute). `0` and any non-positive
-    value resolve to `None` ("never auto-releases"), matching `hold_
-    record`'s own "else None" convention — there is no meaningful
-    "auto-release after 0 minutes"."""
-    v = getattr(agent, "release_timeout_minutes", None)
-    return v if isinstance(v, int) and v > 0 else None
 
 
 async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -> None:
