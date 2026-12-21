@@ -2247,6 +2247,18 @@ Gemini defaults: primary `gemini-3.5-flash`, fallback `genai.fallback_model` = `
 
 ---
 
+## Latency & staleness diagnostics
+
+Slow or timed-out broker quote calls, stale-served quotes and slow heavy routes leave one structured INFO line each, so a lag report can be traced to its cause after the fact.
+
+- **Where**: logger `backend.api.perf` -> the journal and `.log/api_log_file`. The logger is on the `log_store` skip list, so these lines never reach `log_events` or the alert/event-agent pipeline. Find them with `grep PERF .log/api_log_file`.
+- **Line shape**: `PERF kind=SLOW-CALL what=quote key=MCX:GOLDM27JANFUT ms=5012 queue_depth=7 coalesced=3`. Kinds: `SLOW-CALL`, `TIMEOUT` (with `budget_s`), `STALE-SERVED` (with `age_s`, `source`), `COALESCED` (waiters > 1), `EXECUTOR-BUSY` (quote-pool queue depth), `SLOW-ROUTE method path ms status` (positions, holdings, funds, orders, options strategy-analytics, quote). Account ids never appear.
+- **Admin endpoint**: `GET /api/admin/perf/recent` (admin only) returns the last 500 events plus rolling per-route p50/p95/max over the last `perf.window_minutes`. In memory only, reset on restart.
+- **Thresholds** (Admin -> Settings, performance bucket, no deploy): `perf.slow_call_ms` (1000), `perf.slow_route_ms` (2000), `perf.executor_queue_depth` (4), `perf.window_minutes` (15).
+- **Quote behaviour knobs**: `quote.cached_first_s` (3) serves a recent good quote immediately and refreshes in the background; `quote.stale_max_s` (30) is how old a good quote may be when served after a live call times out (always logged `STALE-SERVED`). A failed or empty read is never served as data.
+
+---
+
 ## Deep dives
 
 - [AGENTS_GUIDE.md](AGENTS_GUIDE.md) — agent testing ladder, runtime rules, built-in agent list

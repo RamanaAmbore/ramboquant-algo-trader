@@ -31,6 +31,7 @@ _SKIP_PREFIXES = (
     "backend.shared.helpers.error_alerts",
     "backend.api.algo.event_agents",
     "backend.api.persistence.write_queue",
+    "backend.api.perf",
     "sqlalchemy",
     "asyncio",
     "httpx",
