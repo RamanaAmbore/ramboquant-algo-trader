@@ -559,7 +559,7 @@
     "frontend/src/lib/RefreshButton.svelte": 846,
     "frontend/src/lib/Select.svelte": 437,
     "frontend/src/lib/SymbolContextMenu.svelte": 334,
-    "frontend/src/lib/SymbolPanel.svelte": 4599,
+    "frontend/src/lib/SymbolPanel.svelte": 4596,
     "frontend/src/lib/SymbolSearchInput.svelte": 426,
     "frontend/src/lib/TourModal.svelte": 326,
     "frontend/src/lib/UnifiedLog.svelte": 375,

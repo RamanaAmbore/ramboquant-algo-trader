@@ -3869,9 +3869,6 @@
   .oes-orders-section {
     padding: 0.55rem 0;
   }
-  .oes-orders-section + .oes-orders-section {
-    border-top: 1px solid rgba(255,255,255,0.07);
-  }
   .oes-orders-head {
     color: var(--algo-muted);
     font-size: var(--fs-xs);

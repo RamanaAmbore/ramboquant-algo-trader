@@ -262,7 +262,7 @@
     },
     "../SymbolPanel.svelte": {
       "hex": 10,
-      "rgba": 46,
+      "rgba": 45,
       "zIndex": 1,
       "borderRadius": 21,
       "boxShadow": 1,
