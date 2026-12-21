@@ -52,7 +52,7 @@ echo END
 def test_changed_unit_is_copied_then_reloaded(tmp_path):
     out = _run("backend/x.py\nwebhook/ramboq_api.service", tmp_path)
     assert "SUDO cp /opt/app/webhook/ramboq_api.service /etc/systemd/system/ramboq_api.service" in out
-    assert "SUDO systemctl daemon-reload" in out and out.index("SUDO cp") < out.index("daemon-reload")
+    assert "SUDO systemctl daemon-reload" in out and out.index("SUDO cp") < out.index("SUDO systemctl daemon-reload")
 
 
 def test_unrelated_push_does_not_touch_systemd(tmp_path):
