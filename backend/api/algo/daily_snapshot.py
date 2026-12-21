@@ -26,71 +26,42 @@ from backend.api.helpers import exchange_clock as _exchange_clock
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
 
+from backend.api.algo.daily_snapshot_rows import (  # noqa: F401
+    _INTRADAY_FIELDS,
+    _closed_position_exit_ltp,
+    _extract_snapshot_extras,
+    _funds_rows,
+    _is_zero_payload_row,
+    _position_previous_close,
+    _positions_build_row,
+    _positions_load_lot_index,
+    _positions_qty_fields,
+    _positions_row_total_pnl,
+    _row_payload_with_extras,
+    _snap_compute_day_pnl,
+    _snap_position_eod_vals,
+    _trades_rows,
+    kite_seg_from_exchange,
+)
+from backend.api.algo.daily_snapshot_fetch import (  # noqa: F401
+    _backfill_build_df,
+    _backfill_market_data_dicts,
+    _backfill_patch_prices,
+    _backfill_recompute_derived,
+    _fetch_account_data,
+    _safe_fetch,
+    _snap_fetch_funds,
+    _snap_patch_single_price_row,
+    _snap_safe_avg_qty,
+)
+from backend.api.algo.daily_snapshot_misc import (  # noqa: F401
+    _snap_all_filtered,
+    _snap_bars_to_points,
+    _snap_broadcast_book_changed,
+)
+
 logger = get_logger(__name__)
 
-
-
-def _extract_snapshot_extras(r: dict, ltp_val: float | None,
-                             settled: bool) -> dict:
-    """Extract OHLC + volume + OI + day-change fields from a broker row
-    into a stable, JSONB-serialisable dict. Attached to `payload_json` as
-    a nested `snapshot_extras` block. Consumers (positions.py / holdings.py
-    close-override, movers page, sparkline cache readers) read from this
-    block when `daily_book.payload_json` is available.
-
-    Fields:
-      • open, high, low        — day OHLC (`ohlc` sub-dict on Kite payload)
-      • close_settled          — Kite adjusted close (weighted avg last 30 min)
-      • prev_close             — prior session close (used by frontend
-                                 delta-to-prev display)
-      • volume                 — day volume (int)
-      • oi                     — open interest (F&O; None on equity)
-      • day_change_val         — Kite `day_change` (rupees delta)
-      • day_change_pct         — Kite `day_change_percentage`
-      • ltp                    — last traded price (mirrored here for
-                                 downstream readers that only load the
-                                 payload without walking to `daily_book.ltp`)
-      • settled                — True when produced by close_settled path;
-                                 False for close (or unsettled) capture.
-
-    None-safe — every field is optional. A row builder that doesn't have
-    a value just leaves it None. Downstream readers must tolerate absence.
-    """
-    ohlc = r.get("ohlc") or {}
-
-    def _f(v):
-        try:
-            return float(v) if v is not None else None
-        except Exception:
-            return None
-
-    return {
-        "open":            _f(ohlc.get("open")),
-        "high":            _f(ohlc.get("high")),
-        "low":             _f(ohlc.get("low")),
-        "close_settled":   _f(ohlc.get("close")) if settled else None,
-        "prev_close":      _f(r.get("close_price") or r.get("prev_close")),
-        "volume":          (int(r.get("volume")) if r.get("volume") is not None else None),
-        "oi":              (int(r.get("oi"))     if r.get("oi")     is not None else None),
-        "day_change_val":  _f(r.get("day_change")),
-        "day_change_pct":  _f(r.get("day_change_percentage")),
-        "ltp":             _f(ltp_val),
-        "settled":         bool(settled),
-    }
-
-
-def _row_payload_with_extras(r: dict, ltp_val: float | None,
-                             settled: bool) -> str:
-    """Build the `payload_json` string with an embedded `snapshot_extras`
-    block. Returns a JSON-encoded str. Ensures broker's raw row is still
-    the top-level object (backwards compatible with any existing reader
-    that json-loads payload_json and expects Kite-shape keys)."""
-    body = dict(r)
-    try:
-        body["snapshot_extras"] = _extract_snapshot_extras(r, ltp_val, settled)
-    except Exception:
-        pass  # never let payload enrichment fail the snapshot
-    return json.dumps(body, default=str)
 
 # Reuse background.py's executor when called from there; create a local one
 # for the admin endpoint path.
@@ -104,303 +75,19 @@ _local_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ramboq-s
 from typing import Any as _Any, Callable as _Callable
 
 
-def _safe_fetch(label: str, fn: _Callable[..., _Any], *args: _Any, default: _Any = None) -> _Any:
-    """Call *fn* with *args*, log a warning and return *default* on any exception.
-
-    Used for per-kind broker fetches in ``_fetch_account_data`` where a failure
-    in one kind must not abort the others. The ``label`` is embedded in the
-    warning message so the operator can grep by kind (e.g. "holdings", "trades").
-    """
-    try:
-        return fn(*args)
-    except Exception as e:
-        logger.warning("Snapshot %s fetch failed: %s", label, e)
-        return default if default is not None else []
-
-
 # ---------------------------------------------------------------------------
 # Segment classifier
 # ---------------------------------------------------------------------------
-
-def kite_seg_from_exchange(exchange: str) -> str:
-    """Map an exchange string to the `daily_book.segment` vocabulary
-    (equity / derivatives / commodity / currency), derived from the exchange
-    registry. Unknown codes and MF fall back to "equity".
-
-    NCO now resolves to "commodity" and BCD to "currency" (previously both
-    fell through to "equity")."""
-    from backend.shared.exchanges import EXCHANGES, segment_for_exchange
-
-    code = (exchange or "").upper().strip()
-    spec = EXCHANGES.get(code)
-    if spec is None:
-        return "equity"
-    if segment_for_exchange(code) == "commodity":
-        return "commodity"
-    if spec.demotion_class == "cds_bcd":
-        return "currency"
-    if spec.is_fo:
-        return "derivatives"
-    return "equity"
 
 
 # ---------------------------------------------------------------------------
 # Per-account fetch helpers (sync — run in executor)
 # ---------------------------------------------------------------------------
 
-def _backfill_build_df(rows: list[dict], qty_col: str):
-    """Build a pandas DataFrame from *rows*, ensuring all columns that
-    ``backfill_market_data`` inspects are present.  Returns ``(df, _bf)``
-    where *_bf* is the broker patcher callable, or ``None`` on import error.
-    """
-    try:
-        import pandas as _pd
-        from backend.brokers.broker_apis import backfill_market_data as _bf
-    except Exception:
-        return None, None
-    df = _pd.DataFrame(rows)
-    if df.empty:
-        return None, None
-    for _col in ("last_price", "close_price", "tradingsymbol", "exchange"):
-        if _col not in df.columns:
-            df[_col] = 0 if _col in ("last_price", "close_price") else ""
-    if qty_col == "quantity" and "opening_quantity" not in df.columns:
-        df["opening_quantity"] = df["quantity"] if "quantity" in df.columns else 0
-    return df, _bf
-
-
-def _backfill_patch_prices(rows: list[dict], df, qty_col: str) -> int:
-    """Write ``last_price`` / ``close_price`` from *df* back onto *rows*
-    and recompute ``pnl`` / ``day_change`` for rows where the broker shipped
-    zeros.  Returns the number of rows where ``last_price`` was patched.
-    """
-    patched = 0
-    for i, r in enumerate(rows):
-        patched += _snap_patch_single_price_row(r, df, i, qty_col)
-    return patched
-
-
-def _snap_patch_single_price_row(r: dict, df, i: int, qty_col: str) -> int:
-    """Patch last_price/close_price on one dict from the df row at index i.
-    Returns 1 if last_price was updated, 0 otherwise.
-    """
-    try:
-        _new_ltp = float(df.iloc[i]["last_price"] or 0)
-        _new_cls = float(df.iloc[i]["close_price"] or 0)
-    except (KeyError, IndexError, ValueError, TypeError):
-        return 0
-    changed = 0
-    _old_ltp = float(r.get("last_price") or 0)
-    _old_cls = float(r.get("close_price") or 0)
-    close_was_missing = _old_cls <= 0  # broker (e.g. Dhan) shipped close=0
-    if _new_ltp > 0 and _new_ltp != _old_ltp:
-        r["last_price"] = _new_ltp
-        changed = 1
-    if _new_cls > 0 and _new_cls != _old_cls:
-        r["close_price"] = _new_cls
-    _backfill_recompute_derived(r, qty_col, close_was_missing=close_was_missing)
-    return changed
-
-
-def _snap_safe_avg_qty(r: dict, qty_col: str) -> tuple[float, int]:
-    """Return (avg_price, qty) from `r`, defaulting to 0 on parse error."""
-    try:
-        avg = float(r.get("average_price") or 0)
-        qty = int(r.get(qty_col) or r.get("quantity") or r.get("opening_quantity") or 0)
-        return avg, qty
-    except (ValueError, TypeError):
-        return 0.0, 0
-
-
-def _backfill_recompute_derived(
-    r: dict, qty_col: str, *, close_was_missing: bool = False
-) -> None:
-    """Recompute ``pnl`` / ``day_change`` on a single row after price patch.
-
-    Fills in Groww-shape rows where the normaliser derived these from
-    ``(ltp - close)`` when both were zero at snapshot time.  Mutates
-    *r* in-place; does not affect the caller's ``patched`` count.
-
-    ``close_was_missing`` must be True when the broker (e.g. Dhan)
-    originally shipped ``close_price=0``.  In that case the broker's
-    existing ``day_change`` equals ``ltp - 0 = ltp`` (e.g. 3952) which
-    is wrong; we must recompute it now that we have the real close.
-    """
-    _avg, _qty = _snap_safe_avg_qty(r, qty_col)
-    _cur_ltp = float(r.get("last_price") or 0)
-    _cur_cls = float(r.get("close_price") or 0)
-    if _cur_ltp > 0 and _avg > 0 and _qty and not r.get("pnl"):
-        r["pnl"] = (_cur_ltp - _avg) * _qty
-    # Recompute day_change when not set, OR when close was originally 0
-    # (meaning broker's existing day_change = ltp - 0 = ltp, which is wrong).
-    if _cur_ltp > 0 and _cur_cls > 0 and (not r.get("day_change") or close_was_missing):
-        r["day_change"] = _cur_ltp - _cur_cls
-
-
-def _backfill_market_data_dicts(rows: list[dict], *, qty_col: str = "opening_quantity") -> int:
-    """Groww / Dhan often ship holdings + positions with `last_price=0`
-    and `close_price=0` when their own market-data cache is cold. The
-    live routes (`/api/holdings`, `/api/positions`) run
-    `broker_apis.backfill_market_data(df)` after `pd.concat` so Kite
-    quote() patches the missing fields before the P&L math runs.
-
-    The snapshot writer used to skip that step, so Groww holdings +
-    positions rows landed at the `_is_zero_payload_row` guard (avg_cost
-    > 0 AND ltp=0 AND day_pnl=0 AND total_pnl=0 — a token-failure
-    fingerprint) and were dropped from `daily_book`. Public
-    `/performance` reads from the snapshot during closed hours and
-    therefore lost the entire Groww breakdown (GR87DF row absent from
-    Holdings grid + NAV grid).
-
-    This helper mirrors `backfill_market_data` for a list-of-dicts
-    payload. Builds a temporary pandas DataFrame, delegates to the
-    canonical patcher (same PriceBroker.quote fan-out, same last-good
-    fallback), then writes `last_price` + `close_price` back onto each
-    dict by positional index. In-place mutation matches the live route
-    convention.
-
-    Returns the number of rows patched (informational; the caller
-    doesn't need to react).
-    """
-    if not rows:
-        return 0
-    df, _bf = _backfill_build_df(rows, qty_col)
-    if df is None:
-        return 0
-    try:
-        _bf(df)
-    except Exception as e:
-        logger.debug(f"snapshot backfill_market_data failed: {e}")
-        return 0
-    return _backfill_patch_prices(rows, df, qty_col)
-
-
-def _snap_fetch_funds(broker, account: str, out_funds: list) -> None:
-    """Fetch per-segment margin balances and append rows to `out_funds`.
-
-    Kite-shape: { equity: {available: {...}, utilised: {...}, net: X}, commodity: {...} }.
-    Dhan / Groww broker adapters synthesise the same envelope.
-    """
-    try:
-        m = broker.margins() or {}
-        if isinstance(m, dict):
-            for seg_key in ("equity", "commodity"):
-                seg = m.get(seg_key)
-                if isinstance(seg, dict):
-                    out_funds.append({
-                        "segment_label": seg_key,
-                        "available":     (seg.get("available") or {}),
-                        "utilised":      (seg.get("utilised")  or {}),
-                        "net":           seg.get("net", 0),
-                    })
-    except Exception as e:
-        logger.warning(f"Snapshot [{account}] margins fetch failed: {e}")
-
-
-def _fetch_account_data(broker, account: str, target_date: date) -> dict:
-    """
-    Fetch holdings, positions, and (if target_date == today) trades for one
-    account. Returns a dict with keys 'holdings', 'positions', 'trades', each
-    being a list of raw row dicts.
-
-    Takes a `Broker` adapter from the registry — broker-agnostic path,
-    so a Groww/Dhan account snapshots the same way.
-
-    Errors are caught per-kind; a failure in one kind does NOT abort the
-    others.
-    """
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    today_ist = timestamp_indian().date()
-    is_today = (target_date == today_ist)
-
-    out: dict = {
-        "holdings": [], "positions": None, "trades": [], "funds": [],
-        # True only when broker.positions() returned a real dict that
-        # itself carries a 'net' key — i.e. a CONFIRMED response, not a
-        # failure papered over by `or {}` / `.get(..., [])` defaults.
-        # Gates `_write_confirmed_empty_marker` below (missing-vs-zero
-        # convention, CLAUDE.md "Alert evaluation and latching" — a
-        # coerced/defaulted empty must never be treated the same as a
-        # broker-confirmed real empty).
-        "positions_confirmed": False,
-    }
-
-    out["holdings"] = _safe_fetch(f"[{account}] holdings", broker.holdings) or []
-
-    try:
-        raw_pos = broker.positions()
-        if isinstance(raw_pos, dict) and "net" in raw_pos:
-            # Real, well-shaped response — even an empty `net: []` here is a
-            # CONFIRMED "the broker checked and there are genuinely zero
-            # open positions today", not a fetch failure disguised as empty.
-            out["positions"] = list(raw_pos.get("net") or [])
-            out["positions_confirmed"] = True
-        else:
-            # `broker.positions()` returned None / {} / a dict without a
-            # 'net' key — an ambiguous, non-confirming shape. Preserve the
-            # historical `or {}` / `.get("net", [])` fallback behaviour
-            # (an empty list) so every existing downstream consumer keeps
-            # working unchanged, but leave `positions_confirmed=False` so
-            # the confirmed-empty marker is NEVER written for this
-            # ambiguous case — writing it here would assert "we checked
-            # and there is genuinely nothing" for a response that never
-            # actually confirmed that, reintroducing exactly the kind of
-            # masked-failure-treated-as-empty bug this fix exists to close.
-            raw_pos_dict = raw_pos if isinstance(raw_pos, dict) else {}
-            out["positions"] = list(raw_pos_dict.get("net") or [])
-    except Exception as e:
-        logger.warning(f"Snapshot [{account}] positions fetch failed: {e}")
-
-    # Market-data backfill — critical for Groww + Dhan where holdings /
-    # positions rows ship with `last_price=0` + `close_price=0` when
-    # the broker's own market-data cache is cold. Without this, the
-    # `_is_zero_payload_row` guard downstream drops every Groww row
-    # (avg_cost > 0 AND ltp=0 AND pnl=0 = token-failure fingerprint),
-    # which manifests operator-visibly as "Groww account breakdown
-    # missing from public /performance page". Mirrors the live routes
-    # (`/api/holdings`, `/api/positions`) which run the same backfill
-    # right after `pd.concat`.
-    try:
-        n_h = _backfill_market_data_dicts(out["holdings"], qty_col="quantity")
-        n_p = _backfill_market_data_dicts(out["positions"] or [], qty_col="quantity")
-        if n_h or n_p:
-            logger.info(
-                f"Snapshot [{account}] backfilled market data — "
-                f"holdings={n_h} positions={n_p} rows patched"
-            )
-    except Exception as e:
-        logger.warning(f"Snapshot [{account}] backfill failed (non-fatal): {e}")
-
-    if is_today:
-        out["trades"] = _safe_fetch(f"[{account}] trades", broker.trades) or []
-        _snap_fetch_funds(broker, account, out["funds"])
-    else:
-        logger.debug(f"Snapshot [{account}] skipping trades for past date {target_date}")
-
-    return out
-
 
 # ---------------------------------------------------------------------------
 # Row builders
 # ---------------------------------------------------------------------------
-
-def _is_zero_payload_row(row: dict, ltp: Optional[float], day_pnl: Optional[float], total_pnl: Optional[float]) -> bool:
-    """Return True when a broker row looks like a bad/zeroed payload.
-
-    The heuristic: the symbol has a real avg_cost (it exists in the portfolio)
-    but the broker returned ltp=0, day_pnl=0, and total_pnl=0 all at once.
-    This pattern only occurs on auth failures (invalid token) or upstream outages
-    — never on a legitimately flat position. We skip such rows to avoid
-    overwriting a previously-good snapshot with a zeroed-out one.
-    """
-    avg_cost = row.get("average_price")
-    avg_cost_f = float(avg_cost) if avg_cost is not None else 0.0
-    if avg_cost_f <= 0:
-        return False  # no cost basis — could genuinely be zero
-    ltp_f      = ltp      if ltp      is not None else 0.0
-    day_pnl_f  = day_pnl  if day_pnl  is not None else 0.0
-    total_pnl_f = total_pnl if total_pnl is not None else 0.0
-    return ltp_f == 0.0 and day_pnl_f == 0.0 and total_pnl_f == 0.0
 
 
 def _snap_holding_eod_vals(
@@ -513,290 +200,6 @@ def _holdings_rows(
     return rows
 
 
-_INTRADAY_FIELDS = frozenset({
-    "overnight_quantity", "day_buy_quantity", "day_sell_quantity",
-    "day_buy_value", "day_sell_value",
-})
-
-
-def _snap_compute_day_pnl(r: dict, ltp_val: float, close_price, qty, multiplier: int = 1) -> Optional[float]:
-    """Compute day P&L for one position row using decomposed formula when available.
-
-    Uses decomposed_intraday_pnl when all intraday split fields are present
-    (Kite / Dhan / Groww adapters); falls back to naive_day_pnl otherwise.
-    Returns None when ltp_val is None or close_price is unavailable.
-
-    ``multiplier`` — the Kite lot_size for MCX/NCO contracts. Kite ships
-    overnight_quantity, day_buy_quantity, day_sell_quantity in LOTS while
-    ltp/cls are per-unit prices and day_buy_value/day_sell_value are
-    absolute ₹. Scaling the qty fields by multiplier converts them to
-    contracts so the decomposed formula computes the correct ₹ P&L.
-    For equity/NFO multiplier=1, so the formula is unchanged.
-    """
-    from backend.api.algo.pnl_math import decomposed_intraday_pnl, naive_day_pnl
-    if ltp_val is None or close_price is None:
-        return None
-    cls = float(close_price)
-    if cls <= 0.0:
-        return None
-    qty_f = float(qty)
-    m = int(multiplier) if multiplier and int(multiplier) > 1 else 1
-    if _INTRADAY_FIELDS.issubset(r.keys()):
-        try:
-            return float(decomposed_intraday_pnl(
-                oq=float(r.get("overnight_quantity") or 0) * m,
-                ltp=ltp_val,
-                cls=cls,
-                bq=float(r.get("day_buy_quantity")  or 0) * m,
-                bv=float(r.get("day_buy_value")     or 0),
-                sv=float(r.get("day_sell_value")    or 0),
-                sq=float(r.get("day_sell_quantity") or 0) * m,
-            ))
-        except Exception:
-            pass
-    return float(naive_day_pnl(ltp_val, cls, qty_f * m))
-
-
-def _snap_position_eod_vals(
-    r: dict, mid_session: bool, qty, multiplier: int = 1,
-    close_ref=None,
-) -> tuple[Optional[float], Optional[float], Optional[float], bool]:
-    """Return (ltp_val, day_pnl, total_pnl_v, skip) for one position row.
-
-    `skip=True` when the bad-payload guard fires (all-zero fingerprint).
-    ltp_val and day_pnl are None when mid-session to prevent partial-day
-    values from polluting the EOD snapshot.
-
-    ``multiplier`` — forwarded to ``_snap_compute_day_pnl`` so MCX/NCO
-    overnight/buy/sell quantities (in lots) are scaled to contracts before
-    the day P&L formula runs.
-
-    ``close_ref`` — preferred prior-session close; falls back to
-    ``r.get("close_price")`` when None (first-day / no prior daily_book row).
-    """
-    if mid_session:
-        return None, None, None, False
-    ltp_val = r.get("last_price")
-    ltp_val = float(ltp_val) if ltp_val is not None else None
-    effective_close = close_ref if close_ref is not None else (r.get("close_price") or r.get("prev_close"))
-    # 2026-11-25 fix (live incident) — Kite's positions() for a contract
-    # already purged from the instrument master (an expired option —
-    # see CLAUDE.md's "Kite purges expired contracts" note) returns no
-    # last_price at all, even though the position's own pnl is still
-    # reported (confirmed live: GOLD26NOV option legs, last_price
-    # missing, pnl populated, the morning after their own expiry).
-    # Without a fallback, the EOD settlement write leaves `ltp=NULL`,
-    # and the closed-hours `latest_batch` selector (`ltp IS NOT NULL
-    # AND ltp > 0`) then skips this account's ENTIRE batch and serves
-    # a stale PRIOR day's snapshot instead of today's. Same fallback
-    # `_snap_holding_eod_vals` already has for the identical reason
-    # (Dhan/some brokers returning last_price=0 on a non-trading day).
-    if not ltp_val and effective_close:
-        ltp_val = float(effective_close)
-    day_pnl = _snap_compute_day_pnl(r, ltp_val, effective_close, qty, multiplier)
-    # SSOT: current_total_profit(realised, unrealised) — NOT pnl + realised
-    # (double-counts; Kite's raw `pnl` already equals realised + unrealised).
-    # See backend/api/algo/pnl_math.py module docstring for the full
-    # Day P&L / Exp P&L redesign rationale.
-    #
-    # This writes `daily_book.total_pnl` — TOMORROW's `base_pnl` for every
-    # reader (_BASELINE_PNL_CTE_SQL). Every reader now applies
-    # `resolve_realised_unrealised`'s pnl-fallback when `realised` AND
-    # `unrealised` are both exactly 0 (not populated); the writer must
-    # apply the SAME fallback at write time, or a row where both legs are
-    # genuinely 0 but `pnl != 0` (harmless for Kite today — Kite rows
-    # always have realised=0, unrealised=pnl — but real for Groww/future
-    # brokers without a native split) gets written with base=0, causing
-    # the entire `pnl` to show as the NEXT day's Day P&L (2026-09 Day P&L
-    # audit round 3, item #5).
-    from backend.api.algo.pnl_math import current_total_profit, resolve_realised_unrealised
-    _unrealised = r.get("unrealised")
-    _realised   = r.get("realised")
-    if _unrealised is not None or _realised is not None:
-        _resolved_r, _resolved_u = resolve_realised_unrealised(_realised, _unrealised, r.get("pnl"))
-        total_pnl_v = current_total_profit(_resolved_r, _resolved_u)
-    else:
-        total_pnl_v = None
-    skip = _is_zero_payload_row(r, ltp_val, day_pnl, total_pnl_v)
-    return ltp_val, day_pnl, total_pnl_v, skip
-
-
-def _closed_position_exit_ltp(
-    r: dict, ltp_val: Optional[float], oq_raw: float, multiplier: int
-) -> Optional[float]:
-    """Return exit-price ltp for a closed position (qty=0).
-
-    Derives VWAP from today's day trade data: sell side for longs/flat,
-    buy side for shorts. Falls back to ltp_val when trade data is absent.
-    """
-    if ltp_val is None:
-        return ltp_val
-    if oq_raw >= 0:
-        sell_qty = float(r.get("day_sell_quantity") or 0)
-        sell_val = float(r.get("day_sell_value")    or 0)
-        if sell_qty > 0 and sell_val > 0:
-            return sell_val / (sell_qty * max(multiplier, 1))
-    else:
-        buy_qty = float(r.get("day_buy_quantity") or 0)
-        buy_val = float(r.get("day_buy_value")    or 0)
-        if buy_qty > 0 and buy_val > 0:
-            return buy_val / (buy_qty * max(multiplier, 1))
-    return ltp_val
-
-
-def _position_previous_close(
-    oq_raw: float, avg_px: float, qty_contracts: int,
-    pos_close_ref: Optional[float], r: dict,
-) -> Optional[float]:
-    """Return previous_close for one position row.
-
-    New position (oq=0, qty>0): no prior settlement — use avg_cost so
-    day P&L = (ltp - entry_price) × qty from day 1.
-    Overnight / closed: daily_book.ltp SSOT or broker close_price fallback.
-    """
-    if oq_raw == 0 and avg_px > 0 and qty_contracts != 0:
-        return avg_px
-    _cp = r.get("close_price") or r.get("prev_close")
-    return pos_close_ref or (float(_cp) if _cp else None)
-
-
-def _positions_load_lot_index() -> dict:
-    """Return the kite _LOT_INDEX mapping or an empty dict on import failure."""
-    try:
-        from backend.brokers.adapters.kite import _LOT_INDEX as _kite_lot_index
-        return _kite_lot_index
-    except Exception:
-        return {}
-
-
-def _positions_qty_fields(
-    r: dict, exchange: str, symbol: str, _kite_lot_index: dict,
-) -> tuple[int, int, int, dict, int]:
-    """Compute (qty_contracts, lots_val, lot_size_val, r_for_pnl, pnl_mult).
-
-    MCX/NCO rows: Kite supplies qty in LOTS plus a multiplier field.
-    NFO/CDS/BFO: Kite ships contracts; lot_size comes from _LOT_INDEX.
-    Equity: qty_contracts == lots_val == qty_raw; lot_size = 1.
-
-    Compute contracts, lots, lot_size uniformly:
-      MCX/NCO (multiplier > 1): lots = qty_raw (from Kite in lots),
-        contracts = lots × multiplier, lot_size = multiplier
-      NFO/CDS/BFO (multiplier == 1, but has real lot_size in _LOT_INDEX):
-        contracts = qty_raw (Kite ships contracts already),
-        lot_size = from _LOT_INDEX (fallback 1), lots = contracts // lot_size
-      Equity: contracts = qty_raw, lots = qty_raw, lot_size = 1
-    """
-    qty_raw  = r.get("quantity") or 0
-    raw_mult = r.get("multiplier")
-    multiplier = int(float(raw_mult)) if raw_mult else 1
-    if multiplier < 1:
-        multiplier = 1
-
-    if multiplier > 1:
-        # MCX / NCO path — quantities from Kite are in lots; scale to contracts.
-        qty_contracts = int(qty_raw) * multiplier
-        lots_val      = int(qty_raw)
-        lot_size_val  = multiplier
-        # Build a scaled copy of r for day P&L computation — quantities
-        # must be in contracts before decomposed_intraday_pnl runs.
-        r_for_pnl = {**r,
-            "overnight_quantity": float(r.get("overnight_quantity") or 0) * multiplier,
-            "day_buy_quantity":   float(r.get("day_buy_quantity")   or 0) * multiplier,
-            "day_sell_quantity":  float(r.get("day_sell_quantity")  or 0) * multiplier,
-        }
-        pnl_mult = 1  # already scaled in r_for_pnl
-    else:
-        # NFO / CDS / BFO / equity path
-        qty_contracts = int(qty_raw)
-        ls = _kite_lot_index.get((exchange, symbol), 1)
-        if ls < 1:
-            ls = 1
-        lot_size_val = ls
-        lots_val     = qty_contracts // ls
-        r_for_pnl    = r
-        pnl_mult     = 1
-
-    return qty_contracts, lots_val, lot_size_val, r_for_pnl, pnl_mult
-
-
-def _positions_row_total_pnl(r: dict) -> Optional[float]:
-    """Return current_total_profit(realised, unrealised) for one raw broker
-    position row, or None when neither field is present.
-
-    SSOT: backend.api.algo.pnl_math.current_total_profit. This is the value
-    persisted to daily_book.total_pnl — the canonical "current total
-    profit" that tomorrow's baseline-diff Day P&L formula subtracts
-    base_pnl from. Must never be `pnl + realised` (double-counts).
-    """
-    from backend.api.algo.pnl_math import current_total_profit
-    _unrealised = r.get("unrealised")
-    _realised = r.get("realised")
-    if _unrealised is None and _realised is None:
-        return None
-    return current_total_profit(_realised, _unrealised)
-
-
-def _positions_build_row(
-    r: dict, account: str, target_date: date, exchange: str, symbol: str,
-    qty_contracts: int, lots_val: int, lot_size_val: int,
-    ltp_val: Optional[float], day_pnl: Optional[float],
-    oq_raw: float, avg_px: float, pos_close_ref: Optional[float],
-    settled: bool, multiplier: int,
-) -> dict:
-    """Assemble the final daily_book row dict for one position.
-
-    Closed positions (qty_contracts == 0) receive a VWAP-derived ltp from
-    _closed_position_exit_ltp so the snapshot records the actual exit
-    price, and an entry avg_cost/lots derived from the same row's own
-    whole-life buy/sell fields via closed_position_entry_price /
-    closed_position_entry_lots (pnl_math.py) — Kite zeroes both
-    `average_price` and the lot count once net quantity hits zero, which
-    is documented broker behaviour, not "no entry data exists" (2026-11-05
-    live fix, operator: "lots, price, avg for positions closed are shown
-    as zero. keep the correct values.").
-    """
-    from backend.api.algo.pnl_math import closed_position_entry_price, closed_position_entry_lots
-
-    if qty_contracts == 0:
-        ltp_val = _closed_position_exit_ltp(r, ltp_val, oq_raw, multiplier)
-        avg_cost_val = closed_position_entry_price(r, avg_px or None, oq_raw, multiplier)
-        entry_qty_raw = closed_position_entry_lots(r, oq_raw)
-        if entry_qty_raw is not None:
-            lots_val = (
-                int(entry_qty_raw) if multiplier > 1
-                else int(entry_qty_raw) // max(lot_size_val, 1)
-            )
-    else:
-        avg_cost_val = float(r["average_price"]) if r.get("average_price") is not None else None
-
-    previous_close_val = _position_previous_close(
-        oq_raw, avg_px, qty_contracts, pos_close_ref, r
-    )
-
-    return {
-        "date":           target_date,
-        "account":        account,
-        "segment":        kite_seg_from_exchange(exchange),
-        "kind":           "positions",
-        "symbol":         symbol,
-        "exchange":       exchange,
-        "qty":            qty_contracts,
-        "lots":           lots_val,
-        "lot_size":       lot_size_val,
-        "avg_cost":       avg_cost_val,
-        "ltp":            ltp_val,
-        "day_pnl":        day_pnl,
-        # SSOT: current_total_profit(realised, unrealised) — this value is
-        # persisted to daily_book.total_pnl and becomes TOMORROW's base_pnl
-        # for the baseline-diff Day P&L formula (pnl_math.py). Must NOT be
-        # `pnl + realised` (double-counts for Kite, whose native `pnl`
-        # field already equals realised + unrealised).
-        "total_pnl":      _positions_row_total_pnl(r),
-        "previous_close": previous_close_val,
-        "payload_json":   _row_payload_with_extras(r, ltp_val, settled),
-    }
-
-
 def _positions_rows(
     account: str, target_date: date, raw: list[dict], now_ist: datetime,
     *, settled: bool = False, market_open: bool = True,
@@ -852,77 +255,6 @@ def _positions_rows(
             f"Snapshot [{account}] positions: skipped {skipped}/{skipped + len(rows)} rows "
             f"with ltp=0/day_pnl=0/total_pnl=0 (likely invalid token — prior snapshot preserved)"
         )
-    return rows
-
-
-def _trades_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]:
-    rows = []
-    for r in raw:
-        symbol = r.get("tradingsymbol", "")
-        if not symbol:
-            continue
-        exchange = r.get("exchange", "NSE")
-        _t_qty = int(r.get("filled_quantity") or r.get("quantity") or 0)
-        rows.append({
-            "date":         target_date,
-            "account":      account,
-            "segment":      kite_seg_from_exchange(exchange),
-            "kind":         "trades",
-            "symbol":       symbol,
-            "exchange":     exchange,
-            "qty":          _t_qty,
-            "lots":         _t_qty,   # Trades: qty in contracts; lot annotation not critical
-            "lot_size":     1,
-            "avg_cost":     float(r["average_price"]) if r.get("average_price") is not None else None,
-            "ltp":            None,
-            "day_pnl":        None,
-            "total_pnl":      None,
-            "previous_close": None,
-            "payload_json":   json.dumps(r, default=str),
-        })
-    return rows
-
-
-def _funds_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]:
-    """Per-segment funds snapshot rows. One row per (account, segment).
-    Goes into daily_book with kind='funds', symbol='__seg__' (sentinel
-    since the table's unique constraint requires a symbol), exchange =
-    segment_label uppercased.
-
-    The amount columns map to:
-        qty       — utilised.debits (total cash spent today; integer ₹)
-        avg_cost  — available.cash  (free cash, withdrawable)
-        ltp       — available.opening_balance  (start-of-day cash)
-        day_pnl   — utilised.realised_m2m  (today's realised P&L)
-        total_pnl — net  (segment net worth)
-    """
-    rows = []
-    for r in raw:
-        seg_label = (r.get("segment_label") or "equity").lower()
-        avail = r.get("available") or {}
-        util  = r.get("utilised")  or {}
-        _f_qty = int(float(util.get("debits") or 0))
-        rows.append({
-            "date":         target_date,
-            "account":      account,
-            "segment":      seg_label,
-            "kind":         "funds",
-            "symbol":       "__seg__",
-            "exchange":     seg_label.upper(),
-            "qty":          _f_qty,
-            "lots":         _f_qty,   # Funds row: no lot concept; sentinel value
-            "lot_size":     1,
-            "avg_cost":     (float(avail.get("cash"))
-                             if avail.get("cash") is not None else None),
-            "ltp":          (float(avail.get("opening_balance"))
-                             if avail.get("opening_balance") is not None else None),
-            "day_pnl":      (float(util.get("realised_m2m"))
-                             if util.get("realised_m2m") is not None else None),
-            "total_pnl":      (float(r["net"])
-                               if r.get("net") is not None else None),
-            "previous_close": None,
-            "payload_json":   json.dumps(r, default=str),
-        })
     return rows
 
 
@@ -1404,33 +736,6 @@ def _get_connections():
     return Connections()
 
 
-def _snap_all_filtered(
-    account: str, target_date: date, raw: dict, h_rows: list, p_rows: list
-) -> bool:
-    """Return True when the broker returned data but every row was filtered.
-
-    Emits a warning and returns True (caller skips upsert) — the prior snapshot
-    is preserved automatically because _upsert_rows([]) is a no-op.
-    """
-    raw_h_count = len(raw["holdings"])
-    raw_p_count = len(raw["positions"] or [])
-    if raw_h_count > 0 and len(h_rows) == 0:
-        logger.warning(
-            f"Snapshot [{account}] date={target_date} — ALL "
-            f"{raw_h_count} holdings rows filtered (bad payload / zero ltp). "
-            f"Prior snapshot preserved. No upsert performed."
-        )
-        return True
-    if raw_p_count > 0 and len(p_rows) == 0:
-        logger.warning(
-            f"Snapshot [{account}] date={target_date} — ALL "
-            f"{raw_p_count} positions rows filtered. "
-            f"Prior snapshot preserved. No upsert performed."
-        )
-        return True
-    return False
-
-
 async def _prune_and_mark_positions(
     account: str, target_date: date, raw: dict, p_rows: list,
     market_open: bool, now_ist,
@@ -1646,70 +951,6 @@ async def snapshot_daily_book(target_date: Optional[date] = None,
         "funds_rows":     totals["funds_rows"],
         "errors":         errors,
     }
-
-
-def _snap_broadcast_book_changed(accounts: list[str]) -> None:
-    """Fan out a `book_changed` WS event after `snapshot_daily_book()`
-    has committed at least one real daily_book row for *accounts*.
-
-    `snapshot_daily_book()` is the function every closed-hours FULL
-    daily_book writer (holdings/positions/trades/funds from a broker
-    fetch) already calls through — the operator re-enable refresh via
-    `brokers.py:_snapshot_books_if_closed`, the 08:00 daily reset, the
-    23:45 MCX settlement write, and the admin `trigger_pnl_snapshot`
-    route — so broadcasting here means every current AND future caller
-    of THIS function gets it for free, with no per-caller wiring ever
-    needed again.
-
-    It is NOT the only writer of the `daily_book` table. Two other
-    paths write directly via SQL and intentionally do NOT broadcast
-    here, by scope: `fix_daily_book_prev_close()` (this module) issues
-    its own `UPDATE daily_book` for the prev_close/ltp/day_pnl repair
-    pass (called from `background.py`'s 08:00 IST transition and the
-    overnight catch-up tick) — a dedicated SQL-level writer, not a
-    caller of this function; and `routes/history.py:_hist_upsert_entry`
-    (the admin-operator-triggered `/funds/backfill` endpoint) writes
-    historical `kind='funds'` rows directly, a one-shot manual backfill
-    rather than a live-state change. Neither is in scope for this fix —
-    see CLAUDE.md's Scope Discipline note. A `daily_book` row changed
-    by either path will NOT fan out a `book_changed` event.
-
-    Mirrors the exact `book_changed` event shape
-    `backend/api/routes/orders.py:_postback_broadcast_fanout` already
-    emits on every terminal order status, which `frontend/src/lib/data/
-    bookChanged.js`'s existing singleton subscriber already listens for
-    — every current consumer (`PositionStrip.svelte`, `PerformancePage.
-    svelte`, `MarketPulse.svelte`, `portfolioStore.svelte.js`,
-    `orderFillDetector.js`) only reacts to the monotonic counter bump,
-    never branches on `reason`, so a new reason string here is safe.
-
-    `account` carries every masked account code that actually wrote a
-    row this call, comma-joined — a whole-books snapshot isn't scoped
-    to one symbol the way a postback is, so `exchange`/`tradingsymbol`
-    are left blank. `reason="books_refreshed"` is deliberately distinct
-    from a postback's own terminal-order-status reason vocabulary
-    (COMPLETE/CANCELLED/REJECTED/EXPIRED).
-
-    Best-effort only, same precedent as `_postback_broadcast_fanout`'s
-    own outer try/except: a broadcast failure must NEVER affect or roll
-    back the snapshot write, which has already committed by the time
-    this runs. `broadcast()` is imported lazily to match the existing
-    algo/background-layer → routes/ws.py calling convention (see
-    `background.py:_task_performance`, `orders_postback.py`).
-    """
-    try:
-        import time as _time
-        from backend.api.routes.ws import broadcast as _broadcast
-        from backend.shared.helpers.utils import mask_account
-        masked = ",".join(mask_account(a) for a in accounts if a)
-        _broadcast(json.dumps({
-            "event": "book_changed",
-            "account": masked, "exchange": "",
-            "tradingsymbol": "", "reason": "books_refreshed",
-            "ts": int(_time.time() * 1000),
-        }))
-    except Exception as e:
-        logger.warning(f"snapshot_daily_book: book_changed broadcast failed: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -2112,25 +1353,6 @@ async def run_expiry_devolve_backfill(target_date: "date | None" = None) -> dict
 # ---------------------------------------------------------------------------
 # Sparkline snapshot — per-symbol closing-bar series for closed-hours reads
 # ---------------------------------------------------------------------------
-
-
-def _snap_bars_to_points(bars: list) -> list[dict]:
-    """Convert raw OHLCV bar dicts to ``[{"t": date_str, "ltp": float}]``.
-
-    Skips bars that are not dicts or that lack ``date`` / ``close`` fields.
-    Returns an empty list when ``bars`` is empty or fully malformed.
-    """
-    points: list[dict] = []
-    for b in bars:
-        try:
-            d = b.get("date") if isinstance(b, dict) else None
-            c = b.get("close") if isinstance(b, dict) else None
-            if d is None or c is None:
-                continue
-            points.append({"t": str(d), "ltp": float(c)})
-        except Exception:
-            continue
-    return points
 
 
 async def snapshot_sparkline(*, settled: bool = False) -> dict:

@@ -44,6 +44,8 @@ _SNAPSHOT = Path(__file__).parent.parent / "api" / "algo" / "daily_snapshot.py"
 
 
 def _src(p: Path) -> str:
+    if p.name == "daily_snapshot.py":  # facade + daily_snapshot_* split modules
+        return "\n".join(f.read_text(encoding="utf-8") for f in [p, *sorted(p.parent.glob("daily_snapshot_*.py"))])
     return p.read_text(encoding="utf-8")
 
 
