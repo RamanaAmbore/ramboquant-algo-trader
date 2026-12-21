@@ -9696,10 +9696,8 @@
     --row-bg: transparent;
   }
 
-  /* Decision columns (Close cost, Θ yield, Dist σ) exist only at >=1180px —
-     the same breakpoint the Greeks/Risk blocks switch on. Below it the
-     3 cells are display:none AND their 3 tracks vanish, so mobile never
-     grows horizontally. */
+  /* Decision columns (Close cost, Θ yield, Dist σ) exist only at >=1180px (the Greeks/Risk
+     breakpoint); below it the 3 cells are display:none and their tracks vanish. */
   .cand-grid { --cand-dec-tracks: ; }
   @media (min-width: 1180px) {
     .cand-grid { --cand-dec-tracks: minmax(max-content, 1fr) minmax(max-content, 1fr) minmax(max-content, 1fr); }

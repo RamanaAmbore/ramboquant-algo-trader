@@ -635,9 +635,7 @@
   <span class="font-mono cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider">{c.account}</span>
   <!-- Cells follow header order (size, price, performance, time & risk): one cell per grid track. -->
   {#if pendingQty > 0}
-    <!-- Single subgrid cell — both chips are flex children of ONE span so
-         the row never emits two direct children for one column track
-         (would silently shift every later cell in the subgrid). -->
+    <!-- ONE subgrid cell: both chips are children of a single span (two direct children would shift later cells). -->
     <span class="num cand-qty-split">
       <span class="kv-pos">{pendingQty}</span>
       {#if Math.abs(displayQty) - pendingQty > 0}
