@@ -41,6 +41,80 @@ from backend.shared.helpers.utils import config
 
 logger = get_logger(__name__)
 
+# Extracted helpers — re-exported so every name still resolves from this module.
+from backend.api.routes.admin_global_switches import (  # noqa: F401
+    _gs_collect_bool_hold_changes,
+    _gs_collect_hold_changes,
+    _gs_collect_paper_trading_mode_change,
+    _gs_reject_wrong_branch_fields,
+    _gs_snapshot,
+)
+
+
+# Extracted helpers — re-exported so every name still resolves from this module.
+from backend.api.routes.admin_pnl_helpers import (  # noqa: F401
+    BENCHMARK_TOKENS,
+    _PNL_COL,
+    _TS_ALIASES,
+    _admin_benchmark_date_strs,
+    _admin_benchmark_parse_window,
+    _admin_build_close_series,
+    _admin_pnl_sample_rows,
+    _benchmark_cache_key,
+    _build_pnl_upsert_row,
+    _csv_col_val,
+    _csv_float,
+    _decode_csv_bytes,
+    _extract_upload_fields,
+    _pnl_build_where,
+    _pnl_safe_float,
+    _resolve_upload_date,
+    _validate_csv_headers,
+)
+
+
+# Extracted helpers — re-exported so every name still resolves from this module.
+from backend.api.routes.admin_user_fields import (  # noqa: F401
+    _INTERNAL_ROLES,
+    _SKIP,
+    _UPDATABLE_FIELDS,
+    _admin_apply_scalar_coercions,
+    _admin_build_user_row,
+    _admin_check_admin_role,
+    _admin_coerce_field_value,
+    _admin_resolve_create_role,
+    _apply_user_field_updates,
+    _coerce_assigned_accounts,
+    _coerce_assigned_strategies,
+    _coerce_date_str,
+    _maybe_bump_token_and_auto_verify,
+    _validate_designated_only_field,
+    _validate_email_verified_field,
+    _validate_role_field,
+)
+
+
+# Extracted helpers — re-exported so every name still resolves from this module.
+from backend.api.routes.admin_schemas import (  # noqa: F401
+    CreateUserRequest,
+    EmailPartnersRequest,
+    ExecRequest,
+    ExecResponse,
+    GlobalSwitchesRequest,
+    GlobalSwitchesResponse,
+    LogsResponse,
+    PnlBenchmarkResponse,
+    PnlBenchmarkSeries,
+    PnlCsvUploadResponse,
+    PnlRangeResponse,
+    SnapshotRequest,
+    SnapshotResponse,
+    UpdateUserRequest,
+    UserInfo,
+    UsersResponse,
+)
+
+
 _LOG_PREFIX = os.environ.get("RAMBOQ_LOG_PREFIX", "")
 _raw_path = Path(config.get("file_log_file", ".log/log_file"))
 _LOG_FILE = _raw_path.with_name(_LOG_PREFIX + _raw_path.name)
@@ -108,25 +182,6 @@ async def _tail_log_response(log_path: Path, n: int) -> "LogsResponse":
 # ---------------------------------------------------------------------------
 # pnl_range helpers
 # ---------------------------------------------------------------------------
-
-def _pnl_safe_float(v: Any) -> float:
-    """Cast a DB value to float safely, defaulting to 0.0."""
-    try:
-        return float(v) if v is not None else 0.0
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _pnl_build_where(
-    seg_filter: str,
-    kind_filter: str,
-) -> tuple[str, str]:
-    """Build WHERE clause fragments; returns (base_where, pnl_where)."""
-    seg_clause  = " AND segment = :segment"  if seg_filter  != "all" else ""
-    kind_clause = " AND kind = :kind"         if kind_filter != "all" else ""
-    base_where  = f"date BETWEEN :d_from AND :d_to{seg_clause}{kind_clause}"
-    pnl_where   = f"{base_where} AND kind != 'trades'"
-    return base_where, pnl_where
 
 
 async def _pnl_fetch_aggregates(
@@ -353,300 +408,6 @@ async def _email_partners_send(
 # update_user helpers
 # ---------------------------------------------------------------------------
 
-# Roles that bypass the email-verification gate (internal actors).
-_INTERNAL_ROLES = ("designated", "trader", "risk", "admin")
-
-# Fields iterated by update_user.
-_UPDATABLE_FIELDS = (
-    'display_name', 'role', 'receive_alerts', 'email_verified',
-    'email', 'phone', 'pan',
-    'kyc_verified', 'address_line1', 'address_line2',
-    'city', 'state', 'pincode', 'contribution', 'contribution_date',
-    'share_pct', 'bank_name', 'bank_account', 'bank_ifsc',
-    'nominee_name', 'nominee_relation', 'nominee_phone',
-    'join_date', 'notes',
-    'assigned_accounts', 'assigned_strategies',
-    'compliance_designated',
-)
-
-# Sentinel returned by field validators to signal "skip this field".
-_SKIP = object()
-
-
-def _validate_role_field(val: str, allowed_role_change: bool) -> object:
-    """Validate + gate the 'role' field.
-
-    Returns the value unchanged when the actor is allowed and the role is valid.
-    Returns _SKIP when the actor is not permitted to change the role (silently
-    dropped — same semantics as the original ``continue`` in the loop).
-    Raises HTTPException(422) when the role value is not in VALID_ROLES.
-    """
-    if not allowed_role_change:
-        return _SKIP
-    from backend.api.rbac import VALID_ROLES
-    if val not in VALID_ROLES or val == 'demo':
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "role must be one of: "
-                + ', '.join(r for r in VALID_ROLES if r != 'demo')
-            ),
-        )
-    return val
-
-
-def _validate_email_verified_field(val: bool, allowed_role_change: bool, user: "User") -> object:
-    """Gate the 'email_verified' field.
-
-    Returns val when the actor is permitted or when the value is unchanged
-    (echo-back no-op). Returns _SKIP when a non-designated actor echoes the
-    current state back. Raises HTTPException(403) when a non-designated actor
-    actually tries to flip the value.
-    """
-    if allowed_role_change:
-        return val
-    if bool(val) != bool(user.email_verified):
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Only designated role can flip email_verified "
-                "directly. Use Resend Verification instead."
-            ),
-        )
-    return _SKIP
-
-
-def _validate_designated_only_field(val: object, allowed_role_change: bool) -> object:
-    """Gate fields that require designated authority.
-
-    Returns val when allowed; returns _SKIP otherwise (silently dropped —
-    matches the original ``continue`` in the loop; UI hides the inputs too).
-    """
-    if not allowed_role_change:
-        return _SKIP
-    return val
-
-
-def _coerce_assigned_accounts(val: object) -> list[str]:
-    """Validate and normalise assigned_accounts list."""
-    if not isinstance(val, list) or not all(isinstance(a, str) for a in val):
-        raise HTTPException(
-            status_code=422,
-            detail="assigned_accounts must be a list of broker-account strings",
-        )
-    return [a.strip().upper() for a in val if a and a.strip()]
-
-
-def _coerce_assigned_strategies(val: object) -> list[int]:
-    """Validate and normalise assigned_strategies list."""
-    if not isinstance(val, list):
-        raise HTTPException(
-            status_code=422,
-            detail="assigned_strategies must be a list of strategy ids",
-        )
-    return [int(s) for s in val if s is not None]
-
-
-def _coerce_date_str(val: object) -> object:
-    """Convert ISO date strings to date objects; pass date objects through."""
-    from datetime import date as _dt_date
-    return _dt_date.fromisoformat(val) if isinstance(val, str) else val
-
-
-def _admin_apply_scalar_coercions(field: str, val: object) -> object:
-    """Apply post-gate scalar coercions: PAN uppercase + date string conversion."""
-    if field == 'pan' and isinstance(val, str):
-        val = val.upper()
-    if field in ('date_of_birth', 'join_date', 'contribution_date'):
-        val = _coerce_date_str(val)
-    return val
-
-
-def _admin_coerce_field_value(
-    field: str,
-    val: object,
-    allowed_role_change: bool,
-    user: "User",
-) -> object:
-    """Apply per-field gate + coercion; returns _SKIP to signal 'skip this field'.
-
-    Extracted from _apply_user_field_updates to keep the loop body simple.
-    """
-    if field == 'role':
-        val = _validate_role_field(val, allowed_role_change)
-    elif field == 'email_verified':
-        val = _validate_email_verified_field(val, allowed_role_change, user)
-    elif field in ('share_pct', 'contribution', 'contribution_date',
-                   'assigned_accounts', 'assigned_strategies',
-                   'compliance_designated'):
-        val = _validate_designated_only_field(val, allowed_role_change)
-        if val is not _SKIP:
-            if field == 'assigned_accounts':
-                val = _coerce_assigned_accounts(val)
-            elif field == 'assigned_strategies':
-                val = _coerce_assigned_strategies(val)
-
-    if val is _SKIP:
-        return _SKIP
-    return _admin_apply_scalar_coercions(field, val)
-
-
-def _admin_resolve_create_role(
-    requested: str,
-    is_designated: bool,
-) -> "tuple[str, float, float]":
-    """Compute (eff_role, eff_contribution, eff_share_pct) for create_user.
-
-    Non-designated actors are silently downgraded to 'partner' for any
-    privileged-role request; capital fields are zeroed.
-    Raises HTTPException(422) when requested role is unknown.
-    """
-    from backend.api.rbac import VALID_ROLES
-    if requested not in VALID_ROLES or requested == 'demo':
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "role must be one of: "
-                + ', '.join(r for r in VALID_ROLES if r != 'demo')
-            ),
-        )
-    _PRIVILEGED = ("designated", "trader", "risk", "admin")
-    eff_role = requested if is_designated else (
-        "partner" if requested in _PRIVILEGED else requested
-    )
-    return eff_role, 0.0, 0.0  # eff_contribution + eff_share_pct set by caller
-
-
-def _admin_build_user_row(
-    data: "CreateUserRequest",
-    eff_role: str,
-    eff_contribution: float,
-    eff_share_pct: float,
-    is_designated: bool,
-    password_hash: str,
-) -> "User":
-    """Construct a User ORM row for create_user.
-
-    admin_vetted: internal roles (trader/risk/admin/designated) are auto-verified;
-    a designated actor creating a partner with an email on file is also auto-verified.
-    """
-    admin_vetted = (
-        eff_role in _INTERNAL_ROLES
-        or (is_designated and eff_role == "partner" and bool(data.email))
-    )
-    return User(
-        username=data.username,
-        password_hash=password_hash,
-        role=eff_role,
-        display_name=data.display_name or data.username,
-        email=data.email or None,
-        phone=data.phone or None,
-        contribution=eff_contribution,
-        share_pct=eff_share_pct,
-        is_approved=data.is_approved,
-        receive_alerts=data.receive_alerts,
-        email_verified=admin_vetted,
-    )
-
-
-def _admin_check_admin_role(
-    designated_only: bool,
-    admin_self_ok: bool,
-    admin_partner_ok: bool,
-    is_self: bool,
-    target: "User",
-) -> None:
-    """Permission gates for role='admin'. Raises HTTPException on denial."""
-    if designated_only:
-        raise HTTPException(status_code=403, detail="Designated-admin access required")
-    if admin_self_ok and is_self:
-        return
-    if admin_partner_ok and target.role == "partner":
-        return
-    raise HTTPException(
-        status_code=403,
-        detail="Admin cannot perform this action on this target",
-    )
-
-
-def _admin_pnl_sample_rows(rows_to_upsert: list) -> list:
-    """Build the 3-row sample for the PnlCsvUploadResponse.
-
-    Filters out internal-only keys (payload_json, captured_at) and
-    coerces non-numeric / non-None values to str so msgspec can encode.
-    """
-    return [
-        {k: (str(v) if not isinstance(v, (int, float, type(None))) else v)
-         for k, v in r.items()
-         if k not in ("payload_json", "captured_at")}
-        for r in rows_to_upsert[:3]
-    ]
-
-
-def _admin_build_close_series(raw: list, base_close: float) -> "list[dict]":
-    """Build the normalised close series from raw historical data bars.
-
-    Each entry: {date, close, pct_change_from_start}.
-    """
-    closes: list[dict] = []
-    for bar in raw:
-        c = float(bar.get("close") or bar.get("close_price") or 0)
-        d = bar.get("date")
-        date_str = d.date().isoformat() if hasattr(d, "date") else str(d)[:10]
-        pct = ((c / base_close) - 1.0) * 100.0 if base_close else 0.0
-        closes.append({"date": date_str, "close": c, "pct_change_from_start": round(pct, 4)})
-    return closes
-
-
-def _admin_benchmark_date_strs(
-    from_date: "str | None",
-    to_date: "str | None",
-) -> "tuple[str, str]":
-    """Compute (from_str, to_str) ISO date strings for the benchmark window.
-
-    Defaults: to = today IST, from = 30 days prior.
-    """
-    from datetime import timedelta
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    today_str = timestamp_indian().date().isoformat()
-    to_str    = (to_date   or "").strip() or today_str
-    from_str  = (from_date or "").strip() or (
-        dt_date.fromisoformat(to_str) - timedelta(days=30)
-    ).isoformat()
-    return from_str, to_str
-
-
-def _admin_benchmark_parse_window(
-    from_date: "str | None",
-    to_date: "str | None",
-    symbols: str,
-) -> "tuple[str, str, object, object, list[str]]":
-    """Parse + validate the pnl_benchmarks query params.
-
-    Returns (from_str, to_str, d_from, d_to, requested_symbols).
-    Raises HTTPException(422) on invalid dates or unknown symbols.
-    """
-    from_str, to_str = _admin_benchmark_date_strs(from_date, to_date)
-    try:
-        d_from = dt_date.fromisoformat(from_str)
-        d_to   = dt_date.fromisoformat(to_str)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid date: {exc}")
-    if d_from > d_to:
-        raise HTTPException(
-            status_code=422,
-            detail=f"from ({from_str}) must be <= to ({to_str})",
-        )
-    requested = [s.strip() for s in symbols.split(",") if s.strip()]
-    unknown   = [s for s in requested if s not in BENCHMARK_TOKENS]
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Unknown benchmark(s): {', '.join(unknown)}. "
-                   f"Valid: {', '.join(BENCHMARK_TOKENS)}",
-        )
-    return from_str, to_str, d_from, d_to, requested
-
 
 def _admin_fetch_benchmark_series(
     symbol: str,
@@ -684,167 +445,9 @@ def _admin_fetch_benchmark_series(
     return PnlBenchmarkSeries(symbol=symbol, name=symbol, closes=closes)
 
 
-def _apply_user_field_updates(
-    user: "User",
-    data: "UpdateUserRequest",
-    allowed_role_change: bool,
-) -> None:
-    """Apply all non-None fields from *data* to *user* in-place.
-
-    Each field passes through _admin_coerce_field_value for gating +
-    coercion. A return of _SKIP means the field is silently ignored.
-    """
-    for field in _UPDATABLE_FIELDS:
-        val = getattr(data, field, None)
-        if val is None:
-            continue
-        val = _admin_coerce_field_value(field, val, allowed_role_change, user)
-        if val is _SKIP:
-            continue
-        setattr(user, field, val)
-
-
-def _maybe_bump_token_and_auto_verify(
-    user: "User",
-    data: "UpdateUserRequest",
-    allowed_role_change: bool,
-    prior_role: str,
-) -> None:
-    """Bump token_version on role mutations and auto-verify email when a
-    partner is promoted to an internal role."""
-    if data.role is not None and allowed_role_change:
-        user.token_version = (user.token_version or 1) + 1
-        if user.role in _INTERNAL_ROLES and prior_role not in _INTERNAL_ROLES:
-            user.email_verified = True
-
-
 # ---------------------------------------------------------------------------
 # pnl_upload_csv helpers
 # ---------------------------------------------------------------------------
-
-# Column aliases for the Kite Console CSV (column names vary by report type).
-_PNL_COL: dict[str, list[str]] = {
-    "tradingsymbol": ["tradingsymbol", "trading symbol", "symbol"],
-    "exchange":      ["exchange"],
-    "qty":           ["open quantity", "quantity", "open_quantity"],
-    "avg_cost":      ["open average", "open average price", "average_price", "buy average"],
-    "ltp":           ["previous closing price", "last price", "ltp"],
-    "day_pnl":       ["unrealized p&l", "unrealized pnl", "day_pnl"],
-    "total_pnl":     ["realized p&l", "realized pnl", "total_pnl"],
-}
-
-_TS_ALIASES = {"tradingsymbol", "trading symbol", "symbol"}
-
-
-def _extract_upload_fields(data: object) -> "tuple[str, str, UploadFile | None]":
-    """Extract (account_val, date_val, file_upload) from a multipart payload.
-
-    Litestar may deliver multipart as a dict or as an object with attributes
-    depending on version — handle both.
-    """
-    if isinstance(data, dict):
-        account_val: str = data.get("account", "") or ""
-        date_val:    str = data.get("date",    "") or ""
-        file_upload      = data.get("file")
-    else:
-        account_val = getattr(data, "account", "") or ""
-        date_val    = getattr(data, "date",    "") or ""
-        file_upload = getattr(data, "file",    None)
-    return account_val.strip(), date_val.strip(), file_upload
-
-
-def _resolve_upload_date(date_val: str) -> "dt_date":
-    """Parse *date_val* into a ``dt_date``.
-
-    Accepts empty string / ``'today'`` (returns today IST) or ISO-format
-    ``'YYYY-MM-DD'``.  Raises HTTPException(422) on bad input.
-    """
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    today_str = timestamp_indian().date().isoformat()
-    if not date_val or date_val.lower() == "today":
-        return dt_date.fromisoformat(today_str)
-    try:
-        return dt_date.fromisoformat(date_val)
-    except ValueError:
-        raise HTTPException(
-            status_code=422, detail=f"Invalid date: {date_val!r} — use YYYY-MM-DD"
-        )
-
-
-def _decode_csv_bytes(raw_bytes: bytes) -> str:
-    """Decode *raw_bytes* as UTF-8-sig or fall back to CP1252."""
-    try:
-        return raw_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return raw_bytes.decode("cp1252", errors="replace")
-
-
-def _validate_csv_headers(reader: "csv.DictReader") -> None:  # type: ignore[name-defined]
-    """Raise HTTPException(422) when required columns are absent."""
-    if reader.fieldnames is None:
-        raise HTTPException(status_code=422, detail="CSV has no header row")
-    lower_fields = {f.strip().lower() for f in reader.fieldnames}
-    missing: list[str] = []
-    if not (lower_fields & _TS_ALIASES):
-        missing.append("tradingsymbol (or 'Trading Symbol' / 'Symbol')")
-    if "exchange" not in lower_fields:
-        missing.append("exchange")
-    if missing:
-        raise HTTPException(
-            status_code=422,
-            detail=f"CSV missing required columns: {missing}",
-        )
-
-
-def _csv_col_val(row: dict, aliases: list[str]) -> "str | None":
-    """Return the first matching value from *row* given a list of column aliases."""
-    for alias in aliases:
-        for k, v in row.items():
-            if k.strip().lower() == alias:
-                return v
-    return None
-
-
-def _csv_float(s: "str | None") -> "float | None":
-    """Parse a numeric string that may contain commas; return None on failure."""
-    if not s:
-        return None
-    try:
-        return float(str(s).replace(",", "").strip())
-    except ValueError:
-        return None
-
-
-def _build_pnl_upsert_row(
-    raw_row: dict,
-    target: "dt_date",
-    account_val: str,
-    now_utc: "datetime",  # type: ignore[name-defined]
-) -> "dict | None":
-    """Convert one CSV row to an upsert dict; return None to signal skip."""
-    from backend.api.algo.daily_snapshot import kite_seg_from_exchange
-    from datetime import datetime, timezone  # noqa: F401 (datetime used in caller)
-
-    symbol   = (_csv_col_val(raw_row, _PNL_COL["tradingsymbol"]) or "").strip()
-    exchange = (_csv_col_val(raw_row, _PNL_COL["exchange"])   or "").strip().upper()
-    if not symbol or not exchange:
-        return None
-    qty_raw = _csv_float(_csv_col_val(raw_row, _PNL_COL["qty"]))
-    return {
-        "date":         target,
-        "account":      account_val,
-        "segment":      kite_seg_from_exchange(exchange),
-        "kind":         "holdings",
-        "symbol":       symbol,
-        "exchange":     exchange,
-        "qty":          int(qty_raw) if qty_raw is not None else 0,
-        "avg_cost":     _csv_float(_csv_col_val(raw_row, _PNL_COL["avg_cost"])),
-        "ltp":          _csv_float(_csv_col_val(raw_row, _PNL_COL["ltp"])),
-        "day_pnl":      _csv_float(_csv_col_val(raw_row, _PNL_COL["day_pnl"])),
-        "total_pnl":    _csv_float(_csv_col_val(raw_row, _PNL_COL["total_pnl"])),
-        "payload_json": None,
-        "captured_at":  now_utc,
-    }
 
 
 async def _execute_pnl_upsert(
@@ -880,384 +483,15 @@ async def _execute_pnl_upsert(
 # P&L range schemas
 # ---------------------------------------------------------------------------
 
-class PnlRangeResponse(msgspec.Struct):
-    from_date: str
-    to_date: str
-    segment: str
-    kind: str
-    by_segment: list[dict]    # [{segment, total_pnl, day_pnl, n_rows}]
-    by_account: list[dict]    # [{account, segment, kind, total_pnl, day_pnl, n_rows}]
-    by_symbol:  list[dict]    # [{symbol, segment, total_pnl, day_pnl, n_rows}] top-50
-    daily_series: list[dict]  # [{date, total_pnl, day_pnl, pct_change_from_start}]
-    summary: dict             # {total_pnl, day_pnl, n_dates, n_accounts}
-    start_capital: float | None = None  # sum |qty*avg_cost| on from_date; None if no rows
-
-
-class PnlCsvUploadResponse(msgspec.Struct):
-    inserted: int
-    updated: int
-    skipped: int
-    sample: list[dict]
-
 
 # ---------------------------------------------------------------------------
 # Benchmark series schemas
 # ---------------------------------------------------------------------------
 
-class PnlBenchmarkSeries(msgspec.Struct):
-    symbol: str
-    name: str
-    closes: list[dict]   # [{date, close, pct_change_from_start}]
-
-
-class PnlBenchmarkResponse(msgspec.Struct):
-    from_date: str
-    to_date: str
-    series: list[PnlBenchmarkSeries]
-
-
-# Map of user-facing name → (kite_symbol_label, instrument_token).
-# Tokens verified against Kite's NSE/BSE index instrument dump (2025).
-# NSE indices: NIFTY 50 = 256265, BANK NIFTY = 260105,
-#              NIFTY MIDCAP 100 = 259849, NIFTY SMALLCAP 100 = 256777
-# BSE index:   SENSEX = 265
-BENCHMARK_TOKENS: dict[str, tuple[str, int]] = {
-    "NIFTY 50":           ("NSE:NIFTY 50",           256265),
-    "BANK NIFTY":         ("NSE:NIFTY BANK",          260105),
-    "NIFTY MIDCAP 100":   ("NSE:NIFTY MIDCAP 100",    259849),
-    "NIFTY SMALLCAP 100": ("NSE:NIFTY SMALLCAP 100",  256777),
-    "SENSEX":             ("BSE:SENSEX",               265),
-}
 
 # In-process daily cache: (symbol, from_date, to_date) → list[dict]
 # Purged at midnight — keyed by today's date so stale entries auto-miss.
 _BENCHMARK_CACHE: dict[tuple[str, str, str, str], list[dict]] = {}
-
-
-def _benchmark_cache_key(symbol: str, from_str: str, to_str: str) -> tuple[str, str, str, str]:
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    today = timestamp_indian().date().isoformat()
-    return (symbol, from_str, to_str, today)
-
-
-class SnapshotRequest(msgspec.Struct):
-    date: str  # ISO format: YYYY-MM-DD or 'today'
-    market_open: Optional[bool] = None  # override market-open flag; None = auto-detect via is_market_open()
-
-
-class SnapshotResponse(msgspec.Struct):
-    accounts: list[str]
-    holdings_rows: int
-    positions_rows: int
-    trades_rows: int
-    errors: list[str]
-
-
-class EmailPartnersRequest(msgspec.Struct):
-    """Body for POST /api/admin/email-partners.
-
-    recipients — either a list of usernames OR one preset string:
-      'all-partners'   → active users with role in (partner, designated) AND share_pct > 0
-      'all-designated' → active users with role='designated'
-      'all'            → every active user that has an email address
-    subject — max 200 chars.
-    body    — plain text, max 50 000 chars. NOT logged (PII risk).
-    """
-    recipients: list[str] | str
-    subject: str
-    body: str
-
-
-class ExecRequest(msgspec.Struct):
-    command: str
-
-
-class ExecResponse(msgspec.Struct):
-    stdout: str
-    stderr: str
-    returncode: int
-
-
-class LogsResponse(msgspec.Struct):
-    lines: list[str]
-    path: str
-
-
-class UserInfo(msgspec.Struct):
-    id: int
-    account_id: str
-    username: str
-    role: str
-    display_name: str
-    email: str | None = None
-    phone: str | None = None
-    pan: str | None = None
-    date_of_birth: str | None = None
-    kyc_verified: bool = False
-    address_line1: str | None = None
-    address_line2: str | None = None
-    city: str | None = None
-    state: str | None = None
-    pincode: str | None = None
-    contribution: float = 0.0
-    contribution_date: str | None = None
-    share_pct: float = 0.0
-    bank_name: str | None = None
-    bank_account: str | None = None
-    bank_ifsc: str | None = None
-    nominee_name: str | None = None
-    nominee_relation: str | None = None
-    nominee_phone: str | None = None
-    is_approved: bool = False
-    is_active: bool = True
-    receive_alerts: bool = False
-    email_verified: bool = False
-    suspended_at: str | None = None
-    terminated_at: str | None = None
-    join_date: str | None = None
-    notes: str | None = None
-    # RBAC scoping (slice 5). Surfaced so /admin/users can render +
-    # edit the multi-selects. Empty lists are the safe default —
-    # admin/risk/ops/observer/demo ignore them anyway, trader treats
-    # empty as "no accounts assigned yet".
-    assigned_accounts:   list[str] = []
-    assigned_strategies: list[int] = []
-    compliance_designated: bool = False
-
-
-class UsersResponse(msgspec.Struct):
-    users: list[UserInfo]
-
-
-class CreateUserRequest(msgspec.Struct):
-    username: str
-    password: str
-    display_name: str
-    email: str = ""
-    phone: str = ""
-    role: str = "partner"
-    contribution: float = 0.0
-    share_pct: float = 0.0
-    is_approved: bool = True
-    receive_alerts: bool = False
-
-
-class UpdateUserRequest(msgspec.Struct):
-    display_name: str | None = None
-    role: str | None = None
-    receive_alerts: bool | None = None
-    email_verified: bool | None = None
-    email: str | None = None
-    phone: str | None = None
-    pan: str | None = None
-    date_of_birth: str | None = None
-    kyc_verified: bool | None = None
-    address_line1: str | None = None
-    address_line2: str | None = None
-    city: str | None = None
-    state: str | None = None
-    pincode: str | None = None
-    contribution: float | None = None
-    contribution_date: str | None = None
-    share_pct: float | None = None
-    bank_name: str | None = None
-    bank_account: str | None = None
-    bank_ifsc: str | None = None
-    nominee_name: str | None = None
-    nominee_relation: str | None = None
-    nominee_phone: str | None = None
-    join_date: str | None = None
-    notes: str | None = None
-    # RBAC scoping (slice 5). Designated-only via the allowlist in
-    # update_user. List shape: assigned_accounts = broker-account
-    # codes (["ZG0790", "DH3747"]), assigned_strategies = strategy
-    # row ids ([42, 51]). Empty list = no explicit scope; role's
-    # default policy decides whether that means ALL or NONE
-    # (trader → none, all others → all).
-    assigned_accounts:   list[str] | None = None
-    assigned_strategies: list[int] | None = None
-    # Compliance officer designation (orthogonal to role).
-    compliance_designated: bool | None = None
-
-
-class GlobalSwitchesRequest(msgspec.Struct):
-    """PATCH /api/admin/global-switches body. Fields are optional —
-    only the ones supplied are read/written; omitted ones are left
-    untouched. None applied + no genuine value change ⇒ no audit row.
-
-    Sprint 6 (D1, OD-4 — "keep `paper_trading_mode` for dev and add a
-    separate `halt_live_trading` for prod, each refused on the wrong
-    branch", the plan's recommended option) — `paper_trading_mode` is
-    now DEV-ONLY (`_resolve_mode()`'s prod branch no longer reads
-    `execution.paper_trading_mode` at all; see `actions.py`) and
-    `halt_live_trading` is PROD-ONLY. Supplying the wrong one for the
-    current branch is refused with 400 BEFORE any write, same as a
-    wrong-branch `/api/admin/execution/mode` target 403s.
-    """
-    # Dev's master kill-switch. True forces EVERY live-routed agent/
-    # order into paper mode on dev (the column `_resolve_mode()`'s DEV
-    # branch would read if it ever varied by it — today dev routes
-    # every broker action to paper unconditionally regardless of this
-    # flag's value; this switch's real effect is the navbar/`set_mode`
-    # paper-vs-idle distinction and `/api/live/status`'s informational
-    # field). Setting True also clears execution.shadow_mode (mirrors
-    # /api/admin/execution/mode's own paper-target semantics — paper
-    # and shadow are mutually exclusive). Refused with 400 on prod.
-    #
-    # Audit-1/F4 — `paper_trading_mode` writes the SAME `execution.
-    # paper_trading_mode`/`execution.shadow_mode` flags a navbar
-    # `paper`/`shadow` pick would, but with no `acquire_mode_session()`
-    # call of its own — a second writer that could otherwise silently
-    # flip a currently-OWNED shadow session's effective dispatch mode
-    # out from under its owner. Gated via `execution.
-    # ensure_session_release_allowed()` whenever this field would
-    # actually change anything (see `update_global_switches`'s own
-    # docstring) — `force` below is the SAME admin/designated-only
-    # override `/api/admin/execution/mode` already uses, reused rather
-    # than a second, independently-invented gate.
-    paper_trading_mode: bool | None = None
-    # Audit-1/F4 — admin/designated-only override to take the ownership
-    # gate above past a session held by someone else. Mirrors
-    # `ExecutionModeRequest.force`. Ignored (treated as a normal
-    # conflict) for any caller whose resolved role isn't admin or
-    # designated.
-    force: bool = False
-    # Prod's kill switch (Sprint 4/6, D1) — `execution.halt_live_trading`.
-    # True forces every `trade_mode='live'` agent action on prod to
-    # resolve to "halt" (logged, no broker call, no AlgoOrder row — see
-    # `actions._resolve_mode()`). Refused with 400 on dev (halt has no
-    # dev meaning at all — dev's `_resolve_mode()` never reads it).
-    halt_live_trading: bool | None = None
-    # Default trade_mode ('paper' or 'live') a newly-created agent with
-    # no explicit trade_mode inherits at creation time (see
-    # agents.py:_age_resolve_trade_mode). Does NOT retroactively change
-    # any existing agent's already-frozen trade_mode.
-    default_agent_trade_mode: str | None = None
-    # Expiry-close hold gate (order_hold_gate.py). NOTE THE INVERSION:
-    # the underlying storage key is `hold.expiry_close_released` (True =
-    # released/not held). This field is named for operator readability —
-    # expiry_close_hold_enabled=True means closes ARE held, which maps to
-    # hold.expiry_close_released=False. See _gs_collect_hold_changes().
-    expiry_close_hold_enabled: bool | None = None
-    # `template_exit_hold_enabled` removed (Bracket/Template-GTT
-    # removal, T3.6, 2026-11) — `order_hold_gate.py:template_exit_held()`,
-    # the one function that ever read the underlying
-    # `hold.template_exit_released` setting, was removed in T3.1.
-    #
-    # `expiry_close_lead_minutes_mcx`/`expiry_close_lead_minutes_nfo`
-    # removed (2026-11-24, audit finding #17) — their one reader,
-    # `order_hold_gate.py:cutoff_for()`, had zero live callers and was
-    # removed in the same commit. These two fields moved a value
-    # nothing downstream ever read — a misleading control surface,
-    # exactly during the moment an operator would reach for it.
-
-
-class GlobalSwitchesResponse(msgspec.Struct):
-    paper_trading_mode: bool
-    default_agent_trade_mode: str
-    expiry_close_hold_enabled: bool
-    # Sprint 6 (D1, OD-4) — prod's kill switch, always returned (reads
-    # `False` on dev, where the row is never written).
-    halt_live_trading: bool = False
-
-
-def _gs_collect_bool_hold_changes(
-    data: "GlobalSwitchesRequest", get_bool,
-) -> list[tuple[str, str, str, str]]:
-    """Inverted-bool hold-switch changes (expiry-close).
-    Operator-facing-`*_hold_enabled` ⇒ storage-`*_released` inversion —
-    get this backwards and the gate silently flips meaning. Kept as a
-    loop (rather than one hand-written block) in case a future hold
-    category needs the identical inversion — `template_exit_hold_enabled`
-    was the sibling that used to populate this loop's second entry,
-    removed (Bracket/Template-GTT removal, T3.6, 2026-11) along with
-    `order_hold_gate.TEMPLATE_EXIT_RELEASED_KEY`.
-    """
-    from backend.api.algo.order_hold_gate import EXPIRY_CLOSE_RELEASED_KEY
-
-    out: list[tuple[str, str, str, str]] = []
-    for field_val, key in (
-        (data.expiry_close_hold_enabled, EXPIRY_CLOSE_RELEASED_KEY),
-    ):
-        if field_val is None:
-            continue
-        # INVERSION: operator-facing hold_enabled=True ⇒ storage
-        # released=False (held by default).
-        new_released = not bool(field_val)
-        new_val = "true" if new_released else "false"
-        old_val = "true" if get_bool(key, False) else "false"
-        if new_val != old_val:
-            out.append((key, old_val, new_val, "bool"))
-    return out
-
-
-def _gs_collect_hold_changes(
-    data: "GlobalSwitchesRequest",
-) -> list[tuple[str, str, str, str]]:
-    """Expiry-close hold-gate changes for PATCH /api/admin/global-switches.
-    Factored out of update_global_switches to keep that handler's
-    cyclomatic complexity under the push-gate D threshold.
-
-    Per-exchange lead-minutes handling (`expiry_close_lead_minutes_mcx`/
-    `_nfo`) removed (2026-11-24, audit finding #17) — their one reader,
-    `order_hold_gate.py:cutoff_for()`, had zero live callers and was
-    removed in the same commit. This function now only collects the
-    hold switch itself.
-
-    Local import of get_bool (not module-level) matches the existing
-    pattern in update_global_switches — tests patch
-    `backend.shared.helpers.settings.get_bool`, which only takes effect
-    on a fresh `from ... import` at call time.
-    """
-    from backend.shared.helpers.settings import get_bool
-
-    return _gs_collect_bool_hold_changes(data, get_bool)
-
-
-def _gs_reject_wrong_branch_fields(data: "GlobalSwitchesRequest", is_prod: bool) -> None:
-    """Sprint 6 (D1, OD-4) — refuse `paper_trading_mode` on prod and
-    `halt_live_trading` on dev, BEFORE any write. Factored out of
-    `update_global_switches` to keep that handler's cyclomatic
-    complexity under the push-gate D threshold (same pattern as
-    `_gs_collect_hold_changes`)."""
-    if data.paper_trading_mode is not None and is_prod:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "execution.paper_trading_mode is dev-only — prod has "
-                "no paper destination (Sprint 6). Use "
-                "halt_live_trading on prod."
-            ),
-        )
-    if data.halt_live_trading is not None and not is_prod:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "execution.halt_live_trading is prod-only — dev's "
-                "_resolve_mode() never reads it. Use "
-                "paper_trading_mode on dev."
-            ),
-        )
-
-
-def _gs_collect_paper_trading_mode_change(
-    data: "GlobalSwitchesRequest", get_bool,
-) -> list[tuple[str, str, str, str]]:
-    """`execution.paper_trading_mode` change (+ its shadow_mode clear
-    side effect) for PATCH /api/admin/global-switches. Factored out of
-    `update_global_switches` for the same CC-gate reason as
-    `_gs_collect_hold_changes`."""
-    out: list[tuple[str, str, str, str]] = []
-    if data.paper_trading_mode is None:
-        return out
-    new_bool = bool(data.paper_trading_mode)
-    new_val = "true" if new_bool else "false"
-    old_val = "true" if get_bool("execution.paper_trading_mode", False) else "false"
-    if new_val != old_val:
-        out.append(("execution.paper_trading_mode", old_val, new_val, "bool"))
-    if new_bool and get_bool("execution.shadow_mode", False):
-        out.append(("execution.shadow_mode", "true", "false", "bool"))
-    return out
 
 
 async def _gs_enforce_paper_trading_ownership(
@@ -1332,21 +566,6 @@ async def _gs_collect_halt_live_trading_change(
     if new_val != old_val:
         out.append(("execution.halt_live_trading", old_val, new_val, "bool"))
     return out
-
-
-def _gs_snapshot() -> "GlobalSwitchesResponse":
-    """Current effective values for all three global switches. Single
-    source for both GET and the PATCH response so the two paths can't
-    drift apart."""
-    from backend.shared.helpers.settings import get_bool, get_string
-    from backend.api.algo.order_hold_gate import EXPIRY_CLOSE_RELEASED_KEY
-    return GlobalSwitchesResponse(
-        paper_trading_mode=get_bool("execution.paper_trading_mode", False),
-        default_agent_trade_mode=get_string("execution.default_agent_trade_mode", "paper"),
-        # INVERSION: see _gs_collect_bool_hold_changes's docstring.
-        expiry_close_hold_enabled=not get_bool(EXPIRY_CLOSE_RELEASED_KEY, False),
-        halt_live_trading=get_bool("execution.halt_live_trading", False),
-    )
 
 
 # ---------------------------------------------------------------------------
