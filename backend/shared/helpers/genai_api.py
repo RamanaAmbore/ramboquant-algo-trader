@@ -177,7 +177,7 @@ def last_genai_failure() -> "str | None":
 
 
 _FALLBACK_ON = ("quota_exhausted", "server_overloaded")
-_DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash-lite"
+_DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 
 def _fallback_model(primary: str) -> str:

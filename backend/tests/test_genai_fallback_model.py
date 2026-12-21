@@ -1,4 +1,4 @@
-"""Backup Gemini model (genai.fallback_model, default gemini-2.5-flash-lite)
+"""Backup Gemini model (genai.fallback_model, default gemini-3.5-flash-lite)
 for the market update and outlook: used once on quota/overload only."""
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ class _Err(Exception):
         self.code = code
 
 
-def _run(fn, side_effect, fallback="gemini-2.5-flash-lite", cfg=None):
+def _run(fn, side_effect, fallback="gemini-3.5-flash-lite", cfg=None):
     genai_api._LAST_FAILURE["kind"] = None
     with patch.object(genai_api, "is_enabled", return_value=True), \
          patch.object(genai_api, "genai"), \
@@ -55,7 +55,7 @@ class TestFallback:
         out, gen = _run(fn, [_Err("429 RESOURCE_EXHAUSTED", 429), OK])
         assert out == "Fallback content"
         assert [c.kwargs["model"] for c in gen.call_args_list] == [
-            "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+            "gemini-2.5-flash", "gemini-3.5-flash-lite"]
         assert genai_api.last_genai_failure() is None
 
     def test_overload_uses_fallback(self, fn):
@@ -105,9 +105,9 @@ def test_outlook_fallback_uses_outlook_system_msg():
 def test_setting_registered_with_default():
     from backend.shared.helpers.settings import SEEDS
     row = [r for r in SEEDS if r[1] == "genai.fallback_model"][0]
-    assert row[2] == "string" and row[3] == "gemini-2.5-flash-lite"
+    assert row[2] == "string" and row[3] == "gemini-3.5-flash-lite"
     from backend.shared.helpers.utils import ramboq_config
-    assert ramboq_config["genai_fallback_model"] == "gemini-2.5-flash-lite"
+    assert ramboq_config["genai_fallback_model"] == "gemini-3.5-flash-lite"
 
 
 class TestCycleQuotaBlockOnlyWhenFallbackAlsoFails:

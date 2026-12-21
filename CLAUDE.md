@@ -417,7 +417,7 @@ Detail lives in `docs/reference/` (moved verbatim from this file 2026-12-15; old
 **News accumulation, Gemini Market Outlook** → [news-outlook.md](docs/reference/news-outlook.md)
 - *News accumulates and never truncates; tighter dedup; 2-year*: `news_headlines` is never truncated by the daily cycle, only topped up. A row older than the retention window is purged at most once per IST year. A display feed is never blank while any …
 - *Daily content give-up alert and quota-aware retries (2026-12-15)*: a content-cycle give-up emits exactly one actionable alert per IST day (marker-deduped across restarts); a Gemini 429 quota failure causes at most one Gemini call per IST day; `GET /api/market/outlook` reports `status`/`unavailable_days` instead of only placeholder text. Tests: `test_daily_content_giveup_alert.py`.
-- *Gemini backup model (2026-12-15)*: market update and outlook retry once on `genai.fallback_model` (default `gemini-2.5-flash-lite`, blank = off) only on quota/overload; the quota block and give-up alert fire only if the fallback also fails. Tests: `test_genai_fallback_model.py`.
+- *Gemini backup model (2026-12-15)*: market update and outlook retry once on `genai.fallback_model` (default `gemini-3.5-flash-lite`, blank = off) only on quota/overload; the quota block and give-up alert fire only if the fallback also fails. Tests: `test_genai_fallback_model.py`.
 
 **Symbol/exchange integrity, chain quotes** → [symbol-integrity.md](docs/reference/symbol-integrity.md)
 - *Chain-quotes off-market gate scoped to the chain's own excha*: a closed-hours chain gate asks about the chain's own exchange(s), never "any segment". An exchange the schedule does not model falls back to the prior unscoped check, never to "always …
