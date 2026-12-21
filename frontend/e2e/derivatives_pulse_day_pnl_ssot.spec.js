@@ -91,6 +91,7 @@ async function armBook(page) {
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const BASE = '';
 
@@ -214,7 +215,7 @@ test('SSOT: candidatesDayPnl returns stale cache when candidatePositions is empt
 });
 
 test('SSOT: OptionsPayoff DAY P&L guard uses null-only check (shows 0 on flat days)', () => {
-  const src = fs.readFileSync(PAYOFF_SRC, 'utf8');
+  const src = readOptionsPayoffSource(PAYOFF_SRC);
 
   // Guard must be `dayPnl != null` — not `dayPnl != null && dayPnl !== 0`
   // The `!== 0` clause incorrectly hid the DAY P&L row on flat days.

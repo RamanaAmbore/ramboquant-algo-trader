@@ -71,6 +71,7 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import { expFigures, dayFigures } from './fixtures/payoffPills.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 test.setTimeout(60_000);
 
@@ -80,7 +81,7 @@ test('SSOT: _chartExpPnlAtSpot and legsExpPnlAtSpot are fully removed, not just 
   const pagePath = path.resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte');
   const optionsPayoffPath = path.resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte');
   const pageSrc = fs.readFileSync(pagePath, 'utf8');
-  const opSrc = fs.readFileSync(optionsPayoffPath, 'utf8');
+  const opSrc = readOptionsPayoffSource(optionsPayoffPath);
 
   expect(
     pageSrc.includes('const _chartExpPnlAtSpot'),
@@ -137,7 +138,7 @@ test('SSOT: _chartExpPnlAtSpot and legsExpPnlAtSpot are fully removed, not just 
  */
 test('SSOT: real Day P&L dart (violet, dayPnl-driven) and IST-anchored anchorDaysToExpiry', () => {
   const optionsPayoffPath = path.resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte');
-  const opSrc = fs.readFileSync(optionsPayoffPath, 'utf8');
+  const opSrc = readOptionsPayoffSource(optionsPayoffPath);
 
   // ── Day P&L dart ──────────────────────────────────────────────────────
   expect(

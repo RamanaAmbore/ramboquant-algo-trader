@@ -36,6 +36,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { dayFigures } from './fixtures/payoffPills.js';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const PAYOFF_PATH = path.resolve(DIR, '../src/lib/OptionsPayoff.svelte');
@@ -164,7 +165,7 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, modelDa
 
 test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (2026-11-28)', () => {
   test('SOURCE: fmtDayPnlPillLabel signs the market ₹ value and appends " / <signed Day Model P&L>" (no % companion); the model half is omitted when unavailable', () => {
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     // 2026-12-20: the "+" signer is now the shared `fmtSignedMoney` (also feeds the
     // pill's click popup), declared immediately above the label function.
     const fnIdx = src.indexOf('const fmtSignedMoney');
@@ -183,7 +184,7 @@ test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (202
   });
 
   test('SOURCE: the gold pill mirrors the spot pill\'s construction (solid opaque amber fill, separate ring, dark text) — not the Exp P&L pill\'s translucent wash', () => {
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     const pillIdx = src.indexOf('class="payoff-day-pnl-pill"');
     expect(pillIdx, '.payoff-day-pnl-pill not found').toBeGreaterThan(-1);
     const pillBlock = src.slice(pillIdx, pillIdx + 250);
@@ -226,7 +227,7 @@ test.describe('Payoff chart — gold Day P&L bottom-of-spot-line decoration (202
   });
 
   test('SOURCE: the gold pill is gated the same way as the spot/Exp pills, positioned above the Exp P&L pill, and paints after both of them in the foreground svg', () => {
-    const src = readFileSync(PAYOFF_PATH, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_PATH);
     const pillIdx = src.indexOf('Z-layer 13: Day P&L');
     expect(pillIdx, 'gold Day P&L pill comment block not found').toBeGreaterThan(-1);
     // Widened 4200 → 4500 (2026-11-28, Exp-pill colour-tint follow-up):

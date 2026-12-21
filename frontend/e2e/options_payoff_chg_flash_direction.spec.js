@@ -49,12 +49,13 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
 
 const PAYOFF_SRC = path.resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte');
 
 test.describe('Source guard — CHG% chip flash direction comes from the real tick, not spotPct sign', () => {
   test('OptionsPayoff.svelte no longer colours the CHG% flash off spotPct\'s own sign', () => {
-    const src = fs.readFileSync(PAYOFF_SRC, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_SRC);
     // The old buggy expression — must be gone.
     expect(src, 'must not derive CHG% flash direction from spotPct\'s sign').not.toMatch(
       /_tcFlashClass\(spotPct\s*>=\s*0\s*\?\s*'up'\s*:\s*'down'/
@@ -62,7 +63,7 @@ test.describe('Source guard — CHG% chip flash direction comes from the real ti
   });
 
   test('CHG% chip uses the SAME tf-up/tf-down background mechanism as its own Spot value (2026-10-19 rendering fix)', () => {
-    const src = fs.readFileSync(PAYOFF_SRC, 'utf8');
+    const src = readOptionsPayoffSource(PAYOFF_SRC);
     // The old text-only path (_chgDir / _tcFlashClass) — confirmed to have
     // zero visible effect (color animation always loses to this app's
     // !important directional-color rules) — must be gone.
