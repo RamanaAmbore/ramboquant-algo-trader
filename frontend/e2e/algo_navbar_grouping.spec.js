@@ -17,7 +17,9 @@
 //
 // Desktop expectations (>=1024px viewport):
 //   - Inline buttons: Pulse, Dashboard, Orders, Derivatives, Charts,
-//     Automation, Console, Strategies, MCP
+//     Automation, Strategies, MCP (no top-level Console: it is a tab
+//     inside Automation since 2026-10-13, see _algoLinksAll in
+//     routes/(algo)/+layout.svelte)
 //   - Only ONE dropdown trigger remains: "Config" (no "Build")
 //   - Click "Config" → panel reveals Brokers / Settings / Users / Health
 //   - No "Activity" button/link anywhere (inline or dropdown)
@@ -28,44 +30,26 @@
 //   - Hamburger opens drawer
 //   - Drawer contains section captions (MONITOR / EXPLORE / CONFIG) —
 //     no BUILD caption
-//   - Console appears under the Monitor caption, not a Build caption
+//   - Console is not a standalone drawer item (reached via Automation)
 //   - No "Activity" item anywhere in the drawer
 
 import { test, expect } from '@playwright/test';
-
-const BASE = process.env.BASE_URL || process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-let _cachedToken = null;
-async function login(page) {
-  if (!_cachedToken) {
-    for (const u of ['ambore', 'rambo']) {
-      const r = await page.request.post(`${BASE}/api/auth/login`, {
-        data: { username: u, password: _PASS },
-      });
-      if (r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error(`login failed against ${BASE}`);
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
-}
+import { loginAsAdmin } from './fixtures/auth.js';
 
 test.describe('desktop nav grouping', () => {
   test.use({ viewport: { width: 1366, height: 768 } });
 
-  test(`inline + dropdown structure, Build group gone [${BASE}]`, async ({ page }) => {
-    await login(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+  test('inline + dropdown structure, Build group gone', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Wait for the algo nav to mount
     await page.waitForSelector('.algo-nav-btn', { state: 'visible', timeout: 15_000 });
 
     // Inline labels — every one of these is a direct button (NOT inside
     // a .algo-group-wrap), confirming they didn't collapse into a
-    // dropdown. Console now sits here, next to Automation.
-    for (const lbl of ['Pulse', 'Dashboard', 'Automation', 'Console', 'Orders', 'Derivatives', 'MCP']) {
+    // dropdown. Console is no longer a top-level entry.
+    for (const lbl of ['Pulse', 'Dashboard', 'Automation', 'Orders', 'Derivatives', 'MCP']) {
       const direct = page.locator(`nav > button.algo-nav-btn:has-text("${lbl}")`).first();
       await expect(direct, `inline button "${lbl}" should be a direct nav child`).toBeVisible();
     }
@@ -83,6 +67,10 @@ test.describe('desktop nav grouping', () => {
     // (bell / Log button) is a SEPARATE element, not a .algo-nav-btn
     // or .algo-group-item, so this assertion can't collide with it.
     await expect(page.locator('nav > button.algo-nav-btn:has-text("Activity")')).toHaveCount(0);
+
+    // Console has no top-level nav entry (removed 2026-10-13; reached as a
+    // tab inside Automation). Asserting its absence keeps the structure honest.
+    await expect(page.locator('nav > button.algo-nav-btn:has-text("Console")'), 'Console must not be a top-level nav button').toHaveCount(0);
 
     // Panels start closed
     await expect(page.locator('.algo-group-panel')).toHaveCount(0);
@@ -105,9 +93,9 @@ test.describe('desktop nav grouping', () => {
     await expect(configTrigger).toHaveClass(/algo-nav-btn-active/);
   });
 
-  test(`icon-triggered Activity modal still opens with Console inline [${BASE}]`, async ({ page }) => {
-    await login(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+  test('icon-triggered Activity modal still opens (keyboard h)', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { state: 'visible', timeout: 15_000 });
 
     // Keyboard shortcut `h` opens the Activity modal — confirms the
@@ -122,9 +110,9 @@ test.describe('desktop nav grouping', () => {
 test.describe('mobile drawer grouping', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test(`hamburger drawer has no Build caption; Console under Monitor [${BASE}]`, async ({ page }) => {
-    await login(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+  test('hamburger drawer has no Build caption; no standalone Console item', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-hamburger', { state: 'visible', timeout: 15_000 });
 
     // Drawer closed by default
@@ -144,9 +132,8 @@ test.describe('mobile drawer grouping', () => {
     // No standalone "Activity" item in the drawer.
     await expect(page.locator('.algo-mobile-item:has-text("Activity")')).toHaveCount(0);
 
-    // Console renders as a mobile item (now under Monitor, not Build —
-    // the absence of the Build caption above is the structural proof;
-    // this just confirms the item itself still renders somewhere).
-    await expect(page.locator('.algo-mobile-item:has-text("Console")')).toBeVisible();
+    // Console is not a standalone drawer item; it is a tab inside Automation.
+    await expect(page.locator('.algo-mobile-item:has-text("Console")')).toHaveCount(0);
+    await expect(page.locator('.algo-mobile-item:has-text("Automation")')).toBeVisible();
   });
 });

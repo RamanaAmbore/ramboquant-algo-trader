@@ -21,7 +21,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockPulseEnv, PULSE_BOOK, PULSE_ALL_DAY_TOTAL, PULSE_ALL_PNL_TOTAL } from './fixtures/pulseEnv.js';
+import { PULSE_BOOK, PULSE_ALL_DAY_TOTAL, PULSE_ALL_PNL_TOTAL } from './fixtures/pulseEnv.js';
+import { mockGroupCBookEnv } from './fixtures/groupC_strictEnv.js';
 
 const TIMEOUT = 20_000;
 
@@ -52,7 +53,7 @@ async function waitForStripSettled(strip) {
 test.describe('P pill — three values present', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await mockPulseEnv(page);
+    await mockGroupCBookEnv(page);
   });
 
   /**
@@ -98,7 +99,7 @@ test.describe('Perf — no extra broker API call', () => {
   test('expiry profit value computed client-side (no /firm-nav XHR on /pulse)', async ({ page }) => {
     await loginAsAdmin(page);
     const firmNavCalls = [];
-    await mockPulseEnv(page, { onFirmNav: () => firmNavCalls.push(1) });
+    await mockGroupCBookEnv(page, { onFirmNav: () => firmNavCalls.push(1) });
 
     const positionsLoaded = page.waitForResponse((r) => r.url().includes('/api/positions'));
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
@@ -118,7 +119,7 @@ test.describe('Perf — no extra broker API call', () => {
 test.describe('UX — amber color and tabular-nums', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await mockPulseEnv(page);
+    await mockGroupCBookEnv(page);
   });
 
   test('ps-exp class resolves to amber color token', async ({ page }) => {
@@ -182,7 +183,7 @@ test.describe('SSOT — decomposeSymbol used for root+strike (cache-independent)
   test('expiry pill value is non-zero after spot poll when F&O positions exist', async ({ page }) => {
     await loginAsAdmin(page);
     const batchKeys = [];
-    await mockPulseEnv(page, { onBatch: (keys) => batchKeys.push(...keys) });
+    await mockGroupCBookEnv(page, { onBatch: (keys) => batchKeys.push(...keys) });
 
     const batchDone = page.waitForResponse((r) => r.url().includes('/api/quote/batch'));
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
@@ -207,7 +208,7 @@ test.describe('SSOT — decomposeSymbol used for root+strike (cache-independent)
 test.describe('P pill slots 1 + 2 — F&O-filtered SSOT', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await mockPulseEnv(page);
+    await mockGroupCBookEnv(page);
   });
 
   test('/pulse — slot 1 (today) is non-empty string', async ({ page }) => {
@@ -273,7 +274,7 @@ test.describe('Slot 3 — MCX options counted after instruments load', () => {
   test('slot 3 resolves the MCX underlying after instruments warm (MCX coverage regression guard)', async ({ page }) => {
     await loginAsAdmin(page);
     const batchKeys = [];
-    await mockPulseEnv(page, { onBatch: (keys) => batchKeys.push(...keys) });
+    await mockGroupCBookEnv(page, { onBatch: (keys) => batchKeys.push(...keys) });
 
     const batchDone = page.waitForResponse((r) => r.url().includes('/api/quote/batch'));
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
@@ -293,7 +294,7 @@ test.describe('Slot 3 — MCX options counted after instruments load', () => {
 test.describe('Slot 3 — per-row F&O contribution diagnostic (mocked book)', () => {
   test('expiry pill renders for the fixture F&O legs and the book has the expected F&O row count', async ({ page }) => {
     await loginAsAdmin(page);
-    await mockPulseEnv(page);
+    await mockGroupCBookEnv(page);
     const positionsDone = page.waitForResponse((r) => r.url().includes('/api/positions'));
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     const strip = page.locator('.ps-strip').first();
@@ -314,7 +315,7 @@ test.describe('Slot 3 — per-row F&O contribution diagnostic (mocked book)', ()
 test.describe('Slot 1 — NavStrip P slot 1 matches the Pulse Positions TOTAL Day P&L (one SSOT)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
-    await mockPulseEnv(page);
+    await mockGroupCBookEnv(page);
   });
 
   test('slot 1 rendered value matches the Positions grid TOTAL Market P&L within rounding', async ({ page }) => {
@@ -352,7 +353,7 @@ test.describe('Mobile layout — P pill fits', () => {
 
   test('three pills and P pill fit within 360px viewport', async ({ page }) => {
     await loginAsAdmin(page);
-    await mockPulseEnv(page);
+    await mockGroupCBookEnv(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     const strip = page.locator('.ps-strip').first();

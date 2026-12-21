@@ -19,23 +19,26 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockBrokerHealthEnv } from './fixtures/brokerHealthMock.js';
 
 const TIMEOUT = 30_000;
 
 test.describe('BrokerHealthBadge — overlay does not block nav clicks', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockBrokerHealthEnv(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
   });
 
   test('broker-chip button exists in the nav', async ({ page }) => {
-    // The chip is rendered in the algo layout navbar — confirm it is visible.
-    const chip = page.locator('.broker-chip').first();
+    // The layout renders one chip for the desktop nav (hidden below lg) and
+    // one for the mobile bar; target whichever is visible at this viewport.
+    const chip = page.locator('.broker-chip:visible').first();
     await expect(chip).toBeVisible({ timeout: TIMEOUT });
   });
 
   test('clicking broker-chip opens the health modal', async ({ page }) => {
-    const chip = page.locator('.broker-chip').first();
+    const chip = page.locator('.broker-chip:visible').first();
     await expect(chip).toBeVisible({ timeout: TIMEOUT });
     await chip.click();
 
@@ -45,7 +48,7 @@ test.describe('BrokerHealthBadge — overlay does not block nav clicks', () => {
   });
 
   test('overlay has pointer-events: none so nav links are not blocked', async ({ page }) => {
-    const chip = page.locator('.broker-chip').first();
+    const chip = page.locator('.broker-chip:visible').first();
     await expect(chip).toBeVisible({ timeout: TIMEOUT });
     await chip.click();
 
@@ -64,7 +67,7 @@ test.describe('BrokerHealthBadge — overlay does not block nav clicks', () => {
   });
 
   test('ESC key dismisses the modal', async ({ page }) => {
-    const chip = page.locator('.broker-chip').first();
+    const chip = page.locator('.broker-chip:visible').first();
     await expect(chip).toBeVisible({ timeout: TIMEOUT });
     await chip.click();
     await expect(page.locator('.bh-modal')).toBeVisible({ timeout: 5_000 });
@@ -75,7 +78,7 @@ test.describe('BrokerHealthBadge — overlay does not block nav clicks', () => {
   });
 
   test('X button inside modal dismisses the modal', async ({ page }) => {
-    const chip = page.locator('.broker-chip').first();
+    const chip = page.locator('.broker-chip:visible').first();
     await expect(chip).toBeVisible({ timeout: TIMEOUT });
     await chip.click();
     await expect(page.locator('.bh-modal')).toBeVisible({ timeout: 5_000 });

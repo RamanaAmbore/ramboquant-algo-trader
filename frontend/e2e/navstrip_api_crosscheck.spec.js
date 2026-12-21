@@ -23,8 +23,18 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGroupCBookEnv, apiGet } from './fixtures/groupC_strictEnv.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+/**
+ * Read a mocked API payload the way the page does (browser fetch through
+ * page.route). Asserts a 2xx so a dead/unmocked route fails loudly instead of
+ * comparing against an empty payload.
+ */
+async function fetchApi(page, path) {
+  const r = await apiGet(page, path);
+  expect(r.ok, `GET ${path} must resolve through its mock`).toBeTruthy();
+  return r.data;
+}
 
 /**
  * Parse compact format: "-2.33L" → -233000, "450" → 450, "—" → null
@@ -33,6 +43,9 @@ const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
  */
 function parseCompact(str) {
   if (!str || str === '—' || str === '-') return null;
+  // Strip the currency symbol, thousands separators and the missing-FX
+  // marker ("₹6K*"); the magnitude and suffix are what the check compares.
+  str = str.replace(/[₹,*\s]/g, '');
   // Match: optional sign, digits/dots, optional suffix (K, L, C)
   const m = str.match(/^(-?)([0-9.]+)([KLC]?)$/);
   if (!m) return null;
@@ -93,8 +106,9 @@ test.describe('NavStrip API cross-check', () => {
     test.skip(page.viewportSize()?.width !== 1400, 'Tests run on desktop viewport only');
 
     await loginAsAdmin(page);
+    await mockGroupCBookEnv(page);
     // Navigate to dashboard where NavStrip is visible.
-    await page.goto('/dashboard', { waitUntil: 'networkidle' });
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     // Wait for the strip to be visible.
     await expect(page.locator('.ps-strip')).toBeVisible({ timeout: 15_000 });
     // Wait for H pill to exist and have loaded data (not "—").
@@ -107,17 +121,13 @@ test.describe('NavStrip API cross-check', () => {
     });
   });
 
-  test('H:1 holdings day P&L matches /api/holdings Σ day_change_val', async ({ page, request }) => {
+  test('H:1 holdings day P&L matches /api/holdings Σ day_change_val', async ({ page }) => {
     const domVal = await slotValue(page, 'H', 0);
 
-    if (domVal === null) {
-      test.skip('No data loaded — NavStrip shows "—"');
-    }
+    expect(domVal, 'NavStrip slot must carry a value, not "—"').not.toBeNull();
 
     // Fetch API response
-    const resp = await request.get(`${BASE}/api/holdings`);
-    expect(resp.ok()).toBeTruthy();
-    const data = await resp.json();
+    const data = await fetchApi(page, '/api/holdings');
 
     // Compute expected: sum of day_change_val across all holdings
     // Handle both paginated response and direct rows format
@@ -150,16 +160,12 @@ test.describe('NavStrip API cross-check', () => {
     ).toBeLessThan(tol);
   });
 
-  test('H:2 holdings current value matches /api/holdings Σ cur_val', async ({ page, request }) => {
+  test('H:2 holdings current value matches /api/holdings Σ cur_val', async ({ page }) => {
     const domVal = await slotValue(page, 'H', 1);
 
-    if (domVal === null) {
-      test.skip('No data loaded — NavStrip shows "—"');
-    }
+    expect(domVal, 'NavStrip slot must carry a value, not "—"').not.toBeNull();
 
-    const resp = await request.get(`${BASE}/api/holdings`);
-    expect(resp.ok()).toBeTruthy();
-    const data = await resp.json();
+    const data = await fetchApi(page, '/api/holdings');
 
     // Compute expected: sum of current value across all holdings
     const rows = data.data?.rows ?? data.rows ?? [];
@@ -173,16 +179,12 @@ test.describe('NavStrip API cross-check', () => {
     ).toBeLessThan(tol);
   });
 
-  test('M:1 available margin matches /api/funds Σ avail_margin', async ({ page, request }) => {
+  test('M:1 available margin matches /api/funds Σ avail_margin', async ({ page }) => {
     const domVal = await slotValue(page, 'M', 0);
 
-    if (domVal === null) {
-      test.skip('No data loaded — NavStrip shows "—"');
-    }
+    expect(domVal, 'NavStrip slot must carry a value, not "—"').not.toBeNull();
 
-    const resp = await request.get(`${BASE}/api/funds`);
-    expect(resp.ok()).toBeTruthy();
-    const data = await resp.json();
+    const data = await fetchApi(page, '/api/funds');
 
     // Exclude TOTAL row if present
     const rows = data.data?.rows ?? data.rows ?? [];
@@ -204,19 +206,12 @@ test.describe('NavStrip API cross-check', () => {
     ).toBeLessThan(tol);
   });
 
-  test('M:2 total margin matches /api/funds Σ (avail_margin + used_margin)', async ({
-    page,
-    request,
-  }) => {
+  test('M:2 total margin matches /api/funds Σ (avail_margin + used_margin)', async ({ page }) => {
     const domVal = await slotValue(page, 'M', 1);
 
-    if (domVal === null) {
-      test.skip('No data loaded — NavStrip shows "—"');
-    }
+    expect(domVal, 'NavStrip slot must carry a value, not "—"').not.toBeNull();
 
-    const resp = await request.get(`${BASE}/api/funds`);
-    expect(resp.ok()).toBeTruthy();
-    const data = await resp.json();
+    const data = await fetchApi(page, '/api/funds');
 
     // Total margin = available + used, excluding TOTAL row
     const rows = data.data?.rows ?? data.rows ?? [];
@@ -232,18 +227,14 @@ test.describe('NavStrip API cross-check', () => {
     ).toBeLessThan(tol);
   });
 
-  test('M:3 available cash matches /api/funds Σ live_cash', async ({ page, request }) => {
+  test('M:3 available cash matches /api/funds Σ live_cash', async ({ page }) => {
     // 2026-12: the standalone C pill was folded into the M pill as its 3rd
     // value, so this now reads M's slot index 2 instead of a separate C pill.
     const domVal = await slotValue(page, 'M', 2);
 
-    if (domVal === null) {
-      test.skip('No data loaded — NavStrip shows "—"');
-    }
+    expect(domVal, 'NavStrip slot must carry a value, not "—"').not.toBeNull();
 
-    const resp = await request.get(`${BASE}/api/funds`);
-    expect(resp.ok()).toBeTruthy();
-    const data = await resp.json();
+    const data = await fetchApi(page, '/api/funds');
 
     // Sum of live_cash across all accounts (excluding TOTAL)
     const rows = data.data?.rows ?? data.rows ?? [];
@@ -269,19 +260,12 @@ test.describe('NavStrip API cross-check', () => {
     ).toBeLessThan(tol);
   });
 
-  test('P:1 positions day P&L matches /api/positions Σ day_change_val', async ({
-    page,
-    request,
-  }) => {
+  test('P:1 positions day P&L matches /api/positions Σ day_change_val', async ({ page }) => {
     const domVal = await slotValue(page, 'P', 0);
 
-    if (domVal === null) {
-      test.skip('No data loaded — NavStrip shows "—"');
-    }
+    expect(domVal, 'NavStrip slot must carry a value, not "—"').not.toBeNull();
 
-    const resp = await request.get(`${BASE}/api/positions`);
-    expect(resp.ok()).toBeTruthy();
-    const data = await resp.json();
+    const data = await fetchApi(page, '/api/positions');
 
     // Sum of day_change_val across all positions
     const rows = data.data?.rows ?? data.rows ?? [];

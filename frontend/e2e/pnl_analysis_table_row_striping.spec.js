@@ -27,6 +27,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPnlRange } from './fixtures/pnlRangeMock.js';
+import { mockPnlRangeTwoSegments } from './fixtures/groupC_pnlRange.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,6 +67,8 @@ test.describe('P&L Analysis breakdown tables render visible row striping', () =>
   test('Segment breakdown table alternates row background on /dashboard', async ({ page }) => {
     test.setTimeout(60_000);
     await loginAsAdmin(page);
+    await mockPnlRange(page);
+    await mockPnlRangeTwoSegments(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     const perfTab = page.getByRole('tab', { name: 'Performance' }).first();

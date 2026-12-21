@@ -36,6 +36,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGroupCBookEnv } from './fixtures/groupC_strictEnv.js';
 
 const DAY_MARKET = 'Day Market P&L';
 const DAY_MODEL = 'Day Model P&L';
@@ -43,6 +44,7 @@ const DAY_MODEL = 'Day Model P&L';
 /** @param {import('@playwright/test').Page} page */
 async function openPulse(page) {
   await loginAsAdmin(page);
+  await mockGroupCBookEnv(page);
   await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
   // Hard expectation, not a soft skip: the admin test account always
   // carries position data, so a missing strip is a real failure.

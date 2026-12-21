@@ -17,11 +17,13 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPnlRange } from './fixtures/pnlRangeMock.js';
 
 test.describe('PnlAnalysis range-breakdown tabs use canonical AlgoTabs', () => {
   test('tab strip renders via AlgoTabs and switching tabs changes content', async ({ page }) => {
     test.setTimeout(60_000);
     await loginAsAdmin(page);
+    await mockPnlRange(page);
 
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 

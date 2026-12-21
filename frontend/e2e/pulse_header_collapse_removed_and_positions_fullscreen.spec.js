@@ -41,6 +41,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGroupCBookEnv } from './fixtures/groupC_strictEnv.js';
 
 test.use({ viewport: { width: 1400, height: 900 } });
 
@@ -54,6 +55,7 @@ const BUCKETS = [
 
 async function gotoPulse(page) {
   await loginAsAdmin(page);
+  await mockGroupCBookEnv(page);
   await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
   // MarketPulse keeps an SSE connection open — networkidle never fires.
   // Wait for a real card-header + at least one bucket wrapper instead.
