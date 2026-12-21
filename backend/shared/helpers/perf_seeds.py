@@ -19,8 +19,8 @@ PERF_SEEDS: list[tuple] = [
      "A good broker quote younger than this is returned immediately and "
      "refreshed in the background (options spot/strategy/chain paths).",
      "s", {"min": 0, "max": 30, "step": 0.5}),
-    ("performance", "quote.stale_max_s", "float", 30.0,
+    ("performance", "quote.stale_max_s", "float", 10.0,
      "When a live quote call times out or fails, a good quote up to this "
      "old is served (logged PERF STALE-SERVED); older -> treated as failed.",
-     "s", {"min": 0, "max": 300, "step": 1}),
+     "s", {"min": 0, "max": 120, "step": 1}),
 ]

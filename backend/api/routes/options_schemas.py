@@ -175,7 +175,7 @@ class OptionAnalyticsResponse(msgspec.Struct):
     intermediate_curves: list[IntermediateCurve]
 
     # Provenance — lets the UI flag stale data with a yellow chip.
-    # ltp_source ∈ {'override','sim','live','close','depth','avg_cost'}
+    # ltp_source ∈ {'override','sim','live','cached','close','depth','avg_cost'} ('cached' = last good quote served after a live timeout)
     # spot_source ∈ {'override','sim','live','close','depth'}
     # iv_source  ∈ {'override','calibrated','default'}
     ltp_source:   str

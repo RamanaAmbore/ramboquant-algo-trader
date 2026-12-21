@@ -48,7 +48,8 @@ def _ltp_from_quote(q: dict) -> tuple[Optional[float], str]:
         return (None, "none")
     lp = q.get("last_price")
     if lp not in (None, 0, 0.0):
-        return (float(lp), "live")
+        # A last-good quote served after a live timeout is never 'live'.
+        return (float(lp), "cached" if getattr(q, "stale", False) else "live")
     ohlc  = q.get("ohlc") or {}
     close = ohlc.get("close")
     if close not in (None, 0, 0.0):

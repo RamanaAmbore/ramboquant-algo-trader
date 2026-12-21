@@ -117,7 +117,7 @@ from backend.api.routes.options_chain_helpers import (  # noqa: F401,E402  (no-b
     _chain_quotes_build_sym_map,
     _chain_quotes_build_rows,
     _CHAIN_QUOTES_MAX_KEYS_PER_CALL,
-    _chain_quotes_quote_chunk,
+    _chain_quotes_quote_chunk, _chain_quotes_stale_fields,
     _CHAIN_QUOTES_LAST_PRICE_STALE_MIN,
     _chain_quotes_last_trade_is_fresh,
     _chain_quotes_bid_ask_from_q,
@@ -964,7 +964,7 @@ async def _mcx_batch_quote_futures(
     if _fut_quote_keys:
         try:
             _fut_quote_resp = await gateway_quote(
-                price_broker, _fut_quote_keys, 10.0, "mcx-leg-futs", raise_on_fail=True)
+                price_broker, _fut_quote_keys, 10.0, "mcx-leg-futs", raise_on_fail=True, allow_stale=False)
         except asyncio.TimeoutError:
             logger.warning(
                 "MCX per-leg futures batch quote timed out (10s); "
@@ -2123,8 +2123,9 @@ class OptionsController(Controller):
         # Populate bid/ask + sym/ls/exchange per strike+side.
         book_by_strike = _chain_quotes_build_book(sym_by_strike, quote_resp, key_meta)
         rows = _chain_quotes_build_rows(book_by_strike)
-        result = ChainQuotesResponse(
-            underlying=und, expiry=exp, expiries=all_expiries, rows=rows        )
+        result = ChainQuotesResponse(underlying=und, expiry=exp, expiries=all_expiries, rows=rows, **_chain_quotes_stale_fields(quote_resp))
+        if result.stale:
+            return result  # last-good served after a timeout: never seed the closed cache
         # Populate the closed-market cache so subsequent off-market polls
         # skip the broker call. Written on every live response so the cache
         # always holds the freshest data from the last market session.

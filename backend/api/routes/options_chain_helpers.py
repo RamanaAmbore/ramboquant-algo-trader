@@ -4,7 +4,7 @@ No behaviour change: bodies are moved verbatim; `backend.api.routes.options`
 re-exports every name so existing imports and patch targets keep working.
 """
 from __future__ import annotations
-from backend.api.helpers.quote_gateway import gateway_quote
+from backend.api.helpers.quote_gateway import gateway_quote, stale_as_of
 from backend.api.routes.options_schemas import ChainQuoteRow
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE, timestamp_indian
 import re as _re
@@ -89,6 +89,18 @@ async def _chain_quotes_quote_chunk(
             f"chain-quotes quote() failed for {und}/{exp} chunk {idx} ({len(chunk)} keys): {e}"
         )
     return {}
+
+def _chain_quotes_stale_fields(quote_resp: dict) -> dict:
+    """``stale``/``message`` for ChainQuotesResponse when any quote was served
+    from the last good read after a live timeout; ``{}`` when all fresh.
+    The message carries the quote's REAL capture time (IST), not the serve time."""
+    as_of = stale_as_of(quote_resp)
+    if as_of is None:
+        return {}
+    from datetime import datetime
+    ts = datetime.fromtimestamp(as_of, INDIAN_TIMEZONE).strftime("%H:%M:%S")
+    return {"stale": True, "message": f"live quote timed out; showing last good quote as of {ts} IST"}
+
 
 # Staleness threshold for the last_price→bid/ask fallback (used only when
 # BOTH sides of the depth book are empty — see _chain_quotes_bid_ask_from_q).
