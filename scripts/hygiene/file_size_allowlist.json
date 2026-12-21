@@ -35,7 +35,7 @@
     "backend/api/algo/pnl_history.py": 2056,
     "backend/api/algo/pnl_math.py": 617,
     "backend/api/algo/replay/driver.py": 837,
-    "backend/api/algo/sim/driver.py": 3507,
+    "backend/api/algo/sim/driver.py": 2299,
     "backend/api/algo/sim/replay_driver.py": 366,
     "backend/api/algo/sim/synthesize.py": 636,
     "backend/api/algo/symbol_resolver.py": 621,
