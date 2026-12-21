@@ -81,7 +81,6 @@ from backend.brokers.service.schemas import (
 
 logger = logging.getLogger(__name__)
 
-
 # Broker ABC methods exposed via the generic dispatch endpoint. Anything
 # not in this set returns 403 — keeps a hostile main API (or operator
 # mistake) from invoking unintended adapter internals over the UDS.

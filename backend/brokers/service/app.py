@@ -62,7 +62,6 @@ from backend.brokers.service.routes import (
     InternalBrokerController,
 )
 from backend.brokers.service.perf import PerfController
-
 # Module-level logger — getLogger is singleton-per-name; hoisting it here
 # avoids repeated lookups inside each startup/watchdog function body.
 logger = logging.getLogger(__name__)
