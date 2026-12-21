@@ -3,26 +3,19 @@
  * to identify the duplicate symbol border the user reports.
  */
 import { test } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
 
-let _cachedToken = null;
 async function login(page) {
-  for (const u of ['ambore', 'rambo', 'admin']) {
-    const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-      data: { username: u, password: _AUTH_PASS }, timeout: 15_000,
-    }).catch(() => null);
-    if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-  }
-  await page.context().addInitScript((t) => sessionStorage.setItem('ramboq_token', t), _cachedToken);
+  await loginAsAdmin(page);
+  await mockOrderModalEnv(page);
 }
 
 test('snap order modal', async ({ page }) => {
   test.setTimeout(90_000);
   await login(page);
-  await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
   for (let i = 0; i < 6; i++) {
     await page.waitForTimeout(2500);
     if ((await page.locator('.ag-row').filter({ hasText: 'NIFTY' }).count()) > 0) break;

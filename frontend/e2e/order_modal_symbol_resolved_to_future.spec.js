@@ -14,28 +14,14 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv, GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
 
-let _cachedToken = null;
 
 async function login(page) {
-  if (!_cachedToken && process.env.PLAYWRIGHT_TOKEN) _cachedToken = process.env.PLAYWRIGHT_TOKEN;
-  if (!_cachedToken) {
-    for (const u of ['rambo', 'ambore', 'admin']) {
-      const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+  await loginAsAdmin(page);
+  await mockOrderModalEnv(page);
 }
 
 test.describe('Order modal — bare root / spot key resolves to FUTURE', () => {
@@ -47,15 +33,11 @@ test.describe('Order modal — bare root / spot key resolves to FUTURE', () => {
 
     await login(page);
 
-    const acctResp = await page.request.get(`${API_HOST}/api/accounts/`, {
-      headers: { Authorization: `Bearer ${_cachedToken}` },
-      timeout: 10_000,
-    });
-    const { default_symbol } = await acctResp.json();
+    const { default_symbol } = GROUP_A_ACCOUNTS;
     log.timeline.push(`backend default_symbol: "${default_symbol}"`);
     expect(default_symbol).toBeTruthy();
 
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
     const orderBtn = page.locator('button.pha-order').first();
     if (await orderBtn.count() === 0) {

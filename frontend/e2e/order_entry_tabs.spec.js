@@ -23,16 +23,19 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChainEnv } from './fixtures/chainEnv.js';
 
 const TIMEOUT = 30_000;
 
 test.describe('Order entry — 3 tabs', () => {
 
   test('switching tabs swaps active surface', async ({ page }) => {
-    await page.goto('/console');
-    if (page.url().includes('/signin')) test.skip(true, 'signin gate');
+    await loginAsAdmin(page);
+    await mockChainEnv(page);
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
-    const ticketTab = page.getByRole('tab', { name: /Order ticket/i });
+    const ticketTab = page.getByRole('tab', { name: /^ticket$/i });
     await ticketTab.click();
     await expect(ticketTab).toHaveAttribute('aria-selected', 'true');
 
@@ -46,8 +49,9 @@ test.describe('Order entry — 3 tabs', () => {
   });
 
   test('basket bar appears when a leg is added (Chain tab)', async ({ page }) => {
-    await page.goto('/console');
-    if (page.url().includes('/signin')) test.skip(true, 'signin gate');
+    await loginAsAdmin(page);
+    await mockChainEnv(page);
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
     await page.getByRole('tab', { name: /Chain/i }).click();
     // Without an underlying picked the chain is empty; the basket-bar
@@ -58,9 +62,10 @@ test.describe('Order entry — 3 tabs', () => {
   });
 
   test('+ Basket button visible on Ticket tab in shell', async ({ page }) => {
-    await page.goto('/console');
-    if (page.url().includes('/signin')) test.skip(true, 'signin gate');
-    await page.getByRole('tab', { name: /Order ticket/i }).click();
+    await loginAsAdmin(page);
+    await mockChainEnv(page);
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('tab', { name: /^ticket$/i }).click();
     await expect(page.locator('.ot-basket').first()).toBeVisible({ timeout: 10000 });
   });
 

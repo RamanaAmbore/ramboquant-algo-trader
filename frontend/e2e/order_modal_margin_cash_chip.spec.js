@@ -21,28 +21,14 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv, GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
 
-let _cachedToken = null;
 
 async function login(page) {
-  if (!_cachedToken && process.env.PLAYWRIGHT_TOKEN) _cachedToken = process.env.PLAYWRIGHT_TOKEN;
-  if (!_cachedToken) {
-    for (const u of ['ambore', 'rambo', 'admin']) {
-      const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+  await loginAsAdmin(page);
+  await mockOrderModalEnv(page);
 }
 
 test.describe('Order modal margin/cash chip (c2aae3a7 · 5f93f0b2)', () => {
@@ -55,14 +41,14 @@ test.describe('Order modal margin/cash chip (c2aae3a7 · 5f93f0b2)', () => {
     await login(page);
 
     log.timeline.push('navigate /orders');
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/orders`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(3000);
 
     // /orders hides the page-header Order button (`hideOrder={true}`).
     // Use /dashboard which always renders PageHeaderActions with the
     // amber Order pill (.pha-order).
     log.timeline.push('navigate /dashboard');
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
 
     const orderBtn2 = page.locator('button.pha-order').first();
