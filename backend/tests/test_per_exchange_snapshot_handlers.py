@@ -31,12 +31,17 @@ _DAILY = (
 )
 
 
+
+def _snap_all(p: Path) -> str:
+    """Facade + daily_snapshot_* split modules (2026-12-21 split)."""
+    return "\n".join(f.read_text(encoding="utf-8") for f in [p, *sorted(p.parent.glob("daily_snapshot_*.py"))])
+
 def _hsrc() -> str:
     return _HANDLERS.read_text(encoding="utf-8")
 
 
 def _dsrc() -> str:
-    return _DAILY.read_text(encoding="utf-8")
+    return _snap_all(_DAILY)
 
 
 # ---------------------------------------------------------------------------

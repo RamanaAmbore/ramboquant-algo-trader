@@ -29,6 +29,77 @@ import numpy as np
 
 from backend.shared.exchanges import exchange_priority_rank
 
+from backend.api.algo.derivatives_math import (  # noqa: F401
+    DEFAULT_DTE_DAYS,
+    DEFAULT_IV,
+    DEFAULT_RISK_FREE,
+    SECONDS_PER_YEAR,
+    _AS_A1,
+    _AS_A2,
+    _AS_A3,
+    _AS_A4,
+    _AS_A5,
+    _AS_P,
+    _INV_SQRT_2,
+    _black_76_vec,
+    _black_scholes_vec,
+    _erf_vec,
+    _gbs_d1_d2,
+    _gbs_greeks,
+    _gbs_implied_vol,
+    _gbs_price,
+    _norm_cdf,
+    _norm_cdf_vec,
+    _norm_pdf,
+    prob_above,
+)
+from backend.api.algo.derivatives_symbols import (  # noqa: F401
+    _BSE_UNDERLYINGS,
+    _FUT_MONTHLY,
+    _FUT_MONTH_CODES,
+    _INDEX_LTP_KEY,
+    _MCX_COMMODITIES,
+    _MONTH_BY_CODE_LONG,
+    _MONTH_BY_CODE_SHORT,
+    _NSE_TUESDAY_EXPIRY_EFFECTIVE,
+    _OPT_MONTHLY,
+    _OPT_WEEKLY,
+    _last_friday,
+    _last_thursday,
+    _last_tuesday,
+    _last_weekday,
+    _monthly_expiry,
+    _nse_nfo_equity_monthly_expiry,
+    futures_symbol_for_expiry,
+    is_bse_underlying,
+    is_mcx_underlying,
+    parse_tradingsymbol,
+    underlying_ltp_key,
+)
+from backend.api.algo.derivatives_payoff import (  # noqa: F401
+    _accumulate_leg_slice,
+    _leg_today_expiry_arrays,
+    _slice_fractions,
+    _slice_label,
+    find_breakevens,
+    intermediate_curves,
+    multileg_extremes,
+    multileg_intermediate_curves,
+    multileg_pop,
+    payoff_curve,
+    risk_reward_ratio,
+)
+from backend.api.algo.derivatives_lookups import (  # noqa: F401
+    _ist_today_iso,
+    _matched_or_roll,
+    _next_nse_future,
+    _roll_past_month,
+    lookup_cds_futures_list,
+    lookup_mcx_front_month_future,
+    lookup_mcx_future_for_expiry,
+    lookup_mcx_futures_list,
+)
+
 # F&O contracts are Indian instruments — Kite expiry dates are calendar
 # days in IST. Computing DTE against the server's local clock (which is
 # UTC on most VPS hosts) drops a day across the IST→UTC offset and gives
@@ -38,186 +109,7 @@ from backend.shared.exchanges import exchange_priority_rank
 _IST = ZoneInfo("Asia/Kolkata")
 
 
-DEFAULT_RISK_FREE   = 0.07     # 7% annualized
-DEFAULT_DTE_DAYS    = 7        # fallback when neither row.expiry nor symbol parse yields a date
-DEFAULT_IV          = 0.15     # 15% annualized — fallback when calibration fails
-SECONDS_PER_YEAR    = 365 * 24 * 60 * 60
-
-
 # ── Symbol parser ─────────────────────────────────────────────────────
-
-# Monthly options:  NIFTY25APR22000CE, BANKNIFTY25APR48000PE, RELIANCE25APR2800CE
-_OPT_MONTHLY = re.compile(r"^([A-Z]+?)(\d{2})([A-Z]{3})(\d+(?:\.\d+)?)(CE|PE)$")
-# Weekly options (Kite uses single-digit month + 2-digit day): NIFTY25424CE = 24-Apr-25
-# Format: NIFTY YY M DD STRIKE CE/PE  where M is 1-9 / O / N / D
-_OPT_WEEKLY = re.compile(
-    r"^([A-Z]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$"
-)
-# Monthly futures: NIFTY25APRFUT
-_FUT_MONTHLY = re.compile(r"^([A-Z]+?)(\d{2})([A-Z]{3})FUT$")
-
-_MONTH_BY_CODE_LONG = {
-    "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
-    "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12,
-}
-_MONTH_BY_CODE_SHORT = {
-    "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
-    "O": 10, "N": 11, "D": 12,
-}
-
-
-def parse_tradingsymbol(symbol: str) -> Optional[dict]:
-    """
-    Parse a Kite-style F&O tradingsymbol. Returns a dict with:
-        kind:        'opt' | 'fut'
-        root:        symbol family prefix / root (e.g. 'NIFTY', 'GOLDM').
-                     NOT the price-source underlying — for that, use
-                     underlying_ltp_key(root) or option_underlying_quote_key().
-        opt_type:    'CE' | 'PE'   (options only)
-        strike:      float          (options only)
-        expiry:      datetime.date  (best-effort for monthly — last Tuesday
-                     for NSE/NFO equity from 2025-09 (last Thursday
-                     before), last Thursday for BSE/BFO, last Friday for
-                     MCX options (approximate for MCX futures); parsed
-                     exactly for weekly)
-    Returns None if the symbol doesn't match a known F&O shape (e.g.
-    cash-equity holdings).
-    """
-    if not symbol:
-        return None
-    sym = symbol.upper()
-
-    # Try monthly options first (longer match) before falling through to
-    # weekly, since NIFTY25APR22000CE would otherwise back-track past the
-    # 'A'/'P' boundary in the weekly pattern.
-    m = _OPT_MONTHLY.match(sym)
-    if m:
-        und, yy, mon, strike, opt = m.groups()
-        try:
-            month  = _MONTH_BY_CODE_LONG[mon]
-            year   = 2000 + int(yy)
-            expiry = _monthly_expiry(und, year, month)
-            return {"kind": "opt", "root": und,
-                    "opt_type": opt, "strike": float(strike),
-                    "expiry": expiry}
-        except Exception:
-            pass
-
-    m = _OPT_WEEKLY.match(sym)
-    if m:
-        und, yy, mon_code, dd, strike, opt = m.groups()
-        try:
-            month  = _MONTH_BY_CODE_SHORT[mon_code]
-            year   = 2000 + int(yy)
-            day    = int(dd)
-            expiry = date(year, month, day)
-            return {"kind": "opt", "root": und,
-                    "opt_type": opt, "strike": float(strike),
-                    "expiry": expiry}
-        except Exception:
-            pass
-
-    m = _FUT_MONTHLY.match(sym)
-    if m:
-        und, yy, mon = m.groups()
-        try:
-            month  = _MONTH_BY_CODE_LONG[mon]
-            year   = 2000 + int(yy)
-            if is_mcx_underlying(und):
-                # MCX futures expiry varies per commodity (GOLDM ≈ 5th,
-                # CRUDEOIL ≈ 19th, NATURALGAS ≈ 25th, base metals ≈ last
-                # day). No single rule fits; the Kite instruments cache is
-                # the only reliable source. Parser keeps the equity
-                # last-Thursday fallback so callers that don't pass
-                # `leg.expiry` get a consistent (if approximate) date.
-                expiry = _last_thursday(year, month)
-            elif is_bse_underlying(und):
-                expiry = _last_thursday(year, month)
-            else:
-                # NSE/NFO index + stock futures: this IS the real rule
-                # (not an approximation) — last Tuesday from 2025-09
-                # onward, last Thursday before that. See
-                # `_NSE_TUESDAY_EXPIRY_EFFECTIVE`.
-                expiry = _nse_nfo_equity_monthly_expiry(year, month)
-            return {"kind": "fut", "root": und, "expiry": expiry}
-        except Exception:
-            pass
-
-    return None
-
-
-def _last_weekday(year: int, month: int, weekday: int) -> date:
-    """Last date in (year, month) whose weekday() == `weekday`."""
-    if month == 12:
-        first_next = date(year + 1, 1, 1)
-    else:
-        first_next = date(year, month + 1, 1)
-    from datetime import timedelta
-    d = first_next
-    while True:
-        d = d - timedelta(days=1)
-        if d.weekday() == weekday:
-            return d
-
-
-# NSE moved equity-derivatives (index + stock F&O on NFO) monthly expiry
-# from the last Thursday to the last Tuesday of the month, effective
-# 2025-09-01 (contracts expiring on/before 2025-08-31 kept Thursday). BSE/BFO
-# (SENSEX, BANKEX) was NOT affected and stays on Thursday. A bare
-# tradingsymbol carries no exchange, so `_BSE_UNDERLYINGS` is the only
-# available signal to tell the two apart.
-_NSE_TUESDAY_EXPIRY_EFFECTIVE = date(2025, 9, 1)
-
-_BSE_UNDERLYINGS = frozenset({"SENSEX", "BANKEX"})
-
-
-def is_bse_underlying(underlying: str) -> bool:
-    """True for a BSE/BFO index underlying (SENSEX, BANKEX). These kept the
-    equity-derivatives 'last Thursday' monthly expiry convention when NSE
-    moved to Tuesday on 2025-09-01."""
-    return (underlying or "").upper() in _BSE_UNDERLYINGS
-
-
-def _last_thursday(year: int, month: int) -> date:
-    """Last Thursday of the given month — BSE/BFO (SENSEX/BANKEX) equity
-    options monthly expiry, and the pre-2025-09 NSE/NFO convention."""
-    return _last_weekday(year, month, 3)
-
-
-def _last_tuesday(year: int, month: int) -> date:
-    """Last Tuesday of the given month — NSE/NFO equity derivatives monthly
-    expiry, effective 2025-09-01 (SEBI-mandated shift off Thursday)."""
-    return _last_weekday(year, month, 1)
-
-
-def _last_friday(year: int, month: int) -> date:
-    """Last Friday of the given month — MCX commodity options monthly expiry.
-    Used by GOLDM / GOLD / SILVER / CRUDEOIL / etc — the exchange shifted off
-    the equity 'last Thursday' convention some time back so equity-style fallback
-    over-estimated MCX DTE by ~1-3 weeks."""
-    return _last_weekday(year, month, 4)
-
-
-def _nse_nfo_equity_monthly_expiry(year: int, month: int) -> date:
-    """NSE/NFO equity-derivatives (index + stock F&O) monthly expiry: last
-    Tuesday for a contract month on/after 2025-09, last Thursday before
-    that. See `_NSE_TUESDAY_EXPIRY_EFFECTIVE`."""
-    if date(year, month, 1) >= _NSE_TUESDAY_EXPIRY_EFFECTIVE:
-        return _last_tuesday(year, month)
-    return _last_thursday(year, month)
-
-
-def _monthly_expiry(underlying: str, year: int, month: int) -> date:
-    """Pick the monthly-expiry day appropriate for the underlying's exchange.
-    MCX commodities (GOLDM, CRUDEOIL, SILVER, etc.) → last Friday.
-    BSE/BFO indices (SENSEX, BANKEX) → last Thursday (unchanged).
-    Everything else (NSE/NFO equity) → last Tuesday from 2025-09 onward,
-    last Thursday before that."""
-    if is_mcx_underlying(underlying):
-        return _last_friday(year, month)
-    if is_bse_underlying(underlying):
-        return _last_thursday(year, month)
-    return _nse_nfo_equity_monthly_expiry(year, month)
 
 
 def days_to_expiry(expiry: date, *, ref: Optional[datetime] = None,
@@ -287,101 +179,6 @@ def mcx_non_agri_close_time(date_: date) -> time:
 
 # ── Black-Scholes ─────────────────────────────────────────────────────
 
-def _norm_cdf(x: float) -> float:
-    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
-
-
-# A&S 7.1.26 polynomial approximation for erf (max err 1.5e-7). Used by
-# the vectorized BS helpers below — scipy isn't a project dep and
-# `np.vectorize(math.erf)` is just a loop wrapper (no SIMD). The
-# polynomial evaluates entirely in NumPy ufuncs so the whole array gets
-# C-level vectorization. Accuracy is ~5 orders of magnitude better than
-# the operator's typical 2-decimal payoff display precision.
-_AS_A1 =  0.254829592
-_AS_A2 = -0.284496736
-_AS_A3 =  1.421413741
-_AS_A4 = -1.453152027
-_AS_A5 =  1.061405429
-_AS_P  =  0.3275911
-
-def _erf_vec(x: np.ndarray) -> np.ndarray:
-    x  = np.asarray(x, dtype=np.float64)
-    sign = np.where(x >= 0.0, 1.0, -1.0)
-    ax = np.abs(x)
-    t  = 1.0 / (1.0 + _AS_P * ax)
-    y  = 1.0 - ((((_AS_A5 * t + _AS_A4) * t + _AS_A3) * t + _AS_A2) * t + _AS_A1) \
-              * t * np.exp(-ax * ax)
-    return sign * y
-
-
-_INV_SQRT_2 = 1.0 / math.sqrt(2.0)
-
-def _norm_cdf_vec(x: np.ndarray) -> np.ndarray:
-    return 0.5 * (1.0 + _erf_vec(x * _INV_SQRT_2))
-
-
-def _black_scholes_vec(S_arr: np.ndarray, K: float, T_years: float,
-                       r: float, sigma: float, opt_type: str) -> np.ndarray:
-    """Vectorized BS over an array of spots. K, T, sigma, opt_type are
-    leg-level scalars. Returns a same-shape ndarray of per-share prices.
-    Matches the scalar `black_scholes` output to ~1e-7 (A&S erf bound)."""
-    S_arr = np.asarray(S_arr, dtype=np.float64)
-    if K <= 0:
-        return np.zeros_like(S_arr)
-    # Degenerate: at/past expiry or zero vol → intrinsic.
-    if T_years <= 0 or sigma <= 0:
-        if opt_type == "CE":
-            return np.maximum(0.0, S_arr - K)
-        return np.maximum(0.0, K - S_arr)
-    sqrt_T = math.sqrt(T_years)
-    # Mask S<=0 to 1.0 inside the log so we don't get -inf; we zero
-    # those entries at the end with `np.where(valid, ...)`.
-    valid = S_arr > 0
-    safe_S = np.where(valid, S_arr, 1.0)
-    d1 = (np.log(safe_S / K) + (r + sigma * sigma / 2.0) * T_years) \
-         / (sigma * sqrt_T)
-    d2 = d1 - sigma * sqrt_T
-    disc = math.exp(-r * T_years)
-    if opt_type == "CE":
-        prices = safe_S * _norm_cdf_vec(d1) - K * disc * _norm_cdf_vec(d2)
-    else:
-        prices = K * disc * _norm_cdf_vec(-d2) - safe_S * _norm_cdf_vec(-d1)
-    return np.where(valid, prices, 0.0)
-
-
-def _black_76_vec(F_arr: np.ndarray, K: float, T_years: float,
-                  r: float, sigma: float, opt_type: str) -> np.ndarray:
-    """Vectorized Black-76 (options on futures, cost-of-carry b=0) over
-    an array of futures/forward prices. Parallel to `_black_scholes_vec()`
-    — see the module comment above `_gbs_price()` for the b=0 (futures)
-    vs b=r (cash spot) story. Used for MCX commodity payoff curves, whose
-    "spot" is resolved as the matching futures contract price. Matches
-    the scalar `black_76()` output to ~1e-7 (A&S erf bound)."""
-    F_arr = np.asarray(F_arr, dtype=np.float64)
-    if K <= 0:
-        return np.zeros_like(F_arr)
-    # Degenerate: at/past expiry or zero vol → intrinsic. Model-
-    # independent — same reasoning as `_black_scholes_vec()`.
-    if T_years <= 0 or sigma <= 0:
-        if opt_type == "CE":
-            return np.maximum(0.0, F_arr - K)
-        return np.maximum(0.0, K - F_arr)
-    sqrt_T = math.sqrt(T_years)
-    valid = F_arr > 0
-    safe_F = np.where(valid, F_arr, 1.0)
-    # b=0 drops the (r + sigma²/2)·T drift to just sigma²/2·T; both
-    # terms share the SAME discount factor (disc), unlike plain BS where
-    # only the strike term is discounted (the spot term's own growth
-    # factor cancels against the discount at b=r).
-    d1 = (np.log(safe_F / K) + (sigma * sigma / 2.0) * T_years) / (sigma * sqrt_T)
-    d2 = d1 - sigma * sqrt_T
-    disc = math.exp(-r * T_years)
-    if opt_type == "CE":
-        prices = disc * (safe_F * _norm_cdf_vec(d1) - K * _norm_cdf_vec(d2))
-    else:
-        prices = disc * (K * _norm_cdf_vec(-d2) - safe_F * _norm_cdf_vec(-d1))
-    return np.where(valid, prices, 0.0)
-
 
 # ── Generalized Black-Scholes-Merton core (cost-of-carry `b`) ──────────
 #
@@ -422,73 +219,6 @@ def _black_76_vec(F_arr: np.ndarray, K: float, T_years: float,
 # derived-and-numerically-verified Black-76 formulas — see this
 # session's working notes) and via finite-difference cross-check in
 # the test suite.
-
-def _gbs_d1_d2(S: float, K: float, T_years: float, b: float,
-               sigma: float) -> tuple[float, float, float]:
-    sqrt_T = math.sqrt(T_years)
-    d1 = (math.log(S / K) + (b + sigma * sigma / 2.0) * T_years) / (sigma * sqrt_T)
-    d2 = d1 - sigma * sqrt_T
-    return d1, d2, sqrt_T
-
-
-def _gbs_price(S: float, K: float, T_years: float, r: float, b: float,
-               sigma: float, opt_type: str) -> float:
-    """
-    Generalized Black-Scholes-Merton price, parameterized by cost-of-
-    carry `b` (`b=r` → plain BS cash-spot; `b=0` → Black-76 futures).
-    Shared core — see module-level comment block above. Not exported;
-    callers use `black_scholes()`/`black_76()`.
-    """
-    if S <= 0 or K <= 0:
-        return 0.0
-    # Degenerate cases — at expiry or zero vol → intrinsic. Model-
-    # independent: at T=0 every discount/growth factor is 1 regardless
-    # of b, so this reduces to the same intrinsic value either way.
-    if T_years <= 0 or sigma <= 0:
-        if opt_type == "CE":
-            return max(0.0, S - K)
-        return max(0.0, K - S)
-
-    d1, d2, sqrt_T = _gbs_d1_d2(S, K, T_years, b, sigma)
-    growth = math.exp((b - r) * T_years)
-    disc   = math.exp(-r * T_years)
-    if opt_type == "CE":
-        return S * growth * _norm_cdf(d1) - K * disc * _norm_cdf(d2)
-    return K * disc * _norm_cdf(-d2) - S * growth * _norm_cdf(-d1)
-
-
-def _gbs_implied_vol(price: float, S: float, K: float, T_years: float,
-                     r: float, b: float, opt_type: str,
-                     *, max_iter: int = 80, tol: float = 1e-3) -> float:
-    """Shared bisection IV solver for the `_gbs_price()` family. Not
-    exported; callers use `implied_vol()`/`implied_vol_76()`."""
-    if price <= 0 or S <= 0 or K <= 0 or T_years <= 0:
-        return DEFAULT_IV
-
-    intrinsic = max(0.0, S - K) if opt_type == "CE" else max(0.0, K - S)
-    if price <= intrinsic + 0.05:
-        # All intrinsic — vol is undefined; return a small positive number
-        # so downstream re-pricing is well-behaved (price won't change much
-        # from spot moves on a deep-ITM contract anyway).
-        return 0.0001
-
-    lo, hi = 0.0001, 5.0
-    p_lo = _gbs_price(S, K, T_years, r, b, lo, opt_type)
-    p_hi = _gbs_price(S, K, T_years, r, b, hi, opt_type)
-    # If the target price is outside the bracket, fall back.
-    if not (p_lo - 0.5 <= price <= p_hi + 0.5):
-        return DEFAULT_IV
-
-    for _ in range(max_iter):
-        mid   = 0.5 * (lo + hi)
-        p_mid = _gbs_price(S, K, T_years, r, b, mid, opt_type)
-        if abs(p_mid - price) < tol:
-            return mid
-        if p_mid < price:
-            lo = mid
-        else:
-            hi = mid
-    return 0.5 * (lo + hi)
 
 
 def black_scholes(S: float, K: float, T_years: float, r: float,
@@ -535,97 +265,6 @@ def implied_vol_76(price: float, F: float, K: float, T_years: float,
     """
     return _gbs_implied_vol(price, F, K, T_years, r, 0.0, opt_type,
                             max_iter=max_iter, tol=tol)
-
-
-# Index-to-Kite-LTP-key mapping. Indian index spot tickers don't follow the
-# tradingsymbol convention — NIFTY's spot is "NSE:NIFTY 50", not "NSE:NIFTY".
-# Stock underlyings DO match (RELIANCE option underlying = "NSE:RELIANCE"),
-# so anything not in this map falls through to "NSE:<NAME>".
-_INDEX_LTP_KEY = {
-    "NIFTY":      "NSE:NIFTY 50",
-    "BANKNIFTY":  "NSE:NIFTY BANK",
-    "FINNIFTY":   "NSE:NIFTY FIN SERVICE",
-    "MIDCPNIFTY": "NSE:NIFTY MID SELECT",
-    "SENSEX":     "BSE:SENSEX",
-    "BANKEX":     "BSE:BANKEX",
-}
-
-# MCX-traded commodity underlyings — these have NO NSE/BSE spot ticker.
-# `underlying_ltp_key("CRUDEOIL")` would return "NSE:CRUDEOIL" which is
-# bogus, so the spot resolver falls through to the median-strike fallback
-# and the chart anchors at the wrong number (9000 instead of the actual
-# 9106 May futures price). For commodities the option's underlying IS
-# the matching monthly futures contract on MCX, so we re-route the spot
-# lookup to the futures quote.
-_MCX_COMMODITIES = frozenset({
-    # Energy
-    "CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATGASMINI", "NATURALGASM",
-    # Bullion
-    "GOLD", "GOLDM", "GOLDMINI", "GOLDPETAL", "GOLDGUINEA",
-    "SILVER", "SILVERM", "SILVERMINI", "SILVERMIC", "SILVERMICRO",
-    # Base metals
-    "COPPER", "COPPERM", "ZINC", "ZINCMINI", "LEAD", "LEADMINI",
-    "ALUMINIUM", "ALUMINI", "ALUMINIUMMINI", "NICKEL",
-    # Agri
-    "MENTHAOIL", "COTTON", "CASTORSEED", "KAPAS", "CARDAMOM",
-    "CPO", "RBDPMOLEIN",
-})
-
-
-def is_mcx_underlying(underlying: str) -> bool:
-    """True when the underlying is an MCX-traded commodity whose
-    "spot" is the matching monthly futures contract, not an
-    NSE/BSE index ticker."""
-    return (underlying or "").upper() in _MCX_COMMODITIES
-
-
-def underlying_ltp_key(underlying: str) -> str:
-    """Kite quote/ltp key for an underlying's spot. Indices use their
-    special tickers; stocks use NSE:<underlying>. Commodities have no
-    spot key — callers should detect via `is_mcx_underlying()` and
-    look up the matching futures contract instead.
-
-    Most callers should prefer `option_underlying_quote_key(symbol)`
-    which handles MCX commodities and per-expiry resolution in one
-    call; this lower-level helper exists for the rare path where the
-    caller already knows the underlying name in isolation."""
-    name = (underlying or "").upper()
-    return _INDEX_LTP_KEY.get(name, f"NSE:{name}")
-
-
-async def lookup_mcx_futures_list(underlying: str, limit: int = 2) -> list[str]:
-    """Return the next *limit* non-expired MCX futures for *underlying*,
-    sorted by expiry.
-
-    Delegates to the canonical resolver in ``symbol_resolver.py``.
-    Returns an empty list when the cache is cold or no commodity matches.
-    """
-    from backend.api.algo.symbol_resolver import list_active_futures
-    return await list_active_futures(underlying, "MCX", limit=limit)
-
-
-async def lookup_cds_futures_list(underlying: str, limit: int = 2) -> list[str]:
-    """Same as lookup_mcx_futures_list but for CDS currency futures
-    (USDINR / EURINR / GBPINR / JPYINR).
-
-    Delegates to the canonical resolver in ``symbol_resolver.py``.
-    """
-    from backend.api.algo.symbol_resolver import list_active_futures
-    return await list_active_futures(underlying, "CDS", limit=limit)
-
-
-async def lookup_mcx_front_month_future(underlying: str) -> str | None:
-    """Resolve the FRONT-MONTH liquid MCX futures tradingsymbol for an
-    underlying — the contract operators read as "today's spot price".
-
-    Delegates to the canonical resolver in ``symbol_resolver.py``.
-    Returns None when the cache is cold / no commodity matches.
-    """
-    if not underlying:
-        return None
-    from backend.api.algo.symbol_resolver import list_active_futures
-    futures = await list_active_futures(underlying, "MCX", limit=1)
-    return futures[0] if futures else None
 
 
 # Per-cache by-symbol index, keyed by the ID of the `items` list so a
@@ -794,41 +433,6 @@ def resolve_mcx_option_underlying_future(root: str, option_expiry, items) -> "ob
     return candidates[-1]
 
 
-def _next_nse_future(items, root: str, today_iso: str) -> str | None:
-    """Pick the first NSE/NFO future for `root` whose expiry is strictly
-    after `today_iso`. Equity-side equivalent of
-    `lookup_mcx_front_month_future` for the same-day-expiry rollover.
-    Returns the bare tradingsymbol (e.g. NIFTY26JULFUT) or None when no
-    later-month future is listed in the cache."""
-    if not items or not root:
-        return None
-    root_upper = root.upper()
-    candidates = [
-        inst for inst in items
-        if (inst.e in ("NFO", "NSE")
-            and inst.t == "FUT"
-            and (inst.u or "").upper() == root_upper
-            and inst.x
-            and inst.x > today_iso)
-    ]
-    if not candidates:
-        return None
-    candidates.sort(key=lambda i: i.x or "")
-    return candidates[0].s
-
-
-def _ist_today_iso() -> str:
-    """Return today's date as an ISO string anchored to Asia/Kolkata.
-    Falls back to UTC date if the ZoneInfo lookup fails (unlikely in
-    production but defensive for test environments)."""
-    from datetime import datetime as _dt
-    try:
-        from zoneinfo import ZoneInfo as _ZI
-        return _dt.now(_ZI("Asia/Kolkata")).date().isoformat()
-    except Exception:
-        return _dt.utcnow().date().isoformat()
-
-
 async def _load_instruments_items() -> list:
     """Fetch instruments from the TTL cache. Returns an empty list on
     any error so callers can treat a cache-miss as a no-op."""
@@ -840,78 +444,6 @@ async def _load_instruments_items() -> list:
         return resp.items if resp else []
     except Exception:
         return []
-
-
-async def _roll_past_month(
-    root: str,
-    items: list,
-    matched_fut_expiry: str,
-    today_iso: str,
-) -> str | None:
-    """Pick the first future for *root* whose expiry is strictly AFTER
-    *matched_fut_expiry*. Using the matched future's expiry as the cutoff
-    (not just the option's expiry or today) correctly skips the entire
-    matched month — on Jun 16 for a JUN option, the matched JUN future
-    expires Jun 18, so the cutoff > Jun 18 lands on JUL future (Jul 20),
-    not back on JUN."""
-    cutoff = matched_fut_expiry or today_iso
-    if is_mcx_underlying(root):
-        target_u = root.upper()
-        candidates = [
-            inst for inst in items
-            if (inst.e == "MCX"
-                and inst.t == "FUT"
-                and (inst.u or "").upper() == target_u
-                and inst.x
-                and inst.x > cutoff)
-        ]
-        if candidates:
-            candidates.sort(key=lambda i: i.x or "")
-            return candidates[0].s
-        return await lookup_mcx_front_month_future(root)
-    # NSE / NFO equivalent
-    return _next_nse_future(items, root, cutoff)
-
-
-async def _matched_or_roll(
-    inst,
-    root: str,
-    items: list,
-    today_iso: str,
-) -> str | None:
-    """Return the matched instrument's symbol when its OWN (future's)
-    expiry is still live; otherwise roll past this month.
-
-    2026-10-15 fix: previously also rolled when the paired OPTION had
-    already reached its own expiry, even while the future was still
-    live — MCX commodity options routinely expire ~3-5 business days
-    BEFORE their same-month future (confirmed: CRUDEOIL Oct option
-    expiry 2026-10-15, Oct future expiry 2026-10-19), so that was the
-    EXPECTED, every-month state for several days, not an edge case —
-    yet it forced the underlying spot reference to roll to next month
-    while the current month's future was still actively tradeable.
-    Operator-reported: "today crudeoil is resolved to wrong future...
-    referring to next month future, instead of current future for
-    which active options are present." The future's own expiry is the
-    only correct signal for "is this still the right underlying
-    reference" — an option reaching ITS OWN earlier scheduled expiry
-    says nothing about whether the future it's paired with is still
-    live.
-    """
-    inst_expiry = (inst.x or "")
-    if inst.e == "MCX":
-        # 2026-10-16 fix — the future's own expiry day (and the closed
-        # overnight window after it) still counts as live; only the
-        # next market-open 08:00 IST rolls to next month. Operator: "on
-        # expiry day, it should continue to use the current day
-        # underlying." Non-MCX (NSE/NFO) keeps the plain date compare.
-        from backend.api.algo.expiry_freeze import is_mcx_future_still_current
-        is_live = bool(inst_expiry) and await is_mcx_future_still_current(inst_expiry)
-    else:
-        is_live = bool(inst_expiry and inst_expiry > today_iso)
-    if is_live:
-        return inst.s
-    return await _roll_past_month(root, items, inst_expiry, today_iso)
 
 
 async def _resolve_monthly_option_future(sym: str, m_monthly) -> str | None:
@@ -1036,83 +568,6 @@ async def lookup_future_for_option(option_symbol: str) -> str | None:
     return None
 
 
-async def lookup_mcx_future_for_expiry(underlying: str,
-                                       target_expiry: date) -> str | None:
-    """Return the MCX FUT tradingsymbol for *underlying* whose expiry is the
-    FIRST futures contract expiring ON OR AFTER *target_expiry*.
-
-    This is the calendar-aware counterpart of ``lookup_mcx_front_month_future``.
-    When the operator analyses a CRUDEOIL Sep option, the option's underlying
-    is the Sep future — using the Jun front-month future as the spot anchor
-    gives a BS calibration that is off by the Jun→Sep basis spread (up to
-    ₹200–500 on a ₹6800 base).
-
-    Resolution logic:
-      1. Filter MCX FUT instruments for *underlying* with a non-empty expiry.
-      2. Sort ascending by expiry string (ISO format sorts correctly).
-      3. Return the FIRST contract whose expiry date is >= target_expiry.
-         For options that expire WITH the front-month (target_expiry is on or
-         before the nearest listed futures expiry), this is the front-month —
-         i.e. existing behaviour is preserved.
-      4. When no contract is on-or-after target_expiry (rare — operator
-         analysing a far-out option that has no listed future yet), fall back
-         to the LAST listed contract (nearest-available far contract).
-      5. Returns None when the instruments cache is cold or no MCX future is
-         listed for the underlying at all.
-
-    Return type: bare tradingsymbol (e.g. ``'CRUDEOIL26SEPFUT'``) or None.
-    """
-    if not underlying or target_expiry is None:
-        return None
-    from backend.api.cache import get_or_fetch
-    from backend.api.routes.instruments import _fetch_instruments, _TTL_SECONDS
-    try:
-        resp = await get_or_fetch("instruments", _fetch_instruments,
-                                  ttl_seconds=_TTL_SECONDS)
-        items = resp.items if resp else []
-    except Exception:
-        items = []
-    if not items:
-        return None
-    # 2026-10-16 fix — a future settling TODAY is still the correct live
-    # anchor through its own entire expiry day + the closed overnight
-    # window; it only rolls to next month at the next market-open 08:00
-    # IST (is_mcx_future_still_current, same rule as
-    # list_active_futures/_matched_or_roll). Superseded: this used to
-    # unconditionally exclude any today-expiring contract on the
-    # now-corrected assumption that an expiring OPTION's target_expiry
-    # should always roll the future too — that was the exact bug fixed
-    # 2026-10-15 in _matched_or_roll (CRUDEOIL incident); this sibling
-    # function carried the same stale assumption.
-    from backend.api.algo.expiry_freeze import is_mcx_future_still_current
-    target_u = underlying.upper()
-    base_candidates = [
-        inst for inst in items
-        if (inst.e == "MCX"
-            and inst.t == "FUT"
-            and (inst.u or "").upper() == target_u
-            and inst.x)
-    ]
-    candidates = [
-        inst for inst in base_candidates
-        if await is_mcx_future_still_current(inst.x)
-    ]
-    if not candidates:
-        return None
-    candidates.sort(key=lambda i: i.x or "")
-    target_iso = target_expiry.isoformat()
-    # First contract whose expiry >= target_expiry. If target_expiry is
-    # today (e.g. the option settles today), we'd want the next-out
-    # future — the live-only filter above already handles that since
-    # today-expiring contracts have been dropped from the list.
-    for inst in candidates:
-        if (inst.x or "") >= target_iso:
-            return inst.s
-    # All listed futures expire before target_expiry — return the last one
-    # (farthest available contract is the best we can do)
-    return candidates[-1].s
-
-
 def _listed_fo_exchange(symbol: str) -> str | None:
     """Exchange an F&O contract is actually listed on, from the instruments
     cache (non-blocking peek). Collisions resolve by EXCHANGE_PRIORITY via
@@ -1202,20 +657,6 @@ def option_underlying_quote_key(symbol: str) -> str | None:
             return None
         return f"MCX:{_mcx_nearest_future_symbol(name, expiry, option_symbol=symbol)}"
     return underlying_ltp_key(name)
-
-
-_FUT_MONTH_CODES = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-                    "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
-
-
-def futures_symbol_for_expiry(underlying: str, expiry: date) -> str:
-    """Build the Kite monthly-futures tradingsymbol matching `expiry`'s
-    month. CRUDEOIL + 2025-05-19 → CRUDEOIL25MAYFUT. Used as the
-    underlying-spot proxy for commodities and as a sanity-check fallback
-    for index/stock options when the spot ticker fails."""
-    yy  = expiry.year % 100
-    mon = _FUT_MONTH_CODES[expiry.month - 1]
-    return f"{(underlying or '').upper()}{yy:02d}{mon}FUT"
 
 
 def _mcx_nearest_future_symbol(underlying: str, expiry: date,
@@ -1353,93 +794,6 @@ def reprice_row(row: dict, *, spot: float, sigma: Optional[float],
 
 # ── Greeks ────────────────────────────────────────────────────────────
 
-def _norm_pdf(x: float) -> float:
-    return math.exp(-x * x / 2.0) / math.sqrt(2.0 * math.pi)
-
-
-def _gbs_greeks(S: float, K: float, T_years: float, r: float, b: float,
-                sigma: float, opt_type: str, *, db_dr: float = 1.0) -> dict:
-    """
-    Generalized BSM Greeks, parameterized by cost-of-carry `b`. Shared
-    core for `greeks()` (`b=r`) and `greeks_76()` (`b=0`) — see the
-    module-level comment block above `_gbs_price()` for the full
-    derivation/verification story. Not exported; callers use
-    `greeks()`/`greeks_76()`.
-
-    Returned fields (trader-friendly units — theta per day, vega/rho
-    per 1 %):
-
-      delta:  ∂price/∂spot      (dimensionless; multiply by qty for $-delta)
-      gamma:  ∂²price/∂spot²    (per ₹1 spot move; tiny number for index opts)
-      theta:  ∂price/∂time      (decimal: PER DAY — divide annual θ by 365)
-      vega:   ∂price/∂σ         (per 1 % IV change — divide raw vega by 100)
-      rho:    total dprice/dr, accounting for `b`'s own dependence on
-              `r` via `db_dr` (`db_dr=1` when `b≡r` — stock case, a rate
-              shift also shifts `b`; `db_dr=0` when `b≡0` always —
-              futures case, a rate shift leaves `b` fixed) — per 1 %
-              rate change, divide raw rho by 100.
-
-    Degenerate cases (T ≤ 0, σ ≤ 0) return zeros for everything except
-    delta, where intrinsic-direction is preserved (calls → 1 if ITM,
-    puts → -1 if ITM) — model-independent, since every growth/discount
-    factor is 1 at T=0 regardless of `b`.
-    """
-    if S <= 0 or K <= 0:
-        return {"delta": 0.0, "gamma": 0.0, "theta": 0.0, "vega": 0.0, "rho": 0.0}
-    if T_years <= 0 or sigma <= 0:
-        if opt_type == "CE":
-            d = 1.0 if S > K else 0.0
-        else:
-            d = -1.0 if S < K else 0.0
-        return {"delta": d, "gamma": 0.0, "theta": 0.0, "vega": 0.0, "rho": 0.0}
-
-    d1, d2, sqrt_T = _gbs_d1_d2(S, K, T_years, b, sigma)
-    growth = math.exp((b - r) * T_years)
-    disc   = math.exp(-r * T_years)
-    nd1 = _norm_pdf(d1)
-    Nd1 = _norm_cdf(d1)
-    Nd2 = _norm_cdf(d2)
-
-    # Theta/rho are written in the call/put-specific closed forms below
-    # (not `-T*price + T*S*delta*db_dr` / a single shared theta
-    # expression) so that at b=r, db_dr=1 every `(r-b)` / `(db_dr-1)` /
-    # `(1-db_dr)` factor is an EXACT IEEE754 0.0 (0.0 * finite == 0.0,
-    # no rounding), leaving the remaining term float-op-identical to
-    # the original pre-refactor `greeks()` expression — verified by a
-    # same-process, no-literal regression test against the frozen
-    # pre-refactor implementation (see test_derivatives_vec.py). Rho's
-    # two forms are both algebraically equal to the general chain-rule
-    # result `-T*price + T*S*delta*db_dr`, just rearranged per
-    # call/put so each reduces to its own original expression exactly.
-    if opt_type == "CE":
-        delta    = growth * Nd1
-        theta_yr = (-S * growth * nd1 * sigma / (2.0 * sqrt_T)
-                    + S * (r - b) * growth * Nd1
-                    - r * K * disc * Nd2)
-        rho_raw  = (K * T_years * disc * Nd2
-                    + T_years * S * growth * Nd1 * (db_dr - 1.0))
-    else:
-        Nmd1 = _norm_cdf(-d1)
-        Nmd2 = _norm_cdf(-d2)
-        delta    = growth * (Nd1 - 1.0)
-        theta_yr = (-S * growth * nd1 * sigma / (2.0 * sqrt_T)
-                    - S * (r - b) * growth * Nmd1
-                    + r * K * disc * Nmd2)
-        rho_raw  = (-K * T_years * disc * Nmd2
-                    + T_years * S * growth * Nmd1 * (1.0 - db_dr))
-
-    gamma    = growth * nd1 / (S * sigma * sqrt_T)
-    vega_raw = S * growth * nd1 * sqrt_T
-
-    # Trader-friendly units.
-    return {
-        "delta": delta,
-        "gamma": gamma,
-        "theta": theta_yr / 365.0,        # per day
-        "vega":  vega_raw / 100.0,        # per 1 % IV
-        "rho":   rho_raw  / 100.0,        # per 1 % rate
-    }
-
 
 def greeks(S: float, K: float, T_years: float, r: float,
            sigma: float, opt_type: str) -> dict:
@@ -1463,31 +817,6 @@ def greeks_76(F: float, K: float, T_years: float, r: float,
 
 
 # ── Probability of profit (POP) ───────────────────────────────────────
-
-def prob_above(S: float, K: float, T_years: float, r: float, sigma: float,
-               *, drift: "float | None" = None) -> float:
-    """
-    P(S_T ≥ K) under the risk-neutral log-normal assumption. Uses the
-    standard d2 form. Floors / ceilings at 0/1 when σ ≤ 0 or T ≤ 0 —
-    those collapse to deterministic outcomes.
-
-    `drift` is the risk-neutral drift of the underlying's log-price —
-    `r` for a cash spot (plain BS; the default, `drift=None` → `drift=r`,
-    keeps every existing caller byte-identical), `0` for a futures/
-    forward price (MCX commodities — a futures price is already a
-    risk-neutral martingale, no additional drift). Kept as an explicit
-    generic parameter here (not an `is_mcx` flag) so this math-core
-    function stays agnostic of any particular caller's instrument class
-    — mirrors how `_gbs_price()` takes a generic cost-of-carry `b`.
-    """
-    if S <= 0 or K <= 0:
-        return 0.0
-    if T_years <= 0 or sigma <= 0:
-        return 1.0 if S > K else 0.0
-    mu = r if drift is None else drift
-    sqrt_T = math.sqrt(T_years)
-    d2 = (math.log(S / K) + (mu - sigma * sigma / 2.0) * T_years) / (sigma * sqrt_T)
-    return _norm_cdf(d2)
 
 
 # ── Risk metrics + payoff curve ───────────────────────────────────────
@@ -1547,46 +876,6 @@ def risk_metrics(*, S: float, K: float, T_years: float, r: float,
     }
 
 
-def payoff_curve(*, S: float, K: float, T_years: float, r: float,
-                 sigma: float, opt_type: str, qty: int,
-                 entry_price: float, span_pct: float = 0.10,
-                 points: int = 51, is_mcx: bool = False) -> list[dict]:
-    """
-    Build a list of {spot, today_value, expiry_value} entries spanning
-    ±span_pct around the current spot. `today_value` uses Black-Scholes
-    (current DTE + IV); `expiry_value` is the intrinsic payoff. Both are
-    P&L for the WHOLE position (already multiplied by qty), net of
-    `entry_price * qty`, so they read as "money you'd make/lose" rather
-    than "what the option's worth".
-
-    `is_mcx` (MCX commodity underlying — `S` is a futures contract
-    price, not cash spot) selects `_black_76_vec()` instead of
-    `_black_scholes_vec()` for `today_value`. Defaults to False so
-    non-MCX callers are byte-identical to before this parameter existed.
-
-    Used by the /admin/options payoff chart — the operator sees today's
-    curve (with time value) sitting above the expiry curve (intrinsic),
-    converging as DTE → 0.
-    """
-    if S <= 0 or qty == 0 or points < 2:
-        return []
-    S_grid = np.linspace(S * (1.0 - span_pct), S * (1.0 + span_pct), points)
-    cost   = entry_price * qty   # signed
-    vec_fn = _black_76_vec if is_mcx else _black_scholes_vec
-    today_vals  = vec_fn(S_grid, K, T_years, r, sigma, opt_type) * qty - cost
-    if opt_type == "CE":
-        intrinsic = np.maximum(0.0, S_grid - K)
-    else:
-        intrinsic = np.maximum(0.0, K - S_grid)
-    expiry_vals = intrinsic * qty - cost
-    return [
-        {"spot":         round(float(S_grid[i]),       4),
-         "today_value":  round(float(today_vals[i]),   2),
-         "expiry_value": round(float(expiry_vals[i]),  2)}
-        for i in range(points)
-    ]
-
-
 # ── Multi-leg helpers ─────────────────────────────────────────────────
 #
 # A "leg" is a dict with the per-leg state we need:
@@ -1595,55 +884,6 @@ def payoff_curve(*, S: float, K: float, T_years: float, r: float,
 # All legs in a strategy must share the same underlying and (for v1)
 # the same expiry. The route layer enforces that; the math here doesn't
 # revalidate.
-
-def _leg_today_expiry_arrays(
-    leg: dict,
-    S_grid: "np.ndarray",
-    r: float,
-    eval_T: "float | None",
-) -> "tuple[np.ndarray, np.ndarray]":
-    """Return *(today_values, expiry_values)* for a single leg, both already
-    multiplied by *qty*.
-
-    *S_grid* is the spot axis for the chart. *r* is the risk-free rate.
-    *eval_T* is the near-leg expiry horizon for calendar/diagonal spreads
-    (None → intrinsic at T=0 for all legs).
-
-    A leg carrying `is_mcx: True` (set by `_strategy_build_option_leg()`
-    via `is_mcx_underlying()`) is priced with `_black_76_vec()` instead
-    of `_black_scholes_vec()` — the leg's resolved spot is a futures
-    contract price, not cash spot. Absent/False `is_mcx` keeps the
-    exact BS path.
-    """
-    kind  = leg.get("kind") or "opt"
-    qty   = int(leg["qty"])
-    scale = float(leg.get("scale_ratio") or 1.0)
-    s_leg = S_grid * scale
-
-    if kind == "fut":
-        today_arr  = s_leg * qty
-        expiry_arr = s_leg * qty
-        return today_arr, expiry_arr
-
-    K       = float(leg["strike"])
-    opt     = leg["opt_type"]
-    T_yrs   = float(leg.get("T_years") or 0)
-    sig     = float(leg.get("sigma") or DEFAULT_IV)
-    vec_fn  = _black_76_vec if leg.get("is_mcx") else _black_scholes_vec
-
-    today_arr = vec_fn(s_leg, K, T_yrs, r, sig, opt) * qty
-
-    if eval_T is not None and T_yrs > eval_T:
-        T_remaining = T_yrs - eval_T
-        expiry_arr = vec_fn(s_leg, K, T_remaining, r, sig, opt) * qty
-    else:
-        if opt == "CE":
-            intrinsic = np.maximum(0.0, s_leg - K)
-        else:
-            intrinsic = np.maximum(0.0, K - s_leg)
-        expiry_arr = intrinsic * qty
-
-    return today_arr, expiry_arr
 
 
 def multileg_payoff_curve(legs: list[dict], *, S: float,
@@ -1707,127 +947,6 @@ def multileg_payoff_curve(legs: list[dict], *, S: float,
 #              values: list[float]}.  `label` is a compact display
 # string the chart legend can render.
 
-def _slice_fractions(time_slices: int) -> list[float]:
-    if time_slices <= 0:
-        return []
-    return [(i + 1) / (time_slices + 1) for i in range(time_slices)]
-
-
-def _slice_label(days_left: float) -> str:
-    """Compact label for a time-slice. Rounds to whole days when the
-    remaining DTE is ≥ 1 day, falls back to hours below that so a 3-h
-    slice on an expiry-day position doesn't display as `T-0d`."""
-    if days_left >= 1:
-        return f"T-{days_left:.0f}d"
-    return f"T-{max(0.0, days_left * 24):.0f}h"
-
-
-def intermediate_curves(*, S: float, K: float, T_years: float, r: float,
-                        sigma: float, opt_type: str, qty: int,
-                        entry_price: float, span_pct: float = 0.10,
-                        points: int = 51, time_slices: int = 0,
-                        is_mcx: bool = False) -> list[dict]:
-    """
-    Single-leg companion to `payoff_curve`. Produces N intermediate-DTE
-    Black-Scholes curves between Today (full T_years) and Expiry (T=0).
-    Empty list when `time_slices <= 0` or `T_years <= 0` (no decay to
-    visualise on a same-day position).
-
-    `is_mcx` selects `_black_76_vec()` instead of `_black_scholes_vec()`
-    — see `payoff_curve()`'s docstring for the same convention. Defaults
-    to False so non-MCX callers are byte-identical to before this
-    parameter existed.
-    """
-    fractions = _slice_fractions(time_slices)
-    if S <= 0 or qty == 0 or points < 2 or not fractions or T_years <= 0:
-        return []
-    S_grid = np.linspace(S * (1.0 - span_pct), S * (1.0 + span_pct), points)
-    cost = entry_price * qty
-    vec_fn = _black_76_vec if is_mcx else _black_scholes_vec
-    out: list[dict] = []
-    for p in fractions:
-        T_p = T_years * (1.0 - p)
-        days_left = max(0.0, T_p * 365.0)
-        bs_arr = vec_fn(S_grid, K, T_p, r, sigma, opt_type)
-        values = [round(float(bs_arr[i]) * qty - cost, 2) for i in range(points)]
-        out.append({
-            "label":       _slice_label(days_left),
-            "elapsed_pct": round(p, 3),
-            "days_left":   round(days_left, 2),
-            "values":      values,
-        })
-    return out
-
-
-def _accumulate_leg_slice(legs: list[dict], S_grid, elapsed: float, r: float) -> "np.ndarray":
-    """Compute the combined P&L array for all legs at a given time-elapsed fraction.
-
-    Each option leg's T_years is scaled by (1 - elapsed). Futures contribute
-    spot-linear payoff (theta-flat). Returns a numpy array of length len(S_grid).
-
-    A leg carrying `is_mcx: True` is priced with `_black_76_vec()`
-    instead of `_black_scholes_vec()` — see `_leg_today_expiry_arrays()`'s
-    docstring for the same convention used by the Today/Expiry curves.
-    """
-    import numpy as np
-    slice_arr = np.zeros(len(S_grid), dtype=np.float64)
-    for l in legs:
-        kind  = l.get("kind") or "opt"
-        qty   = int(l["qty"])
-        scale = float(l.get("scale_ratio") or 1.0)
-        s_leg = S_grid * scale
-        if kind == "fut":
-            slice_arr += s_leg * qty
-            continue
-        K      = float(l["strike"])
-        opt    = l["opt_type"]
-        T_yrs  = float(l.get("T_years") or 0) * (1.0 - elapsed)
-        sig    = float(l.get("sigma") or DEFAULT_IV)
-        vec_fn = _black_76_vec if l.get("is_mcx") else _black_scholes_vec
-        slice_arr += vec_fn(s_leg, K, T_yrs, r, sig, opt) * qty
-    return slice_arr
-
-
-def multileg_intermediate_curves(legs: list[dict], *, S: float,
-                                 r: float = DEFAULT_RISK_FREE,
-                                 span_pct: float = 0.10,
-                                 points: int = 51,
-                                 time_slices: int = 0) -> list[dict]:
-    """
-    Multi-leg companion to `multileg_payoff_curve`. Each option leg's
-    own `T_years` is scaled by `(1 − elapsed)`; futures stay linear in
-    spot (theta-flat over the slice horizon). Label uses the longest-
-    DTE option leg as the reference clock so a calendar/diagonal would
-    label correctly — but v1 strategy enforces same-expiry across legs
-    so all option legs share T_years anyway.
-    """
-    fractions = _slice_fractions(time_slices)
-    if S <= 0 or not legs or points < 2 or not fractions:
-        return []
-    S_grid = np.linspace(S * (1.0 - span_pct), S * (1.0 + span_pct), points)
-    total_cost = sum(float(l.get("entry_price") or 0) * int(l.get("qty") or 0)
-                     for l in legs)
-    base_T_years = max(
-        (float(l.get("T_years") or 0) for l in legs
-         if (l.get("kind") or "opt") == "opt"),
-        default=0.0,
-    )
-    if base_T_years <= 0:
-        return []
-    out: list[dict] = []
-    for p in fractions:
-        T_label   = base_T_years * (1.0 - p)
-        days_left = max(0.0, T_label * 365.0)
-        slice_arr = _accumulate_leg_slice(legs, S_grid, p, r) - total_cost
-        values = [round(float(slice_arr[i]), 2) for i in range(len(S_grid))]
-        out.append({
-            "label":       _slice_label(days_left),
-            "elapsed_pct": round(p, 3),
-            "days_left":   round(days_left, 2),
-            "values":      values,
-        })
-    return out
-
 
 def multileg_greeks(legs: list[dict], *, S: float,
                     r: float = DEFAULT_RISK_FREE) -> dict:
@@ -1867,93 +986,6 @@ def multileg_greeks(legs: list[dict], *, S: float,
         for k in out:
             out[k] += g[k] * qty
     return out
-
-
-def find_breakevens(curve: list[dict], *, key: str = "expiry_value"
-                    ) -> list[float]:
-    """
-    Linear-interpolated zero-crossings on `curve[*][key]`. Iron-condor-
-    shaped strategies have 2 breakevens; verticals usually have 1; a
-    fully ITM/OTM strategy has 0.
-    """
-    if len(curve) < 2:
-        return []
-    out: list[float] = []
-    for i in range(len(curve) - 1):
-        a, b = curve[i], curve[i + 1]
-        ya, yb = a[key], b[key]
-        if ya == 0.0:
-            out.append(float(a["spot"]))
-            continue
-        if (ya < 0) != (yb < 0):
-            xa, xb = a["spot"], b["spot"]
-            t = ya / (ya - yb)   # linear interp
-            out.append(round(xa + t * (xb - xa), 2))
-    # Don't double-report the endpoint when ya was exactly zero AND the
-    # next segment crosses immediately.
-    return sorted(set(round(x, 2) for x in out))
-
-
-def multileg_pop(curve: list[dict], *, S: float, T_years: float,
-                 sigma: float, r: float = DEFAULT_RISK_FREE,
-                 key: str = "expiry_value",
-                 drift: "float | None" = None) -> float:
-    """
-    Probability that the strategy ends profitable AT EXPIRY under the
-    risk-neutral log-normal assumption. Walks the expiry curve, finds
-    every contiguous segment where value > 0, and sums
-    `prob_above(low) - prob_above(high)` for each. Open-ended segments
-    (extending to ∞ or 0) use the analytical limits.
-
-    `drift` is passed straight through to `prob_above()` — see that
-    function's docstring (`None` → `r`; pass `0.0` for a futures-
-    underlying strategy, e.g. MCX commodities).
-    """
-    if not curve or T_years <= 0 or sigma <= 0:
-        return 0.0
-    # Build segments by sign. A single sweep — O(N).
-    segs: list[tuple[float, float, bool]] = []   # (lo, hi, is_profit)
-    cur_lo  = curve[0]["spot"]
-    cur_pos = curve[0][key] > 0
-    for i in range(1, len(curve)):
-        a, b = curve[i - 1], curve[i]
-        if (a[key] > 0) != (b[key] > 0):
-            # Sign change — interpolate the crossing point.
-            xa, xb = a["spot"], b["spot"]
-            t = a[key] / (a[key] - b[key])
-            cross = xa + t * (xb - xa)
-            segs.append((cur_lo, cross, cur_pos))
-            cur_lo, cur_pos = cross, b[key] > 0
-    segs.append((cur_lo, curve[-1]["spot"], cur_pos))
-
-    pop = 0.0
-    first_spot = curve[0]["spot"]
-    last_spot  = curve[-1]["spot"]
-    for lo_s, hi_s, is_profit in segs:
-        if not is_profit:
-            continue
-        # Treat the leftmost / rightmost segment as open-ended so the
-        # operator's payoff curve doesn't artificially clip POP.
-        lo_open = (abs(lo_s - first_spot) < 1e-6)
-        hi_open = (abs(hi_s - last_spot)  < 1e-6)
-        p_low  = prob_above(S, max(0.01, lo_s), T_years, r, sigma, drift=drift) if not lo_open else 1.0
-        p_high = prob_above(S, max(0.01, hi_s), T_years, r, sigma, drift=drift) if not hi_open else 0.0
-        pop += max(0.0, p_low - p_high)
-    return min(1.0, max(0.0, pop))
-
-
-def multileg_extremes(curve: list[dict], *, key: str = "expiry_value"
-                      ) -> tuple[float, float]:
-    """
-    Numerical max profit / max loss off the expiry curve. NOTE: only as
-    accurate as the curve's spot range — strategies with unbounded
-    payoff (long call, short put) need the operator to widen the span
-    or the route layer to flag those legs explicitly.
-    """
-    if not curve:
-        return (0.0, 0.0)
-    vals = [p[key] for p in curve]
-    return (round(max(vals), 2), round(min(vals), 2))
 
 
 # ── Expected value + position metrics ─────────────────────────────────
@@ -2003,16 +1035,3 @@ def expected_value(curve: list[dict], *, S: float, T_years: float,
     return round(integral, 2)
 
 
-def risk_reward_ratio(max_profit: float | None,
-                      max_loss: float | None) -> float | None:
-    """
-    Risk-to-reward = max_profit / |max_loss|. Returns None for legs
-    where the ratio isn't meaningful (one side is unbounded, or
-    max_loss == 0). The route layer surfaces None as JSON null and the
-    UI renders "∞" or "—".
-    """
-    if max_profit is None or max_loss is None:
-        return None
-    if max_loss == 0:
-        return None
-    return round(max_profit / abs(max_loss), 3)

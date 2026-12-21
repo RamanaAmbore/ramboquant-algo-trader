@@ -37,6 +37,58 @@ logger = get_logger(__name__)
 import subprocess as _sp
 import time as _time_mod
 
+from backend.api.routes.quote_schemas import (  # noqa: F401
+    BatchQuoteRequest,
+    BatchQuoteResponse,
+    BatchQuoteRow,
+    DepthLevel,
+    QuoteResponse,
+    SparklineRequest,
+    SparklineResponse,
+    SparklineSymbol,
+)
+from backend.api.routes.quote_helpers import (  # noqa: F401
+    _build_live_batch_row,
+    _build_lkg_payload_from_quote,
+    _exchange_walk_order,
+    _exchanges_from_keys,
+    _extract_bid_ask,
+    _extract_top_price,
+    _normalize_batch_keys,
+    _parse_depth_levels,
+    _persist_one_closed_hours_quote,
+    _qt_broker_token_map,
+    _qt_build_lkg_row,
+    _qt_fetch_full_quote,
+    _qt_is_dead_live_quote,
+    _qt_is_seg_open,
+    _qt_live_change,
+    _qt_lkg_ltp_snap,
+    _qt_parse_quote_scalars,
+    _qt_slow_walk_token,
+)
+from backend.api.routes.quote_sparkline import (  # noqa: F401
+    _build_sparkline_candidate_syms,
+    _fill_ltp_from_broker,
+    _qt_apply_db_sparkline_rows,
+    _qt_apply_ltp_val,
+    _qt_build_spark_series,
+    _qt_empty_reason,
+    _qt_heal_daily_one,
+    _qt_heal_intraday_one,
+    _qt_parse_sparkline_payload,
+    _qt_query_daily_book_sparkline,
+    _qt_resolve_cds_sym,
+    _qt_resolve_ltp_val,
+    _qt_resolve_mcx_sym,
+    _qt_run_heal_tasks,
+    _qt_try_start_ticker_deferred,
+    _qt_warm_run_stores,
+    _resolve_sparkline_db_key,
+    _ticker_seed_early,
+    compose_sparkline_series,
+)
+
 
 def _read_server_hash() -> str:
     try:
@@ -136,80 +188,6 @@ def _closed_hours_warm_claim(sig: str, today, now_epoch: float) -> bool:
         return True
 
 
-def _extract_top_price(side: list | None) -> float | None:
-    """Extract the top-of-book price from one side of a depth payload.
-    Returns None when the side is empty or the top row has no positive
-    price. Wraps price coercion so callers can stay linear.
-    """
-    if not side:
-        return None
-    top = side[0] or {}
-    price = top.get("price") or 0
-    if not price:
-        return None
-    try:
-        return float(price)
-    except (TypeError, ValueError):
-        return None
-
-
-def _qt_parse_quote_scalars(q: dict) -> "tuple[float, float | None, float | None, int, int]":
-    """Extract (ltp, close, open_, vol, oi) scalars from a raw broker quote dict."""
-    ohlc = q.get("ohlc") or {}
-    ltp   = float(q.get("last_price") or 0.0)
-    close = float(ohlc.get("close") or 0.0) or None
-    open_ = float(ohlc.get("open")  or 0.0) or None
-    vol   = int(q.get("volume") or 0)
-    oi    = int(q.get("oi") or 0)
-    return ltp, close, open_, vol, oi
-
-
-def _build_lkg_payload_from_quote(q: dict) -> dict:
-    """Build the record_good_quote payload dict from a raw broker quote.
-    Pure — no cache writes. Callers handle both LTP + quote persistence.
-    """
-    _ltp, _close, _open, _vol, _oi = _qt_parse_quote_scalars(q)
-    _change = (_ltp - _close) if (_close and _ltp) else 0.0
-    _chg_pct = (_change / _close * 100.0) if _close else 0.0
-    depth = q.get("depth") or {}
-    return {
-        "last_price": _ltp,
-        "open":       _open,
-        "close":      _close,
-        "volume":     _vol,
-        "oi":         _oi,
-        "change":     _change,
-        "change_pct": _chg_pct,
-        "bid":        _extract_top_price(depth.get("buy")),
-        "ask":        _extract_top_price(depth.get("sell")),
-    }
-
-
-def _persist_one_closed_hours_quote(bkey: str, q: dict) -> bool:
-    """Persist one broker quote payload into the LKG cache. Returns True
-    on success, False when the payload was empty or malformed. Silently
-    swallows per-symbol errors so a bad row can't derail the whole warm.
-    """
-    if not q:
-        return False
-    try:
-        from backend.brokers.broker_apis import (
-            record_good_ltp, record_good_quote, is_dead_quote,
-        )
-        exch_only, sym_only = bkey.split(":", 1) if ":" in bkey else ("", bkey)
-        payload = _build_lkg_payload_from_quote(q)
-        _ltp = payload.pop("last_price")
-        if is_dead_quote(_ltp, payload.get("close"), payload.get("volume"),
-                         payload.get("bid"), payload.get("ask")):
-            return False  # never persist a dead (no-evidence) quote as LKG
-        if _ltp > 0:
-            record_good_ltp(sym_only, _ltp, exchange=exch_only or None)
-        record_good_quote(sym_only, payload, exchange=exch_only or None)
-        return True
-    except Exception:
-        return False
-
-
 async def _maybe_warm_closed_hours_quotes(keys: list[str], key_map) -> None:
     """One-shot broker.quote() warm for closed-hours cold-start scenarios.
 
@@ -278,38 +256,6 @@ async def _maybe_warm_closed_hours_quotes(keys: list[str], key_map) -> None:
 
 
 # ── Closed-hours helper ───────────────────────────────────────────────────────
-
-def _exchanges_from_keys(keys: list[str]) -> set[str]:
-    """Extract the set of exchange codes from 'EXCHANGE:SYMBOL' keys."""
-    out: set[str] = set()
-    for k in keys:
-        if ":" in k:
-            out.add(k.split(":", 1)[0].upper())
-    return out
-
-
-def _qt_is_seg_open(seg_cfg: dict, exch_upper: str, now, fetch_holidays) -> "bool | None":
-    """Check whether a single segment config covers *exch_upper* and is currently open.
-
-    Returns True (open), False (segment matches but closed), or None (segment
-    does not cover this exchange — caller should skip).
-
-    2026-10-20 fix (Defect 2 unification) — the open-check itself now
-    delegates to `_segment_is_open()` (same canonical helper
-    `is_any_segment_open()` uses) instead of a direct `is_market_open()`
-    call that never passed `sessions=`/`evening_open_on_holidays=`. The
-    exchange-membership matching above (exclusive to this call site —
-    `_segment_is_open` has no equivalent) is unchanged. The `fetch_holidays`
-    parameter is kept for signature stability; `_segment_is_open` does its
-    own (separately cached) fetch internally.
-    """
-    from backend.shared.helpers.date_time_utils import _segment_is_open
-
-    seg_exch = (seg_cfg.get("holiday_exchange") or "NSE").upper()
-    seg_exchanges = [e.upper() for e in (seg_cfg.get("exchanges") or [seg_exch])]
-    if exch_upper not in seg_exchanges and exch_upper != seg_exch:
-        return None  # not a match for this exchange
-    return _segment_is_open(seg_cfg, now)
 
 
 def _is_exchange_segment_closed(exchange: str) -> bool:
@@ -417,22 +363,6 @@ async def _get_cached_batch_quote(broker_keys: list[str]) -> dict:
 
 # ── Instrument-token helper (shared by sparkline + watchlist Phase 2 hook) ───
 
-async def _qt_slow_walk_token(broker, sym: str, order: list) -> "int | None":
-    """Slow-path broker.instruments() walk across *order* exchange list.
-
-    Called when the day-cached token map is cold or empty. Returns the first
-    matching instrument_token or None when no match is found.
-    """
-    for ex in order:
-        try:
-            insts = await asyncio.to_thread(broker.instruments, ex) or []
-        except Exception:
-            continue
-        for inst in insts:
-            if str(inst.get("tradingsymbol") or "").upper() == sym:
-                return int(inst["instrument_token"])
-    return None
-
 
 async def _resolve_token_for_sym(tradingsymbol: str, exchange: str) -> int | None:
     """
@@ -473,29 +403,6 @@ async def _resolve_token_for_sym(tradingsymbol: str, exchange: str) -> int | Non
     return await _qt_slow_walk_token(broker, sym, order)
 
 
-class DepthLevel(msgspec.Struct):
-    price: float
-    quantity: int
-    orders: int = 0
-
-
-class QuoteResponse(msgspec.Struct):
-    tradingsymbol: str
-    exchange: str
-    ltp: float
-    tick_size: float
-    bid: Optional[float] = None
-    ask: Optional[float] = None
-    depth_buy: list[DepthLevel] = []
-    depth_sell: list[DepthLevel] = []
-    volume: int = 0
-    # 2026-12-16: a failed/empty broker read must never look like data.
-    # `stale=True` + `error` tell the caller "ltp/depth here are NOT a live
-    # read — keep your last good quote". Defaults keep old clients working.
-    error: Optional[str] = None
-    stale: bool = False
-
-
 class _QuoteFetchFailed(Exception):
     """Internal: carries a failure QuoteResponse out of the coalescing cache
     so get_or_fetch never stores it as a good result."""
@@ -503,26 +410,6 @@ class _QuoteFetchFailed(Exception):
     def __init__(self, resp: "QuoteResponse") -> None:
         super().__init__(resp.error or "quote_failed")
         self.resp = resp
-
-
-def _qt_fetch_full_quote(
-    broker,
-    broker_key: str,
-) -> "tuple[float, int, list[DepthLevel], list[DepthLevel], float | None, float | None]":
-    """Fetch full quote depth for one broker key.
-
-    Returns (ltp, volume, depth_buy, depth_sell, bid, ask).
-    Raises on any broker error — caller catches and falls back.
-    """
-    full = broker.quote([broker_key]).get(broker_key) or {}
-    ltp    = float(full.get("last_price") or 0.0)
-    volume = int(full.get("volume") or 0)
-    depth  = full.get("depth") or {}
-    db     = _parse_depth_levels(depth.get("buy"))
-    ds     = _parse_depth_levels(depth.get("sell"))
-    bid    = db[0].price if db else None
-    ask    = ds[0].price if ds else None
-    return ltp, volume, db, ds, bid, ask
 
 
 def _fetch_ltp(
@@ -629,137 +516,7 @@ def _subscribe_single_to_ticker(b_exch: str, b_sym: str) -> None:
         logger.debug(f"quote: ticker subscribe skipped for {key}: {exc}")
 
 
-class BatchQuoteRow(msgspec.Struct):
-    exchange: str
-    tradingsymbol: str
-    ltp: float = 0.0
-    bid: Optional[float] = None
-    ask: Optional[float] = None
-    open: Optional[float] = None   # Today's open (first traded price)
-    close: Optional[float] = None  # Yesterday's close (used to compute day_change)
-    change: float = 0.0
-    change_pct: float = 0.0
-    volume: int = 0
-    # Open interest — only meaningful for F&O symbols. Kite's quote()
-    # returns `oi` on futures + options responses (0 / absent on cash
-    # equities). Surfaced on /pulse so the operator can read liquidity
-    # alongside LTP without opening a separate chain view.
-    oi: int = 0
-    stale: bool = False
-
-
-class BatchQuoteRequest(msgspec.Struct):
-    """Body: {keys: ["NSE:NIFTY 50", "MCX:GOLD26JUNFUT", ...]}"""
-    keys: list[str]
-
-
-class BatchQuoteResponse(msgspec.Struct):
-    refreshed_at: str
-    items: list[BatchQuoteRow]
-    # ISO-8601 UTC timestamp of the snapshot that was returned.
-    # Non-null only when serving a persisted off-hours snapshot so the
-    # frontend can show a staleness hint instead of a live label.
-    as_of: Optional[str] = None
-
-
 # ── batch_quote helpers ───────────────────────────────────────────────────────
-
-def _normalize_batch_keys(raw_keys: list[str]) -> list[str]:
-    """Deduplicate, strip, filter to 'EXCHANGE:SYMBOL' shape, cap at 300."""
-    seen: set[str] = set()
-    out: list[str] = []
-    for k in (raw_keys or []):
-        k = k.strip()
-        if k and ":" in k and k not in seen:
-            seen.add(k)
-            out.append(k)
-    return out[:300]
-
-
-def _qt_lkg_ltp_snap(
-    sym: str, resolved_sym: str, get_last_good_ltp_ts, get_last_good_quote_ts,
-    exch: "Optional[str]" = None, resolved_exch: "Optional[str]" = None,
-) -> "tuple[float, dict, Optional[float]]":
-    """Fetch LKG ltp + snapshot dict + real capture timestamp for *sym*,
-    trying *resolved_sym* first.
-
-    *get_last_good_ltp_ts* / *get_last_good_quote_ts* are expected to be
-    the `_with_ts` cache accessors (`broker_apis.get_last_good_ltp_with_ts`
-    / `get_last_good_quote_with_ts`), returning `(value, unix_ts) | None`.
-
-    The returned `captured_at` (unix seconds, UTC) is the OLDER of the
-    ltp cache entry's and the snapshot cache entry's own capture times —
-    same "never claim fresher than the stalest contributing source" rule
-    applied at the batch level in `_serve_closed_hours_batch`, since the
-    row's close/change/volume/oi fields can have been captured at a
-    different moment than its ltp. Falls back to whichever single source
-    actually has data when only one of the two was found. It is `None`
-    only when neither `sym` nor `resolved_sym` has ever been recorded in
-    either cache (cold cache) — a timestamp is never fabricated.
-    """
-    # LKG entries are keyed "EXCH:SYM" so an NCO shadow contract can never
-    # serve (or be served as) the MCX contract of the same tradingsymbol.
-    def _scoped(s_: str, e_: "Optional[str]") -> str:
-        return f"{e_.upper()}:{s_}" if e_ else s_
-
-    candidates = (_scoped(resolved_sym, resolved_exch or exch), _scoped(sym, exch))
-    ltp = 0.0
-    ltp_ts: Optional[float] = None
-    for candidate in candidates:
-        hit = get_last_good_ltp_ts(candidate, max_age_s=86400.0)
-        if hit is not None:
-            ltp, ltp_ts = hit
-            break
-
-    snap: dict = {}
-    snap_ts: Optional[float] = None
-    for candidate in candidates:
-        hit = get_last_good_quote_ts(candidate, max_age_s=86400.0)
-        if hit is not None:
-            snap, snap_ts = hit
-            break
-
-    if ltp_ts is not None and snap_ts is not None:
-        captured_at = min(ltp_ts, snap_ts)
-    else:
-        captured_at = ltp_ts if ltp_ts is not None else snap_ts
-    return ltp, snap, captured_at
-
-
-def _qt_build_lkg_row(
-    k: str, key_map, get_last_good_ltp_ts, get_last_good_quote_ts
-) -> "tuple[BatchQuoteRow, Optional[float]] | None":
-    """Build a stale BatchQuoteRow from LKG cache for key *k*.
-
-    Returns `(row, captured_at)` — `captured_at` is the real unix
-    timestamp the row's data was captured at (`None` on a cold cache,
-    never fabricated). Returns `None` (not a tuple) when *k* cannot be
-    split into exchange:symbol.
-    """
-    try:
-        exch, sym = k.split(":", 1)
-    except ValueError:
-        return None
-    broker_key = key_map.input_to_broker.get(k, k)
-    resolved_exch, resolved_sym = broker_key.split(":", 1) if ":" in broker_key else (exch, sym)
-    ltp, snap, captured_at = _qt_lkg_ltp_snap(
-        sym, resolved_sym, get_last_good_ltp_ts, get_last_good_quote_ts,
-        exch=exch, resolved_exch=resolved_exch,
-    )
-    row = BatchQuoteRow(
-        exchange=exch, tradingsymbol=sym,
-        ltp=ltp,
-        bid=snap.get("bid"),
-        ask=snap.get("ask"),
-        open=snap.get("open"),
-        close=snap.get("close"),
-        change=float(snap.get("change") or 0.0),
-        change_pct=float(snap.get("change_pct") or 0.0),
-        volume=int(snap.get("volume") or 0),
-        oi=int(snap.get("oi") or 0),
-        stale=True,
-    )
-    return row, captured_at
 
 
 async def _serve_closed_hours_batch(
@@ -815,66 +572,6 @@ async def _serve_closed_hours_batch(
         refreshed_at=refreshed_at_str,
         items=items,
         as_of=as_of_str,
-    )
-
-
-def _extract_bid_ask(q: dict) -> tuple["Optional[float]", "Optional[float]"]:
-    """Extract best bid and ask from a broker.quote() response dict.
-
-    Returns (bid, ask) — both None when depth is absent or has zero price.
-    """
-    depth = q.get("depth") or {}
-    buys  = depth.get("buy") or []
-    sells = depth.get("sell") or []
-    bid = float(buys[0]["price"])  if buys  and (buys[0].get("price") or 0)  else None
-    ask = float(sells[0]["price"]) if sells and (sells[0].get("price") or 0) else None
-    return bid, ask
-
-
-def _qt_live_change(ltp: float, close: "float | None") -> "tuple[float, float]":
-    """Compute absolute change and change-pct from ltp and previous close."""
-    change  = (ltp - close) if (close and ltp) else 0.0
-    chg_pct = (change / close * 100.0) if close else 0.0
-    return change, chg_pct
-
-
-def _qt_is_dead_live_quote(ltp, close, vol, bid, ask) -> bool:
-    """Dead-quote rule for the LIVE batch path (only reached when at least
-    one requested segment is open; the all-closed case is served from LKG
-    before this runs, so pre-open / closed-segment rows keep today's
-    behaviour).
-
-    Dead = ltp == close AND volume == 0 AND no bid AND no ask. Deliberately
-    the full conjunction: illiquid-but-live options legitimately have volume
-    0 and one-sided (or no-trade-yet) depth, but they either show a bid/ask
-    or have an ltp that differs from close. Requiring ltp==close with empty
-    depth matches the NCO shadow-contract shape without blanking real
-    far-month options. Delegates to `broker_apis.is_dead_quote`."""
-    try:
-        from backend.brokers.broker_apis import is_dead_quote
-        return is_dead_quote(ltp, close, vol, bid, ask)
-    except Exception:
-        return False
-
-
-def _build_live_batch_row(k: str, quote_data: dict, key_map) -> "BatchQuoteRow":
-    """Build one BatchQuoteRow from the broker.quote() response dict.
-
-    Returns a stale=True row with ltp=0 when the broker had no data for the key.
-    """
-    exch, sym = k.split(":", 1)
-    broker_key = key_map.input_to_broker.get(k, k)
-    q = quote_data.get(broker_key) or {}
-    ltp, close, open_, vol, oi = _qt_parse_quote_scalars(q)
-    bid, ask = _extract_bid_ask(q)
-    change, chg_pct = _qt_live_change(ltp, close)
-    return BatchQuoteRow(
-        exchange=exch, tradingsymbol=sym,
-        ltp=ltp, bid=bid, ask=ask, open=open_, close=close,
-        change=change, change_pct=chg_pct,
-        volume=vol,
-        oi=oi,
-        stale=(not q) or _qt_is_dead_live_quote(ltp, close, vol, bid, ask),
     )
 
 
@@ -1082,32 +779,6 @@ _TOKEN_MAP_LOCK = threading.Lock()
 from backend.shared.exchanges import SPARKLINE_EXCHANGES as _SPARKLINE_EXCHANGES  # noqa: E402
 
 
-def _qt_broker_token_map(broker) -> "dict[tuple[str, str], int]":  # type: ignore[no-untyped-def]
-    """Fetch {(tradingsymbol, exchange) → token} from broker.instruments.
-
-    Walks all sparkline exchanges. Called by _get_today_token_map on cache miss.
-    Build outside any lock — broker.instruments calls are slow (~500 kB each).
-    """
-    new_map: dict[tuple[str, str], int] = {}
-    for exch in _SPARKLINE_EXCHANGES:
-        try:
-            rows = broker.instruments(exch) or []
-            if not rows:
-                logger.warning(
-                    f"_get_today_token_map: {exch} returned 0 instruments from broker "
-                    "(BSE-only symbols on this exchange will not get live LTP)"
-                )
-                continue
-            for row in rows:
-                ts  = row.get("tradingsymbol")
-                tok = row.get("instrument_token")
-                if ts and tok:
-                    new_map[(str(ts).upper(), exch)] = int(tok)
-        except Exception as _exc:
-            logger.warning(f"_get_today_token_map: {exch} instruments fetch failed: {_exc}")
-    return new_map
-
-
 def _qt_read_instr_store_tier1(today: str) -> "dict[tuple[str, str], int] | None":
     """Read the instruments_store Tier-1 memory cache.
 
@@ -1175,7 +846,6 @@ def _get_today_token_map(broker) -> dict[tuple[str, str], int]:  # type: ignore[
     return new_map
 
 
-
 def _ist_today() -> str:
     """Return today's date in IST as YYYY-MM-DD."""
     try:
@@ -1186,70 +856,7 @@ def _ist_today() -> str:
         return (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
 
 
-def _exchange_walk_order(exch: str) -> list[str]:
-    """Priority-ordered exchange walk for token resolution.
-
-    Equity (NSE/BSE): pair the companion exchange immediately so a BSE-only
-    symbol is found on the first fallback without walking derivatives exchanges.
-    All others: start with the requested exchange then walk the remaining list.
-    """
-    from backend.shared.exchanges import SPARKLINE_EXCHANGES as _SPK
-    if exch in ("NSE", "BSE"):
-        companion = "BSE" if exch == "NSE" else "NSE"
-        return [exch, companion] + [e for e in _SPK if e not in (exch, companion)]
-    # A lower-priority commodity exchange (NCO) lists the SAME tradingsymbols
-    # as MCX with dead quotes. Walk the higher-priority listing first so the
-    # token registered via subscribe_with_sym(tok, sym) for a collided symbol
-    # is always the MCX one, never the NCO shadow contract.
-    from backend.shared.exchanges import COMMODITY_EXCHANGES, exchange_priority_rank
-    ahead: list[str] = []
-    if exch in COMMODITY_EXCHANGES:
-        ahead = sorted(
-            (e for e in COMMODITY_EXCHANGES
-             if e != exch and exchange_priority_rank(e) < exchange_priority_rank(exch)),
-            key=exchange_priority_rank,
-        )
-    return ahead + [exch] + [
-        e for e in _SPK if e != exch and e not in ahead
-    ]
-
-
-def _parse_depth_levels(side: list | None) -> list["DepthLevel"]:
-    """Parse one side of a broker depth payload into a list of DepthLevel structs.
-
-    Iterates up to 5 levels, coercing price/quantity/orders to the correct types.
-    Levels with zero or missing price are excluded. Pure function — no I/O.
-    """
-    out: list[DepthLevel] = []
-    for level in (side or [])[:5]:
-        p = float(level.get("price") or 0)
-        q = int(level.get("quantity") or 0)
-        o = int(level.get("orders") or 0)
-        if p > 0:
-            out.append(DepthLevel(price=p, quantity=q, orders=o))
-    return out
-
-
 # ── Sparkline schemas ─────────────────────────────────────────────────────────
-
-class SparklineSymbol(msgspec.Struct):
-    tradingsymbol: str
-    exchange: str
-
-
-class SparklineRequest(msgspec.Struct):
-    symbols: list[SparklineSymbol]
-    days: int = 5
-
-
-class SparklineResponse(msgspec.Struct):
-    data: dict[str, list[float]]   # tradingsymbol → [close1, …, closeN] oldest first
-    refreshed_at: str
-    # ISO-8601 UTC timestamp of the snapshot that was returned.
-    # Non-null only when all requested exchanges were closed and no
-    # live LTP was appended — so the frontend can label the data
-    # "as of <time>" instead of showing a live indicator.
-    as_of: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -1257,134 +864,7 @@ class SparklineResponse(msgspec.Struct):
 # ---------------------------------------------------------------------------
 
 
-def _qt_empty_reason(
-    past: list[float],
-    today_bars: list[float],
-    market_closed: bool,
-) -> str:
-    """Return the failure reason label when no sparkline series can be built."""
-    if len(past) == 0 and len(today_bars) == 0:
-        return "warm_universe_empty" if market_closed else "historical_fetch_fail"
-    if len(past) == 0:
-        return "spark_past_cache_miss"
-    if len(today_bars) == 0:
-        return "spark_today_cache_miss"
-    return "unknown"
-
-
-def _qt_build_spark_series(
-    past: list[float],
-    today_bars: list[float],
-    ltp_val: "Optional[float]",
-    market_closed: bool,
-) -> "tuple[list[float], str] | None":
-    """Build primary sparkline series when historical data is available.
-
-    Appends the LTP tail when positive. Returns (series, reason) when at
-    least one of past/today_bars is non-empty; else None.
-    """
-    tail_ltp = ltp_val if (ltp_val and ltp_val > 0) else None
-    series: list[float] = list(past) + list(today_bars)
-    if tail_ltp is not None:
-        series = series + [tail_ltp]
-    if series and (past or today_bars):
-        reason = "snapshot" if market_closed else "live"
-        if len(series) == 1:
-            series = series + series
-            reason = "single_point_pad"
-        return series, reason
-    return None
-
-
-def compose_sparkline_series(
-    past: list[float],
-    today_bars: list[float],
-    ltp_val: Optional[float],
-    market_closed: bool,
-) -> tuple[list[float], str]:
-    """Compose the final sparkline series for a single symbol + return the
-    reason label attributing the outcome.
-
-    Pure function so unit tests can hand it fixture inputs (no I/O, no
-    logger, no cache lookups). The batch endpoint is responsible for
-    populating the three input slots via ohlcv_store / intraday_store /
-    ticker respectively; this helper owns the fallback ladder that turns
-    them into a renderable series.
-
-    Ladder (top wins):
-      past >= 1 AND (today_bars >= 1 OR ltp_val > 0):
-        → past + today_bars + [ltp_val], reason='live' (open) or 'snapshot' (closed)
-      past >= 1 AND market closed AND ltp_val is None:
-        → past + today_bars, reason='snapshot'
-      past == 0 AND ltp_val > 0:
-        → [ltp_val, ltp_val] flat baseline, reason='ltp_only_flat_pad'
-      len(series) == 1:
-        → [x, x] pad, reason='single_point_pad'
-      empty everywhere:
-        → [], reason attributes to which tier failed:
-          - warm_universe_empty (market closed, no cache, no LTP)
-          - historical_fetch_fail (market open, no cache, no LTP)
-          - spark_past_cache_miss (today ok, past empty)
-          - spark_today_cache_miss (past ok, today empty, no LTP)
-
-    Reason 'live' == "actually rendered from live-ish data (market open)".
-    Reason 'snapshot' == "rendered from frozen data (market closed)" — still
-    displayable but the frontend can label it "as of <time>".
-
-    When market_closed=True and ltp_val is provided (sourced from daily_book.ltp
-    or 24h LKG cache), it IS appended as the final data point. This is the last
-    known price from when the market closed — valid frozen data that prevents
-    the frontend from rejecting the series as "too short" and falling back to
-    yesterday's cached curve shape.
-    """
-    primary = _qt_build_spark_series(past, today_bars, ltp_val, market_closed)
-    if primary is not None:
-        return primary
-
-    tail_ltp = ltp_val if (ltp_val and ltp_val > 0) else None
-    series: list[float] = list(past) + list(today_bars)
-    if tail_ltp is not None:
-        series = series + [tail_ltp]
-
-    if not series and ltp_val and ltp_val > 0:
-        return [ltp_val, ltp_val], "ltp_only_flat_pad"
-
-    if len(series) == 1:
-        return series + series, "single_point_pad"
-
-    return [], _qt_empty_reason(past, today_bars, market_closed)
-
-
 # ── batch_sparkline helpers ───────────────────────────────────────────────────
-
-async def _qt_resolve_mcx_sym(sym: str, root: str, is_next: bool) -> str:
-    """Resolve an MCX bare root or _NEXT symbol to its front-month contract."""
-    from backend.api.routes.watchlist import _resolve_mcx_commodity
-    from backend.api.algo.symbol_resolver import resolve_symbol
-    if is_next:
-        resolved = await resolve_symbol(sym, "MCX")
-        if resolved and resolved != sym:
-            return resolved.upper().strip()
-    else:
-        resolved = await _resolve_mcx_commodity(root)
-        if resolved:
-            return resolved.upper().strip()
-    return sym
-
-
-async def _qt_resolve_cds_sym(sym: str, root: str, is_next: bool) -> str:
-    """Resolve a CDS bare root or _NEXT symbol to its front-month contract."""
-    from backend.api.routes.watchlist import _resolve_cds_currency
-    from backend.api.algo.symbol_resolver import resolve_symbol
-    if is_next:
-        resolved = await resolve_symbol(sym, "CDS")
-        if resolved and resolved != sym:
-            return resolved.upper().strip()
-    else:
-        resolved = await _resolve_cds_currency(root)
-        if resolved:
-            return resolved.upper().strip()
-    return sym
 
 
 async def _normalize_sparkline_symbols(
@@ -1477,82 +957,6 @@ async def _fetch_bars_parallel(
     return dict(daily_res), dict(intraday_res)
 
 
-async def _qt_heal_daily_one(
-    sym_obj: "SparklineSymbol",
-    ohlcv_store,
-    from_daily: "date",
-    yesterday: "date",
-    days: int,
-) -> "tuple[str, list[float]]":
-    """Fetch self-heal OHLCV daily closes for one symbol (bypass cache)."""
-    try:
-        bars = await ohlcv_store.get_or_fetch_daily(
-            sym_obj.tradingsymbol, sym_obj.exchange,
-            from_d=from_daily, to_d=yesterday,
-            bypass_cache=True,
-        )
-        closes = [b["close"] for b in bars]
-        if len(closes) > (days - 1):
-            closes = closes[-(days - 1):]
-        return sym_obj.tradingsymbol, closes
-    except Exception as exc:
-        logger.debug(f"sparkline self-heal: ohlcv miss for {sym_obj.tradingsymbol}: {exc}")
-        return sym_obj.tradingsymbol, []
-
-
-async def _qt_heal_intraday_one(
-    sym_obj: "SparklineSymbol",
-    intraday_store,
-    today_date: "date",
-) -> "tuple[str, list[float]]":
-    """Fetch self-heal intraday 30-min closes for one symbol (bypass cache)."""
-    try:
-        bars = await intraday_store.get_or_fetch_intraday(
-            sym_obj.tradingsymbol, sym_obj.exchange,
-            on_date=today_date, interval="30minute",
-            bypass_cache=True,
-        )
-        closes = [b["close"] for b in bars]
-        return sym_obj.tradingsymbol, closes
-    except Exception as exc:
-        logger.debug(f"sparkline self-heal: intraday miss for {sym_obj.tradingsymbol}: {exc}")
-        return sym_obj.tradingsymbol, []
-
-
-async def _qt_run_heal_tasks(
-    heal_syms: "list[SparklineSymbol]",
-    past_result: dict,
-    today_result: dict,
-    ohlcv_store,
-    intraday_store,
-    from_daily: "date",
-    yesterday: "date",
-    today_date: "date",
-    days: int,
-) -> None:
-    """Run throttled self-heal OHLCV + intraday fetches and apply results in-place."""
-    _heal_sem = asyncio.Semaphore(2)
-
-    async def _throttled_daily(s: "SparklineSymbol") -> "tuple[str, list[float]]":
-        async with _heal_sem:
-            return await _qt_heal_daily_one(s, ohlcv_store, from_daily, yesterday, days)
-
-    async def _throttled_intraday(s: "SparklineSymbol") -> "tuple[str, list[float]]":
-        async with _heal_sem:
-            return await _qt_heal_intraday_one(s, intraday_store, today_date)
-
-    daily_res, intraday_res = await asyncio.gather(
-        asyncio.gather(*[_throttled_daily(s) for s in heal_syms]),
-        asyncio.gather(*[_throttled_intraday(s) for s in heal_syms]),
-    )
-    for sym_str, closes in daily_res:
-        if closes:
-            past_result[sym_str] = closes
-    for sym_str, closes in intraday_res:
-        if closes:
-            today_result[sym_str] = closes
-
-
 async def _self_heal_empty_bars(
     norm_syms: list["SparklineSymbol"],
     past_result: dict[str, list[float]],
@@ -1591,123 +995,6 @@ async def _self_heal_empty_bars(
     )
     for s in heal_syms:
         _self_heal_log_once(s.tradingsymbol, s.exchange, 0, days)
-
-
-def _build_sparkline_candidate_syms(
-    miss_tradingsymbols: list[str],
-    orig_to_resolved: dict[str, str],
-) -> set[str]:
-    """Build the set of DB candidate symbols for the Tier 4 daily_book query.
-
-    Includes the normalised (resolved) tradingsymbol for each miss plus any
-    bare-root / contract-name variants so we can match when daily_book holds
-    the contract name (CRUDEOIL26JULFUT) but the request used the virtual
-    bare root (CRUDEOIL), or vice-versa.
-
-    Args:
-        miss_tradingsymbols: tradingsymbol strings for symbols missing after Tiers 1-3.
-        orig_to_resolved:    bare-root → resolved-contract mapping from Step 1.
-
-    Returns a set[str] ready for SQL ``ANY(:symbols)`` (caller wraps in list()).
-    """
-    resolved_to_bare: dict[str, str] = {v: k for k, v in orig_to_resolved.items()}
-    candidates: set[str] = set(miss_tradingsymbols)
-    for sym in miss_tradingsymbols:
-        bare = resolved_to_bare.get(sym)
-        if bare:
-            candidates.add(bare)
-        resolved = orig_to_resolved.get(sym)
-        if resolved:
-            candidates.add(resolved)
-    return candidates
-
-
-def _resolve_sparkline_db_key(
-    db_sym: str,
-    miss_syms_set: set[str],
-    orig_to_resolved: dict[str, str],
-    resolved_to_bare: dict[str, str],
-) -> str | None:
-    """Map a DB row's symbol back to the key used in ``past_result``.
-
-    Three possible directions (in priority order):
-    1. Direct hit   — ``db_sym`` is itself a requested symbol.
-    2. Bare→resolved — ``db_sym`` is a bare root; its resolved contract is requested.
-    3. Resolved→bare — ``db_sym`` is a resolved contract; its bare root is requested.
-
-    Returns the matching key (a tradingsymbol from ``miss_syms_set``), or ``None``
-    if no mapping exists.  In practice ``None`` is unreachable because the SQL
-    ``WHERE symbol = ANY(:symbols)`` constrains ``db_sym`` to be a value derived
-    from ``miss_syms_set`` via ``_build_sparkline_candidate_syms``; ``None`` is
-    returned as a safety net rather than a silent write to an unrecognised key.
-    """
-    if db_sym in miss_syms_set:
-        return db_sym
-    resolved = orig_to_resolved.get(db_sym)
-    if resolved and resolved in miss_syms_set:
-        return resolved
-    bare = resolved_to_bare.get(db_sym)
-    if bare and bare in miss_syms_set:
-        return bare
-    return None
-
-
-def _qt_parse_sparkline_payload(payload_raw) -> "list[float]":
-    """Parse a raw daily_book sparkline payload into LTP floats."""
-    try:
-        payload = json.loads(payload_raw) if isinstance(payload_raw, str) else payload_raw
-        points: list[dict] = payload.get("points") or []
-        return [float(p["ltp"]) for p in points if p.get("ltp") is not None]
-    except Exception:
-        return []
-
-
-def _qt_apply_db_sparkline_rows(
-    db_rows: list,
-    miss_syms_set: set,
-    orig_to_resolved: dict,
-    resolved_to_bare: dict,
-    past_result: dict,
-) -> None:
-    """Write daily_book sparkline rows into past_result where data is missing."""
-    for (db_sym, payload_raw) in db_rows:
-        if not payload_raw:
-            continue
-        ltp_series = _qt_parse_sparkline_payload(payload_raw)
-        if not ltp_series:
-            continue
-        target_key = _resolve_sparkline_db_key(
-            db_sym, miss_syms_set, orig_to_resolved, resolved_to_bare
-        )
-        if target_key is None:
-            continue
-        if not past_result.get(target_key):
-            past_result[target_key] = ltp_series
-            logger.debug(
-                f"sparkline tier4: daily_book fallback hit "
-                f"sym={db_sym} → key={target_key} points={len(ltp_series)}"
-            )
-
-
-async def _qt_query_daily_book_sparkline(candidate_syms: list) -> list:
-    """Run the daily_book sparkline DISTINCT-ON query and return raw rows."""
-    from backend.api.database import async_session
-    from sqlalchemy import text as sa_text
-
-    async with async_session() as sess:
-        q = sa_text("""
-            SELECT DISTINCT ON (symbol)
-                symbol, payload_json
-            FROM daily_book
-            WHERE kind    = 'sparkline'
-              AND account = '__firm__'
-              AND symbol  = ANY(:symbols)
-            ORDER BY symbol,
-                     date DESC,
-                     (CASE WHEN payload_json::jsonb->>'settled' = 'true'
-                           THEN 1 ELSE 0 END) DESC
-        """)
-        return (await sess.execute(q, {"symbols": candidate_syms})).all()
 
 
 async def _fill_from_daily_book_sparkline(
@@ -1771,45 +1058,6 @@ async def _build_spark_token_map(
             [(tok, sym) for sym, tok in token_map.items()]
         )
     return token_map
-
-
-def _qt_apply_ltp_val(key: str, val, ltp_map: dict, record_ltp) -> None:
-    """Parse one raw broker.ltp() entry and store into *ltp_map*. Swallows bad values."""
-    lp = val.get("last_price") if isinstance(val, dict) else val
-    try:
-        lp_f = float(lp) if lp is not None else 0.0
-        ltp_map[key] = lp_f
-        if lp_f > 0:
-            record_ltp(key, lp_f)  # scoped "EXCH:SYM" key
-    except (TypeError, ValueError):
-        pass
-
-
-async def _fill_ltp_from_broker(
-    miss_keys: list[str],
-    spark_market_closed: bool,
-    ltp_map: dict[str, float],
-) -> None:
-    """Step 3 Pass 2: broker.ltp() for tick-map misses.
-
-    Mutates ltp_map in-place. Skipped when market is closed.
-    """
-    from backend.brokers.broker_apis import record_good_ltp as _record_ltp
-
-    if not miss_keys or spark_market_closed:
-        if miss_keys and spark_market_closed:
-            logger.debug(
-                f"sparkline: market closed — skipping broker.ltp() for {len(miss_keys)} misses"
-            )
-        return
-    try:
-        from backend.brokers.registry import get_sparkline_broker as _get_sp_broker
-        ltp_broker = _get_sp_broker()
-        raw_ltp = await asyncio.to_thread(ltp_broker.ltp, miss_keys) or {}
-        for key, val in raw_ltp.items():
-            _qt_apply_ltp_val(key, val, ltp_map, _record_ltp)
-    except Exception as exc:
-        logger.warning(f"sparkline: ltp fallback batch failed: {exc}")
 
 
 async def _resolve_spark_ltps(
@@ -1889,16 +1137,6 @@ def _qt_log_spark_empty(
             f"past={len(past)} today={len(today_bars)} "
             f"ltp={ltp_val} market_closed={market_closed}"
         )
-
-
-def _qt_resolve_ltp_val(sym: str, ltp_key: str, ltp_map: dict, spark_market_closed: bool, get_last_ltp) -> "float | None":
-    """Return LTP for *sym*: ltp_map entry or LKG cache when closed and map is empty/zero."""
-    ltp_val = ltp_map.get(ltp_key)
-    if (ltp_val is None or ltp_val == 0) and spark_market_closed:
-        _cached_ltp = get_last_ltp(ltp_key if ":" in ltp_key else sym, max_age_s=86400.0)
-        if _cached_ltp and _cached_ltp > 0:
-            return _cached_ltp
-    return ltp_val
 
 
 def _compose_and_dual_write(
@@ -2123,60 +1361,6 @@ class SparklineController(Controller):
 # ── Background warm helper ────────────────────────────────────────────────────
 
 
-def _qt_try_start_ticker_deferred(ticker) -> None:
-    """Attempt a deferred KiteTicker start by walking the sparkline broker pool.
-
-    Called when the ticker wasn't started on initial startup (Connections may
-    not have restored the access_token yet). Silently swallows errors.
-    """
-    try:
-        from backend.brokers.registry import get_sparkline_broker
-        from backend.brokers.client import is_cutover_on
-        spark_bk = get_sparkline_broker()
-        for b in getattr(spark_bk, "_brokers", []):
-            api_key: str | None = None
-            access_token: str | None = None
-            if is_cutover_on() and b.broker_id in ("zerodha_kite", "kite"):
-                from backend.brokers.client.remote_broker import fetch_access_token
-                api_key, access_token = fetch_access_token(b.account)
-            else:
-                kc = getattr(b, "_conn", None) or getattr(b, "kite", None)
-                api_key = getattr(kc, "api_key", None)
-                access_token = (
-                    getattr(kc, "_access_token", None)
-                    or getattr(kc, "access_token", None)
-                )
-            if api_key and access_token:
-                if ticker.ensure_started(api_key, access_token):
-                    logger.info(
-                        f"sparkline warm: KiteTicker started "
-                        f"(deferred retry, account={getattr(b, 'account', '?')})"
-                    )
-                break
-    except Exception as exc:
-        logger.warning(f"sparkline warm: deferred ticker start failed: {exc}")
-
-
-async def _ticker_seed_early(token_map: dict[str, int]) -> None:
-    """Seed KiteTicker subscriptions BEFORE the historical-data warm fetches.
-
-    Errors swallowed silently — historical fetches still proceed without WS push.
-    """
-    if not token_map:
-        return
-    try:
-        from backend.brokers.kite_ticker import get_ticker
-        ticker = get_ticker()
-        if not (await asyncio.to_thread(ticker.status)).get("started"):
-            _qt_try_start_ticker_deferred(ticker)
-        await ticker.subscribe_with_sym_async(
-            [(tok, sym) for sym, tok in token_map.items()])
-        logger.info(
-            f"sparkline warm: pushed {len(token_map)} token(s) to TickerManager (pre-fetch)"
-        )
-    except Exception as exc:
-        logger.warning(f"sparkline warm: ticker subscribe failed: {exc}")
-
 async def _qt_warm_build_token_map(
     norm: list[tuple[str, str]],
 ) -> "dict[str, int]":
@@ -2197,49 +1381,6 @@ async def _qt_warm_build_token_map(
     except Exception as exc:
         logger.warning(f"sparkline warm: instrument lookup failed: {exc}")
     return token_map
-
-
-async def _qt_warm_run_stores(
-    norm: list[tuple[str, str]],
-    ohlcv_store,
-    intraday_store,
-    from_daily: "date",
-    yesterday: "date",
-    today_date: "date",
-) -> "tuple[int, int]":
-    """Run daily + intraday store fetches with a rate-limiting semaphore.
-
-    Uses concurrency=2 + 0.4s sleep to stay within the Kite 3 req/s budget.
-    Runs daily gather first, then intraday — halves peak broker load.
-    Returns (daily_count, intraday_count).
-    """
-    _warm_sem = asyncio.Semaphore(2)
-
-    async def _fetch_daily(sym: str, exch: str) -> bool:
-        async with _warm_sem:
-            try:
-                return bool(await ohlcv_store.get_or_fetch_daily(
-                    sym, exch, from_d=from_daily, to_d=yesterday,
-                ))
-            except Exception:
-                return False
-            finally:
-                await asyncio.sleep(0.4)
-
-    async def _fetch_intraday(sym: str, exch: str) -> bool:
-        async with _warm_sem:
-            try:
-                return bool(await intraday_store.get_or_fetch_intraday(
-                    sym, exch, on_date=today_date, interval="30minute",
-                ))
-            except Exception:
-                return False
-            finally:
-                await asyncio.sleep(0.4)
-
-    daily_res = await asyncio.gather(*[_fetch_daily(s, e) for s, e in norm])
-    intraday_res = await asyncio.gather(*[_fetch_intraday(s, e) for s, e in norm])
-    return sum(1 for ok in daily_res if ok), sum(1 for ok in intraday_res if ok)
 
 
 async def warm_sparkline_cache(symbols: list[tuple[str, str]], days: int = 5) -> int:

@@ -46,6 +46,8 @@ _SCH_SRC  = Path(__file__).parent.parent / "api" / "schemas.py"
 
 
 def _src(p: Path) -> str:
+    if p.name == "quote.py":  # facade + quote_* split modules (2026-12-21)
+        return "\n".join(f.read_text(encoding="utf-8") for f in [p, *sorted(p.parent.glob("quote_*.py"))])
     return p.read_text(encoding="utf-8")
 
 

@@ -111,7 +111,9 @@ test('Stale — batch_sparkline source dual-writes orig_to_resolved', async () =
   const src_path = candidates.find(p => existsSync(p));
   expect(src_path, 'quote.py must exist for the dual-write grep').toBeTruthy();
 
-  const src = readFileSync(src_path, 'utf-8');
+  // quote.py is a facade; the sparkline helpers live in quote_sparkline.py.
+  const src = readFileSync(src_path, 'utf-8')
+    + readFileSync(src_path.replace('quote.py', 'quote_sparkline.py'), 'utf-8');
 
   // The fix introduces orig_to_resolved dict.
   expect(src, 'quote.py must declare orig_to_resolved').toContain('orig_to_resolved');

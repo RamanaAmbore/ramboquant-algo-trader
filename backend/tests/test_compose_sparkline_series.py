@@ -197,9 +197,11 @@ def test_batch_endpoint_delegates_no_duplicate_ladder():
     """
     src_path = Path(__file__).resolve().parents[2] / "backend" / "api" / "routes" / "quote.py"
     src = src_path.read_text()
+    # compose_sparkline_series itself moved to quote_sparkline.py (2026-12-21 split).
+    all_src = "\n".join(f.read_text() for f in [src_path, *sorted(src_path.parent.glob("quote_*.py"))])
 
     # The helper defn must exist.
-    assert "def compose_sparkline_series(" in src, \
+    assert "def compose_sparkline_series(" in all_src, \
         "compose_sparkline_series helper missing"
 
     # The module must contain _compose_and_dual_write which calls compose_sparkline_series.
