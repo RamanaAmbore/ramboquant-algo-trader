@@ -405,6 +405,16 @@ PYEOF
           fi
       fi
 
+      # If this environment's API systemd unit changed in the push, sync the installed copy + daemon-reload
+      # BEFORE the restart (same pattern as ramboq_conn.service). 2026-12-21: the unit gained
+      # `--timeout-graceful-shutdown 15` / TimeoutStopSec; without a sync the repo copy never reached the host.
+      if echo "$CHANGED" | grep -qx "webhook/${API_SERVICE}"; then
+          echo "[$TS] ${API_SERVICE} unit changed — syncing + daemon-reload"
+          sudo cp "$APP_ROOT/webhook/${API_SERVICE}" "/etc/systemd/system/${API_SERVICE}" 2>&1 || \
+              echo "[$TS] WARN: failed to copy ${API_SERVICE} unit"
+          sudo systemctl daemon-reload
+      fi
+
       echo "[$TS] Restarting $API_SERVICE..."
       sudo systemctl restart "$API_SERVICE" || echo "[$TS] ERROR: failed to restart $API_SERVICE"
 
