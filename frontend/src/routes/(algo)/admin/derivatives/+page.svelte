@@ -6,7 +6,7 @@
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
   import { onMount, onDestroy, untrack } from 'svelte';
-  import { moneyCompact } from '$lib/data/moneyFmt';
+  import { moneyCompact } from '$lib/data/moneyFmt'; import { backoffDelayMs } from '$lib/data/requestResilience.js';
   import { MCX_UNDERLYINGS as _MCX_UNDERLYINGS, downloadBlob } from '$lib/data/derivativesPageHelpers.js';
   import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
@@ -5051,9 +5051,9 @@
     // ms early (timer jitter, event-loop backpressure) would otherwise
     // miss `_dueForRefresh` by a hair and silently push the refresh to
     // the NEXT tick, halving the effective cadence to ~10s.
-    const _dueForRefresh = (Date.now() - _stratLastFetchAt) >= (_STRAT_REFRESH_MS - 500);
+    const _dueForRefresh = (Date.now() - _stratLastFetchAt) >= Math.max(_STRAT_REFRESH_MS - 500, backoffDelayMs(_stratFails)); // exp. backoff on consecutive failures
     if (!opts?.force && strategy && legsKey === _stratLastKey && !_dueForRefresh) {
-      strategyErr = ''; _stratFails = 0;
+      // A skipped tick is NOT a success: keep _stratFails so LAST-KNOWN-GOOD persists until a live response lands.
       return;
     }
 
@@ -5868,8 +5868,8 @@
   </span>
 </div>
 
-{#if positionsLoadErr && _brokerWorstState === 'green'}
-  <div class="pos-stale-bar" title={positionsLoadErr}>
+{#if (positionsLoadErr || positionsStore.meta.fetchFailed) && _brokerWorstState === 'green'}
+  <div class="pos-stale-bar" title={positionsLoadErr || positionsStore.error || 'Showing last known positions'}>
     <span class="pos-stale-dot" aria-hidden="true"></span>
     <span class="pos-stale-text">Positions delayed</span>
   </div>
@@ -6829,8 +6829,8 @@
                   hint={instrumentsReady ? 'Pick an underlying to surface candidates.' : 'Instruments cache is warming up.'}
                   icon="search"
                 />
-              {:else if loading}
-                <EmptyState message="Loading candidates…" />
+              {:else if loading || positionsStore.meta.fetchFailed}
+                <EmptyState message={loading ? 'Loading candidates…' : 'Data delayed — retrying…'} />
               {:else}
                 <EmptyState
                   title="No candidates"
@@ -7030,7 +7030,7 @@
         {#if _byUnderlyingTotals.length === 0}
           <div class="byund-empty">
             {#if positions.length === 0 && holdings.length === 0}
-              Loading book…
+              {positionsStore.meta.fetchFailed ? 'Data delayed — retrying…' : positionsStore.lastFetch > 0 ? 'No positions or holdings in the book.' : 'Loading book…'}
             {:else if selectedAccounts.length > 0}
               No positions or holdings in the selected account(s).
             {:else}
