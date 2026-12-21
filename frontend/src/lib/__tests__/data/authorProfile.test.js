@@ -15,7 +15,7 @@ const FILES = [
   '(public)/about/+page.svelte',
   '(algo)/showcase/+page.svelte',
   '(public)/+layout.svelte',
-  '(algo)/+layout.svelte',
+  '../lib/AlgoShellFooter.svelte', // moved out of (algo)/+layout.svelte
   '(public)/+page.svelte',
 ];
 const src = (f) => readFileSync(root + f, 'utf8');

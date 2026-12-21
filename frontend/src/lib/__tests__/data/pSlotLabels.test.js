@@ -10,6 +10,10 @@ import nbSrc from '../../NavBreakdown.svelte?raw';
 // @ts-ignore
 import layoutSrc from '../../../routes/(algo)/+layout.svelte?raw';
 // @ts-ignore
+import modeChipSrc from '../../AlgoShellModeChip.svelte?raw';
+// @ts-ignore
+import currencyChipSrc from '../../AlgoShellCurrencyChip.svelte?raw';
+// @ts-ignore
 import dashSrc from '../../../routes/(algo)/dashboard/+page.svelte?raw';
 // @ts-ignore
 import derivSrc from '../../../routes/(algo)/admin/derivatives/+page.svelte?raw';
@@ -18,6 +22,8 @@ const SRC = {
   'src/lib/PositionStrip.svelte': psSrc,
   'src/lib/NavBreakdown.svelte': nbSrc,
   'src/routes/(algo)/+layout.svelte': layoutSrc,
+  'src/lib/AlgoShellModeChip.svelte': modeChipSrc,
+  'src/lib/AlgoShellCurrencyChip.svelte': currencyChipSrc,
   'src/routes/(algo)/dashboard/+page.svelte': dashSrc,
   'src/routes/(algo)/admin/derivatives/+page.svelte': derivSrc,
 };
@@ -50,9 +56,13 @@ describe('pSlotLabels SSOT', () => {
 
 describe('wave-1 UI SSOT source guards (2026-12-15)', () => {
   it('layout renders mode + currency through NavCombobox and uses the sky token', () => {
-    const l = read('src/routes/(algo)/+layout.svelte');
-    expect((l.match(/<NavCombobox prefix="mode"/g) || []).length).toBe(2);
-    expect((l.match(/<NavCombobox prefix="currency"/g) || []).length).toBe(2);
+    // mode + currency chips moved out of the layout into AlgoShellModeChip / AlgoShellCurrencyChip (instantiated twice each)
+    const l = read('src/routes/(algo)/+layout.svelte') + read('src/lib/AlgoShellModeChip.svelte') + read('src/lib/AlgoShellCurrencyChip.svelte');
+    // one NavCombobox per chip component, each chip rendered twice (desktop + mobile) by the layout
+    expect((l.match(/<NavCombobox prefix="mode"/g) || []).length).toBe(1);
+    expect((l.match(/<NavCombobox prefix="currency"/g) || []).length).toBe(1);
+    expect((l.match(/<AlgoShellModeChip mode=/g) || []).length).toBe(2);
+    expect((l.match(/<AlgoShellCurrencyChip /g) || []).length).toBe(2);
     expect(l).not.toMatch(/modeDropdownPos|currencyDropdownPos/);
     expect(l).toMatch(/background: var\(--btn-sky-bg\)/);
     expect(l).not.toMatch(/rgba\(125, 211, 252, 0\.10\)/);

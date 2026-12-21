@@ -332,6 +332,8 @@ test.describe('algo consistency — SSOT stale-code guard', () => {
     'src/lib/MultiSelect.svelte',
     'src/lib/execution/RecordingsPanel.svelte',
     'src/routes/(algo)/+layout.svelte',
+    // footer near-miss rgba moved out of (algo)/+layout.svelte (the layout keeps its own near-miss literals)
+    'src/lib/AlgoShellFooter.svelte',
     'src/routes/(algo)/automation/+page.svelte',
   ]);
 
@@ -567,6 +569,16 @@ const PHASE2_FILES = [
   path.join('src/lib/order', 'OptionChainTab.svelte'),
   path.join('src/lib', 'OptionsPayoff.svelte'),
   path.join('src/routes/(algo)', '+layout.svelte'),
+  // modules moved out of (algo)/+layout.svelte keep the same banned-hex guard
+  path.join('src/lib', 'algoShell.css'),
+  path.join('src/lib', 'AlgoShellFooter.svelte'),
+  path.join('src/lib', 'AlgoShellStatusDrawer.svelte'),
+  path.join('src/lib', 'AlgoShellDemoBanner.svelte'),
+  path.join('src/lib', 'AlgoShellUserPill.svelte'),
+  path.join('src/lib', 'AlgoShellBrokerChip.svelte'),
+  path.join('src/lib', 'AlgoShellPersistChip.svelte'),
+  path.join('src/lib', 'AlgoShellCurrencyChip.svelte'),
+  path.join('src/lib', 'AlgoShellModeChip.svelte'),
   path.join('src/lib', 'LogPanel.svelte'),
   path.join('src/lib', 'BrokerHealthBadge.svelte'),
   path.join('src/lib', 'Select.svelte'),
@@ -673,6 +685,14 @@ test.describe('algo consistency — Phase 2 palette migration guard', () => {
       const name = path.basename(rel);
       const floor = TOKEN_FLOOR_P2[name];
       if (!floor) continue;  // No floor defined for low-count files
+      // The layout's --c-* usages are now spread over the modules extracted from it.
+      if (name === '+layout.svelte') {
+        for (const m of ['algoShell.css', 'AlgoShellFooter.svelte', 'AlgoShellStatusDrawer.svelte', 'AlgoShellDemoBanner.svelte',
+          'AlgoShellUserPill.svelte', 'AlgoShellBrokerChip.svelte', 'AlgoShellPersistChip.svelte',
+          'AlgoShellCurrencyChip.svelte', 'AlgoShellModeChip.svelte']) {
+          src += fs.readFileSync(path.join(process.cwd(), 'src/lib', m), 'utf-8');
+        }
+      }
       let matches = (src.match(/var\(--c-/g) || []).length;
       // SymbolPanel's basket bar markup/CSS moved to SymbolPanelBasketBar.svelte — count it too.
       if (name === 'SymbolPanel.svelte') {

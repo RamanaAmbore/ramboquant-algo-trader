@@ -1,0 +1,549 @@
+/* algoShell.css — plain-CSS home of the (algo) layout's pure `:global()` rules,
+   moved verbatim (`:global(...)` unwrapped) from +layout.svelte's <style>.
+   Specificity is unchanged; the remaining scoped rules still carry the extra
+   svelte-hash class so they win ties exactly as before. */
+
+/* Force the html + body background to the algo dark navy on every
+     page that mounts this layout. Without this, the public-site
+     cream (`body { background-color: #f0ece3 }` in app.css) shows
+     through whenever the .algo-viewport doesn't fully cover the
+     paint area — iOS Safari rubber-band overscroll at the top or
+     bottom of the page, browser bottom-nav reveal during scroll,
+     wide-margin desktop layouts. Mobile reliably hit the "white
+     background under the card" symptom because scroll-bounce
+     exposes the body underneath the dark .algo-viewport. */
+  html, body {
+    background-color: #080f1c;
+  }
+
+/* `overscroll-behavior: contain` still stops the iOS Safari bounce
+     from exposing the body background on edge pulls AND prevents inner
+     scroll containers from chaining their scroll up to the document —
+     but DOES NOT disable Chrome's mobile pull-to-refresh gesture (which
+     the previous `none` value also killed). Operator reported losing
+     pull-to-refresh on mobile; `contain` keeps the original bounce
+     suppression without taking the gesture with it. */
+  html {
+    overscroll-behavior: contain;
+  }
+
+/* Nav buttons */
+  .algo-nav-btn {
+    padding: 0.22rem 0.6rem 0.22rem calc(0.6rem - 2px);
+    font-size: var(--fs-md);
+    font-weight: 500;
+    border-radius: 0.2rem;
+    background: transparent;
+    color: rgba(180, 200, 230, 0.75);
+    border: none;
+    border-left: 2px solid transparent;
+    cursor: pointer;
+    letter-spacing: 0.03em;
+    font-family: var(--font-numeric);
+    transition: background-color 0.06s, color 0.06s, border-left-color 0.06s;
+    white-space: nowrap;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+.algo-nav-btn:hover {
+    background: var(--algo-amber-10);
+    color: var(--c-action);
+    border-left-color: var(--c-action);
+  }
+
+/* Ghost variant — demo Sign In button. De-emphasised so Sign In
+     recedes as a secondary affordance. */
+  .algo-nav-btn.algo-nav-btn-ghost {
+    color: rgba(180, 200, 230, 0.40);
+    font-weight: 400;
+  }
+
+.algo-nav-btn.algo-nav-btn-ghost:hover {
+    background: rgba(180, 200, 230, 0.06);
+    color: rgba(180, 200, 230, 0.75);
+    border-left-color: transparent;
+  }
+
+.algo-nav-btn-active {
+    background: var(--algo-amber-15);
+    color: var(--c-action);
+    font-weight: 700;
+    border-left-color: var(--c-action);
+  }
+
+@media (min-width: 768px) {
+    .algo-nav-btn {
+      color: rgba(200, 218, 242, 0.92);
+    }
+  }
+
+.algo-viewport ::-webkit-scrollbar,
+  .algo-content ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+.algo-viewport ::-webkit-scrollbar-track,
+  .algo-content ::-webkit-scrollbar-track {
+    background: rgba(15, 25, 45, 0.6);
+    border-radius: 4px;
+  }
+
+.algo-viewport ::-webkit-scrollbar-thumb,
+  .algo-content ::-webkit-scrollbar-thumb {
+    background: var(--algo-amber-border);
+    border-radius: 4px;
+  }
+
+.algo-viewport ::-webkit-scrollbar-thumb:hover,
+  .algo-content ::-webkit-scrollbar-thumb:hover {
+    background: var(--algo-amber-85);
+  }
+
+/* Operator (2026-12-02): "the horizontal scroll bar width can be lower
+     on mobile consistently" — `height` is the thickness of a horizontal
+     `::-webkit-scrollbar`. Same 4px value as `.ag-theme-ramboq`'s
+     horizontal spacers (app.css) and derivatives' `.byund-scroll`/
+     `.cand-scroll` at this same breakpoint, so every horizontal
+     scrollbar app-wide reads at one consistent mobile thickness.
+     Follow-up (2026-12-02, same day): "the vertical scrollbar width
+     should be in sync with horizontal scroll bar" — `width` (the
+     vertical scrollbar's thickness) now matches at the same 4px,
+     same breakpoint, instead of staying at the desktop 10px. */
+  @media (max-width: 640px) {
+    .algo-viewport ::-webkit-scrollbar,
+    .algo-content ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+  }
+
+/* Page-top header row — H1 on the left, timestamp right-aligned on
+     the same line to conserve vertical space. Used by every admin page
+     via `.page-header`. Fixed-position (see below) — if this ever wraps
+     to a second row, that second row visually covers the first card
+     underneath it (.algo-content's padding-top only reserves ONE row's
+     height), so overflow here must be absorbed by a shrinking child
+     (.ats-root, via AlgoTimestamp.svelte's own `.ats-scroll` horizontal
+     scroll — see AlgoTimestamp.svelte), never by wrapping the row itself.
+     2026-10-23 fix: was `flex-wrap: wrap` — confirmed live to wrap the
+     row on narrow viewports, with the wrapped second line covering the
+     page's first card/content row. */
+  .page-header {
+    display: flex;
+    /* align-items: baseline pushed tall buttons (1.4-1.6rem) above
+       the visible strip on some viewports because the buttons'
+       baseline = their bottom edge, so they extended UP from the
+       text baseline. center-aligned keeps every child inside the
+       strip box reliably. */
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.15rem;
+    /* Never wrap — see the rule's own doc comment above. The title
+       chip (.algo-title-group) and action cluster (.page-header-actions)
+       are both pinned (flex-shrink: 0); only AlgoTimestamp's `.ats-root`
+       shrinks + internally scrolls when the row is tight. */
+    flex-wrap: nowrap;
+    margin-bottom: 0;
+    /* Operator: "i don't want header row to scroll in all the
+       pages". Fixed at top:3rem, full viewport width, so the
+       title chip + timestamp + Refresh/Order/Chart/Log icons
+       never scroll regardless of how the page wraps its content
+       (sticky was breaking inside pages that used
+       overflow:hidden / transform containers). z-index 45 sits
+       below the navbar (50) and below the sim/paper banner
+       stickies (49) — the :has() rules below shift the header
+       DOWN to accommodate visible banners so there's no overlap. */
+    position: fixed;
+    top: 3rem;
+    left: 0;
+    right: 0;
+    z-index: var(--z-page-header);
+    background: var(--algo-bg-elev1);
+    /* Symmetric tight padding — operator: "header row is getting
+       more space at the bottom of the row within the row".
+       Breathing room between strip and content lives OUTSIDE the
+       strip (in .algo-content's padding-top below), not inside. */
+    padding: 0.1rem 0.65rem;
+    min-height: 1.8rem;
+    box-sizing: border-box;
+    overflow: visible;
+    border-bottom: 1px solid var(--algo-amber-border-soft);
+  }
+
+/* Strip-aware vertical offset — only the ps-strip
+     (PositionStrip, 1.5rem) can sit between the navbar and
+     .algo-content now that the mode banners are gone. */
+  .algo-viewport:has(.ps-strip) .page-header {
+    top: calc(3rem + 1.5rem);  /* 72px — flush with ps-strip's sticky bottom */
+  }
+
+/* Title chip cluster on the LEFT of every algo page header. Pinned
+     (flex-shrink: 0 + white-space: nowrap) so it keeps its natural
+     content width under `.page-header`'s `nowrap` — without this, the
+     h1 text itself could wrap inside the chip once AlgoTimestamp's
+     `.ats-root` (the one child designed to shrink) has nothing left to
+     give. Shared so per-page declarations like .pulse-title-group /
+     .opt-title-group can be retired. */
+  .page-header .algo-title-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    align-self: stretch;
+    flex-shrink: 0;
+    white-space: nowrap;
+    border-right: 1px solid var(--white-10);
+    padding-right: 0.35rem;
+    margin-right: 0.1rem;
+  }
+
+/* Action icon cluster on the RIGHT — RefreshButton + PageHeaderActions
+     (+ any page-specific buttons). Pinned (flex-shrink: 0 + white-space:
+     nowrap) on EVERY viewport width, including mobile — the invariant is
+     that the button group must always stay visible, never wrap/shrink
+     away. (2026-10-23: a mobile-only override that relaxed this pin used
+     to live in the ≤640px block below; removed — see that block's own
+     comment for why.) */
+  .page-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+/* A handful of pages (/admin "+ Create User", /admin/tokens "+ New
+     token") render a page-specific content-action button as a DIRECT
+     child of `.page-header`, between AlgoTimestamp and the `ml-auto`
+     spacer — those pages' own comments call it "LEFT-aligned per
+     canonical header rule". It has no pin of its own, so under
+     `nowrap` its button text could wrap onto two lines instead of the
+     outer row wrapping — a smaller version of the same invariant
+     violation this fix targets (confirmed live: ~45px single-row
+     height on /admin at 360px vs. the ~26-30px baseline on every other
+     page, tall enough to intrude into the fixed-position header's
+     reserved clearance below it). Pinned here (direct-child selector
+     only — never reaches a button nested inside `.algo-title-group` or
+     `.page-header-actions`) so it stays single-line like every other
+     header element; `.ats-root` remains the sole shrink/scroll target. */
+  .page-header > button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+.page-header .onb-wrap + .anb-wrap {
+    margin-left: -0.2rem;
+  }
+
+/* When the row genuinely can't fit (mobile-portrait at narrowest)
+     keep the bells as a paired unit at the END of whatever line they
+     land on, instead of wrapping the agent bell alone. */
+  .page-header .onb-wrap,
+  .page-header .anb-wrap {
+    flex-shrink: 0;
+  }
+
+/* Every algo page gets the full-width amber underline that dashboard
+     already had — keeps the headline visually separated from the
+     content cards below without crowding the title chip itself.
+     Tighter spacing below the underline so the page content sits
+     close to the title (was 0.35rem padding + 1rem margin = ~22px
+     of empty zone). */
+  /* Fixed-strip style on .page-header above already handles
+     border-bottom + margins for every algo page. Override block
+     retired with the sticky→fixed switch — the strip looks the
+     same on every page without per-page-scoped overrides. */
+
+  /* Page-level timestamp — sky-300 so it sits cleanly next to the
+     amber page-title-chip without colour-blending. Matches the algo
+     palette's "info" tone (PAPER nav badge, INFO chips). Works inline
+     inside .page-header OR stand-alone when a page renders it on its
+     own row. */
+  .algo-ts {
+    font-size: var(--fs-sm);
+    color: var(--c-sky);
+    font-family: var(--font-numeric);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+/* ≤480px `.algo-ts` ellipsis rule REMOVED (2026-10-23) — `.algo-ts` is
+     a bare (unscoped-to-`.page-header`) global class. AlgoTimestamp.svelte
+     no longer renders it at all (it renders `.ats-*` classes — see that
+     component); the sole remaining consumer is PnlPanel.svelte's own
+     `.algo-ts` timestamp span, whose parent `.pnl-header` is
+     `flex-wrap: wrap`, so an overflowing `.algo-ts` simply wraps to a
+     new line rather than overflowing its box — the ellipsis rule was
+     already dead there too (text-overflow:ellipsis has no effect inside
+     a wrapping flex container with no fixed width). PnlPanel.svelte's
+     own rendering is unaffected by this removal. */
+
+  /* Algo dark-theme overrides for classes shared with public pages */
+  .algo-content .text-muted { color: var(--algo-muted); }
+
+.algo-content .field-label { color: var(--algo-muted); }
+
+.algo-content .field-input {
+    background: var(--card-stop-base);
+    border-color: var(--white-12);
+    color: var(--algo-slate);
+    color-scheme: dark;
+    accent-color: var(--algo-amber);
+  }
+
+.algo-content .field-input:focus { border-color: var(--c-action) !important; }
+
+/* .field-input sets border-color shorthand which overwrites the amber
+     left rule shipped with .cmd-input — restore it inside algo pages so
+     the Terminal textarea and any other cmd-input surface keep the
+     Bloomberg-style amber accent that the Orders command bar uses. */
+  .algo-content .cmd-input {
+    border-left: 3px solid var(--c-action) !important;
+  }
+
+.algo-content .cmd-input:focus {
+    border-left-color: var(--c-action) !important;
+  }
+
+/* .cmd-surface left-accent rule retired — operator reverted the
+     universal amber left rule on cards. Class name preserved in
+     markup as a no-op layout hook for any local CSS that still
+     targets it. */
+
+  /* .sim-btn-order: compact modifier for places where the sim-btn
+     palette is reused outside the Simulator's grow-to-fill row. Drops
+     the flex grow/basis so the button sizes to its content (e.g. the
+     Submit/BUY/SELL/Clear cluster on the Orders page). */
+  .sim-btn.sim-btn-order {
+    flex: 0 0 auto;
+    max-width: none;
+    padding: 0.3rem 0.9rem;
+  }
+
+/* <select> element + dropdown popup — matches the OrderPopup modal's
+     palette (linear-gradient(#273552 → #1d2a44) + amber accent border).
+     Native browsers render the option list as OS chrome, but setting
+     background-color + color on <option> is honoured by Chromium + FF,
+     so the dropdown reads as a continuation of the OrderPopup instead
+     of a foreign OS widget. */
+  .algo-content select.field-input {
+    background-image: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    background-color: var(--card-stop-mid);
+    border-color: rgba(251,191,36,0.25);
+  }
+
+.algo-content select.field-input:hover {
+    border-color: var(--algo-amber-50);
+  }
+
+.algo-content select.field-input option,
+  .algo-content select option {
+    background-color: var(--card-stop-mid);
+    color: var(--algo-slate);
+    padding: 0.35rem 0.5rem;
+  }
+
+.algo-content select.field-input option:checked,
+  .algo-content select option:checked {
+    background-color: var(--card-stop-hi);
+    color: var(--c-action);
+    font-weight: 700;
+  }
+
+.algo-content select.field-input option:hover,
+  .algo-content select option:hover {
+    background-color: var(--algo-amber-15);
+    color: var(--c-action);
+  }
+
+/* section-heading in algo context: align to canonical .algo-card-title
+     typography so every card / section header reads with the same amber
+     intensity + monospace stack. Operator (2026-07-01): "header text
+     color is not consistent. GREEKS is good — make them uniform." */
+  .algo-content .section-heading {
+    color: var(--c-action);
+    font-family: var(--font-numeric);
+    letter-spacing: 0.04em;
+  }
+
+.algo-content .page-title-chip {
+    color: var(--c-action);
+    border-bottom: none;
+    padding-bottom: 0;
+    /* h1 default browser margin (~0.67em top/bottom) inflated the
+       page-header flex container above its 1.8rem min-height,
+       pushing the strip taller and breaking the matched
+       padding-top reservation. Reset to 0 + tight line-height
+       so the strip stays exactly 1.8rem. */
+    margin: 0;
+    line-height: 1.1;
+  }
+
+.algo-content .btn-secondary {
+    color: var(--algo-slate);
+    border-color: rgba(255,255,255,0.2);
+    background: transparent;
+  }
+
+.algo-content .btn-secondary:hover:not(:disabled) {
+    background: var(--algo-amber-10);
+    border-color: var(--algo-amber-50);
+    color: var(--c-action);
+  }
+
+.algo-content .btn-tertiary { color: var(--algo-slate); }
+
+.algo-content .btn-tertiary:hover { background: var(--algo-amber-10); color: var(--c-action); }
+
+.algo-content .btn-tertiary.active { color: var(--c-action); background: var(--algo-amber-15); }
+
+/* ── Status-driven surface card — used across algo pages ───────────────────
+     Operator: "make accent consistent with colors for cards in all
+     pages". Every card now carries the same 3px amber left-border
+     accent by default. Status variants override `border-left-color`
+     (NOT `border-left` shorthand) so the left rule keeps its 3px
+     width but recolours to match the status tint — active green,
+     triggered red, etc. Non-status cards keep the canonical amber
+     ascent. Pages that previously added `.cmd-surface` for an amber
+     left rule now get it for free; the per-page custom accents
+     (`.opt-trade-surface`, `.brokers-h`, …) inherit a single
+     visual rhythm. */
+  .algo-status-card {
+    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
+    border: 1.5px solid var(--white-10);
+    border-radius: 6px;
+    padding: 0.75rem;
+    box-shadow: 0 2px 8px var(--black-45), inset 0 1px 0 var(--white-08);
+    color: var(--algo-slate);
+    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+  }
+
+/* Status-coded card chrome retired. Agent cards already carry a
+     colored status dot in their title row (line 696 of /automation
+     +page.svelte: <span class="w-2 h-2 rounded-full {statusDot}">),
+     plus an ON/OFF pill on the right and an animate-pulse class on
+     triggered rows. The frame ring + colored left rule duplicated
+     the same info on a more cluttered surface. Inactive gets opacity
+     dim only — keeps the row scannable as "this one's idle" without
+     repainting the chrome. */
+  .algo-status-card[data-status="inactive"] {
+    opacity: 0.82;
+  }
+
+.algo-status-card[data-status="running"] {
+    border-color: var(--algo-amber-65);
+    border-left-color: var(--c-action);
+    box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px var(--algo-amber-18);
+  }
+
+.algo-status-card[data-status="cooldown"] {
+    border-color: var(--algo-amber-40);
+    border-left-color: rgba(251,191,36,0.75);
+  }
+
+.algo-status-card[data-status="error"] {
+    border-color: rgba(248,113,113,0.85);
+    border-left-color: var(--c-short);
+    box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px rgba(248,113,113,0.28);
+  }
+
+/* ── View-transition cross-fade (slice AY, item 23) ─────────────────
+     Fires when document.startViewTransition() is available. 120ms
+     opacity sweep replaces the hard content swap; invisible under
+     prefers-reduced-motion because the animation-duration is zeroed.
+     Duration is intentionally short — this is page navigation, not
+     a cinematic entrance. The :global selector is required because
+     these pseudo-elements live outside any Svelte component scope. */
+  @media (prefers-reduced-motion: no-preference) {
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation-duration: 120ms;
+      animation-timing-function: ease-out;
+    }
+  }
+
+/* ── CardHeader theming — algo dark scheme ───────────────────────────
+     Matches the canonical .card-header-row / .mp-bucket-head idiom:
+     bare flex row, no padding — only a gap between items. Title
+     typography follows .algo-card-title exactly (amber #fbbf24,
+     monospace, uppercase, 0.04em tracking, 700 weight, 0.6rem).
+     Timestamp uses the canonical muted secondary color.
+
+     --ch-bg/--ch-border-bottom (2026-10-12, operator: "apply the header
+     color scheme for other panels in other pages and modals. this
+     should use a common code for headers") — generalizes what was
+     first built Pulse-only (MarketPulse.svelte's own .mp-bucket-wrap
+     override, now removed as redundant) into the ONE shared default
+     every CardHeader in the algo app inherits, so every card header
+     everywhere gets a subtly different shade than its own panel body
+     for emphasis, with zero per-page override needed. Deliberately a
+     semi-transparent highlight-only gradient (fading to fully
+     transparent), NOT a hardcoded base color — it sits on top of
+     whatever background the enclosing card already painted, so this
+     works identically regardless of which --card-bg-* token a given
+     card happens to use. Any page/modal that needs a DIFFERENT header
+     treatment can still override --ch-bg/--ch-border-bottom locally
+     (CSS custom properties resolve nearest-ancestor-wins) — see
+     `(public)/+layout.svelte`'s own distinct light-theme override,
+     intentionally left alone. */
+  body {
+    /* 2026-10-13 (CardHeader sweep round 2, item 1 follow-up) —
+       `--card-divider` is declared ONLY inside `.card-theme-dark`/
+       `.card-theme-cream` (app.css), a class applied to a DIV that is a
+       CHILD of body, never body itself. CSS custom properties fully
+       substitute their own var() references at the element where
+       they're declared, using THAT element's inheritance chain — body
+       has no ancestor-or-self access to a child's custom property, so
+       `--ch-border-bottom: 1px solid var(--card-divider)` below was
+       silently invalid-at-computed-value-time for EVERY CardHeader in
+       the algo app since it was introduced (2026-10-12) — confirmed via
+       direct measurement (`borderBottomWidth: 0px`) on a plain,
+       non-grid panel. Declaring the SAME literal here too (not just in
+       app.css) gives body — and everything under it, including
+       ActivityLogModal's `use:portal`-relocated DOM, which sits outside
+       `.algo-viewport.card-theme-dark` entirely — a valid value to
+       substitute. Keep in sync with app.css's `.card-theme-dark
+       { --card-divider }` value; this file is (algo)-only (always
+       dark theme), so there is no light-theme variant to keep in sync
+       here. */
+    --card-divider: rgba(126, 151, 184, 0.40);
+    --ch-bg: linear-gradient(180deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0) 100%);
+    --ch-border-bottom: 1px solid var(--card-divider);
+    --ch-padding: 0;
+    --ch-gap: 0.4rem;
+    --ch-title-font-family: var(--font-numeric);
+    --ch-title-size: 0.6rem;
+    --ch-title-weight: 700;
+    /* 2026-10-13 (CardHeader sweep round 3, Part A) — was var(--c-action)
+       (amber), which collided with AlgoTabs' own default untagged-tab
+       color (`tab.color ?? 'amber'` in AlgoTabs.svelte), making a plain
+       CardHeader title read as "just another tab." Switched to
+       --algo-slate (white), matching MarketPulse's own .mp-bucket-label
+       neutral default. This body-level declaration is what every
+       CardHeader in the algo app actually resolves against — a custom
+       property declared here always wins over CardHeader.svelte's own
+       internal var() fallback (same ancestor-wins rule as the
+       --card-divider note just above), so CardHeader.svelte's fallback
+       was changed to the same value in the same commit for consistency,
+       but updating ONLY that file would have been dead code here. */
+    --ch-title-color: var(--algo-slate);
+    --ch-title-letter-spacing: 0.04em;
+    --ch-title-transform: uppercase;
+    --ch-ts-size: 0.65rem;
+    --ch-ts-color: var(--c-muted);
+  }
+
+/* Push page-header below demo banner when visible */
+  .algo-card:has(.demo-banner) .page-header {
+    top: calc(3rem + 2rem);
+  }
+
+.algo-viewport:has(.ps-strip):has(.demo-banner) .page-header {
+    top: calc(3rem + 1.5rem + 2rem);
+  }
+
+  @keyframes algo-mode-dot {
+    0%, 100% { opacity: 1;   transform: scale(1); }
+    50%      { opacity: 0.4; transform: scale(0.8); }
+  }

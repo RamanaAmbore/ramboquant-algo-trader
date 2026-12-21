@@ -45,14 +45,15 @@ import { dirname, join } from 'path';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const APP_CSS_PATH = join(__dirname, '..', 'src', 'app.css');
-const ALGO_LAYOUT_PATH = join(__dirname, '..', 'src', 'routes', '(algo)', '+layout.svelte');
+// The ambient scrollbar rules moved verbatim (`:global()` wrappers dropped) from (algo)/+layout.svelte into algoShell.css.
+const ALGO_LAYOUT_PATH = join(__dirname, '..', 'src', 'lib', 'algoShell.css');
 const DERIVATIVES_PAGE_PATH = join(__dirname, '..', 'src', 'routes', '(algo)', 'admin', 'derivatives', '+page.svelte');
 
 test.describe('Horizontal scrollbar — consistent thinner mobile thickness', () => {
   test('admin-shell ambient rule: width+height 4px under @media (max-width: 640px)', () => {
     const src = readFileSync(ALGO_LAYOUT_PATH, 'utf-8');
     const mobileBlock = src.match(
-      /@media \(max-width:\s*640px\)\s*\{\s*:global\(\.algo-viewport ::-webkit-scrollbar\),\s*\n\s*:global\(\.algo-content ::-webkit-scrollbar\)\s*\{([^}]*)\}\s*\}/
+      /@media \(max-width:\s*640px\)\s*\{\s*\.algo-viewport ::-webkit-scrollbar,\s*\n\s*\.algo-content ::-webkit-scrollbar\s*\{([^}]*)\}\s*\}/
     );
     expect(mobileBlock, 'mobile override not found for the ambient .algo-viewport/.algo-content rule').toBeTruthy();
     expect(mobileBlock[1], 'mobile vertical (width) thickness not synced to 4px').toMatch(/width:\s*4px/);
@@ -62,7 +63,7 @@ test.describe('Horizontal scrollbar — consistent thinner mobile thickness', ()
     // unchanged at 10px — only the horizontal (`height`) dimension is
     // touched by this fix.
     const desktopBlock = src.match(
-      /:global\(\.algo-viewport ::-webkit-scrollbar\),\s*\n\s*:global\(\.algo-content ::-webkit-scrollbar\)\s*\{([^}]*)\}/
+      /\.algo-viewport ::-webkit-scrollbar,\s*\n\s*\.algo-content ::-webkit-scrollbar\s*\{([^}]*)\}/
     );
     expect(desktopBlock, 'desktop ::-webkit-scrollbar size rule not found').toBeTruthy();
     expect(desktopBlock[1]).toMatch(/width:\s*10px/);

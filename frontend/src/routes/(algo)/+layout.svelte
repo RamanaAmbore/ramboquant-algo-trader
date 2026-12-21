@@ -1,4 +1,5 @@
 <script>
+  import '$lib/algoShell.css';
   import { goto, onNavigate, afterNavigate, preloadCode } from '$app/navigation';
   import CloseIcon from '$lib/icons/CloseIcon.svelte';
   import { page } from '$app/state';
@@ -17,9 +18,15 @@
   } from '$lib/api';
   import { userRole, hasCap, userCaps } from '$lib/rbac';
   import { toast } from '$lib/data/toastStore.svelte.js';
-  import ChaseCard from '$lib/order/ChaseCard.svelte';
+  import AlgoShellFooter from '$lib/AlgoShellFooter.svelte';
+  import AlgoShellStatusDrawer from '$lib/AlgoShellStatusDrawer.svelte';
+  import AlgoShellDemoBanner from '$lib/AlgoShellDemoBanner.svelte';
+  import AlgoShellUserPill from '$lib/AlgoShellUserPill.svelte';
+  import AlgoShellBrokerChip from '$lib/AlgoShellBrokerChip.svelte';
+  import AlgoShellPersistChip from '$lib/AlgoShellPersistChip.svelte';
+  import AlgoShellCurrencyChip from '$lib/AlgoShellCurrencyChip.svelte';
+  import AlgoShellModeChip from '$lib/AlgoShellModeChip.svelte';
   import { portal } from '$lib/portal';
-  import NavCombobox from '$lib/NavCombobox.svelte';
   import PositionStrip from '$lib/PositionStrip.svelte';
   import ImpersonationBanner from '$lib/ImpersonationBanner.svelte';
   import AgentToast from '$lib/AgentToast.svelte';
@@ -39,7 +46,6 @@
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
   import { brokerChipState } from '$lib/data/brokerHealthState.js';
   import { currencyStore, CURRENCY_REGIONS } from '$lib/data/currencyStore.svelte.js';
-  import { AUTHOR_NAME } from '$lib/data/authorProfile.js';
 
   const { children } = $props();
 
@@ -1432,38 +1438,12 @@
           {@const _modeBadgeDegraded = _mbChipState === 'down' || _mbChipState === 'partial'}
           {@const _selectable = _selectableDropdownModes()}
           {@const _directToggle = _isDirectLockToggle($executionMode)}
-          <div class="mode-combo-wrap">
-            <NavCombobox prefix="mode" minWidth="7rem"
-                         items={_selectable.map(m => ({ value: m, label: m.toUpperCase(), color: MODE_COLOR[m] ?? '#94a3b8', active: $executionMode === m }))}
-                         onopen={() => { modeError = ''; }}
-                         onpick={pickMode}>
-              {#snippet trigger({ toggle, open })}
-                <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
-                        data-mode={$executionMode ?? 'live'}
-                        data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
-                        onclick={() => _onModeTriggerClick(toggle)}
-                        aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
-                        aria-expanded={!_directToggle && _selectable.length > 0 ? open : undefined}
-                        title={_directToggle
-                          ? ($executionMode === 'halt'
-                              ? 'Live trading is locked — click to switch to LIVE.'
-                              : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
-                          : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
-                  {displayModeLabel($executionMode ?? 'live')}
-                  {#if !_directToggle && _selectable.length > 0}
-                    <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                      <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                            stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                  {/if}
-                </button>
-              {/snippet}
-            </NavCombobox>
-            <!-- Dropdown itself renders ONCE, consolidated below (outside
-                 the responsive lg:/mobile split) — see the comment at its
-                 render site for why there used to be two copies. -->
-            {#if modeError}<span class="mode-combo-error">{modeError}</span>{/if}
-          </div>
+          <AlgoShellModeChip mode={$executionMode} selectable={_selectable} directToggle={_directToggle}
+                           degraded={_modeBadgeDegraded} {modeError} modeColor={MODE_COLOR}
+                           displayLabel={displayModeLabel}
+                           onopen={() => { modeError = ''; }}
+                           onpick={pickMode}
+                           onTriggerClick={_onModeTriggerClick} />
         {/if}
 
         <!-- ── Currency selector chip + dropdown ─────────────────────
@@ -1476,27 +1456,8 @@
              moneyFmt.js / the aggFmtGrid-aliasing swap in those files).
              No cap gate — available to every session, including
              anonymous/demo. -->
-        <div class="currency-combo-wrap">
-          <NavCombobox prefix="currency" minWidth="6rem"
-                       items={_selectableCurrencyRegions().map(c => ({ value: c, label: `${CURRENCY_REGIONS[c].symbol}${CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}`, active: currencyStore.region === c }))}
-                       onpick={pickCurrencyRegion}>
-            {#snippet trigger({ toggle, open })}
-              <button class="currency-trigger"
-                      onclick={toggle}
-                      aria-haspopup="listbox"
-                      aria-expanded={open}
-                      title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
-                {_currencyTriggerTextDesktop}
-                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                        stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-            {/snippet}
-          </NavCombobox>
-          <!-- Dropdown itself renders ONCE, consolidated below — same
-               rationale as the mode dropdown's own comment. -->
-        </div>
+        <AlgoShellCurrencyChip items={_selectableCurrencyRegions().map(c => ({ value: c, label: `${CURRENCY_REGIONS[c].symbol}${CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}`, active: currencyStore.region === c }))}
+                           triggerText={_currencyTriggerTextDesktop} onpick={pickCurrencyRegion} />
 
         <!-- ── Persistence refresh-cycle chip (slice AK) ─────────────
              Visible only when admin AND mode is non-default (soft/hard).
@@ -1504,21 +1465,7 @@
              flips it back to OFF immediately. Hidden when mode='off' to
              avoid navbar clutter during normal operation. -->
         {#if _canViewPersistMode && persistMode !== 'off'}
-          <button class="persist-chip persist-chip-{persistMode}"
-                  onclick={_flipPersistOff}
-                  title={persistMode === 'soft'
-                    ? 'SOFT bypass: every read skips cache + DB, hits broker, writes back. Click to restore normal mode.'
-                    : 'HARD bypass: soft + ticker recycle on transition. Click to restore normal mode.'}>
-            <svg width="9" height="9" viewBox="0 0 12 12" fill="none"
-                 stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
-                 stroke-linejoin="round" aria-hidden="true">
-              <path d="M1 6a5 5 0 0 1 9-3" />
-              <path d="M10 1v3h-3" />
-              <path d="M11 6a5 5 0 0 1-9 3" />
-              <path d="M2 11V8h3" />
-            </svg>
-            BYPASS · {persistMode.toUpperCase()}
-          </button>
+          <AlgoShellPersistChip {persistMode} onFlip={_flipPersistOff} />
         {/if}
 
         <!-- ── Broker connectivity chip (slice AX, consolidated AY) ───
@@ -1529,24 +1476,7 @@
              was removed — operator: two chips for adjacent concerns
              felt redundant; consolidate into one. -->
         {#if $authStore.user && $connStatus.total > 0}
-          {@const _loaded  = $connStatus.loaded}
-          {@const _total   = $connStatus.total}
-          {@const _ok      = $connStatus.backendOk}
-          {@const _worst   = $brokerHealthStore.worstState}
-          {@const _idle    = $brokerHealthStore.tickerIdle}
-          {@const _idleReason = $brokerHealthStore.tickerIdleReason}
-          {@const _chipState = brokerChipState(_worst, _idle)}
-          {@const _cls     = 'broker-chip-' + _chipState}
-          {@const _failList = $connStatus.failingAccounts.join(', ')}
-          <button class="broker-chip {_cls}"
-                  onclick={() => brokerHealthOpen = !brokerHealthOpen}
-                  title={!_ok ? 'Broker status: API unreachable. Click for per-account auth detail.'
-                       : _loaded !== _total ? `Broker status: ${_loaded} / ${_total} loaded. Failing: ${_failList}. Click for per-account auth detail.`
-                       : _chipState === 'idle' ? `Ticker idle — ${_idleReason || 'market calendar confirms closed'}. Click for per-account auth detail.`
-                       : `Broker status: ${_loaded} / ${_total} accounts loaded. Click for per-account auth detail.`}>
-            <span class="broker-chip-dot" aria-hidden="true"></span>
-            {_loaded}/{_total}
-          </button>
+<AlgoShellBrokerChip showFailing onclick={() => brokerHealthOpen = !brokerHealthOpen} />
         {/if}
 
         <!-- Chase chip removed (2026-10-23 relocation) — the chase
@@ -1558,24 +1488,10 @@
         <!-- DEMO badge — session-state indicator (anonymous-on-prod),
              not a mode setting, so it stays separate from the mode chip. -->
         {#if isDemo}
-          <span class="algo-mode-badge algo-mode-demo"
-                title="Demo mode — anonymous visitor, paper-only, no broker connection">DEMO</span>
+          <AlgoShellModeChip demo demoTitle="Demo mode — anonymous visitor, paper-only, no broker connection" />
         {/if}
         {#if $authStore.user}
-          <span class="algo-user-pill">
-            {$authStore.user.username ?? ''}
-            {#if $authStore.user.role === 'designated'}
-              <span class="algo-user-role algo-user-role-designated" title="designated">DSG</span>
-            {:else if $authStore.user.role === 'admin'}
-              <span class="algo-user-role algo-user-role-admin">admin</span>
-            {:else if $authStore.user.role === 'trader'}
-              <span class="algo-user-role algo-user-role-trader">trader</span>
-            {:else if $authStore.user.role === 'risk'}
-              <span class="algo-user-role algo-user-role-risk">risk</span>
-            {:else if $authStore.user.role === 'partner'}
-              <span class="algo-user-role algo-user-role-partner">partner</span>
-            {/if}
-          </span>
+          <AlgoShellUserPill user={$authStore.user} />
         {/if}
         <button onclick={() => goto('/about')} class="algo-pub-link">↙ Investor site</button>
         {#if isDemo && !$authStore.user}
@@ -1596,7 +1512,7 @@
           </button>
         </div>
         {#if isDemo}
-          <span class="algo-mode-badge algo-mode-demo" title="Demo mode — paper-only">DEMO</span>
+          <AlgoShellModeChip demo demoTitle="Demo mode — paper-only" />
         {/if}
         <!-- Mobile mode chip — same chip-as-combobox / direct-toggle
              pill-merge pattern as desktop (see the comment at the
@@ -1608,98 +1524,28 @@
           {@const _modeBadgeDegraded = _mbChipState === 'down' || _mbChipState === 'partial'}
           {@const _selectable = _selectableDropdownModes()}
           {@const _directToggle = _isDirectLockToggle($executionMode)}
-          <div class="mode-combo-wrap">
-            <NavCombobox prefix="mode" minWidth="7rem"
-                         items={_selectable.map(m => ({ value: m, label: m.toUpperCase(), color: MODE_COLOR[m] ?? '#94a3b8', active: $executionMode === m }))}
-                         onopen={() => { modeError = ''; }}
-                         onpick={pickMode}>
-              {#snippet trigger({ toggle, open })}
-                <button class="algo-mode-badge mode-trigger {_modeBadgeDegraded ? 'mode-badge-degraded' : ''}"
-                        data-mode={$executionMode ?? 'live'}
-                        data-pill-action={_directToggle ? 'toggle' : (_selectable.length > 0 ? 'menu' : 'none')}
-                        onclick={() => _onModeTriggerClick(toggle)}
-                        aria-haspopup={!_directToggle && _selectable.length > 0 ? 'listbox' : undefined}
-                        aria-expanded={!_directToggle && _selectable.length > 0 ? open : undefined}
-                        title={_directToggle
-                          ? ($executionMode === 'halt'
-                              ? 'Live trading is locked — click to switch to LIVE.'
-                              : 'Kill switch — click to lock out every live agent action immediately. No orders, no broker calls.')
-                          : (_selectable.length > 0 ? 'Click to change execution mode' : 'Execution mode (read-only for your role)')}>
-                  {displayModeLabel($executionMode ?? 'live')}
-                  {#if !_directToggle && _selectable.length > 0}
-                    <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                      <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                            stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                  {/if}
-                </button>
-              {/snippet}
-            </NavCombobox>
-            <!-- Dropdown itself renders ONCE, consolidated below. -->
-            {#if modeError}<span class="mode-combo-error">{modeError}</span>{/if}
-          </div>
+          <AlgoShellModeChip mode={$executionMode} selectable={_selectable} directToggle={_directToggle}
+                           degraded={_modeBadgeDegraded} {modeError} modeColor={MODE_COLOR}
+                           displayLabel={displayModeLabel}
+                           onopen={() => { modeError = ''; }}
+                           onpick={pickMode}
+                           onTriggerClick={_onModeTriggerClick} />
         {/if}
 
         <!-- Mobile currency chip — same chip-as-combobox pattern as desktop
              (see the comment at the desktop render site above). -->
-        <div class="currency-combo-wrap">
-          <NavCombobox prefix="currency" minWidth="6rem"
-                       items={_selectableCurrencyRegions().map(c => ({ value: c, label: `${CURRENCY_REGIONS[c].symbol}${CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}`, active: currencyStore.region === c }))}
-                       onpick={pickCurrencyRegion}>
-            {#snippet trigger({ toggle, open })}
-              <button class="currency-trigger"
-                      onclick={toggle}
-                      aria-haspopup="listbox"
-                      aria-expanded={open}
-                      title="Display currency — converts shown money values using a daily exchange rate (display-only, never a trading input)">
-                {currencyStore.symbol}
-                <svg width="8" height="8" viewBox="0 0 10 6" fill="none" class="mode-trigger-caret">
-                  <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5"
-                        stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-            {/snippet}
-          </NavCombobox>
-          <!-- Dropdown itself renders ONCE, consolidated below. -->
-        </div>
+        <AlgoShellCurrencyChip items={_selectableCurrencyRegions().map(c => ({ value: c, label: `${CURRENCY_REGIONS[c].symbol}${CURRENCY_REGIONS[c].symbol === CURRENCY_REGIONS[c].code ? '' : ` ${CURRENCY_REGIONS[c].code}`}`, active: currencyStore.region === c }))}
+                           triggerText={currencyStore.symbol} onpick={pickCurrencyRegion} />
 
         <!-- Broker connectivity chip (mobile mirror of the desktop block above). -->
         {#if $authStore.user && $connStatus.total > 0}
-          {@const _loaded = $connStatus.loaded}
-          {@const _total  = $connStatus.total}
-          {@const _ok     = $connStatus.backendOk}
-          {@const _worst  = $brokerHealthStore.worstState}
-          {@const _idle   = $brokerHealthStore.tickerIdle}
-          {@const _idleReason = $brokerHealthStore.tickerIdleReason}
-          {@const _chipState = brokerChipState(_worst, _idle)}
-          {@const _cls    = 'broker-chip-' + _chipState}
-          <button class="broker-chip {_cls}"
-                  onclick={() => brokerHealthOpen = !brokerHealthOpen}
-                  title={!_ok ? 'Broker status: API unreachable. Click for per-account auth detail.'
-                       : _chipState === 'idle' ? `Ticker idle — ${_idleReason || 'market calendar confirms closed'}. Click for per-account auth detail.`
-                       : `Broker status: ${_loaded} / ${_total} loaded. Click for per-account auth detail.`}>
-            <span class="broker-chip-dot" aria-hidden="true"></span>
-            {_loaded}/{_total}
-          </button>
+<AlgoShellBrokerChip onclick={() => brokerHealthOpen = !brokerHealthOpen} />
         {/if}
 
         <!-- Chase chip removed (2026-10-23 relocation) — see desktop
              comment above; mobile mirror is gone too, same reasoning. -->
         {#if $authStore.user}
-          <span class="algo-user-pill">
-            {$authStore.user.username ?? ''}
-            {#if $authStore.user.role === 'designated'}
-              <span class="algo-user-role algo-user-role-designated" title="designated">DSG</span>
-            {:else if $authStore.user.role === 'admin'}
-              <span class="algo-user-role algo-user-role-admin">admin</span>
-            {:else if $authStore.user.role === 'trader'}
-              <span class="algo-user-role algo-user-role-trader">trader</span>
-            {:else if $authStore.user.role === 'risk'}
-              <span class="algo-user-role algo-user-role-risk">risk</span>
-            {:else if $authStore.user.role === 'partner'}
-              <span class="algo-user-role algo-user-role-partner">partner</span>
-            {/if}
-          </span>
+          <AlgoShellUserPill user={$authStore.user} />
         {/if}
         <button
           onclick={toggleMobileMenu}
@@ -1790,31 +1636,9 @@
          `chaseDrawerOpen` store ($lib/stores.js) — see that file's own
          comment for why this is a store, not a prop. -->
     {#if $authStore.user}
-      {#if $chaseDrawerOpen}
-        <div class="chd-backdrop" role="presentation"
-             onclick={() => { chaseDrawerOpen.set(false); }}></div>
-      {/if}
-      <div class="chd-drawer" class:chd-drawer-open={$chaseDrawerOpen}
-           role="dialog" aria-modal="true" aria-label="Active chases"
-           aria-hidden={!$chaseDrawerOpen}>
-        <div class="chd-header">
-          <span class="chd-title">Active Chases</span>
-          <button class="chd-close" onclick={() => { chaseDrawerOpen.set(false); }} aria-label="Close">
-            <CloseIcon size="sm" px={14} strokeWidth={1.8} />
-          </button>
-        </div>
-        <div class="chd-body">
-          {#if _chaseCardLoadError}
-            <div class="chd-error">Chase status unavailable</div>
-          {:else if _chaseCardActiveCount === 0}
-            <div class="chd-empty">No active chases</div>
-          {/if}
-          <ChaseCard compact={false} headless={!$chaseDrawerOpen}
-                     bind:activeCount={_chaseCardActiveCount}
-                     bind:realActiveCount={_chaseCardRealActiveCount}
-                     bind:loadError={_chaseCardLoadError} />
-        </div>
-      </div>
+      <AlgoShellStatusDrawer bind:activeCount={_chaseCardActiveCount}
+                            bind:realActiveCount={_chaseCardRealActiveCount}
+                            bind:loadError={_chaseCardLoadError} />
     {/if}
 
     <ImpersonationBanner />
@@ -1838,12 +1662,7 @@
     {/if}
 
     {#if isDemo && !_demoBannerDismissed}
-      <div class="demo-banner" role="status">
-        <span class="demo-banner-text">
-          <strong>Demo mode</strong> — live market data · paper trades only · no real orders
-        </span>
-        <button onclick={_dismissDemoBanner} class="demo-banner-close" aria-label="Dismiss">×</button>
-      </div>
+      <AlgoShellDemoBanner onDismiss={_dismissDemoBanner} />
     {/if}
 
     <main class="algo-content">
@@ -1864,20 +1683,7 @@
          comment block for the full ladder. -->
     <ToastContainer />
 
-    <footer class="algo-footer scroll-x">
-      <span class="algo-footer-brand">
-        <span class="algo-footer-text"><span class="algo-brand-full">RamboQuant Analytics</span><span class="algo-brand-short">RamboQuant</span></span>
-        <span class="algo-footer-sep">·</span>
-      </span>
-      <span class="algo-footer-text">{pageLabel}</span>
-      <span class="algo-footer-sep">·</span>
-      <span class="algo-footer-text">
-        Built by
-        <a class="algo-footer-link"
-           href="https://ramanaambore.me" target="_blank" rel="noopener">{AUTHOR_NAME}</a>
-        &amp; <span class="algo-footer-link">Gopi Podicheti</span>
-      </span>
-    </footer>
+    <AlgoShellFooter {pageLabel} />
   </div>
 </div>
 
@@ -1898,28 +1704,6 @@
     flex-direction: column;
     align-items: center;
     --modal-sheet-top: calc(3rem + 1.8rem);
-  }
-  /* Force the html + body background to the algo dark navy on every
-     page that mounts this layout. Without this, the public-site
-     cream (`body { background-color: #f0ece3 }` in app.css) shows
-     through whenever the .algo-viewport doesn't fully cover the
-     paint area — iOS Safari rubber-band overscroll at the top or
-     bottom of the page, browser bottom-nav reveal during scroll,
-     wide-margin desktop layouts. Mobile reliably hit the "white
-     background under the card" symptom because scroll-bounce
-     exposes the body underneath the dark .algo-viewport. */
-  :global(html), :global(body) {
-    background-color: #080f1c;
-  }
-  /* `overscroll-behavior: contain` still stops the iOS Safari bounce
-     from exposing the body background on edge pulls AND prevents inner
-     scroll containers from chaining their scroll up to the document —
-     but DOES NOT disable Chrome's mobile pull-to-refresh gesture (which
-     the previous `none` value also killed). Operator reported losing
-     pull-to-refresh on mobile; `contain` keeps the original bounce
-     suppression without taking the gesture with it. */
-  :global(html) {
-    overscroll-behavior: contain;
   }
 
   /* No max-width: let the card consume the whole viewport so the
@@ -1985,6 +1769,7 @@
     outline: none;
     height: 100%;
   }
+
   .algo-brand-name {
     font-size: var(--fs-lg);
     font-weight: 800;
@@ -1998,6 +1783,7 @@
     display: flex;
     align-items: center;
   }
+
   /* Bull logo with an amber glow so it reads as "lit" against the
      dark navbar without needing a surrounding badge. */
   .algo-brand-bull {
@@ -2007,6 +1793,7 @@
     filter: drop-shadow(0 0 3px rgba(251,191,36,0.75))
             drop-shadow(0 0 6px var(--algo-amber-45));
   }
+
   .algo-brand-bull-sm { height: 1.05rem; }
 
   /* Vertical ALGO text on the far left of the navbar. Bare — no chip,
@@ -2037,12 +1824,12 @@
     display: inline-flex;
     align-items: center;
   }
+
   .algo-vert-sm {
     font-size: var(--fs-2xs);
     letter-spacing: 0.14em;
     margin-right: 0.3rem;
   }
-
 
   /* Group separator — thin vertical bar between nav groups.
      Dim sky-blue at low opacity so it reads as a structural divider
@@ -2055,107 +1842,6 @@
     margin: 0 0.3rem;
     flex-shrink: 0;
     align-self: center;
-  }
-
-  /* Nav buttons */
-  :global(.algo-nav-btn) {
-    padding: 0.22rem 0.6rem 0.22rem calc(0.6rem - 2px);
-    font-size: var(--fs-md);
-    font-weight: 500;
-    border-radius: 0.2rem;
-    background: transparent;
-    color: rgba(180, 200, 230, 0.75);
-    border: none;
-    border-left: 2px solid transparent;
-    cursor: pointer;
-    letter-spacing: 0.03em;
-    font-family: var(--font-numeric);
-    transition: background-color 0.06s, color 0.06s, border-left-color 0.06s;
-    white-space: nowrap;
-    outline: none;
-    -webkit-tap-highlight-color: transparent;
-  }
-  :global(.algo-nav-btn:hover) {
-    background: var(--algo-amber-10);
-    color: var(--c-action);
-    border-left-color: var(--c-action);
-  }
-  /* Ghost variant — demo Sign In button. De-emphasised so Sign In
-     recedes as a secondary affordance. */
-  :global(.algo-nav-btn.algo-nav-btn-ghost) {
-    color: rgba(180, 200, 230, 0.40);
-    font-weight: 400;
-  }
-  :global(.algo-nav-btn.algo-nav-btn-ghost:hover) {
-    background: rgba(180, 200, 230, 0.06);
-    color: rgba(180, 200, 230, 0.75);
-    border-left-color: transparent;
-  }
-  :global(.algo-nav-btn-active) {
-    background: var(--algo-amber-15);
-    color: var(--c-action);
-    font-weight: 700;
-    border-left-color: var(--c-action);
-  }
-  @media (min-width: 768px) {
-    :global(.algo-nav-btn) {
-      color: rgba(200, 218, 242, 0.92);
-    }
-  }
-
-  /* Back-to-investor-site link — amber-pill emphasis on dark, mirroring
-     the gold-pill "Algo Site" button on the public side. Both context-
-     switch buttons carry equal visual weight; the operator never has
-     to hunt for the way back. */
-  /* Mode badges — env-aware short word labels (DEMO / PAPER / SIM).
-     Sit in the navbar so they stay visible regardless of scroll;
-     the existing full-width banners under the nav still surface
-     scenario / chase detail. The badges are the at-a-glance "are
-     we in fake-money land right now?" indicator on every algo
-     page. Pill-shaped (rounded ends) instead of circles since
-     the labels are 3-5 characters. */
-  /* Outlined-pill style — subtle tinted bg with bright text + matching
-     dot accent. Dot pulses (not the whole pill) so a recruiter glance
-     catches the indicator without the loud full-badge throb the
-     earlier solid-fill version had. Same shape + sizing across all
-     three modes; only the colour changes. */
-  .algo-mode-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    height: 1.4rem;
-    padding: 0 0.6rem;
-    border-radius: 9999px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    font-weight: 800;
-    letter-spacing: 0.10em;
-    line-height: 1;
-    flex: 0 0 auto;
-    margin-right: 0.35rem;
-    border: 1.5px solid currentColor;
-  }
-  /* LIVE gets a halo so it reads as the urgent / pay-attention pill
-     even at a glance — matches the live-banner-pulse rhythm. */
-  .algo-mode-badge[data-mode='live'] {
-    box-shadow: 0 0 8px var(--algo-red-45);
-  }
-  .algo-mode-badge::before {
-    content: '';
-    width: 0.4rem;
-    height: 0.4rem;
-    border-radius: 9999px;
-    background: currentColor;
-    box-shadow: 0 0 6px currentColor;
-    animation: algo-mode-dot 2s ease-in-out infinite;
-  }
-  .algo-mode-demo   { color: var(--algo-violet); background: rgba(192,132,252,0.10); }
-  @keyframes algo-mode-dot {
-    0%, 100% { opacity: 1;   transform: scale(1); }
-    50%      { opacity: 0.4; transform: scale(0.8); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .algo-mode-badge::before { animation: none; }
   }
 
   .algo-pub-link {
@@ -2174,46 +1860,12 @@
     margin-left: 0.5rem;
     white-space: nowrap;
   }
+
   .algo-pub-link:hover {
     background: var(--algo-amber-20);
     border-color: var(--algo-amber-50);
     color: var(--c-action);
   }
-
-  /* User pill */
-  .algo-user-pill {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    font-size: var(--fs-md);
-    font-weight: 500;
-    color: var(--algo-slate);
-    padding: 0.18rem 0.5rem;
-    border-radius: 3px;
-    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
-    border: 1px solid var(--white-10);
-    margin-right: 0.25rem;
-    white-space: nowrap;
-    font-family: var(--font-numeric);
-  }
-  .algo-user-role {
-    font-size: var(--fs-2xs);
-    color: var(--c-action);
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  /* Designated tier — violet, matches the DESIGNATED badge in /admin. */
-  .algo-user-role.algo-user-role-designated { color: var(--algo-violet); }
-  /* Admin tier — amber-400, canonical config/ops colour. */
-  .algo-user-role.algo-user-role-admin { color: var(--c-action); }
-  /* Trader — green-400 (BUY/long convention, active-trading role). */
-  .algo-user-role.algo-user-role-trader { color: var(--c-long); }
-  /* Risk — amber-400 at slightly reduced alpha to distinguish from admin
-     in dense contexts; same hue signals "caution/oversight" tier. */
-  .algo-user-role.algo-user-role-risk { color: rgba(251,191,36,0.75); }
-  /* Partner (LP/investor) — muted green to distinguish from full trader. */
-  .algo-user-role.algo-user-role-partner { color: rgba(74,222,128,0.6); }
 
   /* ── Desktop disclosure dropdowns (Build / Config groups) ──────── */
   .algo-group-wrap {
@@ -2221,18 +1873,22 @@
     display: inline-flex;
     align-items: center;
   }
+
   .algo-group-trigger {
     display: inline-flex !important;
     align-items: center;
     gap: 0.25rem;
   }
+
   .algo-group-caret {
     opacity: 0.7;
     transition: transform 0.1s;
   }
+
   .algo-group-wrap > .algo-group-trigger[aria-expanded="true"] .algo-group-caret {
     transform: rotate(180deg);
   }
+
   /* Full-viewport click-catch — same pattern as the mode-combo so a
      click anywhere outside the panel closes it. z-index sits below
      the panel itself so clicks ON the panel still register. */
@@ -2243,6 +1899,7 @@
     background: transparent;
     cursor: default;
   }
+
   .algo-group-panel {
     position: absolute;
     top: 100%;
@@ -2259,6 +1916,7 @@
     flex-direction: column;
     gap: 0.08rem;
   }
+
   .algo-group-item {
     padding: 0.32rem 0.7rem;
     font-size: var(--fs-md);
@@ -2275,10 +1933,12 @@
     outline: none;
     transition: background-color 0.06s, color 0.06s;
   }
+
   .algo-group-item:hover {
     background: var(--algo-amber-12);
     color: var(--c-action);
   }
+
   .algo-group-item-active {
     background: var(--algo-amber-18);
     color: var(--c-action);
@@ -2298,6 +1958,7 @@
     transition: background-color 0.06s;
     outline: none;
   }
+
   .algo-hamburger:hover { background: var(--algo-amber-12); }
 
   /* Mobile dropdown — position:fixed + portalled to document.body so it
@@ -2333,6 +1994,7 @@
     overscroll-behavior: contain;
     padding-bottom: calc(env(safe-area-inset-bottom, 0.5rem) + 0.5rem);
   }
+
   .algo-mobile-item {
     display: block;
     width: 100%;
@@ -2349,8 +2011,11 @@
     transition: background-color 0.05s;
     outline: none;
   }
+
   .algo-mobile-item:last-child { border-bottom: none; }
+
   .algo-mobile-item:hover { background: var(--algo-amber-10); color: var(--c-action); }
+
   .algo-mobile-active { color: var(--c-action); background: var(--algo-amber-10); }
 
   /* Group caption inside the mobile drawer — small all-caps label that
@@ -2366,10 +2031,13 @@
     background: rgba(0,0,0,0.18);
     border-top: 1px solid var(--white-04);
   }
+
   .algo-mobile-group-label + .algo-mobile-item { border-top: none; }
+
   .algo-mobile-dropdown > .algo-mobile-group-label:first-child {
     border-top: none;
   }
+
   /* Investor-site cross-link inside the mobile menu — amber-pill
      emphasis matching the desktop button. Separated from the regular
      mobile items by a thin top border so it reads as a context-switch
@@ -2423,6 +2091,7 @@
     flex-direction: column;
     min-height: 0;
   }
+
   /* algo-content padding-top is always EXACTLY the page-header
      strip height (1.8rem). The ps-strip is sticky-IN-FLOW so it
      pushes .algo-content's natural top edge down — no need to
@@ -2440,81 +2109,6 @@
     padding-left: 0;
     padding-right: 0;
   }
-
-  /* ── Footer ─────────────────────────────────────────────────────────────── */
-  .algo-footer {
-    /* Fixed-bottom — matches the navbar's fixed pattern. Sticky was
-       drifting on some scroll contexts; fixed guarantees the footer
-       stays on the viewport bottom edge. Padding matches .algo-nav-inner
-       (0 0.5rem) so footer left/right edges align with the navbar. */
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    z-index: var(--z-footer);
-    background: var(--algo-bg-elev1);
-    /* Slice AT audit fix: was var(--algo-amber-20), now matches the
-       navbar's --algo-amber-border so all three chrome bands share
-       the same hairline weight. */
-    border-top: 1px solid var(--algo-amber-border);
-    /* height is a hard ceiling (not just a target) — min-height/
-       max-height pin it so wrapped/overflowing content can never grow
-       the footer taller, consistent with the standing header-overflow
-       invariant (content scrolls, chrome never resizes). Without this,
-       a narrow viewport that still allowed internal text wrap could
-       make the footer's box taller than 1.6rem despite `height`. */
-    height: 1.6rem;
-    min-height: 1.6rem;
-    max-height: 1.6rem;
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    /* flex-start (unchanged) — bare `justify-content: center` inside a
-       scrollable (`overflow-x: auto`) row centers the CONTENT'S VIRTUAL
-       BOX, not the visible viewport, so when content overflows, the
-       default scroll position (scrollLeft: 0) lands partway into that
-       centered box — clipping the FIRST item ("RamboQuant") from the
-       very start, even though it's never been scrolled. `justify-
-       content: safe center` (CSS Box Alignment L3) would fix that, but
-       isn't universally supported across the Safari versions this app
-       targets, so the actual "footer is not centered" fix below uses
-       flex auto-margins instead — supported everywhere flexbox is:
-       `margin-left: auto` on the first child + `margin-right: auto` on
-       the last child (see `.algo-footer-brand`/the final
-       `.algo-footer-text` below) absorb the container's free space
-       equally on BOTH sides, visually centering the row — and auto
-       margins can never go negative, so the instant content overflows
-       they resolve to 0 and the row falls back to exactly this
-       flex-start packing, with the first item never clipped. */
-    justify-content: flex-start;
-    gap: 0;
-    padding: 0 0.5rem;
-    /* Scroll horizontally instead of wrapping/shrinking when the row
-       doesn't fit — same `.ats-scroll`/`.ob-status-bar` pattern used
-       elsewhere in this app (scrollbar-hiding mechanics shared via the
-       `.scroll-x` utility, app.css). Every child below is `white-space:
-       nowrap` so nothing wraps internally either; overflow is reachable
-       by scroll, never by growing the footer's height. */
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-  }
-  /* `margin-left: auto` here + `margin-right: auto` on the footer's own
-     last child (below) are the centering mechanism — see the
-     `.algo-footer` comment above. */
-  .algo-footer-brand { flex-shrink: 0; white-space: nowrap; margin-left: auto; }
-  .algo-footer-text { font-size: var(--fs-sm); color: rgba(160,185,220,0.7); font-family: var(--font-numeric); flex-shrink: 0; white-space: nowrap; }
-  /* Scoped to `.algo-footer`'s own last child specifically, not every
-     `.algo-footer-text` — that class is also reused for `pageLabel` in
-     the middle of the row, which must NOT get an auto margin. */
-  .algo-footer > .algo-footer-text:last-child { margin-right: auto; }
-  .algo-footer-sep  { font-size: var(--fs-sm); color: rgba(251,191,36,0.6); margin: 0 0.4rem; flex-shrink: 0; }
-  .algo-footer-link {
-    color: var(--algo-amber-85);
-    text-decoration: none;
-    border-bottom: 1px dotted var(--algo-amber-45);
-    white-space: nowrap;
-  }
-  .algo-footer-link:hover { color: var(--c-action); border-bottom-color: var(--c-action); }
 
   /* Visible scrollbars on algo pages. Default browser scrollbars on
      dark themes are so low-contrast they're easy to miss when content
@@ -2555,101 +2149,7 @@
       scrollbar-color: var(--algo-amber-border) rgba(15, 25, 45, 0.6);
     }
   }
-  :global(.algo-viewport ::-webkit-scrollbar),
-  :global(.algo-content ::-webkit-scrollbar) {
-    width: 10px;
-    height: 10px;
-  }
-  :global(.algo-viewport ::-webkit-scrollbar-track),
-  :global(.algo-content ::-webkit-scrollbar-track) {
-    background: rgba(15, 25, 45, 0.6);
-    border-radius: 4px;
-  }
-  :global(.algo-viewport ::-webkit-scrollbar-thumb),
-  :global(.algo-content ::-webkit-scrollbar-thumb) {
-    background: var(--algo-amber-border);
-    border-radius: 4px;
-  }
-  :global(.algo-viewport ::-webkit-scrollbar-thumb:hover),
-  :global(.algo-content ::-webkit-scrollbar-thumb:hover) {
-    background: var(--algo-amber-85);
-  }
-  /* Operator (2026-12-02): "the horizontal scroll bar width can be lower
-     on mobile consistently" — `height` is the thickness of a horizontal
-     `::-webkit-scrollbar`. Same 4px value as `.ag-theme-ramboq`'s
-     horizontal spacers (app.css) and derivatives' `.byund-scroll`/
-     `.cand-scroll` at this same breakpoint, so every horizontal
-     scrollbar app-wide reads at one consistent mobile thickness.
-     Follow-up (2026-12-02, same day): "the vertical scrollbar width
-     should be in sync with horizontal scroll bar" — `width` (the
-     vertical scrollbar's thickness) now matches at the same 4px,
-     same breakpoint, instead of staying at the desktop 10px. */
-  @media (max-width: 640px) {
-    :global(.algo-viewport ::-webkit-scrollbar),
-    :global(.algo-content ::-webkit-scrollbar) {
-      width: 4px;
-      height: 4px;
-    }
-  }
 
-  /* Page-top header row — H1 on the left, timestamp right-aligned on
-     the same line to conserve vertical space. Used by every admin page
-     via `.page-header`. Fixed-position (see below) — if this ever wraps
-     to a second row, that second row visually covers the first card
-     underneath it (.algo-content's padding-top only reserves ONE row's
-     height), so overflow here must be absorbed by a shrinking child
-     (.ats-root, via AlgoTimestamp.svelte's own `.ats-scroll` horizontal
-     scroll — see AlgoTimestamp.svelte), never by wrapping the row itself.
-     2026-10-23 fix: was `flex-wrap: wrap` — confirmed live to wrap the
-     row on narrow viewports, with the wrapped second line covering the
-     page's first card/content row. */
-  :global(.page-header) {
-    display: flex;
-    /* align-items: baseline pushed tall buttons (1.4-1.6rem) above
-       the visible strip on some viewports because the buttons'
-       baseline = their bottom edge, so they extended UP from the
-       text baseline. center-aligned keeps every child inside the
-       strip box reliably. */
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.15rem;
-    /* Never wrap — see the rule's own doc comment above. The title
-       chip (.algo-title-group) and action cluster (.page-header-actions)
-       are both pinned (flex-shrink: 0); only AlgoTimestamp's `.ats-root`
-       shrinks + internally scrolls when the row is tight. */
-    flex-wrap: nowrap;
-    margin-bottom: 0;
-    /* Operator: "i don't want header row to scroll in all the
-       pages". Fixed at top:3rem, full viewport width, so the
-       title chip + timestamp + Refresh/Order/Chart/Log icons
-       never scroll regardless of how the page wraps its content
-       (sticky was breaking inside pages that used
-       overflow:hidden / transform containers). z-index 45 sits
-       below the navbar (50) and below the sim/paper banner
-       stickies (49) — the :has() rules below shift the header
-       DOWN to accommodate visible banners so there's no overlap. */
-    position: fixed;
-    top: 3rem;
-    left: 0;
-    right: 0;
-    z-index: var(--z-page-header);
-    background: var(--algo-bg-elev1);
-    /* Symmetric tight padding — operator: "header row is getting
-       more space at the bottom of the row within the row".
-       Breathing room between strip and content lives OUTSIDE the
-       strip (in .algo-content's padding-top below), not inside. */
-    padding: 0.1rem 0.65rem;
-    min-height: 1.8rem;
-    box-sizing: border-box;
-    overflow: visible;
-    border-bottom: 1px solid var(--algo-amber-border-soft);
-  }
-  /* Strip-aware vertical offset — only the ps-strip
-     (PositionStrip, 1.5rem) can sit between the navbar and
-     .algo-content now that the mode banners are gone. */
-  :global(.algo-viewport:has(.ps-strip) .page-header) {
-    top: calc(3rem + 1.5rem);  /* 72px — flush with ps-strip's sticky bottom */
-  }
   /* When ps-strip is present, content also needs to clear it on top
      of clearing the page-header. Without this override the first
      card / Pinned grid / order status row slid under page-header.
@@ -2657,95 +2157,6 @@
      order status cards are partially hidden" report. */
   :global(.algo-viewport:has(.ps-strip)) .algo-content {
     padding-top: calc(3rem + 1.5rem + 1.8rem);  /* 100.8px */
-  }
-  /* Title chip cluster on the LEFT of every algo page header. Pinned
-     (flex-shrink: 0 + white-space: nowrap) so it keeps its natural
-     content width under `.page-header`'s `nowrap` — without this, the
-     h1 text itself could wrap inside the chip once AlgoTimestamp's
-     `.ats-root` (the one child designed to shrink) has nothing left to
-     give. Shared so per-page declarations like .pulse-title-group /
-     .opt-title-group can be retired. */
-  :global(.page-header .algo-title-group) {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    align-self: stretch;
-    flex-shrink: 0;
-    white-space: nowrap;
-    border-right: 1px solid var(--white-10);
-    padding-right: 0.35rem;
-    margin-right: 0.1rem;
-  }
-  /* Action icon cluster on the RIGHT — RefreshButton + PageHeaderActions
-     (+ any page-specific buttons). Pinned (flex-shrink: 0 + white-space:
-     nowrap) on EVERY viewport width, including mobile — the invariant is
-     that the button group must always stay visible, never wrap/shrink
-     away. (2026-10-23: a mobile-only override that relaxed this pin used
-     to live in the ≤640px block below; removed — see that block's own
-     comment for why.) */
-  :global(.page-header-actions) {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-  /* A handful of pages (/admin "+ Create User", /admin/tokens "+ New
-     token") render a page-specific content-action button as a DIRECT
-     child of `.page-header`, between AlgoTimestamp and the `ml-auto`
-     spacer — those pages' own comments call it "LEFT-aligned per
-     canonical header rule". It has no pin of its own, so under
-     `nowrap` its button text could wrap onto two lines instead of the
-     outer row wrapping — a smaller version of the same invariant
-     violation this fix targets (confirmed live: ~45px single-row
-     height on /admin at 360px vs. the ~26-30px baseline on every other
-     page, tall enough to intrude into the fixed-position header's
-     reserved clearance below it). Pinned here (direct-child selector
-     only — never reaches a button nested inside `.algo-title-group` or
-     `.page-header-actions`) so it stays single-line like every other
-     header element; `.ats-root` remains the sole shrink/scroll target. */
-  :global(.page-header > button) {
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-  :global(.page-header .onb-wrap + .anb-wrap) {
-    margin-left: -0.2rem;
-  }
-  /* When the row genuinely can't fit (mobile-portrait at narrowest)
-     keep the bells as a paired unit at the END of whatever line they
-     land on, instead of wrapping the agent bell alone. */
-  :global(.page-header .onb-wrap),
-  :global(.page-header .anb-wrap) {
-    flex-shrink: 0;
-  }
-  /* Every algo page gets the full-width amber underline that dashboard
-     already had — keeps the headline visually separated from the
-     content cards below without crowding the title chip itself.
-     Tighter spacing below the underline so the page content sits
-     close to the title (was 0.35rem padding + 1rem margin = ~22px
-     of empty zone). */
-  /* Fixed-strip style on .page-header above already handles
-     border-bottom + margins for every algo page. Override block
-     retired with the sticky→fixed switch — the strip looks the
-     same on every page without per-page-scoped overrides. */
-
-  /* Page-level timestamp — sky-300 so it sits cleanly next to the
-     amber page-title-chip without colour-blending. Matches the algo
-     palette's "info" tone (PAPER nav badge, INFO chips). Works inline
-     inside .page-header OR stand-alone when a page renders it on its
-     own row. */
-  :global(.algo-ts) {
-    font-size: var(--fs-sm);
-    color: var(--c-sky);
-    font-family: var(--font-numeric);
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .algo-brand-short { display: none; }
-  @media (max-width: 640px) {
-    .algo-footer-brand { display: inline; }
-    .algo-brand-full  { display: none; }
-    .algo-brand-short { display: inline; }
   }
 
   @media (max-width: 640px) {
@@ -2757,13 +2168,6 @@
        of which there is a lot of wasted space before and after cards
        on mobile". */
     .algo-nav-inner { padding: 0 0.25rem; }
-    /* No align-items override needed here anymore — every footer child
-       is `white-space: nowrap; flex-shrink: 0` and the row scrolls
-       horizontally instead of wrapping (see `.algo-footer`'s own rule),
-       so there's never a taller wrapped item to mis-center against its
-       single-line siblings. The base rule's `align-items: center` is
-       correct at every viewport now. */
-    .algo-footer    { padding: 0 0.25rem; }
     .algo-content   { padding-left: 0; padding-right: 0; }
     /* Tighter card padding on mobile — operator: "increase card width
        to reduce wasted space". algo-status-card defaults to 0.75rem
@@ -2825,669 +2229,13 @@
       font-size: var(--fs-xs);
       letter-spacing: -0.015em;
     }
-    /* Mobile-only: LIVE/HALT mode badge text crowded the hamburger menu
-       for space (operator). Matches `.broker-chip`'s own font-size
-       (--fs-sm) at this breakpoint rather than the desktop --fs-md
-       (set on the base .algo-mode-badge rule earlier in this file,
-       which is unchanged) — a mobile-scoped override only. */
-    .algo-mode-badge {
-      font-size: var(--fs-sm);
-    }
   }
 
-  /* ≤480px `.algo-ts` ellipsis rule REMOVED (2026-10-23) — `.algo-ts` is
-     a bare (unscoped-to-`.page-header`) global class. AlgoTimestamp.svelte
-     no longer renders it at all (it renders `.ats-*` classes — see that
-     component); the sole remaining consumer is PnlPanel.svelte's own
-     `.algo-ts` timestamp span, whose parent `.pnl-header` is
-     `flex-wrap: wrap`, so an overflowing `.algo-ts` simply wraps to a
-     new line rather than overflowing its box — the ellipsis rule was
-     already dead there too (text-overflow:ellipsis has no effect inside
-     a wrapping flex container with no fixed width). PnlPanel.svelte's
-     own rendering is unaffected by this removal. */
-
-  /* Algo dark-theme overrides for classes shared with public pages */
-  :global(.algo-content .text-muted) { color: var(--algo-muted); }
-  :global(.algo-content .field-label) { color: var(--algo-muted); }
-  :global(.algo-content .field-input) {
-    background: var(--card-stop-base);
-    border-color: var(--white-12);
-    color: var(--algo-slate);
-    color-scheme: dark;
-    accent-color: var(--algo-amber);
-  }
-  :global(.algo-content .field-input:focus) { border-color: var(--c-action) !important; }
-
-  /* .field-input sets border-color shorthand which overwrites the amber
-     left rule shipped with .cmd-input — restore it inside algo pages so
-     the Terminal textarea and any other cmd-input surface keep the
-     Bloomberg-style amber accent that the Orders command bar uses. */
-  :global(.algo-content .cmd-input) {
-    border-left: 3px solid var(--c-action) !important;
-  }
-  :global(.algo-content .cmd-input:focus) {
-    border-left-color: var(--c-action) !important;
-  }
-
-  /* .cmd-surface left-accent rule retired — operator reverted the
-     universal amber left rule on cards. Class name preserved in
-     markup as a no-op layout hook for any local CSS that still
-     targets it. */
-
-  /* .sim-btn-order: compact modifier for places where the sim-btn
-     palette is reused outside the Simulator's grow-to-fill row. Drops
-     the flex grow/basis so the button sizes to its content (e.g. the
-     Submit/BUY/SELL/Clear cluster on the Orders page). */
-  :global(.sim-btn.sim-btn-order) {
-    flex: 0 0 auto;
-    max-width: none;
-    padding: 0.3rem 0.9rem;
-  }
-
-  /* <select> element + dropdown popup — matches the OrderPopup modal's
-     palette (linear-gradient(#273552 → #1d2a44) + amber accent border).
-     Native browsers render the option list as OS chrome, but setting
-     background-color + color on <option> is honoured by Chromium + FF,
-     so the dropdown reads as a continuation of the OrderPopup instead
-     of a foreign OS widget. */
-  :global(.algo-content select.field-input) {
-    background-image: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
-    background-color: var(--card-stop-mid);
-    border-color: rgba(251,191,36,0.25);
-  }
-  :global(.algo-content select.field-input:hover) {
-    border-color: var(--algo-amber-50);
-  }
-  :global(.algo-content select.field-input option),
-  :global(.algo-content select option) {
-    background-color: var(--card-stop-mid);
-    color: var(--algo-slate);
-    padding: 0.35rem 0.5rem;
-  }
-  :global(.algo-content select.field-input option:checked),
-  :global(.algo-content select option:checked) {
-    background-color: var(--card-stop-hi);
-    color: var(--c-action);
-    font-weight: 700;
-  }
-  :global(.algo-content select.field-input option:hover),
-  :global(.algo-content select option:hover) {
-    background-color: var(--algo-amber-15);
-    color: var(--c-action);
-  }
-  /* section-heading in algo context: align to canonical .algo-card-title
-     typography so every card / section header reads with the same amber
-     intensity + monospace stack. Operator (2026-07-01): "header text
-     color is not consistent. GREEKS is good — make them uniform." */
-  :global(.algo-content .section-heading) {
-    color: var(--c-action);
-    font-family: var(--font-numeric);
-    letter-spacing: 0.04em;
-  }
-  :global(.algo-content .page-title-chip) {
-    color: var(--c-action);
-    border-bottom: none;
-    padding-bottom: 0;
-    /* h1 default browser margin (~0.67em top/bottom) inflated the
-       page-header flex container above its 1.8rem min-height,
-       pushing the strip taller and breaking the matched
-       padding-top reservation. Reset to 0 + tight line-height
-       so the strip stays exactly 1.8rem. */
-    margin: 0;
-    line-height: 1.1;
-  }
-  :global(.algo-content .btn-secondary) {
-    color: var(--algo-slate);
-    border-color: rgba(255,255,255,0.2);
-    background: transparent;
-  }
-  :global(.algo-content .btn-secondary:hover:not(:disabled)) {
-    background: var(--algo-amber-10);
-    border-color: var(--algo-amber-50);
-    color: var(--c-action);
-  }
-  :global(.algo-content .btn-tertiary) { color: var(--algo-slate); }
-  :global(.algo-content .btn-tertiary:hover) { background: var(--algo-amber-10); color: var(--c-action); }
-  :global(.algo-content .btn-tertiary.active) { color: var(--c-action); background: var(--algo-amber-15); }
-
-  /* ── Execution-mode combobox ─────────────────────────────────────────── */
-  .mode-combo-wrap {
-    position: relative;
-    display: inline-flex;
-    flex-direction: column;
-    align-items: flex-end;
-    margin-right: 0.3rem;
-    flex-shrink: 0;
-  }
-  /* Mode trigger — the chip IS the dropdown button. Picks up colour from
-     data-mode attribute so it reads as the current mode at a glance.
-     Extends .algo-mode-badge (defined above) with cursor + caret. */
-  .mode-trigger {
-    cursor: pointer;
-    padding: 0 0.5rem;
-    gap: 0.3rem;
-    outline: none;
-    transition: filter 0.08s;
-  }
-  .mode-trigger:hover  { filter: brightness(1.2); }
-  .mode-trigger:active { filter: brightness(0.85); }
-  .mode-trigger-caret  { flex-shrink: 0; opacity: 0.7; pointer-events: none; }
-  /* Pill-merge fix — `data-pill-action='none'` is the fully-inert case
-     (a non-designated prod viewer, or any read-only session with
-     nothing to pick): the click is already a no-op in script (see
-     `_onModeTriggerClick()`), this just stops the pointer cursor and
-     hover/active brightness shift from implying the pill is
-     clickable. `'toggle'` (designated direct LIVE<->HALT) and `'menu'`
-     (dev's dropdown trigger) both keep the normal affordance above. */
-  .mode-trigger[data-pill-action='none'] {
-    cursor: default;
-  }
-  .mode-trigger[data-pill-action='none']:hover,
-  .mode-trigger[data-pill-action='none']:active {
-    filter: none;
-  }
-  /* Per-mode colour override via data-mode attribute so the trigger
-     matches the colour scheme previously applied via inline style. */
-  .algo-mode-badge[data-mode='idle']   { color:var(--algo-dim); background:rgba(148,163,184,0.10);  border-color:rgba(148,163,184,0.45); }
-  .algo-mode-badge[data-mode='paper']  { color:var(--c-sky); background:var(--algo-sky-10);  border-color:var(--c-sky); }
-  /* LIVE: red palette — see MODE_COLOR comment. Heavier fill alpha
-     than the safer modes so the pill reads as ALARMED on a glance. */
-  .algo-mode-badge[data-mode='live']   { color:var(--c-short); background:var(--c-short-22); border-color:var(--c-short); }
-  .algo-mode-badge[data-mode='shadow'] { color:var(--algo-orange); background:rgba(251,146,60,0.10);  border-color:var(--algo-orange); }
-  /* SIM uses green — matches REPLAY and CLAUDE.md spec: "SIM/REPLAY green". */
-  .algo-mode-badge[data-mode='sim']    { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
-  .algo-mode-badge[data-mode='replay'] { color:var(--c-long); background:var(--c-long-10);  border-color:var(--c-long); }
-  /* HALT (Sprint 4, D1) — slate-on-near-black with a red outline, so
-     it reads as "stopped" without being confusable with LIVE's own
-     solid-red "danger, real money" treatment. The one merged mode pill
-     (`.mode-trigger`) picks this up via the same data-mode attribute
-     whenever `$executionMode === 'halt'` — the standalone toggle button
-     that used to also read this rule was removed in the pill-merge fix
-     (2026-12). */
-  .algo-mode-badge[data-mode='halt']   { color:var(--algo-slate); background:#1e293b; border-color:var(--c-short); }
-
-  /* Mode-pill/connectivity visual link (iteration 3) — the mode badge
-     and the broker connectivity chip stay separate (independent failure
-     info, deliberately not merged — see _modeBadgeDegraded's own
-     comment at its computation site), but the mode badge takes a
-     warning OUTLINE whenever broker connectivity isn't fully healthy.
-     Amber (--c-action), CLAUDE.md's "action" palette token — distinct
-     from the badge's own per-mode fill/border colour above, which is
-     untouched. Outline only, so it layers over any data-mode colour
-     without changing the badge's text or background. */
-  .mode-badge-degraded {
-    outline: 2px solid var(--c-action);
-    outline-offset: 1px;
-  }
-
-  /* Standalone `.algo-halt-toggle` kill-switch button REMOVED
-     (pill-merge fix, 2026-12) — it used to render beside the mode chip
-     on prod and could show "LOCK" on screen at the SAME time as this
-     badge during a halt (a real duplicate-text bug). The merged
-     `.mode-trigger` pill above now owns the LIVE<->HALT toggle
-     directly for a designated operator; its hover/active affordance
-     and [data-mode='halt'] colour come from the existing
-     `.mode-trigger`/`.algo-mode-badge[data-mode='halt']` rules, so no
-     replacement CSS is needed here. */
-
-  /* Dropdown overlay/list/item styles live in NavCombobox.svelte. */
-  .mode-combo-error {
-    position: absolute;
-    top: calc(100% + 4px);
-    right: 0;
-    background: var(--algo-red-12);
-    border: 1px solid var(--algo-red-45);
-    color: var(--c-short);
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    padding: 0.2rem 0.5rem;
-    border-radius: 4px;
-    white-space: nowrap;
-    z-index: var(--z-popover-top);
-  }
-
-  /* ── Currency selector combobox ───────────────────────────────────────
-     Sibling control to the execution-mode combobox above, same
-     structural shape (wrap / trigger / overlay / dropdown / item) but
-     deliberately its own class names + its own, simpler pill style —
-     no per-mode `data-mode` colour variants and no `.algo-mode-badge::
-     before` pulsing status dot (that dot signals live/paper/etc.
-     engine state; a currency pick has no comparable "status" to
-     pulse). Modelled on `.broker-chip`'s plain pill shape instead. */
-  .currency-combo-wrap {
-    position: relative;
-    display: inline-flex;
-    flex-direction: column;
-    align-items: flex-end;
-    margin-right: 0.3rem;
-    flex-shrink: 0;
-  }
-  .currency-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    height: 1.4rem;
-    padding: 0 0.55rem;
-    border-radius: 9999px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: var(--c-info);
-    background: var(--btn-sky-bg);
-    border: 1.5px solid var(--c-info);
-    cursor: pointer;
-    white-space: nowrap;
-    outline: none;
-    transition: filter 0.08s;
-  }
-  .currency-trigger:hover  { filter: brightness(1.2); }
-  .currency-trigger:active { filter: brightness(0.85); }
-
-  /* ── Broker connectivity chip (slice AX) ─────────────────────────
-     Ambient navbar chip showing N/M brokers loaded. Green = all
-     loaded, amber = partial, red = none, slate = API unreachable.
-     Click → /admin/health.
-     Operator: "ambient broker-status indicator" — IBKR equivalent. */
-  .broker-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    height: 1.4rem;
-    padding: 0 0.55rem;
-    border-radius: 9999px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    letter-spacing: 0.07em;
-    cursor: pointer;
-    white-space: nowrap;
-    outline: none;
-    margin-right: 0.3rem;
-    transition: background-color 0.08s, filter 0.08s;
-  }
-  .broker-chip:hover { filter: brightness(1.15); }
-  .broker-chip-dot {
-    width: 0.4rem;
-    height: 0.4rem;
-    border-radius: 50%;
-    background: currentColor;
-  }
-  .broker-chip-ok {
-    color: var(--c-long);
-    background: rgba(74, 222, 128, 0.12);
-    border: 1px solid var(--algo-green-text-dim);
-  }
-  .broker-chip-partial {
-    color: var(--c-action);
-    background: var(--algo-amber-12);
-    border: 1px solid var(--algo-amber-50);
-  }
-  /* Ticker idle (2026-10-24) — market calendar confirms closed, so the
-     KiteTicker WebSocket was never attempted today, by design. Distinct
-     neutral/informational treatment (sky, CLAUDE.md's "info" token) —
-     deliberately NOT green/amber/red, and NOT .broker-chip-unknown
-     (which means "API unreachable", a real failure). No pulse — this is
-     expected, not an alert. brokerChipState() in brokerHealthState.js
-     only returns 'idle' when worstState isn't 'red' — a genuine red
-     account failure always wins the chip color (see that function's
-     own precedence docstring). */
-  .broker-chip-idle {
-    color: var(--algo-sky);
-    background: var(--algo-sky-bg);
-    border: 1px solid var(--algo-sky-border);
-  }
-  .broker-chip-down {
-    color: var(--c-short);
-    background: var(--algo-red-bg-mid);
-    border: 1px solid var(--algo-red-border);
-    animation: algo-mode-dot 2s ease-in-out infinite;
-  }
-  .broker-chip-unknown {
-    color: var(--algo-dim);
-    background: rgba(148, 163, 184, 0.10);
-    border: 1px solid rgba(148, 163, 184, 0.40);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .broker-chip-down { animation: none; }
-    .persist-chip { animation: none; }
-  }
-
-  /* Chase chip removed (2026-10-23 relocation) — trigger moved to a
-     long-press/right-click gesture on the per-page Order button
-     (PageHeaderActions.svelte); its indicator dot + CSS now live there. */
-
-  /* ── Chase live-status drawer (2026-10-23) ──────────────────────────
-     Right-edge slide-in panel wrapping a single persistent ChaseCard
-     instance — see the template comment above the markup for the full
-     mount/visibility design. Visually mirrors OrderTimelineDrawer's own
-     `.otd-*` shell (same backdrop dim, same slide animation) but is a
-     separate, local style block — OrderTimelineDrawer.svelte's scoped
-     CSS isn't reachable here, and (per the fix's own scope) that
-     component is left completely unchanged for OrderBook's per-order
-     timeline view. */
-  .chd-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-drawer);
-    background: rgba(8, 12, 20, 0.42);
-  }
-  .chd-drawer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: calc(var(--z-drawer) + 1);
-    width: min(400px, 100vw);
-    background: #0d1829;
-    border-left: 1px solid var(--algo-amber-border-soft);
-    display: flex;
-    flex-direction: column;
-    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.6);
-    /* Mounted unconditionally (not {#if}) so the inner ChaseCard never
-       remounts/re-polls — visibility is purely this transform/opacity
-       toggle, not DOM presence. */
-    transform: translateX(100%);
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    transition: transform 0.18s ease-out, opacity 0.18s ease-out, visibility 0.18s;
-  }
-  .chd-drawer-open {
-    transform: translateX(0);
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .chd-drawer { transition: none; }
-  }
-  .chd-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.6rem 0.85rem;
-    border-bottom: 1px solid var(--algo-amber-20);
-    background: var(--algo-bg-elev1);
-    flex-shrink: 0;
-  }
-  .chd-title {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-lg);
-    font-weight: 700;
-    color: var(--c-action);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-  .chd-close {
-    background: var(--close-btn-neutral-bg);
-    border: none;
-    cursor: pointer;
-    color: var(--text-lo);
-    padding: 0.15rem;
-    border-radius: 3px;
-    display: flex;
-    align-items: center;
-    transition: color 0.08s, background 0.08s;
-    outline: none;
-  }
-  .chd-close:hover { color: var(--c-short); background: var(--close-btn-neutral-bg-hover); }
-
-  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
-  @media (hover: none) {
-    .chd-close { position: relative; }
-    .chd-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
-  }
-  .chd-body {
-    flex: 1;
-    overflow-y: auto;
-    padding: 0.5rem;
-    scrollbar-width: thin;
-    scrollbar-color: var(--algo-amber-35) transparent;
-  }
-  /* Shell owns the empty/error state explicitly — ChaseCard itself stays
-     silent (renders nothing) when it has zero chases/pending/draft rows,
-     which would otherwise leave this drawer looking blank. */
-  .chd-empty {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    color: var(--text-muted);
-    text-align: center;
-    padding: 2rem 1rem;
-  }
-  .chd-error {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    color: var(--c-short);
-    text-align: center;
-    padding: 0.6rem 1rem;
-  }
-
-  /* ── Persistence bypass chip (slice AK) ───────────────────────────
-     Pill-shaped chip with mode-specific colours so SOFT (amber,
-     recoverable) and HARD (red, includes ticker recycle)
-     read at a glance. Click flips back to OFF — the operator's
-     "I forgot I was in bypass" recovery affordance. */
-  .persist-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    height: 1.4rem;
-    padding: 0 0.55rem;
-    border-radius: 9999px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    letter-spacing: 0.07em;
-    cursor: pointer;
-    white-space: nowrap;
-    outline: none;
-    margin-right: 0.3rem;
-    transition: background-color 0.08s, filter 0.08s;
-    animation: algo-mode-dot 2s ease-in-out infinite;
-  }
-  .persist-chip:hover { filter: brightness(1.15); }
-  .persist-chip-soft {
-    color: var(--c-action);
-    background: var(--algo-amber-12);
-    border: 1px solid var(--algo-amber-50);
-  }
-  .persist-chip-hard {
-    color: var(--c-short);
-    background: var(--algo-red-bg-mid);
-    border: 1px solid var(--algo-red-border);
-  }
-
-  /* ── Status-driven surface card — used across algo pages ───────────────────
-     Operator: "make accent consistent with colors for cards in all
-     pages". Every card now carries the same 3px amber left-border
-     accent by default. Status variants override `border-left-color`
-     (NOT `border-left` shorthand) so the left rule keeps its 3px
-     width but recolours to match the status tint — active green,
-     triggered red, etc. Non-status cards keep the canonical amber
-     ascent. Pages that previously added `.cmd-surface` for an amber
-     left rule now get it for free; the per-page custom accents
-     (`.opt-trade-surface`, `.brokers-h`, …) inherit a single
-     visual rhythm. */
-  :global(.algo-status-card) {
-    background: linear-gradient(180deg, var(--card-stop-hi) 0%, var(--card-stop-mid) 100%);
-    border: 1.5px solid var(--white-10);
-    border-radius: 6px;
-    padding: 0.75rem;
-    box-shadow: 0 2px 8px var(--black-45), inset 0 1px 0 var(--white-08);
-    color: var(--algo-slate);
-    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
-  }
-  /* Status-coded card chrome retired. Agent cards already carry a
-     colored status dot in their title row (line 696 of /automation
-     +page.svelte: <span class="w-2 h-2 rounded-full {statusDot}">),
-     plus an ON/OFF pill on the right and an animate-pulse class on
-     triggered rows. The frame ring + colored left rule duplicated
-     the same info on a more cluttered surface. Inactive gets opacity
-     dim only — keeps the row scannable as "this one's idle" without
-     repainting the chrome. */
-  :global(.algo-status-card[data-status="inactive"]) {
-    opacity: 0.82;
-  }
-  :global(.algo-status-card[data-status="running"]) {
-    border-color: var(--algo-amber-65);
-    border-left-color: var(--c-action);
-    box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px var(--algo-amber-18);
-  }
-  :global(.algo-status-card[data-status="cooldown"]) {
-    border-color: var(--algo-amber-40);
-    border-left-color: rgba(251,191,36,0.75);
-  }
-  :global(.algo-status-card[data-status="error"]) {
-    border-color: rgba(248,113,113,0.85);
-    border-left-color: var(--c-short);
-    box-shadow: 0 2px 8px var(--black-45), 0 0 0 1px rgba(248,113,113,0.28);
-  }
-
-  /* ── View-transition cross-fade (slice AY, item 23) ─────────────────
-     Fires when document.startViewTransition() is available. 120ms
-     opacity sweep replaces the hard content swap; invisible under
-     prefers-reduced-motion because the animation-duration is zeroed.
-     Duration is intentionally short — this is page navigation, not
-     a cinematic entrance. The :global selector is required because
-     these pseudo-elements live outside any Svelte component scope. */
-  @media (prefers-reduced-motion: no-preference) {
-    :global(::view-transition-old(root)),
-    :global(::view-transition-new(root)) {
-      animation-duration: 120ms;
-      animation-timing-function: ease-out;
-    }
-  }
-
-  /* ── CardHeader theming — algo dark scheme ───────────────────────────
-     Matches the canonical .card-header-row / .mp-bucket-head idiom:
-     bare flex row, no padding — only a gap between items. Title
-     typography follows .algo-card-title exactly (amber #fbbf24,
-     monospace, uppercase, 0.04em tracking, 700 weight, 0.6rem).
-     Timestamp uses the canonical muted secondary color.
-
-     --ch-bg/--ch-border-bottom (2026-10-12, operator: "apply the header
-     color scheme for other panels in other pages and modals. this
-     should use a common code for headers") — generalizes what was
-     first built Pulse-only (MarketPulse.svelte's own .mp-bucket-wrap
-     override, now removed as redundant) into the ONE shared default
-     every CardHeader in the algo app inherits, so every card header
-     everywhere gets a subtly different shade than its own panel body
-     for emphasis, with zero per-page override needed. Deliberately a
-     semi-transparent highlight-only gradient (fading to fully
-     transparent), NOT a hardcoded base color — it sits on top of
-     whatever background the enclosing card already painted, so this
-     works identically regardless of which --card-bg-* token a given
-     card happens to use. Any page/modal that needs a DIFFERENT header
-     treatment can still override --ch-bg/--ch-border-bottom locally
-     (CSS custom properties resolve nearest-ancestor-wins) — see
-     `(public)/+layout.svelte`'s own distinct light-theme override,
-     intentionally left alone. */
-  :global(body) {
-    /* 2026-10-13 (CardHeader sweep round 2, item 1 follow-up) —
-       `--card-divider` is declared ONLY inside `.card-theme-dark`/
-       `.card-theme-cream` (app.css), a class applied to a DIV that is a
-       CHILD of body, never body itself. CSS custom properties fully
-       substitute their own var() references at the element where
-       they're declared, using THAT element's inheritance chain — body
-       has no ancestor-or-self access to a child's custom property, so
-       `--ch-border-bottom: 1px solid var(--card-divider)` below was
-       silently invalid-at-computed-value-time for EVERY CardHeader in
-       the algo app since it was introduced (2026-10-12) — confirmed via
-       direct measurement (`borderBottomWidth: 0px`) on a plain,
-       non-grid panel. Declaring the SAME literal here too (not just in
-       app.css) gives body — and everything under it, including
-       ActivityLogModal's `use:portal`-relocated DOM, which sits outside
-       `.algo-viewport.card-theme-dark` entirely — a valid value to
-       substitute. Keep in sync with app.css's `.card-theme-dark
-       { --card-divider }` value; this file is (algo)-only (always
-       dark theme), so there is no light-theme variant to keep in sync
-       here. */
-    --card-divider: rgba(126, 151, 184, 0.40);
-    --ch-bg: linear-gradient(180deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0) 100%);
-    --ch-border-bottom: 1px solid var(--card-divider);
-    --ch-padding: 0;
-    --ch-gap: 0.4rem;
-    --ch-title-font-family: var(--font-numeric);
-    --ch-title-size: 0.6rem;
-    --ch-title-weight: 700;
-    /* 2026-10-13 (CardHeader sweep round 3, Part A) — was var(--c-action)
-       (amber), which collided with AlgoTabs' own default untagged-tab
-       color (`tab.color ?? 'amber'` in AlgoTabs.svelte), making a plain
-       CardHeader title read as "just another tab." Switched to
-       --algo-slate (white), matching MarketPulse's own .mp-bucket-label
-       neutral default. This body-level declaration is what every
-       CardHeader in the algo app actually resolves against — a custom
-       property declared here always wins over CardHeader.svelte's own
-       internal var() fallback (same ancestor-wins rule as the
-       --card-divider note just above), so CardHeader.svelte's fallback
-       was changed to the same value in the same commit for consistency,
-       but updating ONLY that file would have been dead code here. */
-    --ch-title-color: var(--algo-slate);
-    --ch-title-letter-spacing: 0.04em;
-    --ch-title-transform: uppercase;
-    --ch-ts-size: 0.65rem;
-    --ch-ts-color: var(--c-muted);
-  }
-
-  /* Demo banner — between ImpersonationBanner and <main>, outside algo-content.
-     Full-width sibling so it spans the viewport regardless of algo-content padding. */
-  .demo-banner {
-    position: fixed;
-    top: 3rem;
-    left: 0;
-    right: 0;
-    z-index: var(--z-subnav);
-    height: 2rem;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0 0.75rem;
-    background: rgba(15, 23, 42, 0.97);
-    border-bottom: 1px solid var(--slate-30);
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-  }
-  .demo-banner-text { color: rgba(148, 163, 184, 0.85); flex: 1; }
-  .demo-banner-text strong { color: var(--c-action); font-weight: 700; }
-  .demo-banner-close {
-    flex-shrink: 0;
-    background: none;
-    border: none;
-    color: rgba(148, 163, 184, 0.50);
-    cursor: pointer;
-    font-size: 1rem;
-    line-height: 1;
-    padding: 0 0.15rem;
-    transition: color 0.1s;
-  }
-  .demo-banner-close:hover { color: rgba(148, 163, 184, 0.90); }
-
-  /* Coarse-pointer tap target: 44px hit area without changing layout (pseudo-element). */
-  @media (hover: none) {
-    .demo-banner-close { position: relative; }
-    /* 44px wide, but only as tall as the 2rem banner so the hit area never spills onto the page header below. */
-    .demo-banner-close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 2rem; transform: translate(-50%, -50%); }
-  }
-
-  /* Demo banner — shift below ps-strip when active */
-  :global(.algo-viewport:has(.ps-strip)) .demo-banner {
-    top: calc(3rem + 1.5rem);
-  }
-  /* Push page-header below demo banner when visible */
-  :global(.algo-card:has(.demo-banner) .page-header) {
-    top: calc(3rem + 2rem);
-  }
-  :global(.algo-viewport:has(.ps-strip):has(.demo-banner) .page-header) {
-    top: calc(3rem + 1.5rem + 2rem);
-  }
   /* Push algo-content padding down when demo banner visible */
   :global(.algo-card:has(.demo-banner)) .algo-content {
     padding-top: calc(3rem + 2rem + 1.8rem);
   }
+
   :global(.algo-viewport:has(.ps-strip):has(.demo-banner)) .algo-content {
     padding-top: calc(3rem + 1.5rem + 2rem + 1.8rem);
   }

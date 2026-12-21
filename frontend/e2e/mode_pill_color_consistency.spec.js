@@ -18,9 +18,14 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
-const layoutSrc = readFileSync(
+// The mode chip's markup + CSS moved out of the layout into AlgoShellModeChip.svelte.
+const layoutOnlySrc = readFileSync(
   new URL('../src/routes/(algo)/+layout.svelte', import.meta.url).pathname, 'utf8'
 );
+const modeChipSrc = readFileSync(
+  new URL('../src/lib/AlgoShellModeChip.svelte', import.meta.url).pathname, 'utf8'
+);
+const layoutSrc = layoutOnlySrc + '\n' + modeChipSrc;
 const chaseCardSrc = readFileSync(
   new URL('../src/lib/order/ChaseCard.svelte', import.meta.url).pathname, 'utf8'
 );
@@ -273,9 +278,11 @@ test.describe('HALT mode pill (Sprint 4, D1) — distinct from LIVE, never burie
     // The standalone `class="algo-mode-badge algo-halt-toggle"` button is gone.
     expect(layoutSrc).not.toMatch(/class="algo-mode-badge algo-halt-toggle"/);
     // Both the desktop and mobile instances render the merged pill.
-    expect(layoutSrc.match(/class="algo-mode-badge mode-trigger/g)?.length ?? 0).toBe(2);
-    expect(layoutSrc).toMatch(/data-pill-action=\{_directToggle \? 'toggle' : \(_selectable\.length > 0 \? 'menu' : 'none'\)\}/);
-    expect(layoutSrc).toMatch(/onclick=\{\(\) => _onModeTriggerClick\(toggle\)\}/);
+    // The chip template now lives once in AlgoShellModeChip; the layout instantiates it twice.
+    expect(layoutSrc.match(/class="algo-mode-badge mode-trigger/g)?.length ?? 0).toBe(1);
+    expect(layoutOnlySrc.match(/<AlgoShellModeChip mode=/g)?.length ?? 0).toBe(2);
+    expect(layoutSrc).toMatch(/data-pill-action=\{directToggle \? 'toggle' : \(selectable\.length > 0 \? 'menu' : 'none'\)\}/);
+    expect(layoutSrc).toMatch(/onclick=\{\(\) => onTriggerClick\(toggle\)\}/);
   });
 
   test('mode dropdown filter excludes halt and live (both owned by the merged pill on prod)', () => {
@@ -283,7 +290,8 @@ test.describe('HALT mode pill (Sprint 4, D1) — distinct from LIVE, never burie
     expect(layoutSrc).toMatch(/return allowedModes\.filter\(\(x\) => x !== 'halt' && x !== 'live'\);/);
     // Markup moved into NavCombobox: the layout feeds it `items` built from this list.
     expect(layoutSrc).toMatch(/\{@const _selectable = _selectableDropdownModes\(\)\}/);
-    expect(layoutSrc).toMatch(/items=\{_selectable\.map\(m => /);
+    expect(layoutSrc).toMatch(/items=\{selectable\.map\(m => /);
+    expect(layoutSrc).toMatch(/selectable=\{_selectable\}/);
   });
 
   test('direct-toggle gate: canToggleLiveLock + prod live/halt + the opposite mode allowed (_isDirectLockToggle)', () => {
