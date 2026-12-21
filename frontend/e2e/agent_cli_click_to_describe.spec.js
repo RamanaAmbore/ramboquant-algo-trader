@@ -49,6 +49,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 const TIMEOUT = 20_000;
 
@@ -138,6 +139,7 @@ const describePanel = (page) => page.locator('[data-testid="agent-cli-describe-p
 test.describe('AgentCliEditor — click-to-describe already-typed tokens', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
   });
 
   // ── (a) clauseKind coverage ──────────────────────────────────────────
@@ -398,6 +400,7 @@ async function mockAgents(page) {
 test.describe('Automation page — JSON-preview card click-to-describe (Part 2)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
     await mockAgents(page);
   });
 

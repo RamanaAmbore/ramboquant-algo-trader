@@ -43,6 +43,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 test.use({ projects: ['chromium-desktop'] });
 
@@ -76,6 +77,7 @@ async function goConsole(page) {
 test.describe('Console — single CLI box', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
     await goConsole(page);
   });
 
@@ -197,37 +199,8 @@ test.describe('Console — single CLI box', () => {
   });
 
   test('WHEN log(...) DO render(...) (the new event-agent syntax) shows "Create agent"', async ({ page }) => {
-    // Splice in the `log`/`render` catalog rows if the live backend this
-    // spec runs against hasn't been redeployed with Wave 2's new catalog
-    // row yet — same pattern automation_console_unified_grammar.spec.js's
-    // `help` row already uses; a no-op once the real deploy ships it.
-    await page.route((url) => new URL(url).pathname === '/api/admin/grammar/tokens', async (route) => {
-      const response = await route.fetch();
-      const rows = await response.json();
-      const grammar = new URL(route.request().url()).searchParams.get('grammar');
-      if (grammar === 'condition' && !rows.some((r) => r.token === 'log' && r.token_kind === 'log_filter')) {
-        rows.push({
-          id: 999103, grammar_kind: 'condition', token_kind: 'log_filter', token: 'log', value_type: 'void',
-          params_schema: {
-            tag: { type: 'freetext', required: true },
-            min_level: { type: 'enum', enum: ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], default: 'INFO' },
-            where: { type: 'object', required: false },
-          },
-        });
-      }
-      if (grammar === 'action') {
-        const renderRow = rows.find((r) => r.token === 'render' && r.token_kind === 'render_action');
-        if (renderRow && !(renderRow.params_schema || {}).render) {
-          renderRow.params_schema = { ...renderRow.params_schema, render: { type: 'freetext', required: true } };
-        } else if (!renderRow) {
-          rows.push({
-            id: 999104, grammar_kind: 'action', token_kind: 'render_action', token: 'render',
-            params_schema: { render: { type: 'freetext', required: true }, gate: { type: 'boolean', required: false } },
-          });
-        }
-      }
-      await route.fulfill({ response, json: rows });
-    });
+    // The `log`/`render` rows are part of the shared catalog fixture
+    // (consoleCliCatalog.js ROWS), so no per-spec splice is needed.
 
     const cli = page.locator('.agent-cli-textarea');
     await cli.fill('WHEN log(tag=error, min_level=ERROR) DO render(render=error) #name="ZZZ Dispatch Check"');
@@ -241,6 +214,7 @@ test.describe('Console — single CLI box', () => {
 test.describe('Console — Guide link + kind-selector dropdown, relocated to the tab row (2026-10)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
     await goConsole(page);
   });
 
