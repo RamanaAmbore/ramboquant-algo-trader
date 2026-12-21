@@ -244,15 +244,9 @@ class TestW3SettlementDriftCritical:
 
         result = apply_day_change_backstop(df)
 
-        # Case 2 backstop fires:
-        # day_change_val = pnl − (close − avg) × oq
-        # = 100 − (495 − 485) × 10 = 100 − 100 = 0.0
-        # This is NOT the right formula for W3. The REAL day_change_val should
-        # come from the market data layer using prev_close.
-        # However, the backstop in positions.py can't see prev_close directly —
-        # it only works on stored day_change_val. The fix is that the route handler
-        # or the route's polars expression should use prev_close in the formula.
-        # For now, we verify the backstop doesn't make it worse.
+        # Case 2 backstop fires: day_change_val = pnl − (close − avg) × oq = 100 − (495 − 485) × 10 = 0.0.
+        # That is NOT the right W3 formula (the real value comes from the market data layer using
+        # prev_close, which the backstop cannot see); here we only verify it doesn't make it worse.
         assert result is not None
         assert "day_change_val" in result.columns
 
@@ -872,11 +866,9 @@ def _run_pos_override(
     if mock_time is None:
         mock_time = datetime(2026, 8, 20, 9, 0, 0, tzinfo=_IST)
 
-    # _fetch_snapshot_close_map's query now returns 6 columns (audit item #4
-    # — added kind/qty so the caller can gate a holdings-sourced baseline).
-    # Pad legacy 4-tuple fixtures with (kind='positions', qty=None) — a
-    # plain positions-kind baseline with no pro-ration context, matching
-    # the pre-fix unconditional-use behaviour these tests assert on.
+    # _fetch_snapshot_close_map's query now returns 6 columns (audit item #4: kind/qty added).
+    # Pad legacy 4-tuple fixtures with (kind='positions', qty=None): a plain positions baseline
+    # with no pro-ration context, matching the pre-fix behaviour these tests assert on.
     padded_rows = [
         (acct, sym, ref_close, total_pnl, "positions", None)
         for (acct, sym, ref_close, total_pnl) in snapshot_rows
