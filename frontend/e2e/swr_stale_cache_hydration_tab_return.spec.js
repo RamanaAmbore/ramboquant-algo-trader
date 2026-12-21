@@ -18,8 +18,8 @@
  * `meta.hydratedStale`, which PositionStrip routes through its EXISTING
  * `.ps-stale` amber tint + STALE@HH:MM tooltip. The derivatives page's
  * `_readCacheEntry` and LogPanel's Tier-2 hydrate opt into the same read;
- * the derivatives page surfaces a `CACHED` reason on its EXISTING
- * `.payoff-stale-badge`.
+ * the derivatives page surfaces a "strategy" reason on the shared
+ * `S@HH:MM` stale badge (StaleBadge.svelte, data-reasons ~= strategy).
  *
  * Every surface gets a dedicated test asserting the four behaviours:
  *   (1) the old value stays visible through the WHOLE in-flight window,
@@ -125,11 +125,12 @@ async function ageCacheEntries(page, keys, ageMs) {
  *  `_payoffStaleReason` going null REMOVES the element (`{#if}`), and
  *  Playwright's `expect(locator).not.toHaveText()` cannot evaluate against
  *  a missing element (it times out with "element(s) not found"). */
+const STRAT_BADGE = '[data-testid="stale-badge"][data-reasons~="strategy"]';
 async function badgeText(page) {
   // allTextContents() does not wait for the node: the badge is removed by
   // `{#if}` the moment the flag clears, and a count()-then-textContent() pair
   // raced that removal and hung until the poll's own timeout.
-  const texts = await page.locator('.payoff-stale-badge').allTextContents();
+  const texts = await page.locator(STRAT_BADGE).allTextContents();
   return texts.join('').trim();
 }
 
@@ -277,7 +278,7 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
   test.describe('Derivatives page', () => {
     test.describe.configure({ mode: 'serial' });
 
-  test('Derivatives: an expired strategy snapshot is restored and badged CACHED while the refetch is held, then the live response clears it', async ({ page }) => {
+  test('Derivatives: an expired strategy snapshot is restored and badged S@HH:MM while the refetch is held, then the live response clears it', async ({ page }) => {
     await primeDerivatives(page);
     const aged = await ageCacheEntries(page, [OPTIONS_STATE_KEY, ...BOOK_KEYS], 30 * 60 * 1000); // > 5-min snapshot TTL
     expect(aged[OPTIONS_STATE_KEY]).toBe('aged');
@@ -288,14 +289,19 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     await simulateTabReturnReload(page);
 
     // (1)+(2) chart renders from the restored snapshot (not the
-    // "Resolving spot…" placeholder) and the EXISTING badge reads CACHED.
+    // "Resolving spot…" placeholder) and the shared badge shows the strategy reason.
     await expect(page.locator('.payoff-svg').first()).toBeVisible({ timeout: 20_000 });
-    const badge = page.locator('.payoff-stale-badge');
-    await expect(badge).toHaveText('CACHED', { timeout: 10_000 });
-    await expect(badge).toHaveAttribute('title', /Restored from this browser's last saved snapshot/);
+    const badge = page.locator(STRAT_BADGE).first();
+    await expect(badge).toHaveText(/^S@/, { timeout: 10_000 });
+    // The Payoff card's OWN header carries the badge too (card-scope `payoff`), before its button group.
+    await expect(page.locator('.card-header', { has: page.locator('.ch-title', { hasText: 'Payoff' }) })
+      .locator('.ch-right ' + STRAT_BADGE)).toHaveCount(1);
+    await badge.click();
+    await expect(page.locator('[role="tooltip"]').filter({ hasText: /Strategy: last good .*cached copy/ })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect.poll(() => hs.pending.length, { timeout: 15_000 }).toBeGreaterThan(0);
     await expect(page.locator('.payoff-svg').first()).toBeVisible();
-    await expect(badge).toHaveText('CACHED');
+    await expect(badge).toHaveText(/^S@/);
 
     // (3) release the held requests AND force one more live refetch through
     // the page's own header RefreshButton (`_refreshAll` →
@@ -308,7 +314,7 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     await resp;
     // (3) the flag clears → the badge is REMOVED (or shows an unrelated
     // backend reason); the chart stays.
-    await expect.poll(() => badgeText(page), { timeout: 30_000 }).not.toBe('CACHED');
+    await expect.poll(() => badgeText(page), { timeout: 30_000 }).toBe('');
     await expect(page.locator('.payoff-svg').first()).toBeVisible();
   });
 
@@ -319,17 +325,17 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     const hs = holdRoute(page, STRATEGY_ROUTE);
     await hs.arm();
     await simulateTabReturnReload(page);
-    const badge = page.locator('.payoff-stale-badge');
-    await expect(badge).toHaveText('CACHED', { timeout: 20_000 });
+    const badge = page.locator(STRAT_BADGE).first();
+    await expect(badge).toHaveText(/^S@/, { timeout: 20_000 });
     await expect.poll(() => hs.pending.length, { timeout: 15_000 }).toBeGreaterThan(0);
 
     // (4) fail every held strategy request; keep failing new ones for a
     // moment so the page's own retry can't slip a success through.
     await hs.fail();
     await expect(page.locator('.payoff-svg').first()).toBeVisible();   // chart still there
-    // Either reason is a correct "stale, not blank" verdict: CACHED (no
-    // response applied yet) or LAST-KNOWN-GOOD (a refetch failed on top).
-    await expect(badge).toHaveText(/^(CACHED|LAST-KNOWN-GOOD)$/);
+    // Either reason (cached, no response applied yet / last-known-good after a
+    // failed refetch) is the same strategy reason on the shared badge.
+    await expect(badge).toHaveText(/^S@/);
     // The genuine empty-state placeholder must NOT be shown.
     await expect(page.getByText(/Resolving spot/i)).toHaveCount(0);
 
@@ -338,7 +344,7 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     const resp = page.waitForResponse((r) => STRATEGY_ROUTE.test(r.url()) && r.ok(), { timeout: 60_000 });
     await page.locator('.page-header-actions .rf-btn').first().click({ force: true }); // closed-market toast can overlay the header
     await resp;
-    await expect.poll(() => badgeText(page), { timeout: 30_000 }).not.toMatch(/^(CACHED|LAST-KNOWN-GOOD)$/);
+    await expect.poll(() => badgeText(page), { timeout: 30_000 }).toBe('');
     await expect(page.locator('.payoff-svg').first()).toBeVisible();
   });
 
@@ -363,14 +369,14 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     // A brand-new page boots the whole derivatives route cold; under a 2-worker
     // run that first paint takes longer than the 20 s used for warm pages.
     await expect(tab2.locator('.payoff-svg').first()).toBeVisible({ timeout: 60_000 });
-    // Either stale reason is the correct verdict on a cold tab: CACHED while the
-    // held refetch is outstanding, LAST-KNOWN-GOOD if a refetch already failed.
+    // The strategy reason is the correct verdict on a cold tab (cached while the
+    // held refetch is outstanding, last-known-good if a refetch already failed).
     // The badge is read by poll (see badgeText), so a cold mobile boot that
     // lands the reason a moment later does not fail the test.
-    await expect.poll(() => badgeText(tab2), { timeout: 30_000 }).toMatch(/^(CACHED|LAST-KNOWN-GOOD)$/);
+    await expect.poll(() => badgeText(tab2), { timeout: 30_000 }).toMatch(/^S@/);
     await expect(tab2.getByText(/Resolving spot/i)).toHaveCount(0);
     await hs.release();
-    await expect.poll(() => badgeText(tab2), { timeout: 60_000 }).not.toBe('CACHED');
+    await expect.poll(() => badgeText(tab2), { timeout: 60_000 }).toBe('');
     await tab2.close();
   });
 

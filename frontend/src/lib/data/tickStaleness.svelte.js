@@ -56,6 +56,7 @@ const TICK_STALE_MS = (() => {
 //    activityStore.svelte.js / toastStore.svelte.js convention) ──────────
 let _ticksStale = $state(false);
 let _ticksStaleSinceLabel = $state('');
+let _ticksStaleSinceMs = $state(0);
 
 /** Public read-only surface consumed by RefreshButton.svelte. */
 export const tickStaleness = {
@@ -65,6 +66,8 @@ export const tickStaleness = {
   /** IST HH:MM of the last real tick/snapshot, captured once at the
    *  moment staleness flips true (not re-rendered every check). */
   get sinceLabel() { return _ticksStaleSinceLabel; },
+  /** Epoch-ms of the last real tick (same moment as sinceLabel); 0 when not stale. */
+  get sinceMs() { return _ticksStaleSinceMs; },
 };
 
 let _started = false;
@@ -124,6 +127,7 @@ function _check() {
   if (gap < TICK_STALE_MS) return;
   if (!_ticksStale) {
     _ticksStaleSinceLabel = _fmtIstHHMM(_lastTickAt);
+    _ticksStaleSinceMs = _lastTickAt;
     _ticksStale = true;
   }
   if (!_toastFired) {
@@ -194,6 +198,7 @@ export function _stopTickStalenessWatchForTests() {
   _started = false;
   _ticksStale = false;
   _ticksStaleSinceLabel = '';
+  _ticksStaleSinceMs = 0;
   _toastFired = false;
   _lastTickAt = Date.now();
   _lastVisibleAt = Date.now();

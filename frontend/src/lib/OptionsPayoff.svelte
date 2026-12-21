@@ -49,7 +49,7 @@
    *   asOfDays?:    number|null,
    *   onAsOfDaysChange?: ((days: number|null) => void) | null,
    *   spotState?:   'ready'|'loading'|'error'|'unavailable',
-   *   spotStale?:   boolean, decision?: {maxProfit:number|null,maxLoss:number|null,pop:number|null,ev:number|null}|null,
+   *   decision?: {maxProfit:number|null,maxLoss:number|null,pop:number|null,ev:number|null}|null,
    * }} */
   let {
     payoff = [],
@@ -204,15 +204,6 @@
     // nothing, the pre-fix blank-pill case, which is also this prop's own
     // 'unavailable' meaning).
     spotState = /** @type {'ready'|'loading'|'error'|'unavailable'} */ ('ready'),
-    // Per-symbol tick staleness (Fix 3, 2026-12-14) — true when the live
-    // tick backing `spot` hasn't updated in at least
-    // symbolStoreArbitration.js's STALE_THRESHOLD_MS (75s), while the
-    // underlying's own segment is open. Only meaningful when `spot != null`
-    // (a resolved value actually backed by a real tick); the caller never
-    // sets this while the segment is closed or the spot came from a
-    // tick-less fallback (e.g. `strategy.spot`) — see the page's own
-    // `_payoffSpotStale` derived for the exact gating.
-    spotStale = false,
     // Decision overlays ({maxProfit,maxLoss,pop,ev}); null (default) = no extra rows/chips.
     decision = /** @type {{maxProfit:number|null,maxLoss:number|null,pop:number|null,ev:number|null}|null} */ (null),
   } = $props();
@@ -1382,7 +1373,7 @@
       {@render popRow('Exp P&L', fmtPillPart(curveAtSpot?.expiry_value), _EXP_EXP_TEXT, 'pp-exp')}
     {/snippet}
     <PayoffChartStats bind:_psHintOpen bind:_psHintAnchor {_psHintKeydown} {_spotFlash}
-      {legCount} {spot} {spotState} {spotStale} {spotPct} {prevClose} {spotAnchor}
+      {legCount} {spot} {spotState} {spotPct} {prevClose} {spotAnchor}
       {dayPnl} {modelDayPnl} {_spotOutOfView} {_spotInDataRange} {curveAtSpot}
       {realizedPnl} {dte} {ivProxy} {decision} {breakevens} {fmtMoney} {fmtSpot} />
 

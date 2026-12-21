@@ -623,6 +623,8 @@
   --fs-lg:  0.72rem;
   --fs-xl:  0.85rem;
   --fs-2xl: 1.55rem;
+  --radius-pill: 9999px;          /* fully-rounded pill (StaleBadge) */
+  --radius-round: 50%;            /* circle */
 
   /* Canonical card-bg gradient — single source for every .algo-card,
      .bucket-card, and chart-wrapper surface that uses the dark navy

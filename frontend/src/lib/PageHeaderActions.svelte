@@ -19,9 +19,7 @@
   import { formatSymbol } from '$lib/data/decomposeSymbol';
   import { longPress } from '$lib/actions/longPress.js';
   import InfoHint from '$lib/InfoHint.svelte';
-  // Symbol-resolver imports retired — operators pick tradeable
-  // symbols directly (no NIFTY 50 → NIFTY26JUNFUT mapping). Operator:
-  // "we don't have symbol and resolver concept now."
+  import StaleBadge from '$lib/StaleBadge.svelte';
   import {
     loadAccounts,
     accountsReadyStore,
@@ -228,6 +226,7 @@
 <!-- The three action icons — inline-flex so they sit flush in the
      page-header's row layout without extra wrapper margin. -->
 <span class="pha-wrap">
+  <StaleBadge id="page" />
   <!-- Tooltips + aria-labels mirror the modal titles ("Orders" /
        "Charts" / "Activity"), which in turn mirror the page-route
        names (/orders, /charts, /automation/activity). Earlier the order

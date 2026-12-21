@@ -57,6 +57,8 @@
   } from '$lib/data/instruments';
   import { resolveUnderlying, buildUnderlyingSpotPairs, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState } from '$lib/data/resolveUnderlying';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
+  import { setStaleExtras, clearStaleExtras } from '$lib/data/staleSignal.js';
+  import { derivStaleReasons } from '$lib/derivatives/staleReasons.js';
   import { expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol';
@@ -171,6 +173,8 @@
   // stale-while-revalidate rule createDataStore's `meta.hydratedStale`
   // follows (2026-12 "UI goes blank on tab return" fix).
   let _strategyHydratedStale = $state(false);
+  // Epoch-ms of the last GOOD strategy payload (live success, or the cache entry's own ts).
+  let _stratGoodAt = $state(0);
   // Canonical account display order map — subscribed so `accountChoices`
   // re-derives whenever fetchBrokerOrder() resolves after cold load.
   let _derivOrderMap = $state(/** @type {Record<string,number>} */ ({}));
@@ -5107,6 +5111,7 @@
       // by the _thisGen check) can't push the timestamp forward twice.
       strategyErr   = '';
       _stratFails   = 0;
+      _stratGoodAt  = Date.now();
       // Never cache a what-if response — a reload must always come
       // back showing the real current DTE, never a hypothetical one
       // the operator happened to leave the slider on.
@@ -5244,6 +5249,7 @@
         // leaves the flag untouched (false).
         if (d._stale === true) {
           _strategyHydratedStale = true;
+          _stratGoodAt = Number(d.ts) || 0;
           debugLog('payoff:strategy', 'hydrated-stale', { underlying: strategy?.underlying, ts: d.ts });
         }
         debugLog('payoff:strategy', 'loaded', {
@@ -5794,31 +5800,13 @@
     return isTimestampStale(ts, _staleCheckNow);
   });
 
-  /** P2-A fix (2026-11-29 audit): a short, explicit marker whenever the
-   *  Payoff chart's Mark/Exp P&L numbers are NOT priced off a fresh live
-   *  fetch for the CURRENT root — mirrors this app's own "last-known-good
-   *  must be shown with an explicit marker, never silently passed as
-   *  current" rule (the STALE@HH:MM convention in pulseColumns.js and the
-   *  TICKS STALE badge in RefreshButton.svelte — reused visually below,
-   *  not reinvented). `loadStrategy`'s catch block (see its own comment)
-   *  correctly keeps the last-good `strategy` on a failed refetch, but
-   *  previously had no visible marker for it at all; the backend's own
-   *  `spot_source`/leg `ltp_source` degradation signals were also never
-   *  surfaced anywhere on this page.
-   *  Null when `payoffDisplay` is null for the ordinary "no legs picked
-   *  yet" cold-start case — only the frozen expired-but-held valuation
-   *  (this file's own freeze logic, see loadStrategy's `_hasEnabledLegs`
-   *  wipe + the P1 cache-clear fix above) is flagged there. */
+  /** P2-A (2026-11-29): marker for degraded/frozen Payoff pricing (FROZEN expired-but-held
+   *  valuation, FALLBACK / PREV-CLOSE spot, EST LTP). Staleness itself (failed refetch, cached
+   *  restore, cached quote, frozen tick) is the shared S@HH:MM header badge, fed by the effect below. */
   const _payoffStaleReason = $derived.by(() => {
     if (!payoffDisplay) {
       return legs.some((/** @type {any} */ l) => l._expiredFrozen) ? 'FROZEN' : null;
     }
-    if (_stratFails > 0) return 'LAST-KNOWN-GOOD';
-    // Cold start served an EXPIRED cache snapshot (stale-while-revalidate,
-    // see `_readCacheEntry`) and no live refetch has landed yet. Checked
-    // after LAST-KNOWN-GOOD so a refetch that is actively FAILING on top
-    // of a cached restore reports the more actionable reason.
-    if (_strategyHydratedStale) return 'CACHED';
     if (strategy?.spot_source === 'fallback') return 'FALLBACK SPOT';
     if (strategy?.spot_source === 'close-db') return 'PREV-CLOSE SPOT';
     if ((strategy?.legs ?? []).some(l => l?.ltp_source === 'avg_cost' || l?.ltp_source === 'estimated')) return 'EST LTP';
@@ -5827,8 +5815,6 @@
   const _payoffStaleTitle = $derived.by(() => {
     switch (_payoffStaleReason) {
       case 'FROZEN':           return 'Every leg on this underlying is held past its own expiry freeze — Mark/Exp P&L show the frozen settlement value, not a live re-price.';
-      case 'LAST-KNOWN-GOOD':  return 'The latest strategy-analytics refetch failed — showing the last successfully loaded values.';
-      case 'CACHED':           return 'Restored from this browser\'s last saved snapshot (older than 5 minutes) — refreshing from the backend now.';
       case 'FALLBACK SPOT':    return 'Backend could not resolve a real anchor contract for the spot price — showing a degraded (strike-derived) fallback spot.';
       case 'PREV-CLOSE SPOT':  return 'Backend resolved spot from the previous close, not a live quote.';
       case 'EST LTP':          return 'At least one leg has no live LTP — priced off its average cost instead.';
@@ -5836,6 +5822,17 @@
     }
   });
 
+
+  // Feed the shared S@HH:MM header badge (lib/data/staleSignal.js) from the
+  // existing strategy / spot / tick signals above; cleared when the page leaves.
+  $effect(() => {
+    setStaleExtras('derivatives', derivStaleReasons({
+      stratFails: _stratFails, goodAt: _stratGoodAt, hydratedStale: _strategyHydratedStale,
+      strategy, spotTickStale: _payoffSpotStale,
+      spotTickTs: _payoffSpotStale ? liveSnap(_payoffSpotWatchSymbol)?.ltp_ts ?? null : null,
+    }));
+  });
+  onDestroy(() => clearStaleExtras('derivatives'));
 </script>
 
 <svelte:head><title>Derivatives | RamboQuant Analytics</title></svelte:head>
@@ -6040,7 +6037,7 @@
          in the Aggregate / Risk kv-block below the chart. SPOT / TDAY /
          EXP / DTE / σ / LEGS live in the on-chart stat overlay. -->
     <CardHeader
-      title="Payoff"
+      title="Payoff" staleScope="payoff"
       loading={loading || _strategyInFlight > 0}
       bind:isFullscreen={_fsPayoff}
       label="Payoff"
@@ -6241,7 +6238,7 @@
         asOfDays={_asOfDays}
         onAsOfDaysChange={_onPayoffAsOfDaysChange}
         spotState={_payoffSpotState}
-        spotStale={_payoffSpotStale} decision={payoffDisplay?.decision ?? null}
+        decision={payoffDisplay?.decision ?? null}
         height={320} />
     </div>
   </div>
@@ -6272,7 +6269,7 @@
          fullscreen/refresh) is unchanged — only the wrapper
          markup changed. -->
     <CardHeader
-      title="Positions"
+      title="Positions" staleScope="book"
       bind:isFullscreen={_fsLegs}
       bind:filter={_filterLegs}
       label="Legs"
@@ -7787,8 +7784,9 @@
      per-component, so the rule must live where the markup lives. */
 
   /* Payoff degraded/frozen-data marker (P2-A, 2026-11-29 audit) — same
-     amber-pill shape/palette as `.rf-tick-stale-badge` (RefreshButton
-     .svelte) and the STALE@HH:MM account badge (pulseColumns.js). */
+     amber-pill shape/palette as the shared StaleBadge.svelte; this badge now
+     carries only the non-staleness degraded reasons (FROZEN / FALLBACK SPOT /
+     PREV-CLOSE SPOT / EST LTP). */
   .payoff-stale-badge {
     display: inline-flex;
     align-items: center;

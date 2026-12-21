@@ -32,6 +32,7 @@
 -->
 <script>
   import CardControls from '$lib/CardControls.svelte';
+  import StaleBadge from '$lib/StaleBadge.svelte';
 
   /** @typedef {import('svelte').Snippet} Snippet */
 
@@ -59,6 +60,8 @@
     downloadTitle = null,
     downloadDisabled = false,
     showControls = true,
+    // Stale-badge scope (data/staleSignal.js STALE_SCOPES). null = no badge on this card.
+    staleScope = null,
     detectOverflow = true,
     hideFullscreen = false,
     /** @type {Snippet | undefined} */ prefix = undefined,
@@ -134,6 +137,7 @@
   </div>
 
   <div class="ch-right">
+    {#if staleScope}<StaleBadge scope={staleScope} id={'ch-' + (cardId || label || title || 'card')} />{/if}
     {#if showControls}
       <CardControls
         bind:isFullscreen

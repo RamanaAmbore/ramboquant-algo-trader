@@ -61,15 +61,18 @@ Live LTP overlay on PositionStrip, MarketPulse, and payoff diagrams updates ever
 second via KiteTicker WebSocket. Freezes when `isMarketOpen() = false` (no ticks
 after session close).
 
-**If the tick stream goes quiet during market hours**: an amber **TICKS STALE@HH:MM**
-badge appears next to the Refresh button once no live price update has arrived for
-75 seconds while NSE or MCX is open. The `HH:MM` is the time of the last real tick.
-You also get one warning toast for that episode. The badge is the platform telling you
-the prices on screen are not moving, even though the page itself looks normal. It clears
-on its own as soon as live ticks resume, and it stays hidden when both exchanges are
-closed. Do not confuse it with the `STALE@HH:MM` tag on an individual account's rows,
-which means a broker data fetch for that account failed. Exact thresholds and what to
-check are in [ADMIN_GUIDE.md](ADMIN_GUIDE.md#ticks-stale-badge).
+**If any data on the page goes stale during market hours**: a small amber **S@HH:MM**
+badge (an S in a circle, then a time) appears just before the page's button group
+(Order / Chart / Log). The time is the last moment the affected data was known good, in
+IST; if several feeds are stale it shows the oldest. Hover or tap it to see each item and
+since when, for example "Positions: last good 21:28, retrying". It covers a feed that is
+failing or degraded, a copy restored from cache while it refreshes, a quote served from
+the last good value, and live prices that have stopped moving for 75 seconds. It clears
+on its own when fresh data arrives, and it never shows while NSE and MCX are both closed,
+because the frozen end-of-day snapshot is the expected view then. On a phone it overlaps
+the timestamp so the buttons never move. Do not confuse it with the `STALE@HH:MM` tag on
+an individual account's rows, which means a broker data fetch for that account failed.
+Exact thresholds are in [ADMIN_GUIDE.md](ADMIN_GUIDE.md#ticks-stale-badge).
 
 ### Book cadence (5 second frontend / 30 second backend cache)
 `marketDataStores.svelte.js` polls every 5 seconds. Backend `positions`, `holdings`,

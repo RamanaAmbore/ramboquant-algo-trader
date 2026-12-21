@@ -572,7 +572,7 @@
 
 <!-- Header -->
 <CardHeader title={title} showSearch={false} bind:isFullscreen
-  detectOverflow={false}
+  detectOverflow={false} staleScope="orderbook"
   onRefresh={() => { _loadOrders({ force: true }); }}
   onDownload={_downloadCsv}
 >

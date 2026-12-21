@@ -12,7 +12,7 @@
  * a fresh tick. Safari suspends background tabs more aggressively than
  * Chrome, so `_lastTickAt` can be genuinely stale (by real elapsed time)
  * at that exact instant even though the stream recovers correctly a
- * moment later — producing a false "TICKS STALE" badge + toast right on
+ * moment later — producing a false shared `S@HH:MM` stale badge + toast right on
  * tab return.
  *
  * Fix (frontend/src/lib/data/tickStaleness.svelte.js):
@@ -100,7 +100,7 @@ test.describe('tick staleness — tab-return grace window (Safari background-tab
       };
     });
     const warnCount = () => page.evaluate(() => (/** @type {any} */ (window).__stores.__warnCalls || []).length);
-    const badge = page.locator('[data-testid="tick-stale-indicator"]').first();
+    const badge = page.locator('[data-testid="stale-badge"][data-reasons~="ticks"]').first();
 
     // Warmup — mount settles, first checker tick scheduled. Well under
     // TEST_STALE_MS so no staleness has genuinely elapsed yet.

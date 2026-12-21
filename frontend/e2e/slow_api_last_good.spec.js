@@ -81,7 +81,7 @@ test.describe('slow API — last-good data stays on screen', () => {
       await expect(page.locator('#opt-legs-view')).toContainText('Legs (1)');
       await expect(page.getByText('No candidates', { exact: false })).toHaveCount(0);
       expect(await pathD(page)).toBe(dayCurve);
-      await expect(page.locator('.payoff-stale-badge').first()).toContainText(/LAST-KNOWN-GOOD|CACHED/, { timeout: 30_000 });
+      await expect(page.locator('[data-testid="stale-badge"][data-reasons~="strategy"]').first()).toContainText(/^S@/, { timeout: 30_000 });
     });
   }
 

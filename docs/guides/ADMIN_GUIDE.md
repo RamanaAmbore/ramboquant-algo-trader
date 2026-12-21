@@ -1044,7 +1044,7 @@ tail -f /opt/ramboq/.log/conn_log_file
 | Ticker stale (no LTP updates) | Conn service health: `curl --unix-socket /tmp/ramboq_conn.sock http://localhost/health` (should be 200 with `{"status": "healthy"}`). Check `/dev/shm/ramboq_ticks` exists (mmap buffer). |
 | "Failed to connect to socket" errors in main API logs | Conn service crashed or didn't start. Check `systemctl start ramboq_conn` manually. |
 | Postback 401 errors | Conn service must restart after broker credentials change (so it reloads API secrets). Automatic via deploy, or manual `systemctl restart ramboq_conn`. |
-| Amber `TICKS STALE@HH:MM` badge next to Refresh (market open) | Live tick stream silent for 75s+. See [TICKS STALE badge](#ticks-stale-badge) below. |
+| Amber `S@HH:MM` badge before the header buttons, popup row "Live ticks" (market open) | Live tick stream silent for 75s+. See [TICKS STALE badge](#ticks-stale-badge) below. |
 
 ### TICKS STALE badge
 
@@ -1055,7 +1055,7 @@ live SSE tick stream only.
 
 | Property | Value |
 |---|---|
-| Label | `TICKS STALE@HH:MM` — `HH:MM` is the IST time of the last real tick |
+| Label | Shared `S@HH:MM` badge (StaleBadge); its popup row reads "Live ticks: last good HH:MM", the IST time of the last real tick |
 | Hover tooltip | `Live ticks stale — last update HH:MM IST` |
 | Trigger | NSE **or** MCX open, AND no real tick/snapshot with a valid LTP for **75 s** |
 | Toast | One warning toast, `Live ticks stale — no updates 75s+` (8 s), per episode |

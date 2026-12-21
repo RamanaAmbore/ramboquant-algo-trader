@@ -7,7 +7,7 @@
  * dead (e.g. a WebSocket subscription issue). This spec drives the SAME
  * per-symbol staleness threshold the rest of the app already uses
  * (`symbolStoreArbitration.js`'s `STALE_THRESHOLD_MS`, 75s — the identical
- * value `tickStaleness.svelte.js`/RefreshButton's "TICKS STALE" badge
+ * value `tickStaleness.svelte.js`/the shared S@HH:MM stale badge
  * enforces for the global stream watchdog) through the real page, writing
  * ticks via the SAME production write path (`window.__stores.
  * mergeSymbolUpdate`) the existing flash-fix specs already use.
@@ -171,7 +171,7 @@ test.describe('Payoff chart — spot stale-tick indicator (Fix 3, 2026-12-14)', 
     // Before any tick: `spot` is null (no anchor tick, spot:0 has no
     // fallback) — the LTP row itself is absent, so there's nothing to
     // badge yet. Sanity check before injecting the first tick.
-    await expect(overlay.locator('[data-testid="payoff-spot-stale-badge"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stale-badge"][data-reasons~="spot"]')).toHaveCount(0);
 
     // Inject the first tick on the anchor contract. The clock is PAUSED
     // (page.clock.pauseAt above) — a real-time `page.waitForTimeout()`
@@ -187,14 +187,14 @@ test.describe('Payoff chart — spot stale-tick indicator (Fix 3, 2026-12-14)', 
     await expect(ltpRow.locator('.ps-v')).toContainText('410', { timeout: 10_000 });
 
     // Fresh tick — no stale badge yet.
-    await expect(overlay.locator('[data-testid="payoff-spot-stale-badge"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stale-badge"][data-reasons~="spot"]')).toHaveCount(0);
 
     // Advance well past the 75s threshold with no new tick — the 5s
     // wall-clock poll (`_staleCheckNow`) should flip the badge on.
     await page.clock.runFor(PAST_THRESHOLD_MS);
     await page.waitForTimeout(100); // let the Svelte scheduler flush the DOM
 
-    await expect(overlay.locator('[data-testid="payoff-spot-stale-badge"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-testid="stale-badge"][data-reasons~="spot"]').first()).toBeVisible({ timeout: 10_000 });
     // LTP value itself is unchanged — staleness is a marker, not a blank.
     await expect(ltpRow.locator('.ps-v')).toContainText('410');
 
@@ -203,7 +203,7 @@ test.describe('Payoff chart — spot stale-tick indicator (Fix 3, 2026-12-14)', 
     await page.clock.runFor(300);
 
     await expect(ltpRow.locator('.ps-v')).toContainText('415', { timeout: 10_000 });
-    await expect(overlay.locator('[data-testid="payoff-spot-stale-badge"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stale-badge"][data-reasons~="spot"]')).toHaveCount(0);
   });
 
   test('no stale badge while the market is closed, even with an old tick', async ({ page }) => {
@@ -238,6 +238,6 @@ test.describe('Payoff chart — spot stale-tick indicator (Fix 3, 2026-12-14)', 
 
     // Closed market — a quiet overnight/weekend feed is not a staleness
     // DEFECT; the badge must stay hidden regardless of tick age.
-    await expect(overlay.locator('[data-testid="payoff-spot-stale-badge"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stale-badge"][data-reasons~="spot"]')).toHaveCount(0);
   });
 });

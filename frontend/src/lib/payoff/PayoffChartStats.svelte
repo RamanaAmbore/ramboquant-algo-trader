@@ -12,7 +12,7 @@
    * @type {{
    *   _psHintOpen: Record<string, boolean>, _psHintAnchor: Record<string, HTMLElement>,
    *   _psHintKeydown: (e: KeyboardEvent, fn: () => void) => void, _spotFlash: any,
-   *   legCount?: number|null, spot: number|null|undefined, spotState: string, spotStale: boolean,
+   *   legCount?: number|null, spot: number|null|undefined, spotState: string,
    *   spotPct: number|null, prevClose: number|null|undefined, spotAnchor: any,
    *   dayPnl: number|null|undefined, modelDayPnl: number|null|undefined,
    *   _spotOutOfView: boolean, _spotInDataRange: boolean, curveAtSpot: any,
@@ -22,7 +22,7 @@
    */
   let {
     _psHintOpen = $bindable(), _psHintAnchor = $bindable(), _psHintKeydown, _spotFlash,
-    legCount, spot, spotState, spotStale, spotPct, prevClose, spotAnchor,
+    legCount, spot, spotState, spotPct, prevClose, spotAnchor,
     dayPnl, modelDayPnl, _spotOutOfView, _spotInDataRange, curveAtSpot,
     realizedPnl, dte, ivProxy, decision, breakevens, fmtMoney, fmtSpot,
   } = $props();
@@ -48,19 +48,6 @@
            wrapper) rather than as a sibling of the value span. -->
       <span class="ps-v-wrap">
         <span class={'ps-v ' + ltpDayClass(spotPct) + ' ' + _spotFlash.classOf('spot')}>{fmtSpot(spot)}</span>
-        {#if spotStale}
-          <!-- Fix 3 (2026-12-14) — the live tick backing this spot
-               hasn't updated in STALE_THRESHOLD_MS
-               (symbolStoreArbitration.js, 75s) while the underlying's
-               own segment is open. Exact visual convention as
-               RefreshButton.svelte's `.rf-tick-stale-badge` (TICKS
-               STALE) — copied, not reinvented, per the shared
-               staleness pattern this app already has. -->
-          <span class="payoff-spot-stale-badge" data-testid="payoff-spot-stale-badge"
-                title="Live tick on this contract hasn't updated in 75s+ — spot price may be frozen">
-            STALE
-          </span>
-        {/if}
       </span>
     </div>
     {#if spotPct != null}
@@ -374,25 +361,6 @@
     align-items: center;
     justify-content: flex-end;
     gap: 0.3rem;
-  }
-  /* Tick-staleness badge on the Payoff chart's own SPOT row (Fix 3,
-     2026-12-14) — identical declarations to RefreshButton.svelte's
-     `.rf-tick-stale-badge` (amber pill, same palette), reused rather than
-     reinvented, per this app's one staleness convention. */
-  .payoff-spot-stale-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.05rem 0.3rem;
-    border-radius: 9999px;
-    font-size: 8px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    font-family: var(--font-numeric);
-    white-space: nowrap;
-    color: var(--c-action);
-    background: var(--algo-amber-12);
-    border: 1px solid var(--algo-amber-40);
-    cursor: default;
   }
   /* Loading/error SPOT-row value cells (Fix 1, 2026-12-14) — inline-flex
      so the small spinner svg (loading) sits beside the "Resolving…"/

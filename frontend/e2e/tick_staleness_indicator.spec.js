@@ -8,7 +8,7 @@
  * with zero on-screen cue.
  *
  * What this tests:
- *   1. The amber "TICKS STALE" badge appears once the market is open AND
+ *   1. The shared amber `S@HH:MM` badge (StaleBadge.svelte, "Live ticks" reason) appears once the market is open AND
  *      no real SSE tick/snapshot ('lastLiveTickAt') has landed for the
  *      configured threshold.
  *   2. Exactly ONE toast fires for the episode — not a flood of toasts
@@ -146,7 +146,7 @@ test.describe('tick staleness indicator', () => {
     //    tick scheduling) under the fake clock.
     await page.clock.runFor(500);
 
-    const badge = page.locator('[data-testid="tick-stale-indicator"]').first();
+    const badge = page.locator('[data-testid="stale-badge"][data-reasons~="ticks"]').first();
 
     // Sanity: badge is NOT shown before the threshold elapses.
     await expect(badge).toHaveCount(0);
@@ -174,7 +174,7 @@ test.describe('tick staleness indicator', () => {
     await page.waitForTimeout(50);
 
     // Indicator clears immediately on the new tick.
-    await expect(page.locator('[data-testid="tick-stale-indicator"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stale-badge"][data-reasons~="ticks"]')).toHaveCount(0);
 
     // 12. A SECOND episode (threshold crossed again after the tick) must
     //     fire its OWN toast — confirms the "toast already fired" flag
@@ -182,7 +182,7 @@ test.describe('tick staleness indicator', () => {
     await page.clock.runFor(ADVANCE_PAST_THRESHOLD_MS);
     await page.waitForTimeout(50);
 
-    await expect(page.locator('[data-testid="tick-stale-indicator"]').first()).toBeVisible();
+    await expect(page.locator('[data-testid="stale-badge"][data-reasons~="ticks"]').first()).toBeVisible();
     expect(await warnCount()).toBe(2);
   });
 });

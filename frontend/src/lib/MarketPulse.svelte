@@ -4034,7 +4034,7 @@
           <CardHeader
             bind:isFullscreen={_fsPositions}
             bind:filter={_filterPositions}
-            label="Positions"
+            label="Positions" staleScope="pulsePositions"
             onRefresh={refreshAllNow}
             refreshLoading={_refreshing}
             onDownload={() => gridPositions?.exportDataAsCsv({
@@ -4091,7 +4091,7 @@
           <CardHeader
             bind:isFullscreen={_fsHoldings}
             bind:filter={_filterHoldings}
-            label="Holdings"
+            label="Holdings" staleScope="pulseHoldings"
             onRefresh={refreshAllNow}
             refreshLoading={_refreshing}
             onDownload={() => gridHoldings?.exportDataAsCsv({ fileName: 'holdings.csv' })}
