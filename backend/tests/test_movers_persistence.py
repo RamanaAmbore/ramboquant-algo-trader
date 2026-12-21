@@ -41,7 +41,7 @@ _HANDLERS_SRC   = Path(__file__).parent.parent / "api" / "algo" / "market_lifecy
 
 
 def _wl_source() -> str:
-    return _WATCHLIST_SRC.read_text(encoding="utf-8")
+    return __import__("backend.tests._wl_sources", fromlist=["x"]).read_watchlist_sources()
 
 
 def _bg_source() -> str:

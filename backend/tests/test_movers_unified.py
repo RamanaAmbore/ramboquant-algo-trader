@@ -28,7 +28,7 @@ _WATCHLIST = Path(__file__).parent.parent / "api" / "routes" / "watchlist.py"
 
 
 def _src() -> str:
-    return _WATCHLIST.read_text(encoding="utf-8")
+    return __import__("backend.tests._wl_sources", fromlist=["x"]).read_watchlist_sources()
 
 
 # ---------------------------------------------------------------------------

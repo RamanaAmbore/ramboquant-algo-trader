@@ -35,141 +35,61 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
+# Extracted helper modules (no behaviour change) — re-exported here so every
+# previously importable name still resolves from this module.
+from backend.api.routes.watchlist_schemas import (  # noqa: E402,F401
+    WatchlistItemInfo, WatchlistInfo, WatchlistFull, CreateWatchlistRequest,
+    RenameWatchlistRequest, AddItemRequest, ReorderItemRequest, WatchlistQuote,
+    WatchlistQuotes, MoverRow, MoversResponse, DEMO_WATCHLIST_ID,
+    DEMO_WATCHLIST_NAME, _demo_watchlist_items, _demo_watchlist_items_as_objs,
+)
+from backend.api.routes.watchlist_items import (  # noqa: E402,F401
+    _MAX_ITEMS_PER_LIST, _actor_sub, _resolve_user_id, _wl_info, _item_info,
+    _expand_root_items_to_futures, _is_designated_role,
+    _add_item_authorize_and_insert, _add_item_ticker_subscribe,
+    _apply_reorder_fields, _apply_rename_fields,
+)
+from backend.api.routes.watchlist_quotes import (  # noqa: E402,F401
+    _eod_rows_to_map, _eod_fallback_map, _batch_broker_quotes,
+    _collect_watchlist_eod_pairs, _extract_depth_bid_ask,
+    _apply_watchlist_eod_substitution, _watchlist_quote_ohlc,
+    _resolve_watchlist_quote_prices, _build_watchlist_quote_row,
+)
+from backend.api.routes.watchlist_movers_calc import (  # noqa: E402,F401
+    _combine_movers, _force_movers_build_key_map, _force_movers_build_rows,
+    _mcx_pick_nearest_fut, _mcx_classify_inst, _mcx_scan_instruments,
+    _build_mcx_universe, _build_nse_universe, _movers_parse_broker_quote,
+    _movers_prewarm_special_sessions,
+)
+
 _SEED_LOCK = asyncio.Lock()
 
-# Cap per watchlist — Kite's `quote()` batch tops out around 500 keys
-# but the UI gets unreadable past ~50. 100 leaves headroom.
-_MAX_ITEMS_PER_LIST = 100
 
 
 # ---------------------------------------------------------------------------
 # Schemas
 # ---------------------------------------------------------------------------
 
-class WatchlistItemInfo(msgspec.Struct):
-    id: int
-    watchlist_id: int
-    tradingsymbol: str
-    exchange: str
-    sort_order: int
-    added_at: str
-    # Optional operator-supplied display name. Frontend shows alias when
-    # present and falls back to tradingsymbol.
-    alias: Optional[str] = None
 
 
-class WatchlistInfo(msgspec.Struct):
-    id: int
-    name: str
-    sort_order: int
-    is_default: bool
-    is_pinned: bool
-    item_count: int
-    created_at: str
-    updated_at: str
-    # is_global=true rows are shared across every user; only admin /
-    # designated roles can mutate them. Frontend hides Rename / Delete
-    # / item-write affordances on global rows for non-admin users.
-    is_global: bool = False
 
 
-class WatchlistFull(msgspec.Struct):
-    """A single watchlist + every item it contains."""
-    id: int
-    name: str
-    sort_order: int
-    is_default: bool
-    is_pinned: bool
-    created_at: str
-    updated_at: str
-    items: list[WatchlistItemInfo]
-    is_global: bool = False
 
 
-class CreateWatchlistRequest(msgspec.Struct):
-    name: str
 
 
-class RenameWatchlistRequest(msgspec.Struct):
-    name: Optional[str] = None
-    sort_order: Optional[int] = None
-    is_default: Optional[bool] = None
-    is_pinned: Optional[bool] = None
 
 
-class AddItemRequest(msgspec.Struct):
-    tradingsymbol: str
-    exchange: str
-    sort_order: Optional[int] = None
-    # Optional operator-supplied display name for the row. Empty/None
-    # leaves alias unset; the grid then shows the raw tradingsymbol.
-    alias: Optional[str] = None
 
 
-class ReorderItemRequest(msgspec.Struct):
-    # PATCH on an item — operator can set sort_order, alias, or both.
-    # Either field may be omitted.
-    sort_order: Optional[int] = None
-    alias: Optional[str] = None
 
 
-class WatchlistQuote(msgspec.Struct):
-    """Live market quote for a single watchlist item."""
-    item_id: int
-    tradingsymbol: str       # the symbol the user stored (e.g. "GOLD")
-    quote_symbol: str        # the symbol we resolved + fetched (e.g. "GOLDM25APRFUT")
-    exchange: str
-    ltp: float
-    bid: Optional[float] = None
-    ask: Optional[float] = None
-    open: Optional[float] = None
-    high: Optional[float] = None
-    low: Optional[float] = None
-    close: Optional[float] = None   # prior-day close — used for day change
-    change: float = 0.0              # ltp - close (signed ₹)
-    change_pct: float = 0.0          # (ltp - close) / close × 100
-    volume: int = 0
-    stale: bool = False              # true when broker returned no quote
 
 
-class WatchlistQuotes(msgspec.Struct):
-    watchlist_id: int
-    refreshed_at: str
-    items: list[WatchlistQuote]
 
 
-class MoverRow(msgspec.Struct):
-    tradingsymbol: str
-    exchange: str
-    last_price: float
-    previous_close: float
-    change_pct: float
-    peak_pct: float
-    sticky: bool   # True iff abs(change_pct) currently < threshold but was >= threshold earlier today
-    # Unified animation model (Jul 2026). See schemas.PositionRow for the
-    # full triad rationale. Defaults preserve backward compatibility for
-    # callers not yet consuming the unified fields.
-    price_source: str = "live"
-    current_price: float = 0.0
-    is_animating: bool = True
-    # Resolved broker/SSE key for MCX commodities. MCX movers use a bare
-    # underlying root as tradingsymbol (e.g. "CRUDEOIL") while the Kite
-    # ticker and symbolStore are keyed on the front-month contract
-    # ("CRUDEOIL26JUNFUT"). Without this field the frontend _liveLtpSnap
-    # lookup always misses for MCX mover rows and cells fall back to the
-    # polled last_price (30 s cadence) instead of the sub-second SSE tick.
-    # NSE rows leave this None — the bare tradingsymbol IS the quote key.
-    quote_symbol: Optional[str] = None
 
 
-class MoversResponse(msgspec.Struct):
-    movers: list[MoverRow]
-    threshold_pct: float
-    session_date: str   # ISO date "2026-05-13" — when the sticky set last reset
-    # ISO-8601 UTC string when this snapshot was captured.
-    # Non-null only when serving a persisted off-hours snapshot so the
-    # frontend can show "Last updated: <time>" rather than a live label.
-    captured_at: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -211,51 +131,10 @@ _mcx_underlyings_cache: set[str] = set()  # bare commodity roots with CE/PE chai
 _mcx_underlyings_cache_date: Optional[str] = None
 _mcx_fut_map: dict[str, str] = {}         # root → earliest-expiry FUT symbol; cleared at midnight
 
-# ---------------------------------------------------------------------------
-# Demo synthetic watchlist
-# ---------------------------------------------------------------------------
-# Anonymous prod visitors (demo sessions) have no user_id and so can't be
-# served real watchlists. We synthesise a single "Markets" list with the
-# canonical seed (indices + commodities + USDINR) so demo viewers see the
-# same pinned-underlyings + market-data block a logged-in partner would
-# see on first sign-in. Read-only — every write endpoint stays jwt-only
-# so demo can't mutate.
-DEMO_WATCHLIST_ID = -1
-# Renamed to "Pinned" to match the authenticated experience — the user
-# saw "Markets ★" in the manage-watchlists dropdown whenever their JWT
-# expired and the API silently fell back to this demo synthetic list.
-DEMO_WATCHLIST_NAME = "Pinned"
 
 
-def _demo_watchlist_items() -> list[WatchlistItemInfo]:
-    """Synthetic items derived from the same seed real users get. Each
-    gets a deterministic negative id so the frontend's item_id-keyed
-    quote map works without collisions against real ids."""
-    from backend.api.algo.watchlist_defaults import MARKETS_DEFAULT
-    out: list[WatchlistItemInfo] = []
-    for i, (sym, exch) in enumerate(MARKETS_DEFAULT):
-        out.append(WatchlistItemInfo(
-            id=-1000 - i,  # negative so it never collides with real ids
-            watchlist_id=DEMO_WATCHLIST_ID,
-            tradingsymbol=sym, exchange=exch,
-            sort_order=i, added_at="",
-        ))
-    return out
 
 
-def _demo_watchlist_items_as_objs() -> list:
-    """Synthesise transient WatchlistItem-shaped objects for the quote
-    pipeline. _fetch_quotes reads .id / .tradingsymbol / .exchange so a
-    SimpleNamespace works; nothing persists to the DB."""
-    from types import SimpleNamespace
-    return [
-        SimpleNamespace(
-            id=info.id, tradingsymbol=info.tradingsymbol,
-            exchange=info.exchange, watchlist_id=info.watchlist_id,
-            sort_order=info.sort_order,
-        )
-        for info in _demo_watchlist_items()
-    ]
 
 # Per-day cache of "underlyings that have a CE/PE chain in the instruments
 # dump". The instruments cache is 24 h and the set only changes when Kite
@@ -377,88 +256,10 @@ async def _nse_snapshot_as_live_dict(ist_today: str) -> dict[str, dict]:
     }
 
 
-def _combine_movers(
-    live_snapshot: dict[str, dict],
-    session_movers: dict[str, dict],
-    top_n: int,
-) -> dict[str, dict]:
-    """Build the combined movers dict from ``live_snapshot`` + ``session_movers``.
-
-    Takes ``top_n`` losers (most negative ``last_pct``) and ``top_n`` winners
-    (most positive ``last_pct``) from ``live_snapshot`` INDEPENDENTLY so that
-    a strongly bullish or bearish day cannot crowd out the minority direction.
-
-    Directional-fairness invariant: given M winners and L losers in
-    ``live_snapshot``, the result always contains min(L, top_n) losers AND
-    min(M, top_n) winners regardless of their relative magnitudes.
-
-    Session-sticky entries (``session_movers``) overlay at higher priority —
-    they represent underlyings that crossed the threshold threshold earlier
-    today and must stay visible even if they have since reverted.
-
-    ``_force_movers_snapshot`` (the NSE-close capture path) writes the full
-    untruncated universe to the DB independently of this function — the same
-    directional-fairness invariant applies there implicitly because no slice
-    is ever applied.
-    """
-    items_sorted = sorted(live_snapshot.items(), key=lambda kv: kv[1]["last_pct"])
-    top_losers = [(u, e) for u, e in items_sorted if e["last_pct"] < 0][:top_n]
-    top_winners = sorted(
-        [(u, e) for u, e in items_sorted if e["last_pct"] > 0],
-        key=lambda kv: kv[1]["last_pct"],
-        reverse=True,
-    )[:top_n]
-
-    combined: dict[str, dict] = {}
-    # Directional slices first (lower priority).
-    for u, entry in top_losers + top_winners:
-        combined[u] = entry
-    # Session-sticky overlay (higher priority — overrides snapshot entries).
-    for u, entry in session_movers.items():
-        combined[u] = entry
-    return combined
 
 
-def _force_movers_build_key_map(all_items: list) -> dict[str, str]:
-    """Build the NSE-only ``{broker_key: underlying}`` map for the
-    force-snapshot quote batch. Skips MCX underlyings (commodity roots
-    have no spot index key on NSE)."""
-    from backend.api.algo.derivatives import underlying_ltp_key, is_mcx_underlying
-    key_to_underlying: dict[str, str] = {}
-    for inst in all_items:
-        if inst.t in ("CE", "PE") and inst.u:
-            name = inst.u.upper()
-            if not is_mcx_underlying(name):
-                key_to_underlying[underlying_ltp_key(name)] = name
-    return key_to_underlying
 
 
-def _force_movers_build_rows(
-    key_to_underlying: dict[str, str],
-    quote_data: dict,
-) -> list["MoverRow"]:
-    """Convert a quote batch into sorted ``MoverRow`` list for NSE close
-    snapshot. Skips any symbol where LTP or prev_close is 0."""
-    rows: list[MoverRow] = []
-    for kite_key, underlying in key_to_underlying.items():
-        q = quote_data.get(kite_key) or {}
-        ltp = float(q.get("last_price") or 0.0)
-        ohlc = q.get("ohlc") or {}
-        prev_close = float(ohlc.get("close") or 0.0)
-        if ltp == 0.0 or prev_close == 0.0:
-            continue
-        change_pct = (ltp - prev_close) / prev_close * 100.0
-        rows.append(MoverRow(
-            tradingsymbol=underlying,
-            exchange="NSE",
-            last_price=ltp,
-            previous_close=prev_close,
-            change_pct=change_pct,
-            peak_pct=change_pct,
-            sticky=False,
-        ))
-    rows.sort(key=lambda r: abs(r.change_pct), reverse=True)
-    return rows
 
 
 async def _force_movers_snapshot() -> int:
@@ -563,79 +364,12 @@ async def _get_movers_now_off_hours() -> tuple[list["MoverRow"], str]:
         return [], "snapshot_deserialise_failed"
 
 
-def _mcx_pick_nearest_fut(
-    fut_candidates: dict[str, list[tuple[str, str]]],
-    opt_roots: set[str],
-) -> dict[str, str]:
-    """From a pre-built ``{root: [(expiry, sym), ...]}`` dict, return the
-    mapping ``{root: nearest_expiry_sym}`` restricted to roots that have an
-    active option chain (i.e. are in ``opt_roots``)."""
-    underlying_to_fut: dict[str, str] = {}
-    for root, candidates in fut_candidates.items():
-        if root in opt_roots:
-            candidates.sort(key=lambda t: t[0] or "")
-            underlying_to_fut[root] = candidates[0][1]
-    return underlying_to_fut
 
 
-def _mcx_classify_inst(
-    inst,
-    is_mcx_underlying,
-    opt_roots: set,
-    fut_candidates: dict,
-) -> None:
-    """Classify a single instrument row into ``opt_roots`` or ``fut_candidates``.
-    Mutates both dicts in-place; skips non-MCX and unknown-underlying rows."""
-    if getattr(inst, "e", None) != "MCX":
-        return
-    underlying = (getattr(inst, "u", None) or "").upper()
-    if not underlying or not is_mcx_underlying(underlying):
-        return
-    inst_type = getattr(inst, "t", None)
-    if inst_type in ("CE", "PE"):
-        opt_roots.add(underlying)
-    elif inst_type == "FUT":
-        sym = getattr(inst, "s", None) or ""
-        if sym:
-            expiry = getattr(inst, "x", None) or ""
-            fut_candidates.setdefault(underlying, []).append((expiry, sym))
 
 
-def _mcx_scan_instruments(
-    all_items: list,
-) -> tuple[set[str], dict[str, list[tuple[str, str]]]]:
-    """Single-pass collector: build ``(opt_roots, fut_candidates)`` for all
-    MCX instruments. ``opt_roots`` = roots with a CE/PE chain. ``fut_candidates``
-    = ``{root: [(expiry, sym), ...]}``. Delegates per-instrument branching to
-    ``_mcx_classify_inst``."""
-    from backend.api.algo.derivatives import is_mcx_underlying
-    opt_roots: set[str] = set()
-    fut_candidates: dict[str, list[tuple[str, str]]] = {}
-    for inst in all_items:
-        _mcx_classify_inst(inst, is_mcx_underlying, opt_roots, fut_candidates)
-    return opt_roots, fut_candidates
 
 
-def _build_mcx_universe(
-    all_items: list,
-) -> tuple[set[str], dict[str, str]]:
-    """Single-pass over instruments list to build MCX movers universe.
-
-    Returns:
-        (mcx_underlyings_with_opts, underlying_to_fut_symbol)
-
-    ``mcx_underlyings_with_opts`` — bare commodity roots (e.g. 'GOLD',
-    'CRUDEOIL') that have at least one MCX CE/PE row in the instruments
-    dump, i.e. they have an active option chain.
-
-    ``underlying_to_fut_symbol`` — earliest-expiry MCX FUT tradingsymbol per
-    underlying root. This is what Kite wants in the quote key, e.g.
-    'MCX:GOLD26JUNFUT'.  When no FUT row exists for a root (cache cold) the
-    root is absent from this dict and skipped at quote-key construction time.
-    """
-    opt_roots, fut_candidates = _mcx_scan_instruments(all_items)
-    underlying_to_fut = _mcx_pick_nearest_fut(fut_candidates, opt_roots)
-    return opt_roots, underlying_to_fut
 
 
 async def _resolve_mcx_commodity(commodity_name: str) -> Optional[str]:
@@ -736,67 +470,8 @@ async def _build_quote_key(item: WatchlistItem) -> tuple[str, str]:
     return f"{exch}:{sym}", sym
 
 
-def _eod_rows_to_map(
-    rows: list,
-    want: set,
-) -> dict[tuple[str, str], dict]:
-    """Convert raw SQL rows from ohlcv_daily into a ``{(sym, exch): {...}}``
-    dict, filtering to only the ``(sym, exch)`` pairs in ``want``."""
-    out: dict[tuple[str, str], dict] = {}
-    for r in rows:
-        key = (str(r[0]), str(r[1]))
-        if key not in want:
-            continue
-        out[key] = {
-            "open":   float(r[2]) if r[2] is not None else None,
-            "high":   float(r[3]) if r[3] is not None else None,
-            "low":    float(r[4]) if r[4] is not None else None,
-            "close":  float(r[5]) if r[5] is not None else None,
-            "volume": int(r[6])   if r[6] is not None else 0,
-        }
-    return out
 
 
-async def _eod_fallback_map(
-    pairs: list[tuple[str, str]],
-) -> dict[tuple[str, str], dict]:
-    """Read most-recent OHLCV bar per (symbol, exchange) from the
-    ohlcv_daily store/table. Returns {(sym, exch): {ltp, close, open,
-    high, low, volume}} where ltp = the last available close (a
-    sensible cold-mount placeholder until a live quote lands).
-
-    Used by `_fetch_quotes` to fill in zero/stale broker responses so
-    the Pulse Pinned + Watch grids paint with yesterday's EOD prices
-    on cold mount instead of an empty 0. Operator goal: "every
-    relevant truth should go through the cycle".
-    """
-    if not pairs:
-        return {}
-    # Use two flat-array params instead of a composite-row ANY (which
-    # asyncpg can't bind). We fetch by symbol IN-list then filter by
-    # exchange in Python — over-fetches a bit when symbols span
-    # exchanges but keeps the SQL portable + the asyncpg codec happy.
-    # Slice AQ caught the prior version silently returning {} for every
-    # call because ANY((symbol, exchange) = ANY(:pairs)) raised on
-    # parameter bind.
-    from sqlalchemy import text as _sql_text
-    sql = _sql_text("""
-        SELECT DISTINCT ON (symbol, exchange)
-               symbol, exchange, open, high, low, close, volume
-        FROM ohlcv_daily
-        WHERE symbol = ANY(:syms)
-        ORDER BY symbol, exchange, date DESC
-    """)
-    syms = sorted({p[0] for p in pairs})
-    want = set(pairs)
-    try:
-        async with async_session() as session:
-            result = await session.execute(sql, {"syms": syms})
-            rows = result.fetchall()
-    except Exception as exc:
-        logger.warning(f"watchlist EOD fallback query failed: {exc}")
-        return {}
-    return _eod_rows_to_map(rows, want)
 
 
 async def _build_watchlist_key_map(
@@ -811,127 +486,18 @@ async def _build_watchlist_key_map(
     return key_map
 
 
-async def _batch_broker_quotes(distinct_keys: list[str]) -> dict:
-    """One `broker.quote()` call for every distinct key. Returns `{}` on
-    broker failure so the caller can fall back to EOD data."""
-    import asyncio
-    from backend.brokers.registry import get_market_data_broker
-
-    if not distinct_keys:
-        return {}
-    try:
-        broker = get_market_data_broker()
-        return await asyncio.to_thread(broker.quote, distinct_keys) or {}
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"Watchlist quote fetch failed: {exc}")
-        return {}
 
 
-def _collect_watchlist_eod_pairs(
-    items: list[WatchlistItem],
-    key_map: dict[int, tuple[str, str]],
-    quote_data: dict,
-) -> list[tuple[str, str]]:
-    """Return `(sym, exchange)` pairs that the broker missed so the caller
-    can look up prior-close data from `ohlcv_daily`."""
-    eod_pairs: list[tuple[str, str]] = []
-    for it in items:
-        broker_key, quote_sym = key_map[it.id]
-        q = quote_data.get(broker_key) or {}
-        if not q or not float(q.get("last_price") or 0.0):
-            eod_pairs.append((quote_sym.upper().strip(), it.exchange.upper().strip()))
-    return eod_pairs
 
 
-def _extract_depth_bid_ask(
-    depth: dict,
-) -> tuple[Optional[float], Optional[float]]:
-    """Pull best bid / best ask from a Kite-style depth block. Returns
-    `(None, None)` when the book is empty or the top-of-book price is 0."""
-    buys  = depth.get("buy") or []
-    sells = depth.get("sell") or []
-    bid   = float(buys[0]["price"])  if buys  and (buys[0].get("price") or 0)  else None
-    ask   = float(sells[0]["price"]) if sells and (sells[0].get("price") or 0) else None
-    return bid, ask
 
 
-def _apply_watchlist_eod_substitution(
-    ltp: float,
-    close: Optional[float],
-    ohlc: dict,
-    eod: Optional[dict],
-) -> tuple[float, Optional[float]]:
-    """Fill missing LTP / close / OHLC from ohlcv_daily's most recent bar.
-    The stale flag stays TRUE upstream — the frontend marks the row
-    accordingly. Returns the potentially-updated `(ltp, close)`."""
-    if not eod:
-        return ltp, close
-    if not ltp:   ltp   = float(eod.get("close") or 0.0)
-    if not close: close = eod.get("close")
-    if not ohlc.get("open"):  ohlc.setdefault("open",  eod.get("open"))
-    if not ohlc.get("high"):  ohlc.setdefault("high",  eod.get("high"))
-    if not ohlc.get("low"):   ohlc.setdefault("low",   eod.get("low"))
-    return ltp, close
 
 
-def _watchlist_quote_ohlc(
-    ohlc: dict,
-) -> tuple[Optional[float], Optional[float], Optional[float]]:
-    """Unpack open/high/low from an OHLC dict, returning ``None`` for missing
-    or zero values so the frontend knows to leave the cell blank."""
-    open_ = float(ohlc["open"]) if ohlc.get("open") else None
-    high  = float(ohlc["high"]) if ohlc.get("high") else None
-    low   = float(ohlc["low"])  if ohlc.get("low")  else None
-    return open_, high, low
 
 
-def _resolve_watchlist_quote_prices(
-    quote_sym: str,
-    it_exchange: str,
-    q: dict,
-    eod_map: dict,
-) -> tuple[float, Optional[float], dict, Optional[float], Optional[float], bool]:
-    """Parse broker quote and apply EOD fallback when the broker returned
-    nothing. Returns ``(ltp, close, ohlc, bid, ask, is_stale)``."""
-    ltp   = float(q.get("last_price") or 0.0)
-    ohlc  = q.get("ohlc") or {}
-    close = float(ohlc.get("close") or 0.0) or None
-    bid, ask = _extract_depth_bid_ask(q.get("depth") or {})
-    is_stale = not q or not ltp
-    eod = eod_map.get((quote_sym.upper().strip(), it_exchange.upper().strip())) if is_stale else None
-    ltp, close = _apply_watchlist_eod_substitution(ltp, close, ohlc, eod)
-    return ltp, close, ohlc, bid, ask, is_stale
 
 
-def _build_watchlist_quote_row(
-    it: WatchlistItem,
-    broker_key: str,
-    quote_sym: str,
-    quote_data: dict,
-    eod_map: dict,
-) -> WatchlistQuote:
-    """Per-item WatchlistQuote build. Mirrors the row-shape used by the
-    frontend grid; EOD data substitutes for a cold-mount / broker miss."""
-    q = quote_data.get(broker_key) or {}
-    ltp, close, ohlc, bid, ask, is_stale = _resolve_watchlist_quote_prices(
-        quote_sym, it.exchange, q, eod_map,
-    )
-    change = (ltp - close) if (close and ltp) else 0.0
-    chg_pct = (change / close * 100.0) if close else 0.0
-    open_, high, low = _watchlist_quote_ohlc(ohlc)
-    return WatchlistQuote(
-        item_id=it.id,
-        tradingsymbol=it.tradingsymbol,
-        quote_symbol=quote_sym,
-        exchange=it.exchange,
-        ltp=ltp,
-        bid=bid, ask=ask,
-        open=open_, high=high, low=low,
-        close=close,
-        change=change, change_pct=chg_pct,
-        volume=int(q.get("volume") or 0),
-        stale=is_stale,
-    )
 
 
 async def _fetch_quotes(items: list[WatchlistItem]) -> list[WatchlistQuote]:
@@ -958,17 +524,8 @@ async def _fetch_quotes(items: list[WatchlistItem]) -> list[WatchlistQuote]:
         ))
     return out
 
-def _actor_sub(request) -> str:
-    payload = getattr(request.state, "token_payload", {}) or {}
-    return payload.get("sub", "")
 
 
-async def _resolve_user_id(session, username: str) -> int:
-    row = await session.execute(select(User.id).where(User.username == username))
-    uid = row.scalar_one_or_none()
-    if uid is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    return int(uid)
 
 
 async def _sgp_migration_done(session, key: str) -> bool:
@@ -1281,91 +838,12 @@ async def _ensure_default_watchlists(session, user_id: int) -> None:
     return
 
 
-def _wl_info(wl: Watchlist, item_count: int) -> WatchlistInfo:
-    return WatchlistInfo(
-        id=wl.id, name=wl.name, sort_order=wl.sort_order,
-        is_default=wl.is_default, is_pinned=wl.is_pinned,
-        is_global=getattr(wl, "is_global", False),
-        item_count=item_count,
-        created_at=wl.created_at.isoformat() if wl.created_at else "",
-        updated_at=wl.updated_at.isoformat() if wl.updated_at else "",
-    )
 
 
-def _item_info(it: WatchlistItem) -> WatchlistItemInfo:
-    return WatchlistItemInfo(
-        id=it.id, watchlist_id=it.watchlist_id,
-        tradingsymbol=it.tradingsymbol, exchange=it.exchange,
-        alias=getattr(it, "alias", None),
-        sort_order=it.sort_order,
-        added_at=it.added_at.isoformat() if it.added_at else "",
-    )
 
 
-async def _expand_root_items_to_futures(items) -> list[WatchlistItemInfo]:
-    """For every stored item whose tradingsymbol is a bare MCX commodity
-    root (no FUT suffix), replace it with actual contract item(s) resolved
-    via the instruments cache.
-
-    MCX commodity roots (GOLD, CRUDEOIL, etc.): expand to front + next
-    month (up to 2 rows). Rollover is automatic — the stored root never
-    needs to change.
-
-    CDS currency roots (USDINR, etc.): pass through unchanged as bare
-    roots. The quote pipeline (_build_quote_key) and SSE subscription
-    path each resolve the bare root to the active near-month contract at
-    call time — no frontend alias needed. Convention matches MCX bare
-    roots: the grid shows "USDINR", not the dated contract name.
-
-    Items that already carry a tradeable contract name (FUT suffix, NSE
-    equity, ETF, index) pass through unchanged.
-
-    The expanded items use the parent row's id with a suffix appended as
-    a sort key — frontend treats each as a normal item; delete operations
-    against the parent id still target the stored bare-root row."""
-    from backend.api.algo.derivatives import lookup_mcx_futures_list
-    out: list[WatchlistItemInfo] = []
-    for it in items:
-        sym = (it.tradingsymbol or "").upper()
-        exch = (it.exchange or "").upper()
-        # Anything already with FUT in its name, or anything on NSE/BSE/
-        # NFO/CDS etc., is already tradeable (or a bare CDS root that
-        # passes through as-is) — pass through.
-        if "FUT" in sym or exch != "MCX":
-            out.append(_item_info(it))
-            continue
-        # MCX commodity roots: front + next month (up to 2 rows).
-        # Resolve the front + next month future for this commodity root.
-        # Empty list ⇒ instruments cache cold or the root has no listed
-        # futures; pass the raw row through so the operator still sees
-        # something (worst case the cell renders the bare name until the
-        # next API roundtrip).
-        futures = await lookup_mcx_futures_list(sym, limit=2)
-        if not futures:
-            out.append(_item_info(it))
-            continue
-        for i, fsym in enumerate(futures):
-            # Synthetic id pattern: parent_id * 1000 + i. Lets the
-            # frontend treat each expansion as a unique row + lets the
-            # backend recover the parent id on delete via `id // 1000`.
-            out.append(WatchlistItemInfo(
-                id=it.id * 1000 + i,
-                watchlist_id=it.watchlist_id,
-                tradingsymbol=fsym,
-                exchange=exch,
-                alias=getattr(it, "alias", None),
-                sort_order=it.sort_order * 10 + i,
-                added_at=it.added_at.isoformat() if it.added_at else "",
-            ))
-    return out
 
 
-def _is_designated_role(request) -> bool:
-    """True when the JWT payload says role ∈ {admin, designated}.
-    Gates writes on the global Pinned row."""
-    payload = getattr(request.state, "token_payload", {}) or {}
-    role = str(payload.get("role", "")).lower()
-    return role in ("admin", "designated")
 
 
 # ---------------------------------------------------------------------------
@@ -1406,24 +884,6 @@ def _movers_probe_market_state(ist_now) -> tuple[bool, bool]:
     return nse_is_open, mcx_is_open
 
 
-async def _movers_prewarm_special_sessions() -> None:
-    """Await the special-sessions prewarm for the `equity` and `commodity`
-    segments' own `holiday_exchange` values, directly — the exact pair
-    `_movers_probe_market_state()`'s sync `_segment_is_open()` calls will
-    read right after this returns. Any failure for one exchange is caught
-    and logged so it never blocks the other or the caller's probe."""
-    from backend.shared.helpers.utils import config as _cfg
-    from backend.brokers.broker_apis import fetch_special_sessions_async
-
-    segments = _cfg.get("market_segments", {}) or {}
-    eq = segments.get("equity", {}) or {}
-    co = segments.get("commodity", {}) or {}
-    for seg_cfg in (eq, co):
-        exch = (seg_cfg.get("holiday_exchange") or "NSE").upper()
-        try:
-            await fetch_special_sessions_async(exch)
-        except Exception as e:
-            logger.warning(f"movers: special-sessions prewarm failed for {exch}: {e}")
 
 
 async def _movers_offhours_response(ist_today: str) -> "MoversResponse":
@@ -1450,16 +910,6 @@ async def _movers_offhours_response(ist_today: str) -> "MoversResponse":
     )
 
 
-def _build_nse_universe(all_items: list, is_mcx_underlying) -> set[str]:
-    """Collect NSE equity underlying names that have an active CE/PE chain.
-    Returns a set of bare root symbols (e.g. ``{'NIFTY', 'RELIANCE', ...}``)."""
-    result: set[str] = set()
-    for inst in all_items:
-        if inst.t in ("CE", "PE") and inst.u:
-            name = inst.u.upper()
-            if not is_mcx_underlying(name):
-                result.add(name)
-    return result
 
 
 async def _movers_rebuild_universes_if_needed(ist_today: str) -> None:
@@ -1568,24 +1018,6 @@ async def _movers_fetch_quotes_cached(
     )
 
 
-def _movers_parse_broker_quote(
-    kite_key: str,
-    exchange: str,
-    q: dict,
-) -> tuple[float, float, Optional[str]]:
-    """Extract ``(broker_ltp, prev_close, row_quote_symbol)`` from a raw
-    Kite quote dict.
-
-    ``row_quote_symbol`` is the resolved contract name for MCX rows (e.g.
-    ``CRUDEOIL26JUNFUT``) so the frontend can key SSE lookups correctly.
-    NSE rows return ``None`` — the bare underlying IS the SSE key."""
-    broker_ltp = float(q.get("last_price") or 0.0)
-    ohlc = q.get("ohlc") or {}
-    prev_close = float(ohlc.get("close") or 0.0)
-    row_quote_symbol: Optional[str] = None
-    if exchange == "MCX" and kite_key.startswith("MCX:"):
-        row_quote_symbol = kite_key[4:]
-    return broker_ltp, prev_close, row_quote_symbol
 
 
 def _movers_update_session_entry(
@@ -1783,138 +1215,12 @@ def _movers_build_live_rows(
     return rows, live_snapshot
 
 
-async def _add_item_authorize_and_insert(
-    wl_id: int,
-    tradingsymbol: str,
-    exchange: str,
-    alias: Optional[str],
-    sort_order_hint: Optional[int],
-    username: str,
-    request,
-) -> "WatchlistItem":
-    """Fetch + authorize the watchlist, run cap + dedupe checks, then
-    INSERT the new item and commit. Returns the persisted ``WatchlistItem``."""
-    async with async_session() as session:
-        user_id = await _resolve_user_id(session, username)
-        wl_row = await session.execute(
-            select(Watchlist).where(
-                Watchlist.id == wl_id,
-                ((Watchlist.user_id == user_id) | (Watchlist.is_global == True)),
-            )
-        )
-        wl = wl_row.scalar_one_or_none()
-        if not wl:
-            raise HTTPException(status_code=404, detail="Watchlist not found")
-        if wl.is_global and not _is_designated_role(request):
-            raise HTTPException(
-                status_code=403,
-                detail="Pinned watchlist can only be edited by designated partners",
-            )
-        count_r = await session.execute(
-            select(func.count(WatchlistItem.id))
-            .where(WatchlistItem.watchlist_id == wl_id)
-        )
-        if int(count_r.scalar() or 0) >= _MAX_ITEMS_PER_LIST:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Watchlist cap reached ({_MAX_ITEMS_PER_LIST} items)",
-            )
-        dup_r = await session.execute(
-            select(WatchlistItem.id).where(
-                WatchlistItem.watchlist_id == wl_id,
-                WatchlistItem.tradingsymbol == tradingsymbol,
-                WatchlistItem.exchange      == exchange,
-            )
-        )
-        if dup_r.scalar_one_or_none() is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{exchange}:{tradingsymbol} already in this watchlist",
-            )
-        max_sort_r = await session.execute(
-            select(func.coalesce(func.max(WatchlistItem.sort_order), -1))
-            .where(WatchlistItem.watchlist_id == wl_id)
-        )
-        sort_val = (sort_order_hint if sort_order_hint is not None
-                    else int(max_sort_r.scalar() or -1) + 1)
-        now = datetime.now(timezone.utc)
-        it = WatchlistItem(
-            watchlist_id=wl_id,
-            tradingsymbol=tradingsymbol, exchange=exchange,
-            alias=alias,
-            sort_order=sort_val, added_at=now,
-        )
-        session.add(it)
-        wl.updated_at = now
-        await session.commit()
-    return it
 
 
-async def _add_item_ticker_subscribe(tradingsymbol: str, exchange: str) -> None:
-    """Push the newly added symbol to the KiteTicker for live ticks.
-    Non-fatal: ticker subscription failure never blocks the add response."""
-    try:
-        from backend.api.routes.quote import _resolve_token_for_sym
-        from backend.brokers.kite_ticker import get_ticker
-        tok = await _resolve_token_for_sym(tradingsymbol, exchange)
-        if tok is not None:
-            await get_ticker().subscribe_with_sym_async([(tok, tradingsymbol)])
-            logger.debug(
-                f"Watchlist: subscribed ticker token={tok} for "
-                f"{exchange}:{tradingsymbol}"
-            )
-    except Exception as _te:
-        logger.debug(
-            f"Watchlist: ticker subscribe skipped for "
-            f"{exchange}:{tradingsymbol}: {_te}"
-        )
 
 
-def _apply_reorder_fields(
-    it: "WatchlistItem",
-    data: "ReorderItemRequest",
-) -> None:
-    """Apply sort_order and alias updates from a PATCH item request to
-    ``it`` in-place. Empty alias string clears the alias."""
-    if data.sort_order is not None:
-        it.sort_order = int(data.sort_order)
-    if data.alias is not None:
-        a = data.alias.strip()
-        if a and len(a) > 64:
-            raise HTTPException(status_code=422, detail="Alias too long")
-        it.alias = a or None
 
 
-async def _apply_rename_fields(
-    session,
-    wl: "Watchlist",
-    wl_id: int,
-    user_id: int,
-    data: "RenameWatchlistRequest",
-) -> None:
-    """Apply the mutable fields from a PATCH watchlist request to ``wl``
-    in-place. Validates name length; enforces single-default invariant via
-    a bulk UPDATE when ``is_default=True`` is requested."""
-    if data.name is not None:
-        name = (data.name or "").strip()
-        if not name:
-            raise HTTPException(status_code=422, detail="Name required")
-        if len(name) > 64:
-            raise HTTPException(status_code=422, detail="Name too long")
-        wl.name = name
-    if data.sort_order is not None:
-        wl.sort_order = int(data.sort_order)
-    if data.is_default is not None:
-        if data.is_default:
-            from sqlalchemy import update
-            await session.execute(
-                update(Watchlist)
-                .where(Watchlist.user_id == user_id, Watchlist.id != wl_id)
-                .values(is_default=False)
-            )
-        wl.is_default = bool(data.is_default)
-    if data.is_pinned is not None:
-        wl.is_pinned = bool(data.is_pinned)
 
 
 async def _get_movers_rows(is_demo: bool) -> "MoversResponse":

@@ -100,7 +100,7 @@
     "backend/api/routes/settings.py": 305,
     "backend/api/routes/simulator.py": 1011,
     "backend/api/routes/strategies.py": 859,
-    "backend/api/routes/watchlist.py": 2452,
+    "backend/api/routes/watchlist.py": 1758,
     "backend/api/schemas.py": 1176,
     "backend/brokers/adapters/dhan.py": 1746,
     "backend/brokers/adapters/groww.py": 1945,

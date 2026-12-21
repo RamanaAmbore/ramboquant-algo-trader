@@ -32,7 +32,7 @@ _WATCHLIST_SRC = Path(__file__).parent.parent / "api" / "routes" / "watchlist.py
 
 
 def _wl_source() -> str:
-    return _WATCHLIST_SRC.read_text(encoding="utf-8")
+    return __import__("backend.tests._wl_sources", fromlist=["x"]).read_watchlist_sources()
 
 
 # ---------------------------------------------------------------------------
