@@ -11,7 +11,7 @@
     "backend/api/algo/alert_routing.py": 491,
     "backend/api/algo/chase.py": 1191,
     "backend/api/algo/daily_snapshot.py": 1510,
-    "backend/api/algo/derivatives.py": 2019,
+    "backend/api/algo/derivatives.py": 1038,
     "backend/api/algo/entry_baseline_reconcile.py": 1133,
     "backend/api/algo/event_agents.py": 2122,
     "backend/api/algo/events.py": 934,
