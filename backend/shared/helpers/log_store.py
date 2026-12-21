@@ -34,8 +34,7 @@ _SKIP_PREFIXES = (
     "backend.api.perf",
     "sqlalchemy",
     "asyncio",
-    "httpx",
-    "urllib3",
+    "httpx", "urllib3",
 )
 _STANDARD_ATTRS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, None))) | {"message", "asctime", "tags"}
 

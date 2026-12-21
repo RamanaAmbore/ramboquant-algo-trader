@@ -30,7 +30,7 @@ from litestar.static_files import create_static_files_router
 from backend.api.background import on_startup as bg_startup, on_shutdown as bg_shutdown
 from backend.api.database import init_db
 from backend.api.routes.admin import AdminController
-from backend.api.routes.perf_admin import PerfAdminController
+from backend.api.routes.perf_admin import PerfAdminController, RouteLatencyMiddleware, configure_executors
 from backend.api.routes.agents import AgentController
 from backend.api.routes.audit import AuditController
 from backend.api.routes.strategies import StrategiesController
@@ -195,8 +195,7 @@ else:
 
 _route_handlers = [
     AuthController,
-    AdminController,
-    PerfAdminController,
+    AdminController, PerfAdminController,
     AgentController,
     AuditController,
     StrategiesController,
@@ -728,11 +727,6 @@ async def _seed_event_agents(app) -> None:  # noqa: ARG001
     await seed_event_agents()
 
 
-async def _configure_executors(app) -> None:  # noqa: ARG001
-    from backend.api.helpers.quote_gateway import configure_default_executor
-    configure_default_executor(16)
-
-
 async def _start_log_store(app) -> None:  # noqa: ARG001
     from backend.shared.helpers import log_store
     await log_store.start("api")
@@ -775,7 +769,6 @@ async def _stop_event_queues(app) -> None:  # noqa: ARG001
 
 
 from backend.api.audit import AuditMiddleware
-from backend.api.middleware.route_latency import RouteLatencyMiddleware
 
 # Optional dev-only perf-stats middleware. Gated on RAMBOQ_PERF_STATS=1
 # so prod never pays the timing / query-count cost per request. The
@@ -784,8 +777,8 @@ from backend.api.middleware.route_latency import RouteLatencyMiddleware
 # on shutdown.
 from backend.api.middleware import perf_stats as _perf_stats
 
-_perf_middleware: list = []
-_perf_on_startup: list = []
+_perf_middleware: list = [RouteLatencyMiddleware()]
+_perf_on_startup: list = [configure_executors]
 _perf_on_shutdown: list = []
 if _perf_stats.is_enabled():
     _perf_middleware.append(_perf_stats.PerfStatsMiddleware())
@@ -836,11 +829,11 @@ app = Litestar(
     cors_config=cors_config,
     openapi_config=openapi_config,
     compression_config=compression_config,
-    on_startup=[init_db, release_stale_sessions_on_boot, _rebuild_broker_connections, seed_hedge_proxies, exchange_clock_seed_and_warm, _start_kite_ticker, bg_startup, _start_write_queue, _start_event_queues, _start_log_store, _seed_event_agents, _configure_executors, *_perf_on_startup],
+    on_startup=[init_db, release_stale_sessions_on_boot, _rebuild_broker_connections, seed_hedge_proxies, exchange_clock_seed_and_warm, _start_kite_ticker, bg_startup, _start_write_queue, _start_event_queues, _start_log_store, _seed_event_agents, *_perf_on_startup],
     on_shutdown=[bg_shutdown, _stop_kite_ticker, _stop_write_queue, _stop_event_queues, _stop_log_store, *_perf_on_shutdown],
     before_request=_log_visitor,
     # Audit middleware — writes one audit_log row per mutating
     # request after the response leaves the server. Reads + suppressed
     # paths (health, /auth/whoami, etc.) short-circuit at zero cost.
-    middleware=[AuditMiddleware(), RouteLatencyMiddleware(), *_perf_middleware],
+    middleware=[AuditMiddleware(), *_perf_middleware],
 )
