@@ -153,7 +153,9 @@ describe('createDataStore — cold start from an EXPIRED Tier-2 snapshot (the fi
     expect(store.lastFetch).toBe(T0 - 40 * 60 * 1000);     // age not falsely refreshed
     expect(store.loading).toBe(false);
 
-    // …and a later SUCCESS still recovers cleanly.
+    // …and a later SUCCESS still recovers cleanly (after the polite-retry
+    // backoff window — 2026-12-21 — a non-forced load inside it is skipped).
+    vi.advanceTimersByTime(30_001);
     const p2 = store.load();
     calls[1].resolve(FRESH_ROWS);
     await p2;

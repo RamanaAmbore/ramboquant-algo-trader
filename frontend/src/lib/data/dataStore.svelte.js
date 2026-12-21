@@ -46,6 +46,7 @@
  */
 
 import { cachedRead, cachedWrite, cachedDelete, TTL } from './persistentCache.js';
+import { createBackoff, isNoAnswer } from './requestResilience.js';
 
 export { TTL };
 
@@ -317,6 +318,9 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
   // out from under the genuinely-current one, breaking dedup for a
   // same-args load() called while the current fetch is still pending.
   let _generation = 0;
+  // Polite retry (2026-12-21): consecutive failures/timeouts push the next
+  // non-forced load() out exponentially (cap 30s, jittered); success resets.
+  const _backoff = createBackoff();
 
   // ── Initialise from Tier 2 synchronously ──────────────────────────
   // Run once at module-evaluation time so every component that reads
@@ -408,12 +412,17 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
     _error   = null;
     try {
       const raw = await fetcher(args);
+      // A swallowed timeout resolves null: that is "no answer" (slow API),
+      // never a genuine empty book (an object with empty rows). Fail the
+      // cycle so last-good stays on screen, marked stale.
+      if (isNoAnswer(raw)) throw new Error('No response — server slow.');
       // Superseded by a newer load() while this fetch was in flight —
       // a different-args request already owns _value/_error/_meta now.
       // Applying this stale response would silently clobber the newer,
       // already-applied result.
       if (_myGen !== _generation) return;
       _applyRaw(raw);
+      _backoff.success();
     } catch (e) {
       if (_myGen !== _generation) return;
       _error = (e && typeof e === 'object' && 'message' in e)
@@ -426,6 +435,7 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
       // why this is a hard, whole-response failure (not attributable to
       // specific accounts) rather than a partial substitution.
       _meta = markFetchFailedMeta(_meta);
+      _backoff.failure();
       // Leave _value at last-good — stale-while-error semantics.
     } finally {
       // A superseded fetch must NOT clear the in-flight bookkeeping —
@@ -473,6 +483,9 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
     }
     const argsKey = _args !== undefined ? JSON.stringify(_args) : undefined;
     if (_inflight && !_opts.force && argsKey === _inflightArgsKey) return _inflight;
+    // In backoff after consecutive failures: skip this poll tick (last-good
+    // stays painted). An explicit force (operator refresh) always goes through.
+    if (!_opts.force && !_inflight && _backoff.blocked()) return Promise.resolve();
     _inflightArgsKey = argsKey;
     _inflight = _fetch(_args);
     return _inflight;
@@ -492,6 +505,7 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
     _last    = 0;
     _error   = null;
     _meta    = { degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null };
+    _backoff.success();
     cachedDelete(key);
   }
 

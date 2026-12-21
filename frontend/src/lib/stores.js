@@ -14,6 +14,7 @@ import { browser } from '$app/environment';
 import { isMarketOpen, isNseOpen, isMcxOpen, fetchMarketStatus, createMarketOpenPoll } from '$lib/marketHours';
 import { activityStore as _activityStore } from '$lib/data/activityStore.svelte.js';
 import { toBrokerHealthState } from '$lib/data/brokerHealthState.js';
+import { guardTick } from '$lib/data/requestResilience.js';
 
 // ---------------------------------------------------------------------------
 // Post-hibernation refiring state
@@ -442,13 +443,16 @@ export function visibleInterval(fn, ms, mode = 'pause') {
   const { hiddenMs, isThrottle } = _parseHibMode(mode);
 
   let id = /** @type {ReturnType<typeof setInterval> | null} */ (null);
+  // Skip a tick while the previous tick's promise is still pending (a slow
+  // API must not accumulate overlapping polls). Sync callbacks unaffected.
+  const _fn = guardTick(fn);
   /** Whether this instance is currently hibernating. */
   let _localHibernating = false;
 
   /** Start (or restart) the interval at the given cadence. */
   const _start = (/** @type {number} */ delay) => {
     if (id != null) { clearInterval(id); id = null; }
-    id = setInterval(fn, delay);
+    id = setInterval(_fn, delay);
   };
   const _stop = () => {
     if (id != null) { clearInterval(id); id = null; }
@@ -466,7 +470,7 @@ export function visibleInterval(fn, ms, mode = 'pause') {
     if (!_localHibernating) return;
     _localHibernating = false;
     // Immediate refire then resume normal cadence.
-    fn();
+    _fn();
     _start(ms);
   };
 
@@ -540,7 +544,7 @@ export function marketAwareInterval(fn, ms, hiddenMs = 0) {
   const mainMode = hiddenMs > 0 ? `throttle:${hiddenMs}` : 'pause';
   const mainTeardown = visibleInterval(() => {
     if (!isMarketOpen()) return;
-    fn();
+    return fn(); // returned so visibleInterval's guardTick can skip while pending
   }, ms, mainMode);
   // Edge detection rides the SHARED marketOpenStore (one 30s poll + an
   // immediate recompute whenever a /api/market/status fetch lands) instead of

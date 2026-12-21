@@ -12,6 +12,7 @@
 const BASE = '/api';
 
 import { authStore, kickChasePoll } from '$lib/stores';
+import { createPerfRing, perfLine, createInflight } from '$lib/data/requestResilience.js';
 
 /** Return auth headers if a token is present, empty object otherwise. */
 function _authHeaders() {
@@ -194,7 +195,7 @@ function _friendlyError(/** @type {number|null} */ status,
  *  id. Left off (the default) for every poll/read call site, which
  *  intentionally relies on the null-swallow so a single hung background
  *  fetch doesn't surface an error banner. */
-async function _request(/** @type {string} */ method,
+async function _requestCore(/** @type {string} */ method,
                         /** @type {string} */ path,
                         /** @type {{auth?: boolean, body?: unknown, signal?: AbortSignal, throwOnTimeout?: boolean}} */ opts = {}) {
   const { auth = false, body, signal, throwOnTimeout = false } = opts;
@@ -266,6 +267,41 @@ async function _request(/** @type {string} */ method,
   }
   if (res.status === 204) return null;
   return res.json();
+}
+
+
+/** Timing + ring wrapper around the core request (never alters the result).
+ *  Slow/aborted calls log one concise `[perf]` line; `window.__rbqPerf`
+ *  exposes the last 200 entries. Recording happens after settle. */
+const _perfRing = createPerfRing(200);
+if (typeof window !== 'undefined') /** @type {any} */ (window).__rbqPerf = _perfRing;
+const _perfAttempts = new Map();
+async function _request(/** @type {string} */ method,
+                        /** @type {string} */ path,
+                        /** @type {any} */ opts = {}) {
+  const t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const ep = path.split('?')[0];
+  const attempt = (_perfAttempts.get(ep) || 0) + 1;
+  _perfAttempts.set(ep, attempt);
+  /** @type {any} */ let status = 200;
+  let aborted = false;
+  try {
+    const r = await _requestCore(method, path, opts);
+    if (r === null && method === 'GET' && !opts.signal) { aborted = true; status = 'timeout'; }
+    else _perfAttempts.set(ep, 0);
+    return r;
+  } catch (e) {
+    const x = /** @type {any} */ (e);
+    aborted = x?.name === 'AbortError' || x?.name === 'TimeoutError';
+    status = x?.status ?? (aborted ? 'timeout' : 'error');
+    throw e;
+  } finally {
+    const ms = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+    const entry = { ep, method, ms: Math.round(ms), status, aborted, attempt, at: Date.now() };
+    _perfRing.push(entry);
+    const line = perfLine(entry);
+    if (line) console.info(line);
+  }
 }
 
 // Method-specific shortcuts over _request — same friendly-error +
@@ -363,7 +399,9 @@ function _bookQs(fresh, skipLtp) {
 const _bookInflight = new Map();
 /** @param {string} path @param {boolean} fresh */
 function _getBookShared(path, fresh) {
-  const opts = { auth: _hasToken() };
+  // throwOnTimeout: a swallowed 15s abort must reject (store keeps last-good
+  // + backs off), never resolve null (which parsed to an empty book).
+  const opts = { auth: _hasToken(), throwOnTimeout: true };
   if (fresh) return _get(path, opts);
   const key = `${path}|${opts.auth}`;
   let p = _bookInflight.get(key);
@@ -383,7 +421,7 @@ export const fetchFunds     = ({ fresh = false, skipLtp = false } = {}) =>
   _getBookShared(`/funds/${_bookQs(fresh, skipLtp)}`, fresh);
 
 // ── Protected endpoints (require JWT — order mutations) ───────────────────────
-export const fetchOrders    = () => _get('/orders/',    { auth: true });
+export const fetchOrders    = () => _get('/orders/',    { auth: true, throwOnTimeout: true });
 // auth: optional — demo sessions (no JWT) can now reach /api/accounts/ via
 // auth_or_demo_guard and receive masked account codes. Passing the token when
 // present ensures admin callers get unmasked codes; anonymous viewers get
@@ -1288,9 +1326,16 @@ export const fetchEmailEvents = (n = 25) =>
   _get(`/admin/email-events?n=${n}`, { auth: true });
 
 /** POST /api/options/strategy-analytics — multi-leg aggregate analytics. */
+// Identical concurrent strategy-analytics requests (effects + the 5s poll
+// overlapping a slow server) share ONE network call; settled entries drop.
+const _stratInflight = createInflight();
 export async function fetchStrategyAnalytics(legs, opts = {}) {
-  return _post('/options/strategy-analytics',
-    {
+  const body = _strategyBody(legs, opts);
+  const r = await _stratInflight.run(JSON.stringify(body), () => _post('/options/strategy-analytics', body, { auth: true, throwOnTimeout: true }));
+  return r && typeof r === 'object' && typeof structuredClone === 'function' ? structuredClone(r) : r;
+}
+function _strategyBody(legs, opts = {}) {
+  return {
       legs: (legs || []).map(l => ({
         symbol:   String(l.symbol || '').trim().toUpperCase(),
         qty:      Number(l.qty),
@@ -1319,8 +1364,7 @@ export async function fetchStrategyAnalytics(legs, opts = {}) {
       // never poisons the cached "today" curve for the next default
       // request. See docs/reference/frontend-ui.md "Payoff chart what-if DTE slider".
       as_of_days:  opts.as_of_days  ?? null,
-    },
-    { auth: true });
+  };
 }
 
 /** GET /api/options/spot — lightweight underlying spot for the chain
