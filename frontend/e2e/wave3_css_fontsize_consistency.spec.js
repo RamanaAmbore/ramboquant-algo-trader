@@ -120,7 +120,9 @@ test.describe('OrderBook.svelte .ob-root.fs-card-on — no reference to an undef
 // ── Item 6 — derivatives .order-toast-mode-paper mismatched blue ────────
 
 test.describe('derivatives +page.svelte .order-toast-mode-paper — sky tokens, not the mismatched #38bdf8 blue', () => {
-  const src = readFile('src/routes/(algo)/admin/derivatives/+page.svelte');
+  // The toast stack (markup + CSS) moved from +page.svelte into FillToastStack.svelte.
+  const src = readFile('src/routes/(algo)/admin/derivatives/+page.svelte') + '\n'
+    + readFile('src/routes/(algo)/admin/derivatives/FillToastStack.svelte');
 
   test('uses var(--algo-sky-bg) / var(--algo-sky-border), matching LogPanel .mode-pill-paper\'s own fix', () => {
     const body = ruleBody(src, '.order-toast-mode-paper');
