@@ -2,7 +2,7 @@
 
 Runner: `frontend/e2e/run-affected.mjs` (`npm run test:e2e:affected`). Pure logic: `gate-compare.mjs`
 (classification, auth-state guard), `gate-resources.mjs` (sizing, pool), `gate-select.mjs` (selection).
-Tests: `frontend/src/lib/__tests__/gate{Compare,Resources,Select}.test.js`.
+Tests: `frontend/src/lib/__tests__/gate{Compare,Resources,Select,Flow}.test.js`.
 
 ## Resource sizing
 `planResources({cores, totalMemBytes, loadAvg1, specCount, env})` -> `{workers, retrySlots, baseSlots}`.
@@ -11,13 +11,29 @@ than the spec count, minimum 1; unknown inputs fall back to 3 workers. Overrides
 values ignored with a warning): `E2E_WORKERS`, `E2E_MAX_PARALLEL` (cap), `E2E_RETRY_SLOTS`.
 
 ## Retries and base comparison
-After the first pass, failing specs are re-run alone (up to 2 more times) on up to `retrySlots` parallel
-slots, each with its own vite server on its own free port. The base-commit comparison (clean worktree, own
-vite and port, `baseSlots` workers) starts for the first-pass failures immediately, in parallel with the
-retries. Classification (`new_failures` / `preexisting_failures` / `flaky_recovered`, strict-mode rule, base
-cache `.claude/last_e2e_base_cache.json`, record `.claude/last_e2e_run.json`) is unchanged. A base run that
+Speed policy (2026-12-21, `gate-flow.mjs` + `gateFlow.test.js`; classification outcomes unchanged for identical results):
+- **Main pass** runs with `--timeout=$E2E_MAIN_TIMEOUT_MS` (default 40000, `0` = off) so a failing test costs 40s, not the
+  config's 90s. Anything failing there is retried with the full timeout (`E2E_FULL_TIMEOUT_MS`, default 90000), so a
+  slow pass (41-66s) recovers as `flaky_recovered`, never as a failure. A spec's own `test.setTimeout` still wins.
+- **Solo retries and base runs** of one spec use `--max-failures=1` (classification is per spec, remaining failing tests add
+  nothing). Failed-test counts of retried/base specs are therefore capped at 1 per run; `counts` in the record are the
+  main-pass counts (plus `new`, `preexisting`, `flaky_recovered`) and the record's `gate` key states the timeouts and the
+  retry-skip list.
+- **Base first, retry only what passes at base.** After the main pass each failing spec gets a base verdict (cache
+  `.claude/last_e2e_base_cache.json`, keyed by full base hash, so a repeat gate on the same base runs nothing; else a solo
+  base run: main timeout, then up to 2 full-timeout solo retries). A non-strict spec that FAILS AT BASE is preexisting and
+  skips its retries (reported as "retries skipped"; before it could be reported flaky_recovered instead, both non-blocking).
+  Specs passing at base, absent at base, with an unavailable base, and STRICT specs (even failing at base) are still retried
+  up to 2 times on up to `retrySlots` parallel slots (own vite each) and keep the old rules. Base runs proceed on `baseSlots`
+  lanes in parallel with those retries; each retry waits only for its own spec's base verdict.
+- A one-line timing summary ends the run: main pass seconds, retry and base busy seconds, retry+base wall seconds,
+  failing-test worker-minutes, retries skipped.
+- `--only <spec...>` runs just those specs (no selection, no source-change requirement); `E2E_RECORD_PATH` and
+  `E2E_BASE_CACHE_PATH` redirect the record / base cache (defaults `.claude/last_e2e_run.json`,
+  `.claude/last_e2e_base_cache.json`). Use them to validate the gate tool on a small set.
+Classification (`new_failures` / `preexisting_failures` / `flaky_recovered`, strict-mode rule) is otherwise unchanged. A base run that
 dies before executing anything (global-setup failure, crash) yields `base_unavailable` specs: counted as NEW,
-never cached, never treated as "base passed". The record gains an additive `base_unavailable` key.
+never cached, never treated as "base passed". The record has additive `base_unavailable` and `gate` keys.
 Before a run, `e2e/.auth/state.json` is checked: older than 18h with a JWT that still lives 8h+ gets its
 `cached_at` refreshed; otherwise the runner aborts (exit 4) with instructions, before the multi-hour run.
 

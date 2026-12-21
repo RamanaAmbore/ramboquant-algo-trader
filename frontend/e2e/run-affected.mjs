@@ -12,16 +12,23 @@
 // Result goes to .claude/last_e2e_run.json keyed by `git rev-parse HEAD:frontend`;
 // status is 'pass' iff new_failures is empty. Pure logic lives in e2e/gate-compare.mjs.
 //
-//   node e2e/run-affected.mjs [--base <ref>]     (default base: merge-base with origin/dev)
+// Speed (2026-12-21): the main pass uses a short per-test timeout (E2E_MAIN_TIMEOUT_MS, default 40s);
+// solo retries and base runs use the full 90s (E2E_FULL_TIMEOUT_MS) with --max-failures=1 per spec.
+// Base verdicts are obtained FIRST (cache per base hash); a non-strict spec failing at base is
+// preexisting and skips its retries. See gate-flow.mjs and docs/guides/E2E_GATE.md.
+//
+//   node e2e/run-affected.mjs [--base <ref>] [--only <spec...>]  (default base: merge-base with origin/dev)
+//   env: E2E_RECORD_PATH (default .claude/last_e2e_run.json), E2E_BASE_CACHE_PATH
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync, symlinkSync, cpSync, rmSync, mkdtempSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  RETRIES, STRICT_RE, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures, classifyBaseRun, checkAuthState, planReclassify, bypassBaseCache, mergeBaseCache, buildRecord,
+  RETRIES, STRICT_RE, gateTimeouts, formatTiming, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures, classifyBaseRun, checkAuthState, planReclassify, bypassBaseCache, mergeBaseCache, buildRecord,
 } from './gate-compare.mjs';
-import { planResources, runPool } from './gate-resources.mjs';
+import { planResources } from './gate-resources.mjs';
+import { runGateFlow } from './gate-flow.mjs';
 import { loadSrc, loadE2e, buildGraph, analyzeSpecs, selectByText, selectByGraph, unionSel } from './gate-select.mjs';
 
 const FE = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
@@ -30,6 +37,11 @@ const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: ROOT, encoding:
 const argBase = process.argv.indexOf('--base') > 0 ? process.argv[process.argv.indexOf('--base') + 1] : null;
 const DEAD_API_PROXY = 'http://127.0.0.1:9';
 
+const onlyIdx = process.argv.indexOf('--only');
+const ONLY = onlyIdx > 0 ? process.argv.slice(onlyIdx + 1).filter((a) => !a.startsWith('--')).map((a) => a.replace(/^frontend\//, '')) : null;
+const TO = gateTimeouts(process.env);
+for (const w of TO.warnings) console.error(`e2e-affected: ${w}`);
+const timing = { mainSec: 0, retryBusySec: 0, baseBusySec: 0, failWorkerMs: 0 };
 const RECLASS = process.argv.includes('--reclassify');
 const STRICT_BASE_AWARE = process.env.E2E_STRICT_BASE_AWARE === '1';
 let reclass = null;
@@ -82,7 +94,8 @@ for (const [spec, reasons] of sel) {
 }
 const smoke = readFileSync(path.join(FE, 'e2e/smoke.list.txt'), 'utf8')
   .split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-const specs = [...new Set([...affected, ...smoke])].sort();
+let specs = [...new Set([...affected, ...smoke])].sort();
+if (ONLY) { specs = [...new Set(ONLY)].sort(); for (const s of [...affected]) if (!specs.includes(s)) affected.delete(s); for (const s of specs) affected.add(s); }
 // Strict domain: affected specs of strict changed frontend files; backend order/pnl/nav/... changes
 // make every changed/affected spec whose own name matches the domain strict too.
 const strict = strictSpecs(srcToSpecs, srcChanged.concat(backendChanged));
@@ -101,7 +114,9 @@ const treeHash = sh('git', ['rev-parse', 'HEAD:frontend']).stdout.trim();
 const head = sh('git', ['rev-parse', 'HEAD']).stdout.trim();
 const record = (rec) => {
   mkdirSync(path.join(ROOT, '.claude'), { recursive: true });
-  writeFileSync(path.join(ROOT, '.claude/last_e2e_run.json'), JSON.stringify(rec, null, 2));
+  const rp = process.env.E2E_RECORD_PATH || path.join(ROOT, '.claude/last_e2e_run.json');
+  mkdirSync(path.dirname(rp), { recursive: true });
+  writeFileSync(rp, JSON.stringify(rec, null, 2));
 };
 
 const smokeSet = new Set(smoke);
@@ -122,14 +137,14 @@ if (listOnly) {
   }
   process.exit(0);
 }
-if (!reclass && !srcChanged.length && !specChanged.length) {
+if (!reclass && !ONLY && !srcChanged.length && !specChanged.length) {
   console.log('e2e-affected: no frontend source/spec change vs', base, '— nothing to run');
   record({ frontend_tree: treeHash, head, base, status: 'not-needed', new_failures: [], preexisting_failures: [], flaky_recovered: [], ts: new Date().toISOString() });
   process.exit(0);
 }
-console.log(`e2e-affected: ${affected.size} affected spec(s) [select=${SELECT}] + ${smoke.length} smoke (${strict.size} strict), base ${base.slice(0, 10)}`);
+console.log(ONLY ? `e2e-affected: --only ${specs.length} spec(s) (${strict.size} strict), base ${base.slice(0, 10)}` : `e2e-affected: ${affected.size} affected spec(s) [select=${SELECT}] + ${smoke.length} smoke (${strict.size} strict), base ${base.slice(0, 10)}`);
 for (const spec of specs) console.log(`  select ${spec}: ${reasonLines(spec).slice(0, 2).join(' | ')}`);
-if (!reclass && srcChanged.length && !affected.size) {
+if (!reclass && !ONLY && srcChanged.length && !affected.size) {
   console.error('e2e-affected: WARNING changed frontend source has NO spec mentioning it:\n  ' + srcChanged.join('\n  '));
   if (process.env.E2E_REQUIRE_SPEC_PER_FILE !== '0') {
     record({ frontend_tree: treeHash, head, base, status: 'fail', reason: 'no-spec-for-changed-source', new_failures: [], preexisting_failures: [], flaky_recovered: [], ts: new Date().toISOString() });
@@ -158,27 +173,33 @@ async function startVite(fe, tag) {
 }
 
 /** Run specs once; resolves to the parsed report (counts + failedSpecs); `crashed` when no report appeared. */
-function runPw(fe, port, list, { workers, tag }) {
+function runPw(fe, port, list, { workers, tag, timeoutMs, maxFailures, phase }) {
+  const t0 = Date.now();
   const out = path.join(os.tmpdir(), `pw_report_${tag}_${port}_${Date.now()}.json`);
   return new Promise((resolve) => {
     const child = spawn('npx', ['playwright', 'test', ...list, '--project=chromium-desktop', '--project=mobile-portrait',
-      `--workers=${workers}`, '--reporter=list,json', `--output=${path.join(os.tmpdir(), `pw_out_${tag}_${port}`)}`],
+      `--workers=${workers}`, `--timeout=${timeoutMs || TO.fullMs}`, ...(maxFailures ? [`--max-failures=${maxFailures}`] : []), '--reporter=list,json', `--output=${path.join(os.tmpdir(), `pw_out_${tag}_${port}`)}`],
     { cwd: fe, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, PLAYWRIGHT_BASE_URL: `http://localhost:${port}`, PLAYWRIGHT_JSON_OUTPUT_NAME: out } });
     children.add(child);
     child.on('close', () => {
       children.delete(child);
-      try { resolve(parsePlaywrightJson(JSON.parse(readFileSync(out, 'utf8')))); }
-      catch { resolve({ counts: { passed: 0, failed: list.length, skipped: 0, flaky: 0 }, failedSpecs: [...list], results: [], crashed: true }); }
+      const sec = (Date.now() - t0) / 1000;
+      if (phase === 'retry') timing.retryBusySec += sec; else if (phase === 'base') timing.baseBusySec += sec;
+      try {
+        const parsed = parsePlaywrightJson(JSON.parse(readFileSync(out, 'utf8')));
+        for (const r of parsed.results) if (r.status === 'failed') timing.failWorkerMs += r.durationMs;
+        resolve(parsed);
+      } catch { resolve({ counts: { passed: 0, failed: list.length, skipped: 0, flaky: 0 }, failedSpecs: [...list], results: [], crashed: true }); }
     });
   });
 }
 
 /** Re-run one failing spec alone up to RETRIES more times. Resolves to 'recovered' | 'failed'. */
-async function retryOne(fe, port, spec, tag) {
+async function retryOne(fe, port, spec, tag, phase = 'retry') {
   const outcomes = [];
   for (let i = 0; i < RETRIES; i++) {
     console.log(`e2e-affected: re-running ${spec} alone (${i + 1}/${RETRIES})`);
-    const r = await runPw(fe, port, [spec], { workers: 1, tag: `${tag}_retry` });
+    const r = await runPw(fe, port, [spec], { workers: 1, tag: `${tag}_retry`, timeoutMs: TO.fullMs, maxFailures: 1, phase });
     outcomes.push(r.failedSpecs.length ? 'fail' : 'pass');
     if (outcomes.at(-1) === 'pass') break;
   }
@@ -202,78 +223,92 @@ function guardAuth() {
   }
 }
 
-/** Base-commit comparison for `cand` specs: clean worktree + own vite + own port. Resolves { results, unavailable }. */
-async function runBase(cand) {
-  const tmp = mkdtempSync(path.join(os.tmpdir(), 'e2e_base_'));
-  const wt = path.join(tmp, 'wt');
-  try {
+/** Lazy base-commit context: clean worktree + own vite + own port (created on first use, torn down by close()). */
+function makeBaseCtx() {
+  let ctxP = null; let tmp = null; let wt = null; let bv = null;
+  const open = () => (ctxP ||= (async () => {
+    tmp = mkdtempSync(path.join(os.tmpdir(), 'e2e_base_'));
+    wt = path.join(tmp, 'wt');
     const add = sh('git', ['worktree', 'add', '--detach', wt, base]);
     if (add.status !== 0) throw new Error(add.stderr);
     symlinkSync(path.join(FE, 'node_modules'), path.join(wt, 'frontend/node_modules'));
     if (existsSync(path.join(FE, 'e2e/.auth'))) cpSync(path.join(FE, 'e2e/.auth'), path.join(wt, 'frontend/e2e/.auth'), { recursive: true });
     const bfe = path.join(wt, 'frontend');
-    const bv = await startVite(bfe, 'base');
-    const run = await runPw(bfe, bv.port, cand, { workers: plan.baseSlots, tag: 'base' });
-    let baseFailed = run.failedSpecs;
-    // A run that died at global-setup/crashed has no real verdicts: skip retries, classifyBaseRun marks it unavailable.
-    if (!run.crashed && run.results.length) {
-      const still = [];
-      for (const s of baseFailed) if (await retryOne(bfe, bv.port, s, 'base') === 'failed') still.push(s);
-      baseFailed = still;
+    bv = await startVite(bfe, 'base');
+    return { bfe, port: bv.port };
+  })());
+  /** Solo base verdict of one spec: 'pass' | 'fail' | 'unavailable' (never 'pass' for a dead run). */
+  const measure = async (spec) => {
+    try {
+      const { bfe, port } = await open();
+      const run = await runPw(bfe, port, [spec], { workers: 1, tag: 'base', timeoutMs: TO.mainMs, maxFailures: 1, phase: 'base' });
+      let failedFinal = run.failedSpecs;
+      // A run that died at global-setup/crashed has no real verdicts: skip retries, classifyBaseRun marks it unavailable.
+      if (!run.crashed && run.results.length && failedFinal.length) {
+        if (await retryOne(bfe, port, spec, 'base', 'base') === 'recovered') failedFinal = [];
+      }
+      const r = classifyBaseRun({ requested: [spec], parsed: run, failedFinal });
+      return r.unavailable.length ? 'unavailable' : r.results[spec];
+    } catch (e) {
+      console.error('e2e-affected: base comparison unavailable, failing closed:', String(e).slice(0, 300));
+      return 'unavailable';
     }
-    bv.stop();
-    return classifyBaseRun({ requested: cand, parsed: run, failedFinal: baseFailed });
-  } catch (e) {
-    console.error('e2e-affected: base comparison unavailable, failing closed:', String(e).slice(0, 300));
-    return { results: {}, unavailable: [...cand] };
-  } finally {
-    sh('git', ['worktree', 'remove', '--force', wt]);
-    rmSync(tmp, { recursive: true, force: true });
-  }
+  };
+  const close = () => {
+    try { bv?.stop(); } catch {}
+    if (wt) sh('git', ['worktree', 'remove', '--force', wt]);
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
+  };
+  return { measure, close };
 }
 
 // ---- phase 0: auth guard
 guardAuth();
 
-// ---- phase 1: the change (first pass)
+// ---- phase 1: the change (first pass, short per-test timeout)
 const cur = reclass ? null : await startVite(FE, 'cur');
-const first = reclass ? { counts: reclass.saved.counts || {}, failedSpecs: reclass.failed } : await runPw(FE, cur.port, specs, { workers: WORKERS, tag: 'cur' });
+const tMain = Date.now();
+const first = reclass ? { counts: reclass.saved.counts || {}, failedSpecs: reclass.failed } : await runPw(FE, cur.port, specs, { workers: WORKERS, tag: 'cur', timeoutMs: TO.mainMs });
+timing.mainSec = (Date.now() - tMain) / 1000;
 const firstFailed = first.failedSpecs;
 const selftest = !reclass && process.env.E2E_GATE_SELFTEST ? process.env.E2E_GATE_SELFTEST.split(',') : [];
 
-// ---- phase 2 (parallel): solo retries across slots + early base comparison of first-pass failures
-const cachePath = path.join(ROOT, '.claude/last_e2e_base_cache.json');
+// ---- phase 2: base verdicts first (cached per base hash), solo retries only for specs that pass at base
+const cachePath = process.env.E2E_BASE_CACHE_PATH || path.join(ROOT, '.claude/last_e2e_base_cache.json');
 let cache = {}; try { cache = JSON.parse(readFileSync(cachePath, 'utf8')); } catch {}
 const existsAtBase = (s) => sh('git', ['cat-file', '-e', `${base}:frontend/${s}`]).status === 0;
 const cand = [...new Set([...firstFailed, ...selftest])];
 const newSpecs = new Set(cand.filter((s) => !existsAtBase(s)));
 if (reclass) cache = bypassBaseCache(cache, base, cand);
-const needBase = cand.filter((s) => !newSpecs.has(s) && !(cache[base] || {})[s]);
-const basePromise = needBase.length
-  ? (console.log(`e2e-affected: base run at ${base.slice(0, 10)} for ${needBase.length} spec(s) started in parallel with retries`), runBase(needBase))
-  : Promise.resolve({ results: {}, unavailable: [] });
+const strictUsed = reclass ? reclass.strict : strict;
 
 const slotVites = cur ? [cur] : []; // slot 0 reuses the warm first-pass server; others start lazily on their own free port
 const vitePromises = new Map(cur ? [[0, Promise.resolve(cur)]] : []);
 const slotVite = (slot) => { if (!vitePromises.has(slot)) vitePromises.set(slot, startVite(FE, `retry${slot}`).then((v) => { slotVites.push(v); return v; })); return vitePromises.get(slot); };
-const flakyRecovered = []; let failed = [];
-if (firstFailed.length) console.log(`e2e-affected: re-running ${firstFailed.length} failing spec(s) on up to ${plan.retrySlots} parallel slot(s)`);
-await runPool(reclass ? [] : firstFailed, plan.retrySlots, async (spec, slot) => {
-  const v = await slotVite(slot);
-  (await retryOne(FE, v.port, spec, `cur${slot}`) === 'recovered' ? flakyRecovered : failed).push(spec);
+if (cand.length) console.log(`e2e-affected: ${cand.length} failing spec(s): base verdicts first (${Object.keys(cache[base] || {}).length} cached for this base), then solo retries (${plan.retrySlots} slot(s)) only for specs that pass at base`);
+const baseCtx = makeBaseCtx();
+const tPost = Date.now();
+const flow = await runGateFlow({
+  firstFailed: cand, strict: strictUsed, newSpecs, cachedBase: cache[base] || {}, retries: !reclass,
+  retrySlots: plan.retrySlots, baseSlots: plan.baseSlots,
+  measureBase: (spec) => { console.log(`e2e-affected: base run (solo, max-failures=1) ${spec}`); return baseCtx.measure(spec); },
+  // Self-test specs are forced failing AFTER their retries (below); they take no retry here.
+  retryOne: async (spec, slot) => (selftest.includes(spec) && !firstFailed.includes(spec) ? 'failed' : retryOneOnSlot(spec, slot)),
 });
+async function retryOneOnSlot(spec, slot) { const v = await slotVite(slot); return retryOne(FE, v.port, spec, `cur${slot}`); }
+const postMainWallSec = (Date.now() - tPost) / 1000;
 for (const v of slotVites) v.stop();
-// Self-test hook: E2E_GATE_SELFTEST=<spec> forces that spec into the failing set (after retries); the base run is real.
+baseCtx.close();
+let failed = flow.failed; const flakyRecovered = flow.flakyRecovered;
 if (selftest.length) failed = [...new Set([...failed, ...selftest])];
 if (reclass) { failed = [...reclass.failed]; flakyRecovered.push(...reclass.flakyRecovered); }
 failed.sort(); flakyRecovered.sort();
+const baseRun = { results: flow.freshBase, unavailable: flow.baseUnavailable };
 
 // ---- phase 3: classify once both finished
-const baseRun = await basePromise;
 if (Object.keys(baseRun.results).length) { cache = mergeBaseCache(cache, base, baseRun.results); writeFileSync(cachePath, JSON.stringify(cache, null, 2)); }
 const baseResults = { ...(cache[base] || {}) };
 for (const s of baseRun.unavailable) baseResults[s] = 'unavailable'; // never cached, never treated as 'base passed'
-const strictUsed = reclass ? reclass.strict : strict;
 const cls = classifyFailures({ failed, strict: strictUsed, baseResults, newSpecs, strictBaseAware: STRICT_BASE_AWARE });
 // A spec needing base that was neither cached nor run (e.g. recovered earlier in a stale flow) stays fail-closed via `unresolved`.
 const newFailures = cls.new_failures; const preexisting = cls.preexisting_failures; const baseUnavailable = cls.base_unavailable;
@@ -283,10 +318,12 @@ if (baseUnavailable.length) console.error(`e2e-affected: base-unavailable (count
 const counts = { ...first.counts, new: newFailures.length, preexisting: preexisting.length, flaky_recovered: flakyRecovered.length };
 const rec = buildRecord({
   treeHash, head, base, changedSrc: reclass ? (reclass.saved.changed_src || []) : srcChanged, affected: reclass ? (reclass.saved.affected || []) : [...affected], smoke: reclass ? (reclass.saved.smoke ?? smoke.length) : smoke.length, specs: reclass ? (reclass.saved.specs ?? specs.length) : specs.length,
-  counts, newFailures, preexisting, flakyRecovered, strict: strictUsed, ts: new Date().toISOString(), baseUnavailable, strictFailingAtBase: cls.strict_failing_at_base,
+  counts, newFailures, preexisting, flakyRecovered, strict: strictUsed,
+  gate: { main_timeout_ms: TO.mainMs, full_timeout_ms: TO.fullMs, solo_max_failures: 1, retry_skipped_fail_at_base: flow.skippedAtBase, counts_note: 'counts.failed/passed are from the main pass; retried and base specs run solo with --max-failures=1 so their failed-test counts are capped at 1 per run' }, ts: new Date().toISOString(), baseUnavailable, strictFailingAtBase: cls.strict_failing_at_base,
 });
 record(rec);
 console.log(`e2e-affected: ${rec.status.toUpperCase()} — new ${newFailures.length}, preexisting ${preexisting.length} (nightly queue), flaky-recovered ${flakyRecovered.length}`);
+console.log(formatTiming({ ...timing, postMainWallSec, skippedAtBase: flow.skippedAtBase.length }));
 if (newFailures.length) console.error('e2e-affected: NEW failures:\n  ' + newFailures.join('\n  '));
 if (preexisting.length) console.log('e2e-affected: preexisting (do not block):\n  ' + preexisting.join('\n  '));
 process.exit(newFailures.length ? 1 : 0);

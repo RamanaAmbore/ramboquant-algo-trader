@@ -7,6 +7,30 @@
 // Specs touching order/P&L/NAV/positions/chase/margin code are STRICT: any red affected spec blocks.
 
 export const RETRIES = 2;
+export const DEFAULT_MAIN_TIMEOUT_MS = 40_000; // main pass: a failing test costs 40s, not the 90s config default
+export const DEFAULT_FULL_TIMEOUT_MS = 90_000; // solo retries + base measurement: the full config timeout
+
+/** Per-test timeouts from env. Main > full is clamped to full; 0 disables the short main timeout. */
+export function gateTimeouts(env = {}) {
+  const warnings = [];
+  const get = (name, dflt) => {
+    const raw = env[name];
+    if (raw === undefined || raw === '') return dflt;
+    const n = Number(raw);
+    if (Number.isInteger(n) && n >= 0) return n;
+    warnings.push(`${name}=${raw} ignored (need a non-negative integer, ms)`); return dflt;
+  };
+  const fullMs = get('E2E_FULL_TIMEOUT_MS', DEFAULT_FULL_TIMEOUT_MS) || DEFAULT_FULL_TIMEOUT_MS;
+  let mainMs = get('E2E_MAIN_TIMEOUT_MS', DEFAULT_MAIN_TIMEOUT_MS);
+  if (!mainMs || mainMs > fullMs) mainMs = fullMs;
+  return { mainMs, fullMs, warnings };
+}
+
+/** One-line timing summary (seconds / worker-minutes) printed at the end of the gate. */
+export function formatTiming({ mainSec, retryBusySec, baseBusySec, postMainWallSec, failWorkerMs, skippedAtBase }) {
+  const r = (n) => Math.round(n || 0);
+  return `e2e-affected timing: main pass ${r(mainSec)}s, retries ${r(retryBusySec)}s (summed solo runs), base ${r(baseBusySec)}s (summed solo runs), retry+base wall ${r(postMainWallSec)}s, failing-test worker-minutes ${((failWorkerMs || 0) / 60000).toFixed(1)}, retries skipped (fail at base) ${skippedAtBase}`;
+}
 export const STRICT_RE = /order|pnl|nav|position|chase|margin/i;
 
 /** True when a changed source path (frontend/src or backend) belongs to the strict domain. */
@@ -39,6 +63,7 @@ export function parsePlaywrightJson(report) {
           project: t.projectName,
           title: s.title,
           status,
+          durationMs: Number(last?.duration) || 0,
           error: status === 'failed' ? firstErrorLine(err) : '',
         });
       }
@@ -160,7 +185,7 @@ export function mergeBaseCache(cache, base, fresh) {
 
 /** Build the .claude/last_e2e_run.json payload; status is 'pass' iff new_failures is empty. */
 /** @param {Record<string, any>} a */
-export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke, specs, counts, newFailures, preexisting, flakyRecovered, strict, ts, mode, baseUnavailable = [], strictFailingAtBase = [] }) {
+export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke, specs, counts, newFailures, preexisting, flakyRecovered, strict, ts, mode, baseUnavailable = [], strictFailingAtBase = [], gate = null }) {
   return {
     frontend_tree: treeHash, head, base,
     changed_src: changedSrc, affected, smoke, specs,
@@ -173,6 +198,7 @@ export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke,
     strict_specs: [...strict],
     counts,
     mode: mode || 'base-comparison',
+    ...(gate ? { gate } : {}),
     ts,
   };
 }
