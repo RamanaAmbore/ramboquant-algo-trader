@@ -579,7 +579,7 @@
     "frontend/src/routes/(algo)/admin/+page.svelte": 1530,
     "frontend/src/routes/(algo)/admin/audit/+page.svelte": 603,
     "frontend/src/routes/(algo)/admin/brokers/+page.svelte": 1323,
-    "frontend/src/routes/(algo)/admin/derivatives/+page.svelte": 9726,
+    "frontend/src/routes/(algo)/admin/derivatives/+page.svelte": 9588,
     "frontend/src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte": 1629,
     "frontend/src/routes/(algo)/admin/health/+page.svelte": 711,
     "frontend/src/routes/(algo)/admin/history/+page.svelte": 1104,
