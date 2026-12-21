@@ -27,7 +27,7 @@
     "backend/api/algo/lot_ledger.py": 463,
     "backend/api/algo/market_lifecycle.py": 759,
     "backend/api/algo/mode_session_summary.py": 940,
-    "backend/api/algo/nav.py": 2888,
+    "backend/api/algo/nav.py": 1497,
     "backend/api/algo/order_poll.py": 365,
     "backend/api/algo/order_release.py": 1151,
     "backend/api/algo/paper.py": 1531,

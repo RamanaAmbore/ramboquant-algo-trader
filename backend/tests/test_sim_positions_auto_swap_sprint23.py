@@ -39,7 +39,7 @@ _AUTH_SRC   = Path(__file__).parent.parent / "api" / "routes"  / "auth.py"
 
 
 def _src(p: Path) -> str:
-    return "".join(f.read_text(encoding="utf-8") for f in [p, *(sorted(p.parent.glob("positions_*.py")) if p == _POS_SRC else [])])
+    return "".join(f.read_text(encoding="utf-8") for f in [p, *(sorted(p.parent.glob("positions_*.py")) if p == _POS_SRC else []), *(sorted(p.parent.glob("nav_*.py")) if p == _NAV_SRC else [])])
 
 
 # ---------------------------------------------------------------------------

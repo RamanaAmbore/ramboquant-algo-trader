@@ -10,7 +10,7 @@ from pathlib import Path
 import inspect
 
 # Anchored to this file, not the cwd: the suite runs from the repo root and from backend/.
-_SRC = (Path(__file__).resolve().parents[1] / "api" / "algo" / "nav.py").read_text()
+_SRC = "".join((Path(__file__).resolve().parents[1] / "api" / "algo" / f"{n}.py").read_text() for n in ("nav", "nav_frames", "nav_phases"))
 
 
 def test_compute_firm_nav_exists_and_is_async():
