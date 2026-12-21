@@ -75,6 +75,14 @@ async function install(page, rows, liveBump = 0) {
   await page.route(/\/api\/positions\/?(\?.*)?$/, (r) =>
     r.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify({ rows, summary: [], refreshed_at: new Date().toISOString(), stale_accounts: [] }) }));
+  // Pulse resolves each position row against the instrument master and drops
+  // unresolved rows, so the Positions grid stays empty without this mock.
+  await page.route('**/api/instruments**', (r) => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: '2026-12-17', count: 1, items: [
+      { s: NEW_LEG.tradingsymbol, e: 'MCX', t: 'CE', ls: 10, ts: 1, u: 'GOLDM', x: '2026-12-31', k: 124000 },
+    ] }) }));
+  // Watchlist: MarketPulse expects an array of lists (see pulseEnv.js).
+  await page.route('**/api/watchlist**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   for (const p of ['holdings', 'funds']) {
     await page.route(new RegExp(`\\/api\\/${p}\\/?(\\?.*)?$`), (r) =>
       r.fulfill({ status: 200, contentType: 'application/json',
@@ -111,9 +119,16 @@ test.describe('opened today: lifetime P&L == Day P&L', () => {
     await open(page, [NEW_LEG], '/pulse', 40);
     const grid = page.locator('.mp-bucket-positions .bucket-grid').first();
     await expect(grid).toBeVisible({ timeout: TIMEOUT });
+    // The NEW_LEG position row is identified by its own symbol cell (pinned
+    // left container), then its row-index selects the centre-column cells.
+    // row-index 0 is an empty placeholder row in the Positions bucket.
+    const symCell = grid.locator('[col-id="tradingsymbol"]').filter({ hasText: 'GOLDM-31DEC26-124000-CE' }).first();
+    await expect(symCell).toBeAttached({ timeout: TIMEOUT });
+    const rowIdx = await symCell.evaluate((el) => el.closest('.ag-row')?.getAttribute('row-index'));
+    const posRow = grid.locator(`.ag-center-cols-container .ag-row[row-index="${rowIdx}"]`);
     const cell = async (colId) => {
       // narrow viewports virtualise columns: scroll the grid viewport until the cell renders
-      const loc = grid.locator(`.ag-center-cols-container .ag-row[row-index="0"] [col-id="${colId}"]`).first();
+      const loc = posRow.locator(`[col-id="${colId}"]`).first();
       for (let i = 0; i < 12 && !(await loc.count()); i += 1) {
         await grid.locator('.ag-body-horizontal-scroll-viewport').first().evaluate((el, n) => { el.scrollLeft = n * 300; }, i);
         await page.waitForTimeout(150);

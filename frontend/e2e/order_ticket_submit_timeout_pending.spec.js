@@ -39,6 +39,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { openOrdersTicket, submitUntilSent, pickSideAndQty } from './fixtures/ticketEnv.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
 
 test.setTimeout(90_000);
 
@@ -58,6 +59,9 @@ test.describe('D3 — submit timeout renders "still processing", never a false s
     });
 
     await loginAsAdmin(page);
+    // Instrument master: without it the ticket's lot size never resolves and
+    // submit() keeps toasting "Lot size unresolved", so the POST never fires.
+    await mockChainInstruments(page);
     // Deterministic ticket (symbol from URL, mocked account/depth/preflight/mode).
     const submitBtn = await openOrdersTicket(page);
     await pickSideAndQty(page, 'BUY');

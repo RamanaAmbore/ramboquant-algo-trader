@@ -36,12 +36,19 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockChainInstruments } from './fixtures/chainInstruments.js';
 import { readFileSync } from 'fs';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const ROOT = '/Users/ramanambore/projects/ramboq/frontend/src/lib';
 
 async function _seedNiftyOnTicket(page) {
+  // Symbol search reads the instrument master (/api/instruments); the ticket
+  // reads account, depth and preflight. Behind the dead API proxy none of
+  // these resolve, so the suggestion dropdown never opens. Mock them here.
+  await mockChainInstruments(page);
+  await mockTicketEnv(page);
   // Bare index (never expires), not a specific monthly contract — the
   // previous hardcoded 'NIFTY26OCTFUT' contract expired and made these
   // live tests fail independent of any Bracket-removal change.

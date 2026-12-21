@@ -32,17 +32,22 @@ const TIMEOUT = 20_000;
 test.use({ projects: ['chromium-desktop'] });
 
 test('audit table sticky header uses box-shadow, not a real border, and keeps its amber divider color', async ({ page }) => {
-  await page.route('**/api/admin/audit*', async (route) => {
+  // The page calls GET /api/admin/audit/?limit=… (trailing slash, then the
+  // query string), so the pattern must match the slash, not just `audit*`.
+  await page.route(/\/api\/admin\/audit\/?(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') { await route.continue(); return; }
+    // Full AuditRow shape from backend/api/routes/audit.py.
     await route.fulfill({
       status: 200, contentType: 'application/json',
       body: JSON.stringify({
         rows: [{
-          id: 1, created_at: new Date().toISOString(), actor_username: 'test', actor_role: 'admin',
-          category: 'http', action: 'GET /x', target_type: null, target_id: null, status_code: 200,
-          summary: 'ok', request_id: 'abc12345', client_ip: '127.0.0.1',
+          id: 1, actor_user_id: 1, actor_username: 'test', actor_role: 'admin',
+          action: 'GET /x', category: 'http', method: 'GET', path: '/x',
+          target_type: null, target_id: null, status_code: 200,
+          summary: 'ok', request_id: 'abc12345', client_ip: '127.0.0.1', user_agent: 'e2e',
+          created_at: new Date().toISOString(),
         }],
-        total: 1,
+        total: 1, limit: 50, offset: 0,
       }),
     });
   });

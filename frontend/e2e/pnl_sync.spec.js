@@ -33,6 +33,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { expFigures } from './fixtures/payoffPills.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 
 test.setTimeout(90_000);
@@ -71,6 +72,30 @@ async function mockPositions(page, rows) {
 }
 
 const BASE_OPT = { account: 'ZG0790', exchange: 'NFO', product: 'NRML', average_price: 120, last_price: 0, close_price: 130, prev_close: 130, day_change_percentage: 0 };
+
+/**
+ * /api/options/strategy-analytics payload (shape per derivMock.js
+ * defaultStrategy) for the two-leg book. The payoff curve is flat at the
+ * legs' total expiry value, so the Exp pill reads that total at any spot.
+ * @param {number} expTotal
+ */
+function legsStrategy(expTotal) {
+  const spot = 25000;
+  const leg = (symbol, strike) => ({
+    symbol, qty: 50, strike, opt_type: 'CE',
+    greeks: { delta: 0.5, gamma: 0.01, theta: -0.3, vega: 0.2, rho: 0.01 },
+  });
+  return {
+    underlying: 'NIFTY', spot, spot_prev_close: spot,
+    spot_anchor_contract: 'NIFTY_TEST_SPOT_ANCHOR', spot_source: 'futures',
+    legs: [leg('NIFTY26JAN25000CE', 25000), leg('NIFTY26JAN25100CE', 25100)],
+    payoff: [spot * 0.8, spot, spot * 1.2].map((s) => ({ spot: s, today_value: expTotal, expiry_value: expTotal })),
+    risk: { breakevens: [] }, breakevens: [],
+    pnl_at_spot: expTotal, exp_pnl_at_spot: expTotal,
+    days_to_expiry: 4.8, iv: 0.2,
+    aggregate_greeks: { delta: 1.0, gamma: 0.02, theta: -0.3, vega: 0.2, rho: 0.01 },
+  };
+}
 
 test.describe('P&L value surfaces — NavStrip P pill and derivatives Legs (mocked APIs)', () => {
   test.beforeEach(async ({ page }) => {
@@ -152,8 +177,23 @@ test.describe('P&L value surfaces — NavStrip P pill and derivatives Legs (mock
   });
 
   test('6-Reuse: derivatives payoff "Exp P&L" stat shows the exact leg sum ₹3,488 once legs are ticked', async ({ page }) => {
-    await mockPositions(page, LEGS_BOOK);
-    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    // The Exp pill reads the backend payoff curve at spot (OptionsPayoff
+    // curveAtSpot.expiry_value). The backend curve carries only the OPEN legs
+    // (open CE expiry value 1487.5); the page adds the exited leg's locked-in
+    // realised 2000 as an expiry offset (_expiryPnlOffset), so the pill reads
+    // the full legs total 1487.5 + 2000 = 3487.5 (₹3,488).
+    const openLegsExpValue = LEGS_BOOK
+      .filter((r) => r.quantity !== 0)
+      .reduce((s, r) => s + (r.unrealised || 0), 0);
+    const legsExpTotal = openLegsExpValue;
+    // The strategy fetch resolves each leg's expiry from the instrument master,
+    // so both legs must be listed there or no payoff request is ever sent.
+    const items = [
+      { s: 'NIFTY26JAN25000CE', e: 'NFO', t: 'CE', ls: 75, ts: 0.05, u: 'NIFTY', x: '2027-01-28', k: 25000 },
+      { s: 'NIFTY26JAN25100CE', e: 'NFO', t: 'CE', ls: 75, ts: 0.05, u: 'NIFTY', x: '2027-01-28', k: 25100 },
+    ];
+    await mockDerivativesApi(page, { rows: LEGS_BOOK, items, strategy: legsStrategy(legsExpTotal) });
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
     const checkbox = page.locator('.cand-grid .cand-row input[type="checkbox"]').first();
     await expect(checkbox).toBeVisible({ timeout: TIMEOUT });
     await checkbox.check();
