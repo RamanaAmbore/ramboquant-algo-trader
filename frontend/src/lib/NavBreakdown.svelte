@@ -174,13 +174,13 @@
     if (_timeoutHandle) clearTimeout(_timeoutHandle);
   });
 
-  /** Force a fresh fetch on all three stores (Retry button handler). */
+  /** Retry handler: `force` bypasses the failure backoff (an operator click is never skipped). */
   function _retry() {
     _timedOut = false;
     if (_timeoutHandle) { clearTimeout(_timeoutHandle); _timeoutHandle = null; }
-    positionsStore.load({ fresh: true });
-    holdingsStore.load({ fresh: true });
-    fundsStore.load({ fresh: true });
+    positionsStore.load({ fresh: true }, { force: true });
+    holdingsStore.load({ fresh: true }, { force: true });
+    fundsStore.load({ fresh: true }, { force: true });
   }
 
   // Canonical account display order map — $state so _allAccounts re-derives

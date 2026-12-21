@@ -166,6 +166,31 @@ describe('createDataStore — cold start from an EXPIRED Tier-2 snapshot (the fi
     cachedDelete(key);
   });
 
+  it('(4b) inside the failure backoff a plain poll is skipped but an operator-forced load (Retry) goes through', async () => {
+    const key = freshKey();
+    seedLs(key, STALE_ROWS, 40 * 60 * 1000);
+    const { fetcher, calls } = deferredFetcher();
+    const store = createDataStore({ key, fetcher, ttl: TTL.minute });
+
+    const p = store.load();
+    calls[0].reject(new Error('500 Internal Server Error'));
+    await p;
+    expect(store.error).toBe('500 Internal Server Error');
+
+    // A poll tick right after the failure is inside the backoff window: no new fetch.
+    await store.load();
+    expect(calls.length).toBe(1);
+
+    // The Retry button path (NavBreakdown): fetcher args + { force: true } always fetches.
+    const p2 = store.load({ fresh: true }, { force: true });
+    expect(calls.length).toBe(2);
+    calls[1].resolve(FRESH_ROWS);
+    await p2;
+    expect(store.value).toEqual(FRESH_ROWS);
+    expect(store.error).toBeNull();
+    cachedDelete(key);
+  });
+
   it('a degraded-EMPTY response after a stale hydrate keeps the snapshot (existing keepStale guard composes)', async () => {
     const key = freshKey();
     seedLs(key, STALE_ROWS, 40 * 60 * 1000);
