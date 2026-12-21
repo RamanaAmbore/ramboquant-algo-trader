@@ -31,6 +31,60 @@ import backend.shared.exchanges as _shared_exchanges
 
 logger = get_logger(__name__)
 
+from backend.api.algo.agent_engine_windows import (
+    _EXCHANGE_TO_SEGMENT,
+    _segment_for_exchange,
+    _ae_cur_min_in_window,
+    _in_blackout_window,
+    _fire_at_window_active,
+    _v2_baseline_live,
+    _ae_pick_window,
+    _ae_resolve_matched_window,
+    _ae_special_sessions_today,
+    _ae_had_session_today,
+    _ae_minutes_until,
+    _ae_segment_flags,
+)
+from backend.api.algo.agent_engine_latch import (
+    _ORDERED_OPS_WORSE_DIR,
+    _V2_REARM_BAND,
+    _latch_key,
+    _v2_recovered_past_band,
+    _v2_leaf_should_fire,
+    is_grammar_tree,
+    _v2_build_evalresult,
+    _v2_dedup_exact_matches,
+)
+from backend.api.algo.agent_engine_dispatch_helpers import (
+    _ae_fanout_matches,
+    _ae_is_aggregate_match,
+    _ae_row_identity,
+    _ae_actions_use_row_ref,
+    _TIER_RANK,
+    _ae_has_actions,
+    _ae_topic_winner,
+    _ae_suppressed_in_group,
+    _compute_topic_suppression,
+    _ae_detail_json_nan_safe,
+)
+from backend.api.algo.agent_engine_preamble import (
+    _PREAMBLE_EVERY_CYCLE_TYPES,
+    _cycle_agent_is_preamble_only,
+    _cycle_preamble_has_once_entries,
+    _cycle_preamble_entry_is_cooldown_gated,
+    _cycle_preamble_has_cooldown_gated_entries,
+    _PreambleAlertAgentView,
+)
+from backend.api.algo.agent_engine_cycle_gates import (
+    _cycle_should_skip_schedule,
+    _cycle_in_cooldown,
+    _cycle_apply_debounce,
+    _initial_shadow_remaining,
+    _cycle_shadow_lifespan_exhausted,
+    _cycle_shadow_lifespan_decrement,
+    _cycle_compute_post_fire_status,
+)
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Per-key re-alert latch (fixes #5, #7, #8, #9 + deploy-survival)
@@ -90,139 +144,13 @@ def _maybe_reset_v2_state(today, *, live: bool = True):
         _V2_LATCH.clear()
 
 
-def _latch_key(agent_slug: str, m: dict) -> tuple:
-    """Per-leaf, per-account-or-underlying (AND per-symbol when the
-    matched row carries one) latch key. `m` is a match/observation dict
-    from `agent_evaluator` — has 'metric', 'scope', 'account',
-    'underlying', and (per-row) a 'row' dict carrying the full matched
-    row, including 'tradingsymbol' for any positions.* per-symbol scope.
-
-    Fix A (underlying-divergence feature) — `positions.any_underlying`
-    matches carry no 'account' at all (they roll up across every account
-    holding that underlying), so without the `m.get('underlying')`
-    fallback, every underlying's breach would collapse onto the SAME
-    'TOTAL' latch key — one underlying's re-alert timing would silently
-    gate every other underlying's, and a genuine recovery/escalation on
-    one underlying would corrupt another's state. Account still wins
-    when both are present (shouldn't happen in practice — the two scope
-    families are mutually exclusive on any one match — but preserves the
-    pre-existing account-keyed behaviour unconditionally).
-
-    Fix B (Sprint 1 foundation, `positions.any_symbol`) — a fan-out
-    per-symbol scope returns MULTIPLE rows for the SAME account in one
-    tick (e.g. two different option legs in account ZG0790). The bug
-    this closes: "two different legs in the same account can collapse
-    onto one latch" — a plain lower-priority OR-fallback (checked only
-    when account is ABSENT, mirroring Fix A's style literally) would be
-    a no-op here, since a real position row always carries a truthy
-    `account`. `tradingsymbol` is therefore folded in as an ADDITIONAL
-    dimension ALONGSIDE account/underlying, not a lower-priority
-    alternative to them — appended to the base identity string only
-    when the matched row actually carries one.
-
-    `tradingsymbol` is read from the matched row (`m.get('row', {}).
-    get('tradingsymbol')`) — per-row leaves never promote a top-level
-    'tradingsymbol' key onto the match entry itself (only 'account'/
-    'underlying' are promoted, see `agent_evaluator._eval_leaf_per_row`),
-    so this reads the SAME full row every per-row metric resolver
-    already reads via `m['row']`.
-
-    Byte-identical for every match that carries no 'tradingsymbol' — an
-    account/underlying/TOTAL-scoped aggregate match's `row` is `{}` (or
-    has no symbol column), so the appended suffix is skipped entirely
-    and the returned 4-tuple's last element is EXACTLY the old
-    `account_or_underlying` string. This preserves every existing
-    hand-built/persisted key for `positions.total`/`positions.any_acct`/
-    `positions.any_underlying`/`funds.*`/`holdings.*` etc. unchanged —
-    including hydration from already-written `agent_events.detail` rows
-    predating this fix, which never carried a row with a symbol anyway
-    for those scopes."""
-    base = m.get('account') or m.get('underlying') or 'TOTAL'
-    symbol = (m.get('row') or {}).get('tradingsymbol')
-    if symbol:
-        base = f"{base}|{symbol}"
-    return (agent_slug, m.get('metric'), m.get('scope'), base)
 
 
-# Ops for which "worse" has a well-defined direction. -1 ⇒ smaller is
-# worse (loss thresholds); +1 ⇒ larger is worse. Ops absent from this map
-# (==, !=, in, not_in, between) have no ordered "worse" direction — they
-# get a plain cooldown-gated re-latch with no hysteresis/escalation math,
-# same as a boolean condition (e.g. is_itm/is_future).
-_ORDERED_OPS_WORSE_DIR = {'<': -1, '<=': -1, '>': 1, '>=': 1}
-
-# Re-arm band — how far PAST the threshold a value must recover before
-# the latch clears (fix #9 hysteresis). 0.2 = must recover to within 80%
-# of the threshold's magnitude, not merely tick back over the line.
-_V2_REARM_BAND = 0.2
 
 
-def _v2_recovered_past_band(obs: dict) -> bool:
-    """True when an OBSERVED non-breaching row has recovered past the
-    hysteresis re-arm band (fix #9), not merely back over the raw
-    threshold line. Only called for rows the evaluator actually saw this
-    tick (`fired=False` in `Context.observations`) — a row that's simply
-    absent from observations (fetch failure/timeout/empty frame) is
-    handled by the caller and never reaches this function (fix #5)."""
-    op = obs.get('op')
-    worse_dir = _ORDERED_OPS_WORSE_DIR.get(op)
-    if worse_dir is None:
-        return True  # non-ordered op — plain re-arm, no hysteresis math
-    try:
-        thr = float(obs.get('threshold'))
-        val = float(obs.get('value'))
-    except (TypeError, ValueError):
-        return True
-    if thr == 0:
-        return True  # no magnitude to band against
-    rearm_at = thr - worse_dir * _V2_REARM_BAND * abs(thr)
-    return (val - rearm_at) * worse_dir < 0
 
 
-def _v2_leaf_should_fire(agent_slug: str, m: dict, now, cooldown_min: float,
-                         store: dict) -> bool:
-    """Per-(metric, scope, account) re-alert gate (fixes #8 + #9).
 
-    - First breach for this key (no latch) → always fires.
-    - Otherwise: never re-fires inside `cooldown_min` of the last fire
-      for THIS key — the caller passes the AGENT's own
-      `cooldown_minutes` (fix #8; the old code read the global
-      `cfg['cooldown_min']` default for rate agents regardless of the
-      agent's configured value).
-    - Past cooldown, an ordered-op leaf only re-fires once the value has
-      moved at least one more |threshold| unit further in the "worse"
-      direction since the last alert (escalation — fix #9: a
-      monotonically-worsening breach must eventually re-alert, not stay
-      silent forever). Zero-threshold leaves (e.g. `cash < 0`) have no
-      escalation step — cooldown elapsed alone re-arms them, since
-      "worse by another $0" is meaningless.
-    - Non-ordered ops (==, in, between, …) simply re-fire once cooldown
-      has elapsed.
-
-    `store` is the latch dict to read (see `_v2_reconcile_latch` for why
-    this is parametrised rather than reading the module-level `_V2_LATCH`
-    directly — sim runs use an isolated per-run store).
-    """
-    key = _latch_key(agent_slug, m)
-    prev = store.get(key)
-    if prev is None:
-        return True
-    if (now - prev['ts']) < timedelta(minutes=cooldown_min):
-        return False
-    worse_dir = _ORDERED_OPS_WORSE_DIR.get(m.get('op'))
-    if worse_dir is None:
-        return True
-    try:
-        thr = float(m.get('threshold'))
-        val = float(m.get('value'))
-        prev_val = float(prev.get('val'))
-    except (TypeError, ValueError):
-        return True
-    step = abs(thr)
-    if step == 0:
-        return True
-    moved = (val - prev_val) * worse_dir
-    return moved >= step
 
 
 def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) -> None:
@@ -456,59 +384,10 @@ from backend.api.algo.agent_engine_pnl_history import (  # noqa: F401
 # v2 condition-tree helpers
 # ---------------------------------------------------------------------------
 
-def is_grammar_tree(cond) -> bool:
-    """True when `cond` is a structurally plausible grammar tree."""
-    if not isinstance(cond, dict):
-        return False
-    if '$ref' in cond:
-        # Fragment reference — validator will resolve + recurse.
-        return True
-    if 'all' in cond or 'any' in cond or 'not' in cond:
-        return True
-    return 'metric' in cond and 'scope' in cond
 
 
-# ── Phase 23 — per-order exchange-open gate ──────────────────────────
-#
-# Maps every Kite exchange code → the market_segment it belongs to.
-# This is the single source of truth for "is THIS symbol's market
-# open right now?" used by both the agent action layer and the
-# operator-initiated ticket route.
-#
-# NSE / BSE / NFO / BFO / CDS / BCD → equity segment (09:15-15:30 IST,
-#                                     NSE holidays).
-# MCX / NCO                         → commodity segment (09:00-23:30
-#                                     IST, MCX holidays).
-# Unknown exchanges default to False (safer than wrongly allowing).
-#
-# `NCO` was missing until 2026-10-20 — every other MCX/NCO call site in
-# the app (~25, e.g. `exchange in ("MCX", "NCO")` in orders_place.py,
-# chase.py, actions_preflight.py, template_attach.py, both broker
-# adapters) already treats NCO identically to MCX. Its absence here
-# meant `_segment_for_exchange("NCO")` returned None, so
-# `_symbol_exchange_open("NCO", ctx)` always returned False — every
-# NCO order/basket leg/GTT-wing attach/chase was unconditionally
-# rejected as "market closed", regardless of actual time. Fixed by
-# adding the entry; this flips NCO from always-blocked to
-# correctly-gated, a real-money-path behaviour change.
-#
-# 2026-12-14 — derived from `backend.shared.exchanges` (the canonical
-# registry this dict's own correctness was independently cross-checked
-# against by `test_exchanges_registry.py:TestSegmentAgreement`) rather
-# than a fifth hand-maintained copy. Kept as a plain module-level dict
-# (not a property/function call) so every existing caller that reads
-# `_EXCHANGE_TO_SEGMENT` directly — including that same test — needs no
-# change; the registry is now the one place a new exchange gets added.
-_EXCHANGE_TO_SEGMENT = {spec.code: spec.segment for spec in _shared_exchanges.EXCHANGES.values()}
 
 
-def _segment_for_exchange(exchange: str) -> str | None:
-    """Return the market-segment name an exchange belongs to, or None
-    when the code is unknown / unset. Delegates to the canonical
-    registry's own `segment_for_exchange()` — kept as a thin wrapper
-    (not a bare re-export) so every existing caller of this exact name
-    is unaffected."""
-    return _shared_exchanges.segment_for_exchange(exchange)
 
 
 def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:
@@ -632,147 +511,14 @@ async def _prewarm_special_sessions_for_exchange(exchange: str) -> None:
         logger.warning(f"_prewarm_special_sessions_for_exchange({exchange}) failed: {e}")
 
 
-def _ae_cur_min_in_window(cur_min: int, start: int, end: int) -> bool:
-    """Return True when cur_min falls inside [start, end].
-
-    start <= end  → same-day range.
-    start >  end  → crosses midnight; cur_min >= start OR cur_min <= end.
-    Extracted from _in_blackout_window to remove the two-branch conditional."""
-    if start <= end:
-        return start <= cur_min <= end
-    return cur_min >= start or cur_min <= end
 
 
-def _in_blackout_window(now, windows: list) -> bool:
-    """Phase 22 — return True if the current IST wall-clock falls inside
-    any blackout window. Each window is `{"start": "HH:MM", "end": "HH:MM"}`
-    in IST. Crossing-midnight windows ({"start":"23:00","end":"01:00"})
-    are supported by treating start>end as "wraps".
-
-    Empty or malformed entries are silently skipped — defense-in-depth
-    so a bad row never accidentally mutes ALL agents."""
-    if not windows or not now:
-        return False
-    try:
-        from zoneinfo import ZoneInfo
-        now_ist = now.astimezone(ZoneInfo("Asia/Kolkata"))
-        cur_min = now_ist.hour * 60 + now_ist.minute
-        for w in windows:
-            if not isinstance(w, dict):
-                continue
-            try:
-                sh, sm = (w.get("start") or "").split(":", 1)
-                eh, em = (w.get("end")   or "").split(":", 1)
-                start = int(sh) * 60 + int(sm)
-                end   = int(eh) * 60 + int(em)
-            except (TypeError, ValueError, AttributeError):
-                continue
-            if _ae_cur_min_in_window(cur_min, start, end):
-                return True
-        return False
-    except Exception:
-        return False
 
 
-def _fire_at_window_active(fire_at: str, now, window_sec: int = 360) -> bool:
-    """Return True when wall-clock IST is within `window_sec` of `fire_at`.
-
-    `fire_at` is "HH:MM" IST. `now` is an aware datetime in any zone.
-    Window opens at fire_at and lasts window_sec seconds — covers the
-    full background poll cadence (default 5 min + 60 s slack so a
-    single missed tick still catches the slot).
-
-    Returns False on parse errors so a malformed value never fires
-    an agent. The route layer already rejects bad input on save;
-    this is defense-in-depth.
-    """
-    if not fire_at or not now:
-        return False
-    try:
-        from zoneinfo import ZoneInfo
-        hh_str, mm_str = fire_at.split(":", 1)
-        hh, mm = int(hh_str), int(mm_str)
-        now_ist = now.astimezone(ZoneInfo("Asia/Kolkata"))
-        target = now_ist.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        delta = (now_ist - target).total_seconds()
-        return 0 <= delta < window_sec
-    except Exception:
-        return False
 
 
-def _v2_baseline_live(alert_state, now, offset_min: float) -> bool:
-    start = alert_state.get('session_start') if alert_state else None
-    if not start:
-        return False
-    from datetime import timedelta
-    return (now - start) >= timedelta(minutes=offset_min)
 
 
-def _v2_build_evalresult(matches, agent_name: str, *, replay_mode: bool = False,
-                         latched_matches: list | None = None) -> EvalResult:
-    """
-    Wrap v2 matches into an EvalResult so the existing dispatch() function
-    (which renders the Telegram/email body) can consume them unchanged.
-
-    `replay_mode` is stamped into `detail` (not just threaded through
-    `sim_mode`) so `_hydrate_latch_from_rows` can positively identify and
-    skip replay-authored agent_events rows on process restart — replay
-    ticks pass `sim_mode=False` (deliberately distinct from real sim
-    runs, see `_cycle_process_agent`), so the SQL-level
-    `AgentEvent.sim_mode.is_(False)` hydration filter alone does NOT
-    exclude them. Piggybacking on `detail` (JSON, no migration needed)
-    rather than changing what `sim_mode` means for dispatch()/actions —
-    that would also flip replay's alert-banner/action-execution
-    behavior, a materially larger and separate change than this fix.
-
-    `latched_matches` — fix for the "hydration latches raw matches,
-    not just the escalation-gated ones" bug (2026-10). `matches` is the
-    FULL raw breaching list (used for `condition_text` / the alert body
-    — operators must still see every currently-breaching leaf, gated or
-    not). But a single tick can contain a MIX of leaves: some that just
-    passed `_v2_apply_escalation_gate` (and thus updated `_V2_LATCH`
-    this tick) and others on the SAME agent that are still gated
-    (cooldown not elapsed / not escalated enough) — only possible
-    because a non-empty `effective` subset lets the whole tick dispatch
-    even though other leaves in `matches` didn't individually pass the
-    gate. Storing the full raw `matches` list as the hydration source
-    (old behavior) meant a gated leaf's WORSE, NOT-YET-ACTIONED value
-    got latched on restart instead of its true last-fired value,
-    delaying/missing real re-alerts post-deploy. `latched_matches`
-    carries ONLY the subset that actually updated `_V2_LATCH` this tick
-    (the caller's `effective` list) — `_hydrate_latch_from_rows` reads
-    this field (falling back to `matches` for rows written before this
-    fix). Defaults to `matches` when the caller has no escalation-gated
-    subset to report (e.g. `bypass_suppression` sim runs, where
-    effective == matches by construction).
-    """
-    # Compact one-liner per match: "scope metric=value (threshold)"
-    lines = []
-    for m in matches[:10]:  # cap — long lists get truncated
-        val = m.get('value')
-        try:
-            val_str = f"{val:,.2f}" if isinstance(val, (int, float)) else str(val)
-        except Exception:
-            val_str = str(val)
-        lines.append(
-            f"{m.get('scope','?')} {m.get('metric','?')}={val_str} "
-            f"({m.get('op','?')} {m.get('threshold','?')})"
-        )
-    if len(matches) > 10:
-        lines.append(f"... +{len(matches) - 10} more")
-    condition_text = " | ".join(lines) or agent_name
-    detail: dict = {
-        'matches': matches,
-        'latched_matches': matches if latched_matches is None else latched_matches,
-        'grammar': 'v2',
-    }
-    if replay_mode:
-        detail['replay_mode'] = True
-    return EvalResult(
-        triggered=bool(matches),
-        condition_text=condition_text,
-        detail=detail,
-    )
 
 
 # ─── v2 rich-body Telegram + email ────────────────────────────────────────
@@ -1290,34 +1036,6 @@ async def _agent_execution_mode_tag(agent, *, sim_mode: bool = False,
     return _MODE_TAG_FOR.get(resolved, "")
 
 
-def _initial_shadow_remaining(agent) -> int | None:
-    """
-    Compute the shadow remaining-fires count for an agent at sim
-    iteration start. Mirrors the real lifespan budget at the moment
-    the iteration begins, then ticks down in-memory only.
-
-      - `persistent`  → None (no cap; never exhausts in sim)
-      - `one_shot`    → 1 fire (always)
-      - `n_fires`     → max - current_trigger_count, floor 0
-      - `until_date`  → 999 fires (treat as effectively unlimited;
-                        until_date is time-based, not fire-count-based.
-                        Time-based exhaustion is handled separately at
-                        the top of run_cycle.)
-    """
-    lt = getattr(agent, "lifespan_type", "persistent")
-    if lt == "persistent" or not lt:
-        return None
-    if lt == "one_shot":
-        return 1
-    if lt == "n_fires":
-        max_fires = getattr(agent, "lifespan_max_fires", None)
-        used      = getattr(agent, "trigger_count", 0) or 0
-        if max_fires is None:
-            return None  # malformed config → don't cap shadow
-        return max(0, int(max_fires) - int(used))
-    if lt == "until_date":
-        return 999
-    return None
 
 
 def _v2_cfg():
@@ -1651,242 +1369,16 @@ async def migrate_order_action_type_rename() -> None:
         )
 
 
-def _ae_pick_window(windows: list, t):
-    """Given a list of ``(start, end)`` dtime tuples, return the one
-    containing ``t``; else the most recently-ended one (needed for
-    post-close minutes-since-close bookkeeping); else the first.
-
-    Pure, no I/O. Shared by ``_ae_resolve_matched_window`` (regular
-    sessions, parsed from config via ``_parse_session_windows``) and
-    ``_ae_segment_flags``'s special-session branch (2026-10-20 fix,
-    raw dtime tuples straight from the already-fetched
-    ``fetch_special_sessions()`` row — no round-trip through
-    ``"HH:MM"`` strings needed)."""
-    for w_start, w_end in windows:
-        if w_start <= t <= w_end:
-            return w_start, w_end
-    past = [w for w in windows if w[1] <= t]
-    return past[-1] if past else windows[0]
 
 
-def _ae_resolve_matched_window(sessions, legacy_start, legacy_end, t):
-    """Resolve the session ``(start, end)`` window that governs clock
-    time ``t``. Prefers the window actually containing ``t``; falls back
-    to the most recently-ended window (needed for post-close
-    minutes-since-close bookkeeping), else the first configured window.
-
-    Pure, no I/O — delegates window parsing to the same
-    ``_parse_session_windows`` the canonical ``is_market_open`` uses, so
-    a segment's ``sessions`` list (or its legacy ``hours_start``/
-    ``hours_end`` pair when ``sessions`` is absent) resolves identically
-    here and there."""
-    from backend.shared.helpers.date_time_utils import _parse_session_windows
-    windows = _parse_session_windows(sessions, legacy_start, legacy_end)
-    return _ae_pick_window(windows, t)
 
 
-def _ae_special_sessions_today(special: "list | None", today) -> "list | None":
-    """Return the list of ``(start, end)`` dtime tuples from ``special``
-    (the already-fetched ``fetch_special_sessions()`` result) whose
-    ``date`` field equals ``today``, or ``None`` when no row applies
-    today.
-
-    A non-``None`` result (even one containing only zero-width rows)
-    signals ``_ae_segment_flags`` that a special-session override is in
-    effect today and must supersede the evening-holiday approximation
-    entirely — mirroring ``is_market_open()``'s own precedence
-    (special sessions > holiday > regular sessions). Pure, no I/O."""
-    if not special:
-        return None
-    rows_today = [s for s in special if s.get("date") == today]
-    if not rows_today:
-        return None
-    return [(s["start"], s["end"]) for s in rows_today]
 
 
-def _ae_had_session_today(now, is_holiday: bool, evening_open: bool) -> bool:
-    """True when a real session ran (or is running) TODAY — calendar-only,
-    no live probe. Deliberately does not consult the Kite bellwether
-    probe (`is_trading_day`'s job): the probe only ever upgrades "is this
-    instant open right now", it has no bearing on "did a session already
-    end earlier today." An operator-declared extra trading day (e.g. a
-    Muhurat Saturday) always counts, mirroring `is_trading_day`'s own
-    precedence (extra_trading_days checked first)."""
-    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
-    if now.date() in _parse_extra_trading_days():
-        return True
-    if is_holiday:
-        return bool(evening_open and now.weekday() < 5)
-    return now.weekday() < 5
 
 
-def _ae_minutes_until(is_open: bool, had_session_today: bool, now,
-                       open_time, close_time) -> tuple:
-    """Return ``(minutes_until_open, minutes_until_close)`` for one
-    segment — new computed values, unlike `minutes_since_{prefix}_open`/
-    `_close` above (those reuse pre-existing fields). Extracted to its
-    own function to keep `_ae_segment_flags` under the radon complexity
-    ceiling (2026-10-22, market-cycle event tokens).
-
-    ``None`` (missing, never a coerced 0/1e9 sentinel) when the value
-    isn't meaningful right now:
-      - minutes_until_open  — 0 once open; counts down to `open_time`
-        while before it on a day with a session; None once past today's
-        close or on a no-session day (no more "today" open to count to).
-      - minutes_until_close — counts down to `close_time` while open;
-        None while closed (nothing to count down to).
-    """
-    if is_open:
-        mins_until_open = 0
-        mins_until_close = max(0, int((close_time - now).total_seconds() / 60))
-    else:
-        mins_until_close = None
-        if had_session_today and now < open_time:
-            mins_until_open = max(0, int((open_time - now).total_seconds() / 60))
-        else:
-            mins_until_open = None
-    return mins_until_open, mins_until_close
 
 
-def _ae_segment_flags(seg_name: str, seg_cfg: dict, now, prefix: "str | None" = None) -> dict:
-    """Compute open/closed/holiday/minutes_since flags for one market segment.
-
-    Routed through the canonical ``is_market_open()`` — the same
-    mechanism `/api/market/status`, the quote gate, and the watchlist
-    movers gate use via `_segment_is_open()` — instead of a blind
-    `hours_start`/`hours_end` window comparison. Fixes a live incident
-    (2026-10-20): on a calendar-holiday date, the old comparison's ONLY
-    path to ever read "open" was `is_trading_day()`'s live Kite
-    bellwether-probe fallback; a segment with `evening_open_on_holidays:
-    true` (e.g. MCX) that was genuinely open in its 17:00+ evening
-    session was rejected as closed whenever the probe didn't fire a
-    confirming tick in time. Known residual gap from this fix, noted for
-    the record: on a plain weekday holiday with no `evening_open_on_
-    holidays` override, this function no longer falls through to the
-    live probe at all (the old code's second, independent
-    `is_trading_day()` call — now removed, see `_ae_had_session_today`
-    below — was the only thing that ever gave the probe a say here); an
-    ad-hoc SEBI-announced session on such a date would not be picked up
-    by this function. `is_any_segment_open()` / `_segment_is_open()`
-    callers are unaffected (they never consulted the probe from this
-    path either).
-
-    ``special_sessions`` IS wired in (2026-10-20, Step 2) via
-    `fetch_special_sessions()` — see that function's own docstring in
-    `broker_apis.py` for the residual cold-cache-on-main-loop gap this
-    still carries for the async call sites that reach this function from
-    a coroutine already running on the main event loop.
-
-    Returns a flat dict with the ``{prefix}_*`` keys ready to merge into
-    the top-level context. Extracted from _build_context to reduce CC there."""
-    from datetime import time as _dtime
-    from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
-    from backend.shared.helpers.date_time_utils import is_market_open, resolve_dst_aware_sessions
-
-    prefix = prefix or ("nse" if seg_name == "equity" else "mcx")
-    holiday_exchange = seg_cfg.get("holiday_exchange", "NSE")
-    # DST-aware (2026-11-21 fix) — resolves MCX's real non-agri close
-    # time (23:30 in-DST, 23:55 winter) instead of the static YAML
-    # value, so this function — the REAL gate behind ticket/basket/
-    # chase/template-attach order placement, per the "Order-path gate
-    # status" note elsewhere in this file — agrees with the
-    # exchange_schedule DB row every other reader already does. See
-    # docs/reference/market-hours-calendar.md "MCX DST-aware non-agri close time".
-    sessions = resolve_dst_aware_sessions(seg_cfg, now.date())
-    evening_open = bool(seg_cfg.get("evening_open_on_holidays", False))
-
-    h, m = map(int, seg_cfg.get("hours_start", "09:15").split(":"))
-    legacy_start = _dtime(h, m)
-    h, m = map(int, seg_cfg.get("hours_end", "15:30").split(":"))
-    legacy_end = _dtime(h, m)
-
-    try:
-        holidays = fetch_holidays(holiday_exchange)
-    except Exception:
-        holidays = set()
-    try:
-        special = fetch_special_sessions(holiday_exchange)
-    except Exception:
-        special = []
-
-    is_holiday = now.date() in holidays
-    t = now.time().replace(second=0, microsecond=0)
-
-    is_open = is_market_open(
-        now, holidays, legacy_start, legacy_end, exchange=holiday_exchange,
-        sessions=sessions, evening_open_on_holidays=evening_open,
-        special_sessions=special,
-    )
-
-    # Special-session override precedence (2026-10-20 fix). When a DB
-    # row applies today, it supersedes the evening-holiday approximation
-    # below entirely — resolve win_start/win_end FROM THE OVERRIDE'S OWN
-    # dtime values directly (`is_open` itself is already correct via the
-    # untouched `is_market_open()` call above; only the matched-window /
-    # had-session-today bookkeeping needs to follow suit). Three
-    # confirmed-wrong cases this fixes:
-    #   1. A zero-width (start==end) override means no session ran today
-    #      at all — `had_session_today` must be False, not derived from
-    #      `evening_open_on_holidays`, else `{prefix}_closed` reports
-    #      True alongside `{prefix}_open=False` (neither should be true).
-    #   2. A real override window (e.g. an 18:15-19:15 Muhurat session)
-    #      must anchor `minutes_since_{prefix}_open` to ITS OWN start,
-    #      not the regular session's 09:15 start.
-    #   3. A real override window ending AFTER the regular session's own
-    #      close (e.g. 16:00-19:00 on an otherwise normal weekday) must
-    #      anchor `{prefix}_closed` to ITS OWN end, not the regular
-    #      15:30 close — else both `{prefix}_open` and `{prefix}_closed`
-    #      report True simultaneously while still inside the override
-    #      window.
-    special_today = _ae_special_sessions_today(special, now.date())
-    if special_today is not None:
-        non_zero = [w for w in special_today if w[0] != w[1]]
-        had_session_today = bool(non_zero)
-        win_start, win_end = _ae_pick_window(non_zero or special_today, t)
-        open_time  = now.replace(hour=win_start.hour, minute=win_start.minute, second=0, microsecond=0)
-        close_time = now.replace(hour=win_end.hour,   minute=win_end.minute,   second=0, microsecond=0)
-    else:
-        win_start, win_end = _ae_resolve_matched_window(sessions, legacy_start, legacy_end, t)
-        open_time  = now.replace(hour=win_start.hour, minute=win_start.minute, second=0, microsecond=0)
-        close_time = now.replace(hour=win_end.hour,   minute=win_end.minute,   second=0, microsecond=0)
-
-        # Evening-holiday open anchor — the matched window may start at
-        # 09:00, but trading only actually began at 17:00 on a holiday
-        # evening session; anchoring "minutes since open" to the window
-        # start would report ~540 min at 18:00 instead of ~60.
-        #
-        # Deliberately NOT gated on `is_open` (unlike the original
-        # 2026-10-20 version of this block) — `mins_open` below still
-        # only USES `open_time` inside its own `if is_open` branch, so
-        # that field's value is unaffected either way. Gating removed so
-        # `had_session_today` and the new minutes_until_{prefix}_open
-        # calc (below) see the correct 17:00 anchor even BEFORE the
-        # evening session actually starts (e.g. 10:00 IST on an MCX
-        # holiday) — without this, minutes_until_open would measure
-        # against the regular 09:00 window start instead of 17:00.
-        if is_holiday and evening_open:
-            evening_anchor = now.replace(hour=17, minute=0, second=0, microsecond=0)
-            if evening_anchor > open_time:
-                open_time = evening_anchor
-
-        had_session_today = _ae_had_session_today(now, is_holiday, evening_open)
-
-    mins_open  = (max(0, int((now - open_time).total_seconds() / 60))
-                  if is_open else 0)
-    mins_close = (max(0, int((now - close_time).total_seconds() / 60))
-                  if now > close_time and had_session_today else 0)
-    mins_until_open, mins_until_close = _ae_minutes_until(
-        is_open, had_session_today, now, open_time, close_time
-    )
-    return {
-        f"{prefix}_open":    is_open,
-        f"{prefix}_closed":  (now > close_time) and had_session_today,
-        f"{prefix}_holiday": is_holiday,
-        f"minutes_since_{prefix}_open":  mins_open,
-        f"minutes_since_{prefix}_close": mins_close,
-        f"minutes_until_{prefix}_open":  mins_until_open,
-        f"minutes_until_{prefix}_close": mins_until_close,
-    }
 
 
 def _build_context(now, sim_overrides: dict | None = None) -> dict:
@@ -1948,30 +1440,8 @@ def _build_context(now, sim_overrides: dict | None = None) -> dict:
 # complexity. Each returns True when the agent SHOULD be skipped on the
 # current tick. No mutation of agent state; no DB calls.
 
-def _cycle_should_skip_schedule(agent, *, any_market_open: bool,
-                                bypass_schedule: bool) -> bool:
-    """True when the agent should be skipped due to its schedule setting.
-
-    schedule='never' → always skip.
-    schedule='market_hours' → skip when no market is open (unless bypassed).
-    """
-    if agent.schedule == "never":
-        return True
-    if (not bypass_schedule
-            and agent.schedule == "market_hours"
-            and not any_market_open):
-        return True
-    return False
 
 
-def _cycle_in_cooldown(agent, *, bypass_schedule: bool) -> bool:
-    """True when the agent is in cooldown and the window has not elapsed."""
-    if agent.status != "cooldown" or bypass_schedule:
-        return False
-    if not agent.last_triggered_at:
-        return False
-    elapsed = (datetime.now(timezone.utc) - agent.last_triggered_at).total_seconds() / 60
-    return elapsed < agent.cooldown_minutes
 
 
 def _cycle_outside_fire_at(agent, now, *, bypass_schedule: bool) -> bool:
@@ -2119,103 +1589,14 @@ from backend.api.algo.agent_engine_given import (  # noqa: F401  re-export
     _given_resolve_parts,
     _cycle_evaluate_given_bindings,
 )
-_PREAMBLE_EVERY_CYCLE_TYPES = frozenset({"log", "help"})
 
 
-def _cycle_agent_is_preamble_only(agent) -> bool:
-    """True when this saved agent is a preamble-only statement — one or
-    more calls with NO `WHEN ... DO ...` pair at all (the plan's own
-    canonical worked example: `order(...)` alone, nothing else).
-
-    Why this matters: a preamble-only statement's `conditions` field is
-    NOT a real breach condition — the frontend compiler emits the same
-    always-true sentinel leaf (`avail_margin@funds.any_acct >=
-    -999999999`) the existing `market-open-nse` scheduled agent uses
-    purely to drive a `fire_at_time` gate (see
-    `agentsGrammar.test.js`'s "preamble-only statement" fixture). Without
-    this guard, that sentinel would match on EVERY tick, and
-    `_v2_send_rich_alert()` sends its rich alert log record
-    UNCONDITIONALLY on a match — it never checks `agent.events` at all
-    (that check only happens afterward, in `dispatch()`, for the
-    telegram/email/ntfy channels `_v2_send_rich_alert` itself does NOT
-    own) — so a preamble-only agent with no real condition would fire a
-    spurious "breach" alert every cooldown window forever, burn
-    `lifespan_max_fires`, and flip `status` to `cooldown`/back. Confirmed
-    by reading `_v2_send_rich_alert`'s body: it logs
-    `extra={"alert_event": "rich_alert", ...}` on every call with no
-    channel-membership gate.
-
-    Discriminator (backend-only, no new compiled field needed):
-    `preamble` is non-empty AND `actions`/`events` are BOTH empty.
-    Every pre-existing agent (predating this plan) has `preamble` NULL/
-    absent — the compiled field is only spliced in when non-empty (see
-    `compileAgentStmt`) — so this is False for all of them, by
-    construction. A statement with a real `WHEN ... DO ...` pair always
-    produces a non-empty `actions` or `events` — the compiler itself
-    rejects `DO nop` (`DO must have at least one real action or alert`)
-    — so this can never misclassify a genuine conditional agent that
-    also happens to carry preamble calls (preamble + WHEN/DO coexist;
-    only the preamble-ONLY case, no WHEN/DO at all, trips this).
-
-    Type-checked, not just truthy-checked: `agent.preamble` is required
-    to be a genuinely non-empty `list` (the real JSONB column's only two
-    possible decoded shapes are `None` or a `list` — never anything
-    else). A bare truthy check (`bool(getattr(agent, "preamble", None))`)
-    mis-fired on a plain `MagicMock()` test double that never explicitly
-    sets `.preamble` — Python auto-vivifies an unset Mock attribute into
-    a fresh child Mock, which is truthy by default — misclassifying an
-    agent with real `actions=[]`/`events=[]` (both empty, as
-    `test_agent_suppression.py`'s own low-tier test agent has) as
-    preamble-only and silently discarding its real matches. Confirmed
-    via a live regression in that file before this fix."""
-    preamble = getattr(agent, "preamble", None)
-    if not isinstance(preamble, list) or not preamble:
-        return False
-    return not (getattr(agent, "actions", None) or []) \
-        and not (getattr(agent, "events", None) or [])
 
 
-def _cycle_preamble_has_once_entries(preamble: list) -> bool:
-    """True when `preamble` contains at least one entry that belongs to
-    the once-per-activation bucket (anything that isn't `log`/`help`/
-    `alert` — see `_cycle_run_preamble`). Used to skip the atomic DB
-    claim entirely for a preamble made up only of every-cycle entries,
-    the common case for a diagnostic-only preamble."""
-    for entry in preamble or []:
-        if isinstance(entry, dict) and entry.get("type") not in (
-            "log", "help", "alert",
-        ):
-            return True
-    return False
 
 
-def _cycle_preamble_entry_is_cooldown_gated(entry: dict) -> bool:
-    """True for a preamble entry that must respect the windowed alert/
-    log cooldown (Design item 2): `alert`, and `log` entries whose level
-    is NOT `debug`. `help` is never gated (a read-only catalog lookup
-    with no notification channel involved — nothing to rate-limit).
-    `debug(x)` sugar — which always compiles to `log(level="debug",
-    ...)` — is ALSO never gated: Design item 0.B's own rationale for
-    running it every cycle ("dynamic state, re-observed each time") and
-    the structural DEBUG exemption (a DEBUG-level record can never reach
-    a real notification channel regardless) both mean there is no
-    notification-spam risk to rate-limit in the first place."""
-    if not isinstance(entry, dict):
-        return False
-    etype = entry.get("type")
-    if etype == "alert":
-        return True
-    if etype == "log":
-        return (entry.get("params") or {}).get("level") != "debug"
-    return False
 
 
-def _cycle_preamble_has_cooldown_gated_entries(preamble: list) -> bool:
-    """True when `preamble` contains at least one cooldown-gated entry
-    (see `_cycle_preamble_entry_is_cooldown_gated`). Used to skip the
-    cooldown claim entirely for a preamble with none — e.g. one made up
-    only of `help`/`debug(x)` calls."""
-    return any(_cycle_preamble_entry_is_cooldown_gated(e) for e in preamble or [])
 
 
 def _preamble_utcnow() -> "datetime":
@@ -2292,31 +1673,6 @@ async def _cycle_preamble_alert_cooldown_ready(
     return claimed
 
 
-class _PreambleAlertAgentView:
-    """Lightweight read-only proxy so a preamble `alert(...)` entry's own
-    `events` list can be dispatched through the EXACT SAME
-    `events.dispatch()` function a matched cycle agent's own `events`
-    field already uses — without mutating the real ORM `Agent` row's
-    `events` column in place (which would mark it dirty for the next
-    commit and risk persisting the preamble's transient events list as
-    the agent's real stored `events`).
-
-    `events` is the preamble entry's own list. `actions` is forced to
-    `[]` so `dispatch()`'s `_describe_actions(agent.actions)` call never
-    describes this agent's real DO-gated actions inside a preamble
-    alert's body. Every other attribute (`id`, `slug`, `name`, `tier`,
-    `topic`, …) delegates to the real agent unchanged — `dispatch()`
-    reads `agent.id` to persist the `agent_events` row under this
-    agent's own real id, which is correct: it genuinely is this agent's
-    alert, just not one tied to a condition match."""
-
-    def __init__(self, agent, events: list):
-        self._agent = agent
-        self.events = events
-        self.actions = []
-
-    def __getattr__(self, name):
-        return getattr(self._agent, name)
 
 
 async def _cycle_claim_preamble_activation(
@@ -2696,56 +2052,6 @@ def _cycle_evaluate_agent(agent, context: dict, cfg: dict, now, alert_state: dic
         return [], []
 
 
-def _v2_dedup_exact_matches(matches: list) -> list:
-    """Collapse byte-for-byte duplicate matches — the same leaf can
-    appear more than once in one agent's `evaluate()` output when it is
-    referenced both as a bare top-level `any[]` item AND as the gate
-    leaf inside a nested `all[]` branch (e.g. `loss-positions-total`'s
-    leaf 1, which both fires on its own at top level AND gates leaf 2's
-    rate pair). `_eval_all`'s own AND-join logic (Fix #2/Fix B,
-    agent_evaluator.py) legitimately re-includes a gate leaf's match in
-    its own output when the AND is satisfied — correct for the join
-    logic itself, but it means the SAME breach would otherwise render
-    twice, double-count in `_ae_group_alert_rows`'s grouping, and
-    duplicate the per-leaf latch-key list `_v2_apply_escalation_gate`
-    sees. Keeps the first occurrence, preserves order.
-
-    This runs for EVERY agent at the shared `_cycle_evaluate_agent` call
-    site, not only `loss-positions-total` — so the dedup key must be
-    safe for a genuine multi-row fan-out, e.g. two different ITM legs of
-    the SAME account/underlying on `positions.expiring_today`, each
-    producing `is_itm == 1.0`. Without a per-row identity component,
-    those two REAL, DISTINCT matches would collapse into one and a
-    `$row`-targeted close action would silently skip the second leg.
-    `row.get('tradingsymbol')` is included in the key for exactly this
-    reason — the TOTAL-scoped matches this fix was built for (no
-    per-symbol row at all) key on `None` there for every member, so they
-    still collapse correctly; a genuine per-symbol fan-out does not.
-
-    A match with no `'metric'` key at all (a `not` synthetic match, or a
-    bare `log`-leaf match — neither carries one) is NEVER deduped — it
-    is passed through unconditionally, since there is no leaf identity
-    to safely key on, and every such match would otherwise share the
-    single key `(None, None, ..., None)` and collapse into one."""
-    seen = set()
-    out = []
-    for m in matches:
-        metric = m.get('metric')
-        if metric is None:
-            out.append(m)
-            continue
-        row = m.get('row') or {}
-        key = (
-            metric, m.get('scope'), m.get('op'),
-            m.get('threshold'), m.get('value'),
-            m.get('account'), m.get('underlying'),
-            row.get('tradingsymbol'),
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(m)
-    return out
 
 
 def _cycle_maybe_buffer_fire(
@@ -2864,115 +2170,12 @@ def _cycle_maybe_buffer_fire(
     return True
 
 
-def _cycle_apply_debounce(
-    agent,
-    matches: list,
-    now,
-    *,
-    sim_mode: bool,
-) -> tuple[list, object, bool]:
-    """Apply the debounce state machine and return updated latch state.
-
-    Returns (matches_after, new_first_true_at, latch_changed).
-
-    State machine (runs only when debounce_minutes > 0 and not sim_mode):
-      match=False + latch set  → clear latch (re-arm); matches unchanged
-      match=True  + latch None → set latch to now, suppress (matches=[])
-      match=True  + latch set, elapsed < window → suppress (matches=[])
-      match=True  + latch set, elapsed >= window → fire normally
-    """
-    debounce_min = int(getattr(agent, "debounce_minutes", 0) or 0)
-    new_first_true_at = agent.condition_first_true_at
-    changed = False
-
-    if debounce_min <= 0 or sim_mode:
-        # Sim runs bypass debounce; zero window = no gate.
-        return matches, new_first_true_at, changed
-
-    if not matches:
-        if agent.condition_first_true_at is not None:
-            new_first_true_at = None
-            changed = True
-    else:
-        if agent.condition_first_true_at is None:
-            new_first_true_at = now
-            changed = True
-            logger.info(
-                f"Agent [{agent.slug}] debounce armed "
-                f"({debounce_min}m); waiting for sustained condition"
-            )
-            matches = []
-        else:
-            elapsed_min = (now - agent.condition_first_true_at).total_seconds() / 60.0
-            if elapsed_min < debounce_min:
-                matches = []
-            # else: window crossed — let matches through; latch cleared
-            # naturally after the fire commit.
-
-    return matches, new_first_true_at, changed
 
 
-def _cycle_shadow_lifespan_exhausted(agent, alert_state: dict) -> bool:
-    """Check (and initialise if needed) the sim shadow-lifespan quota.
-
-    Returns True when the agent's shadow quota is exhausted for this sim
-    iteration.  Mutates alert_state to initialise the shadow slot and to mark
-    exhaustion so the simulator report doesn't double-count.
-    """
-    ls_state = alert_state.setdefault('shadow_lifespan', {})
-    shadow = ls_state.get(agent.id)
-    if shadow is None:
-        shadow = {
-            'remaining': _initial_shadow_remaining(agent),
-            'exhausted': False,
-        }
-        ls_state[agent.id] = shadow
-    if shadow.get('exhausted') or (shadow['remaining'] is not None
-                                   and shadow['remaining'] <= 0):
-        exh = alert_state.setdefault('lifespan_exhausted_agents', [])
-        if agent.id not in exh:
-            exh.append(agent.id)
-        shadow['exhausted'] = True
-        return True
-    return False
 
 
-def _cycle_shadow_lifespan_decrement(agent, alert_state: dict) -> None:
-    """Decrement the sim shadow-lifespan counter after a fire.
-
-    Marks exhaustion when remaining hits 0 so the next tick's skip check
-    fires correctly.
-    """
-    ls_state = alert_state.setdefault('shadow_lifespan', {})
-    shadow = ls_state.get(agent.id)
-    if shadow is not None and shadow.get('remaining') is not None:
-        shadow['remaining'] -= 1
-        if shadow['remaining'] <= 0:
-            shadow['exhausted'] = True
-            exh = alert_state.setdefault('lifespan_exhausted_agents', [])
-            if agent.id not in exh:
-                exh.append(agent.id)
 
 
-def _cycle_compute_post_fire_status(agent, *, bypass_schedule: bool) -> tuple[str, int]:
-    """Compute (new_status, new_trigger_count) for an agent that just fired.
-
-    When bypass_schedule is True (sim mode) the agent's DB row must not be
-    mutated, so we return the current values unchanged.
-    """
-    if bypass_schedule:
-        return agent.status, (agent.trigger_count or 0)
-    new_trigger_count = (agent.trigger_count or 0) + 1
-    lifespan = getattr(agent, "lifespan_type", "persistent") or "persistent"
-    if lifespan == "one_shot":
-        new_status: str = "completed"
-    elif (lifespan == "n_fires"
-          and agent.lifespan_max_fires is not None
-          and new_trigger_count >= agent.lifespan_max_fires):
-        new_status = "completed"
-    else:
-        new_status = "cooldown"
-    return new_status, new_trigger_count
 
 
 def _ae_cycle_pre_gates_pass(agent, now, *, any_market_open: bool,
@@ -3454,188 +2657,12 @@ async def _ae_dispatch_suppressed_entry(entry: dict, suppressed_ids: dict,
         })
 
 
-def _ae_fanout_matches(latched_matches: list) -> list[dict]:
-    """Collapse `latched_matches` (the escalation-gated subset that
-    actually fired THIS tick — see `_cycle_maybe_buffer_fire`, which
-    stamps this as `effective = _v2_apply_escalation_gate(...)`, i.e.
-    "what really fired", as opposed to the raw `matches` list which can
-    also be extended with a SIBLING agent's rows by
-    `_cycle_dispatch_survivors`'s topic-tier merge — using the raw list
-    here would leak another agent's row data into this agent's action
-    execution) into the list of per-execution match entries
-    `_ae_dispatch_survivor_entry` fires `agent.actions` against, once per
-    entry (Sprint 16 fan-out).
-
-    Aggregate/synthetic matches — classified by SCOPE SHAPE via
-    `_ae_is_aggregate_match` (every `positions.total` / `holdings.total`
-    / `funds.total`-scoped leaf's row, and the `not` composite's
-    synthetic `{'not': inner}` entry; NOT by whether `account` happens
-    to be `None` — fixed, see that function's docstring: a `quote.
-    tracked` match has `account=None` but is a genuine per-row match,
-    never aggregate) — collapse to EXACTLY ONE execution with
-    `account='TOTAL'`, using the first such match's row. This is the
-    backward-compatibility
-    guarantee: an agent built entirely from aggregate-scoped leaves fires
-    exactly once today (each such leaf's scope selector returns at most
-    one TOTAL row), and must keep firing exactly once after fan-out —
-    including the edge case of an `any[]`/`all[]` combining MULTIPLE
-    aggregate leaves that all happen to breach the same tick (e.g.
-    `loss-positions-total`'s 4-leaf `any[]`, every leaf scoped to
-    `positions.total` — two or more could legitimately co-breach in one
-    tick; today's code only ever executes `agent.actions` once
-    regardless, so fan-out must not turn that into 2+ fires).
-
-    Real per-row matches (`positions.any_acct`, `positions.expiring_today`,
-    etc. — `account` is a genuine, non-TOTAL account id) each get their
-    own execution, EVEN WHEN two matches share the same account with
-    different rows (e.g. two different MCX contracts both expiring today
-    in the same account) — fan-out is per matched ROW, not per account.
-
-    Same-row duplicate guard: a condition tree can combine two DIFFERENT
-    leaves over the SAME underlying row (e.g. `loss-funds-negative`'s
-    `any[cash<0, avail_margin<0]` on `funds.any_acct` — one account
-    breaching BOTH legs at once produces two match entries for the
-    identical row). Deduped by row identity `(scope, account,
-    tradingsymbol, exchange, product)` — the first entry for a given
-    identity wins, later ones are dropped — so one real-world breach
-    never becomes two executions.
-    """
-    if not latched_matches:
-        return []
-    aggregate_entry = None
-    per_row: list[dict] = []
-    seen_identities: set = set()
-    for m in latched_matches:
-        if _ae_is_aggregate_match(m):
-            if aggregate_entry is None:
-                aggregate_entry = m
-            continue
-        identity = _ae_row_identity(m)
-        if identity in seen_identities:
-            continue
-        seen_identities.add(identity)
-        per_row.append(m)
-    out: list[dict] = []
-    if aggregate_entry is not None:
-        out.append(aggregate_entry)
-    out.extend(per_row)
-    return out
 
 
-def _ae_is_aggregate_match(m: dict) -> bool:
-    """Shared aggregate/synthetic classifier for a v2 condition match
-    entry — used by both `_ae_fanout_matches` (dedup pass) and
-    `_ae_dispatch_actions` (row-binding gate) so the two can never
-    drift apart.
-
-    Classifies by SCOPE SHAPE, never by whether `account` happens to be
-    None (fixed — see CLAUDE.md "Alert evaluation and latching" /
-    Sprint 21 notes). The pre-fix version checked `m.get('account') in
-    (None, 'TOTAL')`, which silently misclassified every `quote.tracked`
-    match as aggregate — `quote.tracked` rows carry NO account dimension
-    at all (market data belongs to no account — see
-    `grammar_tokens.scope_quote_tracked._scope_quote_tracked`'s own
-    docstring), so `account` is
-    always None on a real, specific, symbol-filtered match, not because
-    the match is an aggregate/TOTAL row.
-
-    True when:
-      - the entry has no `scope` key at all — the `not` composite's
-        synthetic `{'not': inner}` entry (see `evaluate()`'s `not`
-        branch in agent_evaluator.py) is the only shape this covers;
-        it carries no row to bind, by construction.
-      - `scope` ends with `.total` — the three account-level TOTAL
-        summary scopes (`positions.total` / `holdings.total` /
-        `funds.total` — the only scope tokens ending in `.total` in
-        `grammar.py`'s SCOPE_REGISTRY).
-      - `account == 'TOTAL'` literal — belt-and-suspenders: every real
-        `.total`-scope row already carries this sentinel (see
-        `grammar_tokens.scope_positions_total._scope_positions_total`
-        et al.), so this is
-        redundant with the scope-suffix check above today, but guards
-        against a future scope that sets the sentinel without itself
-        ending in `.total`.
-
-    Every other match (including `quote.tracked`, whose rows have
-    `account=None` but a real `scope='quote.tracked'`) is a genuine
-    per-row match and must bind its row for `$row`-referencing actions.
-
-    DSL dataframe-access gaps, item 3 — a FOURTH, independent
-    condition: `m.get('rowset_aggregate') is True`. A row-set aggregate
-    leaf (`count`/`sum(column)`/`max(column)`/`avg(column)` —
-    `agent_evaluator._eval_leaf_rowset_aggregate`) reduces across every
-    row of its scope snapshot into ONE value; there is no single "the
-    row that matched" to bind, regardless of the scope's own suffix
-    (`sum(qty)@positions.any_acct` is not `.total`-scoped, but must
-    still classify as aggregate). Aggregate classification is now a
-    function of (scope suffix OR metric choice) — this check is
-    additive; it never weakens the three existing scope-shape checks
-    above, which stay untouched.
-    """
-    if 'scope' not in m:
-        return True
-    scope_tok = m.get('scope')
-    if isinstance(scope_tok, str) and scope_tok.endswith('.total'):
-        return True
-    if m.get('account') == 'TOTAL':
-        return True
-    if m.get('rowset_aggregate') is True:
-        return True
-    return False
 
 
-def _ae_row_identity(m: dict) -> tuple:
-    """Row-identity key for `_ae_fanout_matches`' dedup pass — two match
-    entries referring to the SAME underlying row (same scope, account,
-    and — for per-symbol scopes — the same tradingsymbol/exchange/
-    product) collapse to one execution regardless of which leaf(s)
-    produced them. Account-level summary rows (funds/positions/holdings
-    `*_acct` scopes) have no tradingsymbol, so those three fields are
-    `None` for every row at that scope — which is exactly the desired
-    behavior: scope+account alone is already a full identity for a
-    one-row-per-account summary frame.
-
-    Sprint 21 — also includes `order_id` (None on every pre-existing row
-    shape, which never carries that key — purely additive, no behavior
-    change for positions/holdings/funds/watchlist). Without it, two
-    genuinely distinct open `orders.any_acct` rows for the same account/
-    symbol/exchange (e.g. two separate limit orders resting on the same
-    contract) would collapse to one identity and silently drop one of
-    them from `$row`-ref fan-out."""
-    row = m.get('row') or {}
-    return (
-        m.get('scope'), m.get('account'),
-        row.get('tradingsymbol'), row.get('exchange'), row.get('product'),
-        row.get('order_id'),
-    )
 
 
-def _ae_actions_use_row_ref(actions: list | None) -> bool:
-    """True when at least one action in `actions` references a bare-NAME
-    matched-row column (the `{"$row": "<name>"}` marker — see
-    `actions.py:resolve_row_ref_params`).
-
-    Fan-out (`_ae_dispatch_survivor_entry`) activates ONLY when this is
-    True. No currently-existing agent (seeded or operator-authored) can
-    contain `$row` — it is a brand-new marker the Sprint 16 CLI compiler
-    introduces — so this makes the backward-compatibility guarantee true
-    BY CONSTRUCTION for every agent that predates this feature, not just
-    ones whose condition scope happens to be aggregate. It also protects
-    whole-scope "sweep" actions (`chase_close_positions`, `cancel_all_
-    orders`, `expiry_auto_close` — each already scans/closes everything
-    in scope in ONE call) from being re-invoked once per matched row,
-    which would be actively harmful (N redundant close sweeps racing each
-    other, not N correct partial actions) for an agent whose action
-    doesn't reference per-row data at all. Fan-out is reserved for
-    actions that explicitly ask for row-bound values via bare-NAME
-    syntax (`close_position(account=account_id, symbol=symbol)`)."""
-    for action in actions or []:
-        params = action.get('params') if isinstance(action, dict) else None
-        if not isinstance(params, dict):
-            continue
-        if any(_is_row_ref_marker(v) for v in params.values()):
-            return True
-    return False
 
 
 async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
@@ -4028,94 +3055,14 @@ async def _cycle_dispatch_survivors(
         await _ae_dispatch_survivor_entry(entry, now, context, broadcast_fn)
 
 
-# Tier rank for topic-suppression. Lower = higher priority.
-_TIER_RANK = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
 
 
-def _ae_has_actions(agent) -> bool:
-    """True when the agent carries at least one action.
-
-    Fix #7 — action-bearing agents (e.g. loss-pos-total-auto-close's
-    `chase_close_positions` kill-switch) must NEVER be suppressed by
-    topic-tier dedup, regardless of tier. Before this fix, a suppressed
-    entry ran no action at all (`_ae_dispatch_suppressed_entry` is
-    audit-log-only) — if a notify-only critical-tier sibling in the same
-    topic happened to win, the auto-close kill-switch would silently
-    never fire."""
-    return bool(getattr(agent, 'actions', None))
 
 
-def _ae_topic_winner(group: list[dict]) -> dict:
-    """Return the winning entry for a topic group.
-
-    Fix #7 — an action-bearing agent always wins over a notify-only one
-    (a kill-switch must always execute), regardless of tier. Among
-    entries with the same action-bearing status, the highest-priority
-    tier wins (lower `_TIER_RANK`). Ties broken by list order.
-    Extracted from _compute_topic_suppression to reduce CC there."""
-    def sort_key(e: dict) -> tuple:
-        agent = e['agent']
-        return (
-            0 if _ae_has_actions(agent) else 1,
-            _TIER_RANK.get(getattr(agent, 'tier', 'medium'), 99),
-        )
-    return min(group, key=sort_key)
 
 
-def _ae_suppressed_in_group(group: list[dict], suppressed: dict,
-                            merge_map: dict) -> None:
-    """Populate `suppressed` with every non-winner entry in this topic
-    group EXCEPT action-bearing ones (fix #7 — never suppress a
-    kill-switch), and fold each suppressed entry's matches into
-    `merge_map[winner_agent_id]` so the winner's alert body still
-    surfaces every row (fix #7 — extending dedup to equal-tier siblings
-    must not silently drop information the operator would otherwise see).
-    Extracted from _compute_topic_suppression to reduce CC there."""
-    winner = _ae_topic_winner(group)
-    winner_agent = winner['agent']
-    for entry in group:
-        agent = entry['agent']
-        if agent is winner_agent or _ae_has_actions(agent):
-            continue
-        suppressed[agent.id] = winner_agent.slug
-        merge_map.setdefault(winner_agent.id, []).extend(entry.get('matches') or [])
 
 
-def _compute_topic_suppression(pending: list[dict]) -> tuple[dict[int, str], dict[int, list]]:
-    """
-    Given the list of buffered fires from a single run_cycle, return
-    (suppressed_agent_id → suppressing_agent_slug, winner_agent_id →
-    extra matches merged in from suppressed same-topic siblings).
-
-    Rule (fix #7): within each topic, one entry wins per tick — an
-    action-bearing agent always wins over a notify-only one; among
-    non-action entries, dedup is extended to cover EQUAL-tier siblings
-    too, not just strictly-lower tiers (previously two same-tier agents
-    in one topic both pushed separately — prod repro: `loss-rate-acct` +
-    `loss-positions-total`, both critical, ~3s apart). Every OTHER
-    non-action-bearing entry in the topic is suppressed (dispatch +
-    actions skipped), with its matches merged into the winner's alert so
-    the wider dedup never silently drops a row. Topic 'general' is
-    opt-out — agents at the default tag don't participate, so legacy
-    untagged agents behave exactly as before.
-
-    Returns empty dicts when no suppression applies (single-fire ticks,
-    all-untagged ticks).
-    """
-    by_topic: dict[str, list[dict]] = {}
-    for entry in pending:
-        agent = entry['agent']
-        topic = getattr(agent, 'topic', 'general') or 'general'
-        if topic == 'general':
-            continue  # opt-out — no suppression on the default topic
-        by_topic.setdefault(topic, []).append(entry)
-
-    suppressed: dict[int, str] = {}
-    merge_map: dict[int, list] = {}
-    for topic, group in by_topic.items():
-        if len(group) > 1:
-            _ae_suppressed_in_group(group, suppressed, merge_map)
-    return suppressed, merge_map
 
 
 # ---------------------------------------------------------------------------
@@ -4152,30 +3099,6 @@ async def _get_manual_agent_id() -> int | None:
     return await get_agent_id_by_slug("manual")
 
 
-def _ae_detail_json_nan_safe(detail: dict) -> str:
-    """json.dumps a flat AgentEvent `detail` dict, replacing any NaN
-    float with `None` first.
-
-    2026-11-05 live operator report: "In agent log, I see many nan
-    values in stringified json." A plain `json.dumps(detail)` does not
-    raise on `float('nan')` — it emits a bare, unquoted `NaN` token,
-    which is valid for Python's own lenient encoder/decoder but not
-    valid JSON, and survives verbatim in this column (`AgentEvent.
-    detail` is plain `Text`, not `JSONB`, so nothing downstream
-    validates it as JSON either). A chase-terminal `slippage`/
-    `final_price` computed from a broker price that was itself NaN
-    (same missing-vs-zero trap as `_chase_build_tasks`'s already-fixed
-    `str(p.get('product') or 'NRML')` bug — `nan or x` evaluates to
-    `nan`, never `x`, because `bool(float('nan'))` is `True`) is the
-    likely source. `x != x` is the standard NaN self-inequality check
-    (same convention `chase.py` already uses elsewhere) — avoids a
-    pandas/numpy import for a plain dict of Python scalars."""
-    import json as _json
-    safe = {
-        k: (None if isinstance(v, float) and v != v else v)
-        for k, v in detail.items()
-    }
-    return _json.dumps(safe)
 
 
 async def record_manual_event(
