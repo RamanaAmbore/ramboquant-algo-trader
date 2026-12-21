@@ -270,12 +270,24 @@
       "boxShadow": 1
     },
     "../SymbolPanel.svelte": {
-      "hex": 10,
-      "rgba": 62,
-      "zIndex": 2,
-      "borderRadius": 26,
-      "boxShadow": 4,
-      "fontFamily": 9
+      "hex": 2,
+      "rgba": 14,
+      "zIndex": 1,
+      "borderRadius": 10,
+      "boxShadow": 1,
+      "fontFamily": 4
+    },
+    "../SymbolPanelFooter.svelte": {
+      "hex": 3,
+      "rgba": 22,
+      "borderRadius": 5
+    },
+    "../SymbolPanelBasketBar.svelte": {
+      "rgba": 16,
+      "zIndex": 1,
+      "borderRadius": 5,
+      "boxShadow": 3,
+      "fontFamily": 5
     },
     "../SymbolSearchInput.svelte": {
       "hex": 1,

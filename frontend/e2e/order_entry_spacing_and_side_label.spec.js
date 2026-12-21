@@ -49,7 +49,9 @@ test.describe('Stale-code: footer side-preview label removed entirely', () => {
   });
 
   test('Submit button is still the only clickable control in the footer row', () => {
-    const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
+    // Common action footer markup lives in SymbolPanelFooter.svelte — scan both.
+    const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8') + '\n' + readFileSync(
+      path.resolve(import.meta.dirname ?? new URL('.', import.meta.url).pathname, '../src/lib/SymbolPanelFooter.svelte'), 'utf8');
     expect(src).toContain('oes-common-submit');
   });
 });

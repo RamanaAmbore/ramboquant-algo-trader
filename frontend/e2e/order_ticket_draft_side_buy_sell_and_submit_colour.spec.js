@@ -77,7 +77,9 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
 
   test.beforeAll(() => {
     ticketSrc = readFileSync(ORDER_TICKET_PATH, 'utf8');
-    panelSrc = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
+    // Common action footer markup/CSS lives in SymbolPanelFooter.svelte — scan both.
+    panelSrc = readFileSync(SYMBOL_PANEL_PATH, 'utf8') + '\n'
+      + readFileSync(path.resolve(DIR, '../src/lib/SymbolPanelFooter.svelte'), 'utf8');
   });
 
   test('OrderTicket forces currentQty to 0 for SideToggle while draftMode is on — the real fix for the visible BUY/SELL pills', () => {
@@ -111,7 +113,10 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
     // There is a single <button class="oes-common-submit"> in SymbolPanel —
     // not a per-tab copy — so proving the binding is present here proves
     // both tabs get the treatment.
-    const btnBlock = panelSrc.match(/<button type="button" class="oes-common-submit"[\s\S]*?\}\}>\{basketSubmitting/)?.[0] ?? '';
+    // The button markup now lives in SymbolPanelFooter.svelte; its onclick body is
+    // passed in from SymbolPanel.svelte as `onSubmitClick={async () => {...}}` — scan both.
+    const btnBlock = (panelSrc.match(/<button type="button" class="oes-common-submit"[\s\S]*?onclick=\{onSubmitClick\}>\{basketSubmitting/)?.[0] ?? '')
+      + (panelSrc.match(/onSubmitClick=\{async \(\) => \{[\s\S]*?\}\} \/>/)?.[0] ?? '');
     expect(btnBlock).not.toBe('');
     expect(btnBlock).toMatch(/class:oes-common-submit-draft=\{_sharedDraftMode\}/);
     expect(btnBlock).toMatch(/_activeTab === 'chain'/);

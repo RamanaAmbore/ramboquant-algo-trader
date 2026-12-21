@@ -26,6 +26,13 @@ const SYMBOL_PANEL_PATH = path.resolve(
   import.meta.dirname ?? new URL('.', import.meta.url).pathname,
   '../src/lib/SymbolPanel.svelte',
 );
+// Basket bar markup/CSS moved out of SymbolPanel.svelte — scan both files.
+const SYMBOL_PANEL_BASKET_BAR_PATH = path.resolve(
+  import.meta.dirname ?? new URL('.', import.meta.url).pathname,
+  '../src/lib/SymbolPanelBasketBar.svelte',
+);
+const readPanelSrc = () =>
+  readFileSync(SYMBOL_PANEL_PATH, 'utf8') + '\n' + readFileSync(SYMBOL_PANEL_BASKET_BAR_PATH, 'utf8');
 const CHAIN_TAB_PATH = path.resolve(
   import.meta.dirname ?? new URL('.', import.meta.url).pathname,
   '../src/lib/order/OptionChainTab.svelte',
@@ -33,7 +40,7 @@ const CHAIN_TAB_PATH = path.resolve(
 
 test.describe('Stale-code: basket pill stepper has real button chrome', () => {
   test('.oes-basket-pill-step has a non-transparent background and a border', () => {
-    const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
+    const src = readPanelSrc();
     const rule = src.match(/\.oes-basket-pill-step\s*\{[^}]*\}/)?.[0] ?? '';
     expect(rule).not.toContain('background: transparent');
     expect(rule).toMatch(/background:\s*(?:rgba\(251,\s*191,\s*36,|var\(--algo-amber-)/);
@@ -109,7 +116,7 @@ test.describe('Stale-code: generic basket-pill stepper removes the leg at zero, 
   // lots 1, the "−" click now calls removeBasketLeg(i) (the same function
   // the "×" button calls) instead of clamping.
   test('"−" is never disabled at lots=1 — the clamp-to-1-and-disable condition is gone', () => {
-    const src = readFileSync(SYMBOL_PANEL_PATH, 'utf8');
+    const src = readPanelSrc();
     const stepBlock = src.match(
       /<button type="button" class="oes-basket-pill-step"\s*\n\s*title=\{[^}]*\}\s*\n\s*disabled=\{[^}]*\}\s*\n\s*onclick=\{[^]*?\}\}>−<\/button>/
     )?.[0] ?? '';

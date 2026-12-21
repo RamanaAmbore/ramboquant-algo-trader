@@ -62,7 +62,8 @@ import { mockChainEnv, openOrdersChain } from './fixtures/chainEnv.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const dir = path.resolve(import.meta.dirname ?? new URL('.', import.meta.url).pathname, '..');
-const SYMBOL_PANEL = readFileSync(path.join(dir, 'src/lib/SymbolPanel.svelte'), 'utf8');
+// Basket bar markup/CSS lives in SymbolPanelBasketBar.svelte — scan both.
+const SYMBOL_PANEL = readFileSync(path.join(dir, 'src/lib/SymbolPanel.svelte'), 'utf8') + '\n' + readFileSync(path.join(dir, 'src/lib/SymbolPanelBasketBar.svelte'), 'utf8');
 const ORDER_TICKET = readFileSync(path.join(dir, 'src/lib/order/OrderTicket.svelte'), 'utf8');
 const CHAIN_TAB = readFileSync(path.join(dir, 'src/lib/order/OptionChainTab.svelte'), 'utf8');
 const SUBMIT_HELPERS = readFileSync(path.join(dir, 'src/lib/order/orderTicketSubmit.js'), 'utf8');
