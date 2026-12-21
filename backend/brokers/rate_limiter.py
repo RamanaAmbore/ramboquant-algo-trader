@@ -7,7 +7,16 @@ refills over elapsed time using monotonic clock.
 """
 import time
 import threading
-from typing import Dict, Tuple
+from typing import Callable, Dict, Optional, Tuple
+
+# Optional observer(group, waited_seconds) called after a throttle sleep.
+# Read-only instrumentation hook (conn-service perf); never alters the rate.
+_wait_observer: Optional[Callable[[str, float], None]] = None
+
+
+def set_wait_observer(fn: Optional[Callable[[str, float], None]]) -> None:
+    global _wait_observer
+    _wait_observer = fn
 
 
 class TokenBucketLimiter:
@@ -85,3 +94,9 @@ class TokenBucketLimiter:
 
         # Sleep outside the lock to allow other threads access.
         time.sleep(sleep_time)
+        obs = _wait_observer
+        if obs is not None:
+            try:
+                obs(group, sleep_time)
+            except Exception:  # instrumentation must never break a call
+                pass

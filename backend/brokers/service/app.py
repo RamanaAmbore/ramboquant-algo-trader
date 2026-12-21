@@ -61,6 +61,7 @@ from backend.brokers.service.routes import (
     HealthController,
     InternalBrokerController,
 )
+from backend.brokers.service.perf import PerfController
 
 # Module-level logger — getLogger is singleton-per-name; hoisting it here
 # avoids repeated lookups inside each startup/watchdog function body.
@@ -99,7 +100,7 @@ def create_app() -> Litestar:
     app = Litestar(
         route_handlers=[
             HealthController,
-            InternalBrokerController,
+            InternalBrokerController, PerfController,
             BrokerDispatchController,
         ],
         before_request=_origin_hook,
