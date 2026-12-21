@@ -41,7 +41,7 @@ def _client_and_types():
 
 def _model() -> str:
     # Flash-only — Pro burns through the free quota much faster.
-    return (ramboq_config or {}).get("genai_model", "gemini-2.5-flash")
+    return (ramboq_config or {}).get("genai_model", "gemini-3.5-flash")
 
 
 def _generate(prompt: str, system: str, *, max_tokens: int = 64) -> str | None:

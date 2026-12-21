@@ -201,7 +201,7 @@ def _generate_with_fallback(client, *, prompt, system_msg):
     The fallback call omits `thinking_config`: flash-lite does not think by
     default, and sending only what every model accepts avoids a parameter
     rejection on the very path that exists to survive a failure."""
-    primary = ramboq_config.get('genai_model', 'gemini-2.5-flash')
+    primary = ramboq_config.get('genai_model', 'gemini-3.5-flash')
     common = dict(
         system_instruction=system_msg,
         tools=[types.Tool(google_search=types.GoogleSearch())],
@@ -411,7 +411,7 @@ def get_market_update(strict: bool = False, backup_context: "str | None" = None)
             f"{user_msg}"
         )
 
-        # gemini-2.5-flash consumes part of max_output_tokens on internal "thinking"
+        # gemini-3.5-flash consumes part of max_output_tokens on internal "thinking"
         # before emitting the answer. Cap thinking to a small budget so the full
         # response fits within max_output_tokens — otherwise the market report
         # gets truncated mid-sentence.
