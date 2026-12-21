@@ -31,13 +31,17 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+// Repo-relative source paths: the worktree (or CI clone) is wherever the suite runs.
+const ROW_BUILDER = new URL('../../backend/api/routes/positions_snapshot_rows.py', import.meta.url);
+const FRONTEND_DATA = new URL('../src/lib/data/', import.meta.url);
+
 test.setTimeout(60_000);
 
 const TIMEOUT = 20_000;
 
 test.describe('Positions day P&L closed-hours SSOT', () => {
   test('1-SSOT: backend derives actual_previous_close from settlement previous_close and passes it to the row builder', () => {
-    const source = readFileSync('/Users/ramanambore/projects/ramboq/backend/api/routes/positions_helpers.py', 'utf-8');
+    const source = readFileSync(ROW_BUILDER, 'utf-8');
     expect(source, 'actual_previous_close must be defined').toContain('actual_previous_close = ');
     // Guarded: only a strictly positive settlement price becomes the close basis.
     expect(source).toMatch(/actual_previous_close = float\(_pc_raw\) if _pc_raw and float\(_pc_raw\) > 0 else None/);
@@ -46,7 +50,7 @@ test.describe('Positions day P&L closed-hours SSOT', () => {
   });
 
   test('2-Stale: snapshot day P&L is computed from actual_previous_close, not a raw prev_ltp', () => {
-    const source = readFileSync('/Users/ramanambore/projects/ramboq/backend/api/routes/positions_helpers.py', 'utf-8');
+    const source = readFileSync(ROW_BUILDER, 'utf-8');
     expect(source).toContain('computed_day_pnl = _compute_snapshot_day_pnl(actual_previous_close, _total, _avg, _oq, day_pnl)');
     // The carried-row baseline is re-derived from the same settlement-anchored figure.
     expect(source).toContain('prev_pnl_val = _total - float(computed_day_pnl)');
@@ -89,7 +93,7 @@ test.describe('Positions day P&L closed-hours SSOT', () => {
   });
 
   test('4-SSOT: mergePositionRows in pulseUnified.js uses baseDayPnlForPosition and has no live-LTP or market-open gate', () => {
-    const source = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/lib/data/pulseUnified.js', 'utf-8');
+    const source = readFileSync(new URL('pulseUnified.js', FRONTEND_DATA), 'utf-8');
     expect(source, 'pulseUnified.js must not call livePositionDayPnl').not.toContain('livePositionDayPnl(');
     const mergeStart = source.indexOf('export function mergePositionRows');
     expect(mergeStart, 'mergePositionRows must be defined in pulseUnified.js').toBeGreaterThan(-1);
