@@ -28,7 +28,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-# Source paths for grep / stale-code checks
 _SNAP_SRC    = Path(__file__).parent.parent / "api" / "algo" / "daily_snapshot.py"
 _HANDLERS_SRC = Path(__file__).parent.parent / "api" / "algo" / "market_lifecycle_handlers.py"
 _POS_SRC     = Path(__file__).parent.parent / "api" / "routes" / "positions.py"
@@ -40,9 +39,7 @@ _NAV_SRC     = Path(__file__).parent.parent.parent / "frontend" / "src" / "lib" 
 
 
 def _src(p: Path) -> str:
-    if p.name == "daily_snapshot.py":  # facade + daily_snapshot_* split modules
-        return "\n".join(f.read_text(encoding="utf-8") for f in [p, *sorted(p.parent.glob("daily_snapshot_*.py"))])
-    return p.read_text(encoding="utf-8")
+    return __import__("backend.tests._split_sources", fromlist=["x"]).read_snapshot_sources() if p.name == "daily_snapshot.py" else p.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

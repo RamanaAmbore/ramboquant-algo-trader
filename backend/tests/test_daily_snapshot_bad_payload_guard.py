@@ -41,13 +41,8 @@ import pytest
 _SNAP_SRC = Path(__file__).parent.parent / "api" / "algo" / "daily_snapshot.py"
 
 
-
-def _snap_all(p: Path) -> str:
-    """Facade + daily_snapshot_* split modules (2026-12-21 split)."""
-    return "\n".join(f.read_text(encoding="utf-8") for f in [p, *sorted(p.parent.glob("daily_snapshot_*.py"))])
-
 def _src() -> str:
-    return _snap_all(_SNAP_SRC)
+    return __import__("backend.tests._split_sources", fromlist=["x"]).read_snapshot_sources()
 
 
 def test_zero_payload_guard_helper_exists():

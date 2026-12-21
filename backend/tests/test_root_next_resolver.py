@@ -399,10 +399,7 @@ def test_ssot_derivatives_delegated_functions_no_inline_filter():
     """
     import pathlib
 
-    # derivatives.py is a facade; the three wrappers live in derivatives_lookups.py.
-    src = pathlib.Path(
-        "backend/api/algo/derivatives_lookups.py"
-    ).read_text()
+    src = pathlib.Path("backend/api/algo/derivatives_lookups.py").read_text()  # facade split
 
     # The three refactored functions must not contain `get_or_fetch` calls
     # (they used to inline the entire cache fetch + filter; now they call
