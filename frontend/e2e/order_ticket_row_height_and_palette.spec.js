@@ -73,6 +73,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockChainInstruments } from './fixtures/chainInstruments.js';
+import { mockChainEnv } from './fixtures/chainEnv.js';
 import { mockTicketEnv, pickSideAndQty, submitUntilSent } from './fixtures/ticketEnv.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
@@ -114,6 +115,7 @@ async function _seedNiftyOnTicket(page) {
  * @param {import('@playwright/test').Page} page
  */
 async function _seedNiftyOnChain(page) {
+  await mockChainEnv(page);
   await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const symInput = page.locator('.ssi-input').first();
   await expect(symInput).toBeVisible({ timeout: 15_000 });
@@ -590,6 +592,8 @@ test.describe('Fix C — Validity moved into .ot-lots-price-row (Validity + Lots
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 412, height: 919 });
     await loginAsAdmin(page);
+    await mockChainInstruments(page);
+    await mockTicketEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
