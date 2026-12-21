@@ -12,28 +12,14 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv, GROUP_A_ACCOUNTS, RECENT_SYMBOL } from './fixtures/groupA_orderModal.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
 
-let _cachedToken = null;
 
 async function login(page) {
-  if (!_cachedToken && process.env.PLAYWRIGHT_TOKEN) _cachedToken = process.env.PLAYWRIGHT_TOKEN;
-  if (!_cachedToken) {
-    for (const u of ['rambo', 'ambore', 'admin']) {
-      const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+  await loginAsAdmin(page);
+  await mockOrderModalEnv(page);
 }
 
 test.describe('Order modal — depth ladder populates for the resolved symbol', () => {
@@ -46,19 +32,16 @@ test.describe('Order modal — depth ladder populates for the resolved symbol', 
     // Capture /api/quote requests so we can see what the depth is asking for.
     page.on('request', (req) => {
       const u = req.url();
-      if (/\/api\/quote(?:\?|$)/.test(u)) log.quoteCalls.push(u.slice(u.indexOf('/api/quote')));
+      if (/\/api\/quote\/?(?:\?|$)/.test(u)) log.quoteCalls.push(u.slice(u.indexOf('/api/quote')));
     });
 
     await login(page);
 
-    const acctResp = await page.request.get(`${API_HOST}/api/accounts/`, {
-      headers: { Authorization: `Bearer ${_cachedToken}` },
-    });
-    const { default_symbol } = await acctResp.json();
+    const default_symbol = RECENT_SYMBOL; // recently-used symbol seeded by mockOrderModalEnv
     log.timeline.push(`default_symbol: ${default_symbol}`);
     expect(default_symbol).toBeTruthy();
 
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
     const orderBtn = page.locator('button.pha-order').first();
     if (await orderBtn.count() === 0) {
@@ -68,7 +51,7 @@ test.describe('Order modal — depth ladder populates for the resolved symbol', 
     await page.waitForTimeout(3500); // let instruments hydrate + first depth poll
 
     // ── 1. /api/quote was called with the resolved tradingsymbol ──────
-    const rootBare = String(default_symbol).toUpperCase().split(/\s+/)[0];
+    const rootBare = String(default_symbol).toUpperCase().match(/^[A-Z]+/)[0];
     const futCalls = log.quoteCalls.filter(u => new RegExp(`tradingsymbol=${rootBare}[A-Z0-9]*FUT`, 'i').test(u));
     log.timeline.push(`/api/quote calls: ${log.quoteCalls.length} · matching ${rootBare}*FUT: ${futCalls.length}`);
     if (futCalls.length > 0) {

@@ -1,7 +1,12 @@
 /**
  * order_modal_symbol_resolved_to_future.spec.js
  *
- * Verifies commit 2b9e1866: when orders.default_symbol is a bare root
+ * RETARGETED (2026-12-22): orders.default_symbol pre-fill and the bare-root ->
+ * FUT resolver were retired (accounts.js; SymbolPanel: no underlying-to-future
+ * resolver layer). The spec now seeds the operator's recently-used NIFTY future
+ * (recentSymbolStore) and asserts the modal shows a *FUT symbol, not a bare root.
+ *
+ * Original intent (historical): when orders.default_symbol is a bare root
  * (NIFTY / BANKNIFTY) or a quote-key spot (NIFTY 50) or an MCX
  * commodity root (CRUDEOIL), the order modal opens with the RESOLVED
  * FUTURE (e.g. NIFTY26JUNFUT, CRUDEOILM26JUNFUT) — NOT the raw root
@@ -14,28 +19,14 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv, GROUP_A_ACCOUNTS, RECENT_SYMBOL } from './fixtures/groupA_orderModal.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
 
-let _cachedToken = null;
 
 async function login(page) {
-  if (!_cachedToken && process.env.PLAYWRIGHT_TOKEN) _cachedToken = process.env.PLAYWRIGHT_TOKEN;
-  if (!_cachedToken) {
-    for (const u of ['rambo', 'ambore', 'admin']) {
-      const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+  await loginAsAdmin(page);
+  await mockOrderModalEnv(page);
 }
 
 test.describe('Order modal — bare root / spot key resolves to FUTURE', () => {
@@ -47,21 +38,18 @@ test.describe('Order modal — bare root / spot key resolves to FUTURE', () => {
 
     await login(page);
 
-    const acctResp = await page.request.get(`${API_HOST}/api/accounts/`, {
-      headers: { Authorization: `Bearer ${_cachedToken}` },
-      timeout: 10_000,
-    });
-    const { default_symbol } = await acctResp.json();
-    log.timeline.push(`backend default_symbol: "${default_symbol}"`);
+    const default_symbol = RECENT_SYMBOL; // recently-used symbol seeded by mockOrderModalEnv
+    log.timeline.push(`recent symbol: "${default_symbol}"`);
     expect(default_symbol).toBeTruthy();
 
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
     const orderBtn = page.locator('button.pha-order').first();
     if (await orderBtn.count() === 0) {
       log.timeline.push('skip: no .pha-order'); console.log(JSON.stringify(log, null, 2)); return;
     }
     await orderBtn.click({ force: true });
+    await page.locator('.oes-modal').first().waitFor({ state: 'visible', timeout: 15_000 });
     await page.waitForTimeout(3000); // wait for instruments cache hydrate
 
     // Read the modal's body + inputs.
@@ -73,8 +61,8 @@ test.describe('Order modal — bare root / spot key resolves to FUTURE', () => {
       return (inputs + ' ' + (root.textContent || '')).toUpperCase();
     });
 
-    const baseRoot = String(default_symbol).toUpperCase().replace(/\s+50$|\s+BANK$/, '');
-    const rootBare = baseRoot.split(/\s+/)[0]; // CRUDEOIL / NIFTY etc.
+    const baseRoot = String(default_symbol).toUpperCase();
+    const rootBare = baseRoot.match(/^[A-Z]+/)[0]; // CRUDEOIL / NIFTY etc.
 
     // Find a *FUT pattern that starts with the root in the modal text.
     const futRegex = new RegExp(`${rootBare}[A-Z0-9]*FUT`, 'i');

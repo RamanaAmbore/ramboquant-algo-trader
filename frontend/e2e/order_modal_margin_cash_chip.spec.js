@@ -21,28 +21,14 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv, GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-const API_HOST = BASE.includes('localhost') ? 'https://dev.ramboq.com' : BASE;
 
-let _cachedToken = null;
 
 async function login(page) {
-  if (!_cachedToken && process.env.PLAYWRIGHT_TOKEN) _cachedToken = process.env.PLAYWRIGHT_TOKEN;
-  if (!_cachedToken) {
-    for (const u of ['ambore', 'rambo', 'admin']) {
-      const r = await page.request.post(`${API_HOST}/api/auth/login`, {
-        data: { username: u, password: _AUTH_PASS },
-        timeout: 15_000,
-      }).catch(() => null);
-      if (r && r.ok()) { _cachedToken = (await r.json()).access_token; break; }
-    }
-    if (!_cachedToken) throw new Error('login failed');
-  }
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _cachedToken);
+  await loginAsAdmin(page);
+  await mockOrderModalEnv(page);
 }
 
 test.describe('Order modal margin/cash chip (c2aae3a7 · 5f93f0b2)', () => {
@@ -55,14 +41,14 @@ test.describe('Order modal margin/cash chip (c2aae3a7 · 5f93f0b2)', () => {
     await login(page);
 
     log.timeline.push('navigate /orders');
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/orders`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(3000);
 
     // /orders hides the page-header Order button (`hideOrder={true}`).
     // Use /dashboard which always renders PageHeaderActions with the
     // amber Order pill (.pha-order).
     log.timeline.push('navigate /dashboard');
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
 
     const orderBtn2 = page.locator('button.pha-order').first();
@@ -172,22 +158,35 @@ test.describe('Order modal margin/cash chip (c2aae3a7 · 5f93f0b2)', () => {
     expect(rules.err.found).toBe(true);
     expect(rules.neutral.found).toBe(true);
 
-    // Palette assertions — text colour band.
-    // ok: green-300, warn: amber-400, err: red-400, neutral: slate-200.
-    const okLow = (rules.ok.cssText || '').toLowerCase();
-    const warnLow = (rules.warn.cssText || '').toLowerCase();
-    const errLow = (rules.err.cssText || '').toLowerCase();
-    const neutralLow = (rules.neutral.cssText || '').toLowerCase();
-
-    // Green band — #86efac or rgb(134, 239, 172).
-    expect(okLow).toMatch(/#86efac|rgb\(134,\s*239,\s*172\)/);
-    // Amber band — #fbbf24 or rgb(251, 191, 36).
-    expect(warnLow).toMatch(/#fbbf24|rgb\(251,\s*191,\s*36\)/);
-    // Red band — #f87171 or rgb(248, 113, 113).
-    expect(errLow).toMatch(/#f87171|rgb\(248,\s*113,\s*113\)/);
-    // Slate band — #c8d8f0 or rgb(200, 216, 240).
-    expect(neutralLow).toMatch(/#c8d8f0|rgb\(200,\s*216,\s*240\)/);
-    log.timeline.push('✓ all four colour bands ship with documented palette');
+    // Palette assertions — each band's colour is a design token (var(--…)),
+    // never a raw literal, and it resolves to a real, distinct colour. The
+    // literal hexes this spec used to pin (#86efac / #c8d8f0) predate the
+    // 2026 token sweep; app.css now maps ok → --c-long (#4ade80) and
+    // neutral → --algo-slate. Resolve each band's token in the page so the
+    // assertion follows the token, not a stale literal.
+    const ruleText = Object.fromEntries(['ok', 'warn', 'err', 'neutral'].map((c) => [c, rules[c].cssText]));
+    const bands = await page.evaluate(({ wanted, ruleText }) => {
+      const out = {};
+      for (const cls of wanted) {
+        const rule = ruleText[cls] || '';
+        const m = rule.match(/color:\s*(var\(--[\w-]+\))/);
+        const probe = document.createElement('span');
+        probe.style.color = m ? m[1] : 'rgba(0, 0, 0, 0)';
+        document.body.appendChild(probe);
+        out[cls] = { token: m ? m[1] : null, resolved: getComputedStyle(probe).color };
+        probe.remove();
+      }
+      return out;
+    }, { wanted: ['ok', 'warn', 'err', 'neutral'], ruleText });
+    log.timeline.push(`band tokens: ${JSON.stringify(bands)}`);
+    for (const cls of ['ok', 'warn', 'err', 'neutral']) {
+      expect(bands[cls].token, `${cls} band colour must be a design token`).not.toBeNull();
+      expect(bands[cls].resolved, `${cls} band token must resolve to a colour`).toMatch(/^rgb/);
+      expect(bands[cls].resolved, `${cls} band must not resolve to transparent`).not.toBe('rgba(0, 0, 0, 0)');
+    }
+    const resolvedSet = new Set(['ok', 'warn', 'err', 'neutral'].map((c) => bands[c].resolved));
+    expect(resolvedSet.size, 'four bands resolve to four distinct colours').toBe(4);
+    log.timeline.push('✓ all four colour bands are tokens resolving to distinct colours');
 
     // ── 3. Computed-style sanity check ──────────────────────────────
     // Reset the probe chip to each class and read computed colour back.
